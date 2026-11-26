@@ -141,6 +141,7 @@ import type * as lib_entityNearMatch from "../lib/entityNearMatch.js";
 import type * as lib_extractRejections from "../lib/extractRejections.js";
 import type * as lib_fakeBscNamespace from "../lib/fakeBscNamespace.js";
 import type * as lib_fakeMarketplace from "../lib/fakeMarketplace.js";
+import type * as lib_fetchCacheKey from "../lib/fetchCacheKey.js";
 import type * as lib_googleIdTokenVerify from "../lib/googleIdTokenVerify.js";
 import type * as lib_intakeMatch from "../lib/intakeMatch.js";
 import type * as lib_listingCopyOrder from "../lib/listingCopyOrder.js";
@@ -404,6 +405,7 @@ declare const fullApi: ApiFromModules<{
   "lib/extractRejections": typeof lib_extractRejections;
   "lib/fakeBscNamespace": typeof lib_fakeBscNamespace;
   "lib/fakeMarketplace": typeof lib_fakeMarketplace;
+  "lib/fetchCacheKey": typeof lib_fetchCacheKey;
   "lib/googleIdTokenVerify": typeof lib_googleIdTokenVerify;
   "lib/intakeMatch": typeof lib_intakeMatch;
   "lib/listingCopyOrder": typeof lib_listingCopyOrder;

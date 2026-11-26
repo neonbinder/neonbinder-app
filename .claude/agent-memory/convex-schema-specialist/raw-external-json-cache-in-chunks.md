@@ -26,6 +26,15 @@ marketplace's raw answer so later calls replay it byte-identical.
   without deleting old chunks inside begin (which could be a 16 MiB read).
 - **Key length.** Cap the canonical key (4,096 chars) and make "over the cap"
   mean "not cached, production path", so the cap can never change behaviour.
+- **The call domain belongs IN the key** (side, kind, domain, request in one
+  sorted-key envelope), not only in a stored column. On a deployment wired to
+  the fake BSC the gate key is per test user (`ns:<namespace>`), so the same
+  request answers differently per user; a key without the domain replays one
+  user's answer to another. Kind too, when the index does not carry it.
+- **Reset wiring for a header + chunks family:** one batch, one summed count
+  key — chunks first at the byte-sized page (return `hasMore: true` whenever
+  chunks were deleted), then one row page filled across headers, child rows,
+  parents. Each extra page adds a pass to the zero-budget pass-cap test (30).
 
 **How to apply:** any cache or snapshot table holding a `selectorOptions` id
 must also wire the pins in [[transient-side-table-checklist]] in the SAME commit

@@ -10598,6 +10598,11 @@ type SetBuilderResetResult = {
   publishedChecklistChunksDeleted: number;
   publishedChecklistSectionsDeleted: number;
   publishedChecklistsDeleted: number;
+  /**
+   * NEO-681 — the Set Up wizard's fetch cache (chunks, then headers) and build
+   * queue (jobs, then runs), summed, all before the selector rows they name.
+   */
+  setUpRowsDeleted: number;
   selectorOptionsDeleted: number;
   /** NEO-313 — the derived player → cards index, drained before the cards. */
   cardPlayerLinksDeleted: number;
@@ -10730,6 +10735,7 @@ async function runSetBuilderReset(
     publishedChecklistChunksDeleted: 0,
     publishedChecklistSectionsDeleted: 0,
     publishedChecklistsDeleted: 0,
+    setUpRowsDeleted: 0,
     selectorOptionsDeleted: 0,
     cardPlayerLinksDeleted: 0,
     cardTeamLinksDeleted: 0,
@@ -10884,6 +10890,11 @@ async function runSetBuilderReset(
       "publishedChecklistsDeleted",
       internal.selectorOptions.resetPublishedChecklistsBatch,
     ],
+    // NEO-681 — the Set Up wizard's fetch cache and build queue. Headers name
+    // a set and a variant type, runs a set, jobs a set and a leaf, so all go
+    // BEFORE the selector rows: chunks before their headers, jobs before
+    // their runs. Not reference-seed tables: every scope drains them.
+    ["setUpRowsDeleted", internal.selectorOptions.resetSetUpStateBatch],
     // Well inside MAX_RETURNED_IDS: this list is one LEVEL's options for one
     // parent, de-duplicated — the biggest real case is a year's set list,
     // which SportLots tops out at a few thousand for. The store degrades
@@ -11025,7 +11036,9 @@ const RESET_BATCH_SIZE = 500;
  * The ONLY entry point to the Set Builder reset (NEO-214). Wipes
  * `slSetReviews`, the four NEO-496 publisher-checklist tables
  * (`publishedChecklistLinks`, `publishedChecklistChunks`,
- * `publishedChecklistSections`, `publishedChecklists`), `selectorOptions`, `cardPlayerLinks`, `cardChecklist`,
+ * `publishedChecklistSections`, `publishedChecklists`), the four NEO-681 Set Up
+ * tables (`marketplaceFetchCacheChunks`, `marketplaceFetchCache`, `setUpJobs`,
+ * `setUpRuns`), `selectorOptions`, `cardPlayerLinks`, `cardChecklist`,
  * `cardCrossListings`, `checklistCandidates`,
  * `playerSports`, `players`, `playerAliases`, `teams`, `teamAliases`,
  * `franchises` and `leagues`. With `scope: "exceptReferenceSeed"` (NEO-330)
@@ -11130,6 +11143,8 @@ export const resetSetBuilderDataFromCli = internalAction({
     publishedChecklistChunksDeleted: v.number(),
     publishedChecklistSectionsDeleted: v.number(),
     publishedChecklistsDeleted: v.number(),
+    // NEO-681 — the Set Up wizard's fetch cache and build queue, four tables.
+    setUpRowsDeleted: v.number(),
     selectorOptionsDeleted: v.number(),
     // NEO-313 — the derived player → cards index.
     cardPlayerLinksDeleted: v.number(),
@@ -11375,6 +11390,51 @@ export const resetPublishedChecklistsBatch = internalMutation({
       await ctx.db.delete(row._id);
     }
     return { deleted: rows.length, hasMore: rows.length === RESET_BATCH_SIZE };
+  },
+});
+
+/**
+ * NEO-681 — a fetch-cache chunk holds up to `CHUNK_CHARS` UTF-16 units of
+ * JSON (at most 768 KiB), so chunks drain 8 to a batch, ~6 MiB read at worst.
+ */
+const RESET_SET_UP_CHUNKS_BATCH = 8;
+
+/**
+ * Internal: drain the NEO-681 Set Up tables, looped by `runSetBuilderReset`
+ * before the selector rows they name. Chunks first (8 per batch, by bytes);
+ * once none remain, one 500-row batch filled across the cache headers, then
+ * the jobs, then the runs, so an interrupted reset never leaves a chunk
+ * without its header or a job without its run. A run's scheduled idle purge
+ * finds it gone and stops.
+ */
+export const resetSetUpStateBatch = internalMutation({
+  args: {},
+  returns: v.object({
+    deleted: v.number(),
+    hasMore: v.boolean(),
+  }),
+  handler: async (ctx) => {
+    assertResetArmed();
+    const chunks = await ctx.db
+      .query("marketplaceFetchCacheChunks")
+      .take(RESET_SET_UP_CHUNKS_BATCH);
+    if (chunks.length > 0) {
+      for (const row of chunks) await ctx.db.delete(row._id);
+      // The headers, jobs and runs come after the chunks, so there is more.
+      return { deleted: chunks.length, hasMore: true };
+    }
+    let room = RESET_BATCH_SIZE;
+    for (const table of [
+      "marketplaceFetchCache",
+      "setUpJobs",
+      "setUpRuns",
+    ] as const) {
+      if (room <= 0) break;
+      const rows = await ctx.db.query(table).take(room);
+      for (const row of rows) await ctx.db.delete(row._id);
+      room -= rows.length;
+    }
+    return { deleted: RESET_BATCH_SIZE - room, hasMore: room <= 0 };
   },
 });
 

@@ -351,6 +351,55 @@ async function seedEveryDrainedTable(
       });
     }
 
+    // NEO-681 — the Set Up wizard's state, 15 rows summed into
+    // setUpRowsDeleted: marketplaceFetchCache 2 headers, their
+    // marketplaceFetchCacheChunks 9 (one more than the 8-chunk reset page, so
+    // the loop pages), setUpRuns 1 and setUpJobs 3.
+    const cacheIds: Id<"marketplaceFetchCache">[] = [];
+    for (const side of ["bsc", "sportlots"] as const) {
+      cacheIds.push(
+        await ctx.db.insert("marketplaceFetchCache", {
+          setId: sportId,
+          side,
+          kind: "checklist",
+          requestKey: `{"side":"${side}"}`,
+          domain: "deployment",
+          variantTypeId: variantId,
+          status: "ok",
+          generation: 1,
+          rowCount: 1,
+          chunkCount: side === "bsc" ? 9 : 0,
+          fetchedAt: NOW,
+          createdByUserId: "admin",
+        }),
+      );
+    }
+    for (let i = 0; i < 9; i += 1) {
+      await ctx.db.insert("marketplaceFetchCacheChunks", {
+        cacheId: cacheIds[0],
+        generation: 1,
+        seq: i,
+        json: "[]",
+      });
+    }
+    const setUpRunId = await ctx.db.insert("setUpRuns", {
+      setId: sportId,
+      startedByUserId: "admin",
+      startedAt: NOW,
+      lastActivityAt: NOW,
+    });
+    for (const status of ["queued", "parked", "built"] as const) {
+      await ctx.db.insert("setUpJobs", {
+        runId: setUpRunId,
+        setId: sportId,
+        leafId: variantId,
+        kind: "checklist",
+        status,
+        attempts: 0,
+        updatedAt: NOW,
+      });
+    }
+
     return { sportId };
   });
 }
@@ -496,6 +545,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       publishedChecklistChunksDeleted: 25,
       publishedChecklistSectionsDeleted: 13,
       publishedChecklistsDeleted: 14,
+      setUpRowsDeleted: 15,
       selectorOptionsDeleted: 3,
       cardPlayerLinksDeleted: 0,
       cardTeamLinksDeleted: 9,
@@ -556,6 +606,8 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
     ["resetPublishedChecklistChunksBatch", "publishedChecklistChunks"],
     ["resetPublishedChecklistSectionsBatch", "publishedChecklistSections"],
     ["resetPublishedChecklistsBatch", "publishedChecklists"],
+    // NEO-681 — the Set Up wizard's cache and build queue, one batch.
+    ["resetSetUpStateBatch", "setUpRuns"],
     ["resetCardSecondaryPlayerLinksBatch", "cardSecondaryPlayerLinks"],
     ["resetSelectorOptionsBatch", "selectorOptions"],
     ["resetCardChecklistBatch", "cardChecklist"],
@@ -626,6 +678,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       publishedChecklistChunksDeleted: 0,
       publishedChecklistSectionsDeleted: 0,
       publishedChecklistsDeleted: 0,
+      setUpRowsDeleted: 0,
       selectorOptionsDeleted: 0,
       cardPlayerLinksDeleted: 0,
       cardTeamLinksDeleted: 0,
@@ -710,6 +763,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       publishedChecklistChunksDeleted: 0,
       publishedChecklistSectionsDeleted: 0,
       publishedChecklistsDeleted: 0,
+      setUpRowsDeleted: 0,
       selectorOptionsDeleted: 0,
       cardPlayerLinksDeleted: 0,
       cardTeamLinksDeleted: 0,
@@ -759,6 +813,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       publishedChecklistChunksDeleted: 25,
       publishedChecklistSectionsDeleted: 13,
       publishedChecklistsDeleted: 14,
+      setUpRowsDeleted: 15,
       selectorOptionsDeleted: 3,
       cardPlayerLinksDeleted: 0,
       cardTeamLinksDeleted: 9,
@@ -1189,6 +1244,11 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
     // NEO-496 — a set's publisher checklist (setId) and the rows' section links.
     "publishedChecklists",
     "publishedChecklistLinks",
+    // NEO-681 — the Set Up wizard's fetch cache (setId, variantTypeId) and
+    // build queue (setId; jobs also leafId).
+    "marketplaceFetchCache",
+    "setUpRuns",
+    "setUpJobs",
   ] as const;
 
   const runScoped = (
@@ -1485,6 +1545,7 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       publishedChecklistChunksDeleted: 25,
       publishedChecklistSectionsDeleted: 13,
       publishedChecklistsDeleted: 14,
+      setUpRowsDeleted: 15,
       selectorOptionsDeleted: 0,
       cardPlayerLinksDeleted: 1,
       cardTeamLinksDeleted: 9,
