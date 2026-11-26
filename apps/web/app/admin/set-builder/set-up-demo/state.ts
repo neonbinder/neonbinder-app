@@ -1,437 +1,439 @@
-import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  INITIAL_GROUPING,
+  BUILD_ROWS,
+  INSERT_SIDE_ROWS,
+  PARALLEL_SIDE_ROWS,
   ROWS,
-  ROW_ATTRS,
   ROW_BY_ID,
-  SET_ATTRS,
-  type AttrKey,
-  type AttrValue,
-  type AttrValues,
   type VariantRow,
 } from "./fixture";
 
 /**
- * NEO-681 — the demo's whole state, in one hook.
+ * NEO-681 — the Set Up wizard's own state (v2).
  *
- * The wizard is a view over the set, so every "done" below is derived from
- * this data: a section is mapped because the fixture row has its sets, a
- * parallel is placed because it has a parent, a build line is done because
- * its status says so. Only the step the operator is looking at lives in the
- * URL (`?step=`), so Back walks the steps one at a time.
+ * Only the step the admin is looking at lives in the URL (`?step=`), so Back
+ * walks the steps one at a time. Everything below is session state, mirrored
+ * to sessionStorage so a refresh keeps the progress:
+ *
+ *  - which steps the admin has moved past,
+ *  - the one fetch from each marketplace (a status per inserts-or-parallels
+ *    row and side),
+ *  - the build run (a status per row).
+ *
+ * The data the real components edit (names, features, parents) is not here: it
+ * lives in the fake Convex store (`demo-store.ts`), so the Attributes grid and
+ * the Attributes panel always agree.
  */
 
-export type RowStatus = "queued" | "building" | "done" | "held" | "needs-matching" | "failed";
-
-export const STEP_KEYS = [
-  "checklist",
-  "fetch",
-  "variant-types",
-  "group-parallels",
-  "attributes",
-  "review",
-  "build",
-  "needs-you",
+export const STEPS = [
+  { key: "checklist", label: "Checklist" },
+  { key: "fetch", label: "Fetch from marketplaces" },
+  { key: "base", label: "Map Base" },
+  { key: "inserts", label: "Reconcile inserts" },
+  { key: "parallels", label: "Reconcile parallels" },
+  { key: "variants", label: "Inserts and parallels" },
+  { key: "group", label: "Group Parallels" },
+  { key: "attributes", label: "Attributes" },
+  { key: "build", label: "Build" },
 ] as const;
-export type StepKey = (typeof STEP_KEYS)[number];
+
+export type StepKey = (typeof STEPS)[number]["key"];
+
+export const STEP_KEYS: readonly StepKey[] = STEPS.map((s) => s.key);
 
 export function isStepKey(value: string | null): value is StepKey {
   return value !== null && (STEP_KEYS as readonly string[]).includes(value);
 }
 
-// ---------------------------------------------------------------------------
-// Attributes: set, then the row's parent, then the row
-// ---------------------------------------------------------------------------
-
-export type AttrSource = "set" | "own" | { from: string };
-
-export interface ResolvedAttr {
-  value: AttrValue;
-  source: AttrSource;
+export function stepLabel(key: StepKey): string {
+  return STEPS.find((s) => s.key === key)!.label;
 }
 
-export type AttrOverrides = Record<string, AttrValues>;
+/** A Reconcile dialog with every row already paired on both sides has nothing for the admin to do. */
+export function nothingToReconcile(which: "inserts" | "parallels"): boolean {
+  const rows = which === "inserts" ? INSERT_SIDE_ROWS : PARALLEL_SIDE_ROWS;
+  return rows.every((r) => r.bsc && r.sl);
+}
 
-/** The value a row shows for one attribute, and where it comes from. */
-export function resolveAttr(
-  rowId: string | "set",
-  key: AttrKey,
-  overrides: AttrOverrides,
-  grouping: Record<string, string | null>,
-): ResolvedAttr {
-  const setValue = overrides.set?.[key] ?? SET_ATTRS[key] ?? "";
-  if (rowId === "set") return { value: setValue, source: "set" };
-  const own = overrides[rowId]?.[key];
-  if (own !== undefined) return { value: own, source: "own" };
-  const row = ROW_BY_ID.get(rowId);
-  const parentId = row?.kind === "insertParallel" ? grouping[rowId] ?? undefined : row?.parentId;
-  if (parentId) {
-    const up = resolveAttr(parentId, key, overrides, grouping);
-    return up.source === "set" ? up : { value: up.value, source: { from: parentId } };
+/** The steps that are skipped over, and what the rail says about them. */
+export function skippedSteps(): Partial<Record<StepKey, string>> {
+  const out: Partial<Record<StepKey, string>> = {};
+  if (nothingToReconcile("inserts")) out.inserts = "Nothing to reconcile";
+  if (nothingToReconcile("parallels")) out.parallels = "Nothing to reconcile";
+  return out;
+}
+
+/** The next step Next goes to, past any skipped one; null at the end. */
+export function stepAfter(key: StepKey): StepKey | null {
+  const skipped = skippedSteps();
+  for (let i = STEP_KEYS.indexOf(key) + 1; i < STEP_KEYS.length; i += 1) {
+    if (!skipped[STEP_KEYS[i]]) return STEP_KEYS[i];
   }
-  return { value: setValue, source: "set" };
+  return null;
 }
 
-/** How many attributes a row stores itself. */
-export function overrideCount(rowId: string, overrides: AttrOverrides): number {
-  return Object.keys(overrides[rowId] ?? {}).length;
-}
-
-/** The row's attributes as a short line for the review table. */
-export function attrSummary(
-  rowId: string,
-  overrides: AttrOverrides,
-  grouping: Record<string, string | null>,
-): string {
-  const bits: string[] = [];
-  const get = (key: AttrKey) => resolveAttr(rowId, key, overrides, grouping).value;
-  const prefix = get("prefix");
-  if (prefix) bits.push(`Prefix ${prefix}`);
-  const auto = get("autographed");
-  if (typeof auto === "string" && auto !== "None") {
-    bits.push(`Autograph ${String(get("autographFormat") || auto).toLowerCase()}`);
+/** The step Back goes to, past any skipped one; null at the start. */
+export function stepBefore(key: StepKey): StepKey | null {
+  const skipped = skippedSteps();
+  for (let i = STEP_KEYS.indexOf(key) - 1; i >= 0; i -= 1) {
+    if (!skipped[STEP_KEYS[i]]) return STEP_KEYS[i];
   }
-  const sp = get("shortPrint");
-  if (typeof sp === "string" && sp !== "" && sp !== "None") bits.push(sp);
-  if (get("prospect")) bits.push("Prospect");
-  if (get("relic")) bits.push("Relic");
-  return bits.length > 0 ? bits.join(", ") : "Set defaults";
+  return null;
 }
 
 // ---------------------------------------------------------------------------
-// The build run
+// The fetch: once from each marketplace
 // ---------------------------------------------------------------------------
 
-interface RunState {
-  started: boolean;
-  status: Record<string, RowStatus>;
-  pinks: Record<string, number>;
-  tidied: boolean;
-}
-
-type RunAction =
-  | { type: "start" }
-  | { type: "set"; id: string; status: RowStatus; pinks?: number }
-  | { type: "tidy" };
-
-const INITIAL_RUN: RunState = { started: false, status: {}, pinks: {}, tidied: false };
-
-function runReducer(state: RunState, action: RunAction): RunState {
-  switch (action.type) {
-    case "start":
-      return {
-        ...INITIAL_RUN,
-        started: true,
-        status: Object.fromEntries(ROWS.map((r) => [r.id, "queued" as RowStatus])),
-        pinks: Object.fromEntries(ROWS.map((r) => [r.id, 0])),
-      };
-    case "set":
-      return {
-        ...state,
-        status: { ...state.status, [action.id]: action.status },
-        pinks: action.pinks === undefined ? state.pinks : { ...state.pinks, [action.id]: action.pinks },
-      };
-    case "tidy":
-      return {
-        ...state,
-        tidied: true,
-        pinks: Object.fromEntries(Object.keys(state.pinks).map((id) => [id, 0])),
-      };
-  }
-}
-
-/** The non-parallel rows build in this order, with the times the demo gives each. */
-const SCRIPT: ReadonlyArray<{ id: string; at: number; to: RowStatus }> = [
-  { id: "base", at: 500, to: "building" },
-  { id: "base", at: 1800, to: "needs-matching" },
-  { id: "prospects", at: 1900, to: "building" },
-  { id: "prospects", at: 3000, to: "done" },
-  { id: "autos", at: 3100, to: "building" },
-  { id: "autos", at: 4100, to: "done" },
-  { id: "spotlights", at: 4200, to: "building" },
-  { id: "spotlights", at: 5000, to: "done" },
-  { id: "pitch", at: 5100, to: "building" },
-  { id: "pitch", at: 6000, to: "failed" },
-  { id: "scouts", at: 6100, to: "building" },
-  { id: "scouts", at: 7000, to: "needs-matching" },
-];
-
-/**
- * The one BuySportsCards fetch. Every number after it (Variant types, the
- * Reconcile dialogs, Review and go, the build, Match Cards) reads what this
- * pass stored; nothing downstream fetches again. A failed variant type is
- * retried here, and only that one.
- */
-export type FetchStatus = "waiting" | "fetching" | "fetched" | "failed";
+export type Side = "bsc" | "sl";
+export type FetchStatus = "waiting" | "fetching" | "fetched" | "failed" | "skipped";
 
 export interface FetchState {
   started: boolean;
+  /** `${rowId}:${side}` */
   status: Record<string, FetchStatus>;
-  /** When the whole pass finished, as a clock time ("7:42 PM"). Empty until then. */
+  /** Rows whose BuySportsCards line has already failed once (so Retry works the second time). */
+  failedOnce: string[];
+}
+
+export const fetchKey = (rowId: string, side: Side) => `${rowId}:${side}`;
+
+const NO_FETCH: FetchState = { started: false, status: {}, failedOnce: [] };
+
+function initialFetchStatus(): Record<string, FetchStatus> {
+  const out: Record<string, FetchStatus> = {};
+  for (const row of ROWS) {
+    out[fetchKey(row.id, "bsc")] = row.bsc ? "waiting" : "skipped";
+    out[fetchKey(row.id, "sl")] = row.sl ? "waiting" : "skipped";
+  }
+  return out;
+}
+
+const FETCH_STEP_MS = 230;
+
+// ---------------------------------------------------------------------------
+// The build: one run, one status per row
+// ---------------------------------------------------------------------------
+
+export type RunStatus = "queued" | "building" | "built" | "matching" | "failed";
+
+export interface RunState {
+  started: boolean;
+  status: Record<string, RunStatus>;
+  /** Rows whose Match Cards has been confirmed. */
+  matched: string[];
+  /** Rows that have had their one failed attempt. */
+  failedOnce: string[];
+}
+
+const NO_RUN: RunState = { started: false, status: {}, matched: [], failedOnce: [] };
+
+const BUILD_MS = 850;
+const START_GAP_MS = 260;
+const MAX_BUILDING = 2;
+
+// ---------------------------------------------------------------------------
+// Persistence
+// ---------------------------------------------------------------------------
+
+const STORAGE_KEY = "nb.setUpDemo.wizard.v2";
+
+interface Saved {
+  done: StepKey[];
+  fetch: FetchState;
+  run: RunState;
   passAt: string;
 }
 
-const NO_FETCH: FetchState = { started: false, status: {}, passAt: "" };
+function load(): Saved | null {
+  try {
+    const raw = window.sessionStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const saved = JSON.parse(raw) as Saved;
+    // Anything that was in flight when the page went away starts over.
+    for (const [key, value] of Object.entries(saved.fetch.status)) {
+      if (value === "fetching") saved.fetch.status[key] = "waiting";
+    }
+    for (const [key, value] of Object.entries(saved.run.status)) {
+      if (value === "building") saved.run.status[key] = "queued";
+    }
+    return saved;
+  } catch {
+    return null;
+  }
+}
 
-/** The variant type that fails its first fetch, so Retry has something to do. */
-const FETCH_FAILS = "blue";
+export function forgetWizard() {
+  try {
+    window.sessionStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // nothing to forget
+  }
+}
 
 function clock(): string {
   return new Date().toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
 
-/** What a parallel line reads while it waits on its parent. */
-export type HeldReason = { parent: VariantRow; why: "matching" | "pinks"; pinks: number };
+// ---------------------------------------------------------------------------
+// The hook
+// ---------------------------------------------------------------------------
 
 export interface SetUp {
+  done: ReadonlySet<StepKey>;
+  markDone: (key: StepKey) => void;
+
   fetch: FetchState;
   startFetch: () => void;
-  retryFetch: (id: string) => void;
+  retryFetch: (rowId: string, side: Side) => void;
+  fetchRunning: boolean;
+  fetchFailed: number;
   fetchedAll: boolean;
-  /** The clock time of the one fetch, or "" before it is done. */
-  fetchTime: string;
-  grouping: Record<string, string | null>;
-  setGrouping: (id: string, parent: string | null) => void;
-  attrs: AttrOverrides;
-  setAttr: (rowId: string, key: AttrKey, value: AttrValue | null) => void;
-  reconciled: boolean;
-  markReconciled: () => void;
-  attributesSeen: boolean;
-  markAttributesSeen: () => void;
+
   run: RunState;
-  displayStatus: (id: string) => RowStatus;
-  heldReason: (id: string) => HeldReason | null;
-  go: () => void;
-  retry: (id: string) => void;
-  confirmMatch: (id: string) => void;
-  tidyUp: () => void;
-  blockers: Array<{ rowId: string; text: string; step: StepKey }>;
-  doneCount: number;
-  pinkTotal: number;
-  parked: string[];
-  matchesLeft: string[];
-  tidyReady: boolean;
-  needsYouCount: number;
-  buildFinished: boolean;
+  startBuild: () => void;
+  confirmMatch: (rowId: string) => void;
+  retryRow: (rowId: string) => void;
+  tidyCount: (rowId: string) => number;
+  displayStatus: (rowId: string) => RowDisplay;
 }
 
-export function useSetUp(): SetUp {
-  const [grouping, setGroupingState] = useState<Record<string, string | null>>({ ...INITIAL_GROUPING });
-  const [attrs, setAttrs] = useState<AttrOverrides>(() => ({ ...ROW_ATTRS }));
-  const [reconciled, setReconciled] = useState(false);
-  const [attributesSeen, setAttributesSeen] = useState(false);
-  const [run, dispatch] = useReducer(runReducer, INITIAL_RUN);
-  const [fetchState, setFetchState] = useState<FetchState>(NO_FETCH);
-  const timers = useRef<number[]>([]);
-  const scheduled = useRef<Set<string>>(new Set());
+export interface LiveReads {
+  /** Cards a row still has for Tidy Up. */
+  tidyCount: (rowId: string) => number;
+  /** The row a parallel is built from now (its Base or its insert), or null. */
+  parentOf: (rowId: string) => string | null;
+}
 
-  const later = useCallback((ms: number, fn: () => void) => {
-    timers.current.push(window.setTimeout(fn, ms));
-  }, []);
+export type RowDisplay = "queued" | "building" | "done" | "held" | "matching" | "tidy" | "failed";
+
+export function useSetUp(storeVersion: number, reads: LiveReads): SetUp {
+  const [saved] = useState(load);
+  const [done, setDone] = useState<ReadonlySet<StepKey>>(() => new Set(saved?.done ?? []));
+  const [fetchState, setFetchState] = useState<FetchState>(saved?.fetch ?? NO_FETCH);
+  const [passAt, setPassAt] = useState(saved?.passAt ?? "");
+  const [run, setRun] = useState<RunState>(saved?.run ?? NO_RUN);
+  const live = useRef<LiveReads>(reads);
+  useEffect(() => {
+    live.current = reads;
+  }, [reads]);
 
   useEffect(() => {
-    const live = timers.current;
-    return () => live.forEach((t) => window.clearTimeout(t));
-  }, []);
-
-  const setGrouping = useCallback((id: string, parent: string | null) => {
-    setGroupingState((prev) => ({ ...prev, [id]: parent }));
-  }, []);
-
-  const setAttr = useCallback((rowId: string, key: AttrKey, value: AttrValue | null) => {
-    setAttrs((prev) => {
-      const row = { ...(prev[rowId] ?? {}) };
-      if (value === null) delete row[key];
-      else row[key] = value;
-      return { ...prev, [rowId]: row };
-    });
-  }, []);
-
-  const setFetchRow = useCallback((id: string, status: FetchStatus) => {
-    setFetchState((prev) => ({ ...prev, status: { ...prev.status, [id]: status } }));
-  }, []);
-
-  const startFetch = useCallback(() => {
-    setFetchState({
-      started: true,
-      status: Object.fromEntries(ROWS.map((r) => [r.id, "waiting" as FetchStatus])),
-      passAt: "",
-    });
-    ROWS.forEach((row, i) => {
-      later(250 + i * 300, () => setFetchRow(row.id, "fetching"));
-      later(250 + i * 300 + 260, () => setFetchRow(row.id, row.id === FETCH_FAILS ? "failed" : "fetched"));
-    });
-    later(250 + ROWS.length * 300 + 300, () => setFetchState((prev) => ({ ...prev, passAt: clock() })));
-  }, [later, setFetchRow]);
-
-  const retryFetch = useCallback(
-    (id: string) => {
-      setFetchRow(id, "fetching");
-      later(900, () => setFetchRow(id, "fetched"));
-    },
-    [later, setFetchRow],
-  );
-
-  const finishRow = useCallback(
-    (id: string) => {
-      dispatch({ type: "set", id, status: "done", pinks: ROW_BY_ID.get(id)?.pinks ?? 0 });
-    },
-    [],
-  );
-
-  const go = useCallback(() => {
-    dispatch({ type: "start" });
-    scheduled.current = new Set();
-    for (const step of SCRIPT) {
-      later(step.at, () => {
-        if (step.to === "done") finishRow(step.id);
-        else dispatch({ type: "set", id: step.id, status: step.to });
-      });
+    try {
+      const data: Saved = { done: [...done], fetch: fetchState, run, passAt };
+      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(data));
+    } catch {
+      // The demo just forgets on refresh.
     }
-  }, [finishRow, later]);
+  }, [done, fetchState, run, passAt]);
 
-  const retry = useCallback(
-    (id: string) => {
-      dispatch({ type: "set", id, status: "building" });
-      later(1400, () => finishRow(id));
+  const markDone = useCallback((key: StepKey) => {
+    setDone((prev) => (prev.has(key) ? prev : new Set([...prev, key])));
+  }, []);
+
+  // ---- fetch ---------------------------------------------------------------
+  const startFetch = useCallback(() => {
+    setFetchState((prev) =>
+      prev.started ? prev : { started: true, status: initialFetchStatus(), failedOnce: [] },
+    );
+  }, []);
+
+  // Each row's two sides are fetched together, one row after another.
+  useEffect(() => {
+    if (!fetchState.started) return;
+    const entries = Object.entries(fetchState.status);
+    if (entries.some(([, s]) => s === "fetching")) return;
+    const nextRow = ROWS.find((r) =>
+      (["bsc", "sl"] as const).some((side) => fetchState.status[fetchKey(r.id, side)] === "waiting"),
+    );
+    if (!nextRow) return;
+    const timer = window.setTimeout(() => {
+      setFetchState((prev) => {
+        const status = { ...prev.status };
+        for (const side of ["bsc", "sl"] as const) {
+          if (status[fetchKey(nextRow.id, side)] === "waiting") status[fetchKey(nextRow.id, side)] = "fetching";
+        }
+        return { ...prev, status };
+      });
+    }, FETCH_STEP_MS / 2);
+    return () => window.clearTimeout(timer);
+  }, [fetchState]);
+
+  useEffect(() => {
+    if (!fetchState.started) return;
+    const fetching = Object.entries(fetchState.status).filter(([, s]) => s === "fetching");
+    if (fetching.length === 0) return;
+    const timer = window.setTimeout(() => {
+      setFetchState((prev) => {
+        const status = { ...prev.status };
+        const failedOnce = [...prev.failedOnce];
+        for (const [key, value] of Object.entries(status)) {
+          if (value !== "fetching") continue;
+          const rowId = key.split(":")[0];
+          const side = key.split(":")[1] as Side;
+          const row = ROW_BY_ID.get(rowId)!;
+          if (side === "bsc" && row.bscFailsOnce && !failedOnce.includes(rowId)) {
+            failedOnce.push(rowId);
+            status[key] = "failed";
+          } else {
+            status[key] = "fetched";
+          }
+        }
+        return { ...prev, status, failedOnce };
+      });
+    }, FETCH_STEP_MS);
+    return () => window.clearTimeout(timer);
+  }, [fetchState]);
+
+  const fetchRunning =
+    fetchState.started && Object.values(fetchState.status).some((s) => s === "waiting" || s === "fetching");
+  const fetchFailed = Object.values(fetchState.status).filter((s) => s === "failed").length;
+  const fetchedAll =
+    fetchState.started && Object.values(fetchState.status).every((s) => s === "fetched" || s === "skipped");
+
+  useEffect(() => {
+    if (fetchState.started && !fetchRunning && !passAt) setPassAt(clock());
+  }, [fetchState.started, fetchRunning, passAt]);
+
+  const retryFetch = useCallback((rowId: string, side: Side) => {
+    setFetchState((prev) => ({
+      ...prev,
+      status: { ...prev.status, [fetchKey(rowId, side)]: "fetching" },
+    }));
+  }, []);
+
+  // ---- build ---------------------------------------------------------------
+  const startBuild = useCallback(() => {
+    setRun((prev) =>
+      prev.started
+        ? prev
+        : {
+            started: true,
+            status: Object.fromEntries(BUILD_ROWS.map((r) => [r.id, "queued" as RunStatus])),
+            matched: [],
+            failedOnce: [],
+          },
+    );
+  }, []);
+
+  const tidyCount = useCallback((rowId: string) => live.current.tidyCount(rowId), []);
+
+  const parentOf = useCallback((row: VariantRow): VariantRow | null => {
+    const id = live.current.parentOf(row.id);
+    return id ? ROW_BY_ID.get(id) ?? null : null;
+  }, []);
+
+  const parentReady = useCallback(
+    (row: VariantRow, status: Record<string, RunStatus>): boolean => {
+      const parent = parentOf(row);
+      if (!parent) return true;
+      return status[parent.id] === "built" && live.current.tidyCount(parent.id) === 0;
     },
-    [finishRow, later],
+    [parentOf],
   );
 
-  const confirmMatch = useCallback(
-    (id: string) => {
-      dispatch({ type: "set", id, status: "building" });
-      later(1500, () => finishRow(id));
-    },
-    [finishRow, later],
-  );
-
-  const markReconciled = useCallback(() => setReconciled(true), []);
-  const markAttributesSeen = useCallback(() => setAttributesSeen(true), []);
-
-  const tidyUp = useCallback(() => dispatch({ type: "tidy" }), []);
-
-  // A parallel starts on its own once its parent is built and has no pink
-  // cards left. Each one is staggered so the release reads as a run.
+  // Rows start themselves: a top-level row in order, a parallel once its
+  // parent is matched and tidied, never more than two at once.
   useEffect(() => {
     if (!run.started) return;
-    let n = 0;
-    for (const row of ROWS) {
-      if (!row.parentId) continue;
-      if (run.status[row.id] !== "queued" || scheduled.current.has(row.id)) continue;
-      const parentId = row.kind === "insertParallel" ? grouping[row.id] : row.parentId;
-      if (!parentId) continue;
-      if (run.status[parentId] === "done" && (run.pinks[parentId] ?? 0) === 0) {
-        scheduled.current.add(row.id);
-        const id = row.id;
-        later(300 + n * 450, () => dispatch({ type: "set", id, status: "building" }));
-        later(300 + n * 450 + 1100, () => finishRow(id));
-        n += 1;
-      }
-    }
-  }, [run.started, run.status, run.pinks, grouping, later, finishRow]);
+    const building = BUILD_ROWS.filter((r) => run.status[r.id] === "building");
+    if (building.length >= MAX_BUILDING) return;
+    const next = BUILD_ROWS.find(
+      (r) => run.status[r.id] === "queued" && parentReady(r, run.status),
+    );
+    if (!next) return;
+    const timer = window.setTimeout(() => {
+      setRun((prev) =>
+        prev.status[next.id] === "queued" ? { ...prev, status: { ...prev.status, [next.id]: "building" } } : prev,
+      );
+    }, START_GAP_MS);
+    return () => window.clearTimeout(timer);
+  }, [run, parentReady, storeVersion]);
 
-  const parentOf = useCallback(
-    (row: VariantRow): VariantRow | null => {
-      const id = row.kind === "insertParallel" ? grouping[row.id] : row.parentId;
-      return id ? ROW_BY_ID.get(id) ?? null : null;
-    },
-    [grouping],
-  );
+  useEffect(() => {
+    if (!run.started) return;
+    const building = BUILD_ROWS.filter((r) => run.status[r.id] === "building");
+    if (building.length === 0) return;
+    const timers = building.map((row, i) =>
+      window.setTimeout(() => {
+        setRun((prev) => {
+          if (prev.status[row.id] !== "building") return prev;
+          if (row.failsOnce && !prev.failedOnce.includes(row.id)) {
+            return {
+              ...prev,
+              status: { ...prev.status, [row.id]: "failed" },
+              failedOnce: [...prev.failedOnce, row.id],
+            };
+          }
+          if (row.matchCards && !prev.matched.includes(row.id)) {
+            return { ...prev, status: { ...prev.status, [row.id]: "matching" } };
+          }
+          return { ...prev, status: { ...prev.status, [row.id]: "built" } };
+        });
+      }, BUILD_MS + i * 120),
+    );
+    return () => timers.forEach((t) => window.clearTimeout(t));
+  }, [run]);
+
+  const confirmMatch = useCallback((rowId: string) => {
+    setRun((prev) => ({
+      ...prev,
+      status: { ...prev.status, [rowId]: "building" },
+      matched: prev.matched.includes(rowId) ? prev.matched : [...prev.matched, rowId],
+    }));
+  }, []);
+
+  const retryRow = useCallback((rowId: string) => {
+    setRun((prev) => ({ ...prev, status: { ...prev.status, [rowId]: "building" } }));
+  }, []);
 
   const displayStatus = useCallback(
-    (id: string): RowStatus => {
-      const stored = run.status[id] ?? "queued";
-      const row = ROW_BY_ID.get(id);
-      if (stored !== "queued" || !row || !row.parentId) return stored;
-      const parent = parentOf(row);
-      if (!parent) return "queued";
-      const parentStatus = run.status[parent.id];
-      if (parentStatus === "needs-matching") return "held";
-      if (parentStatus === "done" && (run.pinks[parent.id] ?? 0) > 0) return "held";
-      return "queued";
+    (rowId: string): RowDisplay => {
+      const stored = run.status[rowId] ?? "queued";
+      if (stored === "built") return live.current.tidyCount(rowId) > 0 ? "tidy" : "done";
+      if (stored === "queued") {
+        const row = ROW_BY_ID.get(rowId)!;
+        return parentReady(row, run.status) ? "queued" : "held";
+      }
+      return stored;
     },
-    [run.status, run.pinks, parentOf],
+    // The store's version re-reads the live tidy counts.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [run.status, parentReady, storeVersion],
   );
 
-  const heldReason = useCallback(
-    (id: string): HeldReason | null => {
-      const row = ROW_BY_ID.get(id);
-      if (!row) return null;
-      const parent = parentOf(row);
-      if (!parent) return null;
-      if (run.status[parent.id] === "needs-matching") return { parent, why: "matching", pinks: 0 };
-      return { parent, why: "pinks", pinks: run.pinks[parent.id] ?? 0 };
-    },
-    [parentOf, run.status, run.pinks],
+  return useMemo(
+    () => ({
+      done,
+      markDone,
+      fetch: fetchState,
+      startFetch,
+      retryFetch,
+      fetchRunning,
+      fetchFailed,
+      fetchedAll,
+      run,
+      startBuild,
+      confirmMatch,
+      retryRow,
+      tidyCount,
+      displayStatus,
+    }),
+    [
+      done,
+      markDone,
+      fetchState,
+      startFetch,
+      retryFetch,
+      fetchRunning,
+      fetchFailed,
+      fetchedAll,
+      run,
+      startBuild,
+      confirmMatch,
+      retryRow,
+      tidyCount,
+      displayStatus,
+    ],
   );
-
-  const blockers = useMemo(() => {
-    const found: SetUp["blockers"] = [];
-    for (const row of ROWS) {
-      const fetched = fetchState.status[row.id];
-      if (fetched !== "fetched") {
-        found.push({
-          rowId: row.id,
-          text: fetched === "failed" ? "The BSC fetch failed for this one" : "Not fetched from BSC yet",
-          step: "fetch",
-        });
-      }
-      if (row.kind === "insertParallel" && !grouping[row.id]) {
-        found.push({
-          rowId: row.id,
-          text: "Not grouped under an insert yet",
-          step: "group-parallels",
-        });
-      }
-    }
-    return found;
-  }, [grouping, fetchState.status]);
-
-  const fetchedAll = ROWS.every((r) => fetchState.status[r.id] === "fetched");
-  const fetchTime = fetchedAll ? fetchState.passAt : "";
-
-  const status = (id: string) => run.status[id] ?? "queued";
-  const doneCount = ROWS.filter((r) => status(r.id) === "done").length;
-  const pinkTotal = ROWS.reduce((sum, r) => sum + (status(r.id) === "done" ? run.pinks[r.id] ?? 0 : 0), 0);
-  const parked = ROWS.filter((r) => r.parks).map((r) => r.id);
-  const matchesLeft = parked.filter((id) => status(id) === "needs-matching");
-  const baseBuilt = ROWS.filter((r) => !r.parentId);
-  const tidyReady =
-    run.started &&
-    matchesLeft.length === 0 &&
-    baseBuilt.every((r) => !["queued", "building"].includes(status(r.id)));
-  const needsYouCount = matchesLeft.length + (pinkTotal > 0 ? 1 : 0);
-  const buildFinished = run.started && doneCount === ROWS.length;
-
-  return {
-    fetch: fetchState,
-    startFetch,
-    retryFetch,
-    fetchedAll,
-    fetchTime,
-    grouping,
-    setGrouping,
-    attrs,
-    setAttr,
-    reconciled,
-    markReconciled,
-    attributesSeen,
-    markAttributesSeen,
-    run,
-    displayStatus,
-    heldReason,
-    go,
-    retry,
-    confirmMatch,
-    tidyUp,
-    blockers,
-    doneCount,
-    pinkTotal,
-    parked,
-    matchesLeft,
-    tidyReady,
-    needsYouCount,
-    buildFinished,
-  };
 }

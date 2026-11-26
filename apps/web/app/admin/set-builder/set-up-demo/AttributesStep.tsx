@@ -1,280 +1,327 @@
-import { Fragment, useEffect, useId, useState } from "react";
+import { useMemo, useState } from "react";
+import { useMutation } from "convex/react";
 import { PencilSquareIcon } from "@heroicons/react/24/outline";
-import NeonButton from "@/components/modules/NeonButton";
+import { api } from "@/convex/_generated/api";
 import { Input } from "@/components/primitives/Input";
-import {
-  ATTR_COLUMNS,
-  INSERT_PARALLELS,
-  INSERT_PARENTS,
-  ROWS,
-  ROW_BY_ID,
-  SET_TITLE,
-  rowName,
-  type AttrColumn,
-  type AttrKey,
-  type AttrValue,
-  type VariantRow,
-} from "./fixture";
-import { overrideCount, resolveAttr, type AttrOverrides } from "./state";
-import { ChoiceChip, OpensLine, Panel, Pill, StandInDialog } from "./ui";
+import SetAttributesPanel, { parallelTitlesSkipText } from "@/components/SetSelector/SetAttributesPanel";
+import { EXPECTED_FEATURES, type ExpectedFeature } from "@/convex/features/expectedFeatures";
+import { AUTOGRAPH_CHOICE_LABEL, AUTOGRAPH_FORMATS } from "@/components/SetSelector/autograph-format";
+import { StepFooter } from "./footer-host";
+import { IDS, type DemoStore, type Option, type OptionId } from "./demo-store";
+import { parallelSampleTitle } from "./sample-title";
+import type { StepProps } from "./step-types";
+import { ChoiceChip, Drawer } from "./ui";
 
 /**
- * Step 4: every variant type's attributes in one grid, before any card is
- * built. Rows are the variant types (parallels nested under their parent),
- * columns are the attributes SetAttributesPanel edits. The set row on top
- * carries down: a cell a row stores itself is filled blue and marked, a cell
- * it takes from above is quiet. A row's name opens a stand-in for the
- * per-variant Attributes panel (SetAttributesPanel reads Convex).
+ * Step 8: every insert's and parallel's attributes in one grid, before any
+ * card is built. A cell saves the moment it changes, through the same
+ * mutations the Attributes panel calls, so the grid and the panel (a row's
+ * name opens the real SetAttributesPanel in a drawer) always agree.
+ *
+ * The columns are the panel's own rows: its feature list (`EXPECTED_FEATURES`,
+ * filtered the way the panel filters it), the card prefix, "Set name in
+ * titles" and the insert's "Parallel titles skip" switch. A few rarely-set
+ * features (era, material, language…) stay in the drawer so the grid fits.
  */
 
-type Grouping = Record<string, string | null>;
-type SetAttr = (rowId: string, key: AttrKey, value: AttrValue | null) => void;
+type Column =
+  | { kind: "prefix" }
+  | { kind: "shortName" }
+  | { kind: "parallelTitles" }
+  | { kind: "autographFormat" }
+  | { kind: "feature"; feat: ExpectedFeature };
 
-const SET_ROW_ID = "set";
+/** In the panel but not in the grid: the less common ones, set from the drawer. */
+const DRAWER_ONLY = new Set([
+  "autographed", // the grid asks the one autograph question: the format
+  "era",
+  "vintage",
+  "season",
+  "isReprint",
+  "isCaseHit",
+  "countryOfOrigin",
+  "cardSize",
+  "cardMaterial",
+  "cardThickness",
+  "language",
+  "eventTournament",
+  "conventionEvent",
+]);
 
-function display(value: AttrValue, col: AttrColumn): string {
-  if (typeof value === "boolean") return value ? "Yes" : "—";
-  if (value === "" || (col.kind === "choice" && value === "None")) return "—";
-  return value;
+/** The panel's feature rows (`applicable` there), less the drawer-only ones, in the panel's order. */
+function gridColumns(): Column[] {
+  const features = EXPECTED_FEATURES.filter(
+    (f) => !f.hiddenAtLevels?.includes("set") && f.key !== "autographFormat" && f.key !== "league" && !DRAWER_ONLY.has(f.key),
+  );
+  const toggles = features.filter((f) => f.inputType === "checkbox" || f.inputType === "toggleOptions");
+  const others = features.filter((f) => f.inputType !== "checkbox" && f.inputType !== "toggleOptions");
+  return [
+    { kind: "prefix" },
+    { kind: "shortName" },
+    { kind: "parallelTitles" },
+    { kind: "autographFormat" },
+    ...toggles.map((feat) => ({ kind: "feature" as const, feat })),
+    ...others.map((feat) => ({ kind: "feature" as const, feat })),
+  ];
 }
 
-/** Rows in reading order: Base, its parallels, each insert, its grouped parallels, then any left top-level. */
-function gridRows(grouping: Grouping): Array<{ row: VariantRow; depth: 0 | 1 }> {
-  const out: Array<{ row: VariantRow; depth: 0 | 1 }> = [];
-  const base = ROWS.find((r) => r.kind === "base")!;
-  out.push({ row: base, depth: 0 });
-  ROWS.filter((r) => r.kind === "baseParallel").forEach((row) => out.push({ row, depth: 1 }));
-  for (const insert of INSERT_PARENTS) {
-    out.push({ row: insert, depth: 0 });
-    INSERT_PARALLELS.filter((r) => grouping[r.id] === insert.id).forEach((row) => out.push({ row, depth: 1 }));
+const COLUMNS = gridColumns();
+
+function headerOf(col: Column): string {
+  switch (col.kind) {
+    case "prefix":
+      return "Card prefix";
+    case "shortName":
+      return "Set name in titles";
+    case "parallelTitles":
+      return "Parallel titles";
+    case "autographFormat":
+      return "Autograph format";
+    case "feature":
+      return col.feat.label;
   }
-  INSERT_PARALLELS.filter((r) => !grouping[r.id]).forEach((row) => out.push({ row, depth: 0 }));
-  return out;
 }
 
-function pathFor(rowId: string, grouping: Grouping): string {
-  if (rowId === SET_ROW_ID) return SET_TITLE;
-  const row = ROW_BY_ID.get(rowId)!;
-  const parentId = row.kind === "insertParallel" ? grouping[rowId] : row.parentId;
-  const type = row.variantType;
-  if (row.kind === "base") return `${SET_TITLE} › ${type}`;
-  return [SET_TITLE, type, ...(parentId && row.kind === "insertParallel" ? [rowName(parentId)] : [])].join(" › ");
+interface GridRow {
+  option: Option;
+  depth: 0 | 1;
+  isSet?: boolean;
 }
 
-function AttributesDrawer({
-  rowId,
-  attrs,
-  grouping,
-  setAttr,
-  onClose,
+function gridRows(store: DemoStore): GridRow[] {
+  const rows: GridRow[] = [{ option: store.get(IDS.set)!, depth: 0, isSet: true }];
+  rows.push({ option: store.get(IDS.base)!, depth: 0 });
+  store.childrenOf("insert", IDS.parallelsType).forEach((option) => rows.push({ option, depth: 1 }));
+  for (const insert of store.childrenOf("insert", IDS.insertsType)) {
+    rows.push({ option: insert, depth: 0 });
+    store.childrenOf("parallel", insert._id).forEach((option) => rows.push({ option, depth: 1 }));
+  }
+  return rows;
+}
+
+function TextCell({
+  value,
+  label,
+  placeholder,
+  onSave,
 }: {
-  rowId: string;
-  attrs: AttrOverrides;
-  grouping: Grouping;
-  setAttr: SetAttr;
-  onClose: () => void;
+  value: string;
+  label: string;
+  placeholder?: string;
+  onSave: (next: string) => void;
 }) {
-  const titleId = useId();
-  const name = rowId === SET_ROW_ID ? SET_TITLE : rowName(rowId);
-  const isSet = rowId === SET_ROW_ID;
-
+  // `null` while the cell is untouched, so it follows the stored value.
+  const [edit, setEdit] = useState<string | null>(null);
+  const draft = edit ?? value;
+  const commit = () => {
+    if (edit !== null && edit.trim() !== value) onSave(edit.trim());
+    setEdit(null);
+  };
   return (
-    <StandInDialog
-      drawer
-      title={`${name} attributes`}
-      titleId={titleId}
-      onClose={onClose}
-      footer={
-        <NeonButton variant="primary" onClick={onClose}>
-          Done
-        </NeonButton>
-      }
-    >
-      <p className="mb-4 break-words text-sm text-ink-3">{pathFor(rowId, grouping)}</p>
-      <ul className="space-y-4">
-        {ATTR_COLUMNS.filter((col) => !(isSet && col.key === "autographFormat")).map((col) => {
-          const resolved = resolveAttr(rowId, col.key, attrs, grouping);
-          const own = resolved.source === "own";
-          const fromName =
-            typeof resolved.source === "object" ? rowName(resolved.source.from) : resolved.source === "set" && !isSet ? "the set" : null;
-          const fieldId = `${titleId}-${col.key}`;
-          return (
-            <li key={col.key} className="space-y-1.5">
-              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                <span id={fieldId} className="text-sm font-medium text-ink">
-                  {col.label}
-                </span>
-                {!isSet && (own ? (
-                  <button
-                    type="button"
-                    aria-label={`Use the inherited ${col.label}`}
-                    onClick={() => setAttr(rowId, col.key, null)}
-                    className="rounded px-1.5 py-0.5 text-xs font-medium text-neon-blue-text underline decoration-dotted hover:decoration-solid focus-outline"
-                  >
-                    Use inherited
-                  </button>
-                ) : (
-                  <span className="text-xs text-ink-3">From {fromName}</span>
-                ))}
-              </div>
-              <div role="group" aria-labelledby={fieldId} className="flex flex-wrap items-center gap-2">
-                {col.kind === "text" && (
-                  <Input
-                    bare
-                    type="text"
-                    value={String(resolved.value)}
-                    onChange={(event) => setAttr(rowId, col.key, event.target.value)}
-                    aria-label={`Value for ${col.label}`}
-                    className={`w-full px-2.5 py-1.5 text-sm ${own ? "border-neon-blue-text" : ""}`}
-                  />
-                )}
-                {col.kind === "toggle" && (
-                  <ChoiceChip
-                    pressed={resolved.value === true}
-                    label={`${col.label} on`}
-                    onClick={() => setAttr(rowId, col.key, resolved.value !== true)}
-                  >
-                    {resolved.value === true ? "On" : "Off"}
-                  </ChoiceChip>
-                )}
-                {col.kind === "choice" &&
-                  col.options?.map((option) => (
-                    <ChoiceChip
-                      key={option || "none"}
-                      pressed={resolved.value === option}
-                      label={`${col.label}: ${option || "not set"}`}
-                      onClick={() => setAttr(rowId, col.key, option)}
-                    >
-                      {option === "" ? "Not set" : option}
-                    </ChoiceChip>
-                  ))}
-              </div>
-            </li>
-          );
-        })}
-      </ul>
-    </StandInDialog>
+    <Input
+      bare
+      type="text"
+      value={draft}
+      placeholder={placeholder}
+      aria-label={label}
+      onChange={(event) => setEdit(event.target.value)}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        if (event.key === "Enter") {
+          event.preventDefault();
+          commit();
+        }
+      }}
+      className="w-full min-w-[6rem] px-2 py-1 text-sm"
+    />
   );
 }
 
-export default function AttributesStep({
-  attrs,
-  grouping,
-  setAttr,
-  onSeen,
-}: {
-  attrs: AttrOverrides;
-  grouping: Grouping;
-  setAttr: SetAttr;
-  onSeen: () => void;
-}) {
-  const [editing, setEditing] = useState<string | null>(null);
-  useEffect(onSeen, [onSeen]);
-  const rows = gridRows(grouping);
+export default function AttributesStep({ go, store }: StepProps & { store: DemoStore }) {
+  const setFeature = useMutation(api.selectorOptions.setSelectorOptionFeature);
+  const setPrefix = useMutation(api.selectorOptions.setSelectorOptionCardNumberPrefix);
+  const setShortName = useMutation(api.selectorOptions.setSelectorOptionListingShortName);
+  const setParallelTitles = useMutation(api.selectorOptions.setSelectorOptionParallelsNameThemselves);
+  const setFormat = useMutation(api.autographFormat.setAutographFormat);
+  const [editing, setEditing] = useState<OptionId | null>(null);
+  const rows = gridRows(store);
 
-  const cell = (rowId: string, col: AttrColumn) => {
-    const resolved = resolveAttr(rowId, col.key, attrs, grouping);
-    const own = resolved.source === "own";
-    const text = display(resolved.value, col);
-    return (
-      <td
-        key={col.key}
-        className={`border-b border-row-rule px-3 py-2 align-top text-sm wrap-anywhere ${
-          own ? "border-l-2 border-l-neon-blue-text bg-wash-blue font-medium text-ink" : text === "—" ? "text-ink-3" : "text-ink-2"
-        }`}
-      >
-        {text}
-        {own && <span className="sr-only"> (set on this row)</span>}
-      </td>
-    );
-  };
+  const cell = useMemo(
+    () =>
+      function Cell({ row, col }: { row: GridRow; col: Column }) {
+        const o = row.option;
+        const name = row.isSet ? "the whole set" : o.value;
+        const features = o.features ?? {};
+        const cardLevel = !row.isSet; // the set row carries no card prefix or autograph format
+        switch (col.kind) {
+          case "prefix":
+            return cardLevel ? (
+              <TextCell
+                value={o.metadata?.cardNumberPrefix ?? ""}
+                label={`Card prefix for ${name}`}
+                onSave={(v) => void setPrefix({ id: o._id, cardNumberPrefix: v })}
+              />
+            ) : null;
+          case "shortName":
+            return (
+              <TextCell
+                value={o.metadata?.listingShortName ?? ""}
+                label={`Set name in titles for ${name}`}
+                onSave={(v) => void setShortName({ id: o._id, listingShortName: v })}
+              />
+            );
+          case "parallelTitles": {
+            const parallels = store.childrenOf("parallel", o._id);
+            const insertRole = o.level === "insert" && o.parentId === IDS.insertsType;
+            const on = o.metadata?.parallelsNameThemselves === true;
+            if (!insertRole || (parallels.length === 0 && !on)) return null;
+            const first = parallels[0];
+            return (
+              <div className="space-y-1">
+                <ChoiceChip
+                  pressed={on}
+                  label={`Parallel titles skip ${o.value}`}
+                  onClick={() => void setParallelTitles({ id: o._id, on: !on })}
+                >
+                  {parallelTitlesSkipText(o.value)}
+                </ChoiceChip>
+                {on && first && (
+                  <p className="text-xs text-ink-3 wrap-anywhere">
+                    {`${first.value} cards read: ${parallelSampleTitle(store.chain(o._id), first)}`}
+                  </p>
+                )}
+              </div>
+            );
+          }
+          case "autographFormat":
+            return cardLevel ? (
+              <div role="group" aria-label={`Autograph format for ${name}`} className="flex flex-wrap gap-1">
+                {AUTOGRAPH_FORMATS.map((format) => (
+                  <ChoiceChip
+                    key={format}
+                    pressed={features.autographFormat === format}
+                    label={`Autograph format ${format} for ${name}`}
+                    onClick={() =>
+                      void setFormat({
+                        selectorOptionId: o._id,
+                        value: features.autographFormat === format ? "" : format,
+                      })
+                    }
+                  >
+                    {AUTOGRAPH_CHOICE_LABEL[format]}
+                  </ChoiceChip>
+                ))}
+              </div>
+            ) : null;
+          case "feature": {
+            const { feat } = col;
+            const value = features[feat.key] ?? "";
+            const save = (next: string) => void setFeature({ selectorOptionId: o._id, key: feat.key, value: next });
+            if (feat.inputType === "toggleOptions") {
+              const choices = (feat.options ?? []).slice(1);
+              return (
+                <div role="group" aria-label={`${feat.label} for ${name}`} className="flex flex-wrap gap-1">
+                  {choices.map((choice, i) => (
+                    <ChoiceChip
+                      key={choice}
+                      pressed={value === choice}
+                      label={`${feat.label} ${choice} for ${name}`}
+                      onClick={() => save(value === choice ? "" : choice)}
+                    >
+                      {feat.toggleLabels?.[i + 1] ?? choice}
+                    </ChoiceChip>
+                  ))}
+                </div>
+              );
+            }
+            if (feat.inputType === "checkbox") {
+              return (
+                <ChoiceChip
+                  pressed={value === "true"}
+                  label={`${feat.label} for ${name}`}
+                  onClick={() => save(value === "true" ? "" : "true")}
+                >
+                  {value === "true" ? "Yes" : "No"}
+                </ChoiceChip>
+              );
+            }
+            return (
+              <TextCell value={value} label={`${feat.label} for ${name}`} onSave={save} />
+            );
+          }
+        }
+      },
+    [setFeature, setPrefix, setShortName, setParallelTitles, setFormat, store],
+  );
+
+  const Cell = cell;
+  const buildIt = () => go.next();
 
   return (
     <div className="space-y-4">
-      <OpensLine screen="each variant's Attributes panel" />
-      <Panel
-        id="set-up-attributes-heading"
-        title="Attributes"
-        aside={<Pill tone="quiet">Blue cells are set on that row</Pill>}
+      <h2 tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus-outline">
+        Attributes
+      </h2>
+      <div
+        role="group"
+        aria-label="Attributes by insert and parallel"
+        tabIndex={0}
+        className="overflow-x-auto rounded-md border border-rule focus-outline"
       >
-        <div
-          role="group"
-          aria-label="Attributes by variant type"
-          tabIndex={0}
-          className="overflow-x-auto rounded-md border border-rule focus-outline"
-        >
-          <table className="w-full min-w-[64rem] border-separate border-spacing-0 text-left">
-            <caption className="sr-only">
-              Attributes for the set and each variant type. A row takes anything it does not set from the row above it.
-            </caption>
-            <thead className="text-xs text-ink-3">
-              <tr>
-                <th scope="col" className="sticky left-0 z-10 w-56 border-b border-rule bg-raised-deep px-3 py-2 font-medium">
-                  Variant type
+        <table className="w-full min-w-[72rem] border-separate border-spacing-0 text-left">
+          <caption className="sr-only">Attributes for the set, each insert and each parallel. A change saves as you make it.</caption>
+          <thead className="text-xs text-ink-3">
+            <tr>
+              <th scope="col" className="sticky left-0 z-10 w-36 border-b border-rule bg-raised-deep px-3 py-2 font-medium sm:w-56">
+                Name
+              </th>
+              {COLUMNS.map((col) => (
+                <th key={headerOf(col)} scope="col" className="border-b border-rule px-2 py-2 align-bottom font-medium">
+                  {headerOf(col)}
                 </th>
-                {ATTR_COLUMNS.map((col) => (
-                  <th key={col.key} scope="col" className="border-b border-rule px-3 py-2 font-medium">
-                    {col.label}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              <tr className="bg-chip">
-                <th scope="row" className="sticky left-0 z-10 border-b border-rule bg-chip px-3 py-2 text-left">
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.option._id} className={row.isSet ? "bg-chip" : "hover:bg-row-hover"}>
+                <th
+                  scope="row"
+                  className={`sticky left-0 z-10 border-b border-row-rule px-3 py-2 text-left ${row.isSet ? "bg-chip" : "bg-raised-deep"}`}
+                >
                   <button
                     type="button"
-                    aria-label={`Edit attributes for the whole set`}
-                    onClick={() => setEditing(SET_ROW_ID)}
-                    className="flex w-full items-center gap-1.5 rounded text-left text-sm font-semibold text-ink focus-outline"
+                    aria-label={`Edit attributes for ${row.isSet ? "the whole set" : row.option.value}`}
+                    onClick={() => setEditing(row.option._id)}
+                    className={`flex w-full items-start gap-1.5 rounded text-left text-sm font-medium text-ink focus-outline max-sm:min-h-11 ${
+                      row.depth === 1 ? "pl-4" : ""
+                    }`}
                   >
-                    <PencilSquareIcon aria-hidden="true" className="h-4 w-4 shrink-0 text-ink-3" />
-                    <span className="min-w-0 wrap-anywhere">Whole set (carries down)</span>
+                    <PencilSquareIcon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" />
+                    <span className="min-w-0 wrap-anywhere">{row.isSet ? "Whole set" : row.option.value}</span>
                   </button>
                 </th>
-                {ATTR_COLUMNS.map((col) => cell(SET_ROW_ID, col))}
+                {COLUMNS.map((col) => (
+                  <td key={headerOf(col)} className="border-b border-row-rule px-2 py-1.5 align-top text-sm">
+                    <Cell row={row} col={col} />
+                  </td>
+                ))}
               </tr>
-              {rows.map(({ row, depth }) => (
-                <Fragment key={row.id}>
-                  <tr className="hover:bg-row-hover">
-                    <th
-                      scope="row"
-                      className="sticky left-0 z-10 border-b border-row-rule bg-raised-deep px-3 py-2 text-left"
-                    >
-                      <button
-                        type="button"
-                        aria-label={`Edit attributes for ${row.name}`}
-                        onClick={() => setEditing(row.id)}
-                        className={`flex w-full items-start gap-1.5 rounded text-left text-sm font-medium text-ink focus-outline ${
-                          depth === 1 ? "pl-4" : ""
-                        }`}
-                      >
-                        <PencilSquareIcon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" />
-                        <span className="min-w-0 wrap-anywhere">{row.name}</span>
-                        {overrideCount(row.id, attrs) > 0 && (
-                          <span className="ml-auto shrink-0 text-xs font-normal text-neon-blue-text">
-                            {overrideCount(row.id, attrs)} set
-                          </span>
-                        )}
-                      </button>
-                    </th>
-                    {ATTR_COLUMNS.map((col) => cell(row.id, col))}
-                  </tr>
-                </Fragment>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </Panel>
+            ))}
+          </tbody>
+        </table>
+      </div>
+
       {editing && (
-        <AttributesDrawer
-          rowId={editing}
-          attrs={attrs}
-          grouping={grouping}
-          setAttr={setAttr}
+        <Drawer
+          title={`Attributes for ${editing === IDS.set ? "the whole set" : (store.get(editing)?.value ?? "this row")}`}
           onClose={() => setEditing(null)}
-        />
+        >
+          <SetAttributesPanel selectorOptionId={editing} />
+        </Drawer>
       )}
+
+      <StepFooter nextLabel="Build it" onNext={buildIt} held={editing !== null} reason="Close the attributes first." />
     </div>
   );
 }
