@@ -1,11 +1,12 @@
 import { useCallback, useRef } from "react";
 import ParallelGroupingModal from "@/components/SetSelector/ParallelGroupingModal";
 import { StepFooter } from "@/components/SetUp/footer-host";
+import { PANE_STEP_HEIGHT } from "@/components/SetUp/ui";
 import StepMessage from "./StepMessage";
 import type { SetUpStepProps } from "./step-types";
 
 /**
- * Step 7: the real Group Parallels dialog, shown inline: the same one the
+ * Step 6: the real Group Parallels dialog, shown inline: the same one the
  * blue Group Parallels button opens in the Set Builder. Next saves the
  * placements (or just goes on when there are none) and the dialog closes
  * itself; which button asked decides where that close leads.
@@ -17,7 +18,7 @@ export default function GroupStep({ facts, go }: SetUpStepProps) {
     return <StepMessage heading="Group Parallels" message="This set has no Inserts to group parallels under." go={go} />;
   }
   return (
-    <div className="h-full min-h-[30rem]">
+    <div className={PANE_STEP_HEIGHT}>
       <ParallelGroupingModal
         isOpen
         presentation="embedded"

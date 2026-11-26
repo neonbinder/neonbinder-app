@@ -16,6 +16,7 @@ import ReconciliationModal, {
   type SlCandidateGroup,
 } from "./ReconciliationModal";
 import SyncDoneNotice from "./SyncDoneNotice";
+import { usePausedPlatforms } from "@/src/hooks/usePausedPlatforms";
 import {
   blockedMessageFromErrors,
   buildUnlinkedNotices,
@@ -124,6 +125,9 @@ const GROUPED_TOGGLE_LABEL = "Show grouped";
 // collides with "Show grouped" when both notes are up.
 const LINKED_TOGGLE_LABEL = "Show linked sets";
 
+/** The Pending columns Reconcile leaves off while SportLots is paused. */
+const HIDDEN_WHILE_SL_PAUSED = ["sportlots"] as const;
+
 export default function VariantForm({
   variantTypeId,
   onDone,
@@ -154,6 +158,7 @@ export default function VariantForm({
   const ancestorChain = useQuery(api.selectorOptions.getAncestorChain, {
     id: variantTypeId,
   });
+  const pausedSites = usePausedPlatforms();
   const [loading, setLoading] = useState(false);
   // NEO-681: the first sync has run its course (a result, a refusal or a failure).
   const [settled, setSettled] = useState(false);
@@ -961,6 +966,8 @@ export default function VariantForm({
           }
           pausedSides={reconciliationData.pausedSides ?? []}
           skippedSides={skippedSidesOf(reconciliationData)}
+          // Jason, 2026-11-26: "with SL paused that column can hide right now" (temporary).
+          hiddenSources={pausedSites.has("sportlots") ? HIDDEN_WHILE_SL_PAUSED : undefined}
           checklist={
             reconciliationData.checklist
               ? {

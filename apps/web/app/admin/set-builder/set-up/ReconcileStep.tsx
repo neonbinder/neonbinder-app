@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import VariantForm from "@/components/SetSelector/VariantForm";
 import { StepFooter } from "@/components/SetUp/footer-host";
+import { PANE_STEP_HEIGHT } from "@/components/SetUp/ui";
 import StepMessage from "./StepMessage";
 import type { SetUpStepProps } from "./step-types";
 
@@ -54,7 +55,7 @@ function ReconcileBody({
 
   return (
     <div
-      className="flex h-full min-h-[30rem] flex-col"
+      className={PANE_STEP_HEIGHT}
       onClickCapture={() => {
         pressed.current = true;
         window.setTimeout(() => {

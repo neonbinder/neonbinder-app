@@ -187,6 +187,12 @@ type WalkProps = {
   restoreFocusRef?: RefObject<HTMLElement | null>;
   /** The walk is done with the screen (Save for later, Done). */
   onClose: () => void;
+  /**
+   * NEO-681 (Jason, 2026-11-26): the Set Up wizard's Build ledger skips the
+   * end-of-walk summary. When the walk ends it closes, which returns to the
+   * ledger. The Set Builder's own walk keeps its summary.
+   */
+  skipSummary?: boolean;
 };
 
 export default function TidyUpWalk(props: WalkProps) {
@@ -249,6 +255,7 @@ function WalkDialog({
   careerGapsReady = true,
   restoreFocusRef,
   onClose,
+  skipSummary = false,
 }: WalkProps) {
   const titleId = useId();
   const statusId = useId();
@@ -372,6 +379,10 @@ function WalkDialog({
   // Cards the sitting moved past that no longer need a person.
   const fixed = Math.max(0, passed.length - skipped - stillToCheck);
   const isDone = location.kind === "done";
+  // The wizard's walk ends at the ledger, not at the summary.
+  useEffect(() => {
+    if (skipSummary && isDone) onClose();
+  }, [skipSummary, isDone, onClose]);
 
   // ── moving ──────────────────────────────────────────────────────────────
   /** Leave `fromId` going forward: to the next card still to walk, or the end. */
@@ -705,6 +716,9 @@ function WalkDialog({
 
   const planned = openPassed.length + left;
   const subtitle = cardsLeftText(left);
+
+  // The host skips the summary: it is closing (the effect above), so the end screen is never drawn.
+  if (skipSummary && isDone) return null;
 
   return (
     <AnsweredProvider value={onAnswered}>

@@ -177,6 +177,8 @@ export function TidyWalkHost({
       careerGapsReady={careerGaps.ready}
       restoreFocusRef={restoreFocusRef}
       onClose={onClose}
+      // Jason, 2026-11-26: from the ledger the walk ends back at the ledger, with no summary screen.
+      skipSummary
     />
   );
 }

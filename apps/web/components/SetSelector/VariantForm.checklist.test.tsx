@@ -36,6 +36,8 @@ vi.mock("../../convex/_generated/api", () => ({
       probeSlCount: "probeSlCount",
     },
     marketplaceWaits: { forRun: "marketplaceWaits.forRun" },
+    // NEO-681: Reconcile leaves the SportLots column off while SportLots is paused.
+    marketplacePause: { getPausedPlatforms: "getPausedPlatforms" },
   },
 }));
 

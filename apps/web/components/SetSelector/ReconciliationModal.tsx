@@ -216,6 +216,7 @@ export type ReconcileChecklist = {
 /** The no-sides default, one array for the dialog's life (a fresh `[]` per
  *  render would re-run every memo keyed on it). */
 const NO_SIDES: readonly string[] = [];
+const NO_HIDDEN: readonly SourceKey[] = [];
 
 type ReconciliationModalProps = {
   isOpen: boolean;
@@ -346,6 +347,12 @@ type ReconciliationModalProps = {
    * a paused one keeps the pause sentence instead.
    */
   skippedSides?: readonly string[];
+  /**
+   * Pending columns left off the page (Jason, 2026-11-26: "with SL paused that
+   * column can hide right now"; temporary). Nothing in a hidden column is
+   * dropped; it is only not drawn. The caller decides, from the pause switch.
+   */
+  hiddenSources?: readonly SourceKey[];
   /**
    * NEO-681 — `"embedded"` shows this inline in a wizard step instead of as a
    * popup: no scrim, no Tab trap, no Escape, no focus grab or restore.
@@ -1139,6 +1146,7 @@ function ReconciliationDialog({
   checklist,
   pausedSides = NO_SIDES,
   skippedSides = NO_SIDES,
+  hiddenSources = NO_HIDDEN,
   presentation = "modal",
   showAllChecklistInitially = false,
   renderFooter,
@@ -1149,6 +1157,10 @@ function ReconciliationDialog({
   // the dialog's life (the caller decides before it opens).
   const hasChecklist = checklist !== undefined;
   const sources = hasChecklist ? SOURCES_WITH_CHECKLIST : MARKETPLACE_SOURCES;
+  const shownSources = useMemo(
+    () => sources.filter((source) => !hiddenSources.includes(source.key)),
+    [sources, hiddenSources],
+  );
   const sourceByKey = useMemo(
     () => new Map(sources.map((source) => [source.key, source])),
     [sources],
@@ -3046,9 +3058,19 @@ function ReconciliationDialog({
           onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
         >
-          <div className={`flex-1 overflow-y-auto py-4 space-y-6 ${embedded ? "" : "px-6"}`}>
+          {/* NEO-681: inline in the wizard (from md up) the Ready list and the Pending
+              columns sit side by side and each scrolls on its own, so a long Ready list
+              never carries the Pending columns off screen (the step gives this body a
+              height). Below md it is the one stacked column it always was. */}
+          <div
+            className={`flex-1 min-h-0 overflow-y-auto py-4 space-y-6 ${
+              embedded
+                ? "md:grid md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:gap-6 md:space-y-0 md:overflow-hidden"
+                : "px-6"
+            }`}
+          >
             {/* ── READY ─────────────────────────────────────────────── */}
-            <div>
+            <div className={embedded ? "md:min-h-0 md:overflow-y-auto md:px-1" : undefined}>
               <h3 className="text-sm font-medium text-ink-2 mb-1">
                 Ready ({filteredReady.length}
                 {filteredReady.length !== state.ready.length
@@ -3122,7 +3144,7 @@ function ReconciliationDialog({
             </div>
 
             {/* ── PENDING ───────────────────────────────────────────── */}
-            <div>
+            <div className={embedded ? "md:min-h-0 md:overflow-y-auto md:px-1" : undefined}>
               <h3
                 ref={pendingHeadingRef}
                 tabIndex={-1}
@@ -3156,9 +3178,9 @@ function ReconciliationDialog({
                   set" button left the item name one letter wide. */}
               <div
                 ref={pendingGridRef}
-                className={`grid ${PENDING_GRID_COLS[sources.length] ?? "grid-cols-2"} max-sm:grid-cols-1 gap-4`}
+                className={`grid ${PENDING_GRID_COLS[shownSources.length] ?? "grid-cols-2"} max-sm:grid-cols-1 gap-4`}
               >
-                {sources.map((source) => renderPendingColumn(source))}
+                {shownSources.map((source) => renderPendingColumn(source))}
               </div>
             </div>
           </div>

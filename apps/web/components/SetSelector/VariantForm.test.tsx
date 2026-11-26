@@ -56,6 +56,8 @@ vi.mock("../../convex/_generated/api", () => ({
     },
     // PR 451 (NEO-487): the panel's "Waiting on BuySportsCards…" line.
     marketplaceWaits: { forRun: "marketplaceWaits.forRun" },
+    // NEO-681: Reconcile leaves the SportLots column off while SportLots is paused.
+    marketplacePause: { getPausedPlatforms: "getPausedPlatforms" },
   },
 }));
 

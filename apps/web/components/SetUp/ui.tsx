@@ -202,3 +202,11 @@ export function Drawer({
     document.body,
   );
 }
+
+/**
+ * The height of a step whose dialog scrolls its own panes (Reconcile's Ready list beside its
+ * Pending columns, Group Parallels' two columns). From md up the step is as tall as the screen
+ * leaves room for under the app's header and the wizard's own chrome, so each pane scrolls on
+ * its own and the footer stays in view; below md the page scrolls as one.
+ */
+export const PANE_STEP_HEIGHT = "flex min-h-[30rem] flex-col md:h-[max(30rem,calc(100dvh-24rem))]";

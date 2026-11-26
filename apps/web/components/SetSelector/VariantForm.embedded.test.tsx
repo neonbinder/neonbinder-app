@@ -39,6 +39,8 @@ vi.mock("../../convex/_generated/api", () => ({
       probeSlCount: "probeSlCount",
     },
     marketplaceWaits: { forRun: "marketplaceWaits.forRun" },
+    // NEO-681: Reconcile leaves the SportLots column off while SportLots is paused.
+    marketplacePause: { getPausedPlatforms: "getPausedPlatforms" },
   },
 }));
 
@@ -46,6 +48,7 @@ const mockFetchRawOptions = vi.fn();
 const mockStore = vi.fn();
 let variantTypeTitle = "Insert";
 let savedRows: unknown[] | undefined = [];
+let pausedSites: string[] = [];
 
 vi.mock("convex/react", () => ({
   useConvex: () => ({ query: vi.fn().mockResolvedValue({ status: "noBase" }), action: vi.fn() }),
@@ -68,6 +71,7 @@ vi.mock("convex/react", () => ({
       return { slPlatformValues: [], bscPlatformValues: [] };
     }
     if (ref === "getBrandSlHolders") return { rows: [], truncated: false };
+    if (ref === "getPausedPlatforms") return pausedSites;
     return undefined;
   },
 }));
@@ -129,6 +133,7 @@ beforeEach(() => {
   mockStore.mockResolvedValue({ success: true, unlinked: [] });
   variantTypeTitle = "Insert";
   savedRows = [];
+  pausedSites = [];
 });
 
 
@@ -161,6 +166,29 @@ describe("VariantForm presentation", () => {
     await act(async () => {});
     await screen.findByRole("heading", { name: /^Reconcile / });
     expect(screen.getByRole("heading", { name: "Syncing Inserts" })).toBeTruthy();
+  });
+
+  it("leaves the SportLots Pending column off Reconcile while SportLots is paused, in both presentations (Jason, 2026-11-26)", async () => {
+    mockFetchRawOptions.mockResolvedValue(
+      fetchResult({ sections: [section("FUTURE STARS")], skippedSides: ["bsc", "sportlots"] }),
+    );
+    const sportsLotsColumn = () => screen.queryByRole("heading", { name: /^SportLots/i });
+    for (const presentation of ["embedded", undefined] as const) {
+      pausedSites = [];
+      const open = render(<VariantForm variantTypeId={VARIANT_TYPE_ID} onDone={vi.fn()} presentation={presentation} />);
+      await act(async () => {});
+      await screen.findByRole("heading", { name: /^Reconcile / });
+      expect(sportsLotsColumn()).toBeTruthy();
+      open.unmount();
+
+      pausedSites = ["sportlots"];
+      const paused = render(<VariantForm variantTypeId={VARIANT_TYPE_ID} onDone={vi.fn()} presentation={presentation} />);
+      await act(async () => {});
+      await screen.findByRole("heading", { name: /^Reconcile / });
+      expect(sportsLotsColumn()).toBeNull();
+      expect(screen.getByRole("heading", { name: /^BSC/i })).toBeTruthy();
+      paused.unmount();
+    }
   });
 
   it("embedded: a failed sync keeps Retry and drops Cancel; the Set Builder has both", async () => {

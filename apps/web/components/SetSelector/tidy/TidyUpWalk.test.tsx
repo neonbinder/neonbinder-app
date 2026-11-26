@@ -221,6 +221,7 @@ function mount(
     careerGaps?: ReadonlyMap<string, readonly { playerId: string; teamId: string }[]>;
     careerGapsReady?: boolean;
     sportId?: string;
+    skipSummary?: boolean;
   } = {},
 ) {
   const onClose = opts.onClose ?? vi.fn();
@@ -237,6 +238,7 @@ function mount(
         {...(o.careerGaps ? { careerGaps: o.careerGaps } : {})}
         {...(o.careerGapsReady !== undefined ? { careerGapsReady: o.careerGapsReady } : {})}
         {...(opts.setNoTeam !== undefined ? { setNoTeam: opts.setNoTeam } : {})}
+        {...(opts.skipSummary ? { skipSummary: true } : {})}
       />
     </MemoryRouter>
   );
@@ -985,6 +987,25 @@ describe("the end screen", () => {
   it("is all clear with nothing skipped and nothing waiting", async () => {
     mount([], { search: "?tidy=done" });
     expect(await screen.findByText("All tidy. Nothing on this checklist needs you.")).toBeTruthy();
+  });
+
+  it("closes at the end of the walk, with no summary screen, when the host skips it (the Set Up wizard)", async () => {
+    const { onClose } = mount([pink("a", "1")], { skipSummary: true });
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/cards? still to check|fixed|skipped|All tidy/)).toBeNull();
+  });
+
+  it("closes at once when the walk has nothing to walk, with the summary skipped", async () => {
+    const { onClose } = mount([], { search: "?tidy=done", skipSummary: true });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("keeps its summary by default (the Set Builder's own walk)", async () => {
+    const { onClose } = mount([], { search: "?tidy=done" });
+    await screen.findByText("All tidy. Nothing on this checklist needs you.");
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("Done and Enter both close the walk", async () => {

@@ -5,6 +5,7 @@ import ReconciliationModal, {
 } from "@/components/SetSelector/ReconciliationModal";
 import type { PlatformItem } from "@/components/SetSelector/reconciliation-sources";
 import { StepFooter } from "./footer-host";
+import { PANE_STEP_HEIGHT } from "@/components/SetUp/ui";
 import { INSERT_SIDE_ROWS, MANUFACTURER, PARALLEL_SIDE_ROWS, SET_NAME, type VariantRow } from "./fixture";
 import type { StepProps } from "./step-types";
 
@@ -57,7 +58,7 @@ export default function ReconcileStep({ which, go }: StepProps & { which: "inser
     go.next();
   }, [go]);
   return (
-    <div className="h-full min-h-[30rem]">
+    <div className={PANE_STEP_HEIGHT}>
       <ReconciliationModal
         isOpen
         presentation="embedded"

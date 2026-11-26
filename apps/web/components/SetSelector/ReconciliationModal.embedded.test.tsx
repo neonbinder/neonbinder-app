@@ -116,6 +116,60 @@ describe("ReconciliationModal — heading and layout", () => {
     expect(dialog.innerHTML).toContain("border-t border-rule-strong");
   });
 
+  test("embedded, the Ready list and the Pending columns are two panes that scroll on their own from md up", () => {
+    renderEmbedded(hostFooter);
+    const ready = screen.getByRole("heading", { name: /^Ready/ }).parentElement!;
+    const pending = screen.getByRole("heading", { name: /^Pending/ }).parentElement!;
+    for (const pane of [ready, pending]) {
+      expect(pane.className).toContain("md:overflow-y-auto");
+      expect(pane.className).toContain("md:min-h-0");
+    }
+    expect(ready.parentElement).toBe(pending.parentElement);
+    expect(ready.parentElement!.className).toContain("md:grid-cols-");
+    expect(ready.parentElement!.className).toContain("md:overflow-hidden");
+  });
+
+  test("as a popup it keeps the one stacked, scrolling body", () => {
+    render(
+      <Theme>
+        <ReconciliationModal
+          isOpen
+          onClose={vi.fn()}
+          onConfirm={vi.fn()}
+          level="insert"
+          initialData={{ autoMatched: [], unmatchedBsc: [BSC_S1], unmatchedSl: [SL_COMBINED], slCandidates: [] }}
+        />
+      </Theme>,
+    );
+    const body = screen.getByRole("heading", { name: /^Ready/ }).parentElement!.parentElement!;
+    expect(body.className).toContain("overflow-y-auto");
+    expect(body.className).not.toContain("md:grid-cols-");
+    expect(screen.getByRole("heading", { name: /^Ready/ }).parentElement!.className).not.toContain("md:overflow-y-auto");
+  });
+
+  test("leaves a hidden source's Pending column off the page, and keeps the others", () => {
+    const renderWith = (hiddenSources?: readonly ("sportlots" | "bsc" | "checklist")[]) =>
+      render(
+        <Theme>
+          <ReconciliationModal
+            isOpen
+            onClose={vi.fn()}
+            onConfirm={vi.fn()}
+            level="insert"
+            initialData={{ autoMatched: [], unmatchedBsc: [BSC_S1], unmatchedSl: [], slCandidates: [] }}
+            presentation="embedded"
+            hiddenSources={hiddenSources}
+          />
+        </Theme>,
+      );
+    const open = renderWith();
+    expect(screen.getByRole("textbox", { name: /SportLots/i })).toBeTruthy();
+    open.unmount();
+    renderWith(["sportlots"]);
+    expect(screen.queryByRole("textbox", { name: /SportLots/i })).toBeNull();
+    expect(screen.getByText(BSC_S1.value)).toBeTruthy();
+  });
+
   test("a chip's remove button is 24px on a pointer and 44px on a phone, and keeps its name", () => {
     renderEmbedded(hostFooter);
     promotePair();
