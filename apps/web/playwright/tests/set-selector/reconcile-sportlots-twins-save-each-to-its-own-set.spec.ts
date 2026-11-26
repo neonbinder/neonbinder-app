@@ -26,7 +26,7 @@ function reconcile(page: Page) {
     ready: (n: string) => dialog.getByRole("heading", { name: new RegExp(`^Ready \\(${n} of [0-9]+\\)`) }),
     bsc: (n: string) => dialog.getByText(new RegExp(`BSC \\(${n} of [0-9]+\\)`)),
     ownSet: (id: string) => dialog.getByRole("button", { name: `Make its own set: ${TWIN} (#${id})` }),
-    save: dialog.getByRole("button", { name: /^Save [0-9]+ sets/ }),
+    save: dialog.getByRole("button", { name: /^Save [0-9]+ sets?\b/ }),
   };
 }
 

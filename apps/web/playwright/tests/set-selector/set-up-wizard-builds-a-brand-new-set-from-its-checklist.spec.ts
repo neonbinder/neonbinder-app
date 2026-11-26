@@ -4,9 +4,10 @@
 // every step: Checklist (the set's official checklist, pasted here), Fetch from marketplaces (a set
 // with no marketplace id has nothing to ask), Map Base (the checklist's BASE CARDS section
 // preselected as the Base), the two Reconcile steps and Group Parallels skipped (the set has no
-// Insert or Parallel type), Inserts and parallels (the review: Base reads its section and its
-// count), Attributes, then "Build it". The Build step's ledger runs the Base's build in this tab
-// and reaches "Built 1 of 1 · Base: Built 2 cards"; Done returns to the Set Builder opened on the
+// Insert or Parallel type), Attributes (Total Cards offered from the checklist's count; an empty
+// "Set name in titles" fills its placeholder in as text on focus, and leaving it untouched saves
+// nothing), then "Build it", which opens the Build step at once. The Build step's ledger runs the
+// Base's build in this tab and reaches "Built 1 of 1 · Base: Built 2 cards"; Done returns to the Set Builder opened on the
 // set's own row (its drill path), where the two cards are on the Base and the row has no door any
 // more (a run whose every job is built has nothing to continue, and the set is no longer new).
 //
@@ -128,26 +129,35 @@ test(
     await expectAccessible(page, { label: "Set Up wizard: Map Base" });
     await next("Confirm Base Set").click();
 
-    // ══ 4-5, 7 skipped: no Insert or Parallel type, so Next lands on the review ══
-    await expect(stepHeading("Inserts and parallels")).toBeVisible();
-    // The Base row reads the section it links and its count (the table from tablet up, a card on a phone).
-    const baseRow = page
-      .getByRole("row")
-      .filter({ has: page.getByRole("rowheader", { name: "Base", exact: true }) })
-      .or(page.getByRole("list", { name: "Inserts and parallels" }).getByRole("listitem"));
-    await expect(baseRow.filter({ visible: true })).toContainText("BASE CARDS");
-    await expect(baseRow.filter({ visible: true })).toContainText("2");
-    await expectAccessible(page, { label: "Set Up wizard: Inserts and parallels" });
-    await expect(stepHeading("Inserts and parallels")).toBeFocused();
-    await page.keyboard.press("Enter");
-
-    // ══ 8. ATTRIBUTES ══
-    await expect(stepHeading("Attributes")).toBeVisible();
+    // ══ 4-6 skipped: no Insert or Parallel type, so Confirm lands on Attributes ══
+    const attributes = stepHeading("Attributes");
+    await expect(attributes).toBeVisible();
+    await expect(attributes).toBeFocused();
+    // Total Cards is offered from the checklist's count: the Base's two cards, and the whole set reads the Base's.
+    await expect(page.getByRole("textbox", { name: "Total Cards for Base", exact: true })).toHaveAttribute(
+      "placeholder",
+      String(CARDS.length),
+    );
+    await expect(page.getByRole("textbox", { name: "Total Cards for the whole set", exact: true })).toHaveAttribute(
+      "placeholder",
+      String(CARDS.length),
+    );
+    // An empty "Set name in titles" fills its suggestion in as editable text on focus; left untouched it
+    // is a suggestion, not a save, so leaving the cell empties it again.
+    const titlesName = page.getByRole("textbox", { name: "Set name in titles for the whole set", exact: true });
+    // The suggestion is the set's title description: its year, brand and name.
+    const suggestion = `${target.year} ${target.manufacturer} ${SET}`;
+    await expect(titlesName).toHaveValue("");
+    await expect(titlesName).toHaveAttribute("placeholder", suggestion);
+    await titlesName.focus();
+    await expect(titlesName).toHaveValue(suggestion);
+    await attributes.click();
+    await expect(titlesName).toHaveValue("");
     await expect(next("Build it")).not.toHaveAttribute("aria-disabled", "true");
     await expectAccessible(page, { label: "Set Up wizard: Attributes" });
     await next("Build it").click();
 
-    // ══ 9. BUILD: the ledger runs the Base in this tab ══
+    // ══ 8. BUILD: Build it opens the step at once, and its ledger runs the Base in this tab ══
     await expect(stepHeading("Build")).toBeVisible();
     const results = page.getByRole("list", { name: "Build results" });
     await expect(results.getByRole("listitem").filter({ hasText: /^Base: / })).toHaveText("Base: Built 2 cards");

@@ -21,8 +21,20 @@ headings are h2; the shell focuses each on open, so `heading.toBeFocused()` then
 `/^Nothing to fetch$/` (an sr-only status repeats it). Build ledger: list "Build results",
 row text "Base: Built 2 cards"; then footer "Done". Rail = navigation "Set up steps", link names
 carry ", not done"/", done"/", skipped" with a space before the comma; on a phone it is behind the
-button "<Step> · N of 9". Production Set Builder auto-opens dialog "Select Base Set" when you click
+button "<Step> · N of 8" (8 steps since the Inserts and parallels review went; Confirm Base Set on a
+Base-only set lands on Attributes). Production Set Builder auto-opens dialog "Select Base Set" when you click
 an unmapped Base that has a checklist section: Cancel it before deleting cards.
+
+**Attributes handles:** textboxes "Total Cards for Base" / "Total Cards for the whole set" carry the
+checklist count as placeholder; "Set name in titles for the whole set" has placeholder
+"<year> <brand> <set>" and focus fills it in as the value (leaving untouched saves nothing, value
+back to ""). Lint refuses `getAttribute` (prefer-web-first): compute the expected string instead.
+
+**Reconcile, shared:** the save reads "Save 1 set" at one (branch plural): regexes need `sets?`.
+While SportLots is paused its Pending column is not drawn (no label, search, "wasn't asked").
+
+**Never `--project both` while Jason has hand-built data on the deployment:** it re-seeds before
+mobile. Run `--project desktop`, then `--project mobile` (re-runnable specs only).
 
 **Return path:** Done and "Back to the Set Builder" open the set's own drill path
 (`/admin/set-builder?sport=…&set=…`): assert `toHaveURL(/\/admin\/set-builder\?.*set=/)` and the

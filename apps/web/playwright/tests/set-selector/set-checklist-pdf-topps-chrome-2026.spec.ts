@@ -263,7 +263,7 @@ test(
       await expect(exposeOwnSet).toHaveCount(0);
       await expect(reconcile.getByRole("textbox", { name: `NeonBinder set name for ${EXPOSE}`, exact: true })).toHaveValue(EXPOSE);
       await expectAccessible(page, { within: reconcile, label: "Reconcile Inserts with the checklist section made its own set" });
-      await reconcile.getByRole("button", { name: /^Save [0-9]+ sets$/ }).click();
+      await reconcile.getByRole("button", { name: /^Save [0-9]+ sets?$/ }).click();
       // The save went through: the dialog closes and the set is a row of the Inserts column.
       await expect(reconcile).toBeHidden();
       await expect(columnHeading(page, "Inserts")).toBeVisible();

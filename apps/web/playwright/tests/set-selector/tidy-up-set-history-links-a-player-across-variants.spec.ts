@@ -249,7 +249,7 @@ async function fetchInsert(
       if (await makeOwn.isVisible()) await makeOwn.click();
       await expect(insertSet).toBeVisible();
     }
-    await dialog.getByRole("button", { name: /^Save [0-9]+ sets/ }).click();
+    await dialog.getByRole("button", { name: /^Save [0-9]+ sets?\b/ }).click();
     await expect(dialog).toBeHidden();
     // Saving leaves the columns at the offset the dialog opened from: re-drill.
     await drillToSet(page, env, target);

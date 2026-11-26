@@ -114,7 +114,7 @@ test(
     await expect(checklistHeading).toBeVisible();
     // On a phone the step list is behind a disclosure naming the step.
     if (isMobile) {
-      const steps = page.getByRole("button", { name: "Checklist · 1 of 9", exact: true });
+      const steps = page.getByRole("button", { name: "Checklist · 1 of 8", exact: true });
       await steps.click();
       await expect(steps).toHaveAttribute("aria-expanded", "true");
     }

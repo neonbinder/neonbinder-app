@@ -367,7 +367,7 @@ test(
     const reconcile = page.getByRole("dialog", { name: "Reconcile Inserts" });
     const pairing = page.getByRole("dialog", { name: /Match Cards/ });
     const confirmMatches = page.getByRole("button", { name: "Confirm card matches", disabled: false });
-    const saveSets = reconcile.getByRole("button", { name: /^Save [0-9]+ sets$/ });
+    const saveSets = reconcile.getByRole("button", { name: /^Save [0-9]+ sets?$/ });
 
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
