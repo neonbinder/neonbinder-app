@@ -32,3 +32,4 @@ Typecheck, lint, worktree, node/shell and macOS tooling gotchas that make gates 
 - [macOS sed -i needs an empty suffix](macos-sed-i-needs-an-empty-suffix.md) — BSD sed eats the script as a suffix; use perl or python, check git status for strays
 - [Dropping a schema field strands its read guards](reference_dropping_a_schema_field_strands_its_read_guards.md) — tsc flags only Doc-typed `!e.legacy` guards; twin types, helpers and tests keep it: grep repo-wide
 - [Per-row hook counts: report-up probes](reference_per_row_hook_counts_use_report_up_probes.md) — null probe per row reports a Map up; pure derive fn; zsh needs array not $FILES string
+- [Commit with a temp index](shared-worktree-commit-with-temp-index.md) — take only your hunks when another builder has staged/edited the same files
