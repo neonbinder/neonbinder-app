@@ -31,7 +31,7 @@ import {
   storeCachedAnswer,
   type CacheTarget,
 } from "./lib/fetchCacheSeam";
-import { armIdleCheck } from "./marketplaceFetchCache";
+import { armIdleCheck, MAX_HEADERS_PER_SET } from "./marketplaceFetchCache";
 
 const modules = (
   import.meta as unknown as {
@@ -372,6 +372,66 @@ describe("begin and the generation rules", () => {
     expect(
       await t.mutation(internal.marketplaceFetchCache.declareLine, { ...beginArgs(set), label: "x" }),
     ).toBeNull();
+  });
+});
+
+describe("a set keeps a bounded number of headers", () => {
+  /** The set's headers, direct inserts (a thousand mutations would be the slow way to the same state). */
+  async function fillHeaders(t: T, setId: SetId, count: number) {
+    await t.run(async (ctx) => {
+      for (let i = 0; i < count; i++) {
+        await ctx.db.insert("marketplaceFetchCache", {
+          setId,
+          side: "bsc",
+          kind: "checklist",
+          requestKey: `{"filler":${i}}`,
+          domain: "deployment",
+          status: "waiting",
+          generation: 0,
+          createdByUserId: ADMIN.subject,
+        });
+      }
+    });
+  }
+
+  test("begin past the cap answers no_run, writes nothing and logs; an existing header still begins", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedSet(t);
+    await fillHeaders(t, set, MAX_HEADERS_PER_SET);
+    const warn = vi.spyOn(console, "warn");
+
+    expect(await begin(t, set, '{"request":"new"}')).toEqual({ ok: false, reason: "no_run" });
+    expect(await countRows(t, "marketplaceFetchCache")).toBe(MAX_HEADERS_PER_SET);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining("begin"));
+
+    // A header the set already holds is taken over as ever.
+    const held = await begin(t, set, '{"filler":7}');
+    expect(held.ok).toBe(true);
+    expect(await countRows(t, "marketplaceFetchCache")).toBe(MAX_HEADERS_PER_SET);
+  });
+
+  test("one under the cap still begins; another set is not counted", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedSet(t);
+    const other = await seedSet(t);
+    await fillHeaders(t, set, MAX_HEADERS_PER_SET - 1);
+    await fillHeaders(t, other.set, 5);
+    expect((await begin(t, set, '{"request":"last"}')).ok).toBe(true);
+    expect(await begin(t, set, '{"request":"over"}')).toEqual({ ok: false, reason: "no_run" });
+    expect((await begin(t, other.set, '{"request":"fine"}')).ok).toBe(true);
+  });
+
+  test("declareLine past the cap declares nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedSet(t);
+    await fillHeaders(t, set, MAX_HEADERS_PER_SET);
+    expect(
+      await t.mutation(internal.marketplaceFetchCache.declareLine, {
+        ...beginArgs(set, '{"request":"new"}'),
+        label: "x",
+      }),
+    ).toBeNull();
+    expect(await countRows(t, "marketplaceFetchCache")).toBe(MAX_HEADERS_PER_SET);
   });
 });
 

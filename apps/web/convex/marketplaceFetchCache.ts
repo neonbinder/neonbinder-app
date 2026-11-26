@@ -73,6 +73,32 @@ type Header = Doc<"marketplaceFetchCache">;
 /** Most headers `statusForSet` returns (a set has a few dozen lines). */
 const MAX_STATUS_LINES = 500;
 
+/**
+ * Most headers one set keeps. A set has a few dozen lines (`MAX_FETCH_LINES`
+ * per `fetchOptions` call) and the key carries a per-user domain on the fake, so
+ * without a bound repeated calls grow the table. Past it a request is fetched
+ * live and nothing is written (the same answer as no run).
+ */
+export const MAX_HEADERS_PER_SET = 2_000;
+
+/** Whether the set can take one more header; logs when it cannot. */
+async function setHasRoomForHeader(
+  ctx: Pick<QueryCtx, "db">,
+  setId: Id<"selectorOptions">,
+  operation: string,
+): Promise<boolean> {
+  const held = await ctx.db
+    .query("marketplaceFetchCache")
+    .withIndex("by_set_side_key", (q) => q.eq("setId", setId))
+    .take(MAX_HEADERS_PER_SET);
+  if (held.length < MAX_HEADERS_PER_SET) return true;
+  console.warn(
+    `[marketplaceFetchCache] ${operation}: set holds ${MAX_HEADERS_PER_SET} headers, ` +
+      `the most it keeps; fetching live, writing nothing`,
+  );
+  return false;
+}
+
 /** Why `begin` did not hand out a write. */
 export const beginRefusalValidator = v.union(
   v.literal("no_run"), // no live run on that set: behave as before, write nothing
@@ -282,6 +308,7 @@ export const declareLine = internalMutation({
       if (Object.keys(display).length > 0) await ctx.db.patch(existing._id, display);
       return existing._id;
     }
+    if (!(await setHasRoomForHeader(ctx, args.setId, "declareLine"))) return null;
     return await ctx.db.insert("marketplaceFetchCache", {
       setId: args.setId,
       side: args.side,
@@ -301,6 +328,7 @@ export const declareLine = internalMutation({
  * Creates the header when the request was never declared. Refused with
  * `no_run`, `ok_exists` (read it), `in_flight` (a fresh attempt owns it) or
  * `over_cap` (answered, too big to keep: fetch live, write nothing);
+ * a new header past `MAX_HEADERS_PER_SET` answers `no_run` (fetch live, write nothing);
  * a `waiting`, `failed` or stale `fetching` header is taken over.
  */
 export const begin = internalMutation({
@@ -335,6 +363,9 @@ export const begin = internalMutation({
     };
     const existing = await headerForKey(ctx, args);
     if (!existing) {
+      if (!(await setHasRoomForHeader(ctx, args.setId, "begin"))) {
+        return { ok: false as const, reason: "no_run" as const };
+      }
       const cacheId = await ctx.db.insert("marketplaceFetchCache", {
         setId: args.setId,
         side: args.side,

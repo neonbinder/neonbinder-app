@@ -404,6 +404,18 @@ describe("fetchLine", () => {
     expect(wire.checklist).toHaveLength(0);
   });
 
+  test("a BSC line declared under another call domain is refused and its header is left alone", async () => {
+    const { t, set, anime } = await declared();
+    await t.run(async (ctx) => ctx.db.patch(anime.cacheId, { domain: "another-users-namespace" }));
+
+    await expect(fetchLine(t, set, anime.cacheId)).rejects.toThrow(/not part of this set/);
+
+    expect(wire.checklist).toHaveLength(0);
+    const header = await t.run(async (ctx) => ctx.db.get(anime.cacheId));
+    expect(header).toMatchObject({ status: "waiting", domain: "another-users-namespace" });
+    expect(header?.failureKind).toBeUndefined();
+  });
+
   test("refuses a signed-in member", async () => {
     const { t, set, anime } = await declared();
 

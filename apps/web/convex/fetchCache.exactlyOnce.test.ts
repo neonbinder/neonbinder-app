@@ -253,6 +253,39 @@ describe("options against checklist", () => {
   });
 });
 
+describe("NEO-239 stays ahead of the options cache", () => {
+  test("a kept list is not replayed to a call that names a level it sent no id for", async () => {
+    const t = convexTest(schema, modules);
+    const set = await seedSetWithRun(t);
+    const ask = (parentFilters: { sport?: string; year?: string }) =>
+      t.withIdentity(ADMIN).action(api.adapters.buysportscards.fetchBscSelectorOptions, {
+        level: "insert",
+        parentFilters,
+        platformFilters: { sport: ["baseball"] },
+        cacheSetId: set,
+      });
+
+    const kept = await ask({ sport: "Baseball" });
+    expect(kept.success).toBe(true);
+    expect(wire.filters).toHaveLength(1);
+    expect(await cacheHeaders(t)).toMatchObject([{ kind: "options", status: "ok" }]);
+
+    // Same level, same ids, so the same cache key: but this call names a year
+    // it sent no id for, which the live path refuses as unscoped.
+    const refused = await ask({ sport: "Baseball", year: "2024" });
+
+    expect(refused).toEqual({
+      success: false,
+      options: [],
+      message:
+        "BuySportsCards was not queried: this path has no BuySportsCards ids to " +
+        "scope the request with.",
+    });
+    expect(wire.filters).toHaveLength(1);
+    expect(await cacheHeaders(t)).toHaveLength(1);
+  });
+});
+
 describe("a fan-out that fails part way", () => {
   test("the combo that answered is kept: Retry asks only the one that failed", async () => {
     const t = convexTest(schema, modules);

@@ -333,11 +333,17 @@ export const fetchLine = action({
   args: { setId: v.id("selectorOptions"), cacheId: v.id("marketplaceFetchCache") },
   returns: v.object({ status: fetchCacheStatusValidator }),
   handler: async (ctx, args): Promise<{ status: FetchCacheStatus }> => {
-    await requireAdmin(ctx);
+    const userId = await requireAdmin(ctx);
     const header: LineHeader | null = await ctx.runQuery(internal.marketplaceFetchCache.headerById, {
       cacheId: args.cacheId,
     });
     if (!header || header.setId !== args.setId || header.kind !== "checklist") {
+      throw new ConvexError("That line is not part of this set.");
+    }
+    // A BSC line belongs to the call domain it was declared under (a fake
+    // user's own namespace; the deployment's on the real BSC). Another domain's
+    // caller would fetch under its own key and then mark this header failed.
+    if (header.side === "bsc" && header.domain !== bscDomainOf(userId)) {
       throw new ConvexError("That line is not part of this set.");
     }
     if (header.status === "ok" || header.status === "fetching") {

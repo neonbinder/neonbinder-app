@@ -1516,7 +1516,12 @@ export const sweepStaleCandidates = internalMutation({
         .query("setUpJobs")
         .withIndex("by_candidate_batch", (q) => q.eq("candidateBatchId", batchId))
         .first();
-      if (parked) continue;
+      if (parked) {
+        // A jumped batch costs two reads, so it spends the scan budget too: a
+        // run of parked batches cannot keep one invocation looping.
+        scanned++;
+        continue;
+      }
       const rows = await ctx.db
         .query("checklistCandidates")
         .withIndex("by_batch", (q) => q.eq("batchId", batchId))

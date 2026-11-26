@@ -12,7 +12,17 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
-import { LEASE_MS, MAX_BUILDING_JOBS } from "./setUp";
+import {
+  BAD_PARKED_REPORT,
+  enqueueLeaves,
+  LEASE_MS,
+  MAX_BATCH_ID_CHARS,
+  MAX_BUILDING_JOBS,
+  MAX_JOB_ROWS,
+  MAX_JOBS_PER_RUN,
+  MAX_PARKED_SOURCES,
+  TOO_MANY_JOBS,
+} from "./setUp";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -166,6 +176,13 @@ describe("a stale attempt's report", () => {
     const second = await claim(t, id);
     if (!second.claimed) throw new Error("not claimed");
     expect(second.attempt).toBe(2);
+    await t.mutation(internal.checklistCandidates.startCandidateBatch, {
+      selectorOptionId: rows.find((r) => r.jobId === id)!.leafId,
+      batchId: "b2",
+      userId: ADMIN.subject,
+      candidates: [{ cardNumber: "1", cardName: "Card 1", platformData: { bsc: { ref: "b2-0" } }, bucket: "matched" as const }],
+      readyImmediately: true,
+    });
     await asAdmin(t).mutation(api.setUp.report, {
       jobId: id,
       attempt: second.attempt,
@@ -288,4 +305,268 @@ describe("the ledger after the last job is built", () => {
       (await asAdmin(t).query(api.marketplaceFetchCache.statusForSet, { setId: w.set })).lines,
     ).toEqual([]);
   });
+});
+
+
+// ---------------------------------------------------------------------------
+// The job total is bounded, and "has a job" is asked per leaf
+// ---------------------------------------------------------------------------
+
+describe("go and the run's job cap", () => {
+  const jobRows = (t: T) => t.run(async (ctx) => ctx.db.query("setUpJobs").collect());
+  const scheduled = (t: T) =>
+    t.run(async (ctx) => (await ctx.db.system.query("_scheduled_functions").collect()).length);
+
+  /** The set's run, as `go` makes it, with no jobs yet. */
+  async function bareRun(t: T) {
+    const w = await seedWorld(t);
+    const runId = await t.run(async (ctx) =>
+      ctx.db.insert("setUpRuns", {
+        setId: w.set,
+        startedByUserId: ADMIN.subject,
+        startedAt: Date.now(),
+        lastActivityAt: Date.now(),
+      }),
+    );
+    return { w, runId };
+  }
+  const enqueue = (t: T, runId: Id<"setUpRuns">, cap: number) =>
+    t.run(async (ctx) => {
+      const run = (await ctx.db.get(runId))!;
+      const { created, hasMore, capped } = await enqueueLeaves(ctx, run, Date.now(), cap);
+      return { created, hasMore, capped };
+    });
+
+  test("a leaf with a job is found by its own index, however many jobs the run holds: a lowered cap makes no duplicates", async () => {
+    const t = convexTest(schema, modules);
+    const { rows } = await started(t); // six leaves, six jobs
+    expect(rows).toHaveLength(6);
+    const runId = (await jobRows(t))[0].runId;
+
+    // Under the old read (the run's first `cap` jobs) three of the six looked
+    // missing and every page made them again.
+    const again = await enqueue(t, runId, 3);
+
+    expect(again).toEqual({ created: 0, hasMore: false, capped: false });
+    const leaves = (await jobRows(t)).map((j) => j.leafId);
+    expect(leaves).toHaveLength(6);
+    expect(new Set(leaves).size).toBe(6);
+  });
+
+  test("a run stops at the cap: the walk ends, nothing is scheduled, no leaf has two jobs", async () => {
+    const t = convexTest(schema, modules);
+    const { runId } = await bareRun(t);
+
+    const first = await enqueue(t, runId, 4);
+    expect(first).toEqual({ created: 4, hasMore: false, capped: true });
+    // The continuation of a capped run is the same call: it ends where it began.
+    const next = await enqueue(t, runId, 4);
+    expect(next).toEqual({ created: 0, hasMore: false, capped: true });
+
+    const leaves = (await jobRows(t)).map((j) => j.leafId);
+    expect(leaves).toHaveLength(4);
+    expect(new Set(leaves).size).toBe(4);
+    expect(await scheduled(t)).toBe(0);
+  });
+
+  test("a job in another run does not hide a leaf from this run", async () => {
+    const t = convexTest(schema, modules);
+    const { w, runId } = await bareRun(t);
+    const otherRun = await t.run(async (ctx) =>
+      ctx.db.insert("setUpRuns", {
+        setId: w.aces,
+        startedByUserId: ADMIN.subject,
+        startedAt: 1,
+        lastActivityAt: 1,
+      }),
+    );
+    await t.run(async (ctx) =>
+      ctx.db.insert("setUpJobs", {
+        runId: otherRun,
+        setId: w.aces,
+        leafId: w.base,
+        kind: "checklist",
+        status: "queued",
+        attempts: 0,
+        updatedAt: 1,
+      }),
+    );
+    expect(await enqueue(t, runId, 100)).toEqual({ created: 6, hasMore: false, capped: false });
+  });
+
+  test("a run already holding the most jobs is refused by go with an operator sentence, and continueGo ends", async () => {
+    const t = convexTest(schema, modules);
+    const { w, runId } = await bareRun(t);
+    // The run holds the cap, all on one leaf (a filler): five leaves have none.
+    await t.run(async (ctx) => {
+      for (let i = 0; i < MAX_JOBS_PER_RUN; i++) {
+        await ctx.db.insert("setUpJobs", {
+          runId,
+          setId: w.set,
+          leafId: w.base,
+          kind: "checklist",
+          status: "built",
+          attempts: 1,
+          updatedAt: 1,
+        });
+      }
+    });
+
+    await expect(asAdmin(t).mutation(api.setUp.go, { setId: w.set })).rejects.toThrow(TOO_MANY_JOBS);
+    await t.mutation(internal.setUp.continueGo, { runId });
+
+    expect(await jobRows(t)).toHaveLength(MAX_JOBS_PER_RUN);
+    expect(await scheduled(t)).toBe(0);
+  }, 60_000);
+});
+
+describe("report: a parked outcome is checked", () => {
+  async function claimedBase(t: T) {
+    const { w, rows } = await started(t);
+    const id = idOf(rows, "Base");
+    const c = await claim(t, id);
+    if (!c.claimed) throw new Error("not claimed");
+    return { w, id, attempt: c.attempt };
+  }
+  const stage = (t: T, selectorOptionId: SO, batchId: string) =>
+    t.mutation(internal.checklistCandidates.startCandidateBatch, {
+      selectorOptionId,
+      batchId,
+      userId: ADMIN.subject,
+      candidates: [
+        { cardNumber: "1", cardName: "Card 1", platformData: { bsc: { ref: `${batchId}-0` } }, bucket: "matched" as const },
+      ],
+      readyImmediately: true,
+    });
+  const parked = (
+    t: T,
+    id: Id<"setUpJobs">,
+    attempt: number,
+    batchId: string,
+    sources: Array<"bsc" | "sportlots" | "checklist"> = ["bsc"],
+  ) => asAdmin(t).mutation(api.setUp.report, { jobId: id, attempt, outcome: { kind: "parked", batchId, sources } });
+
+  test("a batch id over the cap is refused, even when it names a staged batch", async () => {
+    const t = convexTest(schema, modules);
+    const { w, id, attempt } = await claimedBase(t);
+    const long = "b".repeat(MAX_BATCH_ID_CHARS + 1);
+    await stage(t, w.base, long);
+
+    await expect(parked(t, id, attempt, long)).rejects.toThrow(BAD_PARKED_REPORT);
+    expect(await get(t, id)).toMatchObject({ status: "building" });
+  });
+
+  test("more sources than there are sources is refused", async () => {
+    const t = convexTest(schema, modules);
+    const { w, id, attempt } = await claimedBase(t);
+    await stage(t, w.base, "b1");
+    const four: Array<"bsc" | "sportlots" | "checklist"> = ["bsc", "sportlots", "checklist", "bsc"];
+    expect(four.length).toBeGreaterThan(MAX_PARKED_SOURCES);
+
+    await expect(parked(t, id, attempt, "b1", four)).rejects.toThrow(BAD_PARKED_REPORT);
+    expect(await get(t, id)).toMatchObject({ status: "building" });
+  });
+
+  test("a batch nobody staged is refused; the job stays building", async () => {
+    const t = convexTest(schema, modules);
+    const { id, attempt } = await claimedBase(t);
+
+    await expect(parked(t, id, attempt, "invented")).rejects.toThrow(BAD_PARKED_REPORT);
+    expect(await get(t, id)).toMatchObject({ status: "building", attempts: 1 });
+  });
+
+  test("a batch staged for another leaf is refused", async () => {
+    const t = convexTest(schema, modules);
+    const { w, id, attempt } = await claimedBase(t);
+    await stage(t, w.aces, "b-aces");
+
+    await expect(parked(t, id, attempt, "b-aces")).rejects.toThrow(BAD_PARKED_REPORT);
+    expect(await get(t, id)).toMatchObject({ status: "building" });
+  });
+
+  test("the job's own staged batch parks it", async () => {
+    const t = convexTest(schema, modules);
+    const { w, id, attempt } = await claimedBase(t);
+    await stage(t, w.base, "b-base");
+
+    expect(await parked(t, id, attempt, "b-base")).toEqual({ ok: true });
+    expect(await get(t, id)).toMatchObject({ status: "parked", candidateBatchId: "b-base" });
+  });
+});
+
+describe("the stale-candidate sweep: a jumped parked batch spends the scan budget", () => {
+  test("a run of parked batches ends one invocation before it reaches the batches behind them", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const runId = await t.run(async (ctx) =>
+      ctx.db.insert("setUpRuns", { setId: w.set, startedByUserId: ADMIN.subject, startedAt: 1, lastActivityAt: 1 }),
+    );
+    const OLD = Date.now() - 2 * 60 * 60 * 1000;
+    await t.run(async (ctx) => {
+      const candidate = (batchId: string) =>
+        ctx.db.insert("checklistCandidates", {
+          selectorOptionId: w.base,
+          batchId,
+          createdByUserId: ADMIN.subject,
+          cardNumber: "1",
+          cardName: "Card",
+          platformData: {},
+          stem: "1",
+          bucket: "matched",
+          status: "ready",
+          lastUpdated: OLD,
+        } as never);
+      for (let i = 0; i < 2001; i++) {
+        const batchId = `p${String(i).padStart(5, "0")}`;
+        await candidate(batchId);
+        await ctx.db.insert("setUpJobs", {
+          runId,
+          setId: w.set,
+          leafId: w.base,
+          kind: "checklist",
+          status: "parked",
+          candidateBatchId: batchId,
+          attempts: 1,
+          updatedAt: 1,
+        });
+      }
+      await candidate("z-abandoned");
+    });
+
+    const res = await t.mutation(internal.checklistCandidates.sweepStaleCandidates, {});
+
+    // 2,000 jumps spend the whole budget; the stale batch sorted after them
+    // waits for a later pass instead of costing this one another read.
+    expect(res).toEqual({ deleted: 0, hasMore: false });
+    // ~4,000 seeded rows: slow under a loaded machine, not a performance bound.
+  }, 60_000);
+});
+
+describe("jobs is bounded", () => {
+  test("past the row cap the open work is returned and the built rows are the ones left out", async () => {
+    const t = convexTest(schema, modules);
+    const { w, runId, rows } = await started(t);
+    expect(rows).toHaveLength(6);
+    const leafOf = rows.find((r) => r.name === "Base")!.leafId;
+    // Fill the cap with built filler on one leaf: the six queued rows (the real
+    // work) are still in the answer.
+    await t.run(async (ctx) => {
+      for (let i = 0; i < MAX_JOB_ROWS; i++) {
+        await ctx.db.insert("setUpJobs", {
+          runId,
+          setId: w.set,
+          leafId: leafOf,
+          kind: "checklist",
+          status: "built",
+          attempts: 1,
+          updatedAt: 1,
+        });
+      }
+    });
+
+    const out = await jobsOf(t, w.set);
+
+    expect(out.length).toBeLessThanOrEqual(MAX_JOB_ROWS);
+    expect(out.filter((r) => r.status === "queued")).toHaveLength(6);
+  }, 60_000);
 });

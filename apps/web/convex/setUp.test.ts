@@ -96,6 +96,22 @@ type World = Awaited<ReturnType<typeof seedWorld>>;
 
 const asAdmin = (t: T) => t.withIdentity(ADMIN);
 
+/** A staged fetch for a leaf: what a runner has written before it reports `parked`. */
+async function stageBatch(t: T, selectorOptionId: SO, batchId: string, count = 1) {
+  await t.mutation(internal.checklistCandidates.startCandidateBatch, {
+    selectorOptionId,
+    batchId,
+    userId: ADMIN.subject,
+    candidates: Array.from({ length: count }, (_, i) => ({
+      cardNumber: String(i + 1),
+      cardName: `Card ${i + 1}`,
+      platformData: { bsc: { ref: `${batchId}-${i}` } },
+      bucket: "matched" as const,
+    })),
+    readyImmediately: true,
+  });
+}
+
 async function jobsOf(t: T, setId: SO) {
   return asAdmin(t).query(api.setUp.jobs, { setId });
 }
@@ -568,6 +584,7 @@ describe("report", () => {
   test("parked: keeps the batch and the sources for Match Cards", async () => {
     const t = convexTest(schema, modules);
     const { w, jobId, attempt } = await claimed(t);
+    await stageBatch(t, w.base, "batch-9");
     await report(t, jobId, { kind: "parked", batchId: "batch-9", sources: ["bsc", "checklist"] }, attempt);
     const row = byName(await jobsOf(t, w.set), "Base");
     expect(row).toMatchObject({
@@ -579,8 +596,10 @@ describe("report", () => {
 
   test("a parked job reports again: built after Match Cards, or parked on a fresh batch", async () => {
     const t = convexTest(schema, modules);
-    const { jobId, attempt } = await claimed(t);
+    const { w, jobId, attempt } = await claimed(t);
+    await stageBatch(t, w.base, "b1");
     await report(t, jobId, { kind: "parked", batchId: "b1", sources: ["bsc"] }, attempt);
+    await stageBatch(t, w.base, "b2"); // a fresh fetch clears the leaf's earlier batch
     expect(await report(t, jobId, { kind: "parked", batchId: "b2", sources: ["bsc"] })).toEqual({ ok: true });
     expect((await statusOf(t, jobId))?.candidateBatchId).toBe("b2");
     expect(await report(t, jobId, { kind: "built" })).toEqual({ ok: true });
@@ -592,7 +611,8 @@ describe("report", () => {
 
   test("a parked job is never held", async () => {
     const t = convexTest(schema, modules);
-    const { jobId, attempt } = await claimed(t);
+    const { w, jobId, attempt } = await claimed(t);
+    await stageBatch(t, w.base, "b1");
     await report(t, jobId, { kind: "parked", batchId: "b1", sources: ["bsc"] }, attempt);
     expect(await report(t, jobId, { kind: "held" })).toEqual({ ok: false, reason: "notBuilding" });
   });
@@ -729,13 +749,12 @@ describe("the stale-candidate sweep skips a parked job's batch", () => {
     const base = byName(await jobsOf(t, w.set), "Base");
     const c = await asAdmin(t).mutation(api.setUp.claim, { jobId: base.jobId });
     if (!c.claimed) throw new Error("not claimed");
+    await stage(t, w.base, "b-parked", 4);
     await asAdmin(t).mutation(api.setUp.report, {
       jobId: base.jobId,
       attempt: c.attempt,
       outcome: { kind: "parked", batchId: "b-parked", sources: ["bsc", "checklist"] },
     });
-
-    await stage(t, w.base, "b-parked", 4);
     await stage(t, w.aces, "b-abandoned", 3);
     await stage(t, w.zeds, "b-zzz-abandoned", 2);
 
@@ -751,12 +770,12 @@ describe("the stale-candidate sweep skips a parked job's batch", () => {
     const base = byName(await jobsOf(t, w.set), "Base");
     const c = await asAdmin(t).mutation(api.setUp.claim, { jobId: base.jobId });
     if (!c.claimed) throw new Error("not claimed");
+    await stage(t, w.base, "b-parked", 2);
     await asAdmin(t).mutation(api.setUp.report, {
       jobId: base.jobId,
       attempt: c.attempt,
       outcome: { kind: "parked", batchId: "b-parked", sources: ["bsc"] },
     });
-    await stage(t, w.base, "b-parked", 2);
     await t.mutation(internal.checklistCandidates.sweepStaleCandidates, {});
     expect(await remaining(t)).toEqual({ "b-parked": 2 });
 

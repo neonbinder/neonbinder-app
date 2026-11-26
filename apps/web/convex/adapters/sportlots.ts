@@ -570,6 +570,13 @@ async function withSlOptionsCache<
   live: () => Promise<R>,
 ): Promise<R> {
   if (!args.cacheSetId) return await live();
+  // The live path refuses an unserved level (NEO-216) and a paused SportLots
+  // (NEO-287) before it touches a session. Neither is part of the cache key, so a
+  // kept answer would be replayed past both: go straight to `live()`, which
+  // returns the same refusal, and read the cache for nothing else.
+  if (!platformServesLevel("sportlots", args.level) || isPlatformPaused("sportlots")) {
+    return await live();
+  }
   let target: CacheTarget;
   let write: CacheWrite | undefined;
   try {

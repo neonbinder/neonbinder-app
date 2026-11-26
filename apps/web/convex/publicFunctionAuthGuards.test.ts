@@ -1389,3 +1389,113 @@ describe("NEO-681: setUp's public surface is the seven admin-gated calls", () =>
     expect(src).toContain("export const continueGo = internalMutation({");
   });
 });
+
+// NEO-681 — a refused Set Up write persists nothing. The gate sits first in each
+// handler (pinned above); this pins the property that survives however the
+// refusal is reported: the queue, the run, the fetch cache, the staged candidates
+// and the schedule are exactly as they were.
+describe("NEO-681: a refused Set Up call writes nothing and schedules nothing", () => {
+  type T = ReturnType<typeof convexTest>;
+
+  async function world(t: T) {
+    return t.run(async (ctx) => {
+      const row = (level: "setName" | "variantType", value: string, parentId?: Id<"selectorOptions">) =>
+        ctx.db.insert("selectorOptions", {
+          level,
+          value,
+          ...(parentId ? { parentId } : {}),
+          platformData: {},
+          children: [],
+          lastUpdated: 1_700_000_000_000,
+          ...(level === "setName" ? { subtreeCardCount: 0 } : {}),
+        });
+      const setId = await row("setName", "Chrome");
+      const base = await row("variantType", "Base", setId);
+      const runId = await ctx.db.insert("setUpRuns", {
+        setId,
+        startedByUserId: "admin_neo202",
+        startedAt: 1,
+        lastActivityAt: 1,
+      });
+      const queued = await ctx.db.insert("setUpJobs", {
+        runId,
+        setId,
+        leafId: base,
+        kind: "checklist",
+        status: "queued",
+        attempts: 0,
+        updatedAt: 1,
+      });
+      const failed = await ctx.db.insert("setUpJobs", {
+        runId,
+        setId,
+        leafId: setId,
+        kind: "checklist",
+        status: "failed",
+        failure: "x",
+        attempts: 1,
+        updatedAt: 1,
+      });
+      const cacheId = await ctx.db.insert("marketplaceFetchCache", {
+        setId,
+        side: "bsc",
+        kind: "checklist",
+        requestKey: "{}",
+        domain: "deployment",
+        status: "waiting",
+        generation: 0,
+        createdByUserId: "admin_neo202",
+      });
+      return { setId, queued, failed, cacheId };
+    });
+  }
+
+  const snapshot = (t: T) =>
+    t.run(async (ctx) => ({
+      runs: await ctx.db.query("setUpRuns").collect(),
+      jobs: await ctx.db.query("setUpJobs").collect(),
+      headers: await ctx.db.query("marketplaceFetchCache").collect(),
+      chunks: await ctx.db.query("marketplaceFetchCacheChunks").collect(),
+      candidates: await ctx.db.query("checklistCandidates").collect(),
+      options: await ctx.db.query("selectorOptions").collect(),
+    }));
+
+  type W = Awaited<ReturnType<typeof world>>;
+  const calls: Array<[string, (t: T, w: W) => Promise<unknown>]> = [
+    ["setUp.go", (t, w) => t.mutation(api.setUp.go, { setId: w.setId })],
+    ["setUp.claim", (t, w) => t.mutation(api.setUp.claim, { jobId: w.queued })],
+    ["setUp.renew", (t, w) => t.mutation(api.setUp.renew, { jobId: w.queued, attempt: 1 })],
+    [
+      "setUp.report (built)",
+      (t, w) => t.mutation(api.setUp.report, { jobId: w.queued, outcome: { kind: "built" } }),
+    ],
+    [
+      "setUp.report (parked)",
+      (t, w) =>
+        t.mutation(api.setUp.report, {
+          jobId: w.queued,
+          outcome: { kind: "parked", batchId: "b1", sources: ["bsc"] },
+        }),
+    ],
+    ["setUp.retry", (t, w) => t.mutation(api.setUp.retry, { jobId: w.failed })],
+    ["setUpFetch.fetchOptions", (t, w) => t.action(api.setUpFetch.fetchOptions, { setId: w.setId })],
+  ];
+
+  test.each(calls)("%s refuses a signed-out caller and writes nothing", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    const before = await snapshot(t);
+    await expect(call(t, w)).rejects.toThrow(/Not authenticated/);
+    expect(await snapshot(t)).toEqual(before);
+    expect(await scheduledCount(t)).toBe(0);
+  });
+
+  test.each(calls)("%s refuses a member and writes nothing", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    const before = await snapshot(t);
+    await expect(call(t.withIdentity(MEMBER), w)).rejects.toThrow(/admin access required/i);
+    expect(await snapshot(t)).toEqual(before);
+    expect(await scheduledCount(t)).toBe(0);
+  });
+});

@@ -367,6 +367,20 @@ const BSC_UNSCOPED_MESSAGE =
   "BuySportsCards was not queried: this path has no BuySportsCards ids to " +
   "scope the request with.";
 
+/**
+ * The scoped levels a caller named (`parentFilters`) that carry no BSC id in
+ * `filters`: the request that would go out is wider than anybody asked for.
+ * One definition for the live path and the cache wrapper in front of it.
+ */
+function unscopedBscLevels(
+  parentFilters: Partial<Record<(typeof BSC_SCOPED_LEVELS)[number], string>>,
+  filters: Record<string, string[]>,
+): Array<(typeof BSC_SCOPED_LEVELS)[number]> {
+  return BSC_SCOPED_LEVELS.filter(
+    (lvl) => parentFilters[lvl] && !filters[LEVEL_TO_BSC_FACET[lvl]],
+  );
+}
+
 /** What `fetchBscSelectorOptions` answers. */
 type BscOptionsResult = {
   success: boolean;
@@ -405,12 +419,24 @@ async function withBscOptionsCache(
   ctx: ActionCtx,
   args: {
     level: string;
+    parentFilters: Partial<Record<(typeof BSC_SCOPED_LEVELS)[number], string>>;
     platformFilters?: Record<string, string[]>;
     cacheSetId?: Id<"selectorOptions">;
   },
   live: () => Promise<BscOptionsResult>,
 ): Promise<BscOptionsResult> {
   if (!args.cacheSetId || !platformServesLevel("bsc", args.level)) return await live();
+  // NEO-239 stays ahead of the cache. The key names the level and the ids that
+  // were sent, never `parentFilters`, so a kept answer for a scoped request
+  // would otherwise be replayed to a call the live path refuses as unscoped.
+  const unscoped = unscopedBscLevels(args.parentFilters, bscOptionsFilters(args.platformFilters));
+  if (unscoped.length > 0) {
+    console.warn(
+      `[fetchBscSelectorOptions] refusing an unscoped request — no BSC id ` +
+        `on: ${unscoped.join(", ")}`,
+    );
+    return { success: false, options: [], message: BSC_UNSCOPED_MESSAGE };
+  }
   let write: CacheWrite | undefined;
   try {
     const userId = await getCurrentUserId(ctx);
@@ -613,9 +639,7 @@ export const fetchBscSelectorOptions = action({
         // ids for the level it says it is scoping by". A level named in
         // `parentFilters` with no id in `filters` means the query that would go
         // out is wider than anybody asked for.
-        const unscoped = BSC_SCOPED_LEVELS.filter(
-          (lvl) => args.parentFilters[lvl] && !filters[LEVEL_TO_BSC_FACET[lvl]],
-        );
+        const unscoped = unscopedBscLevels(args.parentFilters, filters);
         if (unscoped.length > 0) {
           await recordAdapterCall(ctx, {
             requestId,

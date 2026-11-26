@@ -108,10 +108,29 @@ const MAX_INSERTS_PER_TYPE = 2_000;
 export const HOLD_SCAN_CARDS = 1_500;
 
 /** Jobs one read of a run covers. A run holds one per leaf of one set. */
-const MAX_JOBS_PER_RUN = 5_000;
+export const MAX_JOBS_PER_RUN = 5_000;
+
+/**
+ * Rows `jobs` returns. It is a subscribed query that reads a leaf, its parents
+ * and its source per row, so it is bounded well under the run's cap. A set has a
+ * few hundred leaves at the most; past this the open work (building, parked,
+ * failed, queued) is kept and the built rows are the ones left out.
+ */
+export const MAX_JOB_ROWS = 1_000;
 
 /** Why a set may not be set up (the refusal `go` throws). */
 export const NOT_A_NEW_SET = "Set Up is for a set with no cards yet.";
+
+/** Longest batch id a parked report may carry (a minted id is a UUID, 36). */
+export const MAX_BATCH_ID_CHARS = 128;
+/** Most sources a parked report may name: BSC, SportLots and the checklist. */
+export const MAX_PARKED_SOURCES = 3;
+/** Why a report was refused as malformed or as naming a batch that is not the job's. */
+export const BAD_PARKED_REPORT = "That report doesn't match this job.";
+
+/** Why `go` stopped: the run already holds the most jobs one set may queue. */
+export const TOO_MANY_JOBS =
+  "This set has more inserts and parallels than Set Up can queue at once (5,000).";
 
 /** Why a claim did not take the job. */
 export const claimRefusalValidator = v.union(
@@ -260,20 +279,30 @@ export const eligibility = query({
  *   - any other insert: a checklist job;
  *   - a parallel-level row: a parallel job (built from its insert).
  */
-async function enqueueLeaves(
+export async function enqueueLeaves(
   ctx: MutationCtx,
   run: Doc<"setUpRuns">,
   now: number,
-): Promise<{ created: number; hasMore: boolean }> {
+  /** The most jobs one run may hold; a parameter only so a test can lower it. */
+  cap: number = MAX_JOBS_PER_RUN,
+): Promise<{ created: number; hasMore: boolean; capped: boolean }> {
   const set = await ctx.db.get(run.setId);
-  if (!set || set.level !== "setName") return { created: 0, hasMore: false };
+  if (!set || set.level !== "setName") return { created: 0, hasMore: false, capped: false };
 
-  const existing = new Set<Id<"selectorOptions">>();
-  const stored = await ctx.db
-    .query("setUpJobs")
-    .withIndex("by_run_and_status", (q) => q.eq("runId", run._id))
-    .take(MAX_JOBS_PER_RUN);
-  for (const job of stored) existing.add(job.leafId);
+  /**
+   * Does this leaf already have a job in this run? One `by_leaf` read per leaf,
+   * so the answer never depends on how many jobs the run holds (a bounded list
+   * of the run's jobs misses the ones past its bound, and every page then makes
+   * them again).
+   */
+  const hasJob = async (leafId: Id<"selectorOptions">): Promise<boolean> =>
+    (await ctx.db
+      .query("setUpJobs")
+      .withIndex("by_leaf", (q) => q.eq("leafId", leafId))
+      .filter((q) => q.eq(q.field("runId"), run._id))
+      .first()) !== null;
+  /** Jobs the run held when the first one was about to be made (read once, lazily). */
+  let held: number | null = null;
 
   const types = await ctx.db
     .query("selectorOptions")
@@ -290,9 +319,23 @@ async function enqueueLeaves(
 
   let created = 0;
   let hasMore = false;
-  /** False once the page is full: the caller stops walking. */
+  let capped = false;
+  /** False once the page is full or the run is at its cap: the caller stops walking. */
   const add = async (leaf: Doc<"selectorOptions">, kind: "checklist" | "parallel") => {
-    if (existing.has(leaf._id)) return true;
+    if (await hasJob(leaf._id)) return true;
+    if (held === null) {
+      held = (
+        await ctx.db
+          .query("setUpJobs")
+          .withIndex("by_run_and_status", (q) => q.eq("runId", run._id))
+          .take(cap)
+      ).length;
+    }
+    // The hard total: past it no page makes a job and none is scheduled.
+    if (held + created >= cap) {
+      capped = true;
+      return false;
+    }
     if (created >= GO_JOBS_PER_PAGE) {
       hasMore = true;
       return false;
@@ -306,7 +349,6 @@ async function enqueueLeaves(
       attempts: 0,
       updatedAt: now,
     });
-    existing.add(leaf._id);
     created++;
     return true;
   };
@@ -341,7 +383,10 @@ async function enqueueLeaves(
     }
     if (full) break;
   }
-  return { created, hasMore };
+  if (capped) {
+    console.warn(`[setUp] run holds ${cap} jobs, the most one set may queue; the rest are not made`);
+  }
+  return { created, hasMore, capped };
 }
 
 /**
@@ -391,7 +436,10 @@ export const go = mutation({
 
     const run = await ensureRun(ctx, set, userId, now);
 
-    const { created, hasMore } = await enqueueLeaves(ctx, run, now);
+    const { created, hasMore, capped } = await enqueueLeaves(ctx, run, now);
+    // Refused whole: the page's jobs go with the throw, so a set too big for the
+    // queue is never half-queued by this call.
+    if (capped) throw new ConvexError(TOO_MANY_JOBS);
     if (hasMore) await ctx.scheduler.runAfter(0, internal.setUp.continueGo, { runId: run._id });
     return { runId: run._id, created, hasMore };
   },
@@ -550,9 +598,17 @@ export const report = mutation({
   ),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
+    const { outcome } = args;
+    // A validator cannot cap a string or an array, so the cap is here, before
+    // anything is read or stored.
+    if (
+      outcome.kind === "parked" &&
+      (outcome.batchId.length > MAX_BATCH_ID_CHARS || outcome.sources.length > MAX_PARKED_SOURCES)
+    ) {
+      throw new ConvexError(BAD_PARKED_REPORT);
+    }
     const job = await ctx.db.get(args.jobId);
     if (!job) return { ok: false as const, reason: "gone" as const };
-    const { outcome } = args;
 
     // A building job reports once, from the claim that holds it. A parked job
     // reports again when Match Cards is confirmed (built or failed) or re-run
@@ -569,6 +625,20 @@ export const report = mutation({
       if (outcome.kind === "held") return { ok: false as const, reason: "notBuilding" as const };
     } else {
       return { ok: false as const, reason: "notBuilding" as const };
+    }
+
+    // A parked job names a staged fetch (Match Cards opens from it, and the stale
+    // sweep jumps it). The batch must be a real one for this job's own leaf: an
+    // invented id would shield nothing's rows from the sweep and open nothing.
+    if (outcome.kind === "parked") {
+      const batchId = outcome.batchId;
+      const staged = await ctx.db
+        .query("checklistCandidates")
+        .withIndex("by_batch", (q) => q.eq("batchId", batchId))
+        .first();
+      if (!staged || staged.selectorOptionId !== job.leafId) {
+        throw new ConvexError(BAD_PARKED_REPORT);
+      }
     }
 
     const now = Date.now();
@@ -643,7 +713,7 @@ export const retry = mutation({
  * The run's rows in build order: the Base, then inserts in their column order,
  * then parallels (a variant type's base parallels, then each insert's, in
  * column order). Names, levels and sources are live; a row whose leaf is gone
- * is left out.
+ * is left out. At most `MAX_JOB_ROWS` rows: open work first, built rows after.
  */
 export const jobs = query({
   args: { setId: v.id("selectorOptions") },
@@ -652,10 +722,20 @@ export const jobs = query({
     await requireAdmin(ctx);
     const run = await runOfSet(ctx, args.setId);
     if (!run) return [];
-    const stored = await ctx.db
-      .query("setUpJobs")
-      .withIndex("by_run_and_status", (q) => q.eq("runId", run._id))
-      .take(MAX_JOBS_PER_RUN);
+    const stored: Doc<"setUpJobs">[] = [];
+    for (const status of ["building", "parked", "failed", "queued", "built"] as const) {
+      const room = MAX_JOB_ROWS - stored.length;
+      if (room <= 0) break;
+      stored.push(
+        ...(await ctx.db
+          .query("setUpJobs")
+          .withIndex("by_run_and_status", (q) => q.eq("runId", run._id).eq("status", status))
+          .take(room)),
+      );
+    }
+    if (stored.length >= MAX_JOB_ROWS) {
+      console.warn(`[setUp.jobs] run holds ${MAX_JOB_ROWS}+ jobs; the ledger shows the first ${MAX_JOB_ROWS}`);
+    }
     const set = await ctx.db.get(args.setId);
     const now = Date.now();
 

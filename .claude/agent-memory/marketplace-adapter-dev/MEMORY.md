@@ -112,3 +112,4 @@
 - [Flag on the query, not a probe call](reference_flag_on_the_query_not_a_probe_call.md) — optional literal field on a status variant gates a client fallback; old path stays byte-identical
 
 - [Cache seam wait belongs at begin](reference_cache_seam_wait_belongs_at_begin.md) — read-then-begin races; one acquire helper polls on in_flight; fake only setTimeout in tests
+- [Cache wrapper must replay live guards](reference_cache_wrapper_must_replay_live_guards.md) — kept answers skip pause/unscoped/unserved guards that read the call, not the key; guard before the cache read

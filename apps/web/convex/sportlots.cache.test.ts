@@ -14,6 +14,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
+import { slOptionsCacheKey } from "./lib/slChecklistRequests";
+import { unsupportedLevelMessage } from "./platformLevels";
+import { pausedSyncMessage } from "./selectorSyncStore";
 
 const modules = (
   import.meta as unknown as {
@@ -392,5 +395,81 @@ describe("the options list", () => {
 
     expect(wire.lists).toBe(3);
     expect(await headers(t)).toHaveLength(0);
+  });
+
+  test("NEO-287: a kept answer is not replayed while SportLots is paused", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedTree(t);
+    const kept = await options(t, set);
+    expect(kept.success).toBe(true);
+    expect(wire.lists).toBe(1);
+
+    vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "sportlots");
+    const paused = await options(t, set);
+
+    expect(paused).toEqual({
+      success: false,
+      options: [],
+      message: pausedSyncMessage(["sportlots"]),
+    });
+    expect(wire.lists).toBe(1);
+    vi.unstubAllEnvs();
+    // The pause lifted, the kept answer serves again, with no new request.
+    expect(await options(t, set)).toEqual(kept);
+    expect(wire.lists).toBe(1);
+  });
+
+  test("NEO-216: a kept answer under a level SportLots does not serve is refused, not replayed", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedTree(t);
+    const platformFilters = { sport: "BB", year: "2024" };
+    const requestKey = slOptionsCacheKey({
+      level: "setName",
+      platformFilters,
+      brandScope: undefined,
+      labelManufacturer: undefined,
+    });
+    expect(requestKey).not.toBeNull();
+    // An answer for the unserved level, kept as the seam keeps one.
+    await t.run(async (ctx) => {
+      const json = JSON.stringify({
+        success: true,
+        options: [{ value: "Stale", platformValue: "99" }],
+      });
+      const cacheId = await ctx.db.insert("marketplaceFetchCache", {
+        setId: set,
+        side: "sportlots",
+        kind: "options",
+        requestKey: requestKey!,
+        domain: "deployment",
+        status: "ok",
+        generation: 1,
+        rowCount: 1,
+        nonVariationCount: 0,
+        byteSize: json.length,
+        chunkCount: 1,
+        fetchedAt: Date.now(),
+        createdByUserId: ADMIN.subject,
+      });
+      await ctx.db.insert("marketplaceFetchCacheChunks", {
+        cacheId,
+        generation: 1,
+        seq: 0,
+        json,
+      });
+    });
+
+    const out = await asAdmin(t).action(api.adapters.sportlots.fetchSportLotsSelectorOptions, {
+      level: "setName",
+      parentFilters: {},
+      platformFilters,
+      cacheSetId: set,
+    });
+
+    expect(out).toEqual({
+      success: false,
+      options: [],
+      message: unsupportedLevelMessage("sportlots", "setName"),
+    });
   });
 });

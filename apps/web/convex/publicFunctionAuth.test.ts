@@ -4374,3 +4374,97 @@ describe("NEO-645: the Tidy Up surface is admin-gated", () => {
     expect(message).not.toMatch(/Not authenticated|admin access required/i);
   });
 });
+
+// ---------------------------------------------------------------------------
+// NEO-681 — the Set Up wizard's public surface. Each call refuses a signed-out
+// caller and a signed-in non-admin by name, the same two rows as every other
+// admin gate in this file. The actions (`fetchOptions`, `fetchLine`,
+// `baseSignatureFromCache`) refuse before they read a token or reach out, so a
+// rejection here is also "no marketplace was asked".
+// ---------------------------------------------------------------------------
+describe("NEO-681: the Set Up wizard's public functions are admin-gated", () => {
+  type SetUpWorld = {
+    setId: Id<"selectorOptions">;
+    variantTypeId: Id<"selectorOptions">;
+    jobId: Id<"setUpJobs">;
+    cacheId: Id<"marketplaceFetchCache">;
+  };
+
+  async function seedSetUp(t: ReturnType<typeof convexTest>): Promise<SetUpWorld> {
+    return t.run(async (ctx) => {
+      const row = (level: "setName" | "variantType", value: string, parentId?: Id<"selectorOptions">) =>
+        ctx.db.insert("selectorOptions", {
+          level,
+          value,
+          ...(parentId ? { parentId } : {}),
+          platformData: {},
+          children: [],
+          lastUpdated: 1_700_000_000_000,
+        });
+      const setId = await row("setName", "Chrome");
+      const variantTypeId = await row("variantType", "Base", setId);
+      const runId = await ctx.db.insert("setUpRuns", {
+        setId,
+        startedByUserId: "admin",
+        startedAt: 1,
+        lastActivityAt: 1,
+      });
+      const jobId = await ctx.db.insert("setUpJobs", {
+        runId,
+        setId,
+        leafId: variantTypeId,
+        kind: "checklist",
+        status: "queued",
+        attempts: 0,
+        updatedAt: 1,
+      });
+      const cacheId = await ctx.db.insert("marketplaceFetchCache", {
+        setId,
+        side: "bsc",
+        kind: "checklist",
+        requestKey: "{}",
+        domain: "deployment",
+        status: "waiting",
+        generation: 0,
+        createdByUserId: "admin",
+      });
+      return { setId, variantTypeId, jobId, cacheId };
+    });
+  }
+
+  type Caller = ReturnType<typeof convexTest>;
+  const calls: Array<[string, (t: Caller, s: SetUpWorld) => Promise<unknown>]> = [
+    ["marketplaceFetchCache.statusForSet", (t, s) => t.query(api.marketplaceFetchCache.statusForSet, { setId: s.setId })],
+    ["setUpFetch.fetchOptions", (t, s) => t.action(api.setUpFetch.fetchOptions, { setId: s.setId })],
+    [
+      "setUpFetch.fetchLine",
+      (t, s) => t.action(api.setUpFetch.fetchLine, { setId: s.setId, cacheId: s.cacheId }),
+    ],
+    [
+      "baseMatchProbe.baseSignatureFromCache",
+      (t, s) => t.action(api.baseMatchProbe.baseSignatureFromCache, { variantTypeId: s.variantTypeId }),
+    ],
+    ["setUp.eligibility", (t, s) => t.query(api.setUp.eligibility, { setId: s.setId })],
+    ["setUp.go", (t, s) => t.mutation(api.setUp.go, { setId: s.setId })],
+    ["setUp.claim", (t, s) => t.mutation(api.setUp.claim, { jobId: s.jobId })],
+    ["setUp.renew", (t, s) => t.mutation(api.setUp.renew, { jobId: s.jobId, attempt: 1 })],
+    [
+      "setUp.report",
+      (t, s) => t.mutation(api.setUp.report, { jobId: s.jobId, outcome: { kind: "built" } }),
+    ],
+    ["setUp.retry", (t, s) => t.mutation(api.setUp.retry, { jobId: s.jobId })],
+    ["setUp.jobs", (t, s) => t.query(api.setUp.jobs, { setId: s.setId })],
+  ];
+
+  test.each(calls)("%s rejects an anonymous caller", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    const s = await seedSetUp(t);
+    await expect(call(t, s)).rejects.toThrow(/Not authenticated/);
+  });
+
+  test.each(calls)("%s rejects a signed-in non-admin", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    const s = await seedSetUp(t);
+    await expect(call(t.withIdentity(SIGNED_IN), s)).rejects.toThrow(/admin access required/i);
+  });
+});
