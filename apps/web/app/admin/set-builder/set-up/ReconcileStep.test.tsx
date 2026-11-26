@@ -5,12 +5,12 @@
  * sync and a Close with nothing saved stay on the step.
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import ReconcileStep from "./ReconcileStep";
 
-const hoisted = vi.hoisted(() => ({ saveOk: true, callsDone: true, hang: false }));
+const hoisted = vi.hoisted(() => ({ saveOk: true, callsDone: true, hang: false, busy: false }));
 
 vi.mock("@/components/SetUp/footer-host", () => ({
   StepFooter: ({
@@ -28,7 +28,14 @@ vi.mock("@/components/SetUp/footer-host", () => ({
     held?: boolean;
     reason?: string;
   }) =>
-    fallback ? null : (
+    fallback ? (
+      <footer aria-label="Fallback">
+        {held && reason && <p>{reason}</p>}
+        <button type="button" onClick={onNext} aria-disabled={held || undefined}>
+          {nextLabel}
+        </button>
+      </footer>
+    ) : (
       <footer>
         {onBack && (
           <button type="button" onClick={onBack}>
@@ -46,9 +53,11 @@ vi.mock("@/components/SetUp/footer-host", () => ({
 vi.mock("@/components/SetSelector/VariantForm", () => ({
   default: function FakeVariantForm({
     onDone,
+    onBusyChange,
     renderFooter,
   }: {
     onDone: () => void;
+    onBusyChange?: (busy: boolean) => void;
     renderFooter: (a: {
       confirm: () => void;
       cancel: () => void;
@@ -59,6 +68,9 @@ vi.mock("@/components/SetSelector/VariantForm", () => ({
   }) {
     const [open, setOpen] = useState(true);
     const [busy, setBusy] = useState(false);
+    useEffect(() => {
+      onBusyChange?.(hoisted.busy);
+    }, [onBusyChange]);
     const confirm = async () => {
       setBusy(true);
       if (hoisted.hang) await new Promise(() => {});
@@ -100,6 +112,7 @@ beforeEach(() => {
   hoisted.saveOk = true;
   hoisted.callsDone = true;
   hoisted.hang = false;
+  hoisted.busy = false;
   go.next.mockClear();
   go.back.mockClear();
 });
@@ -153,3 +166,19 @@ describe("Reconcile step advance", () => {
     expect(screen.queryByText("Nothing to save yet.")).toBeNull();
   });
 });
+
+describe("Reconcile step while the form is still loading", () => {
+  it("holds the step's own Next with a reason, and lets go when the form is done loading", () => {
+    hoisted.busy = true;
+    const { unmount } = renderStep();
+    const fallback = screen.getByRole("contentinfo", { name: "Fallback" });
+    expect(fallback.textContent).toContain("Still loading.");
+    expect(fallback.querySelector("button")?.getAttribute("aria-disabled")).toBe("true");
+    unmount();
+
+    hoisted.busy = false;
+    renderStep();
+    expect(screen.queryByText("Still loading.")).toBeNull();
+  });
+});
+

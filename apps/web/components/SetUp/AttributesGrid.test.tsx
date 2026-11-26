@@ -7,7 +7,7 @@
  */
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/convex/_generated/api";
 import AttributesGrid from "./AttributesGrid";
 
@@ -22,6 +22,7 @@ const row = (id: string, level: string, value: string, extra: Record<string, unk
 const SET = row("set1", "setName", "Chrome", { features: {} });
 const BASE = row("base1", "variantType", "Base");
 const INSERT_TYPE = row("ins1", "variantType", "Inserts");
+const PARALLEL_TYPE = row("par1", "variantType", "Parallels");
 const BASE_PARALLEL = row("bp1", "insert", "Gold Foil", { parentId: "par1" });
 const INSERT = row("i1", "insert", "Rookies", { parentId: "ins1", metadata: {} });
 const REFRACTOR = row("p1", "parallel", "Refractor", { parentId: "i1" });
@@ -40,7 +41,7 @@ vi.mock("convex/react", async () => {
       if (args === "skip") return undefined;
       switch (nameOf(ref)) {
         case "selectorOptions:getSelectorOptionById":
-          return { set1: SET, base1: BASE, ins1: INSERT_TYPE }[args.id as string];
+          return { set1: SET, base1: BASE, ins1: INSERT_TYPE, par1: PARALLEL_TYPE }[args.id as string];
         case "selectorOptions:getAncestorChain":
           return CHAIN;
         case "selectorOptions:getInsertTreeByVariantType":
@@ -238,10 +239,72 @@ describe("Attributes grid", () => {
     expect(document.activeElement).toBe(opener);
   });
 
+  it("fills every row's 'Set name in titles' placeholder through the same chain, parallels included, in italics", () => {
+    renderGrid();
+    for (const name of ["Base", "Gold Foil", "Rookies", "Refractor"]) {
+      const input = screen.getByRole("textbox", { name: `Set name in titles for ${name}` }) as HTMLInputElement;
+      expect(input.placeholder, name).toContain("Chrome");
+      expect(input.className).toContain("placeholder:italic");
+    }
+  });
+
+  it("marks the scroller with an edge fade while there are columns off to the right, and not otherwise", () => {
+    const scrollWidth = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockReturnValue(1200);
+    const clientWidth = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(600);
+    const { container, unmount } = renderGrid();
+    expect(container.querySelector('[aria-hidden="true"].pointer-events-none')).not.toBeNull();
+    unmount();
+    scrollWidth.mockReturnValue(600);
+    const again = renderGrid();
+    expect(again.container.querySelector('[aria-hidden="true"].pointer-events-none')).toBeNull();
+    scrollWidth.mockRestore();
+    clientWidth.mockRestore();
+  });
+
   it("leaves out the rows a set without that variant type does not have", () => {
     renderGrid({ insertTypeId: undefined, parallelTypeId: undefined });
     const names = screen.getAllByRole("button", { name: /^Edit attributes for / }).map((b) => b.getAttribute("aria-label"));
     expect(names).toEqual(["Edit attributes for the whole set", "Edit attributes for Base"]);
+  });
+});
+
+describe("Attributes grid on a phone", () => {
+  beforeEach(() => {
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: true,
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("is a card per row, each cell under its heading, with no table", () => {
+    renderGrid();
+    expect(screen.queryByRole("table")).toBeNull();
+    const list = screen.getByRole("list", { name: "Attributes by insert and parallel" });
+    const cards = within(list).getAllByRole("listitem");
+    expect(cards).toHaveLength(5);
+    const rookies = cards[3];
+    expect(within(rookies).getByRole("button", { name: "Edit attributes for Rookies" })).toBeTruthy();
+    expect(within(rookies).getByText("Card prefix")).toBeTruthy();
+    expect(within(rookies).getByRole("textbox", { name: "Card prefix for Rookies" })).toBeTruthy();
+    // The set row carries no card prefix, and a parallel no "Parallel titles" switch.
+    expect(within(cards[0]).queryByRole("textbox", { name: /^Card prefix/ })).toBeNull();
+    expect(within(cards[4]).queryByRole("button", { name: /^Parallel titles skip/ })).toBeNull();
+    expect(within(rookies).getByRole("button", { name: "Parallel titles skip Rookies" })).toBeTruthy();
+  });
+
+  it("saves from a card as it does from the table", () => {
+    renderGrid();
+    const input = screen.getByRole("textbox", { name: "Card prefix for Rookies" });
+    fireEvent.change(input, { target: { value: "RK" } });
+    fireEvent.blur(input);
+    expect(state.mutations).toEqual([
+      { name: getFunctionName(apiRef("setSelectorOptionCardNumberPrefix")), args: { id: "i1", cardNumberPrefix: "RK" } },
+    ]);
   });
 });
 

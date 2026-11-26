@@ -242,7 +242,10 @@ describe("Build step", () => {
     renderStep();
     expect(screen.getByText("Nothing is building yet. Press Build it to start.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Build it" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("Set Up is for a set with no cards yet.");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Set Up is for a set with no cards yet.");
+    // A refusal is pink, in the error role.
+    expect(alert.className).toContain("text-neon-pink-text");
   });
 
   it("keeps the one footer button (so focus stays on it) when the jobs arrive and Build it becomes Done", () => {

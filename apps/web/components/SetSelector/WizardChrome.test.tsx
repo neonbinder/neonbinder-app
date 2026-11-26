@@ -35,6 +35,13 @@ describe("WizardChrome", () => {
     expect(heading.id).toBe("t-id");
   });
 
+  it("is an h2 (a dialog's title) unless the host is a page and asks for the h1", () => {
+    const { rerender } = render(<WizardChrome done={0} planned={9} subtitle="Step 1 of 9" title="Set up Chrome" />);
+    expect(screen.getByRole("heading", { name: "Set up Chrome" }).tagName).toBe("H2");
+    rerender(<WizardChrome done={0} planned={9} subtitle="Step 1 of 9" title="Set up Chrome" headingLevel={1} />);
+    expect(screen.getByRole("heading", { name: "Set up Chrome", level: 1 })).toBeTruthy();
+  });
+
   it("shows the host's title, and lets a long one wrap", () => {
     const long = "Tidy up 2024 Topps Chrome Update Series Gold Wave Refractors";
     render(

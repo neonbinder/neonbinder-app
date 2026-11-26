@@ -180,6 +180,11 @@ export interface WizardChromeProps {
   titleId?: string;
   /** Anything the host needs under the subtitle row. */
   children?: ReactNode;
+  /**
+   * NEO-681 — the title's heading level. Default 2 (a dialog's title); the Set Up
+   * wizard is a page, so its title is the page's one h1 and its steps are h2s.
+   */
+  headingLevel?: 1 | 2;
 }
 
 /** done ÷ planned, clamped to 0..1. */
@@ -195,7 +200,9 @@ export default function WizardChrome({
   title = WIZARD_TITLE,
   titleId,
   children,
+  headingLevel = 2,
 }: WizardChromeProps) {
+  const Title = headingLevel === 1 ? "h1" : "h2";
   const target = progressFraction(done, planned);
   /*
    * The high-water mark, kept with the render-phase update React documents
@@ -219,13 +226,13 @@ export default function WizardChrome({
             only: the text stays whole, so the heading's accessible name (and
             the dialog's, through `aria-labelledby`) is the full title, and
             `title` shows it on hover. */}
-        <h2
+        <Title
           id={titleId}
           title={title}
           className="min-w-0 text-lg font-semibold text-ink text-balance wrap-anywhere line-clamp-3"
         >
           {title}
-        </h2>
+        </Title>
         <p role="status" className="mt-0.5 min-h-5 text-sm text-ink-3">
           {subtitle}
         </p>

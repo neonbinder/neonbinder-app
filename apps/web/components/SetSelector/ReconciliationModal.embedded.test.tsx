@@ -75,9 +75,10 @@ describe("ReconciliationModal — embedded in a wizard step", () => {
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
   });
 
-  test("takes no focus on open, and Escape and a click outside do nothing", () => {
+  test("takes the heading's focus only when focus was dropped to the body; Escape and a click outside do nothing", () => {
     const { onClose } = renderEmbedded();
-    expect(document.activeElement).toBe(document.body);
+    // Nothing had focus (the "Syncing" card it replaces took it away): the heading does.
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: /Reconcile/ }));
 
     const group = screen.getByRole("group", { name: /Reconcile/ });
     fireEvent.keyDown(group, { key: "Escape" });
@@ -86,12 +87,53 @@ describe("ReconciliationModal — embedded in a wizard step", () => {
   });
 });
 
+describe("ReconciliationModal — heading and layout", () => {
+  test("embedded: the step's own heading size and inset, with no popup padding or empty footer rule", () => {
+    renderEmbedded(hostFooter);
+    const heading = screen.getByRole("heading", { name: /Reconcile/ });
+    expect(heading.className).toContain("text-lg");
+    expect(heading.className).not.toContain("text-xl");
+    const group = screen.getByRole("group", { name: /Reconcile/ });
+    expect(group.innerHTML).not.toContain("px-6");
+    expect(group.innerHTML).not.toContain("border-t border-rule-strong");
+  });
+
+  test("as a popup it keeps its own inset, size and footer rule", () => {
+    render(
+      <Theme>
+        <ReconciliationModal
+          isOpen
+          onClose={vi.fn()}
+          onConfirm={vi.fn()}
+          level="insert"
+          initialData={{ autoMatched: [], unmatchedBsc: [BSC_S1], unmatchedSl: [SL_COMBINED], slCandidates: [] }}
+        />
+      </Theme>,
+    );
+    expect(screen.getByRole("heading", { name: /Reconcile/ }).className).toContain("text-xl");
+    const dialog = screen.getByRole("dialog", { name: /Reconcile/ });
+    expect(dialog.innerHTML).toContain("px-6");
+    expect(dialog.innerHTML).toContain("border-t border-rule-strong");
+  });
+
+  test("a chip's remove button is 24px on a pointer and 44px on a phone, and keeps its name", () => {
+    renderEmbedded(hostFooter);
+    promotePair();
+    const remove = screen.getAllByRole("button", { name: /^Remove / }).find((b) => b.textContent === "✕")!;
+    expect(remove.className).toContain("min-h-6");
+    expect(remove.className).toContain("min-w-6");
+    expect(remove.className).toContain("max-sm:min-h-11");
+    expect(remove.className).toContain("max-sm:min-w-11");
+    expect(remove.getAttribute("aria-label")).toMatch(/^Remove /);
+  });
+});
+
 describe("ReconciliationModal — renderFooter", () => {
   test("replaces Cancel and Save with the host's buttons", () => {
     renderEmbedded(hostFooter);
 
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
-    expect(screen.queryByText(/^Save \d+ sets$/)).toBeNull();
+    expect(screen.queryByText(/^Save \d+ sets?$/)).toBeNull();
     const next = screen.getByRole("button", {
       name: "Wizard next: Save 0 sets",
     }) as HTMLButtonElement;
@@ -103,7 +145,7 @@ describe("ReconciliationModal — renderFooter", () => {
     promotePair();
 
     const next = screen.getByRole("button", {
-      name: "Wizard next: Save 1 sets",
+      name: "Wizard next: Save 1 set",
     }) as HTMLButtonElement;
     expect(next.disabled).toBe(false);
 

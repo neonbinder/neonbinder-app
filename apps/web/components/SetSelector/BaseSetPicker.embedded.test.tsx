@@ -57,8 +57,8 @@ describe("BaseSetPicker — embedded in a wizard step", () => {
     const { container } = renderPicker({ presentation: "embedded" });
 
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByRole("group", { name: "Select Base Set" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Select Base Set" })).toBeTruthy();
+    expect(screen.getByRole("group", { name: "Map Base" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Map Base" })).toBeTruthy();
     expect(container.querySelector(".fixed")).toBeNull();
     // The popup's own buttons are still its own until a host takes over.
     expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
@@ -68,7 +68,7 @@ describe("BaseSetPicker — embedded in a wizard step", () => {
     const { onClose } = renderPicker({ presentation: "embedded" });
     expect(document.activeElement).toBe(document.body);
 
-    fireEvent.keyDown(screen.getByRole("group", { name: "Select Base Set" }), {
+    fireEvent.keyDown(screen.getByRole("group", { name: "Map Base" }), {
       key: "Escape",
     });
     expect(onClose).not.toHaveBeenCalled();
@@ -76,7 +76,7 @@ describe("BaseSetPicker — embedded in a wizard step", () => {
 
   it("does not close on a click outside its panel", () => {
     const { onClose } = renderPicker({ presentation: "embedded" });
-    fireEvent.click(screen.getByRole("group", { name: "Select Base Set" }));
+    fireEvent.click(screen.getByRole("group", { name: "Map Base" }));
     expect(onClose).not.toHaveBeenCalled();
   });
 
@@ -170,5 +170,18 @@ describe("BaseSetPicker — renderFooter", () => {
       true,
     );
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
+  it("embedded: named Map Base like its step, at the step's heading size and inset; the popup keeps Select Base Set", () => {
+    const { unmount } = renderPicker({ presentation: "embedded" });
+    const heading = screen.getByRole("heading", { name: "Map Base" });
+    expect(heading.className).toContain("text-lg");
+    const group = screen.getByRole("group", { name: "Map Base" });
+    expect(group.innerHTML).not.toContain("px-6");
+    unmount();
+
+    renderPicker({});
+    expect(screen.getByRole("heading", { name: "Select Base Set" }).className).toContain("text-xl");
+    expect(screen.getByRole("dialog", { name: "Select Base Set" }).innerHTML).toContain("px-6");
   });
 });

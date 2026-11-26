@@ -202,7 +202,11 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
               : "Still building."
         }
       >
-        {noRun && startError && <p role="alert">{startError}</p>}
+        {noRun && startError && (
+          <p role="alert" className="text-neon-pink-text">
+            {startError}
+          </p>
+        )}
       </StepFooter>
     </div>
   );

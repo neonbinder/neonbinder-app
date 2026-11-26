@@ -23,7 +23,7 @@ function LateStep({ after, withButton }: { after: number; withButton?: boolean }
   );
 }
 
-function renderShell(step: React.ReactNode) {
+function renderShell(step: React.ReactNode, topBar: React.ReactNode = null) {
   return render(
     <MemoryRouter>
       <SetUpShell
@@ -35,7 +35,7 @@ function renderShell(step: React.ReactNode) {
         done={new Set()}
         skipped={{}}
         embedded={new Set()}
-        topBar={null}
+        topBar={topBar}
       >
         {step}
       </SetUpShell>
@@ -65,6 +65,27 @@ describe("Set Up shell focus", () => {
     });
     expect(screen.getByRole("heading", { name: "Late heading" })).toBeTruthy();
     expect(document.activeElement).toBe(button);
+  });
+});
+
+describe("Set Up shell structure", () => {
+  it("has one h1, the wizard's title, and the steps are h2s", () => {
+    renderShell(<h2>Now</h2>);
+    const h1s = screen.getAllByRole("heading", { level: 1 });
+    expect(h1s.map((h) => h.textContent)).toEqual(["Set up Chrome"]);
+    expect(screen.getByRole("heading", { name: "Now" }).tagName).toBe("H2");
+  });
+
+  it("puts the top bar in a named navigation, apart from the step list", () => {
+    renderShell(<h2>Now</h2>, <a href="/admin/set-builder">Back to the Set Builder</a>);
+    const bar = screen.getByRole("navigation", { name: "Set up" });
+    expect(bar.querySelector("a")?.textContent).toBe("Back to the Set Builder");
+    expect(screen.getByRole("navigation", { name: "Set up steps" })).toBeTruthy();
+  });
+
+  it("lets the phone step list grow to its content instead of clipping it", () => {
+    renderShell(<h2>Now</h2>);
+    expect(screen.getByRole("navigation", { name: "Set up steps" }).className).not.toMatch(/max-h-/);
   });
 });
 

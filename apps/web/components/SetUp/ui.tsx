@@ -10,7 +10,7 @@ function chipClass(pressed: boolean): string {
   return `rounded-md border px-2 py-1 text-xs font-medium transition-colors focus-outline min-h-6 max-sm:min-h-11 ${
     pressed
       ? "border-neon-blue-text bg-wash-blue text-neon-blue-text"
-      : "border-rule-strong text-ink-2 hover:bg-hover-raised"
+      : "border-control text-ink-2 hover:bg-hover-raised"
   }`;
 }
 

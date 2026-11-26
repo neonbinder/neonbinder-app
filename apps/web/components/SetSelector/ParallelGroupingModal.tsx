@@ -860,6 +860,8 @@ export default function ParallelGroupingModal({
   presentation = "modal",
   renderFooter,
 }: ParallelGroupingModalProps) {
+  // NEO-681: inline in a wizard step the dialog takes the step's own inset and heading size.
+  const embedded = presentation === "embedded";
   const tree = useQuery(
     api.selectorOptions.getInsertTreeByVariantType,
     isOpen ? { variantTypeId } : "skip",
@@ -1636,15 +1638,19 @@ export default function ParallelGroupingModal({
       }
     >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-rule-strong flex items-start justify-between gap-4">
-          <div>
+        <div
+          className={`border-b border-rule-strong flex flex-col items-stretch gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4 ${
+            embedded ? "pb-3" : "px-6 py-4"
+          }`}
+        >
+          <div className="min-w-0 flex-1">
             <h2
               id="parallel-grouping-heading"
               ref={headingRef}
               // NEO-308 — the parked-focus target (see `headingRef`), so it
               // needs a visible ring of its own (WCAG 2.4.7).
               tabIndex={-1}
-              className="text-xl font-semibold text-ink rounded-sm focus-outline"
+              className={`${embedded ? "text-lg w-fit" : "text-xl"} font-semibold text-ink rounded-sm focus-outline`}
             >
               Group Parallels
             </h2>
@@ -1657,6 +1663,7 @@ export default function ParallelGroupingModal({
             <NeonButton
               variant="secondary"
               onClick={() => dispatch({ type: "ACCEPT_ALL_SUGGESTIONS" })}
+              className="max-sm:w-full max-sm:min-h-11 sm:shrink-0"
             >
               Accept all suggestions ({suggestionCount})
             </NeonButton>
@@ -1665,7 +1672,7 @@ export default function ParallelGroupingModal({
 
         {/* NEO-472 — the filter, above both panes and outside the body's
             scroll, so it stays put on a phone too. */}
-        <div className="px-6 pt-4 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div className={`pt-4 flex flex-wrap items-center gap-x-3 gap-y-1 ${embedded ? "" : "px-6"}`}>
           <div className="relative w-full max-w-sm">
             <Input
               bare
@@ -1747,7 +1754,7 @@ export default function ParallelGroupingModal({
           role="group"
           aria-label={bodyOverflows ? "Inserts and their parallels" : undefined}
           tabIndex={bodyOverflows ? 0 : undefined}
-          className="flex-1 min-h-0 overflow-y-auto px-6 py-4 md:overflow-hidden md:flex md:flex-col focus-outline focus-visible:-outline-offset-2"
+          className={`flex-1 min-h-0 overflow-y-auto py-4 md:overflow-hidden md:flex md:flex-col focus-outline focus-visible:-outline-offset-2 ${embedded ? "" : "px-6"}`}
           data-grouping-body
         >
           {isLoading ? (
@@ -1912,7 +1919,11 @@ export default function ParallelGroupingModal({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-rule-strong flex flex-wrap items-center justify-between gap-3">
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 ${
+            embedded ? "pt-3" : "px-6 py-4 border-t border-rule-strong"
+          }`}
+        >
           {/* The counts keep their own element: a Maestro flow reads
               "0 promotions, 1 demotion, 1 re-parented" off exactly this. */}
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">

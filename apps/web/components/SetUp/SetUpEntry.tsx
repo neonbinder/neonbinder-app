@@ -11,7 +11,7 @@ import { useSetUpEligibility, useSetUpJobStatuses } from "./setUpApi";
  *
  * It is drawn as a tab on the set's attributes panel (the next block in the
  * Set Builder), so it belongs to the set instead of floating between the drill
- * columns and the panel. The negative bottom margin takes back the page's gap.
+ * columns and the panel. The negative bottom margin takes back the page's gap; the tab sits above the panel so its focus ring is never covered.
  */
 export default function SetUpEntry({ setId }: { setId: Id<"selectorOptions"> }) {
   const eligibility = useSetUpEligibility(setId);
@@ -24,7 +24,7 @@ export default function SetUpEntry({ setId }: { setId: Id<"selectorOptions"> }) 
   }
   return (
     <div className="-mb-6 flex">
-      <div className="rounded-t-lg border border-b-0 border-rule-strong bg-raised-deep/60 px-3 pt-2 pb-3">
+      <div className="relative z-10 rounded-t-lg border border-b-0 border-rule-strong bg-raised-deep/60 px-3 pt-2 pb-3">
         <NeonButton asChild>
           <Link to={{ pathname: "/admin/set-builder/set-up", search: `?set=${setId}` }}>
             {eligibility.hasRun ? "Continue set up" : "Set up this set"}

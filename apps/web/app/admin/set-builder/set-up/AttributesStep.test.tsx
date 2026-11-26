@@ -87,7 +87,10 @@ describe("Attributes step", () => {
     hoisted.start.mockRejectedValueOnce(new ConvexError("Set Up is for a set with no cards yet."));
     renderStep();
     fireEvent.click(screen.getByRole("button", { name: "Build it" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("Set Up is for a set with no cards yet.");
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Set Up is for a set with no cards yet.");
+    // A refusal is pink, in the error role.
+    expect(alert.className).toContain("text-neon-pink-text");
     expect(go.next).not.toHaveBeenCalled();
   });
 

@@ -105,6 +105,39 @@ describe("ParallelGroupingModal — embedded in a wizard step", () => {
   });
 });
 
+describe("ParallelGroupingModal — heading and header layout", () => {
+  test("embedded: the step's own heading size and inset, no popup padding or footer rule", () => {
+    renderEmbedded({ withFooter: false });
+    const heading = screen.getByRole("heading", { name: "Group Parallels" });
+    expect(heading.className).toContain("text-lg");
+    expect(heading.className).not.toContain("text-xl");
+    const group = screen.getByRole("group", { name: "Group Parallels" });
+    expect(group.innerHTML).not.toContain("px-6");
+    expect(group.innerHTML).not.toContain("border-t");
+  });
+
+  test("the header stacks on a phone: the text takes the row and wraps instead of squeezing", () => {
+    renderEmbedded({ withFooter: false });
+    const header = screen.getByRole("heading", { name: "Group Parallels" }).parentElement!.parentElement!;
+    expect(header.className).toContain("flex-col");
+    expect(header.className).toContain("sm:flex-row");
+    expect(screen.getByRole("heading", { name: "Group Parallels" }).parentElement!.className).toContain("min-w-0 flex-1");
+  });
+
+  test("as a popup it keeps its own inset, size and footer rule", () => {
+    render(
+      <Theme>
+        <ParallelGroupingModal isOpen onClose={vi.fn()} variantTypeId={VARIANT_TYPE_ID} />
+      </Theme>,
+    );
+    const heading = screen.getByRole("heading", { name: "Group Parallels" });
+    expect(heading.className).toContain("text-xl");
+    const dialog = screen.getByRole("dialog", { name: "Group Parallels" });
+    expect(dialog.innerHTML).toContain("px-6");
+    expect(dialog.innerHTML).toContain("border-t");
+  });
+});
+
 describe("ParallelGroupingModal — renderFooter", () => {
   test("replaces Cancel and Save, keeping the counts beside them", () => {
     renderEmbedded();

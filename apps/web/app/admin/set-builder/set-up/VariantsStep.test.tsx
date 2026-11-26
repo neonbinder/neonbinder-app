@@ -89,6 +89,19 @@ describe("Inserts and parallels step", () => {
     expect(within(table).getByRole("button", { name: "Base" }).getAttribute("title")).toBe("Open Map Base");
   });
 
+  it("gives each name a description of where it leads, and for a parallel what it is a parallel of", () => {
+    renderStep();
+    const table = screen.getByRole("table");
+    const describedBy = (name: string) => {
+      const button = within(table).getByRole("button", { name });
+      return document.getElementById(button.getAttribute("aria-describedby") ?? "")?.textContent;
+    };
+    expect(describedBy("Base")).toBe("Opens Map Base");
+    expect(describedBy("Rookies")).toBe("Opens Reconcile inserts");
+    expect(describedBy("Base Gold")).toBe("Parallel of Base. Opens Reconcile parallels");
+    expect(describedBy("Refractor")).toBe("Parallel of Rookies. Opens Group Parallels");
+  });
+
   it("says a base parallel with no marketplace ids builds from the Base's cards", () => {
     renderStep();
     const table = screen.getByRole("table");

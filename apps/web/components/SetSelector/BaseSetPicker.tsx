@@ -368,6 +368,9 @@ export default function BaseSetPicker({
   presentation = "modal",
   renderFooter,
 }: BaseSetPickerProps) {
+  // NEO-681: inline in a wizard step the picker takes the step's own inset, heading size and name.
+  const embedded = presentation === "embedded";
+  const edge = embedded ? "" : "px-6 ";
   const slPaused = pausedSides.includes("sportlots");
   const bscPaused = pausedSides.includes("bsc");
   // Paused has its own pane; these are the sides skipped for want of a link.
@@ -786,12 +789,12 @@ export default function BaseSetPicker({
       panelProps={{ onClick: (e) => e.stopPropagation() }}
     >
           {/* Header */}
-          <div className="px-6 py-4 border-b border-rule-strong">
+          <div className={embedded ? "pb-3 border-b border-rule-strong" : "px-6 py-4 border-b border-rule-strong"}>
             <h2
               id="base-set-picker-title"
-              className="text-xl font-semibold text-ink"
+              className={`${embedded ? "text-lg w-fit rounded-sm" : "text-xl"} font-semibold text-ink`}
             >
-              Select Base Set
+              {embedded ? "Map Base" : "Select Base Set"}
             </h2>
             <p
               id="base-set-picker-description"
@@ -807,7 +810,7 @@ export default function BaseSetPicker({
               <div className="mt-2 text-sm text-notice-warn-ink">
                 <p>
                   {remapTotal > 0
-                    ? `${remapTotal} cards are linked through the current mapping; their refs will point at the new set.`
+                    ? `${remapTotal} cards are linked through the current mapping; those cards will move to the new set.`
                     : "No cards are linked through the current mapping yet."}
                 </p>
                 {showRemapBreakdown && (
@@ -836,7 +839,7 @@ export default function BaseSetPicker({
 
           {/* BSC candidates */}
           {bscPaused && (
-            <div className="px-6 pt-4">
+            <div className={`${edge}pt-4`}>
               <div className="text-xs text-neon-blue-text font-medium uppercase tracking-wide mb-1.5">
                 BSC base
               </div>
@@ -849,7 +852,7 @@ export default function BaseSetPicker({
             </div>
           )}
           {!bscPaused && loading && (
-            <div className="px-6 pt-4">
+            <div className={`${edge}pt-4`}>
               <div className="text-xs text-neon-blue-text font-medium uppercase tracking-wide mb-1.5">
                 BSC base
               </div>
@@ -857,7 +860,7 @@ export default function BaseSetPicker({
             </div>
           )}
           {!bscPaused && !loading && (
-            <div className="px-6 pt-4">
+            <div className={`${edge}pt-4`}>
               <div
                 className="text-xs text-neon-blue-text font-medium uppercase tracking-wide mb-1.5"
                 id={bscListLabelId}
@@ -937,7 +940,7 @@ export default function BaseSetPicker({
 
           {/* NEO-496 — the checklist's sections. Several may be the Base. */}
           {checklist && !loading && (
-            <div className="px-6 pt-3">
+            <div className={`${edge}pt-3`}>
               <div
                 className="text-xs text-neon-teal-text font-medium uppercase tracking-wide mb-1.5"
                 id={checklistListLabelId}
@@ -1040,7 +1043,7 @@ export default function BaseSetPicker({
           )}
 
           {/* SL Search */}
-          <div className="px-6 pt-3">
+          <div className={`${edge}pt-3`}>
             <div
               className="text-xs text-neon-purple-text font-medium uppercase tracking-wide mb-1.5"
               id={slListLabelId}
@@ -1069,7 +1072,7 @@ export default function BaseSetPicker({
           </div>
 
           {/* SL List */}
-          <div className="flex-1 overflow-y-auto px-6 py-3 space-y-1.5">
+          <div className={`flex-1 overflow-y-auto ${edge}py-3 space-y-1.5`}>
             {slPaused ? (
               // NEO-287: see the BSC pane above. The confirm still works off a
               // BSC pick alone — the one-marketplace flows rely on it.
@@ -1169,7 +1172,7 @@ export default function BaseSetPicker({
 
           {/* Footer */}
           <div
-            className={`px-6 py-4 border-t border-rule-strong flex items-center justify-between gap-3${
+            className={`${embedded ? "pt-3" : "px-6 py-4 border-t border-rule-strong"} flex items-center justify-between gap-3${
               renderFooter ? " flex-wrap" : ""
             }`}
           >

@@ -187,7 +187,9 @@ export default function SetUpShell({
     <FooterHostProvider value={{ slot, goBack: go.back, setEnter }}>
       <div className="min-h-dvh bg-surface text-ink md:h-dvh">
         <div className="mx-auto flex max-w-7xl flex-col px-3 py-3 sm:px-6 md:h-full">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">{topBar}</div>
+          <nav aria-label="Set up" className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+            {topBar}
+          </nav>
 
           <div className="flex flex-col overflow-hidden rounded-lg border border-rule-strong bg-raised-deep/60 shadow-offset md:min-h-0 md:flex-1">
             <WizardChrome
@@ -195,6 +197,7 @@ export default function SetUpShell({
               subtitle={`Step ${index + 1} of ${STEPS.length}`}
               done={doneCount}
               planned={STEPS.length}
+              headingLevel={1}
             />
 
             <div className="flex min-h-0 flex-1 flex-col md:flex-row">
@@ -214,7 +217,7 @@ export default function SetUpShell({
               <nav
                 id="set-up-steps"
                 aria-label="Set up steps"
-                className={`${railOpen ? "block" : "hidden"} max-h-72 overflow-y-auto border-b border-rule p-2 md:block md:max-h-none md:w-60 md:shrink-0 md:border-b-0 md:border-r`}
+                className={`${railOpen ? "block" : "hidden"} overflow-y-auto border-b border-rule p-2 md:block md:w-60 md:shrink-0 md:border-b-0 md:border-r`}
               >
                 <ol className="space-y-0.5">
                   {STEPS.map((step) => {

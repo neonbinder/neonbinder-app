@@ -48,6 +48,14 @@ describe("SetUpEntry", () => {
     expect(hoisted.jobsArg).toBeUndefined();
   });
 
+  it("draws the tab above the attributes panel that follows it, so its focus ring is never covered", () => {
+    hoisted.eligibility = { eligible: true, hasRun: false };
+    renderEntry();
+    const tab = screen.getByRole("link", { name: "Set up this set" }).closest("div.rounded-t-lg");
+    expect(tab?.className).toContain("relative");
+    expect(tab?.className).toContain("z-10");
+  });
+
   it("offers Continue set up while a run has a job left to build", () => {
     hoisted.eligibility = { eligible: false, hasRun: true };
     hoisted.jobs = [{ status: "built" }, { status: "queued" }];

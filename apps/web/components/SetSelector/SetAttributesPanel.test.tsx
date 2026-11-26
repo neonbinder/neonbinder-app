@@ -4160,6 +4160,19 @@ describe("SetAttributesPanel — the Set actions row (NEO-306)", () => {
     expect(screen.getByRole("region", { name: "Set attributes panel" }).textContent).toContain("Set attributes");
   });
 
+  it("embedded: the panel itself can take focus (the fallback with no toggle to return to); the Set Builder's does not", () => {
+    currentRow = makeRow({ level: "insert" });
+    const { unmount } = render(<SetAttributesPanel selectorOptionId={SELECTOR_OPTION_ID} embedded />);
+    const panel = screen.getByRole("region", { name: "Set attributes panel" });
+    expect(panel.getAttribute("tabindex")).toBe("-1");
+    panel.focus();
+    expect(document.activeElement).toBe(panel);
+    unmount();
+
+    render(<SetAttributesPanel selectorOptionId={SELECTOR_OPTION_ID} />);
+    expect(screen.getByRole("region", { name: "Set attributes panel" }).hasAttribute("tabindex")).toBe(false);
+  });
+
   it("Enter on Edit attributes / Hide attributes toggles the panel, once (maestro's synthetic Enter)", () => {
     currentRow = makeRow({ level: "insert" });
     render(

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
+import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import VariantForm from "@/components/SetSelector/VariantForm";
 import { StepFooter } from "@/components/SetUp/footer-host";
 import StepMessage from "./StepMessage";
@@ -32,6 +32,8 @@ function ReconcileBody({
   variantTypeId: NonNullable<SetUpStepProps["facts"]["insertType"]>["_id"];
   go: SetUpStepProps["go"];
 }) {
+  // The sync or Reconcile's data is still arriving: Next waits (the footer below says why).
+  const [busy, setBusy] = useState(false);
   // Which button asked decides where the dialog's close leads.
   const intent = useRef<"next" | "back" | null>(null);
   // A press on one of the form's own buttons (Close, Cancel) in the same event.
@@ -64,6 +66,7 @@ function ReconcileBody({
         variantTypeId={variantTypeId}
         onDone={onDone}
         presentation="embedded"
+        onBusyChange={setBusy}
         renderFooter={(actions) => (
           <>
             <SaveWatch busy={actions.busy} intent={intent} saved={saved} />
@@ -83,7 +86,7 @@ function ReconcileBody({
           </>
         )}
       />
-      <StepFooter fallback nextLabel="Next" onNext={go.next} />
+      <StepFooter fallback nextLabel="Next" onNext={go.next} held={busy} reason="Still loading." />
     </div>
   );
 }

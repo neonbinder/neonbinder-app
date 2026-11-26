@@ -891,7 +891,7 @@ function ReadySetRow({
       <button
         type="button"
         onClick={() => onDetach(source.key, item.platformValue)}
-        className="hit-area-24 text-neon-pink-text px-0.5 rounded focus-outline"
+        className="hit-area-24 inline-flex min-h-6 min-w-6 items-center justify-center text-neon-pink-text px-0.5 rounded focus-outline max-sm:min-h-11 max-sm:min-w-11"
         title={source.kind === "checklist" ? "Remove this section" : "Remove this mapping"}
         aria-label={
           // NEO-496: a checklist section can share its name with a
@@ -2404,6 +2404,15 @@ function ReconciliationDialog({
     };
   }, [isOpen, presentation]);
 
+  // NEO-681: embedded, the dialog replaces the "Syncing" card (or its loading line), which
+  // takes focus with it; when that leaves focus on the page body, the heading takes it.
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => {
+    if (presentation !== "embedded") return;
+    const active = document.activeElement;
+    if (!active || active === document.body) headingRef.current?.focus({ preventScroll: true });
+  }, [presentation]);
+
   // Find the dragged item for the overlay. Resolved by id, like the drop, so
   // the overlay names the item that will actually land.
   const activeDragItem = useMemo(() => {
@@ -2903,7 +2912,9 @@ function ReconciliationDialog({
     );
   };
 
-  const saveLabel = confirming ? "Saving..." : `Save ${saveCount} sets`;
+  const saveLabel = confirming ? "Saving..." : `Save ${plural(saveCount, "set")}`;
+  // NEO-681: inline in a wizard step the dialog takes the step's own inset and heading size.
+  const embedded = presentation === "embedded";
 
   return (
     <DialogFrame
@@ -2963,10 +2974,13 @@ function ReconciliationDialog({
       }
     >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-rule-strong">
+        <div className={embedded ? "pb-3 border-b border-rule-strong" : "px-6 py-4 border-b border-rule-strong"}>
           <h2
             id="reconciliation-heading"
-            className="text-xl font-semibold text-ink"
+            ref={headingRef}
+            // NEO-681: inline, the heading is where focus lands when the step opens.
+            tabIndex={embedded ? -1 : undefined}
+            className={`${embedded ? "text-lg w-fit rounded-sm focus-outline" : "text-xl"} font-semibold text-ink`}
           >
             Reconcile {levelLabel}
           </h2>
@@ -3032,7 +3046,7 @@ function ReconciliationDialog({
           onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
         >
-          <div className="flex-1 overflow-y-auto px-6 py-4 space-y-6">
+          <div className={`flex-1 overflow-y-auto py-4 space-y-6 ${embedded ? "" : "px-6"}`}>
             {/* ── READY ─────────────────────────────────────────────── */}
             <div>
               <h3 className="text-sm font-medium text-ink-2 mb-1">
@@ -3165,7 +3179,11 @@ function ReconciliationDialog({
         </DndContext>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-rule-strong flex justify-end items-center gap-3 flex-wrap">
+        <div
+          className={`flex justify-end items-center gap-3 flex-wrap ${
+            embedded ? "pt-2" : "px-6 py-4 border-t border-rule-strong"
+          }`}
+        >
           {saveError && (
             // role="alert": the operator pressed Save and is watching the
             // button, not this spot, so this has to interrupt.

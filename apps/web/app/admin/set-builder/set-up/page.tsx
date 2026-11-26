@@ -5,7 +5,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import SetUpShell, { useSetUpSteps } from "@/components/SetUp/SetUpShell";
 import SetUpCredentialsGate from "@/components/SetUp/SetUpCredentialsGate";
-import { useFetchStatus, useSetUpJobStatuses } from "@/components/SetUp/setUpApi";
+import { useFetchStatus, useSetUpEligibility, useSetUpJobStatuses } from "@/components/SetUp/setUpApi";
 import { usePassedSteps } from "@/components/SetUp/usePassedSteps";
 import { setUpDocumentTitle, type SkippedSteps, type StepKey } from "@/components/SetUp/steps";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
@@ -37,6 +37,9 @@ import type { SetUpStepProps } from "./step-types";
  */
 
 const KEEP: readonly string[] = ["set"];
+
+/** The server's own sentence for a set that already has cards (`setUp.go`'s refusal). */
+const NOT_NEW_TEXT = "Set Up is for a set with no cards yet.";
 
 /** The steps that host a real dialog inline and scroll inside it. */
 const EMBEDDED: ReadonlySet<StepKey> = new Set(["base", "inserts", "parallels", "group"]);
@@ -71,7 +74,7 @@ function Notice({ children }: { children: string }) {
       <p>{children}</p>
       <Link
         to="/admin/set-builder"
-        className="inline-block rounded-md px-2.5 py-1 font-medium text-neon-blue-text underline decoration-dotted underline-offset-2 hover:decoration-solid focus-outline"
+        className="-ml-2.5 inline-block rounded-md px-2.5 py-1 font-medium text-neon-blue-text underline decoration-dotted underline-offset-2 hover:decoration-solid focus-outline"
       >
         Back to the Set Builder
       </Link>
@@ -84,6 +87,7 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
   const checklist = useQuery(api.publishedChecklists.getForSet, { setId });
   const fetchStatus = useFetchStatus(setId);
   const jobs = useSetUpJobStatuses(setId);
+  const eligibility = useSetUpEligibility(setId);
   const insertRows = useQuery(
     api.selectorOptions.getSelectorOptions,
     facts.insertType ? { level: "insert", parentId: facts.insertType._id } : "skip",
@@ -119,11 +123,15 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
     return marks;
   }, [passed, checklist, fetchStatus, facts.baseMapped, insertRows, parallelRows, jobs]);
 
-  if (!facts.ready) {
+  if (!facts.ready || eligibility === undefined) {
     return <div className="p-6 text-center text-sm text-ink-3">Loading…</div>;
   }
   if (facts.set === null || facts.set === undefined) {
     return <Notice>That set wasn't found.</Notice>;
+  }
+  // Brand new sets only: a set that has cards and no run is the Set Builder's. A run under way keeps working.
+  if (!eligibility.eligible && !eligibility.hasRun) {
+    return <Notice>{NOT_NEW_TEXT}</Notice>;
   }
 
   const stepProps: SetUpStepProps = { setId, facts, go };
@@ -141,7 +149,7 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
       topBar={
         <Link
           to={facts.builderPath}
-          className="rounded-md px-2.5 py-1 text-sm font-medium text-neon-blue-text underline decoration-dotted underline-offset-2 hover:decoration-solid focus-outline"
+          className="-ml-2.5 rounded-md px-2.5 py-1 text-sm font-medium text-neon-blue-text underline decoration-dotted underline-offset-2 hover:decoration-solid focus-outline"
         >
           Back to the Set Builder
         </Link>

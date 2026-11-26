@@ -1,3 +1,4 @@
+import { useId } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Doc } from "@/convex/_generated/dataModel";
@@ -41,15 +42,26 @@ interface RowLinks {
 
 function RowName({ item, go }: { item: ReviewRow; go: StepGo }) {
   const target = stepLabel(item.step);
+  const descriptionId = useId();
+  // The name is the button's name; where it leads (and which insert a parallel hangs from) is its description.
+  const description = `${item.kind.startsWith("Parallel of ") ? `${item.kind}. ` : ""}Opens ${target}`;
   return (
-    <button
-      type="button"
-      title={`Open ${target}`}
-      onClick={() => go.to(item.step)}
-      className="rounded-sm text-left font-medium text-neon-blue-text underline decoration-dotted underline-offset-2 hover:decoration-solid focus-outline max-sm:min-h-11 wrap-anywhere"
-    >
-      {item.row.value}
-    </button>
+    <>
+      <button
+        type="button"
+        title={`Open ${target}`}
+        aria-describedby={descriptionId}
+        onClick={() => go.to(item.step)}
+        className="rounded-sm text-left font-medium text-neon-blue-text underline decoration-dotted underline-offset-2 hover:decoration-solid focus-outline max-sm:min-h-11 wrap-anywhere"
+      >
+        {item.row.value}
+      </button>
+      {/* `hidden`, not sr-only: a screen reader still reads it as the button's description, and
+          the row header's own name (the cells' label) stays the row name. */}
+      <span id={descriptionId} hidden>
+        {description}
+      </span>
+    </>
   );
 }
 

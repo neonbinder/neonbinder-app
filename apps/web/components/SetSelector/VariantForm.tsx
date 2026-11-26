@@ -129,6 +129,7 @@ export default function VariantForm({
   onDone,
   presentation,
   renderFooter,
+  onBusyChange,
 }: {
   variantTypeId: GenericId<"selectorOptions">;
   onDone?: () => void;
@@ -142,6 +143,11 @@ export default function VariantForm({
    * (a wizard's Back / Next) draws them in place of the dialog's own.
    */
   renderFooter?: RenderDialogFooter;
+  /**
+   * NEO-681 — a wizard host asks to hear when there is nothing to act on yet:
+   * the sync has not settled, or Reconcile is waiting on its data. Embedded only.
+   */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const fetchRawOptions = useAction(api.setReconciliation.fetchRawOptions);
   const storeReconciledOptions = useMutation(api.setReconciliation.storeReconciledOptions);
@@ -149,6 +155,8 @@ export default function VariantForm({
     id: variantTypeId,
   });
   const [loading, setLoading] = useState(false);
+  // NEO-681: the first sync has run its course (a result, a refusal or a failure).
+  const [settled, setSettled] = useState(false);
   // PR 451 (NEO-487) — the current fetch's run key for the wait line.
   const [waitKey, setWaitKey] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -585,6 +593,7 @@ export default function VariantForm({
       setMessage(`${SYNC_FAILED_PREFIX}. Nothing was changed.`);
     } finally {
       setLoading(false);
+      setSettled(true);
     }
   };
 
@@ -751,6 +760,18 @@ export default function VariantForm({
     }
   }, [unlinked]);
 
+  // NEO-681: Reconcile is wanted but not drawable yet (its fetch result or the rows it
+  // reads are still arriving). In the wizard the step says so instead of showing nothing.
+  const reconcileReady =
+    showReconciliation &&
+    !!reconciliationData &&
+    existingVariantRows !== undefined &&
+    insertTree !== undefined;
+  const busy = embedded && (loading || !settled || (showReconciliation && !reconcileReady));
+  useEffect(() => {
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
+
   return (
     <>
       {/* NEO-681: in the wizard the Reconcile dialog is the step's own heading, so the
@@ -891,10 +912,11 @@ export default function VariantForm({
       </div>
       )}
 
-      {showReconciliation &&
-        reconciliationData &&
-        existingVariantRows !== undefined &&
-        insertTree !== undefined && (
+      {embedded && showReconciliation && !reconcileReady && (
+        <EmbeddedReconcileLoading title={`Reconcile ${variantsLabel}`} />
+      )}
+
+      {reconcileReady && reconciliationData && (
         <ReconciliationModal
           isOpen={showReconciliation}
           presentation={presentation}
@@ -1005,5 +1027,26 @@ export default function VariantForm({
         />
       )}
     </>
+  );
+}
+
+/**
+ * NEO-681 — the wizard's Reconcile step while its data arrives: the step's
+ * heading and "Loading…" where the dialog will be, so the area is never blank.
+ * It takes focus when the "Syncing" card it replaces dropped it to the body.
+ */
+function EmbeddedReconcileLoading({ title }: { title: string }) {
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => {
+    const active = document.activeElement;
+    if (!active || active === document.body) headingRef.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div role="group" aria-label={title} className="space-y-4">
+      <h2 ref={headingRef} tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus-outline">
+        {title}
+      </h2>
+      <p className="text-sm text-ink-3">Loading…</p>
+    </div>
   );
 }

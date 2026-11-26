@@ -56,7 +56,11 @@ export default function AttributesStep({ setId, facts, go }: SetUpStepProps) {
         held={editing || starting}
         reason={editing ? "Close the attributes first." : "Starting the build…"}
       >
-        {error && <p role="alert">{error}</p>}
+        {error && (
+          <p role="alert" className="text-neon-pink-text">
+            {error}
+          </p>
+        )}
       </StepFooter>
     </div>
   );

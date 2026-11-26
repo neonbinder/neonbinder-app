@@ -45,7 +45,7 @@ vi.mock("../../convex/_generated/api", () => ({
 const mockFetchRawOptions = vi.fn();
 const mockStore = vi.fn();
 let variantTypeTitle = "Insert";
-let savedRows: unknown[] = [];
+let savedRows: unknown[] | undefined = [];
 
 vi.mock("convex/react", () => ({
   useConvex: () => ({ query: vi.fn().mockResolvedValue({ status: "noBase" }), action: vi.fn() }),
@@ -247,3 +247,64 @@ describe("VariantForm presentation", () => {
     expect(screen.queryByLabelText("Make its own set from checklist section: Base Red")).toBeNull();
   });
 });
+
+describe("VariantForm embedded: loading and focus", () => {
+  it("reports busy from the first moment until Reconcile is on screen, then not", async () => {
+    let finish: (value: unknown) => void = () => {};
+    mockFetchRawOptions.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+    const onBusyChange = vi.fn();
+    render(
+      <VariantForm variantTypeId={VARIANT_TYPE_ID} onDone={vi.fn()} presentation="embedded" onBusyChange={onBusyChange} />,
+    );
+    await act(async () => {});
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
+    expect(screen.getByRole("heading", { name: "Syncing Inserts" })).toBeTruthy();
+
+    await act(async () => {
+      finish(fetchResult({ sections: [section("FUTURE STARS")], skippedSides: ["bsc", "sportlots"] }));
+    });
+    await screen.findByRole("heading", { name: "Reconcile Inserts" });
+    expect(onBusyChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("shows the step's heading and Loading… while Reconcile waits on its rows, and stays busy", async () => {
+    savedRows = undefined;
+    mockFetchRawOptions.mockResolvedValue(
+      fetchResult({ sections: [section("FUTURE STARS")], skippedSides: ["bsc", "sportlots"] }),
+    );
+    const onBusyChange = vi.fn();
+    render(
+      <VariantForm variantTypeId={VARIANT_TYPE_ID} onDone={vi.fn()} presentation="embedded" onBusyChange={onBusyChange} />,
+    );
+    await act(async () => {});
+    const group = await screen.findByRole("group", { name: "Reconcile Inserts" });
+    expect(group.textContent).toContain("Loading…");
+    expect(screen.queryByRole("heading", { name: /^Syncing / })).toBeNull();
+    // The heading takes the focus the Syncing card dropped.
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Reconcile Inserts" }));
+    expect(onBusyChange).toHaveBeenLastCalledWith(true);
+  });
+
+  it("puts focus on the Reconcile heading when the Syncing card it replaces had it", async () => {
+    mockFetchRawOptions.mockResolvedValue(
+      fetchResult({ sections: [section("FUTURE STARS")], skippedSides: ["bsc", "sportlots"] }),
+    );
+    await renderPresented("embedded");
+    const heading = await screen.findByRole("heading", { name: "Reconcile Inserts" });
+    expect(document.activeElement).toBe(heading);
+  });
+
+  it("leaves focus where it is when something else already has it", async () => {
+    mockFetchRawOptions.mockResolvedValue(
+      fetchResult({ sections: [section("FUTURE STARS")], skippedSides: ["bsc", "sportlots"] }),
+    );
+    const outside = document.createElement("button");
+    document.body.appendChild(outside);
+    outside.focus();
+    await renderPresented("embedded");
+    await screen.findByRole("heading", { name: "Reconcile Inserts" });
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+  });
+});
+

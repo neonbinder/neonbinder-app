@@ -403,6 +403,8 @@ export default function SetAttributesPanel({
    * shut (the ledger was all the control drew, so nothing of it is left).
    */
   const expandToggleRef = useRef<HTMLButtonElement | null>(null);
+  /** NEO-681 — the panel's own box: the focus fallback when embedded, where there is no toggle. */
+  const panelRef = useRef<HTMLDivElement | null>(null);
   /**
    * NEO-556 — the Team row itself: where a dismissed No Team run puts focus
    * (the attributes toggle above is the fallback). Refs, never a document
@@ -923,6 +925,8 @@ export default function SetAttributesPanel({
 
   return (
     <div
+      ref={panelRef}
+      tabIndex={embedded ? -1 : undefined}
       // NEO-569: collapsed, the panel is one compact line (its title and the
       // "Edit attributes" toggle), so it takes less padding than the open
       // panel. `space-y-3` stays for a run ledger that is kept on screen.
@@ -1307,7 +1311,8 @@ export default function SetAttributesPanel({
             // or a cascade in flight) a focus() on it is a no-op that drops
             // focus to <body>, so the panel's attributes toggle takes it.
             const toggle = teamRowRef.current?.querySelector<HTMLButtonElement>(NO_TEAM_TOGGLE_SELECTOR);
-            const target = toggle && !toggle.disabled ? toggle : expandToggleRef.current;
+            // Embedded (the wizard's drawer) draws no toggle: the panel itself takes focus.
+            const target = toggle && !toggle.disabled ? toggle : (expandToggleRef.current ?? panelRef.current);
             target?.focus({ preventScroll: true });
           }}
         />

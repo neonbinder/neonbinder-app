@@ -10,6 +10,7 @@ import { describe, expect, it, vi } from "vitest";
 import FetchLedger, { fetchHeading, fetchedLineCount, type FetchLedgerLine } from "./FetchLedger";
 import { FooterHostProvider, StepFooter } from "./footer-host";
 import { STEP_KEYS, nextStepKey, previousStepKey } from "./steps";
+import { ChoiceChip } from "./ui";
 
 describe("step order", () => {
   it("steps over a skipped step in both directions", () => {
@@ -106,3 +107,24 @@ describe("Fetch ledger", () => {
     expect(fetchHeading({ running: false, failed: 0, done: 5, total: 5 })).toBe("Fetched");
   });
 });
+
+describe("toggle chip", () => {
+  it("draws an unpressed chip's edge in the control role (3:1), not the decorative rule", () => {
+    render(
+      <>
+        <ChoiceChip pressed={false} onClick={() => {}}>
+          Off
+        </ChoiceChip>
+        <ChoiceChip pressed onClick={() => {}}>
+          On
+        </ChoiceChip>
+      </>,
+    );
+    const off = screen.getByRole("button", { name: "Off" });
+    expect(off.className).toContain("border-control");
+    expect(off.className).not.toContain("border-rule-strong");
+    expect(off.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: "On" }).className).toContain("border-neon-blue-text");
+  });
+});
+
