@@ -24,7 +24,7 @@
 - [Per-user E2E tables reset in bootstrap](per-user-e2e-tables-reset-in-bootstrap-not-the-global-reset.md) — resetMyTestState, not only the global drain
 - [Prototype shared types are live](prototype-shared-types-are-live-do-not-edit-them.md) — p1-p5 still routed; adapt at demoStore, never edit prototypes/_shared shapes
 - [Kept-counter semantics change is a write-path audit](kept-counter-semantics-change-is-a-write-path-audit.md) — tally/count meaning changes touch every mutation + recount + derived counts + backfill; never a read filter
-- [Scheduled marketplace work has no caller identity](scheduled-marketplace-work-has-no-caller-identity.md) — getSiteToken needs a signed-in user: internal userId token path + per-user fan-out; new browser routes ship with a per-feature contract minimum
+- [Scheduled marketplace work has no caller identity](scheduled-marketplace-work-has-no-caller-identity.md) — token, BSC domain and the whole checklist build read ctx.auth: server queue + client executor; userId token path for crons
 - [Quick-count undo restore tolerates a changed count](quick-count-undo-restore-tolerates-a-changed-count.md) — never an expected-count guard on the inverse; replay/forgery protection lives on photo-row status (NEO-431)
 - [Turn-count waits are load-dependent under Web Crypto](turn-count-waits-are-load-dependent-under-web-crypto.md) — positives by the clock, negatives by precondition + bounded settle; a ~4 s unit test is the smell (NEO-427)
 - [Dev red that matches main = dev was re-pushed](dev-red-that-matches-main-means-dev-was-repushed.md) — compare the server answer to origin/main before calling a bug; trace wall-clock vs the push; bootstrap reset cleans the worker
