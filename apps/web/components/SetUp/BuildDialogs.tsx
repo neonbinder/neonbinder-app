@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, type RefObject } from "react";
-import { useQuery } from "convex/react";
+import { useAction, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import CardPairingModal from "@/components/SetSelector/CardPairingModal";
-import { blocksParallelBuild, needsTidyUp } from "@/components/SetSelector/card-attention";
+import { blocksParallelBuild, deriveCardAttention } from "@/components/SetSelector/card-attention";
 import TidyUpWalk from "@/components/SetSelector/tidy/TidyUpWalk";
 import { faceHeaderFromChain } from "@/components/SetSelector/tidy/face-header";
 import { setTeamDefaultKind } from "@/components/SetSelector/teams-on-cards";
@@ -23,9 +23,18 @@ import { useMatchCardsSession } from "./useSetUpRunner";
 /**
  * Reads one built leaf's cards (`getCardChecklist`, the subscription
  * `CardChecklist` and the runner's hold watch already share) and reports the
- * count Tidy Up (N) shows: the cards production's `needsTidyUp` says need a
- * person, career gaps read live. Renders nothing; reports `undefined` while it
- * loads and when it unmounts.
+ * count Tidy Up (N) shows: the cards production's `deriveCardAttention` calls
+ * pink ("fix"), the blockers (Jason, 2026-11-26: "Only blockers, ie pink,
+ * should trigger the tidy up button"). A card with only blue checks is not
+ * counted, and pink never reads the live career gaps, so none are fetched here.
+ * Renders nothing; reports `undefined` while it loads and when it unmounts.
+ *
+ * It also asks the server to settle the leaf's waiting team names
+ * (`settleTeamNames`): a name the cards printed before a team (or an alias on
+ * one) existed stays on them as pending, and every such card reads pink though
+ * the team is now there. The server gives each name the answer a card save
+ * gives it and links only where a team answers; once the set of waiting names
+ * changes (an answer, an alias) it asks again. Nothing is stored.
  */
 export function LeafAttentionProbe({
   leafId,
@@ -35,21 +44,36 @@ export function LeafAttentionProbe({
   onChange: (leafId: Id<"selectorOptions">, facts: LeafAttention | undefined) => void;
 }) {
   const cards = useQuery(api.selectorOptions.getCardChecklist, { selectorOptionId: leafId });
-  const careerGaps = useLeafCareerGaps(cards);
   const facts = useMemo<LeafAttention | undefined>(() => {
     if (!cards) return undefined;
     return {
       total: cards.length,
-      attention: cards.filter((c) => needsTidyUp(c, { careerGaps: careerGaps.gapsByCard.get(c._id) })).length,
+      attention: cards.filter((c) => deriveCardAttention(c).level === "fix").length,
       blocking: cards.some((c) => blocksParallelBuild(c)),
     };
-  }, [cards, careerGaps.gapsByCard]);
+  }, [cards]);
 
   const { total, attention, blocking } = facts ?? { total: -1, attention: 0, blocking: false };
   useEffect(() => {
     onChange(leafId, total < 0 ? undefined : { total, attention, blocking });
     return () => onChange(leafId, undefined);
   }, [leafId, total, attention, blocking, onChange]);
+
+  const settleTeamNames = useAction(api.tidySettleTeamNames.settleTeamNames);
+  const waitingTeamNames = useMemo(
+    () =>
+      cards
+        ? [...new Set(cards.flatMap((c) => c.pendingTeamNames ?? []))].sort().join("\u0000")
+        : "",
+    [cards],
+  );
+  const settledFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (!waitingTeamNames || settledFor.current === waitingTeamNames) return;
+    settledFor.current = waitingTeamNames;
+    // A refusal or a network blip leaves the cards as they were: the walk still asks.
+    void settleTeamNames({ leafId }).catch(() => undefined);
+  }, [leafId, waitingTeamNames, settleTeamNames]);
   return null;
 }
 

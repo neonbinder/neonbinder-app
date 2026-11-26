@@ -116,6 +116,12 @@ export const baseSignatureValidator = v.union(
     first: signatureCardValidator,
     /** Non-variation Base cards holding a ref on each side. */
     perSide: v.object({ bsc: v.number(), sportlots: v.number() }),
+    /**
+     * Every Base card holding a ref on each side, variations included (Jason,
+     * 2026-11-26: a parallel's count matches the Base's total OR the Base's
+     * non-variation count).
+     */
+    totalPerSide: v.optional(v.object({ bsc: v.number(), sportlots: v.number() })),
     /** The prefix stripped from every card number below, when one is set. */
     cardNumberPrefix: v.optional(v.string()),
     /** Every non-variation Base card, in `sortOrder`. At most 5,000. */
@@ -148,6 +154,7 @@ type BaseSignature =
       baseName: string;
       first: SignatureCard;
       perSide: { bsc: number; sportlots: number };
+      totalPerSide?: { bsc: number; sportlots: number };
       cardNumberPrefix?: string;
       cards: SignatureCard[];
     }
@@ -252,9 +259,12 @@ export const getBaseSignatureForVariantType = query({
 
     const prefix = await deepestCardNumberPrefix(ctx, base);
     const perSide = { bsc: 0, sportlots: 0 };
+    const totalPerSide = { bsc: 0, sportlots: 0 };
     const kept: Array<{ sortOrder: number; card: SignatureCard }> = [];
     for (const card of page.page) {
       const linkable = linkableOf(card);
+      if (card.platformData?.bsc?.ref) totalPerSide.bsc++;
+      if (card.platformData?.sportlots?.ref) totalPerSide.sportlots++;
       if (linkable.isVariation) continue;
       if (card.platformData?.bsc?.ref) perSide.bsc++;
       if (card.platformData?.sportlots?.ref) perSide.sportlots++;
@@ -283,6 +293,7 @@ export const getBaseSignatureForVariantType = query({
       baseName: base.value,
       first: cards[0],
       perSide,
+      totalPerSide,
       ...(prefix ? { cardNumberPrefix: prefix } : {}),
       cards,
     };
@@ -614,16 +625,21 @@ export const baseSignatureFromCache = action({
     const requests = baseRequestsOf(chain, pausedSides());
 
     let bscCards: SignatureCard[] = [];
+    let bscTotal = 0;
     if (requests.bsc.length > 0) {
       const result = await ctx.runAction(api.adapters.buysportscards.fetchBscChecklist, {
         parentFilters: {},
         facetFilters: requests.bscFilters,
         cacheSetId: context.setId,
       });
-      if (result.success) bscCards = signatureCardsOf(result.cards, context.cardNumberPrefix);
+      if (result.success) {
+        bscCards = signatureCardsOf(result.cards, context.cardNumberPrefix);
+        bscTotal = result.cards.length;
+      }
     }
 
     let slCards: SignatureCard[] = [];
+    let slTotal = 0;
     let slAnswered = requests.sportlots.length > 0;
     for (const radioId of requests.sportlots) {
       const result = await ctx.runAction(api.adapters.sportlots.fetchSportLotsChecklist, {
@@ -638,8 +654,12 @@ export const baseSignatureFromCache = action({
         break;
       }
       slCards.push(...signatureCardsOf(result.cards, context.cardNumberPrefix));
+      slTotal += result.cards.length;
     }
-    if (!slAnswered) slCards = [];
+    if (!slAnswered) {
+      slCards = [];
+      slTotal = 0;
+    }
 
     const cards = bscCards.length > 0 ? bscCards : slCards;
     if (cards.length === 0) return { status: "noCards" };
@@ -651,6 +671,7 @@ export const baseSignatureFromCache = action({
       baseName: context.baseName,
       first: cards[0],
       perSide: { bsc: bscCards.length, sportlots: slCards.length },
+      totalPerSide: { bsc: bscTotal, sportlots: slTotal },
       ...(context.cardNumberPrefix ? { cardNumberPrefix: context.cardNumberPrefix } : {}),
       cards,
     };

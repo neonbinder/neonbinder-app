@@ -268,6 +268,7 @@ import type * as tidyListingText from "../tidyListingText.js";
 import type * as tidyNames from "../tidyNames.js";
 import type * as tidyPickSource from "../tidyPickSource.js";
 import type * as tidyPrintingLevel from "../tidyPrintingLevel.js";
+import type * as tidySettleTeamNames from "../tidySettleTeamNames.js";
 import type * as userProfile from "../userProfile.js";
 import type * as variantPrintRun from "../variantPrintRun.js";
 import type * as variantRole from "../variantRole.js";
@@ -541,6 +542,7 @@ declare const fullApi: ApiFromModules<{
   tidyNames: typeof tidyNames;
   tidyPickSource: typeof tidyPickSource;
   tidyPrintingLevel: typeof tidyPrintingLevel;
+  tidySettleTeamNames: typeof tidySettleTeamNames;
   userProfile: typeof userProfile;
   variantPrintRun: typeof variantPrintRun;
   variantRole: typeof variantRole;

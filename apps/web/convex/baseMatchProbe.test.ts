@@ -506,6 +506,8 @@ describe("getBaseSignatureForVariantType: an ok signature", () => {
 
     if (out.status !== "ok") throw new Error(`expected ok, got ${out.status}`);
     expect(out.perSide).toEqual({ bsc: 2, sportlots: 1 });
+    // The total holds the variations too: 2 + 2 on BSC, 1 + 2 on SportLots.
+    expect(out.totalPerSide).toEqual({ bsc: 4, sportlots: 3 });
   });
 
   test("baseName is the Base row's own value and baseId its id", async () => {

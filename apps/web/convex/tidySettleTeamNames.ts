@@ -1,0 +1,138 @@
+/**
+ * NEO-681 — a team name a card still waits on, settled once a team answers to it.
+ *
+ * A card keeps the team names it printed but could not link in `pendingTeamNames`
+ * (the card is the only record, NEO-656). The names are linked when the cards
+ * are saved; a team added afterwards, or an alias taught to one ("Remember it as
+ * a name for this team"), reaches only the cards saved after it. Every card
+ * already waiting stayed pink ("team name not yet linked") with the team now
+ * sitting in the table.
+ *
+ * `settleTeamNames` reads one leaf's waiting cards and gives each name the
+ * answer the card save gives it: `resolveCardTeamName`, the one place a team name
+ * printed on a card becomes a team id (the name and alias legs, the set year,
+ * the card's players), and links only where the commit prelude and the review
+ * gate link silently (`via === "year"` or the year agrees). Several teams the
+ * year and players cannot separate, or none, stay waiting for the operator.
+ *
+ * Nothing is stored: no answer, no flag. The write is the one "Apply to all"
+ * makes (`applyNameToCardsImpl`: the planner and writer of the open card, with
+ * its compare-and-set), so a card answered since the scan is left alone, and
+ * running it twice writes nothing the second time.
+ */
+
+import { ConvexError, v } from "convex/values";
+import { action, internalMutation, internalQuery } from "./_generated/server";
+import { internal } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import { requireAdmin } from "./auth";
+import { findSportForSelectorOption } from "./cardChecklist";
+import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
+import { resolveCardTeamName } from "./lib/teamRow";
+import { APPLY_TO_ALL_PAGE_SIZE, APPLY_TO_ALL_SCAN_BYTES, APPLY_TO_ALL_SCAN_PAGE, applyNameToCardsImpl } from "./tidyNames";
+import { normalizeEntityName } from "../lib/entities/normalize-name";
+
+/** Most scan pages one call reads (a leaf is a few hundred to a few thousand cards). */
+export const SETTLE_MAX_SCAN_PAGES = 100;
+
+/** One byte-bounded page of a leaf's cards: the ids of those holding a pending team name. */
+export const pagePendingTeamCards = internalQuery({
+  args: {
+    leafId: v.id("selectorOptions"),
+    cursor: v.union(v.string(), v.null()),
+  },
+  returns: v.object({
+    cardIds: v.array(v.id("cardChecklist")),
+    isDone: v.boolean(),
+    continueCursor: v.string(),
+  }),
+  handler: async (ctx, args) => {
+    const page = await ctx.db
+      .query("cardChecklist")
+      .withIndex("by_selector_option_and_sort", (q) => q.eq("selectorOptionId", args.leafId))
+      .paginate({
+        numItems: APPLY_TO_ALL_SCAN_PAGE,
+        cursor: args.cursor,
+        maximumBytesRead: APPLY_TO_ALL_SCAN_BYTES,
+      });
+    return {
+      cardIds: page.page.filter((c) => (c.pendingTeamNames?.length ?? 0) > 0).map((c) => c._id),
+      isDone: page.isDone,
+      continueCursor: page.continueCursor,
+    };
+  },
+});
+
+/** One page of writes: each waiting name of each card, linked when a team answers to it. */
+export const settleTeamNamesPage = internalMutation({
+  args: {
+    leafId: v.id("selectorOptions"),
+    cardIds: v.array(v.id("cardChecklist")),
+    userId: v.string(),
+  },
+  returns: v.object({ linked: v.number() }),
+  handler: async (ctx, args) => {
+    const sportId = await findSportForSelectorOption(ctx, args.leafId);
+    if (!sportId) return { linked: 0 };
+    const setYear = await findSetYearForSelectorOption(ctx, args.leafId);
+    let linked = 0;
+    for (const cardId of args.cardIds) {
+      const card = await ctx.db.get(cardId);
+      if (!card) continue;
+      for (const name of card.pendingTeamNames ?? []) {
+        const key = normalizeEntityName(name);
+        if (!key) continue;
+        const resolution = await resolveCardTeamName(ctx, sportId, name, setYear, {
+          cardPlayerIds: [card.playerIds ?? []],
+        });
+        // The commit prelude's and the review gate's own condition for a silent link.
+        if (!resolution.teamId || !(resolution.via === "year" || resolution.agreesWithYear)) continue;
+        const out = await applyNameToCardsImpl(ctx, {
+          cardIds: [cardId],
+          kind: "team",
+          key,
+          answer: { kind: "linkTeam", teamId: resolution.teamId },
+          userId: args.userId,
+        });
+        linked += out.linked;
+      }
+    }
+    return { linked };
+  },
+});
+
+/**
+ * Link the team names waiting on one leaf's cards to the teams that answer to
+ * them now. Admin only. Returns how many names were linked.
+ */
+export const settleTeamNames = action({
+  args: { leafId: v.id("selectorOptions") },
+  returns: v.object({ linked: v.number() }),
+  handler: async (ctx, args): Promise<{ linked: number }> => {
+    const userId = await requireAdmin(ctx);
+    const waiting: Array<Id<"cardChecklist">> = [];
+    let cursor: string | null = null;
+    for (let pageNo = 0; ; pageNo++) {
+      if (pageNo >= SETTLE_MAX_SCAN_PAGES) {
+        throw new ConvexError("That checklist is too long to settle at once.");
+      }
+      const page: { cardIds: Array<Id<"cardChecklist">>; isDone: boolean; continueCursor: string } =
+        await ctx.runQuery(internal.tidySettleTeamNames.pagePendingTeamCards, {
+          leafId: args.leafId,
+          cursor,
+        });
+      waiting.push(...page.cardIds);
+      if (page.isDone) break;
+      cursor = page.continueCursor;
+    }
+    let linked = 0;
+    for (let at = 0; at < waiting.length; at += APPLY_TO_ALL_PAGE_SIZE) {
+      const out: { linked: number } = await ctx.runMutation(
+        internal.tidySettleTeamNames.settleTeamNamesPage,
+        { leafId: args.leafId, cardIds: waiting.slice(at, at + APPLY_TO_ALL_PAGE_SIZE), userId },
+      );
+      linked += out.linked;
+    }
+    return { linked };
+  },
+});

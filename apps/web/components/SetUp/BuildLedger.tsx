@@ -57,7 +57,7 @@ const KIND: Record<BuildRowState, RunLineKind> = {
 export interface LeafAttention {
   /** Cards on the leaf. */
   total: number;
-  /** Cards that need Tidy Up (production's `needsTidyUp`): the count Tidy Up (N) shows and the walk walks. */
+  /** Pink cards (production's `deriveCardAttention` level "fix"): the count Tidy Up (N) shows. Blue checks are not counted. */
   attention: number;
   /** A card holds the leaf's parallels back (production's `blocksParallelBuild`). */
   blocking: boolean;
@@ -76,8 +76,10 @@ export interface DerivedBuildRow {
  *
  * A queued parallel is *held* while its source (live, `sourceLeafId`) is not
  * built or a card on it holds the build back; once neither is true the runner
- * starts it, and until then it reads Waiting. A built row with cards that
- * need a person is `tidy`, every other built row `done`.
+ * starts it, and until then it reads Waiting. A built row with a pink
+ * card is `tidy`, every other built row `done` (blue checks never make a row
+ * tidy; Jason, 2026-11-26: "Only blockers, ie pink, should trigger the tidy up
+ * button").
  */
 export function deriveBuildRows(
   jobs: readonly SetUpJobView[],

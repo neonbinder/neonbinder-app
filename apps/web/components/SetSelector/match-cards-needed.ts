@@ -79,7 +79,8 @@ export function isFullConfidence(confidence: number | undefined): boolean {
  *    number picker, with the rule's pick preselected (rule 7: an automatic
  *    number choice is the default, never final), so it opens the dialog;
  *  - a checklist link at full confidence, by a number or a case/prefix fold
- *    of one, to a row that prints the same number. A player-name link
+ *    of one, to a row that prints the same number (a stem link, one row for a
+ *    card and its lettered variations, is the same number by design). A player-name link
  *    (exact or fuzzy) and a link to a row with a different number show a %
  *    or a number note, so they open it;
  *  - no name or roster disagreement between the marketplaces, and none about
@@ -143,8 +144,13 @@ function isFullyMatched(
     if (link.via === "playerName" || link.via === "playerFuzzy") return false;
     if (!isFullConfidence(link.confidence)) return false;
     // Same reading as the chip (`serverChecklistChipText`): a blank number
-    // is no number.
-    if (link.checklistNumber?.trim()) return false;
+    // is no number. A STEM link (a variation's "38b" under the row's "38")
+    // always carries the row's number, and the server says it is no
+    // disagreement: the chip reads "Checklist: #38 · all versions", with no
+    // % and no "Numbers differ" note. The dialog shows it as Matched at
+    // 100%, so this predicate must not open it (Jason, 2026-11-26: "We should
+    // not force the user to do that step unless there are unmatched cards").
+    if (link.via !== "stem" && link.checklistNumber?.trim()) return false;
   }
   return true;
 }

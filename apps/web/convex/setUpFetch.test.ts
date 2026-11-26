@@ -498,6 +498,8 @@ describe("baseSignatureFromCache", () => {
     expect(out.cardNumberPrefix).toBe("DK-");
     expect(out.cards.map((c) => c.cardNumber)).toEqual(["1", "2"]);
     expect(out.perSide.bsc).toBe(2);
+    // Every fetched BSC row, the variation too.
+    expect(out.totalPerSide?.bsc).toBe(3);
     void base;
   });
 

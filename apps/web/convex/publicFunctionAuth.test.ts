@@ -4273,6 +4273,10 @@ describe("NEO-645: the Tidy Up surface is admin-gated", () => {
         }),
     ],
     [
+      "tidySettleTeamNames.settleTeamNames",
+      (t, s) => t.action(api.tidySettleTeamNames.settleTeamNames, { leafId: s.leafId }),
+    ],
+    [
       "adapters/wikidata.lookupTidyName",
       (t, s) =>
         t.action(api.adapters.wikidata.lookupTidyName, {

@@ -28,6 +28,7 @@ const hoisted = vi.hoisted(() => ({
   pairingProps: [] as Array<Record<string, unknown>>,
   walkProps: [] as Array<Record<string, unknown>>,
   queries: {} as Record<string, unknown>,
+  actionCalls: [] as Array<{ name: string; args: unknown }>,
   gaps: new Map<string, unknown[]>(),
 }));
 
@@ -66,9 +67,9 @@ vi.mock("@/components/SetSelector/useLeafCareerGaps", () => ({
   useLeafCareerGaps: () => ({ gapsByCard: hoisted.gaps, ready: true }),
 }));
 
-// Pink cards need Tidy Up; "blocks" holds a parallel back.
+// `level` is the card's pink ("fix") / blue ("check") / none; "blocks" holds a parallel back.
 vi.mock("@/components/SetSelector/card-attention", () => ({
-  needsTidyUp: (card: { needs?: boolean }) => card.needs === true,
+  deriveCardAttention: (card: { level?: "fix" | "check" | "none" }) => ({ level: card.level ?? "none" }),
   blocksParallelBuild: (card: { blocks?: boolean }) => card.blocks === true,
 }));
 
@@ -76,6 +77,13 @@ vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
   return {
     useQuery: (ref: never) => hoisted.queries[getFunctionName(ref)],
+    useAction: (ref: never) => {
+      const name = getFunctionName(ref);
+      return (args: unknown) => {
+        hoisted.actionCalls.push({ name, args });
+        return Promise.resolve({ linked: 0 });
+      };
+    },
   };
 });
 
@@ -99,6 +107,7 @@ beforeEach(() => {
   hoisted.pairingProps = [];
   hoisted.walkProps = [];
   hoisted.queries = {};
+  hoisted.actionCalls = [];
   hoisted.gaps = new Map();
 });
 
@@ -191,6 +200,8 @@ describe("Tidy Up's walk", () => {
       cards,
       careerGaps: hoisted.gaps,
       careerGapsReady: true,
+      // From the ledger the walk ends back at the ledger, with no summary screen.
+      skipSummary: true,
     });
     expect(String(hoisted.walkProps.at(-1)!.title)).toContain("Chrome");
     fireEvent.click(screen.getByRole("button", { name: "Save for later" }));
@@ -204,19 +215,47 @@ describe("Tidy Up's walk", () => {
 });
 
 describe("LeafAttentionProbe", () => {
-  it("reports the cards that need Tidy Up and whether one holds the parallels back", () => {
+  it("counts only the pink cards, never the blue checks, and says whether one holds the parallels back", () => {
     hoisted.queries = {
       "selectorOptions:getCardChecklist": [
-        { _id: "a", needs: true, blocks: true },
-        { _id: "b", needs: true },
+        { _id: "a", level: "fix", blocks: true },
+        { _id: "b", level: "fix" },
+        { _id: "blue", level: "check" },
         { _id: "c" },
       ],
     };
     const onChange = vi.fn();
     const { unmount } = render(<LeafAttentionProbe leafId={job.leafId} onChange={onChange} />);
-    expect(onChange).toHaveBeenLastCalledWith("leaf1", { total: 3, attention: 2, blocking: true });
+    expect(onChange).toHaveBeenLastCalledWith("leaf1", { total: 4, attention: 2, blocking: true });
     unmount();
     expect(onChange).toHaveBeenLastCalledWith("leaf1", undefined);
+  });
+
+  it("asks the server once to settle the team names a leaf's cards still wait on", () => {
+    hoisted.queries = {
+      "selectorOptions:getCardChecklist": [
+        { _id: "a", pendingTeamNames: ["LA Angels"] },
+        { _id: "b", pendingTeamNames: ["LA Angels"] },
+        { _id: "c" },
+      ],
+    };
+    const { rerender } = render(<LeafAttentionProbe leafId={job.leafId} onChange={vi.fn()} />);
+    rerender(<LeafAttentionProbe leafId={job.leafId} onChange={vi.fn()} />);
+    expect(hoisted.actionCalls).toEqual([
+      { name: "tidySettleTeamNames:settleTeamNames", args: { leafId: "leaf1" } },
+    ]);
+    // The waiting names changed (an answer or an alias landed): it asks again.
+    hoisted.queries = {
+      "selectorOptions:getCardChecklist": [{ _id: "a", pendingTeamNames: ["Angels"] }],
+    };
+    rerender(<LeafAttentionProbe leafId={job.leafId} onChange={vi.fn()} />);
+    expect(hoisted.actionCalls).toHaveLength(2);
+  });
+
+  it("asks nothing of the server when no card waits on a team name", () => {
+    hoisted.queries = { "selectorOptions:getCardChecklist": [{ _id: "a" }] };
+    render(<LeafAttentionProbe leafId={job.leafId} onChange={vi.fn()} />);
+    expect(hoisted.actionCalls).toEqual([]);
   });
 
   it("reports nothing while the cards load", () => {
