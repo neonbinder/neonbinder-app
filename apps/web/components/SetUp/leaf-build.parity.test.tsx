@@ -8,7 +8,7 @@
  *      `CardChecklist` (read off both sources);
  *   3. what production keeps inline in the component (a sentence, the poll
  *      numbers, the shape of two payloads) is the same text in both places;
- *   4. the server constants the client copies are the server's.
+ *   4. the server constants the client shares are one module's.
  *
  * A change to the screen's path fails here until `leaf-build` follows it.
  */
@@ -21,7 +21,7 @@ import * as checklist from "../SetSelector/CardChecklist";
 import {
   BLOCKED_SOURCE_LOOKING_UP_TEAMS,
   BLOCKED_SOURCE_NOT_TIDY,
-} from "@/convex/parallelChecklistBuild";
+} from "@/convex/lib/parallelBuildRefusals";
 import {
   HELD_REFUSALS,
   NO_SPORT_ON_SAVE,
@@ -176,9 +176,11 @@ describe("the sentences and numbers production keeps inline", () => {
   });
 });
 
-describe("the server constants the client copies", () => {
-  test("the two 'not yet' refusals are the build's own sentences", () => {
+describe("the server constants the client shares", () => {
+  test("the two 'not yet' refusals are the build's own sentences, one module both import", () => {
     expect([...HELD_REFUSALS]).toEqual([BLOCKED_SOURCE_NOT_TIDY, BLOCKED_SOURCE_LOOKING_UP_TEAMS]);
+    expect(LEAF_BUILD).toContain('from "@/convex/lib/parallelBuildRefusals"');
+    expect(read("../../convex/parallelChecklistBuild.ts")).toContain('from "./lib/parallelBuildRefusals"');
   });
 });
 

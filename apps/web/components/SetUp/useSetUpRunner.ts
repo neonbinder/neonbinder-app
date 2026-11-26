@@ -26,7 +26,9 @@
  * The runner runs while its hook is mounted and `enabled`. Unmounting stops it
  * taking new work and abandons waits; a job that had not written anything is
  * reported `held` (back to queued, no 10-minute lease wait), and a commit that
- * is already under way finishes and reports. While a job runs, closing the tab
+ * is already under way finishes and reports. While a job runs, its lease is
+ * renewed every `RENEW_MS`; a renew the server refuses (another claim holds the
+ * job) stops that job's remaining writes and its report is not sent. While a job runs, closing the tab
  * asks first (`beforeunload`, as the parallel runner does).
  *
  * ## For the Build step (S6)
@@ -76,6 +78,12 @@ export const MAX_RUNNING_CHECKLIST_JOBS = 1;
  * disagree cannot spin.
  */
 export const HELD_RETRY_MS = 10_000;
+/**
+ * How often a running job renews its lease. The server's lease is 10 minutes
+ * (`LEASE_MS`); a renew every 3 survives two missed beats before the job can
+ * read as queued and be claimed a second time.
+ */
+export const RENEW_MS = 3 * 60 * 1000;
 
 export type ClaimReason =
   | "gone"
@@ -93,6 +101,8 @@ export type ClaimResult =
 export interface RunnerIo {
   claim(jobId: JobId): Promise<ClaimResult>;
   report(jobId: JobId, attempt: number | undefined, outcome: Exclude<JobOutcome, { kind: "aborted" }>): Promise<unknown>;
+  /** The heartbeat. `ok: false` (stale, gone, notBuilding): another claim holds the job now. A throw is a missed beat, not a loss. */
+  renew(jobId: JobId, attempt: number): Promise<{ ok: boolean }>;
   runChecklist(leafId: SetId, abandoned: () => boolean): Promise<JobOutcome>;
   runParallel(leafId: SetId): Promise<JobOutcome>;
   /** Watches a source leaf's cards; calls back with whether any of them holds its parallels back. Returns the unsubscribe. */
@@ -171,25 +181,42 @@ export function createRunnerEngine(io: RunnerIo, onChange: () => void = () => un
   const checklistRunning = () => [...running.values()].filter((k) => k === "checklist").length;
 
   const run = async (job: SetUpJobView, attempt: number) => {
+    // The lease heartbeat. A renew the server refuses means another claim holds
+    // this job (or it is gone): this run stops its remaining writes where the
+    // code allows (the checklist build's `abandoned` checks) and never reports,
+    // since the report would only be refused as stale.
+    let lost = false;
+    const beat = setInterval(() => {
+      io.renew(job.jobId, attempt).then(
+        (res) => {
+          if (res.ok === false) lost = true;
+        },
+        () => undefined,
+      );
+    }, RENEW_MS);
     let outcome: JobOutcome;
     try {
       outcome =
         job.kind === "checklist"
-          ? await io.runChecklist(job.leafId, () => stopped)
+          ? await io.runChecklist(job.leafId, () => stopped || lost)
           : await io.runParallel(job.leafId);
     } catch (error) {
       outcome = {
         kind: "failed",
         failure: `Error: ${error instanceof Error ? error.message : "Unknown error"}`,
       };
+    } finally {
+      clearInterval(beat);
     }
-    const reportable = outcome.kind === "aborted" ? ({ kind: "held" } as const) : outcome;
-    try {
-      await io.report(job.jobId, attempt, reportable);
-    } catch {
-      // A report that never lands leaves the job to its lease, which reads as queued.
+    if (!lost) {
+      const reportable = outcome.kind === "aborted" ? ({ kind: "held" } as const) : outcome;
+      try {
+        await io.report(job.jobId, attempt, reportable);
+      } catch {
+        // A report that never lands leaves the job to its lease, which reads as queued.
+      }
+      if (outcome.kind === "held" && job.sourceLeafId) holdSource(job.sourceLeafId, true);
     }
-    if (outcome.kind === "held" && job.sourceLeafId) holdSource(job.sourceLeafId, true);
     // The jobs query has not necessarily shown the report yet, and its own move
     // (built, parked, failed, queued again) is what picks this job next; until it
     // does, the stale "queued" row must not be claimed a second time.
@@ -289,6 +316,7 @@ export function useSetUpRunner(setId: SetId, options: { enabled?: boolean } = {}
     if (!enabled) return;
     const io: RunnerIo = {
       claim: (jobId) => convex.mutation(api.setUp.claim, { jobId }),
+      renew: (jobId, attempt) => convex.mutation(api.setUp.renew, { jobId, attempt }),
       report: (jobId, attempt, outcome) =>
         convex.mutation(api.setUp.report, {
           jobId,

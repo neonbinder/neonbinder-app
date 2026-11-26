@@ -14,6 +14,7 @@ import type { SetUpJobView } from "./setUpApi";
 import {
   createRunnerEngine,
   HELD_RETRY_MS,
+  RENEW_MS,
   type ClaimResult,
   type RunnerIo,
 } from "./useSetUpRunner";
@@ -56,6 +57,7 @@ function makeIo(
       if (over.claim) return over.claim(jobIdValue, claims.length);
       return { claimed: true, attempt: 1, kind: "checklist", leafId: leaf("x") } as ClaimResult;
     }),
+    renew: vi.fn(async () => ({ ok: true })),
     report: vi.fn(async (jobIdValue, attempt, outcome) => {
       reports.push({ jobId: jobIdValue, attempt, outcome });
       return { ok: true };
@@ -83,6 +85,7 @@ function makeIo(
     started,
     holds,
     unsubscribed,
+    gateOpened: () => gate,
     open() {
       release();
       gate = Promise.resolve();
@@ -306,6 +309,68 @@ describe("what a report can say back", () => {
     engine.onJobs([job("a")]);
     await engine.idle();
     expect(t.reports[0].outcome).toEqual(parked);
+  });
+});
+
+describe("the lease heartbeat", () => {
+  test("a running job renews its lease every few minutes, with the claim's attempt, until it ends", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const t = makeIo({
+      claim: () => ({ claimed: true, attempt: 4, kind: "checklist", leafId: leaf("a") }),
+      outcomeOf: (_leaf, gate) => gate.then(() => ({ kind: "built" }) as JobOutcome),
+    });
+    const engine = createRunnerEngine(t.io);
+    engine.onJobs([job("a")]);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(t.io.renew).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(RENEW_MS);
+    expect(t.io.renew).toHaveBeenCalledTimes(1);
+    expect(t.io.renew).toHaveBeenLastCalledWith(jobId("a"), 4);
+    await vi.advanceTimersByTimeAsync(RENEW_MS * 2);
+    expect(t.io.renew).toHaveBeenCalledTimes(3);
+
+    t.open();
+    await engine.idle();
+    expect(t.reports).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(RENEW_MS * 3);
+    expect(t.io.renew).toHaveBeenCalledTimes(3);
+  });
+
+  test("a renew the server refuses stops the job's writes and the job is not reported", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    let abandoned: () => boolean = () => false;
+    const t = makeIo({
+      claim: () => ({ claimed: true, attempt: 1, kind: "checklist", leafId: leaf("a") }),
+    });
+    (t.io.runChecklist as ReturnType<typeof vi.fn>).mockImplementation(async (_leafId, isAbandoned) => {
+      abandoned = isAbandoned;
+      await t.gateOpened();
+      return isAbandoned() ? { kind: "aborted" } : { kind: "built" };
+    });
+    (t.io.renew as ReturnType<typeof vi.fn>).mockResolvedValue({ ok: false, reason: "stale" });
+    const engine = createRunnerEngine(t.io);
+    engine.onJobs([job("a")]);
+    await vi.advanceTimersByTimeAsync(RENEW_MS);
+    expect(abandoned()).toBe(true);
+    t.open();
+    await engine.idle();
+    expect(t.reports).toEqual([]);
+    expect(engine.inFlight().size).toBe(0);
+  });
+
+  test("a renew that throws is a missed beat: the run goes on and reports", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const t = makeIo({
+      claim: () => ({ claimed: true, attempt: 1, kind: "checklist", leafId: leaf("a") }),
+      outcomeOf: (_leaf, gate) => gate.then(() => ({ kind: "built" }) as JobOutcome),
+    });
+    (t.io.renew as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("offline"));
+    const engine = createRunnerEngine(t.io);
+    engine.onJobs([job("a")]);
+    await vi.advanceTimersByTimeAsync(RENEW_MS * 2);
+    t.open();
+    await engine.idle();
+    expect(t.reports).toHaveLength(1);
   });
 });
 

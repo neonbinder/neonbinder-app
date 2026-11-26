@@ -31,8 +31,24 @@ import { displayVariationLabel } from "../../lib/cards/variations";
 // NEO-643 — names and labels SportLots serves are cleansed as they come in.
 // Ids (`value`, the set radio id, `platformRef`) are never passed through it.
 import { cleanseExternalName, stripNameJunk } from "../../lib/entities/cleanse-name";
+import { fetchedIsVariation } from "../lib/parallelCardLink";
 import { internal } from "../_generated/api";
+import type { Id } from "../_generated/dataModel";
 import { getCurrentUserId, requireAdmin } from "../auth";
+// NEO-681 — the Set Up fetch cache, at this adapter's request seam.
+import {
+  beginCacheWrite,
+  failCachedAnswer,
+  readCachedAnswer,
+  storeCachedAnswer,
+  type CacheTarget,
+  type CacheWrite,
+} from "../lib/fetchCacheSeam";
+import {
+  SL_CACHE_DOMAIN,
+  slChecklistCacheKey,
+  slOptionsCacheKey,
+} from "../lib/slChecklistRequests";
 import {
   recordAdapterCall,
   recordAdapterPhase,
@@ -411,6 +427,220 @@ export type SlLabelContext = { manufacturer?: string };
 export type SlBrandScope = { setNamePrefix: string };
 
 /**
+ * The set (radio) id a SportLots checklist request walks: from the caller's
+ * slot-derived `platformFilters` ONLY (NEO-91, NEO-239, NEO-256), deepest
+ * level first. Empty means no request is made.
+ */
+function slRadioIdOf(platformFilters: Record<string, string> | undefined): string {
+  return (
+    platformFilters?.parallel
+    || platformFilters?.insert
+    || platformFilters?.variantType
+    || platformFilters?.setName
+    || ""
+  );
+}
+
+// ---------------------------------------------------------------------------
+// NEO-681 — the Set Up fetch cache at the SportLots request seam
+// ---------------------------------------------------------------------------
+//
+// The mirror of the BSC seam in `buysportscards.ts`. One SportLots REQUEST is
+// one set's whole listing walk (named by its set id, `slChecklistCacheKey`) or
+// one options list. While the set has a Set Up run, a request already answered
+// is replayed and a fresh one is kept; without a run (or without `cacheSetId`)
+// nothing here reads or writes and the adapter behaves exactly as before.
+// SportLots is paused everywhere today, so this seam is exercised by unit tests
+// only. Every helper is no-throw: a cache that cannot be reached is no cache.
+
+/** What a kept SportLots walk holds: every parsed row and the pages it took. */
+type SlCachedWalk = { cards: SlListcardsCard[]; pagesOk: number };
+
+function parseCachedSlWalk(json: string): SlCachedWalk | undefined {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (parsed === null || typeof parsed !== "object") return undefined;
+    const { cards, pagesOk } = parsed as { cards?: unknown; pagesOk?: unknown };
+    if (!Array.isArray(cards) || typeof pagesOk !== "number") return undefined;
+    for (const card of cards) {
+      if (card === null || typeof card !== "object") return undefined;
+      const row = card as { cardNumber?: unknown; cardName?: unknown };
+      if (typeof row.cardNumber !== "string" || typeof row.cardName !== "string") return undefined;
+    }
+    return { cards: cards as SlCachedWalk["cards"], pagesOk };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The cache entry one set's walk is kept under, or undefined (no user, key over the cap). */
+async function slWalkTarget(
+  ctx: ActionCtx,
+  setId: Id<"selectorOptions">,
+  setRadioId: string,
+): Promise<CacheTarget | undefined> {
+  try {
+    const userId = await getCurrentUserId(ctx);
+    const requestKey = slChecklistCacheKey(setRadioId);
+    if (!userId || requestKey === null) return undefined;
+    return {
+      setId,
+      side: "sportlots",
+      kind: "checklist",
+      requestKey,
+      domain: SL_CACHE_DOMAIN,
+      userId,
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/** The kept walk of this set, when the set has a run and an answer is kept. */
+async function readSlWalk(
+  ctx: ActionCtx,
+  target: CacheTarget,
+): Promise<SlCachedWalk | undefined> {
+  const read = await readCachedAnswer(ctx, target);
+  return read.live && read.json !== undefined ? parseCachedSlWalk(read.json) : undefined;
+}
+
+/**
+ * Walk a set's listing, keeping the answer under the set's run. The header is
+ * taken just before the walk and ALWAYS settled after it (kept, or failed with
+ * the walk's kind), so a Retry is never refused as "in flight". A walk that
+ * stopped on its page cap is the caller's call: `keepTruncated` keeps it (the
+ * checklist fetch uses it as is), otherwise it is marked failed.
+ */
+async function walkSlListcardsCached(
+  ctx: ActionCtx,
+  target: CacheTarget | undefined,
+  sessionCookie: string,
+  setRadioId: string,
+  opts: { maxPages: number; deadlineAt?: number },
+  keepTruncated: boolean,
+): Promise<SlListcardsWalk> {
+  const write: CacheWrite | null = target ? await beginCacheWrite(ctx, target) : null;
+  let walked: SlListcardsWalk;
+  try {
+    walked = await walkSlListcards(sessionCookie, setRadioId, opts);
+  } catch (error) {
+    if (target && write) await failCachedAnswer(ctx, target, write);
+    throw error;
+  }
+  if (target && write) {
+    if ("failure" in walked) {
+      await failCachedAnswer(ctx, target, write, walked.failure.kind);
+    } else if (walked.truncated && !keepTruncated) {
+      await failCachedAnswer(ctx, target, write, "timeout");
+    } else {
+      const answer: SlCachedWalk = { cards: walked.cards, pagesOk: walked.pagesOk };
+      await storeCachedAnswer(ctx, target, write, JSON.stringify(answer), {
+        rowCount: walked.cards.length,
+        nonVariationCount: walked.cards.filter((card) => !fetchedIsVariation(card)).length,
+      });
+    }
+  }
+  return walked;
+}
+
+/**
+ * The options list is one SportLots request per (level, ids, brand scope),
+ * kept under the set's run so the wizard asks for it once. `live` is the
+ * production fetch, called only when nothing is kept; a failed answer is never
+ * kept. Without a `cacheSetId` (or a live run) this is `live()`.
+ */
+async function withSlOptionsCache<
+  R extends { success: boolean; options: Array<{ value: string; platformValue: string }>; message?: string },
+>(
+  ctx: ActionCtx,
+  args: {
+    level: string;
+    platformFilters?: Record<string, string>;
+    brandScope?: { setNamePrefix: string };
+    labelContext?: { manufacturer?: string };
+    cacheSetId?: Id<"selectorOptions">;
+  },
+  live: () => Promise<R>,
+): Promise<R> {
+  if (!args.cacheSetId) return await live();
+  let target: CacheTarget;
+  let write: CacheWrite | undefined;
+  try {
+    const userId = await getCurrentUserId(ctx);
+    const requestKey = slOptionsCacheKey({
+      level: args.level,
+      platformFilters: args.platformFilters,
+      brandScope: args.brandScope,
+      labelManufacturer: args.labelContext?.manufacturer,
+    });
+    if (!userId || requestKey === null) return await live();
+    target = {
+      setId: args.cacheSetId,
+      side: "sportlots",
+      kind: "options",
+      requestKey,
+      domain: SL_CACHE_DOMAIN,
+      userId,
+    };
+    const read = await readCachedAnswer(ctx, target);
+    if (!read.live) return await live();
+    if (read.json !== undefined) {
+      const kept = parseCachedSlOptions(read.json);
+      if (kept) return kept as R;
+    }
+    write = (await beginCacheWrite(ctx, target)) ?? undefined;
+  } catch {
+    return await live();
+  }
+  let result: R;
+  try {
+    result = await live();
+  } catch (error) {
+    if (write) await failCachedAnswer(ctx, target, write);
+    throw error;
+  }
+  if (write) {
+    if (result.success) {
+      await storeCachedAnswer(ctx, target, write, JSON.stringify(result), {
+        rowCount: result.options.length,
+        nonVariationCount: 0, // a checklist count; an options list has none
+      });
+    } else {
+      await failCachedAnswer(ctx, target, write);
+    }
+  }
+  return result;
+}
+
+function parseCachedSlOptions(
+  json: string,
+): { success: true; options: Array<{ value: string; platformValue: string }>; message?: string } | undefined {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (parsed === null || typeof parsed !== "object") return undefined;
+    const { success, options, message } = parsed as {
+      success?: unknown;
+      options?: unknown;
+      message?: unknown;
+    };
+    if (success !== true || !Array.isArray(options)) return undefined;
+    for (const option of options) {
+      if (option === null || typeof option !== "object") return undefined;
+      const item = option as { value?: unknown; platformValue?: unknown };
+      if (typeof item.value !== "string" || typeof item.platformValue !== "string") return undefined;
+    }
+    return {
+      success: true,
+      options: options as Array<{ value: string; platformValue: string }>,
+      ...(typeof message === "string" ? { message } : {}),
+    };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Fetch selector options from SportLots via HTTP
  */
 export const fetchSportLotsSelectorOptions = action({
@@ -447,6 +677,10 @@ export const fetchSportLotsSelectorOptions = action({
     // Optional correlation id from a parent aggregator call. When absent we
     // mint a fresh one so standalone calls are still self-correlatable.
     requestId: v.optional(v.string()),
+    // NEO-681 — the set (`setName` row) whose Set Up run keeps this answer.
+    // Absent, or no live run on it: nothing is kept and SportLots is asked as
+    // before. Never sent to SportLots.
+    cacheSetId: v.optional(v.id("selectorOptions")),
   },
   returns: v.object({
     success: v.boolean(),
@@ -460,6 +694,7 @@ export const fetchSportLotsSelectorOptions = action({
   }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
+    return await withSlOptionsCache(ctx, args, async () => {
     const requestId = args.requestId ?? newRequestId();
     const start = Date.now();
     let tokenMs: number | undefined;
@@ -965,6 +1200,7 @@ export const fetchSportLotsSelectorOptions = action({
         message: `SportLots error: ${error instanceof Error ? error.message : "Unknown error"}`,
       };
     }
+    });
   },
 });
 
@@ -2116,6 +2352,10 @@ export const fetchSportLotsChecklist = action({
     parentFilters: v.record(v.string(), v.string()),
     // Pre-resolved SportLots platform values keyed by level.
     platformFilters: v.optional(v.record(v.string(), v.string())),
+    // NEO-681 — the set (`setName` row) whose Set Up run keeps this walk.
+    // Absent, or no live run on it: nothing is kept and SportLots is asked as
+    // before. Never sent to SportLots.
+    cacheSetId: v.optional(v.id("selectorOptions")),
   },
   returns: v.object({
     success: v.boolean(),
@@ -2178,6 +2418,26 @@ export const fetchSportLotsChecklist = action({
     }
 
     try {
+      // NEO-681 — a walk already kept under the set's run is replayed before
+      // any session is asked for. Without `cacheSetId` this is skipped whole.
+      let cacheTarget: CacheTarget | undefined;
+      if (args.cacheSetId) {
+        const radioId = slRadioIdOf(args.platformFilters);
+        cacheTarget = radioId
+          ? await slWalkTarget(ctx, args.cacheSetId, radioId)
+          : undefined;
+        const kept = cacheTarget ? await readSlWalk(ctx, cacheTarget) : undefined;
+        if (kept) {
+          return {
+            success: true,
+            cards: kept.cards,
+            message: `Found ${kept.cards.length} cards from SportLots`,
+            pages: kept.pagesOk,
+            slowestPageMs: 0,
+          };
+        }
+      }
+
       const sessionCookie = await getSportLotsCookie(ctx);
       if (!sessionCookie) {
         return {
@@ -2194,12 +2454,7 @@ export const fetchSportLotsChecklist = action({
       // variantType/insert/parallel; deepest level wins, matching
       // fetchCardChecklist's own precedence in selectorOptions.ts. No id means
       // no request: a set name is never sent as an id and never looked up.
-      const setRadioId =
-        args.platformFilters?.parallel
-        || args.platformFilters?.insert
-        || args.platformFilters?.variantType
-        || args.platformFilters?.setName
-        || "";
+      const setRadioId = slRadioIdOf(args.platformFilters);
 
       if (!setRadioId) {
         return {
@@ -2210,9 +2465,14 @@ export const fetchSportLotsChecklist = action({
         };
       }
 
-      const walked = await walkSlListcards(sessionCookie, setRadioId, {
-        maxPages: SL_MAX_PAGES,
-      });
+      const walked = await walkSlListcardsCached(
+        ctx,
+        cacheTarget,
+        sessionCookie,
+        setRadioId,
+        { maxPages: SL_MAX_PAGES },
+        true,
+      );
       if ("failure" in walked) {
         return {
           success: false,
@@ -2271,6 +2531,9 @@ export const probeSlListcardsBatch = internalAction({
     setIds: v.array(v.string()),
     /** `firstPage`: one page per set. `count`: the whole set (`SL_PROBE_COUNT_MAX_PAGES`). */
     mode: v.union(v.literal("firstPage"), v.literal("count")),
+    // NEO-681 — the set whose Set Up run keeps (and replays) each set's walk.
+    // Absent, or no live run on it: nothing is kept and every id is walked.
+    cacheSetId: v.optional(v.id("selectorOptions")),
   },
   returns: v.array(slListcardsSummaryValidator),
   handler: async (ctx, args): Promise<SlListcardsSummary[]> => {
@@ -2312,16 +2575,48 @@ export const probeSlListcardsBatch = internalAction({
       return results;
     }
 
+    // NEO-681 — with a live Set Up run, a set whose walk is already kept is
+    // answered from it, with no session and no request: the same summary a
+    // live walk of those pages gives. Only the rest is walked below. A walk
+    // longer than the count's page cap is the timeout a live count would hit.
+    const kept = new Map<string, SlListcardsSummary>();
+    const targets = new Map<string, CacheTarget>();
+    if (args.cacheSetId) {
+      for (const id of setIds) {
+        const target = await slWalkTarget(ctx, args.cacheSetId, id);
+        if (!target) continue;
+        targets.set(id, target);
+        const walk = await readSlWalk(ctx, target);
+        if (!walk) continue;
+        kept.set(
+          id,
+          args.mode === "count" && walk.pagesOk > maxPages
+            ? { id, status: "failed", kind: "timeout" }
+            : { id, status: "ok", ...summarizeProbeCards(walk.cards), pages: walk.pagesOk },
+        );
+      }
+    }
+    const walkIds = setIds.filter((id) => !kept.has(id));
+    const inOrder = (walked: Map<string, SlListcardsSummary>): SlListcardsSummary[] =>
+      setIds.map((id) => kept.get(id) ?? walked.get(id) ?? { id, status: "failed", kind: "unknown" });
+    if (walkIds.length === 0) {
+      const results = inOrder(new Map());
+      log(results, "cached");
+      return results;
+    }
+    const allFailedWalk = (kind: "refused" | "no_sign_in" | "unknown"): SlListcardsSummary[] =>
+      inOrder(new Map(walkIds.map((id) => [id, { id, status: "failed" as const, kind }])));
+
     let sessionCookie: string | null;
     try {
       sessionCookie = await getSportLotsCookie(ctx);
     } catch {
-      const results = allFailed("unknown");
+      const results = allFailedWalk("unknown");
       log(results, "cookie_read_failed");
       return results;
     }
     if (!sessionCookie) {
-      const results = allFailed("no_sign_in");
+      const results = allFailedWalk("no_sign_in");
       log(results, "no_cookie");
       return results;
     }
@@ -2330,12 +2625,21 @@ export const probeSlListcardsBatch = internalAction({
     // does not reach fails `timeout` without a request.
     const deadlineAt = Date.now() + SL_PROBE_DEADLINE_MS;
 
-    const results = await mapWithConcurrency(
-      setIds,
+    const walkedResults = await mapWithConcurrency(
+      walkIds,
       SL_PROBE_CONCURRENCY,
       async (id): Promise<SlListcardsSummary> => {
         try {
-          const walked = await walkSlListcards(cookie, id, { maxPages, deadlineAt });
+          // `firstPage` reads one page and so can never be a whole walk: only
+          // a `count` is kept (a walk that stopped on the cap is marked failed).
+          const walked = await walkSlListcardsCached(
+            ctx,
+            args.mode === "count" ? targets.get(id) : undefined,
+            cookie,
+            id,
+            { maxPages, deadlineAt },
+            false,
+          );
           if ("failure" in walked) {
             return { id, status: "failed", kind: walked.failure.kind };
           }
@@ -2357,6 +2661,7 @@ export const probeSlListcardsBatch = internalAction({
         }
       },
     );
+    const results = inOrder(new Map(walkedResults.map((r) => [r.id, r])));
     log(results, "done");
     return results;
   },

@@ -470,6 +470,74 @@ describe("claim", () => {
   });
 });
 
+describe("renew", () => {
+  async function held(t: T) {
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    const row = byName(await jobsOf(t, w.set), "Base");
+    const res = await asAdmin(t).mutation(api.setUp.claim, { jobId: row.jobId });
+    if (!res.claimed) throw new Error("not claimed");
+    return { w, jobId: row.jobId, attempt: res.attempt };
+  }
+  const renew = (t: T, jobId: Id<"setUpJobs">, attempt: number) =>
+    asAdmin(t).mutation(api.setUp.renew, { jobId, attempt });
+  const read = (t: T, jobId: Id<"setUpJobs">) => t.run(async (ctx) => ctx.db.get(jobId));
+
+  test("the holder's renew pushes the lease a full lease from now", async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, attempt } = await held(t);
+    await t.run(async (ctx) => ctx.db.patch(jobId, { leaseExpiresAt: Date.now() + 1_000 }));
+    expect(await renew(t, jobId, attempt)).toEqual({ ok: true });
+    const job = await read(t, jobId);
+    expect(job?.status).toBe("building");
+    expect(job?.attempts).toBe(attempt);
+    expect(job!.leaseExpiresAt!).toBeGreaterThan(Date.now() + LEASE_MS - 60_000);
+  });
+
+  test("a renew from an older claim is stale and leaves the lease alone", async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, attempt } = await held(t);
+    await t.run(async (ctx) => ctx.db.patch(jobId, { leaseExpiresAt: Date.now() - 1 }));
+    const second = await asAdmin(t).mutation(api.setUp.claim, { jobId });
+    expect(second).toMatchObject({ claimed: true, attempt: attempt + 1 });
+    const before = (await read(t, jobId))?.leaseExpiresAt;
+    expect(await renew(t, jobId, attempt)).toEqual({ ok: false, reason: "stale" });
+    expect((await read(t, jobId))?.leaseExpiresAt).toBe(before);
+  });
+
+  test("a job that is not building is not renewed (built, queued, parked)", async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, attempt } = await held(t);
+    await asAdmin(t).mutation(api.setUp.report, { jobId, attempt, outcome: { kind: "built" } });
+    expect(await renew(t, jobId, attempt)).toEqual({ ok: false, reason: "notBuilding" });
+    expect((await read(t, jobId))?.leaseExpiresAt).toBeUndefined();
+
+    await t.run(async (ctx) => ctx.db.patch(jobId, { status: "queued" }));
+    expect(await renew(t, jobId, attempt)).toEqual({ ok: false, reason: "notBuilding" });
+    await t.run(async (ctx) => ctx.db.patch(jobId, { status: "parked" }));
+    expect(await renew(t, jobId, attempt)).toEqual({ ok: false, reason: "notBuilding" });
+  });
+
+  test("after the lease ran out: renewed while nobody re-claimed it, stale once someone did", async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, attempt } = await held(t);
+    await t.run(async (ctx) => ctx.db.patch(jobId, { leaseExpiresAt: Date.now() - 1 }));
+    expect(await renew(t, jobId, attempt)).toEqual({ ok: true });
+    expect((await read(t, jobId))!.leaseExpiresAt!).toBeGreaterThan(Date.now() + LEASE_MS - 60_000);
+
+    await t.run(async (ctx) => ctx.db.patch(jobId, { leaseExpiresAt: Date.now() - 1 }));
+    await asAdmin(t).mutation(api.setUp.claim, { jobId });
+    expect(await renew(t, jobId, attempt)).toEqual({ ok: false, reason: "stale" });
+  });
+
+  test("a job that is gone answers gone", async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, attempt } = await held(t);
+    await t.run(async (ctx) => ctx.db.delete(jobId));
+    expect(await renew(t, jobId, attempt)).toEqual({ ok: false, reason: "gone" });
+  });
+});
+
 describe("report", () => {
   async function claimed(t: T, name = "Base") {
     const w = await seedWorld(t);
@@ -768,6 +836,7 @@ describe("every public function is admin-only", () => {
       (c) => c.query(api.setUp.jobs, { setId: w.set }),
       (c) => c.mutation(api.setUp.go, { setId: w.set }),
       (c) => c.mutation(api.setUp.claim, { jobId }),
+      (c) => c.mutation(api.setUp.renew, { jobId, attempt: 1 }),
       (c) => c.mutation(api.setUp.report, { jobId, outcome: { kind: "built" } }),
       (c) => c.mutation(api.setUp.retry, { jobId }),
     ];

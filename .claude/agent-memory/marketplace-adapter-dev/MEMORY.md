@@ -108,3 +108,6 @@
 - [Convex return record keys must be ASCII](reference_convex_return_record_keys_must_be_ascii.md) — accented record key fails the return validator; return {key, entry}[] and rebuild with jq
 - [convexTest under adapters/ needs a re-keyed glob](reference_convex_test_in_adapters_dir_needs_rekeyed_glob.md) — map ../x to ./x and ./y to ./adapters/y, or "Could not find module"
 - [New optional adapter arg reddens mocked callers](reference_new_optional_adapter_arg_reddens_mocked_callers.md) — gate the arg on a live check so the off path sends old args; 263 tests went red
+- [Cache seam begin must always settle](reference_cache_seam_begin_must_always_settle.md) — early return after begin = Retry refused as in_flight; waiting line needs markLineFailed; ledger mixes seam headers
+- [Flag on the query, not a probe call](reference_flag_on_the_query_not_a_probe_call.md) — optional literal field on a status variant gates a client fallback; old path stays byte-identical
+

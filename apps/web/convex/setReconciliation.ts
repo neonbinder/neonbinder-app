@@ -1522,6 +1522,8 @@ export const fetchRawOptions = action({
             // NEO-237 — narrows the all-brands list to this brand's sets;
             // inert when the brand has its own SportLots id.
             ...(slBrandScope ? { brandScope: slBrandScope } : {}),
+            // NEO-681 — the list is kept under the set's Set Up run, when it has one.
+            ...(cacheSetId ? { cacheSetId } : {}),
           },
         );
         if (result.success && result.options) {

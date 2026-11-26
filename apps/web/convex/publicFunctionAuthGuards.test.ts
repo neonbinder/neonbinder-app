@@ -1367,15 +1367,15 @@ async function scheduledCount(t: ReturnType<typeof convexTest>): Promise<number>
 // signed-out caller and a member; this pins WHICH functions are public, so a
 // seventh added by copying a neighbour cannot ship without an entry here and a
 // gate of its own.
-describe("NEO-681: setUp's public surface is the six admin-gated calls", () => {
+describe("NEO-681: setUp's public surface is the seven admin-gated calls", () => {
   const src = readFileSync(join(__dirname, "setUp.ts"), "utf8");
   const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
 
-  test("exactly eligibility, go, claim, report, retry and jobs", () => {
-    expect(publicFns.sort()).toEqual(["claim", "eligibility", "go", "jobs", "report", "retry"]);
+  test("exactly eligibility, go, claim, renew, report, retry and jobs", () => {
+    expect(publicFns.sort()).toEqual(["claim", "eligibility", "go", "jobs", "renew", "report", "retry"]);
   });
 
-  test.each(["eligibility", "go", "claim", "report", "retry", "jobs"])(
+  test.each(["eligibility", "go", "claim", "renew", "report", "retry", "jobs"])(
     "%s calls requireAdmin first",
     (name) => {
       const at = src.indexOf(`export const ${name} = `);

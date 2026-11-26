@@ -17383,6 +17383,8 @@ export const fetchCardChecklist = action({
           {
             parentFilters: filters,
             platformFilters: perCallFilters,
+            // NEO-681 — the walk is kept under the set's Set Up run, when it has one.
+            ...(cacheSetId ? { cacheSetId } : {}),
           },
         ).catch((err) => {
           console.error(`[fetchCardChecklist] SportLots error:`, err);

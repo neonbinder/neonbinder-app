@@ -15,6 +15,7 @@
  *   eligibility  may this set be set up, and has a run started
  *   go           make the run and a job for every leaf without one
  *   claim        take one queued job (lease, throttle, a parallel's holds)
+ *   renew        the runner's heartbeat: extend the claim's lease
  *   report       the claimed job's outcome: built | parked | held | failed
  *   retry        a failed job back to queued
  *   jobs         the run's rows, in build order, with live names
@@ -38,7 +39,8 @@
  *   - A claim's lease lasts `LEASE_MS` (10 minutes, the cache's fetching-stale
  *     window). A `building` job whose lease ran out reads as `queued` everywhere
  *     and may be claimed again; the claim bumps `attempts`, so the dead
- *     runner's late report is refused.
+ *     runner's late report is refused. A live runner renews its lease
+ *     (`renew`) every few minutes, so a long job is never claimed twice.
  *   - Every reader of `leafId` re-verifies the leaf exists; a job whose leaf is
  *     gone is left out of `jobs` and cannot be claimed. A deleted row's jobs go
  *     with it (`sweepSetUpStateForDeletedRow`).
@@ -127,6 +129,13 @@ export const reportRefusalValidator = v.union(
   v.literal("stale"),
   v.literal("notBuilding"),
   v.literal("notFailed"),
+);
+
+/** Why a renew changed nothing. */
+export const renewRefusalValidator = v.union(
+  v.literal("gone"),
+  v.literal("stale"),
+  v.literal("notBuilding"),
 );
 
 export const reportOutcomeValidator = v.union(
@@ -335,6 +344,36 @@ async function enqueueLeaves(
   return { created, hasMore };
 }
 
+/**
+ * The set's run, made when it has none (and touched when it has one): the one
+ * place a run starts, shared by `go` and by the Fetch step's first call
+ * (`setUpFetch.startRun`), since the fetch cache is written only while a run
+ * exists. A set that already has cards and no run is refused (brand-new sets
+ * only).
+ */
+export async function ensureRun(
+  ctx: MutationCtx,
+  set: Doc<"selectorOptions">,
+  userId: string,
+  now: number,
+): Promise<Doc<"setUpRuns">> {
+  const existing = await runOfSet(ctx, set._id);
+  if (existing) {
+    await touchRunActivity(ctx, existing, now);
+    return existing;
+  }
+  if (!(await isBrandNewSet(ctx, set))) throw new ConvexError(NOT_A_NEW_SET);
+  const runId = await ctx.db.insert("setUpRuns", {
+    setId: set._id,
+    startedByUserId: userId,
+    startedAt: now,
+    lastActivityAt: now,
+  });
+  const run = (await ctx.db.get(runId))!;
+  await armIdleCheck(ctx, run);
+  return run;
+}
+
 export const go = mutation({
   args: { setId: v.id("selectorOptions") },
   returns: v.object({
@@ -350,21 +389,7 @@ export const go = mutation({
     if (!set || set.level !== "setName") throw new ConvexError(NOT_A_NEW_SET);
     const now = Date.now();
 
-    let run = await runOfSet(ctx, args.setId);
-    if (!run) {
-      // A set that already has cards and no run is refused (brand-new sets only).
-      if (!(await isBrandNewSet(ctx, set))) throw new ConvexError(NOT_A_NEW_SET);
-      const runId = await ctx.db.insert("setUpRuns", {
-        setId: args.setId,
-        startedByUserId: userId,
-        startedAt: now,
-        lastActivityAt: now,
-      });
-      run = (await ctx.db.get(runId))!;
-      await armIdleCheck(ctx, run);
-    } else {
-      await touchRunActivity(ctx, run, now);
-    }
+    const run = await ensureRun(ctx, set, userId, now);
 
     const { created, hasMore } = await enqueueLeaves(ctx, run, now);
     if (hasMore) await ctx.scheduler.runAfter(0, internal.setUp.continueGo, { runId: run._id });
@@ -468,6 +493,40 @@ export const claim = mutation({
     const run = await ctx.db.get(job.runId);
     if (run) await touchRunActivity(ctx, run, now);
     return { claimed: true as const, attempt, kind: job.kind, leafId: job.leafId };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// renew
+// ---------------------------------------------------------------------------
+
+/**
+ * The runner's heartbeat: a big checklist job (fetch, team lookups, the stream
+ * wait, a chunked commit) can outlast one lease, and a job whose lease ran out
+ * reads as queued and may be claimed again, fetching and committing its leaf a
+ * second time. Renewing pushes the lease out by another `LEASE_MS` from now.
+ *
+ * Only the claim that holds the job renews it: the job must be `building` and
+ * `attempt` must be the one `claim` returned. A later claim, a report, a retry
+ * or a parked job answers `stale` / `notBuilding` and the runner stops that
+ * job's writes. A lease that has run out but was never re-claimed still renews
+ * (nobody else holds the job).
+ */
+export const renew = mutation({
+  args: { jobId: v.id("setUpJobs"), attempt: v.number() },
+  returns: v.union(
+    v.object({ ok: v.literal(true) }),
+    v.object({ ok: v.literal(false), reason: renewRefusalValidator }),
+  ),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const job = await ctx.db.get(args.jobId);
+    if (!job) return { ok: false as const, reason: "gone" as const };
+    if (job.status !== "building") return { ok: false as const, reason: "notBuilding" as const };
+    if (args.attempt !== job.attempts) return { ok: false as const, reason: "stale" as const };
+    const now = Date.now();
+    await ctx.db.patch(job._id, { leaseExpiresAt: now + LEASE_MS, updatedAt: now });
+    return { ok: true as const };
   },
 });
 

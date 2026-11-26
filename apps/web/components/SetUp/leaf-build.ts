@@ -59,6 +59,10 @@ import {
 } from "@/lib/cards/streamed-batch";
 import { attachedSidesOf } from "@/convex/marketplaceResolvability";
 import { isKnownSite, sidesOfSites } from "@/convex/lib/marketplacePause";
+import {
+  BLOCKED_SOURCE_LOOKING_UP_TEAMS,
+  BLOCKED_SOURCE_NOT_TIDY,
+} from "@/convex/lib/parallelBuildRefusals";
 import { candidatesToPairingCards } from "../SetSelector/pairing-cards";
 import { matchCardsNeeded, type FetchSource } from "../SetSelector/match-cards-needed";
 import type { PairingCard, PairingResult } from "../SetSelector/CardPairingModal";
@@ -362,14 +366,12 @@ export async function buildChecklistLeaf(
 
 /**
  * The two refusals that mean "not yet" rather than "no": the source still has a
- * pink card, or is still looking up teams (`BLOCKED_SOURCE_NOT_TIDY`,
- * `BLOCKED_SOURCE_LOOKING_UP_TEAMS` in `convex/parallelChecklistBuild.ts`).
- * Copied here because that module is the whole server and the client must not
- * bundle it; `leaf-build.parity.test.tsx` pins both to the server's constants.
+ * pink card, or is still looking up teams. The sentences are the build's own,
+ * read from the one pure module both sides import.
  */
 export const HELD_REFUSALS: readonly string[] = [
-  "the checklist it's built from still has cards that need fixing — tidy those up first",
-  "the checklist it's built from is still looking up teams for its cards — build again once they're in, or set those cards' teams yourself",
+  BLOCKED_SOURCE_NOT_TIDY,
+  BLOCKED_SOURCE_LOOKING_UP_TEAMS,
 ];
 
 /**

@@ -45,10 +45,10 @@
  */
 
 import { ConvexError, v } from "convex/values";
-import { action, query } from "./_generated/server";
+import { action, internalQuery, query } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { QueryCtx } from "./_generated/server";
+import type { ActionCtx, QueryCtx } from "./_generated/server";
 import { requireAdmin } from "./auth";
 import { stripNbCardNumberPrefix } from "./cardNumberPrefix";
 import { variantTypeKind } from "./variantRole";
@@ -59,7 +59,10 @@ import {
   pickBaseVariantType,
 } from "./parallelChecklistBuild";
 import { missingBscChecklistScope, resolveBscFacetFilters } from "./bscFacets";
-import { isPlatformPaused } from "./marketplacePause";
+import { isPlatformPaused, pausedSides } from "./marketplacePause";
+import { liveRun } from "./marketplaceFetchCache";
+import { baseRequestsOf } from "./lib/setUpBaseRequests";
+import { fetchedIsVariation } from "./lib/parallelCardLink";
 import { isValidWaitKey } from "./lib/marketplaceWaitWriter";
 import {
   MAX_BSC_PROBE_IDS,
@@ -123,9 +126,18 @@ export const baseSignatureValidator = v.union(
       v.literal("notParallelType"),
       v.literal("noBase"),
       v.literal("manyBases"),
-      v.literal("noCards"),
       v.literal("tooManyCards"),
     ),
+  }),
+  v.object({
+    status: v.literal("noCards"),
+    /**
+     * NEO-681 — present (and `true`) only when the Base has no cards AND the set
+     * has a Set Up run: the Base's cached marketplace cards can stand in
+     * (`baseSignatureFromCache`). Absent in every other case, so a set with no
+     * run answers exactly what it always did.
+     */
+    setUpRun: v.optional(v.literal(true)),
   }),
 );
 
@@ -140,8 +152,9 @@ type BaseSignature =
       cards: SignatureCard[];
     }
   | {
-      status: "notParallelType" | "noBase" | "manyBases" | "noCards" | "tooManyCards";
-    };
+      status: "notParallelType" | "noBase" | "manyBases" | "tooManyCards";
+    }
+  | { status: "noCards"; setUpRun?: true };
 
 /** The deepest `metadata.cardNumberPrefix` on `row`'s chain, root to row. */
 async function deepestCardNumberPrefix(
@@ -177,36 +190,53 @@ async function deepestCardNumberPrefix(
  * Base. Cards over 5,000, or over `SIGNATURE_CARD_READ_BYTES`, are
  * `tooManyCards`; a Base with no non-variation card is `noCards`.
  */
+/**
+ * The Base a PARALLEL variant type is built from, or the status that says why
+ * there is none: the first half of `getBaseSignatureForVariantType`, shared
+ * with `baseSignatureFromCache` so both find the Base by one rule.
+ */
+async function findBaseOfParallelType(
+  ctx: { db: QueryCtx["db"] },
+  variantTypeId: Id<"selectorOptions">,
+): Promise<
+  | { base: Doc<"selectorOptions">; setNameId: Id<"selectorOptions"> }
+  | { status: "notParallelType" | "noBase" | "manyBases" }
+> {
+  const row = await ctx.db.get(variantTypeId);
+  if (!row || row.level !== "variantType" || variantTypeKind(row) !== "parallel") {
+    return { status: "notParallelType" };
+  }
+  const setNameId = row.parentId;
+  if (!setNameId) return { status: "noBase" };
+
+  const siblings = await ctx.db
+    .query("selectorOptions")
+    .withIndex("by_level_and_parent", (q) =>
+      q.eq("level", "variantType").eq("parentId", setNameId),
+    )
+    .take(MAX_VARIANT_TYPES_PER_SET + 1);
+  if (siblings.length > MAX_VARIANT_TYPES_PER_SET) {
+    return { status: "manyBases" };
+  }
+  const picked = pickBaseVariantType(siblings);
+  if ("blockedReason" in picked) {
+    return {
+      status: siblings.some((s) => variantTypeKind(s) === "base")
+        ? "manyBases"
+        : "noBase",
+    };
+  }
+  return { base: picked.base, setNameId };
+}
+
 export const getBaseSignatureForVariantType = query({
   args: { variantTypeId: v.id("selectorOptions") },
   returns: baseSignatureValidator,
   handler: async (ctx, args): Promise<BaseSignature> => {
     await requireAdmin(ctx);
-    const row = await ctx.db.get(args.variantTypeId);
-    if (!row || row.level !== "variantType" || variantTypeKind(row) !== "parallel") {
-      return { status: "notParallelType" };
-    }
-    const setNameId = row.parentId;
-    if (!setNameId) return { status: "noBase" };
-
-    const siblings = await ctx.db
-      .query("selectorOptions")
-      .withIndex("by_level_and_parent", (q) =>
-        q.eq("level", "variantType").eq("parentId", setNameId),
-      )
-      .take(MAX_VARIANT_TYPES_PER_SET + 1);
-    if (siblings.length > MAX_VARIANT_TYPES_PER_SET) {
-      return { status: "manyBases" };
-    }
-    const picked = pickBaseVariantType(siblings);
-    if ("blockedReason" in picked) {
-      return {
-        status: siblings.some((s) => variantTypeKind(s) === "base")
-          ? "manyBases"
-          : "noBase",
-      };
-    }
-    const base = picked.base;
+    const found = await findBaseOfParallelType(ctx, args.variantTypeId);
+    if ("status" in found) return { status: found.status };
+    const base = found.base;
 
     const page = await ctx.db
       .query("cardChecklist")
@@ -238,7 +268,11 @@ export const getBaseSignatureForVariantType = query({
         },
       });
     }
-    if (kept.length === 0) return { status: "noCards" };
+    if (kept.length === 0) {
+      return (await liveRun(ctx, found.setNameId))
+        ? { status: "noCards", setUpRun: true }
+        : { status: "noCards" };
+    }
     // Stable: equal `sortOrder`s keep index (creation) order.
     kept.sort((a, b) => a.sortOrder - b.sortOrder);
     const cards = kept.map((k) => k.card);
@@ -268,7 +302,13 @@ export const getBaseSignatureForVariantType = query({
  * every SportLots fetch's does.
  */
 export const probeSlFirstPage = action({
-  args: { setIds: v.array(v.string()) },
+  args: {
+    setIds: v.array(v.string()),
+    // NEO-681 — the parallel variant type the dialog is open on. Read only to
+    // find the set's Set Up run, whose kept walks answer instead of SportLots.
+    // Absent, or no run: every id is walked, as before.
+    variantTypeId: v.optional(v.id("selectorOptions")),
+  },
   returns: v.array(slFirstPageResultValidator),
   handler: async (ctx, args): Promise<SlFirstPageResult[]> => {
     await requireAdmin(ctx);
@@ -281,9 +321,10 @@ export const probeSlFirstPage = action({
     if (isPlatformPaused("sportlots")) {
       return setIds.map((id) => ({ id, status: "failed" as const, kind: "refused" as const }));
     }
+    const cacheSetId = await cacheSetOfVariantType(ctx, args.variantTypeId);
     const summaries: SlListcardsSummary[] = await ctx.runAction(
       internal.adapters.sportlots.probeSlListcardsBatch,
-      { setIds, mode: "firstPage" },
+      { setIds, mode: "firstPage", ...(cacheSetId ? { cacheSetId } : {}) },
     );
     return summaries.map((s): SlFirstPageResult =>
       s.status === "ok"
@@ -308,7 +349,11 @@ export const probeSlFirstPage = action({
  * read may update credential status, as every SportLots fetch's does.
  */
 export const probeSlCount = action({
-  args: { setIds: v.array(v.string()) },
+  args: {
+    setIds: v.array(v.string()),
+    // NEO-681 — see `probeSlFirstPage.variantTypeId`.
+    variantTypeId: v.optional(v.id("selectorOptions")),
+  },
   returns: v.array(slCountResultValidator),
   handler: async (ctx, args): Promise<SlCountResult[]> => {
     await requireAdmin(ctx);
@@ -321,9 +366,10 @@ export const probeSlCount = action({
     if (isPlatformPaused("sportlots")) {
       return setIds.map((id) => ({ id, status: "failed" as const, kind: "refused" as const }));
     }
+    const cacheSetId = await cacheSetOfVariantType(ctx, args.variantTypeId);
     const summaries: SlListcardsSummary[] = await ctx.runAction(
       internal.adapters.sportlots.probeSlListcardsBatch,
-      { setIds, mode: "count" },
+      { setIds, mode: "count", ...(cacheSetId ? { cacheSetId } : {}) },
     );
     return summaries.map((s): SlCountResult =>
       s.status === "ok"
@@ -385,6 +431,14 @@ export const probeBscSets = action({
       return ids.map((id) => ({ id, status: "refused" as const }));
     }
     const { filters } = resolveBscFacetFilters(chain);
+    // NEO-681 — the chain's set, when it has a live Set Up run: its kept
+    // requests answer instead of BSC (the adapter validates it again).
+    const chainSetId = chain.find((ancestor) => ancestor.level === "setName")?._id;
+    const cacheSetId = chainSetId
+      ? ((await ctx
+          .runQuery(internal.marketplaceFetchCache.liveSet, { setId: chainSetId })
+          .catch(() => null)) ?? undefined)
+      : undefined;
 
     const results = new Map<string, BscProbeResult>();
     const requests: Array<{ id: string; facetFilters: Record<string, string[]> }> = [];
@@ -399,7 +453,11 @@ export const probeBscSets = action({
     if (requests.length > 0) {
       const summaries: BscProbeSummary[] = await ctx.runAction(
         internal.adapters.buysportscards.probeBscChecklistBatch,
-        { requests, ...(args.waitKey !== undefined ? { waitKey: args.waitKey } : {}) },
+        {
+          requests,
+          ...(args.waitKey !== undefined ? { waitKey: args.waitKey } : {}),
+          ...(cacheSetId ? { cacheSetId } : {}),
+        },
       );
       for (const s of summaries) results.set(s.id, s);
     }
@@ -407,5 +465,194 @@ export const probeBscSets = action({
       (id): BscProbeResult =>
         results.get(id) ?? { id, status: "failed", kind: "unknown" },
     );
+  },
+});
+
+// ---------------------------------------------------------------------------
+// NEO-681 — the Base check before the Base is built
+// ---------------------------------------------------------------------------
+//
+// Jason: "I should be able to check against base by using the cache for its
+// cards and the built card in NB to compare for Base." Once the Base is built
+// its cards are NB's own and `getBaseSignatureForVariantType` reads them. Before
+// that (the Set Up wizard's Reconcile steps run before Go) the Base's cards are
+// the marketplace's: the ones the Fetch step already kept in the set's fetch
+// cache, or, when that line has not been fetched yet, fetched once now and kept
+// for the build. Everything below is read-only on the catalog.
+
+/** The set's id when it has a live Set Up run, for the probe's `cacheSetId`. */
+export const cacheSetOf = internalQuery({
+  args: { variantTypeId: v.id("selectorOptions") },
+  returns: v.union(v.id("selectorOptions"), v.null()),
+  handler: async (ctx, args) => {
+    const row = await ctx.db.get(args.variantTypeId);
+    if (!row || row.level !== "variantType" || !row.parentId) return null;
+    return (await liveRun(ctx, row.parentId)) ? row.parentId : null;
+  },
+});
+
+/** The probe's set, or undefined (no id, no run, or the lookup failed). */
+async function cacheSetOfVariantType(
+  ctx: Pick<ActionCtx, "runQuery">,
+  variantTypeId: Id<"selectorOptions"> | undefined,
+): Promise<Id<"selectorOptions"> | undefined> {
+  if (!variantTypeId) return undefined;
+  try {
+    return (
+      (await ctx.runQuery(internal.baseMatchProbe.cacheSetOf, { variantTypeId })) ?? undefined
+    );
+  } catch {
+    return undefined;
+  }
+}
+
+/** What `baseSignatureFromCache` needs from the database, read in one query. */
+export const baseCacheContext = internalQuery({
+  args: { variantTypeId: v.id("selectorOptions") },
+  returns: v.union(
+    v.object({
+      status: v.union(
+        v.literal("notParallelType"),
+        v.literal("noBase"),
+        v.literal("manyBases"),
+        v.literal("noRun"),
+      ),
+    }),
+    v.object({
+      status: v.literal("ready"),
+      setId: v.id("selectorOptions"),
+      baseId: v.id("selectorOptions"),
+      baseName: v.string(),
+      cardNumberPrefix: v.optional(v.string()),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const found = await findBaseOfParallelType(ctx, args.variantTypeId);
+    if ("status" in found) return found;
+    if (!(await liveRun(ctx, found.setNameId))) return { status: "noRun" as const };
+    const prefix = await deepestCardNumberPrefix(ctx, found.base);
+    return {
+      status: "ready" as const,
+      setId: found.setNameId,
+      baseId: found.base._id,
+      baseName: found.base.value,
+      ...(prefix ? { cardNumberPrefix: prefix } : {}),
+    };
+  },
+});
+
+/** A fetched checklist card, reduced to what a signature reads. */
+type FetchedBaseCard = {
+  cardNumber: string;
+  cardName: string;
+  players?: string[];
+  team?: string;
+  teams?: string[];
+  isVariation?: boolean;
+  cardVariation?: string;
+};
+
+/**
+ * Fetched cards as signature cards: the non-variation rows (`fetchedIsVariation`,
+ * the reading the build's link and the probe use), in the marketplace's order,
+ * each field read the way `getBaseSignatureForVariantType` reads a stored card:
+ * the number with the set's prefix taken off (`stripNbCardNumberPrefix`), the
+ * title, the names printed on it (the fetched players) and a team card (teams,
+ * no players).
+ */
+function signatureCardsOf(
+  cards: readonly FetchedBaseCard[],
+  prefix: string | undefined,
+): SignatureCard[] {
+  const out: SignatureCard[] = [];
+  for (const card of cards) {
+    if (fetchedIsVariation(card)) continue;
+    const namesOnCard = card.players ?? [];
+    const hasTeams = (card.teams?.length ?? 0) > 0 || !!card.team;
+    out.push({
+      cardNumber: stripNbCardNumberPrefix(card.cardNumber, prefix),
+      cardName: card.cardName,
+      namesOnCard,
+      isTeamCard: namesOnCard.length === 0 && hasTeams,
+    });
+  }
+  return out;
+}
+
+/**
+ * The Base signature of a PARALLEL variant type, built from the Base's cached
+ * marketplace cards, for a set with a Set Up run whose Base is not built yet.
+ * The same shape `getBaseSignatureForVariantType` answers, so the Reconcile
+ * dialog's check runs unchanged.
+ *
+ * The Base's requests are its own chain's (`baseRequestsOf`, the line the Fetch
+ * step keeps): each is read through the adapters' cache seam, so a line already
+ * fetched is replayed with no marketplace request, and one not yet fetched is
+ * asked once and kept. `perSide` is each side's non-variation count (what the
+ * parallel's probe count is compared with); the cards and `first` are BSC's when
+ * BSC answered, else SportLots'.
+ *
+ * `noCards` for everything that leaves nothing to compare: no run (the
+ * production Set Builder), no resolvable side, or every side failed. A failed
+ * fetch is never a mismatch: the dialog just runs without the check. Writes no
+ * catalog row; the token read may update credential status as any fetch does.
+ */
+export const baseSignatureFromCache = action({
+  args: { variantTypeId: v.id("selectorOptions") },
+  returns: baseSignatureValidator,
+  handler: async (ctx, args): Promise<BaseSignature> => {
+    await requireAdmin(ctx);
+    const context = await ctx.runQuery(internal.baseMatchProbe.baseCacheContext, {
+      variantTypeId: args.variantTypeId,
+    });
+    if (context.status === "noRun") return { status: "noCards" };
+    if (context.status !== "ready") return { status: context.status };
+
+    const chain = await ctx.runQuery(api.selectorOptions.getAncestorChain, {
+      id: context.baseId,
+    });
+    const requests = baseRequestsOf(chain, pausedSides());
+
+    let bscCards: SignatureCard[] = [];
+    if (requests.bsc.length > 0) {
+      const result = await ctx.runAction(api.adapters.buysportscards.fetchBscChecklist, {
+        parentFilters: {},
+        facetFilters: requests.bscFilters,
+        cacheSetId: context.setId,
+      });
+      if (result.success) bscCards = signatureCardsOf(result.cards, context.cardNumberPrefix);
+    }
+
+    let slCards: SignatureCard[] = [];
+    let slAnswered = requests.sportlots.length > 0;
+    for (const radioId of requests.sportlots) {
+      const result = await ctx.runAction(api.adapters.sportlots.fetchSportLotsChecklist, {
+        parentFilters: {},
+        platformFilters: { variantType: radioId },
+        cacheSetId: context.setId,
+      });
+      if (!result.success) {
+        // One failed walk leaves the side's count short: no count is better
+        // than a wrong one, so the side is left out whole.
+        slAnswered = false;
+        break;
+      }
+      slCards.push(...signatureCardsOf(result.cards, context.cardNumberPrefix));
+    }
+    if (!slAnswered) slCards = [];
+
+    const cards = bscCards.length > 0 ? bscCards : slCards;
+    if (cards.length === 0) return { status: "noCards" };
+    if (cards.length > MAX_INSERT_CARDS_FOR_BUILD) return { status: "tooManyCards" };
+
+    return {
+      status: "ok",
+      baseId: context.baseId,
+      baseName: context.baseName,
+      first: cards[0],
+      perSide: { bsc: bscCards.length, sportlots: slCards.length },
+      ...(context.cardNumberPrefix ? { cardNumberPrefix: context.cardNumberPrefix } : {}),
+      cards,
+    };
   },
 });
