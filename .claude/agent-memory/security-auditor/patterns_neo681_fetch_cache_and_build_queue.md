@@ -36,3 +36,15 @@ checklistCandidates batch against the stale sweep; it is not verified to belong 
 the leaf.
 
 Related: [[patterns-neo287-marketplace-pause-switch]], [[public-function-auth-registry]].
+
+3. **Read-triggered write (a component that calls a public admin action from a
+   `useEffect` keyed on what a subscription shows).** `LeafAttentionProbe` fires
+   `settleTeamNames` per built leaf when the sorted set of distinct pending team
+   names changes. Converges (links only remove names), so no loop; but check
+   (a) the key fires on every operator answer that removes a name's last
+   instance (a full-leaf resolve pass each time, D passes for D names), and
+   (b) an operator Undo/Edit that puts a name BACK to pending while the walk
+   and the probe are both mounted: the probe re-links it before the operator
+   picks. Parity of the silent-link condition (`via === "year" ||
+   agreesWithYear`) with the review gate held; teamId is server-resolved in the
+   leaf's own sport, so no client-chosen id reaches the write.
