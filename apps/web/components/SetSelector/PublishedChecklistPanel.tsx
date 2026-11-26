@@ -9,8 +9,7 @@ import {
   type KeyboardEvent,
   type Ref,
 } from "react";
-import { createPortal } from "react-dom";
-import { Theme } from "@radix-ui/themes";
+import DialogFrame from "../modules/DialogFrame";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -641,18 +640,16 @@ export function SetChecklistPreviewDialog({
       : "Paste the whole checklist, section headings and all. Each heading (like FUTURE STARS) starts a section.";
   }
 
-  return createPortal(
-    <Theme>
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4">
-        <div
-          ref={dialogRef}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={titleId}
-          aria-describedby={leadId}
-          onKeyDown={onDialogKeyDown}
-          className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-lg border border-rule-strong bg-raised-deep shadow-xl shadow-offset"
-        >
+  return (
+    <DialogFrame
+      dialogOn="panel"
+      labelledBy={titleId}
+      describedBy={leadId}
+      scrimClassName="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
+      panelClassName="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-lg border border-rule-strong bg-raised-deep shadow-xl shadow-offset"
+      panelRef={dialogRef}
+      panelProps={{ onKeyDown: onDialogKeyDown }}
+    >
           <header className="border-b border-rule-strong px-5 py-4">
             <h2 id={titleId} className="text-lg font-semibold text-ink">
               Checklist preview
@@ -918,10 +915,7 @@ export function SetChecklistPreviewDialog({
               </NeonButton>
             </div>
           </footer>
-        </div>
-      </div>
-    </Theme>,
-    document.body,
+    </DialogFrame>
   );
 }
 

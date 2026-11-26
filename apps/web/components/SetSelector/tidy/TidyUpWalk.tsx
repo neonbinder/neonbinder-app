@@ -9,11 +9,10 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
-import { Theme } from "@radix-ui/themes";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
+import DialogFrame, { trapTab } from "../../modules/DialogFrame";
 import { inertBackground } from "@/lib/dom/inert-background";
 import { isEditableTarget } from "@/lib/dom/is-editable-target";
 import NeonButton from "../../modules/NeonButton";
@@ -526,24 +525,12 @@ function WalkDialog({
 
   const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     onKeys(event);
-    if (event.defaultPrevented || event.key !== "Tab") return;
-    const panel = panelRef.current;
-    if (!panel) return;
-    const focusable = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE));
-    if (focusable.length === 0) {
-      event.preventDefault();
-      panel.focus();
-      return;
-    }
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    if (event.defaultPrevented) return;
+    trapTab(event, panelRef.current, {
+      selector: FOCUSABLE,
+      isParked: (active) => active === panelRef.current,
+      holdWhenEmpty: true,
+    });
   };
 
   // ── focus ───────────────────────────────────────────────────────────────
@@ -719,23 +706,18 @@ function WalkDialog({
   const planned = openPassed.length + left;
   const subtitle = cardsLeftText(left);
 
-  return createPortal(
-    <Theme>
-      <AnsweredProvider value={onAnswered}>
-        <BeforeSaveProvider value={beforeSave.registry}>
-        <div
-          ref={dialogRef}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={titleId}
-          className="fixed inset-0 z-50 flex items-stretch justify-center bg-scrim sm:items-center sm:p-4"
-          onKeyDown={onKeyDown}
+  return (
+    <AnsweredProvider value={onAnswered}>
+      <BeforeSaveProvider value={beforeSave.registry}>
+        <DialogFrame
+          labelledBy={titleId}
+          scrimClassName="fixed inset-0 z-50 flex items-stretch justify-center bg-scrim sm:items-center sm:p-4"
+          panelClassName="tidy-walk flex h-dvh w-full max-w-[45rem] flex-col bg-raised-deep outline-none sm:h-[calc(100dvh-2rem)] sm:rounded-lg sm:border sm:border-rule-strong sm:shadow-xl sm:shadow-offset"
+          scrimRef={dialogRef}
+          panelRef={panelRef}
+          scrimProps={{ onKeyDown }}
+          panelProps={{ tabIndex: -1 }}
         >
-          <div
-            ref={panelRef}
-            tabIndex={-1}
-            className="tidy-walk flex h-dvh w-full max-w-[45rem] flex-col bg-raised-deep outline-none sm:h-[calc(100dvh-2rem)] sm:rounded-lg sm:border sm:border-rule-strong sm:shadow-xl sm:shadow-offset"
-          >
             <WizardChrome
               titleId={titleId}
               title={title}
@@ -905,11 +887,8 @@ function WalkDialog({
                 </p>
               )}
             </div>
-          </div>
-        </div>
-        </BeforeSaveProvider>
-      </AnsweredProvider>
-    </Theme>,
-    document.body,
+        </DialogFrame>
+      </BeforeSaveProvider>
+    </AnsweredProvider>
   );
 }

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Theme } from "@radix-ui/themes";
+import DialogFrame from "../modules/DialogFrame";
 import { useAction, useMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -579,17 +578,12 @@ export default function AttachSetsDialog({
       ? "No BSC sets for this year."
       : `Every BSC variant in this set is already attached. Browse ${allBscSetsLabel.toLowerCase()} to reach another set.`;
 
-  return createPortal(
-    // NEO-71-74 QA fix: see BaseSetPicker.tsx for why this nested <Theme> is
-    // needed — createPortal(document.body) escapes the root Theme's CSS scope.
-    <Theme>
-    <div
-      className="fixed inset-0 bg-scrim flex items-center justify-center z-50 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="attach-sets-title"
+  return (
+    <DialogFrame
+      labelledBy="attach-sets-title"
+      scrimClassName="fixed inset-0 bg-scrim flex items-center justify-center z-50 p-4"
+      panelClassName="bg-raised-deep border border-rule-strong rounded-lg shadow-xl shadow-offset w-full max-w-5xl max-h-[85vh] flex flex-col"
     >
-      <div className="bg-raised-deep border border-rule-strong rounded-lg shadow-xl shadow-offset w-full max-w-5xl max-h-[85vh] flex flex-col">
         <div className="px-6 py-4 border-b border-rule-strong">
           <h2 id="attach-sets-title" className="text-lg font-semibold text-ink">
             Attach more source sets
@@ -759,10 +753,7 @@ export default function AttachSetsDialog({
             </NeonButton>
           </div>
         </div>
-      </div>
-    </div>
-    </Theme>,
-    document.body,
+    </DialogFrame>
   );
 }
 

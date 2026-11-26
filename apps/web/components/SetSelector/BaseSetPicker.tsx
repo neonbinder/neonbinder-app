@@ -1,7 +1,11 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Theme } from "@radix-ui/themes";
 import NeonButton from "../modules/NeonButton";
+import DialogFrame, {
+  DialogFooterSlot,
+  trapTab,
+  type DialogPresentation,
+  type RenderDialogFooter,
+} from "../modules/DialogFrame";
 import type { PlatformItem } from "./ReconciliationModal";
 import { Input } from "../primitives/Input";
 import { PAUSE_NOTICE_COPY, sideLabel } from "@/lib/marketplace/pause-notice";
@@ -152,6 +156,19 @@ type BaseSetPickerProps = {
     sections: BaseChecklistSection[];
     linkedKeys: string[];
   };
+  /**
+   * NEO-681 — `"embedded"` shows this inline in a wizard step instead of as a
+   * popup: no scrim, no Tab trap, no Escape, no focus grab or restore.
+   * Default `"modal"`.
+   */
+  presentation?: DialogPresentation;
+  /**
+   * NEO-681 — a host that owns the buttons (a wizard's Back / Next) draws them
+   * here, in place of this dialog's own Cancel and Confirm. The "Pick a set to
+   * continue" status beside them stays. What confirm and cancel do is
+   * unchanged.
+   */
+  renderFooter?: RenderDialogFooter;
 };
 
 /**
@@ -329,11 +346,7 @@ const FOCUSABLE_SELECTOR =
  * which still matches `button:not([disabled])`. Without the filter, Tab would
  * walk the operator through every marketplace row one at a time.
  */
-function focusableIn(root: HTMLElement): HTMLElement[] {
-  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (el) => el.tabIndex >= 0,
-  );
-}
+const tabbableInTrap = (el: HTMLElement): boolean => el.tabIndex >= 0;
 
 export default function BaseSetPicker({
   isOpen,
@@ -352,6 +365,8 @@ export default function BaseSetPicker({
   skippedSides = [],
   waitingSlot,
   checklist,
+  presentation = "modal",
+  renderFooter,
 }: BaseSetPickerProps) {
   const slPaused = pausedSides.includes("sportlots");
   const bscPaused = pausedSides.includes("bsc");
@@ -589,7 +604,8 @@ export default function BaseSetPicker({
   // and parking focus on the dialog then would mark the job done before the
   // options arrive.
   useEffect(() => {
-    if (!isOpen) return;
+    // Embedded in a wizard step, the host owns focus.
+    if (!isOpen || presentation === "embedded") return;
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (initialFocusDone.current) return;
@@ -605,9 +621,17 @@ export default function BaseSetPicker({
     if (!target) return;
     target.focus();
     initialFocusDone.current = true;
-  }, [isOpen, loading, showSearch, filteredSlOptions.length, bscCandidates.length]);
+  }, [
+    isOpen,
+    presentation,
+    loading,
+    showSearch,
+    filteredSlOptions.length,
+    bscCandidates.length,
+  ]);
 
   // Restore focus to whatever opened the dialog (WCAG 2.4.3).
+  // (Embedded, `triggerRef` is never captured, so this restores nothing.)
   useEffect(() => {
     return () => {
       const trigger = triggerRef.current;
@@ -697,24 +721,11 @@ export default function BaseSetPicker({
       }
       return;
     }
-    if (event.key !== "Tab") return;
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    const focusable = focusableIn(dialog);
-    if (focusable.length === 0) {
-      event.preventDefault();
-      dialog.focus();
-      return;
-    }
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    trapTab(event, dialogRef.current, {
+      selector: FOCUSABLE_SELECTOR,
+      filter: tabbableInTrap,
+      holdWhenEmpty: true,
+    });
   };
 
   if (!isOpen) return null;
@@ -757,34 +768,23 @@ export default function BaseSetPicker({
         ? "Re-map Base Set"
         : "Confirm Base Set";
 
-  return createPortal(
-    // NEO-71-74 QA fix: createPortal renders straight to document.body, outside
-    // the DOM subtree the app's root <Theme> (src/main.tsx) puts its
-    // `.radix-themes` class + CSS vars on. Without re-establishing Theme scope
-    // here, NeonButton/Radix components render with the right classes but no
-    // resolved radius/spacing/color tokens (border-radius: 0, padding: 0).
-    // A nested <Theme> with no props inherits accentColor/radius/appearance
-    // from the ambient Theme via context and re-applies the class at this
-    // portal root. Same fix applied to every other createPortal(document.body)
-    // dialog in components/SetSelector/.
-    <Theme>
-      <div
-        ref={dialogRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="base-set-picker-title"
-        aria-describedby="base-set-picker-description"
-        className="fixed inset-0 bg-scrim flex items-center justify-center z-50 p-4 outline-none"
-        onKeyDown={onDialogKeyDown}
-        onClick={() => {
+  return (
+    <DialogFrame
+      presentation={presentation}
+      labelledBy="base-set-picker-title"
+      describedBy="base-set-picker-description"
+      scrimClassName="fixed inset-0 bg-scrim flex items-center justify-center z-50 p-4 outline-none"
+      panelClassName="bg-raised-deep border border-rule-strong rounded-xl shadow-offset max-w-lg w-full max-h-[85vh] flex flex-col"
+      scrimRef={dialogRef}
+      scrimProps={{
+        tabIndex: -1,
+        onKeyDown: onDialogKeyDown,
+        onClick: () => {
           if (!confirming) onClose();
-        }}
-      >
-        <div
-          className="bg-raised-deep border border-rule-strong rounded-xl shadow-offset max-w-lg w-full max-h-[85vh] flex flex-col"
-          onClick={(e) => e.stopPropagation()}
-        >
+        },
+      }}
+      panelProps={{ onClick: (e) => e.stopPropagation() }}
+    >
           {/* Header */}
           <div className="px-6 py-4 border-b border-rule-strong">
             <h2
@@ -1168,7 +1168,11 @@ export default function BaseSetPicker({
           </div>
 
           {/* Footer */}
-          <div className="px-6 py-4 border-t border-rule-strong flex items-center justify-between gap-3">
+          <div
+            className={`px-6 py-4 border-t border-rule-strong flex items-center justify-between gap-3${
+              renderFooter ? " flex-wrap" : ""
+            }`}
+          >
             {/* The disabled-state REASON lives here rather than on the button:
                 the confirm label is a Maestro landmark in five flows and has to
                 stay constant. */}
@@ -1184,21 +1188,35 @@ export default function BaseSetPicker({
               </p>
               {waitingSlot}
             </div>
-            <div className="flex justify-end gap-3 shrink-0">
-              <NeonButton variant="negative" onClick={onClose} disabled={confirming}>
-                Cancel
-              </NeonButton>
-              <NeonButton
-                onClick={() => void doConfirm()}
-                disabled={!hasPick || confirming || loading}
-              >
-                {confirmLabel}
-              </NeonButton>
-            </div>
+            {renderFooter ? (
+              // NEO-681 — the host's own buttons, on a row of their own under
+              // the status above.
+              <div className="basis-full">
+                <DialogFooterSlot
+                  render={renderFooter}
+                  actions={{
+                    confirm: () => void doConfirm(),
+                    cancel: onClose,
+                    canConfirm: hasPick && !confirming && !loading,
+                    confirmLabel,
+                    busy: confirming,
+                  }}
+                />
+              </div>
+            ) : (
+              <div className="flex justify-end gap-3 shrink-0">
+                <NeonButton variant="negative" onClick={onClose} disabled={confirming}>
+                  Cancel
+                </NeonButton>
+                <NeonButton
+                  onClick={() => void doConfirm()}
+                  disabled={!hasPick || confirming || loading}
+                >
+                  {confirmLabel}
+                </NeonButton>
+              </div>
+            )}
           </div>
-        </div>
-      </div>
-    </Theme>,
-    document.body,
+    </DialogFrame>
   );
 }

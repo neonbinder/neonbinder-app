@@ -10,8 +10,7 @@ import {
   type Ref,
   type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
-import { Theme } from "@radix-ui/themes";
+import DialogFrame from "../modules/DialogFrame";
 import NeonButton from "../modules/NeonButton";
 import { Input } from "../primitives/Input";
 import { Textarea } from "../primitives/Textarea";
@@ -486,19 +485,16 @@ export default function PublishedChecklistDialog({
   /** The status: why not, at once; otherwise the count once it holds still. */
   const statusText = blocked ? blockedMessage : unreadable ? NOTHING_READS : announcedCount;
 
-  return createPortal(
-    // createPortal(document.body) escapes the root Theme's CSS scope.
-    <Theme>
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4">
-        <div
-          ref={dialogRef}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={titleId}
-          aria-describedby={leadId}
-          onKeyDown={onDialogKeyDown}
-          className="flex max-h-[85vh] w-full max-w-4xl flex-col rounded-lg border border-rule-strong bg-raised-deep shadow-xl shadow-offset"
-        >
+  return (
+    <DialogFrame
+      dialogOn="panel"
+      labelledBy={titleId}
+      describedBy={leadId}
+      scrimClassName="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
+      panelClassName="flex max-h-[85vh] w-full max-w-4xl flex-col rounded-lg border border-rule-strong bg-raised-deep shadow-xl shadow-offset"
+      panelRef={dialogRef}
+      panelProps={{ onKeyDown: onDialogKeyDown }}
+    >
           <header className="border-b border-rule-strong px-5 py-4">
             <h2 id={titleId} className="text-lg font-semibold text-ink">
               Official checklist
@@ -845,10 +841,7 @@ export default function PublishedChecklistDialog({
               Use this checklist
             </NeonButton>
           </footer>
-        </div>
-      </div>
-    </Theme>,
-    document.body,
+    </DialogFrame>
   );
 }
 
