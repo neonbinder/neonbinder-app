@@ -27,3 +27,4 @@ Playwright and e2e-viewport behaviour, print and demo paths, screenshots and har
 - [Repeating a set-building spec needs a full reseed](reference_repeating_a_set_building_spec_needs_a_full_reseed.md) — partial reset breaks setup; each repeat = agent-convex --seed + setup + bootstrap
 - [Printed place reads players, never the year](reference_printed_place_reads_players_never_the_year.md) — pairing settles only a lone in-league place team; several → card rule, playersMustDecide; a marketplace team among them AGREES
 - [No role filter for aria-current](reference_playwright_no_role_filter_for_aria_current.md) — no role filter, .locator() banned; put the state in the accessible name (sr-only ", suggested") and find by name
+- [Prototype screenshots via a Playwright script](prototype-screenshots-via-playwright-script.md) — eyeball a logged-out route; which components render without Convex
