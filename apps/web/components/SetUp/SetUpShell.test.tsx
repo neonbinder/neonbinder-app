@@ -23,7 +23,7 @@ function LateStep({ after, withButton }: { after: number; withButton?: boolean }
   );
 }
 
-function renderShell(step: React.ReactNode, topBar: React.ReactNode = null) {
+function renderShell(step: React.ReactNode, topBar: React.ReactNode = null, headingLevel?: 1 | 2) {
   return render(
     <MemoryRouter>
       <SetUpShell
@@ -34,8 +34,8 @@ function renderShell(step: React.ReactNode, topBar: React.ReactNode = null) {
         searchFor={(key) => `?step=${key}`}
         done={new Set()}
         skipped={{}}
-        embedded={new Set()}
         topBar={topBar}
+        headingLevel={headingLevel}
       >
         {step}
       </SetUpShell>
@@ -49,14 +49,16 @@ describe("Set Up shell focus", () => {
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Now" }));
   });
 
-  it("parks on main until a late heading mounts, then moves to it", async () => {
-    renderShell(<LateStep after={30} />);
-    expect(document.activeElement).toBe(screen.getByRole("main"));
+  it("parks on the step's body until a late heading mounts, then moves to it", async () => {
+    const { container } = renderShell(<LateStep after={30} />);
+    const body = container.querySelector<HTMLElement>("[tabindex='-1']");
+    expect(body).not.toBeNull();
+    expect(document.activeElement).toBe(body);
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Late heading" })));
-    expect(screen.getByRole("main").hasAttribute("tabindex")).toBe(false);
+    expect(body?.hasAttribute("tabindex")).toBe(false);
   });
 
-  it("lets go once focus is on a control inside main", async () => {
+  it("lets go once focus is on a control inside the body", async () => {
     renderShell(<LateStep after={30} withButton />);
     const button = screen.getByRole("button", { name: "Early control" });
     act(() => button.focus());
@@ -69,17 +71,23 @@ describe("Set Up shell focus", () => {
 });
 
 describe("Set Up shell structure", () => {
-  it("has one h1, the wizard's title, and the steps are h2s", () => {
+  it("is page content: the title is an h2 under the Admin h1, and the shell adds no main of its own", () => {
     renderShell(<h2>Now</h2>);
-    const h1s = screen.getAllByRole("heading", { level: 1 });
-    expect(h1s.map((h) => h.textContent)).toEqual(["Set up Chrome"]);
-    expect(screen.getByRole("heading", { name: "Now" }).tagName).toBe("H2");
+    expect(screen.queryAllByRole("heading", { level: 1 })).toHaveLength(0);
+    expect(screen.getByRole("heading", { name: "Set up Chrome", level: 2 })).toBeTruthy();
+    expect(screen.queryByRole("main")).toBeNull();
+    // The step list is its one navigation.
+    expect(screen.getAllByRole("navigation").map((n) => n.getAttribute("aria-label"))).toEqual(["Set up steps"]);
   });
 
-  it("puts the top bar in a named navigation, apart from the step list", () => {
+  it("is the page's h1 when it is a page of its own (the demo)", () => {
+    renderShell(<h2>Now</h2>, null, 1);
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual(["Set up Chrome"]);
+  });
+
+  it("puts the link line above the card, apart from the step list", () => {
     renderShell(<h2>Now</h2>, <a href="/admin/set-builder">Back to the Set Builder</a>);
-    const bar = screen.getByRole("navigation", { name: "Set up" });
-    expect(bar.querySelector("a")?.textContent).toBe("Back to the Set Builder");
+    expect(screen.getByRole("link", { name: "Back to the Set Builder" })).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Set up steps" })).toBeTruthy();
   });
 

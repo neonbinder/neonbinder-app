@@ -21,8 +21,15 @@ import {
  * (a disclosure on a phone), the step in the URL, the heading that takes focus
  * when a step opens, and the one footer slot every step draws into.
  *
- * Shared by the real wizard and its demo, which differ only in the top bar,
- * the title, which steps are done or skipped, and what each step renders.
+ * It is page content, nothing more: the real wizard sits inside the app's
+ * shell (header, nav, the Admin section's tabs), and the demo wraps it in its
+ * own page. The card grows with its step and the page scrolls; the footer is
+ * the card's own bottom edge, sticky to the bottom of the viewport while the
+ * card is taller than the screen.
+ *
+ * Shared by the real wizard and its demo, which differ only in the link line
+ * above the card, the title, which steps are done or skipped, and what each
+ * step renders.
  */
 
 const NO_KEEP: readonly string[] = [];
@@ -100,10 +107,10 @@ export interface SetUpShellProps {
   searchFor: (step: StepKey) => string;
   done: ReadonlySet<StepKey>;
   skipped: SkippedSteps;
-  /** Steps that host a real dialog inline and scroll inside it. */
-  embedded: ReadonlySet<StepKey>;
-  /** The two ends of the bar above the card: a note on the left, links on the right. */
-  topBar: ReactNode;
+  /** The line above the card: a note on the left, links on the right. Left out, there is none. */
+  topBar?: ReactNode;
+  /** The title's heading level: 2 inside the app (the Admin section owns the h1), 1 on a page of its own. */
+  headingLevel?: 1 | 2;
   /** The current step. */
   children: ReactNode;
 }
@@ -116,8 +123,8 @@ export default function SetUpShell({
   searchFor,
   done,
   skipped,
-  embedded,
   topBar,
+  headingLevel = 2,
   children,
 }: SetUpShellProps) {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
@@ -131,11 +138,11 @@ export default function SetUpShell({
 
   // The step's heading takes focus when it opens. A step that hosts a dialog
   // mounts its own heading a moment later (after a query answers), so until
-  // one appears the body is parked on `main` (never the page body) and a
-  // MutationObserver takes the first heading that arrives, then lets go. It
-  // stops early when focus has moved to a control inside `main` (the admin got
-  // there first), and gives up after a second.
-  const bodyRef = useRef<HTMLElement | null>(null);
+  // one appears the focus is parked on the step's body (never the page body)
+  // and a MutationObserver takes the first heading that arrives, then lets go.
+  // It stops early when focus has moved to a control inside the body (the
+  // admin got there first), and gives up after a second.
+  const bodyRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     const main = bodyRef.current;
     if (!main) return;
@@ -168,8 +175,8 @@ export default function SetUpShell({
     };
   }, [current]);
 
-  // On a phone the page itself scrolls and the footer is fixed to the bottom:
-  // keep a focused control clear of it (SC 2.4.11). `main` does the same on desktop.
+  // The footer sticks to the bottom of the screen: keep a focused control
+  // clear of it (SC 2.4.11).
   useEffect(() => {
     const root = document.documentElement;
     const before = root.style.scrollPaddingBottom;
@@ -185,81 +192,76 @@ export default function SetUpShell({
 
   return (
     <FooterHostProvider value={{ slot, goBack: go.back, setEnter }}>
-      <div className="min-h-dvh bg-surface text-ink md:h-dvh">
-        <div className="mx-auto flex max-w-7xl flex-col px-3 py-3 sm:px-6 md:h-full">
-          <nav aria-label="Set up" className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-            {topBar}
+      <div className="space-y-3">
+        {topBar && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">{topBar}</div>}
+
+        {/* overflow-clip, not hidden: the footer sticks inside this card, and a
+            hidden box would become the scroller it sticks to. */}
+        <div className="flex flex-col overflow-clip rounded-lg border border-rule-strong bg-raised-deep/60 shadow-offset">
+        <WizardChrome
+          title={title}
+          subtitle={`Step ${index + 1} of ${STEPS.length}`}
+          done={doneCount}
+          planned={STEPS.length}
+          headingLevel={headingLevel}
+        />
+
+        <div className="flex flex-col md:flex-row">
+          {/* Phone: one line, a disclosure for the rest. */}
+          <div className="border-b border-rule md:hidden">
+            <button
+              type="button"
+              aria-expanded={railOpen}
+              aria-controls="set-up-steps"
+              onClick={() => setRailOpenFor(railOpen ? null : current)}
+              className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-sm font-medium text-ink focus-outline max-sm:min-h-11"
+            >
+              <span>{`${stepLabel(current)} · ${index + 1} of ${STEPS.length}`}</span>
+              <ChevronDownIcon aria-hidden="true" className={`h-4 w-4 shrink-0 ${railOpen ? "rotate-180" : ""}`} />
+            </button>
+          </div>
+          <nav
+            id="set-up-steps"
+            aria-label="Set up steps"
+            className={`${railOpen ? "block" : "hidden"} border-b border-rule p-2 md:sticky md:top-20 md:block md:w-60 md:shrink-0 md:self-start md:border-b-0`}
+          >
+            <ol className="space-y-0.5">
+              {STEPS.map((step) => {
+                const skip = skipped[step.key];
+                const isDone = done.has(step.key);
+                const active = step.key === current;
+                const Icon = skip ? MinusCircleIcon : isDone ? CheckIcon : ClockIcon;
+                const tone = skip ? "text-ink-3" : isDone ? "text-neon-green-text" : "text-ink-3";
+                return (
+                  <li key={step.key}>
+                    <Link
+                      to={{ search: searchFor(step.key) }}
+                      aria-current={active ? "step" : undefined}
+                      className={`flex items-start gap-2.5 rounded-md border px-3 py-2 focus-outline max-sm:min-h-11 ${
+                        active ? "border-neon-green-text bg-wash-green" : "border-transparent hover:bg-hover-raised"
+                      }`}
+                    >
+                      <Icon aria-hidden="true" className={`mt-0.5 h-4 w-4 shrink-0 ${tone}`} />
+                      <span className="min-w-0">
+                        <span className="block text-sm font-medium text-ink wrap-anywhere">
+                          {step.label}
+                          <span className="sr-only">{skip ? ", skipped" : isDone ? ", done" : ", not done"}</span>
+                        </span>
+                        {skip && <span className="block text-xs text-ink-3">{skip}</span>}
+                      </span>
+                    </Link>
+                  </li>
+                );
+              })}
+            </ol>
           </nav>
 
-          <div className="flex flex-col overflow-hidden rounded-lg border border-rule-strong bg-raised-deep/60 shadow-offset md:min-h-0 md:flex-1">
-            <WizardChrome
-              title={title}
-              subtitle={`Step ${index + 1} of ${STEPS.length}`}
-              done={doneCount}
-              planned={STEPS.length}
-              headingLevel={1}
-            />
-
-            <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-              {/* Phone: one line, a disclosure for the rest. */}
-              <div className="border-b border-rule md:hidden">
-                <button
-                  type="button"
-                  aria-expanded={railOpen}
-                  aria-controls="set-up-steps"
-                  onClick={() => setRailOpenFor(railOpen ? null : current)}
-                  className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-sm font-medium text-ink focus-outline max-sm:min-h-11"
-                >
-                  <span>{`${stepLabel(current)} · ${index + 1} of ${STEPS.length}`}</span>
-                  <ChevronDownIcon aria-hidden="true" className={`h-4 w-4 shrink-0 ${railOpen ? "rotate-180" : ""}`} />
-                </button>
-              </div>
-              <nav
-                id="set-up-steps"
-                aria-label="Set up steps"
-                className={`${railOpen ? "block" : "hidden"} overflow-y-auto border-b border-rule p-2 md:block md:w-60 md:shrink-0 md:border-b-0 md:border-r`}
-              >
-                <ol className="space-y-0.5">
-                  {STEPS.map((step) => {
-                    const skip = skipped[step.key];
-                    const isDone = done.has(step.key);
-                    const active = step.key === current;
-                    const Icon = skip ? MinusCircleIcon : isDone ? CheckIcon : ClockIcon;
-                    const tone = skip ? "text-ink-3" : isDone ? "text-neon-green-text" : "text-ink-3";
-                    return (
-                      <li key={step.key}>
-                        <Link
-                          to={{ search: searchFor(step.key) }}
-                          aria-current={active ? "step" : undefined}
-                          className={`flex items-start gap-2.5 rounded-md border px-3 py-2 focus-outline max-sm:min-h-11 ${
-                            active ? "border-neon-green-text bg-wash-green" : "border-transparent hover:bg-hover-raised"
-                          }`}
-                        >
-                          <Icon aria-hidden="true" className={`mt-0.5 h-4 w-4 shrink-0 ${tone}`} />
-                          <span className="min-w-0">
-                            <span className="block text-sm font-medium text-ink wrap-anywhere">
-                              {step.label}
-                              <span className="sr-only">{skip ? ", skipped" : isDone ? ", done" : ", not done"}</span>
-                            </span>
-                            {skip && <span className="block text-xs text-ink-3">{skip}</span>}
-                          </span>
-                        </Link>
-                      </li>
-                    );
-                  })}
-                </ol>
-              </nav>
-
-              <main
-                ref={bodyRef}
-                className={`min-h-0 min-w-0 flex-1 scroll-pb-24 p-4 md:overflow-y-auto ${embedded.has(current) ? "md:overflow-hidden" : ""}`}
-              >
-                {children}
-              </main>
-            </div>
-
-            <div ref={setSlot} />
+          <div ref={bodyRef} className="min-w-0 flex-1 p-4 md:border-l md:border-rule">
+            {children}
           </div>
+        </div>
+
+        <div ref={setSlot} className="sticky bottom-0 z-10" />
         </div>
       </div>
     </FooterHostProvider>

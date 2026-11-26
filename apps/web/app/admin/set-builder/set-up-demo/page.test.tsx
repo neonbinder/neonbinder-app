@@ -32,7 +32,7 @@ describe("Set Up demo on the shared shell", () => {
 
   it("draws the one wizard footer on the step on screen", async () => {
     renderAt("/demo/set-up?step=fetch");
-    expect(await screen.findByRole("contentinfo", { name: "Wizard actions" })).toBeTruthy();
+    expect(await screen.findByRole("group", { name: "Wizard actions" })).toBeTruthy();
     expect(screen.getAllByRole("button", { name: "Next" })).toHaveLength(1);
   });
 

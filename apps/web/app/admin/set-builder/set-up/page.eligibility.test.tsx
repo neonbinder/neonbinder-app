@@ -65,7 +65,7 @@ describe("Set Up page, brand new sets only", () => {
   it("waits for the set's eligibility before drawing anything", () => {
     renderWizard();
     expect(screen.getByText("Loading…")).toBeTruthy();
-    expect(screen.queryByRole("heading", { level: 1 })).toBeNull();
+    expect(screen.queryByRole("heading", { level: 2, name: "Set up 2026 Chrome" })).toBeNull();
   });
 
   it("shows the refusal and the way back for a set with cards and no run, and no steps", () => {
@@ -79,14 +79,14 @@ describe("Set Up page, brand new sets only", () => {
   it("opens the steps for a brand-new set", () => {
     state.eligibility = { eligible: true, hasRun: false };
     renderWizard();
-    expect(screen.getByRole("heading", { level: 1, name: "Set up 2026 Chrome" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Set up 2026 Chrome" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Checklist step" })).toBeTruthy();
   });
 
   it("keeps a set with a run under way working, though it now has cards", () => {
     state.eligibility = { eligible: false, hasRun: true };
     renderWizard();
-    expect(screen.getByRole("heading", { level: 1, name: "Set up 2026 Chrome" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Set up 2026 Chrome" })).toBeTruthy();
     expect(screen.queryByText("Set Up is for a set with no cards yet.")).toBeNull();
   });
 });

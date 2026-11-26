@@ -118,7 +118,7 @@ const DashboardDemoPage = lazy(() => import("@/app/dashboard/demo/DashboardDemoP
 const DashboardDemoCollection = lazy(() => import("@/app/dashboard/demo/CollectionDemoRoute"));
 // NEO-681 — the Set Up wizard prototype: hard-coded, logged out, no Convex.
 const SetUpDemo = lazy(() => import("@/app/admin/set-builder/set-up-demo/page"));
-// NEO-681 — the real Set Up wizard: a full page, like the demo, behind the admin gate.
+// NEO-681 — the real Set Up wizard: a sub-page of the Set Builder, inside the Admin section.
 const SetUp = lazy(() => import("@/app/admin/set-builder/set-up/page"));
 
 const clerkPubKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
@@ -340,6 +340,10 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
                 <Route path="/admin" element={<AdminSectionLayout />}>
                   <Route index element={<Deferred><AdminHub /></Deferred>} />
                   <Route path="set-builder" element={<Deferred><AdminSetBuilder /></Deferred>} />
+                  {/* NEO-681 — the Set Up wizard, a sub-page of the Set Builder: it
+                      renders in the app's header and nav, under the Admin tabs with
+                      Set Builder lit (the tab matches by prefix). */}
+                  <Route path="set-builder/set-up" element={<Deferred><SetUp /></Deferred>} />
                   <Route path="players" element={<Deferred><AdminPlayers /></Deferred>} />
                   <Route path="teams" element={<Deferred><AdminTeams /></Deferred>} />
                   {/* NEO-240 — leagues got a table in NEO-156 and no screen
@@ -376,12 +380,6 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
                   element={<Navigate to="/admin/pipeline-runs" replace />}
                 />
               </Route>
-            </Route>
-            {/* NEO-681 — the Set Up wizard: signed in and admin, but a full
-                page of its own (its own header and footer), not inside the
-                binder shell or the admin section's tabs. */}
-            <Route element={<AdminLayout />}>
-              <Route path="/admin/set-builder/set-up" element={<Deferred fullPage><SetUp /></Deferred>} />
             </Route>
           </Route>
         </Routes>

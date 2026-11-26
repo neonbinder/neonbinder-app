@@ -181,8 +181,8 @@ export interface WizardChromeProps {
   /** Anything the host needs under the subtitle row. */
   children?: ReactNode;
   /**
-   * NEO-681 — the title's heading level. Default 2 (a dialog's title); the Set Up
-   * wizard is a page, so its title is the page's one h1 and its steps are h2s.
+   * NEO-681 — the title's heading level. Default 2 (a dialog's title, and the Set Up
+   * wizard's title under the Admin section's h1); 1 only for a page that has no h1 of its own.
    */
   headingLevel?: 1 | 2;
 }

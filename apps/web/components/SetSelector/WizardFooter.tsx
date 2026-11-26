@@ -21,8 +21,9 @@ import { isEditableTarget } from "../../lib/dom/is-editable-target";
  * - It is `aria-disabled`, never `disabled`, while held: a keyboard user can
  *   still reach it and hear why (`reason`, one short line beside it), and a
  *   press that lands while busy does nothing. Hold it only on a real blocker.
- * - On a phone the footer is pinned to the bottom of the screen and leaves a
- *   spacer, so it never covers the step.
+ * - The footer is the wizard card's bottom edge: its host sticks it to the
+ *   bottom of the screen while the card is taller than the screen, so Next
+ *   never scrolls away, on a phone included.
  *
  * `useWizardEnter` makes Enter press Next from anywhere in the wizard that
  * Enter does not already mean something else.
@@ -59,41 +60,39 @@ export default function WizardFooter({
 }: WizardFooterProps) {
   const reasonId = useId();
   return (
-    <>
-      <footer
-        aria-label="Wizard actions"
-        className="shrink-0 border-t border-rule-strong bg-raised-deep px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] max-md:fixed max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:shadow-offset"
-      >
-        <div className="mx-auto flex w-full max-w-7xl items-center gap-3">
-          {onBack && (
-            <NeonButton variant="secondary" outline onClick={onBack} className="shrink-0 max-sm:min-h-11">
-              {backLabel}
-            </NeonButton>
-          )}
-          <div className="min-w-0 flex-1 text-sm text-ink-2 wrap-anywhere">
-            {children}
-            {held && reason && (
-              <p id={reasonId} className="text-ink-2">
-                {reason}
-              </p>
-            )}
-          </div>
-          <NeonButton
-            ref={nextRef}
-            variant="primary"
-            aria-disabled={held || undefined}
-            aria-describedby={held && reason ? reasonId : undefined}
-            onClick={() => {
-              if (!held) onNext();
-            }}
-            className={`shrink-0 max-sm:min-h-11 ${held ? "opacity-60" : ""}`}
-          >
-            {nextLabel}
+    <div
+      role="group"
+      aria-label="Wizard actions"
+      className="border-t border-rule-strong bg-raised-deep px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+    >
+      <div className="flex w-full items-center gap-3">
+        {onBack && (
+          <NeonButton variant="secondary" outline onClick={onBack} className="shrink-0 max-sm:min-h-11">
+            {backLabel}
           </NeonButton>
+        )}
+        <div className="min-w-0 flex-1 text-sm text-ink-2 wrap-anywhere">
+          {children}
+          {held && reason && (
+            <p id={reasonId} className="text-ink-2">
+              {reason}
+            </p>
+          )}
         </div>
-      </footer>
-      <div aria-hidden="true" className="h-20 shrink-0 md:hidden" />
-    </>
+        <NeonButton
+          ref={nextRef}
+          variant="primary"
+          aria-disabled={held || undefined}
+          aria-describedby={held && reason ? reasonId : undefined}
+          onClick={() => {
+            if (!held) onNext();
+          }}
+          className={`shrink-0 max-sm:min-h-11 ${held ? "opacity-60" : ""}`}
+        >
+          {nextLabel}
+        </NeonButton>
+      </div>
+    </div>
   );
 }
 

@@ -32,17 +32,15 @@ import type { SetUpStepProps } from "./step-types";
  * every mark on the rail is read live from the set's own rows, or is where the
  * admin has been in this tab.
  *
- * Full page, like the demo: under the admin gate, outside the admin section's
- * tabs. The credentials gate is the Set Builder's own.
+ * A sub-page of the Set Builder, inside the Admin section like its other
+ * pages: the app's header and nav, the Admin tabs with Set Builder lit, the
+ * wizard as the page's content. The credentials gate is the Set Builder's own.
  */
 
 const KEEP: readonly string[] = ["set"];
 
 /** The server's own sentence for a set that already has cards (`setUp.go`'s refusal). */
 const NOT_NEW_TEXT = "Set Up is for a set with no cards yet.";
-
-/** The steps that host a real dialog inline and scroll inside it. */
-const EMBEDDED: ReadonlySet<StepKey> = new Set(["base", "inserts", "parallels", "group"]);
 
 export default function SetUpPage() {
   const [params] = useSearchParams();
@@ -70,7 +68,7 @@ function SetUpRoute() {
 
 function Notice({ children }: { children: string }) {
   return (
-    <div className="mx-auto max-w-xl space-y-4 p-6 text-sm text-ink-2">
+    <div className="max-w-xl space-y-4 text-sm text-ink-2">
       <p>{children}</p>
       <Link
         to="/admin/set-builder"
@@ -145,7 +143,6 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
       searchFor={searchFor}
       done={done}
       skipped={skipped}
-      embedded={EMBEDDED}
       topBar={
         <Link
           to={facts.builderPath}
