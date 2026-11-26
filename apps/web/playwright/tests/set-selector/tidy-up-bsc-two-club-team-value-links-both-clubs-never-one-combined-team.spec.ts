@@ -121,7 +121,7 @@ test(
       await expect(insertSet).toBeVisible();
       await expectAccessible(page, { within: reconcile, label: "Reconcile Inserts dialog (Prospect Dual Autographs)" });
 
-      await reconcile.getByRole("button", { name: /^Save [0-9]+ sets/ }).click();
+      await reconcile.getByRole("button", { name: /^Save [0-9]+ sets?$/ }).click();
       await expect(reconcile).toBeHidden();
 
       // Saving leaves the columns at the offset the dialog opened from: re-drill

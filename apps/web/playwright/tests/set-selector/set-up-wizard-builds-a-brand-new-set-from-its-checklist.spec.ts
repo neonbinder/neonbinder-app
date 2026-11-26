@@ -114,8 +114,12 @@ test(
     await page.keyboard.press("Enter");
 
     // ══ 3. MAP BASE: the checklist's BASE CARDS preselected ══
-    await expect(page.getByRole("heading", { name: "Select Base Set" })).toBeVisible();
-    const baseSection = page.getByRole("option", { name: "Checklist base section: BASE CARDS" });
+    // Inline in the step the picker is a group named for the step, under the step's own h2 (the Set
+    // Builder's popup keeps its dialog title "Select Base Set").
+    const mapBase = page.getByRole("group", { name: "Map Base", exact: true });
+    await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
+    await expect(page.getByRole("dialog", { name: "Select Base Set" })).toHaveCount(0);
+    const baseSection = mapBase.getByRole("option", { name: "Checklist base section: BASE CARDS" });
     await expect(baseSection).toHaveAttribute("aria-selected", "true");
     // Neither marketplace is asked: the set has no link to either.
     await expect(page.getByText(`BSC wasn't asked: ${SET} has no BSC link.`)).toBeVisible();

@@ -291,7 +291,7 @@ async function buildFixture(page: Page, env: FlowEnv): Promise<void> {
   });
   if (await reconcile.isVisible()) {
     // SportLots live: the column's first visit reconciles BSC's and SportLots' sets; save every ready one.
-    await reconcile.getByRole("button", { name: /^Save [0-9]+ sets/ }).click();
+    await reconcile.getByRole("button", { name: /^Save [0-9]+ sets?$/ }).click();
     await expect(reconcile).toBeHidden();
   }
   await columnSearch(page, "Parallels").fill(PARALLEL);
