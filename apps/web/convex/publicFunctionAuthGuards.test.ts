@@ -51,6 +51,8 @@
  * enforces the omission, and the validator is public.
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
@@ -1360,3 +1362,30 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
 async function scheduledCount(t: ReturnType<typeof convexTest>): Promise<number> {
   return (await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).length;
 }
+
+// NEO-681 — the Set Up build queue. `setUp.test.ts` proves each call refuses a
+// signed-out caller and a member; this pins WHICH functions are public, so a
+// seventh added by copying a neighbour cannot ship without an entry here and a
+// gate of its own.
+describe("NEO-681: setUp's public surface is the six admin-gated calls", () => {
+  const src = readFileSync(join(__dirname, "setUp.ts"), "utf8");
+  const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
+
+  test("exactly eligibility, go, claim, report, retry and jobs", () => {
+    expect(publicFns.sort()).toEqual(["claim", "eligibility", "go", "jobs", "report", "retry"]);
+  });
+
+  test.each(["eligibility", "go", "claim", "report", "retry", "jobs"])(
+    "%s calls requireAdmin first",
+    (name) => {
+      const at = src.indexOf(`export const ${name} = `);
+      const handler = src.indexOf("handler: async (ctx", at);
+      const body = src.slice(handler, handler + 200);
+      expect(body).toMatch(/await requireAdmin\(ctx\)/);
+    },
+  );
+
+  test("continueGo is internal", () => {
+    expect(src).toContain("export const continueGo = internalMutation({");
+  });
+});

@@ -9,11 +9,10 @@ import type { Id } from "@/convex/_generated/dataModel";
  * NEO-681 — every call the Set Up wizard makes to the set-up backend
  * (`marketplaceFetchCache`, `setUpFetch`, `setUp`), in one file.
  *
- * The functions are typed here, by hand, from the plan, and reached through a
- * cast of `api`, so the wizard compiles before and after the backend lands.
- * Once `_generated/api` carries them, replace `backend` below with the generated
- * references (`api.setUp.eligibility` ...) and let the compiler check these
- * shapes against the real ones; nothing else in the wizard needs to change.
+ * `setUp.*` is the real `api.setUp.*` (the compiler checks the shapes below
+ * against it). `marketplaceFetchCache` and `setUpFetch` are still typed here, by
+ * hand, and reached through a cast of `api`, until `_generated/api` carries
+ * `setUpFetch`.
  *
  * Nothing the wizard reads here is stored by it (invariant 9): the lines and
  * jobs are the server's own temporary rows.
@@ -54,9 +53,25 @@ export interface EligibilityView {
   hasRun: boolean;
 }
 
-/** One build job (`setUp.jobs`); the Build step reads the rest of its fields. */
+/**
+ * One build job (`setUp.jobs`), in the server's build order: the Base, inserts,
+ * then parallels. Names, levels and the source are live; `status` reads an
+ * expired lease as `queued`.
+ */
 export interface SetUpJobView {
+  jobId: Id<"setUpJobs">;
+  leafId: SetId;
+  name: string;
+  level: "variantType" | "insert" | "parallel";
+  parentId?: SetId;
+  kind: "checklist" | "parallel";
+  /** A parallel's source leaf, resolved live (absent when it cannot be). */
+  sourceLeafId?: SetId;
   status: "queued" | "building" | "parked" | "failed" | "built";
+  failure?: string;
+  candidateBatchId?: string;
+  sources?: Array<"bsc" | "sportlots" | "checklist">;
+  attempts: number;
 }
 
 type Q<Args extends DefaultFunctionArgs, Ret> = FunctionReference<"query", "public", Args, Ret>;
@@ -67,10 +82,6 @@ interface SetUpBackend {
   setUpFetch: {
     fetchOptions: A<{ setId: SetId }, unknown>;
     fetchLine: A<{ setId: SetId; cacheId: FetchCacheId }, unknown>;
-  };
-  setUp: {
-    eligibility: Q<{ setId: SetId }, EligibilityView>;
-    jobs: Q<{ setId: SetId }, SetUpJobView[]>;
   };
 }
 
@@ -84,7 +95,7 @@ const backend = api as unknown as SetUpBackend;
 export function useSetUpEligibility(setId: SetId | undefined): EligibilityView | undefined {
   // The Set Builder mounts this on every set row, and its own tests stand `api`
   // up with only the functions they read: no reference means nothing to ask.
-  const eligibility = (backend as Partial<SetUpBackend>).setUp?.eligibility;
+  const eligibility = (api as Partial<typeof api>).setUp?.eligibility;
   return useQuery(eligibility as NonNullable<typeof eligibility>, eligibility && setId ? { setId } : "skip");
 }
 
@@ -95,7 +106,7 @@ export function useFetchStatus(setId: SetId): FetchStatusView | undefined {
 
 /** The build jobs of the set's run, in the server's order. Undefined while loading. */
 export function useSetUpJobStatuses(setId: SetId): SetUpJobView[] | undefined {
-  return useQuery(backend.setUp.jobs, { setId });
+  return useQuery(api.setUp.jobs, { setId });
 }
 
 export interface FetchActions {

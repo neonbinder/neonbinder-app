@@ -87,6 +87,7 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { api, internal } from "./_generated/api";
+import { liveRun } from "./marketplaceFetchCache";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import {
@@ -1295,6 +1296,11 @@ export const loadParallelBuildContext = internalQuery({
       bscOverCap: v.boolean(),
       slIds: v.array(v.string()),
       slOverCap: v.boolean(),
+      /**
+       * NEO-681 — the parallel's `setName` row: the set whose Set Up run caches
+       * the BSC request. Absent when the chain has none.
+       */
+      cacheSetId: v.optional(v.id("selectorOptions")),
       /** The deepest prefix on the SOURCE row's own chain. */
       sourcePrefix: v.optional(v.string()),
       parallelPrefix: v.optional(v.string()),
@@ -1311,8 +1317,12 @@ export const loadParallelBuildContext = internalQuery({
       return { blockedReason: resolved.blockedReason, sourceKind: resolved.kind };
     }
     const { source, kind } = resolved;
-    const { chain } = await loadChain(ctx, args.parallelId);
+    const { chain, rows } = await loadChain(ctx, args.parallelId);
     const plan = planParallelSides(chain, pausedSides());
+    // NEO-681 — named only when that set has a live Set Up run.
+    const chainSetId = rows.find((row) => row.level === "setName")?._id;
+    const cacheSetId =
+      chainSetId && (await liveRun(ctx, chainSetId)) ? chainSetId : undefined;
     // The prefix comes from the source's OWN chain: for an insert that is the
     // parallel's chain less its last row; the Base sits on another branch.
     const sourceChain =
@@ -1342,6 +1352,7 @@ export const loadParallelBuildContext = internalQuery({
       bscOverCap: plan.bscOverCap,
       slIds: plan.slIds,
       slOverCap: plan.slOverCap,
+      ...(cacheSetId ? { cacheSetId } : {}),
       ...(sourcePrefix ? { sourcePrefix } : {}),
       ...(parallelPrefix ? { parallelPrefix } : {}),
     };
@@ -2613,6 +2624,7 @@ export const buildParallelChecklist = action({
             facetFilters: plan.bscFilters,
             ...(plan.bscSourceFacet ? { sourceFacet: plan.bscSourceFacet } : {}),
             ...(args.waitKey !== undefined ? { waitKey: args.waitKey } : {}),
+            ...(plan.cacheSetId ? { cacheSetId: plan.cacheSetId } : {}),
           },
         );
         tally(trace, result);

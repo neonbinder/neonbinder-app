@@ -441,6 +441,7 @@ import {
   type PublishedChecklistStoredRow,
 } from "./lib/publishedChecklistCheck";
 import { sweepPublishedChecklistStateForDeletedRow } from "./publishedChecklists";
+import { sweepSetUpStateForDeletedRow } from "./setUp";
 import { classifySections } from "../lib/checklists/classify-sections";
 import {
   newChecklistLinkWriteCache,
@@ -5960,6 +5961,9 @@ export async function deleteEmptySelectorOptionRow(
   // gone. Never a holding: a checklist is set data that means nothing
   // without the set.
   await sweepPublishedChecklistStateForDeletedRow(ctx, row, TRANSIENT_DELETE_CAP);
+
+  // NEO-681 — a leaf's Set Up job, and a set's run, go with the row.
+  await sweepSetUpStateForDeletedRow(ctx, row, TRANSIENT_DELETE_CAP);
 
   // NEO-306 — a brand's pending SportLots review (one doc per year+brand) is
   // transient state keyed on the row, like the status rows above.
@@ -17157,6 +17161,15 @@ export const fetchCardChecklist = action({
         { id: args.selectorOptionId },
       );
       attachedSides = attachedSidesOf(chain);
+      // NEO-681 — the set whose Set Up run caches this fetch's BSC requests:
+      // the chain's setName row, named to the adapter only when it has a live
+      // run (without one the adapter is sent exactly what it always was).
+      const chainSetId = chain.find((ancestor) => ancestor.level === "setName")?._id;
+      const cacheSetId = chainSetId
+        ? ((await ctx
+            .runQuery(internal.marketplaceFetchCache.liveSet, { setId: chainSetId })
+            .catch(() => null)) ?? undefined)
+        : undefined;
 
       const filters: Record<string, string> = {};
       // NEO-6: both sides may now be arrays at any level. We keep the
@@ -17459,6 +17472,7 @@ export const fetchCardChecklist = action({
               ? { sourceFacet: bscFacetPlan.sourceFacet }
               : {}),
             ...waitKeyArg,
+            ...(cacheSetId ? { cacheSetId } : {}),
           },
         ).catch((err) => {
           console.error(`[fetchCardChecklist] BSC error:`, err);

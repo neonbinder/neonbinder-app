@@ -1489,17 +1489,48 @@ export const sweepStaleCandidates = internalMutation({
      * Restarting from the top next run converges, because the rows it deletes
      * leave the table.
      */
-    const rows = await ctx.db.query("checklistCandidates").take(2000);
+    /*
+     * NEO-681 — a batch a parked Set Up job names is the job's own staged
+     * fetch (Match Cards opens from it), so it is never stale however old.
+     * The walk goes batch by batch on `by_batch`: the first row past the last
+     * batch seen names the next batch, one `by_candidate_batch` read says
+     * whether a parked job holds it, and a held batch is jumped whole with
+     * `gt("batchId", id)` instead of being read. The scan bound stays 2000
+     * rows, so a parked ~900-card batch can neither crowd the stale rows out
+     * of the scan nor cost a row read.
+     */
     let deleted = 0;
     let hasMore = false;
-    for (const row of rows) {
-      if (row.lastUpdated >= cutoff) continue;
-      if (deleted >= CHECKLIST_CANDIDATE_PAGE) {
-        hasMore = true;
-        break;
+    let scanned = 0;
+    let lastBatch: string | null = null;
+    while (scanned < 2000 && !hasMore) {
+      const after: string | null = lastBatch;
+      const head: Doc<"checklistCandidates"> | null = await ctx.db
+        .query("checklistCandidates")
+        .withIndex("by_batch", (q) => (after === null ? q : q.gt("batchId", after)))
+        .first();
+      if (!head) break;
+      const batchId: string = head.batchId;
+      lastBatch = batchId;
+      const parked = await ctx.db
+        .query("setUpJobs")
+        .withIndex("by_candidate_batch", (q) => q.eq("candidateBatchId", batchId))
+        .first();
+      if (parked) continue;
+      const rows = await ctx.db
+        .query("checklistCandidates")
+        .withIndex("by_batch", (q) => q.eq("batchId", batchId))
+        .take(2000 - scanned);
+      scanned += rows.length;
+      for (const row of rows) {
+        if (row.lastUpdated >= cutoff) continue;
+        if (deleted >= CHECKLIST_CANDIDATE_PAGE) {
+          hasMore = true;
+          break;
+        }
+        await ctx.db.delete(row._id);
+        deleted++;
       }
-      await ctx.db.delete(row._id);
-      deleted++;
     }
     return { deleted, hasMore };
   },

@@ -1,0 +1,713 @@
+/**
+ * NEO-681 — the Set Up wizard's build queue.
+ *
+ * Go turns a brand-new set into a run (`setUpRuns`, one per set) and a queue of
+ * jobs (`setUpJobs`, one per Base, insert and parallel leaf). The queue, the
+ * leases, the order and the throttle live HERE, on the server. The executor is
+ * the admin's open wizard: every checklist and token read is bound to the
+ * caller's identity (`siteTokenForCurrentUser`), and a scheduled function has
+ * none, so the browser claims a job, runs the same public actions the Set
+ * Builder calls (as the admin), and reports back. The executor sits behind this
+ * interface, so a later server-run executor swaps in without changing it.
+ *
+ * ## The calls
+ *
+ *   eligibility  may this set be set up, and has a run started
+ *   go           make the run and a job for every leaf without one
+ *   claim        take one queued job (lease, throttle, a parallel's holds)
+ *   report       the claimed job's outcome: built | parked | held | failed
+ *   retry        a failed job back to queued
+ *   jobs         the run's rows, in build order, with live names
+ *
+ * ## Rules ported, not re-derived
+ *
+ *   - A parallel's source is resolved live (`resolveBuildSource`), never stored,
+ *     so Group Parallels changes are followed.
+ *   - A parallel waits for its source's job to be built, then for no source card
+ *     to hold it back (`parallelBuildHold`, NEO-645 J3 / NEO-661: pink, or still
+ *     waiting on its team lookup; pink wins). The same function the build's own
+ *     refusal reads (`BLOCKED_SOURCE_NOT_TIDY` / `_LOOKING_UP_TEAMS`), so the
+ *     claim and the build cannot disagree.
+ *   - A job is only ever a leaf that has no cards (a brand-new set), so a commit
+ *     never overwrites; `go` refuses a set with cards unless it already has a run.
+ *
+ * ## Limits
+ *
+ *   - Throttle (Jason, Q4 default): at most two jobs building per run, at most
+ *     one of them a checklist job.
+ *   - A claim's lease lasts `LEASE_MS` (10 minutes, the cache's fetching-stale
+ *     window). A `building` job whose lease ran out reads as `queued` everywhere
+ *     and may be claimed again; the claim bumps `attempts`, so the dead
+ *     runner's late report is refused.
+ *   - Every reader of `leafId` re-verifies the leaf exists; a job whose leaf is
+ *     gone is left out of `jobs` and cannot be claimed. A deleted row's jobs go
+ *     with it (`sweepSetUpStateForDeletedRow`).
+ *
+ * ## Purge
+ *
+ * When the last job of a run is built (none queued, building, parked or failed),
+ * the report schedules `marketplaceFetchCache.purgeSet` for the cache alone
+ * (`cacheOnly`: the run and its jobs stay for the Build ledger). The run's idle
+ * check (`marketplaceFetchCache.armIdleCheck`, armed by `go`, re-arming itself)
+ * purges everything 7 days after its last activity.
+ *
+ * Nothing here stores an answer (invariant 9): a job is a temporary row of a
+ * temporary queue, gone with its run.
+ */
+
+import { ConvexError, v } from "convex/values";
+import {
+  internalMutation,
+  mutation,
+  query,
+  type MutationCtx,
+  type QueryCtx,
+} from "./_generated/server";
+import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
+import { requireAdmin } from "./auth";
+import {
+  MAX_INSERT_CARDS_FOR_BUILD,
+  MAX_PARALLELS_PER_INSERT,
+  MAX_VARIANT_TYPES_PER_SET,
+  pickBaseVariantType,
+  resolveBuildSource,
+} from "./parallelChecklistBuild";
+import { parallelBuildHold } from "./features/cardAttention";
+import { variantTypeKind } from "./variantRole";
+import {
+  setUpFetchSourceValidator,
+  setUpJobKindValidator,
+  setUpJobStatusValidator,
+} from "./schema";
+import { MAX_JOB_FAILURE_CHARS } from "./lib/fetchCacheKey";
+import { armIdleCheck, touchRunActivity } from "./marketplaceFetchCache";
+
+/** How long a claim holds a job before it reads as queued again (10 minutes). */
+export const LEASE_MS = 10 * 60 * 1000;
+
+/** Most jobs building at once in one run (Q4). */
+export const MAX_BUILDING_JOBS = 2;
+/** Most of those that may be checklist jobs (Q4): their team lookups are the BSC-heavy part. */
+export const MAX_BUILDING_CHECKLIST_JOBS = 1;
+
+/** Jobs one `go` page creates; past it the rest follow on a scheduled page. */
+export const GO_JOBS_PER_PAGE = 300;
+
+/** Insert rows read under one variant type by `go` (a set holds hundreds at most). */
+const MAX_INSERTS_PER_TYPE = 2_000;
+
+/**
+ * Cards a claim reads to judge a parallel's hold. A claim is one mutation, so
+ * the read is bounded; a source over it is judged on its first cards only and
+ * the build's own refusal (it pages every card) catches the rest, which the
+ * runner reads as held.
+ */
+export const HOLD_SCAN_CARDS = 1_500;
+
+/** Jobs one read of a run covers. A run holds one per leaf of one set. */
+const MAX_JOBS_PER_RUN = 5_000;
+
+/** Why a set may not be set up (the refusal `go` throws). */
+export const NOT_A_NEW_SET = "Set Up is for a set with no cards yet.";
+
+/** Why a claim did not take the job. */
+export const claimRefusalValidator = v.union(
+  v.literal("gone"),
+  v.literal("notQueued"),
+  v.literal("throttled"),
+  v.literal("waitingOnSource"),
+  v.literal("tidyUpFirst"),
+  v.literal("lookingUpTeams"),
+);
+
+/** Why a report or retry changed nothing. */
+export const reportRefusalValidator = v.union(
+  v.literal("gone"),
+  v.literal("stale"),
+  v.literal("notBuilding"),
+  v.literal("notFailed"),
+);
+
+export const reportOutcomeValidator = v.union(
+  v.object({ kind: v.literal("built") }),
+  v.object({
+    kind: v.literal("parked"),
+    batchId: v.string(),
+    sources: v.array(setUpFetchSourceValidator),
+  }),
+  v.object({ kind: v.literal("held") }),
+  v.object({ kind: v.literal("failed"), failure: v.string() }),
+);
+
+const jobRowValidator = v.object({
+  jobId: v.id("setUpJobs"),
+  leafId: v.id("selectorOptions"),
+  /** The leaf's live name (`value`). */
+  name: v.string(),
+  /** The leaf's live level: the Base is a `variantType`. */
+  level: v.union(v.literal("variantType"), v.literal("insert"), v.literal("parallel")),
+  /** The leaf's live parent row. */
+  parentId: v.optional(v.id("selectorOptions")),
+  kind: setUpJobKindValidator,
+  /** A parallel's source leaf, resolved live (absent when it cannot be). */
+  sourceLeafId: v.optional(v.id("selectorOptions")),
+  /** `building` with a lease that ran out reads as `queued`. */
+  status: setUpJobStatusValidator,
+  failure: v.optional(v.string()),
+  candidateBatchId: v.optional(v.string()),
+  sources: v.optional(v.array(setUpFetchSourceValidator)),
+  attempts: v.number(),
+});
+
+// ---------------------------------------------------------------------------
+// Shared reads
+// ---------------------------------------------------------------------------
+
+/** What a stored job's status reads as at `now`: an expired lease is queued. */
+export function displayStatus(
+  job: Pick<Doc<"setUpJobs">, "status" | "leaseExpiresAt">,
+  now: number,
+): Doc<"setUpJobs">["status"] {
+  if (job.status === "building" && (job.leaseExpiresAt ?? 0) <= now) return "queued";
+  return job.status;
+}
+
+async function runOfSet(ctx: QueryCtx, setId: Id<"selectorOptions">) {
+  return ctx.db
+    .query("setUpRuns")
+    .withIndex("by_set", (q) => q.eq("setId", setId))
+    .first();
+}
+
+/**
+ * A brand-new set: a set row whose subtree holds exactly zero cards (an absent
+ * count is unknown, so not new) and which has exactly one Base
+ * (`pickBaseVariantType`, the production reader).
+ */
+async function isBrandNewSet(ctx: QueryCtx, set: Doc<"selectorOptions"> | null): Promise<boolean> {
+  if (!set || set.level !== "setName") return false;
+  if (set.subtreeCardCount !== 0) return false;
+  const types = await ctx.db
+    .query("selectorOptions")
+    .withIndex("by_level_and_parent", (q) => q.eq("level", "variantType").eq("parentId", set._id))
+    .take(MAX_VARIANT_TYPES_PER_SET + 1);
+  if (types.length > MAX_VARIANT_TYPES_PER_SET) return false;
+  return "base" in pickBaseVariantType(types);
+}
+
+/**
+ * Schedules the cache purge when no job of the run is left to do: none queued,
+ * building, parked or failed. The cache alone goes (`cacheOnly`): the jobs and
+ * the run stay for the Build step's ledger, and leave with the 7-day idle purge.
+ */
+async function purgeIfRunFinished(
+  ctx: MutationCtx,
+  run: Doc<"setUpRuns">,
+): Promise<boolean> {
+  for (const status of ["queued", "building", "parked", "failed"] as const) {
+    const open = await ctx.db
+      .query("setUpJobs")
+      .withIndex("by_run_and_status", (q) => q.eq("runId", run._id).eq("status", status))
+      .first();
+    if (open) return false;
+  }
+  await ctx.scheduler.runAfter(0, internal.marketplaceFetchCache.purgeSet, {
+    setId: run.setId,
+    cacheOnly: true,
+  });
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// eligibility
+// ---------------------------------------------------------------------------
+
+export const eligibility = query({
+  args: { setId: v.id("selectorOptions") },
+  returns: v.object({ eligible: v.boolean(), hasRun: v.boolean() }),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const set = await ctx.db.get(args.setId);
+    if (!set || set.level !== "setName") return { eligible: false, hasRun: false };
+    const run = await runOfSet(ctx, args.setId);
+    return { eligible: await isBrandNewSet(ctx, set), hasRun: run !== null };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// go
+// ---------------------------------------------------------------------------
+
+/**
+ * Makes a job for every leaf of the run's set that has none, at most
+ * `GO_JOBS_PER_PAGE` of them. Re-running reaches the same end state (leaves
+ * with a job are skipped), so the continuation carries no cursor.
+ *
+ * The leaves, by level and the variant type's kind (the rules
+ * `resolveBuildSource` and `getParallelsForBuild` read):
+ *   - the Base variant type: a checklist job;
+ *   - an insert under a Parallel variant type (a base parallel): a parallel job;
+ *   - any other insert: a checklist job;
+ *   - a parallel-level row: a parallel job (built from its insert).
+ */
+async function enqueueLeaves(
+  ctx: MutationCtx,
+  run: Doc<"setUpRuns">,
+  now: number,
+): Promise<{ created: number; hasMore: boolean }> {
+  const set = await ctx.db.get(run.setId);
+  if (!set || set.level !== "setName") return { created: 0, hasMore: false };
+
+  const existing = new Set<Id<"selectorOptions">>();
+  const stored = await ctx.db
+    .query("setUpJobs")
+    .withIndex("by_run_and_status", (q) => q.eq("runId", run._id))
+    .take(MAX_JOBS_PER_RUN);
+  for (const job of stored) existing.add(job.leafId);
+
+  const types = await ctx.db
+    .query("selectorOptions")
+    .withIndex("by_level_and_parent", (q) => q.eq("level", "variantType").eq("parentId", set._id))
+    .take(MAX_VARIANT_TYPES_PER_SET);
+  const position = new Map<Id<"selectorOptions">, number>(
+    (set.children ?? []).map((id, i) => [id, i]),
+  );
+  types.sort(
+    (a, b) =>
+      (position.get(a._id) ?? Number.MAX_SAFE_INTEGER) -
+      (position.get(b._id) ?? Number.MAX_SAFE_INTEGER),
+  );
+
+  let created = 0;
+  let hasMore = false;
+  /** False once the page is full: the caller stops walking. */
+  const add = async (leaf: Doc<"selectorOptions">, kind: "checklist" | "parallel") => {
+    if (existing.has(leaf._id)) return true;
+    if (created >= GO_JOBS_PER_PAGE) {
+      hasMore = true;
+      return false;
+    }
+    await ctx.db.insert("setUpJobs", {
+      runId: run._id,
+      setId: run.setId,
+      leafId: leaf._id,
+      kind,
+      status: "queued",
+      attempts: 0,
+      updatedAt: now,
+    });
+    existing.add(leaf._id);
+    created++;
+    return true;
+  };
+
+  for (const type of types) {
+    const typeKind = variantTypeKind(type);
+    if (typeKind === "base") {
+      if (!(await add(type, "checklist"))) break;
+      continue;
+    }
+    const inserts = await ctx.db
+      .query("selectorOptions")
+      .withIndex("by_level_and_parent", (q) => q.eq("level", "insert").eq("parentId", type._id))
+      .take(MAX_INSERTS_PER_TYPE);
+    let full = false;
+    for (const insert of inserts) {
+      if (!(await add(insert, typeKind === "parallel" ? "parallel" : "checklist"))) {
+        full = true;
+        break;
+      }
+      const parallels = await ctx.db
+        .query("selectorOptions")
+        .withIndex("by_level_and_parent", (q) => q.eq("level", "parallel").eq("parentId", insert._id))
+        .take(MAX_PARALLELS_PER_INSERT);
+      for (const parallel of parallels) {
+        if (!(await add(parallel, "parallel"))) {
+          full = true;
+          break;
+        }
+      }
+      if (full) break;
+    }
+    if (full) break;
+  }
+  return { created, hasMore };
+}
+
+export const go = mutation({
+  args: { setId: v.id("selectorOptions") },
+  returns: v.object({
+    runId: v.id("setUpRuns"),
+    /** Jobs made by this call. */
+    created: v.number(),
+    /** More leaves wait; a scheduled page is already making them. */
+    hasMore: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    const userId = await requireAdmin(ctx);
+    const set = await ctx.db.get(args.setId);
+    if (!set || set.level !== "setName") throw new ConvexError(NOT_A_NEW_SET);
+    const now = Date.now();
+
+    let run = await runOfSet(ctx, args.setId);
+    if (!run) {
+      // A set that already has cards and no run is refused (brand-new sets only).
+      if (!(await isBrandNewSet(ctx, set))) throw new ConvexError(NOT_A_NEW_SET);
+      const runId = await ctx.db.insert("setUpRuns", {
+        setId: args.setId,
+        startedByUserId: userId,
+        startedAt: now,
+        lastActivityAt: now,
+      });
+      run = (await ctx.db.get(runId))!;
+      await armIdleCheck(ctx, run);
+    } else {
+      await touchRunActivity(ctx, run, now);
+    }
+
+    const { created, hasMore } = await enqueueLeaves(ctx, run, now);
+    if (hasMore) await ctx.scheduler.runAfter(0, internal.setUp.continueGo, { runId: run._id });
+    return { runId: run._id, created, hasMore };
+  },
+});
+
+/** The next page of `go`: the same convergent walk, no identity needed. */
+export const continueGo = internalMutation({
+  args: { runId: v.id("setUpRuns") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const run = await ctx.db.get(args.runId);
+    if (!run) return null;
+    const { hasMore } = await enqueueLeaves(ctx, run, Date.now());
+    if (hasMore) await ctx.scheduler.runAfter(0, internal.setUp.continueGo, { runId: run._id });
+    return null;
+  },
+});
+
+// ---------------------------------------------------------------------------
+// claim
+// ---------------------------------------------------------------------------
+
+export const claim = mutation({
+  args: { jobId: v.id("setUpJobs") },
+  returns: v.union(
+    v.object({
+      claimed: v.literal(true),
+      /** Pass back to `report`: a later claim of the same job makes it stale. */
+      attempt: v.number(),
+      kind: setUpJobKindValidator,
+      leafId: v.id("selectorOptions"),
+    }),
+    v.object({ claimed: v.literal(false), reason: claimRefusalValidator }),
+  ),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const job = await ctx.db.get(args.jobId);
+    if (!job) return { claimed: false as const, reason: "gone" as const };
+    const leaf = await ctx.db.get(job.leafId);
+    if (!leaf) return { claimed: false as const, reason: "gone" as const };
+    const now = Date.now();
+    if (displayStatus(job, now) !== "queued") {
+      return { claimed: false as const, reason: "notQueued" as const };
+    }
+
+    // The throttle: jobs of this run whose lease is live, this one excluded.
+    const building = await ctx.db
+      .query("setUpJobs")
+      .withIndex("by_run_and_status", (q) => q.eq("runId", job.runId).eq("status", "building"))
+      .take(MAX_BUILDING_JOBS + 8);
+    const live = building.filter((b) => b._id !== job._id && displayStatus(b, now) === "building");
+    if (
+      live.length >= MAX_BUILDING_JOBS ||
+      (job.kind === "checklist" &&
+        live.filter((b) => b.kind === "checklist").length >= MAX_BUILDING_CHECKLIST_JOBS)
+    ) {
+      return { claimed: false as const, reason: "throttled" as const };
+    }
+
+    if (job.kind === "parallel") {
+      // The source is resolved live. Anything but `ok` is the build's to refuse
+      // with production's own sentence, so it is not held here.
+      const resolved = await resolveBuildSource(ctx, leaf);
+      if (resolved.status === "ok") {
+        const sourceJob = await ctx.db
+          .query("setUpJobs")
+          .withIndex("by_leaf", (q) => q.eq("leafId", resolved.source._id))
+          .first();
+        if (sourceJob && sourceJob.status !== "built") {
+          return { claimed: false as const, reason: "waitingOnSource" as const };
+        }
+        // NEO-661: pink wins over a lookup still waiting (`parallelBuildHold`).
+        let hold: "fix" | "lookup" | null = null;
+        const cards = await ctx.db
+          .query("cardChecklist")
+          .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", resolved.source._id))
+          .take(Math.min(HOLD_SCAN_CARDS, MAX_INSERT_CARDS_FOR_BUILD));
+        for (const card of cards) {
+          const held = parallelBuildHold(card);
+          if (held === "fix") {
+            hold = "fix";
+            break;
+          }
+          if (held === "lookup") hold = "lookup";
+        }
+        if (hold === "fix") return { claimed: false as const, reason: "tidyUpFirst" as const };
+        if (hold === "lookup") return { claimed: false as const, reason: "lookingUpTeams" as const };
+      }
+    }
+
+    const attempt = job.attempts + 1;
+    await ctx.db.patch(job._id, {
+      status: "building",
+      leaseExpiresAt: now + LEASE_MS,
+      attempts: attempt,
+      failure: undefined,
+      updatedAt: now,
+    });
+    const run = await ctx.db.get(job.runId);
+    if (run) await touchRunActivity(ctx, run, now);
+    return { claimed: true as const, attempt, kind: job.kind, leafId: job.leafId };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// report
+// ---------------------------------------------------------------------------
+
+export const report = mutation({
+  args: {
+    jobId: v.id("setUpJobs"),
+    /** The `attempt` `claim` returned. Absent: any current `building` claim. */
+    attempt: v.optional(v.number()),
+    outcome: reportOutcomeValidator,
+  },
+  returns: v.union(
+    v.object({ ok: v.literal(true) }),
+    v.object({ ok: v.literal(false), reason: reportRefusalValidator }),
+  ),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const job = await ctx.db.get(args.jobId);
+    if (!job) return { ok: false as const, reason: "gone" as const };
+    const { outcome } = args;
+
+    // A building job reports once, from the claim that holds it. A parked job
+    // reports again when Match Cards is confirmed (built or failed) or re-run
+    // (parked on a fresh batch); it is never "held".
+    if (job.status === "building") {
+      if (args.attempt !== undefined && args.attempt !== job.attempts) {
+        return { ok: false as const, reason: "stale" as const };
+      }
+    } else if (job.status === "parked") {
+      if (outcome.kind === "held") return { ok: false as const, reason: "notBuilding" as const };
+    } else {
+      return { ok: false as const, reason: "notBuilding" as const };
+    }
+
+    const now = Date.now();
+    const cleared = {
+      leaseExpiresAt: undefined,
+      candidateBatchId: undefined,
+      sources: undefined,
+      failure: undefined,
+      updatedAt: now,
+    };
+    switch (outcome.kind) {
+      case "built":
+        await ctx.db.patch(job._id, { ...cleared, status: "built" });
+        break;
+      case "parked":
+        await ctx.db.patch(job._id, {
+          ...cleared,
+          status: "parked",
+          candidateBatchId: outcome.batchId,
+          sources: outcome.sources,
+        });
+        break;
+      case "held":
+        await ctx.db.patch(job._id, { ...cleared, status: "queued" });
+        break;
+      case "failed":
+        await ctx.db.patch(job._id, {
+          ...cleared,
+          status: "failed",
+          failure: outcome.failure.slice(0, MAX_JOB_FAILURE_CHARS),
+        });
+        break;
+    }
+
+    const run = await ctx.db.get(job.runId);
+    if (run) {
+      await touchRunActivity(ctx, run, now);
+      if (outcome.kind === "built") await purgeIfRunFinished(ctx, run);
+    }
+    return { ok: true as const };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// retry
+// ---------------------------------------------------------------------------
+
+export const retry = mutation({
+  args: { jobId: v.id("setUpJobs") },
+  returns: v.union(
+    v.object({ ok: v.literal(true) }),
+    v.object({ ok: v.literal(false), reason: reportRefusalValidator }),
+  ),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const job = await ctx.db.get(args.jobId);
+    if (!job) return { ok: false as const, reason: "gone" as const };
+    if (job.status !== "failed") return { ok: false as const, reason: "notFailed" as const };
+    const now = Date.now();
+    await ctx.db.patch(job._id, { status: "queued", failure: undefined, updatedAt: now });
+    const run = await ctx.db.get(job.runId);
+    if (run) await touchRunActivity(ctx, run, now);
+    return { ok: true as const };
+  },
+});
+
+// ---------------------------------------------------------------------------
+// jobs
+// ---------------------------------------------------------------------------
+
+/**
+ * The run's rows in build order: the Base, then inserts in their column order,
+ * then parallels (a variant type's base parallels, then each insert's, in
+ * column order). Names, levels and sources are live; a row whose leaf is gone
+ * is left out.
+ */
+export const jobs = query({
+  args: { setId: v.id("selectorOptions") },
+  returns: v.array(jobRowValidator),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const run = await runOfSet(ctx, args.setId);
+    if (!run) return [];
+    const stored = await ctx.db
+      .query("setUpJobs")
+      .withIndex("by_run_and_status", (q) => q.eq("runId", run._id))
+      .take(MAX_JOBS_PER_RUN);
+    const set = await ctx.db.get(args.setId);
+    const now = Date.now();
+
+    const docs = new Map<Id<"selectorOptions">, Doc<"selectorOptions"> | null>();
+    const read = async (id: Id<"selectorOptions">) => {
+      if (!docs.has(id)) docs.set(id, await ctx.db.get(id));
+      return docs.get(id) ?? null;
+    };
+    const indexIn = (parent: Doc<"selectorOptions"> | null, id: Id<"selectorOptions">) => {
+      const at = (parent?.children ?? []).indexOf(id);
+      return at === -1 ? Number.MAX_SAFE_INTEGER : at;
+    };
+
+    const rows: Array<{ row: typeof jobRowValidator.type; rank: number[]; created: number }> = [];
+    for (const job of stored) {
+      const leaf = await read(job.leafId);
+      if (!leaf) continue;
+      if (leaf.level !== "variantType" && leaf.level !== "insert" && leaf.level !== "parallel") continue;
+
+      let sourceLeafId: Id<"selectorOptions"> | undefined;
+      if (job.kind === "parallel") {
+        const resolved = await resolveBuildSource(ctx, leaf);
+        if (resolved.status === "ok") sourceLeafId = resolved.source._id;
+      }
+
+      // Rank: group (Base, checklist rows, parallels), the variant type's place
+      // in the set, the insert's place in its type, the parallel's in its insert.
+      let typeRow: Doc<"selectorOptions"> | null = null;
+      let insertIndex = 0;
+      let parallelIndex = 0;
+      if (leaf.level === "variantType") {
+        typeRow = leaf;
+      } else if (leaf.level === "insert") {
+        typeRow = leaf.parentId ? await read(leaf.parentId) : null;
+        insertIndex = indexIn(typeRow, leaf._id);
+      } else {
+        const insert = leaf.parentId ? await read(leaf.parentId) : null;
+        typeRow = insert?.parentId ? await read(insert.parentId) : null;
+        insertIndex = insert ? indexIn(typeRow, insert._id) : Number.MAX_SAFE_INTEGER;
+        parallelIndex = 1 + indexIn(insert, leaf._id);
+      }
+      const group = leaf.level === "variantType" ? 0 : job.kind === "checklist" ? 1 : 2;
+      const typeIndex = typeRow ? indexIn(set, typeRow._id) : Number.MAX_SAFE_INTEGER;
+
+      rows.push({
+        rank: [group, typeIndex, insertIndex, parallelIndex],
+        created: job._creationTime,
+        row: {
+          jobId: job._id,
+          leafId: leaf._id,
+          name: leaf.value,
+          level: leaf.level,
+          ...(leaf.parentId ? { parentId: leaf.parentId } : {}),
+          kind: job.kind,
+          ...(sourceLeafId ? { sourceLeafId } : {}),
+          status: displayStatus(job, now),
+          ...(job.failure !== undefined ? { failure: job.failure } : {}),
+          ...(job.candidateBatchId !== undefined ? { candidateBatchId: job.candidateBatchId } : {}),
+          ...(job.sources !== undefined ? { sources: job.sources } : {}),
+          attempts: job.attempts,
+        },
+      });
+    }
+    rows.sort((a, b) => {
+      for (let i = 0; i < a.rank.length; i++) {
+        if (a.rank[i] !== b.rank[i]) return a.rank[i] - b.rank[i];
+      }
+      return a.created - b.created;
+    });
+    return rows.map((r) => r.row);
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Row deletion
+// ---------------------------------------------------------------------------
+
+/**
+ * The Set Up state that goes WITH a deleted selector row, in the same
+ * transaction (`deleteSelectorOption`, beside the published-checklist sweep).
+ *
+ *   - a leaf (Base, insert, parallel): its job goes; if that was the run's last
+ *     open job the cache is purged, as when the last job is built;
+ *   - a set row: its jobs and run go (the run's idle check cancelled) and the
+ *     cache is purged. A set is only deletable once its leaves are, so its jobs
+ *     are already gone; past `cap` jobs the run stays for the purge to finish.
+ */
+export async function sweepSetUpStateForDeletedRow(
+  ctx: MutationCtx,
+  row: Doc<"selectorOptions">,
+  cap: number,
+): Promise<void> {
+  if (row.level === "variantType" || row.level === "insert" || row.level === "parallel") {
+    const own = await ctx.db
+      .query("setUpJobs")
+      .withIndex("by_leaf", (q) => q.eq("leafId", row._id))
+      .take(cap);
+    for (const job of own) {
+      await ctx.db.delete(job._id);
+      const run = await ctx.db.get(job.runId);
+      if (run) await purgeIfRunFinished(ctx, run);
+    }
+    return;
+  }
+  if (row.level !== "setName") return;
+  const run = await ctx.db
+    .query("setUpRuns")
+    .withIndex("by_set", (q) => q.eq("setId", row._id))
+    .first();
+  if (!run) return;
+  const left = await ctx.db
+    .query("setUpJobs")
+    .withIndex("by_run_and_status", (q) => q.eq("runId", run._id))
+    .take(cap + 1);
+  for (const job of left.slice(0, cap)) await ctx.db.delete(job._id);
+  if (left.length <= cap) {
+    if (run.purgeCheckId) await ctx.scheduler.cancel(run.purgeCheckId);
+    await ctx.db.delete(run._id);
+  }
+  await ctx.scheduler.runAfter(0, internal.marketplaceFetchCache.purgeSet, { setId: row._id });
+}
