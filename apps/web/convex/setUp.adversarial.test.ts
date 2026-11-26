@@ -110,11 +110,9 @@ describe("claim under a race", () => {
 });
 
 describe("the throttle read among dead claims", () => {
-  // KNOWN BUG (reported, production untouched): `claim` reads only
-  // `MAX_BUILDING_JOBS + 8` rows of the `building` range, oldest first, so with
-  // 10+ expired-but-never-re-claimed rows ahead of them the live claims are not
-  // counted and a third job is let through. Flip to `test` when fixed.
-  test.fails("two live claims still throttle a third when many expired claims sit before them in the index", async () => {
+  // `claim` reads the whole `building` range of the run: 10+ expired-but-never-
+  // re-claimed rows ahead of the live claims must not hide them.
+  test("two live claims still throttle a third when many expired claims sit before them in the index", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
     // A crashed runner left building rows whose leases ran out and that nobody
@@ -155,10 +153,9 @@ describe("the throttle read among dead claims", () => {
 });
 
 describe("a stale attempt's report", () => {
-  // KNOWN BUG (reported, production untouched): `report` skips the attempt check
-  // for a `parked` job, so a dead runner's late report overwrites the park of
-  // the claim that replaced it. Flip to `test` when fixed.
-  test.fails("a dead runner's late report on a job someone else has since parked is stale, and the park stands", async () => {
+  // `report` checks the attempt for a `parked` job too, so a dead runner's late
+  // report cannot overwrite the park of the claim that replaced it.
+  test("a dead runner's late report on a job someone else has since parked is stale, and the park stands", async () => {
     const t = convexTest(schema, modules);
     const { rows } = await started(t);
     const id = idOf(rows, "Base");

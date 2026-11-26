@@ -15,7 +15,9 @@ import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { CHUNK_CHARS, MAX_ENTRY_CHUNKS, READ_CHUNKS_PER_QUERY } from "./lib/fetchCacheKey";
 import {
+  acquireCacheAnswer,
   beginCacheWrite,
+  failCachedAnswer,
   readCachedAnswer,
   storeCachedAnswer,
   type CacheTarget,
@@ -241,12 +243,12 @@ describe("a retry over what an earlier generation left behind", () => {
 });
 
 describe("the over-cap answer", () => {
-  // KNOWN GAP (reported, production untouched): an over-cap answer is stored as
-  // a `failed` header, and `begin` takes a failed header over, so the NEXT step
-  // that needs the same request asks the marketplace again, and again. The
-  // header comment says "used live, no Retry"; the seam does not stop it.
-  // Flip to `test` once an over-cap header refuses a re-take.
-  test.fails("is not asked for again by the next step", async () => {
+  // An over-cap answer is not stored, so the next step must fetch live again
+  // (there is no data to replay), but `begin` refuses to take the header over:
+  // it stays one header saying the answer was skipped, never flipped back to
+  // `fetching` to be written again. "Exactly once" cannot hold here by
+  // construction: nothing is kept to read.
+  test("is not asked for again by the next step", async () => {
     const t = convexTest(schema, modules);
     const set = await seedSet(t);
     const ctx = actionCtx(t);
@@ -254,5 +256,68 @@ describe("the over-cap answer", () => {
     const big = "x".repeat(CHUNK_CHARS * MAX_ENTRY_CHUNKS + 1);
     await storeCachedAnswer(ctx, target(set), write!, big, { rowCount: 9, nonVariationCount: 9 });
     expect(await beginCacheWrite(ctx, target(set))).toBeNull();
+  });
+});
+
+describe("waiting for an attempt in flight", () => {
+  const counts = { rowCount: 1, nonVariationCount: 1 };
+
+  test("an owner that finishes while the second ask waits: the second replays it", async () => {
+    const t = convexTest(schema, modules);
+    const set = await seedSet(t);
+    const ctx = actionCtx(t);
+    const owner = await beginCacheWrite(ctx, target(set));
+    const sleeps: number[] = [];
+    const got = await acquireCacheAnswer(ctx, target(set), {}, {
+      sleep: async (ms) => {
+        sleeps.push(ms);
+        await storeCachedAnswer(ctx, target(set), owner!, "KEPT", counts);
+      },
+    });
+    expect(got).toEqual({ live: true, json: "KEPT" });
+    expect(sleeps).toHaveLength(1);
+  });
+
+  test("an owner that fails: the second ask takes over with the next generation", async () => {
+    const t = convexTest(schema, modules);
+    const set = await seedSet(t);
+    const ctx = actionCtx(t);
+    const owner = await beginCacheWrite(ctx, target(set));
+    const got = await acquireCacheAnswer(ctx, target(set), {}, {
+      sleep: async () => {
+        await failCachedAnswer(ctx, target(set), owner!);
+      },
+    });
+    expect(got.json).toBeUndefined();
+    expect(got.write?.generation).toBe(2);
+  });
+
+  test("an owner that never settles: the wait is bounded and the ask fetches live, writing nothing", async () => {
+    const t = convexTest(schema, modules);
+    const set = await seedSet(t);
+    const ctx = actionCtx(t);
+    await beginCacheWrite(ctx, target(set));
+    const sleeps: number[] = [];
+    const got = await acquireCacheAnswer(ctx, target(set), {}, {
+      maxWaitMs: 5_000,
+      sleep: async (ms) => {
+        sleeps.push(ms);
+      },
+    });
+    expect(got).toEqual({ live: true });
+    expect(sleeps.reduce((a, b) => a + b, 0)).toBe(5_000);
+  });
+
+  test("an owner gone stale (no end in sight): the waiter takes over", async () => {
+    const t = convexTest(schema, modules);
+    const set = await seedSet(t);
+    const ctx = actionCtx(t);
+    await beginCacheWrite(ctx, target(set));
+    const got = await acquireCacheAnswer(ctx, target(set), {}, {
+      sleep: async () => {
+        vi.setSystemTime(NOW + 11 * 60 * 1000);
+      },
+    });
+    expect(got.write?.generation).toBe(2);
   });
 });

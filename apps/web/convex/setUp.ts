@@ -438,10 +438,13 @@ export const claim = mutation({
     }
 
     // The throttle: jobs of this run whose lease is live, this one excluded.
+    // Expired-but-unreclaimed rows sit in the same index range, so the whole
+    // range is read (one run's building rows are bounded by its leaves), never a
+    // prefix that dead claims could fill.
     const building = await ctx.db
       .query("setUpJobs")
       .withIndex("by_run_and_status", (q) => q.eq("runId", job.runId).eq("status", "building"))
-      .take(MAX_BUILDING_JOBS + 8);
+      .take(MAX_JOBS_PER_RUN);
     const live = building.filter((b) => b._id !== job._id && displayStatus(b, now) === "building");
     if (
       live.length >= MAX_BUILDING_JOBS ||
@@ -559,6 +562,10 @@ export const report = mutation({
         return { ok: false as const, reason: "stale" as const };
       }
     } else if (job.status === "parked") {
+      // A dead runner's late report must not overwrite the claim that replaced it.
+      if (args.attempt !== undefined && args.attempt !== job.attempts) {
+        return { ok: false as const, reason: "stale" as const };
+      }
       if (outcome.kind === "held") return { ok: false as const, reason: "notBuilding" as const };
     } else {
       return { ok: false as const, reason: "notBuilding" as const };

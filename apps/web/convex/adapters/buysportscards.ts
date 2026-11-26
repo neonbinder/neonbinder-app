@@ -26,9 +26,8 @@ import {
 } from "../bscFacets";
 import { fetchCacheKey } from "../lib/fetchCacheKey";
 import {
-  beginCacheWrite,
+  acquireCacheAnswer,
   failCachedAnswer,
-  readCachedAnswer,
   storeCachedAnswer,
   type CacheTarget,
   type CacheWrite,
@@ -430,13 +429,13 @@ async function withBscOptionsCache(
       domain,
       userId,
     };
-    const read = await readCachedAnswer(ctx, target);
-    if (!read.live) return await live();
-    if (read.json !== undefined) {
-      const kept = parseCachedOptions(read.json);
+    const acquired = await acquireCacheAnswer(ctx, target);
+    if (!acquired.live) return await live();
+    if (acquired.json !== undefined) {
+      const kept = parseCachedOptions(acquired.json);
       if (kept) return kept;
     }
-    write = (await beginCacheWrite(ctx, target)) ?? undefined;
+    write = acquired.write;
   } catch {
     return await live();
   }
@@ -1338,14 +1337,13 @@ async function openBscChecklistCache(
       domain,
       userId,
     };
-    const read = await readCachedAnswer(ctx, target);
-    if (!read.live) return {};
-    if (read.json !== undefined) {
-      const raw = parseCachedRawRows(read.json);
+    const acquired = await acquireCacheAnswer(ctx, target);
+    if (!acquired.live) return {};
+    if (acquired.json !== undefined) {
+      const raw = parseCachedRawRows(acquired.json);
       if (raw) return { raw };
     }
-    const write = await beginCacheWrite(ctx, target);
-    return write ? { write } : {};
+    return acquired.write ? { write: acquired.write } : {};
   } catch {
     return {};
   }

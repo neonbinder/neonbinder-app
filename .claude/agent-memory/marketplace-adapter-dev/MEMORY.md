@@ -111,3 +111,4 @@
 - [Cache seam begin must always settle](reference_cache_seam_begin_must_always_settle.md) — early return after begin = Retry refused as in_flight; waiting line needs markLineFailed; ledger mixes seam headers
 - [Flag on the query, not a probe call](reference_flag_on_the_query_not_a_probe_call.md) — optional literal field on a status variant gates a client fallback; old path stays byte-identical
 
+- [Cache seam wait belongs at begin](reference_cache_seam_wait_belongs_at_begin.md) — read-then-begin races; one acquire helper polls on in_flight; fake only setTimeout in tests

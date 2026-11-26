@@ -193,6 +193,18 @@ describe("fetchSportLotsChecklist with a Set Up run", () => {
     expect(wire.pages.filter((p) => p.start === 1)).toHaveLength(2);
   });
 
+  test("two walks of one set at the same moment are one walk, and both get the cards", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedTree(t);
+
+    const [a, b] = await Promise.all([walk(t, "11", set), walk(t, "11", set)]);
+
+    expect(a.success && b.success).toBe(true);
+    expect(b.cards).toEqual(a.cards);
+    expect(wire.pages.filter((p) => p.start === 1)).toHaveLength(1);
+    expect(await headers(t)).toMatchObject([{ status: "ok", generation: 1 }]);
+  });
+
   test("a line declared by the Fetch step is the header the walk fills", async () => {
     const t = convexTest(schema, modules);
     const { set } = await seedTree(t);

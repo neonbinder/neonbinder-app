@@ -78,6 +78,7 @@ export const beginRefusalValidator = v.union(
   v.literal("no_run"), // no live run on that set: behave as before, write nothing
   v.literal("ok_exists"), // an answer is already kept; read it instead
   v.literal("in_flight"), // another attempt is fetching it now
+  v.literal("over_cap"), // answered, but too big to keep: every ask fetches live, the header stays as it is
 );
 
 // ---------------------------------------------------------------------------
@@ -298,7 +299,8 @@ export const declareLine = internalMutation({
 /**
  * Take a request's header for a fresh attempt: `fetching`, a new generation.
  * Creates the header when the request was never declared. Refused with
- * `no_run`, `ok_exists` (read it) or `in_flight` (a fresh attempt owns it);
+ * `no_run`, `ok_exists` (read it), `in_flight` (a fresh attempt owns it) or
+ * `over_cap` (answered, too big to keep: fetch live, write nothing);
  * a `waiting`, `failed` or stale `fetching` header is taken over.
  */
 export const begin = internalMutation({
@@ -350,6 +352,9 @@ export const begin = internalMutation({
     const status = effectiveStatus(existing, now);
     if (status === "ok") return { ok: false as const, reason: "ok_exists" as const };
     if (status === "fetching") return { ok: false as const, reason: "in_flight" as const };
+    // An answer too big to keep stays one header saying so: taking it over would
+    // flip it back to `fetching` and write it again for nothing.
+    if (existing.skippedOverCap) return { ok: false as const, reason: "over_cap" as const };
 
     const generation = existing.generation + 1;
     await ctx.db.patch(existing._id, {

@@ -140,6 +140,114 @@ export async function beginCacheWrite(
   }
 }
 
+/** The longest a second ask waits for the first attempt on the same request. */
+export const IN_FLIGHT_WAIT_MS = 90_000;
+const WAIT_FIRST_POLL_MS = 250;
+const WAIT_MAX_POLL_MS = 2_000;
+
+export type AcquireOptions = {
+  /** Total wait for an in-flight attempt; past it the ask fetches live. */
+  maxWaitMs?: number;
+  /** The pause between polls (a test injects an instant one). */
+  sleep?: (ms: number) => Promise<void>;
+};
+
+/** What `acquireCacheAnswer` hands back: a kept answer, a header to write, or neither. */
+export type CacheAcquired = { live: boolean; json?: string; write?: CacheWrite };
+
+/**
+ * Read the request's kept answer, or take its header for a fresh attempt,
+ * waiting for another attempt that is already fetching the same request
+ * (NEO-681: a request goes to the marketplace once). A waiting ask polls the
+ * header with a bounded backoff until the answer is `ok` (replayed), the
+ * attempt `failed` or went stale (this ask takes over and fetches), or the wait
+ * runs out (fetch live and write nothing, as an in-flight ask always did).
+ * An answer too big to keep is fetched live, writing nothing. Never throws.
+ */
+export async function acquireCacheAnswer(
+  ctx: Pick<ActionCtx, "runQuery" | "runMutation">,
+  target: CacheTarget,
+  display: Parameters<typeof beginCacheWrite>[2] = {},
+  options: AcquireOptions = {},
+): Promise<CacheAcquired> {
+  const startedAt = Date.now();
+  const maxWaitMs = options.maxWaitMs ?? IN_FLIGHT_WAIT_MS;
+  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const read = await readCachedAnswer(ctx, target);
+  if (!read.live) return { live: false };
+  if (read.json !== undefined) return { live: true, json: read.json };
+  let pollMs = WAIT_FIRST_POLL_MS;
+  let waited = 0;
+  for (;;) {
+    let begun: Awaited<ReturnType<typeof beginRefused>>;
+    try {
+      begun = await beginRefused(ctx, target, display);
+    } catch {
+      return { live: true };
+    }
+    if (begun.ok) return { live: true, write: begun.write };
+    if (begun.reason === "no_run" || begun.reason === "over_cap") return { live: true };
+    if (begun.reason === "ok_exists") {
+      const kept = await readCachedAnswer(ctx, target);
+      return kept.json !== undefined ? { live: true, json: kept.json } : { live: true };
+    }
+    // in_flight: wait for the attempt that holds the header.
+    for (;;) {
+      if (waited >= maxWaitMs) {
+        logCache(target, "in_flight_wait_timeout", startedAt);
+        return { live: true };
+      }
+      const pause = Math.min(pollMs, maxWaitMs - waited);
+      await sleep(pause);
+      waited += pause;
+      pollMs = Math.min(pollMs * 2, WAIT_MAX_POLL_MS);
+      let status: string | undefined;
+      try {
+        const found = await ctx.runQuery(internal.marketplaceFetchCache.lookup, {
+          setId: target.setId,
+          side: target.side,
+          requestKey: target.requestKey,
+        });
+        if (!found.live) return { live: false };
+        status = found.entry?.status;
+      } catch {
+        return { live: true };
+      }
+      if (status === "ok") {
+        const kept = await readCachedAnswer(ctx, target);
+        if (!kept.live) return { live: false };
+        if (kept.json !== undefined) {
+          logCache(target, "in_flight_replayed", startedAt);
+          return { live: true, json: kept.json };
+        }
+        return { live: true };
+      }
+      if (status !== "fetching") break; // failed, stale or gone: take over
+    }
+  }
+}
+
+async function beginRefused(
+  ctx: Pick<ActionCtx, "runMutation">,
+  target: CacheTarget,
+  display: Parameters<typeof beginCacheWrite>[2],
+): Promise<
+  { ok: true; write: CacheWrite } | { ok: false; reason: "no_run" | "ok_exists" | "in_flight" | "over_cap" }
+> {
+  const begun = await ctx.runMutation(internal.marketplaceFetchCache.begin, {
+    setId: target.setId,
+    side: target.side,
+    kind: target.kind,
+    requestKey: target.requestKey,
+    domain: target.domain,
+    createdByUserId: target.userId,
+    ...display,
+  });
+  return begun.ok
+    ? { ok: true, write: { cacheId: begun.cacheId, generation: begun.generation } }
+    : { ok: false, reason: begun.reason };
+}
+
 /**
  * Keep the answer: cut its JSON into chunks, write them, finish. An answer over
  * `MAX_ENTRY_CHUNKS` is not kept (the header is marked `skippedOverCap`); a

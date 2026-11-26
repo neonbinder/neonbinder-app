@@ -37,7 +37,7 @@ import type { Id } from "../_generated/dataModel";
 import { getCurrentUserId, requireAdmin } from "../auth";
 // NEO-681 — the Set Up fetch cache, at this adapter's request seam.
 import {
-  beginCacheWrite,
+  acquireCacheAnswer,
   failCachedAnswer,
   readCachedAnswer,
   storeCachedAnswer,
@@ -520,7 +520,13 @@ async function walkSlListcardsCached(
   opts: { maxPages: number; deadlineAt?: number },
   keepTruncated: boolean,
 ): Promise<SlListcardsWalk> {
-  const write: CacheWrite | null = target ? await beginCacheWrite(ctx, target) : null;
+  const acquired = target ? await acquireCacheAnswer(ctx, target) : undefined;
+  // Another attempt on this walk finished while this ask waited: replay it.
+  const replay = acquired?.json !== undefined ? parseCachedSlWalk(acquired.json) : undefined;
+  if (replay) {
+    return { cards: replay.cards, pagesOk: replay.pagesOk, slowestPageMs: 0 };
+  }
+  const write: CacheWrite | null = acquired?.write ?? null;
   let walked: SlListcardsWalk;
   try {
     walked = await walkSlListcards(sessionCookie, setRadioId, opts);
@@ -583,13 +589,13 @@ async function withSlOptionsCache<
       domain: SL_CACHE_DOMAIN,
       userId,
     };
-    const read = await readCachedAnswer(ctx, target);
-    if (!read.live) return await live();
-    if (read.json !== undefined) {
-      const kept = parseCachedSlOptions(read.json);
+    const acquired = await acquireCacheAnswer(ctx, target);
+    if (!acquired.live) return await live();
+    if (acquired.json !== undefined) {
+      const kept = parseCachedSlOptions(acquired.json);
       if (kept) return kept as R;
     }
-    write = (await beginCacheWrite(ctx, target)) ?? undefined;
+    write = acquired.write;
   } catch {
     return await live();
   }

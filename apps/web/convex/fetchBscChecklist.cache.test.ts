@@ -244,7 +244,7 @@ describe("fetchBscChecklist with a Set Up run", () => {
     expect(wire.checklist).toHaveLength(2);
   });
 
-  test("a request another attempt is fetching is fetched live and the header is left to its owner", async () => {
+  test("a request another attempt is fetching is waited for, then fetched live when the wait runs out, and the header is left to its owner", async () => {
     const t = convexTest(schema, modules);
     const set = await seedSetWithRun(t);
     const filters = { ...SCOPE, variantName: ["anime"] };
@@ -255,8 +255,23 @@ describe("fetchBscChecklist with a Set Up run", () => {
       await ctx.db.patch(header._id, { status: "fetching", attemptStartedAt: Date.now() });
     });
 
-    const result = await fetchChecklist(t, filters, set);
-    expect(result.success).toBe(true);
+    // The ask waits for the owner (bounded), then fetches live. Only the wait's
+    // own timer is faked, and the loop below runs it out.
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      let done = false;
+      const pending = fetchChecklist(t, filters, set).finally(() => {
+        done = true;
+      });
+      for (let i = 0; i < 400 && !done; i++) {
+        await vi.advanceTimersByTimeAsync(2_000);
+        await new Promise<void>((resolve) => setImmediate(resolve));
+      }
+      const result = await pending;
+      expect(result.success).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
     expect(wire.checklist).toHaveLength(2);
     expect(await cacheHeaders(t)).toMatchObject([{ status: "fetching", generation: 1 }]);
   });

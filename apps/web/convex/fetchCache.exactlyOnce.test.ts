@@ -292,12 +292,10 @@ describe("a request kept as an empty answer", () => {
 });
 
 describe("two asks of one key at the same moment", () => {
-  // KNOWN GAP (reported, production untouched): the second of two overlapping
-  // asks reads `in_flight`, so it "fetches live and writes nothing": the same
-  // key goes to the marketplace twice. The queue runs a parallel's source probe
-  // and a checklist job side by side (throttle of two), so this can happen.
-  // Flip to `test` if in-flight waiters are added.
-  test.fails("send ONE network request", async () => {
+  // The queue runs a parallel's source probe and a checklist job side by side
+  // (throttle of two), so two asks of one key can overlap: the second waits for
+  // the first attempt (`acquireCacheAnswer`) and replays its answer.
+  test("send ONE network request", async () => {
     const t = convexTest(schema, modules);
     const set = await seedSetWithRun(t);
     const filters = { ...SCOPE, variantName: ["anime"] };
