@@ -441,7 +441,7 @@ export default function AttributesGrid({
                 <div className="mt-2 space-y-3">
                   {COLUMNS.filter((col) => applies(row, col)).map((col) => (
                     <div key={headerOf(col)}>
-                      <p className="mb-1 text-xs text-ink-3 wrap-anywhere">{headerOf(col)}</p>
+                      <p className={`mb-1 text-xs wrap-anywhere ${row.isSet ? "text-ink-2" : "text-ink-3"}`}>{headerOf(col)}</p>
                       <Cell row={row} col={col} actions={actions} />
                     </div>
                   ))}
