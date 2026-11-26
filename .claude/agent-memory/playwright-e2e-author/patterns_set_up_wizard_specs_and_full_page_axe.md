@@ -1,6 +1,6 @@
 ---
 name: patterns_set_up_wizard_specs_and_full_page_axe
-description: NEO-681 Set Up wizard spec handles (door, footer, steps, ledger, drill-path return) on a hand-made set; how paintsLook reads a full-page route whose only banner is transparent
+description: NEO-681 Set Up wizard spec handles (door, footer, steps, ledger, drill-path return) on a hand-made set
 metadata:
   type: pattern
 ---
@@ -28,12 +28,7 @@ an unmapped Base that has a checklist section: Cancel it before deleting cards.
 (`/admin/set-builder?sport=…&set=…`): assert `toHaveURL(/\/admin\/set-builder\?.*set=/)` and the
 Base option directly; no second `drillToCustom`.
 
-**Transparent banner (axe):** `paintsLook` reads the banner background; when that banner computes
-`rgba(0, 0, 0, 0)` (WizardChrome on the full-page wizard) it falls back to the banner's OWN heading
-ink, never the page's first heading. A painted banner is judged by its colour alone. Planting the
-title ink to a tone matching neither mode goes red ("painted neither"); pinning it to dark ink
-stays green with an `axe-single-mode` "pinned dark" note (pinned = coverage note by contract).
-Read annotations from the run's `e2e.json` (`results[].annotations`).
+**Axe:** the wizard renders inside the Admin section, so `paintsLook` reads the app banner like any page (the full-page route and its harness fallback were rolled back).
 
 **Sibling edits during a plant:** a builder editing a planted file mid-run makes the restore fail
 (exit 4). Diff the manifest's pre-plant bytes against the file, revert only your planted lines,
