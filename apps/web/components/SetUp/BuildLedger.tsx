@@ -1,0 +1,223 @@
+import { useId, type MutableRefObject, type Ref } from "react";
+import NeonButton from "@/components/modules/NeonButton";
+import { LiveLine, RunGlyph, SleeveStrip, type RunLineKind } from "@/components/modules/RunLedger";
+import { cardsLeftText } from "@/components/SetSelector/tidy/walk-order";
+import { cardsText } from "./FetchLedger";
+import type { SetUpJobView } from "./setUpApi";
+
+/**
+ * NEO-681 — step 9: the build, and everything that needs the admin, in one
+ * ledger. One line per insert or parallel, at most one action at the line's
+ * end:
+ *
+ *   Match Cards   opens the real Match Cards dialog for that row.
+ *   Tidy Up (N)   opens the real Tidy Up walk for that row's cards.
+ *   Try again     builds the row once more.
+ *
+ * A parallel waits on its parent and starts on its own once the parent is
+ * built and tidied. The same look as the Fetch ledger (modules/RunLedger).
+ *
+ * This file draws rows it is handed (`BuildLedger`) and derives them from the
+ * queue (`deriveBuildRows`, pure). The real wizard feeds it `setUp.jobs`; the
+ * demo feeds it its own clock-driven rows.
+ */
+
+export type BuildRowState = "queued" | "building" | "done" | "held" | "matching" | "tidy" | "failed";
+
+export interface BuildLedgerAction {
+  /** The button's visible text. */
+  label: string;
+  /** Its accessible name: names the row it acts on. */
+  ariaLabel: string;
+  onPress: () => void;
+}
+
+export interface BuildLedgerRow {
+  key: string;
+  name: string;
+  /** A parallel sits under its insert. */
+  indented: boolean;
+  state: BuildRowState;
+  /** What the row says after its name: "Waiting on Chrome", "Built 24 cards". */
+  text: string;
+  action?: BuildLedgerAction;
+}
+
+const KIND: Record<BuildRowState, RunLineKind> = {
+  queued: "waiting",
+  building: "building",
+  done: "built",
+  held: "unfinished",
+  matching: "blocked",
+  tidy: "blocked",
+  failed: "failed",
+};
+
+/** What a built leaf's cards say, read live (`LeafAttentionProbe`). */
+export interface LeafAttention {
+  /** Cards on the leaf. */
+  total: number;
+  /** Cards that need Tidy Up (production's `needsTidyUp`): the count Tidy Up (N) shows and the walk walks. */
+  attention: number;
+  /** A card holds the leaf's parallels back (production's `blocksParallelBuild`). */
+  blocking: boolean;
+}
+
+export interface DerivedBuildRow {
+  job: SetUpJobView;
+  state: BuildRowState;
+  text: string;
+  /** Cards still to tidy (state `tidy`). */
+  tidyCount: number;
+}
+
+/**
+ * The ledger's row for each job, from the queue and the built leaves' cards.
+ *
+ * A queued parallel is *held* while its source (live, `sourceLeafId`) is not
+ * built or a card on it holds the build back; once neither is true the runner
+ * starts it, and until then it reads Waiting. A built row with cards that
+ * need a person is `tidy`, every other built row `done`.
+ */
+export function deriveBuildRows(
+  jobs: readonly SetUpJobView[],
+  attention: ReadonlyMap<string, LeafAttention>,
+): DerivedBuildRow[] {
+  const byLeaf = new Map(jobs.map((job) => [job.leafId as string, job]));
+  return jobs.map((job): DerivedBuildRow => {
+    switch (job.status) {
+      case "building":
+        return { job, state: "building", text: "Building…", tidyCount: 0 };
+      case "parked":
+        return { job, state: "matching", text: "Needs matching", tidyCount: 0 };
+      case "failed":
+        return {
+          job,
+          state: "failed",
+          text: job.failure ? `Didn't finish. ${job.failure}` : "Didn't finish",
+          tidyCount: 0,
+        };
+      case "built": {
+        const facts = attention.get(job.leafId);
+        if (facts && facts.attention > 0) {
+          return {
+            job,
+            state: "tidy",
+            text: `Built · ${cardsLeftText(facts.attention)}`,
+            tidyCount: facts.attention,
+          };
+        }
+        return { job, state: "done", text: facts ? `Built ${cardsText(facts.total)}` : "Built", tidyCount: 0 };
+      }
+      case "queued": {
+        const source = job.kind === "parallel" && job.sourceLeafId ? byLeaf.get(job.sourceLeafId) : undefined;
+        if (source && (source.status !== "built" || attention.get(source.leafId)?.blocking)) {
+          return { job, state: "held", text: `Waiting on ${source.name}`, tidyCount: 0 };
+        }
+        return { job, state: "queued", text: "Waiting", tidyCount: 0 };
+      }
+    }
+  });
+}
+
+export interface BuildSummary {
+  total: number;
+  done: number;
+  /** Rows that need the admin: matching, tidy or failed. */
+  needYou: number;
+  finished: boolean;
+  heading: string;
+}
+
+/** "Building 4 of 7 · 2 need you", or "Built 7 of 7" once every row is done. */
+export function summarizeBuild(rows: readonly Pick<BuildLedgerRow, "state">[]): BuildSummary {
+  const total = rows.length;
+  const done = rows.filter((row) => row.state === "done").length;
+  const needYou = rows.filter((row) => row.state === "matching" || row.state === "tidy" || row.state === "failed").length;
+  const finished = total > 0 && done === total;
+  const heading = finished
+    ? `Built ${total} of ${total}`
+    : `Building ${done} of ${total}${needYou > 0 ? ` · ${needYou} need you` : ""}`;
+  return { total, done, needYou, finished, heading };
+}
+
+export const KEEP_OPEN_TEXT = "Keep this tab open while it builds.";
+
+export default function BuildLedger({
+  rows,
+  keepOpen = false,
+  actionRefs,
+  headingRef,
+}: {
+  rows: readonly BuildLedgerRow[];
+  /** This tab is building right now: say it must stay open. */
+  keepOpen?: boolean;
+  /** Each row's action button by row key, so the page can focus the first one and hand focus back. */
+  actionRefs?: MutableRefObject<Map<string, HTMLButtonElement | null>>;
+  /** The headline, a durable place to give focus back to. */
+  headingRef?: Ref<HTMLParagraphElement>;
+}) {
+  const headingId = useId();
+  const { total, done, needYou, finished, heading } = summarizeBuild(rows);
+
+  const focusFirstAction = () => {
+    const first = rows.find((row) => row.action && (row.state === "matching" || row.state === "tidy" || row.state === "failed"));
+    if (first) actionRefs?.current.get(first.key)?.focus();
+  };
+
+  return (
+    <section
+      aria-labelledby={headingId}
+      className="rounded-md border border-notice-info-rule bg-notice-info-bg p-3 text-sm text-notice-info-ink shadow-offset"
+    >
+      <p id={headingId} ref={headingRef} tabIndex={-1} className="rounded-sm font-semibold tabular-nums focus-outline">
+        {finished ? heading : `Building ${done} of ${total}`}
+        {!finished && needYou > 0 && (
+          <>
+            {" · "}
+            <button
+              type="button"
+              onClick={focusFirstAction}
+              className="rounded font-semibold underline decoration-dotted underline-offset-2 hover:decoration-solid focus-outline"
+            >
+              {`${needYou} need you`}
+            </button>
+          </>
+        )}
+      </p>
+      {keepOpen && <p className="mt-1 text-xs">{KEEP_OPEN_TEXT}</p>}
+      <SleeveStrip
+        items={rows.map((row) => ({ key: row.key, kind: KIND[row.state], title: `${row.name}: ${row.text}` }))}
+      />
+      <ul aria-label="Build results" className="mt-3 space-y-0.5 text-xs">
+        {rows.map((row) => (
+          <li key={row.key} className="leading-5">
+            <div className="flex flex-wrap items-start gap-x-1.5 gap-y-1 py-0.5">
+              <RunGlyph kind={KIND[row.state]} />
+              <span className={`min-w-0 flex-1 break-words ${row.indented ? "pl-3" : ""}`}>
+                <span className="font-semibold">{row.name}</span>
+                {": "}
+                {row.text}
+              </span>
+              {row.action && (
+                <NeonButton
+                  ref={(el: HTMLButtonElement | null) => {
+                    actionRefs?.current.set(row.key, el);
+                  }}
+                  variant="secondary"
+                  outline
+                  size="1"
+                  aria-label={row.action.ariaLabel}
+                  onClick={row.action.onPress}
+                >
+                  {row.action.label}
+                </NeonButton>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+      <LiveLine text={heading} />
+    </section>
+  );
+}

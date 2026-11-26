@@ -1534,7 +1534,7 @@ const SAMPLE_TITLE_PLAYER = "<Player>";
  * with a placeholder player and no card number, since no real card is read.
  * `chain` is root first and ends at (or passes through) `row`.
  */
-function parallelSampleTitleFor(
+export function parallelSampleTitleFor(
   row: TitleChainRowDoc,
   chain: ReadonlyArray<TitleChainRowDoc>,
   features: Record<string, string>,

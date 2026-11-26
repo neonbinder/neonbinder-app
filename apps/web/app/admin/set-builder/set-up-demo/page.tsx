@@ -101,7 +101,7 @@ function Wizard({ demo }: { demo: ReturnType<typeof createDemo> }) {
       {current === "parallels" && <ReconcileStep {...stepProps} which="parallels" />}
       {current === "variants" && <VariantsStep {...stepProps} store={store} />}
       {current === "group" && <GroupStep {...stepProps} />}
-      {current === "attributes" && <AttributesStep {...stepProps} store={store} />}
+      {current === "attributes" && <AttributesStep {...stepProps} />}
       {current === "build" && <BuildStep {...stepProps} store={store} />}
     </SetUpShell>
   );

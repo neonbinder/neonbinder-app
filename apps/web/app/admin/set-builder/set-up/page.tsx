@@ -7,14 +7,15 @@ import SetUpShell, { useSetUpSteps } from "@/components/SetUp/SetUpShell";
 import SetUpCredentialsGate from "@/components/SetUp/SetUpCredentialsGate";
 import { useFetchStatus, useSetUpJobStatuses } from "@/components/SetUp/setUpApi";
 import { usePassedSteps } from "@/components/SetUp/usePassedSteps";
-import { stepLabel, type SkippedSteps, type StepKey } from "@/components/SetUp/steps";
+import type { SkippedSteps, StepKey } from "@/components/SetUp/steps";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
+import AttributesStep from "./AttributesStep";
 import BaseStep from "./BaseStep";
+import BuildStep from "./BuildStep";
 import ChecklistStep from "./ChecklistStep";
 import FetchStep from "./FetchStep";
 import GroupStep from "./GroupStep";
 import ReconcileStep from "./ReconcileStep";
-import StepMessage from "./StepMessage";
 import VariantsStep from "./VariantsStep";
 import { useSetUpFacts } from "./set-up-facts";
 import type { SetUpStepProps } from "./step-types";
@@ -151,11 +152,8 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
       {current === "parallels" && <ReconcileStep {...stepProps} which="parallels" />}
       {current === "variants" && <VariantsStep {...stepProps} />}
       {current === "group" && <GroupStep {...stepProps} />}
-      {/* The Attributes grid and the Build ledger (NEO-681 package S6) mount
-          here; until they land the two steps keep the wizard's own Back and Next. */}
-      {(current === "attributes" || current === "build") && (
-        <StepMessage heading={stepLabel(current)} message="This step isn't ready yet." go={go} />
-      )}
+      {current === "attributes" && <AttributesStep {...stepProps} />}
+      {current === "build" && <BuildStep {...stepProps} />}
     </SetUpShell>
   );
 }

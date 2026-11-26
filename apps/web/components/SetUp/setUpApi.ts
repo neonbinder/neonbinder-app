@@ -1,6 +1,5 @@
 import { useCallback, useMemo } from "react";
-import { useAction, useConvex, useQuery } from "convex/react";
-import type { DefaultFunctionArgs, FunctionReference } from "convex/server";
+import { useAction, useConvex, useMutation, useQuery } from "convex/react";
 import type { GenericId } from "convex/values";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -9,10 +8,8 @@ import type { Id } from "@/convex/_generated/dataModel";
  * NEO-681 — every call the Set Up wizard makes to the set-up backend
  * (`marketplaceFetchCache`, `setUpFetch`, `setUp`), in one file.
  *
- * `setUp.*` is the real `api.setUp.*` (the compiler checks the shapes below
- * against it). `marketplaceFetchCache` and `setUpFetch` are still typed here, by
- * hand, and reached through a cast of `api`, until `_generated/api` carries
- * `setUpFetch`.
+ * Every function here is a real `api.*` reference (`setUp`, `setUpFetch`,
+ * `marketplaceFetchCache`); the compiler checks the shapes below against them.
  *
  * Nothing the wizard reads here is stored by it (invariant 9): the lines and
  * jobs are the server's own temporary rows.
@@ -74,34 +71,23 @@ export interface SetUpJobView {
   attempts: number;
 }
 
-type Q<Args extends DefaultFunctionArgs, Ret> = FunctionReference<"query", "public", Args, Ret>;
-type A<Args extends DefaultFunctionArgs, Ret> = FunctionReference<"action", "public", Args, Ret>;
-
-interface SetUpBackend {
-  marketplaceFetchCache: { statusForSet: Q<{ setId: SetId }, FetchStatusView> };
-  setUpFetch: {
-    fetchOptions: A<{ setId: SetId }, unknown>;
-    fetchLine: A<{ setId: SetId; cacheId: FetchCacheId }, unknown>;
-  };
-}
-
-const backend = api as unknown as SetUpBackend;
-
 // ---------------------------------------------------------------------------
 // Hooks
 // ---------------------------------------------------------------------------
 
 /** Whether a set may be set up, and whether a run is already under way. Undefined while loading. */
 export function useSetUpEligibility(setId: SetId | undefined): EligibilityView | undefined {
-  // The Set Builder mounts this on every set row, and its own tests stand `api`
-  // up with only the functions they read: no reference means nothing to ask.
-  const eligibility = (api as Partial<typeof api>).setUp?.eligibility;
-  return useQuery(eligibility as NonNullable<typeof eligibility>, eligibility && setId ? { setId } : "skip");
+  return useQuery(api.setUp.eligibility, setId ? { setId } : "skip");
 }
 
 /** The Fetch step's lines. Undefined while loading. */
 export function useFetchStatus(setId: SetId): FetchStatusView | undefined {
-  return useQuery(backend.marketplaceFetchCache.statusForSet, { setId });
+  const status = useQuery(api.marketplaceFetchCache.statusForSet, { setId });
+  // An options line (a variant type's list of sets) carries no label; the Fetch step shows checklist lines only.
+  return useMemo(
+    () => (status ? { lines: status.lines.map((line) => ({ ...line, label: line.label ?? "" })) } : undefined),
+    [status],
+  );
 }
 
 /** The build jobs of the set's run, in the server's order. Undefined while loading. */
@@ -122,8 +108,8 @@ export interface FetchActions {
 }
 
 export function useFetchActions(setId: SetId): FetchActions {
-  const fetchOptionsAction = useAction(backend.setUpFetch.fetchOptions);
-  const fetchLineAction = useAction(backend.setUpFetch.fetchLine);
+  const fetchOptionsAction = useAction(api.setUpFetch.fetchOptions);
+  const fetchLineAction = useAction(api.setUpFetch.fetchLine);
   const convex = useConvex();
 
   const fetchOptions = useCallback(async () => {
@@ -139,7 +125,7 @@ export function useFetchActions(setId: SetId): FetchActions {
     async (baseVariantTypeId: SetId) => {
       try {
         await fetchOptionsAction({ setId });
-        const status = await convex.query(backend.marketplaceFetchCache.statusForSet, { setId });
+        const status = await convex.query(api.marketplaceFetchCache.statusForSet, { setId });
         const waiting = status.lines.filter(
           (line) =>
             line.kind === "checklist" && line.variantTypeId === baseVariantTypeId && line.status === "waiting",
@@ -154,4 +140,28 @@ export function useFetchActions(setId: SetId): FetchActions {
   );
 
   return useMemo(() => ({ fetchOptions, fetchLine, startBaseFetch }), [fetchOptions, fetchLine, startBaseFetch]);
+}
+
+/**
+ * Build it: turns the set into its queue of build jobs (`setUp.go`). Safe to
+ * press twice (a leaf that has a job is left alone), so the Attributes step and
+ * an empty Build step share it. Throws the server's own sentence when the set
+ * cannot be set up.
+ */
+export function useStartBuild(setId: SetId): () => Promise<void> {
+  const go = useMutation(api.setUp.go);
+  return useCallback(async () => {
+    await go({ setId });
+  }, [go, setId]);
+}
+
+/** Try again on a row that did not finish (`setUp.retry`); the runner picks the job up again. */
+export function useRetryJob(): (jobId: Id<"setUpJobs">) => Promise<void> {
+  const retry = useMutation(api.setUp.retry);
+  return useCallback(
+    async (jobId) => {
+      await retry({ jobId });
+    },
+    [retry],
+  );
 }
