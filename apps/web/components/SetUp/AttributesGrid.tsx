@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { useMutation, useQuery, type ReactMutation } from "convex/react";
 import { PencilSquareIcon } from "@heroicons/react/24/outline";
 import { api } from "@/convex/_generated/api";
@@ -12,6 +12,7 @@ import SetAttributesPanel, {
 import { EXPECTED_FEATURES, type ExpectedFeature } from "@/convex/features/expectedFeatures";
 import { AUTOGRAPH_CHOICE_LABEL, AUTOGRAPH_FORMATS, type AutographFormat } from "@/components/SetSelector/autograph-format";
 import { useMediaQuery } from "@/src/hooks/useMediaQuery";
+import { useRowCardCounts } from "./useRowCardCounts";
 import { ChoiceChip, ChoiceRadioGroup, Drawer } from "./ui";
 
 /**
@@ -68,12 +69,13 @@ function gridColumns(): Column[] {
   const toggles = features.filter((f) => f.inputType === "checkbox" || f.inputType === "toggleOptions");
   const others = features.filter((f) => f.inputType !== "checkbox" && f.inputType !== "toggleOptions");
   return [
-    { kind: "prefix" },
     { kind: "shortName" },
     { kind: "parallelTitles" },
     { kind: "autographFormat" },
     ...toggles.map((feat) => ({ kind: "feature" as const, feat })),
     ...others.map((feat) => ({ kind: "feature" as const, feat })),
+    // Jason, 2026-11-26: the card prefix is the far-right column.
+    { kind: "prefix" },
   ];
 }
 
@@ -136,10 +138,14 @@ function TextCell({
 }) {
   // `null` while the cell is untouched, so it follows the stored value.
   const [edit, setEdit] = useState<string | null>(null);
+  // The placeholder, once focus has filled it in as text (an empty cell only): left as it
+  // came it is a suggestion, not something the admin typed, so it is not saved by leaving.
+  const [filled, setFilled] = useState<string | null>(null);
   const draft = edit ?? value;
   const commit = () => {
-    if (edit !== null && edit.trim() !== value) onSave(edit.trim());
+    if (edit !== null && edit.trim() !== value && edit !== filled) onSave(edit.trim());
     setEdit(null);
+    setFilled(null);
   };
   return (
     <Input
@@ -149,6 +155,13 @@ function TextCell({
       placeholder={placeholder}
       aria-label={label}
       onChange={(event) => setEdit(event.target.value)}
+      onFocus={() => {
+        // Jason, 2026-11-26: clicking into an empty cell fills its placeholder in as real, editable text.
+        if (edit === null && value === "" && placeholder) {
+          setEdit(placeholder);
+          setFilled(placeholder);
+        }
+      }}
       onBlur={commit}
       onKeyDown={(event) => {
         if (event.key === "Enter") {
@@ -179,7 +192,18 @@ function applies(row: GridRow, col: Column): boolean {
 }
 
 /** A top-level component, so a save (which re-reads the rows) never remounts a cell mid-edit. */
-const Cell = memo(function Cell({ row, col, actions }: { row: GridRow; col: Column; actions: GridActions }) {
+const Cell = memo(function Cell({
+  row,
+  col,
+  actions,
+  suggestedTotal,
+}: {
+  row: GridRow;
+  col: Column;
+  actions: GridActions;
+  /** The row's card count, offered as Total Cards while that is empty. */
+  suggestedTotal?: number;
+}) {
   const o = row.option;
   const name = row.isSet ? "the whole set" : o.value;
   const features: Record<string, string> = o.features ?? {};
@@ -287,7 +311,14 @@ const Cell = memo(function Cell({ row, col, actions }: { row: GridRow; col: Colu
             </ChoiceChip>
           );
         }
-        return <TextCell value={value} label={`${feat.label} for ${name}`} onSave={save} />;
+        return (
+          <TextCell
+            value={value}
+            label={`${feat.label} for ${name}`}
+            placeholder={feat.key === "totalCardCount" && suggestedTotal !== undefined ? String(suggestedTotal) : undefined}
+            onSave={save}
+          />
+        );
       }
     }
   })();
@@ -314,6 +345,16 @@ export interface AttributesGridProps {
   parallelTypeId?: Id<"selectorOptions">;
   /** True while the drawer is open (the footer holds its Next then). */
   onEditingChange?: (editing: boolean) => void;
+  /**
+   * Offer each row's card count as its Total Cards (the real wizard, which has the fetches and
+   * the checklist's links; the demo does not). The whole-set row offers the Base's count.
+   */
+  suggestTotals?: boolean;
+  /**
+   * Handed a function that writes every offered Total Cards still empty (Jason, 2026-11-26: filled
+   * in for us). The Attributes step calls it when Build it is pressed.
+   */
+  fillTotalsRef?: MutableRefObject<(() => void) | null>;
 }
 
 export default function AttributesGrid({
@@ -322,6 +363,8 @@ export default function AttributesGrid({
   insertTypeId,
   parallelTypeId,
   onEditingChange,
+  suggestTotals = false,
+  fillTotalsRef,
 }: AttributesGridProps) {
   const setFeature = useMutation(api.selectorOptions.setSelectorOptionFeature);
   const setPrefix = useMutation(api.selectorOptions.setSelectorOptionCardNumberPrefix);
@@ -389,6 +432,31 @@ export default function AttributesGrid({
     return out;
   }, [ready, set, setChain, base, baseParallels, parallelType, insertTree, insertType]);
 
+  // Each row's card count (checklist, else the marketplace's), offered as its Total Cards. The set row has
+  // no cards of its own; it offers the Base's count.
+  const countable = useMemo(() => rows.filter((row) => !row.isSet).map((row) => row.option), [rows]);
+  const counts = useRowCardCounts(setId, countable, suggestTotals);
+  const suggestedTotalOf = useCallback(
+    (row: GridRow): number | undefined => counts.get(row.isSet ? (baseId ?? "") : row.option._id),
+    [counts, baseId],
+  );
+  useEffect(() => {
+    if (!fillTotalsRef) return;
+    fillTotalsRef.current = () => {
+      for (const row of rows) {
+        const count = suggestedTotalOf(row);
+        if ((row.option.features?.totalCardCount ?? "") !== "" || count === undefined) continue;
+        // Fire and forget: the Build step is already open by the time these land, and a row that did not save stays empty.
+        void actions
+          .setFeature({ selectorOptionId: row.option._id, key: "totalCardCount", value: String(count) })
+          .catch(() => undefined);
+      }
+    };
+    return () => {
+      fillTotalsRef.current = null;
+    };
+  }, [fillTotalsRef, rows, suggestedTotalOf, actions]);
+
   // Phone: a card per row, each cell under its heading. From tablet up: the table.
   const phone = useMediaQuery("(max-width: 47.99rem)");
 
@@ -442,7 +510,7 @@ export default function AttributesGrid({
                   {COLUMNS.filter((col) => applies(row, col)).map((col) => (
                     <div key={headerOf(col)}>
                       <p className={`mb-1 text-xs wrap-anywhere ${row.isSet ? "text-ink-2" : "text-ink-3"}`}>{headerOf(col)}</p>
-                      <Cell row={row} col={col} actions={actions} />
+                      <Cell row={row} col={col} actions={actions} suggestedTotal={suggestedTotalOf(row)} />
                     </div>
                   ))}
                 </div>
@@ -499,7 +567,7 @@ export default function AttributesGrid({
                     </th>
                     {COLUMNS.map((col) => (
                       <td key={headerOf(col)} className="border-b border-row-rule px-2 py-1.5 align-top text-sm">
-                        <Cell row={row} col={col} actions={actions} />
+                        <Cell row={row} col={col} actions={actions} suggestedTotal={suggestedTotalOf(row)} />
                       </td>
                     ))}
                   </tr>

@@ -32,10 +32,25 @@ const state = vi.hoisted(() => ({
   tree: [] as unknown[],
   mutations: [] as Array<{ name: string; args: unknown }>,
   fail: false,
+  /** `publishedChecklists.getForSet`: a ready checklist, or null. */
+  checklist: null as unknown,
+  /** `marketplaceFetchCache.statusForSet`'s lines. */
+  fetchLines: [] as unknown[],
+  /** `leafChecklistSummary`'s row count per selector option (absent: no linked sections). */
+  checklistRows: {} as Record<string, number>,
 }));
 
 vi.mock("convex/react", async () => {
   const { getFunctionName: nameOf } = await import("convex/server");
+  // One client for the life of the test, as the real hook returns.
+  const convexClient = {
+    query: async (_ref: never, args: { selectorOptionId: string }) => {
+      const rowCount = state.checklistRows[args.selectorOptionId];
+      return rowCount === undefined
+        ? { kind: "none", linkedKeys: [] }
+        : { kind: "rows", checklistId: "cl1", linkedKeys: [], sections: [], rowCount, byteSize: 1 };
+    },
+  };
   return {
     useQuery: (ref: never, args: Record<string, unknown> | "skip") => {
       if (args === "skip") return undefined;
@@ -48,10 +63,15 @@ vi.mock("convex/react", async () => {
           return state.tree;
         case "selectorOptions:getSelectorOptions":
           return [BASE_PARALLEL];
+        case "publishedChecklists:getForSet":
+          return state.checklist;
+        case "marketplaceFetchCache:statusForSet":
+          return { lines: state.fetchLines };
         default:
           return undefined;
       }
     },
+    useConvex: () => convexClient,
     useMutation: (ref: never) => {
       const name = nameOf(ref);
       return (args: unknown) => {
@@ -71,7 +91,7 @@ vi.mock("@/components/SetSelector/SetAttributesPanel", async (importOriginal) =>
 
 function renderGrid(props: Partial<React.ComponentProps<typeof AttributesGrid>> = {}) {
   return render(
-    <AttributesGrid setId={"set1" as never} baseId={"base1" as never} insertTypeId={"ins1" as never} parallelTypeId={"par1" as never} {...props} />,
+    <AttributesGrid setId={"set1" as never} baseId={"base1" as never} insertTypeId={"ins1" as never} parallelTypeId={"par1" as never} suggestTotals {...props} />,
   );
 }
 
@@ -79,6 +99,9 @@ beforeEach(() => {
   state.mutations = [];
   state.fail = false;
   state.tree = [{ insert: INSERT, parallels: [REFRACTOR] }];
+  state.checklist = null;
+  state.fetchLines = [];
+  state.checklistRows = {};
 });
 
 describe("Attributes grid", () => {
@@ -121,6 +144,101 @@ describe("Attributes grid", () => {
     const input = screen.getByRole("textbox", { name: "Set name in titles for the whole set" }) as HTMLInputElement;
     expect(input.value).toBe("");
     expect(input.placeholder).toContain("Chrome");
+  });
+
+  it("puts the card prefix in the last column", () => {
+    renderGrid();
+    const headers = screen.getAllByRole("columnheader").map((th) => th.textContent);
+    expect(headers[0]).toBe("Name");
+    expect(headers.at(-1)).toBe("Card prefix");
+    expect(headers.indexOf("Set name in titles")).toBeLessThan(headers.indexOf("Card prefix"));
+  });
+
+  it("fills the placeholder in as real, editable text when an empty 'Set name in titles' is focused", () => {
+    renderGrid();
+    const input = screen.getByRole("textbox", { name: "Set name in titles for Rookies" }) as HTMLInputElement;
+    const suggestion = input.placeholder;
+    expect(input.value).toBe("");
+    fireEvent.focus(input);
+    expect(input.value).toBe(suggestion);
+    // Edited, it saves as typed.
+    fireEvent.change(input, { target: { value: `${suggestion} RC` } });
+    fireEvent.blur(input);
+    expect(state.mutations).toEqual([
+      { name: getFunctionName(apiRef("setSelectorOptionListingShortName")), args: { id: "i1", listingShortName: `${suggestion} RC` } },
+    ]);
+  });
+
+  it("does not save the placeholder just for focusing the cell and leaving it", () => {
+    renderGrid();
+    const input = screen.getByRole("textbox", { name: "Set name in titles for Rookies" }) as HTMLInputElement;
+    fireEvent.focus(input);
+    fireEvent.blur(input);
+    expect(state.mutations).toEqual([]);
+    expect(input.value).toBe("");
+  });
+
+  it("fills nothing in on focus when the cell already has a value", () => {
+    state.tree = [{ insert: { ...INSERT, metadata: { listingShortName: "RK" } }, parallels: [] }];
+    renderGrid();
+    const input = screen.getByRole("textbox", { name: "Set name in titles for Rookies" }) as HTMLInputElement;
+    fireEvent.focus(input);
+    expect(input.value).toBe("RK");
+  });
+
+  it("offers each row's card count as its Total Cards: the checklist's, else the marketplace's, the whole set the Base's", async () => {
+    state.checklist = { checklistId: "cl1" };
+    state.checklistRows = { i1: 24 };
+    state.fetchLines = [
+      { cacheId: "c1", side: "bsc", kind: "checklist", status: "ok", platformValue: "b-base", rowCount: 330 },
+      { cacheId: "c2", side: "sportlots", kind: "checklist", status: "ok", platformValue: "s-base", rowCount: 301 },
+      { cacheId: "c3", side: "bsc", kind: "checklist", status: "ok", platformValue: "b-ins", rowCount: 99 },
+      { cacheId: "c4", side: "bsc", kind: "checklist", status: "failed", platformValue: "b-gold" },
+    ];
+    state.tree = [{ insert: { ...INSERT, platformData: { bsc: { a: "b-ins" } } }, parallels: [REFRACTOR] }];
+    renderGrid();
+    const placeholderOf = (name: string) =>
+      (screen.getByRole("textbox", { name: `Total Cards for ${name}` }) as HTMLInputElement).placeholder;
+    // The checklist's 24 beats the marketplace's 99 on the insert.
+    await screen.findByPlaceholderText("24");
+    expect(placeholderOf("Rookies")).toBe("24");
+    // A row with no count has no suggestion.
+    expect(placeholderOf("Refractor")).toBe("");
+    expect(placeholderOf("Gold Foil")).toBe("");
+  });
+
+  it("fills the offered Total Cards in as text on focus, and does not save it by leaving", async () => {
+    state.checklist = { checklistId: "cl1" };
+    state.checklistRows = { i1: 24 };
+    renderGrid();
+    const input = (await screen.findByPlaceholderText("24")) as HTMLInputElement;
+    fireEvent.focus(input);
+    expect(input.value).toBe("24");
+    fireEvent.blur(input);
+    expect(state.mutations).toEqual([]);
+  });
+
+  it("writes every offered Total Cards that is still empty when the step asks, and never over a value", async () => {
+    state.checklist = { checklistId: "cl1" };
+    state.checklistRows = { i1: 24, p1: 24 };
+    const REF10 = { ...REFRACTOR, features: { totalCardCount: "10" } };
+    state.tree = [{ insert: INSERT, parallels: [REF10] }];
+    const fillTotalsRef = { current: null as (() => void) | null };
+    renderGrid({ fillTotalsRef });
+    await screen.findAllByPlaceholderText("24");
+    await act(async () => {
+      fillTotalsRef.current?.();
+    });
+    expect(state.mutations).toEqual([
+      { name: getFunctionName(apiRef("setSelectorOptionFeature")), args: { selectorOptionId: "i1", key: "totalCardCount", value: "24" } },
+    ]);
+  });
+
+  it("offers nothing unless the step asks for it", () => {
+    state.checklist = { checklistId: "cl1" };
+    state.checklistRows = { i1: 24 };
+    renderGrid({ suggestTotals: false });
+    expect((screen.getByRole("textbox", { name: "Total Cards for Rookies" }) as HTMLInputElement).placeholder).toBe("");
   });
 
   it("offers the Parallel titles switch on an insert with a parallel, and saves it", () => {

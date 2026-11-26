@@ -25,7 +25,9 @@ import type { SetUpStepProps } from "./step-types";
  * Step 2: the one fetch from each marketplace. A line per insert or parallel
  * (and the Base, once it is mapped), each asked of its marketplace one after
  * the other. Every later step reads what this pass stored, so nothing past
- * here goes back to a marketplace. A failed line is retried on its own.
+ * here goes back to a marketplace. A failed line is retried on its own, and once the
+ * first pass is over with any line failed the footer's button is **Retry all** (every
+ * failed line, one after the other); Next is back only when every line has loaded.
  *
  * The lines are the server's (`marketplaceFetchCache.statusForSet`): opening
  * the step asks each marketplace for its lists (`fetchOptions`), which writes
@@ -115,6 +117,9 @@ export default function FetchStep({ setId, facts, go }: SetUpStepProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- checklistLines is a fresh array each render; `status` is the real input
   }, [listsState, status, turn, runLine]);
 
+  // Retry all: every failed line again, one request at a time like the first pass.
+  const [retryingAll, setRetryingAll] = useState(false);
+
   const retry = (cacheId: FetchCacheId) => {
     setUnanswered((prev) => {
       const out = new Set(prev);
@@ -130,6 +135,18 @@ export default function FetchStep({ setId, facts, go }: SetUpStepProps) {
     return line.status === "fetching" ? "fetching" : "waiting";
   };
 
+  const retryAll = () => {
+    if (listsState === "failed") askAgain();
+    const failedIds = checklistLines.filter((line) => shown(line) === "failed").map((line) => line.cacheId);
+    if (failedIds.length === 0) return;
+    setUnanswered(NO_TRIES);
+    setRetryingAll(true);
+    void (async () => {
+      for (const cacheId of failedIds) await runLine(cacheId);
+      setRetryingAll(false);
+    })();
+  };
+
   const ledger: FetchLedgerLine[] = checklistLines.map((line) => {
     const state = shown(line);
     const cell: FetchLedgerCell = {
@@ -141,7 +158,9 @@ export default function FetchStep({ setId, facts, go }: SetUpStepProps) {
   });
   const states = checklistLines.map(shown);
   const failed = states.filter((s) => s === "failed").length;
-  const running = listsState === "running" || states.some((s) => s === "waiting" || s === "fetching");
+  const running = listsState === "running" || retryingAll || states.some((s) => s === "waiting" || s === "fetching");
+  // The first pass is over and something did not load: the footer retries instead of moving on.
+  const needsRetry = !running && (failed > 0 || listsState === "failed");
   const done = states.filter((s) => s === "fetched").length;
 
   // The Base's request is known only after Map Base, which fetches it. A side
@@ -171,6 +190,14 @@ export default function FetchStep({ setId, facts, go }: SetUpStepProps) {
       <h2 tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus-outline">
         Fetch from marketplaces
       </h2>
+      {!running && failed > 0 && (
+        <p
+          role="alert"
+          className="rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 text-sm text-notice-warn-ink"
+        >
+          {failed === 1 ? "1 line didn't answer." : `${failed} lines didn't answer.`} Press Retry all to ask again.
+        </p>
+      )}
       <FetchLedger heading={heading} lines={ledger}>
         {listsState === "failed" && (
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
@@ -182,17 +209,11 @@ export default function FetchStep({ setId, facts, go }: SetUpStepProps) {
         )}
       </FetchLedger>
       <StepFooter
-        nextLabel="Next"
-        onNext={go.next}
+        nextLabel={needsRetry ? "Retry all" : "Next"}
+        onNext={needsRetry ? retryAll : go.next}
         held={running}
         reason="Fetching from the marketplaces…"
-      >
-        {!running && failed > 0 && (
-          <p>
-            {failed === 1 ? "1 line didn't answer." : `${failed} lines didn't answer.`} Retry it, or go on.
-          </p>
-        )}
-      </StepFooter>
+      />
     </div>
   );
 }

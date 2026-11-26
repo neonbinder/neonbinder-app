@@ -33,6 +33,24 @@ const hoisted = vi.hoisted(() => ({
   runnerArgs: [] as unknown[],
 }));
 
+// The rows the ledger shows Waiting while the run starts: read from the set's own tree.
+vi.mock("convex/react", async () => {
+  const { getFunctionName } = await import("convex/server");
+  return {
+    useQuery: (ref: never, args: unknown) => {
+      if (args === "skip") return undefined;
+      switch (getFunctionName(ref)) {
+        case "selectorOptions:getInsertTreeByVariantType":
+          return [{ insert: { _id: "i1", value: "Rookies" }, parallels: [{ _id: "p1", value: "Refractor" }] }];
+        case "selectorOptions:getSelectorOptions":
+          return [{ _id: "bp1", value: "Gold Foil" }];
+        default:
+          return undefined;
+      }
+    },
+  };
+});
+
 vi.mock("@/components/SetUp/setUpApi", () => ({
   useSetUpJobStatuses: () => hoisted.jobs,
   useRetryJob: () => hoisted.retry,
@@ -106,7 +124,12 @@ vi.mock("@/components/SetUp/footer-host", () => ({
 const BUILDER_PATH = "/admin/set-builder?sport=s1&year=y1&brand=b1&set=set1";
 const props = {
   setId: "set1" as Id<"selectorOptions">,
-  facts: { builderPath: BUILDER_PATH } as never,
+  facts: {
+    builderPath: BUILDER_PATH,
+    base: { _id: "base1", value: "Base" },
+    insertType: { _id: "ins1" },
+    parallelType: { _id: "par1" },
+  } as never,
   go: {} as never,
 };
 
@@ -115,7 +138,7 @@ function Where() {
   return <output aria-label="where">{location.pathname + location.search}</output>;
 }
 
-function renderStep(url = "/admin/set-builder/set-up?set=set1&step=build") {
+function renderStep(url: string | { pathname: string; search: string; state?: unknown } = "/admin/set-builder/set-up?set=set1&step=build") {
   return render(
     <MemoryRouter initialEntries={[url]}>
       <BuildStep {...props} />
@@ -246,6 +269,42 @@ describe("Build step", () => {
     expect(alert.textContent).toBe("Set Up is for a set with no cards yet.");
     // A refusal is pink, in the error role.
     expect(alert.className).toContain("text-neon-pink-text");
+  });
+
+  it("opened by Attributes' Build it, starts the run itself and shows every row Waiting until the first job arrives", async () => {
+    hoisted.jobs = [];
+    let finish: () => void = () => {};
+    hoisted.start.mockImplementationOnce(() => new Promise<undefined>((resolve) => (finish = () => resolve(undefined))));
+    renderStep({ pathname: "/admin/set-builder/set-up", search: "?set=set1&step=build", state: { from: "attributes" } });
+    await waitFor(() => expect(hoisted.start).toHaveBeenCalledTimes(1));
+    const list = screen.getByRole("list", { name: "Build results" });
+    expect(Array.from(list.querySelectorAll("li")).map((li) => li.textContent)).toEqual([
+      "Base: Waiting",
+      "Rookies: Waiting",
+      "Refractor: Waiting",
+      "Gold Foil: Waiting",
+    ]);
+    expect(screen.queryByText("Nothing is building yet. Press Build it to start.")).toBeNull();
+    // The one Build it is held while it starts, so a second press cannot start it twice.
+    expect(screen.getByText("Starting…")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Build it" }));
+    expect(hoisted.start).toHaveBeenCalledTimes(1);
+    finish();
+  });
+
+  it("does not start a run on its own when the step is opened any other way", () => {
+    hoisted.jobs = [];
+    renderStep();
+    expect(hoisted.start).not.toHaveBeenCalled();
+    expect(screen.getByText("Nothing is building yet. Press Build it to start.")).toBeTruthy();
+  });
+
+  it("opened by Attributes, a refused start falls back to Build it with the server's sentence", async () => {
+    hoisted.jobs = [];
+    hoisted.start.mockRejectedValueOnce(new ConvexError("Set Up is for a set with no cards yet."));
+    renderStep({ pathname: "/admin/set-builder/set-up", search: "?set=set1&step=build", state: { from: "attributes" } });
+    expect((await screen.findByRole("alert")).textContent).toBe("Set Up is for a set with no cards yet.");
+    expect(screen.getByText("Nothing is building yet. Press Build it to start.")).toBeTruthy();
   });
 
   it("keeps the one footer button (so focus stays on it) when the jobs arrive and Build it becomes Done", () => {

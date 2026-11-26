@@ -1,23 +1,21 @@
 /**
- * NEO-681 — the Attributes step: Build it starts the queue (`setUp.go`) and
- * only then opens the Build step; the server's own refusal is shown; the
- * footer holds Build it while the attributes drawer is open.
+ * NEO-681 — the Attributes step: Build it opens the Build step at once (that
+ * step starts the queue, `setUp.go`), once however often it is pressed, and
+ * writes each row's offered Total Cards first; the footer holds Build it while
+ * the attributes drawer is open.
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { ConvexError } from "convex/values";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import AttributesStep from "./AttributesStep";
 
 const hoisted = vi.hoisted(() => ({
-  start: vi.fn(async () => undefined),
   gridProps: [] as Array<Record<string, unknown>>,
   setEditing: undefined as undefined | ((editing: boolean) => void),
   jobs: undefined as undefined | Array<{ status: string }>,
 }));
 
 vi.mock("@/components/SetUp/setUpApi", () => ({
-  useStartBuild: () => hoisted.start,
   useSetUpJobStatuses: () => hoisted.jobs,
 }));
 
@@ -62,8 +60,6 @@ function renderStep() {
 }
 
 beforeEach(() => {
-  hoisted.start.mockReset();
-  hoisted.start.mockResolvedValue(undefined);
   hoisted.gridProps = [];
   hoisted.jobs = [];
   go.next.mockClear();
@@ -75,30 +71,29 @@ describe("Attributes step", () => {
     expect(hoisted.gridProps.at(-1)).toMatchObject({ setId: "set1", baseId: "base", insertTypeId: "ins", parallelTypeId: undefined });
   });
 
-  it("Build it starts the queue, then opens the Build step", async () => {
+  it("Build it opens the Build step at once", () => {
     renderStep();
     fireEvent.click(screen.getByRole("button", { name: "Build it" }));
-    await waitFor(() => expect(go.next).toHaveBeenCalledTimes(1));
-    expect(hoisted.start).toHaveBeenCalledTimes(1);
-    expect(hoisted.start.mock.invocationCallOrder[0]).toBeLessThan(go.next.mock.invocationCallOrder[0]);
+    expect(go.next).toHaveBeenCalledTimes(1);
   });
 
-  it("stays here with the server's sentence when the build cannot start", async () => {
-    hoisted.start.mockRejectedValueOnce(new ConvexError("Set Up is for a set with no cards yet."));
+  it("a second press (Enter held, a double click) does not open the Build step twice", () => {
     renderStep();
-    fireEvent.click(screen.getByRole("button", { name: "Build it" }));
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("Set Up is for a set with no cards yet.");
-    // A refusal is pink, in the error role.
-    expect(alert.className).toContain("text-neon-pink-text");
-    expect(go.next).not.toHaveBeenCalled();
+    const button = screen.getByRole("button", { name: "Build it" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(go.next).toHaveBeenCalledTimes(1);
   });
 
-  it("says the build didn't start when the failure has no sentence of its own", async () => {
-    hoisted.start.mockRejectedValueOnce(new Error("network"));
+  it("writes each row's offered Total Cards on Build it, not on Next", () => {
+    const fill = vi.fn();
     renderStep();
+    const props = hoisted.gridProps.at(-1) as { suggestTotals?: boolean; fillTotalsRef: { current: (() => void) | null } };
+    expect(props.suggestTotals).toBe(true);
+    props.fillTotalsRef.current = fill;
     fireEvent.click(screen.getByRole("button", { name: "Build it" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("The build didn't start. Press Build it to try again.");
+    expect(fill).toHaveBeenCalledTimes(1);
+    expect(fill.mock.invocationCallOrder[0]).toBeLessThan(go.next.mock.invocationCallOrder[0]);
   });
 
   it("holds Build it while the attributes drawer is open", async () => {
@@ -106,7 +101,7 @@ describe("Attributes step", () => {
     hoisted.setEditing?.(true);
     expect(await screen.findByText("Close the attributes first.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Build it" }));
-    expect(hoisted.start).not.toHaveBeenCalled();
+    expect(go.next).not.toHaveBeenCalled();
   });
 
   it("reads Next, and only goes on, once the build has finished", () => {
@@ -115,7 +110,6 @@ describe("Attributes step", () => {
     expect(screen.queryByRole("button", { name: "Build it" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Next" }));
     expect(go.next).toHaveBeenCalledTimes(1);
-    expect(hoisted.start).not.toHaveBeenCalled();
   });
 
   it("still reads Build it while any job is unbuilt", () => {

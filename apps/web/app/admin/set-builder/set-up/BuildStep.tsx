@@ -1,6 +1,8 @@
-import { useCallback, useMemo, useRef, useState, type RefObject } from "react";
-import { useNavigate, useSearchParams } from "react-router";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useLocation, useNavigate, useSearchParams } from "react-router";
+import { useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
+import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { liveSearchParams, noteSearchWrite } from "@/components/SetSelector/live-search-params";
 import { useTidyWalkUrl } from "@/components/SetSelector/tidy/useTidyWalkUrl";
@@ -17,7 +19,7 @@ import { useSetUpRunner } from "@/components/SetUp/useSetUpRunner";
 import type { SetUpStepProps } from "./step-types";
 
 /**
- * Step 9: the build, and everything that needs the admin, in one ledger. One
+ * Step 8: the build, and everything that needs the admin, in one ledger. One
  * line per insert or parallel (and the Base), each with at most one action
  * that opens the real dialog right there:
  *
@@ -34,6 +36,50 @@ import type { SetUpStepProps } from "./step-types";
 
 const NOTHING_BUILDING_TEXT = "Nothing is building yet. Press Build it to start.";
 const COULDNT_START_TEXT = "The build didn't start. Press Build it to try again.";
+
+/**
+ * The ledger as it will be the moment the run exists: one Waiting line for each
+ * row the server is about to queue (the Base, the base parallels, each insert
+ * and its parallels), named from the set's own rows. Shown only between
+ * pressing Build it and the first job arriving, so the step has something to
+ * look at at once; the real queue replaces it.
+ */
+function PlannedLedger({ facts }: { facts: SetUpStepProps["facts"] }) {
+  const insertTree = useQuery(
+    api.selectorOptions.getInsertTreeByVariantType,
+    facts.insertType ? { variantTypeId: facts.insertType._id } : "skip",
+  );
+  const baseParallels = useQuery(
+    api.selectorOptions.getSelectorOptions,
+    facts.parallelType ? { level: "insert", parentId: facts.parallelType._id } : "skip",
+  );
+  const ready = (!facts.insertType || insertTree !== undefined) && (!facts.parallelType || baseParallels !== undefined);
+  const rows = useMemo<BuildLedgerRow[]>(() => {
+    const waiting = (key: string, name: string, indented: boolean): BuildLedgerRow => ({
+      key,
+      name,
+      indented,
+      state: "queued",
+      text: "Waiting",
+    });
+    const out: BuildLedgerRow[] = [];
+    if (facts.base) out.push(waiting(facts.base._id, facts.base.value, false));
+    for (const { insert, parallels } of insertTree ?? []) {
+      out.push(waiting(insert._id, insert.value, false));
+      for (const parallel of parallels) out.push(waiting(parallel._id, parallel.value, true));
+    }
+    for (const parallel of baseParallels ?? []) out.push(waiting(parallel._id, parallel.value, true));
+    return out;
+  }, [facts.base, insertTree, baseParallels]);
+  if (!ready || rows.length === 0) {
+    return (
+      <p role="status" className="text-sm text-ink-3">
+        Starting the build…
+      </p>
+    );
+  }
+  return <BuildLedger rows={rows} />;
+}
 
 export default function BuildStep({ setId, facts }: SetUpStepProps) {
   const navigate = useNavigate();
@@ -148,7 +194,9 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
   const summary = summarizeBuild(rows);
 
   // Starting from here (the step opened with no run, a pasted link): the same press as Attributes'.
-  const [starting, setStarting] = useState(false);
+  // Arriving from Attributes' Build it: the step opens first and the run starts from here.
+  const arrivedFromAttributes = (useLocation().state as { from?: string } | null)?.from === "attributes";
+  const [starting, setStarting] = useState(arrivedFromAttributes);
   const [startError, setStartError] = useState<string | null>(null);
   const buildIt = useCallback(async () => {
     setStarting(true);
@@ -162,6 +210,14 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
     }
   }, [start]);
 
+  // Safe to start twice (a leaf that has a job is left alone), so a refresh on this step is harmless.
+  const autoStarted = useRef(false);
+  useEffect(() => {
+    if (!arrivedFromAttributes || autoStarted.current) return;
+    autoStarted.current = true;
+    void buildIt();
+  }, [arrivedFromAttributes, buildIt]);
+
   // One footer at one position in the tree, so focus stays on its button when the jobs arrive
   // and "Build it" becomes "Done".
   const noRun = jobs !== undefined && jobs.length === 0;
@@ -171,7 +227,9 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
       <h2 tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus-outline">
         Build
       </h2>
-      {jobs === undefined ? (
+      {(jobs === undefined || noRun) && starting ? (
+        <PlannedLedger facts={facts} />
+      ) : jobs === undefined ? (
         <p className="text-sm text-ink-3">Loading…</p>
       ) : noRun ? (
         <p className="text-sm text-ink-2">{NOTHING_BUILDING_TEXT}</p>

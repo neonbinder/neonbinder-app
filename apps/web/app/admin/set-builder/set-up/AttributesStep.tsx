@@ -1,42 +1,33 @@
-import { useCallback, useState } from "react";
-import { ConvexError } from "convex/values";
+import { useRef, useState } from "react";
 import AttributesGrid from "@/components/SetUp/AttributesGrid";
 import { StepFooter } from "@/components/SetUp/footer-host";
-import { useSetUpJobStatuses, useStartBuild } from "@/components/SetUp/setUpApi";
+import { useSetUpJobStatuses } from "@/components/SetUp/setUpApi";
 import type { SetUpStepProps } from "./step-types";
 
 /**
- * Step 8: every insert's and parallel's attributes in one grid, before any
+ * Step 7: every insert's and parallel's attributes in one grid, before any
  * card is built. A cell saves the moment it changes, through the same
  * mutations the Attributes panel calls (`AttributesGrid`); a row's name opens
- * the real panel in a drawer. **Build it** turns the set into its queue of
- * build jobs (`setUp.go`) and opens the Build step.
+ * the real panel in a drawer. **Build it** opens the Build step at once; that
+ * step starts the run (`setUp.go`) and shows its rows as Waiting meanwhile, so
+ * there is no pause here for a second press.
  */
 
-const COULDNT_START_TEXT = "The build didn't start. Press Build it to try again.";
-
 export default function AttributesStep({ setId, facts, go }: SetUpStepProps) {
-  const start = useStartBuild(setId);
   const jobs = useSetUpJobStatuses(setId);
   // A finished build: Build it would only show the ledger, so the footer says Next.
   const buildDone = jobs !== undefined && jobs.length > 0 && jobs.every((job) => job.status === "built");
   const [editing, setEditing] = useState(false);
-  const [starting, setStarting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const buildIt = useCallback(async () => {
-    setStarting(true);
-    setError(null);
-    try {
-      await start();
-      go.next();
-    } catch (caught) {
-      // The server's own sentence when it has one (a set with cards is not a new set).
-      setError(caught instanceof ConvexError && typeof caught.data === "string" ? caught.data : COULDNT_START_TEXT);
-    } finally {
-      setStarting(false);
-    }
-  }, [start, go]);
+  // A second press (Enter held, a double click) must not push the Build step twice.
+  const pressed = useRef(false);
+  // Build it also writes each row's offered Total Cards where the cell is still empty.
+  const fillTotals = useRef<(() => void) | null>(null);
+  const onNext = () => {
+    if (pressed.current) return;
+    pressed.current = true;
+    if (!buildDone) fillTotals.current?.();
+    go.next();
+  };
 
   return (
     <div className="space-y-4">
@@ -49,19 +40,15 @@ export default function AttributesStep({ setId, facts, go }: SetUpStepProps) {
         insertTypeId={facts.insertType?._id}
         parallelTypeId={facts.parallelType?._id}
         onEditingChange={setEditing}
+        suggestTotals
+        fillTotalsRef={fillTotals}
       />
       <StepFooter
         nextLabel={buildDone ? "Next" : "Build it"}
-        onNext={buildDone ? go.next : () => void buildIt()}
-        held={editing || starting}
-        reason={editing ? "Close the attributes first." : "Starting the build…"}
-      >
-        {error && (
-          <p role="alert" className="text-neon-pink-text">
-            {error}
-          </p>
-        )}
-      </StepFooter>
+        onNext={onNext}
+        held={editing}
+        reason="Close the attributes first."
+      />
     </div>
   );
 }
