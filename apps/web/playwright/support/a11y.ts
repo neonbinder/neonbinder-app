@@ -237,9 +237,8 @@ interface ModePass {
  * because test accounts are on System, so the app follows the OS.
  *
  * "Painted" is read with support/theme.ts `paintsLook` (the page colour behind
- * the header banner, or a see-through banner's own heading ink), not the
- * `<html data-theme>` attribute: it needs no exception to the
- * perceivable-only rule, and it is what the user sees. The
+ * the header banner), not the `<html data-theme>` attribute: it needs no
+ * exception to the perceivable-only rule, and it is what the user sees. The
  * attribute would be wrong on the pages that scope their own mode inside the
  * root (the public profile and sale pages are a dark design of their own).
  *
@@ -276,7 +275,7 @@ export async function checkAccessibility(page: Page, testInfo: TestInfo, opts: A
 
       if (!followsLight && !followsDark) {
         throw new Error(
-          `"${label}" (${project}) painted neither light nor dark after the OS scheme changed; neither its banner colour nor a see-through banner's heading ink matched either mode.`,
+          `"${label}" (${project}) painted neither light nor dark after the OS scheme changed; it has no banner colour of either mode.`,
         );
       }
       if (!followsLight) note = "the page stayed dark when the OS went light (pinned dark); only dark was checked";

@@ -47,7 +47,7 @@ test(
   async ({ page, signIn, env }) => {
     const SET = `sua${env.ATTEMPT_TOKEN}`;
     const target = { sport: "Baseball", year: "2024", manufacturer: "Topps", set: SET } as const;
-    const footer = page.getByRole("contentinfo", { name: "Wizard actions" });
+    const footer = page.getByRole("group", { name: "Wizard actions" });
     const next = (name = "Next") => footer.getByRole("button", { name, exact: true });
     const stepHeading = (name: string) => page.getByRole("heading", { name, exact: true, level: 2 });
 

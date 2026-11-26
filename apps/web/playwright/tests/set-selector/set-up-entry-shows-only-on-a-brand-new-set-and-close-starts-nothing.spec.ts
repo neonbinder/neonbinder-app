@@ -62,7 +62,11 @@ test(
     await setUp.click();
     await expect(checklistHeading).toBeVisible();
     await expect(page.getByRole("heading", { name: `Set up 2024 ${SET}`, exact: true })).toBeVisible();
-    const footer = page.getByRole("contentinfo", { name: "Wizard actions" });
+    // It is a page of the Admin section, not a screen of its own: the section's tabs are there, Set Builder lit.
+    await expect(
+      page.getByRole("navigation", { name: "Admin sections" }).getByRole("link", { name: "Set Builder", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+    const footer = page.getByRole("group", { name: "Wizard actions" });
     await expect(footer.getByRole("button", { name: "Next", exact: true })).toHaveAttribute("aria-disabled", "true");
     await expect(footer.getByText("Add your checklist to go on.")).toBeVisible();
     // The first step has nowhere back to go.
