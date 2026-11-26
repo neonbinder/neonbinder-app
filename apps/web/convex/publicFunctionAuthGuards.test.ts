@@ -60,7 +60,8 @@ import schema from "./schema";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
-import { addPlayer, printCard, seedTidyWorld } from "../lib/testing/tidy-world";
+import { addPlayer, addTeam, printCard, seedTidyWorld } from "../lib/testing/tidy-world";
+import { normalizeEntityName } from "../lib/entities/normalize-name";
 
 // NEO-315: the placeholder download mints sign with a storage client. A fake one
 // records every probe and signature so "refused" can be asserted as "touched
@@ -1229,7 +1230,19 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
         ],
       });
       const playerId = await addPlayer(ctx, w, "Sam Veteran");
-      return { w, cardId, playerId };
+      // A team answers to a name another card waits on: an admin settle links it,
+      // so a refusal that wrote nothing is not vacuous.
+      const angels = await addTeam(ctx, w, "Los Angeles", "Angels");
+      await ctx.db.insert("teamAliases", {
+        aliasNormalized: normalizeEntityName("LA Angels"),
+        sportId: w.sport,
+        teamId: angels,
+      });
+      const waitingCardId = await printCard(ctx, w, {
+        number: "2",
+        printed: [{ kind: "team", name: "LA Angels" }],
+      });
+      return { w, cardId, playerId, angels, waitingCardId };
     });
     return { t, ...seeded };
   }
@@ -1321,6 +1334,10 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
         }),
     ],
     [
+      "tidySettleTeamNames.settleTeamNames",
+      (c, as) => as().action(api.tidySettleTeamNames.settleTeamNames, { leafId: c.w.base }),
+    ],
+    [
       "tidyNames.applyNameToAll",
       (c, as) =>
         as().action(api.tidyNames.applyNameToAll, {
@@ -1357,6 +1374,25 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
     expect(await snapshot(c.t, c.w.base)).toEqual(before);
     expect(await scheduledCount(c.t)).toBe(0);
   });
+});
+
+test("NEO-681: the settle call links a waiting name for an admin (the refusals above are not vacuous)", async () => {
+  const t = convexTest(schema, modules);
+  const seeded = await t.run(async (ctx) => {
+    const w = await seedTidyWorld(ctx);
+    const angels = await addTeam(ctx, w, "Los Angeles", "Angels");
+    await ctx.db.insert("teamAliases", {
+      aliasNormalized: normalizeEntityName("LA Angels"),
+      sportId: w.sport,
+      teamId: angels,
+    });
+    const cardId = await printCard(ctx, w, { number: "1", printed: [{ kind: "team", name: "LA Angels" }] });
+    return { w, angels, cardId };
+  });
+  await t.withIdentity(ADMIN).action(api.tidySettleTeamNames.settleTeamNames, { leafId: seeded.w.base });
+  const card = await t.run((ctx) => ctx.db.get(seeded.cardId));
+  expect(card?.teamOnCardIds).toEqual([seeded.angels]);
+  expect(card?.pendingTeamNames).toBeUndefined();
 });
 
 async function scheduledCount(t: ReturnType<typeof convexTest>): Promise<number> {

@@ -119,9 +119,30 @@ describe("settleTeamNames", () => {
     expect((await get(t, id))!.pendingTeamNames).toEqual(["Angels"]);
   });
 
-  test("refuses a signed-out caller and a signed-in non-admin", async () => {
+  test("a name no team answers to stays waiting on every card it is on, and the others still link", async () => {
     const t = newT();
     const w = await t.run((ctx) => seedTidyWorld(ctx));
+    const laa = await angels(t, w, "LA Angels");
+    const ids = await t.run(async (ctx) => ({
+      nowhere1: await printCard(ctx, w, { number: "1", printed: [{ kind: "team", name: "Nowhere Nine" }] }),
+      angels: await printCard(ctx, w, { number: "2", printed: [{ kind: "team", name: "LA Angels" }] }),
+      nowhere2: await printCard(ctx, w, { number: "3", printed: [{ kind: "team", name: "nowhere nine" }] }),
+    }));
+    expect(await settle(t, w.base)).toEqual({ linked: 1 });
+    expect((await get(t, ids.angels))!.teamOnCardIds).toEqual([laa]);
+    expect((await get(t, ids.nowhere1))!.pendingTeamNames).toEqual(["Nowhere Nine"]);
+    expect((await get(t, ids.nowhere2))!.pendingTeamNames).toEqual(["nowhere nine"]);
+  });
+
+  test("refuses a signed-out caller and a signed-in non-admin, linking nothing", async () => {
+    const t = newT();
+    const w = await t.run((ctx) => seedTidyWorld(ctx));
+    // A team answers to the waiting name: an admin call would link it.
+    await angels(t, w, "LA Angels");
+    const id = await t.run((ctx) =>
+      printCard(ctx, w, { number: "1", printed: [{ kind: "team", name: "LA Angels" }] }),
+    );
+    const before = await get(t, id);
     await expect(
       t.action(api.tidySettleTeamNames.settleTeamNames, { leafId: w.base }),
     ).rejects.toThrow(/not authenticated/i);
@@ -130,5 +151,7 @@ describe("settleTeamNames", () => {
         .withIdentity({ subject: "user_settle_member" })
         .action(api.tidySettleTeamNames.settleTeamNames, { leafId: w.base }),
     ).rejects.toThrow(/admin/i);
+    expect(await get(t, id)).toEqual(before);
+    expect(before!.pendingTeamNames).toEqual(["LA Angels"]);
   });
 });

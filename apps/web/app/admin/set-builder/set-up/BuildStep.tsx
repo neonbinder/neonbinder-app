@@ -241,7 +241,12 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
       {jobs
         ?.filter((job) => job.status === "built")
         .map((job) => (
-          <LeafAttentionProbe key={job.leafId} leafId={job.leafId} onChange={reportAttention} />
+          <LeafAttentionProbe
+            key={job.leafId}
+            leafId={job.leafId}
+            onChange={reportAttention}
+            paused={walkJob?.leafId === job.leafId}
+          />
         ))}
 
       {matchingJob && <MatchCardsDialog job={matchingJob} onClose={closeMatch} restoreFocusRef={restoreRef} />}

@@ -27,6 +27,7 @@ const mutation = (ref: string) => (mutations[ref] ??= vi.fn().mockResolvedValue(
 vi.mock("convex/react", () => ({
   useQuery: (ref: string, args: unknown) => (args === "skip" ? undefined : queryResults[ref]),
   useMutation: (ref: string) => mutation(ref),
+  useAction: () => vi.fn(),
   useConvex: () => ({ query: vi.fn() }),
 }));
 vi.mock("../../EntityLinkSearch", () => ({

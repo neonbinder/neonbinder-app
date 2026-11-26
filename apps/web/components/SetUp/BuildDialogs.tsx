@@ -33,15 +33,19 @@ import { useMatchCardsSession } from "./useSetUpRunner";
  * (`settleTeamNames`): a name the cards printed before a team (or an alias on
  * one) existed stays on them as pending, and every such card reads pink though
  * the team is now there. The server gives each name the answer a card save
- * gives it and links only where a team answers; once the set of waiting names
- * changes (an answer, an alias) it asks again. Nothing is stored.
+ * gives it and links only where a team answers. It asks once when the row is
+ * first read and once more when the row's walk closes, never while the walk is
+ * open. Nothing is stored.
  */
 export function LeafAttentionProbe({
   leafId,
   onChange,
+  paused = false,
 }: {
   leafId: Id<"selectorOptions">;
   onChange: (leafId: Id<"selectorOptions">, facts: LeafAttention | undefined) => void;
+  /** This leaf's Tidy Up walk is open: no settling until it closes. */
+  paused?: boolean;
 }) {
   const cards = useQuery(api.selectorOptions.getCardChecklist, { selectorOptionId: leafId });
   const facts = useMemo<LeafAttention | undefined>(() => {
@@ -59,21 +63,23 @@ export function LeafAttentionProbe({
     return () => onChange(leafId, undefined);
   }, [leafId, total, attention, blocking, onChange]);
 
+  // NEO-681: a team name a card waits on is settled (linked to the team that answers to it now) once
+  // when the row is first read, and once more each time its Tidy Up walk closes. Never while the walk
+  // is open: its own answers (a name put back to waiting with Edit) stay the operator's, and the walk
+  // settles the leaf itself after a team or an alias is made inside it.
   const settleTeamNames = useAction(api.tidySettleTeamNames.settleTeamNames);
-  const waitingTeamNames = useMemo(
-    () =>
-      cards
-        ? [...new Set(cards.flatMap((c) => c.pendingTeamNames ?? []))].sort().join("\u0000")
-        : "",
-    [cards],
-  );
-  const settledFor = useRef<string | null>(null);
+  const hasWaitingTeamNames = cards ? cards.some((c) => (c.pendingTeamNames?.length ?? 0) > 0) : false;
+  const settleDue = useRef(true);
   useEffect(() => {
-    if (!waitingTeamNames || settledFor.current === waitingTeamNames) return;
-    settledFor.current = waitingTeamNames;
+    if (paused) {
+      settleDue.current = true;
+      return;
+    }
+    if (!hasWaitingTeamNames || !settleDue.current) return;
+    settleDue.current = false;
     // A refusal or a network blip leaves the cards as they were: the walk still asks.
     void settleTeamNames({ leafId }).catch(() => undefined);
-  }, [leafId, waitingTeamNames, settleTeamNames]);
+  }, [leafId, paused, hasWaitingTeamNames, settleTeamNames]);
   return null;
 }
 

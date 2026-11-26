@@ -8662,6 +8662,10 @@ export const setSelectorOptionFeature = mutation({
     selectorOptionId: v.id("selectorOptions"),
     key: v.string(),
     value: v.string(),
+    // A fill, not an edit: written only while the stored row has no value for the
+    // key, so a value an operator typed since the caller last looked is never
+    // overwritten (the Set Up grid's Total Cards fill on Build it).
+    onlyIfEmpty: v.optional(v.boolean()),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -8672,6 +8676,7 @@ export const setSelectorOptionFeature = mutation({
     if (!row) {
       throw new Error(`selectorOption ${args.selectorOptionId} not found`);
     }
+    if (args.onlyIfEmpty && (row.features?.[args.key] ?? "") !== "") return null;
     await ctx.db.patch(args.selectorOptionId, {
       // NEO-217: `""` removes the key rather than storing an empty value.
       features: applyFeatureEdit(row.features, args.key, args.value),

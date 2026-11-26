@@ -14,6 +14,7 @@ import type { TidyCardContext, TidyRow } from "../tile-types";
 import { careerHeading, chipYearsText, marketplaceHeading, outcomeHeading, playedHere } from "./copy";
 import InlineNewTeam from "./InlineNewTeam";
 import TeamChipButton from "./TeamChip";
+import { useSettleTeamNames } from "./use-settle-team-names";
 import { buildTeamLine, type PlayerEvidence, type TeamHold } from "./team-line";
 import type { TidyWrite } from "./tidy-write";
 
@@ -103,6 +104,7 @@ export default function TeamFillChips({
   );
   const bscSettled = !bscLookedUp || bscEras !== undefined;
   const updateCard = useMutation(api.selectorOptions.updateCard);
+  const settleLeaf = useSettleTeamNames(leafId);
   const confirmCardNoTeam = useMutation(api.cardChecklist.confirmCardNoTeam);
 
   const [searchOpen, setSearchOpen] = useState(false);
@@ -396,7 +398,10 @@ export default function TeamFillChips({
             creating ? `Creating team ${full}` : full ? `Create team ${full}` : "Create team"
           }
           disabled={write.busy}
-          onCreated={(teamId) => save([teamId])}
+          onCreated={async (teamId) => {
+            await save([teamId]);
+            settleLeaf();
+          }}
           onClose={() => {
             setNewOpen(false);
             requestAnimationFrame(() => newRef.current?.focus({ preventScroll: true }));

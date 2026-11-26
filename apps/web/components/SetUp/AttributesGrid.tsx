@@ -448,7 +448,7 @@ export default function AttributesGrid({
         if ((row.option.features?.totalCardCount ?? "") !== "" || count === undefined) continue;
         // Fire and forget: the Build step is already open by the time these land, and a row that did not save stays empty.
         void actions
-          .setFeature({ selectorOptionId: row.option._id, key: "totalCardCount", value: String(count) })
+          .setFeature({ selectorOptionId: row.option._id, key: "totalCardCount", value: String(count), onlyIfEmpty: true })
           .catch(() => undefined);
       }
     };

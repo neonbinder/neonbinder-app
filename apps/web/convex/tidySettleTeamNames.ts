@@ -76,17 +76,24 @@ export const settleTeamNamesPage = internalMutation({
     if (!sportId) return { linked: 0 };
     const setYear = await findSetYearForSelectorOption(ctx, args.leafId);
     let linked = 0;
+    // Names that reached fewer than two rows resolve the same for every card (the
+    // card's players only choose between two or more), so a name that gave
+    // nothing is not asked again for the next card of the page.
+    const answersNothing = new Set<string>();
     for (const cardId of args.cardIds) {
       const card = await ctx.db.get(cardId);
       if (!card) continue;
       for (const name of card.pendingTeamNames ?? []) {
         const key = normalizeEntityName(name);
-        if (!key) continue;
+        if (!key || answersNothing.has(key)) continue;
         const resolution = await resolveCardTeamName(ctx, sportId, name, setYear, {
           cardPlayerIds: [card.playerIds ?? []],
         });
         // The commit prelude's and the review gate's own condition for a silent link.
-        if (!resolution.teamId || !(resolution.via === "year" || resolution.agreesWithYear)) continue;
+        if (!resolution.teamId || !(resolution.via === "year" || resolution.agreesWithYear)) {
+          if (resolution.candidates.length < 2) answersNothing.add(key);
+          continue;
+        }
         const out = await applyNameToCardsImpl(ctx, {
           cardIds: [cardId],
           kind: "team",

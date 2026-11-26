@@ -246,6 +246,8 @@ describe("TeamTile", () => {
         sportId: SPORT,
         answer: { kind: "linkTeam", teamId: "team-7", saveAsAlias: true },
       });
+      // The alias now answers every other card waiting on the name: the walk's leaf is settled.
+      expect(action("tidySettleTeamNames.settleTeamNames")).toHaveBeenCalledTimes(1);
     });
 
     it("a string that is another team's LOCATION starts with 'Remember' unticked", async () => {
@@ -263,6 +265,8 @@ describe("TeamTile", () => {
         sportId: SPORT,
         answer: { kind: "linkTeam", teamId: "team-7" },
       });
+      // No alias saved, nothing new to settle.
+      expect(action("tidySettleTeamNames.settleTeamNames")).not.toHaveBeenCalled();
     });
 
     it("the 'Remember' box is a 24px target and holds with aria-disabled while a write is in flight", async () => {
@@ -428,6 +432,8 @@ describe("TeamTile", () => {
         sportId: SPORT,
         answer: { kind: "linkTeam", teamId: "team-new" },
       });
+      // A new team can answer other cards' waiting names: the walk's leaf is settled.
+      expect(action("tidySettleTeamNames.settleTeamNames")).toHaveBeenCalledTimes(1);
       // Closed again once it is made.
       expect(screen.queryByRole("group", { name: "New team: Padres" })).toBeNull();
     });

@@ -231,7 +231,7 @@ describe("LeafAttentionProbe", () => {
     expect(onChange).toHaveBeenLastCalledWith("leaf1", undefined);
   });
 
-  it("asks the server once to settle the team names a leaf's cards still wait on", () => {
+  it("asks the server once, on mount, to settle the team names a leaf's cards still wait on", () => {
     hoisted.queries = {
       "selectorOptions:getCardChecklist": [
         { _id: "a", pendingTeamNames: ["LA Angels"] },
@@ -244,11 +244,36 @@ describe("LeafAttentionProbe", () => {
     expect(hoisted.actionCalls).toEqual([
       { name: "tidySettleTeamNames:settleTeamNames", args: { leafId: "leaf1" } },
     ]);
-    // The waiting names changed (an answer or an alias landed): it asks again.
+    // The waiting names changed (an answer landed): not a reason to ask again.
     hoisted.queries = {
       "selectorOptions:getCardChecklist": [{ _id: "a", pendingTeamNames: ["Angels"] }],
     };
     rerender(<LeafAttentionProbe leafId={job.leafId} onChange={vi.fn()} />);
+    expect(hoisted.actionCalls).toHaveLength(1);
+  });
+
+  it("never asks while the leaf's walk is open, and asks once more when it closes", () => {
+    hoisted.queries = {
+      "selectorOptions:getCardChecklist": [{ _id: "a", pendingTeamNames: ["LA Angels"] }],
+    };
+    const probe = (paused: boolean) => (
+      <LeafAttentionProbe leafId={job.leafId} onChange={vi.fn()} paused={paused} />
+    );
+    const { rerender } = render(probe(true));
+    expect(hoisted.actionCalls).toEqual([]);
+    // A name answered and put back to waiting inside the walk changes the cards; still nothing.
+    hoisted.queries = {
+      "selectorOptions:getCardChecklist": [{ _id: "a", pendingTeamNames: ["Angels"] }],
+    };
+    rerender(probe(true));
+    expect(hoisted.actionCalls).toEqual([]);
+    rerender(probe(false));
+    expect(hoisted.actionCalls).toHaveLength(1);
+    // Closed and idle: no more asking; the next walk's close asks again.
+    rerender(probe(false));
+    expect(hoisted.actionCalls).toHaveLength(1);
+    rerender(probe(true));
+    rerender(probe(false));
     expect(hoisted.actionCalls).toHaveLength(2);
   });
 

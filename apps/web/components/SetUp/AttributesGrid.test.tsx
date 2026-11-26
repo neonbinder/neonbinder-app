@@ -230,7 +230,7 @@ describe("Attributes grid", () => {
       fillTotalsRef.current?.();
     });
     expect(state.mutations).toEqual([
-      { name: getFunctionName(apiRef("setSelectorOptionFeature")), args: { selectorOptionId: "i1", key: "totalCardCount", value: "24" } },
+      { name: getFunctionName(apiRef("setSelectorOptionFeature")), args: { selectorOptionId: "i1", key: "totalCardCount", value: "24", onlyIfEmpty: true } },
     ]);
   });
 
