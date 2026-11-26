@@ -223,7 +223,7 @@ export default function SetUpShell({
           <nav
             id="set-up-steps"
             aria-label="Set up steps"
-            className={`${railOpen ? "block" : "hidden"} border-b border-rule p-2 md:sticky md:top-20 md:block md:w-60 md:shrink-0 md:self-start md:border-b-0`}
+            className={`${railOpen ? "block" : "hidden"} border-b border-rule p-2 md:sticky md:top-20 md:block md:w-48 md:shrink-0 md:self-start md:border-b-0`}
           >
             <ol className="space-y-0.5">
               {STEPS.map((step) => {

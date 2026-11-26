@@ -44,7 +44,6 @@ vi.mock("./ChecklistStep", () => ({ default: () => <h2>Checklist step</h2> }));
 vi.mock("./FetchStep", () => ({ default: () => null }));
 vi.mock("./BaseStep", () => ({ default: () => null }));
 vi.mock("./ReconcileStep", () => ({ default: () => null }));
-vi.mock("./VariantsStep", () => ({ default: () => null }));
 vi.mock("./GroupStep", () => ({ default: () => null }));
 vi.mock("./AttributesStep", () => ({ default: () => null }));
 vi.mock("./BuildStep", () => ({ default: () => null }));

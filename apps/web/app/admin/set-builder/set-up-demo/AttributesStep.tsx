@@ -5,7 +5,7 @@ import { IDS } from "./demo-store";
 import type { StepProps } from "./step-types";
 
 /**
- * Step 8: every insert's and parallel's attributes in one grid, before any
+ * Step 7: every insert's and parallel's attributes in one grid, before any
  * card is built. The grid is the real wizard's own (`components/SetUp/AttributesGrid`):
  * it reads the rows through queries and saves through the Attributes panel's
  * mutations, and this demo's fake Convex client answers both.

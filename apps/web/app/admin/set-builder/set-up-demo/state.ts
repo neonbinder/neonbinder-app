@@ -31,7 +31,6 @@ export const STEPS = [
   { key: "base", label: "Map Base" },
   { key: "inserts", label: "Reconcile inserts" },
   { key: "parallels", label: "Reconcile parallels" },
-  { key: "variants", label: "Inserts and parallels" },
   { key: "group", label: "Group Parallels" },
   { key: "attributes", label: "Attributes" },
   { key: "build", label: "Build" },

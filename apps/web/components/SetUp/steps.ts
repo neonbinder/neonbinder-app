@@ -1,5 +1,5 @@
 /**
- * NEO-681 — the Set Up wizard's nine steps, shared by the real wizard
+ * NEO-681 — the Set Up wizard's eight steps, shared by the real wizard
  * (`app/admin/set-builder/set-up`) and its logged-out demo (`set-up-demo`).
  *
  * Only the step the admin is looking at lives in the URL (`?step=`), so Back
@@ -13,11 +13,15 @@ export const STEPS = [
   { key: "base", label: "Map Base" },
   { key: "inserts", label: "Reconcile inserts" },
   { key: "parallels", label: "Reconcile parallels" },
-  { key: "variants", label: "Inserts and parallels" },
   { key: "group", label: "Group Parallels" },
   { key: "attributes", label: "Attributes" },
   { key: "build", label: "Build" },
 ] as const;
+
+/** The wizard's own page: the one place the binder frame gives more than the 6xl column (the Pick List's precedent). */
+export function isSetUpPage(pathname: string): boolean {
+  return pathname === "/admin/set-builder/set-up";
+}
 
 export type StepKey = (typeof STEPS)[number]["key"];
 

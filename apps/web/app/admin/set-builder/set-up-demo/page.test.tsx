@@ -20,13 +20,13 @@ function renderAt(url: string) {
 }
 
 describe("Set Up demo on the shared shell", () => {
-  it("lists the nine steps in the rail and marks the one in the URL", () => {
+  it("lists the eight steps in the rail and marks the one in the URL", () => {
     renderAt("/demo/set-up?step=fetch");
     const rail = screen.getByRole("navigation", { name: "Set up steps" });
-    expect(rail.querySelectorAll("li")).toHaveLength(9);
+    expect(rail.querySelectorAll("li")).toHaveLength(8);
     const current = rail.querySelector('[aria-current="step"]');
     expect(current?.textContent).toContain("Fetch from marketplaces");
-    expect(screen.getByText("Step 2 of 9")).toBeTruthy();
+    expect(screen.getByText("Step 2 of 8")).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Set up 2026 Bowman Chrome" })).toBeTruthy();
   });
 
@@ -38,6 +38,6 @@ describe("Set Up demo on the shared shell", () => {
 
   it("opens on the checklist without a step", () => {
     renderAt("/demo/set-up");
-    expect(screen.getByText("Step 1 of 9")).toBeTruthy();
+    expect(screen.getByText("Step 1 of 8")).toBeTruthy();
   });
 });

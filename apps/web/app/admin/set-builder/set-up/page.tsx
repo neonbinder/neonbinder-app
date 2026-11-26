@@ -16,7 +16,6 @@ import ChecklistStep from "./ChecklistStep";
 import FetchStep from "./FetchStep";
 import GroupStep from "./GroupStep";
 import ReconcileStep from "./ReconcileStep";
-import VariantsStep from "./VariantsStep";
 import { useSetUpFacts } from "./set-up-facts";
 import type { SetUpStepProps } from "./step-types";
 
@@ -24,7 +23,7 @@ import type { SetUpStepProps } from "./step-types";
  * /admin/set-builder/set-up?set=<setId>&step=<key> — the Set Up wizard.
  *
  * NEO-681: a brand-new set, from its checklist to its built cards, in one
- * sitting. Nine steps, each the production component the Set Builder already
+ * sitting. Eight steps, each the production component the Set Builder already
  * uses, shown inline under one footer (Back left, Next right, Enter presses
  * Next). The step is in the URL, so Back walks the steps one at a time and a
  * refresh or a pasted link reopens the same one; a set the admin has not
@@ -157,7 +156,6 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
       {current === "base" && <BaseStep {...stepProps} />}
       {current === "inserts" && <ReconcileStep {...stepProps} which="inserts" />}
       {current === "parallels" && <ReconcileStep {...stepProps} which="parallels" />}
-      {current === "variants" && <VariantsStep {...stepProps} />}
       {current === "group" && <GroupStep {...stepProps} />}
       {current === "attributes" && <AttributesStep {...stepProps} />}
       {current === "build" && <BuildStep {...stepProps} />}

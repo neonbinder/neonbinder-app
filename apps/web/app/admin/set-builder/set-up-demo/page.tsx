@@ -12,7 +12,6 @@ import ChecklistStep from "./ChecklistStep";
 import FetchStep from "./FetchStep";
 import GroupStep from "./GroupStep";
 import ReconcileStep from "./ReconcileStep";
-import VariantsStep from "./VariantsStep";
 import { asConvexClient, createDemo } from "./create-demo";
 import { optionId } from "./demo-store";
 import { ROW_BY_ID, SET_NAME } from "./fixture";
@@ -23,7 +22,7 @@ import type { StepProps } from "./step-types";
  * NEO-681 — the Set Up wizard (v2): a clickable vision prototype of building
  * a set in one sitting, on hard-coded data, with no backend.
  *
- * One card, nine steps, in the URL as `?step=` so Back walks them and a
+ * One card, eight steps, in the URL as `?step=` so Back walks them and a
  * refresh or a pasted link reopens the same one. Every step draws the same
  * footer in the same place (Back left, Next right, Enter presses Next), and
  * four of them are the real dialogs the Set Builder opens (Map Base, Reconcile
@@ -103,7 +102,6 @@ function Wizard({ demo }: { demo: ReturnType<typeof createDemo> }) {
           {current === "base" && <BaseStep {...stepProps} />}
           {current === "inserts" && <ReconcileStep {...stepProps} which="inserts" />}
           {current === "parallels" && <ReconcileStep {...stepProps} which="parallels" />}
-          {current === "variants" && <VariantsStep {...stepProps} store={store} />}
           {current === "group" && <GroupStep {...stepProps} />}
           {current === "attributes" && <AttributesStep {...stepProps} />}
           {current === "build" && <BuildStep {...stepProps} store={store} />}

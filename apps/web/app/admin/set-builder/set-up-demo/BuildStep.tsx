@@ -15,7 +15,7 @@ import type { RowDisplay, SetUp } from "./state";
 import type { StepProps } from "./step-types";
 
 /**
- * Step 9: the build, and everything that needs the admin, in one ledger. One
+ * Step 8: the build, and everything that needs the admin, in one ledger. One
  * line per insert or parallel, at most one action at the line's end:
  *
  *   Match Cards   opens the real Match Cards dialog; confirming sends the row

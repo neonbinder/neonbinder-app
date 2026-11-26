@@ -16,9 +16,10 @@ describe("step order", () => {
   it("steps over a skipped step in both directions", () => {
     const skipped = { inserts: "Not in this set", group: "Not in this set" };
     expect(nextStepKey("base", skipped)).toBe("parallels");
-    expect(nextStepKey("variants", skipped)).toBe("attributes");
+    expect(nextStepKey("parallels", {})).toBe("group");
+    expect(nextStepKey("parallels", { group: "Not in this set" })).toBe("attributes");
     expect(previousStepKey("parallels", skipped)).toBe("base");
-    expect(previousStepKey("attributes", skipped)).toBe("variants");
+    expect(previousStepKey("attributes", skipped)).toBe("parallels");
   });
 
   it("ends at Build and starts at Checklist", () => {
@@ -30,7 +31,6 @@ describe("step order", () => {
       "base",
       "inserts",
       "parallels",
-      "variants",
       "group",
       "attributes",
       "build",
