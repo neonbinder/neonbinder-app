@@ -28,3 +28,4 @@
 - [Change picker and stand-in source](change-picker-and-stand-in-source-checks.md) — Change must show current pick; empty-sibling pick; 'base set' copy with no Base; tidy hold before Build
 - [Career-gap swap pill checks](career-gap-swap-pill-checks.md) — look-alike chips, two-team card collapse, year notation, pill order, title filler churn
 - [Demo walk quirks](demo-walk-quirks.md) — /demo wizards lose state on URL/refresh; walk via in-page links; shared Chrome window resizes
+- [Wizard embedding of production dialogs](wizard-embedding-of-production-dialogs-checks.md) — dead Close, stale Syncing header, revisit dead-end, root exit, Continue after built
