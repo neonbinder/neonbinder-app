@@ -671,7 +671,8 @@ It works because test accounts are on System, so the app follows the OS.
   color-contrast: ...` or `(dark) ...`. The attachment holds `modesChecked`
   and one result per mode.
 - **"Painted" is proven by `support/theme.ts` `paintsLook`** (the page colour
-  behind the header banner), not by the `<html data-theme>` attribute: that
+  behind the header banner; when that banner is see-through, as on the
+  full-page Set Up wizard, its own heading's ink colour instead), not by the `<html data-theme>` attribute: that
   needs no exception to hard rule 2, it is what the user sees, and it is
   right on the pages that scope their own mode inside the root (the public
   profile and sale pages are a dark design of their own), where the attribute

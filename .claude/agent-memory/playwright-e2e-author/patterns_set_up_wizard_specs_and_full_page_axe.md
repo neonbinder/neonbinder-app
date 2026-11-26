@@ -1,6 +1,6 @@
 ---
 name: patterns_set_up_wizard_specs_and_full_page_axe
-description: NEO-681 Set Up wizard spec handles (door, footer, steps, ledger) on a hand-made set; expectAccessible cannot read the mode on a full-page route whose only banner is transparent
+description: NEO-681 Set Up wizard spec handles (door, footer, steps, ledger, drill-path return) on a hand-made set; how paintsLook reads a full-page route whose only banner is transparent
 metadata:
   type: pattern
 ---
@@ -24,11 +24,16 @@ carry ", not done"/", done"/", skipped" with a space before the comma; on a phon
 button "<Step> · N of 9". Production Set Builder auto-opens dialog "Select Base Set" when you click
 an unmapped Base that has a checklist section: Cancel it before deleting cards.
 
-**Axe gap:** `expectAccessible` reads the mode from the first `banner`'s background. The wizard
-route is full page (no app header); its only banner is WizardChrome's transparent `<header>`, so
-the helper throws "painted neither light nor dark". A trial fallback in `paintsLook` (Promise.any
-of banner background OR first heading's ink colour) made every screen check in both modes. Prove
-a candidate harness fix with `plant --expect UNMATCHABLE` (STAYED GREEN = passes with it).
+**Return path:** Done and "Back to the Set Builder" open the set's own drill path
+(`/admin/set-builder?sport=…&set=…`): assert `toHaveURL(/\/admin\/set-builder\?.*set=/)` and the
+Base option directly; no second `drillToCustom`.
+
+**Transparent banner (axe):** `paintsLook` reads the banner background; when that banner computes
+`rgba(0, 0, 0, 0)` (WizardChrome on the full-page wizard) it falls back to the banner's OWN heading
+ink, never the page's first heading. A painted banner is judged by its colour alone. Planting the
+title ink to a tone matching neither mode goes red ("painted neither"); pinning it to dark ink
+stays green with an `axe-single-mode` "pinned dark" note (pinned = coverage note by contract).
+Read annotations from the run's `e2e.json` (`results[].annotations`).
 
 **Sibling edits during a plant:** a builder editing a planted file mid-run makes the restore fail
 (exit 4). Diff the manifest's pre-plant bytes against the file, revert only your planted lines,

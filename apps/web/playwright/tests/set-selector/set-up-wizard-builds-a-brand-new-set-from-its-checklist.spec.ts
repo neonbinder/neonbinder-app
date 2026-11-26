@@ -6,9 +6,9 @@
 // preselected as the Base), the two Reconcile steps and Group Parallels skipped (the set has no
 // Insert or Parallel type), Inserts and parallels (the review: Base reads its section and its
 // count), Attributes, then "Build it". The Build step's ledger runs the Base's build in this tab
-// and reaches "Built 1 of 1 · Base: Built 2 cards"; Done returns to the Set Builder, where the two
-// cards are on the Base and the set's row has no door any more (a run whose every job is built has
-// nothing to continue, and the set is no longer new).
+// and reaches "Built 1 of 1 · Base: Built 2 cards"; Done returns to the Set Builder opened on the
+// set's own row (its drill path), where the two cards are on the Base and the row has no door any
+// more (a run whose every job is built has nothing to continue, and the set is no longer new).
 //
 // R2: each step is proved by its own heading as it opens (the shell focuses it, so Enter from there
 // is the keyboard path), each held Next by its accessible state before the press, the skipped steps
@@ -152,9 +152,11 @@ test(
     await expectAccessible(page, { label: "Set Up wizard: Build, built" });
     await next("Done").click();
 
-    // ══ BACK IN THE SET BUILDER: the cards are on the Base, and a finished run has no door ══
+    // ══ BACK IN THE SET BUILDER, ON THE SET'S OWN ROW: the cards are on the Base, and a finished run
+    // has no door ══
     await expect(setBuilderReady(page)).toBeVisible();
-    await drillToCustom(page, target);
+    // Done opens the set's drill path, not the Set Builder's root: the set's Base is listed with no drill.
+    await expect(page).toHaveURL(/\/admin\/set-builder\?.*set=/);
     await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
     // Every job built: nothing to continue, and the set is no longer new.
     await expect(page.getByRole("link", { name: "Continue set up", exact: true })).toHaveCount(0);

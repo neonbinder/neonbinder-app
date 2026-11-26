@@ -50,19 +50,49 @@ export async function pageHasBanner(page: Page): Promise<boolean> {
  *
  * Painted colour, not the root attribute, is the proof, so a page scoped to
  * one mode inside a root that flipped (the public profile) reads as pinned,
- * which is what the user sees.
+ * which is what the user sees. The proof is the banner's background; a
+ * see-through banner (a full-page screen such as Set Up) is read by its own
+ * heading's ink instead (`transparentBannerInksLook`).
  */
 export async function paintsLook(page: Page, look: Look, timeout = 7_000): Promise<boolean> {
+  const banner = page.getByRole("banner", { includeHidden: true }).first();
   try {
-    await expect(page.getByRole("banner", { includeHidden: true }).first()).toHaveCSS(
-      "background-color",
-      LOOKS[look].page,
-      { timeout },
-    );
+    await Promise.any([
+      // The usual proof: the banner sits on the page colour.
+      expect(banner).toHaveCSS("background-color", LOOKS[look].page, { timeout }),
+      // A full-page screen whose banner paints no colour of its own (the Set
+      // Up wizard's header is see-through over a page that is the
+      // surface colour) proves the mode by its own title's ink instead.
+      transparentBannerInksLook(banner, look, timeout),
+    ]);
     return true;
   } catch {
     return false;
   }
+}
+
+/** The colour a box with no background of its own computes to. */
+const TRANSPARENT = "rgba(0, 0, 0, 0)";
+
+/**
+ * The fallback for a see-through banner, kept narrow so it cannot pass a page
+ * that failed to switch:
+ *   - it applies ONLY while the banner is transparent. A banner that paints a
+ *     colour is judged by that colour alone (the first branch above), so a
+ *     painted banner stuck in the other mode can never be rescued here;
+ *   - the heading is the banner's own, not the first heading anywhere, so an
+ *     ink-coloured heading in some card that happens to match cannot answer;
+ *   - the two `ink` values differ (near-white against near-black), and a page
+ *     that stayed in the other mode keeps the other ink, so it fails and the
+ *     caller reports "painted neither" or a pinned page, as before;
+ *   - a banner with no heading, or a heading in some other colour (neon, a
+ *     muted tone), never matches either mode: a loud failure, never a pass.
+ */
+async function transparentBannerInksLook(banner: Locator, look: Look, timeout: number): Promise<void> {
+  await expect(banner).toHaveCSS("background-color", TRANSPARENT, { timeout });
+  await expect(banner.getByRole("heading", { includeHidden: true }).first()).toHaveCSS("color", LOOKS[look].ink, {
+    timeout,
+  });
 }
 
 /**

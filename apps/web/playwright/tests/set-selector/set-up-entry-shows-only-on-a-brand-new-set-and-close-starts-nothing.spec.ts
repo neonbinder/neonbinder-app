@@ -1,7 +1,8 @@
 // NEO-681 (R1): the Set Builder's door to the Set Up wizard, on a set's own row, says what the set
 // needs. "Set up this set" shows once the set has its one Base and no cards; it opens the wizard on
 // its first step (no Back, Next held until the set has a checklist), and the wizard's "Back to the
-// Set Builder" returns having started nothing (the door still reads "Set up this set"). The moment
+// Set Builder" returns to the set's own row having started nothing (the door still reads "Set up
+// this set"). The moment
 // the set gains a card (added in another tab) the door is gone from the row, live, and it comes back
 // when the card goes. Once a run has begun (the wizard's Fetch step, reached from its step list,
 // starts it), the door reads "Continue set up".
@@ -71,7 +72,11 @@ test(
     // ══ 4. BACK TO THE SET BUILDER STARTS NOTHING ══
     await backToBuilder.click();
     await expect(setBuilderReady(page)).toBeVisible();
-    await expect(page).toHaveURL(/\/admin\/set-builder(\?|$)/);
+    // It opens the set's own drill path, not the Set Builder's root: the set's row, its door unchanged.
+    await expect(page).toHaveURL(/\/admin\/set-builder\?.*set=/);
+    await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
+    await expect(setUp).toBeVisible();
+    await expect(continueSetUp).toHaveCount(0);
     // Browser Back steps through the URL: the wizard, then the set's row, its door unchanged.
     await page.goBack();
     await expect(checklistHeading).toBeVisible();
@@ -117,7 +122,7 @@ test(
     await expect(page.getByRole("paragraph").filter({ hasText: /^Nothing to fetch$/ })).toBeVisible();
     await backToBuilder.click();
     await expect(setBuilderReady(page)).toBeVisible();
-    await drillToCustom(page, target);
+    await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
     await expect(continueSetUp).toBeVisible();
     await expect(setUp).toHaveCount(0);
   },
