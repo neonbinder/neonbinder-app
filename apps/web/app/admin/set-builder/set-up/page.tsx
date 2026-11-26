@@ -140,7 +140,7 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
       embedded={EMBEDDED}
       topBar={
         <Link
-          to="/admin/set-builder"
+          to={facts.builderPath}
           className="rounded-md px-2.5 py-1 text-sm font-medium text-neon-blue-text underline decoration-dotted underline-offset-2 hover:decoration-solid focus-outline"
         >
           Back to the Set Builder

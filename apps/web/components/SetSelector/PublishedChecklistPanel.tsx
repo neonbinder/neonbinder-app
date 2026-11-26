@@ -205,8 +205,14 @@ export default function PublishedChecklistPanel({
   setYear,
   onStatus,
   readers,
+  embedded,
 }: {
   setId: Id<"selectorOptions">;
+  /**
+   * NEO-681 — shown in the Set Up wizard, where nothing syncs: the empty hint
+   * drops "Nothing changes until you sync." Default off.
+   */
+  embedded?: boolean;
   /** The set's own name, for the remove confirm. */
   setName: string;
   /** The set's year, so a "2026 …" title line is read as a title, not a card. */
@@ -341,8 +347,9 @@ export default function PublishedChecklistPanel({
         </div>
       ) : (
         <p className="text-xs text-ink-3">
-          Got the official checklist? Upload it once and every insert and parallel sync in this
-          set reads it. Nothing changes until you sync.
+          {embedded
+            ? "Got the official checklist? Upload it once. Every insert and parallel in this set reads it."
+            : "Got the official checklist? Upload it once and every insert and parallel sync in this set reads it. Nothing changes until you sync."}
         </p>
       )}
 

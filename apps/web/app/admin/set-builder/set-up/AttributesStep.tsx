@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { ConvexError } from "convex/values";
 import AttributesGrid from "@/components/SetUp/AttributesGrid";
 import { StepFooter } from "@/components/SetUp/footer-host";
-import { useStartBuild } from "@/components/SetUp/setUpApi";
+import { useSetUpJobStatuses, useStartBuild } from "@/components/SetUp/setUpApi";
 import type { SetUpStepProps } from "./step-types";
 
 /**
@@ -17,6 +17,9 @@ const COULDNT_START_TEXT = "The build didn't start. Press Build it to try again.
 
 export default function AttributesStep({ setId, facts, go }: SetUpStepProps) {
   const start = useStartBuild(setId);
+  const jobs = useSetUpJobStatuses(setId);
+  // A finished build: Build it would only show the ledger, so the footer says Next.
+  const buildDone = jobs !== undefined && jobs.length > 0 && jobs.every((job) => job.status === "built");
   const [editing, setEditing] = useState(false);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -48,8 +51,8 @@ export default function AttributesStep({ setId, facts, go }: SetUpStepProps) {
         onEditingChange={setEditing}
       />
       <StepFooter
-        nextLabel="Build it"
-        onNext={() => void buildIt()}
+        nextLabel={buildDone ? "Next" : "Build it"}
+        onNext={buildDone ? go.next : () => void buildIt()}
         held={editing || starting}
         reason={editing ? "Close the attributes first." : "Starting the build…"}
       >

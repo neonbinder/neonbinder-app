@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import ReconcileStep from "./ReconcileStep";
 
-const hoisted = vi.hoisted(() => ({ saveOk: true, callsDone: true }));
+const hoisted = vi.hoisted(() => ({ saveOk: true, callsDone: true, hang: false }));
 
 vi.mock("@/components/SetUp/footer-host", () => ({
   StepFooter: ({
@@ -18,11 +18,15 @@ vi.mock("@/components/SetUp/footer-host", () => ({
     onNext,
     onBack,
     fallback,
+    held,
+    reason,
   }: {
     nextLabel: string;
     onNext: () => void;
     onBack?: () => void;
     fallback?: boolean;
+    held?: boolean;
+    reason?: string;
   }) =>
     fallback ? null : (
       <footer>
@@ -31,6 +35,7 @@ vi.mock("@/components/SetUp/footer-host", () => ({
             Back
           </button>
         )}
+        {held && reason && <p>{reason}</p>}
         <button type="button" onClick={onNext}>
           {nextLabel}
         </button>
@@ -56,6 +61,7 @@ vi.mock("@/components/SetSelector/VariantForm", () => ({
     const [busy, setBusy] = useState(false);
     const confirm = async () => {
       setBusy(true);
+      if (hoisted.hang) await new Promise(() => {});
       await Promise.resolve();
       if (hoisted.saveOk) {
         setOpen(false);
@@ -93,6 +99,7 @@ async function settle() {
 beforeEach(() => {
   hoisted.saveOk = true;
   hoisted.callsDone = true;
+  hoisted.hang = false;
   go.next.mockClear();
   go.back.mockClear();
 });
@@ -135,5 +142,14 @@ describe("Reconcile step advance", () => {
     renderStep();
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(go.back).toHaveBeenCalledTimes(1);
+  });
+
+  it("says Saving… while a save runs, not that there is nothing to save", async () => {
+    hoisted.hang = true;
+    renderStep();
+    expect(screen.queryByText("Nothing to save yet.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("Saving…")).toBeTruthy();
+    expect(screen.queryByText("Nothing to save yet.")).toBeNull();
   });
 });

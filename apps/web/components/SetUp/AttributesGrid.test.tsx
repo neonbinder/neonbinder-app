@@ -63,7 +63,9 @@ vi.mock("convex/react", async () => {
 
 vi.mock("@/components/SetSelector/SetAttributesPanel", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/components/SetSelector/SetAttributesPanel")>()),
-  default: ({ selectorOptionId }: { selectorOptionId: string }) => <div>Panel for {selectorOptionId}</div>,
+  default: ({ selectorOptionId, embedded }: { selectorOptionId: string; embedded?: boolean }) => (
+    <div data-embedded={embedded ? "true" : undefined}>Panel for {selectorOptionId}</div>
+  ),
 }));
 
 function renderGrid(props: Partial<React.ComponentProps<typeof AttributesGrid>> = {}) {
@@ -113,6 +115,13 @@ describe("Attributes grid", () => {
     ]);
   });
 
+  it("shows what the whole set's cards read in the 'Set name in titles' cell, not a blank", () => {
+    renderGrid();
+    const input = screen.getByRole("textbox", { name: "Set name in titles for the whole set" }) as HTMLInputElement;
+    expect(input.value).toBe("");
+    expect(input.placeholder).toContain("Chrome");
+  });
+
   it("offers the Parallel titles switch on an insert with a parallel, and saves it", () => {
     renderGrid();
     const toggle = screen.getByRole("button", { name: "Parallel titles skip Rookies" });
@@ -147,6 +156,8 @@ describe("Attributes grid", () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit attributes for Rookies" }));
     const drawer = screen.getByRole("dialog", { name: "Attributes for Rookies" });
     expect(within(drawer).getByText("Panel for i1")).toBeTruthy();
+    // The drawer's × closes it: the panel does not draw its own Hide attributes.
+    expect(within(drawer).getByText("Panel for i1").getAttribute("data-embedded")).toBe("true");
     expect(onEditingChange).toHaveBeenLastCalledWith(true);
     fireEvent.click(screen.getByRole("button", { name: "Close attributes" }));
     expect(screen.queryByRole("dialog")).toBeNull();

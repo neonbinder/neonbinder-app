@@ -35,7 +35,7 @@ import type { SetUpStepProps } from "./step-types";
 const NOTHING_BUILDING_TEXT = "Nothing is building yet. Press Build it to start.";
 const COULDNT_START_TEXT = "The build didn't start. Press Build it to try again.";
 
-export default function BuildStep({ setId }: SetUpStepProps) {
+export default function BuildStep({ setId, facts }: SetUpStepProps) {
   const navigate = useNavigate();
   const jobs = useSetUpJobStatuses(setId);
   const runner = useSetUpRunner(setId, { enabled: (jobs?.length ?? 0) > 0 });
@@ -192,7 +192,7 @@ export default function BuildStep({ setId }: SetUpStepProps) {
 
       <StepFooter
         nextLabel={noRun ? "Build it" : "Done"}
-        onNext={noRun ? () => void buildIt() : () => navigate("/admin/set-builder")}
+        onNext={noRun ? () => void buildIt() : () => navigate(facts.builderPath)}
         held={noRun ? starting : !summary.finished}
         reason={
           noRun

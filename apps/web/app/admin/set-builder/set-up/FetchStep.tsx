@@ -1,4 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { SITE_TO_SIDE, CHECKLIST_SITES } from "@/convex/lib/marketplacePause";
+import { attachedSidesOf } from "@/convex/marketplaceResolvability";
+import type { PlatformSide } from "@/convex/platformSlots";
 import NeonButton from "@/components/modules/NeonButton";
 import FetchLedger, {
   cardsText,
@@ -47,6 +52,17 @@ function sideText(status: FetchLedgerStatus, line: FetchLine): string {
 export default function FetchStep({ setId, facts, go }: SetUpStepProps) {
   const status = useFetchStatus(setId);
   const { fetchOptions, fetchLine } = useFetchActions(setId);
+  // The Base's own ancestor chain says which marketplaces the set is linked to.
+  const baseChain = useQuery(api.selectorOptions.getAncestorChain, facts.base ? { id: facts.base._id } : "skip");
+  const pausedSites = useQuery(api.marketplacePause.getPausedPlatforms, {});
+  const pausedSides = useMemo(() => {
+    const out = new Set<PlatformSide>();
+    for (const site of CHECKLIST_SITES) {
+      const side = SITE_TO_SIDE[site];
+      if (side !== undefined && Array.isArray(pausedSites) && pausedSites.includes(site)) out.add(side);
+    }
+    return out;
+  }, [pausedSites]);
 
   // The marketplaces' lists are asked for the moment the admin gets here, once.
   const [listsState, setListsState] = useState<"running" | "done" | "failed">("running");
@@ -128,11 +144,19 @@ export default function FetchStep({ setId, facts, go }: SetUpStepProps) {
   const running = listsState === "running" || states.some((s) => s === "waiting" || s === "fetching");
   const done = states.filter((s) => s === "fetched").length;
 
-  // The Base's request is known only after Map Base, which fetches it.
+  // The Base's request is known only after Map Base, which fetches it. A side
+  // that is paused, or that the set has no link on, says so instead of waiting.
   const baseHasLine = !!facts.base && checklistLines.some((line) => line.variantTypeId === facts.base?._id);
   if (facts.base && !facts.baseMapped && !baseHasLine) {
-    const pending: FetchLedgerCell = { status: "waiting", text: "After Map Base" };
-    ledger.unshift({ key: "base-after-map", name: "Base", bsc: pending, sl: pending });
+    const pendingSide = (side: PlatformSide): FetchLedgerCell => {
+      if (pausedSides.has(side)) return { status: "skipped", text: "Paused" };
+      // Until the chain answers, nothing is known: the line waits like the others.
+      if (baseChain !== undefined && !attachedSidesOf(baseChain).includes(side)) {
+        return { status: "skipped", text: "No link" };
+      }
+      return { status: "waiting", text: "After Map Base" };
+    };
+    ledger.unshift({ key: "base-after-map", name: "Base", bsc: pendingSide("bsc"), sl: pendingSide("sportlots") });
   }
 
   const heading =

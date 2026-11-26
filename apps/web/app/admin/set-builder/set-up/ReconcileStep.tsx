@@ -74,7 +74,7 @@ function ReconcileBody({
                 actions.confirm();
               }}
               held={!actions.canConfirm || actions.busy}
-              reason="Nothing to save yet."
+              reason={actions.busy ? "Saving…" : "Nothing to save yet."}
               onBack={() => {
                 intent.current = "back";
                 actions.cancel();

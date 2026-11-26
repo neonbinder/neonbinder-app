@@ -22,6 +22,7 @@ export default function ChecklistStep({ setId, facts, go }: SetUpStepProps) {
         setName={facts.setName}
         setYear={facts.year}
         onStatus={setStatus}
+        embedded
       />
       <p role="status" className="min-h-5 text-sm text-ink-2">
         {status}

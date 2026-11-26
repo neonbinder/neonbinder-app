@@ -126,6 +126,19 @@ beforeEach(() => {
   mockRemove.mockReset().mockResolvedValue({ removed: true });
 });
 
+describe("empty hint", () => {
+  it("says a sync reads the checklist, and that nothing changes until one", () => {
+    renderPanel();
+    expect(screen.getByText(/every insert and parallel sync in this\s+set reads it\. Nothing changes until you sync\./)).toBeTruthy();
+  });
+
+  it("in the wizard, where nothing syncs, says every insert and parallel reads it", () => {
+    renderPanel({ embedded: true });
+    expect(screen.getByText("Got the official checklist? Upload it once. Every insert and parallel in this set reads it.")).toBeTruthy();
+    expect(screen.queryByText(/until you sync/)).toBeNull();
+  });
+});
+
 afterEach(() => {
   vi.restoreAllMocks();
 });

@@ -91,8 +91,8 @@ export function useFetchStatus(setId: SetId): FetchStatusView | undefined {
 }
 
 /** The build jobs of the set's run, in the server's order. Undefined while loading. */
-export function useSetUpJobStatuses(setId: SetId): SetUpJobView[] | undefined {
-  return useQuery(api.setUp.jobs, { setId });
+export function useSetUpJobStatuses(setId: SetId | undefined): SetUpJobView[] | undefined {
+  return useQuery(api.setUp.jobs, setId ? { setId } : "skip");
 }
 
 export interface FetchActions {

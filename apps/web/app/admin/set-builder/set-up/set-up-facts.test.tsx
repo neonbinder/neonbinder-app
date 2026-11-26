@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SetRow } from "./set-up-facts";
-import { baseIsMapped } from "./set-up-facts";
+import { baseIsMapped, setBuilderPath } from "./set-up-facts";
 
 function base(platformData?: Record<string, Record<string, string>>): SetRow {
   return { platformData } as unknown as SetRow;
@@ -40,5 +40,27 @@ describe("baseIsMapped (Jason, 2026-11-26)", () => {
   it("is not mapped without a Base, or while the paused list is loading", () => {
     expect(baseIsMapped(undefined, [])).toBe(false);
     expect(baseIsMapped(base({ ...BSC, ...SL }), undefined)).toBe(false);
+  });
+});
+
+describe("setBuilderPath", () => {
+  const chain = [
+    { level: "sport", _id: "sp1" },
+    { level: "year", _id: "yr1" },
+    { level: "manufacturer", _id: "mf1" },
+    { level: "setName", _id: "set1" },
+  ];
+
+  it("is the Set Builder's own drill path for the set: sport, year, brand, set", () => {
+    expect(setBuilderPath(chain)).toBe("/admin/set-builder?sport=sp1&year=yr1&brand=mf1&set=set1");
+  });
+
+  it("stops at the first level the chain lacks", () => {
+    expect(setBuilderPath([chain[0], chain[1], chain[3]])).toBe("/admin/set-builder?sport=sp1&year=yr1");
+  });
+
+  it("is the bare Set Builder until the chain answers", () => {
+    expect(setBuilderPath(undefined)).toBe("/admin/set-builder");
+    expect(setBuilderPath([])).toBe("/admin/set-builder");
   });
 });

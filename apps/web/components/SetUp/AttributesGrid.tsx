@@ -7,6 +7,7 @@ import { Input } from "@/components/primitives/Input";
 import SetAttributesPanel, {
   parallelSampleTitleFor,
   parallelTitlesSkipText,
+  setNameInTitlesFor,
 } from "@/components/SetSelector/SetAttributesPanel";
 import { EXPECTED_FEATURES, type ExpectedFeature } from "@/convex/features/expectedFeatures";
 import { AUTOGRAPH_CHOICE_LABEL, AUTOGRAPH_FORMATS, type AutographFormat } from "@/components/SetSelector/autograph-format";
@@ -100,7 +101,10 @@ interface GridRow {
   insertRole?: boolean;
   /** An insert's parallels, in their own order. */
   parallels: readonly Row[];
-  /** Root first, ending at this row; only an insert row's chain is read (the sample title). */
+  /**
+   * Root first, ending at this row. An insert row's chain feeds the parallel sample title; the
+   * set's, the Base's and an insert's feed the "Set name in titles" placeholder.
+   */
   chain?: ChainRow[];
 }
 
@@ -119,11 +123,14 @@ function TextCell({
   value,
   label,
   placeholder,
+  wide,
   onSave,
 }: {
   value: string;
   label: string;
   placeholder?: string;
+  /** Room for a whole title description (the "Set name in titles" cell), not the 6rem of a short value. */
+  wide?: boolean;
   onSave: (next: string) => void;
 }) {
   // `null` while the cell is untouched, so it follows the stored value.
@@ -148,7 +155,7 @@ function TextCell({
           commit();
         }
       }}
-      className="w-full min-w-[6rem] px-2 py-1 text-sm"
+      className={`w-full px-2 py-1 text-sm ${wide ? "min-w-[20rem]" : "min-w-[6rem]"}`}
     />
   );
 }
@@ -186,6 +193,9 @@ const Cell = memo(function Cell({ row, col, actions }: { row: GridRow; col: Colu
           <TextCell
             value={o.metadata?.listingShortName ?? ""}
             label={`Set name in titles for ${name}`}
+            // What this row's cards read without one (the drawer's placeholder), so the cell is not blank.
+            placeholder={row.chain ? setNameInTitlesFor(o, row.chain, features) : undefined}
+            wide
             onSave={(v) => run("Set name in titles", () => actions.setShortName({ id: o._id, listingShortName: v }))}
           />
         );
@@ -338,8 +348,8 @@ export default function AttributesGrid({
 
   const rows = useMemo<GridRow[]>(() => {
     if (!ready || !set) return [];
-    const out: GridRow[] = [{ option: set, depth: 0, isSet: true, parallels: NO_ROWS }];
-    if (base) out.push({ option: base, depth: 0, parallels: NO_ROWS });
+    const out: GridRow[] = [{ option: set, depth: 0, isSet: true, parallels: NO_ROWS, chain: setChain }];
+    if (base) out.push({ option: base, depth: 0, parallels: NO_ROWS, chain: [...(setChain ?? []), base] });
     for (const option of baseParallels ?? []) out.push({ option, depth: 1, parallels: NO_ROWS });
     for (const { insert, parallels } of insertTree ?? []) {
       // The insert's chain, root first: the set's own, the Insert variant type, the insert.
@@ -369,11 +379,15 @@ export default function AttributesGrid({
           <caption className="sr-only">Attributes for the set, each insert and each parallel. A change saves as you make it.</caption>
           <thead className="text-xs text-ink-3">
             <tr>
-              <th scope="col" className="sticky left-0 z-10 w-36 border-b border-rule bg-raised-deep px-3 py-2 font-medium sm:w-56">
+              <th scope="col" className="sticky left-0 z-10 w-36 min-w-36 border-b border-rule bg-raised-deep px-3 py-2 font-medium sm:w-56 sm:min-w-56">
                 Name
               </th>
               {COLUMNS.map((col) => (
-                <th key={headerOf(col)} scope="col" className="border-b border-rule px-2 py-2 align-bottom font-medium">
+                <th
+                  key={headerOf(col)}
+                  scope="col"
+                  className="min-w-28 border-b border-rule px-2 py-2 align-bottom font-medium wrap-break-word"
+                >
                   {headerOf(col)}
                 </th>
               ))}
@@ -414,7 +428,7 @@ export default function AttributesGrid({
 
       {editing && (
         <Drawer title={`Attributes for ${editingName}`} onClose={() => setEditing(null)} openerRef={openerRef}>
-          <SetAttributesPanel selectorOptionId={editing} />
+          <SetAttributesPanel selectorOptionId={editing} embedded />
         </Drawer>
       )}
     </>

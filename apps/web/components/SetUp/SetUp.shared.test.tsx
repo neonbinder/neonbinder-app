@@ -88,6 +88,13 @@ describe("Fetch ledger", () => {
     expect(lines[1].sl?.onRetry).toHaveBeenCalledTimes(1);
   });
 
+  it("draws its sleeve strip for several lines, never for a lone one", () => {
+    const { container, rerender } = render(<FetchLedger heading="Fetching 1 of 3" lines={lines} />);
+    expect(container.querySelectorAll("[title]")).toHaveLength(3);
+    rerender(<FetchLedger heading="Nothing to fetch" lines={lines.slice(0, 1)} />);
+    expect(container.querySelectorAll("[title]")).toHaveLength(0);
+  });
+
   it("counts a row done only when none of its sides is waiting, fetching or failed", () => {
     expect(fetchedLineCount(lines)).toBe(1);
     expect(fetchedLineCount([{ key: "x", name: "X", bsc: { status: "skipped", text: "Skipped" } }])).toBe(1);

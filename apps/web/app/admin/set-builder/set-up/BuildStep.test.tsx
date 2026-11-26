@@ -103,7 +103,12 @@ vi.mock("@/components/SetUp/footer-host", () => ({
   ),
 }));
 
-const props = { setId: "set1" as Id<"selectorOptions">, facts: {} as never, go: {} as never };
+const BUILDER_PATH = "/admin/set-builder?sport=s1&year=y1&brand=b1&set=set1";
+const props = {
+  setId: "set1" as Id<"selectorOptions">,
+  facts: { builderPath: BUILDER_PATH } as never,
+  go: {} as never,
+};
 
 function Where() {
   const location = useLocation();
@@ -224,11 +229,11 @@ describe("Build step", () => {
     expect(screen.getByText("Still building.")).toBeTruthy();
   });
 
-  it("Done leaves for the Set Builder once everything is built", () => {
+  it("Done leaves for the Set Builder, on the set's own drill path, once everything is built", () => {
     hoisted.jobs = [ROOKIES];
     renderStep();
     fireEvent.click(screen.getByRole("button", { name: "Done" }));
-    expect(screen.getByLabelText("where").textContent).toBe("/admin/set-builder");
+    expect(screen.getByLabelText("where").textContent).toBe(BUILDER_PATH);
   });
 
   it("offers Build it when no run has started, and shows the server's own refusal", async () => {

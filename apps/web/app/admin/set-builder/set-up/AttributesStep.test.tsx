@@ -13,9 +13,13 @@ const hoisted = vi.hoisted(() => ({
   start: vi.fn(async () => undefined),
   gridProps: [] as Array<Record<string, unknown>>,
   setEditing: undefined as undefined | ((editing: boolean) => void),
+  jobs: undefined as undefined | Array<{ status: string }>,
 }));
 
-vi.mock("@/components/SetUp/setUpApi", () => ({ useStartBuild: () => hoisted.start }));
+vi.mock("@/components/SetUp/setUpApi", () => ({
+  useStartBuild: () => hoisted.start,
+  useSetUpJobStatuses: () => hoisted.jobs,
+}));
 
 vi.mock("@/components/SetUp/AttributesGrid", () => ({
   default: (props: { onEditingChange: (editing: boolean) => void }) => {
@@ -61,6 +65,7 @@ beforeEach(() => {
   hoisted.start.mockReset();
   hoisted.start.mockResolvedValue(undefined);
   hoisted.gridProps = [];
+  hoisted.jobs = [];
   go.next.mockClear();
 });
 
@@ -99,5 +104,20 @@ describe("Attributes step", () => {
     expect(await screen.findByText("Close the attributes first.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Build it" }));
     expect(hoisted.start).not.toHaveBeenCalled();
+  });
+
+  it("reads Next, and only goes on, once the build has finished", () => {
+    hoisted.jobs = [{ status: "built" }, { status: "built" }];
+    renderStep();
+    expect(screen.queryByRole("button", { name: "Build it" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    expect(go.next).toHaveBeenCalledTimes(1);
+    expect(hoisted.start).not.toHaveBeenCalled();
+  });
+
+  it("still reads Build it while any job is unbuilt", () => {
+    hoisted.jobs = [{ status: "built" }, { status: "building" }];
+    renderStep();
+    expect(screen.getByRole("button", { name: "Build it" })).toBeTruthy();
   });
 });

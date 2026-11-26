@@ -104,6 +104,14 @@ export function fetchSourceCount(result: {
   };
 }
 
+/**
+ * NEO-681 — the fetch carries a checklist whose sections are all linked to rows
+ * already: the saved sets and their links, with nothing left to place.
+ */
+function hasSavedChecklistLinks(result: { checklist?: { rowLinks: readonly unknown[] } }): boolean {
+  return (result.checklist?.rowLinks.length ?? 0) > 0;
+}
+
 // Stable, unique-to-this-error-mode string. Maestro flows assert on this
 // substring to verify the column surfaced (not silently swallowed) a
 // platform fetch failure.
@@ -214,6 +222,13 @@ export default function VariantForm({
   const variantKind = variantTypeKind(variantTypeRow);
   const checklistScope: ReconcileChecklist["scope"] =
     variantKind === "parallel" ? "base-child" : variantKind === "insert" ? "other" : "all";
+  // NEO-681 — inside the Set Up wizard (never in the Set Builder).
+  const embedded = presentation === "embedded";
+  // The checklist is why Reconcile opens: a section to place (NEO-496) or, in the wizard
+  // only, a revisit after saving, which shows the saved sets and their links to edit in place.
+  // The Set Builder's sync, with nothing left to place, stays as it was.
+  const checklistOpened = (result: Parameters<typeof fetchSourceCount>[0] & { checklist?: { rowLinks: readonly unknown[] } }) =>
+    fetchSourceCount(result).checklist || (embedded && hasSavedChecklistLinks(result));
   // Pluralized variantType label ("Insert" → "Inserts") for headings and
   // the reconciliation modal title. Falls back to "Variants" until the
   // ancestor chain resolves.
@@ -365,7 +380,6 @@ export default function VariantForm({
         return;
       }
 
-      const sourceCount = fetchSourceCount(result);
       if (result.bscOptions.length > 0 && result.slOptions.length > 0) {
         // Both platforms have data — show reconciliation modal
         setReconciliationData(result);
@@ -373,7 +387,7 @@ export default function VariantForm({
         // Not `result.message`: its warning suffix interpolates each adapter's
         // own error text. The modal is opening anyway, so there is nothing to say.
         setMessage(null);
-      } else if (sourceCount.checklist) {
+      } else if (checklistOpened(result)) {
         // NEO-496 — one marketplace plus the checklist is two sources, and a
         // checklist alone is one the operator must place by hand: Reconcile
         // opens on this fetch, the first auto-sync included, exactly as it
@@ -739,6 +753,9 @@ export default function VariantForm({
 
   return (
     <>
+      {/* NEO-681: in the wizard the Reconcile dialog is the step's own heading, so the
+          "Syncing" card steps aside once it is on screen. The Set Builder keeps it. */}
+      {!(embedded && showReconciliation) && (
       <div
         ref={panelRef}
         tabIndex={-1}
@@ -857,18 +874,22 @@ export default function VariantForm({
                 holds={storeHolds && !showReconciliation && !isError ? storeHolds : null}
               />
 
-              {!loading && !showReconciliation && (
+              {!loading && !showReconciliation && !(embedded && !isError) && (
                 <div className="flex gap-2">
                   {isError && <NeonButton onClick={doSync}>Retry</NeonButton>}
-                  <NeonButton variant="negative" onClick={onDone}>
-                    {isError ? "Cancel" : "Close"}
-                  </NeonButton>
+                  {/* NEO-681: the wizard's footer (Back, Next) is how a step is left. */}
+                  {!embedded && (
+                    <NeonButton variant="negative" onClick={onDone}>
+                      {isError ? "Cancel" : "Close"}
+                    </NeonButton>
+                  )}
                 </div>
               )}
             </>
           );
         })()}
       </div>
+      )}
 
       {showReconciliation &&
         reconciliationData &&
@@ -877,6 +898,9 @@ export default function VariantForm({
         <ReconciliationModal
           isOpen={showReconciliation}
           presentation={presentation}
+          // NEO-681 (Jason, 2026-11-26): the wizard's Reconcile parallels lists every
+          // pending checklist section, as if "Show all checklist sections" were ticked.
+          showAllChecklistInitially={embedded && variantKind === "parallel"}
           renderFooter={renderFooter}
           onClose={() => {
             setSaveError(null);
@@ -901,7 +925,7 @@ export default function VariantForm({
             // a two-sided reconcile is what the operator expects. NEO-496: a
             // dialog the checklist opened was never going to be a store.
             reconciliationData.twinIds &&
-            !fetchSourceCount(reconciliationData).checklist &&
+            !checklistOpened(reconciliationData) &&
             (reconciliationData.bscOptions.length === 0 ||
               reconciliationData.slOptions.length === 0)
               ? twinReconcileNotice(reconciliationData.twinIds)
@@ -909,7 +933,7 @@ export default function VariantForm({
           }
           showAllSlInitially={
             !!reconciliationData.twinIds &&
-            !fetchSourceCount(reconciliationData).checklist &&
+            !checklistOpened(reconciliationData) &&
             (reconciliationData.bscOptions.length === 0 ||
               reconciliationData.slOptions.length === 0)
           }

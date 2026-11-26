@@ -4,6 +4,7 @@ import type { Doc, Id } from "@/convex/_generated/dataModel";
 import { CHECKLIST_SITES, SITE_TO_SIDE } from "@/convex/lib/marketplacePause";
 import { slotIds, type PlatformSide } from "@/convex/platformSlots";
 import { variantTypeKind } from "@/convex/variantRole";
+import { DRILL_LEVELS, serializeDrillPath } from "@/components/SetSelector/useDrillUrlState";
 
 /**
  * NEO-681 — what every step of the real Set Up wizard needs to know about the
@@ -34,6 +35,23 @@ export interface SetUpFacts {
    * paused sides are ignored. False while the paused list is loading.
    */
   baseMapped: boolean;
+  /**
+   * The Set Builder opened on this set's own drill path
+   * (`/admin/set-builder?sport=…&year=…&brand=…&set=…`), the address the
+   * Set Builder itself writes; the bare Set Builder until the chain answers.
+   */
+  builderPath: string;
+}
+
+/** The Set Builder's address for a set: its drill path from the ancestor chain, root first. */
+export function setBuilderPath(chain: ReadonlyArray<{ level: string; _id: string }> | undefined): string {
+  const path: string[] = [];
+  for (const level of DRILL_LEVELS) {
+    const row = chain?.find((entry) => entry.level === level);
+    if (!row) break;
+    path.push(row._id);
+  }
+  return path.length === 0 ? "/admin/set-builder" : `/admin/set-builder?${serializeDrillPath(path).toString()}`;
 }
 
 /** "Set up 2026 Bowman Chrome": the year, unless the set's own name already opens with it. */
@@ -83,5 +101,6 @@ export function useSetUpFacts(setId: Id<"selectorOptions">): SetUpFacts {
     insertType: ofKind("insert"),
     parallelType: ofKind("parallel"),
     baseMapped: baseIsMapped(base, Array.isArray(paused) ? paused : undefined),
+    builderPath: setBuilderPath(chain),
   };
 }

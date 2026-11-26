@@ -50,6 +50,12 @@ export function ledgerLineKind(line: FetchLedgerLine): RunLineKind {
   return "built";
 }
 
+/** A sleeve's glyph: as the row's, except a row whose every side was skipped (paused, no link) fetched nothing. */
+function stripKind(line: FetchLedgerLine): RunLineKind {
+  const cells = SIDES.flatMap((side) => (line[side] ? [line[side]!.status] : []));
+  return cells.length > 0 && cells.every((status) => status === "skipped") ? "skipped" : ledgerLineKind(line);
+}
+
 export function fetchedLineCount(lines: readonly FetchLedgerLine[]): number {
   return lines.filter((line) => ledgerLineKind(line) === "built").length;
 }
@@ -83,7 +89,10 @@ export default function FetchLedger({
       <p id={headingId} className="font-semibold tabular-nums">
         {heading}
       </p>
-      <SleeveStrip items={lines.map((line) => ({ key: line.key, kind: ledgerLineKind(line), title: line.name }))} />
+      {/* One line's strip is a lone empty sleeve that reads like an unticked box; it is for progress across several. */}
+      {lines.length > 1 && (
+        <SleeveStrip items={lines.map((line) => ({ key: line.key, kind: stripKind(line), title: line.name }))} />
+      )}
       <ul aria-label="Fetch results" className="mt-3 space-y-1 text-xs">
         {lines.map((line) => (
           <li
@@ -98,7 +107,7 @@ export default function FetchLedger({
                 <span key={side} className="flex min-w-0 flex-wrap items-start gap-1.5">
                   <RunGlyph kind={KIND[cell.status]} />
                   <span className="min-w-0 break-words">
-                    <span className="text-notice-info-ink/80">{FETCH_SIDE_NAME[side]}</span>
+                    <span className="text-notice-info-ink">{FETCH_SIDE_NAME[side]}</span>
                     {": "}
                     {cell.text}
                   </span>

@@ -353,6 +353,12 @@ type ReconciliationModalProps = {
    */
   presentation?: DialogPresentation;
   /**
+   * NEO-681 (Jason, 2026-11-26) — open with "Show all checklist sections"
+   * already ticked, so a wizard step lists every pending section. Default off:
+   * the production dialog keeps its filter.
+   */
+  showAllChecklistInitially?: boolean;
+  /**
    * NEO-681 — a host that owns the buttons (a wizard's Back / Next) draws them
    * here, in place of this dialog's own Cancel and Save. The save error and
    * the title-clash status beside them stay. What confirm and cancel do is
@@ -1134,6 +1140,7 @@ function ReconciliationDialog({
   pausedSides = NO_SIDES,
   skippedSides = NO_SIDES,
   presentation = "modal",
+  showAllChecklistInitially = false,
   renderFooter,
   client,
 }: ReconciliationModalProps & { client: BaseMatchClient | null }) {
@@ -1616,7 +1623,7 @@ function ReconciliationDialog({
   // NEO-496 — the checklist column's "Show all": off, it lists the sections
   // this dialog's kind wants (the Base's runs for Parallels, the rest for
   // Inserts); on, every section not already linked.
-  const [showAllChecklist, setShowAllChecklist] = useState(false);
+  const [showAllChecklist, setShowAllChecklist] = useState<boolean>(showAllChecklistInitially);
   const sectionKindByKey = useMemo(
     () =>
       new Map(
