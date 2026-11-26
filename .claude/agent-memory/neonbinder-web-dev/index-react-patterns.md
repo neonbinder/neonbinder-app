@@ -37,3 +37,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Fake Convex client runs real components in a demo](fake-convex-client-runs-real-components-in-a-demo.md) — nested ConvexProvider, answers by function name, stable localQueryResult, async answers, iterative discovery
 - [Wizard footer: one slot, portal](wizard-footer-one-slot-portal.md) — shared Back/Next footer for steps hosting embedded dialogs via renderFooter; useWizardEnter rules
 - [Wizard footer claims: fallback yields to hosted](reference_wizard_footer_claims_fallback_yields_to_hosted.md) — StepFooter claim registry; onDone vs a press; optional api refs for mocked-api tests
+- [Runner engine: finished job is refused until jobs move](reference_runner_engine_marks_finished_jobs_refused_until_jobs_move.md) — stale queued snapshot re-claimed in a microtask loop (OOM); refused set cleared by onJobs or a hold release
