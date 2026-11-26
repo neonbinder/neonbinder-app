@@ -1,0 +1,59 @@
+/**
+ * NEO-681 — the Set Up wizard's nine steps, shared by the real wizard
+ * (`app/admin/set-builder/set-up`) and its logged-out demo (`set-up-demo`).
+ *
+ * Only the step the admin is looking at lives in the URL (`?step=`), so Back
+ * walks the steps one at a time and a refresh or a pasted link reopens the
+ * same one.
+ */
+
+export const STEPS = [
+  { key: "checklist", label: "Checklist" },
+  { key: "fetch", label: "Fetch from marketplaces" },
+  { key: "base", label: "Map Base" },
+  { key: "inserts", label: "Reconcile inserts" },
+  { key: "parallels", label: "Reconcile parallels" },
+  { key: "variants", label: "Inserts and parallels" },
+  { key: "group", label: "Group Parallels" },
+  { key: "attributes", label: "Attributes" },
+  { key: "build", label: "Build" },
+] as const;
+
+export type StepKey = (typeof STEPS)[number]["key"];
+
+export const STEP_KEYS: readonly StepKey[] = STEPS.map((s) => s.key);
+
+export function isStepKey(value: string | null): value is StepKey {
+  return value !== null && (STEP_KEYS as readonly string[]).includes(value);
+}
+
+export function stepLabel(key: StepKey): string {
+  return STEPS.find((s) => s.key === key)!.label;
+}
+
+/** The steps that are skipped over, each with what the rail says about it. */
+export type SkippedSteps = Partial<Record<StepKey, string>>;
+
+/** The next step Next goes to, past any skipped one; null at the end. */
+export function nextStepKey(key: StepKey, skipped: SkippedSteps): StepKey | null {
+  for (let i = STEP_KEYS.indexOf(key) + 1; i < STEP_KEYS.length; i += 1) {
+    if (!skipped[STEP_KEYS[i]]) return STEP_KEYS[i];
+  }
+  return null;
+}
+
+/** The step Back goes to, past any skipped one; null at the start. */
+export function previousStepKey(key: StepKey, skipped: SkippedSteps): StepKey | null {
+  for (let i = STEP_KEYS.indexOf(key) - 1; i >= 0; i -= 1) {
+    if (!skipped[STEP_KEYS[i]]) return STEP_KEYS[i];
+  }
+  return null;
+}
+
+/** How a step moves the wizard. */
+export interface StepGo {
+  /** Marks the step done and opens the next one. */
+  next: () => void;
+  back: () => void;
+  to: (step: StepKey) => void;
+}

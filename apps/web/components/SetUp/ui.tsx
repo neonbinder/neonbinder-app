@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Theme } from "@radix-ui/themes";
 import { XMarkIcon } from "@heroicons/react/24/outline";
 
-/** The small shared pieces of the Set Up demo: a toggle chip, a count word and the side drawer. */
+/** The small shared pieces of the Set Up wizard and its demo: a toggle chip, a count word and the side drawer. */
 
 /** A toggle chip: selected state is a pressed button, not a colour alone. */
 export function ChoiceChip({

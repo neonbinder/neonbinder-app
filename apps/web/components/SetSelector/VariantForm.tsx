@@ -3,6 +3,7 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { GenericId } from "convex/values";
 import NeonButton from "../modules/NeonButton";
+import type { DialogPresentation, RenderDialogFooter } from "../modules/DialogFrame";
 import { WaitingOnMarketplaceRun } from "../modules/WaitingOnMarketplace";
 import { mintWaitKey } from "@/lib/marketplace/wait-key";
 import { primarySlot, slotEntries, slotIds, slotLabel } from "../../convex/platformSlots";
@@ -118,9 +119,21 @@ const LINKED_TOGGLE_LABEL = "Show linked sets";
 export default function VariantForm({
   variantTypeId,
   onDone,
+  presentation,
+  renderFooter,
 }: {
   variantTypeId: GenericId<"selectorOptions">;
   onDone?: () => void;
+  /**
+   * NEO-681 — handed to the Reconcile dialog this form opens: `"embedded"`
+   * shows it inline in a wizard step. Default `"modal"`.
+   */
+  presentation?: DialogPresentation;
+  /**
+   * NEO-681 — handed to the Reconcile dialog: a host that owns the buttons
+   * (a wizard's Back / Next) draws them in place of the dialog's own.
+   */
+  renderFooter?: RenderDialogFooter;
 }) {
   const fetchRawOptions = useAction(api.setReconciliation.fetchRawOptions);
   const storeReconciledOptions = useMutation(api.setReconciliation.storeReconciledOptions);
@@ -863,6 +876,8 @@ export default function VariantForm({
         insertTree !== undefined && (
         <ReconciliationModal
           isOpen={showReconciliation}
+          presentation={presentation}
+          renderFooter={renderFooter}
           onClose={() => {
             setSaveError(null);
             setShowReconciliation(false);

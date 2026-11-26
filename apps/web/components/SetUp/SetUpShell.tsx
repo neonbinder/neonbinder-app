@@ -1,0 +1,221 @@
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
+import { CheckIcon, ChevronDownIcon, ClockIcon, MinusCircleIcon } from "@heroicons/react/24/outline";
+import WizardChrome from "@/components/SetSelector/WizardChrome";
+import { useWizardEnter } from "@/components/SetSelector/WizardFooter";
+import { FooterHostProvider } from "./footer-host";
+import {
+  STEPS,
+  STEP_KEYS,
+  isStepKey,
+  nextStepKey,
+  previousStepKey,
+  stepLabel,
+  type SkippedSteps,
+  type StepGo,
+  type StepKey,
+} from "./steps";
+
+/**
+ * NEO-681 — the wizard's shell: the card, the progress chrome, the step rail
+ * (a disclosure on a phone), the step in the URL, the heading that takes focus
+ * when a step opens, and the one footer slot every step draws into.
+ *
+ * Shared by the real wizard and its demo, which differ only in the top bar,
+ * the title, which steps are done or skipped, and what each step renders.
+ */
+
+const NO_KEEP: readonly string[] = [];
+
+/**
+ * The step the URL names (`?step=`), and how to move between steps.
+ *
+ * Next pushes a history entry; Back pops the one Next pushed, and replaces
+ * when the admin arrived some other way (a rail link, a pasted link), so Back
+ * never walks in a circle. `keep` names the search params that survive a step
+ * change (the real wizard's `set`); anything else (a Tidy Up walk's `row`) is
+ * dropped.
+ */
+export function useSetUpSteps({
+  skipped,
+  onNext,
+  keep = NO_KEEP,
+}: {
+  skipped: SkippedSteps;
+  /** Runs when Next leaves a step (the demo and the real wizard mark it done). */
+  onNext?: (leaving: StepKey) => void;
+  keep?: readonly string[];
+}): { current: StepKey; index: number; go: StepGo; searchFor: (step: StepKey) => string } {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const [params] = useSearchParams();
+  const stepParam = params.get("step");
+  const current: StepKey = isStepKey(stepParam) ? stepParam : "checklist";
+
+  const searchFor = useCallback(
+    (step: StepKey) => {
+      const next = new URLSearchParams();
+      for (const name of keep) {
+        const value = params.get(name);
+        if (value !== null) next.set(name, value);
+      }
+      next.set("step", step);
+      return `?${next.toString()}`;
+    },
+    [params, keep],
+  );
+
+  const go = useMemo<StepGo>(
+    () => ({
+      next: () => {
+        onNext?.(current);
+        const next = nextStepKey(current, skipped);
+        if (next) navigate({ search: searchFor(next) }, { state: { from: current } });
+      },
+      back: () => {
+        const before = previousStepKey(current, skipped);
+        if (!before) return;
+        const from = (location.state as { from?: StepKey } | null)?.from;
+        if (from === before) navigate(-1);
+        else navigate({ search: searchFor(before) }, { replace: true });
+      },
+      to: (step) => navigate({ search: searchFor(step) }),
+    }),
+    [current, skipped, onNext, navigate, searchFor, location.state],
+  );
+
+  return { current, index: STEP_KEYS.indexOf(current), go, searchFor };
+}
+
+export interface SetUpShellProps {
+  /** "Set up 2026 Bowman Chrome". */
+  title: string;
+  current: StepKey;
+  index: number;
+  go: StepGo;
+  /** The search string a rail link opens for a step (`useSetUpSteps().searchFor`). */
+  searchFor: (step: StepKey) => string;
+  done: ReadonlySet<StepKey>;
+  skipped: SkippedSteps;
+  /** Steps that host a real dialog inline and scroll inside it. */
+  embedded: ReadonlySet<StepKey>;
+  /** The two ends of the bar above the card: a note on the left, links on the right. */
+  topBar: ReactNode;
+  /** The current step. */
+  children: ReactNode;
+}
+
+export default function SetUpShell({
+  title,
+  current,
+  index,
+  go,
+  searchFor,
+  done,
+  skipped,
+  embedded,
+  topBar,
+  children,
+}: SetUpShellProps) {
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const enter = useRef<(() => void) | null>(null);
+  const setEnter = useCallback((press: (() => void) | null) => {
+    enter.current = press;
+  }, []);
+  useWizardEnter(() => enter.current?.());
+
+  const doneCount = STEP_KEYS.filter((k) => done.has(k) || skipped[k]).length;
+
+  // The step's heading takes focus when it opens.
+  const bodyRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const heading = bodyRef.current?.querySelector<HTMLElement>("h1, h2, h3");
+    if (!heading) return;
+    heading.tabIndex = -1;
+    heading.classList.add("focus-outline");
+    heading.focus({ preventScroll: true });
+  }, [current]);
+
+  // The phone's step list is open for the step it was opened on, so moving on closes it.
+  const [railOpenFor, setRailOpenFor] = useState<StepKey | null>(null);
+  const railOpen = railOpenFor === current;
+
+  return (
+    <FooterHostProvider value={{ slot, goBack: go.back, setEnter }}>
+      <div className="min-h-dvh bg-surface text-ink md:h-dvh">
+        <div className="mx-auto flex max-w-7xl flex-col px-3 py-3 sm:px-6 md:h-full">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">{topBar}</div>
+
+          <div className="flex flex-col overflow-hidden rounded-lg border border-rule-strong bg-raised-deep/60 shadow-offset md:min-h-0 md:flex-1">
+            <WizardChrome
+              title={title}
+              subtitle={`Step ${index + 1} of ${STEPS.length}`}
+              done={doneCount}
+              planned={STEPS.length}
+            />
+
+            <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+              {/* Phone: one line, a disclosure for the rest. */}
+              <div className="border-b border-rule md:hidden">
+                <button
+                  type="button"
+                  aria-expanded={railOpen}
+                  aria-controls="set-up-steps"
+                  onClick={() => setRailOpenFor(railOpen ? null : current)}
+                  className="flex w-full items-center justify-between gap-2 px-4 py-3 text-left text-sm font-medium text-ink focus-outline max-sm:min-h-11"
+                >
+                  <span>{`${stepLabel(current)} · ${index + 1} of ${STEPS.length}`}</span>
+                  <ChevronDownIcon aria-hidden="true" className={`h-4 w-4 shrink-0 ${railOpen ? "rotate-180" : ""}`} />
+                </button>
+              </div>
+              <nav
+                id="set-up-steps"
+                aria-label="Set up steps"
+                className={`${railOpen ? "block" : "hidden"} max-h-72 overflow-y-auto border-b border-rule p-2 md:block md:max-h-none md:w-60 md:shrink-0 md:border-b-0 md:border-r`}
+              >
+                <ol className="space-y-0.5">
+                  {STEPS.map((step) => {
+                    const skip = skipped[step.key];
+                    const isDone = done.has(step.key);
+                    const active = step.key === current;
+                    const Icon = skip ? MinusCircleIcon : isDone ? CheckIcon : ClockIcon;
+                    const tone = skip ? "text-ink-3" : isDone ? "text-neon-green-text" : "text-ink-3";
+                    return (
+                      <li key={step.key}>
+                        <Link
+                          to={{ search: searchFor(step.key) }}
+                          aria-current={active ? "step" : undefined}
+                          className={`flex items-start gap-2.5 rounded-md border px-3 py-2 focus-outline max-sm:min-h-11 ${
+                            active ? "border-neon-green-text bg-wash-green" : "border-transparent hover:bg-hover-raised"
+                          }`}
+                        >
+                          <Icon aria-hidden="true" className={`mt-0.5 h-4 w-4 shrink-0 ${tone}`} />
+                          <span className="min-w-0">
+                            <span className="block text-sm font-medium text-ink wrap-anywhere">
+                              {step.label}
+                              <span className="sr-only">{skip ? ", skipped" : isDone ? ", done" : ", not done"}</span>
+                            </span>
+                            {skip && <span className="block text-xs text-ink-3">{skip}</span>}
+                          </span>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                </ol>
+              </nav>
+
+              <main
+                ref={bodyRef}
+                className={`min-h-0 min-w-0 flex-1 p-4 md:overflow-y-auto ${embedded.has(current) ? "md:overflow-hidden" : ""}`}
+              >
+                {children}
+              </main>
+            </div>
+
+            <div ref={setSlot} />
+          </div>
+        </div>
+      </div>
+    </FooterHostProvider>
+  );
+}
