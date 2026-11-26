@@ -27,6 +27,9 @@ import {
 
 const NO_KEEP: readonly string[] = [];
 
+/** How long a step may take to mount its heading before the shell stops waiting. */
+const HEADING_WAIT_MS = 1000;
+
 /**
  * The step the URL names (`?step=`), and how to move between steps.
  *
@@ -126,15 +129,55 @@ export default function SetUpShell({
 
   const doneCount = STEP_KEYS.filter((k) => done.has(k) || skipped[k]).length;
 
-  // The step's heading takes focus when it opens.
+  // The step's heading takes focus when it opens. A step that hosts a dialog
+  // mounts its own heading a moment later (after a query answers), so until
+  // one appears the body is parked on `main` (never the page body) and a
+  // MutationObserver takes the first heading that arrives, then lets go. It
+  // stops early when focus has moved to a control inside `main` (the admin got
+  // there first), and gives up after a second.
   const bodyRef = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    const heading = bodyRef.current?.querySelector<HTMLElement>("h1, h2, h3");
-    if (!heading) return;
-    heading.tabIndex = -1;
-    heading.classList.add("focus-outline");
-    heading.focus({ preventScroll: true });
+    const main = bodyRef.current;
+    if (!main) return;
+    const takeHeading = (): boolean => {
+      const heading = main.querySelector<HTMLElement>("h1, h2, h3");
+      if (!heading) return false;
+      heading.tabIndex = -1;
+      heading.classList.add("focus-outline");
+      heading.focus({ preventScroll: true });
+      main.removeAttribute("tabindex");
+      return true;
+    };
+    if (takeHeading()) return;
+    main.tabIndex = -1;
+    main.focus({ preventScroll: true });
+    const observer = new MutationObserver(() => {
+      const now = document.activeElement;
+      if (now && now !== main && main.contains(now)) {
+        main.removeAttribute("tabindex");
+        observer.disconnect();
+        return;
+      }
+      if (takeHeading()) observer.disconnect();
+    });
+    observer.observe(main, { childList: true, subtree: true });
+    const giveUp = window.setTimeout(() => observer.disconnect(), HEADING_WAIT_MS);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(giveUp);
+    };
   }, [current]);
+
+  // On a phone the page itself scrolls and the footer is fixed to the bottom:
+  // keep a focused control clear of it (SC 2.4.11). `main` does the same on desktop.
+  useEffect(() => {
+    const root = document.documentElement;
+    const before = root.style.scrollPaddingBottom;
+    root.style.scrollPaddingBottom = "6rem";
+    return () => {
+      root.style.scrollPaddingBottom = before;
+    };
+  }, []);
 
   // The phone's step list is open for the step it was opened on, so moving on closes it.
   const [railOpenFor, setRailOpenFor] = useState<StepKey | null>(null);
@@ -206,7 +249,7 @@ export default function SetUpShell({
 
               <main
                 ref={bodyRef}
-                className={`min-h-0 min-w-0 flex-1 p-4 md:overflow-y-auto ${embedded.has(current) ? "md:overflow-hidden" : ""}`}
+                className={`min-h-0 min-w-0 flex-1 scroll-pb-24 p-4 md:overflow-y-auto ${embedded.has(current) ? "md:overflow-hidden" : ""}`}
               >
                 {children}
               </main>

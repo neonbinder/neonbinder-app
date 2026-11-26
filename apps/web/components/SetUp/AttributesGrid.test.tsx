@@ -5,7 +5,7 @@
  * insert with parallels carries the NEO-619 "Parallel titles skip" switch with
  * its sample title.
  */
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/convex/_generated/api";
@@ -30,6 +30,7 @@ const CHAIN = [row("sport1", "sport", "baseball"), row("year1", "year", "2026"),
 const state = vi.hoisted(() => ({
   tree: [] as unknown[],
   mutations: [] as Array<{ name: string; args: unknown }>,
+  fail: false,
 }));
 
 vi.mock("convex/react", async () => {
@@ -54,7 +55,7 @@ vi.mock("convex/react", async () => {
       const name = nameOf(ref);
       return (args: unknown) => {
         state.mutations.push({ name, args });
-        return Promise.resolve(null);
+        return state.fail ? Promise.reject(new Error("nope")) : Promise.resolve(null);
       };
     },
   };
@@ -73,6 +74,7 @@ function renderGrid(props: Partial<React.ComponentProps<typeof AttributesGrid>> 
 
 beforeEach(() => {
   state.mutations = [];
+  state.fail = false;
   state.tree = [{ insert: INSERT, parallels: [REFRACTOR] }];
 });
 
@@ -149,6 +151,80 @@ describe("Attributes grid", () => {
     fireEvent.click(screen.getByRole("button", { name: "Close attributes" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(onEditingChange).toHaveBeenLastCalledWith(false);
+  });
+
+  it("names a checkbox chip by its constant visible word and lets aria-pressed carry the state", () => {
+    state.tree = [{ insert: { ...INSERT, features: { isProspect: "true" } }, parallels: [] }];
+    renderGrid();
+    const on = screen.getByRole("button", { name: "Prospect Card Yes for Rookies" });
+    const off = screen.getByRole("button", { name: "Prospect Card Yes for Base" });
+    expect(on.textContent).toBe("Yes");
+    expect(off.textContent).toBe("Yes");
+    expect(on.getAttribute("aria-pressed")).toBe("true");
+    expect(off.getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(off);
+    expect(state.mutations.at(-1)?.args).toEqual({ selectorOptionId: "base1", key: "isProspect", value: "true" });
+  });
+
+  it("makes the autograph format a roving radiogroup: arrows move the choice with focus, one tab stop", () => {
+    renderGrid();
+    const group = screen.getByRole("radiogroup", { name: "Autograph format for Rookies" });
+    const [onCard, sticker] = within(group).getAllByRole("radio");
+    // Nothing chosen: the first is the one tab stop.
+    expect(onCard.getAttribute("tabindex")).toBe("0");
+    expect(sticker.getAttribute("tabindex")).toBe("-1");
+    onCard.focus();
+    fireEvent.keyDown(group, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(sticker);
+    expect(state.mutations.at(-1)).toEqual({
+      name: "autographFormat:setAutographFormat",
+      args: { selectorOptionId: "i1", value: "Sticker/Label" },
+    });
+    // Wraps.
+    fireEvent.keyDown(group, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(onCard);
+    expect(state.mutations.at(-1)?.args).toEqual({ selectorOptionId: "i1", value: "On Card" });
+  });
+
+  it("puts the checked autograph format on the tab stop, and pressing it again clears it", () => {
+    state.tree = [{ insert: { ...INSERT, features: { autographFormat: "Sticker/Label" } }, parallels: [] }];
+    renderGrid();
+    const group = screen.getByRole("radiogroup", { name: "Autograph format for Rookies" });
+    const [onCard, sticker] = within(group).getAllByRole("radio");
+    expect(sticker.getAttribute("aria-checked")).toBe("true");
+    expect(sticker.getAttribute("tabindex")).toBe("0");
+    expect(onCard.getAttribute("tabindex")).toBe("-1");
+    fireEvent.click(sticker);
+    expect(state.mutations.at(-1)?.args).toEqual({ selectorOptionId: "i1", value: "" });
+  });
+
+  it("says which cell did not save, and puts the draft back to what is stored", async () => {
+    state.fail = true;
+    renderGrid();
+    const input = screen.getByRole("textbox", { name: "Card prefix for Rookies" }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "RK" } });
+    await act(async () => {
+      fireEvent.blur(input);
+    });
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Couldn't save Card prefix for Rookies.");
+    expect(input.value).toBe("");
+    // The next attempt clears the line.
+    state.fail = false;
+    fireEvent.change(input, { target: { value: "RK" } });
+    await act(async () => {
+      fireEvent.blur(input);
+    });
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("hands focus back to the row button that opened the drawer, even when the click never focused it", () => {
+    renderGrid();
+    const opener = screen.getByRole("button", { name: "Edit attributes for Rookies" });
+    fireEvent.click(opener);
+    expect(document.activeElement).not.toBe(opener);
+    fireEvent.click(screen.getByRole("button", { name: "Close attributes" }));
+    expect(document.activeElement).toBe(opener);
   });
 
   it("leaves out the rows a set without that variant type does not have", () => {

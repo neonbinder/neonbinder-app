@@ -1,9 +1,18 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Theme } from "@radix-ui/themes";
 import { XMarkIcon } from "@heroicons/react/24/outline";
 
 /** The small shared pieces of the Set Up wizard and its demo: a toggle chip, a count word and the side drawer. */
+
+/** One chip look for every toggle: 26px tall on a pointer, 44px on a phone (SC 2.5.8). */
+function chipClass(pressed: boolean): string {
+  return `rounded-md border px-2 py-1 text-xs font-medium transition-colors focus-outline min-h-6 max-sm:min-h-11 ${
+    pressed
+      ? "border-neon-blue-text bg-wash-blue text-neon-blue-text"
+      : "border-rule-strong text-ink-2 hover:bg-hover-raised"
+  }`;
+}
 
 /** A toggle chip: selected state is a pressed button, not a colour alone. */
 export function ChoiceChip({
@@ -28,14 +37,73 @@ export function ChoiceChip({
       onClick={() => {
         if (!disabled) onClick();
       }}
-      className={`rounded-md border px-2 py-0.5 text-xs font-medium transition-colors focus-outline max-sm:min-h-11 ${
-        pressed
-          ? "border-neon-blue-text bg-wash-blue text-neon-blue-text"
-          : "border-rule-strong text-ink-2 hover:bg-hover-raised"
-      }`}
+      className={chipClass(pressed)}
     >
       {children}
     </button>
+  );
+}
+
+export interface ChoiceRadioOption {
+  value: string;
+  /** The radio's accessible name; it must contain the visible text. */
+  label: string;
+  children: ReactNode;
+}
+
+/**
+ * One-of-N chips as a radiogroup: one Tab stop (the checked chip, else the
+ * first), arrows move the choice with focus, and pressing the checked chip
+ * clears it (`onChange("")`), as the grid's chips always could.
+ */
+export function ChoiceRadioGroup({
+  label,
+  options,
+  value,
+  onChange,
+}: {
+  label: string;
+  options: readonly ChoiceRadioOption[];
+  /** The checked option's value, or "" for none. */
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  const groupRef = useRef<HTMLDivElement | null>(null);
+  const checkedIndex = options.findIndex((o) => o.value === value);
+  const tabStop = checkedIndex === -1 ? 0 : checkedIndex;
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1 : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1 : 0;
+    if (step === 0) return;
+    const radios = Array.from(groupRef.current?.querySelectorAll<HTMLElement>('[role="radio"]') ?? []);
+    const from = radios.findIndex((r) => r === document.activeElement);
+    if (from === -1 || radios.length === 0) return;
+    event.preventDefault();
+    const to = (from + step + radios.length) % radios.length;
+    radios[to].focus();
+    onChange(options[to].value);
+  };
+
+  return (
+    <div ref={groupRef} role="radiogroup" aria-label={label} onKeyDown={onKeyDown} className="flex flex-wrap gap-1">
+      {options.map((option, i) => {
+        const checked = i === checkedIndex;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            role="radio"
+            aria-checked={checked}
+            aria-label={option.label}
+            tabIndex={i === tabStop ? 0 : -1}
+            onClick={() => onChange(checked ? "" : option.value)}
+            className={chipClass(checked)}
+          >
+            {option.children}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
@@ -51,20 +119,28 @@ export function plural(n: number, one: string, many = `${one}s`): string {
 export function Drawer({
   title,
   onClose,
+  openerRef,
   children,
 }: {
   title: string;
   onClose: () => void;
+  /**
+   * The control that opened it, stored from the click's `currentTarget`
+   * (Safari does not focus a button on click, so `document.activeElement`
+   * would be the body). Absent: the focused element at open.
+   */
+  openerRef?: RefObject<HTMLElement | null>;
   children: ReactNode;
 }) {
   const headingRef = useRef<HTMLHeadingElement | null>(null);
   const rootRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
+    // The click stored its control before the drawer mounted.
+    const opener = openerRef?.current ?? (document.activeElement as HTMLElement | null);
     headingRef.current?.focus();
     return () => opener?.focus?.();
-  }, []);
+  }, [openerRef]);
 
   return createPortal(
     <Theme>

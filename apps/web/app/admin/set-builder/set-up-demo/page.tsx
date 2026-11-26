@@ -1,8 +1,9 @@
 import { useMemo, useState, useSyncExternalStore } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 import { ConvexProvider } from "convex/react";
 import DemoThemeToggle from "@/app/collection/final/DemoThemeToggle";
 import SetUpShell, { useSetUpSteps } from "@/components/SetUp/SetUpShell";
+import { setUpDocumentTitle } from "@/components/SetUp/steps";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import AttributesStep from "./AttributesStep";
 import BaseStep from "./BaseStep";
@@ -36,7 +37,8 @@ import type { StepProps } from "./step-types";
 const EMBEDDED: ReadonlySet<StepKey> = new Set(["base", "inserts", "parallels", "group"]);
 
 export default function SetUpDemoPage() {
-  useDocumentTitle("Set up a set · demo");
+  const [params] = useSearchParams();
+  useDocumentTitle(setUpDocumentTitle(params.get("step"), "Set up a set · demo"));
   const [demo] = useState(createDemo);
   return (
     <ConvexProvider client={asConvexClient(demo.client)}>

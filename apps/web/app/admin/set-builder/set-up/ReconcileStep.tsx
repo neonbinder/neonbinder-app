@@ -1,4 +1,4 @@
-import { useCallback, useRef } from "react";
+import { useCallback, useEffect, useRef, type MutableRefObject } from "react";
 import VariantForm from "@/components/SetSelector/VariantForm";
 import { StepFooter } from "@/components/SetUp/footer-host";
 import StepMessage from "./StepMessage";
@@ -36,13 +36,18 @@ function ReconcileBody({
   const intent = useRef<"next" | "back" | null>(null);
   // A press on one of the form's own buttons (Close, Cancel) in the same event.
   const pressed = useRef(false);
+  // A save went through in this visit: only then does one of the form's own buttons move on.
+  const saved = useRef(false);
   const onDone = useCallback(() => {
     const asked = intent.current;
     intent.current = null;
     if (asked === "back") go.back();
+    else if (asked === "next") go.next();
+    // The form's own Close, after a save it held open to show a notice. A Cancel after a
+    // failed sync, or a Close with nothing saved, stays here (nothing was done yet).
     // The form also calls this when a sync finishes with nothing to review: the
     // admin reads its message, and Next goes on.
-    else if (asked === "next" || pressed.current) go.next();
+    else if (pressed.current && saved.current) go.next();
   }, [go]);
 
   return (
@@ -60,22 +65,63 @@ function ReconcileBody({
         onDone={onDone}
         presentation="embedded"
         renderFooter={(actions) => (
-          <StepFooter
-            nextLabel={actions.confirmLabel}
-            onNext={() => {
-              intent.current = "next";
-              actions.confirm();
-            }}
-            held={!actions.canConfirm || actions.busy}
-            reason="Nothing to save yet."
-            onBack={() => {
-              intent.current = "back";
-              actions.cancel();
-            }}
-          />
+          <>
+            <SaveWatch busy={actions.busy} intent={intent} saved={saved} />
+            <StepFooter
+              nextLabel={actions.confirmLabel}
+              onNext={() => {
+                intent.current = "next";
+                actions.confirm();
+              }}
+              held={!actions.canConfirm || actions.busy}
+              reason="Nothing to save yet."
+              onBack={() => {
+                intent.current = "back";
+                actions.cancel();
+              }}
+            />
+          </>
         )}
       />
       <StepFooter fallback nextLabel="Next" onNext={go.next} />
     </div>
   );
+}
+
+/**
+ * Tells a save that went through from one that did not. The dialog closes
+ * itself when a save succeeds and stays open (with its error) when it fails,
+ * so the footer going away while Next is the intent means saved; a footer that
+ * is still there once the save settles means it failed, and the intent is
+ * dropped so a later Escape or Cancel cannot move the wizard on.
+ */
+function SaveWatch({
+  busy,
+  intent,
+  saved,
+}: {
+  busy: boolean;
+  intent: MutableRefObject<"next" | "back" | null>;
+  saved: MutableRefObject<boolean>;
+}) {
+  const mounted = useRef(true);
+  const wasBusy = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (intent.current === "next") saved.current = true;
+    };
+  }, [intent, saved]);
+  useEffect(() => {
+    if (wasBusy.current && !busy) {
+      const timer = setTimeout(() => {
+        if (mounted.current) intent.current = null;
+      }, 0);
+      wasBusy.current = busy;
+      return () => clearTimeout(timer);
+    }
+    wasBusy.current = busy;
+  }, [busy, intent]);
+  return null;
 }

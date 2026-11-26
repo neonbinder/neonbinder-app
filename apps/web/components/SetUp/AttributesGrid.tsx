@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useState } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, type ReactMutation } from "convex/react";
 import { PencilSquareIcon } from "@heroicons/react/24/outline";
 import { api } from "@/convex/_generated/api";
@@ -9,8 +9,8 @@ import SetAttributesPanel, {
   parallelTitlesSkipText,
 } from "@/components/SetSelector/SetAttributesPanel";
 import { EXPECTED_FEATURES, type ExpectedFeature } from "@/convex/features/expectedFeatures";
-import { AUTOGRAPH_CHOICE_LABEL, AUTOGRAPH_FORMATS } from "@/components/SetSelector/autograph-format";
-import { ChoiceChip, Drawer } from "./ui";
+import { AUTOGRAPH_CHOICE_LABEL, AUTOGRAPH_FORMATS, type AutographFormat } from "@/components/SetSelector/autograph-format";
+import { ChoiceChip, ChoiceRadioGroup, Drawer } from "./ui";
 
 /**
  * NEO-681 — step 8: every insert's and parallel's attributes in one grid,
@@ -159,100 +159,123 @@ const Cell = memo(function Cell({ row, col, actions }: { row: GridRow; col: Colu
   const name = row.isSet ? "the whole set" : o.value;
   const features: Record<string, string> = o.features ?? {};
   const cardLevel = !row.isSet; // the set row carries no card prefix or autograph format
-  switch (col.kind) {
-    case "prefix":
-      return cardLevel ? (
-        <TextCell
-          value={o.metadata?.cardNumberPrefix ?? ""}
-          label={`Card prefix for ${name}`}
-          onSave={(v) => void actions.setPrefix({ id: o._id, cardNumberPrefix: v })}
-        />
-      ) : null;
-    case "shortName":
-      return (
-        <TextCell
-          value={o.metadata?.listingShortName ?? ""}
-          label={`Set name in titles for ${name}`}
-          onSave={(v) => void actions.setShortName({ id: o._id, listingShortName: v })}
-        />
-      );
-    case "parallelTitles": {
-      const on = o.metadata?.parallelsNameThemselves === true;
-      // The panel's own rule (`parallelsSwitchWanted`): an insert with a parallel beneath it, or one already on.
-      if (!row.insertRole || (row.parallels.length === 0 && !on)) return null;
-      const first = row.parallels[0];
-      return (
-        <div className="space-y-1">
-          <ChoiceChip
-            pressed={on}
-            label={`Parallel titles skip ${o.value}`}
-            onClick={() => void actions.setParallelTitles({ id: o._id, on: !on })}
-          >
-            {parallelTitlesSkipText(o.value)}
-          </ChoiceChip>
-          {on && first && row.chain && (
-            <p className="text-xs text-ink-3 wrap-anywhere">
-              {`${first.value} cards read: ${parallelSampleTitleFor(o, row.chain, features, first)}`}
-            </p>
-          )}
-        </div>
-      );
+  const [failed, setFailed] = useState<string | null>(null);
+  /** A save that fails says so, naming the cell; the draft already reads the stored value again. */
+  const run = (what: string, save: () => Promise<unknown>) => {
+    setFailed(null);
+    const fail = () => setFailed(`Couldn't save ${what} for ${name}.`);
+    try {
+      save().catch(fail);
+    } catch {
+      fail();
     }
-    case "autographFormat":
-      return cardLevel ? (
-        <div role="group" aria-label={`Autograph format for ${name}`} className="flex flex-wrap gap-1">
-          {AUTOGRAPH_FORMATS.map((format) => (
-            <ChoiceChip
-              key={format}
-              pressed={features.autographFormat === format}
-              label={`Autograph format ${format} for ${name}`}
-              onClick={() =>
-                void actions.setFormat({
-                  selectorOptionId: o._id,
-                  value: features.autographFormat === format ? "" : format,
-                })
-              }
-            >
-              {AUTOGRAPH_CHOICE_LABEL[format]}
-            </ChoiceChip>
-          ))}
-        </div>
-      ) : null;
-    case "feature": {
-      const { feat } = col;
-      const value = features[feat.key] ?? "";
-      const save = (next: string) => void actions.setFeature({ selectorOptionId: o._id, key: feat.key, value: next });
-      if (feat.inputType === "toggleOptions") {
-        const choices = (feat.options ?? []).slice(1);
+  };
+
+  const content = ((): ReactNode => {
+    switch (col.kind) {
+      case "prefix":
+        return cardLevel ? (
+          <TextCell
+            value={o.metadata?.cardNumberPrefix ?? ""}
+            label={`Card prefix for ${name}`}
+            onSave={(v) => run("Card prefix", () => actions.setPrefix({ id: o._id, cardNumberPrefix: v }))}
+          />
+        ) : null;
+      case "shortName":
         return (
-          <div role="group" aria-label={`${feat.label} for ${name}`} className="flex flex-wrap gap-1">
-            {choices.map((choice, i) => (
-              <ChoiceChip
-                key={choice}
-                pressed={value === choice}
-                label={`${feat.label} ${choice} for ${name}`}
-                onClick={() => save(value === choice ? "" : choice)}
-              >
-                {feat.toggleLabels?.[i + 1] ?? choice}
-              </ChoiceChip>
-            ))}
+          <TextCell
+            value={o.metadata?.listingShortName ?? ""}
+            label={`Set name in titles for ${name}`}
+            onSave={(v) => run("Set name in titles", () => actions.setShortName({ id: o._id, listingShortName: v }))}
+          />
+        );
+      case "parallelTitles": {
+        const on = o.metadata?.parallelsNameThemselves === true;
+        // The panel's own rule (`parallelsSwitchWanted`): an insert with a parallel beneath it, or one already on.
+        if (!row.insertRole || (row.parallels.length === 0 && !on)) return null;
+        const first = row.parallels[0];
+        return (
+          <div className="space-y-1">
+            <ChoiceChip
+              pressed={on}
+              label={`Parallel titles skip ${o.value}`}
+              onClick={() => run("Parallel titles", () => actions.setParallelTitles({ id: o._id, on: !on }))}
+            >
+              {parallelTitlesSkipText(o.value)}
+            </ChoiceChip>
+            {on && first && row.chain && (
+              <p className="text-xs text-ink-3 wrap-anywhere">
+                {`${first.value} cards read: ${parallelSampleTitleFor(o, row.chain, features, first)}`}
+              </p>
+            )}
           </div>
         );
       }
-      if (feat.inputType === "checkbox") {
-        return (
-          <ChoiceChip
-            pressed={value === "true"}
-            label={`${feat.label} for ${name}`}
-            onClick={() => save(value === "true" ? "" : "true")}
-          >
-            {value === "true" ? "Yes" : "No"}
-          </ChoiceChip>
-        );
+      case "autographFormat":
+        return cardLevel ? (
+          <ChoiceRadioGroup
+            label={`Autograph format for ${name}`}
+            value={features.autographFormat ?? ""}
+            options={AUTOGRAPH_FORMATS.map((format) => ({
+              value: format,
+              label: `Autograph format ${format} for ${name}`,
+              children: AUTOGRAPH_CHOICE_LABEL[format],
+            }))}
+            onChange={(next) =>
+              run("Autograph format", () =>
+                actions.setFormat({ selectorOptionId: o._id, value: next as "" | AutographFormat }),
+              )
+            }
+          />
+        ) : null;
+      case "feature": {
+        const { feat } = col;
+        const value = features[feat.key] ?? "";
+        const save = (next: string) =>
+          run(feat.label, () => actions.setFeature({ selectorOptionId: o._id, key: feat.key, value: next }));
+        if (feat.inputType === "toggleOptions") {
+          const choices = (feat.options ?? []).slice(1);
+          return (
+            <ChoiceRadioGroup
+              label={`${feat.label} for ${name}`}
+              value={value}
+              options={choices.map((choice, i) => ({
+                value: choice,
+                label: `${feat.label} ${choice} for ${name}`,
+                children: feat.toggleLabels?.[i + 1] ?? choice,
+              }))}
+              onChange={save}
+            />
+          );
+        }
+        if (feat.inputType === "checkbox") {
+          // The visible word never changes; aria-pressed carries the state (SC 2.5.3).
+          return (
+            <ChoiceChip
+              pressed={value === "true"}
+              label={`${feat.label} Yes for ${name}`}
+              onClick={() => save(value === "true" ? "" : "true")}
+            >
+              Yes
+            </ChoiceChip>
+          );
+        }
+        return <TextCell value={value} label={`${feat.label} for ${name}`} onSave={save} />;
       }
-      return <TextCell value={value} label={`${feat.label} for ${name}`} onSave={save} />;
     }
-  }
+  })();
+
+  if (content === null) return null;
+  return (
+    <>
+      {content}
+      {failed && (
+        <p role="alert" className="mt-1 text-xs text-neon-pink-text wrap-anywhere">
+          {failed}
+        </p>
+      )}
+    </>
+  );
 });
 
 export interface AttributesGridProps {
@@ -279,6 +302,7 @@ export default function AttributesGrid({
   const setParallelTitles = useMutation(api.selectorOptions.setSelectorOptionParallelsNameThemselves);
   const setFormat = useMutation(api.autographFormat.setAutographFormat);
   const [editing, setEditing] = useState<Id<"selectorOptions"> | null>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     onEditingChange?.(editing !== null);
@@ -339,7 +363,7 @@ export default function AttributesGrid({
         role="group"
         aria-label="Attributes by insert and parallel"
         tabIndex={0}
-        className="overflow-x-auto rounded-md border border-rule focus-outline"
+        className="scroll-pl-40 overflow-x-auto rounded-md border border-rule focus-outline sm:scroll-pl-60"
       >
         <table className="w-full min-w-[72rem] border-separate border-spacing-0 text-left">
           <caption className="sr-only">Attributes for the set, each insert and each parallel. A change saves as you make it.</caption>
@@ -365,7 +389,10 @@ export default function AttributesGrid({
                   <button
                     type="button"
                     aria-label={`Edit attributes for ${row.isSet ? "the whole set" : row.option.value}`}
-                    onClick={() => setEditing(row.option._id)}
+                    onClick={(event) => {
+                      openerRef.current = event.currentTarget;
+                      setEditing(row.option._id);
+                    }}
                     className={`flex w-full items-start gap-1.5 rounded text-left text-sm font-medium text-ink focus-outline max-sm:min-h-11 ${
                       row.depth === 1 ? "pl-4" : ""
                     }`}
@@ -386,7 +413,7 @@ export default function AttributesGrid({
       </div>
 
       {editing && (
-        <Drawer title={`Attributes for ${editingName}`} onClose={() => setEditing(null)}>
+        <Drawer title={`Attributes for ${editingName}`} onClose={() => setEditing(null)} openerRef={openerRef}>
           <SetAttributesPanel selectorOptionId={editing} />
         </Drawer>
       )}

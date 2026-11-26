@@ -195,8 +195,8 @@ describe("Build step", () => {
   it("opens Tidy Up's walk for that row from the URL, and Back out of it closes it", async () => {
     hoisted.attention = { i1: { total: 20, attention: 3, blocking: false } };
     renderStep();
-    fireEvent.click(screen.getByRole("button", { name: "Tidy Up Rookies: 3 cards left" }));
-    expect(screen.getByRole("button", { name: "Tidy Up Rookies: 3 cards left" }).textContent).toBe("Tidy Up (3)");
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up (3) for Rookies" }));
+    expect(screen.getByRole("button", { name: "Tidy Up (3) for Rookies" }).textContent).toBe("Tidy Up (3)");
     await waitFor(() => expect(screen.getByRole("dialog", { name: "Tidy up walk for i1" })).toBeTruthy());
     expect(screen.getByLabelText("where").textContent).toContain("row=i1");
     expect(screen.getByLabelText("where").textContent).toContain("tidy=");
@@ -238,6 +238,23 @@ describe("Build step", () => {
     expect(screen.getByText("Nothing is building yet. Press Build it to start.")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Build it" }));
     expect((await screen.findByRole("alert")).textContent).toBe("Set Up is for a set with no cards yet.");
+  });
+
+  it("keeps the one footer button (so focus stays on it) when the jobs arrive and Build it becomes Done", () => {
+    hoisted.jobs = [];
+    const view = renderStep();
+    const button = screen.getByRole("button", { name: "Build it" });
+    button.focus();
+    hoisted.jobs = [ROOKIES];
+    view.rerender(
+      <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
+        <BuildStep {...props} />
+        <Where />
+      </MemoryRouter>,
+    );
+    const done = screen.getByRole("button", { name: "Done" });
+    expect(done).toBe(button);
+    expect(document.activeElement).toBe(button);
   });
 
   it("waits quietly for the queue to load", () => {

@@ -7,7 +7,7 @@ import SetUpShell, { useSetUpSteps } from "@/components/SetUp/SetUpShell";
 import SetUpCredentialsGate from "@/components/SetUp/SetUpCredentialsGate";
 import { useFetchStatus, useSetUpJobStatuses } from "@/components/SetUp/setUpApi";
 import { usePassedSteps } from "@/components/SetUp/usePassedSteps";
-import type { SkippedSteps, StepKey } from "@/components/SetUp/steps";
+import { setUpDocumentTitle, type SkippedSteps, type StepKey } from "@/components/SetUp/steps";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import AttributesStep from "./AttributesStep";
 import BaseStep from "./BaseStep";
@@ -42,7 +42,9 @@ const KEEP: readonly string[] = ["set"];
 const EMBEDDED: ReadonlySet<StepKey> = new Set(["base", "inserts", "parallels", "group"]);
 
 export default function SetUpPage() {
-  useDocumentTitle("Set up a set");
+  const [params] = useSearchParams();
+  // The step is in the title once a set is open; before that (no set, the credentials gate) it is the page's name.
+  useDocumentTitle(params.get("set") ? setUpDocumentTitle(params.get("step")) : "Set up a set");
   return (
     <SetUpCredentialsGate>
       <SetUpRoute />

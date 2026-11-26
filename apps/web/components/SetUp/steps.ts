@@ -57,3 +57,12 @@ export interface StepGo {
   back: () => void;
   to: (step: StepKey) => void;
 }
+
+/**
+ * The tab title for the step the URL names ("Set up a set · Attributes"), so a
+ * screen reader hears the step change (SC 2.4.2). An unknown or absent `?step=`
+ * is the first step, as the wizard reads it.
+ */
+export function setUpDocumentTitle(stepParam: string | null, base = "Set up a set"): string {
+  return `${base} · ${stepLabel(isStepKey(stepParam) ? stepParam : "checklist")}`;
+}

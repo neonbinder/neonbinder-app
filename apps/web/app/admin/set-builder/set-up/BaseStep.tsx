@@ -56,8 +56,14 @@ function BaseStepBody({ facts, go, setId, baseId }: SetUpStepProps & { baseId: I
         mode={mode}
         presentation="embedded"
         onClose={(reason) => {
-          if (reason === "mapped") void startBaseFetch(baseId);
-          go.next();
+          if (reason === "mapped") {
+            void startBaseFetch(baseId);
+            go.next();
+            return;
+          }
+          // Closed without mapping: move on only when the Base is already mapped
+          // (live data); otherwise stay, and the footer's Next is the way past.
+          if (facts.baseMapped) go.next();
         }}
         renderFooter={(actions) => (
           <StepFooter

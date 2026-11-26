@@ -4,7 +4,6 @@ import { ConvexError } from "convex/values";
 import type { Id } from "@/convex/_generated/dataModel";
 import { liveSearchParams, noteSearchWrite } from "@/components/SetSelector/live-search-params";
 import { useTidyWalkUrl } from "@/components/SetSelector/tidy/useTidyWalkUrl";
-import { cardsLeftText } from "@/components/SetSelector/tidy/walk-order";
 import BuildLedger, {
   deriveBuildRows,
   summarizeBuild,
@@ -127,7 +126,7 @@ export default function BuildStep({ setId }: SetUpStepProps) {
               ...base,
               action: {
                 label: `Tidy Up (${tidyCount})`,
-                ariaLabel: `Tidy Up ${job.name}: ${cardsLeftText(tidyCount)}`,
+                ariaLabel: `Tidy Up (${tidyCount}) for ${job.name}`,
                 onPress: () => openTidy(job),
               },
             };
@@ -163,19 +162,9 @@ export default function BuildStep({ setId }: SetUpStepProps) {
     }
   }, [start]);
 
-  if (jobs !== undefined && jobs.length === 0) {
-    return (
-      <div className="space-y-4">
-        <h2 tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus-outline">
-          Build
-        </h2>
-        <p className="text-sm text-ink-2">{NOTHING_BUILDING_TEXT}</p>
-        <StepFooter nextLabel="Build it" onNext={() => void buildIt()} held={starting} reason="Starting…">
-          {startError && <p role="alert">{startError}</p>}
-        </StepFooter>
-      </div>
-    );
-  }
+  // One footer at one position in the tree, so focus stays on its button when the jobs arrive
+  // and "Build it" becomes "Done".
+  const noRun = jobs !== undefined && jobs.length === 0;
 
   return (
     <div className="space-y-4">
@@ -184,6 +173,8 @@ export default function BuildStep({ setId }: SetUpStepProps) {
       </h2>
       {jobs === undefined ? (
         <p className="text-sm text-ink-3">Loading…</p>
+      ) : noRun ? (
+        <p className="text-sm text-ink-2">{NOTHING_BUILDING_TEXT}</p>
       ) : (
         <BuildLedger rows={rows} keepOpen={runner.running} actionRefs={actionRefs} headingRef={headingRef} />
       )}
@@ -200,15 +191,19 @@ export default function BuildStep({ setId }: SetUpStepProps) {
       {walkJob && <TidyWalkHost leafId={walkJob.leafId} onClose={walk.close} restoreFocusRef={restoreRef} />}
 
       <StepFooter
-        nextLabel="Done"
-        onNext={() => navigate("/admin/set-builder")}
-        held={!summary.finished}
+        nextLabel={noRun ? "Build it" : "Done"}
+        onNext={noRun ? () => void buildIt() : () => navigate("/admin/set-builder")}
+        held={noRun ? starting : !summary.finished}
         reason={
-          summary.needYou > 0
-            ? `${summary.needYou} still ${summary.needYou === 1 ? "needs" : "need"} you.`
-            : "Still building."
+          noRun
+            ? "Starting…"
+            : summary.needYou > 0
+              ? `${summary.needYou} still ${summary.needYou === 1 ? "needs" : "need"} you.`
+              : "Still building."
         }
-      />
+      >
+        {noRun && startError && <p role="alert">{startError}</p>}
+      </StepFooter>
     </div>
   );
 }

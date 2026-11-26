@@ -146,7 +146,7 @@ export default function BuildStep({ setUp, store }: StepProps & { store: DemoSto
           ...base,
           action: {
             label: `Tidy Up (${setUp.tidyCount(row.id)})`,
-            ariaLabel: `Tidy Up ${row.name}: ${cardsLeftText(setUp.tidyCount(row.id))}`,
+            ariaLabel: `Tidy Up (${setUp.tidyCount(row.id)}) for ${row.name}`,
             onPress: () => openTidy(row.id),
           },
         };
