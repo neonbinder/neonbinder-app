@@ -40,7 +40,8 @@ import {
 } from "./tidyCardWrites";
 import { regenerateListingNow } from "./tidyListingText";
 import { MAX_TIDY_NAME_LENGTH } from "./tidyNames";
-import { sameNamePlayers } from "./players";
+import { playersOnCardTeamInYear, sameNamePlayers } from "./players";
+import { cardTeamNamesOf } from "./lib/cardTeamNames";
 import { resolveTeamForSetYear } from "./lib/teamRow";
 import { stampNoTeam } from "./lib/selectorTeams";
 import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
@@ -175,7 +176,7 @@ export function pickedCardName(
 }
 
 type Resolved =
-  | { state: "playerLink"; playerId: Id<"players"> }
+  | { state: "playerLink"; playerId: Id<"players">; via: "lone" | "cardTeam" }
   | { state: "teamLink"; teamId: Id<"teams"> }
   | { state: "pending" };
 
@@ -183,6 +184,15 @@ type Resolved =
  * What one name of a picked value becomes: exactly ONE NB match links, anything
  * else stays pending for the operator. NEO-656 (B10): nothing stored is read,
  * so a name a card once had answered is matched like any other.
+ *
+ * NEO-681 (Jason: "If the card has a team and there is one and only one match
+ * to a player we should consider it a perfect match"): when two or more players
+ * answer to a player name, the card's own linked team decides, by the build-time
+ * rule 4 test (`playersOnCardTeamInYear`: a stint on the card's team covering the
+ * set's year). Exactly one such player links (`via: "cardTeam"`); none, several,
+ * a card with no linked team, no set year, or a team-read allowance that ran out
+ * leaves the name waiting. Printed-only team names (`pendingTeamNames`) are not
+ * the card's team.
  */
 export async function resolveName(
   ctx: MutationCtx,
@@ -197,7 +207,17 @@ export async function resolveName(
     // NEO-680: one player who answers to the name links, by its own name or an
     // alias alike; two holders are a question.
     if (same.length === 1) {
-      return { state: "playerLink", playerId: same[0]._id };
+      return { state: "playerLink", playerId: same[0]._id, via: "lone" };
+    }
+    if (same.length >= 2 && setYear !== undefined && (card.teamOnCardIds?.length ?? 0) > 0) {
+      const onTeam = await playersOnCardTeamInYear(ctx, same, {
+        cardYear: setYear,
+        cardTeamNames: await cardTeamNamesOf(ctx, card),
+      });
+      if (onTeam.size === 1) {
+        const only = same.find((p) => onTeam.has(p._id as string));
+        if (only) return { state: "playerLink", playerId: only._id, via: "cardTeam" };
+      }
     }
   } else {
     const found = await resolveTeamForSetYear(ctx, card.sportId, name, setYear, {
@@ -216,21 +236,41 @@ export async function resolveName(
  * team fill follow as for any link. `skip` holds name keys the operator has
  * taken back this sitting (Edit); it only narrows what is linked. A name no one
  * answers to, or two players do, stays waiting, and a card with nothing to link
- * is not written. Returns the names it linked (the name as printed, and the
- * player it now links to); empty when the card was not written.
+ * is not written. Returns the names it linked (the name as printed, the player
+ * it now links to, and how: `lone` is NEO-680's own, `cardTeam` is NEO-681's);
+ * empty when the card was not written.
+ *
+ * NEO-681: the set's year is read here (`setYear` hands in one the caller
+ * already has; `null` is "the set has none"), so the card's linked team can
+ * settle a name two players answer to. `onlyCardTeam` links nothing else: the
+ * settle on read (`tidySettleTeamNames`) links by the card's team alone, and
+ * leaves a lone alias match to the walk's open, which says so.
  */
 export async function linkWaitingPlayerNames(
   ctx: MutationCtx,
   card: Doc<"cardChecklist">,
-  args: { userId: string; cache: NameWriteCache; skip: ReadonlySet<string> },
-): Promise<{ printed: string; player: string }[]> {
+  args: {
+    userId: string;
+    cache: NameWriteCache;
+    skip: ReadonlySet<string>;
+    onlyCardTeam?: boolean;
+    setYear?: number | null;
+  },
+): Promise<{ printed: string; player: string; via: "lone" | "cardTeam" }[]> {
   let fields = nameFieldsOf(card);
-  const linked: { printed: string; player: string }[] = [];
-  for (const printed of card.pendingPlayerNames ?? []) {
+  const linked: { printed: string; player: string; via: "lone" | "cardTeam" }[] = [];
+  const waiting = card.pendingPlayerNames ?? [];
+  if (waiting.length === 0) return linked;
+  const setYear =
+    args.setYear === undefined
+      ? await findSetYearForSelectorOption(ctx, card.selectorOptionId)
+      : (args.setYear ?? undefined);
+  for (const printed of waiting) {
     const key = normalizeEntityName(printed);
     if (args.skip.has(key)) continue;
-    const resolved = await resolveName(ctx, card, "player", printed, undefined);
+    const resolved = await resolveName(ctx, card, "player", printed, setYear);
     if (resolved.state !== "playerLink") continue;
+    if (args.onlyCardTeam && resolved.via !== "cardTeam") continue;
     const { ref, unlinkedBefore } = printedRefOf(fields, "player", key, printed);
     const plan = planNameChange(
       fields,
@@ -242,7 +282,7 @@ export async function linkWaitingPlayerNames(
     if (plan.status === "changed") {
       fields = plan.fields;
       const player = await ctx.db.get(resolved.playerId);
-      linked.push({ printed, player: player?.name ?? printed });
+      linked.push({ printed, player: player?.name ?? printed, via: resolved.via });
     }
   }
   if (linked.length > 0) await writeNameChange(ctx, card, fields, args.cache, args.userId);

@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { useAction } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
@@ -14,4 +14,49 @@ export function useSettleTeamNames(leafId: Id<"selectorOptions">): () => void {
   return useCallback(() => {
     void Promise.resolve(settle({ leafId })).catch(() => undefined);
   }, [settle, leafId]);
+}
+
+/** The part of a card the settle's "is anything waiting" test reads. */
+export type SettleCardFacts = {
+  pendingTeamNames?: readonly string[];
+  pendingPlayerNames?: readonly string[];
+  teamOnCardIds?: readonly unknown[];
+};
+
+/**
+ * NEO-681 — a card the server can settle: a team name waiting (a team or alias
+ * may answer to it now), or a player name waiting beside a linked team (two
+ * players answer to the name and the card's team may separate them).
+ */
+export function cardWaitsOnSettle(card: SettleCardFacts): boolean {
+  if ((card.pendingTeamNames?.length ?? 0) > 0) return true;
+  return (card.pendingPlayerNames?.length ?? 0) > 0 && (card.teamOnCardIds?.length ?? 0) > 0;
+}
+
+/**
+ * NEO-681 — ask the server to settle a leaf's waiting names (`settleTeamNames`)
+ * once when the leaf's cards are first read, and once more each time its Tidy Up
+ * walk closes. Never while the walk is open (`paused`): its own answers (a name
+ * put back to waiting with Edit) stay the operator's, and the walk settles the
+ * leaf itself after a team or an alias is made inside it. Only when a card is
+ * waiting (`cardWaitsOnSettle`). A refusal or a network blip leaves the cards as
+ * they were and the walk still asks. Nothing is stored.
+ */
+export function useSettleLeafOnRead(
+  leafId: Id<"selectorOptions">,
+  cards: ReadonlyArray<SettleCardFacts> | undefined,
+  paused: boolean,
+) {
+  const settle = useAction(api.tidySettleTeamNames.settleTeamNames);
+  const anyWaiting = cards ? cards.some(cardWaitsOnSettle) : false;
+  const settleDue = useRef(true);
+  useEffect(() => {
+    if (paused) {
+      settleDue.current = true;
+      return;
+    }
+    if (!anyWaiting || !settleDue.current) return;
+    settleDue.current = false;
+    void Promise.resolve(settle({ leafId })).catch(() => undefined);
+  }, [leafId, paused, anyWaiting, settle]);
 }

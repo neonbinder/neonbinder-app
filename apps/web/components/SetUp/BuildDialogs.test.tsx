@@ -265,6 +265,19 @@ describe("LeafAttentionProbe", () => {
     expect(hoisted.actionCalls).toHaveLength(1);
   });
 
+  it("also asks when a card waits on a player name beside a linked team (the card's team can settle it)", () => {
+    hoisted.queries = {
+      "selectorOptions:getCardChecklist": [
+        { _id: "a", pendingPlayerNames: ["Max Muncy"], teamOnCardIds: ["t1"] },
+        { _id: "b", pendingPlayerNames: ["Max Muncy"] },
+      ],
+    };
+    render(<LeafAttentionProbe leafId={job.leafId} onChange={vi.fn()} />);
+    expect(hoisted.actionCalls).toEqual([
+      { name: "tidySettleTeamNames:settleTeamNames", args: { leafId: "leaf1" } },
+    ]);
+  });
+
   it("never asks while the leaf's walk is open, and asks once more when it closes", () => {
     hoisted.queries = {
       "selectorOptions:getCardChecklist": [{ _id: "a", pendingTeamNames: ["LA Angels"] }],

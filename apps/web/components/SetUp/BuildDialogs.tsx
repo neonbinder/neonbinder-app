@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, type RefObject } from "react";
-import { useAction, useQuery } from "convex/react";
+import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import CardPairingModal from "@/components/SetSelector/CardPairingModal";
 import { blocksParallelBuild, deriveCardAttention } from "@/components/SetSelector/card-attention";
 import TidyUpWalk from "@/components/SetSelector/tidy/TidyUpWalk";
+import { useSettleLeafOnRead } from "@/components/SetSelector/tidy/parts/use-settle-team-names";
 import { faceHeaderFromChain } from "@/components/SetSelector/tidy/face-header";
 import { setTeamDefaultKind } from "@/components/SetSelector/teams-on-cards";
 import { useLeafCareerGaps } from "@/components/SetSelector/useLeafCareerGaps";
@@ -29,13 +30,14 @@ import { useMatchCardsSession } from "./useSetUpRunner";
  * counted, and pink never reads the live career gaps, so none are fetched here.
  * Renders nothing; reports `undefined` while it loads and when it unmounts.
  *
- * It also asks the server to settle the leaf's waiting team names
- * (`settleTeamNames`): a name the cards printed before a team (or an alias on
- * one) existed stays on them as pending, and every such card reads pink though
- * the team is now there. The server gives each name the answer a card save
- * gives it and links only where a team answers. It asks once when the row is
- * first read and once more when the row's walk closes, never while the walk is
- * open. Nothing is stored.
+ * It also asks the server to settle the leaf's waiting names
+ * (`settleTeamNames`): a team name the cards printed before a team (or an alias
+ * on one) existed stays on them as pending, and every such card reads pink
+ * though the team is now there; a player name two players answer to, on a card
+ * with a linked team, links to the one who was on that team that year. The
+ * server gives each name the answer a card save gives it and links only where
+ * exactly one answers. It asks once when the row is first read and once more
+ * when the row's walk closes, never while the walk is open. Nothing is stored.
  */
 export function LeafAttentionProbe({
   leafId,
@@ -63,23 +65,9 @@ export function LeafAttentionProbe({
     return () => onChange(leafId, undefined);
   }, [leafId, total, attention, blocking, onChange]);
 
-  // NEO-681: a team name a card waits on is settled (linked to the team that answers to it now) once
-  // when the row is first read, and once more each time its Tidy Up walk closes. Never while the walk
-  // is open: its own answers (a name put back to waiting with Edit) stay the operator's, and the walk
-  // settles the leaf itself after a team or an alias is made inside it.
-  const settleTeamNames = useAction(api.tidySettleTeamNames.settleTeamNames);
-  const hasWaitingTeamNames = cards ? cards.some((c) => (c.pendingTeamNames?.length ?? 0) > 0) : false;
-  const settleDue = useRef(true);
-  useEffect(() => {
-    if (paused) {
-      settleDue.current = true;
-      return;
-    }
-    if (!hasWaitingTeamNames || !settleDue.current) return;
-    settleDue.current = false;
-    // A refusal or a network blip leaves the cards as they were: the walk still asks.
-    void settleTeamNames({ leafId }).catch(() => undefined);
-  }, [leafId, paused, hasWaitingTeamNames, settleTeamNames]);
+  // NEO-681: the leaf's waiting names are settled once when the row is first read, and once more each
+  // time its Tidy Up walk closes; never while the walk is open (see `useSettleLeafOnRead`).
+  useSettleLeafOnRead(leafId, cards, paused);
   return null;
 }
 

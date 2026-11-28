@@ -506,7 +506,8 @@ const LINK_ON_OPEN_MAX_SKIP = MAX_CARD_PLAYERS;
  *   stored about it (CLAUDE.md invariant 9): the walk holds it in memory.
  * - Resolved by `tidyPickSource.resolveName`, written by the one name writer:
  *   one player in the card's sport answering to the name links; none, or two or
- *   more, leaves the name waiting.
+ *   more, leaves the name waiting, unless the card's own linked team has exactly
+ *   one of them on it in the set's year (NEO-681), which links with no note.
  * - Returns the names it linked (`printed` as the card has it, `player` as NB
  *   names him), so the walk can say so; null when nothing was linked.
  * - Idempotent: a card with nothing waiting, or nothing that resolves, is not
@@ -535,7 +536,12 @@ export const linkOnOpen = mutation({
       cache: newNameWriteCache(ctx),
       skip: new Set(skip.map((name) => normalizeEntityName(name))),
     });
-    return linked.length > 0 ? linked : null;
+    // NEO-681: a name the card's own team settled links with no note (production's
+    // build-time rule 4 links silently too); only NEO-680's lone match says so.
+    const noted = linked
+      .filter((l) => l.via === "lone")
+      .map(({ printed, player }) => ({ printed, player }));
+    return noted.length > 0 ? noted : null;
   },
 });
 

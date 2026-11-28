@@ -73,7 +73,7 @@ import { setHistoryOffersPlayer } from "./setHistory";
 import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
 import { resolveTeamForSetYear } from "./lib/teamRow";
 import { sortTeamYears } from "../lib/players/team-tenure";
-import { teamFullName } from "../lib/teams/team-name";
+import { cardTeamNamesOf } from "./lib/cardTeamNames";
 import { assertCareerStintYears, maxCareerYear } from "../lib/players/career-years";
 import { isWikidataQid } from "../lib/players/wikidata-id";
 import { cleanseExternalName } from "../lib/entities/cleanse-name";
@@ -360,11 +360,7 @@ export const lookupContext = internalQuery({
     // NEO-681: the NB teams on the card (its own linked rows), for "on the
     // card's team that year". A card with none, or a team row that is gone,
     // contributes nothing.
-    const cardTeamNames: string[] = [];
-    for (const teamId of card.teamOnCardIds ?? []) {
-      const team = await ctx.db.get(teamId);
-      if (team) cardTeamNames.push(teamFullName(team));
-    }
+    const cardTeamNames = await cardTeamNamesOf(ctx, card);
     const history =
       (args.historyPlayerIds?.length ?? 0) > 0
         ? await buildExistingPlayerCandidatesForIds(ctx, args.historyPlayerIds!, {

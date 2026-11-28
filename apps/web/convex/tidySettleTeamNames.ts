@@ -15,6 +15,15 @@
  * gate link silently (`via === "year"` or the year agrees). Several teams the
  * year and players cannot separate, or none, stay waiting for the operator.
  *
+ * A player name a card waits on is settled the same way, by the card's own team
+ * (Jason: "If the card has a team and there is one and only one match to a
+ * player we should consider it a perfect match"): two or more players answer to
+ * the name and exactly one has a stint on the card's linked team in the set's
+ * year (`tidyPickSource.resolveName`, the leg the walk's open and a pick share).
+ * That is the ONLY player link the settle makes; a lone alias match is NEO-680's
+ * and links when the walk opens the card, with its note. Like production's
+ * build-time rule 4, it links silently.
+ *
  * Nothing is stored: no answer, no flag. The write is the one "Apply to all"
  * makes (`applyNameToCardsImpl`: the planner and writer of the open card, with
  * its compare-and-set), so a card answered since the scan is left alone, and
@@ -29,13 +38,18 @@ import { requireAdmin } from "./auth";
 import { findSportForSelectorOption } from "./cardChecklist";
 import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
 import { resolveCardTeamName } from "./lib/teamRow";
+import { linkWaitingPlayerNames } from "./tidyPickSource";
+import { newNameWriteCache } from "./tidyCardWrites";
 import { APPLY_TO_ALL_PAGE_SIZE, APPLY_TO_ALL_SCAN_BYTES, APPLY_TO_ALL_SCAN_PAGE, applyNameToCardsImpl } from "./tidyNames";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 
 /** Most scan pages one call reads (a leaf is a few hundred to a few thousand cards). */
 export const SETTLE_MAX_SCAN_PAGES = 100;
 
-/** One byte-bounded page of a leaf's cards: the ids of those holding a pending team name. */
+/**
+ * One byte-bounded page of a leaf's cards: the ids of those holding a pending
+ * team name, or a pending player name beside a linked team (NEO-681).
+ */
 export const pagePendingTeamCards = internalQuery({
   args: {
     leafId: v.id("selectorOptions"),
@@ -56,14 +70,24 @@ export const pagePendingTeamCards = internalQuery({
         maximumBytesRead: APPLY_TO_ALL_SCAN_BYTES,
       });
     return {
-      cardIds: page.page.filter((c) => (c.pendingTeamNames?.length ?? 0) > 0).map((c) => c._id),
+      cardIds: page.page
+        .filter(
+          (c) =>
+            (c.pendingTeamNames?.length ?? 0) > 0 ||
+            ((c.pendingPlayerNames?.length ?? 0) > 0 && (c.teamOnCardIds?.length ?? 0) > 0),
+        )
+        .map((c) => c._id),
       isDone: page.isDone,
       continueCursor: page.continueCursor,
     };
   },
 });
 
-/** One page of writes: each waiting name of each card, linked when a team answers to it. */
+/**
+ * One page of writes: each waiting team name of each card linked when a team
+ * answers to it, then each waiting player name linked when the card's own team
+ * settles it (NEO-681).
+ */
 export const settleTeamNamesPage = internalMutation({
   args: {
     leafId: v.id("selectorOptions"),
@@ -76,6 +100,7 @@ export const settleTeamNamesPage = internalMutation({
     if (!sportId) return { linked: 0 };
     const setYear = await findSetYearForSelectorOption(ctx, args.leafId);
     let linked = 0;
+    const cache = newNameWriteCache(ctx);
     // Names that reached fewer than two rows resolve the same for every card (the
     // card's players only choose between two or more), so a name that gave
     // nothing is not asked again for the next card of the page.
@@ -103,6 +128,19 @@ export const settleTeamNamesPage = internalMutation({
         });
         linked += out.linked;
       }
+      // The card as the team loop left it: a card answered since the scan has nothing waiting.
+      const fresh = await ctx.db.get(cardId);
+      if (!fresh || (fresh.pendingPlayerNames?.length ?? 0) === 0 || (fresh.teamOnCardIds?.length ?? 0) === 0) {
+        continue;
+      }
+      const byTeam = await linkWaitingPlayerNames(ctx, fresh, {
+        userId: args.userId,
+        cache,
+        skip: new Set(),
+        onlyCardTeam: true,
+        setYear: setYear ?? null,
+      });
+      linked += byTeam.length;
     }
     return { linked };
   },

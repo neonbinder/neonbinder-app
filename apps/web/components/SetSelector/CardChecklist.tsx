@@ -41,6 +41,7 @@ import CrossListingImportModal from "./CrossListingImportModal";
 import { faceHeaderFromChain } from "./tidy/face-header";
 import TidyUpWalk from "./tidy/TidyUpWalk";
 import { useTidyWalkUrl } from "./tidy/useTidyWalkUrl";
+import { useSettleLeafOnRead } from "./tidy/parts/use-settle-team-names";
 import { useLeafCareerGaps } from "./useLeafCareerGaps";
 import { resetSitting } from "./tidy/walk-order";
 // NEO-497: the tidy-up dialogs name the set ("Tidy up 2024 Topps Chrome").
@@ -1251,6 +1252,10 @@ export default function CardChecklist({
    */
   const tidy = useTidyWalkUrl();
   const tidyOpen = tidy.location.kind !== "closed";
+  // NEO-681 (Jason: both Tidy Ups settle on first read): the waiting names this row's cards hold are
+  // linked to the team or player that now answers to them once when the row is first read and once
+  // more each time its walk closes, never while it is open.
+  useSettleLeafOnRead(variantId, cards, tidyOpen);
   /** A commit landed: open the walk once the live rows say a card needs a person. */
   const openTidyAfterCommitRef = useRef(false);
   /** J3, NEO-661: an insert's parallels wait until no card is pink or awaiting its team lookup (`blocksParallelBuild`). */
