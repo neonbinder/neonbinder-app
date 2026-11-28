@@ -64,7 +64,7 @@ export interface SetUpJobView {
   kind: "checklist" | "parallel";
   /** A parallel's source leaf, resolved live (absent when it cannot be). */
   sourceLeafId?: SetId;
-  status: "queued" | "building" | "parked" | "failed" | "built";
+  status: "queued" | "building" | "parked" | "failed" | "built" | "skipped";
   failure?: string;
   candidateBatchId?: string;
   sources?: Array<"bsc" | "sportlots" | "checklist">;
@@ -153,6 +153,15 @@ export function useStartBuild(setId: SetId): () => Promise<void> {
   return useCallback(async () => {
     await go({ setId });
   }, [go, setId]);
+}
+
+/**
+ * Skip on a row that did not finish (`setUp.skip`): the row, and the parallels
+ * that cannot build without it, are set aside. Resolves true when it did.
+ */
+export function useSkipJob(): (jobId: Id<"setUpJobs">) => Promise<boolean> {
+  const skip = useMutation(api.setUp.skip);
+  return useCallback(async (jobId) => (await skip({ jobId })).ok, [skip]);
 }
 
 /** Try again on a row that did not finish (`setUp.retry`); the runner picks the job up again. */

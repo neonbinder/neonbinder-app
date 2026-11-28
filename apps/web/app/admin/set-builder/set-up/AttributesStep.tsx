@@ -16,7 +16,7 @@ import type { SetUpStepProps } from "./step-types";
 export default function AttributesStep({ setId, facts, go }: SetUpStepProps) {
   const jobs = useSetUpJobStatuses(setId);
   // A finished build: Build it would only show the ledger, so the footer says Next.
-  const buildDone = jobs !== undefined && jobs.length > 0 && jobs.every((job) => job.status === "built");
+  const buildDone = jobs !== undefined && jobs.length > 0 && jobs.every((job) => job.status === "built" || job.status === "skipped");
   const [editing, setEditing] = useState(false);
   // A second press (Enter held, a double click) must not push the Build step twice.
   const pressed = useRef(false);

@@ -18,6 +18,7 @@
  *   renew        the runner's heartbeat: extend the claim's lease
  *   report       the claimed job's outcome: built | parked | held | failed
  *   retry        a failed job back to queued
+ *   skip         a failed job set aside (and the parallels that need it)
  *   jobs         the run's rows, in build order, with live names
  *
  * ## Rules ported, not re-derived
@@ -706,6 +707,76 @@ export const retry = mutation({
 });
 
 // ---------------------------------------------------------------------------
+// skip
+// ---------------------------------------------------------------------------
+
+/**
+ * NEO-681 (Jason, 2026-11-28): "a pink Skip button next to Try Again that would
+ * let us click down and close out and that variant just doesn't get built. The
+ * user could latter go in and sync/build that set using the single variant
+ * builder but it would be ignored from this full set builder."
+ *
+ * A failed job becomes `skipped`: never claimed again, counted as finished by
+ * the Build step. Its leaf is left as it is (not built, not deleted). A
+ * parallel job whose source (`resolveBuildSource`, live) is a skipped leaf
+ * cannot build without it, so it is skipped with it, down the chain, in the
+ * same mutation. Only queued or failed parallels are set aside: a built one
+ * stays built, and one that is building or parked is mid-build.
+ */
+export const skip = mutation({
+  args: { jobId: v.id("setUpJobs") },
+  returns: v.union(
+    v.object({ ok: v.literal(true) }),
+    v.object({ ok: v.literal(false), reason: reportRefusalValidator }),
+  ),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const job = await ctx.db.get(args.jobId);
+    if (!job) return { ok: false as const, reason: "gone" as const };
+    if (job.status !== "failed") return { ok: false as const, reason: "notFailed" as const };
+    const now = Date.now();
+    const settle = { status: "skipped" as const, failure: undefined, leaseExpiresAt: undefined, updatedAt: now };
+    await ctx.db.patch(job._id, settle);
+
+    // The parallels that cannot build without a skipped leaf, transitively.
+    const skippedLeaves = new Set<Id<"selectorOptions">>([job.leafId]);
+    const waiting: Doc<"setUpJobs">[] = [];
+    for (const status of ["queued", "failed"] as const) {
+      waiting.push(
+        ...(await ctx.db
+          .query("setUpJobs")
+          .withIndex("by_run_and_status", (q) => q.eq("runId", job.runId).eq("status", status))
+          .take(MAX_JOBS_PER_RUN)),
+      );
+    }
+    const sourceOf = new Map<Id<"setUpJobs">, Id<"selectorOptions"> | null>();
+    for (const candidate of waiting) {
+      if (candidate.kind !== "parallel") continue;
+      const leaf = await ctx.db.get(candidate.leafId);
+      const resolved = leaf ? await resolveBuildSource(ctx, leaf) : null;
+      sourceOf.set(candidate._id, resolved && resolved.status === "ok" ? resolved.source._id : null);
+    }
+    let grew = true;
+    while (grew) {
+      grew = false;
+      for (const candidate of waiting) {
+        const source = sourceOf.get(candidate._id);
+        if (!source || !skippedLeaves.has(source) || skippedLeaves.has(candidate.leafId)) continue;
+        await ctx.db.patch(candidate._id, settle);
+        skippedLeaves.add(candidate.leafId);
+        grew = true;
+      }
+    }
+
+    const run = await ctx.db.get(job.runId);
+    if (run) {
+      await touchRunActivity(ctx, run, now);
+      await purgeIfRunFinished(ctx, run);
+    }
+    return { ok: true as const };
+  },
+});
+
 // jobs
 // ---------------------------------------------------------------------------
 
@@ -723,7 +794,7 @@ export const jobs = query({
     const run = await runOfSet(ctx, args.setId);
     if (!run) return [];
     const stored: Doc<"setUpJobs">[] = [];
-    for (const status of ["building", "parked", "failed", "queued", "built"] as const) {
+    for (const status of ["building", "parked", "failed", "queued", "built", "skipped"] as const) {
       const room = MAX_JOB_ROWS - stored.length;
       if (room <= 0) break;
       stored.push(

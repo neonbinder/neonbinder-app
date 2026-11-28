@@ -1448,6 +1448,9 @@ export const setUpJobStatusValidator = v.union(
   v.literal("parked"),
   v.literal("failed"),
   v.literal("built"),
+  // NEO-681: an operator-skipped row (and the parallels that cannot build
+  // without it). Never claimed; the leaf is left as it is.
+  v.literal("skipped"),
 );
 /** Mirrors `fetchSourceValidator` (selectorOptions.ts, `fetchCardChecklist`'s `sources`). */
 export const setUpFetchSourceValidator = v.union(

@@ -71,6 +71,13 @@ describe("SetUpEntry", () => {
     expect(screen.queryByRole("link")).toBeNull();
   });
 
+  it("hides Continue set up once every job is built or skipped (NEO-681)", () => {
+    hoisted.eligibility = { eligible: false, hasRun: true };
+    hoisted.jobs = [{ status: "built" }, { status: "skipped" }];
+    renderEntry();
+    expect(screen.queryByRole("link")).toBeNull();
+  });
+
   it("shows nothing while the run's jobs are loading, or when there is neither", () => {
     hoisted.eligibility = { eligible: false, hasRun: true };
     renderEntry();

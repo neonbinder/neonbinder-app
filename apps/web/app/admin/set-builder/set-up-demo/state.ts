@@ -114,7 +114,7 @@ const FETCH_STEP_MS = 230;
 // The build: one run, one status per row
 // ---------------------------------------------------------------------------
 
-export type RunStatus = "queued" | "building" | "built" | "matching" | "failed";
+export type RunStatus = "queued" | "building" | "built" | "matching" | "failed" | "skipped";
 
 export interface RunState {
   started: boolean;
@@ -193,6 +193,7 @@ export interface SetUp {
   startBuild: () => void;
   confirmMatch: (rowId: string) => void;
   retryRow: (rowId: string) => void;
+  skipRow: (rowId: string) => void;
   tidyCount: (rowId: string) => number;
   displayStatus: (rowId: string) => RowDisplay;
 }
@@ -204,7 +205,7 @@ export interface LiveReads {
   parentOf: (rowId: string) => string | null;
 }
 
-export type RowDisplay = "queued" | "building" | "done" | "held" | "matching" | "tidy" | "failed";
+export type RowDisplay = "queued" | "building" | "done" | "held" | "matching" | "tidy" | "failed" | "skipped";
 
 export function useSetUp(storeVersion: number, reads: LiveReads): SetUp {
   const [saved] = useState(load);
@@ -386,6 +387,30 @@ export function useSetUp(storeVersion: number, reads: LiveReads): SetUp {
     setRun((prev) => ({ ...prev, status: { ...prev.status, [rowId]: "building" } }));
   }, []);
 
+  // Skip: the failed row is set aside, and the parallels that cannot build without
+  // it (queued or failed, down the chain) go with it, as `setUp.skip` does.
+  const skipRow = useCallback(
+    (rowId: string) => {
+      setRun((prev) => {
+        if (prev.status[rowId] !== "failed") return prev;
+        const status = { ...prev.status, [rowId]: "skipped" as RunStatus };
+        let grew = true;
+        while (grew) {
+          grew = false;
+          for (const row of BUILD_ROWS) {
+            const source = live.current.parentOf(row.id);
+            if (!source || status[source] !== "skipped") continue;
+            if (status[row.id] !== "queued" && status[row.id] !== "failed") continue;
+            status[row.id] = "skipped";
+            grew = true;
+          }
+        }
+        return { ...prev, status };
+      });
+    },
+    [],
+  );
+
   const displayStatus = useCallback(
     (rowId: string): RowDisplay => {
       const stored = run.status[rowId] ?? "queued";
@@ -415,6 +440,7 @@ export function useSetUp(storeVersion: number, reads: LiveReads): SetUp {
       startBuild,
       confirmMatch,
       retryRow,
+      skipRow,
       tidyCount,
       displayStatus,
     }),
@@ -431,6 +457,7 @@ export function useSetUp(storeVersion: number, reads: LiveReads): SetUp {
       startBuild,
       confirmMatch,
       retryRow,
+      skipRow,
       tidyCount,
       displayStatus,
     ],

@@ -7,7 +7,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { MemoryRouter, useLocation } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import SetUpDemoPage from "./page";
-import { BUILD_ROWS } from "./fixture";
+import { BUILD_ROWS, ROW_BY_ID } from "./fixture";
 
 // The theme switch reads Clerk; it is not what these tests are about.
 vi.mock("@/app/collection/final/DemoThemeToggle", () => ({ default: () => null }));
@@ -72,6 +72,39 @@ describe("Set Up demo on the shared shell", () => {
       expect(await screen.findByRole("dialog", { name: /Tidy up/ })).toBeTruthy();
       expect(screen.getByTestId("where").textContent).toMatch(/tidyAll=1/);
       expect(screen.getByTestId("where").textContent).toMatch(/row=/);
+    } finally {
+      window.sessionStorage.clear();
+    }
+  });
+
+  it("Skip beside Try again sets a failed row and the parallels built from it aside (NEO-681)", async () => {
+    const status = Object.fromEntries(BUILD_ROWS.map((row) => [row.id, "queued"]));
+    status.base = "failed";
+    window.sessionStorage.setItem(
+      "nb.setUpDemo.wizard.v2",
+      JSON.stringify({
+        done: ["checklist", "base", "group", "attributes", "fetch", "reconcile"],
+        fetch: { started: true, status: {}, failedOnce: [] },
+        run: { started: true, status, matched: [], failedOnce: ["base"] },
+        passAt: "9:00 AM",
+      }),
+    );
+    try {
+      renderAt("/demo/set-up?step=build");
+      const baseName = ROW_BY_ID.get("base")!.name;
+      const skip = await screen.findByRole("button", { name: `Skip ${baseName}` });
+      expect(skip.textContent).toBe("Skip");
+      expect(screen.getByRole("button", { name: `Try again for ${baseName}` })).toBeTruthy();
+      fireEvent.click(skip);
+      const list = screen.getByRole("list", { name: "Build results" });
+      await waitFor(() => expect(list.textContent).toContain(`${baseName}: Skipped`));
+      expect(screen.queryByRole("button", { name: `Skip ${baseName}` })).toBeNull();
+      // The base parallels cannot build without it; the other rows are untouched.
+      const children = BUILD_ROWS.filter((row) => row.parentId === "base");
+      expect(children.length).toBeGreaterThan(0);
+      for (const child of children) expect(list.textContent).toContain(`${child.name}: Skipped`);
+      expect(list.textContent).not.toContain(`${ROW_BY_ID.get("prospects")!.name}: Skipped`);
+      expect(screen.getByRole("region").textContent).toContain(`${children.length + 1} skipped`);
     } finally {
       window.sessionStorage.clear();
     }

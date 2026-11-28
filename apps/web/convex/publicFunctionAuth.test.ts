@@ -4461,6 +4461,7 @@ describe("NEO-681: the Set Up wizard's public functions are admin-gated", () => 
       (t, s) => t.mutation(api.setUp.report, { jobId: s.jobId, outcome: { kind: "built" } }),
     ],
     ["setUp.retry", (t, s) => t.mutation(api.setUp.retry, { jobId: s.jobId })],
+    ["setUp.skip", (t, s) => t.mutation(api.setUp.skip, { jobId: s.jobId })],
     ["setUp.jobs", (t, s) => t.query(api.setUp.jobs, { setId: s.setId })],
   ];
 

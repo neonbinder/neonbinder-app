@@ -14,6 +14,8 @@ import { TIDY_ALL_KEY } from "./useTidyAll";
  *   Match Cards   opens the real Match Cards dialog for that row.
  *   Tidy Up       opens the real Tidy Up walk for that row's cards.
  *   Try again     builds the row once more.
+ *   Skip          sets a failed row aside (beside Try again): it is not built,
+ *                 and counts as finished so the admin can close out.
  *
  * A parallel waits on its parent and starts on its own once the parent is
  * built and tidied. The same look as the Fetch ledger (modules/RunLedger).
@@ -23,7 +25,7 @@ import { TIDY_ALL_KEY } from "./useTidyAll";
  * demo feeds it its own clock-driven rows.
  */
 
-export type BuildRowState = "queued" | "building" | "done" | "held" | "matching" | "tidy" | "failed";
+export type BuildRowState = "queued" | "building" | "done" | "held" | "matching" | "tidy" | "failed" | "skipped";
 
 export interface BuildLedgerAction {
   /** The button's visible text. */
@@ -42,7 +44,12 @@ export interface BuildLedgerRow {
   /** What the row says after its name: "Waiting on Chrome", "Built 24 cards". */
   text: string;
   action?: BuildLedgerAction;
+  /** NEO-681 (Jason, 2026-11-28): Skip, drawn after `action` on a failed row. Its button sits in `actionRefs` under `skipKey(row.key)`. */
+  secondaryAction?: BuildLedgerAction;
 }
+
+/** The `actionRefs` key of a row's secondary (Skip) button. */
+export const skipKey = (rowKey: string): string => `${rowKey}:skip`;
 
 const KIND: Record<BuildRowState, RunLineKind> = {
   queued: "waiting",
@@ -52,6 +59,7 @@ const KIND: Record<BuildRowState, RunLineKind> = {
   matching: "blocked",
   tidy: "blocked",
   failed: "failed",
+  skipped: "skipped",
 };
 
 /** What a built leaf's cards say, read live (`LeafAttentionProbe`). */
@@ -93,6 +101,8 @@ export function deriveBuildRows(
         return { job, state: "building", text: "Building…", tidyCount: 0 };
       case "parked":
         return { job, state: "matching", text: "Needs matching", tidyCount: 0 };
+      case "skipped":
+        return { job, state: "skipped", text: "Skipped", tidyCount: 0 };
       case "failed":
         return {
           job,
@@ -128,20 +138,28 @@ export interface BuildSummary {
   done: number;
   /** Rows that need the admin: matching, tidy or failed. */
   needYou: number;
+  /** Rows the admin set aside (Skip): finished, but not built. */
+  skipped: number;
   finished: boolean;
   heading: string;
 }
 
-/** "Building 4 of 7 · 2 need you", or "Built 7 of 7" once every row is done. */
+/**
+ * "Building 4 of 7 · 2 need you", or "Built 7 of 7" once every row is done.
+ * A skipped row is finished (never "needs you"); it is named after the count:
+ * "Built 6 of 7 · 1 skipped".
+ */
 export function summarizeBuild(rows: readonly Pick<BuildLedgerRow, "state">[]): BuildSummary {
   const total = rows.length;
   const done = rows.filter((row) => row.state === "done").length;
   const needYou = rows.filter((row) => row.state === "matching" || row.state === "tidy" || row.state === "failed").length;
-  const finished = total > 0 && done === total;
+  const skipped = rows.filter((row) => row.state === "skipped").length;
+  const finished = total > 0 && done + skipped === total;
+  const skippedText = skipped > 0 ? ` · ${skipped} skipped` : "";
   const heading = finished
-    ? `Built ${total} of ${total}`
-    : `Building ${done} of ${total}${needYou > 0 ? ` · ${needYou} need you` : ""}`;
-  return { total, done, needYou, finished, heading };
+    ? `Built ${done} of ${total}${skippedText}`
+    : `Building ${done} of ${total}${needYou > 0 ? ` · ${needYou} need you` : ""}${skippedText}`;
+  return { total, done, needYou, skipped, finished, heading };
 }
 
 export const KEEP_OPEN_TEXT = "Keep this tab open while it builds.";
@@ -168,7 +186,8 @@ export default function BuildLedger({
   tidyAll?: BuildLedgerAction;
 }) {
   const headingId = useId();
-  const { total, done, needYou, finished, heading } = summarizeBuild(rows);
+  const { total, done, needYou, skipped, finished, heading } = summarizeBuild(rows);
+  const skippedText = skipped > 0 ? ` · ${skipped} skipped` : "";
 
   const focusFirstAction = () => {
     const first = rows.find((row) => row.action && (row.state === "matching" || row.state === "tidy" || row.state === "failed"));
@@ -195,6 +214,7 @@ export default function BuildLedger({
               </button>
             </>
           )}
+          {!finished && skippedText}
         </p>
         {tidyAll && rows.some((row) => row.state === "tidy") && (
           <NeonButton
@@ -237,6 +257,20 @@ export default function BuildLedger({
                   onClick={row.action.onPress}
                 >
                   {row.action.label}
+                </NeonButton>
+              )}
+              {row.secondaryAction && (
+                <NeonButton
+                  ref={(el: HTMLButtonElement | null) => {
+                    actionRefs?.current.set(skipKey(row.key), el);
+                  }}
+                  variant="negative"
+                  outline
+                  size="1"
+                  aria-label={row.secondaryAction.ariaLabel}
+                  onClick={row.secondaryAction.onPress}
+                >
+                  {row.secondaryAction.label}
                 </NeonButton>
               )}
             </div>

@@ -24,6 +24,8 @@ import type { StepProps } from "./step-types";
  *                 back to building.
  *   Tidy Up       opens the real Tidy Up walk for that row's cards.
  *   Try again     builds the row once more.
+ *   Skip          beside Try again: sets the row aside (its parallels with it);
+ *                 it counts as finished so Done unlocks.
  *
  * A parallel waits on its parent and starts on its own once the parent is
  * matched and tidied. The build reads what the fetch stored; it never goes
@@ -141,7 +143,16 @@ export default function BuildStep({ setUp, store }: StepProps & { store: DemoSto
         return `Built · ${cardsLeftText(setUp.tidyCount(row.id))}`;
       case "failed":
         return "Didn't finish";
+      case "skipped":
+        return "Skipped";
     }
+  };
+
+  // The row just skipped, until it reads Skipped and focus has moved on.
+  const skippedRow = useRef<string | null>(null);
+  const skipRow = (rowId: string) => {
+    skippedRow.current = rowId;
+    setUp.skipRow(rowId);
   };
 
   const ledgerRows: BuildLedgerRow[] = BUILD_ROWS.map((row) => {
@@ -173,12 +184,27 @@ export default function BuildStep({ setUp, store }: StepProps & { store: DemoSto
         return {
           ...base,
           action: { label: "Try again", ariaLabel: `Try again for ${row.name}`, onPress: () => setUp.retryRow(row.id) },
+          secondaryAction: { label: "Skip", ariaLabel: `Skip ${row.name}`, onPress: () => skipRow(row.id) },
         };
       default:
         return base;
     }
   });
   const { finished, needYou } = summarizeBuild(ledgerRows);
+
+  // The skipped row has no button now: focus goes to the next row that needs you
+  // (after it, then from the top), else the ledger's headline.
+  useEffect(() => {
+    const rowId = skippedRow.current;
+    if (!rowId) return;
+    const at = ledgerRows.findIndex((row) => row.key === rowId);
+    if (at === -1 || ledgerRows[at].state !== "skipped") return;
+    skippedRow.current = null;
+    const needs = (row: BuildLedgerRow) =>
+      row.action !== undefined && (row.state === "matching" || row.state === "tidy" || row.state === "failed");
+    const next = [...ledgerRows.slice(at + 1), ...ledgerRows.slice(0, at)].find(needs);
+    (next ? actionRefs.current.get(next.key) : headingRef.current)?.focus();
+  });
 
   // Tidy Up All: the same walk, row after row (`?tidyAll=1`), in ledger order.
   const tidyRows = ledgerRows.map((row) => ({

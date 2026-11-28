@@ -30,6 +30,7 @@ const hoisted = vi.hoisted(() => ({
   running: false,
   attention: {} as Record<string, { total: number; attention: number; blocking: boolean }>,
   retry: vi.fn(async () => undefined),
+  skip: vi.fn(async () => true),
   start: vi.fn(async () => undefined),
   runnerArgs: [] as unknown[],
   walkInstances: 0,
@@ -56,6 +57,7 @@ vi.mock("convex/react", async () => {
 vi.mock("@/components/SetUp/setUpApi", () => ({
   useSetUpJobStatuses: () => hoisted.jobs,
   useRetryJob: () => hoisted.retry,
+  useSkipJob: () => hoisted.skip,
   useStartBuild: () => hoisted.start,
 }));
 
@@ -189,6 +191,7 @@ beforeEach(() => {
   hoisted.running = false;
   hoisted.attention = { i1: { total: 20, attention: 0, blocking: false } };
   hoisted.retry.mockClear();
+  hoisted.skip.mockClear();
   hoisted.start.mockClear();
   hoisted.runnerArgs = [];
 });
@@ -290,6 +293,64 @@ describe("Build step", () => {
     expect(screen.getByRole("list", { name: "Build results" }).textContent).toContain("Rookies: Didn't finish. Cards didn't save.");
     fireEvent.click(screen.getByRole("button", { name: "Try again for Rookies" }));
     expect(hoisted.retry).toHaveBeenCalledWith("job-i1");
+  });
+
+  it("Skip sits beside Try again on a failed row, and sets that job aside", () => {
+    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "failed", failure: "Cards didn't save." }), PARALLEL];
+    renderStep();
+    const item = screen.getByRole("button", { name: "Skip Rookies" }).closest("li")!;
+    expect([...item.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Try again for Rookies",
+      "Skip Rookies",
+    ]);
+    // Only a failed row has one.
+    expect(screen.getAllByRole("button", { name: /^Skip / })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Skip Rookies" }));
+    expect(hoisted.skip).toHaveBeenCalledWith("job-i1");
+    expect(hoisted.retry).not.toHaveBeenCalled();
+  });
+
+  it("a skipped row reads Skipped with no button, is not counted as needing you, and Done opens", () => {
+    hoisted.jobs = [
+      job({ name: "Base", leafId: "b1", level: "variantType" }),
+      job({ name: "Rookies", leafId: "i1", status: "skipped" }),
+      job({ name: "Refractor", leafId: "p1", kind: "parallel", level: "parallel", status: "skipped", sourceLeafId: "i1" as Id<"selectorOptions"> }),
+    ];
+    hoisted.attention = { b1: { total: 200, attention: 0, blocking: false } };
+    renderStep();
+    const list = screen.getByRole("list", { name: "Build results" });
+    expect(list.textContent).toContain("Rookies: Skipped");
+    expect(list.textContent).toContain("Refractor: Skipped");
+    expect(screen.getByRole("region").textContent).toContain("Built 1 of 3 · 2 skipped");
+    expect(screen.queryByText(/need you|needs you/)).toBeNull();
+    expect(screen.queryByText("Still building.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.getByLabelText("where").textContent).toBe(BUILDER_PATH);
+  });
+
+  it("after Skip, focus goes to the next row that needs you, else the headline", () => {
+    const failed = (name: string, leafId: string) => job({ name, leafId, status: "failed" });
+    hoisted.jobs = [failed("Rookies", "i1"), failed("Stars", "i2")];
+    const view = renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Skip Rookies" }));
+    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "skipped" }), failed("Stars", "i2")];
+    view.rerender(
+      <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
+        <BuildStep {...props} />
+      </MemoryRouter>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again for Stars" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Skip Stars" }));
+    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "skipped" }), job({ name: "Stars", leafId: "i2", status: "skipped" })];
+    view.rerender(
+      <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
+        <BuildStep {...props} />
+      </MemoryRouter>,
+    );
+    const headline = screen.getByRole("region").querySelector("p[tabindex='-1']");
+    expect(headline?.textContent).toContain("Built 0 of 2");
+    expect(document.activeElement).toBe(headline);
   });
 
   it("Done is held until every row is built, then leaves for the Set Builder", () => {

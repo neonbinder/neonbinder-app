@@ -713,6 +713,133 @@ describe("retry", () => {
   });
 });
 
+describe("skip", () => {
+  async function started(t: T) {
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    return w;
+  }
+  const failJob = (t: T, jobId: Id<"setUpJobs">) =>
+    t.run(async (ctx) => ctx.db.patch(jobId, { status: "failed", failure: "BSC would not answer.", attempts: 1 }));
+  const statusesOf = async (t: T, setId: SO) =>
+    Object.fromEntries((await jobsOf(t, setId)).map((row) => [row.name, row.status]));
+
+  test("a failed insert is skipped with its parallels; the leaf and the others are untouched", async () => {
+    const t = convexTest(schema, modules);
+    const w = await started(t);
+    const aces = byName(await jobsOf(t, w.set), "Aces");
+    await failJob(t, aces.jobId);
+    expect(await asAdmin(t).mutation(api.setUp.skip, { jobId: aces.jobId })).toEqual({ ok: true });
+    expect(await statusesOf(t, w.set)).toEqual({
+      Base: "queued",
+      Aces: "skipped",
+      Zeds: "queued",
+      Gold: "skipped",
+      "Silver Wave": "queued",
+      "Bronze Wave": "queued",
+    });
+    expect(byName(await jobsOf(t, w.set), "Aces").failure).toBeUndefined();
+    // Not built, not deleted: the leaf rows are as they were.
+    expect(await t.run(async (ctx) => (await ctx.db.get(w.aces))?.value)).toBe("Aces");
+    expect(await t.run(async (ctx) => (await ctx.db.get(w.gold))?.value)).toBe("Gold");
+  });
+
+  test("the Base skipped takes the base parallels with it, not an insert's parallels", async () => {
+    const t = convexTest(schema, modules);
+    const w = await started(t);
+    const base = byName(await jobsOf(t, w.set), "Base");
+    await failJob(t, base.jobId);
+    await asAdmin(t).mutation(api.setUp.skip, { jobId: base.jobId });
+    expect(await statusesOf(t, w.set)).toEqual({
+      Base: "skipped",
+      Aces: "queued",
+      Zeds: "queued",
+      Gold: "queued",
+      "Silver Wave": "skipped",
+      "Bronze Wave": "skipped",
+    });
+  });
+
+  test("a dependent that is failed is skipped too; a built one stays built", async () => {
+    const t = convexTest(schema, modules);
+    const w = await started(t);
+    const rows = await jobsOf(t, w.set);
+    await failJob(t, byName(rows, "Aces").jobId);
+    await failJob(t, byName(rows, "Gold").jobId);
+    await asAdmin(t).mutation(api.setUp.skip, { jobId: byName(rows, "Aces").jobId });
+    expect((await statusesOf(t, w.set)).Gold).toBe("skipped");
+
+    const t2 = convexTest(schema, modules);
+    const w2 = await started(t2);
+    const rows2 = await jobsOf(t2, w2.set);
+    await markBuilt(t2, byName(rows2, "Gold").jobId);
+    await failJob(t2, byName(rows2, "Aces").jobId);
+    await asAdmin(t2).mutation(api.setUp.skip, { jobId: byName(rows2, "Aces").jobId });
+    expect((await statusesOf(t2, w2.set)).Gold).toBe("built");
+  });
+
+  test("only a failed job can be skipped", async () => {
+    const t = convexTest(schema, modules);
+    const w = await started(t);
+    const rows = await jobsOf(t, w.set);
+    const base = byName(rows, "Base");
+    expect(await asAdmin(t).mutation(api.setUp.skip, { jobId: base.jobId })).toEqual({
+      ok: false,
+      reason: "notFailed",
+    });
+    await markBuilt(t, base.jobId);
+    expect(await asAdmin(t).mutation(api.setUp.skip, { jobId: base.jobId })).toEqual({
+      ok: false,
+      reason: "notFailed",
+    });
+    expect((await statusesOf(t, w.set)).Base).toBe("built");
+    await t.run(async (ctx) => ctx.db.delete(base.jobId));
+    expect(await asAdmin(t).mutation(api.setUp.skip, { jobId: base.jobId })).toEqual({
+      ok: false,
+      reason: "gone",
+    });
+  });
+
+  test("a skipped job is never claimed, retried or skipped again", async () => {
+    const t = convexTest(schema, modules);
+    const w = await started(t);
+    const aces = byName(await jobsOf(t, w.set), "Aces");
+    await failJob(t, aces.jobId);
+    await asAdmin(t).mutation(api.setUp.skip, { jobId: aces.jobId });
+    expect(await asAdmin(t).mutation(api.setUp.claim, { jobId: aces.jobId })).toEqual({
+      claimed: false,
+      reason: "notQueued",
+    });
+    expect(await asAdmin(t).mutation(api.setUp.retry, { jobId: aces.jobId })).toEqual({
+      ok: false,
+      reason: "notFailed",
+    });
+    expect(await asAdmin(t).mutation(api.setUp.skip, { jobId: aces.jobId })).toEqual({
+      ok: false,
+      reason: "notFailed",
+    });
+    const gold = byName(await jobsOf(t, w.set), "Gold");
+    expect(await asAdmin(t).mutation(api.setUp.claim, { jobId: gold.jobId })).toEqual({
+      claimed: false,
+      reason: "notQueued",
+    });
+  });
+
+  test("skipping the last open job finishes the run: the cache purge is scheduled", async () => {
+    const t = convexTest(schema, modules);
+    const w = await started(t);
+    const rows = await jobsOf(t, w.set);
+    for (const row of rows) if (row.name !== "Aces") await markBuilt(t, row.jobId);
+    await markBuilt(t, byName(rows, "Gold").jobId);
+    const aces = byName(rows, "Aces");
+    await failJob(t, aces.jobId);
+    const purges = async () => (await scheduled(t)).filter((j) => j.name === "marketplaceFetchCache:purgeSet");
+    expect(await purges()).toEqual([]);
+    await asAdmin(t).mutation(api.setUp.skip, { jobId: aces.jobId });
+    expect(await purges()).toEqual([{ name: "marketplaceFetchCache:purgeSet", args: [{ setId: w.set, cacheOnly: true }] }]);
+  });
+});
+
 describe("the stale-candidate sweep skips a parked job's batch", () => {
   const OLD = () => Date.now() - 2 * 60 * 60 * 1000;
   async function stage(t: T, selectorOptionId: SO, batchId: string, count: number) {
@@ -858,6 +985,7 @@ describe("every public function is admin-only", () => {
       (c) => c.mutation(api.setUp.renew, { jobId, attempt: 1 }),
       (c) => c.mutation(api.setUp.report, { jobId, outcome: { kind: "built" } }),
       (c) => c.mutation(api.setUp.retry, { jobId }),
+      (c) => c.mutation(api.setUp.skip, { jobId }),
     ];
     for (const call of calls) {
       await expect(call(t)).rejects.toThrow(/not authenticated/i);

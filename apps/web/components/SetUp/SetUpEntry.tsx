@@ -18,8 +18,8 @@ export default function SetUpEntry({ setId }: { setId: Id<"selectorOptions"> }) 
   // The jobs are read only once a run exists.
   const jobs = useSetUpJobStatuses(eligibility?.hasRun ? setId : undefined);
   if (!eligibility || (!eligibility.eligible && !eligibility.hasRun)) return null;
-  // A run with its jobs still loading shows nothing yet; one whose every job is built is done.
-  if (eligibility.hasRun && (jobs === undefined || (jobs.length > 0 && jobs.every((job) => job.status === "built")))) {
+  // A run with its jobs still loading shows nothing yet; one whose every job is built or skipped is done.
+  if (eligibility.hasRun && (jobs === undefined || (jobs.length > 0 && jobs.every((job) => job.status === "built" || job.status === "skipped")))) {
     return null;
   }
   return (

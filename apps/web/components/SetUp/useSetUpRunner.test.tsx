@@ -151,6 +151,22 @@ describe("picking in the server's order", () => {
   });
 });
 
+describe("a skipped job (NEO-681, Jason 2026-11-28)", () => {
+  test("is never claimed, and a parallel on a skipped source never starts", async () => {
+    const t = makeIo();
+    const engine = createRunnerEngine(t.io);
+    engine.onJobs([
+      job("aces", { status: "skipped" }),
+      parallel("gold", "aces", { status: "skipped" }),
+      parallel("silver", "aces", { status: "queued" }),
+      job("zeds"),
+    ]);
+    await engine.idle();
+    expect(t.claims).toEqual([jobId("zeds")]);
+    expect(t.started).toHaveLength(1);
+  });
+});
+
 describe("a parallel waits for its source, then builds", () => {
   test("it is not claimed while the source's job is unbuilt; the jobs moving to built starts it", async () => {
     const t = makeIo({

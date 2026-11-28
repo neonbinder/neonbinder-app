@@ -16,7 +16,7 @@ import BuildLedger, {
 import { LeafAttentionProbe, MatchCardsDialog, TidyWalkHost } from "@/components/SetUp/BuildDialogs";
 import { StepFooter } from "@/components/SetUp/footer-host";
 import { TIDY_ALL_KEY, TIDY_ALL_PARAM, nowhereToFocus, useTidyAll } from "@/components/SetUp/useTidyAll";
-import { useRetryJob, useSetUpJobStatuses, useStartBuild } from "@/components/SetUp/setUpApi";
+import { useRetryJob, useSetUpJobStatuses, useSkipJob, useStartBuild } from "@/components/SetUp/setUpApi";
 import { useSetUpRunner } from "@/components/SetUp/useSetUpRunner";
 import type { SetUpStepProps } from "./step-types";
 
@@ -30,6 +30,9 @@ import type { SetUpStepProps } from "./step-types";
  *   Tidy Up       the real Tidy Up walk for that row's cards (`?tidy=` and
  *                 `row=` in the URL, so Back and a refresh work).
  *   Try again     builds the row once more.
+ *   Skip          beside Try again: sets the row aside (its parallels with it).
+ *                 It is not built here (the single variant builder can still
+ *                 build it later) and counts as finished, so Done unlocks.
  *
  * The rows are the server's queue (`setUp.jobs`); this open tab is what runs
  * it (`useSetUpRunner`). A parallel reads "Waiting on <parent>" until its
@@ -88,6 +91,7 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
   const jobs = useSetUpJobStatuses(setId);
   const runner = useSetUpRunner(setId, { enabled: (jobs?.length ?? 0) > 0 });
   const retry = useRetryJob();
+  const skip = useSkipJob();
   const start = useStartBuild(setId);
 
   const [attention, setAttention] = useState<ReadonlyMap<string, LeafAttention>>(() => new Map());
@@ -175,6 +179,22 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
     for (const row of tidyRows) if (row.tidy) resetSitting(row.id);
     tidyAll.start(first.job.leafId);
   }, [derived, tidyRows, tidyAll]);
+  // The job just skipped, until its row reads Skipped and focus has moved on.
+  const skippedJobId = useRef<string | null>(null);
+  const skipRow = useCallback(
+    (jobId: string) => {
+      skippedJobId.current = jobId;
+      void skip(jobId as Id<"setUpJobs">).then(
+        (ok) => {
+          if (!ok && skippedJobId.current === jobId) skippedJobId.current = null;
+        },
+        () => {
+          if (skippedJobId.current === jobId) skippedJobId.current = null;
+        },
+      );
+    },
+    [skip],
+  );
   const rows = useMemo<BuildLedgerRow[]>(
     () =>
       derived.map(({ job, state, text }) => {
@@ -209,14 +229,33 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
                 ariaLabel: `Try again for ${job.name}`,
                 onPress: () => void retry(job.jobId),
               },
+              secondaryAction: {
+                label: "Skip",
+                ariaLabel: `Skip ${job.name}`,
+                onPress: () => skipRow(job.jobId),
+              },
             };
           default:
             return base;
         }
       }),
-    [derived, openTidy, retry],
+    [derived, openTidy, retry, skipRow],
   );
   const summary = summarizeBuild(rows);
+
+  // The skipped row has no button now: focus goes to the next row that needs you
+  // (after it, then from the top), else the ledger's headline.
+  useEffect(() => {
+    const jobId = skippedJobId.current;
+    if (!jobId) return;
+    const at = rows.findIndex((row) => row.key === jobId);
+    if (at === -1 || rows[at].state !== "skipped") return;
+    skippedJobId.current = null;
+    const needs = (row: BuildLedgerRow) =>
+      row.action !== undefined && (row.state === "matching" || row.state === "tidy" || row.state === "failed");
+    const next = [...rows.slice(at + 1), ...rows.slice(0, at)].find(needs);
+    (next ? actionRefs.current.get(next.key) : headingRef.current)?.focus();
+  }, [rows]);
 
   // Starting from here (the step opened with no run, a pasted link): the same press as Attributes'.
   // Arriving from Attributes' Build it: the step opens first and the run starts from here.

@@ -116,7 +116,7 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
     if (facts.baseMapped) marks.add("base");
     if (insertRows && insertRows.length > 0) marks.add("inserts");
     if (parallelRows && parallelRows.length > 0) marks.add("parallels");
-    if (jobs && jobs.length > 0 && jobs.every((job) => job.status === "built")) marks.add("build");
+    if (jobs && jobs.length > 0 && jobs.every((job) => job.status === "built" || job.status === "skipped")) marks.add("build");
     return marks;
   }, [passed, checklist, fetchStatus, facts.baseMapped, insertRows, parallelRows, jobs]);
 

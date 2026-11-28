@@ -9,6 +9,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import BuildLedger, {
   KEEP_OPEN_TEXT,
   deriveBuildRows,
+  skipKey,
   summarizeBuild,
   type BuildLedgerRow,
   type LeafAttention,
@@ -68,6 +69,25 @@ describe("deriveBuildRows", () => {
     ]);
   });
 
+  it("reads a skipped job as a Skipped row with nothing to do", () => {
+    const [row] = deriveBuildRows([job({ name: "A", leafId: "a", status: "skipped", failure: "stale" })], new Map());
+    expect(row).toMatchObject({ state: "skipped", text: "Skipped", tidyCount: 0 });
+  });
+
+  it("reads a skipped insert's skipped parallels as Skipped too", () => {
+    const rows = deriveBuildRows(
+      [
+        job({ name: "Rookies", leafId: "i", status: "skipped" }),
+        job({ name: "Refractor", leafId: "p", kind: "parallel", level: "parallel", sourceLeafId: "i" as Id<"selectorOptions">, status: "skipped" }),
+      ],
+      new Map(),
+    );
+    expect(rows.map((r) => [r.state, r.text])).toEqual([
+      ["skipped", "Skipped"],
+      ["skipped", "Skipped"],
+    ]);
+  });
+
   it("holds a parallel until its source is built and no card on it holds the build back", () => {
     const parallel = job({ name: "Refractor", leafId: "p", kind: "parallel", level: "parallel", sourceLeafId: "i" as Id<"selectorOptions"> });
     const held = (source: Partial<SetUpJobView>, attention: Record<string, LeafAttention>) =>
@@ -115,6 +135,23 @@ describe("summarizeBuild", () => {
     expect(summarizeBuild(rows("done", "tidy")).finished).toBe(false);
     expect(summarizeBuild([]).finished).toBe(false);
   });
+
+  it("counts a skipped row as finished, never as needing you, and names it after the count", () => {
+    expect(summarizeBuild(rows("done", "skipped", "skipped"))).toMatchObject({
+      total: 3,
+      done: 1,
+      skipped: 2,
+      needYou: 0,
+      finished: true,
+      heading: "Built 1 of 3 · 2 skipped",
+    });
+    expect(summarizeBuild(rows("done", "skipped", "failed", "building"))).toMatchObject({
+      needYou: 1,
+      finished: false,
+      heading: "Building 1 of 4 · 1 need you · 1 skipped",
+    });
+    expect(summarizeBuild(rows("done", "skipped", "tidy")).finished).toBe(false);
+  });
 });
 
 describe("BuildLedger", () => {
@@ -135,6 +172,41 @@ describe("BuildLedger", () => {
     fireEvent.click(screen.getByRole("button", { name: "Try again for Stars" }));
     expect(press).toHaveBeenCalledTimes(2);
     expect(screen.getAllByRole("button", { name: /Match Cards|Try again|Tidy Up/ })).toHaveLength(2);
+  });
+
+  it("draws Skip beside Try again on a failed row only, pink, and keeps it in actionRefs under its own key", () => {
+    const skip = vi.fn();
+    const actionRefs = { current: new Map<string, HTMLButtonElement | null>() };
+    const withSkip: BuildLedgerRow[] = rows.map((row) =>
+      row.state === "failed" ? { ...row, secondaryAction: { label: "Skip", ariaLabel: "Skip Stars", onPress: skip } } : row,
+    );
+    render(<BuildLedger rows={withSkip} actionRefs={actionRefs} />);
+    expect(screen.getAllByRole("button", { name: /^Skip / })).toHaveLength(1);
+    const item = screen.getByRole("button", { name: "Skip Stars" }).closest("li")!;
+    const buttons = [...item.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"));
+    expect(buttons).toEqual(["Try again for Stars", "Skip Stars"]);
+    expect(screen.getByRole("button", { name: "Skip Stars" }).textContent).toBe("Skip");
+    expect(screen.getByRole("button", { name: "Skip Stars" }).getAttribute("style")).not.toBe(
+      screen.getByRole("button", { name: "Try again for Stars" }).getAttribute("style"),
+    );
+    expect(actionRefs.current.get(skipKey("4"))).toBe(screen.getByRole("button", { name: "Skip Stars" }));
+    fireEvent.click(screen.getByRole("button", { name: "Skip Stars" }));
+    expect(skip).toHaveBeenCalledTimes(1);
+    // A row that carries no secondary action draws none.
+    expect(screen.queryByRole("button", { name: "Skip Rookies" })).toBeNull();
+  });
+
+  it("reads a skipped row as Skipped with no button, and lets the admin finish", () => {
+    const skipped: BuildLedgerRow[] = [
+      { key: "1", name: "Base", indented: false, state: "done", text: "Built 200 cards" },
+      { key: "2", name: "Stars", indented: false, state: "skipped", text: "Skipped" },
+      { key: "3", name: "Refractor", indented: true, state: "skipped", text: "Skipped" },
+    ];
+    render(<BuildLedger rows={skipped} />);
+    expect(screen.getByRole("region").textContent).toContain("Built 1 of 3 · 2 skipped");
+    expect(screen.queryByRole("button", { name: /need you/ })).toBeNull();
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    expect(screen.getByText("Skipped", { selector: "li:nth-child(2) span", exact: false })).toBeTruthy();
   });
 
   it("heads the ledger with the count and a way to the first row that needs you", () => {
