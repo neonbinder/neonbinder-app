@@ -1,0 +1,230 @@
+import { describe, expect, test } from "vitest";
+import type { Id } from "../_generated/dataModel";
+import {
+  MAX_IDENTITY_CANDIDATES,
+  MLB_SYNC_ERROR_MAX,
+  PLAYER_SUGGESTION_KINDS,
+  TEAM_SUGGESTION_KINDS,
+  capIdentityCandidates,
+  isStorableSuggestion,
+  suggestionStillHolds,
+  truncateSyncError,
+  type LivePlayerForSuggestion,
+  type LiveTeamForSuggestion,
+  type MlbSyncSuggestion,
+} from "./mlbSyncSuggestion";
+import { normalizeEntityName } from "../../lib/entities/normalize-name";
+
+// Invented names and ids only (NEO-677 L1: nothing from the live API).
+const teamA = "teamA" as Id<"teams">;
+const teamB = "teamB" as Id<"teams">;
+const player1 = "player1" as Id<"players">;
+const player2 = "player2" as Id<"players">;
+const player3 = "player3" as Id<"players">;
+const common = { season: 2026, updatedAt: 1 };
+
+const team = (over: Partial<LiveTeamForSuggestion> = {}): LiveTeamForSuggestion => ({
+  nameNormalized: normalizeEntityName("Harbor City Gulls"),
+  ...over,
+});
+const player = (over: Partial<LivePlayerForSuggestion> = {}): LivePlayerForSuggestion => ({
+  nameNormalized: normalizeEntityName("Zed Quillfeather"),
+  ...over,
+});
+
+describe("kind lists", () => {
+  test("team and player kinds partition the union", () => {
+    expect([...TEAM_SUGGESTION_KINDS, ...PLAYER_SUGGESTION_KINDS].sort()).toEqual(
+      ["playerBirthDate", "playerIdentity", "playerName", "teamName", "teamParentClub"],
+    );
+  });
+});
+
+describe("suggestionStillHolds", () => {
+  test("a missing target never holds, for every kind", () => {
+    const rows: MlbSyncSuggestion[] = [
+      { kind: "teamName", targetId: teamA, ...common, mlbName: "Gulls" },
+      { kind: "teamParentClub", targetId: teamA, ...common },
+      { kind: "playerName", targetId: player1, ...common, mlbName: "Z Q" },
+      { kind: "playerBirthDate", targetId: player1, ...common },
+      {
+        kind: "playerIdentity",
+        targetId: player1,
+        ...common,
+        reason: "nameTie",
+        mlbamId: 900001,
+        mlbName: "Z Q",
+        otherPlayerIds: [],
+      },
+    ];
+    for (const row of rows) expect(suggestionStillHolds(row, null)).toBe(false);
+  });
+
+  describe("teamName", () => {
+    const row: MlbSyncSuggestion = {
+      kind: "teamName",
+      targetId: teamA,
+      ...common,
+      mlbLocation: "Lakeshore",
+      mlbName: "Gulls",
+    };
+    test("holds while MLB's full name differs from the name and every alias", () => {
+      expect(suggestionStillHolds(row, team())).toBe(true);
+      expect(suggestionStillHolds(row, team({ aliases: ["Other Name"] }))).toBe(true);
+    });
+    test("clears when the live name now equals it (token-sorted, folded)", () => {
+      expect(
+        suggestionStillHolds(row, team({ nameNormalized: normalizeEntityName("Gulls Lakeshore") })),
+      ).toBe(false);
+    });
+    test("clears when an alias already answers to it", () => {
+      expect(suggestionStillHolds(row, team({ aliases: ["Lakeshore Gulls"] }))).toBe(false);
+    });
+    test("a name with no location compares on the name alone", () => {
+      const bare = { ...row, mlbLocation: undefined, mlbName: "Harbor City Gulls" };
+      expect(suggestionStillHolds(bare, team())).toBe(false);
+    });
+  });
+
+  describe("teamParentClub", () => {
+    test("holds when the covering entry names a different parent", () => {
+      const row: MlbSyncSuggestion = { kind: "teamParentClub", targetId: teamA, ...common, mlbParentTeamId: teamB };
+      const live = team({ parentClubs: [{ parentTeamId: teamA, fromYear: 2020 }] });
+      expect(suggestionStillHolds(row, live)).toBe(true);
+    });
+    test("clears when the covering entry already names MLB's parent", () => {
+      const row: MlbSyncSuggestion = { kind: "teamParentClub", targetId: teamA, ...common, mlbParentTeamId: teamB };
+      const live = team({ parentClubs: [{ parentTeamId: teamB, fromYear: 2020 }] });
+      expect(suggestionStillHolds(row, live)).toBe(false);
+    });
+    test("an entry that does not cover the season is not the covering one", () => {
+      const row: MlbSyncSuggestion = { kind: "teamParentClub", targetId: teamA, ...common, mlbParentTeamId: teamB };
+      const live = team({
+        parentClubs: [{ parentTeamId: teamB, fromYear: 2010, toYear: 2025 }],
+      });
+      // Nothing covers 2026, so the parent MLB names is not on file for it.
+      expect(suggestionStillHolds(row, live)).toBe(true);
+    });
+    test("no MLB parent: holds only while NB still files one for the season", () => {
+      const row: MlbSyncSuggestion = { kind: "teamParentClub", targetId: teamA, ...common };
+      expect(
+        suggestionStillHolds(row, team({ parentClubs: [{ parentTeamId: teamA, fromYear: 2020 }] })),
+      ).toBe(true);
+      expect(suggestionStillHolds(row, team())).toBe(false);
+    });
+  });
+
+  describe("playerName", () => {
+    const row: MlbSyncSuggestion = { kind: "playerName", targetId: player1, ...common, mlbName: "Zedd Quillfeather" };
+    test("holds while the name differs and no alias matches", () => {
+      expect(suggestionStillHolds(row, player())).toBe(true);
+    });
+    test("clears when the live name equals it", () => {
+      expect(
+        suggestionStillHolds(row, player({ nameNormalized: normalizeEntityName("Zedd Quillfeather") })),
+      ).toBe(false);
+    });
+    test("clears when an alias matches", () => {
+      expect(suggestionStillHolds(row, player({ aliases: ["Zedd Quillfeather"] }))).toBe(false);
+    });
+  });
+
+  describe("playerBirthDate", () => {
+    const withDate: MlbSyncSuggestion = {
+      kind: "playerBirthDate",
+      targetId: player1,
+      ...common,
+      mlbBirthDate: "1999-03-04",
+    };
+    test("with an MLB date: holds when the date differs", () => {
+      expect(suggestionStillHolds(withDate, player({ birthDate: "1999-03-05", birthYear: 1999 }))).toBe(true);
+    });
+    test("with an MLB date: holds when the date matches but the year differs", () => {
+      expect(suggestionStillHolds(withDate, player({ birthDate: "1999-03-04", birthYear: 1998 }))).toBe(true);
+    });
+    test("with an MLB date: clears when date and year both agree", () => {
+      expect(suggestionStillHolds(withDate, player({ birthDate: "1999-03-04", birthYear: 1999 }))).toBe(false);
+    });
+    const without: MlbSyncSuggestion = { kind: "playerBirthDate", targetId: player1, ...common };
+    test("without an MLB date: holds while the stored year contradicts the stored date", () => {
+      expect(suggestionStillHolds(without, player({ birthDate: "1999-03-04", birthYear: 1998 }))).toBe(true);
+    });
+    test("without an MLB date: clears once they agree, or there is no date to contradict", () => {
+      expect(suggestionStillHolds(without, player({ birthDate: "1999-03-04", birthYear: 1999 }))).toBe(false);
+      expect(suggestionStillHolds(without, player({ birthYear: 1998 }))).toBe(false);
+      expect(suggestionStillHolds(without, player({ birthDate: "1999-03-04" }))).toBe(false);
+    });
+  });
+
+  describe("playerIdentity", () => {
+    const base = {
+      kind: "playerIdentity" as const,
+      targetId: player1,
+      ...common,
+      mlbamId: 900001,
+      mlbName: "Zed Quillfeather",
+      otherPlayerIds: [player2],
+    };
+    test("idHeldTwice holds while two players carry the id", () => {
+      const row: MlbSyncSuggestion = { ...base, reason: "idHeldTwice" };
+      expect(suggestionStillHolds(row, player(), { mlbamHolderIds: [player1, player2] })).toBe(true);
+      expect(suggestionStillHolds(row, player(), { mlbamHolderIds: [player1] })).toBe(false);
+      expect(suggestionStillHolds(row, player())).toBe(false);
+    });
+    test("holdsOtherId holds while the target carries a different id", () => {
+      const row: MlbSyncSuggestion = { ...base, reason: "holdsOtherId" };
+      expect(suggestionStillHolds(row, player({ externalIds: { mlbamId: 900002 } }))).toBe(true);
+      expect(suggestionStillHolds(row, player({ externalIds: { mlbamId: 900001 } }))).toBe(false);
+      expect(suggestionStillHolds(row, player())).toBe(false);
+    });
+    test("nameTie holds only while nobody carries the id", () => {
+      const row: MlbSyncSuggestion = { ...base, reason: "nameTie" };
+      expect(suggestionStillHolds(row, player(), { mlbamHolderIds: [] })).toBe(true);
+      expect(suggestionStillHolds(row, player())).toBe(true);
+      expect(suggestionStillHolds(row, player(), { mlbamHolderIds: [player3] })).toBe(false);
+    });
+  });
+});
+
+describe("isStorableSuggestion", () => {
+  test("rejects a team name past the cap and accepts one at it", () => {
+    const at: MlbSyncSuggestion = { kind: "teamName", targetId: teamA, ...common, mlbName: "x".repeat(120) };
+    const over: MlbSyncSuggestion = { ...at, mlbName: "x".repeat(121) };
+    expect(isStorableSuggestion(at)).toBe(true);
+    expect(isStorableSuggestion(over)).toBe(false);
+  });
+  test("rejects an empty or over-long player name", () => {
+    const row: MlbSyncSuggestion = { kind: "playerName", targetId: player1, ...common, mlbName: "  " };
+    expect(isStorableSuggestion(row)).toBe(false);
+    expect(isStorableSuggestion({ ...row, mlbName: "x".repeat(121) })).toBe(false);
+    expect(isStorableSuggestion({ ...row, mlbName: "Zed Quillfeather" })).toBe(true);
+  });
+  test("rejects a birth date that is not a real calendar date", () => {
+    const row: MlbSyncSuggestion = { kind: "playerBirthDate", targetId: player1, ...common, mlbBirthDate: "1999-02-30" };
+    expect(isStorableSuggestion(row)).toBe(false);
+    expect(isStorableSuggestion({ ...row, mlbBirthDate: "1999-03-04" })).toBe(true);
+    expect(isStorableSuggestion({ ...row, mlbBirthDate: undefined })).toBe(true);
+  });
+  test("an identity row's candidate list is capped", () => {
+    const ids = Array.from({ length: MAX_IDENTITY_CANDIDATES + 4 }, (_, i) => `p${i}` as Id<"players">);
+    const row: MlbSyncSuggestion = {
+      kind: "playerIdentity",
+      targetId: player1,
+      ...common,
+      reason: "nameTie",
+      mlbamId: 900001,
+      mlbName: "Zed Quillfeather",
+      otherPlayerIds: ids,
+    };
+    expect(isStorableSuggestion(row)).toBe(false);
+    expect(capIdentityCandidates(ids)).toHaveLength(MAX_IDENTITY_CANDIDATES);
+    expect(isStorableSuggestion({ ...row, otherPlayerIds: capIdentityCandidates(ids) })).toBe(true);
+  });
+});
+
+describe("truncateSyncError", () => {
+  test("cuts to the stored limit and leaves short text alone", () => {
+    expect(truncateSyncError("boom")).toBe("boom");
+    expect(truncateSyncError("x".repeat(MLB_SYNC_ERROR_MAX + 50))).toHaveLength(MLB_SYNC_ERROR_MAX);
+  });
+});

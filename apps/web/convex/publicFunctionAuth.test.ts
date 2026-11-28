@@ -764,6 +764,8 @@ describe("NEO-214: the Set Builder admin panel and its client-callable functions
     "resetCardChecklistBatch",
     "resetCardCrossListingsBatch",
     "resetChecklistCandidatesBatch",
+    // NEO-677 — the MLB sync's review suggestions, drained before the players.
+    "resetMlbSyncSuggestionsBatch",
     // NEO-313 — a player's additional sports, drained before the players.
     "resetPlayerSportsBatch",
     "resetPlayersBatch",

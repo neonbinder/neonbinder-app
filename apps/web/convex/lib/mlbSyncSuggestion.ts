@@ -1,0 +1,272 @@
+/**
+ * NEO-677 — the nightly MLB sync's review suggestions, and the pure rule for
+ * whether one still holds.
+ *
+ * A suggestion is something MLB says that an NB row does not: a renamed or
+ * relocated club, a parent club that differs, a renamed player, a birth date
+ * that disagrees with the stored year, or a roster person NB cannot place
+ * with certainty. Nothing here writes NB data (CLAUDE.md, "NB owns the data"):
+ * a row is a question for an operator, and approving or dismissing it deletes
+ * it. Nothing remembers an answer (rule 9).
+ *
+ * One table, one discriminated union, so a new kind is a new member here and
+ * the schema does not change. Rows carry the NB target id and MLB's value;
+ * the display name of the target is read live, never copied.
+ *
+ * `mlbamId` on `playerIdentity` is SERVER-ONLY: a public query must project it
+ * away (`convex/mlbSyncSuggestions.ts`), the way `toPublicPlayer` strips the
+ * raw external ids.
+ *
+ * Pure: imported by `schema.ts`, so it may not import `_generated/server`.
+ * Type-only `_generated/dataModel` imports are fine.
+ */
+import { v, type Infer } from "convex/values";
+import type { Id } from "../_generated/dataModel";
+import { normalizeEntityName } from "../../lib/entities/normalize-name";
+import { MAX_PLAYER_NAME_LENGTH } from "../../lib/players/name-limits";
+import { teamFullName } from "../../lib/teams/team-name";
+import { isBirthDate } from "./birthDate";
+
+/** The most players one `playerIdentity` row may list as the other candidates. */
+export const MAX_IDENTITY_CANDIDATES = 16;
+
+/** The longest `lastRun.error` stored on `mlbSyncState` (truncate, never refuse). */
+export const MLB_SYNC_ERROR_MAX = 500;
+
+/**
+ * Longest team full name a suggestion may carry. Hand-copied from
+ * `teams.MAX_TEAM_NAME_LENGTH` (convex/teams.ts), which a pure module that
+ * `schema.ts` imports cannot import. Keep in step.
+ */
+export const MAX_SUGGESTION_TEAM_NAME_LENGTH = 120;
+
+const common = { season: v.number(), updatedAt: v.number() };
+
+const teamName = v.object({
+  kind: v.literal("teamName"),
+  targetId: v.id("teams"),
+  ...common,
+  mlbLocation: v.optional(v.string()),
+  mlbName: v.string(),
+});
+
+const teamParentClub = v.object({
+  kind: v.literal("teamParentClub"),
+  targetId: v.id("teams"),
+  ...common,
+  mlbParentTeamId: v.optional(v.id("teams")),
+});
+
+const playerName = v.object({
+  kind: v.literal("playerName"),
+  targetId: v.id("players"),
+  ...common,
+  mlbName: v.string(),
+});
+
+const playerBirthDate = v.object({
+  kind: v.literal("playerBirthDate"),
+  targetId: v.id("players"),
+  ...common,
+  // Absent = an admin birthYear contradicts the stored birthDate (D10); there
+  // is no MLB value to offer, only the disagreement to settle.
+  mlbBirthDate: v.optional(v.string()),
+});
+
+const playerIdentity = v.object({
+  kind: v.literal("playerIdentity"),
+  targetId: v.id("players"),
+  ...common,
+  reason: v.union(
+    v.literal("nameTie"),
+    v.literal("idHeldTwice"),
+    v.literal("holdsOtherId"),
+  ),
+  // SERVER-ONLY: never projected into a public return.
+  mlbamId: v.number(),
+  mlbName: v.string(),
+  mlbBirthDate: v.optional(v.string()),
+  otherPlayerIds: v.array(v.id("players")),
+  rosterTeamId: v.optional(v.id("teams")),
+});
+
+export const mlbSyncSuggestionValidator = v.union(
+  teamName,
+  teamParentClub,
+  playerName,
+  playerBirthDate,
+  playerIdentity,
+);
+
+export type MlbSyncSuggestion = Infer<typeof mlbSyncSuggestionValidator>;
+export type MlbSyncSuggestionKind = MlbSyncSuggestion["kind"];
+
+export const TEAM_SUGGESTION_KINDS = ["teamName", "teamParentClub"] as const;
+export const PLAYER_SUGGESTION_KINDS = [
+  "playerName",
+  "playerBirthDate",
+  "playerIdentity",
+] as const;
+
+/** The three passes the nightly run is made of (`mlbSyncState.pass`). */
+export const mlbSyncPassValidator = v.union(
+  v.literal("teams"),
+  v.literal("rosters"),
+  v.literal("people"),
+);
+
+export type MlbSyncPass = Infer<typeof mlbSyncPassValidator>;
+
+/** Truncate a run's error text to what `mlbSyncState.lastRun.error` keeps. */
+export function truncateSyncError(message: string): string {
+  return message.length <= MLB_SYNC_ERROR_MAX
+    ? message
+    : message.slice(0, MLB_SYNC_ERROR_MAX);
+}
+
+/** The candidate list, cut to `MAX_IDENTITY_CANDIDATES` (a cap, not a refusal). */
+export function capIdentityCandidates<T>(ids: ReadonlyArray<T>): T[] {
+  return ids.slice(0, MAX_IDENTITY_CANDIDATES);
+}
+
+/**
+ * Whether a row's strings and list are fit to store: names within the caps
+ * teams and players are already held to, birth dates real calendar dates, the
+ * candidate list within `MAX_IDENTITY_CANDIDATES`. A writer drops (or skips)
+ * a suggestion that fails this rather than storing a value the admin writers
+ * would refuse on approve.
+ */
+export function isStorableSuggestion(row: MlbSyncSuggestion): boolean {
+  switch (row.kind) {
+    case "teamName": {
+      const full = teamFullName({ name: row.mlbName, location: row.mlbLocation });
+      return (
+        row.mlbName.trim().length > 0 &&
+        full.length <= MAX_SUGGESTION_TEAM_NAME_LENGTH
+      );
+    }
+    case "teamParentClub":
+      return true;
+    case "playerName":
+      return (
+        row.mlbName.trim().length > 0 &&
+        row.mlbName.length <= MAX_PLAYER_NAME_LENGTH
+      );
+    case "playerBirthDate":
+      return row.mlbBirthDate === undefined || isBirthDate(row.mlbBirthDate);
+    case "playerIdentity":
+      return (
+        row.mlbName.trim().length > 0 &&
+        row.mlbName.length <= MAX_PLAYER_NAME_LENGTH &&
+        (row.mlbBirthDate === undefined || isBirthDate(row.mlbBirthDate)) &&
+        row.otherPlayerIds.length <= MAX_IDENTITY_CANDIDATES
+      );
+  }
+}
+
+/** What `suggestionStillHolds` reads of a live team row. */
+export type LiveTeamForSuggestion = {
+  nameNormalized: string;
+  aliases?: ReadonlyArray<string>;
+  parentClubs?: ReadonlyArray<{
+    parentTeamId: Id<"teams">;
+    fromYear: number;
+    toYear?: number;
+  }>;
+};
+
+/** What `suggestionStillHolds` reads of a live player row. */
+export type LivePlayerForSuggestion = {
+  nameNormalized: string;
+  aliases?: ReadonlyArray<string>;
+  birthDate?: string;
+  birthYear?: number;
+  externalIds?: { mlbamId?: number };
+};
+
+/** Facts a row's liveness needs beyond its target row. */
+export type SuggestionExtras = {
+  /**
+   * Every player the `by_mlbam_id` index returns for the row's `mlbamId`
+   * (`playerIdentity` only). Absent reads as no holders.
+   */
+  mlbamHolderIds?: ReadonlyArray<Id<"players">>;
+};
+
+const yearOf = (isoDate: string): number => Number(isoDate.slice(0, 4));
+
+function nameDiffers(
+  candidateFullName: string,
+  live: { nameNormalized: string; aliases?: ReadonlyArray<string> },
+): boolean {
+  const key = normalizeEntityName(candidateFullName);
+  if (key === live.nameNormalized) return false;
+  return !(live.aliases ?? []).some((a) => normalizeEntityName(a) === key);
+}
+
+/**
+ * Does this suggestion still describe a real difference between MLB and NB?
+ * The nightly re-verify sweep deletes a row for which this is `false`; so does
+ * a pass that re-reads the whole scope. A missing target (`null`) never holds.
+ *
+ * `row.kind` selects which live shape is read; a caller passes the team row
+ * for a team kind and the player row for a player kind.
+ */
+export function suggestionStillHolds(
+  row: MlbSyncSuggestion,
+  liveTarget: LiveTeamForSuggestion | LivePlayerForSuggestion | null,
+  extras: SuggestionExtras = {},
+): boolean {
+  if (liveTarget === null) return false;
+  switch (row.kind) {
+    case "teamName": {
+      const live = liveTarget as LiveTeamForSuggestion;
+      return nameDiffers(
+        teamFullName({ name: row.mlbName, location: row.mlbLocation }),
+        live,
+      );
+    }
+    case "teamParentClub": {
+      const live = liveTarget as LiveTeamForSuggestion;
+      const covering = (live.parentClubs ?? []).filter(
+        (c) => c.fromYear <= row.season && (c.toYear === undefined || c.toYear >= row.season),
+      );
+      return row.mlbParentTeamId === undefined
+        ? covering.length > 0
+        : !covering.some((c) => c.parentTeamId === row.mlbParentTeamId);
+    }
+    case "playerName": {
+      const live = liveTarget as LivePlayerForSuggestion;
+      return nameDiffers(row.mlbName, live);
+    }
+    case "playerBirthDate": {
+      const live = liveTarget as LivePlayerForSuggestion;
+      if (row.mlbBirthDate !== undefined) {
+        return (
+          live.birthDate !== row.mlbBirthDate ||
+          yearOf(row.mlbBirthDate) !== live.birthYear
+        );
+      }
+      return (
+        live.birthDate !== undefined &&
+        live.birthYear !== undefined &&
+        live.birthYear !== yearOf(live.birthDate)
+      );
+    }
+    case "playerIdentity": {
+      const live = liveTarget as LivePlayerForSuggestion;
+      const holders = extras.mlbamHolderIds ?? [];
+      switch (row.reason) {
+        case "idHeldTwice":
+          return holders.length >= 2;
+        case "holdsOtherId":
+          return (
+            live.externalIds?.mlbamId !== undefined &&
+            live.externalIds.mlbamId !== row.mlbamId
+          );
+        case "nameTie":
+          return holders.length === 0;
+      }
+    }
+  }
+}

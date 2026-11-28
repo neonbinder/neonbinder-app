@@ -2,6 +2,10 @@ import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { rejectedSummaryValidator } from "./lib/extractRejections";
 import { minorLeagueClassesValidator } from "./lib/leagueClass";
+import {
+  mlbSyncPassValidator,
+  mlbSyncSuggestionValidator,
+} from "./lib/mlbSyncSuggestion";
 import { parentClubsValidator } from "./lib/parentClubs";
 
 /**
@@ -3365,6 +3369,70 @@ export default defineSchema({
     // Every extra-sport member of one sport, for the Players admin's
     // per-sport list, which must show Bo under baseball too.
     .index("by_sport_id", ["sportId"]),
+
+  /**
+   * NEO-677 — what the nightly MLB sync found that an operator should look at:
+   * a renamed club, a parent club that differs, a renamed player, a birth date
+   * that disagrees with the stored year, a roster person NB cannot place with
+   * certainty. A QUESTION, never NB data: the row names the NB target and
+   * carries MLB's value; approving or dismissing it deletes it, and nothing
+   * remembers the answer (CLAUDE.md rule 9). The target's own name is read
+   * live. The union (`convex/lib/mlbSyncSuggestion.ts`) holds the per-kind
+   * fields; `playerIdentity.mlbamId` is server-only and never projected.
+   *
+   * Not an NB-id carrier for selectorOptions or cardChecklist, so no subtree
+   * delete or move has to touch it. The E2E head-of-run reset drains it
+   * (`mlbSyncSuggestionsDeleted`), and only `convex/mlbSyncSuggestions.ts` and
+   * that reset write it (`mlbSyncSuggestions.pin.test.ts`).
+   */
+  mlbSyncSuggestions: defineTable(mlbSyncSuggestionValidator)
+    // The nightly upsert key (one row per target and kind, so a rerun updates
+    // in place and writes nothing when MLB's value is unchanged), the per-row
+    // "Needs review" badge and detail panel (every kind for one team or
+    // player), and the clear-on-resolve delete.
+    .index("by_target_and_kind", ["targetId", "kind"])
+    // The count per kind for the admin screens' "N to review" and the
+    // re-verify sweep's page-through of one kind at a time.
+    .index("by_kind", ["kind"]),
+
+  /**
+   * NEO-677 — one row per nightly pass (teams, rosters, people): where it last
+   * succeeded and how its latest run went. Ops state, internal only, never
+   * shown to a collector and NOT drained by the set-builder reset.
+   *
+   * `lastSuccessStartedAt` is the people pass's delta cursor: it only moves
+   * after a pass finishes without a failed fetch, so a failed night re-reads
+   * the same window. `lease` stops a second run overlapping the first; it is
+   * taken at start, released at finish, and an expired lease is takeable.
+   */
+  mlbSyncState: defineTable({
+    pass: mlbSyncPassValidator,
+    lastSuccessStartedAt: v.optional(v.number()),
+    lastRun: v.optional(
+      v.object({
+        startedAt: v.number(),
+        finishedAt: v.optional(v.number()),
+        outcome: v.optional(
+          v.union(v.literal("ok"), v.literal("partial"), v.literal("failed")),
+        ),
+        counts: v.object({
+          fetched: v.number(),
+          created: v.number(),
+          updated: v.number(),
+          raised: v.number(),
+          cleared: v.number(),
+          failedFetches: v.number(),
+        }),
+        error: v.optional(v.string()),
+      }),
+    ),
+    lease: v.optional(
+      v.object({ runId: v.string(), expiresAt: v.number() }),
+    ),
+  })
+    // The one read: a pass's row, at the start of a run (cursor + lease) and
+    // when it finishes.
+    .index("by_pass", ["pass"]),
 
   // NEO-402 — a checklist fetch's player names that matched exactly one NB
   // player, kept so the commit that follows does not look each one up again.

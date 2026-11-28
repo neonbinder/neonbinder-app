@@ -43,3 +43,4 @@
 - [Dropping a whole table](dropping-a-whole-table.md) — one PR, rows outside schema unvalidated; CLI large-index check fails non-TTY deploy at 100k+ docs
 - [Field removal on a staying table is two releases](field-removal-on-a-staying-table-is-two-releases.md) — clear and tighten cannot share a push; PR1 stop writes + armed clear, ops, PR2 tighten; stale previews; orphan sub-validators
 - [Pointer field re-verified on read](pointer-field-reverified-on-read.md) — optional v.id pointer on selectorOptions: dangling is safe if read re-verifies; wipe graph + finalize clear; seed untouched
+- [External-source suggestion queue](external-source-suggestion-queue.md) — source side only, NB compared live, no seen-stamp sweep on delta feeds, union table on targetId, no sportId
