@@ -46,3 +46,15 @@ Base option directly; no second `drillToCustom`.
 (exit 4). Diff the manifest's pre-plant bytes against the file, revert only your planted lines,
 then remove `.e2e-local/plant/manifest.json`. Related: [[patterns_plant_the_missing_fix_to_validate_past_a_product_red]],
 [[patterns_sibling_edits_reload_a_local_vite_run]].
+
+**A failed Build row with no product hook (NEO-681 Skip):** under `Insert` make a host insert with
+NO checklist section plus two inserts moved under it with Group Parallels. The host's checklist job
+commits empty ("<host>: Built 0 cards") and each sub-variant's parallel build refuses
+("<sub>: Didn't finish. Blocked — <host> has no cards yet — save its checklist first", then
+"Try again", "Skip" as one listitem text). A CHECKLIST job cannot fail on a set with no marketplace
+id (only a marketplace side failing gets there), so "Skip carries a queued parallel with it" is not
+reachable this way. The rows build in turn: await Base, host, then the failed rows as separate 7 s
+asserts, never the end state in one. Reconcile inserts on a hand-made Insert type shows the hosted
+form's h2 "Syncing Inserts" (not "Reconcile inserts"). Ledger = region named by its headline
+paragraph (`/^Buil(t|ding) \d+ of \d+/`); the headline is `region.getByRole("paragraph")` (its live
+copy is a status). Pink outline NeonButton ink at rest in dark mode is `rgb(255, 64, 163)`.
