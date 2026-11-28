@@ -576,7 +576,11 @@ function WalkDialog({
   // sitting (a change to a live region already in the page is announced).
   const [announcement, setAnnouncement] = useState("");
   // A delete's sentence, held until the walk reaches the card it belongs to.
-  const [cardDeletedPending, setCardDeletedPending] = useState<{ forId: string | null; line: string } | null>(null);
+  const [cardDeletedPending, setCardDeletedPending] = useState<{
+    forId: string | null;
+    deletedId: string;
+    line: string;
+  } | null>(null);
   const [armed, setArmed] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState<string | null>(null);
   const [refocusDelete, setRefocusDelete] = useState(0);
@@ -629,10 +633,10 @@ function WalkDialog({
       setTrail(kept.trail);
       setReviewing(kept.reviewing);
       // The sentence belongs to the card that arrives: held as pending, keyed to
-      // that card's id, and said by the effect below when the walk reaches it
-      // (the router commits the replace on its own schedule, so no timer can
-      // say it "after" the arrival).
-      setCardDeletedPending({ forId: next ?? null, line: cardDeletedLine(number) });
+      // that card's id, and said from the frame that places focus on it (the
+      // router commits the replace on its own schedule, so no timer can say it
+      // "after" the arrival, and speech queued before a focus move can be cut off).
+      setCardDeletedPending({ forId: next ?? null, deletedId: cardId, line: cardDeletedLine(number) });
       setDeleting(null);
       if (next) replaceCard(next);
       else showDone();
@@ -740,6 +744,11 @@ function WalkDialog({
     isDoneRef.current = isDone;
   });
   const focusOwed = useRef(false);
+  // The pending delete line, readable from a frame callback (never closed over).
+  const cardDeletedPendingRef = useRef(cardDeletedPending);
+  useEffect(() => {
+    cardDeletedPendingRef.current = cardDeletedPending;
+  });
   const placeFocus = useCallback(() => {
     const panel = panelRef.current;
     if (!panel) return;
@@ -772,11 +781,21 @@ function WalkDialog({
     const id = requestAnimationFrame(() => {
       if (isDone) {
         const active = document.activeElement;
-        if (active && panelRef.current?.contains(active) && isEditableTarget(active)) return;
-        headerRef.current?.focus({ preventScroll: true });
-        return;
+        if (!(active && panelRef.current?.contains(active) && isEditableTarget(active))) {
+          headerRef.current?.focus({ preventScroll: true });
+        }
+      } else {
+        placeFocus();
       }
-      placeFocus();
+      // "Card #N deleted." is said from the frame that has just placed focus on
+      // the card that arrived, so the focus move cannot cut it off. A pending
+      // line for any other card is left alone (the router has not committed yet).
+      const pending = cardDeletedPendingRef.current;
+      if (pending && (pending.forId === null ? isDone : currentId === pending.forId)) {
+        cardDeletedPendingRef.current = null;
+        setAnnouncement(pending.line);
+        setCardDeletedPending(null);
+      }
     });
     return () => cancelAnimationFrame(id);
   }, [currentId, isDone, reviewing, placeFocus]);
@@ -790,10 +809,16 @@ function WalkDialog({
     setAnswerTick((t) => t + 1);
     if (message) setAnnouncement(message);
   }, []);
+  // Names linked on open ADD to what is being said (a delete's line may be
+  // mid-announcement); every other answer replaces it.
+  const onLinked = useCallback((message: string) => {
+    setAnswerTick((t) => t + 1);
+    setAnnouncement((now) => (now ? now + " " + message : message));
+  }, []);
   // NEO-680: a waiting name that exactly one player answers to links by itself.
   // It is said through the same line an answer is, and focus is placed by the
   // same rule, since the row the operator was on may have just been replaced.
-  useLinkOnOpen(memory, current, onAnswered);
+  useLinkOnOpen(memory, current, onLinked);
   // A sentence belongs to the card it was said on: a new card starts with
   // nothing said, so the same sentence can be said again.
   const [saidOnCard, setSaidOnCard] = useState(currentId);
@@ -804,11 +829,17 @@ function WalkDialog({
     setArmed(false);
     setDeleteFailed(null);
   }
-  // "Card #N deleted." waits for the card that arrives (`null`: the end screen).
-  // Decided in the render that reaches that card, after the reset above in the
-  // same pass, so the reset can never clear it; said once, then forgotten.
-  if (cardDeletedPending && (cardDeletedPending.forId === null ? isDone : currentId === cardDeletedPending.forId)) {
-    setAnnouncement(cardDeletedPending.line);
+  // "Card #N deleted." waits for the card that arrives (`null`: the end screen)
+  // and is said by the focus frame above. If the router settles on some other
+  // card (the next one vanished, or Back was pressed), the line is dropped so it
+  // can never be said on a later visit. Only a settled id counts: the deleted
+  // card, and no card at all (the replace not yet committed), leave it pending.
+  if (
+    cardDeletedPending &&
+    currentId &&
+    currentId !== cardDeletedPending.deletedId &&
+    currentId !== cardDeletedPending.forId
+  ) {
     setCardDeletedPending(null);
   }
   useEffect(() => {

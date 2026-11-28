@@ -288,6 +288,8 @@ function createLateRouter(initial: string) {
     hold: () => {
       holding = true;
     },
+    /** Commits a navigation at once, past anything held (a Back press, say). */
+    commitNow: (to: To) => act(() => commit({ to, mode: "push" })),
     release: () => {
       holding = false;
       const waiting = queue;
@@ -1692,6 +1694,8 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
     fireEvent.click(button("Confirm delete"));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
     expect(cardDeletedLine("1")).toBe("Card #1 deleted.");
+    // Said from the frame that places focus on the arriving card, not before it.
+    await nextFrame();
     expect(screen.getByText("Card #1 deleted.")).toBeTruthy();
   });
 
@@ -1864,9 +1868,73 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
     expect(screen.queryByText("Card #1 deleted.")).toBeNull();
     release();
     await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await nextFrame();
     expect(screen.getByText("Card #1 deleted.")).toBeTruthy();
     await nextFrame();
     expect(screen.getByText("Card #1 deleted.")).toBeTruthy();
+  });
+
+  it("says the line from the frame that places focus on the arriving card", async () => {
+    playerLevel = "fix";
+    mountDeleting([pink("a", "1"), pink("b", "2")]);
+    await screen.findByTestId("tile-team");
+    await nextFrame();
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await nextFrame();
+    // Focus is on the arriving card's first pink control, and the line is said with it.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Player control" }));
+    expect(screen.getByText("Card #1 deleted.")).toBeTruthy();
+  });
+
+  it("adds a link-on-open line to the delete line instead of wiping it", async () => {
+    let resolveLink: (linked: Linked) => void = () => {};
+    linkOnOpen.mockImplementationOnce(() => new Promise<Linked>((resolve) => (resolveLink = resolve)));
+    mountDeleting([pink("a", "1"), pink("b", "2", { pendingPlayerNames: ["Hyeseong Kim"] })]);
+    await screen.findByTestId("tile-player");
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await nextFrame();
+    await act(async () => resolveLink([{ printed: "Hyeseong Kim", player: "Hye-Seong Kim" }]));
+    const line = screen.getAllByRole("status").find((el) => el.className.includes("sr-only"));
+    expect(line?.textContent).toBe("Card #1 deleted. Linked Hyeseong Kim to Hye-Seong Kim.");
+  });
+
+  it("drops the line when the router settles on another card than the one it was for", async () => {
+    // a is deleted (next: b), but before the replace commits the walk lands on c
+    // (the next card vanished, or Back was pressed): b, visited later, must not
+    // be greeted with a stale "Card #1 deleted."
+    const { LateRouter, hold, commitNow } = createLateRouter("/?tidy=a");
+    const cards = [pink("a", "1"), pink("b", "2"), pink("c", "3")];
+    const tree = (rows: CardChecklistRow[]) => (
+      <LateRouter>
+        <UrlProbe />
+        <TidyUpWalk leafId={LEAF} setName="2024 Topps Chrome" cards={rows} onClose={vi.fn()} />
+      </LateRouter>
+    );
+    const view = render(tree(cards));
+    await screen.findByTestId("tile-player");
+    deleteCard.mockImplementation(async () => {
+      view.rerender(tree(cards.filter((c) => c._id !== "a")));
+      return null;
+    });
+    hold();
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(deleteCard).toHaveBeenCalledWith({ id: "a" }));
+    await nextFrame();
+    expect(screen.queryByText("Card #1 deleted.")).toBeNull();
+    commitNow("/?tidy=c");
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
+    await nextFrame();
+    expect(screen.queryByText("Card #1 deleted.")).toBeNull();
+    commitNow("/?tidy=b");
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await nextFrame();
+    await nextFrame();
+    expect(screen.queryByText("Card #1 deleted.")).toBeNull();
   });
 
   it("holds Save & next and Skip while the delete is in flight", async () => {
