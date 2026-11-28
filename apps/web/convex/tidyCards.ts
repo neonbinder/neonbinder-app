@@ -68,7 +68,7 @@ import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
 import { hasTeamLine, isTeamlessOnLine, teamLineKey } from "./lib/teamLine";
 import { defaultGapStint } from "./lib/careerGapStint";
 import { computeCoverage } from "./lib/careerCoverageFacts";
-import { appendCareerStintsImpl, matchedAliasFor } from "./players";
+import { appendCareerStintsImpl, createCardYearTeamCache, matchedAliasFor } from "./players";
 import { assertCareerStintYears, maxCareerYear } from "../lib/players/career-years";
 import { queueRetitledCardNow } from "./listingTitleRequeue";
 import { cameoOfferFor, cameoOfferValidator } from "./tidyCameo";
@@ -534,6 +534,7 @@ export const linkOnOpen = mutation({
     const linked = await linkWaitingPlayerNames(ctx, card, {
       userId,
       cache: newNameWriteCache(ctx),
+      teamCache: createCardYearTeamCache(),
       skip: new Set(skip.map((name) => normalizeEntityName(name))),
     });
     // NEO-681: a name the card's own team settled links with no note (production's
@@ -559,6 +560,8 @@ export const pickSourceValuePage = internalMutation({
   returns: v.object({ applied: v.number(), refused: v.number() }),
   handler: async (ctx, args) => {
     const cache = newNameWriteCache(ctx);
+    // One team memo for the page: a card's team read once, however many cards name it.
+    const teamCache = createCardYearTeamCache();
     let applied = 0;
     let refused = 0;
     for (const id of args.cardIds) {
@@ -587,6 +590,7 @@ export const pickSourceValuePage = internalMutation({
         typed: args.typed === true,
         userId: args.userId,
         cache,
+        teamCache,
       });
       applied += 1;
     }

@@ -1249,7 +1249,19 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
         aliases: ["Rookie Newguy"],
       });
       await syncPlayerAliases(ctx, { playerId: aliasHolderId });
-      return { w, cardId, playerId, angels, waitingCardId, aliasHolderId };
+      // Two players answer to "Max Muncy"; one has a stint on the card's linked
+      // team (the Padres) covering the set's year. An admin settle or open links
+      // that one, so the refusals of both are not vacuous for the player leg.
+      const muncyOnPadres = await addPlayer(ctx, w, "Max Muncy", [
+        { teamId: w.padres, fromYear: 2020, toYear: 2026 },
+      ]);
+      await addPlayer(ctx, w, "Max Muncy", [{ teamId: angels, fromYear: 2020, toYear: 2026 }]);
+      const teamCardId = await printCard(ctx, w, {
+        number: "3",
+        pendingPlayerNames: ["Max Muncy"],
+        extra: { teamOnCardIds: [w.padres] },
+      });
+      return { w, cardId, playerId, angels, waitingCardId, aliasHolderId, muncyOnPadres, teamCardId };
     });
     return { t, ...seeded };
   }
@@ -1333,6 +1345,10 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
       (c, as) => as().mutation(api.tidyCards.linkOnOpen, { cardId: c.cardId }),
     ],
     [
+      "tidyCards.linkOnOpen (a name the card's team settles)",
+      (c, as) => as().mutation(api.tidyCards.linkOnOpen, { cardId: c.teamCardId }),
+    ],
+    [
       "tidyNames.answerOfferedName",
       (c, as) =>
         as().action(api.tidyNames.answerOfferedName, {
@@ -1386,6 +1402,30 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
     expect(card?.playerIds).toEqual([c.aliasHolderId]);
   });
 
+  test("the settle and linkOnOpen rows are not vacuous: an admin links the Muncy on the card's team", async () => {
+    const c = await world();
+    const asAdmin = c.t.withIdentity(ADMIN);
+    const before = await c.t.run((ctx) => ctx.db.get(c.teamCardId));
+    expect(before?.pendingPlayerNames).toEqual(["Max Muncy"]);
+
+    // The settle links the card's team name AND the card-team player.
+    await asAdmin.action(api.tidySettleTeamNames.settleTeamNames, { leafId: c.w.base });
+    const settled = await c.t.run((ctx) => ctx.db.get(c.teamCardId));
+    expect(settled?.playerIds).toEqual([c.muncyOnPadres]);
+    expect(settled?.pendingPlayerNames).toBeUndefined();
+  });
+
+  test("linkOnOpen links the Muncy on the card's team for an admin, with no note", async () => {
+    const c = await world();
+    const noted = await c.t
+      .withIdentity(ADMIN)
+      .mutation(api.tidyCards.linkOnOpen, { cardId: c.teamCardId });
+    expect(noted).toBeNull();
+    const card = await c.t.run((ctx) => ctx.db.get(c.teamCardId));
+    expect(card?.playerIds).toEqual([c.muncyOnPadres]);
+    expect(card?.pendingPlayerNames).toBeUndefined();
+  });
+
   test.each(calls)("%s refuses a non-admin and writes nothing", async (_name, call) => {
     const c = await world();
     const before = await snapshot(c.t, c.w.base);
@@ -1410,12 +1450,24 @@ test("NEO-681: the settle call links a waiting name for an admin (the refusals a
       teamId: angels,
     });
     const cardId = await printCard(ctx, w, { number: "1", printed: [{ kind: "team", name: "LA Angels" }] });
-    return { w, angels, cardId };
+    // Two Max Muncys, one with a stint on the card's linked team in the set's year.
+    const muncy = await addPlayer(ctx, w, "Max Muncy", [{ teamId: w.padres, fromYear: 2020, toYear: 2026 }]);
+    await addPlayer(ctx, w, "Max Muncy", [{ teamId: w.mets, fromYear: 2020, toYear: 2026 }]);
+    const muncyCardId = await printCard(ctx, w, {
+      number: "2",
+      pendingPlayerNames: ["Max Muncy"],
+      extra: { teamOnCardIds: [w.padres] },
+    });
+    return { w, angels, cardId, muncy, muncyCardId };
   });
   await t.withIdentity(ADMIN).action(api.tidySettleTeamNames.settleTeamNames, { leafId: seeded.w.base });
   const card = await t.run((ctx) => ctx.db.get(seeded.cardId));
   expect(card?.teamOnCardIds).toEqual([seeded.angels]);
   expect(card?.pendingTeamNames).toBeUndefined();
+  // The player leg links too: the Muncy on the card's team, and only him.
+  const muncyCard = await t.run((ctx) => ctx.db.get(seeded.muncyCardId));
+  expect(muncyCard?.playerIds).toEqual([seeded.muncy]);
+  expect(muncyCard?.pendingPlayerNames).toBeUndefined();
 });
 
 async function scheduledCount(t: ReturnType<typeof convexTest>): Promise<number> {

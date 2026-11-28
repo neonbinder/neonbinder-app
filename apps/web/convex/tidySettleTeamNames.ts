@@ -40,7 +40,15 @@ import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
 import { resolveCardTeamName } from "./lib/teamRow";
 import { linkWaitingPlayerNames } from "./tidyPickSource";
 import { newNameWriteCache } from "./tidyCardWrites";
-import { APPLY_TO_ALL_PAGE_SIZE, APPLY_TO_ALL_SCAN_BYTES, APPLY_TO_ALL_SCAN_PAGE, applyNameToCardsImpl } from "./tidyNames";
+import {
+  APPLY_TO_ALL_PAGE_SIZE,
+  APPLY_TO_ALL_SCAN_BYTES,
+  APPLY_TO_ALL_SCAN_PAGE,
+  SETTLE_LINK_WRITE_READS,
+  SETTLE_PAGE_READ_BUDGET,
+  applyNameToCardsImpl,
+} from "./tidyNames";
+import { createCardYearTeamCache } from "./players";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 
 /** Most scan pages one call reads (a leaf is a few hundred to a few thousand cards). */
@@ -94,7 +102,9 @@ export const settleTeamNamesPage = internalMutation({
     cardIds: v.array(v.id("cardChecklist")),
     userId: v.string(),
   },
-  returns: v.object({ linked: v.number() }),
+  // `unvisited` is present only when the read budget ended the page early: the
+  // cards, in order, the action hands to its next page.
+  returns: v.object({ linked: v.number(), unvisited: v.optional(v.array(v.id("cardChecklist"))) }),
   handler: async (ctx, args) => {
     const sportId = await findSportForSelectorOption(ctx, args.leafId);
     if (!sportId) return { linked: 0 };
@@ -105,7 +115,20 @@ export const settleTeamNamesPage = internalMutation({
     // card's players only choose between two or more), so a name that gave
     // nothing is not asked again for the next card of the page.
     const answersNothing = new Set<string>();
-    for (const cardId of args.cardIds) {
+    // The player leg's memos, one set per page: the team documents the card-year
+    // rule reads, the player names that reached fewer than two rows (with
+    // `onlyCardTeam` they can never link, so no later card asks again), and the
+    // page's read meter (the player leg's own reads plus the team reads).
+    const teamCache = createCardYearTeamCache();
+    const fewerThanTwo = new Set<string>();
+    const meter = { reads: 0 };
+    for (const [at, cardId] of args.cardIds.entries()) {
+      // End the page, never the answer: a card that is reached is settled in
+      // full. The first card always runs, so every page makes progress.
+      if (at > 0 && meter.reads + teamCache.reads >= SETTLE_PAGE_READ_BUDGET) {
+        return { linked, unvisited: args.cardIds.slice(at) };
+      }
+      meter.reads += 2; // the card, and the card as the team loop leaves it
       const card = await ctx.db.get(cardId);
       if (!card) continue;
       for (const name of card.pendingTeamNames ?? []) {
@@ -127,6 +150,7 @@ export const settleTeamNamesPage = internalMutation({
           userId: args.userId,
         });
         linked += out.linked;
+        meter.reads += SETTLE_LINK_WRITE_READS * out.linked;
       }
       // The card as the team loop left it: a card answered since the scan has nothing waiting.
       const fresh = await ctx.db.get(cardId);
@@ -139,8 +163,12 @@ export const settleTeamNamesPage = internalMutation({
         skip: new Set(),
         onlyCardTeam: true,
         setYear: setYear ?? null,
+        teamCache,
+        fewerThanTwo,
+        meter,
       });
       linked += byTeam.length;
+      meter.reads += SETTLE_LINK_WRITE_READS * byTeam.length;
     }
     return { linked };
   },
@@ -171,12 +199,18 @@ export const settleTeamNames = action({
       cursor = page.continueCursor;
     }
     let linked = 0;
-    for (let at = 0; at < waiting.length; at += APPLY_TO_ALL_PAGE_SIZE) {
-      const out: { linked: number } = await ctx.runMutation(
+    // A page that spent its read budget hands back the cards it did not reach;
+    // they go first on the next page, which starts from a fresh cache. A page
+    // always settles its first card, so `queue` shrinks every turn.
+    let queue = waiting;
+    while (queue.length > 0) {
+      const batch = queue.slice(0, APPLY_TO_ALL_PAGE_SIZE);
+      const out: { linked: number; unvisited?: Array<Id<"cardChecklist">> } = await ctx.runMutation(
         internal.tidySettleTeamNames.settleTeamNamesPage,
-        { leafId: args.leafId, cardIds: waiting.slice(at, at + APPLY_TO_ALL_PAGE_SIZE), userId },
+        { leafId: args.leafId, cardIds: batch, userId },
       );
       linked += out.linked;
+      queue = [...(out.unvisited ?? []), ...queue.slice(batch.length)];
     }
     return { linked };
   },
