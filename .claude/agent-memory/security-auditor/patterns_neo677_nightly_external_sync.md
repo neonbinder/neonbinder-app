@@ -1,0 +1,40 @@
+---
+name: patterns-neo677-nightly-external-sync
+description: Nightly external-source sync (MLB, NEO-677) — what held (plan-by-rollback, per-write flag, projected suggestion reads) and the gaps (window anchored to last full success grows, unbounded body reads in a V8 action, apply not re-capped)
+metadata:
+  type: project
+---
+
+Shape that held in the NEO-677 audit (2026-11-28):
+
+- **Plan-by-rollback is write-safe**: a plan chunk is the real internal
+  mutation ending in `throw new ConvexError({ plan: counts })`. Convex rolls
+  back db writes AND `scheduler.runAfter` on a throw, so nothing persists. Check
+  only that every plan write path is inside the throwing mutation; state rows
+  (lease, lastRun summary) written by separate mutations are the one exception
+  and must be documented.
+- **Flag asserted in each apply mutation**, not only at the cron entry, so a
+  hand `npx convex run` of a write chunk with the flag off refuses.
+- **Admin approve of a suggestion**: the id it writes comes only from the stored
+  row (never args); args carry only a choice constrained to the row's own
+  candidate list; live re-check first (stale = no-op); single bounded loader row.
+
+Gaps worth looking for in any such sync:
+
+- **Delta window anchored to "last fully successful run"**: one failed fetch
+  out of hundreds makes the pass `partial`, the cursor never moves, and the
+  window grows every night without a lower clamp (season start). Clamp it, or
+  give the window its own cursor advanced on its own successful read.
+- **Whole-window responses accumulated in one default-runtime action** (64 MiB):
+  `response.json()` with no byte cap, several windows in flight, rows
+  concatenated before reduction. A large first night or a broken upstream OOMs
+  the step, which is uncatchable: the chain dies holding its lease. Want a
+  streamed byte ceiling and reduce-as-you-go.
+- **Safety stop counted on the plan, apply re-fetches**: apply is not re-capped,
+  so an upstream change between phases passes the thresholds.
+- **Testing seed that plants an external id** onto rows found by name: non-prod
+  only, but restrict planted ids to the synthetic range so shared dev never
+  gets a real one.
+
+Related: [[patterns-public-surface-prs-skip-the-guards-file-pins]],
+[[patterns-testing-endpoint-gate]], [[patterns-neo676-id-first-link-pass]].
