@@ -515,7 +515,11 @@ export default function AttributesGrid({
         chain: [...(setChain ?? []), ...(parallelType ? [parallelType] : []), option],
       });
     }
-    for (const { insert, parallels } of insertTree ?? []) {
+    // Inserts read A to Z in this grid; each keeps its own parallels beneath it, in their own order.
+    const insertsAtoZ = [...(insertTree ?? [])].sort((a, b) =>
+      a.insert.value.localeCompare(b.insert.value, undefined, { sensitivity: "base", numeric: true }),
+    );
+    for (const { insert, parallels } of insertsAtoZ) {
       // The insert's chain, root first: the set's own, the Insert variant type, the insert.
       const chain: ChainRow[] = [...(setChain ?? []), ...(insertType ? [insertType] : []), insert];
       out.push({ option: insert, depth: 0, insertRole: true, parallels, role: "insert", parallelCount: parallels.length, chain });

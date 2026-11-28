@@ -118,6 +118,31 @@ describe("Attributes grid", () => {
     ]);
   });
 
+  it("lists the inserts A to Z whatever order the tree hands them in, each with its own parallels beneath it", () => {
+    state.tree = [
+      { insert: row("i3", "insert", "rookies", { parentId: "ins1" }), parallels: [row("p3a", "parallel", "Rookie Gold", { parentId: "i3" })] },
+      { insert: row("i1", "insert", "Zebra", { parentId: "ins1" }), parallels: [row("p1b", "parallel", "Zebra Silver", { parentId: "i1" }), row("p1a", "parallel", "Zebra Blue", { parentId: "i1" })] },
+      { insert: row("i2", "insert", "Aqua", { parentId: "ins1" }), parallels: [] },
+      { insert: row("i4", "insert", "Insert 10", { parentId: "ins1" }), parallels: [] },
+      { insert: row("i5", "insert", "Insert 2", { parentId: "ins1" }), parallels: [] },
+    ];
+    renderGrid();
+    const names = screen.getAllByRole("button", { name: /^Edit attributes for / }).map((b) => b.getAttribute("aria-label"));
+    expect(names).toEqual([
+      "Edit attributes for the whole set",
+      "Edit attributes for Base",
+      "Edit attributes for Gold Foil",
+      "Edit attributes for Aqua",
+      "Edit attributes for Insert 2",
+      "Edit attributes for Insert 10",
+      "Edit attributes for rookies",
+      "Edit attributes for Rookie Gold",
+      "Edit attributes for Zebra",
+      "Edit attributes for Zebra Silver",
+      "Edit attributes for Zebra Blue",
+    ]);
+  });
+
   it("saves a prefix through the panel's own mutation when the cell is left", () => {
     renderGrid();
     const input = screen.getByRole("textbox", { name: "Card prefix for Rookies" });
