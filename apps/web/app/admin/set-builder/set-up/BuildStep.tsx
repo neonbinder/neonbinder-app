@@ -25,7 +25,7 @@ import type { SetUpStepProps } from "./step-types";
  *
  *   Match Cards   the real Match Cards dialog, on the fetch the build stored.
  *                 Closing it leaves the row waiting for you.
- *   Tidy Up (N)   the real Tidy Up walk for that row's cards (`?tidy=` and
+ *   Tidy Up       the real Tidy Up walk for that row's cards (`?tidy=` and
  *                 `row=` in the URL, so Back and a refresh work).
  *   Try again     builds the row once more.
  *
@@ -152,7 +152,7 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
   const derived = useMemo(() => deriveBuildRows(jobs ?? [], attention), [jobs, attention]);
   const rows = useMemo<BuildLedgerRow[]>(
     () =>
-      derived.map(({ job, state, text, tidyCount }) => {
+      derived.map(({ job, state, text }) => {
         const base = { key: job.jobId, name: job.name, indented: job.kind === "parallel", state, text };
         switch (state) {
           case "matching":
@@ -171,8 +171,8 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
             return {
               ...base,
               action: {
-                label: `Tidy Up (${tidyCount})`,
-                ariaLabel: `Tidy Up (${tidyCount}) for ${job.name}`,
+                label: "Tidy Up",
+                ariaLabel: `Tidy Up for ${job.name}`,
                 onPress: () => openTidy(job),
               },
             };

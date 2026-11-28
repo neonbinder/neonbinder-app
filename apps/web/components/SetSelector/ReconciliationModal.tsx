@@ -3063,7 +3063,10 @@ function ReconciliationDialog({
             }`}
           >
             {/* ── READY ─────────────────────────────────────────────── */}
-            <div className={embedded ? "md:min-h-0 md:overflow-y-auto md:px-1" : undefined}>
+            <div
+              {...(embedded ? { role: "region", "aria-label": "Ready cards", tabIndex: 0 } : {})}
+              className={embedded ? "md:min-h-0 md:overflow-y-auto md:px-1 rounded-lg focus-outline focus-visible:-outline-offset-2" : undefined}
+            >
               <h3 className="text-sm font-medium text-ink-2 mb-1">
                 Ready ({filteredReady.length}
                 {filteredReady.length !== state.ready.length
@@ -3137,7 +3140,10 @@ function ReconciliationDialog({
             </div>
 
             {/* ── PENDING ───────────────────────────────────────────── */}
-            <div className={embedded ? "md:min-h-0 md:overflow-y-auto md:px-1" : undefined}>
+            <div
+              {...(embedded ? { role: "region", "aria-label": "Pending cards", tabIndex: 0 } : {})}
+              className={embedded ? "md:min-h-0 md:overflow-y-auto md:px-1 rounded-lg focus-outline focus-visible:-outline-offset-2" : undefined}
+            >
               <h3
                 ref={pendingHeadingRef}
                 tabIndex={-1}

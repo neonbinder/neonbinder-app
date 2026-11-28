@@ -155,11 +155,14 @@ function TextCell({
       placeholder={placeholder}
       aria-label={label}
       onChange={(event) => setEdit(event.target.value)}
-      onFocus={() => {
+      onFocus={(event) => {
         // Jason, 2026-11-26: clicking into an empty cell fills its placeholder in as real, editable text.
         if (edit === null && value === "" && placeholder) {
           setEdit(placeholder);
           setFilled(placeholder);
+          // Selected, so typing replaces the suggestion (after the fill has rendered).
+          const input = event.currentTarget;
+          requestAnimationFrame(() => input.select());
         }
       }}
       onBlur={commit}
@@ -169,7 +172,10 @@ function TextCell({
           commit();
         }
       }}
-      className={`w-full px-2 py-1 text-sm placeholder:italic ${wide ? "min-w-[20rem]" : "min-w-[6rem]"}`}
+      className={`w-full px-2 py-1 text-sm placeholder:italic ${wide ? "min-w-[20rem]" : "min-w-[6rem]"} ${
+        // The suggestion, still unsaved: it reads like the placeholder until the admin types.
+        filled !== null && edit === filled ? "italic text-ink-3" : ""
+      }`}
     />
   );
 }

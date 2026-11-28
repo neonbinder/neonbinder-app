@@ -20,7 +20,7 @@ import type { StepProps } from "./step-types";
  *
  *   Match Cards   opens the real Match Cards dialog; confirming sends the row
  *                 back to building.
- *   Tidy Up (N)   opens the real Tidy Up walk for that row's cards.
+ *   Tidy Up       opens the real Tidy Up walk for that row's cards.
  *   Try again     builds the row once more.
  *
  * A parallel waits on its parent and starts on its own once the parent is
@@ -145,8 +145,8 @@ export default function BuildStep({ setUp, store }: StepProps & { store: DemoSto
         return {
           ...base,
           action: {
-            label: `Tidy Up (${setUp.tidyCount(row.id)})`,
-            ariaLabel: `Tidy Up (${setUp.tidyCount(row.id)}) for ${row.name}`,
+            label: "Tidy Up",
+            ariaLabel: `Tidy Up for ${row.name}`,
             onPress: () => openTidy(row.id),
           },
         };

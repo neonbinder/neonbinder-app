@@ -223,8 +223,8 @@ describe("Build step", () => {
   it("opens Tidy Up's walk for that row from the URL, and Back out of it closes it", async () => {
     hoisted.attention = { i1: { total: 20, attention: 3, blocking: false } };
     renderStep();
-    fireEvent.click(screen.getByRole("button", { name: "Tidy Up (3) for Rookies" }));
-    expect(screen.getByRole("button", { name: "Tidy Up (3) for Rookies" }).textContent).toBe("Tidy Up (3)");
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up for Rookies" }));
+    expect(screen.getByRole("button", { name: "Tidy Up for Rookies" }).textContent).toBe("Tidy Up");
     await waitFor(() => expect(screen.getByRole("dialog", { name: "Tidy up walk for i1" })).toBeTruthy());
     expect(screen.getByLabelText("where").textContent).toContain("row=i1");
     expect(screen.getByLabelText("where").textContent).toContain("tidy=");

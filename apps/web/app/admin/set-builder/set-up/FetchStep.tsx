@@ -190,18 +190,19 @@ export default function FetchStep({ setId, facts, go }: SetUpStepProps) {
       <h2 tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus-outline">
         Fetch from marketplaces
       </h2>
-      {!running && failed > 0 && (
+      {needsRetry && (
         <p
           role="alert"
           className="rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 text-sm text-notice-warn-ink"
         >
-          {failed === 1 ? "1 line didn't answer." : `${failed} lines didn't answer.`} Press Retry all to ask again.
+          {failed > 0
+            ? `${failed === 1 ? "1 line didn't answer." : `${failed} lines didn't answer.`} Press Retry all to ask again.`
+            : "The marketplaces didn't answer. Press Retry all to ask again."}
         </p>
       )}
       <FetchLedger heading={heading} lines={ledger}>
         {listsState === "failed" && (
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
-            <span>The marketplaces didn't answer.</span>
             <NeonButton variant="secondary" outline size="1" aria-label="Ask the marketplaces again" onClick={askAgain}>
               Try again
             </NeonButton>
