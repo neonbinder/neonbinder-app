@@ -43,6 +43,7 @@
 
 import {
   act,
+  cleanup,
   fireEvent,
   render as renderBare,
   screen,
@@ -91,6 +92,16 @@ vi.mock("../../convex/_generated/api", () => ({
     selectorOptions: {
       getSelectorOptions: "selectorOptions.getSelectorOptions",
     },
+    // NEO-677: what MLB's nightly sync asks, read by the toggle, the row
+    // glyphs, the review list and the panel's block.
+    mlbSyncSuggestions: {
+      countPending: "mlbSyncSuggestions.countPending",
+      pendingTargets: "mlbSyncSuggestions.pendingTargets",
+      listPending: "mlbSyncSuggestions.listPending",
+      forTarget: "mlbSyncSuggestions.forTarget",
+      approve: "mlbSyncSuggestions.approve",
+      dismiss: "mlbSyncSuggestions.dismiss",
+    },
   },
 }));
 
@@ -107,6 +118,13 @@ const mockSavePlayerFields = vi.fn();
 const mockEnrich = vi.fn();
 /** NEO-313 — the Sports field's own write, independent of Save. */
 const mockSetAdditionalSports = vi.fn();
+/** NEO-677 — MLB suggestions: the answers the screen's reads get, and the two writes. */
+let mlbCount: { count: number; capped: boolean } | undefined;
+let mlbTargets: { targetIds: string[]; capped: boolean } | undefined;
+let mlbList: { rows: unknown[]; capped: boolean } | undefined;
+let mlbForTarget: Record<string, unknown[]> = {};
+const mockMlbApprove = vi.fn();
+const mockMlbDismiss = vi.fn();
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string, args: Args) => {
@@ -118,6 +136,8 @@ vi.mock("convex/react", () => ({
     if (ref === "players.createByAdmin") return mockCreateByAdmin;
     if (ref === "players.savePlayerFields") return mockSavePlayerFields;
     if (ref === "players.setAdditionalSports") return mockSetAdditionalSports;
+    if (ref === "mlbSyncSuggestions.approve") return mockMlbApprove;
+    if (ref === "mlbSyncSuggestions.dismiss") return mockMlbDismiss;
     return vi.fn();
   },
   useAction: (ref: string) => {
@@ -446,6 +466,14 @@ function routeQuery(ref: string, args: Record<string, unknown>): unknown {
     // player (so a test can hand different rows to different players).
     case "players.cardsForPlayer":
       return cardsForPlayerById[args.playerId as string] ?? [];
+    case "mlbSyncSuggestions.countPending":
+      return mlbCount;
+    case "mlbSyncSuggestions.pendingTargets":
+      return mlbTargets;
+    case "mlbSyncSuggestions.listPending":
+      return mlbList;
+    case "mlbSyncSuggestions.forTarget":
+      return mlbForTarget[args.targetId as string] ?? [];
     default:
       return undefined;
   }
@@ -468,6 +496,12 @@ beforeEach(() => {
   nearMatches = undefined;
   fragmentCheck = undefined;
   cardsForPlayerById = {};
+  mlbCount = { count: 0, capped: false };
+  mlbTargets = { targetIds: [], capped: false };
+  mlbList = { rows: [], capped: false };
+  mlbForTarget = {};
+  mockMlbApprove.mockReset();
+  mockMlbDismiss.mockReset();
   loadingIds.clear();
   PLAYERS_BY_ID["p-gwynn"] = GWYNN;
   mockCreateByAdmin.mockResolvedValue({ id: "p-trout", created: true });
@@ -2954,6 +2988,150 @@ describe("NEO-677: birth date", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBeTruthy();
     expect(screen.getByRole("button", { name: "Use 1961" })).toBeTruthy();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-677 — MLB suggestions: the toggle, the row glyph, the list, the block
+// ---------------------------------------------------------------------------
+
+describe("NEO-677: MLB suggestions", () => {
+  const NAME_ROW = {
+    _id: "s-name",
+    kind: "playerName",
+    targetId: "p-gwynn",
+    targetName: "Tony Gwynn",
+    season: 2026,
+    mlbName: "Anthony Gwynn",
+  };
+
+  function renderScreen() {
+    const tree = () => (
+      <MemoryRouter initialEntries={["/admin/players"]}>
+        <PlayerManagement />
+        <LocationProbe />
+      </MemoryRouter>
+    );
+    return renderBare(tree());
+  }
+
+  it("keeps the toggle's slot but shows no button while nothing is pending", () => {
+    render(<PlayerManagement />);
+    expect(screen.queryByRole("button", { name: /^Needs review/ })).toBeNull();
+    // The list is the ordinary one, and the review list is not even asked for.
+    expect(screen.getByRole("button", { name: /Ken Griffey Jr\./ })).toBeTruthy();
+    expect(lastArgs("mlbSyncSuggestions.listPending")).toBeUndefined();
+  });
+
+  it("Needs review (N) swaps the list for the pending players, all sports", () => {
+    mlbCount = { count: 2, capped: false };
+    mlbList = {
+      rows: [
+        NAME_ROW,
+        { ...NAME_ROW, _id: "s-2", kind: "playerBirthDate", mlbBirthDate: "1960-05-04" },
+        { ...NAME_ROW, _id: "s-3", targetId: "p-rice", targetName: "Jerry Rice" },
+      ],
+      capped: false,
+    };
+    render(<PlayerManagement />);
+    const toggle = screen.getByRole("button", { name: "Needs review (2)" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(lastArgs("mlbSyncSuggestions.listPending")).toEqual({ screen: "players" });
+    // One row per player, however many suggestions; the master rows are gone.
+    expect(screen.getByRole("button", { name: "Tony Gwynn" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Jerry Rice" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Ken Griffey Jr\./ })).toBeNull();
+    expect(screen.getByText("Name, Birth date")).toBeTruthy();
+    expect(screen.getByText("2 to review")).toBeTruthy();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: /Ken Griffey Jr\./ })).toBeTruthy();
+  });
+
+  it("opens a pending player's panel from the review list, block on top", () => {
+    mlbCount = { count: 1, capped: false };
+    mlbList = { rows: [NAME_ROW], capped: false };
+    mlbForTarget = { "p-gwynn": [NAME_ROW] };
+    renderScreen();
+    fireEvent.click(screen.getByRole("button", { name: "Needs review (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tony Gwynn" }));
+    expect(screen.getByTestId("search").textContent).toBe("?player=p-gwynn");
+    const group = screen.getByRole("group", { name: "MLB suggestion: name" });
+    expect(group.textContent).toContain("MLB lists him as Anthony Gwynn.");
+    // The block sits above the panel's own fields.
+    const heading = screen.getByRole("heading", { name: "Tony Gwynn" });
+    expect(
+      group.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("turns itself off when the last suggestion is settled", () => {
+    mlbCount = { count: 1, capped: false };
+    mlbList = { rows: [NAME_ROW], capped: false };
+    const { rerender } = renderBare(<PlayerManagement />, { wrapper: MemoryRouter });
+    fireEvent.click(screen.getByRole("button", { name: "Needs review (1)" }));
+    mlbCount = { count: 0, capped: false };
+    rerender(<PlayerManagement />);
+    expect(screen.queryByRole("button", { name: /^Needs review/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Ken Griffey Jr\./ })).toBeTruthy();
+  });
+
+  it("marks a row that has a suggestion without changing its name", () => {
+    mlbTargets = { targetIds: ["p-griffey"], capped: false };
+    render(<PlayerManagement />);
+    const row = screen.getByRole("button", { name: /Ken Griffey Jr\./ });
+    expect(row.textContent).toContain("●");
+    // The glyph is aria-hidden and its sentence lives OUTSIDE the button, as
+    // the description, so the name specs find the row by does not move.
+    expect(
+      screen.getByRole("button", { name: "Ken Griffey Jr. Baseball Mariners" }),
+    ).toBe(row);
+    const noteId = row.getAttribute("aria-describedby");
+    expect(noteId).toBeTruthy();
+    const note = document.getElementById(noteId as string) as HTMLElement;
+    expect(note.textContent).toBe("MLB has a suggestion.");
+    expect(row.contains(note)).toBe(false);
+    // A row with none has no description at all.
+    expect(
+      screen.getByRole("button", { name: /Jerry Rice/ }).getAttribute("aria-describedby"),
+    ).toBeNull();
+  });
+
+  it("approving an identity follows ?player to the player it names", async () => {
+    mlbForTarget = {
+      "p-gwynn": [
+        {
+          _id: "s-id",
+          kind: "playerIdentity",
+          targetId: "p-gwynn",
+          targetName: "Tony Gwynn",
+          season: 2026,
+          mlbName: "Tony Gwynn Jr.",
+          otherPlayers: [{ _id: "p-griffey", name: "Ken Griffey Jr." }],
+        },
+      ],
+    };
+    mockMlbApprove.mockResolvedValue({ status: "approved", playerId: "p-griffey" });
+    renderAt("/admin/players?player=p-gwynn");
+    fireEvent.click(await screen.findByRole("radio", { name: "Ken Griffey Jr." }));
+    fireEvent.click(screen.getByRole("button", { name: "Link Tony Gwynn Jr." }));
+    await waitFor(() =>
+      expect(screen.getByTestId("search").textContent).toBe("?player=p-griffey"),
+    );
+    expect(mockMlbApprove).toHaveBeenCalledWith({
+      suggestionId: "s-id",
+      choice: "p-griffey",
+    });
+  });
+
+  it("leaves the counter sentences alone when the toggle is off", () => {
+    mlbCount = { count: 2, capped: false };
+    render(<PlayerManagement />);
+    expect(screen.getByText("3 players")).toBeTruthy();
   });
 });
 

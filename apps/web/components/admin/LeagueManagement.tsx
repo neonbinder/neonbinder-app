@@ -20,10 +20,9 @@ import {
   type Status,
 } from "./AddLeagueForm";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
-// NEO-240: the same two helpers PlayerManagement's row and TeamManagement's
-// contrast readout use, so no two screens can disagree about what a colour
-// pair scores.
-import { contrastRatio, normalizeHexColor } from "@/lib/print/contrast";
+// NEO-240: the one livery text-colour rule PlayerManagement's row and
+// TeamManagement use, so no two screens can disagree about it.
+import { teamTextColor } from "@/lib/teams/team-text-color";
 import { WIKIDATA_QID, wikidataUrl } from "@/lib/players/wikidata-id";
 import { teamFullName } from "@/lib/teams/team-name";
 import {
@@ -131,35 +130,6 @@ const COUNTER_ANNOUNCE_DEBOUNCE_MS = 400;
  * that carries its own background can be measured honestly.
  */
 const TEAM_CHIP_SURFACE = "field" as const;
-
-/** WCAG 2.2 SC 1.4.3 for text this size. Not a readout, a gate — this is UI. */
-const TEXT_MIN_CONTRAST = 4.5;
-
-/**
- * The team's own colour for a chip, or null to leave it muted.
- *
- * Primary first, secondary as the fallback, muted when neither clears the
- * floor — the order PlayerManagement's row uses, for the reason documented
- * there: a great many franchises are built on a near-black navy or maroon, and
- * their secondary is the pale one precisely because it is what they print the
- * dark on.
- *
- * Colour is never the only carrier here: the chip reads the same team name down
- * every branch, so a muted chip has lost decoration and no information.
- */
-function teamTextColor(
-  colors: { primary?: string; secondary?: string } | undefined,
-  background: string,
-): string | null {
-  for (const candidate of [colors?.primary, colors?.secondary]) {
-    if (!candidate) continue;
-    const hex = normalizeHexColor(candidate);
-    if (!hex) continue;
-    const ratio = contrastRatio(hex, background);
-    if (ratio !== null && ratio >= TEXT_MIN_CONTRAST) return hex;
-  }
-  return null;
-}
 
 /**
  * What still needs a human, per league. Derived rather than served as buckets:

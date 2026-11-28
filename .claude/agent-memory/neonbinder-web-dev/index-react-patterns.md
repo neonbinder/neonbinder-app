@@ -35,3 +35,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [ModeRadioGroup empty value = nothing checked](reference_modeRadioGroup_empty_value_means_nothing_checked.md) — no-default picker; labelId for aria-describedby; useConvex().mutation keeps old mocks green
 - [Visible confirmation beside a live region is aria-hidden](reference_visible_confirmation_beside_a_live_region_is_aria_hidden.md) — useFieldToast line aria-hidden when the walk already announces it; TeamChip variant="action"
 - [Hold from first commit needs a render-time mark](reference_hold_from_first_commit_needs_a_render_time_mark.md) — uSES rows subscribe passively; layout-effect bump is too late; Set.add in parent render; no ref read
+- [Added panel block must not add a status role](reference_added_panel_block_must_not_add_a_status_role.md) — mount a block's role=status only with a result; contents root when empty; describedby outside content-named rows

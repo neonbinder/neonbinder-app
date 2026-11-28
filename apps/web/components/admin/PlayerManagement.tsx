@@ -43,9 +43,17 @@ import {
 // the field cannot offer a year the round-trip then refuses.
 import { MIN_BIRTH_YEAR, maxBirthYear } from "@/lib/players/career-years";
 import { birthDateYear, formatBirthDate } from "@/lib/players/birth-date";
-// NEO-235: the same two helpers TeamManagement's contrast readout uses, so the
-// row and that readout can never disagree about what a colour pair scores.
-import { contrastRatio, normalizeHexColor } from "@/lib/print/contrast";
+// NEO-235: the one rule for painting a team's name in its livery, shared by
+// every screen that does it.
+import { teamTextColor } from "@/lib/teams/team-text-color";
+import {
+  MLB_PENDING_NOTE,
+  MlbPendingGlyph,
+  MlbReviewList,
+  MlbReviewToggle,
+  MlbSuggestionBlock,
+  useMlbReview,
+} from "./MlbSuggestionBlock";
 // NEO-212 security review: `WIKIDATA_QID` used to be re-declared here. It now
 // comes from the one module that also gates the href — see
 // lib/players/wikidata-id.ts.
@@ -239,38 +247,6 @@ function rowBackgrounds(mode: ThemeMode): { idle: string; selected: string } {
     idle: surfaceHex("list-hover", mode),
     selected: mode === "dark" ? "#02192e" : "#def3fc",
   };
-}
-
-/** WCAG 2.2 SC 1.4.3 for text this size. Not a readout, a gate — this is UI. */
-const ROW_TEXT_MIN_CONTRAST = 4.5;
-
-/**
- * The team's own colour for the row label, or null to leave it muted.
- *
- * Primary first, secondary as the fallback, default when neither clears the
- * floor. That order is not a nicety: a great many franchises are built on a
- * near-black navy or maroon (the Yankees' #132448 scores about 1.4:1 on a
- * slate-900 row) and their secondary is the pale one precisely because it is
- * what they print the dark on. So the fallback is usually the RIGHT colour for
- * the team as well as the readable one.
- *
- * Colour is never the only carrier: the label reads the same word whichever
- * branch is taken, so a muted row loses decoration and no information (SC
- * 1.4.1). `normalizeHexColor` first, so a stored `#FFF` or an unhashed value
- * is measured and emitted in the same form.
- */
-function teamTextColor(
-  colors: { primary?: string; secondary?: string } | undefined,
-  background: string,
-): string | null {
-  for (const candidate of [colors?.primary, colors?.secondary]) {
-    if (!candidate) continue;
-    const hex = normalizeHexColor(candidate);
-    if (!hex) continue;
-    const ratio = contrastRatio(hex, background);
-    if (ratio !== null && ratio >= ROW_TEXT_MIN_CONTRAST) return hex;
-  }
-  return null;
 }
 
 /**
@@ -1918,6 +1894,9 @@ function PlayerDetail({
 
   return (
     <div className="space-y-5">
+      {/* NEO-677 — what MLB says that this player does not, above the fields it
+          would change. */}
+      <MlbSuggestionBlock targetId={player._id} onOpenPlayer={onSelect} />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         {/* NEO-212 (a11y): h3, not h4. Nothing on this screen renders an
             <h3> above it, so an <h4> here skipped a level and a screen reader
@@ -2449,6 +2428,10 @@ export default function PlayerManagement() {
     sportId ? { sportId } : {},
   );
 
+  // NEO-677 — what MLB's nightly sync is asking about, for the toggle, the row
+  // glyphs and the "Needs review" list.
+  const review = useMlbReview("players");
+
   const searchTerm = debouncedFilter.trim();
   const searching = filter.trim().length >= SEARCH_MIN_CHARS;
   const results = useQuery(
@@ -2756,7 +2739,7 @@ export default function PlayerManagement() {
 
   // Empty while the answer it would count is still loading: the search's
   // from two characters, the list's below that.
-  const counter =
+  const normalCounter =
     (searching ? results !== undefined : management !== undefined)
       ? playerCounterSentence({
           typed: filter.trim(),
@@ -2764,6 +2747,16 @@ export default function PlayerManagement() {
           capped: searching && visible.length >= PLAYER_SEARCH_LIMIT,
         })
       : "";
+  // NEO-677 — while "Needs review" is on the list is the pending players, so
+  // the counter counts them; the sentences above are untouched.
+  const reviewTargets = review.on
+    ? new Set((review.list?.rows ?? []).map((r) => r.targetId as string)).size
+    : 0;
+  const counter = review.on
+    ? review.list === undefined
+      ? ""
+      : `${reviewTargets.toLocaleString("en-US")}${review.list.capped ? "+" : ""} to review`
+    : normalCounter;
 
   return (
     <div className="space-y-4">
@@ -2812,6 +2805,16 @@ export default function PlayerManagement() {
             ))}
           </select>
         </div>
+        {/* NEO-677 — "Needs review (N)": a fixed-width slot, reserved even
+            while the count is 0 and the button is gone, for the reason the
+            note on the Sport select gives — this row sits at its wrap
+            boundary, and a control that comes and goes with live data moves
+            Add player under the operator's cursor. */}
+        <MlbReviewToggle
+          count={review.count}
+          pressed={review.on}
+          onToggle={() => review.setOn(!review.on)}
+        />
         {/* NEO-212 (a11y): the counter is the only feedback that a filter or
             a sport change did anything — silent for a screen-reader user until
             it was a live region. NEO-330: bare counts — "2,000 players",
@@ -2848,7 +2851,15 @@ export default function PlayerManagement() {
           ref={masterListRef}
           className="rounded-lg border border-rule max-h-[32rem] overflow-y-auto"
         >
-          {searching && results === undefined ? (
+          {review.on ? (
+            <MlbReviewList
+              variant="player"
+              rows={review.list?.rows}
+              capped={review.list?.capped ?? false}
+              selectedId={selectedId}
+              onOpen={(id) => selectPlayer(id as Id<"players">)}
+            />
+          ) : searching && results === undefined ? (
             <p className="p-3 text-sm text-ink-3">Searching…</p>
           ) : management === undefined && !searching ? (
             <p className="p-3 text-sm text-ink-3">Loading players…</p>
@@ -2860,6 +2871,7 @@ export default function PlayerManagement() {
             <ul>
               {visible.map((player) => {
                 const isSelected = player._id === selectedId;
+                const hasSuggestion = review.targetIds.has(player._id);
                 const sportLabel =
                   sportNameById.get(player.sportId as string) ?? "";
                 const alsoLabel = ((player as Player).alsoSportIds ?? [])
@@ -2887,6 +2899,12 @@ export default function PlayerManagement() {
                       ref={isSelected ? selectedRowRef : null}
                       onClick={() => selectPlayer(player._id)}
                       aria-current={isSelected ? "true" : undefined}
+                      // NEO-677 — the suggestion note is OUTSIDE this button,
+                      // beside it: a description inside would join the row's
+                      // accessible name, which specs find the row by.
+                      aria-describedby={
+                        hasSuggestion ? `mlb-row-${player._id}` : undefined
+                      }
                       // NEO-235 — TWO LINES, and the second one is the whole
                       // reason. Measured in the 18rem master column at 1024px:
                       // the row has 262px of content, the sport tag and its
@@ -2917,9 +2935,21 @@ export default function PlayerManagement() {
                           made the NAMES — the only thing anyone comes to this
                           list for — the hardest thing on it to read. All three
                           are still in the detail panel, in full. */}
-                      <span className="w-full truncate" title={player.name}>
-                        {player.name}
-                      </span>
+                      {hasSuggestion ? (
+                        <span className="flex w-full items-center gap-x-2">
+                          <span
+                            className="min-w-0 flex-1 truncate"
+                            title={player.name}
+                          >
+                            {player.name}
+                          </span>
+                          <MlbPendingGlyph />
+                        </span>
+                      ) : (
+                        <span className="w-full truncate" title={player.name}>
+                          {player.name}
+                        </span>
+                      )}
                       <span className="flex w-full items-baseline gap-x-2 text-xs">
                         {/* NEO-212 (a11y): slate-400, not slate-500 — #64748b
                             on this row is 4.0:1, under SC 1.4.3's 4.5:1 floor
@@ -2983,6 +3013,11 @@ export default function PlayerManagement() {
                         )}
                       </span>
                     </button>
+                    {hasSuggestion && (
+                      <span id={`mlb-row-${player._id}`} className="sr-only">
+                        {MLB_PENDING_NOTE}
+                      </span>
+                    )}
                   </li>
                 );
               })}

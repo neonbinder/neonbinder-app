@@ -14,10 +14,19 @@ import NeonButton from "@/components/modules/NeonButton";
 import { parseAliases } from "@/components/SetSelector/NewLeagueForm";
 import { AddLeagueDialog } from "./AddLeagueDialog";
 import { contrastRatio, normalizeHexColor } from "@/lib/print/contrast";
+import { teamTextColor } from "@/lib/teams/team-text-color";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { teamFullName, teamShortName } from "@/lib/teams/team-name";
 import { eraLabel, teamOptionLabel } from "@/lib/teams/team-era";
 import { useFollowedParam } from "@/src/hooks/use-followed-param";
+import {
+  MLB_PENDING_NOTE,
+  MlbPendingGlyph,
+  MlbReviewList,
+  MlbReviewToggle,
+  MlbSuggestionBlock,
+  useMlbReview,
+} from "./MlbSuggestionBlock";
 import { useTheme } from "@/src/theme/ThemeProvider";
 import { surfaceHex } from "@/src/theme/tokens";
 import { teamFilterReadings, teamMatchesFilter, teamSearchReadings } from "@/lib/teams/team-filter";
@@ -204,21 +213,6 @@ function attentionFor(team: Team): "choice" | "colors" | null {
  * is named as such rather than dropped, so the years it covered stay visible.
  */
 const PARENT_CLUB_SURFACE = "field" as const;
-const PARENT_CLUB_TEXT_MIN_CONTRAST = 4.5;
-
-function parentClubColor(
-  colors: { primary?: string; secondary?: string } | undefined,
-  background: string,
-): string | null {
-  for (const candidate of [colors?.primary, colors?.secondary]) {
-    if (!candidate) continue;
-    const hex = normalizeHexColor(candidate);
-    if (!hex) continue;
-    const ratio = contrastRatio(hex, background);
-    if (ratio !== null && ratio >= PARENT_CLUB_TEXT_MIN_CONTRAST) return hex;
-  }
-  return null;
-}
 
 function ParentClubs({
   parentClubs,
@@ -267,7 +261,7 @@ function ParentClubs({
             );
           }
           const name = teamFullName(label);
-          const color = parentClubColor(label.colors, background);
+          const color = teamTextColor(label.colors, background);
           return (
             <li
               key={`${entry.parentTeamId}-${entry.fromYear}`}
@@ -839,6 +833,10 @@ function TeamDetail({
         <ColorSwatch hex={team.colors?.secondary} label="Secondary" />
         <h4 className="text-lg font-semibold">{fullName}</h4>
       </div>
+
+      {/* NEO-677 — what MLB says that this team does not, above the fields it
+          would change. */}
+      <MlbSuggestionBlock targetId={team._id} />
 
       {(team.colorCandidates?.length ?? 0) > 0 && (
         <div className="rounded-md border border-neon-orange/40 bg-neon-orange/5 p-3 shadow-offset space-y-2">
@@ -1632,6 +1630,10 @@ export default function TeamManagement() {
     selectedRowRef.current?.scrollIntoView({ block: "nearest" });
   }, [followedTeamParam]);
 
+  // NEO-677 — what MLB's nightly sync is asking about, for the toggle, the row
+  // glyphs and the "Needs review" list.
+  const review = useMlbReview("teams");
+
   const teams = useMemo(() => management?.teams ?? [], [management]);
   // Sorted once here so the filter dropdown and the detail panel's league
   // dropdown cannot present the same leagues in two different orders.
@@ -1866,6 +1868,14 @@ export default function TeamManagement() {
             ))}
           </select>
         </div>
+        {/* NEO-677 — "Needs review (N)": a fixed-width slot, reserved while the
+            count is 0 and the button is gone, so the row's width never
+            follows the data (see the note on the league select above). */}
+        <MlbReviewToggle
+          count={review.count}
+          pressed={review.on}
+          onToggle={() => review.setOn(!review.on)}
+        />
         {/* NEO-330 — the counter always takes a line of its own, under the
             fields and directly over the list it counts (`basis-full` in a
             wrapping row forces the break).
@@ -1885,7 +1895,11 @@ export default function TeamManagement() {
               changes on every keystroke, and a screen reader would read the
               interim count. The settled sentence is the sr-only status line
               beside it. */}
-          {counterText}
+          {review.on
+            ? review.list === undefined
+              ? ""
+              : `${new Set(review.list.rows.map((r) => r.targetId as string)).size.toLocaleString("en-US")}${review.list.capped ? "+" : ""} to review`
+            : counterText}
         </p>
         {/* NEO-330 (SC 4.1.3) — mounted for the screen's whole life: a live
             region inserted together with its text is announced unreliably
@@ -1898,7 +1912,21 @@ export default function TeamManagement() {
       <div className="grid grid-cols-1 md:grid-cols-[minmax(0,18rem)_1fr] gap-4">
         {/* Master */}
         <div className="rounded-lg border border-rule max-h-[32rem] overflow-y-auto">
-          {visible.length === 0 && awaitingSearch ? (
+          {review.on ? (
+            <MlbReviewList
+              variant="team"
+              rows={review.list?.rows}
+              capped={review.list?.capped ?? false}
+              selectedId={selectedId}
+              onOpen={(id) => {
+                // The same selection a master row makes.
+                const teamId = id as Id<"teams">;
+                setSelectedId(teamId);
+                followedTeam.follow(teamId);
+                syncUrl(teamId, leagueFilter);
+              }}
+            />
+          ) : visible.length === 0 && awaitingSearch ? (
             <p className="p-3 text-sm text-ink-3">Searching…</p>
           ) : visible.length === 0 && listPending ? (
             <p className="p-3 text-sm text-ink-3">Loading teams…</p>
@@ -1931,6 +1959,7 @@ export default function TeamManagement() {
                  */
                 const era = eraLabel(team.yearsActive);
                 const isSelected = team._id === selectedId;
+                const hasSuggestion = review.targetIds.has(team._id);
                 return (
                   <li key={team._id}>
                     <button
@@ -2000,7 +2029,9 @@ export default function TeamManagement() {
                         inside a `.map` and `useId` cannot be called per row.
                       */
                       aria-describedby={
-                        attention || league ? `team-row-${team._id}` : undefined
+                        attention || league || hasSuggestion
+                          ? `team-row-${team._id}`
+                          : undefined
                       }
                       className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm border-l-2 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
                         isSelected
@@ -2086,7 +2117,8 @@ export default function TeamManagement() {
                           {attention === "choice" ? "?" : "—"}
                         </span>
                       )}
-                      {(attention || league) && (
+                      {hasSuggestion && <MlbPendingGlyph />}
+                      {(attention || league || hasSuggestion) && (
                         <span id={`team-row-${team._id}`} className="sr-only">
                           {league
                             ? `${league.abbreviation ?? league.name}. `
@@ -2096,6 +2128,7 @@ export default function TeamManagement() {
                             : attention === "colors"
                               ? "No colors yet."
                               : ""}
+                          {hasSuggestion ? ` ${MLB_PENDING_NOTE}` : ""}
                         </span>
                       )}
                     </button>
