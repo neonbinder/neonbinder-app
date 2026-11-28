@@ -9,6 +9,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/convex/_generated/api";
+import { VARIANT_STRIPE } from "@/lib/variants/colours";
 import AttributesGrid from "./AttributesGrid";
 
 const row = (id: string, level: string, value: string, extra: Record<string, unknown> = {}) => ({
@@ -423,6 +424,114 @@ describe("Attributes grid on a phone", () => {
     expect(state.mutations).toEqual([
       { name: getFunctionName(apiRef("setSelectorOptionCardNumberPrefix")), args: { id: "i1", cardNumberPrefix: "RK" } },
     ]);
+  });
+});
+
+/** The stripe on a row's Name cell: the span the row's role paints, or null (the whole-set row). */
+function stripeOf(name: string): string | null {
+  const button = screen.getByRole("button", { name: `Edit attributes for ${name}` });
+  return button.closest("th")?.querySelector("span.absolute")?.className ?? null;
+}
+
+describe("Attributes grid colours and folding", () => {
+  it("stripes each row with the Pick List's divider colour for its role, and the whole set with none", () => {
+    renderGrid();
+    const has = (name: string, role: keyof typeof VARIANT_STRIPE) => {
+      const classes = (stripeOf(name) ?? "").split(" ");
+      expect(VARIANT_STRIPE[role].split(" ").every((c) => classes.includes(c))).toBe(true);
+      // Never another role's colour as well.
+      for (const other of Object.keys(VARIANT_STRIPE) as Array<keyof typeof VARIANT_STRIPE>) {
+        if (other !== role) expect(classes).not.toContain(VARIANT_STRIPE[other].split(" ")[0]);
+      }
+    };
+    expect(stripeOf("the whole set")).toBeNull();
+    has("Base", "base");
+    has("Gold Foil", "parallel");
+    has("Rookies", "insert");
+    has("Refractor", "insertParallel");
+  });
+
+  it("stripes the phone's cards the same way", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: true, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+    try {
+      renderGrid();
+      const cards = within(screen.getByRole("list", { name: "Attributes by insert and parallel" })).getAllByRole("listitem");
+      const stripe = (i: number) => cards[i].querySelector("span.absolute")?.className ?? null;
+      expect(stripe(0)).toBeNull();
+      expect(stripe(1)).toContain(VARIANT_STRIPE.base);
+      expect(stripe(2)).toContain(VARIANT_STRIPE.parallel);
+      expect(stripe(3)).toContain(VARIANT_STRIPE.insert);
+      expect(stripe(4)).toContain(VARIANT_STRIPE.insertParallel);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("offers a fold on the Base and on an insert with parallels, expanded, and none on a row without", () => {
+    state.tree = [
+      { insert: INSERT, parallels: [REFRACTOR, row("p2", "parallel", "Prism", { parentId: "i1" })] },
+      { insert: row("i2", "insert", "Lone", { parentId: "ins1", metadata: {} }), parallels: [] },
+    ];
+    renderGrid();
+    const base = screen.getByRole("button", { name: "Hide 1 parallel of Base" });
+    expect(base.getAttribute("aria-expanded")).toBe("true");
+    expect(base.textContent).toBe("1");
+    expect(screen.getByRole("button", { name: "Hide 2 parallels of Rookies" }).getAttribute("aria-expanded")).toBe("true");
+    expect(screen.queryByRole("button", { name: /parallels? of Lone$/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /parallels? of (the whole set|Gold Foil|Refractor)$/ })).toBeNull();
+  });
+
+  it("hides and shows only that row's parallels, and writes nothing", () => {
+    renderGrid();
+    const names = () => screen.getAllByRole("button", { name: /^Edit attributes for / }).map((b) => b.getAttribute("aria-label"));
+    const hide = screen.getByRole("button", { name: "Hide 1 parallel of Rookies" });
+    fireEvent.click(hide);
+    expect(names()).toEqual([
+      "Edit attributes for the whole set",
+      "Edit attributes for Base",
+      "Edit attributes for Gold Foil",
+      "Edit attributes for Rookies",
+    ]);
+    const show = screen.getByRole("button", { name: "Show 1 parallel of Rookies" });
+    expect(show.getAttribute("aria-expanded")).toBe("false");
+    // The Base's own parallels are untouched.
+    expect(screen.getByRole("button", { name: "Hide 1 parallel of Base" }).getAttribute("aria-expanded")).toBe("true");
+    // The parent row stays editable.
+    expect(screen.getByRole("textbox", { name: "Card prefix for Rookies" })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Hide 1 parallel of Base" }));
+    expect(names()).toEqual(["Edit attributes for the whole set", "Edit attributes for Base", "Edit attributes for Rookies"]);
+
+    fireEvent.click(show);
+    fireEvent.click(screen.getByRole("button", { name: "Show 1 parallel of Base" }));
+    expect(names()).toHaveLength(5);
+    expect(screen.getByRole("button", { name: "Hide 1 parallel of Rookies" }).getAttribute("aria-expanded")).toBe("true");
+    expect(state.mutations).toEqual([]);
+  });
+
+  it("points aria-controls at the element holding the parallels", () => {
+    renderGrid();
+    const toggle = screen.getByRole("button", { name: "Hide 1 parallel of Rookies" });
+    const target = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+    expect(target).not.toBeNull();
+    expect(within(target as HTMLElement).getByRole("button", { name: "Edit attributes for Refractor" })).toBeTruthy();
+    expect(within(target as HTMLElement).queryByRole("button", { name: "Edit attributes for Rookies" })).toBeNull();
+  });
+
+  it("folds the phone's cards too", () => {
+    vi.stubGlobal("matchMedia", (query: string) => ({ matches: true, media: query, addEventListener: () => {}, removeEventListener: () => {} }));
+    try {
+      renderGrid();
+      const list = screen.getByRole("list", { name: "Attributes by insert and parallel" });
+      fireEvent.click(screen.getByRole("button", { name: "Hide 1 parallel of Rookies" }));
+      expect(within(list).getAllByRole("listitem")).toHaveLength(4);
+      expect(screen.queryByRole("button", { name: "Edit attributes for Refractor" })).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Show 1 parallel of Rookies" }));
+      expect(within(list).getAllByRole("listitem")).toHaveLength(5);
+      expect(state.mutations).toEqual([]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

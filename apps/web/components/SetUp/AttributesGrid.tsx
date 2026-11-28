@@ -1,6 +1,6 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { useMutation, useQuery, type ReactMutation } from "convex/react";
-import { PencilSquareIcon } from "@heroicons/react/24/outline";
+import { ChevronDownIcon, ChevronRightIcon, PencilSquareIcon } from "@heroicons/react/24/outline";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 import { Input } from "@/components/primitives/Input";
@@ -11,9 +11,10 @@ import SetAttributesPanel, {
 } from "@/components/SetSelector/SetAttributesPanel";
 import { EXPECTED_FEATURES, type ExpectedFeature } from "@/convex/features/expectedFeatures";
 import { AUTOGRAPH_CHOICE_LABEL, AUTOGRAPH_FORMATS, type AutographFormat } from "@/components/SetSelector/autograph-format";
+import { VARIANT_STRIPE, type VariantRole } from "@/lib/variants/colours";
 import { useMediaQuery } from "@/src/hooks/useMediaQuery";
 import { useRowCardCounts } from "./useRowCardCounts";
-import { ChoiceChip, ChoiceRadioGroup, Drawer } from "./ui";
+import { ChoiceChip, ChoiceRadioGroup, Drawer, plural } from "./ui";
 
 /**
  * NEO-681 — step 8: every insert's and parallel's attributes in one grid,
@@ -104,6 +105,15 @@ interface GridRow {
   insertRole?: boolean;
   /** An insert's parallels, in their own order. */
   parallels: readonly Row[];
+  /**
+   * The Pick List's divider role for the row's stripe (NEO-681): the Base, a Base parallel, an
+   * insert, an insert's parallel. The whole-set row has none.
+   */
+  role: VariantRole | null;
+  /** The row a parallel sits beneath (the Base or an insert): the row whose toggle hides it. */
+  parentId?: Id<"selectorOptions">;
+  /** How many parallel rows sit beneath this one (Base and inserts); the toggle's count. */
+  parallelCount: number;
   /**
    * Root first, ending at this row. An insert row's chain feeds the parallel sample title; the
    * set's, the Base's and an insert's feed the "Set name in titles" placeholder.
@@ -342,6 +352,65 @@ const Cell = memo(function Cell({
   );
 });
 
+/**
+ * The stripe down a row's left edge, copied from the Pick List's own (`VARIANT_STRIPE`, the same
+ * colour roles in both themes). Colour is never the only cue: the row is also named and indented.
+ * The whole-set row has no role and no stripe.
+ */
+function RoleStripe({ role, className }: { role: VariantRole | null; className: string }) {
+  if (!role) return null;
+  return <span aria-hidden="true" className={`absolute rounded-sm border ${className} ${VARIANT_STRIPE[role]}`} />;
+}
+
+/**
+ * A view-only fold of a row's parallels (Base, or an insert with parallels). It holds nothing but
+ * its own open state, in the grid: no mutation, no URL, no storage. The visible words are the
+ * chevron and the count; the name says what it does and to which row.
+ */
+function ParallelsToggle({
+  name,
+  count,
+  collapsed,
+  controls,
+  roomy,
+  onToggle,
+}: {
+  name: string;
+  count: number;
+  collapsed: boolean;
+  /** The element the parallel rows sit in, where they share one (the table). */
+  controls?: string;
+  /** A finger-sized target (the phone's cards). */
+  roomy?: boolean;
+  onToggle: () => void;
+}) {
+  const Chevron = collapsed ? ChevronRightIcon : ChevronDownIcon;
+  return (
+    <button
+      type="button"
+      aria-expanded={!collapsed}
+      aria-controls={controls}
+      aria-label={`${collapsed ? "Show" : "Hide"} ${plural(count, "parallel")} of ${name}`}
+      onClick={onToggle}
+      className={`inline-flex shrink-0 items-center gap-0.5 rounded border border-rule px-1 py-0.5 text-xs text-ink-2 hover:bg-hover-raised focus-outline ${roomy ? "min-h-11 min-w-11 justify-center" : ""}`}
+    >
+      <Chevron aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+      <span className="tabular-nums">{count.toLocaleString("en-US")}</span>
+    </button>
+  );
+}
+
+/** Rows in runs of the same parent: the parallels under one row share a run, so one element can fold them. */
+function runsOf(rows: readonly GridRow[]): Array<{ parentId?: Id<"selectorOptions">; rows: GridRow[] }> {
+  const runs: Array<{ parentId?: Id<"selectorOptions">; rows: GridRow[] }> = [];
+  for (const row of rows) {
+    const last = runs[runs.length - 1];
+    if (last && last.parentId === row.parentId) last.rows.push(row);
+    else runs.push({ parentId: row.parentId, rows: [row] });
+  }
+  return runs;
+}
+
 export interface AttributesGridProps {
   /** The set. */
   setId: Id<"selectorOptions">;
@@ -378,6 +447,9 @@ export default function AttributesGrid({
   const setParallelTitles = useMutation(api.selectorOptions.setSelectorOptionParallelsNameThemselves);
   const setFormat = useMutation(api.autographFormat.setAutographFormat);
   const [editing, setEditing] = useState<Id<"selectorOptions"> | null>(null);
+  // The rows whose parallels are folded away. A view only: never saved, never in the URL.
+  const [folded, setFolded] = useState<ReadonlySet<Id<"selectorOptions">>>(() => new Set());
+  const foldId = useId();
   const openerRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -418,22 +490,46 @@ export default function AttributesGrid({
 
   const rows = useMemo<GridRow[]>(() => {
     if (!ready || !set) return [];
-    const out: GridRow[] = [{ option: set, depth: 0, isSet: true, parallels: NO_ROWS, chain: setChain }];
-    if (base) out.push({ option: base, depth: 0, parallels: NO_ROWS, chain: [...(setChain ?? []), base] });
+    const out: GridRow[] = [
+      { option: set, depth: 0, isSet: true, parallels: NO_ROWS, role: null, parallelCount: 0, chain: setChain },
+    ];
+    if (base) {
+      out.push({
+        option: base,
+        depth: 0,
+        parallels: NO_ROWS,
+        role: "base",
+        parallelCount: baseParallels?.length ?? 0,
+        chain: [...(setChain ?? []), base],
+      });
+    }
     for (const option of baseParallels ?? []) {
       // A parallel's chain, root first: the set's own, the Parallel variant type, the parallel.
       out.push({
         option,
         depth: 1,
         parallels: NO_ROWS,
+        role: "parallel",
+        parentId: base?._id,
+        parallelCount: 0,
         chain: [...(setChain ?? []), ...(parallelType ? [parallelType] : []), option],
       });
     }
     for (const { insert, parallels } of insertTree ?? []) {
       // The insert's chain, root first: the set's own, the Insert variant type, the insert.
       const chain: ChainRow[] = [...(setChain ?? []), ...(insertType ? [insertType] : []), insert];
-      out.push({ option: insert, depth: 0, insertRole: true, parallels, chain });
-      for (const option of parallels) out.push({ option, depth: 1, parallels: NO_ROWS, chain: [...chain, option] });
+      out.push({ option: insert, depth: 0, insertRole: true, parallels, role: "insert", parallelCount: parallels.length, chain });
+      for (const option of parallels) {
+        out.push({
+          option,
+          depth: 1,
+          parallels: NO_ROWS,
+          role: "insertParallel",
+          parentId: insert._id,
+          parallelCount: 0,
+          chain: [...chain, option],
+        });
+      }
     }
     return out;
   }, [ready, set, setChain, base, baseParallels, parallelType, insertTree, insertType]);
@@ -490,6 +586,26 @@ export default function AttributesGrid({
   const editingRow = editing ? rows.find((row) => row.option._id === editing) : undefined;
   const editingName = editingRow ? (editingRow.isSet ? "the whole set" : editingRow.option.value) : "this row";
 
+  const toggleFold = (id: Id<"selectorOptions">) =>
+    setFolded((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  const isFolded = (row: GridRow) => folded.has(row.option._id);
+  const runId = (parentId: Id<"selectorOptions">) => `${foldId}-parallels-${parentId}`;
+  const toggleOf = (row: GridRow, controls?: string, roomy?: boolean) =>
+    row.parallelCount > 0 ? (
+      <ParallelsToggle
+        name={row.option.value}
+        count={row.parallelCount}
+        collapsed={isFolded(row)}
+        controls={controls}
+        roomy={roomy}
+        onToggle={() => toggleFold(row.option._id)}
+      />
+    ) : null;
+
   const openDrawer = (event: { currentTarget: HTMLElement }, id: Id<"selectorOptions">) => {
     openerRef.current = event.currentTarget;
     setEditing(id);
@@ -502,16 +618,24 @@ export default function AttributesGrid({
           {rows.map((row) => {
             const name = row.isSet ? "the whole set" : row.option.value;
             return (
-              <li key={row.option._id} className={`rounded-md border border-rule p-3 ${row.isSet ? "bg-chip" : ""} ${row.depth === 1 ? "ml-3" : ""}`}>
-                <button
-                  type="button"
-                  aria-label={`Edit attributes for ${name}`}
-                  onClick={(event) => openDrawer(event, row.option._id)}
-                  className="flex min-h-11 w-full items-start gap-1.5 rounded text-left text-sm font-medium text-ink focus-outline"
-                >
-                  <PencilSquareIcon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" />
-                  <span className="min-w-0 wrap-anywhere">{row.isSet ? "Whole set" : row.option.value}</span>
-                </button>
+              <li
+                key={row.option._id}
+                hidden={!!row.parentId && folded.has(row.parentId)}
+                className={`relative rounded-md border border-rule p-3 ${row.isSet ? "bg-chip" : ""} ${row.depth === 1 ? "ml-3" : ""}`}
+              >
+                <RoleStripe role={row.role} className="inset-y-2 left-0 w-1.5" />
+                <div className="flex items-start gap-2">
+                  <button
+                    type="button"
+                    aria-label={`Edit attributes for ${name}`}
+                    onClick={(event) => openDrawer(event, row.option._id)}
+                    className="flex min-h-11 min-w-0 flex-1 items-start gap-1.5 rounded text-left text-sm font-medium text-ink focus-outline"
+                  >
+                    <PencilSquareIcon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" />
+                    <span className="min-w-0 wrap-anywhere">{row.isSet ? "Whole set" : row.option.value}</span>
+                  </button>
+                  {toggleOf(row, undefined, true)}
+                </div>
                 <div className="mt-2 space-y-3">
                   {COLUMNS.filter((col) => applies(row, col)).map((col) => (
                     <div key={headerOf(col)}>
@@ -552,33 +676,43 @@ export default function AttributesGrid({
                   ))}
                 </tr>
               </thead>
-              <tbody>
-                {rows.map((row) => (
-                  <tr key={row.option._id} className={row.isSet ? "bg-chip" : "hover:bg-row-hover"}>
-                    <th
-                      scope="row"
-                      className={`sticky left-0 z-10 border-b border-row-rule px-3 py-2 text-left ${row.isSet ? "bg-chip" : "bg-raised-deep"}`}
-                    >
-                      <button
-                        type="button"
-                        aria-label={`Edit attributes for ${row.isSet ? "the whole set" : row.option.value}`}
-                        onClick={(event) => openDrawer(event, row.option._id)}
-                        className={`flex w-full items-start gap-1.5 rounded text-left text-sm font-medium text-ink focus-outline max-sm:min-h-11 ${
-                          row.depth === 1 ? "pl-4" : ""
-                        }`}
+              {runsOf(rows).map((run) => (
+                <tbody
+                  key={run.rows[0].option._id}
+                  id={run.parentId ? runId(run.parentId) : undefined}
+                  hidden={!!run.parentId && folded.has(run.parentId)}
+                >
+                  {run.rows.map((row) => (
+                    <tr key={row.option._id} className={row.isSet ? "bg-chip" : "hover:bg-row-hover"}>
+                      <th
+                        scope="row"
+                        className={`sticky left-0 z-10 border-b border-row-rule px-3 py-2 text-left ${row.isSet ? "bg-chip" : "bg-raised-deep"}`}
                       >
-                        <PencilSquareIcon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" />
-                        <span className="min-w-0 wrap-anywhere">{row.isSet ? "Whole set" : row.option.value}</span>
-                      </button>
-                    </th>
-                    {COLUMNS.map((col) => (
-                      <td key={headerOf(col)} className="border-b border-row-rule px-2 py-1.5 align-top text-sm">
-                        <Cell row={row} col={col} actions={actions} suggestedTotal={suggestedTotalOf(row)} />
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
+                        <RoleStripe role={row.role} className="inset-y-1 left-0 w-1.5" />
+                        <div className="flex items-start gap-1.5">
+                          <button
+                            type="button"
+                            aria-label={`Edit attributes for ${row.isSet ? "the whole set" : row.option.value}`}
+                            onClick={(event) => openDrawer(event, row.option._id)}
+                            className={`flex min-w-0 flex-1 items-start gap-1.5 rounded text-left text-sm font-medium text-ink focus-outline max-sm:min-h-11 ${
+                              row.depth === 1 ? "pl-4" : ""
+                            }`}
+                          >
+                            <PencilSquareIcon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" />
+                            <span className="min-w-0 wrap-anywhere">{row.isSet ? "Whole set" : row.option.value}</span>
+                          </button>
+                          {toggleOf(row, runId(row.option._id))}
+                        </div>
+                      </th>
+                      {COLUMNS.map((col) => (
+                        <td key={headerOf(col)} className="border-b border-row-rule px-2 py-1.5 align-top text-sm">
+                          <Cell row={row} col={col} actions={actions} suggestedTotal={suggestedTotalOf(row)} />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              ))}
             </table>
           </div>
           {/* More columns off the right edge: the grid fades out instead of stopping at a hard cut. */}
