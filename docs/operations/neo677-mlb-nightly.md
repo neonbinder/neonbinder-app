@@ -1,0 +1,136 @@
+# NEO-677 — the nightly MLB sync: flag, dry run, override, rehearsal, rollout
+
+**Status:** Operations runbook for the nightly MLB sync (clubs and leagues,
+rosters, people). Written with the code; run it after the PR is green and merged.
+**Related:** [NEO-677](https://linear.app/neonbinder/issue/NEO-677); NEO-676
+(`neo676-mlb-pass.md`, the one-time link pass this builds on); NEO-190
+(`neo190-convex-backups.md`, snapshots).
+**Code:** `apps/web/convex/mlbSync.ts` (the cron entry, the lease, the plan, the
+safety stop, the apply), `mlbSyncWrites.ts` (every read and write),
+`lib/mlbSync/` (the rules), `adapters/mlbStatsApi.ts` (the API),
+`mlbSyncSuggestions.ts` (what an operator reviews).
+
+Nothing in this document names a deployment or an account. The only URL is the
+public MLB Stats API host, `statsapi.mlb.com`.
+
+---
+
+## 0. What a night does and does not do
+
+- **Does:** add the clubs and leagues MLB lists that NB lacks (by MLB id, then by
+  name, as the one-time pass did); add or extend a closed one-season stint
+  `{S, S}` for everyone on a club's `fullSeason` roster, creating the player when
+  NB has none; end an OPEN stint on a release (at the last season he was on that
+  club's roster); fill a birth date NB has none of; and turn every difference
+  into a suggestion in Team and Player Management.
+- **Does not:** delete or rename an NB row; overwrite a value NB already holds
+  (a difference is a suggestion); create anyone from the people feed; write a
+  stint for a club whose name MLB gives differently (its roster waits until an
+  operator answers the rename); write a stint for a rehab assignment; schedule
+  any enrichment from a create.
+- **Two phases.** Every night first PLANS (reads, classifies, counts, writes
+  nothing), then checks the **safety stop**, then APPLIES (same steps, writing).
+  A dry run is the plan alone.
+- **Safety stop.** If the plan would create more than 1,500 players, 25 clubs,
+  3 leagues or raise more than 300 suggestions, the night writes nothing,
+  records why, and fails (so Sentry hears about it). Re-run with the override
+  to let it through.
+- **Off by default.** The cron entry returns before any fetch or read unless the
+  Convex env var `MLB_SYNC_ENABLED` is exactly `true` (production only). Every
+  write mutation checks the flag itself, too. A dry run needs no flag.
+- **One run at a time.** A lease on the sync state stops two runs overlapping
+  (it expires after two hours if a run dies).
+
+## 1. The commands
+
+Run from `apps/web`. Add `--prod` for production (Jason runs production commands
+with `!`).
+
+```bash
+# the flag
+npx convex env set MLB_SYNC_ENABLED true
+npx convex env remove MLB_SYNC_ENABLED
+
+# a dry run: plans only, needs no flag, writes nothing but its summary
+npx convex run mlbSync:runNow '{"dryRun": true}'
+
+# a real run (needs the flag); "override" lets a night past the safety stop
+npx convex run mlbSync:runNow '{}'
+npx convex run mlbSync:runNow '{"override": true}'
+
+# read the result (the run is scheduled; wait a minute or two, then read)
+npx convex run mlbSyncWrites:readState '{}'
+```
+
+`runNow` answers `{ started, runId }` as soon as the run is scheduled. A second
+call while one is running answers `{ started: false }` (the lease).
+
+## 2. Reading `lastRun`
+
+`readState` returns one row per pass: `teams` (seasons, clubs, leagues),
+`rosters` (transactions, rosters, stints) and `people` (the changes feed, the
+suggestion sweep). For each:
+
+- `lastRun.outcome`: `ok`, `partial` (some fetches failed, the rest were done) or
+  `failed` (nothing in the pass succeeded, or the safety stop fired).
+- `lastRun.counts`: `fetched`, `created` (players + clubs + leagues), `updated`
+  (stints added, extended or ended, birth dates and parent clubs filled, clubs
+  linked), `raised` (new suggestions), `cleared`, `failedFetches`.
+- `lastRun.error`: the safety-stop reason; the first failure messages; and, for
+  a **dry run**, the pass's full counters in one sentence
+  (`Dry run, rosters: fetched 21, playersCreated 13, stintsAdded 19, ...`). That
+  sentence is where a dry run's players / clubs / leagues split is read, because
+  `counts` folds them together.
+- `lastSuccessStartedAt`: the pass's cursor. It moves only when the whole pass
+  succeeded and never on a dry run; the next night reads from there (the
+  transactions window starts a day earlier for overlap).
+- `leaseHeldUntil`: set only while a run is going.
+
+The same counters go to the Convex log as one line
+(`{"msg":"mlb_sync_run", ...}`, counts only) and to PostHog as `mlb_sync_run`.
+A failed pass makes the final step throw, which Convex reports to Sentry.
+
+## 3. Rehearsal (before the flag is ever set in production)
+
+1. On the worktree's own Convex deployment (CLAUDE.md, "Run your specs on your
+   own Convex deployment"), import a **production snapshot** (`neo190`; mind the
+   table-number note in that runbook), then push the branch.
+2. `npx convex env set MLB_SYNC_ENABLED true` on that deployment only.
+3. `npx convex run mlbSync:runNow '{"dryRun": true}'`, then `readState`. Read the
+   numbers: players, clubs, leagues, stints, suggestions. On the first night
+   these are large (it is the 2026 backfill) and over the safety thresholds.
+4. `npx convex run mlbSync:runNow '{"override": true}'`, wait, `readState`.
+5. **Rerun** `npx convex run mlbSync:runNow '{}'`: every pass must show
+   `created: 0` and `updated: 0` (the people pass may raise a name suggestion on
+   the second night, the first night that it has a cursor; the third night
+   raises none). The suggestions are the same set.
+6. Switch the flag off in the same hour (`env remove`) and run the Team and
+   Player Management specs listed in the ticket plan.
+
+## 4. Production
+
+1. Merge with the flag unset: the cron fires and returns at once.
+2. Take a snapshot (`neo190`).
+3. `npx convex run --prod mlbSync:runNow '{"dryRun": true}'`, then `readState`.
+   Show Jason the numbers and a few examples (a club that would be created, a
+   player, a suggestion).
+4. With his go: `npx convex env set --prod MLB_SYNC_ENABLED true`, then
+   `npx convex run --prod mlbSync:runNow '{"override": true}'` (the first night is
+   over the thresholds on purpose). Wait, `readState`.
+5. Check the next night (10:00 UTC, no override): `outcome: ok`, small numbers.
+6. Confirm a failed night reaches Sentry (the final step throws) once, on purpose,
+   e.g. with the flag on and the API unreachable from a rehearsal deployment.
+
+## 5. When it goes wrong
+
+- **`outcome: failed` with a "Safety stop" reason:** nothing was written. Read the
+  numbers; if they are expected, run with `{"override": true}`.
+- **A pass `partial`:** the failed fetches are listed in `error`; their scope
+  was left untouched and no suggestion in it was cleared. Tomorrow's run reads
+  the same window again (the cursor did not move).
+- **A club's roster never runs:** it is waiting on a `teamName` suggestion (a
+  rename or move). Answer it in Team Management.
+- **A stuck lease** (a run died): wait for it to expire (two hours) or clear
+  `lease` on the `teams` row of `mlbSyncState` in the dashboard.
+- **Turn it off:** `npx convex env remove MLB_SYNC_ENABLED`. Nothing it wrote is
+  undone; the stints and rows are ordinary NB data.

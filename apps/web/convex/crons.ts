@@ -176,4 +176,21 @@ crons.interval(
   {},
 );
 
+/**
+ * NEO-677 — the nightly MLB sync: clubs and leagues, rosters (closed one-season
+ * stints, releases, rehab skipped) and the people changes feed, with every
+ * disagreement left as a suggestion in Team and Player Management. Daily at
+ * 10:00 UTC (the small hours in the US, after the day's transactions are in).
+ * A no-op unless `MLB_SYNC_ENABLED` is "true" (production only, set after the
+ * dry run has been read): the entry returns before any fetch or read. A night
+ * over the safety thresholds writes nothing and reports. See `mlbSync.ts` and
+ * `docs/operations/neo677-mlb-nightly.md`.
+ */
+crons.daily(
+  "sync MLB teams, rosters and people",
+  { hourUTC: 10, minuteUTC: 0 },
+  internal.mlbSync.nightly,
+  {},
+);
+
 export default crons;

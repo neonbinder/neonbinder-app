@@ -280,11 +280,19 @@ export async function getRoster(
 export async function getTransactions(
   startDate: string,
   endDate: string,
-  opts: MlbApiOptions = {},
+  opts: MlbApiOptions & {
+    /** Only this person's transactions (`playerId=`): the per-person rehab check (NEO-677 D3'). */
+    playerId?: number;
+  } = {},
 ): Promise<MlbResult<MlbTransaction[]>> {
   const res = await getJson(
     "/transactions",
-    { startDate, endDate, fields: TRANSACTION_FIELDS },
+    {
+      startDate,
+      endDate,
+      ...(opts.playerId !== undefined ? { playerId: opts.playerId } : {}),
+      fields: TRANSACTION_FIELDS,
+    },
     TRANSACTIONS_TIMEOUT_MS,
     opts,
   );
