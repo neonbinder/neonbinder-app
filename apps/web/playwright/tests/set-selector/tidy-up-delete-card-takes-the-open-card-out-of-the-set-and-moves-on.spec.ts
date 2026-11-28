@@ -46,7 +46,7 @@
 //
 // Desktop and mobile - the walk is full-screen on a phone with the same controls
 // and names; nothing branches. axe (light and dark, `expectAccessible`) on the
-// armed state.
+// armed state and on the refused state (the alert on screen).
 //
 // R7a / data isolation - a PER-ATTEMPT hand-made set `tdk<token>` under the REAL
 // Baseball > 2024 > Topps, `Insert` > `Base`, no marketplace id anywhere beneath
@@ -178,6 +178,9 @@ test(
     await expect(tidyCardHeader(page, header(cardA))).toBeVisible();
     await expect(page).toHaveURL(tidyAt(idA));
     await expectCardsLeft(page, 3);
+    // axe on the walk with the refusal said (the alert is the new state on screen).
+    await expectAccessible(page, { within: walk, label: "Tidy Up walk with a collector's card refused" });
+    await expect(refused).toHaveText(refusal);
 
     // ── Skip #1; on #2, Delete card -> Confirm delete lands on #3 and the count drops ──
     await skipCard(page);

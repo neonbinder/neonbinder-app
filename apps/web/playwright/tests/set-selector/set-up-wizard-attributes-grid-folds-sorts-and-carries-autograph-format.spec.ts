@@ -13,7 +13,8 @@
 // row holding the fold stays, so the negative is paired with positives), and a second fold staying
 // shut while the first reopens proves they are per row. The carry-down is proved by the parallels'
 // OWN radiogroups (each row reads its own stored format), then read back after a reload, which
-// re-reads every row from the server; no toast or status line is used. A neighbouring insert, the
+// re-reads every row from the server. The carry-down's status line (sr-only, role=status) is read
+// on zebra's own row, never as a page-wide status. A neighbouring insert, the
 // Base and the Base's parallel keep no format throughout: only the insert's own parallels follow it.
 // Back steps through the URL: the Attributes step was opened from the step list, so Back reopens
 // the Checklist step.
@@ -72,6 +73,11 @@ test(
     const stepHeading = (name: string) => page.getByRole("heading", { name, exact: true, level: 2 });
     const grid = isMobile ? page.getByRole("list", { name: GRID }) : page.getByRole("group", { name: GRID });
     const rowNames = grid.getByRole("button", { name: /^Edit attributes for / });
+    /** One row of the grid (a table row at desktop, a list item on a phone), found by its row-name button. */
+    const gridRow = (row: string) =>
+      grid
+        .getByRole(isMobile ? "listitem" : "row")
+        .filter({ has: page.getByRole("button", { name: `Edit attributes for ${row}`, exact: true }) });
     const fold = (verb: "Hide" | "Show", count: string, row: string) =>
       grid.getByRole("button", { name: `${verb} ${count} of ${row}`, exact: true });
     const format = (choice: "On Card" | "Sticker/Label", row: string) =>
@@ -149,6 +155,7 @@ test(
       `^(Hide|Show) \\d+ parallels? of (${["the whole set", BLUE, APPLE, MANGO, GOLD, RED].map(escapeRe).join("|")})$`,
     );
     await expect(grid.getByRole("button", { name: anyFold })).toHaveCount(0);
+    await expectAccessible(page, { label: "Set Up wizard: Attributes, the grid as it opens (every row unfolded)" });
 
     // ══ 2. FOLD: each row's parallels leave the grid and come back, one row at a time ══
     await fold("Hide", "2 parallels", ZEBRA).click();
@@ -179,6 +186,9 @@ test(
     // Each parallel's radiogroup reads that row's own stored format.
     await expectZebraFamilyOnCard(true);
     await expectOthersUnset();
+    // The carry-down is said once, on zebra's own row (a polite status line, read by a screen reader).
+    await expect(gridRow(ZEBRA).getByRole("status")).toHaveText(`Autograph format set for ${ZEBRA} and its 2 parallels.`);
+    await expectAccessible(page, { label: "Set Up wizard: Attributes, an insert's autograph format carried to its parallels" });
 
     // Read back: a reload re-reads every row from the server (and the folds, a view only, start open).
     await page.reload();
