@@ -66,6 +66,7 @@ import {
   type RowCheck,
 } from "./base-match-probe";
 import { BASE_MATCH_COPY } from "@/lib/cards/base-match";
+import { useMediaQuery } from "@/src/hooks/useMediaQuery";
 import { PAUSE_NOTICE_COPY, sideLabel } from "@/lib/marketplace/pause-notice";
 import { unaskedSideCopy, unaskedSideName } from "@/lib/marketplace/unasked-side";
 import { WaitingOnMarketplaceRun } from "../modules/WaitingOnMarketplace";
@@ -2446,6 +2447,11 @@ function ReconciliationDialog({
       ? sourceItemLabel(selectedItem, selected.source, dups)
       : undefined;
 
+  // The side-by-side panes (embedded only) scroll on their own from md up (the step gives the body a
+  // height); below md the page scrolls, so a pane there is neither a region nor a tab stop.
+  const mdUp = useMediaQuery("(min-width: 48rem)");
+  const scrollingPanes = presentation === "embedded" && mdUp;
+
   if (!isOpen) return null;
 
   const levelLabel =
@@ -3064,7 +3070,7 @@ function ReconciliationDialog({
           >
             {/* ── READY ─────────────────────────────────────────────── */}
             <div
-              {...(embedded ? { role: "region", "aria-label": "Ready cards", tabIndex: 0 } : {})}
+              {...(scrollingPanes ? { role: "region", "aria-label": "Ready cards", tabIndex: 0 } : {})}
               className={embedded ? "md:min-h-0 md:overflow-y-auto md:px-1 rounded-lg focus-outline focus-visible:-outline-offset-2" : undefined}
             >
               <h3 className="text-sm font-medium text-ink-2 mb-1">
@@ -3141,7 +3147,7 @@ function ReconciliationDialog({
 
             {/* ── PENDING ───────────────────────────────────────────── */}
             <div
-              {...(embedded ? { role: "region", "aria-label": "Pending cards", tabIndex: 0 } : {})}
+              {...(scrollingPanes ? { role: "region", "aria-label": "Pending cards", tabIndex: 0 } : {})}
               className={embedded ? "md:min-h-0 md:overflow-y-auto md:px-1 rounded-lg focus-outline focus-visible:-outline-offset-2" : undefined}
             >
               <h3

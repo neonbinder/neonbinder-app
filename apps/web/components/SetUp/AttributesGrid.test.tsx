@@ -394,7 +394,45 @@ describe("Attributes grid", () => {
     await act(async () => {
       fireEvent.click(within(group).getAllByRole("radio")[0]);
     });
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Couldn't save Autograph format for Rookies and its parallels. Check each row.",
+    );
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+
+  it("keeps the single-row error copy when an insert has no parallels to carry to", async () => {
+    state.tree = [{ insert: INSERT, parallels: [] }];
+    state.fail = true;
+    renderGrid();
+    const group = screen.getByRole("radiogroup", { name: "Autograph format for Rookies" });
+    await act(async () => {
+      fireEvent.click(within(group).getAllByRole("radio")[0]);
+    });
     expect((await screen.findByRole("alert")).textContent).toBe("Couldn't save Autograph format for Rookies.");
+  });
+
+  it("announces a carried-down autograph format politely, in a region that is always there and never visible", async () => {
+    state.tree = [{ insert: INSERT, parallels: [REFRACTOR, row("p2", "parallel", "Gold", { parentId: "i1" })] }];
+    renderGrid();
+    const status = screen.getByRole("status");
+    expect(status.className).toContain("sr-only");
+    expect(status.textContent).toBe("");
+    const group = screen.getByRole("radiogroup", { name: "Autograph format for Rookies" });
+    await act(async () => {
+      fireEvent.click(within(group).getAllByRole("radio")[0]);
+    });
+    expect(screen.getByRole("status").textContent).toBe("Autograph format set for Rookies and its 2 parallels.");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("says nothing extra when an insert has no parallels to carry to", async () => {
+    state.tree = [{ insert: INSERT, parallels: [] }];
+    renderGrid();
+    const group = screen.getByRole("radiogroup", { name: "Autograph format for Rookies" });
+    await act(async () => {
+      fireEvent.click(within(group).getAllByRole("radio")[0]);
+    });
+    expect(screen.getByRole("status").textContent).toBe("");
   });
 
   it("says which cell did not save, and puts the draft back to what is stored", async () => {

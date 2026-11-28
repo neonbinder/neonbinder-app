@@ -129,6 +129,55 @@ describe("ReconciliationModal — heading and layout", () => {
     expect(ready.parentElement!.className).toContain("md:overflow-hidden");
   });
 
+  test("the panes are named, focusable regions only from md up, where they scroll", () => {
+    const stub = (matches: boolean) =>
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        matches,
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }));
+    try {
+      // Below md the page scrolls: the panes are plain blocks, not regions or tab stops.
+      stub(false);
+      const narrow = render(
+        <Theme>
+          <ReconciliationModal
+            isOpen
+            onClose={vi.fn()}
+            onConfirm={vi.fn()}
+            level="insert"
+            initialData={{ autoMatched: [], unmatchedBsc: [BSC_S1], unmatchedSl: [SL_COMBINED], slCandidates: [] }}
+            presentation="embedded"
+          />
+        </Theme>,
+      );
+      expect(screen.queryByRole("region", { name: "Ready cards" })).toBeNull();
+      expect(screen.queryByRole("region", { name: "Pending cards" })).toBeNull();
+      expect(screen.getByRole("heading", { name: /^Ready/ }).parentElement!.hasAttribute("tabindex")).toBe(false);
+      narrow.unmount();
+
+      stub(true);
+      render(
+        <Theme>
+          <ReconciliationModal
+            isOpen
+            onClose={vi.fn()}
+            onConfirm={vi.fn()}
+            level="insert"
+            initialData={{ autoMatched: [], unmatchedBsc: [BSC_S1], unmatchedSl: [SL_COMBINED], slCandidates: [] }}
+            presentation="embedded"
+          />
+        </Theme>,
+      );
+      for (const name of ["Ready cards", "Pending cards"]) {
+        expect(screen.getByRole("region", { name }).getAttribute("tabindex")).toBe("0");
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   test("as a popup it keeps the one stacked, scrolling body", () => {
     render(
       <Theme>

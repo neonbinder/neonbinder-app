@@ -151,11 +151,14 @@ function TextCell({
   // The placeholder, once focus has filled it in as text (an empty cell only): left as it
   // came it is a suggestion, not something the admin typed, so it is not saved by leaving.
   const [filled, setFilled] = useState<string | null>(null);
+  // Set when focus fills the suggestion; the first mouseup after it re-selects (a click's mouseup can collapse the selection).
+  const justFilled = useRef(false);
   const draft = edit ?? value;
   const commit = () => {
     if (edit !== null && edit.trim() !== value && edit !== filled) onSave(edit.trim());
     setEdit(null);
     setFilled(null);
+    justFilled.current = false;
   };
   return (
     <Input
@@ -172,11 +175,20 @@ function TextCell({
           setFilled(placeholder);
           // Selected, so typing replaces the suggestion (after the fill has rendered).
           const input = event.currentTarget;
+          justFilled.current = true;
           requestAnimationFrame(() => input.select());
+        }
+      }}
+      onMouseUp={(event) => {
+        // A pointer click can collapse the selection on mouseup: select again, once, so typing replaces the suggestion.
+        if (justFilled.current) {
+          justFilled.current = false;
+          event.currentTarget.select();
         }
       }}
       onBlur={commit}
       onKeyDown={(event) => {
+        justFilled.current = false;
         if (event.key === "Enter") {
           event.preventDefault();
           commit();
@@ -225,12 +237,21 @@ const Cell = memo(function Cell({
   const features: Record<string, string> = o.features ?? {};
   const cardLevel = !row.isSet; // the set row carries no card prefix or autograph format
   const [failed, setFailed] = useState<string | null>(null);
-  /** A save that fails says so, naming the cell; the draft already reads the stored value again. */
-  const run = (what: string, save: () => Promise<unknown>) => {
+  // What a save that reached more than the one row says to a screen reader (the carry-down).
+  const [saved, setSaved] = useState("");
+  /**
+   * A save that fails says so, naming the cell; the draft already reads the stored value again.
+   * `copy` words a save that touched more than this row: its own failure line, and a polite line on success.
+   */
+  const run = (what: string, save: () => Promise<unknown>, copy?: { failed: string; saved: string }) => {
     setFailed(null);
-    const fail = () => setFailed(`Couldn't save ${what} for ${name}.`);
+    setSaved("");
+    const fail = () => setFailed(copy?.failed ?? `Couldn't save ${what} for ${name}.`);
+    const done = () => {
+      if (copy) setSaved(copy.saved);
+    };
     try {
-      save().catch(fail);
+      save().then(done, fail);
     } catch {
       fail();
     }
@@ -288,17 +309,25 @@ const Cell = memo(function Cell({
               label: `Autograph format ${format} for ${name}`,
               children: AUTOGRAPH_CHOICE_LABEL[format],
             }))}
-            onChange={(next) =>
-              run("Autograph format", () => {
-                const value = next as "" | AutographFormat;
-                // An insert's choice carries down to its parallels: they are set to match, cleared included.
-                const carried = row.insertRole ? row.parallels : [];
-                return Promise.all([
-                  actions.setFormat({ selectorOptionId: o._id, value }),
-                  ...carried.map((p) => actions.setFormat({ selectorOptionId: p._id, value })),
-                ]);
-              })
-            }
+            onChange={(next) => {
+              const value = next as "" | AutographFormat;
+              // An insert's choice carries down to its parallels: they are set to match, cleared included.
+              const carried = row.insertRole ? row.parallels : [];
+              run(
+                "Autograph format",
+                () =>
+                  Promise.all([
+                    actions.setFormat({ selectorOptionId: o._id, value }),
+                    ...carried.map((p) => actions.setFormat({ selectorOptionId: p._id, value })),
+                  ]),
+                carried.length > 0
+                  ? {
+                      failed: `Couldn't save Autograph format for ${name} and its parallels. Check each row.`,
+                      saved: `Autograph format set for ${name} and its ${plural(carried.length, "parallel")}.`,
+                    }
+                  : undefined,
+              );
+            }}
           />
         ) : null;
       case "feature": {
@@ -349,6 +378,12 @@ const Cell = memo(function Cell({
   return (
     <>
       {content}
+      {/* Always mounted, so the carry-down's result is announced when it lands; nothing visible. */}
+      {col.kind === "autographFormat" && row.insertRole && (
+        <p role="status" className="sr-only">
+          {saved}
+        </p>
+      )}
       {failed && (
         <p role="alert" className="mt-1 text-xs text-neon-pink-text wrap-anywhere">
           {failed}
@@ -398,7 +433,7 @@ function ParallelsToggle({
       aria-controls={controls}
       aria-label={`${collapsed ? "Show" : "Hide"} ${plural(count, "parallel")} of ${name}`}
       onClick={onToggle}
-      className={`inline-flex shrink-0 items-center gap-0.5 rounded border border-rule px-1 py-0.5 text-xs text-ink-2 hover:bg-hover-raised focus-outline ${roomy ? "min-h-11 min-w-11 justify-center" : ""}`}
+      className={`inline-flex shrink-0 items-center gap-0.5 rounded border border-rule px-1 py-0.5 text-xs text-ink-2 hover:bg-hover-raised focus-outline ${roomy ? "min-h-11 min-w-11 justify-center" : "min-h-6 min-w-6 justify-center"}`}
     >
       <Chevron aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
       <span className="tabular-nums">{count.toLocaleString("en-US")}</span>
