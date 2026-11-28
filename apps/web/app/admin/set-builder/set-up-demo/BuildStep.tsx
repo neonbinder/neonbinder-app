@@ -7,6 +7,7 @@ import TidyUpWalk from "@/components/SetSelector/tidy/TidyUpWalk";
 import { faceHeaderFromChain } from "@/components/SetSelector/tidy/face-header";
 import { cardsLeftText } from "@/components/SetSelector/tidy/walk-order";
 import { useTidyWalkUrl } from "@/components/SetSelector/tidy/useTidyWalkUrl";
+import { resetSitting } from "@/components/SetSelector/tidy/walk-order";
 import { tidyUpTitleFromChain } from "@/components/SetSelector/WizardChrome";
 import { TIDY_ALL_KEY, TIDY_ALL_PARAM, nowhereToFocus, useTidyAll } from "@/components/SetUp/useTidyAll";
 import { StepFooter } from "./footer-host";
@@ -101,6 +102,8 @@ export default function BuildStep({ setUp, store }: StepProps & { store: DemoSto
   const openTidy = useCallback(
     (rowId: string) => {
       openedFor.current = rowId;
+      // A new sitting: anything skipped last time is offered again (as CardChecklist.openTidyWalk).
+      resetSitting(optionId(rowId));
       // The walk's own write starts from this one, so the row it walks and
       // `?tidy=first` land in one history entry.
       const next = new URLSearchParams(liveSearchParams(params));
@@ -187,6 +190,8 @@ export default function BuildStep({ setUp, store }: StepProps & { store: DemoSto
     const first = tidyRows.find((row) => row.tidy);
     if (!first) return;
     openedFor.current = TIDY_ALL_KEY;
+    // Every row starts a new sitting with the run (not on the row switch inside it).
+    for (const row of tidyRows) if (row.tidy) resetSitting(optionId(row.id));
     tidyAll.start(first.id);
   };
 

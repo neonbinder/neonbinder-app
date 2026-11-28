@@ -6,6 +6,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { liveSearchParams, noteSearchWrite } from "@/components/SetSelector/live-search-params";
 import { useTidyWalkUrl } from "@/components/SetSelector/tidy/useTidyWalkUrl";
+import { resetSitting } from "@/components/SetSelector/tidy/walk-order";
 import BuildLedger, {
   deriveBuildRows,
   summarizeBuild,
@@ -143,6 +144,8 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
   const openTidy = useCallback(
     (job: { jobId: string; leafId: string }) => {
       openedFor.current = job.jobId;
+      // A new sitting: anything skipped last time is offered again (as CardChecklist.openTidyWalk).
+      resetSitting(job.leafId);
       // The walk's own write starts from this one, so the row it walks and
       // `?tidy=first` land in one history entry.
       const next = new URLSearchParams(liveSearchParams(params));
@@ -168,8 +171,10 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
     const first = derived.find(({ state }) => state === "tidy");
     if (!first) return;
     openedFor.current = TIDY_ALL_KEY;
+    // Every row starts a new sitting with the run (not on the row switch inside it).
+    for (const row of tidyRows) if (row.tidy) resetSitting(row.id);
     tidyAll.start(first.job.leafId);
-  }, [derived, tidyAll]);
+  }, [derived, tidyRows, tidyAll]);
   const rows = useMemo<BuildLedgerRow[]>(
     () =>
       derived.map(({ job, state, text }) => {

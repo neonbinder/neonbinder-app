@@ -11,6 +11,7 @@ import { MemoryRouter, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { SetUpJobView } from "@/components/SetUp/setUpApi";
+import { loadSitting, saveSitting } from "@/components/SetSelector/tidy/walk-order";
 import BuildStep from "./BuildStep";
 
 const job = (over: Omit<Partial<SetUpJobView>, "leafId"> & { name: string; leafId: string }): SetUpJobView =>
@@ -262,6 +263,19 @@ describe("Build step", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("opens Tidy Up as a new sitting: cards skipped last time are offered again", async () => {
+    hoisted.attention = { i1: { total: 20, attention: 3, blocking: false } };
+    saveSitting("i1", { passed: ["c1", "c2"], trail: ["c1", "c2"], reviewing: [] });
+    saveSitting("p1", { passed: ["c9"], trail: ["c9"], reviewing: [] });
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up for Rookies" }));
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Tidy up walk for i1" })).toBeTruthy());
+    expect(loadSitting("i1").passed).toEqual([]);
+    expect(loadSitting("i1").trail).toEqual([]);
+    // Only the row being opened is a new sitting.
+    expect(loadSitting("p1").passed).toEqual(["c9"]);
+  });
+
   it("ignores a pasted row that is not one of this run's built rows", () => {
     renderStep("/admin/set-builder/set-up?set=set1&step=build&tidy=first&row=nonsense");
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -393,6 +407,23 @@ describe("Tidy Up All (NEO-681, Jason 2026-11-28)", () => {
       </MemoryRouter>,
     );
     expect(screen.getByRole("button", { name: "Tidy Up All" })).toBeTruthy();
+  });
+
+  it("starts a new sitting for every tidy row when the run starts, and not on the row switch", async () => {
+    hoisted.attention = { i1: pink(), i2: pink(0), i3: pink() };
+    for (const id of ["i1", "i2", "i3"]) saveSitting(id, { passed: ["c1"], trail: ["c1"], reviewing: [] });
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    // Both tidy rows are reset up front, the row that is not tidy keeps its sitting.
+    expect(loadSitting("i1").passed).toEqual([]);
+    expect(loadSitting("i3").passed).toEqual([]);
+    expect(loadSitting("i2").passed).toEqual(["c1"]);
+    // Progress made in row 1 survives the switch to row 3.
+    saveSitting("i3", { passed: ["c7"], trail: ["c7"], reviewing: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i3")).toBeTruthy());
+    expect(loadSitting("i3").passed).toEqual(["c7"]);
   });
 
   it("opens the first tidy row with one history entry, row and tidyAll in the URL", async () => {
