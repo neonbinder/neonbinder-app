@@ -196,3 +196,4 @@
 - [Label text is the target](patterns_label_text_is_the_target_and_its_plant.md) — click title text, assert role; plant = label onClick preventDefault; plant --fresh
 - [Drawer toast lost to a build](patterns_drawer_toast_lost_to_a_build_hold.md) — save releases a build: toast ~80 ms; prove by read-back; titles door waits
 - [Attributes grid specs](patterns_set_up_wizard_attributes_grid_specs.md) — NEO-681 step list entry, row order toHaveText, fold/autograph names
+- [Tidy Delete card](patterns_tidy_walk_delete_card_spec_and_repair_masks_no_advance.md) — NEO-681 handles, owned-card refusal, no-advance plant masked by repair
