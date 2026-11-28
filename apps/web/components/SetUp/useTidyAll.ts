@@ -52,8 +52,8 @@ export function nowhereToFocus(): HTMLElement {
  * The run's wiring, shared by the wizard and its demo.
  *
  * `run` is what the dialog's bar needs (Jason, 2026-11-28: the bar "should include all
- * cards that need to be tidy'd up"): the cards finished in earlier rows, which each
- * row reports as it ends, and the cards still needing tidy in the rows after the open
+ * cards that need to be tidy'd up"): the cards the run's other rows finished, which each
+ * row reports as it ends (kept per row, so a row walked again is never counted twice), and the cards still needing tidy in the rows after the open
  * one, read live from the ledger. It lives in memory for the run; a refresh starts it
  * again from the cards still waiting.
  *
@@ -75,13 +75,16 @@ export function useTidyAll({
 }) {
   const active = walk.location.kind !== "closed" && params.get(TIDY_ALL_PARAM) === "1";
   const switchingRef = useRef(false);
-  const [finishedBefore, setFinishedBefore] = useState(0);
+  // The cards each row cleared, by row id (never a running total): a row that is walked
+  // again (Back from the next row's first card) reports its whole sitting when it ends, and
+  // that overwrites its old entry, so no card is counted twice.
+  const [clearedByRow, setClearedByRow] = useState<Readonly<Record<string, number>>>({});
 
   /** Open the run on `firstRowId`: one history entry, as opening a single row's walk. */
   const start = useCallback(
     (firstRowId: string) => {
       switchingRef.current = false;
-      setFinishedBefore(0);
+      setClearedByRow({});
       const next = new URLSearchParams(liveSearchParams(params));
       next.set("row", firstRowId);
       next.set(TIDY_ALL_PARAM, "1");
@@ -97,8 +100,11 @@ export function useTidyAll({
     latest.current = { walk, rowId, rows };
   });
   const onFinished = useCallback((cleared: number = 0) => {
-    setFinishedBefore((before) => before + (Number.isFinite(cleared) ? cleared : 0));
     const { walk: w, rowId: current, rows: ledger } = latest.current;
+    if (current !== null) {
+      const count = Number.isFinite(cleared) ? cleared : 0;
+      setClearedByRow((byRow) => ({ ...byRow, [current]: count }));
+    }
     const next = nextTidyRowId(ledger, current);
     if (!next) {
       w.close();
@@ -124,8 +130,12 @@ export function useTidyAll({
   let run: TidyRunProgress | undefined;
   if (active) {
     const at = rowId === null ? -1 : rows.findIndex((row) => row.id === rowId);
+    // Done before the open row = what every OTHER row cleared; the open row's own passed
+    // cards are the walk's to add (so Back across rows holds the percent).
+    const before = Object.entries(clearedByRow).reduce((sum, [id, count]) => (id === rowId ? sum : sum + count), 0);
     run = {
-      before: finishedBefore,
+      before,
+      own: rowId === null ? 0 : (clearedByRow[rowId] ?? 0),
       here: at >= 0 ? (rows[at].count ?? 0) : 0,
       after: at < 0 ? 0 : rows.slice(at + 1).reduce((sum, row) => sum + (row.tidy ? (row.count ?? 0) : 0), 0),
     };

@@ -233,8 +233,10 @@ type WalkProps = {
 
 /** What a Tidy Up All run knows about its progress, row by row (`useTidyAll`). */
 export interface TidyRunProgress {
-  /** Cards finished in the run's earlier rows. */
+  /** Cards the run's other rows finished. */
   before: number;
+  /** Cards this row already finished when it was last walked to its end (the loading shell adds them: Back reopens it). */
+  own: number;
   /** The open row's cards still needing tidy, as the ledger counts them (the loading shell uses it). */
   here: number;
   /** Cards still needing tidy in the rows after the open one. */

@@ -233,7 +233,7 @@ describe("Tidy Up's walk", () => {
       "selectorOptions:getAncestorChain": [{ _id: "leaf1", level: "insert", value: "Rookies" }],
       "selectorOptions:getSelectorOptionById": { _id: "leaf1" },
     };
-    const run = { before: 3, here: 2, after: 5 };
+    const run = { before: 3, own: 0, here: 2, after: 5 };
     const view = render(<TidyWalkHost leafId={job.leafId} onClose={vi.fn()} onFinished={vi.fn()} run={run} />);
     expect(hoisted.walkProps.at(-1)).toMatchObject({ run });
     view.rerender(<TidyWalkHost leafId={job.leafId} onClose={vi.fn()} />);
@@ -286,12 +286,26 @@ describe("Tidy Up's walk", () => {
           leafId={job.leafId}
           onClose={vi.fn()}
           onFinished={vi.fn()}
-          run={{ before: 2, here: 2, after: 4 }}
+          run={{ before: 2, own: 0, here: 2, after: 4 }}
         />,
       );
       const bar = screen.getByRole("progressbar", { name: "Wizard progress" });
       // Two of eight cards are done.
       expect(bar.getAttribute("aria-valuenow")).toBe("25");
+    });
+
+    it("counts the cards the reopened row already finished (Back from the next row), so the bar holds", () => {
+      hoisted.queries = {};
+      render(
+        <TidyWalkHost
+          leafId={job.leafId}
+          onClose={vi.fn()}
+          onFinished={vi.fn()}
+          run={{ before: 4, own: 6, here: 0, after: 0 }}
+        />,
+      );
+      // Ten cards exist and all ten are done; the row's own six are not dropped from the bar.
+      expect(screen.getByRole("progressbar", { name: "Wizard progress" }).getAttribute("aria-valuenow")).toBe("100");
     });
 
     it("Escape on it closes the run and gives focus back to the opener", async () => {

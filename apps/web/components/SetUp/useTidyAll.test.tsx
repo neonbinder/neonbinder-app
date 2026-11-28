@@ -55,10 +55,10 @@ describe("useTidyAll's run progress", () => {
     const view = renderHook(({ rows }) => useTidyAll({ walk: walk(), params, rowId: "r1", rows }), {
       initialProps: { rows: counted },
     });
-    expect(view.result.current.run).toEqual({ before: 0, here: 3, after: 6 });
+    expect(view.result.current.run).toEqual({ before: 0, own: 0, here: 3, after: 6 });
     // A card is fixed elsewhere: the count follows.
     view.rerender({ rows: counted.map((row) => (row.id === "r4" ? { ...row, count: 1 } : row)) });
-    expect(view.result.current.run).toEqual({ before: 0, here: 3, after: 3 });
+    expect(view.result.current.run).toEqual({ before: 0, own: 0, here: 3, after: 3 });
   });
 
   it("adds each row's cleared cards to what is done, and starting a run starts it over", () => {
@@ -67,12 +67,35 @@ describe("useTidyAll's run progress", () => {
     });
     act(() => view.result.current.onFinished(2));
     view.rerender({ rowId: "r3" });
-    expect(view.result.current.run).toEqual({ before: 2, here: 2, after: 4 });
+    expect(view.result.current.run).toEqual({ before: 2, own: 0, here: 2, after: 4 });
     act(() => view.result.current.onFinished(1));
     view.rerender({ rowId: "r4" });
-    expect(view.result.current.run).toEqual({ before: 3, here: 4, after: 0 });
+    expect(view.result.current.run).toEqual({ before: 3, own: 0, here: 4, after: 0 });
     act(() => view.result.current.start("r1"));
     expect(view.result.current.run?.before).toBe(0);
+  });
+
+  it("keeps the cleared count per row: Back across rows holds the percent, and finishing a row again does not add it again", () => {
+    const view = renderHook(({ rowId }) => useTidyAll({ walk: walk(), params, rowId, rows: counted }), {
+      initialProps: { rowId: "r1" },
+    });
+    act(() => view.result.current.onFinished(6));
+    view.rerender({ rowId: "r3" });
+    expect(view.result.current.run).toMatchObject({ before: 6, own: 0 });
+    // Back to row 1: its own six are the walk's own passed cards, not "before" any more.
+    view.rerender({ rowId: "r1" });
+    expect(view.result.current.run).toMatchObject({ before: 0, own: 6 });
+    // Row 1 reports its whole sitting again (six, not six more); row 3 then sees six before it.
+    act(() => view.result.current.onFinished(6));
+    view.rerender({ rowId: "r3" });
+    expect(view.result.current.run).toMatchObject({ before: 6, own: 0 });
+    // Row 3 finishes (4), and Back to row 1 sees only row 3's four before it.
+    act(() => view.result.current.onFinished(4));
+    view.rerender({ rowId: "r1" });
+    expect(view.result.current.run).toMatchObject({ before: 4, own: 6 });
+    // A fresh start forgets every row.
+    act(() => view.result.current.start("r1"));
+    expect(view.result.current.run).toMatchObject({ before: 0, own: 0 });
   });
 
   it("is none when the walk is not a run", () => {

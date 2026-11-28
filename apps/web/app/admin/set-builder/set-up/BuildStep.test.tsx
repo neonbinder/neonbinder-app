@@ -7,7 +7,7 @@
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
-import { MemoryRouter, useLocation } from "react-router";
+import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import type { SetUpJobView } from "@/components/SetUp/setUpApi";
@@ -496,11 +496,53 @@ describe("Tidy Up All (NEO-681, Jason 2026-11-28)", () => {
     renderStep();
     fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
     await waitFor(() => expect(dialog("i1")).toBeTruthy());
-    expect(runOf("i1")).toEqual({ before: 0, here: 2, after: 7 });
+    expect(runOf("i1")).toEqual({ before: 0, own: 0, here: 2, after: 7 });
     fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
     await waitFor(() => expect(dialog("i2")).toBeTruthy());
     // The first row moved past one card; row 3 is all that is left after row 2.
-    expect(runOf("i2")).toEqual({ before: 1, here: 3, after: 4 });
+    expect(runOf("i2")).toEqual({ before: 1, own: 0, here: 3, after: 4 });
+  });
+
+  it("keeps the run's count per row: Back to the finished row and finishing it again never counts its cards twice", async () => {
+    const runOf = (leafId: string) => JSON.parse(screen.getByLabelText(`run for ${leafId}`).textContent ?? "null");
+    hoisted.attention = { i1: pink(2), i2: pink(3), i3: pink(4) };
+    // The real walk pushes one entry per card; the row switch replaces, so Back from row 2's
+    // first card lands on row 1's last card. The mock walk pushes none, so this does.
+    function GoBack() {
+      const navigate = useNavigate();
+      const location = useLocation();
+      return (
+        <>
+          <button type="button" onClick={() => navigate(location.pathname + location.search)}>
+            Move to next card
+          </button>
+          <button type="button" onClick={() => navigate(-1)}>
+            History back
+          </button>
+        </>
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={[BUILD_URL]}>
+        <BuildStep {...props} />
+        <Where />
+        <GoBack />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Move to next card" }));
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i2")).toBeTruthy());
+    expect(runOf("i2")).toMatchObject({ before: 1, own: 0 });
+    // Back from row 2 reopens row 1: its card is its own now, not a "before" card.
+    fireEvent.click(screen.getByRole("button", { name: "History back" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    expect(runOf("i1")).toMatchObject({ before: 0, own: 1 });
+    // Finishing row 1 again reports its sitting again: row 2 still sees one, not two.
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i2")).toBeTruthy());
+    expect(runOf("i2")).toMatchObject({ before: 1, own: 0 });
   });
 
   it("gives a single row's Tidy Up no run: its bar is its own", async () => {

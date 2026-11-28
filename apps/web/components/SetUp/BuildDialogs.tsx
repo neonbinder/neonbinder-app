@@ -149,7 +149,7 @@ export const LOADING_NEXT_SET_TEXT = "Loading the next set…";
  */
 function TidyWalkLoadingShell({
   title,
-  run = { before: 0, here: 0, after: 0 },
+  run = { before: 0, own: 0, here: 0, after: 0 },
   onClose,
   restoreFocusRef,
 }: {
@@ -207,8 +207,8 @@ function TidyWalkLoadingShell({
         titleId={titleId}
         title={title}
         // The run's bar holds its place while the next row loads.
-        done={run.before}
-        planned={run.before + run.here + run.after}
+        done={run.before + run.own}
+        planned={run.before + run.own + run.here + run.after}
         forwardOnly={false}
         subtitle={LOADING_NEXT_SET_TEXT}
       />
