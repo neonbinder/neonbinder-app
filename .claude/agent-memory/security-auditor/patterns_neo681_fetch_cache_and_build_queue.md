@@ -48,3 +48,33 @@ Related: [[patterns-neo287-marketplace-pause-switch]], [[public-function-auth-re
    picks. Parity of the silent-link condition (`via === "year" ||
    agreesWithYear`) with the review gate held; teamId is server-resolved in the
    leaf's own sport, so no client-chosen id reaches the write.
+
+4. **A per-name resolver dropped into a per-card page loop.** When a settle page
+   (`settleTeamNamesPage`) gains a second leg that calls a per-name resolver
+   (`linkWaitingPlayerNames` → `resolveName` → `sameNamePlayers` +
+   `playersOnCardTeamInYear`), check the page-level economies the first leg had:
+   the `answersNothing` memo, one shared team cache (`createCardYearTeamCache`)
+   rather than a fresh one per name, card-level reads hoisted out of the name
+   loop (`cardTeamNamesOf`), and a transaction-wide read ceiling (NEO-296's
+   precedent). Per-name caps (8 team reads, 8 holders) bound a name, not the page.
+   Also: a hook firing the settle from a second mount site (the Set Builder's
+   CardChecklist) widens the "Edit take-back is re-linked on close" race to every
+   view of the leaf; skip sets are sitting-only by invariant 9, so it is a note.
+
+5. **Page budget with a hand-back list (`unvisited`).** Sound shape: check
+   before each card, never before the first (`at > 0`), return
+   `cardIds.slice(at)`, the action re-queues `[...unvisited, ...rest]`. Queue
+   strictly shrinks, no duplicates, unvisited cards untouched. Things to
+   verify on the next such diff: (a) the shared per-page memos never change an
+   answer. A "fewer than two rows" name memo is keyed by name only, so it is
+   safe only while every card of the page shares one sport (`cardChecklist.sportId`
+   is the leaf's root, fixed at insert) and the page's own writes cannot add a
+   holder (it links only names with two or more). (b) A shared
+   `CardYearTeamCache` is answer-neutral only for readers that ignore
+   `cache.budget` (`playersOnCardTeamInYear` does, as it charges its per-name
+   cap on consultation); a reader that returns `transactionBudgetExhausted`
+   must end the page, never be read as "pending". (c) The meter is an
+   estimate. `sameNamePlayers` is charged `3 + same.length` but reads up to
+   3x the scan limit plus gets, so the real ceiling sits somewhat above the
+   constant. (d) The worst case is one card per page, so the mutation count
+   equals the waiting count. Bound that by the scan cap, not by the page size.
