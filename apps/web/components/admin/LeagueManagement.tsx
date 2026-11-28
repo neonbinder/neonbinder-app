@@ -26,6 +26,10 @@ import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { contrastRatio, normalizeHexColor } from "@/lib/print/contrast";
 import { WIKIDATA_QID, wikidataUrl } from "@/lib/players/wikidata-id";
 import { teamFullName } from "@/lib/teams/team-name";
+import {
+  MINOR_LEAGUE_CLASS_LABELS,
+  type MinorLeagueClassEntry,
+} from "@/convex/lib/leagueClass";
 import { useTheme } from "@/src/theme/ThemeProvider";
 import { surfaceHex } from "@/src/theme/tokens";
 
@@ -86,6 +90,8 @@ export interface League {
   yearsActive?: { from: number; to?: number };
   externalIds?: { wikidataId?: string };
   aliases?: string[];
+  /** NEO-677: a minor league's class by year (NEO-676); shown read-only. */
+  minorLeagueClasses?: MinorLeagueClassEntry[];
 }
 
 /** One row of `leagues.teamsIn` — only what the panel paints. */
@@ -364,6 +370,7 @@ function LeagueDetail({
   const qidCaptionId = useId();
   const yearsCaptionId = useId();
   const aliasCaptionId = useId();
+  const classHeadingId = useId();
 
   /**
    * The panel's own heading takes focus whenever the league it is showing
@@ -665,6 +672,34 @@ function LeagueDetail({
         {/* NEO-331: a stored league always has a level, so this opens with
             it pressed and it cannot be cleared — only moved to another. */}
         <LevelGroup value={level} onChange={setLevel} idPrefix="detail" />
+
+        {/* NEO-677 — a minor league's class by year, read-only. Read off the
+            STORED row (a league whose level moves off minor has its classes
+            cleared on save), and only when it has any. */}
+        {league.level === "minor" &&
+          (league.minorLeagueClasses ?? []).length > 0 && (
+            <div className="space-y-1">
+              <h3 id={classHeadingId} className="text-sm font-medium text-ink-2">
+                Class by year
+              </h3>
+              <ul
+                aria-labelledby={classHeadingId}
+                className="flex flex-wrap gap-1.5"
+              >
+                {[...(league.minorLeagueClasses ?? [])]
+                  .sort((a, b) => a.fromYear - b.fromYear)
+                  .map((entry) => (
+                    <li
+                      key={`${entry.class}-${entry.fromYear}`}
+                      className="rounded-full border border-rule-strong bg-field px-2.5 py-0.5 text-sm text-ink-2"
+                    >
+                      {entry.fromYear}–{entry.toYear ?? "present"} ·{" "}
+                      {MINOR_LEAGUE_CLASS_LABELS[entry.class]}
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
 
         {/* Aliases are the reason this screen exists as much as anything else:
             two spellings of one league is the failure `nameNormalized` cannot

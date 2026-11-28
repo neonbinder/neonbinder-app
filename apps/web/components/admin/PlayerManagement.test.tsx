@@ -2888,6 +2888,76 @@ describe("NEO-254: birth year", () => {
 });
 
 // ---------------------------------------------------------------------------
+// NEO-677 — the stored birth date, read-only, and the year note
+// ---------------------------------------------------------------------------
+
+describe("NEO-677: birth date", () => {
+  afterEach(() => {
+    PLAYERS_BY_ID["p-gwynn"] = GWYNN;
+  });
+
+  function renderPlayer(extra: Record<string, unknown>) {
+    const player = { ...GWYNN, ...extra };
+    PLAYERS_BY_ID["p-gwynn"] = player;
+    management = {
+      players: [player, GRIFFEY, TROUT],
+      totalCount: 3,
+      truncated: false,
+    };
+    render(<PlayerManagement />);
+    fireEvent.click(screen.getByRole("button", { name: /Tony Gwynn/ }));
+  }
+
+  it("shows nothing when the player has no birth date", () => {
+    renderPlayer({});
+    expect(screen.queryByText(/Birth date/)).toBeNull();
+    expect(screen.queryByText(/doesn't match the birth date/)).toBeNull();
+  });
+
+  it("writes the date for people, with no note when the years agree", () => {
+    renderPlayer({ birthYear: 1994, birthDate: "1994-05-04" });
+    expect(screen.getByText("Birth date: May 4, 1994")).toBeTruthy();
+    expect(screen.queryByText(/doesn't match the birth date/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Use / })).toBeNull();
+  });
+
+  it("shows no note when the player has a date but no birth year", () => {
+    renderPlayer({ birthYear: undefined, birthDate: "1994-05-04" });
+    expect(screen.getByText("Birth date: May 4, 1994")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Use / })).toBeNull();
+  });
+
+  it("notes a disagreement and keeps both values until Use is pressed", async () => {
+    renderPlayer({ birthYear: 1960, birthDate: "1961-05-04" });
+    expect(screen.getByText("Birth date: May 4, 1961")).toBeTruthy();
+    expect(
+      screen.getByText("Birth year doesn't match the birth date (1961)")
+        .getAttribute("role"),
+    ).toBe("status");
+    // The field still holds what is stored; nothing was cleared.
+    expect(screen.getByLabelText("Birth year")).toHaveProperty("value", "1960");
+    expect(mockSavePlayerFields).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Use 1961" }));
+    await waitFor(() =>
+      expect(mockSavePlayerFields).toHaveBeenCalledWith({
+        id: "p-gwynn",
+        birthYear: 1961,
+      }),
+    );
+  });
+
+  it("says why when the save is refused, beside the note", async () => {
+    mockSavePlayerFields.mockRejectedValueOnce(new Error("nope"));
+    renderPlayer({ birthYear: 1960, birthDate: "1961-05-04" });
+    fireEvent.click(screen.getByRole("button", { name: "Use 1961" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Use 1961" })).toBeTruthy();
+  });
+});
+
+// ---------------------------------------------------------------------------
 // NEO-313 — the multi-sport athlete: the Sports field and the Cards list
 // ---------------------------------------------------------------------------
 

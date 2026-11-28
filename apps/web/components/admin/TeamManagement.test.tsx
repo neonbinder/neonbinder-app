@@ -61,6 +61,8 @@ vi.mock("../../convex/_generated/api", () => ({
       // NEO-284 — "who else in this sport already answers to one of these
       // names", queried live off the draft alias box.
       aliasesInUse: "teams.aliasesInUse",
+      // NEO-677 — the labels the "Parent club" lines are written with.
+      parentClubLabels: "teams.parentClubLabels",
     },
     leagues: {
       list: "leagues.list",
@@ -88,6 +90,11 @@ vi.mock("../../convex/_generated/api", () => ({
  * empty array) the same, rendering nothing.
  */
 let sharedAliases: unknown;
+
+/** NEO-677 — what `teams.parentClubLabels` answers; `undefined` = still loading. */
+let parentLabels: unknown;
+/** Every argument set `teams.parentClubLabels` was subscribed with. */
+let parentLabelCalls: unknown[];
 
 /**
  * NEO-330 — what `teams.searchForManagement` answers. `undefined` (still
@@ -330,6 +337,10 @@ vi.mock("convex/react", () => ({
     if (ref === "selectorOptions.getSelectorOptions") return SPORTS;
     if (ref === "leagues.nearMatches") return nearMatches;
     if (ref === "teams.aliasesInUse") return sharedAliases;
+    if (ref === "teams.parentClubLabels") {
+      parentLabelCalls.push(args);
+      return parentLabels;
+    }
     return undefined;
   },
   useMutation: (ref: string) => {
@@ -402,6 +413,8 @@ beforeEach(() => {
   leagueOnlyTeams = [];
   listAnswerCache = new Map();
   sharedAliases = undefined;
+  parentLabels = undefined;
+  parentLabelCalls = [];
   searchAnswer = undefined;
   searchCalls = [];
 });
@@ -2372,5 +2385,69 @@ describe("resolveSelectedTeam (NEO-330)", () => {
         linkedTeam: team("t-1"),
       }),
     ).toBe(onScreen);
+  });
+});
+
+describe("NEO-677: Parent club by year", () => {
+  const MUD_HENS = {
+    _id: "t-mudhens",
+    _creationTime: 0,
+    name: "Mud Hens",
+    location: "Toledo",
+    nameNormalized: "hens mud toledo",
+    sportId: "sport-baseball",
+    leagueId: "l-international",
+    parentClubs: [
+      { parentTeamId: "t-yankees", fromYear: 2019, toYear: 2026 },
+      { parentTeamId: "t-gone", fromYear: 2000, toYear: 2005 },
+      { parentTeamId: "t-mariners", fromYear: 2027 },
+    ],
+  };
+
+  beforeEach(() => {
+    currentTeams = [...TEAMS, MUD_HENS];
+    parentLabels = [
+      {
+        _id: "t-yankees",
+        name: "Yankees",
+        location: "New York",
+        colors: { primary: "#0c2340", secondary: "#ffffff" },
+      },
+      { _id: "t-mariners", name: "Mariners", location: "Seattle" },
+    ];
+  });
+
+  it("lists each affiliation in year order, linked to the parent team", () => {
+    renderAt("/admin/teams?team=t-mudhens");
+
+    const list = screen.getByRole("list", { name: "Parent club" });
+    const items = within(list).getAllByRole("listitem");
+    expect(items.map((li) => li.textContent)).toEqual([
+      "2000–2005 · Team no longer on file",
+      "2019–2026 · New York Yankees",
+      "2027–present · Seattle Mariners",
+    ]);
+
+    const link = within(list).getByRole("link", {
+      name: "2019–2026 · New York Yankees",
+    });
+    expect(link.getAttribute("href")).toBe("/admin/teams?team=t-yankees");
+    // Livery: the navy fails on the dark chip, so the white secondary is used.
+    expect((link as HTMLElement).style.color).toBe("#ffffff");
+    expect(parentLabelCalls.at(-1)).toEqual({
+      ids: ["t-gone", "t-yankees", "t-mariners"],
+    });
+  });
+
+  it("shows nothing for a team with no affiliations, and never asks", () => {
+    renderAt("/admin/teams?team=t-yankees");
+    expect(screen.queryByText("Parent club")).toBeNull();
+    expect(parentLabelCalls.every((a) => a === "skip")).toBe(true);
+  });
+
+  it("waits for the labels rather than showing years with no team", () => {
+    parentLabels = undefined;
+    renderAt("/admin/teams?team=t-mudhens");
+    expect(screen.queryByText("Parent club")).toBeNull();
   });
 });

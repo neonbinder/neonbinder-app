@@ -303,6 +303,9 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
     // dropdown from the league's own rows. Admin-only since NEO-156; pinned
     // here when its arguments grew.
     ["teams.listForManagement", (t) => t.query(api.teams.listForManagement, { leagueId: "none" })],
+    // NEO-677. Team Management's "Parent club" labels; admin-only, like the
+    // list it sits beside. An empty id list is inert, so the refusal is the gate.
+    ["teams.parentClubLabels", (t) => t.query(api.teams.parentClubLabels, { ids: [] })],
     // NEO-332. Pinned here because the action's return shape grew
     // (`ambiguousPlayers`); the gate runs before the cards are read, so an
     // empty list is inert and the refusal is the gate.

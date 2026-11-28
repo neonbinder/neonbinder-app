@@ -1458,3 +1458,55 @@ describe("LeagueManagement — the ?league deep link", () => {
     await waitFor(() => expect(url()).toBe("?league=lg-al"));
   });
 });
+
+describe("NEO-677: a minor league's class by year", () => {
+  afterEach(() => {
+    LEAGUES_BY_ID["lg-pcl"] = PCL;
+    LEAGUES_BY_ID["lg-al"] = AL;
+  });
+
+  it("lists each stretch in year order, with the class's display label", () => {
+    LEAGUES_BY_ID["lg-pcl"] = {
+      ...PCL,
+      minorLeagueClasses: [
+        { class: "aaa", fromYear: 1946 },
+        { class: "aa", fromYear: 1903, toYear: 1945 },
+        { class: "high-a", fromYear: 1900, toYear: 1902 },
+      ],
+    };
+    renderAt("/admin/leagues?league=lg-pcl");
+
+    const list = screen.getByRole("list", { name: "Class by year" });
+    expect(
+      within(list)
+        .getAllByRole("listitem")
+        .map((li) => li.textContent),
+    ).toEqual([
+      "1900–1902 · High-A",
+      "1903–1945 · AA",
+      "1946–present · AAA",
+    ]);
+  });
+
+  it("shows nothing for a minor league with no classes", () => {
+    renderAt("/admin/leagues?league=lg-pcl");
+    expect(screen.getByLabelText("League name")).toHaveProperty(
+      "value",
+      "Pacific Coast League",
+    );
+    expect(screen.queryByText("Class by year")).toBeNull();
+  });
+
+  it("shows nothing for a league that is not a minor league", () => {
+    LEAGUES_BY_ID["lg-al"] = {
+      ...AL,
+      minorLeagueClasses: [{ class: "aaa", fromYear: 1946 }],
+    };
+    renderAt("/admin/leagues?league=lg-al");
+    expect(screen.getByLabelText("League name")).toHaveProperty(
+      "value",
+      "American League",
+    );
+    expect(screen.queryByText("Class by year")).toBeNull();
+  });
+});

@@ -18,6 +18,8 @@ import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { teamFullName, teamShortName } from "@/lib/teams/team-name";
 import { eraLabel, teamOptionLabel } from "@/lib/teams/team-era";
 import { useFollowedParam } from "@/src/hooks/use-followed-param";
+import { useTheme } from "@/src/theme/ThemeProvider";
+import { surfaceHex } from "@/src/theme/tokens";
 import { teamFilterReadings, teamMatchesFilter, teamSearchReadings } from "@/lib/teams/team-filter";
 
 /**
@@ -190,6 +192,102 @@ function attentionFor(team: Team): "choice" | "colors" | null {
 // ---------------------------------------------------------------------------
 // Detail panel
 // ---------------------------------------------------------------------------
+
+/**
+ * NEO-677 — "Parent club" by year: which MLB club a minor-league team was
+ * affiliated with, read-only. The lines are written from the team's own
+ * `parentClubs`, labelled by `teams.parentClubLabels`; each links to that
+ * parent team the way every other team mention does (`?team=<id>`), painted in
+ * the parent's own livery when that colour is readable on the chip behind it.
+ *
+ * Renders nothing for a team with no affiliations. A parent row that has gone
+ * is named as such rather than dropped, so the years it covered stay visible.
+ */
+const PARENT_CLUB_SURFACE = "field" as const;
+const PARENT_CLUB_TEXT_MIN_CONTRAST = 4.5;
+
+function parentClubColor(
+  colors: { primary?: string; secondary?: string } | undefined,
+  background: string,
+): string | null {
+  for (const candidate of [colors?.primary, colors?.secondary]) {
+    if (!candidate) continue;
+    const hex = normalizeHexColor(candidate);
+    if (!hex) continue;
+    const ratio = contrastRatio(hex, background);
+    if (ratio !== null && ratio >= PARENT_CLUB_TEXT_MIN_CONTRAST) return hex;
+  }
+  return null;
+}
+
+function ParentClubs({
+  parentClubs,
+}: {
+  parentClubs: Team["parentClubs"];
+}) {
+  const { mode } = useTheme();
+  const background = surfaceHex(PARENT_CLUB_SURFACE, mode);
+  const entries = useMemo(
+    () => [...(parentClubs ?? [])].sort((a, b) => a.fromYear - b.fromYear),
+    [parentClubs],
+  );
+  const ids = useMemo(
+    () => [...new Set(entries.map((entry) => entry.parentTeamId))],
+    [entries],
+  );
+  const labels = useQuery(
+    api.teams.parentClubLabels,
+    entries.length > 0 ? { ids } : "skip",
+  );
+  const headingId = useId();
+  const labelById = useMemo(
+    () => new Map((labels ?? []).map((label) => [label._id, label])),
+    [labels],
+  );
+
+  if (entries.length === 0 || labels === undefined) return null;
+
+  return (
+    <div className="space-y-1">
+      <h3 id={headingId} className="text-sm font-medium text-ink-2">
+        Parent club
+      </h3>
+      <ul aria-labelledby={headingId} className="flex flex-col items-start gap-1.5">
+        {entries.map((entry) => {
+          const label = labelById.get(entry.parentTeamId);
+          const years = `${entry.fromYear}–${entry.toYear ?? "present"}`;
+          if (!label) {
+            return (
+              <li
+                key={`${entry.parentTeamId}-${entry.fromYear}`}
+                className="text-sm text-ink-2"
+              >
+                {years} · Team no longer on file
+              </li>
+            );
+          }
+          const name = teamFullName(label);
+          const color = parentClubColor(label.colors, background);
+          return (
+            <li
+              key={`${entry.parentTeamId}-${entry.fromYear}`}
+              className="text-sm text-ink-2"
+            >
+              <Link
+                to={`/admin/teams?team=${label._id}`}
+                title={`Open ${name} in Team Management`}
+                style={color ? { color } : undefined}
+                className="inline-flex min-h-6 items-center rounded-md bg-field px-2.5 py-1 text-sm text-ink-2 underline underline-offset-2 transition-shadow wrap-anywhere hover:ring-1 hover:ring-control focus-outline"
+              >
+                {years} · {name}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
 
 function TeamDetail({
   team,
@@ -1075,6 +1173,8 @@ function TeamDetail({
             onChange={(e) => setToYear(e.target.value)}
           />
         </div>
+
+        <ParentClubs parentClubs={team.parentClubs} />
 
         <div className="flex gap-2">
           <Input

@@ -28,7 +28,7 @@ import { longestToken, nameTokens, rankTeamCandidates } from "./lib/entityNearMa
 // lib/players/wikidata-id.ts. Named for players only because that is where the
 // id first appeared; the shape is the same for every Wikidata entity.
 import { isWikidataQid } from "../lib/players/wikidata-id";
-import { parentClubsValidator } from "./lib/parentClubs";
+import { MAX_PARENT_CLUBS, parentClubsValidator } from "./lib/parentClubs";
 import { isMlbamId } from "./lib/mlbamId";
 // NEO-253: shared with players, leagues and the browser-side review wizard.
 import {
@@ -1418,6 +1418,59 @@ export const getManyByIds = query({
   handler: async (ctx, args) => {
     await requireSignedIn(ctx);
     return await readManyByIds(ctx, "teams.getManyByIds", args.ids);
+  },
+});
+
+/**
+ * NEO-677 — the labels Team Management's "Parent club" lines are written
+ * with: the parent team's name, location and colours, nothing else.
+ *
+ * Admin-only, and projected rather than returned whole so a client never
+ * receives a parent row's `externalIds` or aliases. A parent row that no longer
+ * exists is left out (a `parentClubs` entry may outlive its row); the caller
+ * decides what to show for it. At most `MAX_PARENT_CLUBS` distinct ids, the
+ * cap one team's `parentClubs` carries, so one read costs at most that many gets.
+ */
+export const parentClubLabels = query({
+  args: { ids: v.array(v.id("teams")) },
+  returns: v.array(
+    v.object({
+      _id: v.id("teams"),
+      name: v.string(),
+      location: v.optional(v.string()),
+      colors: v.optional(
+        v.object({
+          primary: v.optional(v.string()),
+          secondary: v.optional(v.string()),
+        }),
+      ),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const distinct = [...new Set(args.ids)];
+    if (distinct.length > MAX_PARENT_CLUBS) {
+      throw new ConvexError(
+        `Ask for at most ${MAX_PARENT_CLUBS} parent clubs at a time.`,
+      );
+    }
+    const out: Array<{
+      _id: Id<"teams">;
+      name: string;
+      location?: string;
+      colors?: { primary?: string; secondary?: string };
+    }> = [];
+    for (const id of distinct) {
+      const row = await ctx.db.get(id);
+      if (!row) continue;
+      out.push({
+        _id: row._id,
+        name: row.name,
+        ...(row.location !== undefined ? { location: row.location } : {}),
+        ...(row.colors !== undefined ? { colors: row.colors } : {}),
+      });
+    }
+    return out;
   },
 });
 

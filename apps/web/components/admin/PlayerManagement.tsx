@@ -42,6 +42,7 @@ import {
 // NEO-254: the birth-year bounds, shared with `players.assertBirthYear` so
 // the field cannot offer a year the round-trip then refuses.
 import { MIN_BIRTH_YEAR, maxBirthYear } from "@/lib/players/career-years";
+import { birthDateYear, formatBirthDate } from "@/lib/players/birth-date";
 // NEO-235: the same two helpers TeamManagement's contrast readout uses, so the
 // row and that readout can never disagree about what a colour pair scores.
 import { contrastRatio, normalizeHexColor } from "@/lib/print/contrast";
@@ -1807,6 +1808,42 @@ function PlayerDetail({
     setStintError(null);
   };
 
+  /**
+   * NEO-677 — the stored birth date, for people, and whether its year agrees
+   * with the stored `birthYear`. Read off the ROW, not the draft: this is the
+   * review note for what is saved. Both values are kept either way; nothing
+   * here clears one.
+   */
+  const birthDateText =
+    player.birthDate === undefined ? null : formatBirthDate(player.birthDate);
+  const birthDateYearNum =
+    player.birthDate === undefined ? null : birthDateYear(player.birthDate);
+  const birthYearDisagrees =
+    birthDateYearNum !== null &&
+    player.birthYear !== undefined &&
+    player.birthYear !== birthDateYearNum;
+  const [birthYearFixError, setBirthYearFixError] = useState<string | null>(
+    null,
+  );
+
+  /** The note's `Use <year>`: the existing `savePlayerFields` path, `birthYear` only. */
+  const adoptBirthDateYear = async () => {
+    if (birthDateYearNum === null || busy !== null) return;
+    setBusy("birth-year");
+    setBirthYearFixError(null);
+    setStatus(null);
+    try {
+      await savePlayerFields({ id: player._id, birthYear: birthDateYearNum });
+      setStatus({ text: `Saved ${player.name}.`, isError: false });
+    } catch (e) {
+      setBirthYearFixError(
+        userFacingMessage(e, "Could not save that birth year."),
+      );
+    } finally {
+      setBusy(null);
+    }
+  };
+
   const save = async () => {
     if (!canSave) return;
     setBusy("save");
@@ -1998,6 +2035,35 @@ function PlayerDetail({
             }
           />
         </div>
+
+        {/* NEO-677 — the stored birth date, read-only, under Birth year. The
+            note appears only while the date's year and the stored birth year
+            disagree; both are kept until an operator picks one. */}
+        {birthDateText !== null && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <p className="text-base text-ink-2">Birth date: {birthDateText}</p>
+            {birthYearDisagrees && (
+              <>
+                <p role="status" className="text-sm text-ink-2">
+                  Birth year doesn&apos;t match the birth date ({birthDateYearNum})
+                </p>
+                <NeonButton
+                  type="button"
+                  variant="secondary"
+                  onClick={() => void adoptBirthDateYear()}
+                  disabled={busy !== null}
+                >
+                  {busy === "birth-year" ? "Saving…" : `Use ${birthDateYearNum}`}
+                </NeonButton>
+              </>
+            )}
+            {birthYearFixError && (
+              <p role="alert" className="text-sm text-neon-pink-text">
+                {birthYearFixError}
+              </p>
+            )}
+          </div>
+        )}
 
         {/* NEO-254 — under the birth year, because both answer the same
             question: which person is this card about. A card prints whichever
