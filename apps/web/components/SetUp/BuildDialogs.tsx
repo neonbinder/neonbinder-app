@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type RefObject } from "react";
+import { useEffect, useId, useMemo, useRef, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -9,7 +9,9 @@ import { useSettleLeafOnRead } from "@/components/SetSelector/tidy/parts/use-set
 import { faceHeaderFromChain } from "@/components/SetSelector/tidy/face-header";
 import { setTeamDefaultKind } from "@/components/SetSelector/teams-on-cards";
 import { useLeafCareerGaps } from "@/components/SetSelector/useLeafCareerGaps";
-import { tidyUpTitleFromChain } from "@/components/SetSelector/WizardChrome";
+import WizardChrome, { tidyUpTitleFromChain } from "@/components/SetSelector/WizardChrome";
+import DialogFrame, { DEFAULT_TABBABLE_SELECTOR, trapTab } from "@/components/modules/DialogFrame";
+import { inertBackground } from "@/lib/dom/inert-background";
 import type { LeafAttention } from "./BuildLedger";
 import type { SetUpJobView } from "./setUpApi";
 import { useMatchCardsSession } from "./useSetUpRunner";
@@ -133,6 +135,77 @@ export function MatchCardsDialog({
   );
 }
 
+/** What the loading shell says while a Tidy Up All run waits for the next row's cards. */
+export const LOADING_NEXT_SET_TEXT = "Loading the next set…";
+
+/**
+ * NEO-681 (a11y audit): between two rows of a Tidy Up All run the old walk is
+ * gone and the next one has no cards yet. Rendering nothing there drops focus
+ * to the page and lifts the inert off the background, so this holds the dialog
+ * (same frame, same title, same inert background) with focus parked on its
+ * panel until the walk takes over. It hands nothing back when it goes: the
+ * walk that replaces it owns focus. Escape closes the run (and only then gives
+ * focus back), so a row that never loads is not a trap.
+ */
+function TidyWalkLoadingShell({
+  title,
+  onClose,
+  restoreFocusRef,
+}: {
+  title: string;
+  onClose: () => void;
+  restoreFocusRef?: RefObject<HTMLElement | null>;
+}) {
+  const titleId = useId();
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
+  const closing = useRef(false);
+
+  useEffect(() => {
+    const opener = restoreFocusRef?.current ?? (document.activeElement as HTMLElement | null);
+    const release = dialogRef.current ? inertBackground(dialogRef.current) : () => {};
+    // Inert blurs whatever held focus; park it on the dialog, never on the page.
+    panelRef.current?.focus({ preventScroll: true });
+    return () => {
+      release();
+      if (!closing.current) return;
+      requestAnimationFrame(() => {
+        // eslint-disable-next-line react-hooks/exhaustive-deps -- read at close time on purpose, as TidyUpWalk does
+        const target = restoreFocusRef?.current ?? opener;
+        if (target && document.contains(target)) target.focus?.();
+      });
+    };
+  }, [restoreFocusRef]);
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closing.current = true;
+      onClose();
+      return;
+    }
+    trapTab(event, panelRef.current, {
+      selector: DEFAULT_TABBABLE_SELECTOR,
+      isParked: (active) => active === panelRef.current,
+      holdWhenEmpty: true,
+    });
+  };
+
+  return (
+    <DialogFrame
+      labelledBy={titleId}
+      scrimClassName="fixed inset-0 z-50 flex items-stretch justify-center bg-scrim sm:items-center sm:p-4"
+      panelClassName="tidy-walk flex h-dvh w-full max-w-[45rem] flex-col bg-raised-deep outline-none sm:h-[calc(100dvh-2rem)] sm:rounded-lg sm:border sm:border-rule-strong sm:shadow-xl sm:shadow-offset"
+      scrimRef={dialogRef}
+      panelRef={panelRef}
+      scrimProps={{ onKeyDown }}
+      panelProps={{ tabIndex: -1 }}
+    >
+      <WizardChrome titleId={titleId} title={title} done={0} planned={0} subtitle={LOADING_NEXT_SET_TEXT} />
+    </DialogFrame>
+  );
+}
+
 /**
  * Tidy Up's walk on one built leaf, fed as `CardChecklist` feeds it: the
  * leaf's live cards, the career gaps read live for them, the face header and
@@ -156,7 +229,12 @@ export function TidyWalkHost({
   const row = useQuery(api.selectorOptions.getSelectorOptionById, { id: leafId });
   const title = useMemo(() => tidyUpTitleFromChain(chain), [chain]);
   const face = useMemo(() => faceHeaderFromChain(chain), [chain]);
-  if (!cards || !chain) return null;
+  if (!cards || !chain) {
+    // A run (it hands over `onFinished`) holds the dialog while the next row loads.
+    return onFinished ? (
+      <TidyWalkLoadingShell title={title} onClose={onClose} restoreFocusRef={restoreFocusRef} />
+    ) : null;
+  }
   return (
     <TidyUpWalk
       leafId={leafId}

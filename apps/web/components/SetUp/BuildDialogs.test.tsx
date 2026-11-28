@@ -8,7 +8,13 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
-import { LeafAttentionProbe, MatchCardsDialog, OPENING_MATCH_CARDS_TEXT, TidyWalkHost } from "./BuildDialogs";
+import {
+  LeafAttentionProbe,
+  LOADING_NEXT_SET_TEXT,
+  MatchCardsDialog,
+  OPENING_MATCH_CARDS_TEXT,
+  TidyWalkHost,
+} from "./BuildDialogs";
 import type { SetUpJobView } from "./setUpApi";
 
 const job = {
@@ -224,6 +230,85 @@ describe("Tidy Up's walk", () => {
   it("waits for the cards and the chain", () => {
     render(<TidyWalkHost leafId={job.leafId} onClose={vi.fn()} />);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  describe("while a Tidy Up All run waits for the next row", () => {
+    const loaded = {
+      "selectorOptions:getCardChecklist": [{ _id: "c1" }],
+      "selectorOptions:getAncestorChain": [{ _id: "leaf1", level: "insert", value: "Rookies" }],
+      "selectorOptions:getSelectorOptionById": { _id: "leaf1" },
+    };
+
+    it("holds the dialog, the inert background and focus, then hands over to the walk", () => {
+      hoisted.queries = {};
+      const background = document.createElement("div");
+      document.body.appendChild(background);
+      const onFinished = vi.fn();
+      const view = render(<TidyWalkHost leafId={job.leafId} onClose={vi.fn()} onFinished={onFinished} />);
+      const dialog = screen.getByRole("dialog");
+      expect(dialog.getAttribute("aria-modal")).toBe("true");
+      expect(screen.getByRole("heading").textContent).toBeTruthy();
+      expect(dialog.getAttribute("aria-labelledby")).toBe(screen.getByRole("heading").id);
+      expect(screen.getByText(LOADING_NEXT_SET_TEXT)).toBeTruthy();
+      expect(dialog.contains(document.activeElement)).toBe(true);
+      expect(document.activeElement).not.toBe(document.body);
+      expect(background.hasAttribute("inert")).toBe(true);
+      // Tab has nowhere to go: it stays on the shell.
+      fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Tab" });
+      expect(dialog.contains(document.activeElement)).toBe(true);
+
+      hoisted.queries = loaded;
+      view.rerender(<TidyWalkHost leafId={job.leafId} onClose={vi.fn()} onFinished={onFinished} />);
+      expect(screen.getByRole("dialog", { name: "Tidy up" })).toBeTruthy();
+      expect(screen.queryByText(LOADING_NEXT_SET_TEXT)).toBeNull();
+      view.unmount();
+      expect(background.hasAttribute("inert")).toBe(false);
+      background.remove();
+    });
+
+    it("Escape on it closes the run and gives focus back to the opener", async () => {
+      hoisted.queries = {};
+      const opener = document.createElement("button");
+      document.body.appendChild(opener);
+      const onClose = vi.fn();
+      const restoreFocusRef = { current: opener };
+      const view = render(
+        <TidyWalkHost leafId={job.leafId} onClose={onClose} onFinished={vi.fn()} restoreFocusRef={restoreFocusRef} />,
+      );
+      fireEvent.keyDown(document.activeElement as HTMLElement, { key: "Escape" });
+      expect(onClose).toHaveBeenCalledTimes(1);
+      view.unmount();
+      await waitFor(() => expect(document.activeElement).toBe(opener));
+      opener.remove();
+    });
+
+    it("hands focus to nothing when the walk takes over (it places its own)", async () => {
+      hoisted.queries = {};
+      const opener = document.createElement("button");
+      document.body.appendChild(opener);
+      const view = render(
+        <TidyWalkHost
+          leafId={job.leafId}
+          onClose={vi.fn()}
+          onFinished={vi.fn()}
+          restoreFocusRef={{ current: opener }}
+        />,
+      );
+      hoisted.queries = loaded;
+      view.rerender(
+        <TidyWalkHost
+          leafId={job.leafId}
+          onClose={vi.fn()}
+          onFinished={vi.fn()}
+          restoreFocusRef={{ current: opener }}
+        />,
+      );
+      await act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+      });
+      expect(document.activeElement).not.toBe(opener);
+      opener.remove();
+    });
   });
 });
 

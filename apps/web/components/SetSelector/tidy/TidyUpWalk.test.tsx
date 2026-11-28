@@ -1722,6 +1722,70 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
     expect(deleteCard).not.toHaveBeenCalled();
   });
 
+  it("says what arming does, once: the card, Confirm delete and Esc", async () => {
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-player");
+    del().focus();
+    fireEvent.click(del());
+    expect(
+      screen.getByText("Card #1 will be deleted. Press Confirm delete to go ahead, Esc to keep it."),
+    ).toBeTruthy();
+  });
+
+  it("says 'Delete cancelled.' when Escape puts it back, and nothing when focus leaves", async () => {
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-player");
+    del().focus();
+    fireEvent.click(del());
+    fireEvent.keyDown(button("Confirm delete"), { key: "Escape" });
+    expect(screen.getByText("Delete cancelled.")).toBeTruthy();
+    expect(screen.queryByText(/will be deleted/)).toBeNull();
+    fireEvent.click(del());
+    act(() => button("Confirm delete").blur());
+    expect(button("Delete card")).toBeTruthy();
+    expect(screen.queryByText(/will be deleted/)).toBeNull();
+    expect(screen.queryByText("Delete cancelled.")).toBeNull();
+    // Armed again on the same card: the sentence is said again.
+    fireEvent.click(del());
+    expect(screen.getByText(/Card #1 will be deleted/)).toBeTruthy();
+  });
+
+  it("a held Enter or Space cannot arm and delete in one gesture", async () => {
+    mountDeleting([pink("a", "1"), pink("b", "2")]);
+    await screen.findByTestId("tile-player");
+    del().focus();
+    for (const key of ["Enter", " "]) {
+      // The browser's click comes from a keydown's default action; a repeat's is cancelled.
+      expect(fireEvent.keyDown(del(), { key, repeat: true })).toBe(false);
+    }
+    expect(fireEvent.keyDown(del(), { key: "Enter", repeat: false })).toBe(true);
+    fireEvent.click(del());
+    expect(button("Confirm delete")).toBeTruthy();
+    expect(fireEvent.keyDown(button("Confirm delete"), { key: "Enter", repeat: true })).toBe(false);
+    expect(deleteCard).not.toHaveBeenCalled();
+  });
+
+  it("a press outside the button disarms it (a tap that never focuses it), a press on it does not", async () => {
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-player");
+    del().focus();
+    fireEvent.click(del());
+    fireEvent.pointerDown(button("Confirm delete"));
+    expect(button("Confirm delete")).toBeTruthy();
+    fireEvent.pointerDown(screen.getByTestId("tile-player"));
+    expect(button("Delete card")).toBeTruthy();
+    expect(screen.queryByText(/will be deleted/)).toBeNull();
+    expect(deleteCard).not.toHaveBeenCalled();
+  });
+
+  it("says the card is deleted a frame after the walk moves on", async () => {
+    mountDeleting([pink("a", "1"), pink("b", "2")]);
+    await screen.findByTestId("tile-player");
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    expect(await screen.findByText("Card #1 deleted.")).toBeTruthy();
+  });
+
   it("holds Save & next and Skip while the delete is in flight", async () => {
     let finish!: () => void;
     deleteCard.mockImplementationOnce(() => new Promise<null>((resolve) => (finish = () => resolve(null))));

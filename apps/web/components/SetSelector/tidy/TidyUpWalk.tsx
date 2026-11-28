@@ -140,6 +140,13 @@ export function cardDeletedLine(cardNumber: string): string {
   return `Card #${cardNumber} deleted.`;
 }
 
+/** Said when the first press arms Delete card (a11y audit): the card, and both ways out. */
+export function cardDeleteArmedLine(cardNumber: string): string {
+  return `Card #${cardNumber} will be deleted. Press Confirm delete to go ahead, Esc to keep it.`;
+}
+/** Said when Escape puts an armed Delete card back. Blur and an outside tap say nothing. */
+export const TIDY_DELETE_CANCELLED_LINE = "Delete cancelled.";
+
 /** The end screen's way back to the cards it skipped: "Review the 3 skipped". */
 export function reviewSkippedLabel(skipped: number): string {
   return skipped === 1 ? "Review the skipped card" : `Review the ${skipped} skipped`;
@@ -564,6 +571,10 @@ function WalkDialog({
   // presses as the checklist row's Del then Confirm? is: the first arms, the
   // second deletes. A card a collector owns is refused by the server, in words.
   const deleteCardMutation = useMutation(api.selectorOptions.deleteCard);
+  // What the last answer says to a screen reader. The tile that was answered
+  // is gone by the next frame, so the line lives here, mounted for the whole
+  // sitting (a change to a live region already in the page is announced).
+  const [announcement, setAnnouncement] = useState("");
   const [armed, setArmed] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState<string | null>(null);
   const [refocusDelete, setRefocusDelete] = useState(0);
@@ -617,12 +628,46 @@ function WalkDialog({
       setReviewing(kept.reviewing);
       // The sentence belongs to the card that arrives: said on it, so it is not cleared.
       setSaidOnCard(next ?? undefined);
-      setAnnouncement(cardDeletedLine(number));
       setDeleting(null);
       if (next) replaceCard(next);
       else showDone();
     });
+    // One frame later (a11y audit): said in the same commit, the arriving card's
+    // focus announcement or useLinkOnOpen's text can cut it off or replace it.
+    requestAnimationFrame(() => {
+      if (mounted.current) setAnnouncement(cardDeletedLine(number));
+    });
   };
+
+  // The arm sentence is said once. Disarming without a word (blur, an outside
+  // press) takes it out of the live region again, so arming the same card a
+  // second time sets new text and is announced again.
+  const armLine = useRef<string | null>(null);
+  const arm = () => {
+    if (!current) return;
+    setDeleteFailed(null);
+    setArmed(true);
+    armLine.current = cardDeleteArmedLine(current.cardNumber);
+    setAnnouncement(armLine.current);
+  };
+  const disarmQuietly = useCallback(() => {
+    setArmed(false);
+    const said = armLine.current;
+    armLine.current = null;
+    if (said) setAnnouncement((now) => (now === said ? "" : now));
+  }, []);
+  // Safari and iOS taps do not focus a button, so blur never fires: the next
+  // press anywhere but on the control puts it back too.
+  useEffect(() => {
+    if (!armed) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const control = deleteRef.current;
+      if (control && event.target instanceof Node && control.contains(event.target)) return;
+      disarmQuietly();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [armed, disarmQuietly]);
 
   // After a refusal focus returns to the control the operator pressed, unless
   // they have moved on during the round trip.
@@ -741,10 +786,6 @@ function WalkDialog({
   // search: one more Enter there would undo the answer). Decided a frame later,
   // from the page, so it sees the card as the answer left it.
   const [answerTick, setAnswerTick] = useState(0);
-  // What the last answer says to a screen reader. The tile that was answered
-  // is gone by the next frame, so the line lives here, mounted for the whole
-  // sitting (a change to a live region already in the page is announced).
-  const [announcement, setAnnouncement] = useState("");
   const onAnswered = useCallback((message?: string) => {
     setAnswerTick((t) => t + 1);
     if (message) setAnnouncement(message);
@@ -970,18 +1011,24 @@ function WalkDialog({
                     onClick={() => {
                       if (saving || deleting !== null) return;
                       if (!armed) {
-                        setDeleteFailed(null);
-                        setArmed(true);
+                        arm();
                         return;
                       }
                       void deleteCurrent();
                     }}
-                    onBlur={() => setArmed(false)}
+                    onBlur={disarmQuietly}
                     onKeyDown={(event) => {
+                      // A held key must not arm and delete in one gesture.
+                      if ((event.key === "Enter" || event.key === " ") && event.repeat) {
+                        event.preventDefault();
+                        return;
+                      }
                       if (event.key !== "Escape" || !armed) return;
                       event.preventDefault();
                       event.stopPropagation();
+                      armLine.current = null;
                       setArmed(false);
+                      setAnnouncement(TIDY_DELETE_CANCELLED_LINE);
                     }}
                     aria-disabled={saving || deleting !== null || undefined}
                   >
