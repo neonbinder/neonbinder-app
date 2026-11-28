@@ -19,6 +19,7 @@ import SameNamePlayerPanel, {
   candidateOtherSport,
   candidateSpokenDetail,
   pickStepIntro,
+  suggestedCandidateId,
   type SameNameCandidate,
 } from "./SameNamePlayerPanel";
 
@@ -344,5 +345,84 @@ describe("NEO-424 — a candidate from another sport says which", () => {
     expect(
       screen.getByRole("button", { name: "Link to Mike Shinoda, Non Sport, born 1977" }),
     ).toBeTruthy();
+  });
+});
+
+// NEO-681 (Jason, 2026-11-28): a Dodgers card, two Max Muncys. The lookup flags
+// each row that has a stint on one of the card's teams covering the set's year;
+// the panel suggests a row only when exactly one is flagged.
+describe("the suggested candidate", () => {
+  const muncyYoung: SameNameCandidate = {
+    playerId: "muncy-2002",
+    name: "Max Muncy",
+    birthYear: 2002,
+    careerSummary: "Athletics 2025–present",
+    activeInSetYear: true,
+  };
+  const muncyOld: SameNameCandidate = {
+    playerId: "muncy-1990",
+    name: "Max Muncy",
+    birthYear: 1990,
+    careerSummary: "Dodgers 2018–present · Athletics 2015–16",
+    activeInSetYear: true,
+  };
+
+  it("suggests the one on the card's team that year: the 1990 Dodgers Muncy", () => {
+    const candidates = [muncyYoung, { ...muncyOld, onCardTeamInSetYear: true }];
+    expect(suggestedCandidateId(candidates)).toBe("muncy-1990");
+    render(<SameNamePlayerPanel candidates={candidates} onPick={vi.fn()} />);
+    // Marked in the accessible name, and the other row is not.
+    expect(
+      screen.getByRole("button", {
+        name: candidateLinkLabel(candidates[1], 1, 2, undefined, true),
+      }).getAttribute("aria-label"),
+    ).toContain("Max Muncy, suggested, On a roster that year, born 1990");
+    expect(
+      screen.getByRole("button", { name: candidateLinkLabel(muncyYoung, 0, 2) }),
+    ).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: /suggested/ })).toHaveLength(1);
+  });
+
+  it("suggests nobody on a tie: both on the team that year", () => {
+    const candidates = [
+      { ...muncyYoung, onCardTeamInSetYear: true },
+      { ...muncyOld, onCardTeamInSetYear: true },
+    ];
+    expect(suggestedCandidateId(candidates)).toBeNull();
+    render(<SameNamePlayerPanel candidates={candidates} onPick={vi.fn()} />);
+    expect(screen.queryAllByRole("button", { name: /suggested/ })).toHaveLength(0);
+  });
+
+  it("suggests nobody when the card has no team (no row is flagged)", () => {
+    expect(suggestedCandidateId([muncyYoung, muncyOld])).toBeNull();
+    render(<SameNamePlayerPanel candidates={[muncyYoung, muncyOld]} onPick={vi.fn()} />);
+    expect(screen.queryAllByRole("button", { name: /suggested/ })).toHaveLength(0);
+  });
+
+  it("only marks the row: nothing is picked until the operator clicks it", () => {
+    const onPick = vi.fn();
+    const candidates = [muncyYoung, { ...muncyOld, onCardTeamInSetYear: true }];
+    render(<SameNamePlayerPanel candidates={candidates} onPick={onPick} />);
+    expect(onPick).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /suggested/ }));
+    expect(onPick).toHaveBeenCalledWith("muncy-1990");
+  });
+
+  it("still lets the operator pick the other row", () => {
+    const onPick = vi.fn();
+    const candidates = [muncyYoung, { ...muncyOld, onCardTeamInSetYear: true }];
+    render(<SameNamePlayerPanel candidates={candidates} onPick={onPick} />);
+    fireEvent.click(
+      screen.getByRole("button", { name: candidateLinkLabel(muncyYoung, 0, 2) }),
+    );
+    expect(onPick).toHaveBeenCalledWith("muncy-2002");
+  });
+
+  it("keeps every row's accessible name unique with a suggestion on a bare row", () => {
+    const candidates = [{ ...bare, onCardTeamInSetYear: true }, { ...bare, playerId: "p4" }];
+    render(<SameNamePlayerPanel candidates={candidates} onPick={vi.fn()} />);
+    const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"));
+    expect(new Set(names).size).toBe(2);
+    expect(names[0]).toBe("Link to Bob Allen, suggested, option 1 of 2");
   });
 });

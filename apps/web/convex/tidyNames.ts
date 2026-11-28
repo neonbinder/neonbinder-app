@@ -73,6 +73,7 @@ import { setHistoryOffersPlayer } from "./setHistory";
 import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
 import { resolveTeamForSetYear } from "./lib/teamRow";
 import { sortTeamYears } from "../lib/players/team-tenure";
+import { teamFullName } from "../lib/teams/team-name";
 import { assertCareerStintYears, maxCareerYear } from "../lib/players/career-years";
 import { isWikidataQid } from "../lib/players/wikidata-id";
 import { cleanseExternalName } from "../lib/entities/cleanse-name";
@@ -113,6 +114,8 @@ export const existingCandidateValidator = v.object({
   birthYear: v.optional(v.number()),
   careerSummary: v.string(),
   activeInSetYear: v.optional(v.boolean()),
+  /** NEO-681: a stint on one of the card's teams covers the set's year. Never stored. */
+  onCardTeamInSetYear: v.optional(v.boolean()),
   matchedAlias: v.optional(v.string()),
   sportValue: v.optional(v.string()),
 });
@@ -354,14 +357,26 @@ export const lookupContext = internalQuery({
     if (args.kind !== "player") return { history: [], live: [] };
     const name = cleanName(args.name);
     const cardYear = await findSetYearForSelectorOption(ctx, card.selectorOptionId);
+    // NEO-681: the NB teams on the card (its own linked rows), for "on the
+    // card's team that year". A card with none, or a team row that is gone,
+    // contributes nothing.
+    const cardTeamNames: string[] = [];
+    for (const teamId of card.teamOnCardIds ?? []) {
+      const team = await ctx.db.get(teamId);
+      if (team) cardTeamNames.push(teamFullName(team));
+    }
     const history =
       (args.historyPlayerIds?.length ?? 0) > 0
         ? await buildExistingPlayerCandidatesForIds(ctx, args.historyPlayerIds!, {
             name,
             cardYear,
+            cardTeamNames,
           })
         : [];
-    const live = await buildExistingPlayerCandidates(ctx, name, args.sportId, { cardYear });
+    const live = await buildExistingPlayerCandidates(ctx, name, args.sportId, {
+      cardYear,
+      cardTeamNames,
+    });
     return { history, live };
   },
 });

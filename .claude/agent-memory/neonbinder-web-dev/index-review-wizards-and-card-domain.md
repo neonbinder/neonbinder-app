@@ -55,3 +55,5 @@ Entity-review, Tidy Up and walk flows, team/player resolution, card titles and d
 - [Card number prefix/remainder helper](reference_card_number_prefix_remainder_helper.md) — splitCardNumberPrefix reads "89B-1"/"T88-12"; stripLetterPrefix does not
 - [New-player prefill rides walk memory](pattern_new_player_prefill_rides_walk_memory_not_a_stored_marker.md) — "made on this card" lives in WalkMemory, not a stored check; live-gap side effects
 - [Alias seed needs playerAliases rows](reference_convex_test_alias_seed_needs_player_alias_rows.md) — addPlayer({aliases}) alone is invisible to sameNamePlayers; syncPlayerAliases; hyphen strips; link-on-open skip pattern (NEO-680)
+- [Tidy walk preselect is a mark and a click](pattern_tidy_walk_preselect_is_a_mark_and_a_click_not_a_stored_choice.md) — green checked look + ", suggested" name; click writes; Save & next writes only gaps
+- [Tidy lookup flags ride existingCandidates](pattern_tidy_lookup_flags_ride_existing_candidates.md) — new per-candidate flag: players.ts render + tidyNames validator + PreludeEnrichment

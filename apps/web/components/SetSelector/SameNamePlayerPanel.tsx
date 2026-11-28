@@ -49,6 +49,7 @@
  * means "this is a lead".
  */
 
+import { CheckIcon } from "@heroicons/react/16/solid";
 import {
   NOTHING_ON_FILE,
   formatPlayerDescription,
@@ -69,6 +70,15 @@ export interface SameNameCandidate {
    * the schema note on `entityReviewQueue.enrichment.existingCandidates`.
    */
   activeInSetYear?: boolean;
+  /**
+   * NEO-681 — this row has a stint on one of the CARD's teams that covers the
+   * set's year (the lookup's read, `players.playersOnCardTeamInYear`).
+   *
+   * Like `activeInSetYear`, absent means "we cannot say", never "no". It is a
+   * fact about the row; the panel suggests a row only when exactly one carries
+   * it (`suggestedCandidateId`).
+   */
+  onCardTeamInSetYear?: boolean;
   /**
    * NEO-254 — the alias that answered, when the card's name is not this
    * player's primary one.
@@ -118,6 +128,23 @@ export function candidateOtherSport(
  * the header.
  */
 export const ACTIVE_IN_SET_YEAR_LABEL = "On a roster that year";
+
+/**
+ * NEO-681 — the candidate the panel suggests, or null.
+ *
+ * Jason, 2026-11-28: a Dodgers card with two Max Muncys should offer the one
+ * who was on the Dodgers that year. Exactly one candidate on one of the card's
+ * teams in the set's year; none, or two or more (a tie), suggests nobody and
+ * the operator chooses, as before. The suggestion only marks a row: nothing is
+ * linked or written until the operator picks, the same as a suggested team
+ * chip.
+ */
+export function suggestedCandidateId(
+  candidates: ReadonlyArray<SameNameCandidate>,
+): string | null {
+  const onTeam = candidates.filter((c) => c.onCardTeamInSetYear === true);
+  return onTeam.length === 1 ? onTeam[0].playerId : null;
+}
 
 /**
  * The row's identity, in one line, or null when nothing is on file.
@@ -209,6 +236,8 @@ export function candidateLinkLabel(
   total: number,
   /** NEO-424 — see `candidateDetail`. */
   setSportValue?: string | null,
+  /** NEO-681 — the panel's suggestion; the name says so, as a suggested team chip's does. */
+  suggested?: boolean,
 ): string {
   // NEO-462 — the spoken form, never `candidateDetail` verbatim: that line's
   // middots, "b." and "+1 more" are read aloud as glyphs.
@@ -219,11 +248,11 @@ export function candidateLinkLabel(
   // though: two contemporaries are both flagged, so the marker alone does not
   // make a name unique.
   const marker = candidate.activeInSetYear ? ACTIVE_IN_SET_YEAR_LABEL : null;
-  const parts = [marker, detail].filter(Boolean).join(", ");
+  const lead = [suggested ? "suggested" : null, marker].filter(Boolean).join(", ");
   return detail
-    ? `Link to ${candidate.name}, ${parts}`
-    : marker
-      ? `Link to ${candidate.name}, ${marker}, option ${index + 1} of ${total}`
+    ? `Link to ${candidate.name}, ${[lead, detail].filter(Boolean).join(", ")}`
+    : lead
+      ? `Link to ${candidate.name}, ${lead}, option ${index + 1} of ${total}`
       : `Link to ${candidate.name}, option ${index + 1} of ${total}`;
 }
 
@@ -268,6 +297,7 @@ export default function SameNamePlayerPanel({
   onPick: (playerId: string) => void;
 }) {
   if (candidates.length === 0) return null;
+  const suggestedId = suggestedCandidateId(candidates);
 
   return (
     <div className="mt-2 rounded-md border border-neon-blue-text/40 border-l-4 border-l-selection bg-neon-blue/5 p-3 space-y-2">
@@ -280,6 +310,7 @@ export default function SameNamePlayerPanel({
       <ul className="space-y-1" aria-label="Players already filed under this name">
         {candidates.map((candidate, index) => {
           const detail = candidateDetail(candidate, setSportValue);
+          const suggested = candidate.playerId === suggestedId;
           return (
             <li key={candidate.playerId}>
               <button
@@ -294,13 +325,18 @@ export default function SameNamePlayerPanel({
                   index,
                   candidates.length,
                   setSportValue,
+                  suggested,
                 )}
                 onClick={() => {
                   if (disabled) return;
                   onPick(candidate.playerId);
                 }}
                 // min-h-6 keeps the row on the WCAG 2.2 SC 2.5.8 24px floor.
-                className="flex min-h-6 w-full flex-col items-start gap-0.5 rounded px-2 py-1.5 text-left transition-colors hover:bg-neon-blue/10 focus-outline aria-disabled:opacity-40"
+                className={`flex min-h-6 w-full flex-col items-start gap-0.5 rounded px-2 py-1.5 text-left transition-colors focus-outline aria-disabled:opacity-40 ${
+                  suggested
+                    ? "border border-neon-green-text bg-neon-green/20 hover:bg-neon-green/30"
+                    : "hover:bg-neon-blue/10"
+                }`}
               >
                 {/*
                   NEO-254 — the name and, beside it, the one fact that settles
@@ -317,6 +353,14 @@ export default function SameNamePlayerPanel({
                   verdict we have not earned.
                 */}
                 <span className="flex w-full items-baseline gap-2">
+                  {/* NEO-681 — the suggested mark that is not a colour (SC
+                      1.4.1); the accessible name says "suggested" to a reader. */}
+                  {suggested && (
+                    <CheckIcon
+                      aria-hidden="true"
+                      className="h-3 w-3 shrink-0 self-center text-neon-green-text"
+                    />
+                  )}
                   <span className="min-w-0 break-words text-sm text-ink">
                     {candidate.name}
                   </span>
