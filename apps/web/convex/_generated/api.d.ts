@@ -129,6 +129,7 @@ import type * as lib_bscOrders from "../lib/bscOrders.js";
 import type * as lib_bscPacedCopy from "../lib/bscPacedCopy.js";
 import type * as lib_bscSheetPlan from "../lib/bscSheetPlan.js";
 import type * as lib_cardPlayerDefaults from "../lib/cardPlayerDefaults.js";
+import type * as lib_cardTeamNames from "../lib/cardTeamNames.js";
 import type * as lib_careerCoverage from "../lib/careerCoverage.js";
 import type * as lib_careerCoverageFacts from "../lib/careerCoverageFacts.js";
 import type * as lib_careerGapStint from "../lib/careerGapStint.js";
@@ -408,6 +409,7 @@ declare const fullApi: ApiFromModules<{
   "lib/bscPacedCopy": typeof lib_bscPacedCopy;
   "lib/bscSheetPlan": typeof lib_bscSheetPlan;
   "lib/cardPlayerDefaults": typeof lib_cardPlayerDefaults;
+  "lib/cardTeamNames": typeof lib_cardTeamNames;
   "lib/careerCoverage": typeof lib_careerCoverage;
   "lib/careerCoverageFacts": typeof lib_careerCoverageFacts;
   "lib/careerGapStint": typeof lib_careerGapStint;
