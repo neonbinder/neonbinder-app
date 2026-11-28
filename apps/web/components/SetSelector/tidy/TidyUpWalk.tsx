@@ -14,6 +14,7 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import DialogFrame, { trapTab } from "../../modules/DialogFrame";
 import { inertBackground } from "@/lib/dom/inert-background";
+import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { isEditableTarget } from "@/lib/dom/is-editable-target";
 import NeonButton from "../../modules/NeonButton";
 import { focusWithoutOpening } from "../../primitives/Autocomplete";
@@ -64,6 +65,7 @@ import {
   previousCardId,
   saveSitting,
   walkOrder,
+  withoutCard,
   withPassed,
   withShown,
   type CareerGapsByCard,
@@ -124,6 +126,19 @@ export const TIDY_SKIP_LABEL = "Skip: not ready to list";
 export const TIDY_SAVE_LABEL = "Save & next (Enter)";
 export const TIDY_DONE_LABEL = "Done (Esc)";
 export const TIDY_SAVE_FAILED = "Didn't save, try again";
+/**
+ * NEO-681 (Jason, 2026-11-28): Tidy Up's "Delete card". Two presses, as the
+ * checklist row's Del then Confirm? is: the first arms, the second deletes.
+ */
+export const TIDY_DELETE_LABEL = "Delete card";
+export const TIDY_DELETE_CONFIRM_LABEL = "Confirm delete";
+/** Said when the server refused without putting it into words (the checklist row's own sentence). */
+export const TIDY_DELETE_FAILED = "That delete didn't go through. Give it another shot.";
+
+/** The sr-only line a deleted card leaves: "Card #38 deleted." */
+export function cardDeletedLine(cardNumber: string): string {
+  return `Card #${cardNumber} deleted.`;
+}
 
 /** The end screen's way back to the cards it skipped: "Review the 3 skipped". */
 export function reviewSkippedLabel(skipped: number): string {
@@ -269,7 +284,7 @@ function WalkDialog({
   const titleId = useId();
   const statusId = useId();
   const url = useTidyWalkUrl();
-  const { location, entryKey, canStepBack, goToCard, showCard, showDone, finish, stepBack } = url;
+  const { location, entryKey, canStepBack, goToCard, showCard, replaceCard, showDone, finish, stepBack } = url;
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -277,6 +292,7 @@ function WalkDialog({
   const saveRef = useRef<HTMLButtonElement | null>(null);
   const backRef = useRef<HTMLButtonElement | null>(null);
   const saveForLaterRef = useRef<HTMLButtonElement | null>(null);
+  const deleteRef = useRef<HTMLButtonElement | null>(null);
   const headerLineId = useId();
   const doneLineId = useId();
   const doneLookupId = useId();
@@ -352,8 +368,15 @@ function WalkDialog({
   // reaches a Convex argument unless a row of ours carries it.
   // NEO-656: it also waits for the career gaps' first answer, so a card whose
   // only blue item is a gap is in the order when the first card is picked.
+  // NEO-681 (Delete card): not while a delete is in flight. The card's row leaves
+  // `cards` before the delete's own continuation runs, and without this hold the
+  // repair below would read the open card as a stale id and jump to the first
+  // card ahead of the walk's own step to the next one.
+  const [deleting, setDeleting] = useState<string | null>(null);
   const needsResolve =
-    careerGapsReady && (location.kind === "first" || (location.kind === "card" && !current));
+    careerGapsReady &&
+    deleting === null &&
+    (location.kind === "first" || (location.kind === "card" && !current));
   const firstTarget = needsResolve
     ? nextCardId(order, { passed: openPassed, trail: [], reviewing: [] }, null)
     : null;
@@ -417,14 +440,15 @@ function WalkDialog({
   // Not while the career question is in flight: a card that just gained a team
   // shows no gap until the live answer comes back, and a Save pressed in that
   // moment would write no default stint and leave the card blue.
-  const canSave = isDone || (!!current && pinkCount === 0 && !saving && careerGapsReady);
+  const canSave =
+    isDone || (!!current && pinkCount === 0 && !saving && deleting === null && careerGapsReady);
 
   const save = async () => {
     if (isDone) {
       onClose();
       return;
     }
-    if (!current || saving || pinkCount > 0 || !careerGapsReady) return;
+    if (!current || saving || deleting !== null || pinkCount > 0 || !careerGapsReady) return;
     setSaving(true);
     setSaveFailed(false);
     const cardId = current._id;
@@ -445,6 +469,7 @@ function WalkDialog({
       gaps = shown.filter((g) => !wrote.has(g.playerId));
       if (gaps.length > 0) await saveCard({ cardId, gaps });
     } catch {
+      setDeleteFailed(null);
       setSaveFailed(true);
       setSaving(false);
       return;
@@ -513,13 +538,13 @@ function WalkDialog({
   };
 
   const skip = () => {
-    if (!current || saving) return;
+    if (!current || saving || deleting !== null) return;
     setSaveFailed(false);
     advance(current._id);
   };
 
   const back = () => {
-    if (saving) return;
+    if (saving || deleting !== null) return;
     setSaveFailed(false);
     if (canStepBack) {
       stepBack();
@@ -530,7 +555,84 @@ function WalkDialog({
   };
 
   const canGoBack =
-    !saving && (canStepBack || previousCardId({ passed, trail, reviewing }, currentId ?? null) !== null);
+    !saving && deleting === null && (canStepBack || previousCardId({ passed, trail, reviewing }, currentId ?? null) !== null);
+
+  // ── Delete card (NEO-681) ───────────────────────────────────────────────
+  // Jason, 2026-11-28: "in Tidy Up we simply add a 'Delete Card' button that
+  // literally just deletes the card from NB. The admin can use it when BSC
+  // messes up." Production's own delete (`selectorOptions.deleteCard`), two
+  // presses as the checklist row's Del then Confirm? is: the first arms, the
+  // second deletes. A card a collector owns is refused by the server, in words.
+  const deleteCardMutation = useMutation(api.selectorOptions.deleteCard);
+  const [armed, setArmed] = useState(false);
+  const [deleteFailed, setDeleteFailed] = useState<string | null>(null);
+  const [refocusDelete, setRefocusDelete] = useState(0);
+  // A guest row visiting from another product is unlinked on the checklist, not deleted here.
+  const crossListed = current?.isCrossListed === true && !!current.crossListingId;
+  const canDelete = !isDone && !!current && !crossListed;
+
+  // What the delete's continuation reads once the server has answered: the walk
+  // as it is NOW (the cards have usually already left `cards`), never a render's closure.
+  const live = useRef({ order, openPassed, passed, trail, reviewing });
+  useEffect(() => {
+    live.current = { order, openPassed, passed, trail, reviewing };
+  });
+  // The walk may be closed (Esc) while the server is still answering; a late
+  // answer must not put a card back in the URL of the page it left.
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+
+  const deleteCurrent = async () => {
+    if (!current || saving || deleting !== null) return;
+    const cardId = current._id as string;
+    const number = current.cardNumber;
+    setArmed(false);
+    setDeleteFailed(null);
+    setSaveFailed(false);
+    setDeleting(cardId);
+    try {
+      await deleteCardMutation({ id: current._id });
+    } catch (error) {
+      // The card is still here: say why, and put focus back on the control pressed.
+      setDeleteFailed(userFacingMessage(error, TIDY_DELETE_FAILED));
+      setDeleting(null);
+      setRefocusDelete((n) => n + 1);
+      return;
+    }
+    if (!mounted.current) return;
+    const now = live.current;
+    const gone = withoutCard({ passed: now.openPassed, trail: now.trail, reviewing: [] }, cardId);
+    const next = nextCardId(now.order, gone, cardId);
+    const kept = withoutCard({ passed: now.passed, trail: now.trail, reviewing: now.reviewing }, cardId);
+    // One transition for the state and the replace, so the deleted card is never
+    // shown again between them (router navigation is a transition).
+    startTransition(() => {
+      setPassed(kept.passed);
+      setTrail(kept.trail);
+      setReviewing(kept.reviewing);
+      // The sentence belongs to the card that arrives: said on it, so it is not cleared.
+      setSaidOnCard(next ?? undefined);
+      setAnnouncement(cardDeletedLine(number));
+      setDeleting(null);
+      if (next) replaceCard(next);
+      else showDone();
+    });
+  };
+
+  // After a refusal focus returns to the control the operator pressed, unless
+  // they have moved on during the round trip.
+  useEffect(() => {
+    if (refocusDelete === 0) return;
+    const control = deleteRef.current;
+    if (!control) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || active === control) control.focus();
+  }, [refocusDelete]);
 
   // ── keys ────────────────────────────────────────────────────────────────
   const inlineOpen = useInlineStackOpen();
@@ -657,6 +759,9 @@ function WalkDialog({
   if (saidOnCard !== currentId) {
     setSaidOnCard(currentId);
     setAnnouncement("");
+    // A card starts unarmed, with no refusal said about the one before.
+    setArmed(false);
+    setDeleteFailed(null);
   }
   useEffect(() => {
     if (answerTick === 0) return;
@@ -843,7 +948,7 @@ function WalkDialog({
                   type="button"
                   variant="secondary"
                   outline
-                  className="mr-auto"
+                  className={canDelete ? undefined : "mr-auto"}
                   ref={backRef}
                   onClick={() => {
                     if (canGoBack) back();
@@ -852,6 +957,37 @@ function WalkDialog({
                 >
                   {TIDY_BACK_LABEL}
                 </NeonButton>
+                {canDelete && (
+                  // NEO-681: left, beside Back, away from Save & next. One control whose
+                  // words change, so focus stays on it between the two presses. Blur and
+                  // Escape put it back; that Escape is this control's, never the walk's.
+                  <NeonButton
+                    ref={deleteRef}
+                    type="button"
+                    variant="negative"
+                    outline={!armed}
+                    className="mr-auto"
+                    onClick={() => {
+                      if (saving || deleting !== null) return;
+                      if (!armed) {
+                        setDeleteFailed(null);
+                        setArmed(true);
+                        return;
+                      }
+                      void deleteCurrent();
+                    }}
+                    onBlur={() => setArmed(false)}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Escape" || !armed) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      setArmed(false);
+                    }}
+                    aria-disabled={saving || deleting !== null || undefined}
+                  >
+                    {armed ? TIDY_DELETE_CONFIRM_LABEL : TIDY_DELETE_LABEL}
+                  </NeonButton>
+                )}
                 {isDone ? (
                   <>
                     {skippedIds.length > 0 && (
@@ -911,6 +1047,11 @@ function WalkDialog({
               {saveFailed && (
                 <p role="alert" className="text-right text-xs text-neon-pink-text">
                   {TIDY_SAVE_FAILED}
+                </p>
+              )}
+              {deleteFailed && (
+                <p role="alert" className="text-right text-xs text-neon-pink-text">
+                  {deleteFailed}
                 </p>
               )}
             </div>

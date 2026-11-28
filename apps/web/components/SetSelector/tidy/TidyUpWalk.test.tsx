@@ -7,13 +7,14 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement, useEffect, useRef, useState } from "react";
-import { MemoryRouter, useLocation, useSearchParams } from "react-router";
+import { MemoryRouter, useLocation, useNavigationType, useSearchParams } from "react-router";
+import { ConvexError } from "convex/values";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../convex/_generated/api", () => ({
   api: {
     tidyCards: { cardContext: "cardContext", saveCard: "saveCard", linkOnOpen: "linkOnOpen" },
-    selectorOptions: { updateCard: "updateCard", tidyLeafFacts: "tidyLeafFacts" },
+    selectorOptions: { updateCard: "updateCard", tidyLeafFacts: "tidyLeafFacts", deleteCard: "deleteCard" },
     adapters: { wikidata: { lookupTidyName: "lookupTidyName" } },
     drillPath: { resolveDrillPath: "resolveDrillPath" },
   },
@@ -24,6 +25,7 @@ const { convexQuery } = vi.hoisted(() => ({ convexQuery: vi.fn(async (): Promise
 
 const saveCard = vi.fn();
 const updateCard = vi.fn();
+const deleteCard = vi.fn(async (_args: unknown): Promise<null> => null);
 type Linked = { printed: string; player: string }[] | null;
 const linkOnOpen = vi.fn(async (_args: unknown): Promise<Linked> => null);
 const tidyLeafFacts = vi.fn(async (): Promise<unknown> => ({ gateItems: [] }));
@@ -52,9 +54,11 @@ vi.mock("convex/react", () => ({
       ? saveCard
       : ref === "updateCard"
         ? updateCard
-        : ref === "linkOnOpen"
-          ? linkOnOpen
-          : vi.fn(),
+        : ref === "deleteCard"
+          ? deleteCard
+          : ref === "linkOnOpen"
+            ? linkOnOpen
+            : vi.fn(),
   useAction: (ref: string) =>
     ref === "tidyLeafFacts" ? tidyLeafFacts : ref === "lookupTidyName" ? lookupTidyName : vi.fn(),
   useConvex: () => ({ query: convexQuery }),
@@ -173,6 +177,7 @@ import { useDrillUrlState } from "../useDrillUrlState";
 import { useTidyWalkUrl } from "./useTidyWalkUrl";
 import { forgetSearchWrite } from "../live-search-params";
 import { resetSitting } from "./walk-order";
+import { TIDY_DELETE_FAILED, cardDeletedLine } from "./TidyUpWalk";
 import { deriveCardAttention } from "../card-attention";
 import type { CardChecklistRow } from "../card-checklist-row";
 
@@ -286,6 +291,8 @@ beforeEach(() => {
   comboboxFocus.quiet = null;
   realCardName = false;
   updateCard.mockReset();
+  deleteCard.mockReset();
+  deleteCard.mockResolvedValue(null);
   teamCallsAnswered = true;
   careerBeforeSave = null;
 });
@@ -1505,5 +1512,257 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
     expect(reviewButtonLabel(1, 0)).toBe("Review the skipped card");
     expect(reviewButtonLabel(3, 2)).toBe("Review the 3 skipped");
     expect(reviewButtonLabel(0, 4)).toBe("Check the 4 cards still to check");
+  });
+});
+
+describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
+  const del = () => button("Delete card");
+
+  /** Mounts the walk and makes the server's delete take the card out of the live rows first, as Convex does. */
+  function mountDeleting(cards: CardChecklistRow[], opts: Parameters<typeof mount>[1] = {}) {
+    const view = mount(cards, opts);
+    deleteCard.mockImplementation(async (args) => {
+      const { id } = args as { id: string };
+      view.rerenderCards(cards.filter((c) => c._id !== id));
+      return null;
+    });
+    return view;
+  }
+
+  it("takes two presses: Delete card arms, Confirm delete deletes", async () => {
+    mountDeleting([pink("a", "1"), pink("b", "2")]);
+    await screen.findByTestId("tile-player");
+    fireEvent.click(del());
+    expect(deleteCard).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Delete card" })).toBeNull();
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(deleteCard).toHaveBeenCalledWith({ id: "a" }));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+  });
+
+  it("sits left, beside Back, and not among the buttons on the right", async () => {
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-player");
+    const names = screen.getAllByRole("button").map((b) => b.textContent);
+    const at = (label: string) => names.findIndex((n) => n === label);
+    expect(at("Delete card")).toBe(at("Back") + 1);
+    expect(at("Delete card")).toBeLessThan(at("Save for later (Esc)"));
+  });
+
+  it("shows the next card in place of the deleted one: a replace, no new history entry", async () => {
+    function Nav() {
+      return <output data-testid="nav-type">{useNavigationType()}</output>;
+    }
+    const cards = [pink("a", "1"), pink("b", "2"), pink("c", "3")];
+    const tree = (rows: CardChecklistRow[]) => (
+      <MemoryRouter initialEntries={["/?tidy=first"]}>
+        <UrlProbe />
+        <Nav />
+        <TidyUpWalk leafId={LEAF} setName="2024 Topps Chrome" cards={rows} onClose={vi.fn()} />
+      </MemoryRouter>
+    );
+    const view = render(tree(cards));
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(screen.getByTestId("nav-type").textContent).toBe("PUSH");
+    deleteCard.mockImplementation(async () => {
+      view.rerender(tree(cards.filter((c) => c._id !== "b")));
+      return null;
+    });
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
+    expect(screen.getByTestId("nav-type").textContent).toBe("REPLACE");
+  });
+
+  it("Back, the footer's and the browser's, lands on the card before the deleted one", async () => {
+    const cards = [pink("a", "1"), pink("b", "2"), pink("c", "3")];
+    const view = mountDeleting(cards);
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
+    // The deleted card's entry became c's, so one Back is a. (The history did not grow.)
+    fireEvent.click(button("Back"));
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    view.unmount();
+  });
+
+  it("lets the walk step to the next card itself: the repair does not jump to the first card in between", async () => {
+    // b is open and the card leaves the live rows before the delete resolves.
+    const keys: string[] = [];
+    function Keys() {
+      const l = useLocation();
+      useEffect(() => {
+        keys.push(`${l.key}:${l.search}`);
+      }, [l]);
+      return null;
+    }
+    const cards = [pink("a", "1"), pink("b", "2"), pink("c", "3")];
+    let view!: ReturnType<typeof render>;
+    const tree = (rows: CardChecklistRow[]) => (
+      <MemoryRouter initialEntries={["/?tidy=b"]}>
+        <Keys />
+        <UrlProbe />
+        <TidyUpWalk leafId={LEAF} setName="2024 Topps Chrome" cards={rows} onClose={vi.fn()} />
+      </MemoryRouter>
+    );
+    view = render(tree(cards));
+    await screen.findByTestId("tile-player");
+    deleteCard.mockImplementation(async () => {
+      view.rerender(tree(cards.filter((c) => c._id !== "b")));
+      return null;
+    });
+    const before = keys.length;
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    await nextFrame();
+    // One navigation, ours. The repair (needsResolve) waited for the delete.
+    expect(keys.slice(before).map((k) => k.split(":")[1])).toEqual(["?tidy=a"]);
+  });
+
+  it("drops the card from the counts", async () => {
+    mountDeleting([pink("a", "1"), pink("b", "2"), pink("c", "3")]);
+    await screen.findByText("3 cards left");
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await screen.findByText("2 cards left");
+  });
+
+  it("says it for a screen reader: Card #1 deleted.", async () => {
+    mountDeleting([pink("a", "1"), pink("b", "2")]);
+    await screen.findByTestId("tile-player");
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(cardDeletedLine("1")).toBe("Card #1 deleted.");
+    expect(screen.getByText("Card #1 deleted.")).toBeTruthy();
+  });
+
+  it("puts focus on the next card by the arriving-card rule: its first pink control", async () => {
+    playerLevel = "fix";
+    mountDeleting([pink("a", "1"), pink("b", "2")]);
+    await screen.findByTestId("tile-team");
+    await nextFrame();
+    button("Delete card").focus();
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await nextFrame();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Player control" }));
+  });
+
+  it("puts focus on Save & next when the next card has nothing pink", async () => {
+    mountDeleting([blue("a", "1"), blue("b", "2")]);
+    await screen.findByTestId("tile-team");
+    await nextFrame();
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await nextFrame();
+    expect(document.activeElement).toBe(button("Save & next (Enter)"));
+  });
+
+  it("says the server's sentence when a collector owns the card, keeps the card, and refocuses Delete card", async () => {
+    deleteCard.mockRejectedValueOnce(new ConvexError("Hold up! 3 collectors have this card, so it stays in the catalog."));
+    mount([pink("a", "1"), pink("b", "2")]);
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    // A real press focuses the button first.
+    del().focus();
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Hold up! 3 collectors have this card, so it stays in the catalog.");
+    expect(url()).toBe("?tidy=a");
+    await nextFrame();
+    expect(document.activeElement).toBe(del());
+    // The walk is not stuck: Skip still moves on, and the sentence went with the card.
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("gives the plain sentence when the failure is not one the server worded", async () => {
+    deleteCard.mockRejectedValueOnce(new Error("Server Error"));
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-player");
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    expect((await screen.findByRole("alert")).textContent).toBe(TIDY_DELETE_FAILED);
+    expect(url()).toBe("?tidy=a");
+  });
+
+  it("Escape puts Confirm delete back to Delete card and does not close the walk; the next Escape does", async () => {
+    const { onClose } = mount([pink("a", "1")]);
+    await screen.findByTestId("tile-player");
+    del().focus();
+    fireEvent.click(del());
+    const confirm = button("Confirm delete");
+    fireEvent.keyDown(confirm, { key: "Escape" });
+    expect(button("Delete card")).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(deleteCard).not.toHaveBeenCalled();
+    fireEvent.keyDown(del(), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaving the button disarms it", async () => {
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-player");
+    del().focus();
+    fireEvent.click(del());
+    expect(button("Confirm delete")).toBeTruthy();
+    act(() => button("Confirm delete").blur());
+    expect(button("Delete card")).toBeTruthy();
+    expect(deleteCard).not.toHaveBeenCalled();
+  });
+
+  it("holds Save & next and Skip while the delete is in flight", async () => {
+    let finish!: () => void;
+    deleteCard.mockImplementationOnce(() => new Promise<null>((resolve) => (finish = () => resolve(null))));
+    mount([blue("a", "1"), blue("b", "2")]);
+    await screen.findByTestId("tile-team");
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(deleteCard).toHaveBeenCalledTimes(1));
+    expect(button("Save & next (Enter)").getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button("Skip: not ready to list"));
+    expect(url()).toBe("?tidy=a");
+    await act(async () => finish());
+  });
+
+  it("is not offered on a card visiting from another product (the checklist unlinks it)", async () => {
+    mount([pink("a", "1", { isCrossListed: true, crossListingId: "x1" as never })]);
+    await screen.findByTestId("tile-player");
+    expect(screen.queryByRole("button", { name: "Delete card" })).toBeNull();
+  });
+
+  it("is not offered on the end screen", async () => {
+    mount([], { search: "?tidy=done" });
+    await screen.findByText("All tidy. Nothing on this checklist needs you.");
+    expect(screen.queryByRole("button", { name: "Delete card" })).toBeNull();
+  });
+
+  it("goes to the end screen when the last card is deleted", async () => {
+    mountDeleting([pink("a", "1")]);
+    await screen.findByTestId("tile-player");
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(url()).toBe("?tidy=done"));
+  });
+
+  it("ends with onFinished when the last card is deleted in the wizard's walk", async () => {
+    const onFinished = vi.fn();
+    const { onClose } = mountDeleting([pink("a", "1")], { skipSummary: true, onFinished });
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1));
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

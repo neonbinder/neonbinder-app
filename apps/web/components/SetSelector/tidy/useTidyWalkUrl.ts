@@ -123,6 +123,13 @@ export type TidyWalkUrl = {
   goToCard: (cardId: string, from: string | null) => void;
   /** Show a card without adding a history entry (a correction). Replace. */
   showCard: (cardId: string) => void;
+  /**
+   * Show another card in place of this entry (NEO-681, Delete card): the
+   * deleted card's entry becomes the next card's, keeping the card it was
+   * reached from (`tidyFrom`) and its depth, so footer Back and the browser's
+   * Back both land on the card before the deleted one. Replace.
+   */
+  replaceCard: (cardId: string) => void;
   /** The end screen. Push. */
   finish: (from: string | null) => void;
   /** The end screen as a correction (nothing to walk). Replace. */
@@ -196,6 +203,10 @@ export function useTidyWalkUrl(): TidyWalkUrl {
     [write],
   );
   const showCard = useCallback((cardId: string) => write(cardId, "replace"), [write]);
+  const replaceCard = useCallback(
+    (cardId: string) => write(cardId, "replace", latest.current.fromState),
+    [write],
+  );
   const finish = useCallback((from: string | null) => write(TIDY_DONE, "push", from), [write]);
   const showDone = useCallback(() => write(TIDY_DONE, "replace"), [write]);
   const restart = useCallback((edit: (params: URLSearchParams) => void) => {
@@ -228,6 +239,7 @@ export function useTidyWalkUrl(): TidyWalkUrl {
     open,
     goToCard,
     showCard,
+    replaceCard,
     finish,
     showDone,
     restart,

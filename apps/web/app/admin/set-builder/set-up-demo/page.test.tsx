@@ -3,7 +3,7 @@
  * the step is in the URL, and one footer (Back, Next) is drawn for the step
  * on screen.
  */
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import SetUpDemoPage from "./page";
@@ -72,6 +72,40 @@ describe("Set Up demo on the shared shell", () => {
       expect(await screen.findByRole("dialog", { name: /Tidy up/ })).toBeTruthy();
       expect(screen.getByTestId("where").textContent).toMatch(/tidyAll=1/);
       expect(screen.getByTestId("where").textContent).toMatch(/row=/);
+    } finally {
+      window.sessionStorage.clear();
+    }
+  });
+
+  it("deletes a card from Tidy Up with Delete card then Confirm delete, and the walk moves on and counts one fewer (NEO-681)", async () => {
+    window.sessionStorage.setItem(
+      "nb.setUpDemo.wizard.v2",
+      JSON.stringify({
+        done: ["checklist", "base", "group", "attributes", "fetch", "reconcile"],
+        fetch: { started: true, status: {}, failedOnce: [] },
+        run: {
+          started: true,
+          status: Object.fromEntries(BUILD_ROWS.map((row) => [row.id, "built"])),
+          matched: BUILD_ROWS.map((row) => row.id),
+          failedOnce: BUILD_ROWS.map((row) => row.id),
+        },
+        passAt: "9:00 AM",
+      }),
+    );
+    try {
+      renderAt("/demo/set-up?step=build");
+      fireEvent.click(await screen.findByRole("button", { name: "Tidy Up All" }));
+      const dialog = await screen.findByRole("dialog", { name: /Tidy up/ });
+      const left = () => /(\d+) cards? left/.exec(dialog.textContent ?? "")?.[1];
+      await screen.findByRole("button", { name: "Delete card" });
+      const before = Number(left());
+      expect(before).toBeGreaterThan(1);
+      const header = () => screen.getByRole("group", { name: /^#/ }).textContent;
+      const first = header();
+      fireEvent.click(screen.getByRole("button", { name: "Delete card" }));
+      fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+      await waitFor(() => expect(Number(left())).toBe(before - 1));
+      await waitFor(() => expect(header()).not.toBe(first));
     } finally {
       window.sessionStorage.clear();
     }

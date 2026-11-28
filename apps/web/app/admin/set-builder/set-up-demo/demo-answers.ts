@@ -308,6 +308,10 @@ export function registerTidyAnswers(client: DemoClient, store: DemoStore) {
       store.patchCard(cardId, (c) => ({ ...c, teamNoneConfirmedAt: Date.now() - DAY }));
       return { confirmed: true, stamped: true };
     })
+    .answerMutation(api.selectorOptions.deleteCard, ({ id }) => {
+      store.removeCard(id);
+      return null;
+    })
     .answerMutation(api.selectorOptions.setCardFeature, ({ cardChecklistId, key, value }) => {
       store.patchCard(cardChecklistId, (c) => {
         const features = { ...(c.features ?? {}) };

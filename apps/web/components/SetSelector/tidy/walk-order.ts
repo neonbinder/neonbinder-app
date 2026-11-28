@@ -155,6 +155,20 @@ export function withPassed(sitting: WalkSitting, id: string): WalkSitting {
   return { ...sitting, passed: [...sitting.passed, id] };
 }
 
+/**
+ * `sitting` with `id` gone from it: a card that was deleted is no longer one
+ * the sitting passed, showed or is reviewing (NEO-681), so the counts fall out
+ * of the live order and Back never lands on it.
+ */
+export function withoutCard(sitting: WalkSitting, id: string): WalkSitting {
+  const keep = (list: readonly string[]) => (list.includes(id) ? list.filter((x) => x !== id) : list);
+  return {
+    passed: keep(sitting.passed),
+    trail: keep(sitting.trail),
+    reviewing: keep(sitting.reviewing),
+  };
+}
+
 /** Flagged cards the sitting has not been through yet; the current card counts. */
 export function cardsLeft(
   order: ReadonlyArray<{ row: { _id: string } }>,

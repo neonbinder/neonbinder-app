@@ -134,6 +134,30 @@ describe("useTidyWalkUrl", () => {
     expect(probe.url!.canStepBack).toBe(false);
   });
 
+  it("replaceCard (Delete card) swaps the entry in place and keeps the card it was reached from and its depth", () => {
+    const probe = mount("/?sport=s");
+    act(() => probe.url!.open());
+    act(() => probe.url!.showCard("a"));
+    act(() => probe.url!.goToCard("b", "a"));
+    act(() => probe.url!.replaceCard("c"));
+    expect(probe.search).toBe("?sport=s&tidy=c");
+    expect(probe.type).toBe("REPLACE");
+    // Still reached from a: footer Back and the browser's Back are both a.
+    expect(probe.url!.canStepBack).toBe(true);
+    act(() => probe.url!.stepBack());
+    expect(probe.search).toBe("?sport=s&tidy=a");
+    // The depth survived, so closing still leaves the walk entirely.
+    act(() => probe.url!.close());
+    expect(probe.search).toBe("?sport=s");
+  });
+
+  it("replaceCard on a card with nothing before it leaves nothing to step back to", () => {
+    const probe = mount("/?tidy=a");
+    act(() => probe.url!.replaceCard("b"));
+    expect(probe.search).toBe("?tidy=b");
+    expect(probe.url!.canStepBack).toBe(false);
+  });
+
   it("browser Back within the first moves steps to the previous card, one at a time", () => {
     const probe = mount("/?sport=s");
     act(() => probe.url!.open());

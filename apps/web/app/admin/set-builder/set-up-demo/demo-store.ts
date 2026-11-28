@@ -247,6 +247,16 @@ export class DemoStore {
     };
   }
 
+  /** NEO-681: Tidy Up's Delete card: the card leaves its leaf (the demo has no collectors to refuse it). */
+  removeCard(cardId: string) {
+    const found = this.findCard(cardId);
+    if (!found) throw new Error(`Set Up demo: no card ${cardId}`);
+    this.cards = {
+      ...this.cards,
+      [found.leafId]: this.cards[found.leafId].filter((c) => c._id !== cardId),
+    };
+  }
+
   get(id: string): Option | null {
     return this.options.get(id) ?? null;
   }
