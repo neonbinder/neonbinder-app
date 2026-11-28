@@ -575,6 +575,8 @@ function WalkDialog({
   // is gone by the next frame, so the line lives here, mounted for the whole
   // sitting (a change to a live region already in the page is announced).
   const [announcement, setAnnouncement] = useState("");
+  // A delete's sentence, held until the walk reaches the card it belongs to.
+  const [cardDeletedPending, setCardDeletedPending] = useState<{ forId: string | null; line: string } | null>(null);
   const [armed, setArmed] = useState(false);
   const [deleteFailed, setDeleteFailed] = useState<string | null>(null);
   const [refocusDelete, setRefocusDelete] = useState(0);
@@ -626,16 +628,14 @@ function WalkDialog({
       setPassed(kept.passed);
       setTrail(kept.trail);
       setReviewing(kept.reviewing);
-      // The sentence belongs to the card that arrives: said on it, so it is not cleared.
-      setSaidOnCard(next ?? undefined);
+      // The sentence belongs to the card that arrives: held as pending, keyed to
+      // that card's id, and said by the effect below when the walk reaches it
+      // (the router commits the replace on its own schedule, so no timer can
+      // say it "after" the arrival).
+      setCardDeletedPending({ forId: next ?? null, line: cardDeletedLine(number) });
       setDeleting(null);
       if (next) replaceCard(next);
       else showDone();
-    });
-    // One frame later (a11y audit): said in the same commit, the arriving card's
-    // focus announcement or useLinkOnOpen's text can cut it off or replace it.
-    requestAnimationFrame(() => {
-      if (mounted.current) setAnnouncement(cardDeletedLine(number));
     });
   };
 
@@ -803,6 +803,13 @@ function WalkDialog({
     // A card starts unarmed, with no refusal said about the one before.
     setArmed(false);
     setDeleteFailed(null);
+  }
+  // "Card #N deleted." waits for the card that arrives (`null`: the end screen).
+  // Decided in the render that reaches that card, after the reset above in the
+  // same pass, so the reset can never clear it; said once, then forgotten.
+  if (cardDeletedPending && (cardDeletedPending.forId === null ? isDone : currentId === cardDeletedPending.forId)) {
+    setAnnouncement(cardDeletedPending.line);
+    setCardDeletedPending(null);
   }
   useEffect(() => {
     if (answerTick === 0) return;

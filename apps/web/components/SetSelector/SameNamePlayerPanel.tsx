@@ -372,16 +372,20 @@ export default function SameNamePlayerPanel({
                 </span>
                 {/* NEO-462 — wraps, never truncates: the tail of this line
                     is the career, which is what tells two same-named rows
-                    apart, and a truncated tail hid it at every width. */}
+                    apart, and a truncated tail hid it at every width.
+                    NEO-681 — on the suggested row's green tint (and its
+                    hover) ink-3 is 3.97:1 in dark, under SC 1.4.3, so the
+                    line takes ink-2 there, as the neutral tiles' quiet text
+                    does (TEXT_NEVER_ON in src/theme/tokens.ts). */}
                 {detail ? (
-                  <span className="w-full break-words text-xs text-ink-3">
+                  <span className={`w-full break-words text-xs ${suggested ? "text-ink-2" : "text-ink-3"}`}>
                     {detail}
                   </span>
                 ) : (
                   // gray-400, not gray-500: gray-500 is 3.67:1 on the
                   // dialog's gray-900, under SC 1.4.3's 4.5:1 floor. The
                   // italic carries the demotion instead of the colour.
-                  <span className="w-full break-words text-xs italic text-ink-3">
+                  <span className={`w-full break-words text-xs italic ${suggested ? "text-ink-2" : "text-ink-3"}`}>
                     {NOTHING_ON_FILE}
                   </span>
                 )}

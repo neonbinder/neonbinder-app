@@ -425,6 +425,17 @@ describe("Attributes grid", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
+  it("says the format was cleared, not set, when the press clears it (singular for one parallel)", async () => {
+    state.tree = [{ insert: { ...INSERT, features: { autographFormat: "Sticker/Label" } }, parallels: [REFRACTOR] }];
+    renderGrid();
+    const group = screen.getByRole("radiogroup", { name: "Autograph format for Rookies" });
+    await act(async () => {
+      fireEvent.click(within(group).getAllByRole("radio")[1]);
+    });
+    expect(state.mutations.at(-1)?.args).toEqual({ selectorOptionId: "p1", value: "" });
+    expect(screen.getByRole("status").textContent).toBe("Autograph format cleared for Rookies and its 1 parallel.");
+  });
+
   it("says nothing extra when an insert has no parallels to carry to", async () => {
     state.tree = [{ insert: INSERT, parallels: [] }];
     renderGrid();

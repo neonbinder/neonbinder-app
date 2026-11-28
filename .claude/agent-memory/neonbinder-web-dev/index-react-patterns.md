@@ -41,3 +41,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Hold from first commit needs a render-time mark](reference_hold_from_first_commit_needs_a_render_time_mark.md) — uSES rows subscribe passively; layout-effect bump is too late; Set.add in parent render; no ref read
 - [Dialog row switch: hand-back race](reference_dialog_row_switch_handback_race.md) — old walk's rAF focus hand-back steals from the next; null falls back to opener, return a detached element
 - [Delete the open item: hold the stale-id repair](reference_delete_the_open_item_hold_the_stale_id_repair.md) — hold repair with state, mounted-ref guard, replace keeping tidyFrom/depth
+- [Announce after navigation keys on the arriving id](reference_announce_after_navigation_keys_on_the_arriving_id.md) — pending {forId,line} said in the render that reaches the card; delayed-commit Router test; opaque pressed chip

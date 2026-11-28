@@ -323,7 +323,8 @@ const Cell = memo(function Cell({
                 carried.length > 0
                   ? {
                       failed: `Couldn't save Autograph format for ${name} and its parallels. Check each row.`,
-                      saved: `Autograph format set for ${name} and its ${plural(carried.length, "parallel")}.`,
+                      // Pressing the checked chip clears it (value ""): the line says so.
+                      saved: `Autograph format ${value === "" ? "cleared" : "set"} for ${name} and its ${plural(carried.length, "parallel")}.`,
                     }
                   : undefined,
               );

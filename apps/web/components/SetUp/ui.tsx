@@ -5,11 +5,19 @@ import { XMarkIcon } from "@heroicons/react/24/outline";
 
 /** The small shared pieces of the Set Up wizard and its demo: a toggle chip, a count word and the side drawer. */
 
-/** One chip look for every toggle: 26px tall on a pointer, 44px on a phone (SC 2.5.8). */
+/**
+ * One chip look for every toggle: 26px tall on a pointer, 44px on a phone (SC 2.5.8).
+ *
+ * A pressed chip is the blue pick (an opaque fill and its own ink), not a
+ * translucent wash with neon-blue-text: that text is never on `row-hover`
+ * (TEXT_NEVER_ON), and a wash lets the row under the pointer through, which put
+ * the checked chip at 3.2:1 in dark when the grid's row was hovered (NEO-681).
+ * An opaque fill reads the same on a row, its hover and the page.
+ */
 function chipClass(pressed: boolean): string {
   return `rounded-md border px-2 py-1 text-xs font-medium transition-colors focus-outline min-h-6 max-sm:min-h-11 ${
     pressed
-      ? "border-neon-blue-text bg-wash-blue text-neon-blue-text"
+      ? "border-neon-blue-text bg-pick-blue text-pick-blue-ink"
       : "border-control text-ink-2 hover:bg-hover-raised"
   }`;
 }

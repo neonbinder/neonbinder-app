@@ -7,7 +7,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement, useEffect, useRef, useState } from "react";
-import { MemoryRouter, useLocation, useNavigationType, useSearchParams } from "react-router";
+import { MemoryRouter, Router, parsePath, useLocation, useNavigationType, useSearchParams, type Location, type To } from "react-router";
 import { ConvexError } from "convex/values";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -265,6 +265,58 @@ function mount(
     rerenderWith: (o: typeof opts) => view.rerender(tree({ ...opts, ...o })),
     rerenderCards: (rows: CardChecklistRow[]) => view.rerender(tree(opts, rows)),
   };
+}
+
+/**
+ * A router whose navigations commit when the test says so: `hold()` queues every
+ * push and replace, `release()` commits them in order. The history is real (the
+ * walk's own `replace` runs through `useNavigate`); only the moment its commit
+ * reaches the page is the test's, as the router's transition makes it in the
+ * browser.
+ */
+function createLateRouter(initial: string) {
+  type Entry = { to: To; mode: "push" | "replace" };
+  let holding = false;
+  let queue: Entry[] = [];
+  let commit!: (entry: Entry) => void;
+  let seq = 0;
+  const at = (to: To, key: string): Location => {
+    const path = typeof to === "string" ? parsePath(to) : to;
+    return { pathname: path.pathname ?? "/", search: path.search ?? "", hash: path.hash ?? "", state: null, key };
+  };
+  const control = {
+    hold: () => {
+      holding = true;
+    },
+    release: () => {
+      holding = false;
+      const waiting = queue;
+      queue = [];
+      act(() => waiting.forEach((entry) => commit(entry)));
+    },
+  };
+  function LateRouter({ children }: { children: React.ReactNode }) {
+    const [location, setLocation] = useState<Location>(() => at(initial, "start"));
+    const [navigationType, setNavigationType] = useState<"PUSH" | "REPLACE" | "POP">("POP");
+    useEffect(() => {
+      commit = ({ to, mode }) => {
+        setLocation(at(to, `k${++seq}`));
+        setNavigationType(mode === "push" ? "PUSH" : "REPLACE");
+      };
+    }, []);
+    const navigator = {
+      createHref: (to: To) => (typeof to === "string" ? to : `${to.pathname ?? ""}${to.search ?? ""}`),
+      go: () => {},
+      push: (to: To) => (holding ? queue.push({ to, mode: "push" }) : commit({ to, mode: "push" })),
+      replace: (to: To) => (holding ? queue.push({ to, mode: "replace" }) : commit({ to, mode: "replace" })),
+    };
+    return (
+      <Router location={location} navigationType={navigationType} navigator={navigator}>
+        {children}
+      </Router>
+    );
+  }
+  return { LateRouter, ...control };
 }
 
 /** One animation frame, inside act, so the walk's focus repair has run. */
@@ -1786,6 +1838,37 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
     expect(await screen.findByText("Card #1 deleted.")).toBeTruthy();
   });
 
+  it("keeps the line when the router commits the next card late: it is said on the card that arrives, not before it", async () => {
+    // The replace is real, but its commit reaches the page only when the test releases it,
+    // after more than a frame: the line may not be said (and wiped) on the card being left.
+    const { LateRouter, hold, release } = createLateRouter("/?tidy=a");
+    const cards = [pink("a", "1"), pink("b", "2")];
+    const tree = (rows: CardChecklistRow[]) => (
+      <LateRouter>
+        <UrlProbe />
+        <TidyUpWalk leafId={LEAF} setName="2024 Topps Chrome" cards={rows} onClose={vi.fn()} />
+      </LateRouter>
+    );
+    const view = render(tree(cards));
+    await screen.findByTestId("tile-player");
+    deleteCard.mockImplementation(async () => {
+      view.rerender(tree(cards.filter((c) => c._id !== "a")));
+      return null;
+    });
+    hold();
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(deleteCard).toHaveBeenCalledWith({ id: "a" }));
+    await nextFrame();
+    expect(url()).toBe("?tidy=a");
+    expect(screen.queryByText("Card #1 deleted.")).toBeNull();
+    release();
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(screen.getByText("Card #1 deleted.")).toBeTruthy();
+    await nextFrame();
+    expect(screen.getByText("Card #1 deleted.")).toBeTruthy();
+  });
+
   it("holds Save & next and Skip while the delete is in flight", async () => {
     let finish!: () => void;
     deleteCard.mockImplementationOnce(() => new Promise<null>((resolve) => (finish = () => resolve(null))));
@@ -1818,6 +1901,8 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
     fireEvent.click(del());
     fireEvent.click(button("Confirm delete"));
     await waitFor(() => expect(url()).toBe("?tidy=done"));
+    // The line is said on the end screen, the card that arrives.
+    expect(await screen.findByText("Card #1 deleted.")).toBeTruthy();
   });
 
   it("ends with onFinished when the last card is deleted in the wizard's walk", async () => {
