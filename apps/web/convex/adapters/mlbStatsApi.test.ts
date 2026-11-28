@@ -1,0 +1,287 @@
+/**
+ * NEO-677: the MLB Stats API adapter, against synthetic fixtures
+ * (`lib/mlbSync/__fixtures__`) and an injected `fetch`. Nothing here reaches the
+ * real API: the global `fetch` is replaced by a spy that fails the test if it
+ * is ever called.
+ */
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import peopleChanges from "../lib/mlbSync/__fixtures__/people-changes.json";
+import people from "../lib/mlbSync/__fixtures__/people.json";
+import rosters from "../lib/mlbSync/__fixtures__/roster-fullSeason.json";
+import seasons from "../lib/mlbSync/__fixtures__/seasons.json";
+import teams from "../lib/mlbSync/__fixtures__/teams.json";
+import transactions from "../lib/mlbSync/__fixtures__/transactions.json";
+import {
+  MAX_PEOPLE_CHANGES_PAGES,
+  MAX_PEOPLE_IDS_PER_CALL,
+  PEOPLE_CHANGES_PAGE_SIZE,
+  getPeople,
+  getPeopleChanges,
+  getRoster,
+  getSeason,
+  getTeams,
+  getTransactions,
+} from "./mlbStatsApi";
+
+type Call = { url: string; init: RequestInit | undefined };
+
+const json = (body: unknown, status = 200): Response =>
+  new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+
+/** A fetch that answers from a queue (or a function) and records every call. */
+function fakeFetch(answer: (call: Call, n: number) => Response | Promise<Response>) {
+  const calls: Call[] = [];
+  const impl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const call = { url: String(input), init };
+    calls.push(call);
+    return answer(call, calls.length);
+  }) as typeof fetch;
+  return { impl, calls };
+}
+
+const noWait = { sleep: async () => undefined };
+
+let realFetch: ReturnType<typeof vi.fn>;
+beforeEach(() => {
+  realFetch = vi.fn(() => {
+    throw new Error("the real fetch must never be called in a unit test");
+  });
+  vi.stubGlobal("fetch", realFetch);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+const queryOf = (url: string): URLSearchParams => new URL(url).searchParams;
+
+describe("every call", () => {
+  test("narrows with fields=, sends a generic UA, and never touches the global fetch", async () => {
+    const f = fakeFetch(() => json({ seasons: seasons["1"].seasons, teams: [], roster: [], transactions: [], people: [] }));
+    const opts = { fetch: f.impl, ...noWait };
+    await getSeason(1, opts);
+    await getTeams([1, 11], 2026, opts);
+    await getRoster(900001, 2026, opts);
+    await getTransactions("2026-06-01", "2026-06-07", opts);
+    await getPeopleChanges("2026-11-21T00:00:00Z", opts);
+    await getPeople([900101], opts);
+    expect(f.calls).toHaveLength(6);
+    for (const c of f.calls) {
+      expect(queryOf(c.url).get("fields"), c.url).toBeTruthy();
+      expect(c.url.startsWith("https://statsapi.mlb.com/api/v1/")).toBe(true);
+      const headers = c.init?.headers as Record<string, string>;
+      expect(headers["User-Agent"]).toBe("NeonBinder/1.0 (https://neonbinder.io)");
+      expect(headers["User-Agent"]).not.toContain("@");
+      expect(c.init?.signal).toBeInstanceOf(AbortSignal);
+    }
+    expect(realFetch).not.toHaveBeenCalled();
+  });
+
+  test("keeps the API's list and hydrate syntax literal in the URL", async () => {
+    const f = fakeFetch(() => json({ teams: [], roster: [] }));
+    await getTeams([1, 11, 12], 2026, { fetch: f.impl });
+    await getRoster(900001, 2026, { fetch: f.impl });
+    expect(f.calls[0].url).toContain("sportIds=1,11,12&");
+    expect(f.calls[0].url).toContain("season=2026");
+    expect(f.calls[1].url).toContain("hydrate=person(birthDate,fullName)");
+    expect(f.calls[1].url).toContain("rosterType=fullSeason");
+    expect(f.calls[1].url).toContain("/teams/900001/roster?");
+  });
+});
+
+describe("failure: never throws, retries a 429 or 5xx once", () => {
+  test("a thrown fetch is { ok: false }, not a throw, and is not retried", async () => {
+    const f = fakeFetch(() => {
+      throw new Error("socket hang up");
+    });
+    const r = await getSeason(1, { fetch: f.impl, ...noWait });
+    expect(r).toEqual({ ok: false, error: expect.stringContaining("socket hang up") });
+    expect(f.calls).toHaveLength(1);
+  });
+
+  test.each([500, 502, 429])("HTTP %i then a good answer: one retry, ok", async (status) => {
+    const f = fakeFetch((_c, n) => (n === 1 ? json({}, status) : json(seasons["1"])));
+    const sleep = vi.fn(async () => undefined);
+    const r = await getSeason(1, { fetch: f.impl, sleep });
+    expect(r.ok).toBe(true);
+    expect(f.calls).toHaveLength(2);
+    expect(sleep).toHaveBeenCalledTimes(1);
+  });
+
+  test("two failures in a row: ok false after exactly two attempts", async () => {
+    const f = fakeFetch(() => json({}, 503));
+    const r = await getTeams([1], 2026, { fetch: f.impl, ...noWait });
+    expect(r).toEqual({ ok: false, error: expect.stringContaining("HTTP 503") });
+    expect(f.calls).toHaveLength(2);
+  });
+
+  test("a 400 or 414 is not retried", async () => {
+    for (const status of [400, 404, 414]) {
+      const f = fakeFetch(() => json({ message: "bad" }, status));
+      const r = await getRoster(1, 2026, { fetch: f.impl, ...noWait });
+      expect(r.ok).toBe(false);
+      expect(f.calls).toHaveLength(1);
+    }
+  });
+
+  test("a non-JSON body and a wrong shape are failures, not an empty answer", async () => {
+    const html = fakeFetch(() => new Response("<html>", { status: 200 }));
+    expect((await getTransactions("2026-06-01", "2026-06-02", { fetch: html.impl })).ok).toBe(false);
+    const wrong = fakeFetch(() => json({ nothing: true }));
+    expect((await getTeams([1], 2026, { fetch: wrong.impl })).ok).toBe(false);
+    expect((await getTransactions("2026-06-01", "2026-06-02", { fetch: wrong.impl })).ok).toBe(false);
+    expect((await getSeason(1, { fetch: wrong.impl })).ok).toBe(false);
+    const badId = fakeFetch(() => json({ seasons: [{ seasonId: "soon" }] }));
+    expect((await getSeason(1, { fetch: badId.impl })).ok).toBe(false);
+  });
+});
+
+describe("getSeason", () => {
+  test("parses the string seasonId; winter keeps the year it started", async () => {
+    const f = fakeFetch((c) => json(seasons[queryOf(c.url).get("sportId") as "1" | "17"]));
+    const mlb = await getSeason(1, { fetch: f.impl });
+    expect(mlb).toEqual({
+      ok: true,
+      data: expect.objectContaining({ seasonId: 2026, regularSeasonStartDate: "2026-03-25", seasonStartDate: "2026-02-20" }),
+    });
+    const winter = await getSeason(17, { fetch: f.impl });
+    expect(winter.ok && winter.data.seasonId).toBe(2026);
+    expect(winter.ok && winter.data.regularSeasonEndDate).toBe("2027-02-10");
+  });
+});
+
+describe("getTeams", () => {
+  test("parses the fixture teams, tolerating a missing league and a trailing space", async () => {
+    const f = fakeFetch(() => json(teams));
+    const r = await getTeams([1, 11, 12, 13, 14, 16, 17, 23], 2026, { fetch: f.impl });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.data).toHaveLength(teams.teams.length);
+    const lanterns = r.data.find((t) => t.id === 900001);
+    expect(lanterns).toMatchObject({ name: "Harbor City Lanterns", leagueId: 103, sportId: 1, teamName: "Lanterns" });
+    expect(lanterns?.parentOrgId).toBeUndefined();
+    expect(r.data.find((t) => t.id === 900011)?.parentOrgId).toBe(900001);
+    const noLeague = r.data.find((t) => t.id === 900042);
+    expect(noLeague?.leagueId).toBeUndefined();
+    expect(noLeague?.active).toBe(false);
+    expect(r.data.find((t) => t.id === 900012)?.locationName).toBe("Millbrook ");
+  });
+});
+
+describe("getRoster", () => {
+  test("parses a fullSeason roster: status kept, a missing birth date stays absent", async () => {
+    const f = fakeFetch((c) => {
+      const id = c.url.match(/teams\/(\d+)\/roster/)?.[1] as keyof typeof rosters;
+      return json(rosters[id]);
+    });
+    const r = await getRoster(900011, 2026, { fetch: f.impl });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.data.find((p) => p.personId === 900103)).toMatchObject({ statusCode: "RA", birthDate: "1991-12-01" });
+    const nobirth = r.data.find((p) => p.personId === 900113);
+    expect(nobirth?.fullName).toBe("Merrick Nobirth");
+    expect(nobirth?.birthDate).toBeUndefined();
+  });
+
+  test("an empty roster (no roster key, or an empty list) is [] and ok, not a failure", async () => {
+    const empty = fakeFetch(() => json({}));
+    expect(await getRoster(900051, 2026, { fetch: empty.impl })).toEqual({ ok: true, data: [] });
+    const f = fakeFetch(() => json(rosters["900051"]));
+    expect(await getRoster(900051, 2026, { fetch: f.impl })).toEqual({ ok: true, data: [] });
+  });
+});
+
+describe("getTransactions", () => {
+  test("parses person / from / to, and keeps a personless row without a person", async () => {
+    const f = fakeFetch(() => json(transactions));
+    const r = await getTransactions("2026-06-01", "2026-06-07", { fetch: f.impl });
+    expect(f.calls[0].url).toContain("startDate=2026-06-01&endDate=2026-06-07");
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.data.find((t) => t.id === 900204)).toMatchObject({
+      personId: 900110,
+      toTeamId: 900011,
+      typeCode: "REL",
+    });
+    expect(r.data.find((t) => t.id === 900204)?.fromTeamId).toBeUndefined();
+    expect(r.data.find((t) => t.id === 900201)).toMatchObject({ personId: 900107, fromTeamId: 900001, toTeamId: 900011 });
+    const cashLeg = r.data.filter((t) => t.id === 900205 && t.personId === undefined);
+    expect(cashLeg).toHaveLength(1);
+  });
+});
+
+describe("getPeopleChanges", () => {
+  test("a short page ends it: one call", async () => {
+    const f = fakeFetch(() => json(peopleChanges));
+    const r = await getPeopleChanges("2026-11-21T00:00:00Z", { fetch: f.impl });
+    expect(f.calls).toHaveLength(1);
+    expect(queryOf(f.calls[0].url).get("updatedSince")).toBe("2026-11-21T00:00:00Z");
+    expect(f.calls[0].url).toContain("updatedSince=2026-11-21T00:00:00Z");
+    expect(r.ok && r.data.map((p) => p.id)).toEqual([900101, 900104, 900113, 900114]);
+    expect(r.ok && r.data.find((p) => p.id === 900113)?.birthDate).toBeUndefined();
+  });
+
+  test("pages with limit/offset until a short page", async () => {
+    const page = (n: number) => ({
+      people: Array.from({ length: n }, (_, i) => ({ id: 910000 + i, fullName: `Pager ${i}` })),
+    });
+    const f = fakeFetch((c) => {
+      const offset = Number(queryOf(c.url).get("offset"));
+      return json(offset === 0 || offset === PEOPLE_CHANGES_PAGE_SIZE ? page(PEOPLE_CHANGES_PAGE_SIZE) : page(3));
+    });
+    const r = await getPeopleChanges("2026-11-21", { fetch: f.impl });
+    expect(f.calls.map((c) => queryOf(c.url).get("offset"))).toEqual(["0", "500", "1000"]);
+    expect(queryOf(f.calls[0].url).get("limit")).toBe(String(PEOPLE_CHANGES_PAGE_SIZE));
+    expect(r.ok && r.data).toHaveLength(2 * PEOPLE_CHANGES_PAGE_SIZE + 3);
+  });
+
+  test("a page that fails fails the whole read (a half list must not move a cursor)", async () => {
+    const f = fakeFetch((c) =>
+      queryOf(c.url).get("offset") === "0"
+        ? json({ people: Array.from({ length: PEOPLE_CHANGES_PAGE_SIZE }, (_, i) => ({ id: 920000 + i })) })
+        : json({}, 500),
+    );
+    const r = await getPeopleChanges("2026-11-21", { fetch: f.impl, ...noWait });
+    expect(r.ok).toBe(false);
+  });
+
+  test("a response that ignores offset cannot page for ever", async () => {
+    const f = fakeFetch(() =>
+      json({ people: Array.from({ length: PEOPLE_CHANGES_PAGE_SIZE }, (_, i) => ({ id: 930000 + i })) }),
+    );
+    const r = await getPeopleChanges("2026-11-21", { fetch: f.impl });
+    expect(r.ok).toBe(false);
+    expect(f.calls).toHaveLength(MAX_PEOPLE_CHANGES_PAGES);
+  });
+});
+
+describe("getPeople", () => {
+  test("splits ids into chunks of at most 500 and joins the answers", async () => {
+    const ids = Array.from({ length: 1001 }, (_, i) => 940000 + i);
+    const f = fakeFetch((c) => {
+      const asked = (queryOf(c.url).get("personIds") ?? "").split(",").map(Number);
+      return json({ people: asked.map((id) => ({ id, fullName: `P${id}` })) });
+    });
+    const r = await getPeople(ids, { fetch: f.impl });
+    expect(f.calls).toHaveLength(3);
+    for (const c of f.calls) {
+      expect((queryOf(c.url).get("personIds") ?? "").split(",").length).toBeLessThanOrEqual(MAX_PEOPLE_IDS_PER_CALL);
+    }
+    expect(r.ok && r.data).toHaveLength(1001);
+  });
+
+  test("parses the fixture; an unknown id is simply absent; no ids is no call", async () => {
+    const f = fakeFetch(() => json(people));
+    const r = await getPeople([900101, 900104, 900113, 1], { fetch: f.impl });
+    expect(r.ok && r.data.map((p) => p.id)).toEqual([900101, 900104, 900113]);
+    expect(r.ok && r.data[1]).toEqual({ id: 900104, fullName: "Dorie Ashgrove", birthDate: "2002-02-28" });
+    const none = fakeFetch(() => json(people));
+    expect(await getPeople([], { fetch: none.impl })).toEqual({ ok: true, data: [] });
+    expect(none.calls).toHaveLength(0);
+  });
+
+  test("one failed chunk fails the whole read", async () => {
+    const f = fakeFetch((_c, n) => (n === 1 ? json(people) : json({}, 400)));
+    const r = await getPeople(Array.from({ length: 600 }, (_, i) => 950000 + i), { fetch: f.impl, ...noWait });
+    expect(r.ok).toBe(false);
+  });
+});
