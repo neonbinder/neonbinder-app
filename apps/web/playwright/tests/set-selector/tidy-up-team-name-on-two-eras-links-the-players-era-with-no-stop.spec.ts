@@ -37,7 +37,7 @@ import { usePastedChecklist } from "../../support/published-checklist";
 import { addPlayerByHand, createTeamInCareerEditor, expectPlayersLoaded, teamChip } from "../../support/players";
 import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import {
-  expectCardsLeft,
+  expectWalkProgress,
   finishTidyWalk,
   pinkTile,
   saveAndNext,
@@ -117,7 +117,7 @@ test(
     expect(opened, `the unknown printed name ${NOT_A_TEAM} opens the walk`).toBe(true);
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 0, 1);
     await expect(tidyCardHeader(page, `#1 · ${PLAYER}`)).toBeVisible();
 
     // ── STEP 1: the Team tile shows the player's era as the card's team ──

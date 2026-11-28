@@ -395,7 +395,7 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
 - `support/theme.ts`: `expectLook`, `expectPageLook` (a light or dark page, proven by painted colour; theme specs), `paintsLook`, `pageHasBanner` (what `expectAccessible` uses to prove each mode; see "Accessibility checks").
 - `support/tidy-walk.ts`: the per-card Tidy Up walk (NEO-645). Open and read
   it: `tidyWalk`, `tidyUpName`, `expectTidyWalkOpen`, `expectCardSettled`,
-  `expectCardsLeft`, `needsYouPill`, `openTidyWalk`, `settleWalkAfterCommit`
+  `expectWalkProgress`, `needsYouPill`, `openTidyWalk`, `settleWalkAfterCommit`
   (after "Saved N cards.": did the walk open? `opens: true` awaits it when the
   spec knows; the live career gaps answer after the line, NEO-656), `tidyTile`, `pinkTile`,
   `mustFixLine`, `tidyCardHeader`, `EDIT` (an answered row's `Edit <name>`
@@ -582,8 +582,13 @@ Idioms:
   to the player. Nothing records that a card was seen (NEO-656): pink and
   blue are read live from the data, so a blue card stays blue until fixed.
   The position is in the URL (`?tidy=<card>|done`), so the browser's Back
-  walks back through the cards; the header's progress bar reads "N cards
-  left" (`expectCardsLeft`). The end screen counts the walked cards by their
+  walks back through the cards; the header's progress bar is the only
+  progress shown (no count, NEO-681): its `aria-valuenow` is the rounded
+  percent of the cards moved past this sitting over those plus the flagged
+  cards still ahead, spanning every row in a Tidy Up All run, and it can go
+  down when the plan grows (`expectWalkProgress(page, done, planned)`; at
+  `done` 0 it reads 0 whatever is planned, so prove a card leaving the walk by
+  the card that lands). The end screen counts the walked cards by their
   live level (pink "N cards skipped, not ready to list", else blue "N cards
   still to check", plus the tally; `expectTidyEndScreen`) and has "Done
   (Esc)". A fetch writes its set,

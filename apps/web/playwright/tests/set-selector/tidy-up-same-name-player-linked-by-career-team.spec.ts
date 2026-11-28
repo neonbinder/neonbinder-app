@@ -30,7 +30,7 @@ import { usePastedChecklist } from "../../support/published-checklist";
 import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import { escapeRe } from "../../support/cards";
 import {
-  expectCardsLeft,
+  expectWalkProgress,
   needsYouPill,
   pinkTile,
   saveForLater,
@@ -148,9 +148,9 @@ test(
     await expect(walk.getByText(`#2 · ${OTHER}`, { exact: true })).toBeVisible();
     await expect(tidyTile(page, "Player").getByRole("group", { name: `Player ${OTHER}`, exact: true })).toBeVisible();
     await expect(pinkTile(page, "Player")).toHaveCount(1);
-    // Negative, read against it: one card is left (#2), so #1 is not in the walk at all, and
+    // Negative, read against it: #2 is the card on screen, #1 is not in the walk at all, and
     // nothing on screen asks which NAME it is.
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 0, 1);
     await expect(walk.getByText(new RegExp(`^#1 · `))).toHaveCount(0);
     await expect(walk.getByText(`Which ${NAME} is this?`)).toHaveCount(0);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, a shared name linked by career team" });

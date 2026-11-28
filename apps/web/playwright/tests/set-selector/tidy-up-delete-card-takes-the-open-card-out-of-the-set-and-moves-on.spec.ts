@@ -28,16 +28,16 @@
 //      as card-collectors-own-cannot-be-deleted does), so its delete is refused.
 //      It also hosts the disarm checks (Escape, blur) and the axe on the armed
 //      state. Then Skip.
-//   #2 Delete card -> Confirm delete: the walk lands on #3, "2 cards left"
-//      becomes "1 card left" (a delete never marks a card passed, so only the
-//      card leaving the order can drop the count from #2's 2 to #3's 1).
+//   #2 Delete card -> Confirm delete: the walk lands on #3 and its bar goes from
+//      one card of three to one of two (NEO-681: a delete never marks a card
+//      passed, so only the card leaving the plan can turn 1 of 3 into 1 of 2).
 //   Browser Back -> #1; Forward -> #3; footer Back -> #1; Skip -> #3 (never #2);
 //   Skip -> end screen ("0 cards fixed, 2 skipped"), no Delete card on it.
 //
 // R2 - every move is proved by the card that lands (its header line and the
 // address); every negative (`toHaveCount(0)`, the walk still visible) sits beside
 // a positive. The refusal is proved by the alert AND by #1 still on screen with
-// the count unmoved; the delete by "1 card left", the sr-only line, the pill and
+// the bar unmoved; the delete by the bar at one card of two, the sr-only line, the pill and
 // the checklist row gone.
 //
 // Locators (GUIDE "Locators: names, substrings and scope"): the checklist rows
@@ -59,7 +59,7 @@ import { drillToCustom, setBuilderReady } from "../../support/set-builder";
 import { addCardViaForm, editCardButton, escapeRe } from "../../support/cards";
 import { collectorCascade, confirmRemoved } from "../../support/collection";
 import {
-  expectCardsLeft,
+  expectWalkProgress,
   expectTidyEndScreen,
   needsYouPill,
   openTidyWalk,
@@ -135,7 +135,7 @@ test(
     await expect(needsYouPill(page)).toHaveText("3 need you, 3 to fix");
     await openTidyWalk(page, { title });
     await expect(tidyCardHeader(page, header(cardA))).toBeVisible();
-    await expectCardsLeft(page, 3);
+    await expectWalkProgress(page, 0, 3);
     const idA = tidyParam();
     expect(idA, "the walk's position is in the address").not.toBe("");
 
@@ -177,15 +177,15 @@ test(
     await expect(confirmDelete).toHaveCount(0);
     await expect(tidyCardHeader(page, header(cardA))).toBeVisible();
     await expect(page).toHaveURL(tidyAt(idA));
-    await expectCardsLeft(page, 3);
+    await expectWalkProgress(page, 0, 3);
     // axe on the walk with the refusal said (the alert is the new state on screen).
     await expectAccessible(page, { within: walk, label: "Tidy Up walk with a collector's card refused" });
     await expect(refused).toHaveText(refusal);
 
-    // ── Skip #1; on #2, Delete card -> Confirm delete lands on #3 and the count drops ──
+    // ── Skip #1; on #2, Delete card -> Confirm delete lands on #3 and the plan drops a card ──
     await skipCard(page);
     await expect(tidyCardHeader(page, header(cardB))).toBeVisible();
-    await expectCardsLeft(page, 2);
+    await expectWalkProgress(page, 1, 3);
     // A new card starts unarmed, with no refusal said about the one before.
     await expect(refused).toHaveCount(0);
     const idB = tidyParam();
@@ -197,7 +197,7 @@ test(
     await expect(page).not.toHaveURL(tidyAt(idB));
     await expect(page).not.toHaveURL(tidyAt(idA));
     const idC = tidyParam();
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 1, 2);
     await expect(walk.getByRole("status").filter({ hasText: /^Card #2 deleted\.$/ })).toHaveCount(1);
     // The card that arrives is unarmed.
     await expect(deleteCard).toBeVisible();

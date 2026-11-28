@@ -31,7 +31,7 @@ import { cardAttentionMark, editCardButton } from "../../support/cards";
 import { CHECKLISTS, savedLine, settleChecklistFetch, usePublishersChecklist } from "../../support/published-checklist";
 import {
   expectCardSettled,
-  expectCardsLeft,
+  expectWalkProgress,
   openTidyWalk,
   saveForLater,
   settleWalkAfterCommit,
@@ -150,7 +150,7 @@ async function cardTitlesWithOnlyBscAttached(page: Page, env: Parameters<typeof 
     "every title left something out, so the walk opened",
   ).toBe(true);
   await expect(tidyWalk(page)).toHaveAccessibleName(tidyUpName({ year: "1996", set: "Score", variant: LONG_INSERT }));
-  await expectCardsLeft(page, SERIES_1_CARDS);
+  await expectWalkProgress(page, 0, SERIES_1_CARDS);
   await expectAccessible(page, { within: tidyWalk(page), label: "Tidy Up walk, every title left something out (SportLots paused)" });
 
   // ── P3. The Listing title tile, card by card, BEFORE any set-name change ──

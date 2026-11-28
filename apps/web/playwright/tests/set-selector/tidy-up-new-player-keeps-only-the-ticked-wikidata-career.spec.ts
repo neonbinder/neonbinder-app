@@ -38,7 +38,7 @@ import { drillToCustom, escapeRe, setBuilderReady, syncChecklistButton } from ".
 import {
   createPlayerOnOpenRow,
   expectCardSettled,
-  expectCardsLeft,
+  expectWalkProgress,
   expectTidyEndScreen,
   finishTidyWalk,
   needsYouPill,
@@ -99,7 +99,7 @@ test(
     expect(opened, "two names to answer, so the walk opened").toBe(true);
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
-    await expectCardsLeft(page, 2);
+    await expectWalkProgress(page, 0, 2);
 
     const header = (n: string, who: string) => walk.getByText(`#${n} · ${who}`, { exact: true });
     const career = tidyTile(page, "Career");
@@ -149,7 +149,7 @@ test(
     // Skip writes nothing: the gap stays.
     await skipCard(page);
     await expect(header("2", HONDA)).toBeVisible();
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 1, 2);
     // The browser's Back walks back to #1, still blue (Skip wrote no stint); Forward returns.
     await page.goBack();
     await expect(header("1", WALKER)).toBeVisible();

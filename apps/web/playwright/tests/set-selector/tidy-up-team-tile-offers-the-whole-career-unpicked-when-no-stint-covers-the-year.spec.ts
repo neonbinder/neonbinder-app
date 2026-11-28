@@ -63,7 +63,7 @@ import { drillToCustom, setBuilderReady } from "../../support/set-builder";
 import { addCardViaForm, confirmDeleteCardButton, deleteCardButton, editCardButton } from "../../support/cards";
 import { expectDrawerTeams } from "../../support/also-pictured";
 import {
-  expectCardsLeft,
+  expectWalkProgress,
   mustFixLine,
   needsYouPill,
   openTidyWalk,
@@ -158,7 +158,7 @@ test(
     await openTidyWalk(page, { title: tidyUpName({ year: "2024", set }) });
     // The header names the LINKED player (not the card name), so the link is on the card.
     await expect(tidyCardHeader(page, `#${NUMBER} · ${PLAYER}`)).toBeVisible();
-    await expectCardsLeft(page, 2);
+    await expectWalkProgress(page, 0, 2);
     await expect(team).toHaveAccessibleDescription("To fix");
 
     // ── STEP 3: THE CLAIM: the whole career offered, NOTHING picked, Save & next held ──
@@ -185,7 +185,7 @@ test(
 
     // ── STEP 6 (POSITIVE CONTROL): the one-team legend IS preselected; a click saves it ──
     await expect(tidyCardHeader(page, `#${LEGEND.number} · ${LEGEND.player}`)).toBeVisible();
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 1, 2);
     const suggested = team.getByRole("list", { name: "Suggested from career history.", exact: true });
     const legendChip = suggested.getByRole("button", { name: `${LEGEND.team}, suggested · ${LEGEND.player} played here`, exact: true });
     await expect(legendChip, "a one-team legend in the set's league is preselected").toBeVisible();
@@ -199,7 +199,7 @@ test(
     await expect(careerCheck, "no Career check on the legend's card for Save & next to write").toHaveCount(0);
     await saveAndNext(page);
     await expect(walk.getByText("All tidy. Nothing on this checklist needs you.")).toBeVisible();
-    await expectCardsLeft(page, 0);
+    await expectWalkProgress(page, 2, 2);
 
     // Back: the browser's Back steps to the last card, which shows the team it saved and asks nothing.
     await page.goBack();

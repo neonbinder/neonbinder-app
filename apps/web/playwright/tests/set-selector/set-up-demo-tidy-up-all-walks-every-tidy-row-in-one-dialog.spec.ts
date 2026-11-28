@@ -13,8 +13,12 @@
 // with no team) and Chrome Prospect Autographs (4 autographs with no format) end on Tidy Up; no
 // other row has a card to tidy.
 //
-// R2: the run is proved by the dialog's own name (each row's title), the walk's "N cards left",
-// the card on screen, and the address; Esc by the dialog gone, the address clean and focus back on
+// R2: the run is proved by the dialog's own name (each row's title), the walk's bar, which spans
+// the whole run (NEO-681, Jason 2026-11-28: "it should include all cards that need to be tidy'd
+// up"): every tidy row's cards are planned from the start and each Skip moves it one card on, row
+// switch included (6 + 4 = 10 cards: 0%, 10%, ... 60% on row 2's first card), the card on screen,
+// and the address. Back across the row switch moves no card back, as Back within a row moves
+// none, so the bar holds at 6 of 10; Esc by the dialog gone, the address clean and focus back on
 // the button; the end by the dialog gone with nothing after it. Skip writes nothing, so both rows
 // stay tidy and the button stays.
 //
@@ -22,7 +26,7 @@
 // from the same fixture. Re-runnable.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
-  expectCardsLeft,
+  expectWalkProgress,
   skipCard,
   tidyCardIdentity,
   tidyFooterButton,
@@ -35,6 +39,8 @@ const BASE_TITLE = /^Tidy up 2026 .*Bowman Chrome$/;
 const AUTOS_TITLE = /^Tidy up 2026 .*Bowman Chrome.* Chrome Prospect Autographs$/;
 const BASE_CARDS = 6;
 const AUTOS_CARDS = 4;
+/** Every card the run walks, both rows (the bar's denominator from the first card on). */
+const RUN_CARDS = BASE_CARDS + AUTOS_CARDS;
 
 test(
   "Set Up wizard (demo) — Tidy Up All walks every tidy row's cards in one dialog, Esc ends the run, Back crosses rows (NEO-681)",
@@ -71,7 +77,7 @@ test(
     await expect(walk).toHaveAccessibleName(BASE_TITLE);
     await expect(page).toHaveURL(/[?&]tidyAll=1(&|$)/);
     await expect(page).toHaveURL(/[?&]row=base(&|$)/);
-    await expectCardsLeft(page, BASE_CARDS);
+    await expectWalkProgress(page, 0, RUN_CARDS);
     await page.keyboard.press("Escape");
     await expect(walk).toHaveCount(0);
     await expect(page).not.toHaveURL(/[?&](tidyAll|tidy)=/);
@@ -81,11 +87,14 @@ test(
     await all.click();
     await expect(walk).toHaveAccessibleName(BASE_TITLE);
     await expect(page).toHaveURL(/[?&]tidyAll=1(&|$)/);
-    await expectCardsLeft(page, BASE_CARDS);
+    await expectWalkProgress(page, 0, RUN_CARDS);
     // No axe pass inside the walk here: the demo page has no app banner, so with the walk open the
     // only banner is the dialog's own header and `expectAccessible` cannot read the page's mode. The
     // walk is production's TidyUpWalk, checked by axe in the signed-in Tidy Up specs.
-    for (let i = 1; i < BASE_CARDS; i++) await skipCard(page);
+    for (let i = 1; i < BASE_CARDS; i++) {
+      await skipCard(page);
+      await expectWalkProgress(page, i, RUN_CARDS);
+    }
     // Base's last card: remember it, then Skip moves the SAME dialog on to the next tidy row.
     const lastBase = await tidyCardIdentity(page).allTextContents();
     expect(lastBase.length, "Base's last card is on screen").toBeGreaterThan(0);
@@ -96,7 +105,8 @@ test(
     await expect(walk).toHaveCount(1);
     await expect(page).toHaveURL(/[?&]tidyAll=1(&|$)/);
     await expect(page).toHaveURL(/[?&]row=autos(&|$)/);
-    await expectCardsLeft(page, AUTOS_CARDS);
+    // The bar did not reset: Base's six cards are done, of the run's ten.
+    await expectWalkProgress(page, BASE_CARDS, RUN_CARDS);
     await expect(walk.getByRole("img", { name: /^Card #CPA-/ })).toBeVisible();
 
     // ── Back from row 2's first card lands on row 1's last card ──
@@ -105,12 +115,17 @@ test(
     await expect(page).toHaveURL(/[?&]tidyAll=1(&|$)/);
     await expect(page).toHaveURL(/[?&]row=base(&|$)/);
     await expect(tidyCardIdentity(page)).toHaveText(lastBase);
+    // Back moves no card back (as within a row): still Base's six of the run's ten, never counted twice.
+    await expectWalkProgress(page, BASE_CARDS, RUN_CARDS);
 
     // ── On again, through row 2 to its end: nothing tidy follows, so the run closes ──
     await tidyFooterButton(page, "skip", { usable: true }).click();
     await expect(walk).toHaveAccessibleName(AUTOS_TITLE);
-    await expectCardsLeft(page, AUTOS_CARDS);
-    for (let i = 1; i < AUTOS_CARDS; i++) await skipCard(page);
+    await expectWalkProgress(page, BASE_CARDS, RUN_CARDS);
+    for (let i = 1; i < AUTOS_CARDS; i++) {
+      await skipCard(page);
+      await expectWalkProgress(page, BASE_CARDS + i, RUN_CARDS);
+    }
     await expect(walk.getByRole("img", { name: /^Card #CPA-/ })).toBeVisible();
     await tidyFooterButton(page, "skip", { usable: true }).click();
     await expect(walk).toHaveCount(0);

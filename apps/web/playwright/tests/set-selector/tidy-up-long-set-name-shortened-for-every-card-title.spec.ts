@@ -94,7 +94,7 @@ import {
 } from "../../support/set-builder";
 import {
   answerPinkTeamTiles,
-  expectCardsLeft,
+  expectWalkProgress,
   expectTidyEndScreen,
   finishTidyWalk,
   mustFixLine,
@@ -220,7 +220,7 @@ test(
     // The insert (not Base): its own name, no variant type word.
     await openTidyWalk(page, { title: tidyUpName({ year, set: SET, variant: HOST }) });
     await expectWalkNamed(page, tidyUpName({ year, set: SET, variant: HOST }));
-    await expectCardsLeft(page, 3);
+    await expectWalkProgress(page, 0, 3);
     const walk = tidyWalk(page);
     const titleTile = tidyTile(page, "Listing title");
     // The purple note of a title that fits only on the shortened set name, and

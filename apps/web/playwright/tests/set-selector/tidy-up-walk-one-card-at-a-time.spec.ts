@@ -1,7 +1,10 @@
 // R1 - ONE feature (NEO-645): Tidy Up walks a checklist ONE CARD AT A TIME.
 // Each card shows its header ("#<n> · <name>") and no tally under it (a pink
 // card's "to fix" count is the footer's status line, NEO-645 C2; a blue tile says
-// "To check" itself), and the header says how many cards are left. The footer moves:
+// "To check" itself), and the header's green bar says how far the walk has got,
+// with no count beside it (NEO-681, Jason 2026-11-28: "lets just have the green
+// bar"; `expectWalkProgress`: cards moved past over those plus the flagged cards
+// still ahead). The footer moves:
 //   * Save & next (Enter) is held while anything on the card is pink, and the
 //     status line says why ("1 to fix before this card can save. ...");
 //   * Save for later (Esc) closes the walk and writes nothing;
@@ -12,7 +15,7 @@
 //     is "still to check" whether it was Skipped or Saved & next'd (nothing
 //     records a card as seen), and its button names what it reviews ("Review
 //     the skipped card" while one is pink). It reopens the cards still flagged
-//     from the first of them ("N cards left" again), and the browser's Back
+//     from the first of them (the bar drops back to the cards not reopened), and the browser's Back
 //     returns to the end screen with its verdict, tally and button unchanged.
 // The position is the address (`?tidy=<card>`): a pasted link opens that card,
 // and an id that is none of this checklist's cards opens the first card.
@@ -72,7 +75,7 @@ import { drillToCustom, setBuilderReady } from "../../support/set-builder";
 import { addCardViaForm, createTeamInCardForm, escapeRe } from "../../support/cards";
 import {
   expectCardSettled,
-  expectCardsLeft,
+  expectWalkProgress,
   expectTidyEndScreen,
   mustFixLine,
   needsYouPill,
@@ -147,10 +150,12 @@ test(
     await expect(blueBadge(cardC.number)).toBeVisible();
     await expect(needsYouPill(page)).toHaveText("3 need you, 2 to fix");
 
-    // ── #1, pink: the header, the count, Save & next held, and the footer's line says why ──
+    // ── #1, pink: the header, the bar, Save & next held, and the footer's line says why ──
     await openTidyWalk(page, { title });
     await expect(tidyCardHeader(page, header(cardA))).toBeVisible();
-    await expectCardsLeft(page, 3);
+    await expectWalkProgress(page, 0, 3);
+    // NEO-681: the bar alone says how far the walk has got; no "N cards left" anywhere in the dialog.
+    await expect(walk.getByText(/cards? left/i), "the walk shows no cards-left count").toHaveCount(0);
     await expect(tidyTile(page, "Team")).toHaveAccessibleDescription("To fix");
     await expect(tidyFooterButton(page, "saveAndNext")).toBeDisabled();
     await expect(mustFixLine(page)).toHaveText(
@@ -170,7 +175,7 @@ test(
     await expect(page).toHaveURL(new RegExp(`[?&]tidy=${escapeRe(idA)}(&|$)`));
     await skipCard(page);
     await expect(tidyCardHeader(page, header(cardB))).toBeVisible();
-    await expectCardsLeft(page, 2);
+    await expectWalkProgress(page, 1, 3);
     await expect(tidyFooterButton(page, "back", { usable: true })).toBeVisible();
     await expect(firstPinkControl, "Skip landed on a pink card: focus on its first pink control").toBeFocused();
     const idB = tidyParam(page);
@@ -187,7 +192,7 @@ test(
     // The pill starts a new sitting: the skipped #1 is offered again.
     await openTidyWalk(page, { title });
     await expect(tidyCardHeader(page, header(cardA))).toBeVisible();
-    await expectCardsLeft(page, 3);
+    await expectWalkProgress(page, 0, 3);
     await page.keyboard.press("Escape");
     await expect(walk).toBeHidden();
     await expect(needsYouPill(page)).toHaveText("3 need you, 2 to fix");
@@ -234,7 +239,7 @@ test(
     await expect(saveAndNextButton, "a card with nothing pink opens with focus on Save & next").toBeFocused();
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
     await expect(mustFixLine(page)).toHaveCount(0);
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 2, 3);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk on a card to check" });
 
     // ── Back: the browser's Back, then the footer's ──
@@ -260,7 +265,7 @@ test(
     const review = walk.getByRole("button", { name: "Review the skipped card", exact: true });
     await expect(review).toBeVisible();
     await expect(walk.getByRole("button", { name: /^(Review the [0-9]+ skipped|Check the )/ })).toHaveCount(0);
-    await expectCardsLeft(page, 0);
+    await expectWalkProgress(page, 3, 3);
     const endUrl = page.url();
     await expectAccessible(page, { within: walk, label: "Tidy Up walk end screen with a skipped card and one still to check" });
 
@@ -270,7 +275,7 @@ test(
     await expect(tidyCardHeader(page, header(cardA))).toBeVisible();
     await expectCardSettled(page);
     await expect(page).toHaveURL(new RegExp(`[?&]tidy=${escapeRe(idA)}(&|$)`));
-    await expectCardsLeft(page, 2);
+    await expectWalkProgress(page, 1, 3);
     await expect(review).toHaveCount(0);
 
     // The browser's Back returns to the end screen, the verdict, tally and button as they were.
@@ -279,22 +284,22 @@ test(
     await expectTidyEndScreen(page, { fixed: 1, skipped: 1, stillToCheck: 1 });
     await expect(review).toBeVisible();
     await expect(tidyCardHeader(page, header(cardA))).toHaveCount(0);
-    await expectCardsLeft(page, 0);
+    await expectWalkProgress(page, 3, 3);
 
     // Review again, skip #1 a last time, and SKIP the blue #3 this time.
     await review.click();
     await expect(tidyCardHeader(page, header(cardA))).toBeVisible();
-    await expectCardsLeft(page, 2);
+    await expectWalkProgress(page, 1, 3);
     await skipCard(page);
     await expect(tidyCardHeader(page, header(cardC))).toBeVisible();
     await expect(tidyTile(page, "Listing title"), "#3 is still blue after Save & next").toHaveAccessibleDescription("To check");
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 2, 3);
 
     // ── Skip on the blue card ends the same as Save & next did: the data decides ──
     await skipCard(page);
     await expectTidyEndScreen(page, { fixed: 1, skipped: 1, stillToCheck: 1 });
     await expect(review).toBeVisible();
-    await expectCardsLeft(page, 0);
+    await expectWalkProgress(page, 3, 3);
     await page.keyboard.press("Escape");
     await expect(walk).toBeHidden();
     await expect(page).not.toHaveURL(/[?&]tidy=/);

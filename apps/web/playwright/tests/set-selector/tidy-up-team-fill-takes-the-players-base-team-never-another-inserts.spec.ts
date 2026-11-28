@@ -45,7 +45,7 @@ import {
 import { usePastedChecklist } from "../../support/published-checklist";
 import { drillToCustom, escapeRe, selectOrCreate, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import {
-  expectCardsLeft,
+  expectWalkProgress,
   expectTidyEndScreen,
   finishTidyWalk,
   mustFixLine,
@@ -146,7 +146,7 @@ test(
 
     // ── #1 was filled from her Base card, so it is no stop: the walk holds #2 alone ──
     await expect(walk.getByText(`#2 · ${BOB}`, { exact: true })).toBeVisible();
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 0, 1);
     await expect(walk.getByText(/^#1 · /), "Ann's filled card is not in the walk").toHaveCount(0);
 
     // ── #2: the other insert's team is not evidence, the career is a tie, so the tile asks ──

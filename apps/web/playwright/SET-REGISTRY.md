@@ -1497,7 +1497,8 @@ for later.`, footer `Next (Enter)`) before the Save step (`Ready to save`,
 team for any of the 25, so every card is on the teams step (the same 25 the
 old attention count climbed to). The step prints no count, and since NEO-467
 neither does the header: its progress bar (`Wizard progress`) names the step
-in its value text.
+in its value text. (The Tidy Up walk that replaced this review, NEO-645,
+shows its bar alone, with no count and no value text, NEO-681.)
 
 - **STEP 5** uploads `1995-hockey-roanoke-express-echl-base-one-live` (24 of the 25 cards; Chris Pollack's row is left out) before the sync, so BSC is asked about his card only (`Teams from your checklist: 24 of 25 cards.`), and asserts the sitting opens with nothing decided (a name step, no
 `Decided (N)` history; NEO-467) and no step count anywhere. STEP 6 creates Chris Pollack (a recorded Hockey no-match the catalogue does not hold) and skips every other person. STEP 10 uploads the same file again; its final banner is exactly `Saved 25 cards. Teams from your checklist: 24 of 25 cards.`

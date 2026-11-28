@@ -6,7 +6,7 @@
 // yet) or blue "is worth a check" (a stop that never blocks), and the three
 // places that count those cards agree, card for card: the header's "N need you, M to fix"
 // pill, the checklist search's "attention" keyword, and the Tidy Up walk the
-// pill opens ("N cards left"). Pink and blue read the card's live data
+// pill opens (the cards it walks to its end screen). Pink and blue read the card's live data
 // (NEO-656 J5): a card whose last stop is fixed loses its mark and leaves every
 // count at once, and a career gap computed live (B22) marks a card blue.
 //
@@ -39,11 +39,14 @@
 // (colour is never the only carrier, and the name is the perceivable handle).
 //
 // R2 - each count is an exact full-string read: the pill's name IS its count,
-// the search's "N of 4 cards" line, and the walk's "N cards left"; each list of
+// the search's "N of 4 cards" line, and the walk's own count of the cards it
+// walks: the bar (NEO-681, no "N cards left" any more) at one and two of three as
+// Skip moves on, then the end screen's tally of exactly three cards; each list of
 // rows is matched by number; each badge's name is matched whole, so a card
 // carrying a second reason (or none) fails by name. The walk opening on #701
-// proves its first card is a flagged one; it is closed with Save for later
-// (Esc) and the counts hold. Searching is client-side and writes nothing.
+// proves its first card is a flagged one. Skip writes nothing, so after Save for
+// later (Esc) on one sitting and Done on the other the counts hold. Searching is
+// client-side and writes nothing.
 //
 // R3 - the walk's moves are `tidy-up-walk-one-card-at-a-time`'s; the search
 // control itself is checklist-search-narrows-and-clears'. This spec also keeps
@@ -61,9 +64,12 @@ import { setBuilderReady, drillToCustom } from "../../support/set-builder";
 import { addCardViaForm, createTeamInCardForm, editCardButton, escapeRe } from "../../support/cards";
 import { recordedNoMatchPlayer } from "../../support/recorded-names";
 import {
-  expectCardsLeft,
+  expectTidyEndScreen,
+  expectWalkProgress,
+  finishTidyWalk,
   needsYouPill,
   openTidyWalk,
+  skipCard,
   tidyCardHeader,
   tidyUpName,
   tidyWalk,
@@ -215,13 +221,27 @@ test(
     await expect(search).toHaveValue("");
     await expect(rows).toHaveCount(4);
 
-    // The pill opens the walk on the same cards: three left, the first flagged one first.
+    // The pill opens the walk on the same cards, the first flagged one first.
     await openTidyWalk(page, { title: tidyUpName({ year: "2024", set }) });
-    await expectCardsLeft(page, 3);
+    await expectWalkProgress(page, 0, 3);
     await expect(tidyCardHeader(page, `#${n701} · AttnAlpha${token}`)).toBeVisible();
     // Save for later (Esc) writes nothing: the counts hold.
     await page.keyboard.press("Escape");
     await expect(tidyWalk(page)).toBeHidden();
+    await expect(needsYouPill(page)).toHaveText("3 need you, 1 to fix");
+
+    // The walk counts the same three cards: Skip (no write) moves one card of three at a time,
+    // and the end screen tallies exactly three, the pink #701 skipped and the blue two to check.
+    await openTidyWalk(page, { title: tidyUpName({ year: "2024", set }) });
+    await expect(tidyCardHeader(page, `#${n701} · AttnAlpha${token}`)).toBeVisible();
+    await skipCard(page);
+    await expectWalkProgress(page, 1, 3);
+    await skipCard(page);
+    await expectWalkProgress(page, 2, 3);
+    await skipCard(page);
+    await expectTidyEndScreen(page, { fixed: 0, skipped: 1, stillToCheck: 2 });
+    await expectWalkProgress(page, 3, 3);
+    await finishTidyWalk(page);
     await expect(needsYouPill(page)).toHaveText("3 need you, 1 to fix");
     await expect(pink(n701)).toBeVisible();
     await expect(careerBlue(n703)).toBeVisible();

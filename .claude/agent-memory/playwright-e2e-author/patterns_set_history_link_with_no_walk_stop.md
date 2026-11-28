@@ -17,7 +17,7 @@ the "why" in one spec:
 
 - **Two cards, one rule.**
   - Card A's player has a stint that covers A's linked team by the set year. A makes no walk card:
-    `expectCardsLeft(n)` plus `walk.getByText(/^#A · /)` toHaveCount(0). Read A's link back in the
+    `expectCardsLeft (removed NEO-681: use expectWalkProgress, see patterns_tidy_walk_bar_percent_no_count)(n)` plus `walk.getByText(/^#A · /)` toHaveCount(0). Read A's link back in the
     card drawer.
   - Card B's linked team is NOT in that player's career. B is in the walk for the blue career gap
     alone (Career tile description /To check/, `No <team> in the career by <year>.`). B's Team tile

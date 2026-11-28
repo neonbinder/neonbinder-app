@@ -92,7 +92,7 @@ import {
 import {
   createPlayerOnOpenRow,
   expectCardSettled,
-  expectCardsLeft,
+  expectWalkProgress,
   finishTidyWalk,
   needsYouPill,
   openTidyWalk,
@@ -379,7 +379,7 @@ test(
     const needing = Number(((await pill.textContent()) ?? "").match(/^[0-9]+/)?.[0]);
     expect(needing, "every card prints a name nobody has answered yet").toBeGreaterThanOrEqual(FETCHED - 2);
     expect(needing).toBeLessThanOrEqual(FETCHED);
-    await expectCardsLeft(page, needing);
+    await expectWalkProgress(page, 0, needing);
     await expectAccessible(page, { within: tidyWalk(page), label: "Tidy Up walk, the first card after the commit" });
 
     // ── STEP 6: LIVE_PLAYER's card: create him, rule the printed team out, stage his career ──
@@ -571,7 +571,7 @@ test(
     // The hand-made NB272 card has no team, so it is one more card that needs a person.
     expect(await settleWalkAfterCommit(page, resaved.first())).toBe(true);
     await expect(pill).toHaveAccessibleName(needYou(needing + 1));
-    await expectCardsLeft(page, needing + 1);
+    await expectWalkProgress(page, 0, needing+1);
 
     // ── STEP 10b: the hand-added card is asked for a name, and the name goes into its title (NEO-645) ──
     // Every card has a name. NB272 has no player and only NB's "Card #<number>" (STEP 8), so the

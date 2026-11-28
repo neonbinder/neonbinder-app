@@ -28,7 +28,7 @@ import { drillToCustom, escapeRe, setBuilderReady, syncChecklistButton } from ".
 import {
   createPlayerOnOpenRow,
   expectCardSettled,
-  expectCardsLeft,
+  expectWalkProgress,
   needsYouPill,
   pinkTile,
   saveAndNext,
@@ -65,7 +65,7 @@ test(
     expect(opened, "two cards with unanswered names, so the walk opened").toBe(true);
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
-    await expectCardsLeft(page, 2);
+    await expectWalkProgress(page, 0, 2);
     const header = (number: string, who: string) => walk.getByText(`#${number} · ${who}`, { exact: true });
 
     // ── FIXTURE, in the walk: #1's name becomes a player on file ──

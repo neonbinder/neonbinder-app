@@ -32,7 +32,7 @@ import { drillToCustom, escapeRe, setBuilderReady, syncChecklistButton } from ".
 import {
   EDIT,
   expectCardSettled,
-  expectCardsLeft,
+  expectWalkProgress,
   finishTidyWalk,
   pinkTile,
   saveAndNext,
@@ -88,7 +88,7 @@ test(
     expect(opened, "three new names to answer, so the walk opened").toBe(true);
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
-    await expectCardsLeft(page, 2);
+    await expectWalkProgress(page, 0, 2);
 
     const face = (n: string) => walk.getByRole("img", { name: new RegExp(`^Card #${n},`) });
     const playerTile = tidyTile(page, "Player");
@@ -142,7 +142,7 @@ test(
 
     // ══ #2: two NB teams on the card: no one team to prefill, so no form ══
     await expect(face("2")).toBeVisible();
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 1, 2);
     // Navigation lives in the URL: Back is card #1 again, its players answered; Forward returns.
     await page.goBack();
     await expect(face("1")).toBeVisible();

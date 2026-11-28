@@ -52,7 +52,7 @@ import { usePastedChecklist } from "../../support/published-checklist";
 import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import { escapeRe } from "../../support/cards";
 import {
-  expectCardsLeft,
+  expectWalkProgress,
   needsYouPill,
   openTidyWalk,
   pinkTile,
@@ -136,7 +136,7 @@ test(
     const opened = await settleWalkAfterCommit(page, page.getByText(/Saved 3 cards\./).first(), { opens: true });
     expect(opened, "two namesakes and no career: every card waits on its player").toBe(true);
     await expect(tidyWalk(page)).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
-    await expectCardsLeft(page, 3);
+    await expectWalkProgress(page, 0, 3);
     // The team on each card is linked (only the player is asked), so the card's team can settle it later.
     await expect(pinkTile(page, "Player")).toHaveCount(1);
     await expect(pinkTile(page, "Team")).toHaveCount(0);
@@ -169,7 +169,7 @@ test(
     // ── STEP 2: the walk holds #2 (then #3), still asking which NAME it is ──
     await openTidyWalk(page, { title: tidyUpName({ year: YEAR, set: SET }) });
     const walk = tidyWalk(page);
-    await expectCardsLeft(page, 2);
+    await expectWalkProgress(page, 0, 2);
     await expect(walk.getByRole("img", { name: new RegExp(`^Card #2, `) })).toBeVisible();
     await expect(tidyTile(page, "Player").getByRole("group", { name: `Player ${NAME}`, exact: true })).toBeVisible();
     await expect(pinkTile(page, "Player")).toHaveCount(1);
@@ -216,7 +216,7 @@ test(
 
     // ── STEP 5: #2's tie suggests nobody; opening #3 links A by the card's team ──
     await openTidyWalk(page, { title: tidyUpName({ year: YEAR, set: SET }) });
-    await expectCardsLeft(page, 2);
+    await expectWalkProgress(page, 0, 2);
     const pickRow = tidyTile(page, "Player").getByRole("group", { name: `Player ${NAME}`, exact: true });
     const pickList = pickRow.getByRole("list", { name: "Players already filed under this name" });
     const question = pickRow.getByText(`Which ${NAME} is this?`, { exact: true });

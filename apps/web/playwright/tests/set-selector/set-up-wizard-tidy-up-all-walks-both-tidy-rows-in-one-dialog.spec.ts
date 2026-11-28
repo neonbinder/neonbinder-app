@@ -8,8 +8,11 @@
 // the row, `onFinished`, the focus hand-back's `switchingRef`), separate from the demo's
 // (`set-up-demo-tidy-up-all-walks-every-tidy-row-in-one-dialog`), on real built rows.
 //
-// R2: the run is proved by the dialog's own name (each row's title), the walk's "N cards left",
-// the card on screen and the address; the crossing by the second row's title in the SAME single
+// R2: the run is proved by the dialog's own name (each row's title), the walk's bar, which spans
+// the whole run (NEO-681, Jason 2026-11-28: "it should include all cards that need to be tidy'd
+// up"; 2 + 2 cards: 0%, 25%, 50% on the second row's first card, 75%; Back across the rows moves
+// no card back, as Back within a row moves none, so it holds at 50%), the card on screen and the
+// address; the crossing by the second row's title in the SAME single
 // dialog; Back by the first row's title, row and last card's number. Focus never falls to the page
 // between rows: the run's Esc is the dialog's own key handler, so an Esc pressed on the second
 // row's first card, with nothing clicked since the crossing, ends the run only if focus is inside
@@ -45,7 +48,7 @@ import {
   tidyUpRowButton,
 } from "../../support/set-up-wizard";
 import {
-  expectCardsLeft,
+  expectWalkProgress,
   skipCard,
   tidyCardIdentity,
   tidyFooterButton,
@@ -74,6 +77,8 @@ test(
         { number: "RS-2", player: `Di Sutrookie${T}` },
       ],
     };
+    /** Every card the run walks, both rows (the bar's denominator from the first card on). */
+    const RUN_CARDS = BASE.length + INSERT.cards.length;
     const BASE_TITLE = tidyUpName({ year: "2026", set: SET });
     const INSERT_TITLE = tidyUpName({ year: "2026", set: SET, variant: INSERT.name });
     const rowParam = () => new URL(page.url()).searchParams.get("row");
@@ -107,8 +112,10 @@ test(
     await expect(page).toHaveURL(/[?&]tidyAll=1(&|$)/);
     await expect(page).toHaveURL(/[?&]row=[^&]+/);
     const baseRow = rowParam();
-    await expectCardsLeft(page, BASE.length);
+    // The bar spans the run from its first card: both rows' cards are planned.
+    await expectWalkProgress(page, 0, RUN_CARDS);
     await skipCard(page);
+    await expectWalkProgress(page, 1, RUN_CARDS);
     // The Base's last card: remember it, then Skip moves the SAME dialog on to the next tidy row.
     const lastBase = await tidyCardIdentity(page).allTextContents();
     expect(lastBase.length, "the Base's last card is on screen").toBeGreaterThan(0);
@@ -121,7 +128,8 @@ test(
     await expect(page).toHaveURL(/[?&]row=[^&]+/);
     const insertRow = rowParam();
     expect(insertRow, "the run moved to another row").not.toBe(baseRow);
-    await expectCardsLeft(page, INSERT.cards.length);
+    // The bar did not reset at the row switch: the Base's cards are done, of the run's four.
+    await expectWalkProgress(page, BASE.length, RUN_CARDS);
     await expect(walk.getByRole("img", { name: /^Card #RS-/ })).toBeVisible();
     await expectAccessible(page, { within: walk, label: "Set Up wizard: Tidy Up All on the second row's first card" });
 
@@ -132,11 +140,13 @@ test(
     await expect(page).toHaveURL(/[?&]tidyAll=1(&|$)/);
     expect(rowParam(), "Back returned to the Base's row").toBe(baseRow);
     await expect(tidyCardIdentity(page)).toHaveText(lastBase);
+    // Back moves no card back (as within a row): still the Base's two of four, never counted twice.
+    await expectWalkProgress(page, BASE.length, RUN_CARDS);
 
     // ══ ESC ends the run, pressed on row 2 with nothing clicked since the crossing ══
     await tidyFooterButton(page, "skip", { usable: true }).click();
     await expect(walk).toHaveAccessibleName(INSERT_TITLE);
-    await expectCardsLeft(page, INSERT.cards.length);
+    await expectWalkProgress(page, BASE.length, RUN_CARDS);
     // The run's Esc is the dialog's own key handler: it reaches the run only from focus inside it.
     await page.keyboard.press("Escape");
     await expect(walk).toHaveCount(0);
@@ -148,12 +158,15 @@ test(
     // A new run offers the Base's two skipped cards again (a new sitting, as production opens one).
     await all.click();
     await expect(walk).toHaveAccessibleName(BASE_TITLE);
-    await expectCardsLeft(page, BASE.length);
+    // A new run, a new bar: 0, 25, 50, 75 across both rows.
+    await expectWalkProgress(page, 0, RUN_CARDS);
     await skipCard(page);
+    await expectWalkProgress(page, 1, RUN_CARDS);
     await tidyFooterButton(page, "skip", { usable: true }).click();
     await expect(walk).toHaveAccessibleName(INSERT_TITLE);
-    await expectCardsLeft(page, INSERT.cards.length);
+    await expectWalkProgress(page, 2, RUN_CARDS);
     await skipCard(page);
+    await expectWalkProgress(page, 3, RUN_CARDS);
     await expect(walk.getByRole("img", { name: /^Card #RS-/ })).toBeVisible();
     await tidyFooterButton(page, "skip", { usable: true }).click();
     await expect(walk).toHaveCount(0);

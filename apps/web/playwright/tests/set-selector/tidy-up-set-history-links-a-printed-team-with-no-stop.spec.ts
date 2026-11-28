@@ -52,7 +52,7 @@ import { addPlayerByHand, expectPlayersLoaded, PLAYERS_MATCHES, playersCounter }
 import { drillToCustom, escapeRe, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import {
   expectCardSettled,
-  expectCardsLeft,
+  expectWalkProgress,
   expectTidyEndScreen,
   finishTidyWalk,
   needsYouPill,
@@ -168,7 +168,7 @@ test(
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: "2025", set: SET, variant: INSERT }));
     // Positive: #2 alone. Negative: #1 (its team linked, covered by the stint) is never a stop.
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 0, 1);
     await expect(walk.getByText(`#2 · ${PLAYER}`, { exact: true })).toBeVisible();
     await expect(walk.getByText(/^#1 · /), "#1's linked team asks nothing, so the walk never shows it").toHaveCount(0);
     await expectCardSettled(page);

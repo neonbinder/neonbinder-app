@@ -8,7 +8,7 @@
 //
 // The operator meets it like this:
 //   1. A two-row checklist is pasted and synced (checklist-only: no Match Cards). The walk opens by
-//      itself with ONE card left, #3 ("#3 · Card #3"): its only pink tile is Card name, the footer
+//      itself with ONE card to walk, #3 ("#3 · Card #3"): its only pink tile is Card name, the footer
 //      says "1 to fix…" and Save & next is held. The pill reads "1 needs you, 1 to fix": #4, the Team
 //      Card, needs nothing. The listing title has #3 and no "Checklist"; its counter is a plain
 //      "N/80" with no "may clip in search" warning (NEO-645). Focus opens in the Card name box
@@ -41,7 +41,7 @@ import { usePastedChecklist } from "../../support/published-checklist";
 import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import {
   expectCardSettled,
-  expectCardsLeft,
+  expectWalkProgress,
   finishTidyWalk,
   mustFixLine,
   needsYouPill,
@@ -97,7 +97,7 @@ test(
     // ── STEP 1: #3 alone, its name the one thing pink; #4's stored subject asks nothing ──
     await expect(tidyCardHeader(page, "#3 · Card #3")).toBeVisible();
     await expectCardSettled(page);
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 0, 1);
     await expect(needsYouPill(page), "only #3 needs you: #4's subject is its name").toHaveAccessibleName("1 needs you, 1 to fix");
     await expect(pinkTile(page, "Card name")).toHaveCount(1);
     await expect(cardName.getByText("No player on this card. What is it? Checklist, Team Card, a stadium…", { exact: true })).toBeVisible();

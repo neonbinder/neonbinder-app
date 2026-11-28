@@ -50,7 +50,7 @@ import { usePastedChecklist } from "../../support/published-checklist";
 import { drillToCustom, escapeRe, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import {
   expectCardSettled,
-  expectCardsLeft,
+  expectWalkProgress,
   expectTidyEndScreen,
   finishTidyWalk,
   mustFixLine,
@@ -154,7 +154,7 @@ test(
     expect(opened, "#1's cut title and #2's missing team open the walk").toBe(true);
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
-    await expectCardsLeft(page, 2);
+    await expectWalkProgress(page, 0, 2);
 
     // ── CARD #1: the commit wrote the one career team; the Team tile only says so ──
     await expect(walk.getByText(`#1 · ${ONE}`, { exact: true })).toBeVisible();
@@ -178,7 +178,7 @@ test(
 
     // ── CARD #2: two teams in the window, so nothing was written and the tile asks ──
     await expect(walk.getByText(`#2 · ${TWO}`, { exact: true })).toBeVisible();
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 1, 2);
     await expect(pinkTile(page, "Team"), "no team was written, so the operator is asked").toHaveCount(1);
     await expect(team).toHaveAccessibleDescription(/To fix/);
     // The career group reads the player's live stints: both teams, the tie heading, none suggested.
