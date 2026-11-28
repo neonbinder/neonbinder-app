@@ -33,3 +33,12 @@ Row ids in the URL are the fixture ids (`row=base`, `row=autos`), `tidyAll=1`. T
 
 Plants of client wiring while the owner uses the worktree Vite: HEAD snapshot on a spare port
 ([[plant-product-breaks-in-a-head-snapshot]]); baseline green there first, plant both, restart Vite.
+
+**A team made INSIDE the walk settles the leaf too** (`TeamNameRow`/`TeamFillChips` `onCreated` ->
+`settleLeaf()`, NEO-681). Every other card waiting on that printed team name links by itself, so
+the Team tile offers no "Apply to all cards printing “X”" afterwards; the Player tile's Apply to all
+is untouched. `useSettleLeafOnRead` is paused while the walk is open, so a mid-walk red like this is
+the in-walk trigger, not the on-read one. Prove it: absence of the Team Apply button (paired with
+the club's Edit), the next card's Team tile reading the club linked, the drawer's `Remove team X`.
+Plant: drop `settleLeaf();` from `TeamNameRow`'s `onCreated` (red at the absence assert; with the
+old spec that plant STAYS GREEN, which is how to tell this cause from another).

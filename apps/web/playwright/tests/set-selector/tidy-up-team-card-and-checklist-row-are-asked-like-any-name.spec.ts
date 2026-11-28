@@ -3,7 +3,9 @@
 // name is a pink Player row offering "Not a player (checklist, team card, stadium)", with no note.
 // The operator's "Not a player" settles it on the open card, with no "Ruled out for you" note, and
 // Edit brings it back; "Apply to all cards printing" carries the answer to the other cards still
-// waiting on the name (NEO-656 B1: an answer reaches other cards only through Apply to all). A "Checklist" row (its subject is read as no
+// waiting on the name (NEO-656 B1: an answer reaches other cards only through Apply to all). A team
+// made inside the walk is the exception (NEO-681, e29a8cb8): the walk settles its leaf, so every other
+// card waiting on that team name links by itself and the Team tile has nothing left to apply. A "Checklist" row (its subject is read as no
 // person when the file is read, `parse-published-checklist.ts`) names no player but keeps
 // "Checklist" as its card name, in its header and its listing title (Jason, 2026-11-23: "A name
 // for the card should be required, even if not a player"); it gets no automatic No team: its Team
@@ -16,15 +18,16 @@
 //      Player row printed on #1 and #5 (Not a player offered, no note) beside its new team name.
 //      "Not a player" answers it, on #1 only (#5 still waits on both names: Apply to all is offered);
 //      Edit <name> brings the question back; "Not a player" again. Creating the team leaves
-//      nothing pink. Each answer has its own "Apply to all cards printing “<club>”": the Player
-//      tile's clears #5's name, the Team tile's links the club on #5 and #2. #5, the second team
+//      nothing pink, and links the club on #5 and #2 by itself (the walk settles the leaf once a team
+//      is made in it), so the Team tile offers no "Apply to all cards printing “<club>”": nothing is
+//      left waiting on it. The Player tile's Apply to all clears #5's name. #5, the second team
 //      card, leaves the walk with #1 (the bar on #2 reads one card of four). The Team tile offers "+ Another team" and
 //      no line "Apply to …" button: #1 has no player, so it is on no line to apply to (Jason,
 //      2026-11-23: "not a good button"), though #3 is a second teamless card with no player that
 //      main's button would have offered it to. Its title says the club once: the card's name is the
 //      team's, so the team is not added again. Save & next.
-//   2. Counter-fixture #2 (a person under the same team) still asks; its team arrived from #1's
-//      Apply to all. Skip.
+//   2. Counter-fixture #2 (a person under the same team) still asks; its team linked by itself
+//      when #1 made the club. Skip.
 //   3. #3, "Checklist", is a walk stop for its team alone: its header and title say "Checklist",
 //      no Player tile, no Card name tile, a pink Team tile with "No team on this card". The
 //      operator answers it; Save & next.
@@ -162,14 +165,20 @@ test(
     await expect(pinkTile(page, "Team")).toHaveCount(0);
     await expect(mustFixLine(page)).toHaveCount(0);
     await expect(saveUsable, "both answers given: nothing on the team card is pink").toBeVisible();
-    // Both answers are still #1's alone: #5 waits on both names, #2 on the club (the Apply to alls
-    // below clear one more card and link two).
+    // NEO-681 (e29a8cb8): a team made inside the walk settles the leaf, so #5 and #2 (both print the
+    // club as their team) link to it by themselves; the Team tile has no card left to apply it to
+    // (R2: paired with the linked club's own Edit; #2's tile and #5's drawer prove the links below).
+    const clubTeam = teamTile.getByRole("group", { name: `Team ${CLUB}`, exact: true });
+    await expect(clubTeam.getByRole("button", { name: `Edit ${CLUB}`, exact: true })).toBeVisible();
+    await expect(
+      teamTile.getByRole("button", { name: applyLabel, exact: true }),
+      "making the club linked every other card printing it, so the Team tile has nothing to apply",
+    ).toHaveCount(0);
+    // The Not a player answer is still #1's alone: #5 waits on the name, #2 on its player.
     await expectWalkProgress(page, 0, 4);
     await expectCardsNeedingYou(page, 4);
-    // Apply to all, once per answer: the Player tile's clears the name from #5 (the one other card
-    // printing it as a player), the Team tile's links the club on #5 and #2 (both print it as a team).
+    // The Player tile's Apply to all clears the name from #5 (the one other card printing it as a player).
     expect(await applyNameToAll(page, "Player", CLUB), "Not a player reached #5").toBe("Cleared 1 more card.");
-    expect(await applyNameToAll(page, "Team", CLUB), "the club reached #5 and #2").toBe("Linked 2 more cards.");
     // #1 and #5 are out of the walk; #2, #3 and #4 are left (proved on #2, below).
     await expectWalkProgress(page, 0, 3);
     await expectCardsNeedingYou(page, 3);
@@ -178,9 +187,7 @@ test(
     // is still teamless, so the button main showed ("Apply to the other card with no player") would
     // have offered #1's team to it. The printed-name "Apply to all cards printing" is not that button.
     // The linked club is the tile's own line with its Edit (B11: no per-name row once linked).
-    await expect(
-      teamTile.getByRole("group", { name: `Team ${CLUB}`, exact: true }).getByRole("button", { name: `Edit ${CLUB}`, exact: true }),
-    ).toBeVisible();
+    await expect(clubTeam.getByRole("button", { name: `Edit ${CLUB}`, exact: true })).toBeVisible();
     await expect(teamTile.getByRole("button", { name: "+ Another team", exact: true })).toBeVisible();
     await expect(
       teamTile.getByRole("button", { name: /^Apply to (all [0-9]+ other|the other) / }),
@@ -202,8 +209,12 @@ test(
       "a person's name under the same team still asks",
     ).toBeVisible();
     await expect(pinkTile(page, "Player")).toHaveCount(1);
-    // The club Apply to all carried from #1 reached #2: its Team tile asks nothing.
-    await expect(teamTile).toBeVisible();
+    // Making the club on #1 linked it on #2 by itself (no Apply to all was pressed): its Team tile
+    // reads the club, linked, and asks nothing.
+    await expect(
+      teamTile.getByRole("group", { name: `Team ${CLUB}`, exact: true }).getByRole("button", { name: `Edit ${CLUB}`, exact: true }),
+      "the club made on #1 linked #2 by itself",
+    ).toBeVisible();
     await expect(pinkTile(page, "Team")).toHaveCount(0);
     await skipCard(page);
 
@@ -240,7 +251,7 @@ test(
 
     await expect(needsYouPill(page)).toHaveAccessibleName("2 need you, 2 to fix");
     const fannedOut = await openCardDrawer(page, "5");
-    await expect(fannedOut.getByRole("button", { name: `Remove team ${CLUB}`, exact: true }), "the team reached #5").toBeVisible();
+    await expect(fannedOut.getByRole("button", { name: `Remove team ${CLUB}`, exact: true }), "making the club linked it on #5").toBeVisible();
     await expect(anyPlayerChip(fannedOut), "Apply to all cleared the name from #5").toHaveCount(0);
     await closeCardDrawer(fannedOut);
     const checklistCard = await openCardDrawer(page, "3");
