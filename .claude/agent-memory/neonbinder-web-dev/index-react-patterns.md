@@ -39,3 +39,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Wizard footer claims: fallback yields to hosted](reference_wizard_footer_claims_fallback_yields_to_hosted.md) — StepFooter claim registry; onDone vs a press; optional api refs for mocked-api tests
 - [Runner engine: finished job is refused until jobs move](reference_runner_engine_marks_finished_jobs_refused_until_jobs_move.md) — stale queued snapshot re-claimed in a microtask loop (OOM); refused set cleared by onJobs or a hold release
 - [Hold from first commit needs a render-time mark](reference_hold_from_first_commit_needs_a_render_time_mark.md) — uSES rows subscribe passively; layout-effect bump is too late; Set.add in parent render; no ref read
+- [Dialog row switch: hand-back race](reference_dialog_row_switch_handback_race.md) — old walk's rAF focus hand-back steals from the next; null falls back to opener, return a detached element

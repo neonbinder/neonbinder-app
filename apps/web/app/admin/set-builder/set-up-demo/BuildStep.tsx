@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { liveSearchParams, noteSearchWrite } from "@/components/SetSelector/live-search-params";
 import BuildLedger, { summarizeBuild, type BuildLedgerRow, type BuildRowState } from "@/components/SetUp/BuildLedger";
@@ -8,6 +8,7 @@ import { faceHeaderFromChain } from "@/components/SetSelector/tidy/face-header";
 import { cardsLeftText } from "@/components/SetSelector/tidy/walk-order";
 import { useTidyWalkUrl } from "@/components/SetSelector/tidy/useTidyWalkUrl";
 import { tidyUpTitleFromChain } from "@/components/SetSelector/WizardChrome";
+import { TIDY_ALL_KEY, TIDY_ALL_PARAM, nowhereToFocus, useTidyAll } from "@/components/SetUp/useTidyAll";
 import { StepFooter } from "./footer-host";
 import { IDS, optionId, type DemoStore } from "./demo-store";
 import { BUILD_ROWS, ROW_BY_ID, SET_NAME, matchSeeds, type PairCardSeed, type VariantRow } from "./fixture";
@@ -73,7 +74,21 @@ export default function BuildStep({ setUp, store }: StepProps & { store: DemoSto
   const walkRowId = walk.location.kind !== "closed" ? params.get("row") : null;
   const walkRow = walkRowId ? ROW_BY_ID.get(walkRowId) : undefined;
   const actionRefs = useRef(new Map<string, HTMLButtonElement | null>());
-  const restoreRef = useRef<HTMLElement | null>(null);
+  const headingRef = useRef<HTMLParagraphElement | null>(null);
+  const openedFor = useRef<string | null>(null);
+  // Between two rows of a Tidy Up All run it answers "nowhere" (see `useTidyAll`).
+  const switchingRef = useRef<() => boolean>(() => false);
+  // Handed back to when the walk closes: the opener's button if it is still there, else the ledger's headline.
+  const restoreRef = useMemo<RefObject<HTMLElement | null>>(
+    () =>
+      ({
+        get current(): HTMLElement | null {
+          if (switchingRef.current()) return nowhereToFocus();
+          return (openedFor.current ? actionRefs.current.get(openedFor.current) : null) ?? headingRef.current;
+        },
+      }) as RefObject<HTMLElement | null>,
+    [],
+  );
 
   useEffect(() => {
     startBuild();
@@ -85,11 +100,12 @@ export default function BuildStep({ setUp, store }: StepProps & { store: DemoSto
 
   const openTidy = useCallback(
     (rowId: string) => {
-      restoreRef.current = actionRefs.current.get(rowId) ?? null;
+      openedFor.current = rowId;
       // The walk's own write starts from this one, so the row it walks and
       // `?tidy=first` land in one history entry.
       const next = new URLSearchParams(liveSearchParams(params));
       next.set("row", rowId);
+      next.delete(TIDY_ALL_PARAM);
       noteSearchWrite(next);
       walk.open();
     },
@@ -161,12 +177,30 @@ export default function BuildStep({ setUp, store }: StepProps & { store: DemoSto
   });
   const { finished, needYou } = summarizeBuild(ledgerRows);
 
+  // Tidy Up All: the same walk, row after row (`?tidyAll=1`), in ledger order.
+  const tidyRows = ledgerRows.map((row) => ({ id: row.key, tidy: row.state === "tidy" }));
+  const tidyAll = useTidyAll({ walk, params, rowId: walkRowId, rows: tidyRows });
+  useEffect(() => {
+    switchingRef.current = tidyAll.switching;
+  }, [tidyAll.switching]);
+  const openTidyAll = () => {
+    const first = tidyRows.find((row) => row.tidy);
+    if (!first) return;
+    openedFor.current = TIDY_ALL_KEY;
+    tidyAll.start(first.id);
+  };
+
   return (
     <div className="space-y-4">
       <h2 tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus-outline">
         Build
       </h2>
-      <BuildLedger rows={ledgerRows} actionRefs={actionRefs} />
+      <BuildLedger
+        rows={ledgerRows}
+        actionRefs={actionRefs}
+        headingRef={headingRef}
+        tidyAll={{ label: "Tidy Up All", ariaLabel: "Tidy Up All", onPress: openTidyAll }}
+      />
 
       {matching && pairing && (
         <CardPairingModal
@@ -183,7 +217,15 @@ export default function BuildStep({ setUp, store }: StepProps & { store: DemoSto
       )}
 
       {walkRow && (
-        <WalkFor row={walkRow} store={store} onClose={walk.close} restoreRef={restoreRef} />
+        <WalkFor
+          // Each row of a Tidy Up All run starts a fresh walk.
+          key={walkRow.id}
+          row={walkRow}
+          store={store}
+          onClose={walk.close}
+          onFinished={tidyAll.active ? tidyAll.onFinished : undefined}
+          restoreRef={restoreRef}
+        />
       )}
 
       <StepFooter
@@ -200,12 +242,14 @@ function WalkFor({
   row,
   store,
   onClose,
+  onFinished,
   restoreRef,
 }: {
   row: VariantRow;
   store: DemoStore;
   onClose: () => void;
-  restoreRef: React.RefObject<HTMLElement | null>;
+  onFinished?: () => void;
+  restoreRef: RefObject<HTMLElement | null>;
 }) {
   const leafId = optionId(row.id);
   const chain = store.chain(leafId);
@@ -222,6 +266,9 @@ function WalkFor({
       cards={store.cardsFor(leafId)}
       restoreFocusRef={restoreRef}
       onClose={onClose}
+      onFinished={onFinished}
+      // The walk ends back at the ledger, as in the wizard.
+      skipSummary
     />
   );
 }

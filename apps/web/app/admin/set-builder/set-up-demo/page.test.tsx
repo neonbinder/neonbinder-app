@@ -3,18 +3,25 @@
  * the step is in the URL, and one footer (Back, Next) is drawn for the step
  * on screen.
  */
-import { render, screen } from "@testing-library/react";
-import { MemoryRouter } from "react-router";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import SetUpDemoPage from "./page";
+import { BUILD_ROWS } from "./fixture";
 
 // The theme switch reads Clerk; it is not what these tests are about.
 vi.mock("@/app/collection/final/DemoThemeToggle", () => ({ default: () => null }));
+
+function Where() {
+  const location = useLocation();
+  return <output data-testid="where">{location.pathname + location.search}</output>;
+}
 
 function renderAt(url: string) {
   return render(
     <MemoryRouter initialEntries={[url]}>
       <SetUpDemoPage />
+      <Where />
     </MemoryRouter>,
   );
 }
@@ -40,4 +47,34 @@ describe("Set Up demo on the shared shell", () => {
     renderAt("/demo/set-up");
     expect(screen.getByText("Step 1 of 8")).toBeTruthy();
   });
+
+  it("offers Tidy Up All on the Build step, and it opens the first tidy row's walk in the URL (NEO-681)", async () => {
+    // A run that has already built every row, so the rows that need Tidy Up show their buttons at once.
+    window.sessionStorage.setItem(
+      "nb.setUpDemo.wizard.v2",
+      JSON.stringify({
+        done: ["checklist", "base", "group", "attributes", "fetch", "reconcile"],
+        fetch: { started: true, status: {}, failedOnce: [] },
+        run: {
+          started: true,
+          status: Object.fromEntries(BUILD_ROWS.map((row) => [row.id, "built"])),
+          matched: BUILD_ROWS.map((row) => row.id),
+          failedOnce: BUILD_ROWS.map((row) => row.id),
+        },
+        passAt: "9:00 AM",
+      }),
+    );
+    try {
+      renderAt("/demo/set-up?step=build");
+      const all = await screen.findByRole("button", { name: "Tidy Up All" });
+      expect(all.textContent).toBe("Tidy Up All");
+      fireEvent.click(all);
+      expect(await screen.findByRole("dialog", { name: /Tidy up/ })).toBeTruthy();
+      expect(screen.getByTestId("where").textContent).toMatch(/tidyAll=1/);
+      expect(screen.getByTestId("where").textContent).toMatch(/row=/);
+    } finally {
+      window.sessionStorage.clear();
+    }
+  });
 });
+

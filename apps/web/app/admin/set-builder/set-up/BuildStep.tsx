@@ -14,6 +14,7 @@ import BuildLedger, {
 } from "@/components/SetUp/BuildLedger";
 import { LeafAttentionProbe, MatchCardsDialog, TidyWalkHost } from "@/components/SetUp/BuildDialogs";
 import { StepFooter } from "@/components/SetUp/footer-host";
+import { TIDY_ALL_KEY, TIDY_ALL_PARAM, nowhereToFocus, useTidyAll } from "@/components/SetUp/useTidyAll";
 import { useRetryJob, useSetUpJobStatuses, useStartBuild } from "@/components/SetUp/setUpApi";
 import { useSetUpRunner } from "@/components/SetUp/useSetUpRunner";
 import type { SetUpStepProps } from "./step-types";
@@ -126,10 +127,13 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
   const openedFor = useRef<string | null>(null);
   // Handed back to when a dialog closes: the row's button if it is still there (a row that
   // finished has none), else the ledger's headline.
+  // Between two rows of a Tidy Up All run it answers "nowhere" (see `useTidyAll`).
+  const switchingRef = useRef<() => boolean>(() => false);
   const restoreRef = useMemo<RefObject<HTMLElement | null>>(
     () =>
       ({
         get current(): HTMLElement | null {
+          if (switchingRef.current()) return nowhereToFocus();
           return (openedFor.current ? actionRefs.current.get(openedFor.current) : null) ?? headingRef.current;
         },
       }) as RefObject<HTMLElement | null>,
@@ -143,6 +147,7 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
       // `?tidy=first` land in one history entry.
       const next = new URLSearchParams(liveSearchParams(params));
       next.set("row", job.leafId);
+      next.delete(TIDY_ALL_PARAM);
       noteSearchWrite(next);
       walk.open();
     },
@@ -150,6 +155,21 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
   );
 
   const derived = useMemo(() => deriveBuildRows(jobs ?? [], attention), [jobs, attention]);
+  // Tidy Up All: the same walk, row after row (`?tidyAll=1`), in ledger order.
+  const tidyRows = useMemo(
+    () => derived.map(({ job, state }) => ({ id: job.leafId as string, tidy: state === "tidy" })),
+    [derived],
+  );
+  const tidyAll = useTidyAll({ walk, params, rowId: walkRowParam, rows: tidyRows });
+  useEffect(() => {
+    switchingRef.current = tidyAll.switching;
+  }, [tidyAll.switching]);
+  const openTidyAll = useCallback(() => {
+    const first = derived.find(({ state }) => state === "tidy");
+    if (!first) return;
+    openedFor.current = TIDY_ALL_KEY;
+    tidyAll.start(first.job.leafId);
+  }, [derived, tidyAll]);
   const rows = useMemo<BuildLedgerRow[]>(
     () =>
       derived.map(({ job, state, text }) => {
@@ -234,7 +254,13 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
       ) : noRun ? (
         <p className="text-sm text-ink-2">{NOTHING_BUILDING_TEXT}</p>
       ) : (
-        <BuildLedger rows={rows} keepOpen={runner.running} actionRefs={actionRefs} headingRef={headingRef} />
+        <BuildLedger
+          rows={rows}
+          keepOpen={runner.running}
+          actionRefs={actionRefs}
+          headingRef={headingRef}
+          tidyAll={{ label: "Tidy Up All", ariaLabel: "Tidy Up All", onPress: openTidyAll }}
+        />
       )}
 
       {/* A built row's cards are read for its Tidy Up count and its children's hold. */}
@@ -251,7 +277,16 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
 
       {matchingJob && <MatchCardsDialog job={matchingJob} onClose={closeMatch} restoreFocusRef={restoreRef} />}
 
-      {walkJob && <TidyWalkHost leafId={walkJob.leafId} onClose={walk.close} restoreFocusRef={restoreRef} />}
+      {walkJob && (
+        <TidyWalkHost
+          // Each row of a Tidy Up All run starts a fresh walk (its own memory and sitting).
+          key={walkJob.leafId}
+          leafId={walkJob.leafId}
+          onClose={walk.close}
+          onFinished={tidyAll.active ? tidyAll.onFinished : undefined}
+          restoreFocusRef={restoreRef}
+        />
+      )}
 
       <StepFooter
         nextLabel={noRun ? "Build it" : "Done"}

@@ -5,7 +5,7 @@
  * the tab line follow the queue; the footer's Done is held until everything is
  * built; with no run the step offers Build it.
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
 import { MemoryRouter, useLocation } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -31,6 +31,7 @@ const hoisted = vi.hoisted(() => ({
   retry: vi.fn(async () => undefined),
   start: vi.fn(async () => undefined),
   runnerArgs: [] as unknown[],
+  walkInstances: 0,
 }));
 
 // The rows the ledger shows Waiting while the run starts: read from the set's own tree.
@@ -65,7 +66,7 @@ vi.mock("@/components/SetUp/useSetUpRunner", () => ({
 }));
 
 vi.mock("@/components/SetUp/BuildDialogs", async () => {
-  const { useEffect } = await import("react");
+  const { useEffect, useRef, useState } = await import("react");
   return {
     LeafAttentionProbe: ({
       leafId,
@@ -87,13 +88,42 @@ vi.mock("@/components/SetUp/BuildDialogs", async () => {
         </button>
       </div>
     ),
-    TidyWalkHost: ({ leafId, onClose }: { leafId: string; onClose: () => void }) => (
-      <div role="dialog" aria-label={`Tidy up walk for ${leafId}`}>
-        <button type="button" onClick={onClose}>
-          Save for later
-        </button>
-      </div>
-    ),
+    // Like TidyUpWalk: focuses its own button when it opens, and gives focus back (in a frame) when it goes.
+    TidyWalkHost: ({
+      leafId,
+      onClose,
+      onFinished,
+      restoreFocusRef,
+    }: {
+      leafId: string;
+      onClose: () => void;
+      onFinished?: () => void;
+      restoreFocusRef?: { current: HTMLElement | null };
+    }) => {
+      const [instance] = useState(() => ++hoisted.walkInstances);
+      const saveRef = useRef<HTMLButtonElement | null>(null);
+      useEffect(() => {
+        const opener = restoreFocusRef?.current ?? (document.activeElement as HTMLElement | null);
+        saveRef.current?.focus();
+        return () => {
+          requestAnimationFrame(() => {
+            // eslint-disable-next-line react-hooks/exhaustive-deps -- read at close time on purpose, as TidyUpWalk does
+            const target = restoreFocusRef?.current ?? opener;
+            if (target && document.contains(target)) target.focus?.();
+          });
+        };
+      }, [restoreFocusRef]);
+      return (
+        <div role="dialog" aria-label={`Tidy up walk for ${leafId}`} data-instance={instance}>
+          <button ref={saveRef} type="button" onClick={onClose}>
+            Save for later
+          </button>
+          <button type="button" onClick={onFinished ?? onClose}>
+            Finish walk
+          </button>
+        </div>
+      );
+    },
   };
 });
 
@@ -331,3 +361,157 @@ describe("Build step", () => {
     expect(screen.queryByRole("list", { name: "Build results" })).toBeNull();
   });
 });
+
+describe("Tidy Up All (NEO-681, Jason 2026-11-28)", () => {
+  const A = job({ name: "Rookies", leafId: "i1" });
+  const B = job({ name: "Stars", leafId: "i2" });
+  const C = job({ name: "Legends", leafId: "i3" });
+  const pink = (attention = 2) => ({ total: 10, attention, blocking: false });
+  const BUILD_URL = "/admin/set-builder/set-up?set=set1&step=build";
+  const where = () => screen.getByLabelText("where").textContent ?? "";
+  const dialog = (leafId: string) => screen.getByRole("dialog", { name: `Tidy up walk for ${leafId}` });
+  const frames = (n = 3) =>
+    act(async () => {
+      for (let i = 0; i < n; i++) await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+    });
+
+  beforeEach(() => {
+    hoisted.walkInstances = 0;
+    hoisted.jobs = [A, B, C];
+    hoisted.attention = { i1: pink(), i2: pink(), i3: pink() };
+  });
+
+  it("shows Tidy Up All only while a row is waiting on Tidy Up", () => {
+    hoisted.attention = { i1: pink(0), i2: pink(0), i3: pink(0) };
+    const view = renderStep();
+    expect(screen.queryByRole("button", { name: "Tidy Up All" })).toBeNull();
+    hoisted.attention = { i1: pink(0), i2: pink(1), i3: pink(0) };
+    view.rerender(
+      <MemoryRouter initialEntries={[BUILD_URL]}>
+        <BuildStep {...props} />
+        <Where />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("button", { name: "Tidy Up All" })).toBeTruthy();
+  });
+
+  it("opens the first tidy row with one history entry, row and tidyAll in the URL", async () => {
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    expect(where()).toContain("row=i1");
+    expect(where()).toContain("tidyAll=1");
+    expect(where()).toContain("tidy=first");
+  });
+
+  it("walks row 1, then row 2 with a fresh walk, then closes at the end of the last", async () => {
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    const first = dialog("i1").getAttribute("data-instance");
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i2")).toBeTruthy());
+    expect(screen.queryByRole("dialog", { name: "Tidy up walk for i1" })).toBeNull();
+    expect(dialog("i2").getAttribute("data-instance")).not.toBe(first);
+    expect(where()).toContain("row=i2");
+    expect(where()).toContain("tidyAll=1");
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i3")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(where()).toBe(BUILD_URL);
+    await frames();
+    // The run opened from the Tidy Up All button; it is where focus comes back to.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Tidy Up All" }));
+  });
+
+  it("skips a row that is not tidy and only goes forward", async () => {
+    hoisted.attention = { i1: pink(), i2: pink(0), i3: pink() };
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i3")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("starts at the first tidy row in ledger order, not at row 1", async () => {
+    hoisted.attention = { i1: pink(0), i2: pink(), i3: pink() };
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i2")).toBeTruthy());
+  });
+
+  it("reads the next row live: a row that stopped being tidy mid-run is passed over", async () => {
+    const view = renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    hoisted.attention = { i1: pink(), i2: pink(0), i3: pink() };
+    view.rerender(
+      <MemoryRouter initialEntries={[BUILD_URL]}>
+        <BuildStep {...props} />
+        <Where />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i3")).toBeTruthy());
+  });
+
+  it("Save for later mid-run ends the whole run, back at the ledger", async () => {
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i2")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Save for later" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(where()).toBe(BUILD_URL);
+  });
+
+  it("a refresh with tidyAll=1 restores the run: the row it was on, and the rows after it", async () => {
+    renderStep(`${BUILD_URL}&row=i2&tidy=first&tidyAll=1`);
+    await waitFor(() => expect(dialog("i2")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i3")).toBeTruthy());
+  });
+
+  it("a single row's Tidy Up is not a run, even over a stale tidyAll flag", async () => {
+    renderStep(`${BUILD_URL}&tidyAll=1`);
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up for Rookies" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    expect(where()).not.toContain("tidyAll");
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("ignores a pasted tidyAll on a row that is not a built row of this run", () => {
+    renderStep(`${BUILD_URL}&tidy=first&row=nonsense&tidyAll=1`);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  // Risk 1: the row that goes away hands focus back a frame later, which would land on the ledger
+  // while (or after) the next row's dialog has taken it.
+  it("does not let the finished row take focus back from the next row's dialog", async () => {
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i2")).toBeTruthy());
+    expect(document.activeElement).toBe(within(dialog("i2")).getByRole("button", { name: "Save for later" }));
+    await frames(4);
+    expect(document.activeElement).toBe(within(dialog("i2")).getByRole("button", { name: "Save for later" }));
+  });
+
+  it("hands focus to the headline when the run ends with no Tidy Up All left", async () => {
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    hoisted.attention = { i1: pink(0), i2: pink(0), i3: pink(0) };
+    fireEvent.click(screen.getByRole("button", { name: "Save for later" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await frames();
+    expect(document.activeElement).toBe(screen.getByRole("region").querySelector("p"));
+  });
+});
+
