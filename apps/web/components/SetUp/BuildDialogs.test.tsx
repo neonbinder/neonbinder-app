@@ -3,7 +3,7 @@
  * stored fetch feeds the real dialog, Confirm runs the session's confirm and
  * closes, closing alone leaves the row parked (nothing is confirmed or
  * reported), a fetch that is gone is asked for again once. Tidy Up's walk is
- * fed as CardChecklist feeds it. The probe reports the count Tidy Up (N) shows.
+ * fed as CardChecklist feeds it. The probe reports the count behind the Tidy Up button.
  */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";

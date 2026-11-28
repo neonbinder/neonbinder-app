@@ -23,7 +23,7 @@ import { useMatchCardsSession } from "./useSetUpRunner";
 /**
  * Reads one built leaf's cards (`getCardChecklist`, the subscription
  * `CardChecklist` and the runner's hold watch already share) and reports the
- * count Tidy Up (N) shows: the cards production's `deriveCardAttention` calls
+ * count behind the Tidy Up button: the cards production's `deriveCardAttention` calls
  * pink ("fix"), the blockers (Jason, 2026-11-26: "Only blockers, ie pink,
  * should trigger the tidy up button"). A card with only blue checks is not
  * counted, and pink never reads the live career gaps, so none are fetched here.

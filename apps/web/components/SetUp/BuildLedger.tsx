@@ -11,7 +11,7 @@ import type { SetUpJobView } from "./setUpApi";
  * end:
  *
  *   Match Cards   opens the real Match Cards dialog for that row.
- *   Tidy Up (N)   opens the real Tidy Up walk for that row's cards.
+ *   Tidy Up       opens the real Tidy Up walk for that row's cards.
  *   Try again     builds the row once more.
  *
  * A parallel waits on its parent and starts on its own once the parent is
@@ -57,7 +57,7 @@ const KIND: Record<BuildRowState, RunLineKind> = {
 export interface LeafAttention {
   /** Cards on the leaf. */
   total: number;
-  /** Pink cards (production's `deriveCardAttention` level "fix"): the count Tidy Up (N) shows. Blue checks are not counted. */
+  /** Pink cards (production's `deriveCardAttention` level "fix"): the "N cards left" count. Blue checks are not counted. */
   attention: number;
   /** A card holds the leaf's parallels back (production's `blocksParallelBuild`). */
   blocking: boolean;
