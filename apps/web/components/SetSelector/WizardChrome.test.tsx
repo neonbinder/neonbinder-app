@@ -178,6 +178,41 @@ describe("WizardChrome", () => {
     expect(bar().getAttribute("aria-valuenow")).toBe("50");
   });
 
+  it("with forwardOnly off (the Tidy Up walk, Jason 2026-11-28) follows its value down as well as up", () => {
+    const { rerender } = render(<WizardChrome done={3} planned={10} forwardOnly={false} />);
+    expect(bar().getAttribute("aria-valuenow")).toBe("30");
+    // The plan grew (3/12 = 25%): the bar goes down with it.
+    rerender(<WizardChrome done={3} planned={12} forwardOnly={false} />);
+    expect(bar().getAttribute("aria-valuenow")).toBe("25");
+    expect(fill().style.width).toBe("25.000%");
+    rerender(<WizardChrome done={6} planned={12} forwardOnly={false} />);
+    expect(bar().getAttribute("aria-valuenow")).toBe("50");
+  });
+
+  it("with no subtitle prop has no status row and no value text: the bar carries its percent alone", () => {
+    render(<WizardChrome done={1} planned={4} />);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(bar().getAttribute("aria-valuenow")).toBe("25");
+    expect(bar().hasAttribute("aria-valuetext")).toBe(false);
+  });
+
+  it("paints the title in the blue text role when asked, with its text and name unchanged", () => {
+    const { rerender } = render(<WizardChrome done={0} planned={2} title="Tidy up 2024 Topps Chrome" />);
+    const heading = () => screen.getByRole("heading", { name: "Tidy up 2024 Topps Chrome" });
+    expect(heading().className).toContain("text-ink");
+    expect(heading().className).not.toContain("text-neon-blue-text");
+    rerender(<WizardChrome done={0} planned={2} title="Tidy up 2024 Topps Chrome" titleBlue />);
+    expect(heading().className).toContain("text-neon-blue-text");
+    expect(heading().className).not.toContain("text-ink");
+    expect(heading().textContent).toBe("Tidy up 2024 Topps Chrome");
+  });
+
+  it("keeps the blue title at AA text contrast on the dialog's ground in both themes", () => {
+    for (const mode of ["light", "dark"] as const) {
+      expect(contrastRatio(tokenHex("neon-blue-text", mode), tokenHex("raised-deep", mode))).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
   it("animates the width only forward, and never under reduced motion", () => {
     const { rerender } = render(<WizardChrome done={1} planned={4} subtitle="New team" />);
     // First paint: nothing to animate from.

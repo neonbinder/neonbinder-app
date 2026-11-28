@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { liveSearchParams, noteSearchWrite } from "@/components/SetSelector/live-search-params";
+import type { TidyRunProgress } from "@/components/SetSelector/tidy/TidyUpWalk";
 import type { TidyWalkUrl } from "@/components/SetSelector/tidy/useTidyWalkUrl";
 
 /**
@@ -24,6 +25,8 @@ export const TIDY_ALL_KEY = "tidy-all";
 export interface TidyAllRow {
   id: string;
   tidy: boolean;
+  /** Cards still needing tidy on this row, read live (the ledger's "N cards left"). Omitted: 0. */
+  count?: number;
 }
 
 /** The first tidy row after `currentId` in ledger order; null when there is none (or `currentId` is unknown). */
@@ -48,6 +51,12 @@ export function nowhereToFocus(): HTMLElement {
 /**
  * The run's wiring, shared by the wizard and its demo.
  *
+ * `run` is what the dialog's bar needs (Jason, 2026-11-28: the bar "should include all
+ * cards that need to be tidy'd up"): the cards finished in earlier rows, which each
+ * row reports as it ends, and the cards still needing tidy in the rows after the open
+ * one, read live from the ledger. It lives in memory for the run; a refresh starts it
+ * again from the cards still waiting.
+ *
  * `rowId` is the id of the row being walked (`row=`) and `rows` are the ledger's
  * rows in order. `switching()` is true from the moment a row ends until the
  * ending row's focus hand-back has run; a step's focus-restore target answers
@@ -66,11 +75,13 @@ export function useTidyAll({
 }) {
   const active = walk.location.kind !== "closed" && params.get(TIDY_ALL_PARAM) === "1";
   const switchingRef = useRef(false);
+  const [finishedBefore, setFinishedBefore] = useState(0);
 
   /** Open the run on `firstRowId`: one history entry, as opening a single row's walk. */
   const start = useCallback(
     (firstRowId: string) => {
       switchingRef.current = false;
+      setFinishedBefore(0);
       const next = new URLSearchParams(liveSearchParams(params));
       next.set("row", firstRowId);
       next.set(TIDY_ALL_PARAM, "1");
@@ -85,7 +96,8 @@ export function useTidyAll({
   useEffect(() => {
     latest.current = { walk, rowId, rows };
   });
-  const onFinished = useCallback(() => {
+  const onFinished = useCallback((cleared: number = 0) => {
+    setFinishedBefore((before) => before + (Number.isFinite(cleared) ? cleared : 0));
     const { walk: w, rowId: current, rows: ledger } = latest.current;
     const next = nextTidyRowId(ledger, current);
     if (!next) {
@@ -108,5 +120,15 @@ export function useTidyAll({
   }, [rowId]);
 
   const switching = useCallback(() => switchingRef.current, []);
-  return { active, start, onFinished, switching };
+
+  let run: TidyRunProgress | undefined;
+  if (active) {
+    const at = rowId === null ? -1 : rows.findIndex((row) => row.id === rowId);
+    run = {
+      before: finishedBefore,
+      here: at >= 0 ? (rows[at].count ?? 0) : 0,
+      after: at < 0 ? 0 : rows.slice(at + 1).reduce((sum, row) => sum + (row.tidy ? (row.count ?? 0) : 0), 0),
+    };
+  }
+  return { active, start, onFinished, switching, run };
 }

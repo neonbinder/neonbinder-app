@@ -54,7 +54,6 @@ import {
 } from "./walk-memory";
 import {
   cardsLeft,
-  cardsLeftText,
   cardsSkipped,
   cardsSkippedText,
   cardsStillToCheck,
@@ -222,8 +221,25 @@ type WalkProps = {
    * one. Esc and Save for later still call `onClose`, which ends the whole run.
    * Omitted: the walk ends with `onClose` as it always has.
    */
-  onFinished?: () => void;
+  onFinished?: (cleared: number) => void;
+  /**
+   * NEO-681 (Jason, 2026-11-28, Tidy Up All): the run this walk is one row of, so the
+   * bar covers every card that needs tidying, not just this row's. `before` is the
+   * cards the run finished in earlier rows; `after` the cards still needing tidy in
+   * the rows after this one. Omitted: the bar is this walk's own.
+   */
+  run?: Pick<TidyRunProgress, "before" | "after">;
 };
+
+/** What a Tidy Up All run knows about its progress, row by row (`useTidyAll`). */
+export interface TidyRunProgress {
+  /** Cards finished in the run's earlier rows. */
+  before: number;
+  /** The open row's cards still needing tidy, as the ledger counts them (the loading shell uses it). */
+  here: number;
+  /** Cards still needing tidy in the rows after the open one. */
+  after: number;
+}
 
 export default function TidyUpWalk(props: WalkProps) {
   // One memory per open walk; it goes with the walk (never stored).
@@ -287,6 +303,7 @@ function WalkDialog({
   onClose,
   skipSummary = false,
   onFinished,
+  run,
 }: WalkProps) {
   const titleId = useId();
   const statusId = useId();
@@ -419,8 +436,15 @@ function WalkDialog({
   const fixed = Math.max(0, passed.length - skipped - stillToCheck);
   const isDone = location.kind === "done";
   // The wizard's walk ends at the ledger, not at the summary.
+  // A run's next row is told how many cards this one moved past, for the run's bar.
+  const passedCount = useRef(0);
   useEffect(() => {
-    if (skipSummary && isDone) (onFinished ?? onClose)();
+    passedCount.current = passed.length;
+  }, [passed]);
+  useEffect(() => {
+    if (!skipSummary || !isDone) return;
+    if (onFinished) onFinished(passedCount.current);
+    else onClose();
   }, [skipSummary, isDone, onClose, onFinished]);
 
   // ── moving ──────────────────────────────────────────────────────────────
@@ -911,8 +935,12 @@ function WalkDialog({
       ? { row: current, context, attention, leafId, sportId, leafCards: cards, setName, setNoTeam }
       : null;
 
-  const planned = openPassed.length + left;
-  const subtitle = cardsLeftText(left);
+  // Jason, 2026-11-28: the bar alone says how much is left (no count), and it covers every
+  // card that needs tidying: this walk's, and, in a Tidy Up All run, every row's.
+  const done = (run?.before ?? 0) + openPassed.length;
+  const planned = done + left + (run?.after ?? 0);
+  // Jason, 2026-11-28: the title is blue on the first card of the set, so a new set is visibly starting.
+  const firstOfSet = currentId !== undefined && (trail[0] ?? currentId) === currentId;
 
   // The host skips the summary: it is closing (the effect above), so the end screen is never drawn.
   if (skipSummary && isDone) return null;
@@ -932,9 +960,10 @@ function WalkDialog({
             <WizardChrome
               titleId={titleId}
               title={title}
-              done={openPassed.length}
+              done={done}
               planned={planned}
-              subtitle={subtitle}
+              forwardOnly={false}
+              titleBlue={firstOfSet}
             />
 
             <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">

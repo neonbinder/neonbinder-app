@@ -175,6 +175,7 @@ vi.mock("./tiles/TitleTile", async () => {
 import TidyUpWalk, { checkStillToCheckLabel, mustFixLine, reviewButtonLabel, reviewSkippedLabel } from "./TidyUpWalk";
 import { useDrillUrlState } from "../useDrillUrlState";
 import { useTidyWalkUrl } from "./useTidyWalkUrl";
+import { useTidyAll } from "../../SetUp/useTidyAll";
 import { forgetSearchWrite } from "../live-search-params";
 import { resetSitting } from "./walk-order";
 import { TIDY_DELETE_FAILED, cardDeletedLine } from "./TidyUpWalk";
@@ -221,6 +222,12 @@ const gapCard = (id: string, number: string) =>
 const GAP = { playerId: "p1", teamId: "t1" };
 const gapsFor = (...ids: string[]) => new Map(ids.map((id) => [id, [GAP]]));
 
+/** The header's bar, and what it says: the percent is all there is (no count of cards left). */
+const bar = () => screen.getByRole("progressbar", { name: "Wizard progress" });
+const barPercent = () => bar().getAttribute("aria-valuenow");
+const title = () => screen.getByRole("heading", { name: "Tidy up 2024 Topps Chrome" });
+const blueTitleNow = () => title().className.includes("text-neon-blue-text");
+
 function UrlProbe() {
   const location = useLocation();
   return <output data-testid="url">{location.search}</output>;
@@ -236,7 +243,8 @@ function mount(
     careerGapsReady?: boolean;
     sportId?: string;
     skipSummary?: boolean;
-    onFinished?: () => void;
+    onFinished?: (cleared: number) => void;
+    run?: { before: number; after: number };
   } = {},
 ) {
   const onClose = opts.onClose ?? vi.fn();
@@ -255,6 +263,7 @@ function mount(
         {...(opts.setNoTeam !== undefined ? { setNoTeam: opts.setNoTeam } : {})}
         {...(opts.skipSummary ? { skipSummary: true } : {})}
         {...(opts.onFinished ? { onFinished: opts.onFinished } : {})}
+        {...(opts.run ? { run: opts.run } : {})}
       />
     </MemoryRouter>
   );
@@ -374,11 +383,14 @@ describe("opening", () => {
     await waitFor(() => expect(url()).toBe("?tidy=done"));
   });
 
-  it("names the dialog, counts the cards left and prints the header; the pink count lives in the footer line only", async () => {
+  it("names the dialog and prints the header; the bar says how far along, with no count of cards left; the pink count lives in the footer line only", async () => {
     mount([pink("a", "38b", { cardVariation: "Image Variation" }), blue("b", "40")]);
     await screen.findByRole("group", { name: "#38b · Image Variation · Mike Trout" });
     expect(screen.getByRole("dialog", { name: "Tidy up 2024 Topps Chrome" })).toBeTruthy();
-    expect(screen.getByText("2 cards left")).toBeTruthy();
+    // Jason, 2026-11-28: the green bar alone, no "N cards left".
+    expect(screen.queryByText(/cards? left/)).toBeNull();
+    expect(barPercent()).toBe("0");
+    expect(bar().getAttribute("aria-valuetext")).toBeNull();
     // T7: no "1 to fix" under the header; the footer's status line says it (and describes Save).
     expect(screen.queryByText("1 to fix")).toBeNull();
     expect(screen.getByText(/^1 to fix before this card can save\./)).toBeTruthy();
@@ -1161,8 +1173,8 @@ describe("the end screen: Review the skipped (NEO-645 audit)", () => {
     expect(screen.getByText("3 cards skipped, not ready to list")).toBeTruthy();
     fireEvent.click(button("Review the 3 skipped"));
     await waitFor(() => expect(url()).toBe("?tidy=a"));
-    // Offered again: the bar and the count start over for the skipped ones.
-    expect(screen.getByText("3 cards left")).toBeTruthy();
+    // Offered again: the bar starts over for the skipped ones.
+    expect(barPercent()).toBe("0");
     expect(screen.queryByRole("button", { name: /^Review the/ })).toBeNull();
     // Skipping through them again lands on the end screen with the same count.
     for (let i = 0; i < 3; i++) fireEvent.click(button("Skip: not ready to list"));
@@ -1175,22 +1187,21 @@ describe("the end screen: Review the skipped (NEO-645 audit)", () => {
     fireEvent.click(button("Review the skipped card"));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
     // The blue card is still offered, after the pink one.
-    expect(screen.getByText("2 cards left")).toBeTruthy();
+    expect(barPercent()).toBe("0");
     fireEvent.click(button("Skip: not ready to list"));
     await waitFor(() => expect(url()).toBe("?tidy=a"));
   });
 
-  it("keeps a review through a refresh: no 'No cards left' while cards remain (C6)", async () => {
+  it("keeps a review through a refresh: the bar is not full while cards remain (C6)", async () => {
     const cards = [pink("a", "1"), pink("b", "2")];
     await skipAll(cards);
     fireEvent.click(button("Review the 2 skipped"));
     await waitFor(() => expect(url()).toBe("?tidy=a"));
-    expect(screen.getByText("2 cards left")).toBeTruthy();
+    expect(barPercent()).toBe("0");
     cleanup();
     mount(cards, { search: "?tidy=a" });
     await waitFor(() => expect(url()).toBe("?tidy=a"));
-    expect(screen.getByText("2 cards left")).toBeTruthy();
-    expect(screen.queryByText("No cards left")).toBeNull();
+    expect(barPercent()).toBe("0");
   });
 
   it("activated by keyboard, it lands focus on the first skipped card's header", async () => {
@@ -1222,7 +1233,7 @@ describe("the end screen: Review the skipped (NEO-645 audit)", () => {
     expect(screen.getByRole("button", { name: "Review the 3 skipped" })).toBeTruthy();
     expect(screen.getByText("0 cards fixed, 3 skipped.")).toBeTruthy();
     expect(screen.getByText("3 cards skipped, not ready to list")).toBeTruthy();
-    expect(screen.getByText("No cards left")).toBeTruthy();
+    expect(barPercent()).toBe("100");
   });
 
   it("Back after reviewing part of the skipped still shows every skipped card on the end screen", async () => {
@@ -1231,7 +1242,7 @@ describe("the end screen: Review the skipped (NEO-645 audit)", () => {
     await waitFor(() => expect(url()).toBe("?tidy=a"));
     fireEvent.click(button("Skip: not ready to list"));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
-    expect(screen.getByText("1 card left")).toBeTruthy();
+    expect(barPercent()).toBe("50");
     fireEvent.click(button("Skip: not ready to list"));
     await waitFor(() => expect(url()).toBe("?tidy=done"));
     expect(screen.getByRole("button", { name: "Review the 2 skipped" })).toBeTruthy();
@@ -1260,7 +1271,7 @@ describe("the end screen: Review the skipped (NEO-645 audit)", () => {
     await waitFor(() => expect(url()).toBe("?tidy=done"));
     fireEvent.click(button("Review the skipped card"));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
-    expect(screen.getByText("1 card left")).toBeTruthy();
+    expect(barPercent()).toBe("50");
     fireEvent.click(button("Skip: not ready to list"));
     await waitFor(() => expect(url()).toBe("?tidy=done"));
     expect(await screen.findByText("1 card fixed, 1 skipped.")).toBeTruthy();
@@ -1679,12 +1690,17 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
     expect(keys.slice(before).map((k) => k.split(":")[1])).toEqual(["?tidy=a"]);
   });
 
-  it("drops the card from the counts", async () => {
+  it("drops the card from the bar's plan", async () => {
     mountDeleting([pink("a", "1"), pink("b", "2"), pink("c", "3")]);
-    await screen.findByText("3 cards left");
+    await screen.findByTestId("tile-player");
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    // One of three done.
+    expect(barPercent()).toBe("33");
     fireEvent.click(del());
     fireEvent.click(button("Confirm delete"));
-    await screen.findByText("2 cards left");
+    // One of two now: the plan shrank with the checklist.
+    await waitFor(() => expect(barPercent()).toBe("50"));
   });
 
   it("says it for a screen reader: Card #1 deleted.", async () => {
@@ -1981,5 +1997,137 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
     fireEvent.click(button("Confirm delete"));
     await waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1));
     expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe("the bar and the title (NEO-681, Jason 2026-11-28)", () => {
+  const blueTitle = () => title().className.includes("text-neon-blue-text");
+
+  it("is the only progress there is: no count, a named progressbar with a percent and no text value", async () => {
+    mount([pink("a", "1"), pink("b", "2")]);
+    await screen.findByTestId("tile-player");
+    expect(screen.queryByText(/cards? left/)).toBeNull();
+    expect(bar().getAttribute("aria-label")).toBe("Wizard progress");
+    expect(bar().getAttribute("aria-valuemin")).toBe("0");
+    expect(bar().getAttribute("aria-valuemax")).toBe("100");
+    expect(barPercent()).toBe("0");
+    expect(bar().hasAttribute("aria-valuetext")).toBe(false);
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(barPercent()).toBe("50"));
+    expect(screen.queryByText(/cards? left/)).toBeNull();
+  });
+
+  it("goes down when more cards need tidying, as well as up", async () => {
+    const cards = [pink("a", "1"), pink("b", "2")];
+    const view = mount(cards);
+    await screen.findByTestId("tile-player");
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(barPercent()).toBe("50"));
+    view.rerenderCards([...cards, pink("c", "3")]);
+    await waitFor(() => expect(barPercent()).toBe("33"));
+  });
+
+  it("covers a whole Tidy Up All run: the earlier rows' cards are done, the later rows' are still to do", async () => {
+    mount([pink("a", "1"), pink("b", "2")], { run: { before: 2, after: 4 } });
+    await screen.findByTestId("tile-player");
+    // 2 finished of 2 + 2 here + 4 after.
+    expect(barPercent()).toBe("25");
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(barPercent()).toBe("38"));
+  });
+
+  it("tells a run's next row how many cards this one moved past", async () => {
+    const onFinished = vi.fn();
+    mount([pink("a", "1"), pink("b", "2")], { skipSummary: true, onFinished });
+    await screen.findByTestId("tile-player");
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1));
+    expect(onFinished).toHaveBeenCalledWith(2);
+  });
+
+  it("turns the title blue on the set's first card only, and again on Back to it; the title's text is unchanged", async () => {
+    mount([pink("a", "1"), pink("b", "2")]);
+    await screen.findByTestId("tile-player");
+    expect(blueTitle()).toBe(true);
+    expect(title().textContent).toBe("Tidy up 2024 Topps Chrome");
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(blueTitle()).toBe(false);
+    expect(title().className).toContain("text-ink");
+    fireEvent.click(button("Back"));
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    expect(blueTitle()).toBe(true);
+  });
+
+  describe("in a Tidy Up All run (the real hook, two rows)", () => {
+    const ROWS = [
+      { id: "r1", tidy: true, count: 2 },
+      { id: "r2", tidy: true, count: 2 },
+    ];
+    const CARDS: Record<string, CardChecklistRow[]> = {
+      r1: [pink("a1", "1"), pink("a2", "2")],
+      r2: [pink("b1", "1"), pink("b2", "2")],
+    };
+
+    function Run() {
+      const [params] = useSearchParams();
+      const walk = useTidyWalkUrl();
+      const rowId = walk.location.kind !== "closed" ? params.get("row") : null;
+      const tidyAll = useTidyAll({ walk, params, rowId, rows: ROWS });
+      return (
+        <>
+          <UrlProbe />
+          <button type="button" onClick={() => tidyAll.start("r1")}>
+            Start run
+          </button>
+          {rowId && (
+            <TidyUpWalk
+              key={rowId}
+              leafId={rowId as never}
+              setName="2024 Topps Chrome"
+              title="Tidy up 2024 Topps Chrome"
+              cards={CARDS[rowId]}
+              onClose={walk.close}
+              onFinished={tidyAll.onFinished}
+              run={tidyAll.run}
+              skipSummary
+            />
+          )}
+        </>
+      );
+    }
+
+    it("spans the rows: finishing a card moves the bar, and switching rows does not reset it", async () => {
+      resetSitting("r1");
+      resetSitting("r2");
+      render(
+        <MemoryRouter initialEntries={["/"]}>
+          <Run />
+        </MemoryRouter>,
+      );
+      fireEvent.click(button("Start run"));
+      await screen.findByTestId("tile-player");
+      // Nothing done of 4 cards over the two rows, and the title is blue on the run's first card.
+      expect(barPercent()).toBe("0");
+      expect(blueTitleNow()).toBe(true);
+      fireEvent.click(button("Skip: not ready to list"));
+      await waitFor(() => expect(url()).toContain("tidy=a2"));
+      // One of four.
+      expect(barPercent()).toBe("25");
+      expect(blueTitleNow()).toBe(false);
+      fireEvent.click(button("Skip: not ready to list"));
+      // The next row opens: two of four are done, the bar is where it was, and the new set's title is blue again.
+      await waitFor(() => expect(url()).toContain("row=r2"));
+      await waitFor(() => expect(url()).toContain("tidy=b1"));
+      expect(barPercent()).toBe("50");
+      expect(blueTitleNow()).toBe(true);
+      fireEvent.click(button("Skip: not ready to list"));
+      await waitFor(() => expect(url()).toContain("tidy=b2"));
+      expect(barPercent()).toBe("75");
+      expect(blueTitleNow()).toBe(false);
+      expect(screen.queryByText(/cards? left/)).toBeNull();
+    });
   });
 });

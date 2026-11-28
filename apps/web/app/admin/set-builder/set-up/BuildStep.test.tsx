@@ -94,11 +94,13 @@ vi.mock("@/components/SetUp/BuildDialogs", async () => {
       leafId,
       onClose,
       onFinished,
+      run,
       restoreFocusRef,
     }: {
       leafId: string;
       onClose: () => void;
-      onFinished?: () => void;
+      onFinished?: (cleared: number) => void;
+      run?: unknown;
       restoreFocusRef?: { current: HTMLElement | null };
     }) => {
       const [instance] = useState(() => ++hoisted.walkInstances);
@@ -119,9 +121,10 @@ vi.mock("@/components/SetUp/BuildDialogs", async () => {
           <button ref={saveRef} type="button" onClick={onClose}>
             Save for later
           </button>
-          <button type="button" onClick={onFinished ?? onClose}>
+          <button type="button" onClick={() => (onFinished ? onFinished(1) : onClose())}>
             Finish walk
           </button>
+          <output aria-label={`run for ${leafId}`}>{run ? JSON.stringify(run) : "none"}</output>
         </div>
       );
     },
@@ -424,6 +427,26 @@ describe("Tidy Up All (NEO-681, Jason 2026-11-28)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
     await waitFor(() => expect(dialog("i3")).toBeTruthy());
     expect(loadSitting("i3").passed).toEqual(["c7"]);
+  });
+
+  it("hands each row the run's progress: cards finished before it, and the cards still to tidy in the rows after it, read live", async () => {
+    const runOf = (leafId: string) => JSON.parse(screen.getByLabelText(`run for ${leafId}`).textContent ?? "null");
+    hoisted.attention = { i1: pink(2), i2: pink(3), i3: pink(4) };
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    expect(runOf("i1")).toEqual({ before: 0, here: 2, after: 7 });
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i2")).toBeTruthy());
+    // The first row moved past one card; row 3 is all that is left after row 2.
+    expect(runOf("i2")).toEqual({ before: 1, here: 3, after: 4 });
+  });
+
+  it("gives a single row's Tidy Up no run: its bar is its own", async () => {
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up for Rookies" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    expect(screen.getByLabelText("run for i1").textContent).toBe("none");
   });
 
   it("opens the first tidy row with one history entry, row and tidyAll in the URL", async () => {

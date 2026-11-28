@@ -160,7 +160,7 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
   const derived = useMemo(() => deriveBuildRows(jobs ?? [], attention), [jobs, attention]);
   // Tidy Up All: the same walk, row after row (`?tidyAll=1`), in ledger order.
   const tidyRows = useMemo(
-    () => derived.map(({ job, state }) => ({ id: job.leafId as string, tidy: state === "tidy" })),
+    () => derived.map(({ job, state, tidyCount }) => ({ id: job.leafId as string, tidy: state === "tidy", count: tidyCount })),
     [derived],
   );
   const tidyAll = useTidyAll({ walk, params, rowId: walkRowParam, rows: tidyRows });
@@ -289,6 +289,7 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
           leafId={walkJob.leafId}
           onClose={walk.close}
           onFinished={tidyAll.active ? tidyAll.onFinished : undefined}
+          run={tidyAll.run}
           restoreFocusRef={restoreRef}
         />
       )}

@@ -3,7 +3,7 @@
  * the step is in the URL, and one footer (Back, Next) is drawn for the step
  * on screen.
  */
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import SetUpDemoPage from "./page";
@@ -96,15 +96,20 @@ describe("Set Up demo on the shared shell", () => {
       renderAt("/demo/set-up?step=build");
       fireEvent.click(await screen.findByRole("button", { name: "Tidy Up All" }));
       const dialog = await screen.findByRole("dialog", { name: /Tidy up/ });
-      const left = () => /(\d+) cards? left/.exec(dialog.textContent ?? "")?.[1];
+      const bar = () => Number(within(dialog).getByRole("progressbar", { name: "Wizard progress" }).getAttribute("aria-valuenow"));
+      expect(dialog.textContent).not.toMatch(/cards? left/);
       await screen.findByRole("button", { name: "Delete card" });
-      const before = Number(left());
-      expect(before).toBeGreaterThan(1);
+      // Move past one card so the bar has something done, then read it.
+      fireEvent.click(screen.getByRole("button", { name: /^Skip/ }));
+      await waitFor(() => expect(bar()).toBeGreaterThan(0));
+      await screen.findByRole("button", { name: "Delete card" });
+      const before = bar();
       const header = () => screen.getByRole("group", { name: /^#/ }).textContent;
       const first = header();
       fireEvent.click(screen.getByRole("button", { name: "Delete card" }));
       fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
-      await waitFor(() => expect(Number(left())).toBe(before - 1));
+      // One card fewer to tidy: the plan shrinks, so the bar moves up.
+      await waitFor(() => expect(bar()).toBeGreaterThan(before));
       await waitFor(() => expect(header()).not.toBe(first));
     } finally {
       window.sessionStorage.clear();

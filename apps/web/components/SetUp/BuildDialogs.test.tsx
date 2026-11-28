@@ -227,6 +227,19 @@ describe("Tidy Up's walk", () => {
     expect(hoisted.walkProps.at(-1)!.onFinished).toBeUndefined();
   });
 
+  it("hands the walk the run's progress (Tidy Up All's bar), and none otherwise", () => {
+    hoisted.queries = {
+      "selectorOptions:getCardChecklist": [{ _id: "c1" }],
+      "selectorOptions:getAncestorChain": [{ _id: "leaf1", level: "insert", value: "Rookies" }],
+      "selectorOptions:getSelectorOptionById": { _id: "leaf1" },
+    };
+    const run = { before: 3, here: 2, after: 5 };
+    const view = render(<TidyWalkHost leafId={job.leafId} onClose={vi.fn()} onFinished={vi.fn()} run={run} />);
+    expect(hoisted.walkProps.at(-1)).toMatchObject({ run });
+    view.rerender(<TidyWalkHost leafId={job.leafId} onClose={vi.fn()} />);
+    expect(hoisted.walkProps.at(-1)!.run).toBeUndefined();
+  });
+
   it("waits for the cards and the chain", () => {
     render(<TidyWalkHost leafId={job.leafId} onClose={vi.fn()} />);
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -264,6 +277,21 @@ describe("Tidy Up's walk", () => {
       view.unmount();
       expect(background.hasAttribute("inert")).toBe(false);
       background.remove();
+    });
+
+    it("keeps the run's bar where it was while the next row loads", () => {
+      hoisted.queries = {};
+      render(
+        <TidyWalkHost
+          leafId={job.leafId}
+          onClose={vi.fn()}
+          onFinished={vi.fn()}
+          run={{ before: 2, here: 2, after: 4 }}
+        />,
+      );
+      const bar = screen.getByRole("progressbar", { name: "Wizard progress" });
+      // Two of eight cards are done.
+      expect(bar.getAttribute("aria-valuenow")).toBe("25");
     });
 
     it("Escape on it closes the run and gives focus back to the opener", async () => {

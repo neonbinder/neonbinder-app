@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from "react-router";
 import { liveSearchParams, noteSearchWrite } from "@/components/SetSelector/live-search-params";
 import BuildLedger, { summarizeBuild, type BuildLedgerRow, type BuildRowState } from "@/components/SetUp/BuildLedger";
 import CardPairingModal, { type PairingCard } from "@/components/SetSelector/CardPairingModal";
-import TidyUpWalk from "@/components/SetSelector/tidy/TidyUpWalk";
+import TidyUpWalk, { type TidyRunProgress } from "@/components/SetSelector/tidy/TidyUpWalk";
 import { faceHeaderFromChain } from "@/components/SetSelector/tidy/face-header";
 import { cardsLeftText } from "@/components/SetSelector/tidy/walk-order";
 import { useTidyWalkUrl } from "@/components/SetSelector/tidy/useTidyWalkUrl";
@@ -181,7 +181,11 @@ export default function BuildStep({ setUp, store }: StepProps & { store: DemoSto
   const { finished, needYou } = summarizeBuild(ledgerRows);
 
   // Tidy Up All: the same walk, row after row (`?tidyAll=1`), in ledger order.
-  const tidyRows = ledgerRows.map((row) => ({ id: row.key, tidy: row.state === "tidy" }));
+  const tidyRows = ledgerRows.map((row) => ({
+    id: row.key,
+    tidy: row.state === "tidy",
+    count: row.state === "tidy" ? setUp.tidyCount(row.key) : 0,
+  }));
   const tidyAll = useTidyAll({ walk, params, rowId: walkRowId, rows: tidyRows });
   useEffect(() => {
     switchingRef.current = tidyAll.switching;
@@ -229,6 +233,7 @@ export default function BuildStep({ setUp, store }: StepProps & { store: DemoSto
           store={store}
           onClose={walk.close}
           onFinished={tidyAll.active ? tidyAll.onFinished : undefined}
+          run={tidyAll.run}
           restoreRef={restoreRef}
         />
       )}
@@ -248,12 +253,14 @@ function WalkFor({
   store,
   onClose,
   onFinished,
+  run,
   restoreRef,
 }: {
   row: VariantRow;
   store: DemoStore;
   onClose: () => void;
-  onFinished?: () => void;
+  onFinished?: (cleared: number) => void;
+  run?: TidyRunProgress;
   restoreRef: RefObject<HTMLElement | null>;
 }) {
   const leafId = optionId(row.id);
@@ -272,6 +279,7 @@ function WalkFor({
       restoreFocusRef={restoreRef}
       onClose={onClose}
       onFinished={onFinished}
+      run={run}
       // The walk ends back at the ledger, as in the wizard.
       skipSummary
     />

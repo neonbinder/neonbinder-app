@@ -39,7 +39,8 @@ import { useState, type ReactNode } from "react";
  *   visually, but the heading's text stays whole, so its accessible name is
  *   the full title (also in its `title` attribute for a sighted hover).
  * - The bar is a `progressbar` named "Wizard progress": `aria-valuenow` is the
- *   rounded percent and `aria-valuetext` is the subtitle, so it reads as the
+ *   rounded percent and `aria-valuetext` is the subtitle (none when the host
+ *   passes no subtitle, as the Tidy Up walk does: it reads the percent), so it reads as the
  *   step the operator is on rather than a number to decode. The bar is not a
  *   live region: one that announced itself on every move would talk over the
  *   step's own heading, and a percent is not news.
@@ -172,8 +173,24 @@ export interface WizardChromeProps {
   done: number;
   /** Steps in this sitting, as best known. 0 leaves the bar empty. */
   planned: number;
-  /** The screen type — "New team", "Cards with no team", "Ready to save". */
-  subtitle: string;
+  /**
+   * The screen type — "New team", "Cards with no team", "Ready to save". Omitted
+   * (the Tidy Up walk, NEO-681): no subtitle row at all, and the bar carries
+   * its percent alone.
+   */
+  subtitle?: string;
+  /**
+   * NEO-681 (Jason, 2026-11-28, Tidy Up): the bar follows its value up and down,
+   * because the count it is made from can grow as well as shrink ("I know that
+   * means it can go up and down"). Default true: the forward-only high-water mark.
+   */
+  forwardOnly?: boolean;
+  /**
+   * NEO-681 (Jason, 2026-11-28): "change the title of the set to blue for the
+   * first card of the set that way there is an indication that a new set is
+   * starting". Colour only; the title's text and name are unchanged.
+   */
+  titleBlue?: boolean;
   /** "Tidy up 2024 Topps Chrome" (`tidyUpTitle`); defaults to `WIZARD_TITLE`. Also the h2's `title` attribute. */
   title?: string;
   /** Id for the title, so the host dialog can be `aria-labelledby` it. */
@@ -197,6 +214,8 @@ export default function WizardChrome({
   done,
   planned,
   subtitle,
+  forwardOnly = true,
+  titleBlue = false,
   title = WIZARD_TITLE,
   titleId,
   children,
@@ -211,11 +230,12 @@ export default function WizardChrome({
    * before commit. `forward` is true only for the render that moved it.
    */
   const [bar, setBar] = useState({ fraction: target, forward: false });
-  if (target > bar.fraction) {
+  const moved = forwardOnly ? target > bar.fraction : target !== bar.fraction;
+  if (moved) {
     setBar({ fraction: target, forward: true });
   }
-  const fraction = Math.max(bar.fraction, target);
-  const forward = target > bar.fraction || bar.forward;
+  const fraction = forwardOnly ? Math.max(bar.fraction, target) : target;
+  const forward = moved || bar.forward;
   const percent = fraction * 100;
 
   return (
@@ -229,13 +249,15 @@ export default function WizardChrome({
         <Title
           id={titleId}
           title={title}
-          className="min-w-0 text-lg font-semibold text-ink text-balance wrap-anywhere line-clamp-3"
+          className={`min-w-0 text-lg font-semibold ${titleBlue ? "text-neon-blue-text" : "text-ink"} text-balance wrap-anywhere line-clamp-3`}
         >
           {title}
         </Title>
-        <p role="status" className="mt-0.5 min-h-5 text-sm text-ink-3">
-          {subtitle}
-        </p>
+        {subtitle !== undefined && (
+          <p role="status" className="mt-0.5 min-h-5 text-sm text-ink-3">
+            {subtitle}
+          </p>
+        )}
         {children}
       </div>
       <div

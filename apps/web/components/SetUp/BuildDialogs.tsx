@@ -4,7 +4,7 @@ import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import CardPairingModal from "@/components/SetSelector/CardPairingModal";
 import { blocksParallelBuild, deriveCardAttention } from "@/components/SetSelector/card-attention";
-import TidyUpWalk from "@/components/SetSelector/tidy/TidyUpWalk";
+import TidyUpWalk, { type TidyRunProgress } from "@/components/SetSelector/tidy/TidyUpWalk";
 import { useSettleLeafOnRead } from "@/components/SetSelector/tidy/parts/use-settle-team-names";
 import { faceHeaderFromChain } from "@/components/SetSelector/tidy/face-header";
 import { setTeamDefaultKind } from "@/components/SetSelector/teams-on-cards";
@@ -149,10 +149,12 @@ export const LOADING_NEXT_SET_TEXT = "Loading the next set…";
  */
 function TidyWalkLoadingShell({
   title,
+  run = { before: 0, here: 0, after: 0 },
   onClose,
   restoreFocusRef,
 }: {
   title: string;
+  run?: TidyRunProgress;
   onClose: () => void;
   restoreFocusRef?: RefObject<HTMLElement | null>;
 }) {
@@ -201,7 +203,15 @@ function TidyWalkLoadingShell({
       scrimProps={{ onKeyDown }}
       panelProps={{ tabIndex: -1 }}
     >
-      <WizardChrome titleId={titleId} title={title} done={0} planned={0} subtitle={LOADING_NEXT_SET_TEXT} />
+      <WizardChrome
+        titleId={titleId}
+        title={title}
+        // The run's bar holds its place while the next row loads.
+        done={run.before}
+        planned={run.before + run.here + run.after}
+        forwardOnly={false}
+        subtitle={LOADING_NEXT_SET_TEXT}
+      />
     </DialogFrame>
   );
 }
@@ -215,12 +225,15 @@ export function TidyWalkHost({
   leafId,
   onClose,
   onFinished,
+  run,
   restoreFocusRef,
 }: {
   leafId: Id<"selectorOptions">;
   onClose: () => void;
-  /** NEO-681 (Tidy Up All): what runs when the walk ends, in place of `onClose`. */
-  onFinished?: () => void;
+  /** NEO-681 (Tidy Up All): what runs when the walk ends, in place of `onClose`; told how many cards the row moved past. */
+  onFinished?: (cleared: number) => void;
+  /** NEO-681 (Tidy Up All): the run's progress, so the bar covers every row's cards. */
+  run?: TidyRunProgress;
   restoreFocusRef?: RefObject<HTMLElement | null>;
 }) {
   const cards = useQuery(api.selectorOptions.getCardChecklist, { selectorOptionId: leafId });
@@ -232,7 +245,7 @@ export function TidyWalkHost({
   if (!cards || !chain) {
     // A run (it hands over `onFinished`) holds the dialog while the next row loads.
     return onFinished ? (
-      <TidyWalkLoadingShell title={title} onClose={onClose} restoreFocusRef={restoreFocusRef} />
+      <TidyWalkLoadingShell title={title} run={run} onClose={onClose} restoreFocusRef={restoreFocusRef} />
     ) : null;
   }
   return (
@@ -253,6 +266,7 @@ export function TidyWalkHost({
       restoreFocusRef={restoreFocusRef}
       onClose={onClose}
       onFinished={onFinished}
+      run={run}
       // Jason, 2026-11-26: from the ledger the walk ends back at the ledger, with no summary screen.
       skipSummary
     />
