@@ -78,3 +78,15 @@ Related: [[patterns-neo287-marketplace-pause-switch]], [[public-function-auth-re
    3x the scan limit plus gets, so the real ceiling sits somewhat above the
    constant. (d) The worst case is one card per page, so the mutation count
    equals the waiting count. Bound that by the scan cap, not by the page size.
+
+6. **An operator status transition with a cascade (`setUp.skip`).** Check it
+   mirrors its sibling's gate (`retry`: `requireAdmin` first, `failed` only, no
+   per-user run ownership, since runs are per set and admin-wide), that the
+   cascade is scoped by `runId` through the index (never by leaf alone), that it
+   reads STORED status (an expired-lease `building` row reads as queued in
+   `jobs` but is not swept, and keeps the run open), and that the new terminal
+   status is left out of `purgeIfRunFinished`'s open list. Guard-test
+   non-vacuity: the auth registry row passes a QUEUED job, so an ungated `skip`
+   would resolve `{ok:false}` and the `rejects.toThrow` still fails; the
+   write-nothing snapshot row must pass a FAILED job, or an ungated call would
+   write nothing and pass.
