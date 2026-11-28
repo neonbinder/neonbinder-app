@@ -1,0 +1,112 @@
+import { useCallback, useEffect, useRef } from "react";
+import { liveSearchParams, noteSearchWrite } from "@/components/SetSelector/live-search-params";
+import type { TidyWalkUrl } from "@/components/SetSelector/tidy/useTidyWalkUrl";
+
+/**
+ * NEO-681 (Jason, 2026-11-28): "the Tidy Up button should be pink. We should
+ * also provide a Tidy Up All button that gathers all cards into one dialog."
+ * Answer: one dialog that walks each tidy row's cards row after row, each row
+ * in the unchanged production walk.
+ *
+ * The run lives in the URL: `row=<the row being walked>&tidy=...&tidyAll=1`.
+ * `tidyAll` is a flag only (it never reaches a Convex argument); a refresh or a
+ * pasted link reopens the same run. The next row is the first row AFTER the
+ * current one, in ledger order, that is `tidy` right now (read live); none
+ * closes the run. Forward only.
+ */
+
+/** The query-string flag that makes the open walk a run over every tidy row. */
+export const TIDY_ALL_PARAM = "tidyAll";
+/** Where the Tidy Up All button sits in the ledger's `actionRefs`; no job id looks like this. */
+export const TIDY_ALL_KEY = "tidy-all";
+
+/** The row a run is on, as the step knows it: the ledger's key and whether it is tidy now. */
+export interface TidyAllRow {
+  id: string;
+  tidy: boolean;
+}
+
+/** The first tidy row after `currentId` in ledger order; null when there is none (or `currentId` is unknown). */
+export function nextTidyRowId(rows: readonly TidyAllRow[], currentId: string | null): string | null {
+  const at = currentId === null ? -1 : rows.findIndex((row) => row.id === currentId);
+  if (at < 0) return null;
+  return rows.slice(at + 1).find((row) => row.tidy)?.id ?? null;
+}
+
+/**
+ * A target that is not in the document. While a run moves from one row to the
+ * next, the row that is going away asks for focus back in the next frame
+ * (`TidyUpWalk`'s unmount); `document.contains` is false for this, so the old
+ * row's request lands nowhere and cannot take focus from the next row's dialog.
+ */
+let nowhere: HTMLElement | null = null;
+export function nowhereToFocus(): HTMLElement {
+  nowhere ??= document.createElement("span");
+  return nowhere;
+}
+
+/**
+ * The run's wiring, shared by the wizard and its demo.
+ *
+ * `rowId` is the id of the row being walked (`row=`) and `rows` are the ledger's
+ * rows in order. `switching()` is true from the moment a row ends until the
+ * ending row's focus hand-back has run; a step's focus-restore target answers
+ * `nowhereToFocus()` while it is.
+ */
+export function useTidyAll({
+  walk,
+  params,
+  rowId,
+  rows,
+}: {
+  walk: Pick<TidyWalkUrl, "location" | "open" | "restart" | "close">;
+  params: URLSearchParams;
+  rowId: string | null;
+  rows: readonly TidyAllRow[];
+}) {
+  const active = walk.location.kind !== "closed" && params.get(TIDY_ALL_PARAM) === "1";
+  const switchingRef = useRef(false);
+
+  /** Open the run on `firstRowId`: one history entry, as opening a single row's walk. */
+  const start = useCallback(
+    (firstRowId: string) => {
+      switchingRef.current = false;
+      const next = new URLSearchParams(liveSearchParams(params));
+      next.set("row", firstRowId);
+      next.set(TIDY_ALL_PARAM, "1");
+      noteSearchWrite(next);
+      walk.open();
+    },
+    [params, walk],
+  );
+
+  // What a row's end calls reads the latest rows, so it can stay one stable function.
+  const latest = useRef({ walk, rowId, rows });
+  useEffect(() => {
+    latest.current = { walk, rowId, rows };
+  });
+  const onFinished = useCallback(() => {
+    const { walk: w, rowId: current, rows: ledger } = latest.current;
+    const next = nextTidyRowId(ledger, current);
+    if (!next) {
+      w.close();
+      return;
+    }
+    switchingRef.current = true;
+    w.restart((p) => p.set("row", next));
+  }, []);
+
+  // The row has changed, so the old row's hand-back is already queued for the next
+  // frame; let it run (and land nowhere) before the real target answers again.
+  useEffect(() => {
+    if (!switchingRef.current) return;
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        switchingRef.current = false;
+      }),
+    );
+  }, [rowId]);
+
+  const switching = useCallback(() => switchingRef.current, []);
+  return { active, start, onFinished, switching };
+}

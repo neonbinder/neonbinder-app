@@ -194,6 +194,13 @@ type WalkProps = {
    * ledger. The Set Builder's own walk keeps its summary.
    */
   skipSummary?: boolean;
+  /**
+   * NEO-681 (Jason, 2026-11-28, Tidy Up All): with `skipSummary`, what runs when
+   * the walk ends instead of `onClose`, so a run of rows can go on to the next
+   * one. Esc and Save for later still call `onClose`, which ends the whole run.
+   * Omitted: the walk ends with `onClose` as it always has.
+   */
+  onFinished?: () => void;
 };
 
 export default function TidyUpWalk(props: WalkProps) {
@@ -257,6 +264,7 @@ function WalkDialog({
   restoreFocusRef,
   onClose,
   skipSummary = false,
+  onFinished,
 }: WalkProps) {
   const titleId = useId();
   const statusId = useId();
@@ -382,8 +390,8 @@ function WalkDialog({
   const isDone = location.kind === "done";
   // The wizard's walk ends at the ledger, not at the summary.
   useEffect(() => {
-    if (skipSummary && isDone) onClose();
-  }, [skipSummary, isDone, onClose]);
+    if (skipSummary && isDone) (onFinished ?? onClose)();
+  }, [skipSummary, isDone, onClose, onFinished]);
 
   // ── moving ──────────────────────────────────────────────────────────────
   /** Leave `fromId` going forward: to the next card still to walk, or the end. */

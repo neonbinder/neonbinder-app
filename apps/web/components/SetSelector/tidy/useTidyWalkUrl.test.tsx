@@ -171,6 +171,48 @@ describe("useTidyWalkUrl", () => {
     expect(probe.url!.location).toEqual({ kind: "closed" });
   });
 
+  describe("restart (NEO-681, Tidy Up All: the next row's walk)", () => {
+    it("replaces the end screen's entry with the next row's `first`, keeps the depth, and Back lands on the row's last card", () => {
+      const probe = mount("/?set=s&row=r1&tidyAll=1");
+      act(() => probe.url!.open());
+      act(() => probe.url!.showCard("a"));
+      act(() => probe.url!.goToCard("b", "a"));
+      act(() => probe.url!.finish("b"));
+      expect(probe.search).toBe("?set=s&row=r1&tidyAll=1&tidy=done");
+      act(() => probe.url!.restart((p) => p.set("row", "r2")));
+      expect(probe.search).toBe("?set=s&row=r2&tidyAll=1&tidy=first");
+      expect(probe.type).toBe("REPLACE");
+      // The next row's first card is a correction, not a stop.
+      act(() => probe.url!.showCard("x"));
+      expect(probe.search).toBe("?set=s&row=r2&tidyAll=1&tidy=x");
+      // Back from it is the previous row's last card.
+      act(() => probe.nav!(-1));
+      expect(probe.search).toBe("?set=s&row=r1&tidyAll=1&tidy=b");
+    });
+
+    it("keeps the depth, so Save for later in a later row still leaves by the same number of steps", () => {
+      const probe = mount("/?set=s&row=r1&tidyAll=1");
+      act(() => probe.url!.open());
+      act(() => probe.url!.showCard("a"));
+      act(() => probe.url!.finish("a"));
+      act(() => probe.url!.restart((p) => p.set("row", "r2")));
+      act(() => probe.url!.showCard("x"));
+      act(() => probe.url!.goToCard("y", "x"));
+      act(() => probe.url!.close());
+      expect(probe.search).toBe("?set=s&row=r1&tidyAll=1");
+      expect(probe.type).toBe("POP");
+      expect(probe.url!.location).toEqual({ kind: "closed" });
+    });
+
+    it("a walk with no depth restarts with a replace and still has nothing of ours to go back to", () => {
+      const probe = mount("/?row=r1&tidy=done");
+      act(() => probe.url!.restart((p) => p.set("row", "r2")));
+      expect(probe.search).toBe("?row=r2&tidy=first");
+      act(() => probe.url!.close());
+      expect(probe.search).toBe("?row=r2");
+    });
+  });
+
   describe("leaving takes the walk out of history (Back never reopens it)", () => {
     it("Done after a walk of several cards goes back to the entry before the walk opened", () => {
       const probe = mount("/?sport=s");

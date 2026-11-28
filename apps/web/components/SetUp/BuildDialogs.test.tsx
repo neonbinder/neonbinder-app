@@ -208,6 +208,19 @@ describe("Tidy Up's walk", () => {
     expect(onClose).toHaveBeenCalledTimes(1);
   });
 
+  it("hands the walk its onFinished (Tidy Up All's next row), and none when it has none", () => {
+    hoisted.queries = {
+      "selectorOptions:getCardChecklist": [{ _id: "c1" }],
+      "selectorOptions:getAncestorChain": [{ _id: "leaf1", level: "insert", value: "Rookies" }],
+      "selectorOptions:getSelectorOptionById": { _id: "leaf1" },
+    };
+    const onFinished = vi.fn();
+    const view = render(<TidyWalkHost leafId={job.leafId} onClose={vi.fn()} onFinished={onFinished} />);
+    expect(hoisted.walkProps.at(-1)).toMatchObject({ onFinished });
+    view.rerender(<TidyWalkHost leafId={job.leafId} onClose={vi.fn()} />);
+    expect(hoisted.walkProps.at(-1)!.onFinished).toBeUndefined();
+  });
+
   it("waits for the cards and the chain", () => {
     render(<TidyWalkHost leafId={job.leafId} onClose={vi.fn()} />);
     expect(screen.queryByRole("dialog")).toBeNull();

@@ -153,10 +153,13 @@ export function MatchCardsDialog({
 export function TidyWalkHost({
   leafId,
   onClose,
+  onFinished,
   restoreFocusRef,
 }: {
   leafId: Id<"selectorOptions">;
   onClose: () => void;
+  /** NEO-681 (Tidy Up All): what runs when the walk ends, in place of `onClose`. */
+  onFinished?: () => void;
   restoreFocusRef?: RefObject<HTMLElement | null>;
 }) {
   const cards = useQuery(api.selectorOptions.getCardChecklist, { selectorOptionId: leafId });
@@ -183,6 +186,7 @@ export function TidyWalkHost({
       careerGapsReady={careerGaps.ready}
       restoreFocusRef={restoreFocusRef}
       onClose={onClose}
+      onFinished={onFinished}
       // Jason, 2026-11-26: from the ledger the walk ends back at the ledger, with no summary screen.
       skipSummary
     />

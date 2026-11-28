@@ -4,6 +4,7 @@ import { LiveLine, RunGlyph, SleeveStrip, type RunLineKind } from "@/components/
 import { cardsLeftText } from "@/components/SetSelector/tidy/walk-order";
 import { cardsText } from "./FetchLedger";
 import type { SetUpJobView } from "./setUpApi";
+import { TIDY_ALL_KEY } from "./useTidyAll";
 
 /**
  * NEO-681 — step 9: the build, and everything that needs the admin, in one
@@ -150,6 +151,7 @@ export default function BuildLedger({
   keepOpen = false,
   actionRefs,
   headingRef,
+  tidyAll,
 }: {
   rows: readonly BuildLedgerRow[];
   /** This tab is building right now: say it must stay open. */
@@ -158,6 +160,12 @@ export default function BuildLedger({
   actionRefs?: MutableRefObject<Map<string, HTMLButtonElement | null>>;
   /** The headline, a durable place to give focus back to. */
   headingRef?: Ref<HTMLParagraphElement>;
+  /**
+   * NEO-681 (Jason, 2026-11-28): "Tidy Up All" at the right end of the headline.
+   * Shown only while at least one row is waiting on Tidy Up. Its button sits in
+   * `actionRefs` under `TIDY_ALL_KEY`.
+   */
+  tidyAll?: BuildLedgerAction;
 }) {
   const headingId = useId();
   const { total, done, needYou, finished, heading } = summarizeBuild(rows);
@@ -172,21 +180,37 @@ export default function BuildLedger({
       aria-labelledby={headingId}
       className="rounded-md border border-notice-info-rule bg-notice-info-bg p-3 text-sm text-notice-info-ink shadow-offset"
     >
-      <p id={headingId} ref={headingRef} tabIndex={-1} className="rounded-sm font-semibold tabular-nums focus-outline">
-        {finished ? heading : `Building ${done} of ${total}`}
-        {!finished && needYou > 0 && (
-          <>
-            {" · "}
-            <button
-              type="button"
-              onClick={focusFirstAction}
-              className="rounded font-semibold underline decoration-dotted underline-offset-2 hover:decoration-solid focus-outline"
-            >
-              {`${needYou} need you`}
-            </button>
-          </>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <p id={headingId} ref={headingRef} tabIndex={-1} className="rounded-sm font-semibold tabular-nums focus-outline">
+          {finished ? heading : `Building ${done} of ${total}`}
+          {!finished && needYou > 0 && (
+            <>
+              {" · "}
+              <button
+                type="button"
+                onClick={focusFirstAction}
+                className="rounded font-semibold underline decoration-dotted underline-offset-2 hover:decoration-solid focus-outline"
+              >
+                {`${needYou} need you`}
+              </button>
+            </>
+          )}
+        </p>
+        {tidyAll && rows.some((row) => row.state === "tidy") && (
+          <NeonButton
+            ref={(el: HTMLButtonElement | null) => {
+              actionRefs?.current.set(TIDY_ALL_KEY, el);
+            }}
+            variant="negative"
+            outline
+            size="1"
+            aria-label={tidyAll.ariaLabel}
+            onClick={tidyAll.onPress}
+          >
+            {tidyAll.label}
+          </NeonButton>
         )}
-      </p>
+      </div>
       {keepOpen && <p className="mt-1 text-xs">{KEEP_OPEN_TEXT}</p>}
       <SleeveStrip
         items={rows.map((row) => ({ key: row.key, kind: KIND[row.state], title: `${row.name}: ${row.text}` }))}
@@ -206,7 +230,7 @@ export default function BuildLedger({
                   ref={(el: HTMLButtonElement | null) => {
                     actionRefs?.current.set(row.key, el);
                   }}
-                  variant="secondary"
+                  variant={row.state === "tidy" ? "negative" : "secondary"}
                   outline
                   size="1"
                   aria-label={row.action.ariaLabel}

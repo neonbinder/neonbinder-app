@@ -231,6 +231,7 @@ function mount(
     careerGapsReady?: boolean;
     sportId?: string;
     skipSummary?: boolean;
+    onFinished?: () => void;
   } = {},
 ) {
   const onClose = opts.onClose ?? vi.fn();
@@ -248,6 +249,7 @@ function mount(
         {...(o.careerGapsReady !== undefined ? { careerGapsReady: o.careerGapsReady } : {})}
         {...(opts.setNoTeam !== undefined ? { setNoTeam: opts.setNoTeam } : {})}
         {...(opts.skipSummary ? { skipSummary: true } : {})}
+        {...(opts.onFinished ? { onFinished: opts.onFinished } : {})}
       />
     </MemoryRouter>
   );
@@ -1015,6 +1017,37 @@ describe("the end screen", () => {
   it("closes at once when the walk has nothing to walk, with the summary skipped", async () => {
     const { onClose } = mount([], { search: "?tidy=done", skipSummary: true });
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("ends with onFinished, not onClose, when the host gives one (Tidy Up All's next row)", async () => {
+    const onFinished = vi.fn();
+    const { onClose } = mount([pink("a", "1")], { skipSummary: true, onFinished });
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("still ends the whole run with onClose on Save for later and Esc, whatever onFinished is", async () => {
+    const onFinished = vi.fn();
+    const { onClose } = mount([pink("a", "1"), pink("b", "2")], { skipSummary: true, onFinished });
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    fireEvent.click(button("Save for later (Esc)"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    act(() => {
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    });
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(onFinished).not.toHaveBeenCalled();
+  });
+
+  it("ignores onFinished without skipSummary (the Set Builder's walk keeps its summary and Done closes it)", async () => {
+    const onFinished = vi.fn();
+    const { onClose } = mount([], { search: "?tidy=done", onFinished });
+    await screen.findByText("All tidy. Nothing on this checklist needs you.");
+    fireEvent.click(button("Done (Esc)"));
+    expect(onFinished).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 
   it("keeps its summary by default (the Set Builder's own walk)", async () => {

@@ -14,6 +14,7 @@ import BuildLedger, {
   type LeafAttention,
 } from "./BuildLedger";
 import type { SetUpJobView } from "./setUpApi";
+import { TIDY_ALL_KEY } from "./useTidyAll";
 
 const job = (over: Omit<Partial<SetUpJobView>, "leafId"> & { name: string; leafId: string }): SetUpJobView =>
   ({
@@ -155,5 +156,45 @@ describe("BuildLedger", () => {
     render(<BuildLedger rows={[{ key: "1", name: "Base", indented: false, state: "done", text: "Built 5 cards" }]} headingRef={createRef()} />);
     expect(screen.getByRole("region").textContent).toContain("Built 1 of 1");
     expect(screen.queryByRole("button", { name: /need you/ })).toBeNull();
+  });
+
+  describe("Tidy Up pink and Tidy Up All (NEO-681, Jason 2026-11-28)", () => {
+    const tidyRows: BuildLedgerRow[] = [
+      ...rows,
+      { key: "5", name: "Gold", indented: false, state: "tidy", text: "Built · 2 cards left", action: { label: "Tidy Up", ariaLabel: "Tidy Up for Gold", onPress: press } },
+    ];
+    const tidyAll = { label: "Tidy Up All", ariaLabel: "Tidy Up All", onPress: vi.fn() };
+    // The button's paint (NeonButton) is the one place a colour is decided: compare against it.
+    const paint = (name: string) => screen.getByRole("button", { name }).getAttribute("style");
+
+    it("paints only the Tidy Up button pink; Match Cards and Try again stay blue", () => {
+      render(<BuildLedger rows={tidyRows} />);
+      const pink = paint("Tidy Up for Gold");
+      expect(paint("Match Cards for Rookies")).not.toBe(pink);
+      expect(paint("Try again for Stars")).toBe(paint("Match Cards for Rookies"));
+    });
+
+    it("offers Tidy Up All, pink like Tidy Up, only while a row is waiting on Tidy Up", () => {
+      const { rerender } = render(<BuildLedger rows={rows} tidyAll={tidyAll} />);
+      expect(screen.queryByRole("button", { name: "Tidy Up All" })).toBeNull();
+      rerender(<BuildLedger rows={tidyRows} tidyAll={tidyAll} />);
+      expect(paint("Tidy Up All")).toBe(paint("Tidy Up for Gold"));
+      expect(screen.getByRole("button", { name: "Tidy Up All" }).textContent).toBe("Tidy Up All");
+      fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+      expect(tidyAll.onPress).toHaveBeenCalledTimes(1);
+    });
+
+    it("draws no Tidy Up All unless the host hands one", () => {
+      render(<BuildLedger rows={tidyRows} />);
+      expect(screen.queryByRole("button", { name: "Tidy Up All" })).toBeNull();
+    });
+
+    it("keeps Tidy Up All in actionRefs under its own key, and drops it when the last tidy row goes", () => {
+      const actionRefs = { current: new Map<string, HTMLButtonElement | null>() };
+      const { rerender } = render(<BuildLedger rows={tidyRows} tidyAll={tidyAll} actionRefs={actionRefs} />);
+      expect(actionRefs.current.get(TIDY_ALL_KEY)).toBe(screen.getByRole("button", { name: "Tidy Up All" }));
+      rerender(<BuildLedger rows={rows} tidyAll={tidyAll} actionRefs={actionRefs} />);
+      expect(actionRefs.current.get(TIDY_ALL_KEY) ?? null).toBeNull();
+    });
   });
 });
