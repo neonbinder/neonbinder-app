@@ -351,6 +351,63 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
         return t.query(api.players.cardsForPlayer, { playerId });
       },
     ],
+    // NEO-677. The MLB sync's review suggestions: Team and Player Management
+    // read and settle them. Every one is admin-only; a row id for approve and
+    // dismiss is seeded because the id validator runs before the handler.
+    ["mlbSyncSuggestions.countPending", (t) => t.query(api.mlbSyncSuggestions.countPending, { screen: "teams" })],
+    ["mlbSyncSuggestions.pendingTargets", (t) => t.query(api.mlbSyncSuggestions.pendingTargets, { screen: "players" })],
+    ["mlbSyncSuggestions.listPending", (t) => t.query(api.mlbSyncSuggestions.listPending, { screen: "teams" })],
+    [
+      "mlbSyncSuggestions.forTarget",
+      async (t, sportId) => {
+        const targetId = await t.run(async (ctx) =>
+          ctx.db.insert("teams", { name: "Padres", nameNormalized: "padres", sportId, lastUpdated: 1 }),
+        );
+        return t.query(api.mlbSyncSuggestions.forTarget, { targetId });
+      },
+    ],
+    [
+      "mlbSyncSuggestions.approve",
+      async (t, sportId) => {
+        const suggestionId = await t.run(async (ctx) => {
+          const targetId = await ctx.db.insert("teams", {
+            name: "Padres",
+            nameNormalized: "padres",
+            sportId,
+            lastUpdated: 1,
+          });
+          return ctx.db.insert("mlbSyncSuggestions", {
+            kind: "teamName",
+            targetId,
+            season: 2026,
+            updatedAt: 1,
+            mlbName: "Sailors",
+          });
+        });
+        return t.mutation(api.mlbSyncSuggestions.approve, { suggestionId });
+      },
+    ],
+    [
+      "mlbSyncSuggestions.dismiss",
+      async (t, sportId) => {
+        const suggestionId = await t.run(async (ctx) => {
+          const targetId = await ctx.db.insert("teams", {
+            name: "Padres",
+            nameNormalized: "padres",
+            sportId,
+            lastUpdated: 1,
+          });
+          return ctx.db.insert("mlbSyncSuggestions", {
+            kind: "teamName",
+            targetId,
+            season: 2026,
+            updatedAt: 1,
+            mlbName: "Sailors",
+          });
+        });
+        return t.mutation(api.mlbSyncSuggestions.dismiss, { suggestionId });
+      },
+    ],
   ];
 
   test.each(ADMIN_GATED)("%s rejects an anonymous caller", async (_name, call) => {
@@ -4381,5 +4438,41 @@ describe("NEO-645: the Tidy Up surface is admin-gated", () => {
       message = error instanceof Error ? error.message : String(error);
     }
     expect(message).not.toMatch(/Not authenticated|admin access required/i);
+  });
+});
+
+/**
+ * NEO-677 — `testing.seedMyTestMlbSuggestion`, the MLB review specs' seed hop.
+ * Public by necessity, so it carries the testing seeds' locks and one more: it
+ * refuses an anonymous caller and a signed-in non-admin, and it throws,
+ * writing nothing, on a deployment without `TESTING_RESET_SECRET` (every
+ * production deployment). Its behaviour is pinned in `mlbSyncSuggestions.test.ts`.
+ */
+describe("NEO-677: the MLB suggestion seed is locked like the other testing seeds", () => {
+  const args = { kind: "playerName" as const, targetName: "Nobody Atall", season: 2026, mlbName: "Someone" };
+  const written = (t: ReturnType<typeof convexTest>) =>
+    t.run(async (ctx) => (await ctx.db.query("mlbSyncSuggestions").collect()).length);
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test("refuses an anonymous caller and a signed-in non-admin", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const t = convexTest(schema, modules);
+    await expect(t.mutation(api.testing.seedMyTestMlbSuggestion, args)).rejects.toThrow(/Not authenticated/);
+    await expect(t.withIdentity(SIGNED_IN).mutation(api.testing.seedMyTestMlbSuggestion, args)).rejects.toThrow(
+      /Admin access required/,
+    );
+    expect(await written(t)).toBe(0);
+  });
+
+  test("throws and writes nothing when TESTING_RESET_SECRET is unset", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "");
+    const t = convexTest(schema, modules);
+    await expect(t.withIdentity(ADMIN).mutation(api.testing.seedMyTestMlbSuggestion, args)).rejects.toThrow(
+      /not enabled on this deployment/,
+    );
+    expect(await written(t)).toBe(0);
   });
 });

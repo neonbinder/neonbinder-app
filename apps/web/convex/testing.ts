@@ -34,7 +34,7 @@ import {
 } from "./_generated/server";
 import { api, internal } from "./_generated/api";
 import { v } from "convex/values";
-import { getCurrentUserId } from "./auth";
+import { getCurrentUserId, requireAdmin } from "./auth";
 import { bscGateKey, BSC_GATE_DEPLOYMENT_KEY } from "./lib/bscGateKey";
 import { convexSlugOf, fakeBscNamespaceFor, fakeBscPrefixFor, fakeBscUserTag } from "./lib/fakeBscNamespace";
 import { CLERK_USER_ID_RE, placeholderJobPrefix } from "./lib/placeholderObjects";
@@ -71,6 +71,9 @@ import { CatalogReader } from "./lib/catalogView";
 import { slotIds } from "./platformSlots";
 import { resolveBscTarget } from "./lib/bscHttp";
 import { cancelQueuedBscTeamChecksFor } from "./bscTeamPool";
+import { upsertSuggestion, type MlbSyncSuggestionDraft } from "./mlbSyncSuggestions";
+import { normalizePlayerName } from "./players";
+import { normalizeTeamName } from "./teams";
 
 /**
  * What {@link seedMyTestLabelScans} hands back.
@@ -3430,5 +3433,142 @@ export const seedMyTestEbayOrder = mutation({
       applied += r.applied;
     }
     return { saleId: recorded.saleId, lines: order.items.length, applied };
+  },
+});
+
+/**
+ * NEO-677 — plant one MLB sync suggestion on a team or player the spec made, so
+ * the review screens have something to show without waiting for the nightly
+ * sync (which needs MLB's API and a prod-only flag).
+ *
+ * Targets are found by NAME, because a spec that made a row through the UI
+ * does not know its id: a player by its name, a team by its full name
+ * ("San Diego Padres"). Exactly one row must answer to it. Goes through
+ * `upsertSuggestion`, the table's only writer, so the row is the one the sync
+ * would raise (and a repeat is an update, not a second row).
+ *
+ * Safety, in the shape of the other seeds here: fails closed where
+ * `TESTING_RESET_SECRET` is unset (production), and only an admin may call it.
+ */
+export const seedMyTestMlbSuggestion = mutation({
+  args: {
+    kind: v.union(
+      v.literal("teamName"),
+      v.literal("teamParentClub"),
+      v.literal("playerName"),
+      v.literal("playerBirthDate"),
+      v.literal("playerIdentity"),
+    ),
+    /** A player's name, or a team's full name. */
+    targetName: v.string(),
+    season: v.number(),
+    mlbName: v.optional(v.string()),
+    mlbLocation: v.optional(v.string()),
+    mlbBirthDate: v.optional(v.string()),
+    /** `teamParentClub`: the parent's full name; absent = MLB names none. */
+    mlbParentTeamName: v.optional(v.string()),
+    reason: v.optional(
+      v.union(v.literal("nameTie"), v.literal("idHeldTwice"), v.literal("holdsOtherId")),
+    ),
+    /** `playerIdentity`: the roster person's MLB id (server-side only). */
+    mlbamId: v.optional(v.number()),
+    /** `playerIdentity`: the other candidates, by name. */
+    otherPlayerNames: v.optional(v.array(v.string())),
+    /** `playerIdentity`: the team the roster entry is on, by full name. */
+    rosterTeamName: v.optional(v.string()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("The MLB suggestion fixture is not enabled on this deployment");
+    }
+    await requireAdmin(ctx);
+
+    const playerNamed = async (name: string) => {
+      const rows = await ctx.db
+        .query("players")
+        .withIndex("by_name_normalized_and_sport_id", (q) =>
+          q.eq("nameNormalized", normalizePlayerName(name)),
+        )
+        .take(2);
+      if (rows.length !== 1) throw new Error("The MLB suggestion fixture needs exactly one player of that name");
+      return rows[0];
+    };
+    const teamNamed = async (name: string) => {
+      const rows = await ctx.db
+        .query("teams")
+        .withIndex("by_name_normalized", (q) => q.eq("nameNormalized", normalizeTeamName(name)))
+        .take(2);
+      if (rows.length !== 1) throw new Error("The MLB suggestion fixture needs exactly one team of that name");
+      return rows[0];
+    };
+
+    let draft: MlbSyncSuggestionDraft;
+    switch (args.kind) {
+      case "teamName": {
+        const team = await teamNamed(args.targetName);
+        draft = {
+          kind: "teamName",
+          targetId: team._id,
+          season: args.season,
+          ...(args.mlbLocation !== undefined ? { mlbLocation: args.mlbLocation } : {}),
+          mlbName: args.mlbName ?? "",
+        };
+        break;
+      }
+      case "teamParentClub": {
+        const team = await teamNamed(args.targetName);
+        const parent = args.mlbParentTeamName ? await teamNamed(args.mlbParentTeamName) : null;
+        draft = {
+          kind: "teamParentClub",
+          targetId: team._id,
+          season: args.season,
+          ...(parent ? { mlbParentTeamId: parent._id } : {}),
+        };
+        break;
+      }
+      case "playerName": {
+        const player = await playerNamed(args.targetName);
+        draft = {
+          kind: "playerName",
+          targetId: player._id,
+          season: args.season,
+          mlbName: args.mlbName ?? "",
+        };
+        break;
+      }
+      case "playerBirthDate": {
+        const player = await playerNamed(args.targetName);
+        draft = {
+          kind: "playerBirthDate",
+          targetId: player._id,
+          season: args.season,
+          ...(args.mlbBirthDate !== undefined ? { mlbBirthDate: args.mlbBirthDate } : {}),
+        };
+        break;
+      }
+      case "playerIdentity": {
+        const player = await playerNamed(args.targetName);
+        const others = [];
+        for (const name of args.otherPlayerNames ?? []) others.push((await playerNamed(name))._id);
+        const rosterTeam = args.rosterTeamName ? await teamNamed(args.rosterTeamName) : null;
+        draft = {
+          kind: "playerIdentity",
+          targetId: player._id,
+          season: args.season,
+          reason: args.reason ?? "nameTie",
+          mlbamId: args.mlbamId ?? 900001,
+          mlbName: args.mlbName ?? "",
+          ...(args.mlbBirthDate !== undefined ? { mlbBirthDate: args.mlbBirthDate } : {}),
+          otherPlayerIds: others,
+          ...(rosterTeam ? { rosterTeamId: rosterTeam._id } : {}),
+        };
+        break;
+      }
+    }
+    if ((await upsertSuggestion(ctx, draft)) === "invalid") {
+      throw new Error("The MLB suggestion fixture was refused as not fit to store");
+    }
+    return null;
   },
 });

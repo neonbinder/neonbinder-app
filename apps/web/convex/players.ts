@@ -86,6 +86,7 @@ import { mapBounded } from "./lib/boundedConcurrency";
 import { clampSearchQuery } from "./lib/searchQueryClamp";
 // NEO-535 — a rename reaches the descriptions of the player's cards.
 import { refreshDescriptionsAfterRename } from "./cardDescriptionFanOut";
+import { raiseBirthYearEdit } from "./mlbSyncSuggestions";
 // NEO-528: the also-pictured index, for the sport-removal guard.
 import { cardSecondaryPlayerLinkPage } from "./cardSecondaryPlayers";
 // NEO-463: a one-word name that is a fuller-named player's first or last name.
@@ -3994,6 +3995,12 @@ export const savePlayerFields = mutation({
     }
 
     await ctx.db.patch(args.id, patch);
+    // NEO-677 (D10) — a birth year that contradicts the stored birth date is
+    // raised for review (and one that now agrees clears it), in this
+    // transaction, from the live row.
+    if (args.birthYear !== undefined) {
+      await raiseBirthYearEdit(ctx, args.id);
+    }
     // NEO-535 — a card's description names its players, and collector search
     // reads it. The cards whose description is still the builder's follow the
     // new name (a description an operator wrote is left alone); the first page

@@ -3336,8 +3336,13 @@ export const previewPlayerStints = internalQuery({
  */
 export const BULK_LOAD_PLAYER_OP_BUDGET = 900;
 
-/** The most stints a row may carry: the most a player may store. */
-const MAX_ROSTER_STINTS_PER_ROW = MAX_PLAYER_TEAM_YEARS;
+/**
+ * The most stints a row may carry: the most a player may store. A function, not
+ * a constant: `players.ts` reaches this module through `mlbSyncSuggestions.ts`
+ * (NEO-677), so when `players.ts` is the entry point this file loads before
+ * `MAX_PLAYER_TEAM_YEARS` exists and a module-level read would capture nothing.
+ */
+const maxRosterStintsPerRow = (): number => MAX_PLAYER_TEAM_YEARS;
 
 /** How many `nearExisting` players a create reports. */
 const NEAR_EXISTING_PLAYER_LIMIT = 3;
@@ -3681,7 +3686,7 @@ export async function loadRosterPlayers(
     const key = boundedKey(row.key);
     const { name, nameNormalized } = rowPlayerName(row.name, key);
     assertRowBirthYear(row.birthYear, key, MIN_BIRTH_YEAR, maxBirth);
-    const stints = cleanStints(row.stints, key, MAX_ROSTER_STINTS_PER_ROW);
+    const stints = cleanStints(row.stints, key, maxRosterStintsPerRow());
     const aliasesIn = boundedAliasList(row.aliases, key);
     const decision = row.decision;
     // NEO-676 — the MLB link pass inputs, and where this row and NB disagree.

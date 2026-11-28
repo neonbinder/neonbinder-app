@@ -1,0 +1,943 @@
+/**
+ * NEO-677 — the owner of `mlbSyncSuggestions`: the one module that writes the
+ * table (`mlbSyncSuggestions.pin.test.ts`; the set-builder reset's drain in
+ * `selectorOptions.ts` is the one other reader).
+ *
+ * A suggestion is a question for an operator, never NB data (CLAUDE.md, "NB
+ * owns the data"): the nightly sync raises one when MLB says something an NB
+ * row does not, and approving or dismissing it deletes it (D9). Nothing here
+ * remembers an answer. A dismissed rename or player name leaves an ALIAS on the
+ * row, which is NB data, so the next night finds nothing to ask.
+ *
+ * Three groups of exports:
+ *  - helpers the nightly sync calls (`upsertSuggestion`, `clearSuggestion`,
+ *    `sweepResolved`, `raiseBirthYearEdit`);
+ *  - admin queries the Team and Player Management screens read
+ *    (`countPending`, `pendingTargets`, `listPending`, `forTarget`);
+ *  - admin `approve` and `dismiss`.
+ *
+ * `mlbamId` on a `playerIdentity` row is SERVER-ONLY. Every public return here
+ * is projected field by field and none carries it, nor any `externalIds`.
+ */
+import { ConvexError, v } from "convex/values";
+import { internalMutation, mutation, query } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { requireAdmin } from "./auth";
+import {
+  isStorableSuggestion,
+  PLAYER_SUGGESTION_KINDS,
+  suggestionStillHolds,
+  TEAM_SUGGESTION_KINDS,
+  type MlbSyncSuggestion,
+  type MlbSyncSuggestionKind,
+} from "./lib/mlbSyncSuggestion";
+import { assertBirthDate } from "./lib/birthDate";
+import { isMlbamId } from "./lib/mlbamId";
+import { MAX_PARENT_CLUBS } from "./lib/parentClubs";
+import { teamFullName } from "../lib/teams/team-name";
+import { sortTeamYears } from "../lib/players/team-tenure";
+import { loadRosterPlayers, loadTeams, stintAlreadyPresent } from "./bulkLoad";
+import { refreshDescriptionsAfterRename } from "./cardDescriptionFanOut";
+import {
+  additionalSportIds,
+  MAX_PLAYER_TEAM_YEARS,
+  normalizePlayerAliasList,
+  normalizePlayerName,
+  syncPlayerAliases,
+  syncPlayerSports,
+} from "./players";
+import {
+  assertAliasesNotPrimaryNames,
+  normalizeTeamAliasList,
+  syncTeamAliases,
+} from "./teams";
+
+// ---------------------------------------------------------------------------
+// Shapes
+// ---------------------------------------------------------------------------
+
+/** `Omit` that keeps a union's members apart (`Omit` on a union collapses it). */
+export type DistributiveOmit<T, K extends PropertyKey> = T extends unknown
+  ? Omit<T, K>
+  : never;
+
+/** What a writer hands `upsertSuggestion`: the row without its stamp. */
+export type MlbSyncSuggestionDraft = DistributiveOmit<MlbSyncSuggestion, "updatedAt">;
+
+type Screen = "teams" | "players";
+
+/** The most rows a count, a badge read or a sweep page considers per kind. */
+const PENDING_CAP = 500;
+/** The most rows the "Needs review" list carries (each reads its target). */
+const LIST_CAP = 200;
+/** Rows one sweep page re-verifies (a target read, and for identity an index read, each). */
+const SWEEP_PAGE_SIZE = 100;
+/** The most identity rows one target is read with. */
+const IDENTITY_ROWS_PER_TARGET = 50;
+
+const screenValidator = v.union(v.literal("teams"), v.literal("players"));
+
+const kindsOf = (screen: Screen): ReadonlyArray<MlbSyncSuggestionKind> =>
+  screen === "teams" ? TEAM_SUGGESTION_KINDS : PLAYER_SUGGESTION_KINDS;
+
+const kindValidator = v.union(
+  v.literal("teamName"),
+  v.literal("teamParentClub"),
+  v.literal("playerName"),
+  v.literal("playerBirthDate"),
+  v.literal("playerIdentity"),
+);
+
+const reasonValidator = v.union(
+  v.literal("nameTie"),
+  v.literal("idHeldTwice"),
+  v.literal("holdsOtherId"),
+);
+
+const colorsValidator = v.object({
+  primary: v.optional(v.string()),
+  secondary: v.optional(v.string()),
+});
+
+const teamLabelValidator = v.object({
+  _id: v.id("teams"),
+  name: v.string(),
+  location: v.optional(v.string()),
+  colors: v.optional(colorsValidator),
+});
+
+/** One suggestion as a screen reads it. No MLB id, no external ids. */
+const suggestionViewValidator = v.object({
+  _id: v.id("mlbSyncSuggestions"),
+  kind: kindValidator,
+  targetId: v.union(v.id("teams"), v.id("players")),
+  /** The target's own name: a team's nickname ("Padres"), a player's full name. */
+  targetName: v.string(),
+  /** Team targets only: the place part, and the livery. */
+  targetLocation: v.optional(v.string()),
+  targetColors: v.optional(colorsValidator),
+  season: v.number(),
+  mlbLocation: v.optional(v.string()),
+  mlbName: v.optional(v.string()),
+  mlbBirthDate: v.optional(v.string()),
+  /** `teamParentClub`: MLB's parent club for the season. Absent = MLB names none. */
+  mlbParentTeam: v.optional(teamLabelValidator),
+  reason: v.optional(reasonValidator),
+  /** `playerIdentity`: the other NB players that could be this person. */
+  otherPlayers: v.optional(
+    v.array(
+      v.object({
+        _id: v.id("players"),
+        name: v.string(),
+        birthYear: v.optional(v.number()),
+      }),
+    ),
+  ),
+  /** `playerIdentity`: the team the roster entry is on (the stint approving adds). */
+  rosterTeam: v.optional(teamLabelValidator),
+});
+
+type SuggestionView = typeof suggestionViewValidator.type;
+
+type SuggestionRow = Doc<"mlbSyncSuggestions">;
+
+// ---------------------------------------------------------------------------
+// Live reads
+// ---------------------------------------------------------------------------
+
+/** The row's target, read live. A team kind reads a team, a player kind a player. */
+async function readTarget(
+  ctx: QueryCtx | MutationCtx,
+  row: SuggestionRow,
+): Promise<Doc<"teams"> | Doc<"players"> | null> {
+  if (row.kind === "teamName" || row.kind === "teamParentClub") {
+    return await ctx.db.get(row.targetId);
+  }
+  return await ctx.db.get(row.targetId);
+}
+
+/** Every player `by_mlbam_id` returns for an MLB id; two is as many as a verdict needs. */
+async function mlbamHolders(
+  ctx: QueryCtx | MutationCtx,
+  mlbamId: number,
+): Promise<Doc<"players">[]> {
+  return await ctx.db
+    .query("players")
+    .withIndex("by_mlbam_id", (q) => q.eq("externalIds.mlbamId", mlbamId))
+    .take(2);
+}
+
+/** Does the row still describe a real difference, against the live target? */
+async function holdsLive(
+  ctx: QueryCtx | MutationCtx,
+  row: SuggestionRow,
+  target: Doc<"teams"> | Doc<"players"> | null,
+): Promise<boolean> {
+  if (target === null) return false;
+  if (row.kind === "playerIdentity") {
+    const holders = await mlbamHolders(ctx, row.mlbamId);
+    return suggestionStillHolds(row, target as Doc<"players">, {
+      mlbamHolderIds: holders.map((h) => h._id),
+    });
+  }
+  return suggestionStillHolds(row, target as Doc<"teams"> | Doc<"players">);
+}
+
+/** The rows of a screen's kinds that still hold, each with its target. */
+async function livePending(
+  ctx: QueryCtx,
+  screen: Screen,
+  cap: number,
+): Promise<{
+  rows: Array<{ row: SuggestionRow; target: Doc<"teams"> | Doc<"players"> }>;
+  capped: boolean;
+}> {
+  const rows: Array<{ row: SuggestionRow; target: Doc<"teams"> | Doc<"players"> }> = [];
+  let capped = false;
+  for (const kind of kindsOf(screen)) {
+    const found = await ctx.db
+      .query("mlbSyncSuggestions")
+      .withIndex("by_kind", (q) => q.eq("kind", kind))
+      .take(cap + 1);
+    if (found.length > cap) capped = true;
+    for (const row of found.slice(0, cap)) {
+      const target = await readTarget(ctx, row);
+      if (target !== null && (await holdsLive(ctx, row, target))) {
+        rows.push({ row, target });
+      }
+    }
+  }
+  if (rows.length > cap) capped = true;
+  return { rows: rows.slice(0, cap), capped };
+}
+
+// ---------------------------------------------------------------------------
+// Projection
+// ---------------------------------------------------------------------------
+
+type TeamLabelCache = Map<string, typeof teamLabelValidator.type | null>;
+
+async function teamLabel(
+  ctx: QueryCtx,
+  id: Id<"teams">,
+  cache: TeamLabelCache,
+): Promise<typeof teamLabelValidator.type | null> {
+  if (cache.has(id)) return cache.get(id) ?? null;
+  const team = await ctx.db.get(id);
+  const label = team
+    ? {
+        _id: team._id,
+        name: team.name,
+        ...(team.location !== undefined ? { location: team.location } : {}),
+        ...(team.colors !== undefined
+          ? {
+              colors: {
+                ...(team.colors.primary !== undefined ? { primary: team.colors.primary } : {}),
+                ...(team.colors.secondary !== undefined
+                  ? { secondary: team.colors.secondary }
+                  : {}),
+              },
+            }
+          : {}),
+      }
+    : null;
+  cache.set(id, label);
+  return label;
+}
+
+/** One row as a screen reads it, field by field. Never the MLB id. */
+async function project(
+  ctx: QueryCtx,
+  row: SuggestionRow,
+  target: Doc<"teams"> | Doc<"players">,
+  cache: TeamLabelCache,
+): Promise<SuggestionView> {
+  const base = {
+    _id: row._id,
+    kind: row.kind,
+    targetId: row.targetId,
+    targetName: target.name,
+    season: row.season,
+  };
+  switch (row.kind) {
+    case "teamName": {
+      const team = target as Doc<"teams">;
+      return {
+        ...base,
+        ...(team.location !== undefined ? { targetLocation: team.location } : {}),
+        ...(team.colors !== undefined ? { targetColors: team.colors } : {}),
+        ...(row.mlbLocation !== undefined ? { mlbLocation: row.mlbLocation } : {}),
+        mlbName: row.mlbName,
+      };
+    }
+    case "teamParentClub": {
+      const team = target as Doc<"teams">;
+      const parent =
+        row.mlbParentTeamId !== undefined
+          ? await teamLabel(ctx, row.mlbParentTeamId, cache)
+          : null;
+      return {
+        ...base,
+        ...(team.location !== undefined ? { targetLocation: team.location } : {}),
+        ...(team.colors !== undefined ? { targetColors: team.colors } : {}),
+        ...(parent ? { mlbParentTeam: parent } : {}),
+      };
+    }
+    case "playerName":
+      return { ...base, mlbName: row.mlbName };
+    case "playerBirthDate":
+      return {
+        ...base,
+        ...(row.mlbBirthDate !== undefined ? { mlbBirthDate: row.mlbBirthDate } : {}),
+      };
+    case "playerIdentity": {
+      const others: NonNullable<SuggestionView["otherPlayers"]> = [];
+      for (const id of row.otherPlayerIds) {
+        const other = await ctx.db.get(id);
+        if (!other) continue;
+        others.push({
+          _id: other._id,
+          name: other.name,
+          ...(other.birthYear !== undefined ? { birthYear: other.birthYear } : {}),
+        });
+      }
+      const rosterTeam =
+        row.rosterTeamId !== undefined ? await teamLabel(ctx, row.rosterTeamId, cache) : null;
+      return {
+        ...base,
+        mlbName: row.mlbName,
+        ...(row.mlbBirthDate !== undefined ? { mlbBirthDate: row.mlbBirthDate } : {}),
+        reason: row.reason,
+        otherPlayers: others,
+        ...(rosterTeam ? { rosterTeam } : {}),
+      };
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Helpers the nightly sync calls
+// ---------------------------------------------------------------------------
+
+/** A row's fields without its identity and stamp, keys sorted, undefined dropped. */
+function comparable(row: object): string {
+  const out: Record<string, unknown> = {};
+  for (const key of Object.keys(row).sort()) {
+    if (key === "_id" || key === "_creationTime" || key === "updatedAt") continue;
+    const value = (row as Record<string, unknown>)[key];
+    if (value !== undefined) out[key] = value;
+  }
+  return JSON.stringify(out);
+}
+
+/**
+ * Raise or refresh one suggestion. One row per (targetId, kind); a
+ * `playerIdentity` row is one per (targetId, mlbamId), because one target can
+ * hold several roster people in question. A draft that is not fit to store
+ * (`isStorableSuggestion`) is refused as `"invalid"` and nothing is written.
+ * A draft equal to the stored row writes nothing (`"unchanged"`), so a rerun
+ * is a no-op.
+ */
+export async function upsertSuggestion(
+  ctx: MutationCtx,
+  draft: MlbSyncSuggestionDraft,
+): Promise<"inserted" | "updated" | "unchanged" | "invalid"> {
+  const full = { ...draft, updatedAt: Date.now() } as MlbSyncSuggestion;
+  if (!isStorableSuggestion(full)) return "invalid";
+
+  const found = await ctx.db
+    .query("mlbSyncSuggestions")
+    .withIndex("by_target_and_kind", (q) =>
+      q.eq("targetId", draft.targetId).eq("kind", draft.kind),
+    )
+    .take(IDENTITY_ROWS_PER_TARGET);
+  const same =
+    draft.kind === "playerIdentity"
+      ? found.filter((r) => r.kind === "playerIdentity" && r.mlbamId === draft.mlbamId)
+      : found;
+  const [keep, ...extras] = same;
+  // A row written around the key is residue: keep one, drop the rest.
+  for (const extra of extras) await ctx.db.delete(extra._id);
+
+  if (!keep) {
+    await ctx.db.insert("mlbSyncSuggestions", full);
+    return "inserted";
+  }
+  if (comparable(keep) === comparable(full)) return "unchanged";
+  await ctx.db.replace(keep._id, full);
+  return "updated";
+}
+
+/**
+ * Delete a target's rows of one kind; for `playerIdentity`, `mlbamId` narrows it
+ * to that roster person's rows. Returns how many rows went.
+ */
+export async function clearSuggestion(
+  ctx: MutationCtx,
+  targetId: Id<"teams"> | Id<"players">,
+  kind: MlbSyncSuggestionKind,
+  mlbamId?: number,
+): Promise<number> {
+  const found = await ctx.db
+    .query("mlbSyncSuggestions")
+    .withIndex("by_target_and_kind", (q) => q.eq("targetId", targetId).eq("kind", kind))
+    .take(IDENTITY_ROWS_PER_TARGET);
+  let deleted = 0;
+  for (const row of found) {
+    if (mlbamId !== undefined && !(row.kind === "playerIdentity" && row.mlbamId === mlbamId)) {
+      continue;
+    }
+    await ctx.db.delete(row._id);
+    deleted += 1;
+  }
+  return deleted;
+}
+
+/**
+ * The nightly re-verify sweep, one page: delete every row
+ * `suggestionStillHolds` says is resolved (a missing target never holds).
+ * Page through with the returned cursor until `isDone`.
+ */
+export const sweepResolved = internalMutation({
+  args: { cursor: v.optional(v.union(v.string(), v.null())) },
+  returns: v.object({
+    cleared: v.number(),
+    isDone: v.boolean(),
+    continueCursor: v.string(),
+  }),
+  handler: async (ctx, args) => {
+    const page = await ctx.db
+      .query("mlbSyncSuggestions")
+      .paginate({ cursor: args.cursor ?? null, numItems: SWEEP_PAGE_SIZE });
+    let cleared = 0;
+    for (const row of page.page) {
+      const target = await readTarget(ctx, row);
+      if (!(await holdsLive(ctx, row, target))) {
+        await ctx.db.delete(row._id);
+        cleared += 1;
+      }
+    }
+    return { cleared, isDone: page.isDone, continueCursor: page.continueCursor };
+  },
+});
+
+/**
+ * D10 — an admin's birth-year edit that contradicts the stored birth date
+ * raises the `playerBirthDate` row WITHOUT an MLB value (nothing to offer, only
+ * the disagreement to settle); an edit that no longer contradicts clears it.
+ * Read from the live player, so call it after the patch, in the same
+ * transaction. A row that carries an MLB date is a different question and is
+ * left as it is.
+ */
+export async function raiseBirthYearEdit(
+  ctx: MutationCtx,
+  playerId: Id<"players">,
+): Promise<void> {
+  const player = await ctx.db.get(playerId);
+  const existing = await ctx.db
+    .query("mlbSyncSuggestions")
+    .withIndex("by_target_and_kind", (q) =>
+      q.eq("targetId", playerId).eq("kind", "playerBirthDate"),
+    )
+    .take(IDENTITY_ROWS_PER_TARGET);
+  const ownRows = existing.filter((r) => r.kind === "playerBirthDate" && r.mlbBirthDate === undefined);
+  const mlbRows = existing.filter((r) => r.kind === "playerBirthDate" && r.mlbBirthDate !== undefined);
+
+  const draft: MlbSyncSuggestionDraft = {
+    kind: "playerBirthDate",
+    targetId: playerId,
+    season: new Date().getUTCFullYear(),
+  };
+  const holds =
+    player !== null &&
+    suggestionStillHolds({ ...draft, updatedAt: 0 } as MlbSyncSuggestion, player);
+
+  if (!holds) {
+    for (const row of ownRows) await ctx.db.delete(row._id);
+    return;
+  }
+  // Already raised, or an MLB-dated row already asks the larger question.
+  if (mlbRows.length > 0 || ownRows.length > 0) return;
+  await ctx.db.insert("mlbSyncSuggestions", { ...draft, updatedAt: Date.now() });
+}
+
+// ---------------------------------------------------------------------------
+// Queries
+// ---------------------------------------------------------------------------
+
+/** How many suggestions a screen has pending: `capped` when the count is a floor. */
+export const countPending = query({
+  args: { screen: screenValidator },
+  returns: v.object({ count: v.number(), capped: v.boolean() }),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const { rows, capped } = await livePending(ctx, args.screen, PENDING_CAP);
+    return { count: rows.length, capped };
+  },
+});
+
+/** The targets with a pending row, for the list's row badges. */
+export const pendingTargets = query({
+  args: { screen: screenValidator },
+  returns: v.object({
+    targetIds: v.array(v.union(v.id("teams"), v.id("players"))),
+    capped: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const { rows, capped } = await livePending(ctx, args.screen, PENDING_CAP);
+    return { targetIds: [...new Set(rows.map(({ row }) => row.targetId))], capped };
+  },
+});
+
+/** The "Needs review" list: every pending row of a screen, regardless of its sport. */
+export const listPending = query({
+  args: { screen: screenValidator },
+  returns: v.object({ rows: v.array(suggestionViewValidator), capped: v.boolean() }),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const { rows, capped } = await livePending(ctx, args.screen, LIST_CAP);
+    const cache: TeamLabelCache = new Map();
+    const out: SuggestionView[] = [];
+    for (const { row, target } of rows) out.push(await project(ctx, row, target, cache));
+    return { rows: out, capped };
+  },
+});
+
+/** The pending rows for one team or player: the detail panel's block. */
+export const forTarget = query({
+  args: { targetId: v.union(v.id("teams"), v.id("players")) },
+  returns: v.array(suggestionViewValidator),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const out: SuggestionView[] = [];
+    const cache: TeamLabelCache = new Map();
+    for (const kind of [...TEAM_SUGGESTION_KINDS, ...PLAYER_SUGGESTION_KINDS]) {
+      const rows = await ctx.db
+        .query("mlbSyncSuggestions")
+        .withIndex("by_target_and_kind", (q) =>
+          q.eq("targetId", args.targetId).eq("kind", kind),
+        )
+        .take(IDENTITY_ROWS_PER_TARGET);
+      for (const row of rows) {
+        const target = await readTarget(ctx, row);
+        if (target !== null && (await holdsLive(ctx, row, target))) {
+          out.push(await project(ctx, row, target, cache));
+        }
+      }
+    }
+    return out;
+  },
+});
+
+// ---------------------------------------------------------------------------
+// Approve and dismiss
+// ---------------------------------------------------------------------------
+
+const sportNameOf = async (
+  ctx: MutationCtx,
+  sportId: Id<"selectorOptions">,
+): Promise<string> => {
+  const sport = await ctx.db.get(sportId);
+  const name = sport?.value?.trim();
+  if (!name) throw new ConvexError("That row's sport is missing.");
+  return name;
+};
+
+/** Every identity row for this MLB person on the row's target and its candidates. */
+async function deleteIdentityRows(
+  ctx: MutationCtx,
+  row: Extract<SuggestionRow, { kind: "playerIdentity" }>,
+  extraTargets: ReadonlyArray<Id<"players">> = [],
+): Promise<void> {
+  const targets = new Set<Id<"players">>([row.targetId, ...row.otherPlayerIds, ...extraTargets]);
+  for (const targetId of targets) {
+    await clearSuggestion(ctx, targetId, "playerIdentity", row.mlbamId);
+  }
+}
+
+const approveResultValidator = v.object({
+  status: v.union(v.literal("approved"), v.literal("stale")),
+  /** `playerIdentity` only: the player the MLB person now is. */
+  playerId: v.optional(v.id("players")),
+});
+
+const dismissResultValidator = v.object({
+  status: v.union(v.literal("dismissed"), v.literal("stale")),
+});
+
+/**
+ * Apply a suggestion with the admin's answer, then delete it. Re-checks the
+ * row against the live target first: one that no longer holds is a no-op
+ * (`stale`), whoever got there first.
+ *
+ *  - `teamName`: the new era's row is created through the bulk loader's team
+ *    protocol (`loadTeams`, a `create` decision) and the old era ends the year
+ *    before.
+ *  - `teamParentClub`: the entry covering the season ends the year before, and
+ *    MLB's parent (when it names one) starts that season.
+ *  - `playerName`: the name becomes MLB's, the old name an alias.
+ *  - `playerBirthDate` (with an MLB date): the date and its year.
+ *  - `playerIdentity`: `choice` names the player the MLB person is, or `"new"`.
+ */
+export const approve = mutation({
+  args: {
+    suggestionId: v.id("mlbSyncSuggestions"),
+    choice: v.optional(v.union(v.id("players"), v.literal("new"))),
+  },
+  returns: approveResultValidator,
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const row = await ctx.db.get(args.suggestionId);
+    if (!row) return { status: "stale" as const };
+    const target = await readTarget(ctx, row);
+    if (target === null || !(await holdsLive(ctx, row, target))) {
+      return { status: "stale" as const };
+    }
+    switch (row.kind) {
+      case "teamName": {
+        await approveTeamName(ctx, row, target as Doc<"teams">);
+        await ctx.db.delete(row._id);
+        return { status: "approved" as const };
+      }
+      case "teamParentClub": {
+        await approveTeamParentClub(ctx, row, target as Doc<"teams">);
+        await ctx.db.delete(row._id);
+        return { status: "approved" as const };
+      }
+      case "playerName": {
+        await approvePlayerName(ctx, row.mlbName, target as Doc<"players">);
+        await ctx.db.delete(row._id);
+        return { status: "approved" as const };
+      }
+      case "playerBirthDate": {
+        if (row.mlbBirthDate === undefined) {
+          throw new ConvexError(
+            "MLB has no birth date for this one. Correct the birth year on the player instead.",
+          );
+        }
+        assertBirthDate(row.mlbBirthDate);
+        await ctx.db.patch((target as Doc<"players">)._id, {
+          birthDate: row.mlbBirthDate,
+          birthYear: Number(row.mlbBirthDate.slice(0, 4)),
+          lastUpdated: Date.now(),
+        });
+        await ctx.db.delete(row._id);
+        return { status: "approved" as const };
+      }
+      case "playerIdentity": {
+        const playerId = await approvePlayerIdentity(
+          ctx,
+          row,
+          target as Doc<"players">,
+          args.choice,
+        );
+        return { status: "approved" as const, playerId };
+      }
+    }
+  },
+});
+
+/**
+ * Settle a suggestion as "no": a renamed or moved team and a renamed player
+ * keep MLB's name as an alias, so it is never asked again; the other kinds are
+ * deleted. A row that no longer holds is a no-op (`stale`).
+ */
+export const dismiss = mutation({
+  args: { suggestionId: v.id("mlbSyncSuggestions") },
+  returns: dismissResultValidator,
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const row = await ctx.db.get(args.suggestionId);
+    if (!row) return { status: "stale" as const };
+    const target = await readTarget(ctx, row);
+    if (target === null || !(await holdsLive(ctx, row, target))) {
+      return { status: "stale" as const };
+    }
+    switch (row.kind) {
+      case "teamName": {
+        await addTeamAlias(
+          ctx,
+          target as Doc<"teams">,
+          teamFullName({ name: row.mlbName, location: row.mlbLocation }),
+        );
+        await ctx.db.delete(row._id);
+        break;
+      }
+      case "teamParentClub":
+        await ctx.db.delete(row._id);
+        break;
+      case "playerName": {
+        await addPlayerAlias(ctx, target as Doc<"players">, row.mlbName);
+        await ctx.db.delete(row._id);
+        break;
+      }
+      case "playerBirthDate": {
+        if (row.mlbBirthDate === undefined) {
+          throw new ConvexError(
+            "This one clears when the player's birth year agrees with the birth date.",
+          );
+        }
+        await ctx.db.delete(row._id);
+        break;
+      }
+      case "playerIdentity":
+        await deleteIdentityRows(ctx, row);
+        break;
+    }
+    return { status: "dismissed" as const };
+  },
+});
+
+// -- teamName ---------------------------------------------------------------
+
+async function approveTeamName(
+  ctx: MutationCtx,
+  row: Extract<SuggestionRow, { kind: "teamName" }>,
+  team: Doc<"teams">,
+): Promise<void> {
+  const season = row.season;
+  const sport = await sportNameOf(ctx, team.sportId);
+  const league = team.leagueId ? await ctx.db.get(team.leagueId) : null;
+  // The old row's parent club for the season; the new era starts under it.
+  const parent = [...(team.parentClubs ?? [])]
+    .filter((c) => c.fromYear <= season && (c.toYear === undefined || c.toYear >= season))
+    .pop();
+  const mlbamId = team.externalIds?.mlbamId;
+
+  const loaded = await loadTeams(
+    ctx,
+    {
+      sport,
+      teams: [
+        {
+          key: `mlb-${team._id}`,
+          ...(row.mlbLocation !== undefined ? { location: row.mlbLocation } : {}),
+          name: row.mlbName,
+          ...(league ? { league: league.name } : {}),
+          yearsActive: { from: season },
+          ...(mlbamId !== undefined ? { mlbamId } : {}),
+          ...(parent ? { parentClubs: [{ parentTeamId: parent.parentTeamId, fromYear: season }] } : {}),
+          decision: { create: true },
+        },
+      ],
+    },
+    true,
+  );
+  const result = loaded.results[0];
+  if (!result || result.status !== "created" || result.id === null) {
+    throw new ConvexError(
+      "The new team couldn't be added. Check Team Management for a team that already answers to this name.",
+    );
+  }
+
+  // End the old era the year before, when it is open and began earlier.
+  const years = team.yearsActive;
+  if (years && years.to === undefined && years.from <= season - 1) {
+    await ctx.db.patch(team._id, {
+      yearsActive: { from: years.from, to: season - 1 },
+      lastUpdated: Date.now(),
+    });
+  }
+}
+
+/** Add a name to a team's aliases through the team alias writer. */
+async function addTeamAlias(ctx: MutationCtx, team: Doc<"teams">, alias: string): Promise<void> {
+  const aliases = normalizeTeamAliasList([...(team.aliases ?? []), alias], teamFullName(team));
+  await assertAliasesNotPrimaryNames(ctx, {
+    sportId: team.sportId,
+    aliases: [alias],
+    selfId: team._id,
+    ...(team.yearsActive ? { selfYears: team.yearsActive } : {}),
+  });
+  await syncTeamAliases(ctx, { teamId: team._id, sportId: team.sportId, aliases });
+  await ctx.db.patch(team._id, {
+    aliases: aliases.length > 0 ? aliases : undefined,
+    lastUpdated: Date.now(),
+  });
+}
+
+// -- teamParentClub ---------------------------------------------------------
+
+async function approveTeamParentClub(
+  ctx: MutationCtx,
+  row: Extract<SuggestionRow, { kind: "teamParentClub" }>,
+  team: Doc<"teams">,
+): Promise<void> {
+  const season = row.season;
+  const next: Array<{ parentTeamId: Id<"teams">; fromYear: number; toYear?: number }> = [];
+  for (const entry of team.parentClubs ?? []) {
+    const covers =
+      entry.fromYear <= season && (entry.toYear === undefined || entry.toYear >= season);
+    if (!covers) {
+      next.push(entry);
+    } else if (entry.fromYear < season) {
+      next.push({ ...entry, toYear: season - 1 });
+    }
+    // An entry that began at the season is dropped.
+  }
+  if (row.mlbParentTeamId !== undefined) {
+    const parent = await ctx.db.get(row.mlbParentTeamId);
+    if (!parent || parent.sportId !== team.sportId) {
+      throw new ConvexError("MLB's parent club is not a team in this sport.");
+    }
+    next.push({ parentTeamId: row.mlbParentTeamId, fromYear: season });
+  }
+  if (next.length > MAX_PARENT_CLUBS) {
+    throw new ConvexError(
+      `A team can have at most ${MAX_PARENT_CLUBS} parent clubs; this one would have ${next.length}.`,
+    );
+  }
+  next.sort((a, b) => a.fromYear - b.fromYear);
+  await ctx.db.patch(team._id, {
+    parentClubs: next.length > 0 ? next : undefined,
+    lastUpdated: Date.now(),
+  });
+}
+
+// -- playerName -------------------------------------------------------------
+
+/** Add a name to a player's aliases through the player alias writer. */
+async function addPlayerAlias(
+  ctx: MutationCtx,
+  player: Doc<"players">,
+  alias: string,
+): Promise<void> {
+  const aliases = normalizePlayerAliasList([...(player.aliases ?? []), alias], player.name);
+  await syncPlayerAliases(ctx, { playerId: player._id, aliases });
+  await ctx.db.patch(player._id, {
+    aliases: aliases.length > 0 ? aliases : undefined,
+    lastUpdated: Date.now(),
+  });
+}
+
+/**
+ * Rename a player to MLB's name, keeping the old name as an alias. The same
+ * rename `players.savePlayerFields` does, including `NAME_TAKEN:<id>` when
+ * another player of the sport already holds the name. Cards are untouched
+ * (their printed names stay); a card description the builder wrote follows the
+ * new name, as it does on any rename.
+ */
+async function approvePlayerName(
+  ctx: MutationCtx,
+  mlbName: string,
+  player: Doc<"players">,
+): Promise<void> {
+  const name = mlbName.trim();
+  const nameNormalized = normalizePlayerName(name);
+  const collision = await ctx.db
+    .query("players")
+    .withIndex("by_name_normalized_and_sport_id", (q) =>
+      q.eq("nameNormalized", nameNormalized).eq("sportId", player.sportId),
+    )
+    .first();
+  if (collision && collision._id !== player._id) {
+    throw new ConvexError(`NAME_TAKEN:${collision._id}`);
+  }
+  const aliases = normalizePlayerAliasList([...(player.aliases ?? []), player.name], name);
+  await syncPlayerAliases(ctx, { playerId: player._id, aliases });
+  await ctx.db.patch(player._id, {
+    name,
+    nameNormalized,
+    aliases: aliases.length > 0 ? aliases : undefined,
+    lastUpdated: Date.now(),
+  });
+  await refreshDescriptionsAfterRename(
+    ctx,
+    { kind: "player", playerId: player._id, before: { name: player.name } },
+    { inline: true },
+  );
+  await syncPlayerSports(ctx, player._id, await additionalSportIds(ctx, player._id));
+}
+
+// -- playerIdentity ---------------------------------------------------------
+
+async function approvePlayerIdentity(
+  ctx: MutationCtx,
+  row: Extract<SuggestionRow, { kind: "playerIdentity" }>,
+  target: Doc<"players">,
+  choice: Id<"players"> | "new" | undefined,
+): Promise<Id<"players">> {
+  if (choice === undefined) {
+    throw new ConvexError("Choose which player this is, or add a new one.");
+  }
+  if (!isMlbamId(row.mlbamId)) {
+    throw new ConvexError("That MLB person has no usable id.");
+  }
+
+  if (choice === "new") {
+    const sport = await sportNameOf(ctx, target.sportId);
+    const loaded = await loadRosterPlayers(
+      ctx,
+      {
+        sport,
+        loadStartedAt: Date.now(),
+        players: [
+          {
+            key: `mlb-${row._id}`,
+            name: row.mlbName,
+            ...(row.mlbBirthDate !== undefined ? { birthDate: row.mlbBirthDate } : {}),
+            mlbamId: row.mlbamId,
+            stints:
+              row.rosterTeamId !== undefined
+                ? [{ teamId: row.rosterTeamId, fromYear: row.season, toYear: row.season }]
+                : [],
+            decision: { create: true },
+          },
+        ],
+      },
+      true,
+    );
+    const result = loaded.results[0];
+    if (!result || result.status !== "created" || result.playerId === null) {
+      throw new ConvexError(
+        "The new player couldn't be added. Another player may already hold this MLB id.",
+      );
+    }
+    await deleteIdentityRows(ctx, row);
+    return result.playerId;
+  }
+
+  if (choice !== row.targetId && !row.otherPlayerIds.includes(choice)) {
+    throw new ConvexError("That player isn't one of the choices for this MLB person.");
+  }
+  const chosen = await ctx.db.get(choice);
+  if (!chosen) throw new ConvexError("That player no longer exists.");
+
+  const holders = await mlbamHolders(ctx, row.mlbamId);
+  if (holders.some((h) => h._id !== chosen._id)) {
+    throw new ConvexError("Another player already holds this MLB id.");
+  }
+  const held = chosen.externalIds?.mlbamId;
+  if (held !== undefined && held !== row.mlbamId) {
+    throw new ConvexError("That player is already linked to a different MLB person.");
+  }
+
+  const patch: {
+    externalIds?: { wikidataId?: string; mlbamId?: number };
+    teamYears?: NonNullable<Doc<"players">["teamYears"]>;
+    lastUpdated: number;
+  } = { lastUpdated: Date.now() };
+  if (held === undefined) {
+    patch.externalIds = { ...(chosen.externalIds ?? {}), mlbamId: row.mlbamId };
+  }
+  if (row.rosterTeamId !== undefined) {
+    const team = await ctx.db.get(row.rosterTeamId);
+    const sports = new Set<Id<"selectorOptions">>([
+      chosen.sportId,
+      ...(await additionalSportIds(ctx, chosen._id)),
+    ]);
+    if (team && sports.has(team.sportId)) {
+      const career = [...(chosen.teamYears ?? [])];
+      const entry = { teamId: row.rosterTeamId, fromYear: row.season, toYear: row.season };
+      if (!stintAlreadyPresent(career, entry) && career.length < MAX_PLAYER_TEAM_YEARS) {
+        career.push(entry);
+        patch.teamYears = sortTeamYears(career);
+      }
+    }
+  }
+  await ctx.db.patch(chosen._id, patch);
+  await deleteIdentityRows(ctx, row, [chosen._id]);
+  return chosen._id;
+}
