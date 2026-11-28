@@ -436,6 +436,11 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   it: `fetchChecklistToTidyWalk`, `fetchOneMarketplaceSetChecklistToTidyWalk`
   (`openOneMarketplaceSetBase` is in `set-builder.ts`). Each contract is in its
   doc comment; see "The Tidy Up walk" under Gotchas.
+- `support/set-up-wizard.ts` (NEO-681): the Set Up wizard's handles (`setUpStepHeading`,
+  `setUpFooter`, `setUpNext`, `buildResults`, `tidyUpRowButton`) and `buildTwoTidyRowsInSetUp`, the
+  fixture for a Build-ledger spec: a hand-made set walked through every step to Build, ending with
+  two built rows (the Base and an insert made in Reconcile inserts from the pasted checklist's
+  second section) whose cards are all pink.
 - `support/published-checklist.ts`: the publisher's-checklist upload
   (`usePublishersChecklist`, `expectTeamsFromChecklist`, `checklistFacts`,
   `CHECKLISTS`) and the captured CSVs in `fixtures/checklists/`. A spec that
