@@ -215,3 +215,141 @@ describe("saveTeamFields refuses a rename onto an existing key (NEO-253)", () =>
     ).resolves.toBeNull();
   });
 });
+
+describe("saveTeamFields sets or clears the MLB id (NEO-689)", () => {
+  const MEMBER = {
+    subject: "user_team_member",
+    issuer: "https://clerk.example.com",
+    tokenIdentifier: "clerk|user_team_member",
+  };
+
+  async function seedWithIds(t: T) {
+    const sportId = await seedSport(t);
+    const id = await insertTeam(t, { name: "Padres", location: "San Diego", sportId });
+    await t.run(async (ctx) =>
+      ctx.db.patch(id, { externalIds: { wikidataId: "Q650850", espnId: "25" } }),
+    );
+    return { sportId, id };
+  }
+  const externalIdsOf = async (t: T, id: Id<"teams">) => (await getTeam(t, id))?.externalIds;
+
+  test("sets the MLB id, keeping the other ids and fields", async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await seedWithIds(t);
+    const before = await getTeam(t, id);
+
+    await t.withIdentity(ADMIN_IDENTITY).mutation(api.teams.saveTeamFields, { id, mlbamId: 135 });
+
+    const after = await getTeam(t, id);
+    expect(after?.externalIds).toEqual({ wikidataId: "Q650850", espnId: "25", mlbamId: 135 });
+    expect(after?.name).toBe(before?.name);
+    expect(after?.location).toBe(before?.location);
+    expect(after?.nameNormalized).toBe(before?.nameNormalized);
+  });
+
+  test("null clears the MLB id and keeps the other ids", async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await seedWithIds(t);
+    await t.withIdentity(ADMIN_IDENTITY).mutation(api.teams.saveTeamFields, { id, mlbamId: 135 });
+
+    await t.withIdentity(ADMIN_IDENTITY).mutation(api.teams.saveTeamFields, { id, mlbamId: null });
+
+    expect(await externalIdsOf(t, id)).toEqual({ wikidataId: "Q650850", espnId: "25" });
+  });
+
+  test("clearing the only id drops the whole container", async () => {
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const id = await insertTeam(t, { name: "Padres", sportId });
+    await t.withIdentity(ADMIN_IDENTITY).mutation(api.teams.saveTeamFields, { id, mlbamId: 135 });
+
+    await t.withIdentity(ADMIN_IDENTITY).mutation(api.teams.saveTeamFields, { id, mlbamId: null });
+
+    expect(await externalIdsOf(t, id)).toBeUndefined();
+  });
+
+  test("omitting it leaves a stored MLB id alone", async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await seedWithIds(t);
+    await t.withIdentity(ADMIN_IDENTITY).mutation(api.teams.saveTeamFields, { id, mlbamId: 135 });
+
+    await t
+      .withIdentity(ADMIN_IDENTITY)
+      .mutation(api.teams.saveTeamFields, { id, location: "SD" });
+
+    expect(await externalIdsOf(t, id)).toEqual({
+      wikidataId: "Q650850",
+      espnId: "25",
+      mlbamId: 135,
+    });
+  });
+
+  test("sets the MLB id together with another field in one call", async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await seedWithIds(t);
+
+    await t
+      .withIdentity(ADMIN_IDENTITY)
+      .mutation(api.teams.saveTeamFields, { id, location: "SD", mlbamId: 135 });
+
+    const after = await getTeam(t, id);
+    expect(after?.location).toBe("SD");
+    expect(after?.externalIds).toEqual({ wikidataId: "Q650850", espnId: "25", mlbamId: 135 });
+  });
+
+  test("a refused rename in the same call writes no MLB id", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, id } = await seedWithIds(t);
+    await insertTeam(t, { name: "Giants", location: "San Francisco", sportId });
+
+    await expect(
+      t.withIdentity(ADMIN_IDENTITY).mutation(api.teams.saveTeamFields, {
+        id,
+        name: "Giants",
+        location: "San Francisco",
+        mlbamId: 135,
+      }),
+    ).rejects.toThrow(/NAME_TAKEN/);
+
+    expect(await externalIdsOf(t, id)).toEqual({ wikidataId: "Q650850", espnId: "25" });
+  });
+
+  test("refuses an id that is not a positive whole number, without echoing it", async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await seedWithIds(t);
+
+    for (const bad of [0, -5, 1.5, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 2]) {
+      const message = await rejectionMessage(
+        t.withIdentity(ADMIN_IDENTITY).mutation(api.teams.saveTeamFields, { id, mlbamId: bad }),
+      );
+      expect(message).toMatch(/MLB id is not a positive whole number/);
+      expect(message).not.toContain(String(bad));
+    }
+    expect(await externalIdsOf(t, id)).toEqual({ wikidataId: "Q650850", espnId: "25" });
+  });
+
+  test("two teams of one sport may hold the same MLB id (era rows of one club)", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, id } = await seedWithIds(t);
+    const earlier = await insertTeam(t, { name: "Padres", location: "San Diego", sportId });
+    await t.run(async (ctx) => ctx.db.patch(earlier, { yearsActive: { from: 1969, to: 1990 } }));
+    await t
+      .withIdentity(ADMIN_IDENTITY)
+      .mutation(api.teams.saveTeamFields, { id: earlier, mlbamId: 135 });
+
+    await t.withIdentity(ADMIN_IDENTITY).mutation(api.teams.saveTeamFields, { id, mlbamId: 135 });
+
+    expect((await externalIdsOf(t, id))?.mlbamId).toBe(135);
+    expect((await externalIdsOf(t, earlier))?.mlbamId).toBe(135);
+  });
+
+  test("refuses a signed-in non-admin and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await seedWithIds(t);
+
+    await expect(
+      t.withIdentity(MEMBER).mutation(api.teams.saveTeamFields, { id, mlbamId: 135 }),
+    ).rejects.toThrow(/admin access required/i);
+    expect(await externalIdsOf(t, id)).toEqual({ wikidataId: "Q650850", espnId: "25" });
+  });
+});

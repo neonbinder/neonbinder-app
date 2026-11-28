@@ -29,6 +29,7 @@ import { longestToken, nameTokens, rankTeamCandidates } from "./lib/entityNearMa
 // id first appeared; the shape is the same for every Wikidata entity.
 import { isWikidataQid } from "../lib/players/wikidata-id";
 import { parentClubsValidator } from "./lib/parentClubs";
+import { isMlbamId } from "./lib/mlbamId";
 // NEO-253: shared with players, leagues and the browser-side review wizard.
 import {
   entityNameQueryReadings,
@@ -1832,6 +1833,12 @@ export const saveTeamFields = mutation({
      * `syncTeamAliases`, the one writer.
      */
     aliases: v.optional(v.array(v.string())),
+    /**
+     * NEO-689: `null` clears `externalIds.mlbamId`, omitting it leaves it, and a
+     * number must be a positive whole number. Linkage only. Unlike a league's,
+     * it is NOT unique: several era rows of one franchise share one MLB club id.
+     */
+    mlbamId: v.optional(v.union(v.number(), v.null())),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
@@ -2028,6 +2035,23 @@ export const saveTeamFields = mutation({
     }
     if (args.yearsActive !== undefined) {
       patch.yearsActive = args.yearsActive ?? undefined;
+    }
+    if (args.mlbamId !== undefined) {
+      const rest: { wikidataId?: string; espnId?: string; mlbamId?: number } = {
+        ...(existing.externalIds ?? {}),
+      };
+      if (args.mlbamId === null) {
+        delete rest.mlbamId;
+      } else {
+        // The bulk loader's guard (`boundedMlbamId` in bulkLoad.ts): the same
+        // predicate, and the refusal never echoes the value.
+        if (!isMlbamId(args.mlbamId)) {
+          throw new ConvexError("The MLB id is not a positive whole number.");
+        }
+        rest.mlbamId = args.mlbamId;
+      }
+      // Dropped entirely once empty, like every other `externalIds` writer.
+      patch.externalIds = Object.keys(rest).length > 0 ? rest : undefined;
     }
     if (args.colors !== undefined) {
       // Validated at the write, not just in the UI. These values are
