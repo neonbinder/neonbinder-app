@@ -323,6 +323,7 @@ describe("Attributes grid", () => {
   });
 
   it("makes the autograph format a roving radiogroup: arrows move the choice with focus, one tab stop", () => {
+    state.tree = [{ insert: INSERT, parallels: [] }];
     renderGrid();
     const group = screen.getByRole("radiogroup", { name: "Autograph format for Rookies" });
     const [onCard, sticker] = within(group).getAllByRole("radio");
@@ -352,6 +353,48 @@ describe("Attributes grid", () => {
     expect(onCard.getAttribute("tabindex")).toBe("-1");
     fireEvent.click(sticker);
     expect(state.mutations.at(-1)?.args).toEqual({ selectorOptionId: "i1", value: "" });
+  });
+
+  it("carries an insert's autograph format down to each of its parallels, and clearing it clears them too", () => {
+    state.tree = [
+      { insert: { ...INSERT, features: { autographFormat: "Sticker/Label" } }, parallels: [REFRACTOR, row("p2", "parallel", "Gold", { parentId: "i1" })] },
+    ];
+    renderGrid();
+    const group = screen.getByRole("radiogroup", { name: "Autograph format for Rookies" });
+    const [onCard, sticker] = within(group).getAllByRole("radio");
+    fireEvent.click(onCard);
+    expect(state.mutations).toEqual([
+      { name: "autographFormat:setAutographFormat", args: { selectorOptionId: "i1", value: "On Card" } },
+      { name: "autographFormat:setAutographFormat", args: { selectorOptionId: "p1", value: "On Card" } },
+      { name: "autographFormat:setAutographFormat", args: { selectorOptionId: "p2", value: "On Card" } },
+    ]);
+    state.mutations = [];
+    // Pressing the checked choice again clears it, and the parallels clear to match.
+    fireEvent.click(sticker);
+    expect(state.mutations.map((m) => m.args)).toEqual([
+      { selectorOptionId: "i1", value: "" },
+      { selectorOptionId: "p1", value: "" },
+      { selectorOptionId: "p2", value: "" },
+    ]);
+  });
+
+  it("leaves the Base's parallels alone when the Base's autograph format changes", () => {
+    renderGrid();
+    const group = screen.getByRole("radiogroup", { name: "Autograph format for Base" });
+    fireEvent.click(within(group).getAllByRole("radio")[0]);
+    expect(state.mutations).toEqual([
+      { name: "autographFormat:setAutographFormat", args: { selectorOptionId: "base1", value: "On Card" } },
+    ]);
+  });
+
+  it("shows the usual cell error when a carried-down save fails", async () => {
+    state.fail = true;
+    renderGrid();
+    const group = screen.getByRole("radiogroup", { name: "Autograph format for Rookies" });
+    await act(async () => {
+      fireEvent.click(within(group).getAllByRole("radio")[0]);
+    });
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't save Autograph format for Rookies.");
   });
 
   it("says which cell did not save, and puts the draft back to what is stored", async () => {

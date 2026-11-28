@@ -289,9 +289,15 @@ const Cell = memo(function Cell({
               children: AUTOGRAPH_CHOICE_LABEL[format],
             }))}
             onChange={(next) =>
-              run("Autograph format", () =>
-                actions.setFormat({ selectorOptionId: o._id, value: next as "" | AutographFormat }),
-              )
+              run("Autograph format", () => {
+                const value = next as "" | AutographFormat;
+                // An insert's choice carries down to its parallels: they are set to match, cleared included.
+                const carried = row.insertRole ? row.parallels : [];
+                return Promise.all([
+                  actions.setFormat({ selectorOptionId: o._id, value }),
+                  ...carried.map((p) => actions.setFormat({ selectorOptionId: p._id, value })),
+                ]);
+              })
             }
           />
         ) : null;
