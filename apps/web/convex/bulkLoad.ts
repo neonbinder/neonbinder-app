@@ -957,7 +957,7 @@ type LeagueRowInput = Infer<typeof leagueRowValidator>;
  * The league load, once, for the write run and the preview. `write: false`
  * reads and reports only (the way `loadTeams` and `loadRosterPlayers` do).
  */
-async function loadLeagues(
+export async function loadLeagues(
   ctx: QueryCtx | MutationCtx,
   args: { sport: string; leagues: LeagueRowInput[] },
   write: boolean,
@@ -1396,7 +1396,7 @@ function candidateOf(team: Doc<"teams">): NonNullable<TeamResult["candidates"]>[
  * dry run cannot drift from what the write run does — the dry run's only job is
  * to predict it.
  */
-async function loadTeams(
+export async function loadTeams(
   ctx: QueryCtx | MutationCtx,
   args: { sport: string; teams: TeamRowInput[] },
   write: boolean,
@@ -3623,7 +3623,7 @@ async function nearExistingPlayers(
     });
 }
 
-async function loadRosterPlayers(
+export async function loadRosterPlayers(
   ctx: QueryCtx | MutationCtx,
   args: { sport: string; loadStartedAt: number; players: RosterPlayerRow[] },
   write: boolean,
