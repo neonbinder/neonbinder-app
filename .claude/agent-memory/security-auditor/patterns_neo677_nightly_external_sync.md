@@ -1,6 +1,6 @@
 ---
 name: patterns-neo677-nightly-external-sync
-description: Nightly external-source sync (MLB, NEO-677) — what held (plan-by-rollback, per-write flag, projected suggestion reads) and the gaps (window anchored to last full success grows, unbounded body reads in a V8 action, apply not re-capped)
+description: Nightly external-source sync (MLB, NEO-677) — what held (plan-by-rollback, per-write flag, projected suggestion reads) and the gaps (window anchored to last full success grows, unbounded body reads in a V8 action, apply not re-capped; delta: overrun stop vs apply-only guard, carry value limits)
 metadata:
   type: project
 ---
@@ -35,6 +35,22 @@ Gaps worth looking for in any such sync:
 - **Testing seed that plants an external id** onto rows found by name: non-prod
   only, but restrict planted ids to the synthetic range so shared dev never
   gets a real one.
+
+Delta round (fix commits) — what to check when the gaps above are fixed:
+
+- **Apply-overrun stop vs a guard only the apply sees**: if the plan computes a
+  night-wide fact (e.g. shared targets) only at its end and hands it to apply,
+  apply raises rows the plan never counted. A stop at "plan count + small
+  margin" then fires on the fix's own output, and `override` cannot lift it
+  (override drops only the threshold, not the plan bound). Fold the extra into
+  the plan counts handed to apply.
+- **Accumulators in a `v.any()` carry re-scheduled every step**: scheduler args
+  are Convex values (object entries and array lengths are capped server-side;
+  1024 / 8192 per the docs). A per-night `Record<id, ...>` keyed by every
+  touched row breaks `runAfter` outside the step's try, killing the chain with
+  its lease held. Cap and fail closed, or keep it in a table.
+- Bounded reader that held: declared-length refusal, then a running byte count
+  on the decompressed stream, under the same AbortSignal timeout as the fetch.
 
 Related: [[patterns-public-surface-prs-skip-the-guards-file-pins]],
 [[patterns-testing-endpoint-gate]], [[patterns-neo676-id-first-link-pass]].
