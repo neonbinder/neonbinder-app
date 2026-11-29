@@ -129,6 +129,12 @@ export type MlbTeamInput = {
   parentMlbId?: number;
   /** That club's API name this season (its NB era is the one whose name is it). */
   parentName?: string;
+  /**
+   * The response names a parent (not absent, not 11) that is no sport-1 club in
+   * it: MLB names a parent we cannot resolve, so the night has no opinion on
+   * this team's parent (P22). Absent/11 is "MLB names none", which is an opinion.
+   */
+  parentUnknown?: true;
   /** Open from the season it is first seen. */
   yearsActive: { from: number };
 };
@@ -194,9 +200,13 @@ export function mapApiTeams(teams: readonly MlbApiTeam[], season: number): MapTe
     const aliased =
       normName(apiName) !== normName(joined) ? { aliases: [apiName] } : {};
     let parentMlbId: number | undefined;
+    let parentUnknown = false;
     if (t.parentOrgId && t.parentOrgId !== 11) {
       if (mlbClubs.has(t.parentOrgId)) parentMlbId = t.parentOrgId;
-      else droppedParentIds.push(t.parentOrgId);
+      else {
+        droppedParentIds.push(t.parentOrgId);
+        parentUnknown = true;
+      }
     }
     const leagueName = nbLeagueName({ id: t.leagueId, name: t.leagueName });
     out.push({
@@ -214,31 +224,45 @@ export function mapApiTeams(teams: readonly MlbApiTeam[], season: number): MapTe
       ...(parentMlbId !== undefined
         ? { parentMlbId, parentName: mlbClubs.get(parentMlbId) as string }
         : {}),
+      ...(parentUnknown ? { parentUnknown: true as const } : {}),
       yearsActive: { from: season },
     });
   }
 
   // Leagues: one per API league id, none for AL/NL (NB's MLB row), its level
-  // from the first sport (in the pass's order) it appears under.
-  const byLeague = new Map<number, { name: string; sportId: number }>();
+  // from the first sport (in the pass's order) it appears under, and, for a
+  // minor league, EVERY class it was seen in this season (build.mjs
+  // `mergeClasses`: one range per class; a league in two classes in one season
+  // is the pass's `league-in-two-classes-same-season`, both ranges emitted).
+  const byLeague = new Map<number, { name: string; sportIds: Set<number> }>();
   for (const t of usable) {
     if (!t.leagueId || MLB_LEAGUE_IDS.has(t.leagueId) || t.sportId === undefined) continue;
-    const seen = byLeague.get(t.leagueId);
-    if (!seen || sportRank(t.sportId) < sportRank(seen.sportId)) {
-      byLeague.set(t.leagueId, { name: t.leagueName ?? "", sportId: t.sportId });
+    const seen = byLeague.get(t.leagueId) ?? { name: "", sportIds: new Set<number>() };
+    const first = [...seen.sportIds].sort((a, b) => sportRank(a) - sportRank(b))[0];
+    if (first === undefined || sportRank(t.sportId) < sportRank(first)) {
+      seen.name = t.leagueName ?? "";
     }
+    seen.sportIds.add(t.sportId);
+    byLeague.set(t.leagueId, seen);
   }
   const leagues: MlbLeagueInput[] = [];
   for (const [mlbamId, l] of [...byLeague.entries()].sort((a, b) => a[0] - b[0])) {
     if (!l.name.trim()) continue;
-    const sport = MLB_SPORTS[l.sportId];
+    const ranked = [...l.sportIds].sort((a, b) => sportRank(a) - sportRank(b));
+    const sport = MLB_SPORTS[ranked[0]];
+    const classes =
+      sport.level === "minor"
+        ? ranked
+            .filter((id) => MLB_SPORTS[id].level === "minor" && MLB_SPORTS[id].cls)
+            .map((id) => MLB_SPORTS[id].cls as MinorLeagueClass)
+        : [];
     leagues.push({
       mlbamId,
       name: l.name.trim(),
       level: sport.level,
       yearsActive: { from: season },
-      ...(sport.level === "minor" && sport.cls
-        ? { minorLeagueClasses: [{ class: sport.cls, fromYear: season }] }
+      ...(classes.length > 0
+        ? { minorLeagueClasses: classes.map((cls) => ({ class: cls, fromYear: season })) }
         : {}),
     });
   }
@@ -351,6 +375,8 @@ function parentCheck(
 ): { suggestion?: DraftOf<"teamParentClub">; fill?: ParentEntry[] } {
   const season = input.season;
   const covering = (era.parentClubs ?? []).filter((c) => covers(c, season));
+  // A parent the response names but does not carry: unknown, never "none".
+  if (input.parentUnknown) return {};
   if (input.parentMlbId === undefined) {
     return covering.length > 0
       ? { suggestion: { kind: "teamParentClub", targetId: era.id, season } }
@@ -398,9 +424,7 @@ export function detectTeam(
   parentErasByMlbId: ReadonlyMap<number, readonly ParentEra[]>,
 ): TeamDetection {
   if (eras.length === 0) return { state: "new", input, rosterWaits: false };
-  const matching = eras.filter((e) => eraAnswersToName(e, input));
-  if (matching.length === 0) {
-    const target = currentEra(eras);
+  const renamedOn = (target: NbTeamEra): TeamDetection => {
     const draft: DraftOf<"teamName"> = {
       kind: "teamName",
       targetId: target.id,
@@ -409,11 +433,18 @@ export function detectTeam(
       mlbName: input.name,
     };
     return { state: "renamed", targetId: target.id, rosterWaits: true, suggestions: [draft] };
+  };
+  const matching = eras.filter((e) => eraAnswersToName(e, input));
+  if (matching.length === 0) return renamedOn(currentEra(eras));
+  // The season decides among the eras that answer to the name, a lone one
+  // included: a stint is never written into an era that ended before it.
+  const covering = matching.filter((e) => eraCoversYear(e.yearsActive, input.season));
+  if (covering.length === 0 && matching.length === 1) {
+    // The only era that answers ended before the season. Another era of the id
+    // that covers it is the live row under an older name: the name changed.
+    const live = eras.filter((e) => eraCoversYear(e.yearsActive, input.season));
+    if (live.length > 0) return renamedOn(currentEra(live));
   }
-  const covering =
-    matching.length === 1
-      ? matching
-      : matching.filter((e) => eraCoversYear(e.yearsActive, input.season));
   if (covering.length !== 1) {
     return { state: "ambiguous", eraIds: matching.map((e) => e.id), rosterWaits: true };
   }

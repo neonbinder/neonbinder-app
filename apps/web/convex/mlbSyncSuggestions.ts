@@ -32,12 +32,15 @@ import {
   type MlbSyncSuggestion,
   type MlbSyncSuggestionKind,
 } from "./lib/mlbSyncSuggestion";
-import { assertBirthDate } from "./lib/birthDate";
+import { assertBirthDate, isBirthDate } from "./lib/birthDate";
 import { isMlbamId } from "./lib/mlbamId";
+import { planBirthDate } from "./lib/mlbSync/people";
+import { classifyStint } from "./lib/mlbSync/stints";
+import { MIN_BIRTH_YEAR } from "../lib/players/career-years";
 import { MAX_PARENT_CLUBS } from "./lib/parentClubs";
 import { teamFullName } from "../lib/teams/team-name";
 import { sortTeamYears } from "../lib/players/team-tenure";
-import { loadRosterPlayers, loadTeams, stintAlreadyPresent } from "./bulkLoad";
+import { loadRosterPlayers, loadTeams, unionPlayerAliases } from "./bulkLoad";
 import { refreshDescriptionsAfterRename } from "./cardDescriptionFanOut";
 import {
   additionalSportIds,
@@ -67,8 +70,13 @@ export type MlbSyncSuggestionDraft = DistributiveOmit<MlbSyncSuggestion, "update
 
 type Screen = "teams" | "players";
 
-/** The most rows a count, a badge read or a sweep page considers per kind. */
-const PENDING_CAP = 500;
+/**
+ * The most rows a count or a badge read examines in all (N5). Both are
+ * subscribed queries: each examined row is a target read (and an index read
+ * for an identity row), so the bound keeps one run to a few hundred documents.
+ * Past it the answer is a floor, shown as "N+".
+ */
+const PENDING_CAP = 100;
 /** The most rows the "Needs review" list carries (each reads its target). */
 const LIST_CAP = 200;
 /** Rows one sweep page re-verifies (a target read, and for identity an index read, each). */
@@ -189,19 +197,25 @@ async function livePending(
   ctx: QueryCtx,
   screen: Screen,
   cap: number,
+  /** `total`: `cap` rows are examined across every kind (the subscribed reads); else `cap` per kind. */
+  scope: "total" | "perKind" = "perKind",
 ): Promise<{
   rows: Array<{ row: SuggestionRow; target: Doc<"teams"> | Doc<"players"> }>;
   capped: boolean;
 }> {
   const rows: Array<{ row: SuggestionRow; target: Doc<"teams"> | Doc<"players"> }> = [];
   let capped = false;
+  let budget = cap;
   for (const kind of kindsOf(screen)) {
+    const limit = scope === "total" ? budget : cap;
     const found = await ctx.db
       .query("mlbSyncSuggestions")
       .withIndex("by_kind", (q) => q.eq("kind", kind))
-      .take(cap + 1);
-    if (found.length > cap) capped = true;
-    for (const row of found.slice(0, cap)) {
+      .take(limit + 1);
+    if (found.length > limit) capped = true;
+    const examined = found.slice(0, limit);
+    budget -= examined.length;
+    for (const row of examined) {
       const target = await readTarget(ctx, row);
       if (target !== null && (await holdsLive(ctx, row, target))) {
         rows.push({ row, target });
@@ -407,6 +421,10 @@ export const sweepResolved = internalMutation({
     continueCursor: v.string(),
   }),
   handler: async (ctx, args) => {
+    // A write, so it asserts the flag like every other apply chunk (N3).
+    if (process.env.MLB_SYNC_ENABLED !== "true") {
+      throw new ConvexError("The MLB sync is off (MLB_SYNC_ENABLED is not true).");
+    }
     const page = await ctx.db
       .query("mlbSyncSuggestions")
       .paginate({ cursor: args.cursor ?? null, numItems: SWEEP_PAGE_SIZE });
@@ -472,7 +490,7 @@ export const countPending = query({
   returns: v.object({ count: v.number(), capped: v.boolean() }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const { rows, capped } = await livePending(ctx, args.screen, PENDING_CAP);
+    const { rows, capped } = await livePending(ctx, args.screen, PENDING_CAP, "total");
     return { count: rows.length, capped };
   },
 });
@@ -486,7 +504,7 @@ export const pendingTargets = query({
   }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const { rows, capped } = await livePending(ctx, args.screen, PENDING_CAP);
+    const { rows, capped } = await livePending(ctx, args.screen, PENDING_CAP, "total");
     return { targetIds: [...new Set(rows.map(({ row }) => row.targetId))], capped };
   },
 });
@@ -574,7 +592,7 @@ const dismissResultValidator = v.object({
  *
  *  - `teamName`: the new era's row is created through the bulk loader's team
  *    protocol (`loadTeams`, a `create` decision) and the old era ends the year
- *    before.
+ *    before. It carries no parent club: the nightly parent check fills it.
  *  - `teamParentClub`: the entry covering the season ends the year before, and
  *    MLB's parent (when it names one) starts that season.
  *  - `playerName`: the name becomes MLB's, the old name an alias.
@@ -700,10 +718,6 @@ async function approveTeamName(
   const season = row.season;
   const sport = await sportNameOf(ctx, team.sportId);
   const league = team.leagueId ? await ctx.db.get(team.leagueId) : null;
-  // The old row's parent club for the season; the new era starts under it.
-  const parent = [...(team.parentClubs ?? [])]
-    .filter((c) => c.fromYear <= season && (c.toYear === undefined || c.toYear >= season))
-    .pop();
   const mlbamId = team.externalIds?.mlbamId;
 
   const loaded = await loadTeams(
@@ -718,7 +732,6 @@ async function approveTeamName(
           ...(league ? { league: league.name } : {}),
           yearsActive: { from: season },
           ...(mlbamId !== undefined ? { mlbamId } : {}),
-          ...(parent ? { parentClubs: [{ parentTeamId: parent.parentTeamId, fromYear: season }] } : {}),
           decision: { create: true },
         },
       ],
@@ -913,15 +926,52 @@ async function approvePlayerIdentity(
   if (held !== undefined && held !== row.mlbamId) {
     throw new ConvexError("That player is already linked to a different MLB person.");
   }
+  // The loader's adopt rules (bulkLoad `loadRosterPlayers`): an answer cannot
+  // override a birth year MLB contradicts, neither year is echoed.
+  const mlbYear =
+    row.mlbBirthDate !== undefined && isBirthDate(row.mlbBirthDate)
+      ? Number(row.mlbBirthDate.slice(0, 4))
+      : undefined;
+  if (
+    mlbYear !== undefined &&
+    mlbYear >= MIN_BIRTH_YEAR &&
+    chosen.birthYear !== undefined &&
+    chosen.birthYear !== mlbYear
+  ) {
+    throw new ConvexError(
+      "That player's birth year contradicts MLB's. Correct the player, or choose another.",
+    );
+  }
 
   const patch: {
     externalIds?: { wikidataId?: string; mlbamId?: number };
+    birthDate?: string;
+    birthYear?: number;
+    aliases?: string[];
     teamYears?: NonNullable<Doc<"players">["teamYears"]>;
     lastUpdated: number;
   } = { lastUpdated: Date.now() };
   if (held === undefined) {
     patch.externalIds = { ...(chosen.externalIds ?? {}), mlbamId: row.mlbamId };
   }
+  // The birth date is filled where the player has none (the people pass's rule).
+  const birth = planBirthDate(
+    {
+      id: chosen._id,
+      nameNormalized: chosen.nameNormalized,
+      ...(chosen.birthDate !== undefined ? { birthDate: chosen.birthDate } : {}),
+      ...(chosen.birthYear !== undefined ? { birthYear: chosen.birthYear } : {}),
+    },
+    mlbYear !== undefined && mlbYear >= MIN_BIRTH_YEAR ? row.mlbBirthDate : undefined,
+    row.season,
+  );
+  if (birth.kind === "fill") {
+    patch.birthDate = birth.birthDate;
+    if (birth.birthYear !== undefined) patch.birthYear = birth.birthYear;
+  }
+  // MLB's name is an alias when it is not already the player's name.
+  const merged = unionPlayerAliases(chosen, [row.mlbName]);
+  if (merged !== null && merged.added > 0) patch.aliases = merged.next;
   if (row.rosterTeamId !== undefined) {
     const team = await ctx.db.get(row.rosterTeamId);
     const sports = new Set<Id<"selectorOptions">>([
@@ -929,15 +979,21 @@ async function approvePlayerIdentity(
       ...(await additionalSportIds(ctx, chosen._id)),
     ]);
     if (team && sports.has(team.sportId)) {
-      const career = [...(chosen.teamYears ?? [])];
-      const entry = { teamId: row.rosterTeamId, fromYear: row.season, toYear: row.season };
-      if (!stintAlreadyPresent(career, entry) && career.length < MAX_PLAYER_TEAM_YEARS) {
-        career.push(entry);
+      const career = (chosen.teamYears ?? []).map((s) => ({ ...s }));
+      const cls = classifyStint(career, { teamId: row.rosterTeamId, season: row.season });
+      if (cls.kind === "extend") {
+        career[cls.index] = { ...career[cls.index], toYear: cls.toYear };
+        patch.teamYears = sortTeamYears(career);
+      } else if (cls.kind === "new" && career.length < MAX_PLAYER_TEAM_YEARS) {
+        career.push(cls.stint);
         patch.teamYears = sortTeamYears(career);
       }
     }
   }
   await ctx.db.patch(chosen._id, patch);
+  if (patch.aliases) {
+    await syncPlayerAliases(ctx, { playerId: chosen._id, aliases: patch.aliases });
+  }
   await deleteIdentityRows(ctx, row, [chosen._id]);
   return chosen._id;
 }

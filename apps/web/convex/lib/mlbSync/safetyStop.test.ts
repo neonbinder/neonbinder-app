@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { DEFAULT_SAFETY_THRESHOLDS, checkSafetyStop } from "./safetyStop";
+import { APPLY_OVERRUN_MARGIN, DEFAULT_SAFETY_THRESHOLDS, checkApplyOverrun, checkSafetyStop } from "./safetyStop";
 
 const zero = { playersCreated: 0, teamsCreated: 0, leaguesCreated: 0, suggestionsRaised: 0 };
 
@@ -48,5 +48,40 @@ describe("checkSafetyStop (BC1)", () => {
 
   test("custom thresholds", () => {
     expect(checkSafetyStop({ ...zero, teamsCreated: 2 }, { ...DEFAULT_SAFETY_THRESHOLDS, teamsCreated: 1 }).ok).toBe(false);
+  });
+});
+
+describe("checkApplyOverrun (N1)", () => {
+  const plan = { playersCreated: 100, teamsCreated: 2, leaguesCreated: 1, suggestionsRaised: 50 };
+
+  test("running totals at the plan's count plus the margin pass; one more stops, naming the counter", () => {
+    const at = { ...plan, playersCreated: plan.playersCreated + APPLY_OVERRUN_MARGIN };
+    expect(checkApplyOverrun(at, plan)).toMatchObject({ ok: true, exceeded: [] });
+    const over = checkApplyOverrun({ ...at, playersCreated: at.playersCreated + 1 }, plan);
+    expect(over.ok).toBe(false);
+    expect(over.exceeded).toEqual([
+      { counter: "playersCreated", count: 111, threshold: 110 },
+    ]);
+    if (!over.ok) expect(over.reason).toMatch(/Safety stop: .*111 players created \(limit 110\).*No further chunk/);
+  });
+
+  test("without the override the threshold caps it too, even when the plan sat close under it", () => {
+    const near = { ...zero, leaguesCreated: 3 };
+    // plan 3 + margin 10 would allow 13; the threshold (3) is the ceiling.
+    expect(checkApplyOverrun({ ...zero, leaguesCreated: 4 }, near).ok).toBe(false);
+    expect(checkApplyOverrun({ ...zero, leaguesCreated: 3 }, near).ok).toBe(true);
+  });
+
+  test("with the override only the plan's count plus the margin caps it", () => {
+    const big = { ...zero, playersCreated: 9000 };
+    expect(checkApplyOverrun({ ...zero, playersCreated: 9000 + APPLY_OVERRUN_MARGIN }, big, DEFAULT_SAFETY_THRESHOLDS, true).ok).toBe(true);
+    expect(checkApplyOverrun({ ...zero, playersCreated: 9000 + APPLY_OVERRUN_MARGIN + 1 }, big, DEFAULT_SAFETY_THRESHOLDS, true).ok).toBe(false);
+    // And without it the same night would already have been stopped by the plan, so apply never gets this far.
+    expect(checkApplyOverrun({ ...zero, playersCreated: 1501 }, big).ok).toBe(false);
+  });
+
+  test("a counter the plan did not count is held to the margin", () => {
+    expect(checkApplyOverrun({ ...zero, teamsCreated: APPLY_OVERRUN_MARGIN }, zero).ok).toBe(true);
+    expect(checkApplyOverrun({ ...zero, teamsCreated: APPLY_OVERRUN_MARGIN + 1 }, zero).ok).toBe(false);
   });
 });

@@ -41,6 +41,43 @@ describe("transactionWindows (P5)", () => {
     expect(transactionWindows({ now: at("2026-11-28T10:00:00Z") })).toEqual([]);
   });
 
+  test("a cursor older than the season start reads from the season start, never earlier (S3)", () => {
+    const w = transactionWindows({
+      lastSuccessStartedAt: at("2025-12-01T10:00:00Z"),
+      seasonStartDate: "2026-03-25",
+      now: at("2026-04-10T10:00:00Z"),
+    });
+    expect(w).toEqual([{ startDate: "2026-03-25", endDate: "2026-04-10" }]);
+  });
+
+  test("a cursor inside the season keeps its own day of overlap; the floor never moves it later", () => {
+    expect(
+      transactionWindows({
+        lastSuccessStartedAt: at("2026-06-10T10:00:00Z"),
+        seasonStartDate: "2026-03-25",
+        now: at("2026-06-11T10:00:00Z"),
+      }),
+    ).toEqual([{ startDate: "2026-06-09", endDate: "2026-06-11" }]);
+    // The day before the season starts is still the season's first day.
+    expect(
+      transactionWindows({
+        lastSuccessStartedAt: at("2026-03-25T10:00:00Z"),
+        seasonStartDate: "2026-03-25",
+        now: at("2026-03-26T10:00:00Z"),
+      }),
+    ).toEqual([{ startDate: "2026-03-25", endDate: "2026-03-26" }]);
+  });
+
+  test("an unreadable season start is no floor (the cursor stands)", () => {
+    expect(
+      transactionWindows({
+        lastSuccessStartedAt: at("2026-11-27T10:00:00Z"),
+        seasonStartDate: "not a date",
+        now: at("2026-11-28T10:00:00Z"),
+      }),
+    ).toEqual([{ startDate: "2026-11-26", endDate: "2026-11-28" }]);
+  });
+
   test("a start in the future is clamped to today", () => {
     expect(transactionWindows({ firstRunStartDate: "2027-03-25", now: at("2026-11-28T10:00:00Z") })).toEqual([
       { startDate: "2026-11-28", endDate: "2026-11-28" },

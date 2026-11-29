@@ -135,6 +135,45 @@ export function releasesFrom(transactions: ReadonlyArray<MlbTransaction>): Relea
 }
 
 /**
+ * The night's transactions reduced as each window arrives (S2): a window's rows
+ * are folded into a per-(person, team) rehab/other flag and the releases, then
+ * dropped, so the whole span is never held at once. `result()` is what
+ * `rehabIndex(allRows)` + `releasesFrom(allRows)` would have answered over the
+ * concatenated windows: a pair is rehab-only only when NO window holds a
+ * non-rehab transaction into that team.
+ */
+export function transactionAccumulator(): {
+  add: (rows: ReadonlyArray<MlbTransaction>) => void;
+  result: () => { releases: Release[]; rehabPairs: string[] };
+} {
+  const state = new Map<string, { rehab: boolean; other: boolean }>();
+  const releases = new Map<string, Release>();
+  return {
+    add(rows) {
+      for (const t of rows) {
+        if (t.personId === undefined || t.toTeamId === undefined) continue;
+        const key = pairKey(t.personId, t.toTeamId);
+        const s = state.get(key) ?? { rehab: false, other: false };
+        if (isRehabAssignment(t)) s.rehab = true;
+        else s.other = true;
+        state.set(key, s);
+      }
+      for (const r of releasesFrom(rows)) {
+        const key = pairKey(r.personId, r.teamMlbId);
+        const seen = releases.get(key);
+        if (!seen) releases.set(key, { ...r });
+        else if (r.date && (seen.date === undefined || r.date > seen.date)) seen.date = r.date;
+      }
+    },
+    result() {
+      const rehabPairs: string[] = [];
+      for (const [key, s] of state) if (s.rehab && !s.other) rehabPairs.push(key);
+      return { releases: [...releases.values()], rehabPairs };
+    },
+  };
+}
+
+/**
  * The season a release ends a stint at (BC2): the last season he was on the
  * team's roster, S if the team's fullSeason S lists him, else S-1; never below
  * the stint's `fromYear`.

@@ -3,6 +3,7 @@ import { v } from "convex/values";
 import { rejectedSummaryValidator } from "./lib/extractRejections";
 import { minorLeagueClassesValidator } from "./lib/leagueClass";
 import {
+  mlbSyncLastRunValidator,
   mlbSyncPassValidator,
   mlbSyncSuggestionValidator,
 } from "./lib/mlbSyncSuggestion";
@@ -3408,24 +3409,7 @@ export default defineSchema({
   mlbSyncState: defineTable({
     pass: mlbSyncPassValidator,
     lastSuccessStartedAt: v.optional(v.number()),
-    lastRun: v.optional(
-      v.object({
-        startedAt: v.number(),
-        finishedAt: v.optional(v.number()),
-        outcome: v.optional(
-          v.union(v.literal("ok"), v.literal("partial"), v.literal("failed")),
-        ),
-        counts: v.object({
-          fetched: v.number(),
-          created: v.number(),
-          updated: v.number(),
-          raised: v.number(),
-          cleared: v.number(),
-          failedFetches: v.number(),
-        }),
-        error: v.optional(v.string()),
-      }),
-    ),
+    lastRun: v.optional(mlbSyncLastRunValidator),
     lease: v.optional(
       v.object({ runId: v.string(), expiresAt: v.number() }),
     ),

@@ -1448,12 +1448,14 @@ export const parentClubLabels = query({
   ),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const distinct = [...new Set(args.ids)];
-    if (distinct.length > MAX_PARENT_CLUBS) {
+    // Checked on the raw list, before the dedupe walks it: a caller never has
+    // more entries than one team's `parentClubs` holds.
+    if (args.ids.length > MAX_PARENT_CLUBS) {
       throw new ConvexError(
         `Ask for at most ${MAX_PARENT_CLUBS} parent clubs at a time.`,
       );
     }
+    const distinct = [...new Set(args.ids)];
     const out: Array<{
       _id: Id<"teams">;
       name: string;

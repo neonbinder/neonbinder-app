@@ -35,9 +35,16 @@ public MLB Stats API host, `statsapi.mlb.com`.
   3 leagues or raise more than 300 suggestions, the night writes nothing,
   records why, and fails (so Sentry hears about it). Re-run with the override
   to let it through.
+- **The apply watches itself.** It keeps running totals of the same four counts
+  and stops scheduling write chunks once one passes what the plan counted plus a
+  margin of 10 (and, without the override, once it passes its threshold). The
+  night then fails with a "Safety stop ... No further chunk was written" reason;
+  what the earlier chunks wrote stays (it is ordinary additive NB data) and the
+  next run reads the rest.
 - **Off by default.** The cron entry returns before any fetch or read unless the
   Convex env var `MLB_SYNC_ENABLED` is exactly `true` (production only). Every
-  write mutation checks the flag itself, too. A dry run needs no flag.
+  write mutation checks the flag itself, too, the suggestion sweep included.
+  A dry run needs no flag.
 - **One run at a time.** A lease on the sync state stops two runs overlapping
   (it expires after two hours if a run dies).
 
@@ -76,14 +83,26 @@ suggestion sweep). For each:
 - `lastRun.counts`: `fetched`, `created` (players + clubs + leagues), `updated`
   (stints added, extended or ended, birth dates and parent clubs filled, clubs
   linked), `raised` (new suggestions), `cleared`, `failedFetches`.
-- `lastRun.error`: the safety-stop reason; the first failure messages; and, for
-  a **dry run**, the pass's full counters in one sentence
-  (`Dry run, rosters: fetched 21, playersCreated 13, stintsAdded 19, ...`). That
-  sentence is where a dry run's players / clubs / leagues split is read, because
-  `counts` folds them together.
+- `lastRun.error`: the safety-stop reason, and the first three failure messages
+  in one line. No counters are in it.
+- `lastRun.detail`: `counts` (every counter of the pass by name:
+  `playersCreated`, `teamsCreated`, `leaguesCreated`, `stintsAdded`, `held`,
+  `rehabSkipped`, `teamsWaiting`, ...), `failures` (up to 25 failure messages,
+  each cut to 500 characters) and `dryRun`. This is where a dry run's players /
+  clubs / leagues split is read, because `lastRun.counts` folds them together.
+  `held` counts people the night left alone: a roster name that is not usable, an
+  id held outside baseball, a birth year that contradicts, or a person asked
+  about as a `playerIdentity` suggestion.
 - `lastSuccessStartedAt`: the pass's cursor. It moves only when the whole pass
-  succeeded and never on a dry run; the next night reads from there (the
-  transactions window starts a day earlier for overlap).
+  succeeded and never on a dry run; the next night reads from there.
+- `rosters.lastRun.detail.transactionsReadAt`: the transactions read's OWN
+  cursor. It moves when a real, applied night read the transactions
+  successfully, even if a roster fetch failed, so one bad roster does not make
+  every later night re-read a growing span. The window starts a day before it
+  (overlap) and never earlier than the season's start. A dry run, a stopped
+  night and a failed read leave it where it was. A release or rehab row from a
+  night whose roster apply failed is not re-read (the stint stays open, which
+  is the safe side: a missing release never closes anything).
 - `leaseHeldUntil`: set only while a run is going.
 
 The same counters go to the Convex log as one line
@@ -96,6 +115,11 @@ A failed pass makes the final step throw, which Convex reports to Sentry.
    own Convex deployment"), import a **production snapshot** (`neo190`; mind the
    table-number note in that runbook), then push the branch.
 2. `npx convex env set MLB_SYNC_ENABLED true` on that deployment only.
+   **Never set the flag on the long-lived dev deployment.** Every worktree
+   deployment copies its env (CLAUDE.md, "Run your specs on your own Convex
+   deployment"), so a flag set there would arm the nightly cron on every one
+   of them, each calling the real MLB API with its own copy of the data. Set
+   it on the rehearsal deployment only, and remove it in step 6.
 3. `npx convex run mlbSync:runNow '{"dryRun": true}'`, then `readState`. Read the
    numbers: players, clubs, leagues, stints, suggestions. On the first night
    these are large (it is the 2026 backfill) and over the safety thresholds.

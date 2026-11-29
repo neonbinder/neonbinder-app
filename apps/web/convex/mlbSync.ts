@@ -49,10 +49,13 @@ import {
   type MlbResult,
 } from "./adapters/mlbStatsApi";
 import type { MlbSeason } from "./lib/mlbSync/apiTypes";
-import type { MlbSyncPass } from "./lib/mlbSyncSuggestion";
+import {
+  MLB_SYNC_DETAIL_FAILURES_MAX,
+  truncateSyncError,
+  type MlbSyncPass,
+} from "./lib/mlbSyncSuggestion";
 import {
   addToPass,
-  describeCounts,
   emptyRunCounts,
   lastRunCounts,
   safetyCountsOf,
@@ -61,11 +64,16 @@ import {
   type RunCounts,
 } from "./lib/mlbSync/runCounts";
 import {
+  checkApplyOverrun,
   checkSafetyStop,
   DEFAULT_SAFETY_THRESHOLDS,
 } from "./lib/mlbSync/safetyStop";
 import { MLB_SYNC_SPORT_IDS } from "./lib/mlbSync/sports";
-import { rehabIndex, releasesFrom, type Release } from "./lib/mlbSync/stints";
+import {
+  rehabIndex,
+  transactionAccumulator,
+  type Release,
+} from "./lib/mlbSync/stints";
 import {
   mapApiTeams,
   type MlbLeagueInput,
@@ -87,6 +95,8 @@ import { deploymentName } from "./observability";
 
 /** Fetches in flight at once (the contract: at most four). */
 const MAX_IN_FLIGHT = 4;
+/** Transaction windows read at once: each is up to a month, so two keeps memory small (S2). */
+const TRANSACTION_WINDOWS_IN_FLIGHT = 2;
 /** Teams asked about per `detectTeams` query. */
 const DETECT_CHUNK = 50;
 /** A runaway guard on the sweep's paging loop. */
@@ -146,11 +156,24 @@ type Carry = {
   failures: Failure[];
   /** Plan phase only: MLB person ids a plan chunk already counted as created. */
   planned: number[];
+  /**
+   * Plan phase only: NB player id -> the MLB people a roster plan would newly
+   * link to it. Two or more on one id is a night-wide shared target (A2).
+   */
+  targets?: Record<string, number[]>;
+  /** Apply phase only: the NB players the plan found targeted by two or more people. */
+  nightShared?: Id<"players">[];
   /** Set by the plan phase once it has run (the apply phase reports beside it). */
   planCounts?: RunCounts;
+  /** Apply phase only: set once a running total passed what the plan counted (N1). No chunk is written after. */
+  halted?: string;
 };
 
-const freshCarry = (phase: Phase, planCounts?: RunCounts): Carry => ({
+const freshCarry = (
+  phase: Phase,
+  planCounts?: RunCounts,
+  nightShared?: Id<"players">[],
+): Carry => ({
   phase,
   seasons: {},
   teams: [],
@@ -159,7 +182,16 @@ const freshCarry = (phase: Phase, planCounts?: RunCounts): Carry => ({
   counts: emptyRunCounts(),
   failures: [],
   ...(planCounts ? { planCounts } : {}),
+  ...(nightShared && nightShared.length > 0 ? { nightShared } : {}),
 });
+
+/** The NB players two or more MLB people would newly be linked to, over the whole night. */
+const sharedTargetsOf = (
+  targets: Record<string, number[]> | undefined,
+): Id<"players">[] =>
+  Object.entries(targets ?? {})
+    .filter(([, people]) => people.length >= 2)
+    .map(([id]) => id as Id<"players">);
 
 const runValidator = v.object({
   runId: v.string(),
@@ -170,6 +202,7 @@ const runValidator = v.object({
     teams: v.optional(v.number()),
     rosters: v.optional(v.number()),
     people: v.optional(v.number()),
+    transactions: v.optional(v.number()),
   }),
 });
 type Run = {
@@ -177,7 +210,12 @@ type Run = {
   startedAt: number;
   dryRun: boolean;
   override: boolean;
-  cursors: { teams?: number; rosters?: number; people?: number };
+  cursors: {
+    teams?: number;
+    rosters?: number;
+    people?: number;
+    transactions?: number;
+  };
 };
 
 const stepValidator = v.object({
@@ -229,6 +267,7 @@ type ChunkResult = {
   counts: Record<string, number>;
   consumed: number;
   createdIds?: number[];
+  targets?: Array<{ playerId: Id<"players">; personId: number }>;
 };
 
 /**
@@ -322,6 +361,7 @@ async function teamsStep(
     carry.failures.push({ pass: "teams", message: messageOf(e) });
   };
   for (const part of chunk([...leagues.values()], LEAGUES_PER_CALL)) {
+    if (carry.halted) return;
     try {
       const res = await callChunk(plan, () =>
         ctx.runMutation(internal.mlbSyncWrites.applyLeagues, {
@@ -351,6 +391,7 @@ async function teamsStep(
       ctx.runMutation(internal.mlbSyncWrites.applyTeams, { plan, teams: part }),
     );
   for (const part of parts) {
+    if (carry.halted) return;
     try {
       tally("teams", (await runTeams(part)).counts);
     } catch (e) {
@@ -361,6 +402,7 @@ async function teamsStep(
         continue;
       }
       for (const one of part) {
+        if (carry.halted) return;
         try {
           tally("teams", (await runTeams([one])).counts);
         } catch (inner) {
@@ -384,16 +426,14 @@ async function transactionsStep(
     tally("rosters", { failedFetches: 1 });
     carry.failures.push({ pass: "rosters", message });
   };
+  const seasonStart = earliestSeasonStart(Object.values(carry.seasons));
+  // The read's own cursor (S3), else the rosters pass's: a deploy that finds
+  // only the older cursor still starts from it.
+  const cursor = run.cursors.transactions ?? run.cursors.rosters;
   const windows = transactionWindows({
-    ...(run.cursors.rosters !== undefined
-      ? { lastSuccessStartedAt: run.cursors.rosters }
-      : {}),
-    ...(earliestSeasonStart(Object.values(carry.seasons))
-      ? {
-          firstRunStartDate: earliestSeasonStart(
-            Object.values(carry.seasons),
-          ) as string,
-        }
+    ...(cursor !== undefined ? { lastSuccessStartedAt: cursor } : {}),
+    ...(seasonStart
+      ? { firstRunStartDate: seasonStart, seasonStartDate: seasonStart }
       : {}),
     now: Date.now(),
   });
@@ -404,26 +444,25 @@ async function transactionsStep(
     );
     return;
   }
-  const reads = await mapLimit(windows, MAX_IN_FLIGHT, (w) =>
-    getTransactions(w.startDate, w.endDate),
-  );
-  tally("rosters", { fetched: windows.length });
-  const rows = [];
-  for (const res of reads) {
+  // Each window is folded into the night's reduction as it arrives and then
+  // dropped (S2); at most TRANSACTION_WINDOWS_IN_FLIGHT are being read.
+  const acc = transactionAccumulator();
+  let failed: string | undefined;
+  await mapLimit(windows, TRANSACTION_WINDOWS_IN_FLIGHT, async (w) => {
+    if (failed !== undefined) return;
+    const res = await getTransactions(w.startDate, w.endDate);
+    tally("rosters", { fetched: 1 });
     if (!res.ok) {
-      fail(`${res.error} (the roster pass was skipped)`);
+      failed ??= res.error;
       return;
     }
-    rows.push(...res.data);
+    acc.add(res.data);
+  });
+  if (failed !== undefined) {
+    fail(`${failed} (the roster pass was skipped)`);
+    return;
   }
-  const index = rehabIndex(rows);
-  const pairs = new Set<string>();
-  for (const t of rows) {
-    if (t.personId === undefined || t.toTeamId === undefined) continue;
-    if (index.isRehabOnly(t.personId, t.toTeamId))
-      pairs.add(pairKey(t.personId, t.toTeamId));
-  }
-  carry.txn = { releases: releasesFrom(rows), rehabPairs: [...pairs] };
+  carry.txn = acc.result();
 }
 
 async function rostersStep(
@@ -475,6 +514,7 @@ async function rostersStep(
   const hasCursor = run.cursors.rosters !== undefined;
 
   await mapLimit(eligible, MAX_IN_FLIGHT, async (team) => {
+    if (carry.halted) return;
     try {
       const res = await getRoster(team.mlbamId, season.seasonId);
       tally("rosters", { fetched: 1 });
@@ -559,7 +599,10 @@ async function rostersStep(
         let offset = 0;
         let first = true;
         while (
-          first ? rows.length > 0 || releases.length > 0 : offset < rows.length
+          !carry.halted &&
+          (first
+            ? rows.length > 0 || releases.length > 0
+            : offset < rows.length)
         ) {
           const part = rows.slice(offset, offset + ROSTER_ROWS_PER_CALL);
           const out = await callChunk(plan, () =>
@@ -570,11 +613,22 @@ async function rostersStep(
               loadStartedAt: run.startedAt - LOAD_STARTED_SKEW_MS,
               rows: part,
               releases: first ? releases : [],
-              ...(plan ? { plannedIds: carry.planned } : {}),
+              ...(plan
+                ? { plannedIds: carry.planned }
+                : carry.nightShared
+                  ? { nightShared: carry.nightShared }
+                  : {}),
             }),
           );
           first = false;
           if (plan && out.createdIds) carry.planned.push(...out.createdIds);
+          if (plan && out.targets) {
+            const seen = (carry.targets ??= {});
+            for (const t of out.targets) {
+              const people = (seen[t.playerId] ??= []);
+              if (!people.includes(t.personId)) people.push(t.personId);
+            }
+          }
           tally("rosters", out.counts);
           if (out.consumed <= 0) break;
           offset += out.consumed;
@@ -608,6 +662,7 @@ async function peopleStep(
     return;
   }
   for (const part of chunk(res.data, PEOPLE_PER_CALL)) {
+    if (carry.halted) return;
     try {
       const out = await callChunk(plan, () =>
         ctx.runMutation(internal.mlbSyncWrites.applyPeople, {
@@ -666,7 +721,16 @@ async function finish(
 
   const passes = {} as Record<
     MlbSyncPass,
-    { outcome: Outcome; counts: Record<string, number>; error?: string }
+    {
+      outcome: Outcome;
+      counts: Record<string, number>;
+      error?: string;
+      detail: {
+        counts: Record<string, number>;
+        failures: string[];
+        dryRun?: boolean;
+      };
+    }
   >;
   for (const pass of SYNC_PASSES) {
     const mine = carry.failures
@@ -681,14 +745,21 @@ async function finish(
           : "failed";
     const notes: string[] = [];
     if (stop) notes.push(stop.reason);
-    if (run.dryRun)
-      notes.push(`Dry run, ${pass}: ${describeCounts(counts[pass])}.`);
     if (mine.length > 0)
       notes.push(`${mine.length} failure(s): ${mine.slice(0, 3).join(" | ")}`);
     passes[pass] = {
       outcome,
       counts: counts[pass],
       ...(notes.length > 0 ? { error: notes.join(" ") } : {}),
+      // The full counters and failure messages, for the operator's read (the
+      // dry run's players / clubs / leagues split is here, not in `error`).
+      detail: {
+        counts: { ...counts[pass] },
+        failures: mine
+          .slice(0, MLB_SYNC_DETAIL_FAILURES_MAX)
+          .map(truncateSyncError),
+        ...(run.dryRun ? { dryRun: true } : {}),
+      },
     };
   }
 
@@ -697,6 +768,11 @@ async function finish(
     startedAt: run.startedAt,
     finishedAt: now,
     dryRun: run.dryRun,
+    // The transactions read's own cursor moves when that read succeeded in a
+    // real, applied night (a dry run and a stopped night move nothing).
+    ...(!run.dryRun && !stop && carry.phase === "apply" && carry.txn
+      ? { transactionsReadAt: run.startedAt }
+      : {}),
     passes,
   });
 
@@ -740,7 +816,12 @@ async function endStep(
   carry: Carry,
 ): Promise<Step | null> {
   if (carry.phase === "apply") {
-    await finish(ctx, run, carry);
+    await finish(
+      ctx,
+      run,
+      carry,
+      carry.halted ? { reason: carry.halted } : undefined,
+    );
     return null;
   }
   // The plan is done. A dry run reports it; a real night checks the stop first.
@@ -760,7 +841,7 @@ async function endStep(
   await ctx.scheduler.runAfter(0, internal.mlbSync.step, {
     run,
     step: ORDER[0],
-    carry: freshCarry("apply", carry.counts),
+    carry: freshCarry("apply", carry.counts, sharedTargetsOf(carry.targets)),
   });
   return null;
 }
@@ -864,28 +945,41 @@ export const step = internalAction({
 
     const tally: Tally = (pass, counts) => {
       carry.counts = addToPass(carry.counts, pass, counts);
+      // The apply phase keeps running totals: past what the plan counted, no
+      // further write chunk is scheduled (N1).
+      if (carry.phase === "apply" && carry.planCounts && !carry.halted) {
+        const verdict = checkApplyOverrun(
+          safetyCountsOf(sumRun(carry.counts)),
+          safetyCountsOf(sumRun(carry.planCounts)),
+          DEFAULT_SAFETY_THRESHOLDS,
+          run.override,
+        );
+        if (!verdict.ok) carry.halted = verdict.reason;
+      }
     };
     try {
-      switch (current.kind) {
-        case "seasons":
-          await seasonsStep(carry, tally);
-          break;
-        case "teams":
-          await teamsStep(ctx, carry, tally);
-          break;
-        case "transactions":
-          await transactionsStep(run, carry, tally);
-          break;
-        case "rosters":
-          await rostersStep(ctx, run, carry, current.index ?? 0, tally);
-          break;
-        case "people":
-          await peopleStep(ctx, run, carry, tally);
-          break;
-        case "sweep":
-          if (carry.phase === "apply") await sweepStep(ctx, carry, tally);
-          break;
-      }
+      // A halted apply writes nothing more; the chain still walks on to report it.
+      if (!carry.halted)
+        switch (current.kind) {
+          case "seasons":
+            await seasonsStep(carry, tally);
+            break;
+          case "teams":
+            await teamsStep(ctx, carry, tally);
+            break;
+          case "transactions":
+            await transactionsStep(run, carry, tally);
+            break;
+          case "rosters":
+            await rostersStep(ctx, run, carry, current.index ?? 0, tally);
+            break;
+          case "people":
+            await peopleStep(ctx, run, carry, tally);
+            break;
+          case "sweep":
+            if (carry.phase === "apply") await sweepStep(ctx, carry, tally);
+            break;
+        }
     } catch (e) {
       // A step that fails whole leaves the chain going, so the run still
       // finishes, records the failure and releases the lease.

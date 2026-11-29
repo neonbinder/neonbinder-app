@@ -3584,7 +3584,7 @@ function boundedAliasList(raw: ReadonlyArray<string> | undefined, key: string): 
  * or reorders one that is there; stops at the alias cap and says how many it
  * left off. Null when nothing changes.
  */
-function unionPlayerAliases(
+export function unionPlayerAliases(
   player: Doc<"players">,
   incoming: ReadonlyArray<string>,
 ): { next: string[]; added: number; skipped: number } | null {

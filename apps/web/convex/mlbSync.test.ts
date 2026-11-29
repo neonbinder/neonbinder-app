@@ -239,6 +239,12 @@ type PassState = {
   lastRun?: {
     outcome?: string;
     error?: string;
+    detail?: {
+      counts: Record<string, number>;
+      failures: string[];
+      dryRun?: boolean;
+      transactionsReadAt?: number;
+    };
     counts: {
       fetched: number;
       created: number;
@@ -393,9 +399,13 @@ describe("the flag, the lease and the dry run", () => {
     expect(await suggestions(t)).toEqual([]);
     const s = await state(t);
     expect(s.teams.lastRun?.outcome).toBe("ok");
-    expect(s.teams.lastRun?.error).toMatch(/Dry run, teams: .*teamsCreated 12/);
-    expect(s.teams.lastRun?.error).toMatch(/leaguesCreated 8/);
-    expect(s.rosters.lastRun?.error).toMatch(/playersCreated 13/);
+    // The full counters live in `detail`, not in the error text.
+    expect(s.teams.lastRun?.error).toBeUndefined();
+    expect(s.teams.lastRun?.detail).toMatchObject({ dryRun: true, failures: [] });
+    expect(s.teams.lastRun?.detail?.counts).toMatchObject({ teamsCreated: 12, leaguesCreated: 8 });
+    expect(s.rosters.lastRun?.detail?.counts).toMatchObject({ playersCreated: 13 });
+    // A dry run leaves the transactions read's own cursor alone.
+    expect(s.rosters.lastRun?.detail?.transactionsReadAt).toBeUndefined();
     // The cursors are not moved by a dry run.
     expect(s.teams.lastSuccessStartedAt).toBeUndefined();
     expect(s.rosters.lastSuccessStartedAt).toBeUndefined();

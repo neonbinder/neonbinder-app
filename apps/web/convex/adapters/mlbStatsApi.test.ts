@@ -12,6 +12,7 @@ import seasons from "../lib/mlbSync/__fixtures__/seasons.json";
 import teams from "../lib/mlbSync/__fixtures__/teams.json";
 import transactions from "../lib/mlbSync/__fixtures__/transactions.json";
 import {
+  MAX_RESPONSE_BYTES,
   MAX_PEOPLE_CHANGES_PAGES,
   MAX_PEOPLE_IDS_PER_CALL,
   PEOPLE_CHANGES_PAGE_SIZE,
@@ -283,5 +284,76 @@ describe("getPeople", () => {
     const f = fakeFetch((_c, n) => (n === 1 ? json(people) : json({}, 400)));
     const r = await getPeople(Array.from({ length: 600 }, (_, i) => 950000 + i), { fetch: f.impl, ...noWait });
     expect(r.ok).toBe(false);
+  });
+});
+
+describe("a response past the size ceiling (S2)", () => {
+  const opts = (f: { impl: typeof fetch }, extra: object = {}) => ({ fetch: f.impl, ...noWait, ...extra });
+
+  test("the default ceiling is 8 MB", () => {
+    expect(MAX_RESPONSE_BYTES).toBe(8 * 1024 * 1024);
+  });
+
+  test("a declared content-length over the ceiling is refused, and the body is dropped unread", async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new TextEncoder().encode("{}"));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const f = fakeFetch(
+      () => new Response(body, { status: 200, headers: { "content-length": String(MAX_RESPONSE_BYTES + 1) } }),
+    );
+    const res = await getTransactions("2026-06-01", "2026-06-30", opts(f));
+    expect(res).toEqual({ ok: false, error: expect.stringMatching(/over the size limit/) });
+    expect(cancelled).toBe(true);
+    expect(f.calls).toHaveLength(1);
+  });
+
+  test("a body with no content-length is counted as it streams and cut off past the ceiling", async () => {
+    let pulled = 0;
+    const chunk = new TextEncoder().encode("x".repeat(1024));
+    const body = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled += 1;
+        controller.enqueue(chunk);
+      },
+    });
+    const f = fakeFetch(() => new Response(body, { status: 200 }));
+    const res = await getTransactions("2026-06-01", "2026-06-30", opts(f, { maxBytes: 10 * 1024 }));
+    expect(res).toEqual({ ok: false, error: expect.stringMatching(/over the size limit/) });
+    // It stopped reading at the ceiling instead of draining the endless stream.
+    expect(pulled).toBeLessThan(40);
+  });
+
+  test("a body exactly at the ceiling is read; one byte over is not", async () => {
+    const payload = JSON.stringify({ transactions: [], pad: "" });
+    const exact = payload.length;
+    const f = fakeFetch(() => new Response(payload, { status: 200 }));
+    expect((await getTransactions("2026-06-01", "2026-06-30", opts(f, { maxBytes: exact }))).ok).toBe(true);
+    const g = fakeFetch(() => new Response(payload, { status: 200 }));
+    const over = await getTransactions("2026-06-01", "2026-06-30", opts(g, { maxBytes: exact - 1 }));
+    expect(over.ok).toBe(false);
+  });
+
+  test("an oversize answer is not retried and is the same refusal for every call", async () => {
+    const f = fakeFetch(() => new Response("x".repeat(2000), { status: 200 }));
+    for (const call of [
+      () => getSeason(1, opts(f, { maxBytes: 100 })),
+      () => getTeams([1], 2026, opts(f, { maxBytes: 100 })),
+      () => getRoster(900001, 2026, opts(f, { maxBytes: 100 })),
+    ]) {
+      const res = await call();
+      expect(res.ok).toBe(false);
+    }
+    expect(f.calls).toHaveLength(3);
+  });
+
+  test("an ordinary answer is parsed as before", async () => {
+    const f = fakeFetch(() => json({ seasons: seasons["1"].seasons }));
+    expect((await getSeason(1, opts(f))).ok).toBe(true);
   });
 });

@@ -42,7 +42,17 @@ export type MlbApiOptions = {
   retryDelayMs?: number;
   /** Injected in tests so the retry does not wait. */
   sleep?: (ms: number) => Promise<void>;
+  /** The most response bytes a call accepts. Defaults to `MAX_RESPONSE_BYTES`. */
+  maxBytes?: number;
 };
+
+/**
+ * The most bytes of one response a call reads (S2). The widest legitimate answer
+ * is a month of transactions (a year was 28 MB); a body past this is refused,
+ * by its declared length first and then by a running count, so a hostile or
+ * runaway host cannot fill the action's memory.
+ */
+export const MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 
 const DEFAULT_TIMEOUT_MS = 15_000;
 const TRANSACTIONS_TIMEOUT_MS = 45_000;
@@ -95,6 +105,39 @@ const defaultSleep = (ms: number): Promise<void> =>
 
 const retryable = (status: number): boolean => status === 429 || status >= 500;
 
+/** The body as text, or `null` when it is over `maxBytes` (the read stops there). */
+async function readBoundedText(response: Response, maxBytes: number): Promise<string | null> {
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await response.body?.cancel().catch(() => undefined);
+    return null;
+  }
+  if (!response.body) {
+    const text = await response.text();
+    return new TextEncoder().encode(text).byteLength > maxBytes ? null : text;
+  }
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > maxBytes) {
+      await reader.cancel().catch(() => undefined);
+      return null;
+    }
+    chunks.push(value);
+  }
+  const all = new Uint8Array(total);
+  let at = 0;
+  for (const chunk of chunks) {
+    all.set(chunk, at);
+    at += chunk.byteLength;
+  }
+  return new TextDecoder().decode(all);
+}
+
 /** One GET with a timeout and a single retry on 429 / 5xx. Never throws. */
 async function getJson(
   path: string,
@@ -132,8 +175,20 @@ async function getJson(
       }
       return { ok: false, error: `MLB request failed (${label}): HTTP ${response.status}` };
     }
+    let text: string | null;
     try {
-      return { ok: true, data: await response.json() };
+      text = await readBoundedText(response, opts.maxBytes ?? MAX_RESPONSE_BYTES);
+    } catch (error) {
+      return {
+        ok: false,
+        error: `MLB request failed (${label}): ${error instanceof Error ? error.message : String(error)}`,
+      };
+    }
+    if (text === null) {
+      return { ok: false, error: `MLB request failed (${label}): the response was over the size limit` };
+    }
+    try {
+      return { ok: true, data: JSON.parse(text) as unknown };
     } catch {
       return { ok: false, error: `MLB request failed (${label}): the body was not JSON` };
     }

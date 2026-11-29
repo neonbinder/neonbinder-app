@@ -71,3 +71,41 @@ export function checkSafetyStop(
     exceeded,
   };
 }
+
+/**
+ * How far past the plan's own count the apply phase may run before it stops
+ * scheduling write chunks (N1). The plan is the night's promise; the apply
+ * reads live data a second time, so a few more are ordinary, a flood is not.
+ */
+export const APPLY_OVERRUN_MARGIN = 10;
+
+/**
+ * The apply phase's running totals against what the plan promised. A counter
+ * is over when its running total passes the plan's count plus
+ * `APPLY_OVERRUN_MARGIN`, and, unless the night was overridden, when it passes
+ * its threshold. Over: `ok: false` with the reason; the caller schedules no
+ * further write chunk and reports it like the plan's safety stop.
+ */
+export function checkApplyOverrun(
+  running: SafetyCounts,
+  plan: SafetyCounts,
+  thresholds: SafetyThresholds = DEFAULT_SAFETY_THRESHOLDS,
+  override = false,
+  margin = APPLY_OVERRUN_MARGIN,
+): SafetyVerdict {
+  const exceeded: SafetyExceeded[] = [];
+  for (const counter of SAFETY_COUNTERS) {
+    const planned = plan[counter] + margin;
+    const limit = override ? planned : Math.min(planned, thresholds[counter]);
+    if (running[counter] > limit) {
+      exceeded.push({ counter, count: running[counter], threshold: limit });
+    }
+  }
+  if (exceeded.length === 0) return { ok: true, overridden: false, exceeded };
+  const parts = exceeded.map((e) => `${e.count} ${LABEL[e.counter]} (limit ${e.threshold})`);
+  return {
+    ok: false,
+    reason: `Safety stop: the night wrote ${parts.join(", ")}, past what its plan counted. No further chunk was written; the rest is read again on the next run.`,
+    exceeded,
+  };
+}

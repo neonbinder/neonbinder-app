@@ -46,11 +46,18 @@ import { loadLeagues, loadRosterPlayers, loadTeams } from "./bulkLoad";
 import { isBirthDate } from "./lib/birthDate";
 import { minorLeagueClassesValidator } from "./lib/leagueClass";
 import {
+  mlbSyncLastRunValidator,
   mlbSyncPassValidator,
   truncateSyncError,
   type MlbSyncPass,
 } from "./lib/mlbSyncSuggestion";
-import { identityDrafts, planPlayerLinks } from "./lib/mlbSync/identity";
+import {
+  identityDrafts,
+  planPlayerLinks,
+  type IdentityFacts,
+  type IncomingPerson,
+  type LinkPlan,
+} from "./lib/mlbSync/identity";
 import { planPerson } from "./lib/mlbSync/people";
 import { resolveParents, type ParentEra } from "./lib/mlbSync/parents";
 import { lastRunCounts, type SyncCounts } from "./lib/mlbSync/runCounts";
@@ -93,6 +100,13 @@ export const chunkResultValidator = v.object({
   consumed: v.number(),
   /** A roster plan only: the people it would create, so a later plan chunk does not count them twice. */
   createdIds: v.optional(v.array(v.number())),
+  /**
+   * A roster plan only: the NB players its people would be newly linked to, so
+   * the night can see one player two clubs' people both aim at (A2).
+   */
+  targets: v.optional(
+    v.array(v.object({ playerId: v.id("players"), personId: v.number() })),
+  ),
 });
 type ChunkResult = Infer<typeof chunkResultValidator>;
 
@@ -227,6 +241,7 @@ const teamInputValidator = v.object({
   leagueMlbamId: v.optional(v.number()),
   parentMlbId: v.optional(v.number()),
   parentName: v.optional(v.string()),
+  parentUnknown: v.optional(v.literal(true)),
   yearsActive: v.object({ from: v.number() }),
 });
 
@@ -475,6 +490,42 @@ const releaseValidator = v.object({
 export const rosterNameIsUsable = (name: string): boolean =>
   name.trim().length > 0 && name.length <= MAX_PLAYER_NAME_LENGTH;
 
+/**
+ * What the live rows say about each held group's incoming MLB id, for
+ * `identityDrafts`: who holds the id, and whether a lone candidate is linked to
+ * a different MLB person. Read only.
+ */
+async function identityFacts(
+  ctx: QueryCtx | MutationCtx,
+  link: LinkPlan,
+  incoming: ReadonlyMap<string, IncomingPerson>,
+): Promise<IdentityFacts> {
+  const holders = new Map<string, Id<"players">[]>();
+  const holdsOtherId = new Map<string, Set<Id<"players">>>();
+  for (const g of link.ambiguous) {
+    const person = incoming.get(g.key);
+    if (!person) continue;
+    const held = await ctx.db
+      .query("players")
+      .withIndex("by_mlbam_id", (q) =>
+        q.eq("externalIds.mlbamId", person.mlbamId),
+      )
+      .take(2);
+    holders.set(
+      g.key,
+      held.map((h) => h._id),
+    );
+    if (held.length === 0 && g.candidates.length === 1) {
+      const candidate = await ctx.db.get(g.candidates[0]);
+      const other = candidate?.externalIds?.mlbamId;
+      if (other !== undefined && other !== person.mlbamId) {
+        holdsOtherId.set(g.key, new Set([g.candidates[0]]));
+      }
+    }
+  }
+  return { holders, holdsOtherId };
+}
+
 export const applyRoster = internalMutation({
   args: {
     plan: v.boolean(),
@@ -490,6 +541,13 @@ export const applyRoster = internalMutation({
      * rosters would be counted twice; in the apply he is found by his MLB id.
      */
     plannedIds: v.optional(v.array(v.number())),
+    /**
+     * An apply only: NB players the plan found targeted by two or more people
+     * across the whole night. Each chunk sees one club's roster, so without
+     * this the first club's person is adopted and the second finds the player
+     * taken. None of them is adopted; each person is asked about.
+     */
+    nightShared: v.optional(v.array(v.id("players"))),
   },
   returns: chunkResultValidator,
   handler: async (ctx, args) =>
@@ -524,6 +582,8 @@ export const applyRoster = internalMutation({
         extend?: { index: number; toYear: number };
         /** Plan only: counted as created by an earlier chunk, so not sent to the loader again. */
         planned?: boolean;
+        /** A rehab appearance of a man NB holds no row for: not created (P23), never sent. */
+        rehabNoHolder?: boolean;
       };
       const alreadyPlanned = new Set(args.plan ? (args.plannedIds ?? []) : []);
       const plans: Row[] = [];
@@ -561,6 +621,7 @@ export const applyRoster = internalMutation({
           stints = [];
           bump(counts, "rehabSkipped");
         }
+        const rehabNoHolder = holder === null && row.rehab;
         const year =
           row.birthDate !== undefined && isBirthDate(row.birthDate)
             ? Number(row.birthDate.slice(0, 4))
@@ -572,6 +633,7 @@ export const applyRoster = internalMutation({
           holder,
           ...(extend ? { extend } : {}),
           ...(planned ? { planned } : {}),
+          ...(rehabNoHolder ? { rehabNoHolder } : {}),
           wire: {
             key: String(row.personId),
             name: row.fullName,
@@ -585,7 +647,8 @@ export const applyRoster = internalMutation({
       // 2. Who is each person? The loader's own preview, then the link rule.
       let consumed = plans.length;
       const createdIds: number[] = [];
-      const toLoad = plans.filter((p) => !p.planned);
+      const planTargets: NonNullable<ChunkResult["targets"]> = [];
+      const toLoad = plans.filter((p) => !p.planned && !p.rehabNoHolder);
       if (toLoad.length > 0) {
         const preview = await loadRosterPlayers(
           ctx,
@@ -598,7 +661,16 @@ export const applyRoster = internalMutation({
         );
         if (preview.processed < toLoad.length)
           consumed = toLoad[preview.processed].index;
-        const link = planPlayerLinks(preview.results);
+        const link = planPlayerLinks(
+          preview.results,
+          new Set((args.nightShared ?? []).map(String)),
+        );
+        planTargets.push(
+          ...link.targets.map((t) => ({
+            playerId: t.id,
+            personId: Number(t.key),
+          })),
+        );
         const incoming = new Map(
           toLoad.map((p) => [
             p.wire.key,
@@ -608,11 +680,15 @@ export const applyRoster = internalMutation({
               ...(p.row.birthDate !== undefined && isBirthDate(p.row.birthDate)
                 ? { mlbBirthDate: p.row.birthDate }
                 : {}),
-              ...(teamId !== null ? { rosterTeamId: teamId } : {}),
+              // A rehab visit is no stint: approving adds none (P18).
+              ...(teamId !== null && !p.row.rehab
+                ? { rosterTeamId: teamId }
+                : {}),
             },
           ]),
         );
-        for (const draft of identityDrafts(link, incoming, season)) {
+        const facts = await identityFacts(ctx, link, incoming);
+        for (const draft of identityDrafts(link, incoming, season, facts)) {
           await raise(ctx, counts, draft);
         }
 
@@ -709,7 +785,11 @@ export const applyRoster = internalMutation({
           }
         }
       }
-      return { counts, consumed, ...(args.plan ? { createdIds } : {}) };
+      return {
+        counts,
+        consumed,
+        ...(args.plan ? { createdIds, targets: planTargets } : {}),
+      };
     }),
 });
 
@@ -787,6 +867,8 @@ const cursorsValidator = v.object({
   teams: v.optional(v.number()),
   rosters: v.optional(v.number()),
   people: v.optional(v.number()),
+  /** The transactions read's own cursor (S3): `rosters.lastRun.detail.transactionsReadAt`. */
+  transactions: v.optional(v.number()),
 });
 
 /** The pass row that carries the run lease (the first pass: any one row would do). */
@@ -836,6 +918,9 @@ export const takeLease = internalMutation({
         ...(rows.people.lastSuccessStartedAt !== undefined
           ? { people: rows.people.lastSuccessStartedAt }
           : {}),
+        ...(rows.rosters.lastRun?.detail?.transactionsReadAt !== undefined
+          ? { transactions: rows.rosters.lastRun.detail.transactionsReadAt }
+          : {}),
       },
     };
   },
@@ -859,6 +944,7 @@ const passOutcomeValidator = v.object({
   outcome: v.union(v.literal("ok"), v.literal("partial"), v.literal("failed")),
   counts: v.record(v.string(), v.number()),
   error: v.optional(v.string()),
+  detail: mlbSyncLastRunValidator.fields.detail,
 });
 
 /**
@@ -872,6 +958,11 @@ export const finishRun = internalMutation({
     startedAt: v.number(),
     finishedAt: v.number(),
     dryRun: v.boolean(),
+    /**
+     * Set by a real run whose transactions read succeeded: the rosters row
+     * keeps it as that read's own cursor (S3). Absent, the row keeps its last.
+     */
+    transactionsReadAt: v.optional(v.number()),
     passes: v.object({
       teams: passOutcomeValidator,
       rosters: passOutcomeValidator,
@@ -884,6 +975,9 @@ export const finishRun = internalMutation({
       const row = await passRow(ctx, pass);
       const result = args.passes[pass];
       const c = result.counts as Partial<SyncCounts>;
+      // A dry run (or a run whose read failed) leaves the cursor where it was.
+      const transactionsReadAt =
+        args.transactionsReadAt ?? row.lastRun?.detail?.transactionsReadAt;
       await ctx.db.patch(row._id, {
         lastRun: {
           startedAt: args.startedAt,
@@ -911,6 +1005,20 @@ export const finishRun = internalMutation({
           ...(result.error !== undefined
             ? { error: truncateSyncError(result.error) }
             : {}),
+          ...(result.detail
+            ? {
+                detail: {
+                  ...result.detail,
+                  ...(pass === "rosters"
+                    ? {
+                        ...(transactionsReadAt !== undefined
+                          ? { transactionsReadAt }
+                          : {}),
+                      }
+                    : {}),
+                },
+              }
+            : {}),
         },
         ...(result.outcome === "ok" && !args.dryRun
           ? { lastSuccessStartedAt: args.startedAt }
@@ -931,7 +1039,7 @@ export const readState = internalQuery({
     v.object({
       pass: mlbSyncPassValidator,
       lastSuccessStartedAt: v.optional(v.number()),
-      lastRun: v.optional(v.any()),
+      lastRun: v.optional(mlbSyncLastRunValidator),
       leaseHeldUntil: v.optional(v.number()),
     }),
   ),

@@ -9,6 +9,7 @@ import {
   rehabIndex,
   releaseToYear,
   releasesFrom,
+  transactionAccumulator,
 } from "./stints";
 
 const T = "teamA" as Id<"teams">;
@@ -110,6 +111,75 @@ describe("releasesFrom (D2, P4)", () => {
       typeCode: t.typeCode,
     }));
     expect(releasesFrom(rows)).toEqual([{ personId: 900110, teamMlbId: 900011 }]);
+  });
+});
+
+describe("transactionAccumulator (S2)", () => {
+  const whole = (rows: MlbTransaction[]) => ({
+    releases: releasesFrom(rows),
+    rehabPairs: [
+      ...new Set(
+        rows.flatMap((t) =>
+          t.personId !== undefined && t.toTeamId !== undefined && rehabIndex(rows).isRehabOnly(t.personId, t.toTeamId)
+            ? [`${t.personId}:${t.toTeamId}`]
+            : [],
+        ),
+      ),
+    ],
+  });
+  const fixture: MlbTransaction[] = transactionsFixture.transactions.map((t) => ({
+    id: t.id,
+    ...(t.person ? { personId: t.person.id } : {}),
+    ...(t.toTeam ? { toTeamId: t.toTeam.id } : {}),
+    typeCode: t.typeCode,
+    description: t.description,
+  }));
+
+  test("windows folded one at a time answer what the concatenated rows would", () => {
+    const rows = [
+      rehab(1, 10, 100),
+      rehab(2, 11, 100),
+      tx({ id: 3, personId: 12, toTeamId: 100, typeCode: "REL", date: "2026-06-04" }),
+      tx({ id: 4, personId: 12, toTeamId: 100, typeCode: "REL", date: "2026-06-09" }),
+      tx({ id: 5, personId: 10, toTeamId: 200, typeCode: "SC" }),
+    ];
+    const acc = transactionAccumulator();
+    acc.add(rows.slice(0, 2));
+    acc.add(rows.slice(2, 4));
+    acc.add(rows.slice(4));
+    const got = acc.result();
+    const want = whole(rows);
+    expect(got.releases).toEqual(want.releases);
+    expect([...got.rehabPairs].sort()).toEqual([...want.rehabPairs].sort());
+    expect(got.releases).toEqual([{ personId: 12, teamMlbId: 100, date: "2026-06-09" }]);
+  });
+
+  test("a rehab assignment in one window and a real move into the team in another is not rehab-only", () => {
+    const acc = transactionAccumulator();
+    acc.add([rehab(1, 10, 100)]);
+    expect(acc.result().rehabPairs).toEqual(["10:100"]);
+    acc.add([tx({ id: 2, personId: 10, toTeamId: 100, typeCode: "OPT", description: "optioned" })]);
+    expect(acc.result().rehabPairs).toEqual([]);
+  });
+
+  test("the release date is the latest across windows, whichever arrives first", () => {
+    const later = tx({ id: 1, personId: 10, toTeamId: 100, typeCode: "REL", date: "2026-07-01" });
+    const earlier = tx({ id: 2, personId: 10, toTeamId: 100, typeCode: "REL", date: "2026-06-01" });
+    for (const order of [[later, earlier], [earlier, later]]) {
+      const acc = transactionAccumulator();
+      for (const row of order) acc.add([row]);
+      expect(acc.result().releases).toEqual([{ personId: 10, teamMlbId: 100, date: "2026-07-01" }]);
+    }
+  });
+
+  test("the fixture reduces the same split in two", () => {
+    const acc = transactionAccumulator();
+    acc.add(fixture.slice(0, 4));
+    acc.add(fixture.slice(4));
+    const want = whole(fixture);
+    expect(acc.result().releases).toEqual(want.releases);
+    expect([...acc.result().rehabPairs].sort()).toEqual([...want.rehabPairs].sort());
+    expect(acc.result().rehabPairs).toContain("900103:900021");
   });
 });
 

@@ -117,6 +117,43 @@ export const mlbSyncPassValidator = v.union(
 
 export type MlbSyncPass = Infer<typeof mlbSyncPassValidator>;
 
+/** The most failure messages `lastRun.detail` keeps per pass. */
+export const MLB_SYNC_DETAIL_FAILURES_MAX = 25;
+
+/**
+ * What one pass's last run left on `mlbSyncState` (the operator's read, and
+ * the transactions read's own cursor). `counts` through `detail.counts` are the
+ * pass's full per-kind counters (`COUNT_KEYS`), which `counts` folds together.
+ */
+export const mlbSyncLastRunValidator = v.object({
+  startedAt: v.number(),
+  finishedAt: v.optional(v.number()),
+  outcome: v.optional(v.union(v.literal("ok"), v.literal("partial"), v.literal("failed"))),
+  counts: v.object({
+    fetched: v.number(),
+    created: v.number(),
+    updated: v.number(),
+    raised: v.number(),
+    cleared: v.number(),
+    failedFetches: v.number(),
+  }),
+  error: v.optional(v.string()),
+  detail: v.optional(
+    v.object({
+      /** Every counter of the pass, by name. */
+      counts: v.record(v.string(), v.number()),
+      /** The pass's failure messages, each cut to `MLB_SYNC_ERROR_MAX`, at most `MLB_SYNC_DETAIL_FAILURES_MAX`. */
+      failures: v.array(v.string()),
+      dryRun: v.optional(v.boolean()),
+      /**
+       * `rosters` row only: the start of the last real run whose transactions
+       * read succeeded, the read's own cursor (S3). A dry run leaves it as it was.
+       */
+      transactionsReadAt: v.optional(v.number()),
+    }),
+  ),
+});
+
 /** Truncate a run's error text to what `mlbSyncState.lastRun.error` keeps. */
 export function truncateSyncError(message: string): string {
   return message.length <= MLB_SYNC_ERROR_MAX

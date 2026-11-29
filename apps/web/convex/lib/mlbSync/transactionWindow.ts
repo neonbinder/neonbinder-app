@@ -2,11 +2,13 @@
  * NEO-677 P5 — which dates the nightly transactions call asks for.
  *
  * The transactions endpoint has no paging and no cursor, so the window is the
- * only bound: from the last SUCCESSFUL run's start minus one day (overlap, so a
- * transaction filed late is seen twice rather than never), through today. The
- * first run (no cursor) starts at the season start, and a span longer than a
- * month is cut into consecutive windows of at most `WINDOW_DAYS` so no single
- * response is a whole year (a year was 28 MB).
+ * only bound: from the transactions read's own last SUCCESSFUL run's start minus
+ * one day (overlap, so a transaction filed late is seen twice rather than
+ * never), through today, and never before the current season's start (S3: a
+ * pass that keeps failing cannot grow the window past one season). The first
+ * run (no cursor) starts at the season start, and a span longer than a month is
+ * cut into consecutive windows of at most `WINDOW_DAYS` so no single response is
+ * a whole year (a year was 28 MB).
  *
  * Dates are UTC `YYYY-MM-DD`. Pure and env-free.
  */
@@ -45,12 +47,16 @@ export function earliestSeasonStart(seasons: ReadonlyArray<MlbSeason>): string |
 export function transactionWindows(args: {
   lastSuccessStartedAt?: number;
   firstRunStartDate?: string;
+  /** The current season's start: the earliest a window may begin. */
+  seasonStartDate?: string;
   now: number;
 }): DateWindow[] {
   const end = args.now;
   let start: number;
   if (args.lastSuccessStartedAt !== undefined) {
     start = dateMs(isoDate(args.lastSuccessStartedAt - TRANSACTION_OVERLAP_MS));
+    const floor = args.seasonStartDate !== undefined ? dateMs(args.seasonStartDate) : NaN;
+    if (!Number.isNaN(floor) && start < floor) start = floor;
   } else if (args.firstRunStartDate !== undefined && !Number.isNaN(dateMs(args.firstRunStartDate))) {
     start = dateMs(args.firstRunStartDate);
   } else {

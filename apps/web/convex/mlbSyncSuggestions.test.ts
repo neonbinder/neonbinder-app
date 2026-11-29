@@ -222,7 +222,21 @@ describe("clearSuggestion", () => {
 });
 
 describe("sweepResolved", () => {
+  test("a write: it refuses to run with the flag off (N3)", async () => {
+    vi.stubEnv("MLB_SYNC_ENABLED", "");
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const resolved = await seedPlayer(t, sportId, "Quill Ferrant");
+    await upsert(t, { kind: "playerName", targetId: resolved, season: S, mlbName: "Quill Ferrant" });
+    await expect(t.mutation(internal.mlbSyncSuggestions.sweepResolved, {})).rejects.toThrow(
+      /MLB_SYNC_ENABLED is not true/,
+    );
+    // Nothing was swept.
+    expect(await rowsOf(t)).toHaveLength(1);
+  });
+
   test("deletes resolved rows and keeps live ones, paging to the end", async () => {
+    vi.stubEnv("MLB_SYNC_ENABLED", "true");
     const t = convexTest(schema, modules);
     const sportId = await seedSport(t);
     const live = await seedPlayer(t, sportId, "Quill Ferrent");
@@ -253,6 +267,7 @@ describe("sweepResolved", () => {
   });
 
   test("an identity row holds by its reason, read from the live holders", async () => {
+    vi.stubEnv("MLB_SYNC_ENABLED", "true");
     const t = convexTest(schema, modules);
     const sportId = await seedSport(t);
     const a = await seedPlayer(t, sportId, "Quill Ferrant");
@@ -299,9 +314,9 @@ describe("teamName", () => {
     return { sportId, leagueId, parentId, team };
   }
 
-  test("approve creates the new era row, with the id and parent, and ends the old era", async () => {
+  test("approve creates the new era row, with the id and no parent club (P24), and ends the old era", async () => {
     const t = convexTest(schema, modules);
-    const { team, leagueId, parentId } = await world(t);
+    const { team, leagueId } = await world(t);
     const id = await suggestionIdFor(t, team, "teamName");
 
     const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId: id });
@@ -314,8 +329,9 @@ describe("teamName", () => {
       yearsActive: { from: S },
       leagueId,
       externalIds: { mlbamId: 900133 },
-      parentClubs: [{ parentTeamId: parentId, fromYear: S }],
     });
+    // The nightly parent check fills the new era; the approval carries nothing over.
+    expect(created).not.toHaveProperty("parentClubs");
     expect(await get(t, "teams", team)).toMatchObject({
       location: "Oakland",
       yearsActive: { from: 1968, to: S - 1 },
@@ -620,6 +636,95 @@ describe("playerIdentity", () => {
     expect((await get(t, "players", a))?.externalIds?.mlbamId).toBe(987654);
   });
 
+  // P17: "same as" follows the loader's adopt rules.
+  test("a birth year MLB contradicts refuses the answer and writes nothing (P17)", async () => {
+    const t = convexTest(schema, modules);
+    const { a, b } = await world(t);
+    await t.run(async (ctx) => ctx.db.patch(b, { birthYear: 1985 }));
+    const id = await suggestionIdFor(t, a, "playerIdentity");
+    await expect(
+      t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId: id, choice: b }),
+    ).rejects.toThrow(/birth year contradicts/);
+    expect(await get(t, "players", b)).toMatchObject({ birthYear: 1985 });
+    expect((await get(t, "players", b))?.externalIds).toBeUndefined();
+    expect((await get(t, "players", b))?.birthDate).toBeUndefined();
+    expect(await rowsOf(t)).toHaveLength(2);
+  });
+
+  test("the birth date is filled where the player has none, never replaced (P17)", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, a, b } = await world(t);
+    // a: no year at all (the date brings the year); b: a year that agrees.
+    await t.run(async (ctx) => ctx.db.patch(b, { birthYear: 1991 }));
+    const ida = await suggestionIdFor(t, a, "playerIdentity");
+    await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId: ida, choice: a });
+    expect(await get(t, "players", a)).toMatchObject({ birthDate: "1991-04-05", birthYear: 1991 });
+
+    const c = await seedPlayer(t, sportId, "Quill Ferrantino", { birthYear: 1991 });
+    await upsert(t, identityDraft(c, { mlbamId: 987660, mlbBirthDate: "1991-04-05" }));
+    await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, {
+      suggestionId: await suggestionIdFor(t, c, "playerIdentity"),
+      choice: c,
+    });
+    expect(await get(t, "players", c)).toMatchObject({ birthDate: "1991-04-05", birthYear: 1991 });
+
+    // A different date in the same year is a disagreement, not an overwrite.
+    const d = await seedPlayer(t, sportId, "Quill Ferrantis", { birthYear: 1991, birthDate: "1991-06-01" });
+    await upsert(t, identityDraft(d, { mlbamId: 987661, mlbBirthDate: "1991-04-05" }));
+    await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, {
+      suggestionId: await suggestionIdFor(t, d, "playerIdentity"),
+      choice: d,
+    });
+    expect(await get(t, "players", d)).toMatchObject({ birthDate: "1991-06-01", birthYear: 1991 });
+    expect((await get(t, "players", d))?.externalIds?.mlbamId).toBe(987661);
+  });
+
+  test("MLB's name becomes an alias when it differs from the player's, and only then (P17)", async () => {
+    const t = convexTest(schema, modules);
+    const { a, b } = await world(t);
+    const idb = await suggestionIdFor(t, a, "playerIdentity");
+    await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId: idb, choice: b });
+    // b is "Quill Ferrante"; MLB calls him "Quill Ferrant".
+    expect((await get(t, "players", b))?.aliases).toEqual(["Quill Ferrant"]);
+    expect(
+      await t.run(async (ctx) => (await ctx.db.query("playerAliases").collect()).map((r) => r.playerId)),
+    ).toEqual([b]);
+
+    const same = convexTest(schema, modules);
+    const w = await world(same);
+    await same.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, {
+      suggestionId: await suggestionIdFor(same, w.a, "playerIdentity"),
+      choice: w.a,
+    });
+    expect((await get(same, "players", w.a))?.aliases).toBeUndefined();
+  });
+
+  // P18: the stint runs the roster pass's classifier.
+  test("a stint the season continues is extended, not doubled (P18)", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a } = await world(t);
+    await t.run(async (ctx) => ctx.db.patch(a, { teamYears: [{ teamId, fromYear: 2024, toYear: S - 1 }] }));
+    await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, {
+      suggestionId: await suggestionIdFor(t, a, "playerIdentity"),
+      choice: a,
+    });
+    expect((await get(t, "players", a))?.teamYears).toEqual([{ teamId, fromYear: 2024, toYear: S }]);
+  });
+
+  test("a row with no roster team adds no stint (P18: a rehab visit raised it)", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await world(t);
+    const solo = await seedPlayer(t, sportId, "Quill Ferrantor");
+    await upsert(t, identityDraft(solo, { mlbamId: 987670 }));
+    await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, {
+      suggestionId: await suggestionIdFor(t, solo, "playerIdentity"),
+      choice: solo,
+    });
+    const after = await get(t, "players", solo);
+    expect(after?.externalIds?.mlbamId).toBe(987670);
+    expect(after?.teamYears).toBeUndefined();
+  });
+
   test("refuses when another player holds the id, or the chosen one holds a different id", async () => {
     const t = convexTest(schema, modules);
     const { a, b } = await world(t);
@@ -761,6 +866,43 @@ describe("the admin queries", () => {
     });
   });
 
+  test("count and badges examine at most 100 rows in all and say so as a floor (N5)", async () => {
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    for (let i = 0; i < 60; i++) {
+      const id = await seedPlayer(t, sportId, `Quill Namefold${String.fromCharCode(97 + (i % 26))}${i}`);
+      await upsert(t, { kind: "playerName", targetId: id, season: S, mlbName: `Quill Renamed${i}` });
+    }
+    for (let i = 0; i < 60; i++) {
+      const id = await seedPlayer(t, sportId, `Quill Birthfold${i}`);
+      await upsert(t, { kind: "playerBirthDate", targetId: id, season: S, mlbBirthDate: "1990-01-02" });
+    }
+    const admin = t.withIdentity(ADMIN);
+    const count = await admin.query(api.mlbSyncSuggestions.countPending, { screen: "players" });
+    expect(count).toEqual({ count: 100, capped: true });
+    const targets = await admin.query(api.mlbSyncSuggestions.pendingTargets, { screen: "players" });
+    expect(targets.capped).toBe(true);
+    expect(targets.targetIds).toHaveLength(100);
+    // The Needs review list is read once, on demand, and keeps its own larger cap.
+    const list = await admin.query(api.mlbSyncSuggestions.listPending, { screen: "players" });
+    expect(list.rows).toHaveLength(120);
+    expect(list.capped).toBe(false);
+  });
+
+  test("exactly 100 live rows is not capped, and a stale row is not counted (N5)", async () => {
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    for (let i = 0; i < 100; i++) {
+      const id = await seedPlayer(t, sportId, `Quill Exactly${i}`);
+      await upsert(t, { kind: "playerName", targetId: id, season: S, mlbName: `Quill Renamed${i}` });
+    }
+    const admin = t.withIdentity(ADMIN);
+    expect(await admin.query(api.mlbSyncSuggestions.countPending, { screen: "players" })).toEqual({
+      count: 100,
+      capped: false,
+    });
+  });
+
   test("forTarget returns that target's live rows; and no read carries the MLB id", async () => {
     const t = convexTest(schema, modules);
     const { team, a, b } = await world(t);
@@ -804,5 +946,28 @@ describe("testing.seedMyTestMlbSuggestion", () => {
     await expect(
       admin.mutation(api.testing.seedMyTestMlbSuggestion, { ...args, targetName: "Nobody At All" }),
     ).rejects.toThrow(/exactly one player/);
+  });
+
+  test("refuses an MLB id below the synthetic range (N2)", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    await seedPlayer(t, sportId, "Quill Ferrent");
+    const admin = t.withIdentity(ADMIN);
+    const args = {
+      kind: "playerIdentity" as const,
+      targetName: "Quill Ferrent",
+      season: S,
+      mlbName: "Quill Ferrant",
+    };
+    for (const bad of [0, 1, 660271, 899999]) {
+      await expect(
+        admin.mutation(api.testing.seedMyTestMlbSuggestion, { ...args, mlbamId: bad }),
+      ).rejects.toThrow(/900000 or higher/);
+    }
+    expect(await rowsOf(t)).toEqual([]);
+    await admin.mutation(api.testing.seedMyTestMlbSuggestion, { ...args, mlbamId: 900000 });
+    await admin.mutation(api.testing.seedMyTestMlbSuggestion, { ...args, mlbamId: 900002 });
+    expect(await rowsOf(t)).toHaveLength(2);
   });
 });

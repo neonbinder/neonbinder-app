@@ -9,7 +9,10 @@
  *  - a `would-adopt` / `adopted` row, or a `held` row with exactly one
  *    candidate, targets one NB id;
  *  - an NB id targeted by TWO or more incoming people that night is sent to an
- *    operator, none sent (one NB player cannot be two MLB people).
+ *    operator, none sent (one NB player cannot be two MLB people). "That
+ *    night" is the whole night: the plan phase reads every roster, so the ids
+ *    it saw targeted by two people (`nightShared`) reach the apply phase, whose
+ *    chunks each see one club's roster only.
  * The pass's `answers` (operator skips, picked adopts) are gone: answers are
  * never stored (invariant 9), so every night starts with none.
  *
@@ -27,6 +30,8 @@ export type RosterLinkResult = {
   key: string;
   playerId: Id<"players"> | null;
   status: "created" | "adopted" | "would-create" | "would-adopt" | "held" | "ambiguous";
+  /** How an adopt found its player: `mlbamId` means the link already existed. */
+  matchedBy?: string;
   candidates?: ReadonlyArray<{ id: Id<"players"> }>;
 };
 
@@ -37,21 +42,40 @@ export type LinkPlan = {
   shared: Array<[Id<"players">, string[]]>;
   /** Keys the loader would create a player for. */
   noMatch: string[];
-  /** Keys with several candidates (`ambiguous`, or `held` with more than one). */
+  /**
+   * Keys the loader held with one or more candidates (`ambiguous`, or `held`
+   * with more than one): each is a question for an operator.
+   */
   ambiguous: Array<{ key: string; candidates: Id<"players">[] }>;
+  /**
+   * Every NB id an incoming person would be newly linked to (adopt or held
+   * single), whether sent or not: the plan phase reports these so the night can
+   * see an id two clubs' people both aim at. A person already linked by his MLB
+   * id is not here: his player is his own.
+   */
+  targets: Array<{ key: string; id: Id<"players"> }>;
 };
 
-export function planPlayerLinks(results: ReadonlyArray<RosterLinkResult>): LinkPlan {
+export function planPlayerLinks(
+  results: ReadonlyArray<RosterLinkResult>,
+  /** NB ids the whole night found targeted by two or more people (as `String(id)`). */
+  nightShared: ReadonlySet<string> = new Set(),
+): LinkPlan {
   const targetOf = new Map<string, { id: Id<"players">; how: "adopt" | "held" }>();
   const ambiguous: LinkPlan["ambiguous"] = [];
+  const targets: LinkPlan["targets"] = [];
   for (const r of results) {
     if (r.status === "would-adopt" || r.status === "adopted") {
-      if (r.playerId) targetOf.set(r.key, { id: r.playerId, how: "adopt" });
+      if (r.playerId) {
+        targetOf.set(r.key, { id: r.playerId, how: "adopt" });
+        if (r.matchedBy !== "mlbamId") targets.push({ key: r.key, id: r.playerId });
+      }
     } else if (r.status === "held" && r.candidates?.length === 1) {
       targetOf.set(r.key, { id: r.candidates[0].id, how: "held" });
+      targets.push({ key: r.key, id: r.candidates[0].id });
     } else if (
       (r.status === "held" || r.status === "ambiguous") &&
-      (r.candidates?.length ?? 0) > 1
+      (r.candidates?.length ?? 0) > 0
     ) {
       ambiguous.push({ key: r.key, candidates: (r.candidates ?? []).map((c) => c.id) });
     }
@@ -64,7 +88,7 @@ export function planPlayerLinks(results: ReadonlyArray<RosterLinkResult>): LinkP
   const shared: LinkPlan["shared"] = [];
   const sharedKeys = new Set<string>();
   for (const [id, keys] of byId) {
-    if (keys.length < 2) continue;
+    if (keys.length < 2 && !nightShared.has(String(id))) continue;
     shared.push([id, keys]);
     for (const k of keys) sharedKeys.add(k);
   }
@@ -78,6 +102,7 @@ export function planPlayerLinks(results: ReadonlyArray<RosterLinkResult>): LinkP
     shared,
     noMatch: results.filter((r) => r.status === "would-create").map((r) => r.key),
     ambiguous,
+    targets,
   };
 }
 
@@ -92,16 +117,36 @@ export type IncomingPerson = {
 export type IdentityDraft = Omit<Extract<MlbSyncSuggestion, { kind: "playerIdentity" }>, "updatedAt">;
 
 /**
- * `playerIdentity` drafts for the plan's `shared` and `ambiguous` groups,
- * reason `nameTie` (nobody holds the incoming id yet). A row has ONE target
- * player: the lowest id (a stable anchor, not a pick; the other candidates ride
- * along in `otherPlayerIds`, capped), and the operator chooses between them.
+ * What the database says about a group's incoming MLB id, read by the writer
+ * (this module reads nothing). Both maps are keyed by the roster key.
+ */
+export type IdentityFacts = {
+  /** Every player `by_mlbam_id` returns for the incoming id (two is as many as a verdict needs). */
+  holders?: ReadonlyMap<string, ReadonlyArray<Id<"players">>>;
+  /** The group's candidates that carry an MLB id other than the incoming one. */
+  holdsOtherId?: ReadonlyMap<string, ReadonlySet<Id<"players">>>;
+};
+
+/**
+ * `playerIdentity` drafts for the plan's `shared` and `ambiguous` groups. A row
+ * has ONE target player: the lowest id (a stable anchor, not a pick; the other
+ * candidates ride along in `otherPlayerIds`, capped), and the operator chooses
+ * between them. The reason is what the live rows say (`facts`), the same three
+ * `suggestionStillHolds` re-reads:
+ *  - two players hold the incoming id: `idHeldTwice`, the holders are the choices;
+ *  - one player holds it (the loader found him by his id and refused: another
+ *    sport, or a contradicting birth year): no reason describes that, so no
+ *    row, and the person stays counted as held;
+ *  - nobody holds it and the only candidate is linked to a different MLB
+ *    person: `holdsOtherId`;
+ *  - otherwise `nameTie` (nobody holds the incoming id yet).
  * `season` stamps the row. A key the caller has no person for is skipped.
  */
 export function identityDrafts(
   plan: LinkPlan,
   incomingByKey: ReadonlyMap<string, IncomingPerson>,
   season: number,
+  facts: IdentityFacts = {},
 ): IdentityDraft[] {
   const groups: Array<{ key: string; candidates: Id<"players">[] }> = [
     ...plan.ambiguous,
@@ -111,13 +156,27 @@ export function identityDrafts(
   for (const g of groups) {
     const person = incomingByKey.get(g.key);
     if (!person || g.candidates.length === 0) continue;
-    const sorted = [...g.candidates].sort((a, b) => String(a).localeCompare(String(b)));
+    const holders = facts.holders?.get(g.key) ?? [];
+    let reason: IdentityDraft["reason"] = "nameTie";
+    let choices: Id<"players">[] = g.candidates;
+    if (holders.length >= 2) {
+      reason = "idHeldTwice";
+      choices = [...holders];
+    } else if (holders.length === 1) {
+      continue;
+    } else if (
+      g.candidates.length === 1 &&
+      facts.holdsOtherId?.get(g.key)?.has(g.candidates[0])
+    ) {
+      reason = "holdsOtherId";
+    }
+    const sorted = [...choices].sort((a, b) => String(a).localeCompare(String(b)));
     const [target, ...others] = sorted;
     out.push({
       kind: "playerIdentity",
       targetId: target,
       season,
-      reason: "nameTie",
+      reason,
       mlbamId: person.mlbamId,
       mlbName: person.mlbName,
       ...(person.mlbBirthDate !== undefined ? { mlbBirthDate: person.mlbBirthDate } : {}),

@@ -3483,6 +3483,10 @@ export const seedMyTestMlbSuggestion = mutation({
       throw new Error("The MLB suggestion fixture is not enabled on this deployment");
     }
     await requireAdmin(ctx);
+    // A fixture id lives in the synthetic range, so it can never be a real MLB person's.
+    if (args.mlbamId !== undefined && args.mlbamId < 900000) {
+      throw new Error("The MLB suggestion fixture's MLB id must be 900000 or higher");
+    }
 
     const playerNamed = async (name: string) => {
       const rows = await ctx.db

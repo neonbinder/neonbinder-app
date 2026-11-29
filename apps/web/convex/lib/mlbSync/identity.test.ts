@@ -47,6 +47,40 @@ describe("planPlayerLinks (D8)", () => {
     expect(plan.send).toEqual([{ key: "900103", id: "y", how: "adopt" }]);
   });
 
+  test("an ambiguous row with exactly one candidate is a question too (P19), a held one still adopts", () => {
+    const plan = planPlayerLinks([
+      r({ key: "1", status: "ambiguous", candidates: [{ id: p("a") }] }),
+      r({ key: "2", status: "held", candidates: [{ id: p("b") }] }),
+      r({ key: "3", status: "ambiguous" }),
+    ]);
+    expect(plan.ambiguous).toEqual([{ key: "1", candidates: ["a"] }]);
+    expect(plan.send).toEqual([{ key: "2", id: "b", how: "held" }]);
+  });
+
+  test("the night's shared ids (A2) send even a lone key to an operator, none adopted", () => {
+    const results = [
+      r({ key: "900101", status: "would-adopt", playerId: p("x") }),
+      r({ key: "900102", status: "would-adopt", playerId: p("y") }),
+    ];
+    expect(planPlayerLinks(results).send).toHaveLength(2);
+    const plan = planPlayerLinks(results, new Set(["x"]));
+    expect(plan.shared).toEqual([["x", ["900101"]]]);
+    expect(plan.send).toEqual([{ key: "900102", id: "y", how: "adopt" }]);
+  });
+
+  test("targets list every newly linked player, not a person already linked by his MLB id (A2)", () => {
+    const plan = planPlayerLinks([
+      r({ key: "1", status: "would-adopt", playerId: p("a"), matchedBy: "name" }),
+      r({ key: "2", status: "adopted", playerId: p("b"), matchedBy: "mlbamId" }),
+      r({ key: "3", status: "held", candidates: [{ id: p("c") }] }),
+      r({ key: "4", status: "would-create" }),
+    ]);
+    expect(plan.targets).toEqual([
+      { key: "1", id: "a" },
+      { key: "3", id: "c" },
+    ]);
+  });
+
   test("would-create rows are noMatch (the roster pass creates them; the people pass never does)", () => {
     expect(planPlayerLinks([r({ key: "9" })]).noMatch).toEqual(["9"]);
   });
@@ -79,5 +113,45 @@ describe("identityDrafts", () => {
     });
     expect(drafts[1]).toMatchObject({ targetId: "z", mlbamId: 900102, otherPlayerIds: [] });
     expect(drafts[1]).not.toHaveProperty("mlbBirthDate");
+  });
+});
+
+describe("identityDrafts: the reason is what the live rows say (P19)", () => {
+  const incoming = new Map([["1", { mlbamId: 900101, mlbName: "Alden Quillfeather" }]]);
+  const ambiguous = (candidates: string[]) =>
+    planPlayerLinks([r({ key: "1", status: "ambiguous", candidates: candidates.map((id) => ({ id: p(id) })) })]);
+
+  test("two players hold the incoming id: idHeldTwice, the holders are the choices", () => {
+    const [d] = identityDrafts(ambiguous(["a", "b"]), incoming, 2026, {
+      holders: new Map([["1", [p("h2"), p("h1")]]]),
+    });
+    expect(d).toMatchObject({ reason: "idHeldTwice", targetId: "h1", otherPlayerIds: ["h2"], mlbamId: 900101 });
+  });
+
+  test("one player holds it (the loader refused him by id): no reason describes it, no row", () => {
+    expect(
+      identityDrafts(ambiguous(["a"]), incoming, 2026, { holders: new Map([["1", [p("a")]]]) }),
+    ).toEqual([]);
+  });
+
+  test("nobody holds it and the lone candidate carries another MLB id: holdsOtherId", () => {
+    const [d] = identityDrafts(ambiguous(["a"]), incoming, 2026, {
+      holders: new Map([["1", []]]),
+      holdsOtherId: new Map([["1", new Set([p("a")])]]),
+    });
+    expect(d).toMatchObject({ reason: "holdsOtherId", targetId: "a", otherPlayerIds: [] });
+  });
+
+  test("nobody holds it and the lone candidate is a near name: nameTie", () => {
+    const [d] = identityDrafts(ambiguous(["a"]), incoming, 2026, { holders: new Map([["1", []]]) });
+    expect(d).toMatchObject({ reason: "nameTie", targetId: "a" });
+  });
+
+  test("several candidates, none holding the id: nameTie, even when one carries another id", () => {
+    const [d] = identityDrafts(ambiguous(["a", "b"]), incoming, 2026, {
+      holders: new Map([["1", []]]),
+      holdsOtherId: new Map([["1", new Set([p("a")])]]),
+    });
+    expect(d).toMatchObject({ reason: "nameTie", targetId: "a", otherPlayerIds: ["b"] });
   });
 });
