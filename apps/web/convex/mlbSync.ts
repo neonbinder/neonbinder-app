@@ -382,6 +382,15 @@ async function teamsStep(
       if (!leagues.has(l.mlbamId)) leagues.set(l.mlbamId, l);
     teams.push(...mapped.teams);
   });
+  // Past what one step can carry, the night stops here, before it keeps a list
+  // it could not schedule (and before the apply phase writes anything).
+  if (teams.length > CARRY_CAPS.teams) {
+    haltPlan(
+      carry,
+      `MLB lists more than ${CARRY_CAPS.teams} clubs, more than one step can carry. Nothing was written.`,
+    );
+    return;
+  }
   carry.teams = teams;
 
   const fail = (e: unknown) => {
@@ -489,7 +498,22 @@ async function transactionsStep(
     fail(`${failed} (the roster pass was skipped)`);
     return;
   }
-  carry.txn = acc.result();
+  const reduced = acc.result();
+  if (reduced.releases.length > CARRY_CAPS.releases) {
+    haltPlan(
+      carry,
+      `MLB lists more than ${CARRY_CAPS.releases} releases in the window, more than one step can carry. Nothing was written.`,
+    );
+    return;
+  }
+  if (reduced.rehabPairs.length > CARRY_CAPS.rehabPairs) {
+    haltPlan(
+      carry,
+      `MLB lists more than ${CARRY_CAPS.rehabPairs} rehab assignments in the window, more than one step can carry. Nothing was written.`,
+    );
+    return;
+  }
+  carry.txn = reduced;
 }
 
 async function rostersStep(

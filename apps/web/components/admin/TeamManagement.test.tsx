@@ -41,7 +41,7 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
-import { MemoryRouter, useLocation } from "react-router";
+import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // ---------------------------------------------------------------------------
@@ -2621,5 +2621,151 @@ describe("NEO-677: MLB suggestions", () => {
     expect(note.textContent).toContain("MLB has a suggestion.");
     // The league tag the description already carried is still there.
     expect(note.textContent).toContain("MLB");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-677 — a settled suggestion moves the stored team under the open panel
+// ---------------------------------------------------------------------------
+
+describe("NEO-677: the panel follows a server-side settlement", () => {
+  const alias = () => screen.getByLabelText("Also known as") as HTMLInputElement;
+  const toBox = () => screen.getByLabelText("to") as HTMLInputElement;
+  const save = () => screen.getByRole("button", { name: "Save" });
+
+  /** The stored team moves; the screen is given a fresh element, as a reactive
+   *  update would. */
+  function serverChange(
+    view: ReturnType<typeof renderAt>,
+    patch: Record<string, unknown>,
+  ) {
+    currentTeams = [{ ...TEAMS[0], ...patch }, ...TEAMS.slice(1)];
+    view.rerender(
+      <MemoryRouter initialEntries={["/admin/teams?team=t-yankees"]}>
+        <TeamManagement />
+        <LocationProbe />
+      </MemoryRouter>,
+    );
+  }
+
+  it("shows an alias added server-side, and a following Save keeps it", async () => {
+    const view = renderAt("/admin/teams?team=t-yankees");
+    expect(alias().value).toBe("");
+    serverChange(view, { aliases: ["Bronx Bombers"] });
+    expect(alias().value).toBe("Bronx Bombers");
+
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Yankees!" } });
+    fireEvent.click(save());
+    await waitFor(() => expect(mockSaveTeamFields).toHaveBeenCalled());
+    // Nothing about aliases changed from what is stored, so none is sent; had
+    // the stale empty draft survived, Save would have sent `aliases: []`.
+    expect(mockSaveTeamFields.mock.calls[0][0]).not.toHaveProperty("aliases");
+  });
+
+  it("shows an era's `to` closed server-side, and a following Save does not reopen it", async () => {
+    currentTeams = [
+      { ...TEAMS[0], yearsActive: { from: 1990 } },
+      ...TEAMS.slice(1),
+    ];
+    const view = renderAt("/admin/teams?team=t-yankees");
+    expect(toBox().value).toBe("");
+    serverChange(view, { yearsActive: { from: 1990, to: 2026 } });
+    expect(toBox().value).toBe("2026");
+
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "Yankees!" } });
+    fireEvent.click(save());
+    await waitFor(() => expect(mockSaveTeamFields).toHaveBeenCalled());
+    expect(mockSaveTeamFields.mock.calls[0][0]).toMatchObject({
+      yearsActive: { from: 1990, to: 2026 },
+    });
+  });
+
+  it("does not clobber a field the operator has edited", () => {
+    const view = renderAt("/admin/teams?team=t-yankees");
+    fireEvent.change(alias(), { target: { value: "Yanks" } });
+    serverChange(view, { aliases: ["Bronx Bombers"] });
+    expect(alias().value).toBe("Yanks");
+  });
+
+  it("adopts the untouched field and keeps the edited one when both are in the same update", () => {
+    currentTeams = [
+      { ...TEAMS[0], yearsActive: { from: 1990 } },
+      ...TEAMS.slice(1),
+    ];
+    const view = renderAt("/admin/teams?team=t-yankees");
+    fireEvent.change(toBox(), { target: { value: "2030" } });
+    serverChange(view, {
+      aliases: ["Bronx Bombers"],
+      yearsActive: { from: 1990, to: 2026 },
+    });
+    expect(alias().value).toBe("Bronx Bombers");
+    expect(toBox().value).toBe("2030");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-677 — Back after the Parent club link re-opens the team it came from
+// ---------------------------------------------------------------------------
+
+describe("NEO-677: Back after a Parent club link", () => {
+  function BackProbe() {
+    const navigate = useNavigate();
+    return (
+      <button type="button" onClick={() => navigate(-1)}>
+        Browser back
+      </button>
+    );
+  }
+  const nameBox = () => screen.getByLabelText("Name") as HTMLInputElement;
+
+  beforeEach(() => {
+    currentTeams = [
+      ...TEAMS,
+      {
+        _id: "t-mudhens",
+        _creationTime: 0,
+        name: "Mud Hens",
+        location: "Toledo",
+        nameNormalized: "hens mud toledo",
+        sportId: "sport-baseball",
+        parentClubs: [{ parentTeamId: "t-yankees", fromYear: 2019, toYear: 2026 }],
+      },
+    ];
+    parentLabels = [{ _id: "t-yankees", name: "Yankees", location: "New York" }];
+  });
+
+  function renderWithBack() {
+    return render(
+      <MemoryRouter initialEntries={["/admin/teams", "/admin/teams?team=t-mudhens"]} initialIndex={1}>
+        <TeamManagement />
+        <LocationProbe />
+        <BackProbe />
+      </MemoryRouter>,
+    );
+  }
+
+  it("follows the link to the parent, and Back re-opens the child", async () => {
+    renderWithBack();
+    expect(nameBox().value).toBe("Mud Hens");
+
+    fireEvent.click(screen.getByRole("link", { name: "2019–2026 · New York Yankees" }));
+    await waitFor(() => expect(nameBox().value).toBe("Yankees"));
+    expect(screen.getByTestId("search").textContent).toBe("?team=t-yankees");
+
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    await waitFor(() => expect(screen.getByTestId("search").textContent).toBe("?team=t-mudhens"));
+    await waitFor(() => expect(nameBox().value).toBe("Mud Hens"));
+  });
+
+  it("a row click after Back still wins over the stale param", async () => {
+    renderWithBack();
+    fireEvent.click(screen.getByRole("link", { name: "2019–2026 · New York Yankees" }));
+    await waitFor(() => expect(nameBox().value).toBe("Yankees"));
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    await waitFor(() => expect(nameBox().value).toBe("Mud Hens"));
+
+    fireEvent.click(row("Mariners"));
+    await waitFor(() => expect(nameBox().value).toBe("Mariners"));
+    expect(screen.getByTestId("search").textContent).toBe("?team=t-mariners");
   });
 });

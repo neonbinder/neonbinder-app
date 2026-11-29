@@ -1501,6 +1501,13 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
           mlbName: "Someone Else",
         }),
     ],
+    [
+      "seedMyTestMlbFields",
+      (_w, t) =>
+        t.mutation(api.testing.seedMyTestMlbFields, {
+          player: { name: "Quill Ferrent", birthDate: "1991-03-04" },
+        }),
+    ],
   ];
 
   test("the fixture is not vacuous: an admin approve changes the rows", async () => {

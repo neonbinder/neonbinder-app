@@ -1098,3 +1098,83 @@ describe("testing.seedMyTestMlbSuggestion", () => {
     expect(await rowsOf(t)).toHaveLength(2);
   });
 });
+
+describe("testing.seedMyTestMlbFields", () => {
+  test("plants a player's birth date and MLB id, a team's parent clubs and a league's classes", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const league = await seedLeague(t, sportId, "International League");
+    const player = await seedPlayer(t, sportId, "Quill Ferrent", { birthYear: 1990 });
+    const parent = await seedTeam(t, sportId, { location: "New York", name: "Yankees" });
+    const child = await seedTeam(t, sportId, { location: "Toledo", name: "Mud Hens" });
+    const admin = t.withIdentity(ADMIN);
+
+    await admin.mutation(api.testing.seedMyTestMlbFields, {
+      player: { name: "Quill Ferrent", birthDate: "1991-03-04", mlbamId: 900123 },
+      team: {
+        name: "Toledo Mud Hens",
+        parentClubs: [{ parentTeamName: "New York Yankees", fromYear: 2019, toYear: 2026 }],
+      },
+      league: {
+        name: "International League",
+        minorLeagueClasses: [{ class: "aaa", fromYear: 1946 }],
+      },
+    });
+
+    const rows = await t.run(async (ctx) => ({
+      player: await ctx.db.get(player),
+      child: await ctx.db.get(child),
+      league: await ctx.db.get(league),
+    }));
+    // birthYear is left as it was: only written when given.
+    expect(rows.player).toMatchObject({ birthDate: "1991-03-04", birthYear: 1990 });
+    expect(rows.player?.externalIds?.mlbamId).toBe(900123);
+    expect(rows.child?.parentClubs).toEqual([{ parentTeamId: parent, fromYear: 2019, toYear: 2026 }]);
+    expect(rows.league?.minorLeagueClasses).toEqual([{ class: "aaa", fromYear: 1946 }]);
+
+    await admin.mutation(api.testing.seedMyTestMlbFields, {
+      player: { name: "Quill Ferrent", birthDate: "1991-03-05", birthYear: 1991 },
+    });
+    const again = await t.run(async (ctx) => ctx.db.get(player));
+    expect(again).toMatchObject({ birthDate: "1991-03-05", birthYear: 1991 });
+    // An id planted earlier stays when a later call does not name one.
+    expect(again?.externalIds?.mlbamId).toBe(900123);
+  });
+
+  test("refuses a bad date, a real-range MLB id, an unknown or ambiguous name, writing nothing", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const player = await seedPlayer(t, sportId, "Quill Ferrent");
+    await seedTeam(t, sportId, { location: "Toledo", name: "Mud Hens" });
+    const admin = t.withIdentity(ADMIN);
+
+    await expect(
+      admin.mutation(api.testing.seedMyTestMlbFields, { player: { name: "Quill Ferrent", birthDate: "1991-02-30" } }),
+    ).rejects.toThrow(/real date/);
+    for (const bad of [0, 660271, 899999]) {
+      await expect(
+        admin.mutation(api.testing.seedMyTestMlbFields, { player: { name: "Quill Ferrent", mlbamId: bad } }),
+      ).rejects.toThrow(/900000 or higher/);
+    }
+    await expect(
+      admin.mutation(api.testing.seedMyTestMlbFields, { player: { name: "Nobody At All", birthDate: "1991-03-04" } }),
+    ).rejects.toThrow(/exactly one player/);
+    // A later entry's refusal leaves the earlier one unwritten.
+    await expect(
+      admin.mutation(api.testing.seedMyTestMlbFields, {
+        player: { name: "Quill Ferrent", birthDate: "1991-03-04" },
+        team: { name: "Toledo Mud Hens", parentClubs: [{ parentTeamName: "No Such Club", fromYear: 2019 }] },
+      }),
+    ).rejects.toThrow(/exactly one team/);
+    await expect(
+      admin.mutation(api.testing.seedMyTestMlbFields, {
+        league: { name: "No Such League", minorLeagueClasses: [] },
+      }),
+    ).rejects.toThrow(/exactly one league/);
+    const after = await t.run(async (ctx) => ctx.db.get(player));
+    expect(after?.birthDate).toBeUndefined();
+    expect(after?.externalIds?.mlbamId).toBeUndefined();
+  });
+});

@@ -2854,13 +2854,19 @@ export default function PlayerManagement() {
             visible text are one element. */}
         {/* NEO-235: centred against the field boxes rather than nudged up with
             a `pb-2`, so it stays put when the row wraps. */}
-        {/* `min-w-[13rem]`: this node is empty until the counts resolve, and an
-            auto-width node growing from 0 to ~200px is what tips the row over
-            its wrap boundary. See the note on the sport wrapper above. */}
+        {/* `min-w-[6.5rem]`: this node is empty until the counts resolve, and an
+            auto-width node growing from 0 to its text is what tips the row over
+            its wrap boundary. See the note on the sport wrapper above.
+            NEO-677: it was 13rem, but the review toggle's reserved slot (w-40)
+            joined the row, and at 1024px (an ~806px column) Filter 213 + Sport
+            176 + slot 160 + Add player 100 + four gaps leaves ~109px — Add
+            player wrapped to a second line. The longest sentence this prints
+            ("10,000 players", "1,000+ matches") is under 100px at text-xs, so
+            the floor still holds the row still. */}
         <p
           role="status"
           aria-live="polite"
-          className={`flex items-center text-xs text-ink-3 min-w-[13rem] ${FIELD_BOX_HEIGHT}`}
+          className={`flex items-center text-xs text-ink-3 min-w-[6.5rem] ${FIELD_BOX_HEIGHT}`}
         >
           {counter}
         </p>

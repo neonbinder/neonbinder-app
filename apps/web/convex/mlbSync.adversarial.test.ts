@@ -1503,6 +1503,82 @@ describe("a plan past the carry cap fails closed (D2)", () => {
   });
 });
 
+describe("the clubs, releases and rehab pairs a plan carries are capped too (NEO-677)", () => {
+  const realCaps = { ...CARRY_CAPS };
+  afterEach(() => Object.assign(CARRY_CAPS, realCaps));
+
+  const failedClosed = async (t: T, message: RegExp) => {
+    const s = await state(t);
+    for (const pass of ["teams", "rosters", "people"]) {
+      expect(s[pass].lastRun?.outcome).toBe("failed");
+      expect(s[pass].lastSuccessStartedAt).toBeUndefined();
+    }
+    expect(s.rosters.lastRun?.error).toMatch(message);
+    expect(s.rosters.lastRun?.detail?.failures.join(" ")).toMatch(/more than one step can carry/);
+    expect(s.teams.leaseHeldUntil).toBeUndefined();
+  };
+
+  test("more clubs than the cap: the night records a failure and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    CARRY_CAPS.teams = 1;
+    installMlb();
+    await night(t, { override: true });
+    await failedClosed(t, /lists more than 1 clubs/);
+    expect(await players(t)).toEqual([]);
+  });
+
+  test("more releases than the cap: the same failure, and no stint is closed", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const id = await seedPlayer(t, w.sportId, "Ludovic Marchbanks", {
+      mlbamId: 900810,
+      teamYears: [{ teamId: w.sparks, fromYear: 2024 }],
+    });
+    CARRY_CAPS.releases = 1;
+    installMlb({
+      txns: [
+        { id: 900811, person: 900810, to: 900511, type: "REL" },
+        { id: 900812, person: 900813, to: 900511, type: "REL" },
+      ],
+    });
+    await night(t, { override: true });
+    await failedClosed(t, /more than 1 releases/);
+    expect(stintsAt(await get(t, id), w.sparks)).toEqual([{ fromYear: 2024 }]);
+  });
+
+  test("more rehab pairs than the cap: the same failure", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    CARRY_CAPS.rehabPairs = 1;
+    installMlb({
+      txns: [
+        { id: 900821, person: 900823, to: 900511, type: "ASG", desc: "assigned on a rehab assignment" },
+        { id: 900822, person: 900824, to: 900511, type: "ASG", desc: "assigned on a rehab assignment" },
+      ],
+    });
+    await night(t, { override: true });
+    await failedClosed(t, /more than 1 rehab assignments/);
+  });
+
+  test("exactly the cap goes through", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    CARRY_CAPS.rehabPairs = 2;
+    CARRY_CAPS.releases = 2;
+    installMlb({
+      txns: [
+        { id: 900821, person: 900823, to: 900511, type: "ASG", desc: "assigned on a rehab assignment" },
+        { id: 900822, person: 900824, to: 900511, type: "ASG", desc: "assigned on a rehab assignment" },
+        { id: 900825, person: 900826, to: 900511, type: "REL" },
+        { id: 900827, person: 900828, to: 900511, type: "REL" },
+      ],
+    });
+    await night(t, { override: true });
+    expect((await state(t)).rosters.lastRun?.outcome).toBe("ok");
+  });
+});
+
 describe("a parent MLB did not name clears nothing (F1)", () => {
   test("a pending parent-club suggestion survives a night whose response carries no usable parent", async () => {
     const t = convexTest(schema, modules);

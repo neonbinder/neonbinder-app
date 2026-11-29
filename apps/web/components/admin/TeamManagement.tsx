@@ -1,5 +1,10 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import {
+  Link,
+  useLocation,
+  useNavigationType,
+  useSearchParams,
+} from "react-router";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
@@ -432,6 +437,12 @@ function TeamDetail({
   // NEO-284: the alias caption. On the paragraph, pointed at by the box.
   const aliasCaptionId = useId();
 
+  const storedAlias = (team.aliases ?? []).join(", ");
+  const storedFrom = team.yearsActive?.from ? String(team.yearsActive.from) : "";
+  const storedTo = team.yearsActive?.to ? String(team.yearsActive.to) : "";
+  const storedKey = JSON.stringify([storedAlias, storedFrom, storedTo]);
+  const [seededStored, setSeededStored] = useState(storedKey);
+
   // Re-seed on selection change. Keyed on _id so editing a field does not
   // clobber itself; this is React's documented "adjust state when props
   // change" pattern rather than an effect, which the lint rule rejects.
@@ -457,6 +468,27 @@ function TeamDetail({
     // the parent keys this panel by `_id` — which is why nothing tripped it.
     setPanelStatus(null);
     setNameTakenId(null);
+    setSeededStored(storedKey);
+  }
+
+  /**
+   * NEO-677 — the three fields a SERVER-SIDE settlement moves follow the live
+   * row. "Keep ours" on a suggestion adds an alias, and "Add the new name"
+   * closes the old era (its `to` becomes the season before); both land while
+   * this panel is open, and a draft seeded once per `_id` kept showing the old
+   * values — so a later Save would have sent them straight back.
+   *
+   * Per field, the same three-way comparison PlayerDetail uses for its whole
+   * row: draft === what it was seeded from (untouched) adopts the live value;
+   * draft === live just re-bases; anything else is the operator's edit and is
+   * kept.
+   */
+  if (seededId === team._id && seededStored !== storedKey) {
+    const [wasAlias, wasFrom, wasTo] = JSON.parse(seededStored) as string[];
+    if (aliasText === wasAlias) setAliasText(storedAlias);
+    if (fromYear === wasFrom) setFromYear(storedFrom);
+    if (toYear === wasTo) setToYear(storedTo);
+    setSeededStored(storedKey);
   }
 
   /**
@@ -1551,6 +1583,26 @@ export default function TeamManagement() {
   // synchronously. Dropped the moment the link was followed, the panel's own
   // read would start cold and the panel would blink to its placeholder for a
   // round trip (NEO-330 audit). Same query, same args — no extra read.
+  //
+  // NEO-677 — the Parent club link is the one PUSH this screen makes to itself,
+  // so Back is the one way a followed param comes back. The memory above exists
+  // to ignore the stale render after the screen's own `replace` writes, and
+  // cannot tell that from a Back to a value it just left. A new location
+  // reached by POP (never by this screen's own replace) whose team is not the
+  // open one is a link again, so it is forgotten and followed afresh.
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const [seenLocationKey, setSeenLocationKey] = useState(location.key);
+  if (location.key !== seenLocationKey) {
+    setSeenLocationKey(location.key);
+    if (
+      navigationType === "POP" &&
+      teamParam !== null &&
+      teamParam !== selectedId
+    ) {
+      followedTeam.forget(teamParam);
+    }
+  }
   const linkPending = teamParam !== null && !followedTeam.hasFollowed(teamParam);
   const linkedTeam = useQuery(
     api.teams.getByIdParam,

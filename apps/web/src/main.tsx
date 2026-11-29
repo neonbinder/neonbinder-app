@@ -76,6 +76,7 @@ const TestSeedPickOrder = lazy(() => import("@/app/testing/seed-pick-order/page"
 const TestBscFake = lazy(() => import("@/app/testing/bsc-fake/page"));
 const TestEbayFake = lazy(() => import("@/app/testing/ebay-fake/page"));
 const TestSeedMlbSuggestion = lazy(() => import("@/app/testing/seed-mlb-suggestion/page"));
+const TestSeedMlbFields = lazy(() => import("@/app/testing/seed-mlb-fields/page"));
 const TestFakeEbayAuthorize = lazy(() => import("@/app/testing/fake-ebay/authorize/page"));
 const Dashboard = lazy(loadDashboard);
 const ProfilePublic = lazy(loadProfilePublic);
@@ -241,6 +242,7 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
           <Route path="/testing/ebay-fake" element={<Deferred><TestEbayFake /></Deferred>} />
           {/* NEO-677: plants one MLB sync suggestion on a player or team the spec made. */}
           <Route path="/testing/seed-mlb-suggestion" element={<Deferred><TestSeedMlbSuggestion /></Deferred>} />
+          <Route path="/testing/seed-mlb-fields" element={<Deferred><TestSeedMlbFields /></Deferred>} />
           {/* NEO-555: the fake eBay's consent screen; Connect lands here on a deployment wired to the fake. */}
           <Route path="/testing/fake-ebay/authorize" element={<Deferred><TestFakeEbayAuthorize /></Deferred>} />
 

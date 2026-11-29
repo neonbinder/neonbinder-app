@@ -74,6 +74,10 @@ import { cancelQueuedBscTeamChecksFor } from "./bscTeamPool";
 import { upsertSuggestion, type MlbSyncSuggestionDraft } from "./mlbSyncSuggestions";
 import { normalizePlayerName } from "./players";
 import { normalizeTeamName } from "./teams";
+import { normalizeLeagueName } from "./leagues";
+import { assertBirthDate } from "./lib/birthDate";
+import { MAX_PARENT_CLUBS } from "./lib/parentClubs";
+import { MAX_MINOR_LEAGUE_CLASSES, minorLeagueClassesValidator } from "./lib/leagueClass";
 
 /**
  * What {@link seedMyTestLabelScans} hands back.
@@ -3577,6 +3581,142 @@ export const seedMyTestMlbSuggestion = mutation({
     }
     if ((await upsertSuggestion(ctx, draft)) === "invalid") {
       throw new Error("The MLB suggestion fixture was refused as not fit to store");
+    }
+    return null;
+  },
+});
+
+/**
+ * NEO-677 — plant the NEO-676 fields the MLB review screens read (a player's
+ * birth date and MLB id, a team's parent clubs, a league's minor-league
+ * classes) on rows the spec made, so a suggestion has something to disagree
+ * with and the panels have something to show. The nightly sync is the only
+ * other writer, and it needs MLB's API.
+ *
+ * Every target is found by EXACT name and exactly one row must answer to it:
+ * a player's name, a team's or parent's full name ("Toledo Mud Hens"), a
+ * league's name. All checks run before the first write, so a refusal leaves
+ * nothing half-planted. A repeat replaces the same fields.
+ *
+ * Same locks as `seedMyTestMlbSuggestion`: fails closed where
+ * `TESTING_RESET_SECRET` is unset (production), and only an admin may call it.
+ */
+export const seedMyTestMlbFields = mutation({
+  args: {
+    player: v.optional(
+      v.object({
+        name: v.string(),
+        /** `YYYY-MM-DD`, through `assertBirthDate`. */
+        birthDate: v.optional(v.string()),
+        /** Only written when given; `birthDate` never derives it. */
+        birthYear: v.optional(v.number()),
+        /** 900000 or higher only, so it can never be a real MLB person's. */
+        mlbamId: v.optional(v.number()),
+      }),
+    ),
+    team: v.optional(
+      v.object({
+        name: v.string(),
+        parentClubs: v.array(
+          v.object({
+            /** The parent's full name. */
+            parentTeamName: v.string(),
+            fromYear: v.number(),
+            toYear: v.optional(v.number()),
+          }),
+        ),
+      }),
+    ),
+    league: v.optional(
+      v.object({
+        name: v.string(),
+        minorLeagueClasses: minorLeagueClassesValidator,
+      }),
+    ),
+  },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("The MLB fields fixture is not enabled on this deployment");
+    }
+    await requireAdmin(ctx);
+
+    const playerNamed = async (name: string) => {
+      const rows = await ctx.db
+        .query("players")
+        .withIndex("by_name_normalized_and_sport_id", (q) =>
+          q.eq("nameNormalized", normalizePlayerName(name)),
+        )
+        .take(2);
+      if (rows.length !== 1) throw new Error("The MLB fields fixture needs exactly one player of that name");
+      return rows[0];
+    };
+    const teamNamed = async (name: string) => {
+      const rows = await ctx.db
+        .query("teams")
+        .withIndex("by_name_normalized", (q) => q.eq("nameNormalized", normalizeTeamName(name)))
+        .take(2);
+      if (rows.length !== 1) throw new Error("The MLB fields fixture needs exactly one team of that name");
+      return rows[0];
+    };
+    const leagueNamed = async (name: string) => {
+      const rows = await ctx.db
+        .query("leagues")
+        .withIndex("by_name_normalized_and_sport_id", (q) =>
+          q.eq("nameNormalized", normalizeLeagueName(name.trim())),
+        )
+        .take(2);
+      if (rows.length !== 1) throw new Error("The MLB fields fixture needs exactly one league of that name");
+      return rows[0];
+    };
+
+    // Everything is checked and resolved first; the writes come last.
+    const { player, team, league } = args;
+    let playerPatch: Doc<"players"> | null = null;
+    const playerFields: { birthDate?: string; birthYear?: number; externalIds?: Doc<"players">["externalIds"] } = {};
+    if (player) {
+      playerPatch = await playerNamed(player.name);
+      if (player.birthDate !== undefined) {
+        assertBirthDate(player.birthDate);
+        playerFields.birthDate = player.birthDate;
+      }
+      if (player.birthYear !== undefined) playerFields.birthYear = player.birthYear;
+      if (player.mlbamId !== undefined) {
+        if (!Number.isSafeInteger(player.mlbamId) || player.mlbamId < 900000) {
+          throw new Error("The MLB fields fixture's MLB id must be 900000 or higher");
+        }
+        playerFields.externalIds = { ...playerPatch.externalIds, mlbamId: player.mlbamId };
+      }
+    }
+    let teamRow: Doc<"teams"> | null = null;
+    const parentClubs: { parentTeamId: Id<"teams">; fromYear: number; toYear?: number }[] = [];
+    if (team) {
+      if (team.parentClubs.length > MAX_PARENT_CLUBS) {
+        throw new Error(`The MLB fields fixture takes at most ${MAX_PARENT_CLUBS} parent clubs`);
+      }
+      teamRow = await teamNamed(team.name);
+      for (const entry of team.parentClubs) {
+        const parent = await teamNamed(entry.parentTeamName);
+        parentClubs.push({
+          parentTeamId: parent._id,
+          fromYear: entry.fromYear,
+          ...(entry.toYear !== undefined ? { toYear: entry.toYear } : {}),
+        });
+      }
+    }
+    let leagueRow: Doc<"leagues"> | null = null;
+    if (league) {
+      if (league.minorLeagueClasses.length > MAX_MINOR_LEAGUE_CLASSES) {
+        throw new Error(`The MLB fields fixture takes at most ${MAX_MINOR_LEAGUE_CLASSES} class stretches`);
+      }
+      leagueRow = await leagueNamed(league.name);
+    }
+
+    const now = Date.now();
+    if (playerPatch) await ctx.db.patch(playerPatch._id, { ...playerFields, lastUpdated: now });
+    if (teamRow) await ctx.db.patch(teamRow._id, { parentClubs, lastUpdated: now });
+    if (leagueRow && league) {
+      await ctx.db.patch(leagueRow._id, { minorLeagueClasses: league.minorLeagueClasses, lastUpdated: now });
     }
     return null;
   },

@@ -14,4 +14,10 @@ export const CARRY_CAPS = {
   planned: 8000,
   /** [NB player id, MLB person id] pairs the plan would newly link. */
   targets: 4000,
+  /** The night's clubs, read once by the teams step (an array of objects). */
+  teams: 8000,
+  /** The night's releases, reduced to what the roster pass reads. */
+  releases: 8000,
+  /** The night's "person:club" rehab pairs, reduced the same way (strings). */
+  rehabPairs: 8000,
 };
