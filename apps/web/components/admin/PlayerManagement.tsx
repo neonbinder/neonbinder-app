@@ -42,9 +42,20 @@ import {
 // NEO-254: the birth-year bounds, shared with `players.assertBirthYear` so
 // the field cannot offer a year the round-trip then refuses.
 import { MIN_BIRTH_YEAR, maxBirthYear } from "@/lib/players/career-years";
-// NEO-235: the same two helpers TeamManagement's contrast readout uses, so the
-// row and that readout can never disagree about what a colour pair scores.
-import { contrastRatio, normalizeHexColor } from "@/lib/print/contrast";
+import { birthDateYear, formatBirthDate } from "@/lib/players/birth-date";
+// NEO-235: the one rule for painting a team's name in its livery, shared by
+// every screen that does it.
+import { teamTextColor } from "@/lib/teams/team-text-color";
+import {
+  MLB_PENDING_NOTE,
+  MlbPendingGlyph,
+  MlbReviewList,
+  MlbReviewToggle,
+  MlbSuggestionBlock,
+  REVIEW_PARAM,
+  useMlbBirthDateOpen,
+  useMlbReview,
+} from "./MlbSuggestionBlock";
 // NEO-212 security review: `WIKIDATA_QID` used to be re-declared here. It now
 // comes from the one module that also gates the href — see
 // lib/players/wikidata-id.ts.
@@ -238,38 +249,6 @@ function rowBackgrounds(mode: ThemeMode): { idle: string; selected: string } {
     idle: surfaceHex("list-hover", mode),
     selected: mode === "dark" ? "#02192e" : "#def3fc",
   };
-}
-
-/** WCAG 2.2 SC 1.4.3 for text this size. Not a readout, a gate — this is UI. */
-const ROW_TEXT_MIN_CONTRAST = 4.5;
-
-/**
- * The team's own colour for the row label, or null to leave it muted.
- *
- * Primary first, secondary as the fallback, default when neither clears the
- * floor. That order is not a nicety: a great many franchises are built on a
- * near-black navy or maroon (the Yankees' #132448 scores about 1.4:1 on a
- * slate-900 row) and their secondary is the pale one precisely because it is
- * what they print the dark on. So the fallback is usually the RIGHT colour for
- * the team as well as the readable one.
- *
- * Colour is never the only carrier: the label reads the same word whichever
- * branch is taken, so a muted row loses decoration and no information (SC
- * 1.4.1). `normalizeHexColor` first, so a stored `#FFF` or an unhashed value
- * is measured and emitted in the same form.
- */
-function teamTextColor(
-  colors: { primary?: string; secondary?: string } | undefined,
-  background: string,
-): string | null {
-  for (const candidate of [colors?.primary, colors?.secondary]) {
-    if (!candidate) continue;
-    const hex = normalizeHexColor(candidate);
-    if (!hex) continue;
-    const ratio = contrastRatio(hex, background);
-    if (ratio !== null && ratio >= ROW_TEXT_MIN_CONTRAST) return hex;
-  }
-  return null;
 }
 
 /**
@@ -1450,7 +1429,7 @@ function PlayerDetail({
    * already is. See `revealId` in the screen.
    */
   reveal: boolean;
-  onSelect: (id: Id<"players">) => void;
+  onSelect: (id: Id<"players">, notice?: string) => void;
 }) {
   const savePlayerFields = useMutation(api.players.savePlayerFields);
   const enrichFromWikidata = useAction(api.players.enrichFromWikidata);
@@ -1807,6 +1786,92 @@ function PlayerDetail({
     setStintError(null);
   };
 
+  /**
+   * NEO-677 — the stored birth date, for people, and whether its year agrees
+   * with the stored `birthYear`. Read off the ROW, not the draft: this is the
+   * review note for what is saved. Both values are kept either way; nothing
+   * here clears one.
+   */
+  const birthDateText =
+    player.birthDate === undefined ? null : formatBirthDate(player.birthDate);
+  const birthDateYearNum =
+    player.birthDate === undefined ? null : birthDateYear(player.birthDate);
+  const birthYearDisagrees =
+    birthDateYearNum !== null &&
+    player.birthYear !== undefined &&
+    player.birthYear !== birthDateYearNum;
+  const [birthYearFixError, setBirthYearFixError] = useState<string | null>(
+    null,
+  );
+  const birthDateRef = useRef<HTMLParagraphElement>(null);
+  const birthYearFixErrorRef = useRef<HTMLParagraphElement>(null);
+  const birthYearNoteId = useId();
+  // While MLB's birth-date question is open the note moves under it, worded as
+  // being about our stored date: it is the same question from our side.
+  const mlbBirthDateOpen = useMlbBirthDateOpen(player._id);
+  // The error line is mounted on demand: `Use <year>` stays focusable while it
+  // saves (aria-disabled), so on failure focus moves to the line that says why.
+  useEffect(() => {
+    if (birthYearFixError !== null) birthYearFixErrorRef.current?.focus();
+  }, [birthYearFixError]);
+
+  /** The note's `Use <year>`: the existing `savePlayerFields` path, `birthYear` only. */
+  const adoptBirthDateYear = async () => {
+    if (birthDateYearNum === null || busy !== null) return;
+    setBusy("birth-year");
+    setBirthYearFixError(null);
+    setStatus(null);
+    try {
+      await savePlayerFields({ id: player._id, birthYear: birthDateYearNum });
+      setStatus({ text: `Saved ${player.name}.`, isError: false });
+      // The note and its button leave once the year agrees, so park focus on
+      // the line that stays: the stored birth date.
+      birthDateRef.current?.focus();
+    } catch (e) {
+      setBirthYearFixError(
+        userFacingMessage(e, "Could not save that birth year."),
+      );
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  // The note, its `Use <year>` and the failure line: in the birth-date row
+  // normally, under MLB's birth-date question while that is open.
+  const birthYearFix =
+    birthYearDisagrees || birthYearFixError ? (
+      <>
+        {birthYearDisagrees && (
+          <>
+            <p id={birthYearNoteId} className="text-sm text-ink-2">
+              {mlbBirthDateOpen
+                ? `Our birth year doesn't match our stored birth date (${birthDateYearNum})`
+                : `Birth year doesn't match the birth date (${birthDateYearNum})`}
+            </p>
+            <NeonButton
+              type="button"
+              variant="secondary"
+              onClick={() => void adoptBirthDateYear()}
+              aria-disabled={busy !== null ? true : undefined}
+              aria-describedby={birthYearNoteId}
+            >
+              {busy === "birth-year" ? "Saving…" : `Use ${birthDateYearNum}`}
+            </NeonButton>
+          </>
+        )}
+        {birthYearFixError && (
+          <p
+            ref={birthYearFixErrorRef}
+            role="alert"
+            tabIndex={-1}
+            className="rounded-sm text-sm text-neon-pink-text focus-outline"
+          >
+            {birthYearFixError}
+          </p>
+        )}
+      </>
+    ) : null;
+
   const save = async () => {
     if (!canSave) return;
     setBusy("save");
@@ -1922,6 +1987,22 @@ function PlayerDetail({
           ))}
       </div>
 
+      {/* NEO-677 — what MLB says that this player does not, right after the
+          heading (which takes focus on selection, so Tab lands here next) and
+          above the fields it would change. */}
+      <MlbSuggestionBlock
+        targetId={player._id}
+        onOpenPlayer={onSelect}
+        ours={{ birthDate: player.birthDate, birthYear: player.birthYear }}
+        birthDateNote={
+          birthYearFix ? (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              {birthYearFix}
+            </div>
+          ) : undefined
+        }
+      />
+
       {nameTakenId && (
         <div
           role="alert"
@@ -1998,6 +2079,22 @@ function PlayerDetail({
             }
           />
         </div>
+
+        {/* NEO-677 — the stored birth date, read-only, under Birth year. The
+            note appears only while the date's year and the stored birth year
+            disagree; both are kept until an operator picks one. */}
+        {birthDateText !== null && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <p
+              ref={birthDateRef}
+              tabIndex={-1}
+              className="rounded-sm text-sm text-ink-2 focus-outline"
+            >
+              Birth date: {birthDateText}
+            </p>
+            {!mlbBirthDateOpen && birthYearFix}
+          </div>
+        )}
 
         {/* NEO-254 — under the birth year, because both answer the same
             question: which person is this card about. A card prints whichever
@@ -2383,6 +2480,11 @@ export default function PlayerManagement() {
     sportId ? { sportId } : {},
   );
 
+  // NEO-677 — what MLB's nightly sync is asking about, for the toggle, the row
+  // glyphs and the "Needs review" list.
+  const review = useMlbReview("players");
+  const sportFilterRef = useRef<HTMLSelectElement>(null);
+
   const searchTerm = debouncedFilter.trim();
   const searching = filter.trim().length >= SEARCH_MIN_CHARS;
   const results = useQuery(
@@ -2637,14 +2739,17 @@ export default function PlayerManagement() {
 
   /**
    * Every path that opens a player goes through here — a master row, the add
-   * form's `Added {name}.`, its near-match `Open {name}` pick, and the detail
-   * panel's `NAME_TAKEN` destination — so the URL cannot fall out of step with
-   * the panel by one of them forgetting to write it.
+   * form's `Added {name}.`, its near-match `Open {name}` pick, the detail
+   * panel's `NAME_TAKEN` destination, and an MLB identity suggestion's approve
+   * (`Linked {mlbName}.` / `Added {mlbName} as a new player.`, when it lands on
+   * a different player than the open one) — so the URL cannot fall out of step
+   * with the panel by one of them forgetting to write it.
    *
-   * `notice` is the add form's confirmation and ONLY the add form's: every
-   * other caller omits it, which is what clears a stale one. A message about
-   * the row that was just created must not still be on screen over the next
-   * row the operator clicks (NEO-260).
+   * `notice` is a confirmation about the row being opened and nothing else: the
+   * add form's, or the MLB identity approve's. Every other caller omits it,
+   * which is what clears a stale one. A message about the row that was just
+   * created or linked must not still be on screen over the next row the
+   * operator clicks (NEO-260).
    */
   const selectPlayer = (
     id: Id<"players">,
@@ -2671,7 +2776,14 @@ export default function PlayerManagement() {
     // the operator is working under. `replace`, so Back stays an exit from
     // this screen rather than a walk back through every row they looked at.
     followParam(id);
-    setSearchParams({ player: id }, { replace: true });
+    // "Needs review" rides in the URL beside the player, so it is kept.
+    setSearchParams(
+      {
+        player: id,
+        ...(searchParams.get(REVIEW_PARAM) === "1" ? { [REVIEW_PARAM]: "1" } : {}),
+      },
+      { replace: true },
+    );
   };
 
   /**
@@ -2690,7 +2802,7 @@ export default function PlayerManagement() {
 
   // Empty while the answer it would count is still loading: the search's
   // from two characters, the list's below that.
-  const counter =
+  const normalCounter =
     (searching ? results !== undefined : management !== undefined)
       ? playerCounterSentence({
           typed: filter.trim(),
@@ -2698,6 +2810,16 @@ export default function PlayerManagement() {
           capped: searching && visible.length >= PLAYER_SEARCH_LIMIT,
         })
       : "";
+  // NEO-677 — while "Needs review" is on the list is the pending players, so
+  // the counter counts them; the sentences above are untouched.
+  const reviewTargets = review.on
+    ? new Set((review.list?.rows ?? []).map((r) => r.targetId as string)).size
+    : 0;
+  const counter = review.on
+    ? review.list === undefined
+      ? ""
+      : `${reviewTargets.toLocaleString("en-US")}${review.list.capped ? "+" : ""} to review`
+    : normalCounter;
 
   return (
     <div className="space-y-4">
@@ -2734,6 +2856,7 @@ export default function PlayerManagement() {
           </label>
           <select
             id="sport-filter"
+            ref={sportFilterRef}
             value={sportFilter}
             onChange={(e) => setSportFilter(e.target.value)}
             className="w-full rounded-md border border-field-rule bg-field px-3 py-2 text-base text-ink focus-outline"
@@ -2746,24 +2869,17 @@ export default function PlayerManagement() {
             ))}
           </select>
         </div>
-        {/* NEO-212 (a11y): the counter is the only feedback that a filter or
-            a sport change did anything — silent for a screen-reader user until
-            it was a live region. NEO-330: bare counts — "2,000 players",
-            "12 matches", "10+ matches", "0 matches" (the E2E flows wait on
-            these). No suffix ever rides here, so the live region and the
-            visible text are one element. */}
-        {/* NEO-235: centred against the field boxes rather than nudged up with
-            a `pb-2`, so it stays put when the row wraps. */}
-        {/* `min-w-[13rem]`: this node is empty until the counts resolve, and an
-            auto-width node growing from 0 to ~200px is what tips the row over
-            its wrap boundary. See the note on the sport wrapper above. */}
-        <p
-          role="status"
-          aria-live="polite"
-          className={`flex items-center text-xs text-ink-3 min-w-[13rem] ${FIELD_BOX_HEIGHT}`}
-        >
-          {counter}
-        </p>
+        {/* NEO-677 — "Needs review (N)": a fixed-width slot, reserved even
+            while the count is 0 and the button is gone, for the reason the
+            note on the Sport select gives — this row sits at its wrap
+            boundary, and a control that comes and goes with live data moves
+            Add player under the operator's cursor. */}
+        <MlbReviewToggle
+          count={review.count}
+          pressed={review.on}
+          onToggle={() => review.setOn(!review.on)}
+          parkFocusRef={sportFilterRef}
+        />
         <NeonButton
           type="button"
           onClick={() => {
@@ -2774,6 +2890,25 @@ export default function PlayerManagement() {
         >
           Add player
         </NeonButton>
+        {/* NEO-212 (a11y): the counter is the only feedback that a filter or
+            a sport change did anything — silent for a screen-reader user until
+            it was a live region. NEO-330: bare counts — "2,000 players",
+            "12 matches", "10+ matches", "0 matches" (the E2E flows wait on
+            these). No suffix ever rides here, so the live region and the
+            visible text are one element. */}
+        {/* NEO-677 — on a line of its own under the fields, as on Teams
+            (`basis-full` in a wrapping row forces the break). Beside the
+            fields at text-sm it left Add player ~5px of slack at 1024px, and
+            "N to review" / "N matches" changing length would tip it over. A
+            full-width line moves nothing, and `min-h-5` holds its height while
+            it is empty (the counts still resolving). */}
+        <p
+          role="status"
+          aria-live="polite"
+          className="basis-full min-h-5 text-sm leading-5 text-ink-3"
+        >
+          {counter}
+        </p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-[minmax(0,18rem)_1fr] gap-4">
@@ -2782,7 +2917,15 @@ export default function PlayerManagement() {
           ref={masterListRef}
           className="rounded-lg border border-rule max-h-[32rem] overflow-y-auto"
         >
-          {searching && results === undefined ? (
+          {review.on ? (
+            <MlbReviewList
+              variant="player"
+              rows={review.list?.rows}
+              capped={review.list?.capped ?? false}
+              selectedId={selectedId}
+              onOpen={(id) => selectPlayer(id as Id<"players">)}
+            />
+          ) : searching && results === undefined ? (
             <p className="p-3 text-sm text-ink-3">Searching…</p>
           ) : management === undefined && !searching ? (
             <p className="p-3 text-sm text-ink-3">Loading players…</p>
@@ -2794,6 +2937,7 @@ export default function PlayerManagement() {
             <ul>
               {visible.map((player) => {
                 const isSelected = player._id === selectedId;
+                const hasSuggestion = review.targetIds.has(player._id);
                 const sportLabel =
                   sportNameById.get(player.sportId as string) ?? "";
                 const alsoLabel = ((player as Player).alsoSportIds ?? [])
@@ -2821,6 +2965,12 @@ export default function PlayerManagement() {
                       ref={isSelected ? selectedRowRef : null}
                       onClick={() => selectPlayer(player._id)}
                       aria-current={isSelected ? "true" : undefined}
+                      // NEO-677 — the suggestion note is OUTSIDE this button,
+                      // beside it: a description inside would join the row's
+                      // accessible name, which specs find the row by.
+                      aria-describedby={
+                        hasSuggestion ? `mlb-row-${player._id}` : undefined
+                      }
                       // NEO-235 — TWO LINES, and the second one is the whole
                       // reason. Measured in the 18rem master column at 1024px:
                       // the row has 262px of content, the sport tag and its
@@ -2851,9 +3001,18 @@ export default function PlayerManagement() {
                           made the NAMES — the only thing anyone comes to this
                           list for — the hardest thing on it to read. All three
                           are still in the detail panel, in full. */}
-                      <span className="w-full truncate" title={player.name}>
-                        {player.name}
-                      </span>
+                      {hasSuggestion ? (
+                        <span className="flex w-full items-baseline gap-x-2">
+                          <span className="min-w-0 flex-1 wrap-anywhere">
+                            {player.name}
+                          </span>
+                          <MlbPendingGlyph />
+                        </span>
+                      ) : (
+                        <span className="w-full truncate" title={player.name}>
+                          {player.name}
+                        </span>
+                      )}
                       <span className="flex w-full items-baseline gap-x-2 text-xs">
                         {/* NEO-212 (a11y): slate-400, not slate-500 — #64748b
                             on this row is 4.0:1, under SC 1.4.3's 4.5:1 floor
@@ -2917,6 +3076,11 @@ export default function PlayerManagement() {
                         )}
                       </span>
                     </button>
+                    {hasSuggestion && (
+                      <span id={`mlb-row-${player._id}`} className="sr-only">
+                        {MLB_PENDING_NOTE}
+                      </span>
+                    )}
                   </li>
                 );
               })}

@@ -159,3 +159,4 @@
 - [Neo671 player alias on link](patterns_neo671_player_alias_on_link.md) — card-sourced string held; owner check home-sport only vs per-sport alias rows
 - [Neo681 fetch cache + build queue](patterns_neo681_fetch_cache_and_build_queue.md) — take()-capped existence set in a re-walk loops forever; cache hit skips live() refusals
 - [Neo676 id-first link pass](patterns_neo676_id_first_link_pass.md) — id step before replay; dup ids; take before filter; narrowing; alias-only holder beats exact name
+- [Neo677 nightly external sync](patterns_neo677_nightly_external_sync.md) — plan-by-rollback; window growth; carry caps + scheduleNext; holder add-sport approve; seed id overwrite

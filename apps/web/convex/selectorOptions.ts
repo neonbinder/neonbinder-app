@@ -10625,6 +10625,12 @@ type SetBuilderResetResult = {
   checklistCandidatesDeleted: number;
   /** NEO-402 — a fetch's stored name answers, the third part of a review session. */
   checklistNameResolutionsDeleted: number;
+  /**
+   * NEO-677 — the nightly MLB sync's review suggestions. They name teams and
+   * players, so they drain before the players and teams; not a reference-seed
+   * table, so the scoped reset drains them too.
+   */
+  mlbSyncSuggestionsDeleted: number;
   /** NEO-313 — a player's additional sports, drained before the players. */
   playerSportsDeleted: number;
   playersDeleted: number;
@@ -10753,6 +10759,7 @@ async function runSetBuilderReset(
     crossListingsDeleted: 0,
     checklistCandidatesDeleted: 0,
     checklistNameResolutionsDeleted: 0,
+    mlbSyncSuggestionsDeleted: 0,
     playerSportsDeleted: 0,
     playersDeleted: 0,
     playerAliasesDeleted: 0,
@@ -10958,6 +10965,14 @@ async function runSetBuilderReset(
     // UnknownEntitiesDialog re-opens for confirmation. Without this,
     // E2E flows that rely on the dialog appearing fail because the
     // entities from prior runs are already known.
+    // NEO-677 — the MLB sync's review suggestions hold player and team ids, so
+    // they go BEFORE the players and teams they name. Not in
+    // REFERENCE_SEED_TABLES: the reference import does not carry them, so the
+    // scoped reset must drain them itself.
+    [
+      "mlbSyncSuggestionsDeleted",
+      internal.selectorOptions.resetMlbSyncSuggestionsBatch,
+    ],
     // NEO-313 — a player's additional sports, BEFORE the players they belong
     // to, for the reason the index above goes before the cards.
     ["playerSportsDeleted", internal.selectorOptions.resetPlayerSportsBatch],
@@ -11171,6 +11186,8 @@ export const resetSetBuilderDataFromCli = internalAction({
     // NEO-402 — a fetch's stored name answers.
     checklistNameResolutionsDeleted: v.number(),
     // NEO-645 — the printed-name index and the Tidy Up name answers.
+    // NEO-677 — the nightly MLB sync's review suggestions.
+    mlbSyncSuggestionsDeleted: v.number(),
     // NEO-313 — a player's additional sports.
     playerSportsDeleted: v.number(),
     playersDeleted: v.number(),
@@ -12038,6 +12055,30 @@ export const resetMarketplaceListingBatch = internalMutation({
       room -= sales.length;
     }
     return { deleted, hasMore: room <= 0 };
+  },
+});
+
+/**
+ * Internal: drain `mlbSyncSuggestions`, looped by `runSetBuilderReset` BEFORE
+ * the players and teams they name. NEO-677. One of the two modules allowed to
+ * touch the table (`mlbSyncSuggestions.pin.test.ts`); the other is its owner,
+ * `convex/mlbSyncSuggestions.ts`.
+ */
+export const resetMlbSyncSuggestionsBatch = internalMutation({
+  args: {},
+  returns: v.object({
+    deleted: v.number(),
+    hasMore: v.boolean(),
+  }),
+  handler: async (ctx) => {
+    assertResetArmed();
+    const rows = await ctx.db
+      .query("mlbSyncSuggestions")
+      .take(RESET_BATCH_SIZE);
+    for (const row of rows) {
+      await ctx.db.delete(row._id);
+    }
+    return { deleted: rows.length, hasMore: rows.length === RESET_BATCH_SIZE };
   },
 });
 

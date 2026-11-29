@@ -1,0 +1,318 @@
+{
+  "900001": {
+    "roster": [
+      {
+        "person": {
+          "id": 900101,
+          "fullName": "Alden Quillfeather",
+          "birthDate": "1994-03-22"
+        },
+        "jerseyNumber": "38",
+        "position": {
+          "code": "1"
+        },
+        "status": {
+          "code": "A",
+          "description": "Active"
+        }
+      },
+      {
+        "person": {
+          "id": 900102,
+          "fullName": "Barrett Moonwhistle",
+          "birthDate": "1999-07-04"
+        },
+        "jerseyNumber": "12",
+        "position": {
+          "code": "4"
+        },
+        "status": {
+          "code": "A",
+          "description": "Active"
+        }
+      },
+      {
+        "person": {
+          "id": 900103,
+          "fullName": "Corvin Tidewell",
+          "birthDate": "1991-12-01"
+        },
+        "jerseyNumber": "7",
+        "position": {
+          "code": "6"
+        },
+        "status": {
+          "code": "D60",
+          "description": "Injured 60-Day"
+        }
+      },
+      {
+        "person": {
+          "id": 900104,
+          "fullName": "Dorian Ashgrove",
+          "birthDate": "2002-02-28"
+        },
+        "jerseyNumber": "23",
+        "position": {
+          "code": "9"
+        },
+        "status": {
+          "code": "TR",
+          "description": "Traded"
+        }
+      },
+      {
+        "person": {
+          "id": 900105,
+          "fullName": "Emmett Brookhollow",
+          "birthDate": "1996-09-15"
+        },
+        "jerseyNumber": "45",
+        "position": {
+          "code": "1"
+        },
+        "status": {
+          "code": "FA",
+          "description": "Free Agent"
+        }
+      },
+      {
+        "person": {
+          "id": 900106,
+          "fullName": "Fenwick Ferngully",
+          "birthDate": "1988-05-30"
+        },
+        "jerseyNumber": "3",
+        "position": {
+          "code": "2"
+        },
+        "status": {
+          "code": "CL",
+          "description": "Claimed"
+        }
+      },
+      {
+        "person": {
+          "id": 900107,
+          "fullName": "Garrick Glimmerton",
+          "birthDate": "2001-01-09"
+        },
+        "jerseyNumber": "60",
+        "position": {
+          "code": "1"
+        },
+        "status": {
+          "code": "MIN",
+          "description": "Minor League Contract"
+        }
+      }
+    ]
+  },
+  "900011": {
+    "roster": [
+      {
+        "person": {
+          "id": 900107,
+          "fullName": "Garrick Glimmerton",
+          "birthDate": "2001-01-09"
+        },
+        "jerseyNumber": "17",
+        "position": {
+          "code": "1"
+        },
+        "status": {
+          "code": "A",
+          "description": "Active"
+        }
+      },
+      {
+        "person": {
+          "id": 900108,
+          "fullName": "Hollis Hollowmere",
+          "birthDate": "1997-11-23"
+        },
+        "jerseyNumber": "9",
+        "position": {
+          "code": "8"
+        },
+        "status": {
+          "code": "A",
+          "description": "Active"
+        }
+      },
+      {
+        "person": {
+          "id": 900103,
+          "fullName": "Corvin Tidewell",
+          "birthDate": "1991-12-01"
+        },
+        "jerseyNumber": "7",
+        "position": {
+          "code": "6"
+        },
+        "status": {
+          "code": "RA",
+          "description": "Rehab Assignment"
+        }
+      },
+      {
+        "person": {
+          "id": 900109,
+          "fullName": "Ignatius Ivywood",
+          "birthDate": "2004-06-17"
+        },
+        "jerseyNumber": "31",
+        "position": {
+          "code": "1"
+        },
+        "status": {
+          "code": "ASG",
+          "description": "Assigned to New Team/Level"
+        }
+      },
+      {
+        "person": {
+          "id": 900110,
+          "fullName": "Jasper Junebank",
+          "birthDate": "1993-08-08"
+        },
+        "jerseyNumber": "44",
+        "position": {
+          "code": "1"
+        },
+        "status": {
+          "code": "RL",
+          "description": "Released"
+        }
+      },
+      {
+        "person": {
+          "id": 900113,
+          "fullName": "Merrick Nobirth"
+        },
+        "jerseyNumber": "2",
+        "position": {
+          "code": "3"
+        },
+        "status": {
+          "code": "A",
+          "description": "Active"
+        }
+      },
+      {
+        "person": {
+          "id": 900105,
+          "fullName": "Emmett Brookhollow",
+          "birthDate": "1996-09-15"
+        },
+        "jerseyNumber": "28",
+        "position": {
+          "code": "1"
+        },
+        "status": {
+          "code": "FA",
+          "description": "Free Agent"
+        }
+      }
+    ]
+  },
+  "900041": {
+    "roster": [
+      {
+        "person": {
+          "id": 900111,
+          "fullName": "Kestrel Kingsbury",
+          "birthDate": "2000-04-02"
+        },
+        "jerseyNumber": "11",
+        "position": {
+          "code": "5"
+        },
+        "status": {
+          "code": "A",
+          "description": "Active"
+        }
+      },
+      {
+        "person": {
+          "id": 900112,
+          "fullName": "Lorcan Larkspur",
+          "birthDate": "1995-10-19"
+        },
+        "jerseyNumber": "19",
+        "position": {
+          "code": "1"
+        },
+        "status": {
+          "code": "A",
+          "description": "Active"
+        }
+      },
+      {
+        "person": {
+          "id": 900110,
+          "fullName": "Jasper Junebank",
+          "birthDate": "1993-08-08"
+        },
+        "jerseyNumber": "44",
+        "position": {
+          "code": "1"
+        },
+        "status": {
+          "code": "RL",
+          "description": "Released"
+        }
+      },
+      {
+        "person": {
+          "id": 900108,
+          "fullName": "Hollis Hollowmere",
+          "birthDate": "1997-11-23"
+        },
+        "jerseyNumber": "9",
+        "position": {
+          "code": "8"
+        },
+        "status": {
+          "code": "TR",
+          "description": "Traded"
+        }
+      }
+    ]
+  },
+  "900051": {},
+  "900053": {
+    "roster": [
+      {
+        "person": {
+          "id": 900106,
+          "fullName": "Fenwick Ferngully",
+          "birthDate": "1988-05-30"
+        },
+        "jerseyNumber": "3",
+        "position": {
+          "code": "2"
+        },
+        "status": {
+          "code": "A",
+          "description": "Active"
+        }
+      },
+      {
+        "person": {
+          "id": 900102,
+          "fullName": "Barrett Moonwhistle",
+          "birthDate": "1999-07-04"
+        },
+        "jerseyNumber": "12",
+        "position": {
+          "code": "4"
+        },
+        "status": {
+          "code": "RES",
+          "description": "Reserve List (Minors)"
+        }
+      }
+    ]
+  }
+}

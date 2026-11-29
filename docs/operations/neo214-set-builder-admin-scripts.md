@@ -101,6 +101,7 @@ On success it prints the per-table counts:
   "crossListingsDeleted": 5,
   "franchisesDeleted": 12,
   "leaguesDeleted": 3,
+  "mlbSyncSuggestionsDeleted": 0,
   "playerAliasesDeleted": 41,
   "playerSportsDeleted": 4,
   "playersDeleted": 288,

@@ -36,5 +36,13 @@ export function useFollowedParam() {
     latest: slots[0],
     hasFollowed: (value: string) => slots.includes(value),
     follow: (value: string) => setSlots(([current]) => [value, current]),
+    /**
+     * NEO-677 — drop a value from the memory so the next render treats it as a
+     * fresh link. For a link the browser's Back button brings back (a push the
+     * screen followed, then left by another push): the value is still in a
+     * slot, and without this Back changes the URL and nothing else.
+     */
+    forget: (value: string) =>
+      setSlots(([a, b]) => [a === value ? null : a, b === value ? null : b]),
   };
 }
