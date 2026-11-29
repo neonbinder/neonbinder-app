@@ -84,6 +84,8 @@ const pairKey = (personId: number, teamMlbId: number): string => `${personId}:${
  */
 export function rehabIndex(transactions: ReadonlyArray<MlbTransaction>): {
   isRehabOnly: (personId: number, teamMlbId: number) => boolean;
+  /** At least one transaction INTO that team that is not a rehab assignment. */
+  hasNonRehabInto: (personId: number, teamMlbId: number) => boolean;
 } {
   const state = new Map<string, { rehab: boolean; other: boolean }>();
   for (const t of transactions) {
@@ -99,6 +101,8 @@ export function rehabIndex(transactions: ReadonlyArray<MlbTransaction>): {
       const s = state.get(pairKey(personId, teamMlbId));
       return s !== undefined && s.rehab && !s.other;
     },
+    hasNonRehabInto: (personId, teamMlbId) =>
+      state.get(pairKey(personId, teamMlbId))?.other === true,
   };
 }
 

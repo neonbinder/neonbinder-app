@@ -102,6 +102,7 @@ type Mock = {
 function installMlb(mock: Mock = {}) {
   const calls: string[] = [];
   const txnUrls: URL[] = [];
+  const personUrls: URL[] = [];
   const rosterAsked = new Map<number, number>();
   let txnInFlight = 0;
   let txnMaxInFlight = 0;
@@ -135,6 +136,7 @@ function installMlb(mock: Mock = {}) {
       }
       if (path === "/transactions") {
         const pid = url.searchParams.get("playerId");
+        if (pid) personUrls.push(url);
         if (!pid) {
           txnUrls.push(url);
           txnInFlight += 1;
@@ -150,7 +152,7 @@ function installMlb(mock: Mock = {}) {
       return new Response("nope", { status: 404 });
     }),
   );
-  return { calls, txnUrls, maxTxnInFlight: () => txnMaxInFlight };
+  return { calls, txnUrls, personUrls, maxTxnInFlight: () => txnMaxInFlight };
 }
 
 beforeEach(() => {
@@ -1644,5 +1646,376 @@ describe("a parent MLB did not name clears nothing (F1)", () => {
     await night(t);
     const asks = (await suggestions(t)).filter((r) => r.kind === "teamParentClub");
     expect(asks.map((r) => r.targetId)).toEqual([w.sparks]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Round 6 (rehearsal rulings): rehab, identity, plan and apply, same-name clubs
+// ---------------------------------------------------------------------------
+
+const ASG_REHAB = "assigned on a rehab assignment";
+
+describe("rehab: status RA is a reason to check, not a verdict (A)", () => {
+  test("night 2: RA with an earlier option to the club is on the club: the stint is written", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await seedCursors(t, Date.now() - 3_600_000, ["teams", "rosters"]);
+    const id = await seedPlayer(t, w.sportId, "Odalys Brightmoor", { mlbamId: 900901 });
+    installMlb({
+      rosters: { 900511: roster({ id: 900901, name: "Odalys Brightmoor", code: "RA" }) },
+      txns: [],
+      personTxns: () => [
+        { id: 900911, person: 900901, to: 900511, type: "OPT", date: "2026-04-02" },
+        { id: 900912, person: 900901, to: 900511, type: "ASG", desc: ASG_REHAB, date: "2026-07-01" },
+      ],
+    });
+    await night(t);
+    expect(stintsAt(await get(t, id), w.sparks)).toEqual([{ fromYear: S, toYear: S }]);
+    expect((await state(t)).rosters.lastRun?.detail?.counts.rehabSkipped ?? 0).toBe(0);
+  });
+
+  test("night 2: RA whose season holds only rehab assignments to the club is still skipped", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await seedCursors(t, Date.now() - 3_600_000, ["teams", "rosters"]);
+    const id = await seedPlayer(t, w.sportId, "Perpetua Quillhaven", { mlbamId: 900902 });
+    installMlb({
+      rosters: { 900511: roster({ id: 900902, name: "Perpetua Quillhaven", code: "RA" }) },
+      // The window holds the rehab row too; the season's read is what decides.
+      txns: [{ id: 900913, person: 900902, to: 900511, type: "ASG", desc: ASG_REHAB, date: new Date().toISOString().slice(0, 10) }],
+      personTxns: () => [{ id: 900914, person: 900902, to: 900511, type: "ASG", desc: ASG_REHAB, date: "2026-07-01" }],
+    });
+    await night(t);
+    expect((await get(t, id))?.teamYears).toBeUndefined();
+    expect((await state(t)).rosters.lastRun?.detail?.counts.rehabSkipped).toBeGreaterThanOrEqual(1);
+  });
+
+  test("night 2: RA whose window says rehab-only but whose season has an option is not skipped", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await seedCursors(t, Date.now() - 3_600_000, ["teams", "rosters"]);
+    const id = await seedPlayer(t, w.sportId, "Rosalind Thistledown", { mlbamId: 900903 });
+    installMlb({
+      rosters: { 900511: roster({ id: 900903, name: "Rosalind Thistledown", code: "RA" }) },
+      txns: [{ id: 900915, person: 900903, to: 900511, type: "ASG", desc: ASG_REHAB, date: new Date().toISOString().slice(0, 10) }],
+      personTxns: () => [{ id: 900916, person: 900903, to: 900511, type: "OPT", date: "2026-04-02" }],
+    });
+    await night(t);
+    expect(stintsAt(await get(t, id), w.sparks)).toEqual([{ fromYear: S, toYear: S }]);
+  });
+
+  test("the first night (no cursor): RA with an option in the season gets the stint; RA with only rehab rows does not", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const optioned = await seedPlayer(t, w.sportId, "Sorrel Wintergreen", { mlbamId: 900904 });
+    const rehabber = await seedPlayer(t, w.sportId, "Tobias Underwood", { mlbamId: 900905 });
+    const txns: Tx[] = [
+      { id: 900917, person: 900904, to: 900511, type: "OPT", date: "2026-04-02" },
+      { id: 900918, person: 900904, to: 900511, type: "ASG", desc: ASG_REHAB, date: "2026-07-01" },
+      { id: 900919, person: 900905, to: 900511, type: "ASG", desc: ASG_REHAB, date: "2026-07-01" },
+    ];
+    installMlb({
+      rosters: {
+        900511: roster(
+          { id: 900904, name: "Sorrel Wintergreen", code: "RA" },
+          { id: 900905, name: "Tobias Underwood", code: "RA" },
+        ),
+      },
+      txns,
+      personTxns: (pid) => txns.filter((x) => x.person === pid),
+    });
+    await night(t);
+    expect(stintsAt(await get(t, optioned), w.sparks)).toEqual([{ fromYear: S, toYear: S }]);
+    expect((await get(t, rehabber))?.teamYears).toBeUndefined();
+  });
+});
+
+describe("the per-person rehab read starts at the earliest season start (B)", () => {
+  test("a rehab dated before the host sport's season began is read", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await seedCursors(t, Date.now() - 3_600_000, ["teams", "rosters"]);
+    const id = await seedPlayer(t, w.sportId, "Ulrika Dunmore", { mlbamId: 900906 });
+    const api = installMlb({
+      rosters: { 900511: roster({ id: 900906, name: "Ulrika Dunmore", code: "A" }) },
+      txns: [],
+      personTxns: () => [{ id: 900920, person: 900906, to: 900511, type: "ASG", desc: ASG_REHAB, date: "2026-03-26" }],
+    });
+    await night(t);
+    // Sport 1 opens 2026-03-25; the host sport (11) opens 2026-03-27.
+    expect(api.personUrls.length).toBeGreaterThan(0);
+    for (const url of api.personUrls) expect(url.searchParams.get("startDate")).toBe("2026-03-25");
+    // The 03-26 rehab is inside that read, so he is a rehabber and gets no stint.
+    expect((await get(t, id))?.teamYears).toBeUndefined();
+  });
+});
+
+describe("an MLB person with an open identity question is left alone (D, R2)", () => {
+  const identityRows = async (t: T) =>
+    (await suggestions(t)).filter((r) => r.kind === "playerIdentity");
+
+  test("night 2 with the competing player gone from the name match: nobody is created, adopted or given a stint; the question stays; the rerun is quiet", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const a = await seedPlayer(t, w.sportId, "Marlowe Kettering");
+    const b = await seedPlayer(t, w.sportId, "Marlowe Kettering");
+    installMlb({ rosters: { 900511: roster({ id: 900930, name: "Marlowe Kettering", born: "1990-05-05" }) } });
+    await night(t);
+    const [first] = await identityRows(t);
+    expect(first).toMatchObject({ reason: "nameTie", mlbamId: 900930 });
+    expect(await playerBy(t, 900930)).toBeUndefined();
+
+    // One of the two leaves the near-name search: alone, the other would now be
+    // adopted (or, with none, a new player made). The open question forbids both.
+    await t.run(async (ctx) =>
+      ctx.db.patch(b, { name: "Someone Entirely Else", nameNormalized: normalizePlayerName("Someone Entirely Else") }),
+    );
+    const before = await snapshot(t);
+    await night(t);
+    expect(await snapshot(t)).toEqual(before);
+    expect(await playerBy(t, 900930)).toBeUndefined();
+    expect((await get(t, a))?.externalIds).toBeUndefined();
+    expect((await get(t, a))?.teamYears).toBeUndefined();
+    expect((await players(t)).filter((p) => p.name === "Marlowe Kettering")).toHaveLength(1);
+    const c = (await state(t)).rosters.lastRun?.detail?.counts ?? {};
+    expect([c.playersCreated, c.stintsAdded, c.birthDatesFilled, c.suggestionsRaised]).toEqual([0, 0, 0, 0]);
+    // A third night is as quiet.
+    await night(t);
+    expect(await snapshot(t)).toEqual(before);
+  });
+
+  test("an answered question (dismissed) lets the next night read the person as usual", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await seedPlayer(t, w.sportId, "Nolan Fairbrook");
+    await seedPlayer(t, w.sportId, "Nolan Fairbrook");
+    installMlb({ rosters: { 900511: roster({ id: 900931, name: "Nolan Fairbrook" }) } });
+    await night(t);
+    const [row] = await identityRows(t);
+    await admin(t).mutation(api.mlbSyncSuggestions.dismiss, { suggestionId: row._id });
+    expect(await identityRows(t)).toEqual([]);
+    await night(t);
+    // Not left alone any more: the same tie is asked again (nobody is guessed).
+    expect(await identityRows(t)).toHaveLength(1);
+  });
+
+  test("a holder outside baseball with an open question gets no birth date from the people feed", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const hockey = await t.run(async (ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Hockey",
+        platformData: {},
+        children: [],
+        lastUpdated: 1_700_000_000_000,
+      }),
+    );
+    void w;
+    const holder = await seedPlayer(t, hockey, "Quentin Ashdown", { mlbamId: 900932 });
+    installMlb({
+      rosters: { 900511: roster({ id: 900932, name: "Quentin Ashdown" }) },
+      people: [{ id: 900932, fullName: "Quentin Ashdown", birthDate: "1991-02-03" }],
+    });
+    await night(t);
+    expect(await identityRows(t)).toHaveLength(1);
+    await night(t);
+    expect((await get(t, holder))?.birthDate).toBeUndefined();
+    expect(await identityRows(t)).toHaveLength(1);
+  });
+});
+
+describe("the plan counts what the apply does (E)", () => {
+  /** The counters the two phases must agree on. */
+  const KEYS = [
+    "playersCreated",
+    "teamsCreated",
+    "leaguesCreated",
+    "stintsAdded",
+    "stintsExtended",
+    "birthDatesFilled",
+    "rehabSkipped",
+    "held",
+    "suggestionsRaised",
+  ];
+  const pick = (c: Record<string, number> | undefined) =>
+    Object.fromEntries(KEYS.map((k) => [k, c?.[k] ?? 0]));
+
+  async function fixture(t: T) {
+    const w = await seedWorld(t);
+    // A man adopted on his first club and found by his id on the second.
+    await seedPlayer(t, w.sportId, "Isolde Hartwell");
+    // A twin: two people of one name met in a night, nobody on file.
+    // A near-name tie: two NB players of one name, one incoming person, on two clubs.
+    await seedPlayer(t, w.sportId, "Marlowe Kettering");
+    await seedPlayer(t, w.sportId, "Marlowe Kettering");
+    installMlb({
+      rosters: {
+        900511: roster(
+          { id: 900764, name: "Isolde Hartwell", born: "1988-08-08" },
+          { id: 900770, name: "Twain Brightwater", born: "1995-01-01" },
+          { id: 900930, name: "Marlowe Kettering", born: "1990-05-05" },
+        ),
+        900512: roster(
+          { id: 900764, name: "Isolde Hartwell", born: "1988-08-08" },
+          { id: 900771, name: "Twain Brightwater", born: "1996-02-02" },
+          { id: 900930, name: "Marlowe Kettering", born: "1990-05-05" },
+        ),
+      },
+    });
+    return w;
+  }
+
+  test("a dry run's counts equal the apply's, and the real night stores both", async () => {
+    const t = convexTest(schema, modules);
+    await fixture(t);
+    await night(t, { dryRun: true });
+    const dry = (await state(t)).rosters.lastRun?.detail;
+    expect(dry?.dryRun).toBe(true);
+    const planned = pick(dry?.counts);
+    // Sanity: the fixture exercises what it is named for.
+    expect(planned.playersCreated).toBe(2);
+    expect(planned.birthDatesFilled).toBe(1);
+    expect(planned.suggestionsRaised).toBe(1);
+
+    await night(t);
+    const real = (await state(t)).rosters.lastRun?.detail;
+    expect(pick(real?.counts)).toEqual(planned);
+    // The plan phase's counts ride beside the apply's on a real night.
+    expect(pick(real?.planCounts)).toEqual(planned);
+    expect(real?.dryRun).toBeUndefined();
+    const players1 = (await players(t)).filter((p) => p.name === "Twain Brightwater");
+    expect(players1).toHaveLength(2);
+  });
+
+  test("a new club the teams step would not create has no roster counted", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    // NB has a club of this name that already carries another MLB id: the loader
+    // holds the new club, so the apply phase has no club to read a roster of.
+    await seedTeam(t, w.sportId, {
+      location: "Ironbridge",
+      name: "Kestrels",
+      years: { from: 1990 },
+      mlbamId: 900999,
+      leagueId: w.mlb,
+    });
+    const teamsApi = [
+      ...WORLD_TEAMS,
+      apiTeam(900540, "Ironbridge Kestrels", "Kestrels", 11),
+    ];
+    installMlb({
+      teams: teamsApi,
+      rosters: { 900540: roster({ id: 900940, name: "Fenwick Almsbury" }) },
+    });
+    await night(t, { dryRun: true });
+    const dry = (await state(t)).rosters.lastRun?.detail?.counts;
+    expect(dry?.playersCreated ?? 0).toBe(0);
+    await night(t);
+    expect(await playerBy(t, 900940)).toBeUndefined();
+    expect(pick((await state(t)).rosters.lastRun?.detail?.counts)).toEqual(pick(dry));
+  });
+});
+
+describe("same-name clubs in two leagues are told apart by league (F, R1a)", () => {
+  async function twoLeagues(t: T) {
+    const w = await seedWorld(t);
+    const [one, two] = await t.run(async (ctx) => {
+      const mk = (name: string, mlbamId: number) =>
+        ctx.db.insert("leagues", {
+          name,
+          nameNormalized: name.toLowerCase(),
+          sportId: w.sportId,
+          level: "independent",
+          externalIds: { mlbamId },
+          lastUpdated: 1_700_000_000_000,
+        });
+      return [await mk("Fixture League One", 900611), await mk("Fixture League Two", 900612)];
+    });
+    const inOne = await seedTeam(t, w.sportId, { location: "Ironbridge", name: "Kestrels", leagueId: one });
+    const inTwo = await seedTeam(t, w.sportId, { location: "Ironbridge", name: "Kestrels", leagueId: two });
+    return { w, inOne, inTwo };
+  }
+  const kestrels = (leagueId: number, leagueName: string) =>
+    apiTeam(900541, "Ironbridge Kestrels", "Kestrels", 11, { league: { id: leagueId, name: leagueName } });
+
+  test("exactly one of them is in MLB's league: it is the row, linked", async () => {
+    const t = convexTest(schema, modules);
+    const { inOne, inTwo } = await twoLeagues(t);
+    installMlb({
+      teams: [...WORLD_TEAMS, kestrels(900612, "Fixture League Two")],
+      rosters: { 900541: roster({ id: 900941, name: "Gwendolyn Pellam" }) },
+    });
+    await night(t);
+    expect((await get(t, inTwo))?.externalIds?.mlbamId).toBe(900541);
+    expect((await get(t, inOne))?.externalIds).toBeUndefined();
+    expect((await teams(t)).filter((x) => x.name === "Kestrels")).toHaveLength(2);
+    // Its roster ran that night.
+    expect(stintsAt(await playerBy(t, 900941), inTwo)).toEqual([{ fromYear: S, toYear: S }]);
+    expect((await state(t)).teams.lastRun?.detail?.counts.teamsLinked).toBe(1);
+  });
+
+  test("MLB's league is neither of them: nothing is guessed", async () => {
+    const t = convexTest(schema, modules);
+    const { inOne, inTwo } = await twoLeagues(t);
+    installMlb({ teams: [...WORLD_TEAMS, kestrels(900613, "Fixture League Three")] });
+    await night(t);
+    expect((await get(t, inOne))?.externalIds).toBeUndefined();
+    expect((await get(t, inTwo))?.externalIds).toBeUndefined();
+  });
+});
+
+describe("a club whose years ended before the season is extended (G, R1b)", () => {
+  test("same name, no other row covers the season: its years open, it is counted, its roster syncs that night; the rerun is quiet", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run(async (ctx) => ctx.db.patch(w.sparks, { yearsActive: { from: 2000, to: 2019 } }));
+    installMlb({ rosters: { 900511: roster({ id: 900950, name: "Hildegard Marchbanks" }) } });
+    await night(t, { dryRun: true });
+    expect((await get(t, w.sparks))?.yearsActive).toEqual({ from: 2000, to: 2019 });
+    expect((await state(t)).teams.lastRun?.detail?.counts.teamsExtended).toBe(1);
+    await night(t);
+    expect((await get(t, w.sparks))?.yearsActive).toEqual({ from: 2000 });
+    const s = await state(t);
+    expect(s.teams.lastRun?.detail?.counts.teamsExtended).toBe(1);
+    expect(stintsAt(await playerBy(t, 950 + 900000), w.sparks)).toEqual([{ fromYear: S, toYear: S }]);
+    expect((await suggestions(t)).filter((r) => r.kind === "teamName")).toEqual([]);
+    const before = await snapshot(t);
+    await night(t);
+    expect(await snapshot(t)).toEqual(before);
+    expect((await state(t)).teams.lastRun?.detail?.counts.teamsExtended ?? 0).toBe(0);
+  });
+
+  test("a different name is still the teamName suggestion; the years are untouched", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run(async (ctx) =>
+      ctx.db.patch(w.sparks, {
+        name: "Cinders",
+        location: "Lakeside",
+        nameNormalized: normalizeTeamName("Lakeside Cinders"),
+        yearsActive: { from: 2000, to: 2019 },
+      }),
+    );
+    installMlb();
+    await night(t);
+    expect((await get(t, w.sparks))?.yearsActive).toEqual({ from: 2000, to: 2019 });
+    const rows = (await suggestions(t)).filter((r) => r.kind === "teamName");
+    expect(rows).toHaveLength(1);
+    expect(rows[0].targetId).toBe(w.sparks);
+    expect((await state(t)).teams.lastRun?.detail?.counts.teamsExtended ?? 0).toBe(0);
+  });
+
+  test("another row of the id covers the season: no extension, the live row is asked about", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run(async (ctx) => ctx.db.patch(w.sparks, { yearsActive: { from: 2000, to: 2019 } }));
+    const live = await seedTeam(t, w.sportId, { name: "Embers", years: { from: 2020 }, mlbamId: 900511 });
+    installMlb();
+    await night(t);
+    expect((await get(t, w.sparks))?.yearsActive).toEqual({ from: 2000, to: 2019 });
+    expect((await get(t, live))?.yearsActive).toEqual({ from: 2020 });
+    expect((await state(t)).teams.lastRun?.detail?.counts.teamsExtended ?? 0).toBe(0);
+    expect((await suggestions(t)).filter((r) => r.kind === "teamName").map((r) => r.targetId)).toEqual([live]);
   });
 });

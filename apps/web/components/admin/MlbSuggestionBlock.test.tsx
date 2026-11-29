@@ -136,6 +136,68 @@ describe("MlbSuggestionBlock", () => {
     }
   });
 
+  it("teamName: a team with no Active from year says so up front, and the server's refusal shows", async () => {
+    rowsForTarget = [
+      row({
+        kind: "teamName",
+        targetId: "t1",
+        targetName: "Athletics",
+        targetLocation: "Oakland",
+        mlbLocation: "Sacramento",
+        mlbName: "Athletics",
+      }),
+    ];
+    render(<MlbSuggestionBlock targetId={TARGET} ours={{}} />);
+    const text = screen.getByRole("group").textContent;
+    expect(text).toContain("Fill in Active from to add the new name.");
+    expect(text).not.toContain("Adds Sacramento Athletics");
+    expect(text).not.toContain("ends in");
+    // The buttons keep their names; the refusal comes back as the error line.
+    mockApprove.mockRejectedValueOnce(
+      new ConvexError("Fill in this team's Active from year first."),
+    );
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Add the new name from 2026" }));
+    });
+    expect(screen.getByRole("alert").textContent).toBe("Fill in this team's Active from year first.");
+    expect(screen.getByRole("button", { name: "Keep ours" })).toBeTruthy();
+  });
+
+  it("teamName: after the add, the status line offers to open the new team, keeping review mode", async () => {
+    rowsForTarget = [
+      row({
+        kind: "teamName",
+        targetId: "t1",
+        targetName: "Athletics",
+        targetLocation: "Oakland",
+        mlbLocation: "Sacramento",
+        mlbName: "Athletics",
+      }),
+    ];
+    mockApprove.mockResolvedValue({ status: "approved", teamId: "t-new" });
+    render(<MlbSuggestionBlock targetId={TARGET} ours={{ yearsActive: { from: 1968 } }} />, "/admin/teams?team=t1&review=1");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Add the new name from 2026" }));
+    });
+    const status = screen.getByText(/^Added Sacramento Athletics from 2026\./);
+    expect(status.textContent).toBe("Added Sacramento Athletics from 2026. Open Sacramento Athletics");
+    const link = within(status).getByRole("link", { name: "Open Sacramento Athletics" });
+    expect(link.getAttribute("href")).toBe("/admin/teams?team=t-new&review=1");
+    expect(document.activeElement).toBe(status);
+  });
+
+  it("teamName: outside review mode the link carries only the team", async () => {
+    rowsForTarget = [row({ kind: "teamName", targetId: "t1", mlbLocation: "Sacramento", mlbName: "Athletics" })];
+    mockApprove.mockResolvedValue({ status: "approved", teamId: "t-new" });
+    render(<MlbSuggestionBlock targetId={TARGET} ours={{ yearsActive: { from: 1968 } }} />, "/admin/teams?team=t1");
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Add the new name from 2026" }));
+    });
+    expect(screen.getByRole("link", { name: "Open Sacramento Athletics" }).getAttribute("href")).toBe(
+      "/admin/teams?team=t-new",
+    );
+  });
+
   it("teamName: Keep ours dismisses", async () => {
     rowsForTarget = [row({ kind: "teamName", mlbLocation: "Sacramento", mlbName: "Athletics" })];
     block();

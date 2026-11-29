@@ -177,6 +177,14 @@ describe("suggestionStillHolds", () => {
       expect(suggestionStillHolds(row, player({ externalIds: { mlbamId: 900001 } }))).toBe(false);
       expect(suggestionStillHolds(row, player())).toBe(false);
     });
+    test("holdsOtherId also needs nobody to hold the incoming id (the state that raised it)", () => {
+      const row: MlbSyncSuggestion = { ...base, reason: "holdsOtherId" };
+      const other = player({ externalIds: { mlbamId: 900002 } });
+      expect(suggestionStillHolds(row, other, { mlbamHolderIds: [] })).toBe(true);
+      // Somebody holds the incoming id now: the question that was asked is gone.
+      expect(suggestionStillHolds(row, other, { mlbamHolderIds: [player3] })).toBe(false);
+      expect(suggestionStillHolds(row, other, { mlbamHolderIds: [player1, player2] })).toBe(false);
+    });
     test("holderOutsideSport holds while exactly the target holds the id and is outside the sport", () => {
       const row: MlbSyncSuggestion = { ...base, otherPlayerIds: [], reason: "holderOutsideSport" };
       const outside = { mlbamHolderIds: [player1], holderInSport: false };

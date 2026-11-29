@@ -147,6 +147,11 @@ export const mlbSyncLastRunValidator = v.object({
       /** The pass's failure messages, each cut to `MLB_SYNC_ERROR_MAX`, at most `MLB_SYNC_DETAIL_FAILURES_MAX`. */
       failures: v.array(v.string()),
       dryRun: v.optional(v.boolean()),
+      /**
+       * A real night only: what the plan phase counted for this pass, beside
+       * `counts` (what the apply phase did), so the two can be read together.
+       */
+      planCounts: v.optional(v.record(v.string(), v.number())),
     }),
   ),
 });
@@ -300,7 +305,10 @@ export function suggestionStillHolds(
         case "idHeldTwice":
           return holders.length >= 2;
         case "holdsOtherId":
+          // Raised when NOBODY held the incoming id and the lone candidate was
+          // linked to a different person; it stands only while both still hold.
           return (
+            holders.length === 0 &&
             live.externalIds?.mlbamId !== undefined &&
             live.externalIds.mlbamId !== row.mlbamId
           );

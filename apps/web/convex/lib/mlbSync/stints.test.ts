@@ -69,6 +69,19 @@ describe("rehabIndex (D3, P3)", () => {
     expect(idx.isRehabOnly(11, 100)).toBe(false);
   });
 
+  test("hasNonRehabInto: an option or any other row into the team, never a rehab row or another team's", () => {
+    const idx = rehabIndex([
+      rehab(1, 10, 100),
+      rehab(2, 11, 100),
+      tx({ id: 3, personId: 11, toTeamId: 100, typeCode: "OPT", description: "optioned" }),
+      tx({ id: 4, personId: 10, toTeamId: 200, typeCode: "OPT", description: "optioned" }),
+    ]);
+    expect(idx.hasNonRehabInto(11, 100)).toBe(true);
+    expect(idx.hasNonRehabInto(10, 100)).toBe(false);
+    expect(idx.hasNonRehabInto(10, 200)).toBe(true);
+    expect(idx.hasNonRehabInto(99, 100)).toBe(false);
+  });
+
   test("no transaction into the team in the window is not rehab-only; other teams do not count", () => {
     const idx = rehabIndex([rehab(1, 10, 100), tx({ id: 2, personId: 10, toTeamId: 200, typeCode: "SC" })]);
     expect(idx.isRehabOnly(10, 300)).toBe(false);

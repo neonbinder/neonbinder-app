@@ -184,6 +184,31 @@ describe("upsertSuggestion", () => {
     ]);
   });
 
+  test("a playerIdentity row is one per MLB person: a new raise replaces the older row wherever its target was", async () => {
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const a = await seedPlayer(t, sportId, "Quill Ferrant");
+    const b = await seedPlayer(t, sportId, "Quill Ferrante");
+    expect(await upsert(t, identityDraft(a, { otherPlayerIds: [b] }))).toBe("inserted");
+    // A later night: the candidates moved, so the lowest id is another player.
+    // The question is the same person's, so the old row goes (not a new raise).
+    expect(await upsert(t, identityDraft(b, { reason: "idHeldTwice", otherPlayerIds: [a] }))).toBe("updated");
+    const rows = await rowsOf(t);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ targetId: b, reason: "idHeldTwice", mlbamId: 987654 });
+    expect(await upsert(t, identityDraft(b, { reason: "idHeldTwice", otherPlayerIds: [a] }))).toBe("unchanged");
+    // Residue: two rows for one person (written before this rule) collapse to one.
+    await t.run(async (ctx) => {
+      await ctx.db.insert("mlbSyncSuggestions", {
+        ...(identityDraft(a) as Extract<MlbSyncSuggestionDraft, { kind: "playerIdentity" }>),
+        updatedAt: 1,
+      });
+    });
+    expect(await rowsOf(t)).toHaveLength(2);
+    await upsert(t, identityDraft(b, { reason: "idHeldTwice", otherPlayerIds: [a] }));
+    expect(await rowsOf(t)).toHaveLength(1);
+  });
+
   test("refuses what is not fit to store and writes nothing", async () => {
     const t = convexTest(schema, modules);
     const sportId = await seedSport(t);
@@ -320,10 +345,10 @@ describe("teamName", () => {
     const id = await suggestionIdFor(t, team, "teamName");
 
     const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId: id });
-    expect(res).toEqual({ status: "approved" });
-
     const teams = await t.run(async (ctx) => ctx.db.query("teams").collect());
     const created = teams.find((x) => x.location === "Las Vegas");
+    // The new era's row comes back, for the screen's "Open {name}" link.
+    expect(res).toEqual({ status: "approved", teamId: created?._id });
     expect(created).toMatchObject({
       name: "Athletics",
       yearsActive: { from: S },
@@ -337,6 +362,25 @@ describe("teamName", () => {
       yearsActive: { from: 1968, to: S - 1 },
     });
     expect(await rowsOf(t)).toEqual([]);
+  });
+
+  test("approve is refused, writing nothing, when the old team has no Active from year (R3)", async () => {
+    const t = convexTest(schema, modules);
+    const { team } = await world(t);
+    await t.run(async (ctx) => ctx.db.patch(team, { yearsActive: undefined }));
+    const id = await suggestionIdFor(t, team, "teamName");
+    await expect(
+      t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId: id }),
+    ).rejects.toThrow("Fill in this team's Active from year first.");
+    // No new era, the old one untouched, the question still open.
+    expect(await t.run(async (ctx) => (await ctx.db.query("teams").collect()).length)).toBe(2);
+    expect((await get(t, "teams", team))?.yearsActive).toBeUndefined();
+    expect(await rowsOf(t)).toHaveLength(1);
+    // Once the admin fills the year in, the same approve goes through.
+    await t.run(async (ctx) => ctx.db.patch(team, { yearsActive: { from: 1968 } }));
+    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId: id });
+    expect(res.status).toBe("approved");
+    expect(res.teamId).toBeDefined();
   });
 
   test("approve on a row that no longer holds is a no-op", async () => {
@@ -604,7 +648,6 @@ describe("playerIdentity", () => {
     const a = await seedPlayer(t, sportId, "Quill Ferrant");
     const b = await seedPlayer(t, sportId, "Quill Ferrante");
     await upsert(t, identityDraft(a, { otherPlayerIds: [b], rosterTeamId: teamId, mlbBirthDate: "1991-04-05" }));
-    await upsert(t, identityDraft(b, { otherPlayerIds: [a], rosterTeamId: teamId, mlbBirthDate: "1991-04-05" }));
     return { sportId, teamId, a, b };
   }
 
@@ -804,7 +847,7 @@ describe("playerIdentity", () => {
     expect(await get(t, "players", b)).toMatchObject({ birthYear: 1985 });
     expect((await get(t, "players", b))?.externalIds).toBeUndefined();
     expect((await get(t, "players", b))?.birthDate).toBeUndefined();
-    expect(await rowsOf(t)).toHaveLength(2);
+    expect(await rowsOf(t)).toHaveLength(1);
   });
 
   test("the birth date is filled where the player has none, never replaced (P17)", async () => {

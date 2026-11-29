@@ -290,6 +290,8 @@ export type NbTeamEra = {
   aliases?: ReadonlyArray<string>;
   yearsActive?: { from: number; to?: number };
   parentClubs?: ReadonlyArray<ParentEntry>;
+  /** The NB league the row is in: its name, and MLB's id for it when it has one. */
+  league?: { name: string; mlbamId?: number };
 };
 
 type DraftOf<K extends MlbSyncSuggestion["kind"]> = Omit<
@@ -308,6 +310,12 @@ export type TeamDetection =
       suggestions: TeamSuggestionDraft[];
       /** Parent-year gap-fill: the row's whole `parentClubs` afterwards. */
       parentFill?: { teamId: Id<"teams">; parentClubs: ParentEntry[] };
+      /**
+       * R1b: the era of this name ended before the season and no other era
+       * covers it, so it is the same team still playing: its `yearsActive`
+       * becomes open (`{ from }`, no `to`).
+       */
+      extend?: { teamId: Id<"teams">; yearsActive: { from: number } };
     }
   | {
       state: "renamed";
@@ -337,6 +345,35 @@ export function eraAnswersToName(era: NbTeamEra, input: MlbTeamInput): boolean {
   if (!joined) return true;
   // The API's own full name (a Spanish split reads differently joined).
   return !suggestionStillHolds({ ...base, mlbName: input.apiName }, asLive(era));
+}
+
+/** Is MLB's name for the team this NB row's own (primary) name, not merely one of its aliases? */
+function eraIsNamed(era: NbTeamEra, input: MlbTeamInput): boolean {
+  const own: LiveTeamForSuggestion = { nameNormalized: era.nameNormalized };
+  const base = { kind: "teamName" as const, targetId: era.id, season: input.season, updatedAt: 0 };
+  const joined = !suggestionStillHolds(
+    {
+      ...base,
+      mlbName: input.name,
+      ...(input.location ? { mlbLocation: input.location } : {}),
+    },
+    own,
+  );
+  return joined || !suggestionStillHolds({ ...base, mlbName: input.apiName }, own);
+}
+
+/**
+ * Is this NB era in the league MLB lists the team under? By the league's MLB id
+ * when both sides have one, else by the league's name (AL and NL fold into
+ * NB's one MLB league, which carries no MLB id of its own). An era with no
+ * league is in none.
+ */
+export function eraInLeague(era: NbTeamEra, input: MlbTeamInput): boolean {
+  if (!era.league) return false;
+  if (era.league.mlbamId !== undefined && input.leagueMlbamId !== undefined) {
+    return era.league.mlbamId === input.leagueMlbamId;
+  }
+  return input.leagueName !== undefined && normName(era.league.name) === normName(input.leagueName);
 }
 
 /** The era a rename is raised against: the open era with the latest start, else the latest to end. */
@@ -438,12 +475,28 @@ export function detectTeam(
   if (matching.length === 0) return renamedOn(currentEra(eras));
   // The season decides among the eras that answer to the name, a lone one
   // included: a stint is never written into an era that ended before it.
-  const covering = matching.filter((e) => eraCoversYear(e.yearsActive, input.season));
+  let covering = matching.filter((e) => eraCoversYear(e.yearsActive, input.season));
+  let extend: { teamId: Id<"teams">; yearsActive: { from: number } } | undefined;
   if (covering.length === 0 && matching.length === 1) {
     // The only era that answers ended before the season. Another era of the id
     // that covers it is the live row under an older name: the name changed.
     const live = eras.filter((e) => eraCoversYear(e.yearsActive, input.season));
     if (live.length > 0) return renamedOn(currentEra(live));
+    // No other era covers it: the same name, still playing (R1b). Its years
+    // open, and it is the era the night works with.
+    const only = matching[0];
+    const years = only.yearsActive;
+    if (eraIsNamed(only, input) && years && years.to !== undefined && years.to < input.season) {
+      covering = [only];
+      extend = { teamId: only.id, yearsActive: { from: years.from } };
+    }
+  }
+  // Several eras of one name answer for the season (the same name in two
+  // leagues): the league MLB lists the team in tells them apart (R1a). Exactly
+  // one in that league is the row; none or several stays a question.
+  if (covering.length > 1) {
+    const inLeague = covering.filter((e) => eraInLeague(e, input));
+    if (inLeague.length === 1) covering = inLeague;
   }
   if (covering.length !== 1) {
     return { state: "ambiguous", eraIds: matching.map((e) => e.id), rosterWaits: true };
@@ -456,5 +509,6 @@ export function detectTeam(
     rosterWaits: false,
     suggestions: parent.suggestion ? [parent.suggestion] : [],
     ...(parent.fill ? { parentFill: { teamId: era.id, parentClubs: parent.fill } } : {}),
+    ...(extend ? { extend } : {}),
   };
 }

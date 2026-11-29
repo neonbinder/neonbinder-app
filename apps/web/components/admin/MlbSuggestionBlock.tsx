@@ -311,6 +311,15 @@ function endsOldEra(years: MlbOurs["yearsActive"], season: number): boolean {
   return years !== undefined && years.to === undefined && years.from <= season - 1;
 }
 
+/**
+ * Will approving a new team name be refused for want of the old team's Active
+ * from year? Only known when the screen handed down what the team holds
+ * (`ours`): a team with no years stored, which the server refuses.
+ */
+function needsYears(ours: MlbOurs | undefined): boolean {
+  return ours !== undefined && ours.yearsActive === undefined;
+}
+
 /** The sentence the status line reads once a suggestion is settled. */
 function settledText(row: View, outcome: "approved" | "dismissed", choice?: string): string {
   const born = row.mlbBirthDate ? (formatBirthDate(row.mlbBirthDate) ?? row.mlbBirthDate) : "";
@@ -436,7 +445,11 @@ export type MlbOurs = {
   birthYear?: number;
   /** Teams: the stored parent clubs by year. */
   parentClubs?: ReadonlyArray<{ parentTeamId: Id<"teams">; fromYear: number; toYear?: number }>;
-  /** Teams: the stored years active, for what approving a new name does to the old era. */
+  /**
+   * Teams: the stored years active, for what approving a new name does to the
+   * old era. A team screen that passes `ours` and no years means the team has
+   * none, and approving a new name is refused until they are filled in.
+   */
   yearsActive?: { from: number; to?: number };
 };
 
@@ -527,6 +540,9 @@ export function MlbSuggestionBlock({
   const dismiss = useMutation(api.mlbSyncSuggestions.dismiss);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  // A new team an approval made: the status line offers to open it.
+  const [opened, setOpened] = useState<{ teamId: string; label: string } | null>(null);
+  const [searchParams] = useSearchParams();
   const [problem, setProblem] = useState<Problem | null>(null);
   const [choices, setChoices] = useState<Record<string, string>>({});
   const statusRef = useRef<HTMLParagraphElement>(null);
@@ -543,7 +559,7 @@ export function MlbSuggestionBlock({
 
   const settle = async (
     row: View,
-    run: () => Promise<{ status: string; playerId?: Id<"players"> }>,
+    run: () => Promise<{ status: string; playerId?: Id<"players">; teamId?: Id<"teams"> }>,
     outcome: "approved" | "dismissed",
     choice?: string,
   ) => {
@@ -555,6 +571,11 @@ export function MlbSuggestionBlock({
       const text =
         result.status === "stale" ? "Already settled." : settledText(row, outcome, choice);
       setNotice(text);
+      setOpened(
+        result.status === "approved" && result.teamId !== undefined && row.kind === "teamName"
+          ? { teamId: result.teamId, label: nameOf(row) }
+          : null,
+      );
       setSettledTick((n) => n + 1);
       // Another player's panel replaces this one (and this block with it), so
       // the result goes with the open: the screen shows it at the head of the
@@ -612,6 +633,19 @@ export function MlbSuggestionBlock({
           className="rounded-sm text-sm text-ink-2 focus-outline"
         >
           {notice}
+          {opened && (
+            <>
+              {" "}
+              <Link
+                to={`/admin/teams?team=${opened.teamId}${
+                  searchParams.get(REVIEW_PARAM) === "1" ? `&${REVIEW_PARAM}=1` : ""
+                }`}
+                className="underline underline-offset-2 focus-outline rounded-sm"
+              >
+                {`Open ${opened.label}`}
+              </Link>
+            </>
+          )}
         </p>
       )}
       {problem && (
@@ -689,13 +723,17 @@ function Suggestion({
               </>
             }
           />
-          <p className={line}>
-            Adds {nameOf(row)} as a new team from {row.season}
-            {endsOldEra(ours?.yearsActive, row.season)
-              ? `; ${teamFullName({ name: row.targetName, location: row.targetLocation })} ends in ${row.season - 1}`
-              : ""}
-            .
-          </p>
+          {needsYears(ours) ? (
+            <p className={line}>Fill in Active from to add the new name.</p>
+          ) : (
+            <p className={line}>
+              Adds {nameOf(row)} as a new team from {row.season}
+              {endsOldEra(ours?.yearsActive, row.season)
+                ? `; ${teamFullName({ name: row.targetName, location: row.targetLocation })} ends in ${row.season - 1}`
+                : ""}
+              .
+            </p>
+          )}
           <Actions
             approveLabel={`Add the new name from ${row.season}`}
             dismissLabel="Keep ours"

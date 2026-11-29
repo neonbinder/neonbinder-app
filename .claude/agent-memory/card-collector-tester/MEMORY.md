@@ -27,3 +27,4 @@
 - [Auto-commit reason lines](auto-commit-reason-lines.md) — skipped-dialog "why" sentence: count-free, before caveats, no "kept" collisions; is the evidence reachable after?
 - [Change picker and stand-in source](change-picker-and-stand-in-source-checks.md) — Change must show current pick; empty-sibling pick; 'base set' copy with no Base; tidy hold before Build
 - [Career-gap swap pill checks](career-gap-swap-pill-checks.md) — look-alike chips, two-team card collapse, year notation, pill order, title filler churn
+- [Exploratory pass driver quirks](exploratory-pass-driver-quirks.md) — resize lag, live lists shift, seeds that show nothing, making hand-made teams

@@ -360,12 +360,57 @@ function comparable(row: object): string {
 }
 
 /**
+ * The rows that ask about one MLB person (`playerIdentity` only), whatever
+ * their target. One person is one open question.
+ */
+async function identityRowsOf(
+  ctx: QueryCtx | MutationCtx,
+  mlbamId: number,
+): Promise<Array<Extract<SuggestionRow, { kind: "playerIdentity" }>>> {
+  const found = await ctx.db
+    .query("mlbSyncSuggestions")
+    .withIndex("by_kind_and_mlbam_id", (q) =>
+      q.eq("kind", "playerIdentity").eq("mlbamId", mlbamId),
+    )
+    .take(IDENTITY_ROWS_PER_TARGET);
+  return found.filter(
+    (r): r is Extract<SuggestionRow, { kind: "playerIdentity" }> =>
+      r.kind === "playerIdentity",
+  );
+}
+
+/**
+ * Of these MLB person ids, the ones with an OPEN identity question: a stored
+ * `playerIdentity` row that still holds against the live rows. The nightly
+ * leaves such a person alone (no create, no adopt, no stint, no birth-date
+ * fill) until an admin answers (NEO-677 R2). A row that no longer holds is not
+ * open: the sweep deletes it, and the person is read as usual.
+ */
+export async function openIdentityIds(
+  ctx: QueryCtx | MutationCtx,
+  mlbamIds: ReadonlyArray<number>,
+): Promise<Set<number>> {
+  const open = new Set<number>();
+  for (const mlbamId of new Set(mlbamIds)) {
+    for (const row of await identityRowsOf(ctx, mlbamId)) {
+      if (await holdsLive(ctx, row, await readTarget(ctx, row))) {
+        open.add(mlbamId);
+        break;
+      }
+    }
+  }
+  return open;
+}
+
+/**
  * Raise or refresh one suggestion. One row per (targetId, kind); a
- * `playerIdentity` row is one per (targetId, mlbamId), because one target can
- * hold several roster people in question. A draft that is not fit to store
- * (`isStorableSuggestion`) is refused as `"invalid"` and nothing is written.
- * A draft equal to the stored row writes nothing (`"unchanged"`), so a rerun
- * is a no-op.
+ * `playerIdentity` row is one per MLB person (`mlbamId`), wherever its target
+ * is: a new raise for a person replaces the row an earlier night raised (its
+ * target or reason may have moved), so one person never has two open rows. A
+ * replacement is `"updated"`, never a new raise. A draft that is not fit to
+ * store (`isStorableSuggestion`) is refused as `"invalid"` and nothing is
+ * written. A draft equal to the stored row writes nothing (`"unchanged"`), so
+ * a rerun is a no-op.
  */
 export async function upsertSuggestion(
   ctx: MutationCtx,
@@ -374,19 +419,25 @@ export async function upsertSuggestion(
   const full = { ...draft, updatedAt: Date.now() } as MlbSyncSuggestion;
   if (!isStorableSuggestion(full)) return "invalid";
 
-  const found = await ctx.db
-    .query("mlbSyncSuggestions")
-    .withIndex("by_target_and_kind", (q) =>
-      q.eq("targetId", draft.targetId).eq("kind", draft.kind),
-    )
-    .take(IDENTITY_ROWS_PER_TARGET);
-  const same =
+  const same: SuggestionRow[] =
     draft.kind === "playerIdentity"
-      ? found.filter((r) => r.kind === "playerIdentity" && r.mlbamId === draft.mlbamId)
-      : found;
-  const [keep, ...extras] = same;
-  // A row written around the key is residue: keep one, drop the rest.
-  for (const extra of extras) await ctx.db.delete(extra._id);
+      ? await identityRowsOf(ctx, draft.mlbamId)
+      : await ctx.db
+          .query("mlbSyncSuggestions")
+          .withIndex("by_target_and_kind", (q) =>
+            q.eq("targetId", draft.targetId).eq("kind", draft.kind),
+          )
+          .take(IDENTITY_ROWS_PER_TARGET);
+  // Prefer the row already on this target; any other is residue or an older
+  // question about the same person: keep one, drop the rest.
+  const at = Math.max(
+    0,
+    same.findIndex((r) => r.targetId === draft.targetId),
+  );
+  const keep = same[at];
+  for (const [i, extra] of same.entries()) {
+    if (i !== at) await ctx.db.delete(extra._id);
+  }
 
   if (!keep) {
     await ctx.db.insert("mlbSyncSuggestions", full);
@@ -593,7 +644,12 @@ const approveResultValidator = v.object({
   status: v.union(v.literal("approved"), v.literal("stale")),
   /** `playerIdentity` only: the player the MLB person now is. */
   playerId: v.optional(v.id("players")),
+  /** `teamName` only: the new era's team row, for the "Open {name}" link. */
+  teamId: v.optional(v.id("teams")),
 });
+
+/** What approving a team rename says when the old team has no Active from year. */
+export const TEAM_NAME_NEEDS_YEARS = "Fill in this team's Active from year first.";
 
 const dismissResultValidator = v.object({
   status: v.union(v.literal("dismissed"), v.literal("stale")),
@@ -629,9 +685,9 @@ export const approve = mutation({
     }
     switch (row.kind) {
       case "teamName": {
-        await approveTeamName(ctx, row, target as Doc<"teams">);
+        const teamId = await approveTeamName(ctx, row, target as Doc<"teams">);
         await ctx.db.delete(row._id);
-        return { status: "approved" as const };
+        return { status: "approved" as const, teamId };
       }
       case "teamParentClub": {
         await approveTeamParentClub(ctx, row, target as Doc<"teams">);
@@ -728,7 +784,13 @@ async function approveTeamName(
   ctx: MutationCtx,
   row: Extract<SuggestionRow, { kind: "teamName" }>,
   team: Doc<"teams">,
-): Promise<void> {
+): Promise<Id<"teams">> {
+  // The old era can only end the year before when it says when it began; with
+  // no Active from year the admin fills it in first (NEO-677 R3). Nothing is
+  // written before this check.
+  if (team.yearsActive === undefined) {
+    throw new ConvexError(TEAM_NAME_NEEDS_YEARS);
+  }
   const season = row.season;
   const sport = await sportNameOf(ctx, team.sportId);
   const league = team.leagueId ? await ctx.db.get(team.leagueId) : null;
@@ -761,12 +823,13 @@ async function approveTeamName(
 
   // End the old era the year before, when it is open and began earlier.
   const years = team.yearsActive;
-  if (years && years.to === undefined && years.from <= season - 1) {
+  if (years.to === undefined && years.from <= season - 1) {
     await ctx.db.patch(team._id, {
       yearsActive: { from: years.from, to: season - 1 },
       lastUpdated: Date.now(),
     });
   }
+  return result.id;
 }
 
 /** Add a name to a team's aliases through the team alias writer. */

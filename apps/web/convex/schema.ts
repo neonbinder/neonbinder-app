@@ -3394,7 +3394,10 @@ export default defineSchema({
     .index("by_target_and_kind", ["targetId", "kind"])
     // The count per kind for the admin screens' "N to review" and the
     // re-verify sweep's page-through of one kind at a time.
-    .index("by_kind", ["kind"]),
+    .index("by_kind", ["kind"])
+    // One open identity question per MLB person: the raise replaces an earlier
+    // night's row, and the roster pass leaves a person with an open row alone.
+    .index("by_kind_and_mlbam_id", ["kind", "mlbamId"]),
 
   /**
    * NEO-677 — one row per nightly pass (teams, rosters, people): where it last

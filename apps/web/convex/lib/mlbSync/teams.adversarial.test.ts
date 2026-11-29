@@ -221,3 +221,99 @@ describe("mapApiTeams: a new league's classes (P25)", () => {
     expect(out.leagues.find((l) => l.mlbamId === 900331)).not.toHaveProperty("minorLeagueClasses");
   });
 });
+
+describe("detectTeam: same name in two leagues, and a club whose years ended (round 6)", () => {
+  const S6 = 2026;
+  const input: MlbTeamInput = {
+    mlbamId: 900541,
+    sportId: 11,
+    season: S6,
+    active: true,
+    apiName: "Ironbridge Kestrels",
+    location: "Ironbridge",
+    name: "Kestrels",
+    splitHow: "prefix",
+    leagueName: "Fixture League Two",
+    leagueMlbamId: 900612,
+    yearsActive: { from: S6 },
+  };
+  const era = (
+    id: string,
+    years: { from: number; to?: number } | undefined,
+    league?: { name: string; mlbamId?: number },
+    over: Partial<NbTeamEra> = {},
+  ): NbTeamEra => ({
+    id: id as Id<"teams">,
+    name: "Kestrels",
+    location: "Ironbridge",
+    nameNormalized: "ironbridge kestrels",
+    ...(years ? { yearsActive: years } : {}),
+    ...(league ? { league } : {}),
+    ...over,
+  });
+
+  test("two rows of the name cover the season: the one in MLB's league is the present row (by the league's MLB id)", () => {
+    const det = detectTeam(
+      input,
+      [
+        era("one", { from: 1990 }, { name: "Fixture League One", mlbamId: 900611 }),
+        era("two", { from: 1990 }, { name: "Fixture League Two", mlbamId: 900612 }),
+      ],
+      new Map(),
+    );
+    expect(det).toMatchObject({ state: "present", eraId: "two" });
+  });
+
+  test("a league with no MLB id is told apart by its name", () => {
+    const det = detectTeam(
+      input,
+      [era("one", { from: 1990 }, { name: "Fixture League One" }), era("two", { from: 1990 }, { name: "Fixture League Two" })],
+      new Map(),
+    );
+    expect(det).toMatchObject({ state: "present", eraId: "two" });
+  });
+
+  test("none or both in MLB's league, or rows with no league: still ambiguous", () => {
+    const one = { name: "Fixture League One", mlbamId: 900611 };
+    expect(detectTeam(input, [era("a", { from: 1990 }, one), era("b", { from: 1990 }, one)], new Map()).state).toBe("ambiguous");
+    expect(detectTeam(input, [era("a", { from: 1990 }, one), era("b", { from: 1990 })], new Map()).state).toBe("ambiguous");
+    const two = { name: "Fixture League Two", mlbamId: 900612 };
+    expect(detectTeam(input, [era("a", { from: 1990 }, two), era("b", { from: 1990 }, two)], new Map()).state).toBe("ambiguous");
+  });
+
+  test("the same name, ended before the season, no other row covers it: present, its years open", () => {
+    const det = detectTeam(input, [era("old", { from: 1990, to: 2019 })], new Map());
+    expect(det).toMatchObject({
+      state: "present",
+      eraId: "old",
+      extend: { teamId: "old", yearsActive: { from: 1990 } },
+    });
+  });
+
+  test("a row that covers the season is not extended; another row covering it makes the ended one a rename", () => {
+    const covered = detectTeam(input, [era("live", { from: 1990 })], new Map());
+    expect(covered).toMatchObject({ state: "present", eraId: "live" });
+    expect(covered).not.toHaveProperty("extend");
+    const other = detectTeam(
+      input,
+      [era("old", { from: 1990, to: 2019 }), era("new", { from: 2020 }, undefined, { name: "Embers", nameNormalized: "ironbridge embers" })],
+      new Map(),
+    );
+    expect(other).toMatchObject({ state: "renamed", targetId: "new" });
+  });
+
+  test("a different name (even an alias answering to MLB's) is not extended", () => {
+    const named = detectTeam(
+      input,
+      [era("old", { from: 1990, to: 2019 }, undefined, { name: "Cinders", nameNormalized: "ironbridge cinders", aliases: ["Ironbridge Kestrels"] })],
+      new Map(),
+    );
+    expect(named).toMatchObject({ state: "ambiguous" });
+    const renamed = detectTeam(
+      input,
+      [era("old", { from: 1990, to: 2019 }, undefined, { name: "Cinders", nameNormalized: "ironbridge cinders" })],
+      new Map(),
+    );
+    expect(renamed).toMatchObject({ state: "renamed", targetId: "old" });
+  });
+});

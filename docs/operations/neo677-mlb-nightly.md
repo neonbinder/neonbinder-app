@@ -23,11 +23,32 @@ public MLB Stats API host, `statsapi.mlb.com`.
   NB has none; end an OPEN stint on a release (at the last season he was on that
   club's roster); fill a birth date NB has none of; and turn every difference
   into a suggestion in Team and Player Management.
+- **Club years and same-name clubs.** A club NB holds under MLB's id and MLB's
+  own name, whose years ended before this season while no other NB row of that
+  id covers it, is the same club still playing: its years are opened
+  (`teamsExtended`, no `to`) and its roster syncs that night. A different name
+  is still a `teamName` suggestion, and another row covering the season means
+  the older row is the old name (no extension). Two NB rows of one name in two
+  leagues are told apart by the league MLB lists the club in (by the league's
+  MLB id, else its name); exactly one in that league is the row, anything else
+  stays a question.
+- **Left alone until answered.** An MLB person with an open `playerIdentity`
+  question is not created, adopted, given a stint or given a birth date on any
+  later night; only approving or dismissing the question frees him. There is one
+  open question per MLB person (a new raise replaces the old row), so a rerun is
+  quiet.
 - **Does not:** delete or rename an NB row; overwrite a value NB already holds
   (a difference is a suggestion); create anyone from the people feed; write a
   stint for a club whose name MLB gives differently (its roster waits until an
   operator answers the rename); write a stint for a rehab assignment; schedule
   any enrichment from a create.
+- **Rehab.** A new stint is skipped when every transaction that sent the person
+  to that club this season is a rehab assignment. Roster status `RA` is a
+  reason to check, not a verdict: it skips only when the season holds no
+  non-rehab transaction into that club (an option, a recall). The first night
+  reads the season-wide index; later nights read the night's window and then
+  the person's own season-to-date transactions, from the earliest season start
+  of the sports synced.
 - **Two phases.** Every night first PLANS (reads, classifies, counts, writes
   nothing), then checks the **safety stop**, then APPLIES (same steps, writing).
   A dry run is the plan alone.
@@ -82,13 +103,17 @@ suggestion sweep). For each:
   `failed` (nothing in the pass succeeded, or the safety stop fired).
 - `lastRun.counts`: `fetched`, `created` (players + clubs + leagues), `updated`
   (stints added, extended or ended, birth dates and parent clubs filled, clubs
-  linked), `raised` (new suggestions), `cleared`, `failedFetches`.
+  linked or extended), `raised` (new suggestions), `cleared`, `failedFetches`.
 - `lastRun.error`: the safety-stop reason, and the first three failure messages
   in one line. No counters are in it.
 - `lastRun.detail`: `counts` (every counter of the pass by name:
-  `playersCreated`, `teamsCreated`, `leaguesCreated`, `stintsAdded`, `held`,
-  `rehabSkipped`, `teamsWaiting`, ...), `failures` (up to 25 failure messages,
-  each cut to 500 characters) and `dryRun`. This is where a dry run's players /
+  `playersCreated`, `teamsCreated`, `leaguesCreated`, `teamsExtended`,
+  `stintsAdded`, `held`, `rehabSkipped`, `teamsWaiting`, ...), `failures` (up to
+  25 failure messages, each cut to 500 characters), `dryRun`, and on a real
+  night `planCounts` (what the plan phase counted for the pass, beside `counts`,
+  what the apply did; they should agree, and a difference is worth reading). A
+  dry run's `counts` are the plan's. A new club's roster is counted in a plan
+  only when the plan's teams step would create or link that club. This is where a dry run's players /
   clubs / leagues split is read, because `lastRun.counts` folds them together.
   `held` counts people the night left alone: a roster name that is not usable,
   an id held outside baseball (asked about as a `playerIdentity` row with the

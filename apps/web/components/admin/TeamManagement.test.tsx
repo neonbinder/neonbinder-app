@@ -2593,8 +2593,10 @@ describe("NEO-677: MLB suggestions", () => {
     const group = screen.getByRole("group", { name: "MLB suggestion: new name" });
     expect(group.textContent).toContain("Ours: New York Yankees");
     expect(group.textContent).toContain("MLB from 2027: Brooklyn Yankees");
-    // The Yankees row has no years active, so approving leaves it as it is.
-    expect(group.textContent).toContain("Adds Brooklyn Yankees as a new team from 2027.");
+    // The Yankees row has no years active, so approving would be refused: the
+    // block says so up front instead of claiming the add.
+    expect(group.textContent).toContain("Fill in Active from to add the new name.");
+    expect(group.textContent).not.toContain("Adds Brooklyn Yankees");
     expect(group.textContent).not.toContain("ends in");
     expect(
       group.compareDocumentPosition(screen.getByLabelText("Location")) &

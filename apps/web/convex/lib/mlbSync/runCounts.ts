@@ -17,6 +17,7 @@ export const COUNT_KEYS = [
   "teamsCreated",
   "leaguesCreated",
   "teamsLinked",
+  "teamsExtended",
   "stintsAdded",
   "stintsExtended",
   "stintsEnded",
@@ -94,6 +95,7 @@ export function lastRunCounts(c: SyncCounts) {
     created: c.playersCreated + c.teamsCreated + c.leaguesCreated,
     updated:
       c.teamsLinked +
+      c.teamsExtended +
       c.stintsAdded +
       c.stintsExtended +
       c.stintsEnded +

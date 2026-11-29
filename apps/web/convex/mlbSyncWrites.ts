@@ -43,6 +43,8 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { loadLeagues, loadRosterPlayers, loadTeams } from "./bulkLoad";
+import { findTeamsByExactName } from "./lib/teamRow";
+import { erasOverlap } from "../lib/teams/team-era";
 import { isBirthDate } from "./lib/birthDate";
 import { minorLeagueClassesValidator } from "./lib/leagueClass";
 import {
@@ -64,12 +66,17 @@ import { lastRunCounts, type SyncCounts } from "./lib/mlbSync/runCounts";
 import { classifyStint, planRelease } from "./lib/mlbSync/stints";
 import {
   detectTeam,
+  eraInLeague,
   newLeagueInputs,
   type MlbTeamInput,
   type NbTeamEra,
   type SplitHow,
 } from "./lib/mlbSync/teams";
-import { clearSuggestion, upsertSuggestion } from "./mlbSyncSuggestions";
+import {
+  clearSuggestion,
+  openIdentityIds,
+  upsertSuggestion,
+} from "./mlbSyncSuggestions";
 import { MAX_PLAYER_NAME_LENGTH } from "../lib/players/name-limits";
 import { MIN_BIRTH_YEAR } from "../lib/players/career-years";
 import { sortTeamYears } from "../lib/players/team-tenure";
@@ -98,6 +105,11 @@ export const chunkResultValidator = v.object({
   consumed: v.number(),
   /** A roster plan only: the people it would create, so a later plan chunk does not count them twice. */
   createdIds: v.optional(v.array(v.number())),
+  /**
+   * A roster plan only: the people it would ask an operator about, so a later
+   * plan chunk leaves them alone as the apply does (their question is stored).
+   */
+  askedIds: v.optional(v.array(v.number())),
   /**
    * A roster plan only: the NB players its people would be newly linked to, so
    * the night can see one player two clubs' people both aim at (A2).
@@ -136,10 +148,11 @@ async function raise(
   ctx: MutationCtx,
   counts: Counter,
   draft: Parameters<typeof upsertSuggestion>[1],
-): Promise<void> {
+): Promise<Awaited<ReturnType<typeof upsertSuggestion>>> {
   const outcome = await upsertSuggestion(ctx, draft);
   if (outcome === "inserted") bump(counts, "suggestionsRaised");
   else if (outcome === "invalid") bump(counts, "held");
+  return outcome;
 }
 
 async function clear(
@@ -159,7 +172,10 @@ async function clear(
 // Team eras (read by MLB id, routed by season)
 // ---------------------------------------------------------------------------
 
-function asEra(t: Doc<"teams">): NbTeamEra {
+function asEra(
+  t: Doc<"teams">,
+  league?: { name: string; mlbamId?: number },
+): NbTeamEra {
   return {
     id: t._id,
     name: t.name,
@@ -168,7 +184,39 @@ function asEra(t: Doc<"teams">): NbTeamEra {
     ...(t.aliases !== undefined ? { aliases: t.aliases } : {}),
     ...(t.yearsActive !== undefined ? { yearsActive: t.yearsActive } : {}),
     ...(t.parentClubs !== undefined ? { parentClubs: t.parentClubs } : {}),
+    ...(league ? { league } : {}),
   };
+}
+
+/** The eras as detection reads them: each with its league's name and MLB id. */
+async function erasOf(
+  ctx: QueryCtx | MutationCtx,
+  rows: ReadonlyArray<Doc<"teams">>,
+): Promise<NbTeamEra[]> {
+  const leagues = new Map<Id<"leagues">, { name: string; mlbamId?: number } | null>();
+  const out: NbTeamEra[] = [];
+  for (const t of rows) {
+    let league: { name: string; mlbamId?: number } | undefined;
+    if (t.leagueId !== undefined) {
+      if (!leagues.has(t.leagueId)) {
+        const row = await ctx.db.get(t.leagueId);
+        leagues.set(
+          t.leagueId,
+          row
+            ? {
+                name: row.name,
+                ...(row.externalIds?.mlbamId !== undefined
+                  ? { mlbamId: row.externalIds.mlbamId }
+                  : {}),
+              }
+            : null,
+        );
+      }
+      league = leagues.get(t.leagueId) ?? undefined;
+    }
+    out.push(asEra(t, league));
+  }
+  return out;
 }
 
 /** Every NB era row of this sport that holds this MLB club id. */
@@ -247,6 +295,8 @@ export const detectTeams = internalQuery({
         v.literal("ambiguous"),
       ),
       eraId: v.optional(v.id("teams")),
+      /** A present club whose years the apply phase opens first (R1b); a plan may run its roster, an apply waits for the write. */
+      extending: v.optional(v.literal(true)),
     }),
   ),
   handler: async (ctx, args) => {
@@ -255,17 +305,22 @@ export const detectTeams = internalQuery({
       mlbamId: number;
       state: "new" | "present" | "renamed" | "ambiguous";
       eraId?: Id<"teams">;
+      extending?: true;
     }> = [];
     for (const raw of args.teams) {
       const input = asTeamInput(raw);
-      const eras = (await teamRowsByMlbId(ctx, sportId, input.mlbamId)).map(
-        asEra,
+      const eras = await erasOf(
+        ctx,
+        await teamRowsByMlbId(ctx, sportId, input.mlbamId),
       );
       const det = detectTeam(input, eras, new Map());
       out.push({
         mlbamId: input.mlbamId,
         state: det.state,
         ...(det.state === "present" ? { eraId: det.eraId } : {}),
+        ...(det.state === "present" && det.extend
+          ? { extending: true as const }
+          : {}),
       });
     }
     return out;
@@ -356,12 +411,41 @@ export const applyLeagues = internalMutation({
 // Teams
 // ---------------------------------------------------------------------------
 
+/**
+ * R1a: when the NB rows that answer to this club's name in this season are
+ * several (the same name in two leagues), the one in the league MLB lists the
+ * club under; undefined when the name does not tie, or the league does not
+ * pick exactly one.
+ */
+async function sameNameInLeague(
+  ctx: QueryCtx | MutationCtx,
+  sportId: Id<"selectorOptions">,
+  input: MlbTeamInput,
+): Promise<Id<"teams"> | undefined> {
+  const named = await findTeamsByExactName(
+    ctx,
+    sportId,
+    teamFullName({ name: input.name, location: input.location }),
+  );
+  const answering = named.filter((t) =>
+    erasOverlap(t.yearsActive, input.yearsActive),
+  );
+  if (answering.length < 2) return undefined;
+  const inLeague = (await erasOf(ctx, answering)).filter((e) =>
+    eraInLeague(e, input),
+  );
+  return inLeague.length === 1 ? inLeague[0].id : undefined;
+}
+
 export const applyTeams = internalMutation({
   args: { plan: v.boolean(), teams: v.array(teamInputValidator) },
   returns: chunkResultValidator,
   handler: async (ctx, args) =>
     planOrApply(args.plan, async (write) => {
       const counts: Counter = {};
+      // A plan only: the clubs it would create or link, so the roster pass can
+      // count a new club's roster only when the apply phase will have one.
+      const madeIds: number[] = [];
       const sportId = await baseballSportId(ctx);
       const parentErasByMlbId = await parentErasFor(
         ctx,
@@ -372,8 +456,9 @@ export const applyTeams = internalMutation({
       );
       for (const raw of args.teams) {
         const input = asTeamInput(raw);
-        const eras = (await teamRowsByMlbId(ctx, sportId, input.mlbamId)).map(
-          asEra,
+        const eras = await erasOf(
+          ctx,
+          await teamRowsByMlbId(ctx, sportId, input.mlbamId),
         );
         const det = detectTeam(input, eras, parentErasByMlbId);
         if (det.state === "new") {
@@ -395,6 +480,10 @@ export const applyTeams = internalMutation({
                   parentErasByMlbId,
                   input.season,
                 ).entries;
+          // R1a: the same name in two leagues is told apart by the league MLB
+          // lists the team in. Exactly one of them is the row; the loader
+          // adopts it as it does any row it is told is the one.
+          const sameName = await sameNameInLeague(ctx, sportId, input);
           const res = await loadTeams(
             ctx,
             {
@@ -409,6 +498,7 @@ export const applyTeams = internalMutation({
                   yearsActive: { from: input.season },
                   mlbamId: input.mlbamId,
                   ...(parentClubs.length > 0 ? { parentClubs } : {}),
+                  ...(sameName ? { decision: { adopt: sameName } } : {}),
                 },
               ],
             },
@@ -417,8 +507,10 @@ export const applyTeams = internalMutation({
           const r = res.results[0];
           if (r?.status === "created" || r?.status === "would-create") {
             bump(counts, "teamsCreated");
+            madeIds.push(input.mlbamId);
           } else if (r?.status === "adopted" || r?.status === "would-adopt") {
             bump(counts, "teamsLinked");
+            madeIds.push(input.mlbamId);
           } else {
             bump(counts, "held");
           }
@@ -434,6 +526,16 @@ export const applyTeams = internalMutation({
             await clear(ctx, counts, det.eraId, "teamParentClub");
           }
           for (const era of eras) await clear(ctx, counts, era.id, "teamName");
+          // R1b: the same team, still playing: its years open before its roster.
+          if (det.extend) {
+            bump(counts, "teamsExtended");
+            if (write) {
+              await ctx.db.patch(det.extend.teamId, {
+                yearsActive: det.extend.yearsActive,
+                lastUpdated: Date.now(),
+              });
+            }
+          }
           if (det.parentFill) {
             bump(counts, "parentClubsFilled");
             if (write) {
@@ -450,7 +552,11 @@ export const applyTeams = internalMutation({
           bump(counts, "teamsWaiting");
         }
       }
-      return { counts, consumed: args.teams.length };
+      return {
+        counts,
+        consumed: args.teams.length,
+        ...(args.plan ? { createdIds: madeIds } : {}),
+      };
     }),
 });
 
@@ -549,6 +655,18 @@ export const applyRoster = internalMutation({
      */
     plannedIds: v.optional(v.array(v.number())),
     /**
+     * A plan only: people an earlier plan chunk would have linked to an
+     * existing player (adopted). Nothing persists between plan chunks, so
+     * without this a man on two rosters would fill his birth date twice; in
+     * the apply he is found by his MLB id after the first club.
+     */
+    plannedAdoptedIds: v.optional(v.array(v.number())),
+    /**
+     * A plan only: people an earlier plan chunk raised an identity question
+     * for. In the apply that question is stored and leaves the person alone.
+     */
+    plannedAskedIds: v.optional(v.array(v.number())),
+    /**
      * An apply only: NB players the plan found targeted by two or more people
      * across the whole night. Each chunk sees one club's roster, so without
      * this the first club's person is adopted and the second finds the player
@@ -591,10 +709,35 @@ export const applyRoster = internalMutation({
         planned?: boolean;
         /** A rehab appearance of a man NB holds no row for: not created (P23), never sent. */
         rehabNoHolder?: boolean;
+        /** An identity question about this person is open: nothing is done with him (R2). */
+        leftAlone?: boolean;
       };
       const alreadyPlanned = new Set(args.plan ? (args.plannedIds ?? []) : []);
+      const alreadyAdopted = new Set(args.plan ? (args.plannedAdoptedIds ?? []) : []);
+      // R2: an MLB person an admin has not yet answered about is left alone on
+      // every later night: not created, not adopted, no stint, no birth date.
+      const askedOpen = await openIdentityIds(
+        ctx,
+        args.rows.map((r) => r.personId),
+      );
+      if (args.plan) for (const id of args.plannedAskedIds ?? []) askedOpen.add(id);
       const plans: Row[] = [];
       for (const [index, row] of args.rows.entries()) {
+        if (askedOpen.has(row.personId)) {
+          plans.push({
+            index,
+            row,
+            holder: null,
+            leftAlone: true,
+            wire: {
+              key: String(row.personId),
+              name: row.fullName,
+              mlbamId: row.personId,
+              stints: [],
+            },
+          });
+          continue;
+        }
         const holders = await ctx.db
           .query("players")
           .withIndex("by_mlbam_id", (q) =>
@@ -654,8 +797,11 @@ export const applyRoster = internalMutation({
       // 2. Who is each person? The loader's own preview, then the link rule.
       let consumed = plans.length;
       const createdIds: number[] = [];
+      const askedIds: number[] = [];
       const planTargets: NonNullable<ChunkResult["targets"]> = [];
-      const toLoad = plans.filter((p) => !p.planned && !p.rehabNoHolder);
+      const toLoad = plans.filter(
+        (p) => !p.planned && !p.rehabNoHolder && !p.leftAlone,
+      );
       if (toLoad.length > 0) {
         const preview = await loadRosterPlayers(
           ctx,
@@ -696,7 +842,9 @@ export const applyRoster = internalMutation({
         );
         const facts = await identityFacts(ctx, link, incoming, sportId);
         for (const draft of identityDrafts(link, incoming, season, facts)) {
-          await raise(ctx, counts, draft);
+          const outcome = await raise(ctx, counts, draft);
+          if (draft.kind === "playerIdentity" && outcome !== "invalid")
+            askedIds.push(draft.mlbamId);
         }
 
         const adoptBy = new Map(link.send.map((s) => [s.key, s] as const));
@@ -734,7 +882,12 @@ export const applyRoster = internalMutation({
             } else if (r.status === "ambiguous" || r.status === "held") {
               bump(counts, "held");
             }
-            if (r.filled?.includes("birthDate"))
+            // A man an earlier plan chunk adopted is found by his MLB id in the
+            // apply after his first club: his birth date is filled once.
+            if (
+              r.filled?.includes("birthDate") &&
+              !alreadyAdopted.has(Number(r.key))
+            )
               bump(counts, "birthDatesFilled");
           }
           bump(counts, "stintsAdded", written.summary.stintsAdded);
@@ -795,7 +948,7 @@ export const applyRoster = internalMutation({
       return {
         counts,
         consumed,
-        ...(args.plan ? { createdIds, targets: planTargets } : {}),
+        ...(args.plan ? { createdIds, askedIds, targets: planTargets } : {}),
       };
     }),
 });
@@ -820,6 +973,11 @@ export const applyPeople = internalMutation({
   handler: async (ctx, args) =>
     planOrApply(args.plan, async (write) => {
       const counts: Counter = {};
+      // R2: a person an admin has not yet answered about gets no birth date.
+      const askedOpen = await openIdentityIds(
+        ctx,
+        args.people.map((p) => p.id),
+      );
       for (const person of args.people) {
         const holders = await ctx.db
           .query("players")
@@ -847,6 +1005,7 @@ export const applyPeople = internalMutation({
           args.season,
         );
         if (decided.birth.kind === "fill") {
+          if (askedOpen.has(person.id)) continue;
           bump(counts, "birthDatesFilled");
           if (write) {
             await ctx.db.patch(live._id, {
@@ -984,6 +1143,7 @@ export const finishRun = internalMutation({
             teamsCreated: 0,
             leaguesCreated: 0,
             teamsLinked: 0,
+            teamsExtended: 0,
             stintsAdded: 0,
             stintsExtended: 0,
             stintsEnded: 0,
