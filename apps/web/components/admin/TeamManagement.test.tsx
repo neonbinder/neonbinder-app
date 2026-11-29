@@ -84,7 +84,6 @@ vi.mock("../../convex/_generated/api", () => ({
     // NEO-677: what MLB's nightly sync asks, read by the toggle, the row
     // glyphs, the review list and the panel's block.
     mlbSyncSuggestions: {
-      countPending: "mlbSyncSuggestions.countPending",
       pendingTargets: "mlbSyncSuggestions.pendingTargets",
       listPending: "mlbSyncSuggestions.listPending",
       forTarget: "mlbSyncSuggestions.forTarget",
@@ -95,10 +94,14 @@ vi.mock("../../convex/_generated/api", () => ({
 }));
 
 /** NEO-677 — what the MLB suggestion reads answer; the writes are spies. */
-let mlbCount: { count: number; capped: boolean } | undefined;
 let mlbTargets: { targetIds: string[]; capped: boolean } | undefined;
 let mlbList: { rows: unknown[]; capped: boolean } | undefined;
 let mlbForTarget: Record<string, unknown[]> = {};
+/** `n` pending teams, each once: what the toggle and the counter count. */
+const pendingTargetsOf = (n: number) => ({
+  targetIds: Array.from({ length: n }, (_, i) => `t-pending-${i}`),
+  capped: false,
+});
 const mockMlbApprove = vi.fn();
 const mockMlbDismiss = vi.fn();
 
@@ -355,7 +358,6 @@ vi.mock("convex/react", () => ({
     if (ref === "selectorOptions.getSelectorOptions") return SPORTS;
     if (ref === "leagues.nearMatches") return nearMatches;
     if (ref === "teams.aliasesInUse") return sharedAliases;
-    if (ref === "mlbSyncSuggestions.countPending") return mlbCount;
     if (ref === "mlbSyncSuggestions.pendingTargets") return mlbTargets;
     if (ref === "mlbSyncSuggestions.listPending") return mlbList;
     if (ref === "mlbSyncSuggestions.forTarget") {
@@ -430,7 +432,6 @@ const optionLabels = (id: string) =>
 
 beforeEach(() => {
   nearMatches = undefined;
-  mlbCount = { count: 0, capped: false };
   mlbTargets = { targetIds: [], capped: false };
   mlbList = { rows: [], capped: false };
   mlbForTarget = {};
@@ -2473,6 +2474,8 @@ describe("NEO-677: Parent club by year", () => {
       name: "2019–2026 · New York Yankees",
     });
     expect(link.getAttribute("href")).toBe("/admin/teams?team=t-yankees");
+    // The chip is outlined, so it reads as a link on the panel behind it.
+    expect(link.className).toContain("border-control");
     // Livery: the navy fails on the dark chip, so the white secondary is used.
     expect((link as HTMLElement).style.color).toBe("#ffffff");
     expect(parentLabelCalls.at(-1)).toEqual({
@@ -2517,7 +2520,7 @@ describe("NEO-677: MLB suggestions", () => {
   });
 
   it("swaps the list for the pending teams and back", () => {
-    mlbCount = { count: 1, capped: false };
+    mlbTargets = pendingTargetsOf(1);
     mlbList = { rows: [RENAME], capped: false };
     renderAt("/admin/teams");
     const toggle = screen.getByRole("button", { name: "Needs review (1)" });
@@ -2545,12 +2548,12 @@ describe("NEO-677: MLB suggestions", () => {
   });
 
   it("announces the way back when the count reaching zero ends review", () => {
-    mlbCount = { count: 1, capped: false };
+    mlbTargets = pendingTargetsOf(1);
     mlbList = { rows: [RENAME], capped: false };
     const view = renderAt("/admin/teams");
     fireEvent.click(screen.getByRole("button", { name: "Needs review (1)" }));
     expect(srStatus().textContent).toBe("1 to review");
-    mlbCount = { count: 0, capped: false };
+    mlbTargets = pendingTargetsOf(0);
     view.rerender(
       <MemoryRouter initialEntries={["/admin/teams"]}>
         <TeamManagement />
@@ -2562,13 +2565,13 @@ describe("NEO-677: MLB suggestions", () => {
   });
 
   it("parks focus on the League select when the toggle goes away under focus", () => {
-    mlbCount = { count: 1, capped: false };
+    mlbTargets = pendingTargetsOf(1);
     mlbList = { rows: [RENAME], capped: false };
     const view = renderAt("/admin/teams");
     const toggle = screen.getByRole("button", { name: "Needs review (1)" });
     fireEvent.click(toggle);
     act(() => toggle.focus());
-    mlbCount = { count: 0, capped: false };
+    mlbTargets = pendingTargetsOf(0);
     view.rerender(
       <MemoryRouter initialEntries={["/admin/teams"]}>
         <TeamManagement />
@@ -2580,19 +2583,62 @@ describe("NEO-677: MLB suggestions", () => {
   });
 
   it("opens the team from the review list with the block above its fields", () => {
-    mlbCount = { count: 1, capped: false };
+    mlbTargets = pendingTargetsOf(1);
     mlbList = { rows: [RENAME], capped: false };
     mlbForTarget = { "t-yankees": [RENAME] };
     renderAt("/admin/teams");
     fireEvent.click(screen.getByRole("button", { name: "Needs review (1)" }));
     fireEvent.click(screen.getByRole("button", { name: "New York Yankees" }));
-    expect(screen.getByTestId("search").textContent).toBe("?team=t-yankees");
+    expect(screen.getByTestId("search").textContent).toBe("?team=t-yankees&review=1");
     const group = screen.getByRole("group", { name: "MLB suggestion: new name" });
-    expect(group.textContent).toContain("MLB calls this team Brooklyn Yankees from 2027.");
+    expect(group.textContent).toContain("Ours: New York Yankees");
+    expect(group.textContent).toContain("MLB from 2027: Brooklyn Yankees");
+    // The Yankees row has no years active, so approving leaves it as it is.
+    expect(group.textContent).toContain("Adds Brooklyn Yankees as a new team from 2027.");
+    expect(group.textContent).not.toContain("ends in");
     expect(
       group.compareDocumentPosition(screen.getByLabelText("Location")) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
+  });
+
+  it("says the old era ends in the year before when approving would end it", async () => {
+    mlbForTarget = {
+      "t-mariners": [
+        {
+          ...RENAME,
+          _id: "s-mariners",
+          targetId: "t-mariners",
+          targetName: "Mariners",
+          targetLocation: "Seattle",
+          mlbLocation: "Seattle",
+          mlbName: "Rainiers",
+        },
+      ],
+    };
+    renderAt("/admin/teams?team=t-mariners");
+    const group = await screen.findByRole("group", { name: "MLB suggestion: new name" });
+    // The Mariners began in 1977 and have no end.
+    expect(group.textContent).toContain(
+      "Adds Seattle Rainiers as a new team from 2027; Seattle Mariners ends in 2026.",
+    );
+  });
+
+  it("keeps review mode in the URL beside ?team= and ?league=", () => {
+    mlbTargets = pendingTargetsOf(1);
+    mlbList = { rows: [RENAME], capped: false };
+    const view = renderAt("/admin/teams?league=l-mlb");
+    fireEvent.click(screen.getByRole("button", { name: "Needs review (1)" }));
+    expect(screen.getByTestId("search").textContent).toBe("?league=l-mlb&review=1");
+    // Changing the league keeps it.
+    fireEvent.change(select("league-filter") as HTMLSelectElement, { target: { value: "none" } });
+    expect(screen.getByTestId("search").textContent).toBe("?league=none&review=1");
+    view.unmount();
+    // A refresh on a pasted link opens in review mode.
+    renderAt("/admin/teams?review=1");
+    expect(
+      screen.getByRole("button", { name: "Needs review (1)" }).getAttribute("aria-pressed"),
+    ).toBe("true");
   });
 
   it("approving writes through the mutation and says so", async () => {

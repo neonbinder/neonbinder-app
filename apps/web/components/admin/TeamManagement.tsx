@@ -30,6 +30,7 @@ import {
   MlbReviewList,
   MlbReviewToggle,
   MlbSuggestionBlock,
+  REVIEW_PARAM,
   useMlbReview,
 } from "./MlbSuggestionBlock";
 import { useTheme } from "@/src/theme/ThemeProvider";
@@ -280,7 +281,7 @@ function ParentClubs({
                 to={`/admin/teams?team=${label._id}`}
                 title={`Open ${name} in Team Management`}
                 style={color ? { color } : undefined}
-                className="inline-flex min-h-6 items-center rounded-md bg-field px-2.5 py-1 text-sm text-ink-2 underline underline-offset-2 transition-shadow wrap-anywhere hover:ring-1 hover:ring-control focus-outline"
+                className="inline-flex min-h-6 items-center rounded-md border border-control bg-field px-2.5 py-1 text-sm text-ink-2 underline underline-offset-2 transition-shadow wrap-anywhere hover:ring-1 hover:ring-control focus-outline"
               >
                 {years} · {name}
               </Link>
@@ -871,7 +872,10 @@ function TeamDetail({
 
       {/* NEO-677 — what MLB says that this team does not, above the fields it
           would change. */}
-      <MlbSuggestionBlock targetId={team._id} />
+      <MlbSuggestionBlock
+        targetId={team._id}
+        ours={{ parentClubs: team.parentClubs, yearsActive: team.yearsActive }}
+      />
 
       {(team.colorCandidates?.length ?? 0) > 0 && (
         <div className="rounded-md border border-neon-orange/40 bg-neon-orange/5 p-3 shadow-offset space-y-2">
@@ -1651,6 +1655,9 @@ export default function TeamManagement() {
     const next: Record<string, string> = {};
     if (team) next.team = team;
     if (league !== ALL_LEAGUES) next.league = league;
+    // "Needs review" rides in the URL beside them: writing the others must not
+    // drop it, or a click in review mode would leave it on refresh.
+    if (searchParams.get(REVIEW_PARAM) === "1") next[REVIEW_PARAM] = "1";
     setSearchParams(next, { replace: true });
   };
 

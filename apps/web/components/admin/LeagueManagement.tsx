@@ -662,7 +662,7 @@ function LeagueDetail({
                   .map((entry) => (
                     <li
                       key={`${entry.class}-${entry.fromYear}`}
-                      className="rounded-full border border-rule-strong bg-field px-2.5 py-0.5 text-sm text-ink-2"
+                      className="rounded-full bg-chip px-2.5 py-0.5 text-sm text-ink-2"
                     >
                       {entry.fromYear}–{entry.toYear ?? "present"} ·{" "}
                       {MINOR_LEAGUE_CLASS_LABELS[entry.class]}

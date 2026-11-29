@@ -1486,6 +1486,11 @@ describe("NEO-677: a minor league's class by year", () => {
       "1903–1945 · AA",
       "1946–present · AAA",
     ]);
+    // Neutral chips, the same as every other tag on the screen: no border.
+    for (const li of within(list).getAllByRole("listitem")) {
+      expect(li.className).toContain("bg-chip");
+      expect(li.className).not.toContain("border");
+    }
   });
 
   it("shows nothing for a minor league with no classes", () => {

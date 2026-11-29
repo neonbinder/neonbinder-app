@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import type { RefObject } from "react";
-import { Link } from "react-router";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import type { ReactNode, RefObject } from "react";
+import { Link, useSearchParams } from "react-router";
 import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "@/convex/_generated/api";
@@ -57,18 +57,52 @@ const isActionable = (row: View): boolean =>
 // The screen's read
 // ---------------------------------------------------------------------------
 
+/** The URL param that holds "Needs review" on, beside `?player=` / `?team=`. */
+export const REVIEW_PARAM = "review";
+
 /**
  * The count, the badged targets and (while "Needs review" is on) the list.
  *
- * `on` falls back to off the moment the count reaches zero: the toggle hides
- * at zero, and a list the operator cannot leave would be a trap. Adjusted
- * during render, the pattern the screens' param followers use.
+ * The count is the number of targets (players or teams) with at least one
+ * pending suggestion, the same thing the list's counter says, never the number
+ * of suggestions.
+ *
+ * `on` lives in the URL (`?review=1`), so Back, refresh and a pasted link keep
+ * review mode. It is written with `replace`: it is an in-view tweak, like the
+ * league filter beside it. `on` reads false the moment the count reaches zero
+ * (the toggle hides at zero, and a list the operator cannot leave would be a
+ * trap) and the stale param is dropped.
  */
 export function useMlbReview(screen: Screen) {
-  const [on, setOn] = useState(false);
-  const count = useQuery(api.mlbSyncSuggestions.countPending, { screen });
+  const [searchParams, setSearchParams] = useSearchParams();
+  const wanted = searchParams.get(REVIEW_PARAM) === "1";
   const targets = useQuery(api.mlbSyncSuggestions.pendingTargets, { screen });
-  if (on && count !== undefined && count.count === 0) setOn(false);
+  const count = useMemo(
+    () =>
+      targets === undefined
+        ? undefined
+        : { count: new Set<string>(targets.targetIds as string[]).size, capped: targets.capped },
+    [targets],
+  );
+  const empty = count !== undefined && count.count === 0;
+  const on = wanted && !empty;
+  const setOn = useCallback(
+    (next: boolean) => {
+      setSearchParams(
+        (prev) => {
+          const out = new URLSearchParams(prev);
+          if (next) out.set(REVIEW_PARAM, "1");
+          else out.delete(REVIEW_PARAM);
+          return out;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+  useEffect(() => {
+    if (wanted && empty) setOn(false);
+  }, [wanted, empty, setOn]);
   const list = useQuery(
     api.mlbSyncSuggestions.listPending,
     on ? { screen } : "skip",
@@ -130,7 +164,7 @@ export function MlbReviewToggle({
           variant="secondary"
           outline={!pressed}
           aria-pressed={pressed}
-          className="w-full"
+          className="w-full px-2 whitespace-nowrap"
           onClick={onToggle}
         >
           {`Needs review (${count.count.toLocaleString("en-US")}${count.capped ? "+" : ""})`}
@@ -222,15 +256,15 @@ export function MlbReviewList({
                     : "border-transparent text-ink-2 hover:bg-list-hover"
                 }`}
               >
-                <span className="w-full truncate" title={fullName}>
+                <span className="w-full wrap-anywhere">
                   {variant === "team" ? head.targetName : fullName}
                 </span>
                 <span
                   id={describedBy}
-                  className="flex w-full items-baseline gap-x-2 text-xs text-ink-3"
+                  className="flex w-full flex-wrap items-baseline gap-x-2 text-xs text-ink-3"
                 >
                   {variant === "team" && head.targetLocation && (
-                    <span className="min-w-0 truncate">{head.targetLocation}</span>
+                    <span className="min-w-0 wrap-anywhere">{head.targetLocation}</span>
                   )}
                   <span
                     className={`shrink-0 ${
@@ -266,6 +300,15 @@ type Problem = { text: string; takenBy?: string };
 
 function nameOf(row: View): string {
   return teamFullName({ name: row.mlbName ?? "", location: row.mlbLocation }).trim();
+}
+
+/**
+ * Does approving a new team name close the old era? The approve ends it the
+ * year before only when it is open and began earlier (`approveTeamName`), so the
+ * line claims it on exactly that condition.
+ */
+function endsOldEra(years: MlbOurs["yearsActive"], season: number): boolean {
+  return years !== undefined && years.to === undefined && years.from <= season - 1;
 }
 
 /** The sentence the status line reads once a suggestion is settled. */
@@ -305,7 +348,7 @@ function Chip({
   const color = teamTextColor(team.colors, surfaceHex(CHIP_SURFACE, mode));
   return (
     <span
-      className="rounded-md bg-field px-2 py-0.5 text-ink-2"
+      className="rounded-md bg-field px-2 py-0.5 text-ink-2 box-decoration-clone"
       style={color ? { color } : undefined}
     >
       {teamFullName(team)}
@@ -382,6 +425,85 @@ function Actions({
 }
 
 /**
+ * What the open panel already holds, for the "Ours" lines. The view rows carry
+ * the target's name and place only, so the screen hands the rest down. Absent
+ * means the caller has nothing to show, and the line is left out.
+ */
+export type MlbOurs = {
+  /** Players: the stored birth date (`YYYY-MM-DD`), none when unset. */
+  birthDate?: string;
+  /** Players: the stored birth year, shown on the "this player" option. */
+  birthYear?: number;
+  /** Teams: the stored parent clubs by year. */
+  parentClubs?: ReadonlyArray<{ parentTeamId: Id<"teams">; fromYear: number; toYear?: number }>;
+  /** Teams: the stored years active, for what approving a new name does to the old era. */
+  yearsActive?: { from: number; to?: number };
+};
+
+/**
+ * Is a birth-date question with an MLB date open on this player? The panel
+ * hands the birth-year note to the block when it is, so the note sits under the
+ * question it belongs beside. Same query and args as the block's own read.
+ */
+export function useMlbBirthDateOpen(targetId: TargetId): boolean {
+  const found = useQuery(api.mlbSyncSuggestions.forTarget, { targetId });
+  return (found ?? []).some((r) => r.kind === "playerBirthDate" && isActionable(r));
+}
+
+/** "Ours" and "MLB" on two lines, so every difference reads the same way. */
+function Compare({ ours, mlb }: { ours?: ReactNode; mlb: ReactNode }) {
+  return (
+    <div className="space-y-0.5">
+      {ours !== undefined && <p className="text-sm text-ink-2">{ours}</p>}
+      <p className="text-sm text-ink-2">{mlb}</p>
+    </div>
+  );
+}
+
+/** A "Ours:" / "MLB:" label that stays part of the line's text. */
+function Label({ children }: { children: ReactNode }) {
+  return <span className="font-medium text-ink">{children}</span>;
+}
+
+/** Our parent club(s) covering the season, named, or "none". */
+function OurParentClub({
+  parentClubs,
+  season,
+}: {
+  parentClubs: MlbOurs["parentClubs"];
+  season: number;
+}) {
+  const covering = useMemo(
+    () =>
+      (parentClubs ?? []).filter(
+        (e) => e.fromYear <= season && (e.toYear === undefined || e.toYear >= season),
+      ),
+    [parentClubs, season],
+  );
+  const ids = useMemo(() => [...new Set(covering.map((e) => e.parentTeamId))], [covering]);
+  const labels = useQuery(
+    api.teams.parentClubLabels,
+    ids.length > 0 ? { ids } : "skip",
+  );
+  if (covering.length === 0) return <>none</>;
+  if (labels === undefined) return <>…</>;
+  const byId = new Map(labels.map((l) => [l._id as string, l]));
+  return (
+    <>
+      {ids.map((id, i) => {
+        const label = byId.get(id);
+        return (
+          <Fragment key={id}>
+            {i > 0 && ", "}
+            {label ? <Chip team={label} /> : "a team no longer on file"}
+          </Fragment>
+        );
+      })}
+    </>
+  );
+}
+
+/**
  * Everything MLB is asking about one team or player, at the top of its panel.
  * Renders nothing when there is nothing to ask.
  *
@@ -391,9 +513,14 @@ function Actions({
 export function MlbSuggestionBlock({
   targetId,
   onOpenPlayer,
+  ours,
+  birthDateNote,
 }: {
   targetId: TargetId;
   onOpenPlayer?: (id: Id<"players">, notice?: string) => void;
+  ours?: MlbOurs;
+  /** The panel's birth-year note, rendered under an open birth-date question. */
+  birthDateNote?: ReactNode;
 }) {
   const found = useQuery(api.mlbSyncSuggestions.forTarget, { targetId });
   const approve = useMutation(api.mlbSyncSuggestions.approve);
@@ -504,15 +631,18 @@ export function MlbSuggestionBlock({
         </p>
       )}
       {rows.map((row) => (
-        <Suggestion
-          key={row._id}
-          row={row}
-          busy={busy}
-          choice={choices[row._id]}
-          onChoice={(value) => setChoices((c) => ({ ...c, [row._id]: value }))}
-          onApprove={() => void doApprove(row)}
-          onDismiss={() => void doDismiss(row)}
-        />
+        <Fragment key={row._id}>
+          <Suggestion
+            row={row}
+            ours={ours}
+            busy={busy}
+            choice={choices[row._id]}
+            onChoice={(value) => setChoices((c) => ({ ...c, [row._id]: value }))}
+            onApprove={() => void doApprove(row)}
+            onDismiss={() => void doDismiss(row)}
+          />
+          {row.kind === "playerBirthDate" && birthDateNote}
+        </Fragment>
       ))}
     </div>
   );
@@ -520,6 +650,7 @@ export function MlbSuggestionBlock({
 
 function Suggestion({
   row,
+  ours,
   busy,
   choice,
   onChoice,
@@ -527,6 +658,7 @@ function Suggestion({
   onDismiss,
 }: {
   row: View;
+  ours: MlbOurs | undefined;
   busy: boolean;
   choice: string | undefined;
   onChoice: (value: string) => void;
@@ -537,15 +669,32 @@ function Suggestion({
     row.kind === "playerIdentity" && row.mlbName ? ` for ${row.mlbName}` : ""
   }`;
   const frame =
-    "space-y-2 rounded-md border border-neon-orange/40 bg-neon-orange/5 px-3 py-2";
+    "rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 space-y-2 shadow-offset";
   const line = "text-sm text-ink-2";
 
   switch (row.kind) {
     case "teamName":
       return (
         <div role="group" aria-label={groupName} aria-busy={busy} className={frame}>
+          <Compare
+            ours={
+              <>
+                <Label>Ours:</Label>{" "}
+                {teamFullName({ name: row.targetName, location: row.targetLocation })}
+              </>
+            }
+            mlb={
+              <>
+                <Label>MLB from {row.season}:</Label> {nameOf(row)}
+              </>
+            }
+          />
           <p className={line}>
-            MLB calls this team {nameOf(row)} from {row.season}.
+            Adds {nameOf(row)} as a new team from {row.season}
+            {endsOldEra(ours?.yearsActive, row.season)
+              ? `; ${teamFullName({ name: row.targetName, location: row.targetLocation })} ends in ${row.season - 1}`
+              : ""}
+            .
           </p>
           <Actions
             approveLabel={`Add the new name from ${row.season}`}
@@ -559,16 +708,22 @@ function Suggestion({
     case "teamParentClub":
       return (
         <div role="group" aria-label={groupName} aria-busy={busy} className={frame}>
-          <p className={line}>
-            {row.mlbParentTeam ? (
+          <Compare
+            ours={
+              ours !== undefined ? (
+                <>
+                  <Label>Ours for {row.season}:</Label>{" "}
+                  <OurParentClub parentClubs={ours.parentClubs} season={row.season} />
+                </>
+              ) : undefined
+            }
+            mlb={
               <>
-                MLB lists <Chip team={row.mlbParentTeam} /> as the parent club in{" "}
-                {row.season}.
+                <Label>MLB:</Label>{" "}
+                {row.mlbParentTeam ? <Chip team={row.mlbParentTeam} /> : "no parent club"}
               </>
-            ) : (
-              <>MLB lists no parent club in {row.season}.</>
-            )}
-          </p>
+            }
+          />
           <Actions
             approveLabel="Approve"
             approveName="Approve parent club"
@@ -583,7 +738,18 @@ function Suggestion({
     case "playerName":
       return (
         <div role="group" aria-label={groupName} aria-busy={busy} className={frame}>
-          <p className={line}>MLB lists him as {nameOf(row)}.</p>
+          <Compare
+            ours={
+              <>
+                <Label>Ours:</Label> {row.targetName}
+              </>
+            }
+            mlb={
+              <>
+                <Label>MLB:</Label> {nameOf(row)}
+              </>
+            }
+          />
           <Actions
             approveLabel="Use MLB's name"
             dismissLabel="Keep ours"
@@ -596,10 +762,22 @@ function Suggestion({
     case "playerBirthDate":
       return (
         <div role="group" aria-label={groupName} aria-busy={busy} className={frame}>
-          <p className={line}>
-            MLB has the birth date as{" "}
-            {formatBirthDate(row.mlbBirthDate ?? "") ?? row.mlbBirthDate}.
-          </p>
+          <Compare
+            ours={
+              ours !== undefined ? (
+                <>
+                  <Label>Ours:</Label>{" "}
+                  {ours.birthDate ? (formatBirthDate(ours.birthDate) ?? ours.birthDate) : "none"}
+                </>
+              ) : undefined
+            }
+            mlb={
+              <>
+                <Label>MLB:</Label>{" "}
+                {formatBirthDate(row.mlbBirthDate ?? "") ?? row.mlbBirthDate}
+              </>
+            }
+          />
           <Actions
             approveLabel="Approve"
             approveName="Approve birth date"
@@ -628,15 +806,15 @@ function Suggestion({
             </p>
           ) : (
             <p className={line}>
-              MLB&apos;s {row.mlbName}
-              {born ? `, born ${born}` : ""}
+              MLB&apos;s {row.season} roster has {row.mlbName}
+              {born ? ` (born ${born})` : ""}
               {row.rosterTeam && (
                 <>
                   {" "}
-                  on <Chip team={row.rosterTeam} />
+                  on the <Chip team={row.rosterTeam} /> roster
                 </>
-              )}{" "}
-              in {row.season} could be:
+              )}
+              . Who is this?
             </p>
           )}
           <div role="radiogroup" aria-label={`Who is ${row.mlbName}`} className="space-y-1.5">
@@ -646,7 +824,9 @@ function Suggestion({
               checked={choice === row.targetId}
               busy={busy}
               onChoose={onChoice}
-              text={`${row.targetName} (this player)`}
+              text={`${row.targetName}${
+                ours?.birthYear !== undefined ? `, born ${ours.birthYear}` : ""
+              } (this player)`}
             />
             {(row.otherPlayers ?? []).map((other) => (
               <Option
@@ -704,7 +884,7 @@ function Option({
 }) {
   // The label wraps the input, so the name is the text and a click on it picks.
   return (
-    <label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
+    <label className="flex min-h-6 cursor-pointer items-center gap-2 text-sm text-ink">
       <RadioButton
         name={group}
         value={value}

@@ -52,6 +52,8 @@ import {
   MlbReviewList,
   MlbReviewToggle,
   MlbSuggestionBlock,
+  REVIEW_PARAM,
+  useMlbBirthDateOpen,
   useMlbReview,
 } from "./MlbSuggestionBlock";
 // NEO-212 security review: `WIKIDATA_QID` used to be re-declared here. It now
@@ -1804,6 +1806,9 @@ function PlayerDetail({
   const birthDateRef = useRef<HTMLParagraphElement>(null);
   const birthYearFixErrorRef = useRef<HTMLParagraphElement>(null);
   const birthYearNoteId = useId();
+  // While MLB's birth-date question is open the note moves under it, worded as
+  // being about our stored date: it is the same question from our side.
+  const mlbBirthDateOpen = useMlbBirthDateOpen(player._id);
   // The error line is mounted on demand: `Use <year>` stays focusable while it
   // saves (aria-disabled), so on failure focus moves to the line that says why.
   useEffect(() => {
@@ -1830,6 +1835,42 @@ function PlayerDetail({
       setBusy(null);
     }
   };
+
+  // The note, its `Use <year>` and the failure line: in the birth-date row
+  // normally, under MLB's birth-date question while that is open.
+  const birthYearFix =
+    birthYearDisagrees || birthYearFixError ? (
+      <>
+        {birthYearDisagrees && (
+          <>
+            <p id={birthYearNoteId} className="text-sm text-ink-2">
+              {mlbBirthDateOpen
+                ? `Our birth year doesn't match our stored birth date (${birthDateYearNum})`
+                : `Birth year doesn't match the birth date (${birthDateYearNum})`}
+            </p>
+            <NeonButton
+              type="button"
+              variant="secondary"
+              onClick={() => void adoptBirthDateYear()}
+              aria-disabled={busy !== null ? true : undefined}
+              aria-describedby={birthYearNoteId}
+            >
+              {busy === "birth-year" ? "Saving…" : `Use ${birthDateYearNum}`}
+            </NeonButton>
+          </>
+        )}
+        {birthYearFixError && (
+          <p
+            ref={birthYearFixErrorRef}
+            role="alert"
+            tabIndex={-1}
+            className="rounded-sm text-sm text-neon-pink-text focus-outline"
+          >
+            {birthYearFixError}
+          </p>
+        )}
+      </>
+    ) : null;
 
   const save = async () => {
     if (!canSave) return;
@@ -1949,7 +1990,18 @@ function PlayerDetail({
       {/* NEO-677 — what MLB says that this player does not, right after the
           heading (which takes focus on selection, so Tab lands here next) and
           above the fields it would change. */}
-      <MlbSuggestionBlock targetId={player._id} onOpenPlayer={onSelect} />
+      <MlbSuggestionBlock
+        targetId={player._id}
+        onOpenPlayer={onSelect}
+        ours={{ birthDate: player.birthDate, birthYear: player.birthYear }}
+        birthDateNote={
+          birthYearFix ? (
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+              {birthYearFix}
+            </div>
+          ) : undefined
+        }
+      />
 
       {nameTakenId && (
         <div
@@ -2036,36 +2088,11 @@ function PlayerDetail({
             <p
               ref={birthDateRef}
               tabIndex={-1}
-              className="rounded-sm text-base text-ink-2 focus-outline"
+              className="rounded-sm text-sm text-ink-2 focus-outline"
             >
               Birth date: {birthDateText}
             </p>
-            {birthYearDisagrees && (
-              <>
-                <p id={birthYearNoteId} className="text-sm text-ink-2">
-                  Birth year doesn&apos;t match the birth date ({birthDateYearNum})
-                </p>
-                <NeonButton
-                  type="button"
-                  variant="secondary"
-                  onClick={() => void adoptBirthDateYear()}
-                  aria-disabled={busy !== null ? true : undefined}
-                  aria-describedby={birthYearNoteId}
-                >
-                  {busy === "birth-year" ? "Saving…" : `Use ${birthDateYearNum}`}
-                </NeonButton>
-              </>
-            )}
-            {birthYearFixError && (
-              <p
-                ref={birthYearFixErrorRef}
-                role="alert"
-                tabIndex={-1}
-                className="rounded-sm text-sm text-neon-pink-text focus-outline"
-              >
-                {birthYearFixError}
-              </p>
-            )}
+            {!mlbBirthDateOpen && birthYearFix}
           </div>
         )}
 
@@ -2749,7 +2776,14 @@ export default function PlayerManagement() {
     // the operator is working under. `replace`, so Back stays an exit from
     // this screen rather than a walk back through every row they looked at.
     followParam(id);
-    setSearchParams({ player: id }, { replace: true });
+    // "Needs review" rides in the URL beside the player, so it is kept.
+    setSearchParams(
+      {
+        player: id,
+        ...(searchParams.get(REVIEW_PARAM) === "1" ? { [REVIEW_PARAM]: "1" } : {}),
+      },
+      { replace: true },
+    );
   };
 
   /**
@@ -2973,11 +3007,8 @@ export default function PlayerManagement() {
                           list for — the hardest thing on it to read. All three
                           are still in the detail panel, in full. */}
                       {hasSuggestion ? (
-                        <span className="flex w-full items-center gap-x-2">
-                          <span
-                            className="min-w-0 flex-1 truncate"
-                            title={player.name}
-                          >
+                        <span className="flex w-full items-baseline gap-x-2">
+                          <span className="min-w-0 flex-1 wrap-anywhere">
                             {player.name}
                           </span>
                           <MlbPendingGlyph />

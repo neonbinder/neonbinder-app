@@ -6,23 +6,33 @@
  */
 import { act, fireEvent, render as renderBare, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useLocation } from "react-router";
 import { ConvexError } from "convex/values";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const render = (ui: ReactElement) => renderBare(ui, { wrapper: MemoryRouter });
+const render = (ui: ReactElement, entry = "/") =>
+  renderBare(ui, {
+    wrapper: ({ children }) => (
+      <MemoryRouter initialEntries={[entry]}>{children}</MemoryRouter>
+    ),
+  });
 
 vi.mock("../../convex/_generated/api", () => ({
   api: {
     mlbSyncSuggestions: {
       forTarget: "mlbSyncSuggestions.forTarget",
+      pendingTargets: "mlbSyncSuggestions.pendingTargets",
+      listPending: "mlbSyncSuggestions.listPending",
       approve: "mlbSyncSuggestions.approve",
       dismiss: "mlbSyncSuggestions.dismiss",
     },
+    teams: { parentClubLabels: "teams.parentClubLabels" },
   },
 }));
 
 let rowsForTarget: unknown[] = [];
+let pendingTargets: { targetIds: string[]; capped: boolean } | undefined;
+let parentLabels: unknown[] | undefined;
 const mockApprove = vi.fn();
 const mockDismiss = vi.fn();
 
@@ -30,6 +40,8 @@ vi.mock("convex/react", () => ({
   useQuery: (ref: string, args: unknown) => {
     if (args === "skip") return undefined;
     if (ref === "mlbSyncSuggestions.forTarget") return rowsForTarget;
+    if (ref === "mlbSyncSuggestions.pendingTargets") return pendingTargets;
+    if (ref === "teams.parentClubLabels") return parentLabels;
     return undefined;
   },
   useMutation: (ref: string) =>
@@ -40,6 +52,7 @@ import {
   MlbReviewList,
   MlbReviewToggle,
   MlbSuggestionBlock,
+  useMlbReview,
 } from "./MlbSuggestionBlock";
 
 const TARGET = "p-target" as never;
@@ -53,6 +66,8 @@ const row = (extra: Record<string, unknown>) => ({
 
 beforeEach(() => {
   rowsForTarget = [];
+  pendingTargets = undefined;
+  parentLabels = undefined;
   mockApprove.mockReset().mockResolvedValue({ status: "approved" });
   mockDismiss.mockReset().mockResolvedValue({ status: "dismissed" });
 });
@@ -69,12 +84,22 @@ describe("MlbSuggestionBlock", () => {
 
   it("teamName: says what MLB calls the team, approves and dismisses", async () => {
     rowsForTarget = [
-      row({ kind: "teamName", targetId: "t1", mlbLocation: "Sacramento", mlbName: "Athletics" }),
+      row({
+        kind: "teamName",
+        targetId: "t1",
+        targetName: "Athletics",
+        targetLocation: "Oakland",
+        mlbLocation: "Sacramento",
+        mlbName: "Athletics",
+      }),
     ];
     block();
-    expect(
-      screen.getByText("MLB calls this team Sacramento Athletics from 2026."),
-    ).toBeTruthy();
+    const text = screen.getByRole("group", { name: "MLB suggestion: new name" }).textContent;
+    expect(text).toContain("Ours: Oakland Athletics");
+    expect(text).toContain("MLB from 2026: Sacramento Athletics");
+    // No years supplied: it claims the add, never the end of the old era.
+    expect(text).toContain("Adds Sacramento Athletics as a new team from 2026.");
+    expect(text).not.toContain("ends in");
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Add the new name from 2026" }));
     });
@@ -84,6 +109,31 @@ describe("MlbSuggestionBlock", () => {
     const status = screen.getByText("Added Sacramento Athletics from 2026.");
     expect(status.getAttribute("role")).toBeNull();
     expect(document.activeElement).toBe(status);
+  });
+
+  it("teamName: says the old era ends only when approving would end it", () => {
+    rowsForTarget = [
+      row({
+        kind: "teamName",
+        targetId: "t1",
+        targetName: "Athletics",
+        targetLocation: "Oakland",
+        mlbLocation: "Sacramento",
+        mlbName: "Athletics",
+      }),
+    ];
+    const ends = "Adds Sacramento Athletics as a new team from 2026; Oakland Athletics ends in 2025.";
+    const { unmount } = render(
+      <MlbSuggestionBlock targetId={TARGET} ours={{ yearsActive: { from: 1968 } }} />,
+    );
+    expect(screen.getByRole("group").textContent).toContain(ends);
+    unmount();
+    // Already closed, or only began this season: approving leaves it alone.
+    for (const yearsActive of [{ from: 1968, to: 2020 }, { from: 2026 }]) {
+      const again = render(<MlbSuggestionBlock targetId={TARGET} ours={{ yearsActive }} />);
+      expect(screen.getByRole("group").textContent).not.toContain("ends in");
+      again.unmount();
+    }
   });
 
   it("teamName: Keep ours dismisses", async () => {
@@ -110,20 +160,48 @@ describe("MlbSuggestionBlock", () => {
     expect(screen.getByText("San Diego Padres")).toBeTruthy();
     expect(
       screen.getByRole("group", { name: "MLB suggestion: parent club" }).textContent,
-    ).toContain("MLB lists San Diego Padres as the parent club in 2026.");
+    ).toContain("MLB: San Diego Padres");
     expect(screen.getByRole("button", { name: "Approve parent club" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Dismiss parent club" })).toBeTruthy();
     unmount();
 
     rowsForTarget = [row({ kind: "teamParentClub" })];
     block();
-    expect(screen.getByText("MLB lists no parent club in 2026.")).toBeTruthy();
+    expect(screen.getByRole("group").textContent).toContain("MLB: no parent club");
+  });
+
+  it("teamParentClub: shows ours for the season, or none", () => {
+    rowsForTarget = [row({ kind: "teamParentClub" })];
+    parentLabels = [{ _id: "t7", name: "Mariners", location: "Seattle" }];
+    const { unmount } = render(
+      <MlbSuggestionBlock
+        targetId={TARGET}
+        ours={{ parentClubs: [{ parentTeamId: "t7" as never, fromYear: 2010, toYear: 2025 }] }}
+      />,
+    );
+    // 2026 is outside the only entry: none.
+    expect(screen.getByRole("group").textContent).toContain("Ours for 2026: none");
+    unmount();
+    const inSeason = render(
+      <MlbSuggestionBlock
+        targetId={TARGET}
+        ours={{ parentClubs: [{ parentTeamId: "t7" as never, fromYear: 2010 }] }}
+      />,
+    );
+    expect(screen.getByRole("group").textContent).toContain("Ours for 2026: Seattle Mariners");
+    expect(screen.getByRole("group").textContent).toContain("MLB: no parent club");
+    inSeason.unmount();
+    // Without the caller's data, the Ours line is left out.
+    render(<MlbSuggestionBlock targetId={TARGET} />);
+    expect(screen.getByRole("group").textContent).not.toContain("Ours");
   });
 
   it("playerName: Use MLB's name approves, Keep ours dismisses", async () => {
     rowsForTarget = [row({ kind: "playerName", mlbName: "Ken Griffey Jr." })];
     block();
-    expect(screen.getByText("MLB lists him as Ken Griffey Jr..")).toBeTruthy();
+    const named = screen.getByRole("group", { name: "MLB suggestion: name" }).textContent;
+    expect(named).toContain("Ours: Ken Griffey");
+    expect(named).toContain("MLB: Ken Griffey Jr.");
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Use MLB's name" }));
     });
@@ -135,8 +213,12 @@ describe("MlbSuggestionBlock", () => {
 
   it("playerBirthDate: shows the date; with no MLB date it renders nothing", async () => {
     rowsForTarget = [row({ kind: "playerBirthDate", mlbBirthDate: "1969-11-21" })];
-    const { unmount } = block();
-    expect(screen.getByText("MLB has the birth date as November 21, 1969.")).toBeTruthy();
+    const { unmount } = render(
+      <MlbSuggestionBlock targetId={TARGET} ours={{ birthDate: "1970-01-02" }} />,
+    );
+    const born = screen.getByRole("group", { name: "MLB suggestion: birth date" }).textContent;
+    expect(born).toContain("Ours: January 2, 1970");
+    expect(born).toContain("MLB: November 21, 1969");
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Dismiss birth date" }));
     });
@@ -146,6 +228,29 @@ describe("MlbSuggestionBlock", () => {
     rowsForTarget = [row({ kind: "playerBirthDate" })];
     const { container } = block();
     expect(container.textContent).toBe("");
+  });
+
+  it("playerBirthDate: says none when we have no date, and hosts the panel's note under the question", () => {
+    rowsForTarget = [row({ kind: "playerBirthDate", mlbBirthDate: "1969-11-21" })];
+    render(
+      <MlbSuggestionBlock
+        targetId={TARGET}
+        ours={{}}
+        birthDateNote={<p>Our birth year doesn&apos;t match our stored birth date (1970)</p>}
+      />,
+    );
+    const group = screen.getByRole("group", { name: "MLB suggestion: birth date" });
+    expect(group.textContent).toContain("Ours: none");
+    const note = screen.getByText("Our birth year doesn't match our stored birth date (1970)");
+    // Beneath the question, outside its frame.
+    expect(group.contains(note)).toBe(false);
+    expect(group.nextElementSibling).toBe(note);
+  });
+
+  it("hosts no note under another kind of question", () => {
+    rowsForTarget = [row({ kind: "playerName", mlbName: "Ken Griffey Jr." })];
+    render(<MlbSuggestionBlock targetId={TARGET} birthDateNote={<p>a note</p>} />);
+    expect(screen.queryByText("a note")).toBeNull();
   });
 
   describe("playerIdentity", () => {
@@ -164,13 +269,17 @@ describe("MlbSuggestionBlock", () => {
       expect(
         screen.getByRole("group", { name: "MLB suggestion: which player for Will Smith" })
           .textContent,
-      ).toContain("MLB's Will Smith, born March 28, 1995 on Los Angeles Dodgers in 2026 could be:");
+      ).toContain(
+        "MLB's 2026 roster has Will Smith (born March 28, 1995) on the Los Angeles Dodgers roster. Who is this?",
+      );
       const radios = screen.getAllByRole("radio");
       expect(radios.map((r) => r.closest("label")?.textContent)).toEqual([
         "Ken Griffey (this player)",
         "Will Smith, born 1989",
         "A new player",
       ]);
+      // Every option shows its year when we know it.
+      expect(screen.getAllByRole("radio").every((r) => r.closest("label")?.className.includes("min-h-6"))).toBe(true);
       const link = screen.getByRole("button", { name: "Link Will Smith" }) as HTMLButtonElement;
       // Held with aria-disabled, never native disabled, and the reason is on
       // screen and describes the button.
@@ -193,6 +302,16 @@ describe("MlbSuggestionBlock", () => {
       // Another player's panel replaces this block, so the result goes with it.
       expect(onOpenPlayer).toHaveBeenCalledWith("p-other", "Linked Will Smith.");
       expect(document.activeElement?.textContent).toBe("Linked Will Smith.");
+    });
+
+    it("shows the player's own birth year on its option, and leaves the team out when MLB names none", () => {
+      rowsForTarget = [{ ...identity, rosterTeam: undefined, mlbBirthDate: undefined }];
+      render(<MlbSuggestionBlock targetId={TARGET} ours={{ birthYear: 1995 }} />);
+      const group = screen.getByRole("group", { name: "MLB suggestion: which player for Will Smith" });
+      expect(group.textContent).toContain("MLB's 2026 roster has Will Smith. Who is this?");
+      expect(screen.getAllByRole("radio")[0].closest("label")?.textContent).toBe(
+        "Ken Griffey, born 1995 (this player)",
+      );
     });
 
     it("A new player sends choice new and follows the player it made", async () => {
@@ -404,6 +523,8 @@ describe("MlbReviewToggle", () => {
       <MlbReviewToggle count={{ count: 500, capped: true }} pressed={false} onToggle={onToggle} />,
     );
     const toggle = screen.getByRole("button", { name: "Needs review (500+)" });
+    // Fits the w-40 slot at "Needs review (100+)" widths.
+    expect(toggle.className).toContain("whitespace-nowrap");
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
     fireEvent.click(toggle);
     expect(onToggle).toHaveBeenCalledTimes(1);
@@ -428,6 +549,11 @@ describe("MlbReviewList", () => {
     expect(screen.getByRole("button", { name: "Oakland Athletics" }).getAttribute("aria-describedby")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Aces" }).getAttribute("aria-current")).toBe("true");
     expect(screen.getByText("New name, Parent club")).toBeTruthy();
+    // Long names wrap rather than clip, and nothing carries a title for clipped text.
+    const first = screen.getByRole("button", { name: "Oakland Athletics" });
+    expect(first.querySelectorAll("[title]")).toHaveLength(0);
+    expect(first.querySelectorAll(".truncate")).toHaveLength(0);
+    expect(first.querySelector(".wrap-anywhere")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Oakland Athletics" }));
     expect(onOpen).toHaveBeenCalledWith("t1");
   });
@@ -441,5 +567,55 @@ describe("MlbReviewList", () => {
     expect(screen.getByText("Nothing to review.")).toBeTruthy();
     rerender(<MlbReviewList variant="team" rows={rows} capped selectedId={null} onOpen={() => {}} />);
     expect(screen.getByText(/Showing the first 3\. Settle some/)).toBeTruthy();
+  });
+});
+
+describe("useMlbReview", () => {
+  function Probe() {
+    const review = useMlbReview("players");
+    const location = useLocation();
+    return (
+      <div>
+        <p>{`count:${review.count === undefined ? "loading" : `${review.count.count}${review.count.capped ? "+" : ""}`}`}</p>
+        <p>{`on:${review.on}`}</p>
+        <p>{`url:${location.search}`}</p>
+        <button type="button" onClick={() => review.setOn(!review.on)}>
+          flip
+        </button>
+      </div>
+    );
+  }
+
+  it("counts players with a pending suggestion, once each", () => {
+    // Two suggestions on one player, one on another: the badged targets are two.
+    pendingTargets = { targetIds: ["p1", "p2"], capped: false };
+    const { unmount } = render(<Probe />);
+    expect(screen.getByText("count:2")).toBeTruthy();
+    unmount();
+    pendingTargets = { targetIds: ["p1", "p2"], capped: true };
+    render(<Probe />);
+    expect(screen.getByText("count:2+")).toBeTruthy();
+  });
+
+  it("keeps review mode in the URL beside the other params, with replace", () => {
+    pendingTargets = { targetIds: ["p1"], capped: false };
+    render(<Probe />, "/admin/players?player=p1");
+    expect(screen.getByText("on:false")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "flip" }));
+    expect(screen.getByText("on:true")).toBeTruthy();
+    expect(screen.getByText("url:?player=p1&review=1")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "flip" }));
+    expect(screen.getByText("url:?player=p1")).toBeTruthy();
+  });
+
+  it("opens in review mode from a pasted link, and drops the param once nothing is left", () => {
+    pendingTargets = { targetIds: ["p1"], capped: false };
+    const { unmount } = render(<Probe />, "/admin/players?review=1");
+    expect(screen.getByText("on:true")).toBeTruthy();
+    unmount();
+    pendingTargets = { targetIds: [], capped: false };
+    render(<Probe />, "/admin/players?player=p1&review=1");
+    expect(screen.getByText("on:false")).toBeTruthy();
+    expect(screen.getByText("url:?player=p1")).toBeTruthy();
   });
 });
