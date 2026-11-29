@@ -1,6 +1,6 @@
 ---
 name: same-name-suggested-row-reached-by-edit
-description: NEO-681 walk same-name pick "suggested" row - every live route auto-links first (settle on read, linkOnOpen); reach the pick by Edit on the auto-linked card; stage the stint in a 2nd tab after the read
+description: NEO-681/694 walk same-name pick "suggested" row - the open pass links a card whose stint exists at open; stage the stint in a 2nd tab while the card is on screen
 metadata:
   type: patterns
 ---
@@ -11,15 +11,19 @@ card-team leg, which three paths run first: the settle on read (once per CardChe
 walk close, paused while the walk is open), `linkOnOpen` when the card opens in the walk, and a
 Sources pick. So a card in that state is always auto-linked before the pick shows.
 
-Live route (used in `tidy-up-card-team-links-the-same-name-player-when-the-checklist-is-read`):
-- Card waits with its team linked and nobody on that team; the page has already read (settled).
+Live route since NEO-694 (used in `tidy-up-card-team-links-the-same-name-player-when-the-checklist-is-read`):
+the walk's open pass links every pink card it can at open, so a stint added BEFORE the walk opens
+takes the card out of the walk (it is never shown). Reach the pick on a card that is ON SCREEN:
+- Card waits with its team linked and nobody on that team; open the walk and go to it (pink, no row
+  suggested).
 - Add the namesake's stint in a SECOND tab (`page.context().newPage()`, `/admin/players`,
-  `expectPlayersLoaded(admin, LAUNCH_GATE)`), so tab 1 does not remount and does not settle.
-- Open the walk, reach the card: it opens linked (`Edit <name>` visible, nothing pink).
-- `Edit <name>` takes it back and holds it back from the open-link for the sitting: the pick shows,
-  the one row is "suggested", pink is back, nothing links until the click.
+  `expectPlayersLoaded(admin, LAUNCH_GATE)`). A second tab's save is not a walk write: the open card
+  is not re-linked, but the candidates are read live, so the row turns "suggested" while it stays
+  pink and nothing links.
+- Click it to link; `Edit <name>` takes it back and the pick asks again, still suggested.
 - A tie card (both namesakes on the team) shows the pick with `/\bsuggested\b/` rows count 0: the
   same locator gives 0 there and 1 on the suggested card.
+See [[tidy-walk-open-pass-and-second-tab-data]].
 
 Do not move the mouse or skip an axe check to dodge a contrast red on a hovered or tinted row; the
 suggested row's detail line and the Attributes grid's checked chip on a hovered row both failed dark

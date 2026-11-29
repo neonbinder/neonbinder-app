@@ -198,6 +198,8 @@
 - [Attributes grid specs](patterns_set_up_wizard_attributes_grid_specs.md) — NEO-681 step list entry, row order toHaveText, fold/autograph names
 - [Tidy Delete card](patterns_tidy_walk_delete_card_spec_and_repair_masks_no_advance.md) — NEO-681 handles, owned-card refusal, no-advance plant masked by repair
 - [Settle on read, demo Tidy All](patterns_settle_on_read_and_demo_tidy_up_all.md) — NEO-681 stints after build; demo row ids, last-card skip, no axe in walk
-- [Suggested same-name row](patterns_same_name_suggested_row_reached_by_edit.md) — NEO-681 auto-link always wins; reach the pick by Edit; stint in 2nd tab
+- [Suggested same-name row](patterns_same_name_suggested_row_reached_by_edit.md) — NEO-694: stint in a 2nd tab while the card is on screen; row turns suggested live
 - [Two tidy rows, walk sitting](patterns_set_up_wizard_two_tidy_rows_and_walk_sitting.md) — NEO-681 buildTwoTidyRowsInSetUp; reopen skips skipped cards w/o resetSitting
 - [Tidy walk bar, no count](patterns_tidy_walk_bar_percent_no_count.md) — NEO-681 expectWalkProgress(done, planned); bar at 0 proves no count; Back across rows
+- [Walk open pass, 2nd-tab data](patterns_tidy_walk_open_pass_and_second_tab_data.md) — NEO-694 links pink cards at open; re-check only after a walk write; pill proves it
+- [Next-card hold proofs](patterns_tidy_walk_next_card_hold_proofs.md) — NEO-694 "check" hold provable by answer-then-Enter; Apply-to-all hold not; resync fold not via paste
