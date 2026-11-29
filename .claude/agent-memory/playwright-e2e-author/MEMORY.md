@@ -203,3 +203,4 @@
 - [Tidy walk bar, no count](patterns_tidy_walk_bar_percent_no_count.md) — NEO-681 expectWalkProgress(done, planned); bar at 0 proves no count; Back across rows
 - [Walk open pass, 2nd-tab data](patterns_tidy_walk_open_pass_and_second_tab_data.md) — NEO-694 links pink cards at open; re-check only after a walk write; pill proves it
 - [Next-card hold proofs](patterns_tidy_walk_next_card_hold_proofs.md) — NEO-694 "check" hold provable by answer-then-Enter; Apply-to-all hold not; resync fold not via paste
+- [Re-sync unresolved name](patterns_resync_unresolved_name_needs_set_history_split.md) — set history settles it; split two cards across same-name players; re-paste needs Remove
