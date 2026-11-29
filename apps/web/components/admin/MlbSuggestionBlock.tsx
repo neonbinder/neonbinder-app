@@ -296,7 +296,27 @@ export function MlbReviewList({
 // ---------------------------------------------------------------------------
 
 /** What the block has to say about the last thing it did, or went wrong with. */
-type Problem = { text: string; takenBy?: string };
+type Problem = { text: string; takenBy?: string; rowId: string };
+
+/** The refusal, as the last line inside the suggestion it belongs to. */
+function ProblemLine({ problem }: { problem: Problem }) {
+  return (
+    <p role="alert" className="text-sm text-neon-pink-text">
+      {problem.text}
+      {problem.takenBy && (
+        <>
+          {" "}
+          <Link
+            to={`/admin/players?player=${problem.takenBy}`}
+            className="underline underline-offset-2 focus-outline rounded-sm"
+          >
+            Open that player
+          </Link>
+        </>
+      )}
+    </p>
+  );
+}
 
 function nameOf(row: View): string {
   return teamFullName({ name: row.mlbName ?? "", location: row.mlbLocation }).trim();
@@ -594,8 +614,8 @@ export function MlbSuggestionBlock({
       const taken = /NAME_TAKEN:([^\s"]+)/.exec(raw);
       setProblem(
         taken
-          ? { text: "Another player already has that name.", takenBy: taken[1] }
-          : { text: userFacingMessage(e, "Could not save that.") },
+          ? { text: "Another player already has that name.", takenBy: taken[1], rowId: row._id }
+          : { text: userFacingMessage(e, "Could not save that."), rowId: row._id },
       );
     } finally {
       setBusy(false);
@@ -648,21 +668,10 @@ export function MlbSuggestionBlock({
           )}
         </p>
       )}
-      {problem && (
-        <p role="alert" className="text-sm text-neon-pink-text">
-          {problem.text}
-          {problem.takenBy && (
-            <>
-              {" "}
-              <Link
-                to={`/admin/players?player=${problem.takenBy}`}
-                className="underline underline-offset-2 focus-outline rounded-sm"
-              >
-                Open that player
-              </Link>
-            </>
-          )}
-        </p>
+      {/* The refusal sits inside the suggestion it answers; only one whose row
+          has since left (settled elsewhere) falls back to the block's top. */}
+      {problem && !rows.some((r) => r._id === problem.rowId) && (
+        <ProblemLine problem={problem} />
       )}
       {rows.map((row) => (
         <Fragment key={row._id}>
@@ -670,6 +679,7 @@ export function MlbSuggestionBlock({
             row={row}
             ours={ours}
             busy={busy}
+            problem={problem?.rowId === row._id ? problem : null}
             choice={choices[row._id]}
             onChoice={(value) => setChoices((c) => ({ ...c, [row._id]: value }))}
             onApprove={() => void doApprove(row)}
@@ -686,6 +696,7 @@ function Suggestion({
   row,
   ours,
   busy,
+  problem,
   choice,
   onChoice,
   onApprove,
@@ -694,6 +705,7 @@ function Suggestion({
   row: View;
   ours: MlbOurs | undefined;
   busy: boolean;
+  problem: Problem | null;
   choice: string | undefined;
   onChoice: (value: string) => void;
   onApprove: () => void;
@@ -741,6 +753,7 @@ function Suggestion({
             onApprove={onApprove}
             onDismiss={onDismiss}
           />
+          {problem && <ProblemLine problem={problem} />}
         </div>
       );
     case "teamParentClub":
@@ -771,6 +784,7 @@ function Suggestion({
             onApprove={onApprove}
             onDismiss={onDismiss}
           />
+          {problem && <ProblemLine problem={problem} />}
         </div>
       );
     case "playerName":
@@ -795,6 +809,7 @@ function Suggestion({
             onApprove={onApprove}
             onDismiss={onDismiss}
           />
+          {problem && <ProblemLine problem={problem} />}
         </div>
       );
     case "playerBirthDate":
@@ -825,6 +840,7 @@ function Suggestion({
             onApprove={onApprove}
             onDismiss={onDismiss}
           />
+          {problem && <ProblemLine problem={problem} />}
         </div>
       );
     case "playerIdentity": {
@@ -899,6 +915,7 @@ function Suggestion({
             onApprove={onApprove}
             onDismiss={onDismiss}
           />
+          {problem && <ProblemLine problem={problem} />}
         </fieldset>
       );
     }

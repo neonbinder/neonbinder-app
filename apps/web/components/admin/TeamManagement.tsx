@@ -1964,7 +1964,7 @@ export default function TeamManagement() {
             under the operator's eyes. On its own line its length moves
             nothing: one line at every width the admin screens are used at,
             and floored so the first render does not collapse it. */}
-        <p className="basis-full min-h-5 text-xs leading-5 text-ink-3">
+        <p className="basis-full min-h-5 text-sm leading-5 text-ink-3">
           {/* NEO-330 — one string in ONE text node, as the E2E flows read
               it: "2,000 teams" browsing, "12 matches" / "50+ matches"
               filtering, plus " · K need attention". Not a live region: it

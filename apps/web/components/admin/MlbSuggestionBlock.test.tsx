@@ -159,7 +159,13 @@ describe("MlbSuggestionBlock", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Add the new name from 2026" }));
     });
-    expect(screen.getByRole("alert").textContent).toBe("Fill in this team's Active from year first.");
+    const alert = within(
+      screen.getByRole("group", { name: /MLB suggestion: new name/ }),
+    ).getByRole("alert");
+    expect(alert.textContent).toBe("Fill in this team's Active from year first.");
+    // After the buttons, inside the suggestion's own frame.
+    const group = screen.getByRole("group", { name: /MLB suggestion: new name/ });
+    expect(group.lastElementChild).toBe(alert);
     expect(screen.getByRole("button", { name: "Keep ours" })).toBeTruthy();
   });
 
@@ -366,6 +372,20 @@ describe("MlbSuggestionBlock", () => {
       expect(document.activeElement?.textContent).toBe("Linked Will Smith.");
     });
 
+    it("a refusal lands inside its own group, after the buttons", async () => {
+      rowsForTarget = [identity];
+      block();
+      fireEvent.click(screen.getByRole("radio", { name: "A new player" }));
+      mockApprove.mockRejectedValueOnce(new ConvexError("That player is not on file."));
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Link Will Smith" }));
+      });
+      const group = screen.getByRole("group", { name: "MLB suggestion: which player for Will Smith" });
+      const alert = within(group).getByRole("alert");
+      expect(alert.textContent).toBe("That player is not on file.");
+      expect(group.lastElementChild).toBe(alert);
+    });
+
     it("shows the player's own birth year on its option, and leaves the team out when MLB names none", () => {
       rowsForTarget = [{ ...identity, rosterTeam: undefined, mlbBirthDate: undefined }];
       render(<MlbSuggestionBlock targetId={TARGET} ours={{ birthYear: 1995 }} />);
@@ -489,7 +509,11 @@ describe("MlbSuggestionBlock", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Approve parent club" }));
     });
-    expect(screen.getByRole("alert").textContent).toBe("That parent club is not on file.");
+    expect(
+      within(screen.getByRole("group", { name: /MLB suggestion: parent club/ })).getByRole(
+        "alert",
+      ).textContent,
+    ).toBe("That parent club is not on file.");
   });
 
   it("NAME_TAKEN says so and links to the other player", async () => {
@@ -499,7 +523,9 @@ describe("MlbSuggestionBlock", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Use MLB's name" }));
     });
-    const alert = screen.getByRole("alert");
+    const alert = within(
+      screen.getByRole("group", { name: /MLB suggestion: name/ }),
+    ).getByRole("alert");
     expect(alert.textContent).toContain("Another player already has that name.");
     expect(
       within(alert).getByRole("link", { name: "Open that player" }).getAttribute("href"),

@@ -2880,30 +2880,6 @@ export default function PlayerManagement() {
           onToggle={() => review.setOn(!review.on)}
           parkFocusRef={sportFilterRef}
         />
-        {/* NEO-212 (a11y): the counter is the only feedback that a filter or
-            a sport change did anything — silent for a screen-reader user until
-            it was a live region. NEO-330: bare counts — "2,000 players",
-            "12 matches", "10+ matches", "0 matches" (the E2E flows wait on
-            these). No suffix ever rides here, so the live region and the
-            visible text are one element. */}
-        {/* NEO-235: centred against the field boxes rather than nudged up with
-            a `pb-2`, so it stays put when the row wraps. */}
-        {/* `min-w-[6.5rem]`: this node is empty until the counts resolve, and an
-            auto-width node growing from 0 to its text is what tips the row over
-            its wrap boundary. See the note on the sport wrapper above.
-            NEO-677: it was 13rem, but the review toggle's reserved slot (w-40)
-            joined the row, and at 1024px (an ~806px column) Filter 213 + Sport
-            176 + slot 160 + Add player 100 + four gaps leaves ~109px — Add
-            player wrapped to a second line. The longest sentence this prints
-            ("10,000 players", "1,000+ matches") is under 100px at text-xs, so
-            the floor still holds the row still. */}
-        <p
-          role="status"
-          aria-live="polite"
-          className={`flex items-center text-xs text-ink-3 min-w-[6.5rem] ${FIELD_BOX_HEIGHT}`}
-        >
-          {counter}
-        </p>
         <NeonButton
           type="button"
           onClick={() => {
@@ -2914,6 +2890,25 @@ export default function PlayerManagement() {
         >
           Add player
         </NeonButton>
+        {/* NEO-212 (a11y): the counter is the only feedback that a filter or
+            a sport change did anything — silent for a screen-reader user until
+            it was a live region. NEO-330: bare counts — "2,000 players",
+            "12 matches", "10+ matches", "0 matches" (the E2E flows wait on
+            these). No suffix ever rides here, so the live region and the
+            visible text are one element. */}
+        {/* NEO-677 — on a line of its own under the fields, as on Teams
+            (`basis-full` in a wrapping row forces the break). Beside the
+            fields at text-sm it left Add player ~5px of slack at 1024px, and
+            "N to review" / "N matches" changing length would tip it over. A
+            full-width line moves nothing, and `min-h-5` holds its height while
+            it is empty (the counts still resolving). */}
+        <p
+          role="status"
+          aria-live="polite"
+          className="basis-full min-h-5 text-sm leading-5 text-ink-3"
+        >
+          {counter}
+        </p>
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-[minmax(0,18rem)_1fr] gap-4">
