@@ -173,8 +173,7 @@ export default function TeamTile({
     teamsOnCard.length > 0 &&
     teamsOnCard.length < playerCount &&
     !atCap &&
-    !open &&
-    (row.pendingTeamNames ?? []).length === 0;
+    !open;
 
   const saveTeams = (next: Array<Id<"teams">>, announcement?: string) =>
     write.run(async () => {
@@ -348,19 +347,20 @@ export default function TeamTile({
         </div>
       ) : (
         !open &&
-        !atCap &&
-        !addMore && (
+        !atCap && (
           <div className="flex flex-wrap items-center gap-2">
-            <NeonButton
-              ref={addRef}
-              size="1"
-              variant="secondary"
-              outline
-              aria-disabled={write.busy ? true : undefined}
-              onClick={(e) => openSearch({ kind: "add" }, e.currentTarget)}
-            >
-              {teamsOnCard.length === 0 ? "+ Add team" : "+ Another team"}
-            </NeonButton>
+            {!addMore && (
+              <NeonButton
+                ref={addRef}
+                size="1"
+                variant="secondary"
+                outline
+                aria-disabled={write.busy ? true : undefined}
+                onClick={(e) => openSearch({ kind: "add" }, e.currentTarget)}
+              >
+                {teamsOnCard.length === 0 ? "+ Add team" : "+ Another team"}
+              </NeonButton>
+            )}
             {sourceTeamIds.length > 0 && (
               <ApplyToAllButton
                 count={proposed.length}

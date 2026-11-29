@@ -1845,12 +1845,17 @@ describe("TeamTile", () => {
       };
     };
     const teamRow = (teamId: string, name: string) => ({ teamId, name, onCard: true, candidate: false });
-    const render = (playerIds: string[], teamIds: string[]) => {
+    const render = (
+      playerIds: string[],
+      teamIds: string[],
+      opts: { leafCards?: TidyRow[]; onAnswered?: (announcement?: string) => void } = {},
+    ) => {
       seedEvidence();
       const players = [fried, peralta].filter((p) => playerIds.includes(p.playerId));
       return renderTile({
         row: card({ playerIds, teamOnCardIds: teamIds }),
         items: [],
+        ...opts,
         ctx: context({
           players,
           teams: teamIds.map((id) => teamRow(id, id === "t-nyy" ? "New York Yankees" : "Milwaukee Brewers")),
@@ -1868,9 +1873,34 @@ describe("TeamTile", () => {
       expect(screen.getByRole("button", { name: "Other team…" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "+ New team" })).toBeTruthy();
       expect(screen.queryByRole("button", { name: "No team on this card" })).toBeNull();
-      // One add row only: no duplicate "+ Another team", no Apply to all.
+      // One add row only: no duplicate "+ Another team". Apply to all stays, as on main.
       expect(screen.queryByRole("button", { name: "+ Another team" })).toBeNull();
-      expect(screen.queryByRole("button", { name: /^Apply to/ })).toBeNull();
+    });
+
+    it("Apply to all stays offered beside the chips when another card is on the same line", () => {
+      render(["player-1", "player-2"], ["t-nyy"], {
+        leafCards: [card({ _id: "c2", playerIds: ["player-1", "player-2"] })],
+      });
+      expect(screen.queryByRole("button", { name: "+ Another team" })).toBeNull();
+      expect(screen.getByRole("button", { name: /^Apply to the other/ })).toBeTruthy();
+    });
+
+    it("the chip that is on is aria-disabled (and still focusable); the off chips are not", () => {
+      render(["player-1", "player-2"], ["t-nyy"]);
+      const on = screen.getByRole("button", { name: /^Yankees, on this card/ });
+      expect(on.getAttribute("aria-disabled")).toBe("true");
+      expect(on.hasAttribute("disabled")).toBe(false);
+      expect(on.hasAttribute("aria-pressed")).toBe(false);
+      expect(screen.getByRole("button", { name: /^Brewers/ }).getAttribute("aria-disabled")).toBeNull();
+    });
+
+    it("Other team… picking a team already on the card writes nothing and says so", async () => {
+      const onAnswered = vi.fn();
+      render(["player-1", "player-2"], ["team-9"], { onAnswered });
+      await click(screen.getByRole("button", { name: "Other team…" }));
+      await click(screen.getByRole("button", { name: "Pick a team" }));
+      expect(update()).not.toHaveBeenCalled();
+      expect(onAnswered).toHaveBeenCalledWith("Someone is already on this card.");
     });
 
     it("a click on an off chip adds its team to the card's teams, never replaces them", async () => {
@@ -1920,6 +1950,16 @@ describe("TeamTile", () => {
       expect(screen.getByRole("button", { name: "No team on this card" })).toBeTruthy();
       await click(screen.getByRole("button", { name: /^Brewers/ }));
       expect(update()).toHaveBeenCalledWith({ id: CARD, teamOnCardIds: ["t-mil"], regenerateListing: true });
+    });
+
+    it("a card with no team has no aria-disabled chip", () => {
+      seedEvidence();
+      renderTile({
+        row: card({ playerIds: ["player-1", "player-2"] }),
+        items: [noTeamItem],
+        ctx: context({ players: [fried, peralta] }),
+      });
+      expect(screen.getByRole("button", { name: /^Brewers/ }).getAttribute("aria-disabled")).toBeNull();
     });
   });
 

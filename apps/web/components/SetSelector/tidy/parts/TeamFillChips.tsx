@@ -264,6 +264,11 @@ export default function TeamFillChips({
   const save = async (teamIds: readonly Id<"teams">[], labels: readonly string[] = []) => {
     // ADD mode keeps the card's teams and adds the pick (a deduped union).
     const next = onCardTeamIds ? [...new Set([...onCardTeamIds, ...teamIds])] : [...teamIds];
+    // A pick already on the card changes nothing: no write, and the operator is told.
+    if (onCardTeamIds && next.length === new Set(onCardTeamIds).size) {
+      answered(`${labels[0] ?? "That team"} is already on this card.`);
+      return;
+    }
     const ok = await write.run(
       () => updateCard({ id: row._id, teamOnCardIds: next, regenerateListing: true }),
       "Couldn't save those teams. Try again.",
@@ -310,6 +315,7 @@ export default function TeamFillChips({
           suffix={opts.suffix}
           accessibleName={accessibleName}
           busy={write.busy}
+          locked={!!onCardTeamIds && on}
           describedBy={on && savesTogether ? togetherId : undefined}
           onClick={() => {
             // ADD mode: a chip already on the card does nothing; any other adds its team.
