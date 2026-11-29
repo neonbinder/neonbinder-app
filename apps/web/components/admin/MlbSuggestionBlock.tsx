@@ -8,6 +8,7 @@ import type { Id } from "@/convex/_generated/dataModel";
 import { RadioButton } from "@/components/primitives/RadioButton";
 import NeonButton from "@/components/modules/NeonButton";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
+import { reviewCountOf } from "@/lib/mlb-sync/review-count";
 import { formatBirthDate } from "@/lib/players/birth-date";
 import { teamFullName } from "@/lib/teams/team-name";
 import { teamTextColor } from "@/lib/teams/team-text-color";
@@ -77,13 +78,7 @@ export function useMlbReview(screen: Screen) {
   const [searchParams, setSearchParams] = useSearchParams();
   const wanted = searchParams.get(REVIEW_PARAM) === "1";
   const targets = useQuery(api.mlbSyncSuggestions.pendingTargets, { screen });
-  const count = useMemo(
-    () =>
-      targets === undefined
-        ? undefined
-        : { count: new Set<string>(targets.targetIds as string[]).size, capped: targets.capped },
-    [targets],
-  );
+  const count = useMemo(() => reviewCountOf(targets), [targets]);
   const empty = count !== undefined && count.count === 0;
   const on = wanted && !empty;
   const setOn = useCallback(

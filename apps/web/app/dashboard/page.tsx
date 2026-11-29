@@ -3,7 +3,9 @@ import { useState } from "react";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import DashboardScreen from "./screen/DashboardScreen";
 import { CrewProvider } from "./screen/crew";
+import { MlbReviewProvider } from "./screen/mlbReview";
 import { useRealCrew } from "./real/useCrewDesk";
+import { useRealMlbReviewCounts } from "./real/useMlbReviewCounts";
 import { useRealDashboard } from "./real/useRealDashboard";
 
 /**
@@ -24,6 +26,8 @@ function RealDashboardPage() {
   const data = useRealDashboard();
   // What is open with the crew, and the Report and Withdraw actions (NEO-536). The demo has none.
   const crew = useRealCrew();
+  // An admin's MLB sync review counts (NEO-677). The demo has none.
+  const mlbReview = useRealMlbReviewCounts();
   // Loading shows once, on the way in. After that a read that starts over (a
   // want starred in the card panel re-reads the chase's cards) keeps the last
   // screen up until it answers: the screen, and the card panel open over it,
@@ -34,7 +38,9 @@ function RealDashboardPage() {
   if (!screen) return <DashboardLoading />;
   return (
     <CrewProvider value={crew}>
-      <DashboardScreen data={screen} />
+      <MlbReviewProvider value={mlbReview}>
+        <DashboardScreen data={screen} />
+      </MlbReviewProvider>
     </CrewProvider>
   );
 }

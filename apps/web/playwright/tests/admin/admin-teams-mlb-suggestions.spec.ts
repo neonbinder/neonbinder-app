@@ -13,7 +13,9 @@
 //     the parent ("{from}–present · {full name}"), which opens that team;
 //     "Dismiss" leaves the stored parent club as it was.
 // A settled team leaves the review list. A parent club already on file
-// (NEO-676) is listed the same way, with its years. On the phone, a question's
+// (NEO-676) is listed the same way, with its years. The admin's Dashboard
+// carries the same count as a "Teams" tile ("N to review", under "MLB sync: to
+// review") that opens this screen in review mode. On the phone, a question's
 // buttons sit inside the viewport.
 //
 // Fixtures (GUIDE "Fixtures come from the UI"): Team Management has no "add a
@@ -101,13 +103,29 @@ test(
     // MLB lists no parent club for the kept team this season.
     await seedMlbSuggestion(page, { kind: "teamParentClub", targetName: kept, season });
 
-    await page.getByRole("link", { name: "Teams", exact: true }).click();
+    // ── The Dashboard's tile: the count, and the way into review mode ──
+    // A full load of the dashboard is a cold app load that waits on the Clerk session: the launch gate (R4).
+    await page.goto("/dashboard");
+    await expect(page.getByRole("heading", { level: 1, name: "Welcome back, slugger." })).toBeVisible({
+      timeout: LAUNCH_GATE,
+    });
+    const mlbTiles = page.getByRole("region", { name: "MLB sync: to review" });
+    // At least this spec's own suggestions are pending (other workers' share the count), so only its words are matched.
+    const teamsTile = mlbTiles.getByRole("link", { name: /^Teams [\d,]+\+? to review$/ });
+    await expect(teamsTile).toBeVisible();
+    await expect(teamsTile).toHaveAttribute("href", "/admin/teams?review=1");
+    await expectAccessible(page, { within: mlbTiles, label: "Dashboard, MLB sync review tiles" });
+    await teamsTile.click();
     await expect(page.getByRole("heading", { name: "Team Management" })).toBeVisible();
+    await expect(page).toHaveURL(/\/admin\/teams\?review=1/);
 
     // ── Needs review: the list is the teams MLB disagrees with ──
     const toggle = reviewToggle(page);
-    await expect(toggle).toBeVisible();
+    // The tile opens it already on; the toggle turns it off and on again.
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await toggle.click();
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(page).not.toHaveURL(/[?&]review=1/);
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
     await expect(page).toHaveURL(/[?&]review=1/);

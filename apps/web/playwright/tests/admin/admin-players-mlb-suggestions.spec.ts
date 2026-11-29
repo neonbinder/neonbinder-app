@@ -17,7 +17,9 @@
 //   - a birth date: "Approve" writes MLB's date (and its year); "Dismiss"
 //     leaves the stored date as it was.
 // A settled player leaves the review list, and review mode is in the URL
-// (`?review=1`). The panel also shows the stored birth date (NEO-676)
+// (`?review=1`). The admin's Dashboard carries the same count as a "Players"
+// tile ("N to review", under "MLB sync: to review") that opens this screen in
+// review mode. The panel also shows the stored birth date (NEO-676)
 // read-only, and while its year and the stored birth year disagree, a note
 // with "Use YEAR" that settles it: in the Birth date row, or, while MLB's
 // birth-date question is open, directly under that question, reworded to say
@@ -46,10 +48,10 @@
 // suggestions share the deployment, so the toggle is matched by its words and
 // the review list by this spec's own player names.
 //
-// Back (house rule): Set Builder -> Players is a real navigation; selecting a
-// player replaces the URL by design (`setSearchParams(..., { replace: true })`),
+// Back (house rule): the Dashboard's tile -> Players is a real navigation;
+// selecting a player replaces the URL by design (`setSearchParams(..., { replace: true })`),
 // the identity Link's follow and the review toggle included, so Back leaves
-// Player Management for the Set Builder rather than stepping between players.
+// Player Management for the Dashboard rather than stepping between players.
 import type { Locator, Page } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
@@ -224,8 +226,29 @@ test(
       reason: "holdsOtherId",
     });
 
-    // ── Needs review: the list is the players MLB disagrees with ──
+    // ── The Dashboard's tile: the count, and the way into review mode ──
+    // A full load of the dashboard is a cold app load that waits on the Clerk session: the launch gate (R4).
+    await page.goto("/dashboard");
+    await expect(page.getByRole("heading", { level: 1, name: "Welcome back, slugger." })).toBeVisible({
+      timeout: LAUNCH_GATE,
+    });
+    const mlbTiles = page.getByRole("region", { name: "MLB sync: to review" });
+    // At least this spec's own suggestions are pending (other workers' share the count), so only its words are matched.
+    const playersTile = mlbTiles.getByRole("link", { name: /^Players [\d,]+\+? to review$/ });
+    await expect(playersTile).toBeVisible();
+    await expect(playersTile).toHaveAttribute("href", "/admin/players?review=1");
+    await expectAccessible(page, { within: mlbTiles, label: "Dashboard, MLB sync review tiles" });
+    await playersTile.click();
+    await expect(page).toHaveURL(/\/admin\/players\?review=1/);
+    // "Needs review" arrives on, and the list is the pending players.
     const toggle = reviewToggle(page);
+    await expect(toggle).toHaveAttribute("aria-pressed", "true");
+    await expect(reviewRow(page, renamed)).toBeVisible();
+    // Off again, so the toggle's own checks below start from review mode off.
+    await toggle.click();
+    await expect(toggle).toHaveAttribute("aria-pressed", "false");
+
+    // ── Needs review: the list is the players MLB disagrees with ──
     await expect(toggle).toBeVisible();
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
     await expect(page).not.toHaveURL(/[?&]review=1/);
@@ -455,8 +478,8 @@ test(
     await expect(otherId).toHaveCount(0);
     await expect(reviewRow(page, linked)).toHaveCount(0);
 
-    // Back leaves Player Management for the Set Builder (selection replaces the URL).
+    // Back leaves Player Management for the Dashboard (selection replaces the URL).
     await page.goBack();
-    await expect(setBuilderReady(page)).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Welcome back, slugger." })).toBeVisible();
   },
 );
