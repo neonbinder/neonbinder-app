@@ -101,7 +101,9 @@ suggestion sweep). For each:
 - A plan that would link more than 4000 existing players, or create more than
   8000, is more than one step can carry between scheduled steps (Convex caps an
   array at 8192 entries). It fails closed: the `rosters` pass reports "more
-  than one step can carry", nothing is written and no cursor moves. A step that
+  than one step can carry", the plan writes nothing and no cursor moves (an
+  apply that meets a cap after earlier chunks wrote says it stopped instead,
+  and what it wrote stays). A step that
   cannot be scheduled at all ends the same way (the failure is recorded and the
   lease released, rather than left held).
 - `lastSuccessStartedAt`: the pass's cursor. It moves only when the whole pass
@@ -160,6 +162,16 @@ A failed pass makes the final step throw, which Convex reports to Sentry.
 - **A pass `partial`:** the failed fetches are listed in `error`; their scope
   was left untouched and no suggestion in it was cleared. Tomorrow's run reads
   the same window again (the cursor did not move).
+- **The roster pass is skipped every night with "the response was over the
+  size limit":** a month's transactions answered with more than the 8 MiB read
+  cap (`MAX_RESPONSE_BYTES`). `lastRun.detail.failures` of the `rosters` pass
+  reads `MLB request failed (...): the response was over the size limit (the
+  roster pass was skipped)`; nothing else is written for rosters and the cursor
+  does not move. Each failed night re-reads the same window, so it repeats until
+  the season-start clamp moves the window past that month (the window never
+  starts before the season's start, so in practice a new season). If it cannot
+  wait, raise the cap for the transactions call in `adapters/mlbStatsApi.ts` in
+  a reviewed change; do not hand-move the cursor.
 - **A club's roster never runs:** it is waiting on a `teamName` suggestion (a
   rename or move). Answer it in Team Management.
 - **A stuck lease** (a run died): wait for it to expire (two hours) or clear

@@ -141,8 +141,9 @@ export type IdentityFacts = {
    */
   holderOutsideSport?: ReadonlySet<string>;
   /**
-   * Keys whose ONE holder (in the sport) has a birth year that contradicts the
-   * roster row's birth date (an undatable date never contradicts).
+   * Keys whose ONE holder has a birth year that contradicts the roster row's
+   * birth date (an undatable date never contradicts). Independent of
+   * `holderOutsideSport`: a key may be in both.
    */
   holderBirthYearContradicts?: ReadonlySet<string>;
 };
@@ -155,10 +156,11 @@ export type IdentityFacts = {
  * `suggestionStillHolds` re-reads:
  *  - two players hold the incoming id: `idHeldTwice`, the holders are the choices;
  *  - one player holds it (the loader found him by his id and refused): he is
- *    outside the sport, a `holderOutsideSport` row on him alone; or his birth
- *    year contradicts MLB's, a `playerBirthDate` row on him carrying the roster
- *    row's birth date (the existing kind, upserted by target and kind). Either
- *    way the person stays counted as held;
+ *    outside the sport, a `holderOutsideSport` row on him alone; and/or his
+ *    birth year contradicts MLB's, a `playerBirthDate` row on him carrying the
+ *    roster row's birth date (the existing kind, upserted by target and kind).
+ *    Both facts are read independently, so both rows are raised when both hold.
+ *    Either way the person stays counted as held;
  *  - nobody holds it and the only candidate is linked to a different MLB
  *    person: `holdsOtherId`;
  *  - otherwise `nameTie` (nobody holds the incoming id yet).
@@ -186,18 +188,20 @@ export function identityDrafts(
       choices = [...holders];
     } else if (holders.length === 1) {
       const holder = holders[0];
+      // The two facts are independent: a holder outside the sport whose birth
+      // year MLB also contradicts raises both rows.
+      if (facts.holderBirthYearContradicts?.has(g.key) && person.mlbBirthDate !== undefined) {
+        out.push({
+          kind: "playerBirthDate",
+          targetId: holder,
+          season,
+          mlbBirthDate: person.mlbBirthDate,
+        });
+      }
       if (facts.holderOutsideSport?.has(g.key)) {
         reason = "holderOutsideSport";
         choices = [holder];
       } else {
-        if (facts.holderBirthYearContradicts?.has(g.key) && person.mlbBirthDate !== undefined) {
-          out.push({
-            kind: "playerBirthDate",
-            targetId: holder,
-            season,
-            mlbBirthDate: person.mlbBirthDate,
-          });
-        }
         continue;
       }
     } else if (

@@ -154,11 +154,13 @@ import type * as lib_marketplaceFetchFailure from "../lib/marketplaceFetchFailur
 import type * as lib_marketplacePause from "../lib/marketplacePause.js";
 import type * as lib_marketplaceWaitWriter from "../lib/marketplaceWaitWriter.js";
 import type * as lib_mlbSync_apiTypes from "../lib/mlbSync/apiTypes.js";
+import type * as lib_mlbSync_carryCaps from "../lib/mlbSync/carryCaps.js";
 import type * as lib_mlbSync_identity from "../lib/mlbSync/identity.js";
 import type * as lib_mlbSync_parents from "../lib/mlbSync/parents.js";
 import type * as lib_mlbSync_people from "../lib/mlbSync/people.js";
 import type * as lib_mlbSync_runCounts from "../lib/mlbSync/runCounts.js";
 import type * as lib_mlbSync_safetyStop from "../lib/mlbSync/safetyStop.js";
+import type * as lib_mlbSync_sportRow from "../lib/mlbSync/sportRow.js";
 import type * as lib_mlbSync_sports from "../lib/mlbSync/sports.js";
 import type * as lib_mlbSync_stints from "../lib/mlbSync/stints.js";
 import type * as lib_mlbSync_teams from "../lib/mlbSync/teams.js";
@@ -437,11 +439,13 @@ declare const fullApi: ApiFromModules<{
   "lib/marketplacePause": typeof lib_marketplacePause;
   "lib/marketplaceWaitWriter": typeof lib_marketplaceWaitWriter;
   "lib/mlbSync/apiTypes": typeof lib_mlbSync_apiTypes;
+  "lib/mlbSync/carryCaps": typeof lib_mlbSync_carryCaps;
   "lib/mlbSync/identity": typeof lib_mlbSync_identity;
   "lib/mlbSync/parents": typeof lib_mlbSync_parents;
   "lib/mlbSync/people": typeof lib_mlbSync_people;
   "lib/mlbSync/runCounts": typeof lib_mlbSync_runCounts;
   "lib/mlbSync/safetyStop": typeof lib_mlbSync_safetyStop;
+  "lib/mlbSync/sportRow": typeof lib_mlbSync_sportRow;
   "lib/mlbSync/sports": typeof lib_mlbSync_sports;
   "lib/mlbSync/stints": typeof lib_mlbSync_stints;
   "lib/mlbSync/teams": typeof lib_mlbSync_teams;

@@ -438,9 +438,8 @@ function TeamDetail({
   const aliasCaptionId = useId();
 
   const storedAlias = (team.aliases ?? []).join(", ");
-  const storedFrom = team.yearsActive?.from ? String(team.yearsActive.from) : "";
   const storedTo = team.yearsActive?.to ? String(team.yearsActive.to) : "";
-  const storedKey = JSON.stringify([storedAlias, storedFrom, storedTo]);
+  const storedKey = JSON.stringify([storedAlias, storedTo]);
   const [seededStored, setSeededStored] = useState(storedKey);
 
   // Re-seed on selection change. Keyed on _id so editing a field does not
@@ -472,11 +471,12 @@ function TeamDetail({
   }
 
   /**
-   * NEO-677 — the three fields a SERVER-SIDE settlement moves follow the live
+   * NEO-677 — the two fields a SERVER-SIDE settlement moves follow the live
    * row. "Keep ours" on a suggestion adds an alias, and "Add the new name"
    * closes the old era (its `to` becomes the season before); both land while
    * this panel is open, and a draft seeded once per `_id` kept showing the old
-   * values — so a later Save would have sent them straight back.
+   * values — so a later Save would have sent them straight back. (Active from
+   * is never moved by a settlement, so it keeps being seeded once.)
    *
    * Per field, the same three-way comparison PlayerDetail uses for its whole
    * row: draft === what it was seeded from (untouched) adopts the live value;
@@ -484,9 +484,8 @@ function TeamDetail({
    * kept.
    */
   if (seededId === team._id && seededStored !== storedKey) {
-    const [wasAlias, wasFrom, wasTo] = JSON.parse(seededStored) as string[];
+    const [wasAlias, wasTo] = JSON.parse(seededStored) as string[];
     if (aliasText === wasAlias) setAliasText(storedAlias);
-    if (fromYear === wasFrom) setFromYear(storedFrom);
     if (toYear === wasTo) setToYear(storedTo);
     setSeededStored(storedKey);
   }
@@ -1588,15 +1587,16 @@ export default function TeamManagement() {
   // so Back is the one way a followed param comes back. The memory above exists
   // to ignore the stale render after the screen's own `replace` writes, and
   // cannot tell that from a Back to a value it just left. A new location
-  // reached by POP (never by this screen's own replace) whose team is not the
-  // open one is a link again, so it is forgotten and followed afresh.
+  // reached by anything but this screen's own replace (a POP, or a PUSH to a
+  // team followed earlier) whose team is not the open one is a link again, so
+  // it is forgotten and followed afresh.
   const location = useLocation();
   const navigationType = useNavigationType();
   const [seenLocationKey, setSeenLocationKey] = useState(location.key);
   if (location.key !== seenLocationKey) {
     setSeenLocationKey(location.key);
     if (
-      navigationType === "POP" &&
+      navigationType !== "REPLACE" &&
       teamParam !== null &&
       teamParam !== selectedId
     ) {

@@ -160,14 +160,25 @@ describe("identityDrafts: the reason is what the live rows say (P19)", () => {
     ]);
   });
 
-  test("outside the sport wins over a contradicting year, as the loader's own order does", () => {
+  test("outside the sport AND a contradicting year: both rows are raised (G2)", () => {
     const withDate = new Map([["1", { mlbamId: 900101, mlbName: "Alden Quillfeather", mlbBirthDate: "1990-05-05" }]]);
     const drafts = identityDrafts(ambiguous(["a"]), withDate, 2026, {
       holders: new Map([["1", [p("a")]]]),
       holderOutsideSport: new Set(["1"]),
       holderBirthYearContradicts: new Set(["1"]),
     });
-    expect(drafts.map((d) => d.kind)).toEqual(["playerIdentity"]);
+    expect(drafts.map((d) => d.kind).sort()).toEqual(["playerBirthDate", "playerIdentity"]);
+    expect(drafts.find((d) => d.kind === "playerBirthDate")).toEqual({
+      kind: "playerBirthDate",
+      targetId: "a",
+      season: 2026,
+      mlbBirthDate: "1990-05-05",
+    });
+    expect(drafts.find((d) => d.kind === "playerIdentity")).toMatchObject({
+      reason: "holderOutsideSport",
+      targetId: "a",
+      otherPlayerIds: [],
+    });
   });
 
   test("nobody holds it and the lone candidate carries another MLB id: holdsOtherId", () => {

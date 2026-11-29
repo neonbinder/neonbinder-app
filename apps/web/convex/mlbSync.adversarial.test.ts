@@ -16,6 +16,7 @@ import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { normalizeTeamName } from "./teams";
 import { normalizePlayerName } from "./players";
 import { CARRY_CAPS } from "./lib/mlbSync/carryCaps";
+import { haltPlan, type Carry } from "./mlbSync";
 import seasonsFixture from "./lib/mlbSync/__fixtures__/seasons.json";
 
 const modules = (
@@ -1232,6 +1233,22 @@ describe("one-candidate holds are questions (P19)", () => {
     expect((await state(t)).rosters.lastRun?.detail?.counts.held).toBeGreaterThanOrEqual(1);
   });
 
+  test("an id held outside baseball by a player whose birth year contradicts MLB's raises both questions (G2)", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const hockey = await hockeySport(t);
+    const holder = await seedPlayer(t, hockey, "Rutherford Oakhallow", { mlbamId: 900825, birthYear: 1980 });
+    installMlb({ rosters: { 900511: roster({ id: 900825, name: "Rutherford Oakhallow", born: "1990-05-05" }) } });
+    await night(t);
+    const identity = await identityRows(t);
+    expect(identity).toHaveLength(1);
+    expect(identity[0]).toMatchObject({ reason: "holderOutsideSport", targetId: holder, mlbamId: 900825 });
+    const dates = (await suggestions(t)).filter((r) => r.kind === "playerBirthDate");
+    expect(dates).toHaveLength(1);
+    expect(dates[0]).toMatchObject({ targetId: holder, mlbBirthDate: "1990-05-05" });
+    expect(await get(t, holder)).toMatchObject({ sportId: hockey, birthYear: 1980 });
+  });
+
   test("a birth year that agrees with MLB's, or MLB with no usable date, raises nothing on the holder", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
@@ -1559,6 +1576,30 @@ describe("the clubs, releases and rehab pairs a plan carries are capped too (NEO
     });
     await night(t, { override: true });
     await failedClosed(t, /more than 1 rehab assignments/);
+  });
+
+  test("the plan's stop says nothing was written; an apply's stop only says it stopped (G3)", () => {
+    const carryOf = (phase: Carry["phase"]): Carry => ({
+      phase,
+      seasons: {},
+      teams: [],
+      planned: [],
+      skipRosters: false,
+      counts: {} as Carry["counts"],
+      failures: [],
+    });
+    const plan = carryOf("plan");
+    haltPlan(plan, "MLB lists more than 1 releases in the window, more than one step can carry.");
+    expect(plan.halted).toMatch(/Nothing was written\.$/);
+    expect(plan.failures[0].message).toBe(plan.halted);
+
+    const apply = carryOf("apply");
+    haltPlan(apply, "MLB lists more than 1 releases in the window, more than one step can carry.");
+    expect(apply.halted).not.toMatch(/Nothing was written/);
+    expect(apply.halted).toMatch(/stopped here; what it had already written stays/);
+    // The first stop stands.
+    haltPlan(apply, "another");
+    expect(apply.failures).toHaveLength(1);
   });
 
   test("exactly the cap goes through", async () => {

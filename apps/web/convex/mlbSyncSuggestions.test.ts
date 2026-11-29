@@ -686,6 +686,35 @@ describe("playerIdentity", () => {
       expect((await t.run((ctx) => ctx.db.query("players").collect())).length).toBe(1);
     });
 
+    test("a birth year MLB contradicts refuses the link without 'choose another', and adds no sport (G2)", async () => {
+      const t = convexTest(schema, modules);
+      const { holder } = await outsideWorld(t);
+      await t.run(async (ctx) => ctx.db.patch(holder, { birthYear: 1985 }));
+      const id = await suggestionIdFor(t, holder, "playerIdentity");
+      const refusal = t
+        .withIdentity(ADMIN)
+        .mutation(api.mlbSyncSuggestions.approve, { suggestionId: id, choice: holder });
+      await expect(refusal).rejects.toThrow(/birth year contradicts MLB's\. Settle the birth date first\./);
+      await expect(refusal).rejects.not.toThrow(/choose another/);
+      expect(await sportsOf(t, holder)).toEqual([]);
+      expect(await rowsOf(t)).toHaveLength(1);
+    });
+
+    test("a player outside the choices is refused and adds no sport (N6)", async () => {
+      const t = convexTest(schema, modules);
+      const { sportId, holder } = await outsideWorld(t);
+      const stranger = await seedPlayer(t, sportId, "Someone Else");
+      const id = await suggestionIdFor(t, holder, "playerIdentity");
+      await expect(
+        t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId: id, choice: stranger }),
+      ).rejects.toThrow(/isn't one of the choices/);
+      expect(await sportsOf(t, holder)).toEqual([]);
+      expect(await sportsOf(t, stranger)).toEqual([]);
+      expect(await get(t, "players", stranger)).toMatchObject({ name: "Someone Else" });
+      expect((await get(t, "players", stranger))?.externalIds).toBeUndefined();
+      expect(await rowsOf(t)).toHaveLength(1);
+    });
+
     test("'A new player' is refused: his id is already a player here", async () => {
       const t = convexTest(schema, modules);
       const { holder } = await outsideWorld(t);
@@ -1087,7 +1116,7 @@ describe("testing.seedMyTestMlbSuggestion", () => {
       season: S,
       mlbName: "Quill Ferrant",
     };
-    for (const bad of [0, 1, 660271, 899999]) {
+    for (const bad of [0, 1, 660271, 899999, Number.NaN, -Infinity, 900000.5]) {
       await expect(
         admin.mutation(api.testing.seedMyTestMlbSuggestion, { ...args, mlbamId: bad }),
       ).rejects.toThrow(/900000 or higher/);
@@ -1176,5 +1205,98 @@ describe("testing.seedMyTestMlbFields", () => {
     const after = await t.run(async (ctx) => ctx.db.get(player));
     expect(after?.birthDate).toBeUndefined();
     expect(after?.externalIds?.mlbamId).toBeUndefined();
+  });
+
+  test("never replaces a real MLB id, a non-empty parent-club list or a non-empty class list (S1)", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const league = await seedLeague(t, sportId, "International League");
+    const real = await seedPlayer(t, sportId, "Real Person");
+    await t.run(async (ctx) => {
+      await ctx.db.patch(real, { externalIds: { mlbamId: 660271 } });
+      await ctx.db.patch(league, { minorLeagueClasses: [{ class: "aaa", fromYear: 1946 }] });
+    });
+    const parent = await seedTeam(t, sportId, { location: "New York", name: "Yankees" });
+    const child = await seedTeam(t, sportId, { location: "Toledo", name: "Mud Hens" });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(child, { parentClubs: [{ parentTeamId: parent, fromYear: 2000 }] });
+    });
+    const admin = t.withIdentity(ADMIN);
+
+    await expect(
+      admin.mutation(api.testing.seedMyTestMlbFields, { player: { name: "Real Person", mlbamId: 900500 } }),
+    ).rejects.toThrow(/never replaces a real MLB id/);
+    await expect(
+      admin.mutation(api.testing.seedMyTestMlbFields, { player: { name: "Real Person", birthDate: "1991-03-04" } }),
+    ).rejects.toThrow(/never replaces a real MLB id/);
+    await expect(
+      admin.mutation(api.testing.seedMyTestMlbFields, {
+        team: { name: "Toledo Mud Hens", parentClubs: [{ parentTeamName: "New York Yankees", fromYear: 2019 }] },
+      }),
+    ).rejects.toThrow(/parent-club list that already has entries/);
+    await expect(
+      admin.mutation(api.testing.seedMyTestMlbFields, {
+        league: { name: "International League", minorLeagueClasses: [{ class: "aa", fromYear: 1960 }] },
+      }),
+    ).rejects.toThrow(/class list that already has entries/);
+
+    const after = await t.run(async (ctx) => ({
+      real: await ctx.db.get(real),
+      child: await ctx.db.get(child),
+      league: await ctx.db.get(league),
+    }));
+    expect(after.real?.externalIds?.mlbamId).toBe(660271);
+    expect(after.real?.birthDate).toBeUndefined();
+    expect(after.child?.parentClubs).toEqual([{ parentTeamId: parent, fromYear: 2000 }]);
+    expect(after.league?.minorLeagueClasses).toEqual([{ class: "aaa", fromYear: 1946 }]);
+  });
+
+  test("bounds the birth year and the parent-club and class years (N1)", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const league = await seedLeague(t, sportId, "International League");
+    const player = await seedPlayer(t, sportId, "Quill Ferrent");
+    await seedTeam(t, sportId, { location: "New York", name: "Yankees" });
+    const child = await seedTeam(t, sportId, { location: "Toledo", name: "Mud Hens" });
+    const admin = t.withIdentity(ADMIN);
+
+    const nextYear = new Date().getUTCFullYear() + 5;
+    for (const bad of [Number.NaN, 1000, nextYear, 1990.5, Number.MAX_SAFE_INTEGER + 2]) {
+      await expect(
+        admin.mutation(api.testing.seedMyTestMlbFields, { player: { name: "Quill Ferrent", birthYear: bad } }),
+      ).rejects.toThrow(/birth year is out of range/);
+    }
+    await expect(
+      admin.mutation(api.testing.seedMyTestMlbFields, {
+        team: {
+          name: "Toledo Mud Hens",
+          parentClubs: [{ parentTeamName: "New York Yankees", fromYear: 2020, toYear: 2019 }],
+        },
+      }),
+    ).rejects.toThrow(/from before to/);
+    await expect(
+      admin.mutation(api.testing.seedMyTestMlbFields, {
+        team: { name: "Toledo Mud Hens", parentClubs: [{ parentTeamName: "New York Yankees", fromYear: Number.NaN }] },
+      }),
+    ).rejects.toThrow(/whole years/);
+    await expect(
+      admin.mutation(api.testing.seedMyTestMlbFields, {
+        league: { name: "International League", minorLeagueClasses: [{ class: "aaa", fromYear: 1990, toYear: 1980 }] },
+      }),
+    ).rejects.toThrow(/from before to/);
+
+    const after = await t.run(async (ctx) => ({
+      player: await ctx.db.get(player),
+      child: await ctx.db.get(child),
+      league: await ctx.db.get(league),
+    }));
+    expect(after.player?.birthYear).toBeUndefined();
+    expect(after.child?.parentClubs).toBeUndefined();
+    expect(after.league?.minorLeagueClasses).toBeUndefined();
+
+    await admin.mutation(api.testing.seedMyTestMlbFields, { player: { name: "Quill Ferrent", birthYear: 1990 } });
+    expect((await t.run(async (ctx) => ctx.db.get(player)))?.birthYear).toBe(1990);
   });
 });

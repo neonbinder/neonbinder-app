@@ -505,9 +505,12 @@ async function identityFacts(
     );
     if (held.length === 1) {
       const holder = held[0];
+      // Two facts, read independently: a holder can be outside baseball AND
+      // have a birth year MLB contradicts, and both questions are then raised.
       if (!(await playerBelongsToSport(ctx, holder, sportId))) {
         holderOutsideSport.add(g.key);
-      } else if (
+      }
+      if (
         holder.birthYear !== undefined &&
         person.mlbBirthDate !== undefined &&
         isBirthDate(person.mlbBirthDate)

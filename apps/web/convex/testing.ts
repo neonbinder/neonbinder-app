@@ -76,6 +76,7 @@ import { normalizePlayerName } from "./players";
 import { normalizeTeamName } from "./teams";
 import { normalizeLeagueName } from "./leagues";
 import { assertBirthDate } from "./lib/birthDate";
+import { MIN_BIRTH_YEAR, maxBirthYear } from "../lib/players/career-years";
 import { MAX_PARENT_CLUBS } from "./lib/parentClubs";
 import { MAX_MINOR_LEAGUE_CLASSES, minorLeagueClassesValidator } from "./lib/leagueClass";
 
@@ -3493,7 +3494,7 @@ export const seedMyTestMlbSuggestion = mutation({
     }
     await requireAdmin(ctx);
     // A fixture id lives in the synthetic range, so it can never be a real MLB person's.
-    if (args.mlbamId !== undefined && args.mlbamId < 900000) {
+    if (args.mlbamId !== undefined && (!Number.isSafeInteger(args.mlbamId) || args.mlbamId < 900000)) {
       throw new Error("The MLB suggestion fixture's MLB id must be 900000 or higher");
     }
 
@@ -3594,9 +3595,12 @@ export const seedMyTestMlbSuggestion = mutation({
  * other writer, and it needs MLB's API.
  *
  * Every target is found by EXACT name and exactly one row must answer to it:
- * a player's name, a team's or parent's full name ("Toledo Mud Hens"), a
+ * a player's name, a team's or parent's full name (a name the spec minted), a
  * league's name. All checks run before the first write, so a refusal leaves
- * nothing half-planted. A repeat replaces the same fields.
+ * nothing half-planted. A repeat replaces a birth date, birth year or fixture
+ * MLB id, but never a real MLB id (below 900000) and never a parent-club or
+ * class list that already holds entries: a spec sets those once, on rows it
+ * made itself.
  *
  * Same locks as `seedMyTestMlbSuggestion`: fails closed where
  * `TESTING_RESET_SECRET` is unset (production), and only an admin may call it.
@@ -3680,7 +3684,20 @@ export const seedMyTestMlbFields = mutation({
         assertBirthDate(player.birthDate);
         playerFields.birthDate = player.birthDate;
       }
-      if (player.birthYear !== undefined) playerFields.birthYear = player.birthYear;
+      if (player.birthYear !== undefined) {
+        if (
+          !Number.isSafeInteger(player.birthYear) ||
+          player.birthYear < MIN_BIRTH_YEAR ||
+          player.birthYear > maxBirthYear()
+        ) {
+          throw new Error("The MLB fields fixture's birth year is out of range");
+        }
+        playerFields.birthYear = player.birthYear;
+      }
+      const heldMlbamId = playerPatch.externalIds?.mlbamId;
+      if (heldMlbamId !== undefined && heldMlbamId < 900000) {
+        throw new Error("The MLB fields fixture never replaces a real MLB id");
+      }
       if (player.mlbamId !== undefined) {
         if (!Number.isSafeInteger(player.mlbamId) || player.mlbamId < 900000) {
           throw new Error("The MLB fields fixture's MLB id must be 900000 or higher");
@@ -3695,7 +3712,17 @@ export const seedMyTestMlbFields = mutation({
         throw new Error(`The MLB fields fixture takes at most ${MAX_PARENT_CLUBS} parent clubs`);
       }
       teamRow = await teamNamed(team.name);
+      if ((teamRow.parentClubs?.length ?? 0) > 0) {
+        throw new Error("The MLB fields fixture never replaces a parent-club list that already has entries");
+      }
       for (const entry of team.parentClubs) {
+        if (
+          !Number.isSafeInteger(entry.fromYear) ||
+          (entry.toYear !== undefined &&
+            (!Number.isSafeInteger(entry.toYear) || entry.toYear < entry.fromYear))
+        ) {
+          throw new Error("The MLB fields fixture's parent-club years must be whole years, from before to");
+        }
         const parent = await teamNamed(entry.parentTeamName);
         parentClubs.push({
           parentTeamId: parent._id,
@@ -3710,6 +3737,18 @@ export const seedMyTestMlbFields = mutation({
         throw new Error(`The MLB fields fixture takes at most ${MAX_MINOR_LEAGUE_CLASSES} class stretches`);
       }
       leagueRow = await leagueNamed(league.name);
+      if ((leagueRow.minorLeagueClasses?.length ?? 0) > 0) {
+        throw new Error("The MLB fields fixture never replaces a class list that already has entries");
+      }
+      for (const stretch of league.minorLeagueClasses) {
+        if (
+          !Number.isSafeInteger(stretch.fromYear) ||
+          (stretch.toYear !== undefined &&
+            (!Number.isSafeInteger(stretch.toYear) || stretch.toYear < stretch.fromYear))
+        ) {
+          throw new Error("The MLB fields fixture's class years must be whole years, from before to");
+        }
+      }
     }
 
     const now = Date.now();

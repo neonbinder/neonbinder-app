@@ -2680,6 +2680,20 @@ describe("NEO-677: the panel follows a server-side settlement", () => {
     });
   });
 
+  it("does not move Active from when the stored year changes under the open panel (drift 1)", () => {
+    currentTeams = [
+      { ...TEAMS[0], yearsActive: { from: 1990 } },
+      ...TEAMS.slice(1),
+    ];
+    const view = renderAt("/admin/teams?team=t-yankees");
+    const fromBox = () => screen.getByLabelText("Active from") as HTMLInputElement;
+    expect(fromBox().value).toBe("1990");
+    serverChange(view, { yearsActive: { from: 2000, to: 2026 } });
+    // `to` and the alias still follow; Active from keeps what it was seeded with.
+    expect(toBox().value).toBe("2026");
+    expect(fromBox().value).toBe("1990");
+  });
+
   it("does not clobber a field the operator has edited", () => {
     const view = renderAt("/admin/teams?team=t-yankees");
     fireEvent.change(alias(), { target: { value: "Yanks" } });
@@ -2755,6 +2769,23 @@ describe("NEO-677: Back after a Parent club link", () => {
     fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
     await waitFor(() => expect(screen.getByTestId("search").textContent).toBe("?team=t-mudhens"));
     await waitFor(() => expect(nameBox().value).toBe("Mud Hens"));
+  });
+
+  it("a Parent club link to a team followed earlier is followed again (G1)", async () => {
+    renderWithBack();
+    expect(nameBox().value).toBe("Mud Hens");
+
+    // C -> A (a PUSH; A is now followed), then the operator picks C's row.
+    fireEvent.click(screen.getByRole("link", { name: "2019–2026 · New York Yankees" }));
+    await waitFor(() => expect(nameBox().value).toBe("Yankees"));
+    fireEvent.click(row("Mud Hens"));
+    await waitFor(() => expect(nameBox().value).toBe("Mud Hens"));
+    expect(screen.getByTestId("search").textContent).toBe("?team=t-mudhens");
+
+    // The same link again is a PUSH to a team followed before: A opens.
+    fireEvent.click(screen.getByRole("link", { name: "2019–2026 · New York Yankees" }));
+    await waitFor(() => expect(nameBox().value).toBe("Yankees"));
+    expect(screen.getByTestId("search").textContent).toBe("?team=t-yankees");
   });
 
   it("a row click after Back still wins over the stale param", async () => {

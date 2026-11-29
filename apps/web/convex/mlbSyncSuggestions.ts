@@ -969,7 +969,9 @@ async function approvePlayerIdentity(
     chosen.birthYear !== mlbYear
   ) {
     throw new ConvexError(
-      "That player's birth year contradicts MLB's. Correct the player, or choose another.",
+      row.reason === "holderOutsideSport"
+        ? "That player's birth year contradicts MLB's. Settle the birth date first."
+        : "That player's birth year contradicts MLB's. Correct the player, or choose another.",
     );
   }
 

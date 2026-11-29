@@ -149,7 +149,7 @@ const PASS_OF: Record<StepKind, MlbSyncPass> = {
 
 type Failure = { pass: MlbSyncPass; message: string };
 
-type Carry = {
+export type Carry = {
   phase: Phase;
   /** sportId -> that sport's current season (a sport whose read failed is absent). */
   seasons: Record<string, MlbSeason>;
@@ -171,7 +171,12 @@ type Carry = {
   nightShared?: Id<"players">[];
   /** Set by the plan phase once it has run (the apply phase reports beside it). */
   planCounts?: RunCounts;
-  /** Apply phase only: set once a running total passed what the plan counted (N1). No chunk is written after. */
+  /**
+   * Set once the night stopped itself: in the apply phase a running total
+   * passed what the plan counted (N1), and in either phase `haltPlan` set it
+   * at a carry cap (the plan phase writes nothing; an apply that trips a cap
+   * may have written earlier chunks). No chunk is written after.
+   */
   halted?: string;
 };
 
@@ -215,11 +220,21 @@ const sharedTargetsOf = (
   return { ids, people };
 };
 
-/** Stop the plan: record why, and let the chain walk to its end, which reports it and writes nothing. */
-const haltPlan = (carry: Carry, message: string): void => {
+/**
+ * Stop the night at a carry cap: record why, and let the chain walk to its end,
+ * which reports it. The plan phase writes nothing, so it says so; the apply
+ * phase can reach a cap after earlier chunks wrote (the clubs and leagues come
+ * first), so it says only that it stopped.
+ */
+export const haltPlan = (carry: Carry, message: string): void => {
   if (carry.halted) return;
-  carry.halted = message;
-  carry.failures.push({ pass: "rosters", message });
+  const tail =
+    carry.phase === "plan"
+      ? "Nothing was written."
+      : "The night stopped here; what it had already written stays, and the rest is read again on the next run.";
+  const full = `${message} ${tail}`;
+  carry.halted = full;
+  carry.failures.push({ pass: "rosters", message: full });
 };
 
 const runValidator = v.object({
@@ -387,7 +402,7 @@ async function teamsStep(
   if (teams.length > CARRY_CAPS.teams) {
     haltPlan(
       carry,
-      `MLB lists more than ${CARRY_CAPS.teams} clubs, more than one step can carry. Nothing was written.`,
+      `MLB lists more than ${CARRY_CAPS.teams} clubs, more than one step can carry.`,
     );
     return;
   }
@@ -502,14 +517,14 @@ async function transactionsStep(
   if (reduced.releases.length > CARRY_CAPS.releases) {
     haltPlan(
       carry,
-      `MLB lists more than ${CARRY_CAPS.releases} releases in the window, more than one step can carry. Nothing was written.`,
+      `MLB lists more than ${CARRY_CAPS.releases} releases in the window, more than one step can carry.`,
     );
     return;
   }
   if (reduced.rehabPairs.length > CARRY_CAPS.rehabPairs) {
     haltPlan(
       carry,
-      `MLB lists more than ${CARRY_CAPS.rehabPairs} rehab assignments in the window, more than one step can carry. Nothing was written.`,
+      `MLB lists more than ${CARRY_CAPS.rehabPairs} rehab assignments in the window, more than one step can carry.`,
     );
     return;
   }
@@ -679,7 +694,7 @@ async function rostersStep(
             if (carry.planned.length + out.createdIds.length > CARRY_CAPS.planned) {
               haltPlan(
                 carry,
-                `The night's plan lists more than ${CARRY_CAPS.planned} new players, more than one step can carry. Nothing was written.`,
+                `The night's plan lists more than ${CARRY_CAPS.planned} new players, more than one step can carry.`,
               );
             } else {
               carry.planned.push(...out.createdIds);
@@ -693,7 +708,7 @@ async function rostersStep(
               if (pairs.length >= CARRY_CAPS.targets) {
                 haltPlan(
                   carry,
-                  `The night's plan links more than ${CARRY_CAPS.targets} players, more than one step can carry. Nothing was written.`,
+                  `The night's plan links more than ${CARRY_CAPS.targets} players, more than one step can carry.`,
                 );
                 break;
               }
