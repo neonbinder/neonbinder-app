@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { SITE_TO_SIDE, CHECKLIST_SITES } from "@/convex/lib/marketplacePause";
@@ -61,7 +61,14 @@ export default function FetchStep({ setId, facts, go, driver }: SetUpStepProps &
     return out;
   }, [pausedSites]);
 
-  const { listsState, retryingAll, askAgain, retry, retryAll, shown } = driver;
+  const { listsState, retryingAll, askAgain, enter, retry, retryAll, shown } = driver;
+  // Every arrival at this step asks again, once (the ref keeps StrictMode's second effect run from doubling it).
+  const entered = useRef(false);
+  useEffect(() => {
+    if (entered.current) return;
+    entered.current = true;
+    enter();
+  }, [enter]);
   const checklistLines = (status?.lines ?? []).filter((line) => line.kind === "checklist");
 
   const ledger: FetchLedgerLine[] = checklistLines.map((line) => {

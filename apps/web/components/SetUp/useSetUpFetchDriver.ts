@@ -33,6 +33,12 @@ export interface SetUpFetchDriver {
   retryingAll: boolean;
   /** Ask the marketplaces for their lists again. */
   askAgain: () => void;
+  /**
+   * The Fetch step opened: as on every arrival at it before NEO-691, ask the lists again and
+   * forget which lines threw, so those are asked again and Base lines Map Base declared appear.
+   * While the opening pass is still running it does nothing (that pass is the first ask).
+   */
+  enter: () => void;
   /** One failed line again. */
   retry: (cacheId: FetchCacheId) => void;
   /** Every failed line again, one request at a time like the first pass. */
@@ -107,6 +113,13 @@ export function useSetUpFetchDriver({
   // Retry all: every failed line again, one request at a time like the first pass.
   const [retryingAll, setRetryingAll] = useState(false);
 
+  const enter = () => {
+    if (listsState === "running") return;
+    asked.current.clear();
+    setUnanswered(NO_TRIES);
+    askAgain();
+  };
+
   const retry = (cacheId: FetchCacheId) => {
     setUnanswered((prev) => {
       const out = new Set(prev);
@@ -134,5 +147,5 @@ export function useSetUpFetchDriver({
     })();
   };
 
-  return { listsState, retryingAll, askAgain, retry, retryAll, shown };
+  return { listsState, retryingAll, askAgain, enter, retry, retryAll, shown };
 }

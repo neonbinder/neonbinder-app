@@ -3,6 +3,7 @@
  * or that the set has no link on, says so ("Paused", "No link") instead of
  * waiting "After Map Base"; a lone line draws no sleeve strip.
  */
+import { StrictMode } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -178,5 +179,27 @@ describe("Fetch step: lines that did not load", () => {
     expect(screen.queryByRole("button", { name: "Retry all" })).toBeNull();
     fireEvent.click(next);
     expect(go.next).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Fetch step: arriving", () => {
+  it("tells the driver it was entered, once, even under StrictMode", () => {
+    const enter = vi.fn();
+    const driver = {
+      listsState: "done",
+      retryingAll: false,
+      askAgain: vi.fn(),
+      enter,
+      retry: vi.fn(),
+      retryAll: vi.fn(),
+      shown: () => "fetched",
+    } as never;
+    const facts = { base: { _id: id("base") }, baseMapped: true } as never;
+    render(
+      <StrictMode>
+        <FetchStep setId={id("set1")} facts={facts} go={go} driver={driver} />
+      </StrictMode>,
+    );
+    expect(enter).toHaveBeenCalledTimes(1);
   });
 });

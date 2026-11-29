@@ -78,4 +78,66 @@ describe("useSetUpFetchDriver", () => {
     await act(async () => {});
     expect(hoisted.fetchLine).toHaveBeenCalledTimes(1);
   });
+
+  describe("coming back to the Fetch step (enter)", () => {
+    it("does nothing while the opening pass is still asking for the lists", async () => {
+      let open: () => void = () => {};
+      hoisted.fetchOptions.mockImplementationOnce(() => new Promise<void>((resolve) => (open = resolve)));
+      const { result } = renderHook(() => useSetUpFetchDriver({ setId, status: undefined, enabled: true }));
+      act(() => result.current.enter());
+      expect(hoisted.fetchOptions).toHaveBeenCalledTimes(1);
+      await act(async () => open());
+      await waitFor(() => expect(result.current.listsState).toBe("done"));
+    });
+
+    it("asks the lists again, forgets which lines threw and asks those again", async () => {
+      hoisted.fetchLine.mockImplementationOnce(() => Promise.reject(new Error("no answer")));
+      const status = statusOf(line("a", "waiting"));
+      const { result } = renderHook(() => useSetUpFetchDriver({ setId, status, enabled: true }));
+      await waitFor(() => expect(result.current.shown(status.lines[0] as FetchLine)).toBe("failed"));
+      expect(hoisted.fetchLine).toHaveBeenCalledTimes(1);
+
+      act(() => result.current.enter());
+      expect(hoisted.fetchOptions).toHaveBeenCalledTimes(2);
+      // The not-answered mark is cleared at once, and the line is asked again once the lists are back.
+      expect(result.current.shown(status.lines[0] as FetchLine)).toBe("waiting");
+      await waitFor(() => expect(hoisted.fetchLine).toHaveBeenCalledTimes(2));
+      expect(hoisted.fetchLine.mock.calls.map(([id]) => id)).toEqual(["a", "a"]);
+    });
+  });
+
+  it("keeps one request in flight when the lists are asked for again mid-fetch (Map Base)", async () => {
+    let inFlight = 0;
+    let mostAtOnce = 0;
+    const finishers: Array<() => void> = [];
+    hoisted.fetchLine.mockImplementation(() => {
+      inFlight += 1;
+      mostAtOnce = Math.max(mostAtOnce, inFlight);
+      return new Promise<void>((resolve) =>
+        finishers.push(() => {
+          inFlight -= 1;
+          resolve();
+        }),
+      );
+    });
+    const { result, rerender } = renderHook(
+      ({ status }: { status: FetchStatusView }) => useSetUpFetchDriver({ setId, status, enabled: true }),
+      { initialProps: { status: statusOf(line("a", "waiting")) } },
+    );
+    await waitFor(() => expect(hoisted.fetchLine).toHaveBeenCalledTimes(1));
+
+    // Map Base's Next: the Base's lines appear while "a" is still out, and the driver is asked again.
+    rerender({ status: statusOf(line("a", "fetching"), line("base-bsc", "waiting"), line("base-sl", "waiting")) });
+    act(() => result.current.askAgain());
+    await waitFor(() => expect(result.current.listsState).toBe("done"));
+    await act(async () => {});
+    expect(hoisted.fetchLine).toHaveBeenCalledTimes(1);
+
+    for (const expected of [2, 3]) {
+      await act(async () => finishers.shift()?.());
+      await waitFor(() => expect(hoisted.fetchLine).toHaveBeenCalledTimes(expected));
+    }
+    expect(hoisted.fetchLine.mock.calls.map(([id]) => id)).toEqual(["a", "base-bsc", "base-sl"]);
+    expect(mostAtOnce).toBe(1);
+  });
 });

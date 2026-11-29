@@ -163,7 +163,7 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
     >
       {current === "checklist" && <ChecklistStep {...stepProps} />}
       {current === "fetch" && <FetchStep {...stepProps} driver={fetchDriver} />}
-      {current === "base" && <BaseStep {...stepProps} />}
+      {current === "base" && <BaseStep {...stepProps} driver={fetchDriver} />}
       {current === "inserts" && <ReconcileStep {...stepProps} which="inserts" />}
       {current === "parallels" && <ReconcileStep {...stepProps} which="parallels" />}
       {current === "group" && <GroupStep {...stepProps} />}
