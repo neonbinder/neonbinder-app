@@ -122,9 +122,8 @@
 - [Live-rewrite box](patterns_type_a_live_rewrite_box_by_keystrokes.md) — Backspace exposes interim texts
 - [Tidy tiles, commit first](patterns_tidy_walk_tiles_and_commit_first.md) — NEO-645 tiles, fixtures, parse specs
 - [Chromium history cap](patterns_chromium_history_cap_breaks_long_walk_close.md) — 50 entries; go(-(depth+1)) close is a no-op after ~49 walk moves
-- [Resume via the pill](patterns_resume_a_fresh_only_walk_spec_through_the_pill.md) — "N need you" reopens the walk
+- [Resume via the pill](patterns_resume_a_fresh_only_walk_spec_through_the_pill.md) + [spent run](patterns_probe_the_rest_of_a_spent_fresh_only_run.md) — "N need you" reopens the walk
 - [Title repeat rule](patterns_title_repeat_of_set_name_and_shared_snapshot_results.md) — distinct prefixes; worker-11 size
-- [Spent fresh-only run](patterns_probe_the_rest_of_a_spent_fresh_only_run.md) — throwaway probe reopens by pill
 - [Career tile fixtures](patterns_career_tile_fixtures.md) — NEO-645 gap at commit; old Career check carry-over
 - [Career-team link](patterns_career_team_link_fixture_and_counter_fixture_proof.md) — rule 6b; counter-fixture proof
 - [Set-history link](patterns_set_history_link_with_no_walk_stop.md) — two-card no-stop proof; notes gone (J1)
@@ -135,27 +134,18 @@
 - [J3 base tidy](patterns_parallel_build_specs_must_tidy_the_base_j3.md) — any pink holds a build (NEO-661); tidyForTheParallelBuild, zero skips
 - [Held insert build](patterns_held_insert_parallel_build_on_a_hand_made_insert.md) — NEO-661 hand-made insert + grouped parallel; run lines by text behind the walk
 - [Lookup hold, real insert](patterns_lookup_hold_on_a_real_insert_via_blank_team_cell_429.md) — blank team cell + 429; non-catalogue card; operator release
-- [Need-you pill](patterns_need_you_pill_is_not_a_team_lookup_proof.md) — counts unlinked players
+- [Need-you pill](patterns_need_you_pill_is_not_a_team_lookup_proof.md) + [suffix](patterns_count_pill_suffix_and_anchored_negatives.md) — counts unlinked players; use needsYouPill
 - [Tile state lost](patterns_tile_state_lost_when_card_context_arrives.md) — search opened early closes itself
 - [State-named button](patterns_state_named_button_helper_regex.md) — anchored regex in the helper
 - [Rule-out walk](patterns_rule_out_walk_and_source_side.md) — Not a player/team loops
 - [Name lookup status](patterns_name_lookup_status_and_same_name_fixtures.md) — one namesake links, two stop
 - [NNO walk, chips](patterns_walk_on_nno_cards_and_team_chips.md) — face name is the identity
-- [Count pill suffix](patterns_count_pill_suffix_and_anchored_negatives.md) — use needsYouPill
 - [Walk planted breaks](patterns_walk_helper_planted_breaks.md) — plants and red sites for the helpers
 - [StrictMode masks single-run effect bugs](patterns_strictmode_masks_single_invocation_effect_bugs.md) — local dev double effects hide a write a later effect undoes; CI prod build sticks
 - [Local prod build + sign-in](patterns_local_production_build_with_testing_sign_in.md) — vite preview lacks /api/auth/testing; hook it in
 - [Players row: sport + year](patterns_players_admin_row_needs_sport_and_born_year.md) — cross-sport namesakes; scope row regex by sport
 - [Confirm-to-Saved chain](patterns_confirm_to_saved_chain_timing.md) — big real set: pairs + resolve + commit in one 7 s window
-- [Wizard decided list and batch resume](reference_wizard_decided_list_and_batch_resume.md) — Entity-review wizard counter/batch traps:…
-- [Reaching the missing-team fixer](reference_reaching_the_missing_team_fixer.md) — the honest route is a hand-added card lin…
-- [Pick a wizard name from BSC facets + th…](patterns_pick_a_wizard_name_from_bsc_facets_and_the_gate_resolver.md) — no-login card…
-
-## From the NEO-552 consolidation
 - [External links: read, never followed](patterns_external_links_read_never_followed.md) — regex family + nth toHaveAccessibleName for order; href/target/rel; hard-code URLs
-- [NEO-574 career check step](patterns_career_check_step_neo574.md) — handles, prefill, 6b staging; NEO-591 def…
-- [Wizard progress bar and Decided count](patterns_wizard_progress_bar_and_decided_count.md) — NEO-467: no Step x of y; subtitle via pro…
-- [Post-name Next held then gone](patterns_post_name_next_held_then_gone.md) — NEO-574 career step: wait for usable Next…
 - [Name-fold specs on a discard-only fixtu…](patterns_name_fold_specs_on_a_discard_only_fixture.md) — NEO-643: full-row CSV, toggle conflict cl…
 - [Key-chain change vs the reference seed](patterns_key_chain_change_vs_reference_seed.md) — seed imports old nameNormalized; known na…
 - [Match Cards skip is a per-fixture fact](patterns_match_cards_skip_is_a_per_fixture_fact.md) — NEO-640: matchCards fact, progress group + Cancel card fetch, skip copy, absence by role
@@ -170,10 +160,8 @@
 - [Title plant, adopting spec](patterns_title_plant_on_an_adopting_sole_writer_spec.md) — drawer read-path plant; generator plant misses or poisons the seed
 - [Removed button, described field](patterns_removed_button_absence_and_described_field.md) — plant every client gate; describedby/focus asserts
 - [BSC team lane shared across shards](patterns_bsc_team_lane_is_shared_across_shards.md) — 1 slot, 1.7 s/card, FIFO deployment-wide; assert answered OR held back
-- [NEO-656 walk helpers](patterns_neo656_tidy_walk_helpers_skip_apply_end_screen.md) — no Keep as is (career skip), applyNameToAll, end screen, exact chip
-- [NEO-656 live counts](patterns_neo656_live_career_mark_and_apply_counts.md) — answer drops open card only; live career gap on hand-added cards; badge reasons "; "; title cut survives Save & next
-- [NEO-656 linked rows, Edit sport](patterns_neo656_linked_name_rows_and_edit_reask_sport.md) — card team line, bare "Not a team", Edit re-asks in own sport (reopenName)
-- [NEO-656 re-fetch, catalogue skip](patterns_neo656_refetch_asks_again_and_catalogue_career_skip.md) — ruled-out name pink again; Skip Career tiles on catalogue players
+- [NEO-656 walk helpers](patterns_neo656_tidy_walk_helpers_skip_apply_end_screen.md) + [live counts](patterns_neo656_live_career_mark_and_apply_counts.md) — career skip, applyNameToAll, end screen
+- [NEO-656 linked rows](patterns_neo656_linked_name_rows_and_edit_reask_sport.md) + [re-fetch](patterns_neo656_refetch_asks_again_and_catalogue_career_skip.md) — Edit re-asks own sport; pink again
 - [NEO-656 Career tile after J6](patterns_neo656_career_tile_specs_after_j6.md) — Team Change closes gap, sibling cleared by Save & next, untick own team; plants
 - [NEO-656 mixed end screen, team link](patterns_neo656_end_screen_mixed_and_team_link_apply.md) — pink+blue end screen reopens both; link #12, #13 pink, Apply 6
 - [NEO-656 minted team cut](patterns_neo656_minted_team_cut_from_title_turns_card_blue.md) — minted card name + team cut the title: live blue; drop cardName; preselect plants
@@ -201,3 +189,4 @@
 - [Suggested same-name row](patterns_same_name_suggested_row_reached_by_edit.md) — NEO-681 auto-link always wins; reach the pick by Edit; stint in 2nd tab
 - [Two tidy rows, walk sitting](patterns_set_up_wizard_two_tidy_rows_and_walk_sitting.md) — NEO-681 buildTwoTidyRowsInSetUp; reopen skips skipped cards w/o resetSitting
 - [Tidy walk bar, no count](patterns_tidy_walk_bar_percent_no_count.md) — NEO-681 expectWalkProgress(done, planned); bar at 0 proves no count; Back across rows
+- [NEO-692 add state](patterns_neo692_team_tile_add_state_on_a_two_player_card.md) — 2-player card, teams < players: chips stay, on-chip name, hidden buttons
