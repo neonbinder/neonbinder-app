@@ -85,3 +85,21 @@ describe("checkApplyOverrun (N1)", () => {
     expect(checkApplyOverrun({ ...zero, teamsCreated: APPLY_OVERRUN_MARGIN + 1 }, zero).ok).toBe(false);
   });
 });
+
+describe("checkApplyOverrun: suggestions are held to the threshold, not the plan's estimate", () => {
+  const plan = { playersCreated: 4000, teamsCreated: 0, leaguesCreated: 0, suggestionsRaised: 92 };
+  test("with the override, suggestions past the plan but under the threshold go on", () => {
+    expect(checkApplyOverrun({ ...plan, suggestionsRaised: 103 }, plan, DEFAULT_SAFETY_THRESHOLDS, true).ok).toBe(true);
+    expect(
+      checkApplyOverrun({ ...plan, suggestionsRaised: DEFAULT_SAFETY_THRESHOLDS.suggestionsRaised + 1 }, plan, DEFAULT_SAFETY_THRESHOLDS, true).ok,
+    ).toBe(false);
+  });
+  test("a plan above the threshold keeps its own count plus the margin", () => {
+    const big = { ...plan, suggestionsRaised: 400 };
+    expect(checkApplyOverrun({ ...big, suggestionsRaised: 400 + APPLY_OVERRUN_MARGIN }, big, DEFAULT_SAFETY_THRESHOLDS, true).ok).toBe(true);
+    expect(checkApplyOverrun({ ...big, suggestionsRaised: 401 + APPLY_OVERRUN_MARGIN }, big, DEFAULT_SAFETY_THRESHOLDS, true).ok).toBe(false);
+  });
+  test("creates still stop at the plan plus the margin", () => {
+    expect(checkApplyOverrun({ ...plan, playersCreated: 4000 + APPLY_OVERRUN_MARGIN + 1 }, plan, DEFAULT_SAFETY_THRESHOLDS, true).ok).toBe(false);
+  });
+});

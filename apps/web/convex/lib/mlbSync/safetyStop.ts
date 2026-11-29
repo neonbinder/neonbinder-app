@@ -95,7 +95,13 @@ export function checkApplyOverrun(
 ): SafetyVerdict {
   const exceeded: SafetyExceeded[] = [];
   for (const counter of SAFETY_COUNTERS) {
-    const planned = plan[counter] + margin;
+    // A plan can't see a namesake who collides with a player that same night
+    // creates, so its suggestion count is an estimate: apply stops on
+    // suggestions only past the night's own threshold, never below it.
+    const planned =
+      counter === "suggestionsRaised"
+        ? Math.max(plan[counter] + margin, thresholds[counter])
+        : plan[counter] + margin;
     const limit = override ? planned : Math.min(planned, thresholds[counter]);
     if (running[counter] > limit) {
       exceeded.push({ counter, count: running[counter], threshold: limit });
