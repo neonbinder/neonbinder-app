@@ -54,6 +54,13 @@ const EVIDENCE_MAX_PLAYERS = 32;
  * through the one writer), a chip, a team picked with Other team… or one made
  * with + New team alike. "No team on this card" writes `confirmCardNoTeam`. A
  * second team is added after the save, with the tile's "+ Another team".
+ *
+ * NEO-692: on a card with more players than teams the tile keeps this part
+ * showing beneath the card's team rows, in ADD mode (`onCardTeamIds`): the
+ * card's own teams are the chosen chips, a pick adds to them (a deduped union
+ * through the same `updateCard` write) and never replaces them, a click on a
+ * chosen chip does nothing (Edit removes a team), and "No team on this card"
+ * is not offered, since the card has a team.
  */
 export default function TeamFillChips({
   row,
@@ -63,6 +70,7 @@ export default function TeamFillChips({
   leafCards,
   write,
   setNoTeam = false,
+  onCardTeamIds,
 }: {
   row: TidyRow;
   sportId: Id<"selectorOptions"> | undefined;
@@ -73,6 +81,8 @@ export default function TeamFillChips({
   write: TidyWrite;
   /** The set's own team default is "No Team" (NEO-639 decision A). */
   setNoTeam?: boolean;
+  /** ADD mode (NEO-692): the teams the card already has. Absent on a card with no team. */
+  onCardTeamIds?: readonly Id<"teams">[];
 }) {
   const playerIds = useMemo(
     () => [...new Set<string>(row.playerIds ?? [])].slice(0, EVIDENCE_MAX_PLAYERS),
@@ -217,9 +227,13 @@ export default function TeamFillChips({
   }, []);
 
   // The pre-fill shows as the chosen chips; a click saves the team it names.
+  // In ADD mode the chosen chips are the card's own teams, not the pre-fill.
   const chosenSet = useMemo(
-    () => new Set((ready ? preselect : []) as unknown as string[]),
-    [ready, preselect],
+    () =>
+      new Set(
+        (onCardTeamIds ?? (ready ? preselect : [])) as unknown as string[],
+      ),
+    [onCardTeamIds, ready, preselect],
   );
 
   // The players' years with a team, as main's wizard printed them: one player's
@@ -248,8 +262,10 @@ export default function TeamFillChips({
    * tile is gone by then.
    */
   const save = async (teamIds: readonly Id<"teams">[], labels: readonly string[] = []) => {
+    // ADD mode keeps the card's teams and adds the pick (a deduped union).
+    const next = onCardTeamIds ? [...new Set([...onCardTeamIds, ...teamIds])] : [...teamIds];
     const ok = await write.run(
-      () => updateCard({ id: row._id, teamOnCardIds: [...teamIds], regenerateListing: true }),
+      () => updateCard({ id: row._id, teamOnCardIds: next, regenerateListing: true }),
       "Couldn't save those teams. Try again.",
     );
     if (ok) answered(labels.length > 0 ? `Saved ${joinLabels(labels)}.` : "Saved the team.");
@@ -276,6 +292,7 @@ export default function TeamFillChips({
   // to a reader (it describes the chip; the chip's name is unchanged).
   const togetherId = `fill-together-${row._id}`;
   const savesTogether =
+    onCardTeamIds === undefined &&
     [...marketplaceChips, ...careerChips].filter((c) => chosenSet.has(c.teamId as string)).length >= 2;
 
   const renderChip = (chip: TeamChip, opts: { suffix?: string }) => {
@@ -284,7 +301,7 @@ export default function TeamFillChips({
     // positioned sr-only span inside the text makes Chromium pad it with
     // spaces ("Team , suggested"), so the name is stated whole instead:
     // "<Team>, suggested · <player> played here" (or "<Team>, suggested").
-    const accessibleName = `${chip.label}${on ? ", suggested" : ""}${opts.suffix ? ` · ${opts.suffix}` : ""}`;
+    const accessibleName = `${chip.label}${on ? (onCardTeamIds ? ", on this card" : ", suggested") : ""}${opts.suffix ? ` · ${opts.suffix}` : ""}`;
     return (
       <li key={chip.teamId as string} className="max-w-full">
         <TeamChipButton
@@ -295,6 +312,11 @@ export default function TeamFillChips({
           busy={write.busy}
           describedBy={on && savesTogether ? togetherId : undefined}
           onClick={() => {
+            // ADD mode: a chip already on the card does nothing; any other adds its team.
+            if (onCardTeamIds) {
+              if (!on) void save([chip.teamId], [chipLabelOf(chip.teamId)]);
+              return;
+            }
             // A preselected chip stands for the whole pre-fill; any other is one team.
             const teams = on ? preselect : [chip.teamId];
             void save(teams, teams.map(chipLabelOf));
@@ -432,14 +454,16 @@ export default function TeamFillChips({
               + New team
             </NeonButton>
           )}
-          <NeonButton
-            size="1"
-            variant="secondary"
-            aria-disabled={disabled}
-            onClick={() => void recordNoTeam()}
-          >
-            No team on this card
-          </NeonButton>
+          {onCardTeamIds === undefined && (
+            <NeonButton
+              size="1"
+              variant="secondary"
+              aria-disabled={disabled}
+              onClick={() => void recordNoTeam()}
+            >
+              No team on this card
+            </NeonButton>
+          )}
         </div>
       )}
     </div>
