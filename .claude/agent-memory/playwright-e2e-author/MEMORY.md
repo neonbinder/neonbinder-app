@@ -12,7 +12,7 @@
 - [Flake forensics](reference_flake_runtime_forensics.md) — runtime proof for an intermittent flake
 - [Retire custom flow](reference_neo239_retire_custom_flow_impact.md) — NEO-239 isCustom retirement impact
 - [One-marketplace surfaces](reference_neo255_one_marketplace_surfaces.md) — what a one-marketplace sync shows
-- [Team link remembers name](reference_neo284_team_alias_fixture.md) — New Haven Ravens fixture, alias read-back
+- [Team link remembers name](reference_neo284_team_alias_fixture.md) — New Haven Ravens fixture; link vs alias (NEO-681); alias read-back
 - [Placeholder pair count](reference_placeholder_pair_count_forensics.md) — wrong "N pairs ready to print"
 - [SportLots twin names](reference_sportlots_twin_names_and_public_search.md) — NEO-325 shared name, two ids
 - [Team picker ranking](reference_neo331_team_picker_ranking.md) — 4 tiers; zero-write proof
@@ -190,7 +190,15 @@
 - [NEO-672 swap pills](patterns_neo672_career_swap_pills.md) — "Swap <gap> for" list; on-card "/" fixture; toast axe; mobile; throw plant: seed first
 - [Player alias box](patterns_player_alias_read_back_and_remember_box.md) — NEO-671 remember box, Aliases read-back; Possible matches via hand-made sport + Josh/Joshua
 - [sr-only is visible to PW](patterns_sr_only_counts_as_visible_and_caret_proof.md) — 1x1 box passes toBeVisible; caret proof = Backspace, no End
+- [Stale Vite serves another deployment](stale-vite-points-at-another-deployment.md) — e2e-run reuses Vite by cwd only; compare served Convex URL to .env.local
+- [Set Up wizard specs](patterns_set_up_wizard_specs_and_full_page_axe.md) — NEO-681 door/footer/ledger handles, drill-path return, a failed Build row by hand
 - [Alias-linked Player row](patterns_alias_linked_player_row_neo680.md) — NEO-680 Aliases fixture, note, title; link on open; helpers settle rows by exact name
 - [Label text is the target](patterns_label_text_is_the_target_and_its_plant.md) — click title text, assert role; plant = label onClick preventDefault; plant --fresh
 - [Drawer toast lost to a build](patterns_drawer_toast_lost_to_a_build_hold.md) — save releases a build: toast ~80 ms; prove by read-back; titles door waits
 - [MLB suggestion specs](patterns_mlb_suggestion_review_specs.md) — NEO-677 seed hops, custom-sport fixtures, radio text click, in-spec 1024 check
+- [Attributes grid specs](patterns_set_up_wizard_attributes_grid_specs.md) — NEO-681 step list entry, row order toHaveText, fold/autograph names
+- [Tidy Delete card](patterns_tidy_walk_delete_card_spec_and_repair_masks_no_advance.md) — NEO-681 handles, owned-card refusal, no-advance plant masked by repair
+- [Settle on read, demo Tidy All](patterns_settle_on_read_and_demo_tidy_up_all.md) — NEO-681 stints after build; demo row ids, last-card skip, no axe in walk
+- [Suggested same-name row](patterns_same_name_suggested_row_reached_by_edit.md) — NEO-681 auto-link always wins; reach the pick by Edit; stint in 2nd tab
+- [Two tidy rows, walk sitting](patterns_set_up_wizard_two_tidy_rows_and_walk_sitting.md) — NEO-681 buildTwoTidyRowsInSetUp; reopen skips skipped cards w/o resetSitting
+- [Tidy walk bar, no count](patterns_tidy_walk_bar_percent_no_count.md) — NEO-681 expectWalkProgress(done, planned); bar at 0 proves no count; Back across rows

@@ -28,7 +28,7 @@ Learned writing `set-checklist-foil-colour-pro-set-metal` (2026-11-19):
   "Los Angeles N" team. Keep career gaps (`keepOpenCareerGaps`) before each `saveAndNext`.
 - **A cross-card answer races Save & next:** the #89B-2 answer reaches #89B-3 a moment later;
   a save before it lands opens #89B-3 (cleared, kept on screen), after it goes to #89B-4. Gate the
-  save on the live count (`expectCardsLeft(page, 1)`: both cleared cards left the count).
+  save on the live count (`expectCardsLeft (removed NEO-681: use expectWalkProgress, see patterns_tidy_walk_bar_percent_no_count)(page, 1)`: both cleared cards left the count).
 - The walk title drops a trailing "Base" from an insert name ("Tidy up 2026 Pro Set Metal 1989
   Pro Set") while main's `tidyUpTitle` trims by word; don't assert it until that settles.
 - **Parallel build pairs a prefix-only number difference** (2026-11-24, `convex/lib/parallelCardLink.ts`):

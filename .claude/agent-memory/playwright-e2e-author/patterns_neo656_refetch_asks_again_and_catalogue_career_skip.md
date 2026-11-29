@@ -8,7 +8,7 @@ metadata:
 - **Re-fetch asks again (B3a).** Nothing stores "Not a player", so a re-sync of the same checklist
   re-adds the printed name to the card's pending list (commit's `mergePendingNames` with the
   incoming `card.pendingPlayerNames`) and the walk reopens on that card with a pink Player row.
-  Proof: `expectCardsLeft(n)` right after the reopen counts the re-asked card. Plant: pass
+  Proof: `expectCardsLeft (removed NEO-681: use expectWalkProgress, see patterns_tidy_walk_bar_percent_no_count)(n)` right after the reopen counts the re-asked card. Plant: pass
   `undefined` for the incoming list in that merge call (convex push via the plant tool): the count
   drops by one and the spec goes red at "the walk has N cards left". A card the operator linked by
   hand stays linked (the card's own link is data on file); no "Linked for you" note (J1).

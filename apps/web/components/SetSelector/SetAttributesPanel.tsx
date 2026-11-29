@@ -269,8 +269,14 @@ export default function SetAttributesPanel({
   onMoved,
   onReshaped,
   sources,
+  embedded,
 }: {
   selectorOptionId: Id<"selectorOptions">;
+  /**
+   * NEO-681 — shown inside the Set Up wizard's drawer: always open, and without
+   * its own "Hide attributes" toggle (the drawer's × closes it). Default off.
+   */
+  embedded?: boolean;
   /** Start collapsed (cards present) so the panel doesn't push them off-screen. */
   defaultCollapsed?: boolean;
   /**
@@ -371,8 +377,8 @@ export default function SetAttributesPanel({
   const rowLevel = row?.level;
   /** The open body, for the toggle's `aria-controls`. */
   const bodyId = useId();
-  const [expanded, setExpanded] = useState(() =>
-    opensByDefault(rowLevel, selectorOptionId, defaultCollapsed),
+  const [expanded, setExpanded] = useState(
+    () => !!embedded || opensByDefault(rowLevel, selectorOptionId, defaultCollapsed),
   );
   // Re-evaluate the default whenever the source intent flips (cards
   // appear/disappear or the selected node changes). Without this, drilling
@@ -389,7 +395,7 @@ export default function SetAttributesPanel({
   const [openSettledFor, setOpenSettledFor] = useState(openKey);
   if (openSettledFor !== openKey) {
     setOpenSettledFor(openKey);
-    setExpanded(opensByDefault(rowLevel, selectorOptionId, defaultCollapsed));
+    setExpanded(!!embedded || opensByDefault(rowLevel, selectorOptionId, defaultCollapsed));
   }
   /**
    * NEO-528 — the collapsed panel's "Edit attributes" toggle: where focus
@@ -397,6 +403,8 @@ export default function SetAttributesPanel({
    * shut (the ledger was all the control drew, so nothing of it is left).
    */
   const expandToggleRef = useRef<HTMLButtonElement | null>(null);
+  /** NEO-681 — the panel's own box: the focus fallback when embedded, where there is no toggle. */
+  const panelRef = useRef<HTMLDivElement | null>(null);
   /**
    * NEO-556 — the Team row itself: where a dismissed No Team run puts focus
    * (the attributes toggle above is the fallback). Refs, never a document
@@ -917,6 +925,8 @@ export default function SetAttributesPanel({
 
   return (
     <div
+      ref={panelRef}
+      tabIndex={embedded ? -1 : undefined}
       // NEO-569: collapsed, the panel is one compact line (its title and the
       // "Edit attributes" toggle), so it takes less padding than the open
       // panel. `space-y-3` stays for a run ledger that is kept on screen.
@@ -1047,32 +1057,34 @@ export default function SetAttributesPanel({
             dropped focus to <body>. Its name still says what a press does
             ("Edit attributes" / "Hide attributes": specs and copy name
             them), and `aria-expanded` says the state. */}
-        <button
-          ref={expandToggleRef}
-          type="button"
-          onClick={() => setOpen(!expanded)}
-          // NEO-569: Safari does not focus a button on a click, so an open name
-          // field would never blur (and so never commit or cancel) under the
-          // press. Take focus on the press, as Chrome does.
-          onMouseDown={(e) => {
-            if (renameHeld) e.currentTarget.focus();
-          }}
-          onKeyDown={(e) => activateOnEnter(e, () => setOpen(!expanded))}
-          aria-label={expanded ? HIDE_ATTRIBUTES_LABEL : EDIT_ATTRIBUTES_LABEL}
-          aria-expanded={expanded}
-          // NEO-569: the delete confirm is modal and this button sits outside
-          // it; inert keeps a virtual cursor from pressing it under the dialog.
-          inert={deleteHeld || undefined}
-          // The set's team, said while shut (not drawn). No description when
-          // the set has no team default.
-          aria-describedby={teamNote ? teamNoteId : undefined}
-          // NEO-569: the body is not mounted while collapsed, so there is
-          // nothing for `aria-controls` to name until it opens.
-          aria-controls={expanded ? bodyId : undefined}
-          className={`shrink-0 ${ATTRIBUTES_TOGGLE_CLASS}`}
-        >
-          {expanded ? `${HIDE_ATTRIBUTES_LABEL} ▴` : `${EDIT_ATTRIBUTES_LABEL} ▾`}
-        </button>
+        {!embedded && (
+          <button
+            ref={expandToggleRef}
+            type="button"
+            onClick={() => setOpen(!expanded)}
+            // NEO-569: Safari does not focus a button on a click, so an open name
+            // field would never blur (and so never commit or cancel) under the
+            // press. Take focus on the press, as Chrome does.
+            onMouseDown={(e) => {
+              if (renameHeld) e.currentTarget.focus();
+            }}
+            onKeyDown={(e) => activateOnEnter(e, () => setOpen(!expanded))}
+            aria-label={expanded ? HIDE_ATTRIBUTES_LABEL : EDIT_ATTRIBUTES_LABEL}
+            aria-expanded={expanded}
+            // NEO-569: the delete confirm is modal and this button sits outside
+            // it; inert keeps a virtual cursor from pressing it under the dialog.
+            inert={deleteHeld || undefined}
+            // The set's team, said while shut (not drawn). No description when
+            // the set has no team default.
+            aria-describedby={teamNote ? teamNoteId : undefined}
+            // NEO-569: the body is not mounted while collapsed, so there is
+            // nothing for `aria-controls` to name until it opens.
+            aria-controls={expanded ? bodyId : undefined}
+            className={`shrink-0 ${ATTRIBUTES_TOGGLE_CLASS}`}
+          >
+            {expanded ? `${HIDE_ATTRIBUTES_LABEL} ▴` : `${EDIT_ATTRIBUTES_LABEL} ▾`}
+          </button>
+        )}
       </div>
 
       {/* NEO-306: the things that can be DONE to this row, as its own row of
@@ -1299,7 +1311,8 @@ export default function SetAttributesPanel({
             // or a cascade in flight) a focus() on it is a no-op that drops
             // focus to <body>, so the panel's attributes toggle takes it.
             const toggle = teamRowRef.current?.querySelector<HTMLButtonElement>(NO_TEAM_TOGGLE_SELECTOR);
-            const target = toggle && !toggle.disabled ? toggle : expandToggleRef.current;
+            // Embedded (the wizard's drawer) draws no toggle: the panel itself takes focus.
+            const target = toggle && !toggle.disabled ? toggle : (expandToggleRef.current ?? panelRef.current);
             target?.focus({ preventScroll: true });
           }}
         />
@@ -1470,7 +1483,7 @@ const SHORT_NAME_FEATURE: ExpectedFeature = {
  * builder reads the chain), else the builder's own description. `chain` is
  * root first; the row itself may or may not end it.
  */
-function setNameInTitlesFor(
+export function setNameInTitlesFor(
   row: { _id: string; level: string; value: string },
   chain: ReadonlyArray<TitleChainRowDoc>,
   features: Record<string, string>,
@@ -1534,7 +1547,7 @@ const SAMPLE_TITLE_PLAYER = "<Player>";
  * with a placeholder player and no card number, since no real card is read.
  * `chain` is root first and ends at (or passes through) `row`.
  */
-function parallelSampleTitleFor(
+export function parallelSampleTitleFor(
   row: TitleChainRowDoc,
   chain: ReadonlyArray<TitleChainRowDoc>,
   features: Record<string, string>,

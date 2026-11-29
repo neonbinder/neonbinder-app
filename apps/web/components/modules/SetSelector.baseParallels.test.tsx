@@ -209,6 +209,7 @@ vi.mock("../SetSelector/SetAttributesPanel", () => ({
     <section aria-label="Set attributes panel">{sources}</section>
   ),
 }));
+vi.mock("../SetUp/SetUpEntry", () => ({ default: () => null }));
 vi.mock("../SetSelector/SportForm", () => ({ SportForm: () => null }));
 
 import SetSelector from "./SetSelector";

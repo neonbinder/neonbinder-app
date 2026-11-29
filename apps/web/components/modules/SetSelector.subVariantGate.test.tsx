@@ -208,6 +208,7 @@ vi.mock("../SetSelector/VariantForm", () => ({ default: () => null }));
 vi.mock("../SetSelector/ParallelGroupingModal", () => ({ default: () => null }));
 vi.mock("../SetSelector/MultiSourcePanel", () => ({ default: () => null }));
 vi.mock("../SetSelector/SetAttributesPanel", () => ({ default: () => null }));
+vi.mock("../SetUp/SetUpEntry", () => ({ default: () => null }));
 vi.mock("../SetSelector/SportForm", () => ({ SportForm: () => null }));
 
 import SetSelector from "./SetSelector";

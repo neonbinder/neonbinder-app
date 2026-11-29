@@ -111,6 +111,7 @@ On success it prints the per-table counts:
   "publishedChecklistsDeleted": 2,
   "selectorOptionsDeleted": 9134,
   "selectorSyncStatusDeleted": 14,
+  "setUpRowsDeleted": 23,
   "slSetReviewsDeleted": 2,
   "teamAliasesDeleted": 9,
   "teamsDeleted": 76,
@@ -144,6 +145,13 @@ in both scopes (none is a reference-seed table). A chunk holds up to 256 KiB
 of rows, so its batch takes 24 chunks rather than the usual 500 rows; a large
 checklist adds a few passes, never a refusal. A purge the app scheduled for a
 checklist the reset already drained finds nothing and stops.
+
+NEO-681: `setUpRowsDeleted` is the Set Up wizard's temporary state, summed
+over four tables: the marketplace fetch cache's chunks, then its headers, then
+the build queue's jobs and runs, all before the selector rows they name, in
+both scopes (none is a reference-seed table). A chunk holds up to 256 Ki
+characters of JSON, so chunks drain 8 to a batch. A run's scheduled idle purge
+finds it gone and stops.
 
 `"complete": false` means the time budget ran out first — the counts are real,
 but rows remain; run it again until it reports `true`.

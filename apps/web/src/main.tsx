@@ -118,6 +118,10 @@ const CollectionPrototype5 = lazy(() => import("@/app/collection/prototypes/p5/p
 const DashboardDemo = lazy(() => import("@/app/dashboard/demo/DashboardDemoLayout"));
 const DashboardDemoPage = lazy(() => import("@/app/dashboard/demo/DashboardDemoPage"));
 const DashboardDemoCollection = lazy(() => import("@/app/dashboard/demo/CollectionDemoRoute"));
+// NEO-681 — the Set Up wizard prototype: hard-coded, logged out, no Convex.
+const SetUpDemo = lazy(() => import("@/app/admin/set-builder/set-up-demo/page"));
+// NEO-681 — the real Set Up wizard: a sub-page of the Set Builder, inside the Admin section.
+const SetUp = lazy(() => import("@/app/admin/set-builder/set-up/page"));
 
 const clerkPubKey = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY;
 
@@ -195,6 +199,9 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
           {/* NEO-464 — the dashboard demo, logged out on fake data, as one app:
               the signed-in shell with its own tabs (Dashboard, Collection,
               Inventory, Sign up, Back to the tour). */}
+          {/* NEO-681 — the Set Up wizard prototype, outside the demo's tab shell
+              (its own header and theme switch). The static path outranks /demo. */}
+          <Route path="/demo/set-up" element={<Deferred fullPage><SetUpDemo /></Deferred>} />
           <Route path="/demo" element={<Deferred fullPage><DashboardDemo /></Deferred>}>
             <Route index element={<Deferred><DashboardDemoPage /></Deferred>} />
             <Route path="collection" element={<Deferred><DashboardDemoCollection side="collection" /></Deferred>} />
@@ -338,6 +345,10 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
                 <Route path="/admin" element={<AdminSectionLayout />}>
                   <Route index element={<Deferred><AdminHub /></Deferred>} />
                   <Route path="set-builder" element={<Deferred><AdminSetBuilder /></Deferred>} />
+                  {/* NEO-681 — the Set Up wizard, a sub-page of the Set Builder: it
+                      renders in the app's header and nav, under the Admin tabs with
+                      Set Builder lit (the tab matches by prefix). */}
+                  <Route path="set-builder/set-up" element={<Deferred><SetUp /></Deferred>} />
                   <Route path="players" element={<Deferred><AdminPlayers /></Deferred>} />
                   <Route path="teams" element={<Deferred><AdminTeams /></Deferred>} />
                   {/* NEO-240 — leagues got a table in NEO-156 and no screen

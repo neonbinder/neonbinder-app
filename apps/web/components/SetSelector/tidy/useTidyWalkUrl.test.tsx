@@ -134,6 +134,30 @@ describe("useTidyWalkUrl", () => {
     expect(probe.url!.canStepBack).toBe(false);
   });
 
+  it("replaceCard (Delete card) swaps the entry in place and keeps the card it was reached from and its depth", () => {
+    const probe = mount("/?sport=s");
+    act(() => probe.url!.open());
+    act(() => probe.url!.showCard("a"));
+    act(() => probe.url!.goToCard("b", "a"));
+    act(() => probe.url!.replaceCard("c"));
+    expect(probe.search).toBe("?sport=s&tidy=c");
+    expect(probe.type).toBe("REPLACE");
+    // Still reached from a: footer Back and the browser's Back are both a.
+    expect(probe.url!.canStepBack).toBe(true);
+    act(() => probe.url!.stepBack());
+    expect(probe.search).toBe("?sport=s&tidy=a");
+    // The depth survived, so closing still leaves the walk entirely.
+    act(() => probe.url!.close());
+    expect(probe.search).toBe("?sport=s");
+  });
+
+  it("replaceCard on a card with nothing before it leaves nothing to step back to", () => {
+    const probe = mount("/?tidy=a");
+    act(() => probe.url!.replaceCard("b"));
+    expect(probe.search).toBe("?tidy=b");
+    expect(probe.url!.canStepBack).toBe(false);
+  });
+
   it("browser Back within the first moves steps to the previous card, one at a time", () => {
     const probe = mount("/?sport=s");
     act(() => probe.url!.open());
@@ -169,6 +193,48 @@ describe("useTidyWalkUrl", () => {
     expect(probe.search).toBe("?sport=s");
     expect(probe.type).toBe("REPLACE");
     expect(probe.url!.location).toEqual({ kind: "closed" });
+  });
+
+  describe("restart (NEO-681, Tidy Up All: the next row's walk)", () => {
+    it("replaces the end screen's entry with the next row's `first`, keeps the depth, and Back lands on the row's last card", () => {
+      const probe = mount("/?set=s&row=r1&tidyAll=1");
+      act(() => probe.url!.open());
+      act(() => probe.url!.showCard("a"));
+      act(() => probe.url!.goToCard("b", "a"));
+      act(() => probe.url!.finish("b"));
+      expect(probe.search).toBe("?set=s&row=r1&tidyAll=1&tidy=done");
+      act(() => probe.url!.restart((p) => p.set("row", "r2")));
+      expect(probe.search).toBe("?set=s&row=r2&tidyAll=1&tidy=first");
+      expect(probe.type).toBe("REPLACE");
+      // The next row's first card is a correction, not a stop.
+      act(() => probe.url!.showCard("x"));
+      expect(probe.search).toBe("?set=s&row=r2&tidyAll=1&tidy=x");
+      // Back from it is the previous row's last card.
+      act(() => probe.nav!(-1));
+      expect(probe.search).toBe("?set=s&row=r1&tidyAll=1&tidy=b");
+    });
+
+    it("keeps the depth, so Save for later in a later row still leaves by the same number of steps", () => {
+      const probe = mount("/?set=s&row=r1&tidyAll=1");
+      act(() => probe.url!.open());
+      act(() => probe.url!.showCard("a"));
+      act(() => probe.url!.finish("a"));
+      act(() => probe.url!.restart((p) => p.set("row", "r2")));
+      act(() => probe.url!.showCard("x"));
+      act(() => probe.url!.goToCard("y", "x"));
+      act(() => probe.url!.close());
+      expect(probe.search).toBe("?set=s&row=r1&tidyAll=1");
+      expect(probe.type).toBe("POP");
+      expect(probe.url!.location).toEqual({ kind: "closed" });
+    });
+
+    it("a walk with no depth restarts with a replace and still has nothing of ours to go back to", () => {
+      const probe = mount("/?row=r1&tidy=done");
+      act(() => probe.url!.restart((p) => p.set("row", "r2")));
+      expect(probe.search).toBe("?row=r2&tidy=first");
+      act(() => probe.url!.close());
+      expect(probe.search).toBe("?row=r2");
+    });
   });
 
   describe("leaving takes the walk out of history (Back never reopens it)", () => {

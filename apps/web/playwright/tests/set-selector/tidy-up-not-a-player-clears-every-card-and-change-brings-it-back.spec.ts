@@ -9,12 +9,12 @@
 // wizard's per-row skip and the "Skipped names" panel with its Unskip; NEO-645 decision 19).
 //
 // The operator meets it like this:
-//   1. Card #1 asks about NAME, printed on #1 and #2. Three cards are left (#3 prints OTHER).
+//   1. Card #1 asks about NAME, printed on #1 and #2. Three cards need the walk (#3 prints OTHER).
 //   2. "Not a player" on #1: the row says NAME is not a player, with "Edit NAME" and "Apply to all
-//      cards printing “NAME”". Only #1 is cleared: two cards are left (#2 still waits on NAME).
-//   3. Edit: the row asks again, pink, and #1 is back (three left).
-//   4. "Not a player" again, then Apply to all: "Cleared 1 more card.", one card left (#3).
-//   5. Save & next lands on #3: the walk never shows #2.
+//      cards printing “NAME”". Only #1 is cleared (#2 still waits on NAME, so Apply to all is offered).
+//   3. Edit: the row asks again, pink, and #1 is back.
+//   4. "Not a player" again, then Apply to all: "Cleared 1 more card.", only #3 left.
+//   5. Save & next lands on #3, the bar at one of two (NEO-681): the walk never shows #2.
 //   6. Back to #1: nothing was remembered. The card no longer prints a name to ask about, so there
 //      is no "NAME is not a player.", no Edit and no question.
 //   7. Save for later: the pill counts #3 alone, and #2's drawer names no player.
@@ -32,7 +32,8 @@ import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../suppo
 import {
   applyNameToAll,
   expectCardSettled,
-  expectCardsLeft,
+  expectCardsNeedingYou,
+  expectWalkProgress,
   needsYouPill,
   pinkTile,
   saveAndNext,
@@ -85,7 +86,9 @@ test(
 
     // ── STEP 1: #1 asks about the name, printed on #1 and #2 ──
     await expect(header("1", NAME)).toBeVisible();
-    await expectCardsLeft(page, 3);
+    // The bar at the walk's start: nothing moved past yet (NEO-681: a bar, no count). Which cards
+    // are still flagged is proved by Apply to all's offer and line below, and by where Save & next lands.
+    await expectWalkProgress(page, 0, 3);
     await expect(row.getByText("Printed on #1, #2", { exact: true })).toBeVisible();
     await expect(notAPlayer).toBeVisible();
     await expect(edit).toHaveCount(0);
@@ -100,8 +103,10 @@ test(
     await expect(applyToAll, "#2 still waits on the name, so Apply to all is offered").toBeVisible();
     await expect(notAPlayer).toHaveCount(0);
     await expect(pinkTile(page, "Player")).toHaveCount(0);
-    // #1 is cleared; #2 and #3 are still flagged. A fan-out on the answer itself would leave one.
-    await expectCardsLeft(page, 2);
+    // #1 is cleared; #2 and #3 are still flagged (Apply to all, offered above, is #2 waiting on the
+    // name). A fan-out on the answer itself would have cleared #2 and taken the offer away.
+    await expectWalkProgress(page, 0, 2);
+    await expectCardsNeedingYou(page, 2);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, a name answered as not a player" });
 
     // ── STEP 3: Edit, while the card is open, asks again (B3c) ──
@@ -111,16 +116,20 @@ test(
     await expect(edit).toHaveCount(0);
     await expect(applyToAll).toHaveCount(0);
     await expect(pinkTile(page, "Player")).toHaveCount(1);
-    await expectCardsLeft(page, 3);
+    await expectWalkProgress(page, 0, 3);
+    await expectCardsNeedingYou(page, 3);
 
     // ── STEP 4: Not a player again, then Apply to all clears #2 ──
     await notAPlayer.click();
     await expect(answered).toBeVisible();
-    await expectCardsLeft(page, 2);
+    await expectWalkProgress(page, 0, 2);
+    await expectCardsNeedingYou(page, 2);
     expect(await applyNameToAll(page, "Player", NAME), "Apply to all cleared #2, the one other card printing the name").toBe(
       "Cleared 1 more card.",
     );
-    await expectCardsLeft(page, 1);
+    // Only #3 is left: proved where Save & next lands, with the bar at one of two (below).
+    await expectWalkProgress(page, 0, 1);
+    await expectCardsNeedingYou(page, 1);
     // The pressed button stays, held, beside its line: no other card waits on the name now.
     await expect(applyToAll, "Apply to all is done: nothing left to apply to").toBeDisabled();
     await expect(answered).toBeVisible();
@@ -128,6 +137,8 @@ test(
     // ── STEP 5: Save & next passes #2 by: Apply to all cleared it ──
     await saveAndNext(page);
     await expect(header("3", OTHER)).toBeVisible();
+    // One card passed (#1) of two planned (#1, #3): #2 is in no count. Were it still flagged, 1 of 3.
+    await expectWalkProgress(page, 1, 2);
     await expect(cardLines("2"), "#2 was cleared by Apply to all, so the walk never shows it").toHaveCount(0);
 
     // ── STEP 6: Back to #1: the answer was not remembered, and the card asks nothing about NAME ──
@@ -142,7 +153,8 @@ test(
     await expect(edit).toHaveCount(0);
     await expect(notAPlayer, "the card no longer prints the name, so it is not asked again").toHaveCount(0);
     await expect(tidyTile(page, "Player"), "#1 has no player and no name waiting: no Player tile").toHaveCount(0);
-    await expectCardsLeft(page, 1);
+    // Back moves no card back: #1 stays passed, #3 alone ahead.
+    await expectWalkProgress(page, 1, 2);
 
     // ── STEP 7: the checklist counts #3 alone, by its live data; #2 names no player ──
     await saveForLater(page);

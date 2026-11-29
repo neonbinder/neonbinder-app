@@ -1,0 +1,164 @@
+import { useMemo } from "react";
+import { Link, useSearchParams } from "react-router";
+import { useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import type { Id } from "@/convex/_generated/dataModel";
+import SetUpShell, { useSetUpSteps } from "@/components/SetUp/SetUpShell";
+import SetUpCredentialsGate from "@/components/SetUp/SetUpCredentialsGate";
+import { useFetchStatus, useSetUpEligibility, useSetUpJobStatuses } from "@/components/SetUp/setUpApi";
+import { usePassedSteps } from "@/components/SetUp/usePassedSteps";
+import { setUpDocumentTitle, type SkippedSteps, type StepKey } from "@/components/SetUp/steps";
+import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
+import AttributesStep from "./AttributesStep";
+import BaseStep from "./BaseStep";
+import BuildStep from "./BuildStep";
+import ChecklistStep from "./ChecklistStep";
+import FetchStep from "./FetchStep";
+import GroupStep from "./GroupStep";
+import ReconcileStep from "./ReconcileStep";
+import { useSetUpFacts } from "./set-up-facts";
+import type { SetUpStepProps } from "./step-types";
+
+/**
+ * /admin/set-builder/set-up?set=<setId>&step=<key> — the Set Up wizard.
+ *
+ * NEO-681: a brand-new set, from its checklist to its built cards, in one
+ * sitting. Eight steps, each the production component the Set Builder already
+ * uses, shown inline under one footer (Back left, Next right, Enter presses
+ * Next). The step is in the URL, so Back walks the steps one at a time and a
+ * refresh or a pasted link reopens the same one; a set the admin has not
+ * picked yet sends them back to the Set Builder. The wizard stores no answers:
+ * every mark on the rail is read live from the set's own rows, or is where the
+ * admin has been in this tab.
+ *
+ * A sub-page of the Set Builder, inside the Admin section like its other
+ * pages: the app's header and nav, the Admin tabs with Set Builder lit, the
+ * wizard as the page's content. The credentials gate is the Set Builder's own.
+ */
+
+const KEEP: readonly string[] = ["set"];
+
+/** The server's own sentence for a set that already has cards (`setUp.go`'s refusal). */
+const NOT_NEW_TEXT = "Set Up is for a set with no cards yet.";
+
+export default function SetUpPage() {
+  const [params] = useSearchParams();
+  // The step is in the title once a set is open; before that (no set, the credentials gate) it is the page's name.
+  useDocumentTitle(params.get("set") ? setUpDocumentTitle(params.get("step")) : "Set up a set");
+  return (
+    <SetUpCredentialsGate>
+      <SetUpRoute />
+    </SetUpCredentialsGate>
+  );
+}
+
+function SetUpRoute() {
+  const [params] = useSearchParams();
+  const set = params.get("set");
+  if (!set) {
+    return (
+      <Notice>
+        Pick a set in the Set Builder, then press Set up this set.
+      </Notice>
+    );
+  }
+  return <Wizard key={set} setId={set as Id<"selectorOptions">} />;
+}
+
+function Notice({ children }: { children: string }) {
+  return (
+    <div className="max-w-xl space-y-4 text-sm text-ink-2">
+      <p>{children}</p>
+      <Link
+        to="/admin/set-builder"
+        className="-ml-2.5 inline-block rounded-md px-2.5 py-1 font-medium text-neon-blue-text underline decoration-dotted underline-offset-2 hover:decoration-solid focus-outline"
+      >
+        Back to the Set Builder
+      </Link>
+    </div>
+  );
+}
+
+function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
+  const facts = useSetUpFacts(setId);
+  const checklist = useQuery(api.publishedChecklists.getForSet, { setId });
+  const fetchStatus = useFetchStatus(setId);
+  const jobs = useSetUpJobStatuses(setId);
+  const eligibility = useSetUpEligibility(setId);
+  const insertRows = useQuery(
+    api.selectorOptions.getSelectorOptions,
+    facts.insertType ? { level: "insert", parentId: facts.insertType._id } : "skip",
+  );
+  const parallelRows = useQuery(
+    api.selectorOptions.getSelectorOptions,
+    facts.parallelType ? { level: "insert", parentId: facts.parallelType._id } : "skip",
+  );
+
+  const hasInsertType = !!facts.insertType;
+  const hasParallelType = !!facts.parallelType;
+  const skipped = useMemo<SkippedSteps>(
+    () => ({
+      ...(hasInsertType ? {} : { inserts: "Not in this set", group: "Not in this set" }),
+      ...(hasParallelType ? {} : { parallels: "Not in this set" }),
+    }),
+    [hasInsertType, hasParallelType],
+  );
+
+  const { passed, markPassed } = usePassedSteps(setId);
+  const { current, index, go, searchFor } = useSetUpSteps({ skipped, onNext: markPassed, keep: KEEP });
+
+  // Marks read live from the set's own rows, on top of where the admin has been.
+  const done = useMemo(() => {
+    const marks = new Set<StepKey>(passed);
+    if (checklist) marks.add("checklist");
+    const lines = (fetchStatus?.lines ?? []).filter((line) => line.kind === "checklist");
+    if (lines.length > 0 && lines.every((line) => line.status === "ok" || line.status === "failed")) marks.add("fetch");
+    if (facts.baseMapped) marks.add("base");
+    if (insertRows && insertRows.length > 0) marks.add("inserts");
+    if (parallelRows && parallelRows.length > 0) marks.add("parallels");
+    if (jobs && jobs.length > 0 && jobs.every((job) => job.status === "built" || job.status === "skipped")) marks.add("build");
+    return marks;
+  }, [passed, checklist, fetchStatus, facts.baseMapped, insertRows, parallelRows, jobs]);
+
+  if (!facts.ready || eligibility === undefined) {
+    return <div className="p-6 text-center text-sm text-ink-3">Loading…</div>;
+  }
+  if (facts.set === null || facts.set === undefined) {
+    return <Notice>That set wasn't found.</Notice>;
+  }
+  // Brand new sets only: a set that has cards and no run is the Set Builder's. A run under way keeps working.
+  if (!eligibility.eligible && !eligibility.hasRun) {
+    return <Notice>{NOT_NEW_TEXT}</Notice>;
+  }
+
+  const stepProps: SetUpStepProps = { setId, facts, go };
+
+  return (
+    <SetUpShell
+      title={facts.title}
+      current={current}
+      index={index}
+      go={go}
+      searchFor={searchFor}
+      done={done}
+      skipped={skipped}
+      topBar={
+        <Link
+          to={facts.builderPath}
+          className="-ml-2.5 rounded-md px-2.5 py-1 text-sm font-medium text-neon-blue-text underline decoration-dotted underline-offset-2 hover:decoration-solid focus-outline"
+        >
+          Back to the Set Builder
+        </Link>
+      }
+    >
+      {current === "checklist" && <ChecklistStep {...stepProps} />}
+      {current === "fetch" && <FetchStep {...stepProps} />}
+      {current === "base" && <BaseStep {...stepProps} />}
+      {current === "inserts" && <ReconcileStep {...stepProps} which="inserts" />}
+      {current === "parallels" && <ReconcileStep {...stepProps} which="parallels" />}
+      {current === "group" && <GroupStep {...stepProps} />}
+      {current === "attributes" && <AttributesStep {...stepProps} />}
+      {current === "build" && <BuildStep {...stepProps} />}
+    </SetUpShell>
+  );
+}

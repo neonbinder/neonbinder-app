@@ -5,6 +5,7 @@ import { primarySlot, slotIds, slotLabel } from "../../convex/platformSlots";
 import type { PlatformSide, SlotBearingRow } from "../../convex/platformSlots";
 import type { GenericId } from "convex/values";
 import NeonButton from "../modules/NeonButton";
+import type { DialogPresentation, RenderDialogFooter } from "../modules/DialogFrame";
 import { WaitingOnMarketplaceRun } from "../modules/WaitingOnMarketplace";
 import { mintWaitKey } from "@/lib/marketplace/wait-key";
 import BaseSetPicker, {
@@ -178,6 +179,16 @@ type BaseMappingFormProps = {
    * unmapped, so the parent should stop auto-prompting for this selection.
    */
   onClose: (reason: "mapped" | "dismissed") => void;
+  /**
+   * NEO-681 — handed to the Base picker: `"embedded"` shows it inline in a
+   * wizard step. Default `"modal"`.
+   */
+  presentation?: DialogPresentation;
+  /**
+   * NEO-681 — handed to the Base picker: a host that owns the buttons (a
+   * wizard's Back / Next) draws them in place of the picker's own.
+   */
+  renderFooter?: RenderDialogFooter;
 };
 
 // Captures the Base variantType's SL/BSC platform mapping by reusing the
@@ -201,6 +212,8 @@ export default function BaseMappingForm({
   autoOpen,
   mode,
   onClose,
+  presentation,
+  renderFooter,
 }: BaseMappingFormProps) {
   const fetchRawOptions = useAction(api.setReconciliation.fetchRawOptions);
   const setPlatformData = useMutation(
@@ -546,6 +559,8 @@ export default function BaseMappingForm({
       {pickerOpen && (
         <BaseSetPicker
           isOpen={pickerOpen}
+          presentation={presentation}
+          renderFooter={renderFooter}
           onClose={() => {
             setPickerOpen(false);
             setStaleNotice(null);

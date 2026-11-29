@@ -40,7 +40,7 @@ import {
 import {
   answerPinkTeamTiles,
   createPlayerOnOpenRow,
-  expectCardsLeft,
+  expectWalkProgress,
   needsYouPill,
   pinkTile,
   saveForLater,
@@ -100,7 +100,7 @@ test(
     expect(opened, "the card has a name to answer and no team, so the walk opened").toBe(true);
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET, variant: INSERT }));
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 0, 1);
     await expect(pinkTile(page, "Player")).toHaveCount(1);
     await expect(pinkTile(page, "Team")).toHaveCount(1);
 

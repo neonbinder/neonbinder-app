@@ -71,7 +71,7 @@ const clashRegion = () => {
   return document.getElementById(id)!;
 };
 
-const saveButton = () => screen.getByText(/^Save \d+ sets$/).closest("button")!;
+const saveButton = () => screen.getByText(/^Save \d+ sets?$/).closest("button")!;
 
 /** The title inputs of the Ready sets, in order. */
 const titleInputs = () =>

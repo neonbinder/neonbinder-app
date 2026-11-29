@@ -39,7 +39,7 @@ import { drillToCustom, escapeRe, setBuilderReady, syncChecklistButton } from ".
 import {
   createPlayerOnOpenRow,
   expectCardSettled,
-  expectCardsLeft,
+  expectWalkProgress,
   finishTidyWalk,
   pinkTile,
   saveAndNext,
@@ -100,7 +100,7 @@ test(
     expect(opened, "five new names to answer, so the walk opened").toBe(true);
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
-    await expectCardsLeft(page, 5);
+    await expectWalkProgress(page, 0, 5);
 
     const header = (k: CardKey) => walk.getByText(`#${CARDS[k].n} · ${CARDS[k].player}`, { exact: true });
     const career = tidyTile(page, "Career");
@@ -273,7 +273,8 @@ test(
       for (const k of keys) if (!done.includes(k) && (await header(k).isVisible())) up = k;
       expect(up, "the card up is one this spec has not answered yet").toBeDefined();
       const k = up as CardKey;
-      await expectCardsLeft(page, left);
+      // The cards moved past, of the five (every card is flagged until the walk passes it).
+      await expectWalkProgress(page, done.length, keys.length);
       await handlers[k]();
       // #4 only closed its form: the gap is still open, and Save & next would add the default stint
       // for it (NEO-656), so that card is Skipped, writing nothing.

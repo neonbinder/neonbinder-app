@@ -104,7 +104,7 @@ describe("ReconciliationModal — SportLots sets that share a name (NEO-325)", (
     const { onConfirm } = renderModal();
 
     fireEvent.click(screen.getByLabelText("Make its own set: Anime (#222)"));
-    fireEvent.click(screen.getByText(/Save 1 sets/));
+    fireEvent.click(screen.getByText(/Save 1 set/));
     const items = await itemsFromConfirm(onConfirm);
 
     expect(items).toHaveLength(1);
@@ -116,7 +116,7 @@ describe("ReconciliationModal — SportLots sets that share a name (NEO-325)", (
 
     fireEvent.click(rowHandle("Make its own set: Anime (#222)"));
     fireEvent.click(screen.getByText(BSC_ONE.value));
-    fireEvent.click(screen.getByText(/Save 1 sets/));
+    fireEvent.click(screen.getByText(/Save 1 set/));
     const items = await itemsFromConfirm(onConfirm);
 
     expect(items).toHaveLength(1);
@@ -132,7 +132,7 @@ describe("ReconciliationModal — SportLots sets that share a name (NEO-325)", (
     fireEvent.click(
       screen.getByLabelText("Add Anime (#222) to this set, Bsc One"),
     );
-    fireEvent.click(screen.getByText(/Save 1 sets/));
+    fireEvent.click(screen.getByText(/Save 1 set/));
     const items = await itemsFromConfirm(onConfirm);
 
     expect(items[0].platformData.sportlots).toEqual(["222"]);

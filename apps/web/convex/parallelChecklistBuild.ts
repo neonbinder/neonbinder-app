@@ -87,6 +87,7 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import { api, internal } from "./_generated/api";
+import { liveRun } from "./marketplaceFetchCache";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import {
@@ -158,6 +159,12 @@ import { createCardCountLedger } from "./cardCounts";
 import { findSportForSelectorOption } from "./cardChecklist";
 import { safeMarketplaceText } from "../lib/marketplace/safe-text";
 import { derivedVariantFlags, variantTypeKind } from "./variantRole";
+import {
+  BLOCKED_SOURCE_LOOKING_UP_TEAMS,
+  BLOCKED_SOURCE_NOT_TIDY,
+} from "./lib/parallelBuildRefusals";
+// Re-exported: the tests and the build read them from here.
+export { BLOCKED_SOURCE_LOOKING_UP_TEAMS, BLOCKED_SOURCE_NOT_TIDY };
 import { titleChainFacts } from "./listingShortName";
 import { newCardLeagueCache } from "./cardLeague";
 import { deriveOwnLevelFeatures } from "./features/deriveCardFeatures";
@@ -344,23 +351,8 @@ export const BLOCKED_IDS_UNREACHABLE =
 // NEO-321 — "the insert" became a neutral phrase: a base parallel is built
 // from the Base, not an insert.
 // NEO-321 (audit N1) — the two size sentences now cover the byte cap too.
-/**
- * NEO-645 (J3, Q4), widened by NEO-661 (Jason, 2026-11-24) — the checklist a
- * parallel is built from still has a card that shows pink (any pink item: a name
- * waiting to be linked, a missing autograph format, a team to choose, a title
- * over the limit). A parallel copies its source, so it is built once no card is
- * pink. Checked here, before anything is deleted or fetched.
- */
-export const BLOCKED_SOURCE_NOT_TIDY =
-  "the checklist it's built from still has cards that need fixing — tidy those up first";
-/**
- * NEO-661 (Jason, 2026-11-24: "Yes, wait for lookups") — no card of the
- * checklist is pink, but at least one is still waiting on its team lookup
- * (`isAwaitingTeamLookup`). A parallel copies its source, so it is built once
- * every lookup has answered. Pink wins when both hold (`BLOCKED_SOURCE_NOT_TIDY`).
- */
-export const BLOCKED_SOURCE_LOOKING_UP_TEAMS =
-  "the checklist it's built from is still looking up teams for its cards — build again once they're in, or set those cards' teams yourself";
+// `BLOCKED_SOURCE_NOT_TIDY` and `BLOCKED_SOURCE_LOOKING_UP_TEAMS` live in
+// `lib/parallelBuildRefusals.ts` (the Set Up runner's client reads the same copy).
 export const BLOCKED_TOO_MANY_CARDS =
   "the checklist it's built from is bigger than one build can copy (more than 5,000 cards, or too much card data)";
 export const BLOCKED_PARALLEL_TOO_MANY_CARDS =
@@ -1295,6 +1287,11 @@ export const loadParallelBuildContext = internalQuery({
       bscOverCap: v.boolean(),
       slIds: v.array(v.string()),
       slOverCap: v.boolean(),
+      /**
+       * NEO-681 — the parallel's `setName` row: the set whose Set Up run caches
+       * the BSC request. Absent when the chain has none.
+       */
+      cacheSetId: v.optional(v.id("selectorOptions")),
       /** The deepest prefix on the SOURCE row's own chain. */
       sourcePrefix: v.optional(v.string()),
       parallelPrefix: v.optional(v.string()),
@@ -1311,8 +1308,12 @@ export const loadParallelBuildContext = internalQuery({
       return { blockedReason: resolved.blockedReason, sourceKind: resolved.kind };
     }
     const { source, kind } = resolved;
-    const { chain } = await loadChain(ctx, args.parallelId);
+    const { chain, rows } = await loadChain(ctx, args.parallelId);
     const plan = planParallelSides(chain, pausedSides());
+    // NEO-681 — named only when that set has a live Set Up run.
+    const chainSetId = rows.find((row) => row.level === "setName")?._id;
+    const cacheSetId =
+      chainSetId && (await liveRun(ctx, chainSetId)) ? chainSetId : undefined;
     // The prefix comes from the source's OWN chain: for an insert that is the
     // parallel's chain less its last row; the Base sits on another branch.
     const sourceChain =
@@ -1342,6 +1343,7 @@ export const loadParallelBuildContext = internalQuery({
       bscOverCap: plan.bscOverCap,
       slIds: plan.slIds,
       slOverCap: plan.slOverCap,
+      ...(cacheSetId ? { cacheSetId } : {}),
       ...(sourcePrefix ? { sourcePrefix } : {}),
       ...(parallelPrefix ? { parallelPrefix } : {}),
     };
@@ -2613,6 +2615,7 @@ export const buildParallelChecklist = action({
             facetFilters: plan.bscFilters,
             ...(plan.bscSourceFacet ? { sourceFacet: plan.bscSourceFacet } : {}),
             ...(args.waitKey !== undefined ? { waitKey: args.waitKey } : {}),
+            ...(plan.cacheSetId ? { cacheSetId: plan.cacheSetId } : {}),
           },
         );
         tally(trace, result);

@@ -250,6 +250,7 @@ vi.mock("../SetSelector/BaseMappingForm", () => ({
 }));
 vi.mock("../SetSelector/ParallelGroupingModal", () => ({ default: () => null }));
 vi.mock("../SetSelector/MultiSourcePanel", () => ({ default: () => null }));
+vi.mock("../SetUp/SetUpEntry", () => ({ default: () => null }));
 vi.mock("../SetSelector/SportForm", () => ({ SportForm: () => null }));
 
 // The D3 landing spots, with the accessible names their owners give them.

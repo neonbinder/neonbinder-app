@@ -1,6 +1,4 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Theme } from "@radix-ui/themes";
 import { useConvex, type ConvexReactClient } from "convex/react";
 import type { FunctionArgs } from "convex/server";
 import { api } from "../../convex/_generated/api";
@@ -11,6 +9,7 @@ import { inertBackground } from "@/lib/dom/inert-background";
 import { isEditableTarget } from "@/lib/dom/is-editable-target";
 import NeonButton from "../modules/NeonButton";
 import { ConfirmDialog } from "../modules/confirm-dialog";
+import DialogFrame, { trapTab } from "../modules/DialogFrame";
 import CardTitlesStep from "./CardTitlesStep";
 import { validShortName, type TitleAnswer } from "./card-titles";
 import {
@@ -584,50 +583,50 @@ export function ParallelTitlesDialog({
       leave();
       return;
     }
-    if (event.key !== "Tab") return;
-    const dialog = panelRef.current;
-    if (!dialog) return;
-    const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE));
-    if (focusable.length === 0) {
-      event.preventDefault();
-      dialog.focus();
-      return;
-    }
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    trapTab(event, panelRef.current, {
+      selector: FOCUSABLE,
+      isParked: (active) => active === panelRef.current,
+      holdWhenEmpty: true,
+    });
   };
 
-  return createPortal(
-    <Theme>
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={error ? `${leadId} ${errorId}` : leadId}
-        className="fixed inset-0 z-[60] flex items-center justify-center bg-scrim p-4"
-        onKeyDown={onKeyDown}
-        onClick={leave}
-      >
-        {/* Header / body / footer, only the body scrolls: the buttons and the
-            refusal stay on screen at the 1024x629 E2E viewport, and on a
-            phone whose browser bar is showing (dvh, not vh). The panel is
-            inert under the discard confirm, which is not portalled and traps
-            Tab only. */}
-        <div
-          ref={panelRef}
-          tabIndex={-1}
-          inert={confirming || undefined}
-          className="flex max-h-[calc(100dvh-2rem)] w-full max-w-2xl flex-col rounded-lg border border-rule-strong bg-raised-deep shadow-xl shadow-offset outline-none"
-          onClick={(event) => event.stopPropagation()}
-        >
+  return (
+    <DialogFrame
+      labelledBy={titleId}
+      describedBy={error ? `${leadId} ${errorId}` : leadId}
+      scrimClassName="fixed inset-0 z-[60] flex items-center justify-center bg-scrim p-4"
+      // Header / body / footer, only the body scrolls: the buttons and the
+      // refusal stay on screen at the 1024x629 E2E viewport, and on a phone
+      // whose browser bar is showing (dvh, not vh). The panel is inert under
+      // the discard confirm, which is not portalled and traps Tab only.
+      panelClassName="flex max-h-[calc(100dvh-2rem)] w-full max-w-2xl flex-col rounded-lg border border-rule-strong bg-raised-deep shadow-xl shadow-offset outline-none"
+      scrimRef={dialogRef}
+      panelRef={panelRef}
+      scrimProps={{ onKeyDown, onClick: leave }}
+      panelProps={{
+        tabIndex: -1,
+        inert: confirming || undefined,
+        onClick: (event) => event.stopPropagation(),
+      }}
+      afterPanel={
+        confirming && (
+          <ConfirmDialog
+            title={DISCARD_TITLE}
+            description={DISCARD_DESCRIPTION}
+            confirmLabel={DISCARD_CONFIRM}
+            busyLabel={DISCARD_BUSY}
+            busy={false}
+            onConfirm={() => onClose()}
+            onCancel={() => {
+              setConfirming(false);
+              // The confirm's own restore aimed at a control that was inert;
+              // land back on the panel once it is live again.
+              requestAnimationFrame(() => panelRef.current?.focus());
+            }}
+          />
+        )
+      }
+    >
           <div className="shrink-0 px-5 pt-5 pb-3">
             <h2 id={titleId} className="text-lg font-semibold text-ink">
               {TITLES_DIALOG_TITLE}
@@ -689,26 +688,7 @@ export function ParallelTitlesDialog({
               {NOT_NOW_LABEL}
             </NeonButton>
           </div>
-        </div>
-        {confirming && (
-          <ConfirmDialog
-            title={DISCARD_TITLE}
-            description={DISCARD_DESCRIPTION}
-            confirmLabel={DISCARD_CONFIRM}
-            busyLabel={DISCARD_BUSY}
-            busy={false}
-            onConfirm={() => onClose()}
-            onCancel={() => {
-              setConfirming(false);
-              // The confirm's own restore aimed at a control that was inert;
-              // land back on the panel once it is live again.
-              requestAnimationFrame(() => panelRef.current?.focus());
-            }}
-          />
-        )}
-      </div>
-    </Theme>,
-    document.body,
+    </DialogFrame>
   );
 }
 

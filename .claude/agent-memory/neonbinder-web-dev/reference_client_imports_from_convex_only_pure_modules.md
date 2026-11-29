@@ -31,3 +31,5 @@ next to the env readers and the query. Components import `convex/lib/...`;
 server code imports `convex/<name>` and never notices the split. Grep the
 lib file for `process` and `_generated` before returning — comments aside,
 both must be absent.
+
+**Pin the copy (NEO-681):** `convex/parallelChecklistBuild.ts` is one more such module (it imports `selectorOptions.ts`, 28k lines). The runner copies its two BLOCKED_SOURCE_* sentences into `components/SetUp/leaf-build.ts` and `leaf-build.parity.test.tsx` imports the server module (tests may) and asserts equality, so a reworded refusal turns a test red rather than silently reading as a failure.

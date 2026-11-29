@@ -32,6 +32,8 @@ import { cardMatchesSearch } from "../../lib/cards/card-search";
 
 vi.mock("../../convex/_generated/api", () => ({
   api: {
+    // NEO-681: the leaf settles its waiting names on first read (`useSettleLeafOnRead`).
+    tidySettleTeamNames: { settleTeamNames: "tidySettleTeamNames.settleTeamNames" },
     careerCoverage: { careerGaps: "careerCoverage.careerGaps" },
     selectorOptions: {
       getCardChecklist: "getCardChecklist",

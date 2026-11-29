@@ -24,7 +24,7 @@ import { addPlayerByHand, expectPlayersLoaded, PLAYERS_MATCHES, playersCounter }
 import { usePastedChecklist } from "../../support/published-checklist";
 import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import {
-  expectCardsLeft,
+  expectWalkProgress,
   pinkTile,
   saveForLater,
   settleWalkAfterCommit,
@@ -69,7 +69,9 @@ test(
     expect(opened, "the printed name is no player's, so the walk opened").toBe(true);
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
-    await expectCardsLeft(page, 1);
+    // The one card the checklist holds is the one on screen, nothing moved past yet.
+    await expect(walk.getByRole("img", { name: /^Card #1, / })).toBeVisible();
+    await expectWalkProgress(page, 0, 1);
 
     // ── STEP 1: the Player tile offers the close spelling under Possible matches, box on ──
     const row = tidyTile(page, "Player").getByRole("group", { name: `Player ${PRINTED}`, exact: true });

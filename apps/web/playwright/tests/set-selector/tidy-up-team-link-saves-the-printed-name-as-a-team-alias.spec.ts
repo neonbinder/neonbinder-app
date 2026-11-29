@@ -1,16 +1,23 @@
 // ONE FEATURE (NEO-284 on the NEO-645 Tidy Up walk): linking a card's printed team name to a
 // team NeonBinder already holds, through the Team tile's "Link to existing team" search with
 // "Remember “<printed>” as a name for this team" on (its default), saves the printed spelling as
-// one of that team's aliases (team data); Team Management lists it, once. The same row's inline
-// New team refuses a name another team already answers to as an alias while their years may
-// overlap, offering "Link to <holder>" (NEO-307 / NEO-602, the era rule): dated clear of the
-// holder, the create is offered again.
+// one of that team's aliases (team data), and the alias links every other card printing that name
+// by itself; Team Management lists it, once. A link with Remember unticked is a link, not an
+// alias: it answers the open card only. The same row's inline New team refuses a name another
+// team already answers to as an alias while their years may overlap, offering "Link to <holder>"
+// (NEO-307 / NEO-602, the era rule): dated clear of the holder, the create is offered again.
 //
-// NEO-656 (the card is the only record): the link answers THE OPEN CARD only. The printed name
-// stops being a row: the card's team is the tile's own line (`Team <team>` with `Edit <team>`),
-// with no "Linked for you" note (J1). The next card printing the club still asks (pink), and
-// "Apply to all cards printing “<club>”" reaches the cards still waiting on it ("Linked N more
-// cards."); the card after that shows the team with nothing to answer.
+// NEO-681, Jason 2026-11-28: "linked and has an alias are two different concepts. Linked would
+// not resolve #13 but alias would." Both halves are proved here, in walk order:
+//   - #12 is linked with Remember UNTICKED. The printed name stops being a row: the card's team
+//     is the tile's own line (`Team <team>` with `Edit <team>`), with no "Linked for you" note
+//     (NEO-656 J1), and "Apply to all cards printing “<club>”" is offered for the cards still
+//     waiting on it (not pressed). #13 still asks (pink): a link alone did not reach it.
+//     (set-checklist-foil-colour-pro-set-metal proves the same half another way: its unticked
+//     "Los Angeles N" link leaves one card for Apply to all, "Linked 1 more card.")
+//   - #13 is linked with Remember ON. The alias is saved and the walk settles the set's cards on
+//     it, so no Apply to all is left to offer and the card after #13 shows the team with nothing
+//     to answer.
 //
 // Renamed from tidy-up-team-link-remembers-the-name (NEO-656: nothing about an answer is
 // remembered now; what is kept is the alias, which is the team's own data). Before that,
@@ -25,14 +32,13 @@
 // later write nothing; never Save & next here: a linked catalogue player's career gap would get
 // a stint). The raffle card's row says "No Team" (NEO-489), so it asks nothing. Walk order is
 // the card number: #12 (unknown player) then #13 (a catalogue player); the club is printed on
-// all eight numbered cards, so after #13's link six more wait on it.
+// all eight numbered cards, so after #13's link six more wait on it until the alias links them.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { CHECKLISTS } from "../../support/published-checklist";
 import { expectPlayersLoaded, expectTeamsLoaded, teamsCounter } from "../../support/players";
 import { recordedNoMatchPlayer } from "../../support/recorded-names";
 import { escapeRe } from "../../support/set-builder";
 import {
-  applyNameToAll,
   expectCardSettled,
   expectTidyWalkOpen,
   fetchOneMarketplaceSetChecklistToTidyWalk,
@@ -62,7 +68,7 @@ async function openTeams(page: Page, query: string) {
 }
 
 test(
-  "Tidy Up — linking a card's printed team to an existing team saves the printed spelling as that team's alias; the link is that card's, Apply to all reaches the rest",
+  "Tidy Up — linking a card's printed team to an existing team with Remember on saves the printed spelling as that team's alias and links every card printing it; with Remember off the link is that card's only",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -187,8 +193,14 @@ test(
     await expect(searchAll).toBeVisible();
     await expect(remember).toBeChecked();
 
-    // ── PART 5: link through the search, the remember box on ──
+    // "Apply to all cards printing “<club>”" on the Team tile: offered only while other cards
+    // still wait on the club (not pressed here; R2 pairs each absence with a positive nearby).
+    const applyAll = tidyTile(page, "Team").getByRole("button", { name: `Apply to all cards printing “${ROW}”`, exact: true });
+
+    // ── PART 5: LINK ONLY. Link #12 through the search with the remember box UNTICKED ──
     const linkedCard = await tidyCardIdentity(page).allTextContents();
+    await remember.uncheck();
+    await expect(remember).not.toBeChecked();
     await searchAll.fill(`Ali${T}`);
     await tidyWalk(page)
       .getByRole("option", { name: new RegExp(`^${escapeRe(FIXTURE_TEAM)}`) })
@@ -202,44 +214,52 @@ test(
     await expect(pinkTile(page, "Team")).toHaveCount(0);
     await expect(tidyTile(page, "Team")).toBeVisible();
     await expect(linkedForYou).toHaveCount(0);
+    // No alias was saved, so the seven other cards printing the club still wait on it, and Apply
+    // to all is offered for them.
+    await expect(applyAll, "a link without an alias leaves the other cards for Apply to all").toBeVisible();
     await expectAccessible(page, { within: tidyWalk(page), label: "Tidy Up walk, printed team linked" });
 
-    // ── PART 6: that answer linked THIS card only; the next card printing the club still asks ──
+    // That link answered THIS card only: #13, printing the club, still asks.
     await skipCard(page);
     await expect(tidyCardIdentity(page)).not.toHaveText(linkedCard);
     await expectCardSettled(page);
-    await expect(unlinked, "the link on the card before did not reach this one").toBeVisible();
+    await expect(unlinked, "a link without an alias did not reach the next card").toBeVisible();
     await expect(pinkTile(page, "Team")).toHaveCount(1);
     await expect(change).toHaveCount(0);
 
-    // Link it here too (the alias is already on the team: saving it again adds no second one,
-    // PART 7), then Apply to all reaches the six other cards still waiting on the club.
-    const appliedCard = await tidyCardIdentity(page).allTextContents();
+    // ── PART 6: ALIAS. Link #13 with the remember box on: the alias links every other card ──
+    const aliasCard = await tidyCardIdentity(page).allTextContents();
     await expect(teamRow.getByText("Checking for teams by that name…")).toHaveCount(0);
     await expect(remember).toBeEnabled();
+    // A new card's box is ticked by default again (PART 3), whatever the card before chose.
+    await expect(remember).toBeChecked();
     await searchAll.fill(`Ali${T}`);
     await tidyWalk(page)
       .getByRole("option", { name: new RegExp(`^${escapeRe(FIXTURE_TEAM)}`) })
       .click();
     await expect(change).toBeVisible();
     await expect(teamRow).toHaveCount(0);
-    expect(await applyNameToAll(page, "Team", ROW)).toBe("Linked 6 more cards.");
+    await expect(pinkTile(page, "Team")).toHaveCount(0);
+    // The saved alias settled the set's cards on the club, so no card is left for Apply to all.
+    await expect(applyAll, "the alias linked the other cards, leaving nothing to apply").toHaveCount(0);
 
-    // The card after it shows the team as its own line, with nothing to answer.
+    // The card after it shows the team as its own line, with nothing to answer: the alias linked it.
     await skipCard(page);
-    await expect(tidyCardIdentity(page)).not.toHaveText(appliedCard);
+    await expect(tidyCardIdentity(page)).not.toHaveText(aliasCard);
     await expectCardSettled(page);
-    await expect(change, "Apply to all linked the club on the next card").toBeVisible();
+    await expect(change, "the alias linked the club on the next card by itself").toBeVisible();
     await expect(linkedLine.getByText(FIXTURE_TEAM, { exact: true })).toBeVisible();
     await expect(teamRow).toHaveCount(0);
     await expect(pinkTile(page, "Team")).toHaveCount(0);
     await expect(linkedForYou).toHaveCount(0);
-    // Back returns to the card Apply to all was pressed on, its team on file.
+    await expect(applyAll).toHaveCount(0);
+    // Back returns to the card the alias was saved on, its team on file and still nothing to apply.
     await page.goBack();
-    await expect(tidyCardIdentity(page), "Back returned to the card Apply to all was pressed on").toHaveText(appliedCard);
+    await expect(tidyCardIdentity(page), "Back returned to the card the alias was saved on").toHaveText(aliasCard);
     await expectCardSettled(page);
     await expect(change).toBeVisible();
     await expect(linkedLine.getByText(FIXTURE_TEAM, { exact: true })).toBeVisible();
+    await expect(applyAll).toHaveCount(0);
 
     // Save for later closes the walk; every answer is already saved.
     await saveForLater(page);
@@ -249,8 +269,8 @@ test(
     await page.getByRole("button", { name: new RegExp(`Ali${T}`) }).click();
     const aka = page.getByRole("textbox", { name: "Also known as" });
     const currentAliases = page.getByRole("list", { name: "Current aliases" });
-    // Every alias: the fixture team's own `Pca<token>` (PART 1) and the printed spelling, once
-    // though two links saved it.
+    // Every alias: the fixture team's own `Pca<token>` (PART 1) and the printed spelling, once,
+    // saved by #13's link alone (#12's, Remember unticked, saved none).
     await expect(aka).toHaveValue(`Pca${T}, ${ROW}`);
     await expect(currentAliases.getByText(ROW, { exact: true })).toBeVisible();
     await expectAccessible(page, { label: "Team Management, team detail with its remembered alias" });

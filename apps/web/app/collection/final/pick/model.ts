@@ -30,6 +30,7 @@ import type { Infer } from "convex/values";
 import { cardNumberToken, skipGraderPrefix } from "@/convex/lib/titleSport";
 import type { saleItemListedValidator } from "@/convex/schema";
 import { variantTypeKindFromTitle } from "@/convex/variantRole";
+import type { VariantRole } from "@/lib/variants/colours";
 import { setLabel } from "../data/labels";
 import type { Card, SetRef } from "../data/types";
 import type { ListedCard, PickBox, PickGrade, PickOrder, PickPhoto, PickSpot, SaleLine } from "./types";
@@ -50,7 +51,7 @@ export function naturalCompare(a: string, b: string): number {
 // ---------------------------------------------------------------------------
 
 /** Which divider a card files behind. */
-export type VariantRole = "base" | "parallel" | "insert" | "insertParallel";
+export type { VariantRole };
 
 export const VARIANT_ROLES: readonly VariantRole[] = ["base", "parallel", "insert", "insertParallel"];
 

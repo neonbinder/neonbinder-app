@@ -1,6 +1,6 @@
 ---
 name: scheduled-marketplace-work-has-no-caller-identity
-description: A cron or scheduler-driven marketplace call cannot use getSiteToken (it reads getCurrentUserId); plan an internal userId-taking token path and per-user fan-out. New browser-service routes can ship with a per-feature contract minimum in one release.
+description: A cron or scheduler-driven marketplace call cannot use getSiteToken (it reads getCurrentUserId); plan an internal userId-taking token path and per-user fan-out. The checklist build chain is identity-bound end to end, so a "server queue" of builds is server state plus a client executor until identity-taking variants exist. New browser-service routes can ship with a per-feature contract minimum in one release.
 metadata:
   type: feedback
 ---
@@ -26,7 +26,19 @@ marketplace on a user's behalf, found planning NEO-370 (BSC listing sync):
    Also check `express.json({ limit: "10kb" })` on the service: any route
    that carries rows needs its own larger limit on its router.
 
-**Why:** both are easy to miss from the UI-facing side of the code, and each
+3. **The checklist build chain is identity-bound end to end, not just the
+   token.** `readBscToken` (`siteTokenForCurrentUser`), the BSC call domain
+   (`bscCallDomainOfCaller`, the gate key and fake namespace),
+   `fetchCardChecklist`, `resolveChecklistEntities`, `commitCardChecklist` and
+   `buildParallelChecklist` all read `ctx.auth`, and the auto-keep path
+   between fetch and commit (batch settle, `matchCardsNeeded`,
+   `candidatesToPairingCards`) runs in the browser (CardChecklist). A
+   "server-side build queue" is cheap as server state (jobs, leases,
+   throttle) with the admin's open page as executor; making the executor a
+   scheduled function means an identity-taking internal variant of each of
+   those, which is its own security-reviewed ticket (NEO-681).
+
+**Why:** all three are easy to miss from the UI-facing side of the code, and each
 would surface only as a production cron failing or a deploy-window outage.
 
 **How to apply:** any plan with "scheduled", "poll", "cron" and a marketplace

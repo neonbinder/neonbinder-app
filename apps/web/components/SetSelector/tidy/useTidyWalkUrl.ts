@@ -123,10 +123,25 @@ export type TidyWalkUrl = {
   goToCard: (cardId: string, from: string | null) => void;
   /** Show a card without adding a history entry (a correction). Replace. */
   showCard: (cardId: string) => void;
+  /**
+   * Show another card in place of this entry (NEO-681, Delete card): the
+   * deleted card's entry becomes the next card's, keeping the card it was
+   * reached from (`tidyFrom`) and its depth, so footer Back and the browser's
+   * Back both land on the card before the deleted one. Replace.
+   */
+  replaceCard: (cardId: string) => void;
   /** The end screen. Push. */
   finish: (from: string | null) => void;
   /** The end screen as a correction (nothing to walk). Replace. */
   showDone: () => void;
+  /**
+   * Start the walk over on another checklist, in place of this entry
+   * (NEO-681, Tidy Up All): `edit` changes the other params (the row), `tidy`
+   * becomes `first`, the entry is replaced and keeps its depth, so `close()`
+   * still leaves by the same number of steps and Back from the new first card
+   * lands on the card before it.
+   */
+  restart: (edit: (params: URLSearchParams) => void) => void;
   /** Step back one history entry (the previous walk card). */
   stepBack: () => void;
   /**
@@ -188,8 +203,19 @@ export function useTidyWalkUrl(): TidyWalkUrl {
     [write],
   );
   const showCard = useCallback((cardId: string) => write(cardId, "replace"), [write]);
+  const replaceCard = useCallback(
+    (cardId: string) => write(cardId, "replace", latest.current.fromState),
+    [write],
+  );
   const finish = useCallback((from: string | null) => write(TIDY_DONE, "push", from), [write]);
   const showDone = useCallback(() => write(TIDY_DONE, "replace"), [write]);
+  const restart = useCallback((edit: (params: URLSearchParams) => void) => {
+    const { searchParams: rendered, setSearchParams: set, depth: here } = latest.current;
+    const next = withTidyParam(liveSearchParams(rendered), TIDY_FIRST);
+    edit(next);
+    noteSearchWrite(next);
+    set(next, { replace: true, state: here === undefined ? undefined : ({ tidyDepth: here } satisfies TidyState) });
+  }, []);
   const close = useCallback(() => {
     const { navigate: go, depth: here } = latest.current;
     if (here === undefined) {
@@ -206,5 +232,18 @@ export function useTidyWalkUrl(): TidyWalkUrl {
     else go(-1);
   }, [write]);
 
-  return { location, entryKey: routerLocation.key, canStepBack, open, goToCard, showCard, finish, showDone, stepBack, close };
+  return {
+    location,
+    entryKey: routerLocation.key,
+    canStepBack,
+    open,
+    goToCard,
+    showCard,
+    replaceCard,
+    finish,
+    showDone,
+    restart,
+    stepBack,
+    close,
+  };
 }

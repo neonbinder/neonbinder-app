@@ -205,7 +205,7 @@ Each hue plays three roles: the fill (`bg-neon-X`, borders, rings), the hue as t
 
 `bg-hover` equals `bg-raised` in dark, so never use it for a hover that sits on a raised surface; that is what `hover-raised` is for.
 
-In dark these tiles are light greys, and `ink-3`, the pink and violet `-text` hues and the error ink (the pink) miss 4.5:1 on all of them (green, cyan and amber miss on the -600 step); in light the one-step-up grey (`chip-strong`, `button-neutral-hover`) misses for green, pink, cyan and yellow text. Quiet text there is `ink-2`, and a destructive hover is a pink fill with black ink. `TEXT_NEVER_ON` in `src/theme/tokens.ts` lists every pair; `tokens.test.tsx` holds it to the palette and scans the class strings.
+In dark these tiles are light greys, and `ink-3`, the pink and violet `-text` hues and the error ink (the pink) miss 4.5:1 on all of them (green, cyan and amber miss on the -600 step); in light the one-step-up grey (`chip-strong`, `button-neutral-hover`) misses for green, pink, cyan and yellow text. Quiet text there is `ink-2`, and a destructive hover is a pink fill with black ink. `TEXT_NEVER_ON` in `src/theme/tokens.ts` lists every pair; `tokens.test.tsx` holds it to the palette and scans the class strings. A pressed toggle chip (`ChoiceChip`, `ChoiceRadioGroup`) is `bg-pick-blue text-pick-blue-ink` with a `neon-blue-text` edge: an opaque fill, so it reads the same on a row, on `row-hover` and on the page (a translucent wash with `neon-blue-text` was 3.2:1 under the pointer in dark; the pick pair is 5.7:1 dark, 7.3:1 light).
 
 ### Panels and washes
 

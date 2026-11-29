@@ -269,7 +269,7 @@ New memories: add the line to the matching `index-*.md`, never here.
 - [Gates and Tooling](index-gates-and-tooling.md) (27) — tsc red at baseline, typecheck skips, shared-worktree gates, nvmrc, macOS timeout/sed, stash, lockfile, ESLint
 - [Accessibility and Axe](index-a11y-and-axe.md) (39) — axe, aria labels, live region, focus, confirmdialog, sr-only, contrast, radiogroup, listitem names
 - [UI, CSS and Layout](index-ui-css-and-layout.md) (33) — Radix, Tailwind, unlayered CSS, dark/light theme, sticky, scroll, wrap, toast, Clerk, neon pink
-- [React Patterns](index-react-patterns.md) (29) — render phase, refs, effects, StrictMode, router, dnd-kit, optimistic, HMR, compiler memo
+- [React Patterns](index-react-patterns.md) (31) — render phase, refs, effects, StrictMode, router, dnd-kit, optimistic, HMR, compiler memo
 - [E2E, Playwright and Screenshots](index-e2e-playwright.md) (24) — Playwright, viewport, print, demo, screenshots, reseed, click checks, setup project
 - [Review Wizards and Card Domain](index-review-wizards-and-card-domain.md) (48) — entity review, wizard, walk, tidy up, team resolver, titles, card description, checklist, pairing, pickers
 - [Feedback and Product Rules](index-feedback-and-product-rules.md) (22) — feedback, no modals, drag and drop, type-ahead, status ledger, pink errors, title counter, walk focus
@@ -304,3 +304,4 @@ New memories: add the line to the matching `index-*.md`, never here.
 - [E2e viewport is the ux constraint](e2e-viewport-is-the-ux-constraint.md) — Admin screens are judged at the CI E2E viewport (1024x629); put statu...
 - [Axe target-size and animation false reds](reference_axe_target_size_and_animation_false_reds.md) — "partially obscured" = a focusable widget (st...
 - [Unlayered CSS beats Tailwind utilities](reference_unlayered_css_beats_tailwind_utilities.md) — feature stylesheets are unlayered and outrank @ut...
+- [Set Up tests mock setUpApi whole](setup-wizard-tests-mock-setupapi-whole.md) — new non-hook exports from setUpApi break step tests; inline or place elsewhere

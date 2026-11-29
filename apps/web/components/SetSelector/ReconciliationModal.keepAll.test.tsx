@@ -54,7 +54,7 @@ const keepAllSl = () =>
   screen.getByRole("button", { name: /^Keep all( \d+)?, SportLots sets?$/ });
 
 async function savedItems(onConfirm: ReturnType<typeof vi.fn>) {
-  fireEvent.click(screen.getByText(/^Save \d+ sets$/));
+  fireEvent.click(screen.getByText(/^Save \d+ sets?$/));
   await waitFor(() => expect(onConfirm).toHaveBeenCalled());
   return onConfirm.mock.calls[0][0].items as Array<{
     value: string;

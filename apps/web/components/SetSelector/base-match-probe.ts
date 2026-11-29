@@ -89,9 +89,9 @@ export type BaseSignatureResult =
         | "notParallelType"
         | "noBase"
         | "manyBases"
-        | "noCards"
         | "tooManyCards";
-    };
+    }
+  | { status: "noCards"; setUpRun?: true };
 
 /** One pending set's check, as the dialog renders it. */
 export type RowCheck =
@@ -488,7 +488,7 @@ export function useBaseMatchProbe({
         if (stage === "first") {
           const results: SlFirstPageResult[] = await convex.action(
             api.baseMatchProbe.probeSlFirstPage,
-            { setIds: ids },
+            { setIds: ids, variantTypeId: variantTypeIdNow },
           );
           const got = byId(results);
           const signedOut = wholeBatchSignedOut(ids, results);
@@ -527,7 +527,7 @@ export function useBaseMatchProbe({
         }
         const results: SlCountResult[] = await convex.action(
           api.baseMatchProbe.probeSlCount,
-          { setIds: ids },
+          { setIds: ids, variantTypeId: variantTypeIdNow },
         );
         const got = byId(results);
         const signedOut = wholeBatchSignedOut(ids, results);
@@ -635,6 +635,21 @@ export function useBaseMatchProbe({
     void client
       .query(api.baseMatchProbe.getBaseSignatureForVariantType, {
         variantTypeId,
+      })
+      .then(async (stored: BaseSignatureResult): Promise<BaseSignatureResult> => {
+        // NEO-681 — a Base with no cards yet, in a set with a Set Up run (the
+        // server says so with `setUpRun`), is checked against the Base's cached
+        // marketplace cards. Any other answer, and a set with no run, is
+        // untouched: no call. A failed call is the same `noCards`: no check.
+        if (stored.status !== "noCards" || !stored.setUpRun) return stored;
+        if (genRef.current !== myGen) return stored;
+        try {
+          return await client.action(api.baseMatchProbe.baseSignatureFromCache, {
+            variantTypeId,
+          });
+        } catch {
+          return stored;
+        }
       })
       .then((result: BaseSignatureResult) => {
         if (genRef.current !== myGen) return;

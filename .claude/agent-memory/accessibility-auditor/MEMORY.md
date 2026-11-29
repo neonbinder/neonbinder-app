@@ -59,3 +59,5 @@
 - [Step counter high-water vs vanishing step NEO-426](step-counter-high-water-vs-vanishing-step-neo426.md) — trackSteps never shrinks; async-fact step drop-outs leave a phantom step; Save sentence needs describedby on Confirm
 - [Opener isConnected races the query](opener-disconnected-check-races-query.md) — rAF restore after a deleting mutation focuses a row about to unmount; null the opener (NEO-645)
 - [MLB suggestion block NEO-677](mlb-suggestion-block-neo677.md) — on-demand status focus, native disabled on busy, block above focused heading, review counter not announced
+- [Set Up wizard shell NEO-681](set-up-wizard-shell-neo681.md) — heading focus vs async steps, footer remount, ChoiceChip target/label, sticky col focus
+- [Pick-blue chip and green row contrast NEO-681](pick-blue-chip-and-green-suggested-row-contrast.md) — measured pairs, chipClass scope, status-before-focus-rAF race

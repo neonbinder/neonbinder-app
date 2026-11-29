@@ -1,0 +1,626 @@
+/**
+ * NEO-681 — the Set Up Fetch step's server half (`convex/setUpFetch.ts`) and
+ * the Base check from the cache (`baseMatchProbe.baseSignatureFromCache`),
+ * through the REAL adapters with `fetch` stubbed.
+ *
+ * Jason: "fetch from BSC exactly once", and "I should be able to check against
+ * base by using the cache for its cards and the built card in NB to compare for
+ * Base."
+ */
+
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { api } from "./_generated/api";
+import schema from "./schema";
+import type { Id } from "./_generated/dataModel";
+import { insertTestCard } from "../lib/testing/card-row";
+
+const modules = (
+  import.meta as unknown as {
+    glob: (pattern: string) => Record<string, () => Promise<unknown>>;
+  }
+).glob("./**/*.*s");
+
+const ADMIN = {
+  subject: "admin_neo681_fetch",
+  issuer: "https://clerk.example.com",
+  tokenIdentifier: "clerk|admin_neo681_fetch",
+  name: "Admin",
+  role: "admin",
+};
+const MEMBER = {
+  subject: "member_neo681_fetch",
+  issuer: "https://clerk.example.com",
+  tokenIdentifier: "clerk|member_neo681_fetch",
+  name: "Member",
+};
+const SENTINEL = 1_700_000_000_000;
+
+const st = vi.hoisted(() => ({ token: "test-bsc-token" as string | null }));
+
+/** Credentials are not under test: hand the adapter a token (or none). */
+vi.mock("./credentials", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./credentials")>();
+  const { internalAction } = await import("./_generated/server");
+  const { v } = await import("convex/values");
+  const getSiteToken = internalAction({
+    args: { site: v.string() },
+    returns: v.any(),
+    handler: async () => (st.token ? { token: st.token } : null),
+  });
+  return {
+    ...actual,
+    getSiteToken,
+    siteTokenForCurrentUser: (ctx: unknown, site: string) =>
+      (
+        getSiteToken as unknown as {
+          _handler: (c: unknown, a: { site: string }) => unknown;
+        }
+      )._handler(ctx, { site }),
+    authenticateBsc: internalAction({
+      args: { userId: v.optional(v.string()), tokenRefused: v.optional(v.boolean()) },
+      returns: v.any(),
+      handler: async () => ({ success: true }),
+    }),
+  };
+});
+await import("./credentials");
+
+type T = ReturnType<typeof convexTest>;
+type Filters = Record<string, string[]>;
+type SetId = Id<"selectorOptions">;
+
+/** The network, as the adapter sees it. */
+const wire = {
+  checklist: [] as Filters[],
+  options: [] as Filters[],
+  /** Status each next checklist request answers (consumed in order). */
+  checklistStatus: [] as number[],
+};
+
+const BASE_CARDS = [
+  { id: "b1", cardNo: "1", players: "Ada Base", setName: "bowman", playerAttribute: "" },
+  { id: "b2", cardNo: "2", players: "Bo Base", setName: "bowman", playerAttribute: "" },
+  { id: "b3", cardNo: "3", players: "Cy Base", setName: "bowman", playerAttribute: "" },
+];
+
+beforeEach(() => {
+  wire.checklist = [];
+  wire.options = [];
+  wire.checklistStatus = [];
+  st.token = "test-bsc-token";
+  vi.spyOn(console, "log").mockImplementation(() => {});
+  vi.spyOn(console, "warn").mockImplementation(() => {});
+  vi.spyOn(console, "error").mockImplementation(() => {});
+  vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+    const text = String(url);
+    const body = JSON.parse(String(init?.body ?? "{}")) as { filters?: Filters };
+    const ok = (payload: unknown) =>
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    if (text.includes("/search/bulk-upload/results")) {
+      wire.checklist.push(body.filters ?? {});
+      const status = wire.checklistStatus.shift();
+      if (status && status !== 200) return new Response("boom", { status });
+      const variant = body.filters?.variant?.[0];
+      if (variant === "base") return ok(BASE_CARDS);
+      const slug = body.filters?.variantName?.[0] ?? "none";
+      return ok(
+        [1, 2].map((n) => ({
+          id: `${slug}-${n}`,
+          cardNo: String(n),
+          players: `Player ${n}`,
+          setName: "bowman",
+          playerAttribute: "",
+        })),
+      );
+    }
+    if (text.includes("/search/bulk-upload/filters")) {
+      wire.options.push(body.filters ?? {});
+      return ok({
+        aggregations: {
+          variantName: [
+            { label: "Anime", slug: "anime", count: 4 },
+            { label: "Chrome", slug: "chrome", count: 2 },
+          ],
+        },
+      });
+    }
+    return ok([]);
+  }) as unknown as typeof fetch);
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  delete process.env.NEONBINDER_PAUSED_PLATFORMS;
+});
+
+async function insertRow(
+  t: T,
+  fields: Record<string, unknown> & { level: string; value: string },
+): Promise<SetId> {
+  return t.run(async (ctx) => {
+    const id = await ctx.db.insert("selectorOptions", {
+      platformData: {},
+      children: [],
+      lastUpdated: SENTINEL,
+      ...fields,
+    } as never);
+    const parentId = fields.parentId as SetId | undefined;
+    if (parentId) {
+      const parent = await ctx.db.get(parentId);
+      await ctx.db.patch(parentId, { children: [...(parent?.children ?? []), id] });
+    }
+    return id;
+  });
+}
+
+/** sport > year > set, then Base / Insert / Parallel variant types as the variant-type sync writes them. */
+async function seedSet(t: T, opts: { baseSlId?: string; subtreeCardCount?: number } = {}) {
+  const sport = await insertRow(t, {
+    level: "sport",
+    value: "Baseball",
+    platformData: { bsc: { b0: "baseball" } },
+  });
+  const year = await insertRow(t, {
+    level: "year",
+    value: "2024",
+    parentId: sport,
+    platformData: { bsc: { b0: "2024" } },
+  });
+  const set = await insertRow(t, {
+    level: "setName",
+    value: "Bowman",
+    parentId: year,
+    platformData: { bsc: { b0: "bowman" } },
+    subtreeCardCount: opts.subtreeCardCount ?? 0,
+  });
+  const variantType = (value: string, bscId: string, extra: Record<string, unknown> = {}) =>
+    insertRow(t, {
+      level: "variantType",
+      value,
+      parentId: set,
+      platformData: { bsc: { b0: bscId } },
+      platformFacets: { bsc: { b0: "variant" } },
+      ...extra,
+    });
+  return {
+    set,
+    base: await variantType(
+      "Base",
+      "base",
+      opts.baseSlId ? { platformData: { bsc: { b0: "base" }, sportlots: { s0: opts.baseSlId } } } : {},
+    ),
+    insertType: await variantType("Insert", "insert"),
+    parallelType: await variantType("Parallel", "parallel"),
+  };
+}
+
+const asAdmin = (t: T) => t.withIdentity(ADMIN);
+const fetchOptions = (t: T, setId: SetId) =>
+  asAdmin(t).action(api.setUpFetch.fetchOptions, { setId });
+const fetchLine = (t: T, setId: SetId, cacheId: Id<"marketplaceFetchCache">) =>
+  asAdmin(t).action(api.setUpFetch.fetchLine, { setId, cacheId });
+/** The Fetch ledger's lines: the checklist requests (the options lists are kept beside them, not shown). */
+const status = async (t: T, setId: SetId) => {
+  const all = await asAdmin(t).query(api.marketplaceFetchCache.statusForSet, { setId });
+  return { ...all, lines: all.lines.filter((line) => line.kind === "checklist") };
+};
+const headers = (t: T) =>
+  t.run(async (ctx) =>
+    (await ctx.db.query("marketplaceFetchCache").collect()).filter((h) => h.kind === "checklist"),
+  );
+
+describe("fetchOptions", () => {
+  test("declares a labelled waiting line for every option, and fetches no card list", async () => {
+    const t = convexTest(schema, modules);
+    const { set, insertType, parallelType } = await seedSet(t);
+
+    await fetchOptions(t, set);
+
+    const { lines } = await status(t, set);
+    // Two options (Anime, Chrome) under each of the Insert and Parallel types.
+    expect(lines).toHaveLength(4);
+    for (const line of lines) {
+      expect(line).toMatchObject({ side: "bsc", kind: "checklist", status: "waiting" });
+      expect(line.label).toBeTruthy();
+      expect(line.platformValue).toBeTruthy();
+    }
+    expect(lines.filter((l) => l.variantTypeId === insertType).map((l) => l.label).sort()).toEqual([
+      "Anime",
+      "Chrome",
+    ]);
+    expect(lines.filter((l) => l.variantTypeId === parallelType)).toHaveLength(2);
+    // The lists were asked for; no card list was.
+    expect(wire.options).toHaveLength(2);
+    expect(wire.checklist).toHaveLength(0);
+  });
+
+  test("starts the set's run, and a second call asks nothing new and adds no line", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedSet(t);
+    expect(await t.run(async (ctx) => ctx.db.query("setUpRuns").collect())).toHaveLength(0);
+
+    await fetchOptions(t, set);
+    const optionsAsked = wire.options.length;
+    await fetchOptions(t, set);
+
+    expect(await t.run(async (ctx) => ctx.db.query("setUpRuns").collect())).toHaveLength(1);
+    // The lists are kept under the run: once per variant type.
+    expect(wire.options).toHaveLength(optionsAsked);
+    expect((await status(t, set)).lines).toHaveLength(4);
+  });
+
+  test("a set with cards and no run is refused, like Go", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedSet(t, { subtreeCardCount: 12 });
+
+    await expect(fetchOptions(t, set)).rejects.toThrow(/no cards yet/);
+    expect(wire.options).toHaveLength(0);
+    expect(await headers(t)).toHaveLength(0);
+  });
+
+  test("the Base has a line only once it is mapped, labelled with its title", async () => {
+    const t = convexTest(schema, modules);
+    // SportLots is paused here so the lists never reach it; the Base counts as
+    // mapped once it holds a SportLots id.
+    process.env.NEONBINDER_PAUSED_PLATFORMS = "sportlots";
+    const { set, base } = await seedSet(t);
+
+    await fetchOptions(t, set);
+    expect((await status(t, set)).lines.some((l) => l.variantTypeId === base)).toBe(false);
+
+    await t.run(async (ctx) =>
+      ctx.db.patch(base, { platformData: { bsc: { b0: "base" }, sportlots: { s0: "777" } } }),
+    );
+    await fetchOptions(t, set);
+
+    const baseLines = (await status(t, set)).lines.filter((l) => l.variantTypeId === base);
+    expect(baseLines).toHaveLength(1);
+    expect(baseLines[0]).toMatchObject({ side: "bsc", label: "Base", status: "waiting" });
+    expect(wire.checklist).toHaveLength(0);
+  });
+
+  test("a side that did not answer is reported, and the lines that did answer are kept", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedSet(t);
+    vi.stubGlobal("fetch", (async () => new Response("boom", { status: 500 })) as unknown as typeof fetch);
+
+    await expect(fetchOptions(t, set)).rejects.toThrow(/didn't answer/);
+    expect((await status(t, set)).lines).toHaveLength(0);
+  });
+
+  test("refuses a signed-in member", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedSet(t);
+
+    await expect(
+      t.withIdentity(MEMBER).action(api.setUpFetch.fetchOptions, { setId: set }),
+    ).rejects.toThrow(/Admin access required/);
+    await expect(t.action(api.setUpFetch.fetchOptions, { setId: set })).rejects.toThrow(
+      /Not authenticated/,
+    );
+  });
+});
+
+describe("fetchLine", () => {
+  async function declared() {
+    const t = convexTest(schema, modules);
+    const seeded = await seedSet(t);
+    await fetchOptions(t, seeded.set);
+    const { lines } = await status(t, seeded.set);
+    const anime = lines.find((l) => l.label === "Anime" && l.variantTypeId === seeded.insertType)!;
+    return { t, ...seeded, anime, lines };
+  }
+
+  test("fetches the line's request once, then is served from the cache", async () => {
+    const { t, set, anime } = await declared();
+
+    const first = await fetchLine(t, set, anime.cacheId);
+    const second = await fetchLine(t, set, anime.cacheId);
+
+    expect(first).toEqual({ status: "ok" });
+    expect(second).toEqual({ status: "ok" });
+    expect(wire.checklist).toHaveLength(1);
+    expect(wire.checklist[0]).toMatchObject({ variantName: ["anime"], variant: ["insert"] });
+    const line = (await status(t, set)).lines.find((l) => l.cacheId === anime.cacheId);
+    expect(line).toMatchObject({ status: "ok", rowCount: 2, label: "Anime" });
+    // The line the step declared IS the header the seam filled: no twin.
+    expect((await headers(t)).filter((h) => h.status === "ok")).toHaveLength(1);
+    expect(await headers(t)).toHaveLength(4);
+  });
+
+  test("the build's request is then a cache hit (one request in all)", async () => {
+    const { t, set, anime } = await declared();
+    await fetchLine(t, set, anime.cacheId);
+
+    // The same request the checklist fetch of the stored row would send.
+    const again = await asAdmin(t).action(api.adapters.buysportscards.fetchBscChecklist, {
+      parentFilters: {},
+      facetFilters: {
+        sport: ["baseball"],
+        year: ["2024"],
+        setName: ["bowman"],
+        variant: ["insert"],
+        variantName: ["anime"],
+      },
+      cacheSetId: set,
+    });
+
+    expect(again.success).toBe(true);
+    expect(wire.checklist).toHaveLength(1);
+  });
+
+  test("Retry: a failed line is asked again, only that one, and then kept", async () => {
+    const { t, set, anime, lines } = await declared();
+    const chrome = lines.find((l) => l.label === "Chrome" && l.variantTypeId === anime.variantTypeId)!;
+    wire.checklistStatus = [500];
+
+    const failed = await fetchLine(t, set, anime.cacheId);
+    expect(failed).toEqual({ status: "failed" });
+    expect(
+      (await status(t, set)).lines.find((l) => l.cacheId === anime.cacheId),
+    ).toMatchObject({ status: "failed", failureKind: "http_error" });
+    // Nothing else moved.
+    expect(
+      (await status(t, set)).lines.find((l) => l.cacheId === chrome.cacheId)?.status,
+    ).toBe("waiting");
+
+    const retried = await fetchLine(t, set, anime.cacheId);
+
+    expect(retried).toEqual({ status: "ok" });
+    expect(wire.checklist.map((f) => f.variantName)).toEqual([["anime"], ["anime"]]);
+    expect(
+      (await status(t, set)).lines.find((l) => l.cacheId === chrome.cacheId)?.status,
+    ).toBe("waiting");
+  });
+
+  test("an attempt that never reached BSC (no sign-in) leaves a failed line with its kind", async () => {
+    const { t, set, anime } = await declared();
+    st.token = null;
+
+    const out = await fetchLine(t, set, anime.cacheId);
+
+    expect(out).toEqual({ status: "failed" });
+    expect(wire.checklist).toHaveLength(0);
+    expect(
+      (await status(t, set)).lines.find((l) => l.cacheId === anime.cacheId),
+    ).toMatchObject({ status: "failed", failureKind: "no_sign_in" });
+    // The cause is gone: Retry works.
+    st.token = "test-bsc-token";
+    expect(await fetchLine(t, set, anime.cacheId)).toEqual({ status: "ok" });
+  });
+
+  test("a line of another set is refused", async () => {
+    const { t, anime } = await declared();
+    const other = await seedSet(t);
+
+    await expect(fetchLine(t, other.set, anime.cacheId)).rejects.toThrow(/not part of this set/);
+    expect(wire.checklist).toHaveLength(0);
+  });
+
+  test("a BSC line declared under another call domain is refused and its header is left alone", async () => {
+    const { t, set, anime } = await declared();
+    await t.run(async (ctx) => ctx.db.patch(anime.cacheId, { domain: "another-users-namespace" }));
+
+    await expect(fetchLine(t, set, anime.cacheId)).rejects.toThrow(/not part of this set/);
+
+    expect(wire.checklist).toHaveLength(0);
+    const header = await t.run(async (ctx) => ctx.db.get(anime.cacheId));
+    expect(header).toMatchObject({ status: "waiting", domain: "another-users-namespace" });
+    expect(header?.failureKind).toBeUndefined();
+  });
+
+  test("refuses a signed-in member", async () => {
+    const { t, set, anime } = await declared();
+
+    await expect(
+      t.withIdentity(MEMBER).action(api.setUpFetch.fetchLine, { setId: set, cacheId: anime.cacheId }),
+    ).rejects.toThrow(/Admin access required/);
+  });
+});
+
+describe("baseSignatureFromCache", () => {
+  const sig = (t: T, variantTypeId: SetId) =>
+    asAdmin(t).action(api.baseMatchProbe.baseSignatureFromCache, { variantTypeId });
+
+  async function mappedBase() {
+    process.env.NEONBINDER_PAUSED_PLATFORMS = "sportlots";
+    const t = convexTest(schema, modules);
+    const seeded = await seedSet(t, { baseSlId: "777" });
+    return { t, ...seeded };
+  }
+
+  test("before the Base is built, the signature comes from the Base's cached cards, with no new request", async () => {
+    const { t, set, base, parallelType } = await mappedBase();
+    await fetchOptions(t, set);
+    const baseLine = (await status(t, set)).lines.find((l) => l.variantTypeId === base)!;
+    await fetchLine(t, set, baseLine.cacheId);
+    expect(wire.checklist).toHaveLength(1);
+
+    const out = await sig(t, parallelType);
+
+    expect(out).toMatchObject({
+      status: "ok",
+      baseId: base,
+      baseName: "Base",
+      perSide: { bsc: 3, sportlots: 0 },
+      first: { cardNumber: "1", cardName: expect.any(String), namesOnCard: ["Ada Base"], isTeamCard: false },
+    });
+    if (out.status !== "ok") throw new Error("unreachable");
+    expect(out.cards.map((c) => c.cardNumber)).toEqual(["1", "2", "3"]);
+    // Exactly once: the Fetch step's request is the one the check read.
+    expect(wire.checklist).toHaveLength(1);
+  });
+
+  test("a Base line not fetched yet is fetched once for the check, and the line is then filled", async () => {
+    const { t, set, base, parallelType } = await mappedBase();
+    await fetchOptions(t, set);
+
+    const first = await sig(t, parallelType);
+    const second = await sig(t, parallelType);
+
+    expect(first.status).toBe("ok");
+    expect(second).toEqual(first);
+    expect(wire.checklist).toHaveLength(1);
+    const baseLine = (await status(t, set)).lines.find((l) => l.variantTypeId === base)!;
+    expect(baseLine).toMatchObject({ status: "ok", rowCount: 3 });
+  });
+
+  test("strips the set's card number prefix and skips variations, as a built Base's signature does", async () => {
+    const { t, set, base, parallelType } = await mappedBase();
+    await t.run(async (ctx) => ctx.db.patch(set, { metadata: { cardNumberPrefix: "DK-" } }));
+    await fetchOptions(t, set);
+    vi.stubGlobal("fetch", (async (url: string | URL | Request) => {
+      if (String(url).includes("/search/bulk-upload/results")) {
+        wire.checklist.push({});
+        return new Response(
+          JSON.stringify([
+            { id: "r1", cardNo: "DK-1", players: "Ada Base", setName: "bowman", playerAttribute: "" },
+            { id: "r2", cardNo: "DK-1", players: "Ada Base", setName: "bowman", playerAttribute: "VAR" },
+            { id: "r3", cardNo: "DK-2", players: "Bo Base", setName: "bowman", playerAttribute: "" },
+          ]),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(JSON.stringify({ aggregations: {} }), { status: 200 });
+    }) as unknown as typeof fetch);
+
+    const out = await sig(t, parallelType);
+
+    expect(out.status).toBe("ok");
+    if (out.status !== "ok") throw new Error("unreachable");
+    expect(out.cardNumberPrefix).toBe("DK-");
+    expect(out.cards.map((c) => c.cardNumber)).toEqual(["1", "2"]);
+    expect(out.perSide.bsc).toBe(2);
+    // Every fetched BSC row, the variation too.
+    expect(out.totalPerSide?.bsc).toBe(3);
+    void base;
+  });
+
+  test("without a Set Up run it is noCards and asks nobody (the Set Builder is unchanged)", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelType } = await seedSet(t);
+
+    expect(await sig(t, parallelType)).toEqual({ status: "noCards" });
+    expect(wire.checklist).toHaveLength(0);
+    expect(await headers(t)).toHaveLength(0);
+  });
+
+  test("a Base BSC cannot answer is noCards, never a signature of nothing", async () => {
+    const { t, set, parallelType } = await mappedBase();
+    await fetchOptions(t, set);
+    wire.checklistStatus = [500];
+
+    expect(await sig(t, parallelType)).toEqual({ status: "noCards" });
+  });
+
+  test("answers the structural statuses like the stored signature does", async () => {
+    const { t, base, set } = await mappedBase();
+    await fetchOptions(t, set);
+
+    expect(await sig(t, base)).toEqual({ status: "notParallelType" });
+  });
+
+  test("once the Base is built, the stored Base is what getBaseSignatureForVariantType answers", async () => {
+    const { t, base, parallelType } = await mappedBase();
+    await t.run(async (ctx) => {
+      await insertTestCard(ctx, {
+        selectorOptionId: base,
+        platformData: {},
+        cardNumber: "9",
+        cardName: "Built Card",
+        sortOrder: 0,
+        lastUpdated: SENTINEL,
+      });
+    });
+
+    const stored = await asAdmin(t).query(api.baseMatchProbe.getBaseSignatureForVariantType, {
+      variantTypeId: parallelType,
+    });
+
+    expect(stored).toMatchObject({ status: "ok", first: { cardNumber: "9" } });
+  });
+
+  test("the stored signature says a Base with no cards can be checked from the cache only in a set with a run", async () => {
+    const { t, set, parallelType } = await mappedBase();
+    const stored = () =>
+      asAdmin(t).query(api.baseMatchProbe.getBaseSignatureForVariantType, {
+        variantTypeId: parallelType,
+      });
+
+    // No run: exactly the answer it always gave (no extra field).
+    expect(await stored()).toStrictEqual({ status: "noCards" });
+
+    await fetchOptions(t, set);
+    expect(await stored()).toStrictEqual({ status: "noCards", setUpRun: true });
+  });
+
+  test("refuses a signed-in member", async () => {
+    const { t, parallelType } = await mappedBase();
+
+    await expect(
+      t.withIdentity(MEMBER).action(api.baseMatchProbe.baseSignatureFromCache, {
+        variantTypeId: parallelType,
+      }),
+    ).rejects.toThrow(/Admin access required/);
+  });
+});
+
+describe("the parallels' probe reads the same cache", () => {
+  test("probeBscSets: a line fetched by the Fetch step is not asked again", async () => {
+    const t = convexTest(schema, modules);
+    const { set, parallelType } = await seedSet(t);
+    await fetchOptions(t, set);
+    const { lines } = await status(t, set);
+    const anime = lines.find((l) => l.label === "Anime" && l.variantTypeId === parallelType)!;
+    await fetchLine(t, set, anime.cacheId);
+    expect(wire.checklist).toHaveLength(1);
+
+    const out = await asAdmin(t).action(api.baseMatchProbe.probeBscSets, {
+      variantTypeId: parallelType,
+      variantNameIds: ["anime"],
+    });
+
+    expect(out).toEqual([
+      expect.objectContaining({ id: "anime", status: "ok", count: 2 }),
+    ]);
+    expect(wire.checklist).toHaveLength(1);
+  });
+
+  test("probeBscSets without a run asks BSC and keeps nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelType } = await seedSet(t);
+
+    await asAdmin(t).action(api.baseMatchProbe.probeBscSets, {
+      variantTypeId: parallelType,
+      variantNameIds: ["anime"],
+    });
+    await asAdmin(t).action(api.baseMatchProbe.probeBscSets, {
+      variantTypeId: parallelType,
+      variantNameIds: ["anime"],
+    });
+
+    expect(wire.checklist).toHaveLength(2);
+    expect(await headers(t)).toHaveLength(0);
+  });
+});
+
+describe("the public surface", () => {
+  const src = readFileSync(join(__dirname, "setUpFetch.ts"), "utf8");
+
+  test("exactly fetchOptions and fetchLine are public, and each calls requireAdmin first", () => {
+    const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
+    expect(publicFns.sort()).toEqual(["fetchLine", "fetchOptions"]);
+    for (const name of publicFns) {
+      const at = src.indexOf(`export const ${name} = `);
+      const handler = src.indexOf("handler: async (ctx", at);
+      expect(src.slice(handler, handler + 200)).toMatch(/await requireAdmin\(ctx\)/);
+    }
+  });
+});

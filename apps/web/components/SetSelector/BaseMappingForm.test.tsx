@@ -549,7 +549,7 @@ describe("BaseMappingForm — cancel-recovery fix (NEO-71-74)", () => {
     await waitForPickerLoaded();
     expect(
       screen.getByText(
-        "110 cards are linked through the current mapping; their refs will point at the new set.",
+        "110 cards are linked through the current mapping; those cards will move to the new set.",
       ),
     ).toBeTruthy();
     expect(screen.getByText("Currently mapped: BSC — Old BSC Set")).toBeTruthy();
@@ -604,7 +604,7 @@ describe("BaseMappingForm — cancel-recovery fix (NEO-71-74)", () => {
     await waitForPickerLoaded();
     expect(
       screen.getByText(
-        "110 cards are linked through the current mapping; their refs will point at the new set.",
+        "110 cards are linked through the current mapping; those cards will move to the new set.",
       ),
     ).toBeTruthy();
     expect(screen.getByText("110 through SportLots, 110 through BSC.")).toBeTruthy();

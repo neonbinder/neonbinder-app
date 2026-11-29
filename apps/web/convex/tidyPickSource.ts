@@ -40,7 +40,13 @@ import {
 } from "./tidyCardWrites";
 import { regenerateListingNow } from "./tidyListingText";
 import { MAX_TIDY_NAME_LENGTH } from "./tidyNames";
-import { sameNamePlayers } from "./players";
+import {
+  createCardYearTeamCache,
+  playersOnCardTeamInYear,
+  sameNamePlayers,
+  type CardYearTeamCache,
+} from "./players";
+import { cardTeamNamesOf } from "./lib/cardTeamNames";
 import { resolveTeamForSetYear } from "./lib/teamRow";
 import { stampNoTeam } from "./lib/selectorTeams";
 import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
@@ -175,14 +181,47 @@ export function pickedCardName(
 }
 
 type Resolved =
-  | { state: "playerLink"; playerId: Id<"players"> }
+  | { state: "playerLink"; playerId: Id<"players">; via: "lone" | "cardTeam" }
   | { state: "teamLink"; teamId: Id<"teams"> }
   | { state: "pending" };
+
+/** The index reads `sameNamePlayers` makes before it fetches any row (name, sport membership, alias). */
+const SAME_NAME_INDEX_READS = 3;
+
+/**
+ * What a caller that resolves several names in one transaction hands
+ * `resolveName` so the work is paid once. Every field changes what a lookup
+ * COSTS, never what it concludes.
+ */
+export type ResolveNameOptions = {
+  /** The card's NB team names, read once per card by the caller (`cardTeamNamesOf`). */
+  cardTeamNames?: ReadonlyArray<string>;
+  /** The team reads the card-year rule memoises, shared across the names of one page. */
+  teamCache?: CardYearTeamCache;
+  /**
+   * Filled by `resolveName`: the keys of player names that reached fewer than
+   * two rows. Such a name resolves the same for every card of a leaf, and the
+   * card's team only chooses between two or more, so a caller that links only
+   * by the card's team (`onlyCardTeam`) need not ask again.
+   */
+  fewerThanTwo?: Set<string>;
+  /** Filled by `resolveName`: the reads its player lookups made, for a caller's page budget. */
+  meter?: { reads: number };
+};
 
 /**
  * What one name of a picked value becomes: exactly ONE NB match links, anything
  * else stays pending for the operator. NEO-656 (B10): nothing stored is read,
  * so a name a card once had answered is matched like any other.
+ *
+ * NEO-681 (Jason: "If the card has a team and there is one and only one match
+ * to a player we should consider it a perfect match"): when two or more players
+ * answer to a player name, the card's own linked team decides, by the build-time
+ * rule 4 test (`playersOnCardTeamInYear`: a stint on the card's team covering the
+ * set's year). Exactly one such player links (`via: "cardTeam"`); none, several,
+ * a card with no linked team, no set year, or a team-read allowance that ran out
+ * leaves the name waiting. Printed-only team names (`pendingTeamNames`) are not
+ * the card's team.
  */
 export async function resolveName(
   ctx: MutationCtx,
@@ -190,14 +229,28 @@ export async function resolveName(
   kind: "player" | "team",
   name: string,
   setYear: number | undefined,
+  opts: ResolveNameOptions = {},
 ): Promise<Resolved> {
   const key = normalizeEntityName(name);
   if (kind === "player") {
     const same = await sameNamePlayers(ctx, key, card.sportId);
+    if (opts.meter) opts.meter.reads += SAME_NAME_INDEX_READS + same.length;
+    if (same.length < 2) opts.fewerThanTwo?.add(key);
     // NEO-680: one player who answers to the name links, by its own name or an
     // alias alike; two holders are a question.
     if (same.length === 1) {
-      return { state: "playerLink", playerId: same[0]._id };
+      return { state: "playerLink", playerId: same[0]._id, via: "lone" };
+    }
+    if (same.length >= 2 && setYear !== undefined && (card.teamOnCardIds?.length ?? 0) > 0) {
+      const onTeam = await playersOnCardTeamInYear(ctx, same, {
+        cardYear: setYear,
+        cardTeamNames: opts.cardTeamNames ?? (await cardTeamNamesOf(ctx, card)),
+        ...(opts.teamCache ? { teamCache: opts.teamCache } : {}),
+      });
+      if (onTeam.size === 1) {
+        const only = same.find((p) => onTeam.has(p._id as string));
+        if (only) return { state: "playerLink", playerId: only._id, via: "cardTeam" };
+      }
     }
   } else {
     const found = await resolveTeamForSetYear(ctx, card.sportId, name, setYear, {
@@ -216,21 +269,61 @@ export async function resolveName(
  * team fill follow as for any link. `skip` holds name keys the operator has
  * taken back this sitting (Edit); it only narrows what is linked. A name no one
  * answers to, or two players do, stays waiting, and a card with nothing to link
- * is not written. Returns the names it linked (the name as printed, and the
- * player it now links to); empty when the card was not written.
+ * is not written. Returns the names it linked (the name as printed, the player
+ * it now links to, and how: `lone` is NEO-680's own, `cardTeam` is NEO-681's);
+ * empty when the card was not written.
+ *
+ * NEO-681: the set's year is read here (`setYear` hands in one the caller
+ * already has; `null` is "the set has none"), so the card's linked team can
+ * settle a name two players answer to. `onlyCardTeam` links nothing else: the
+ * settle on read (`tidySettleTeamNames`) links by the card's team alone, and
+ * leaves a lone alias match to the walk's open, which says so.
  */
 export async function linkWaitingPlayerNames(
   ctx: MutationCtx,
   card: Doc<"cardChecklist">,
-  args: { userId: string; cache: NameWriteCache; skip: ReadonlySet<string> },
-): Promise<{ printed: string; player: string }[]> {
+  args: {
+    userId: string;
+    cache: NameWriteCache;
+    skip: ReadonlySet<string>;
+    onlyCardTeam?: boolean;
+    setYear?: number | null;
+    /** One cache per transaction page (the settle) or per call (the walk's open); made here when absent. */
+    teamCache?: CardYearTeamCache;
+    /** With `onlyCardTeam`: names already known to reach fewer than two rows (see `ResolveNameOptions`). */
+    fewerThanTwo?: Set<string>;
+    /** Reads this card's player lookups made, added to the caller's page meter. */
+    meter?: { reads: number };
+  },
+): Promise<{ printed: string; player: string; via: "lone" | "cardTeam" }[]> {
   let fields = nameFieldsOf(card);
-  const linked: { printed: string; player: string }[] = [];
-  for (const printed of card.pendingPlayerNames ?? []) {
+  const linked: { printed: string; player: string; via: "lone" | "cardTeam" }[] = [];
+  const waiting = card.pendingPlayerNames ?? [];
+  if (waiting.length === 0) return linked;
+  const setYear =
+    args.setYear === undefined
+      ? await findSetYearForSelectorOption(ctx, card.selectorOptionId)
+      : (args.setYear ?? undefined);
+  const teamCache = args.teamCache ?? createCardYearTeamCache();
+  // The card's team names are read once for the card, by the same test
+  // `resolveName` gates its own read on, and only when a name gets that far.
+  let cardTeamNames: string[] | undefined;
+  for (const printed of waiting) {
     const key = normalizeEntityName(printed);
     if (args.skip.has(key)) continue;
-    const resolved = await resolveName(ctx, card, "player", printed, undefined);
+    if (args.onlyCardTeam && args.fewerThanTwo?.has(key)) continue;
+    if (cardTeamNames === undefined && setYear !== undefined && (card.teamOnCardIds?.length ?? 0) > 0) {
+      cardTeamNames = await cardTeamNamesOf(ctx, card);
+      if (args.meter) args.meter.reads += cardTeamNames.length;
+    }
+    const resolved = await resolveName(ctx, card, "player", printed, setYear, {
+      ...(cardTeamNames ? { cardTeamNames } : {}),
+      teamCache,
+      ...(args.fewerThanTwo ? { fewerThanTwo: args.fewerThanTwo } : {}),
+      ...(args.meter ? { meter: args.meter } : {}),
+    });
     if (resolved.state !== "playerLink") continue;
+    if (args.onlyCardTeam && resolved.via !== "cardTeam") continue;
     const { ref, unlinkedBefore } = printedRefOf(fields, "player", key, printed);
     const plan = planNameChange(
       fields,
@@ -242,7 +335,7 @@ export async function linkWaitingPlayerNames(
     if (plan.status === "changed") {
       fields = plan.fields;
       const player = await ctx.db.get(resolved.playerId);
-      linked.push({ printed, player: player?.name ?? printed });
+      linked.push({ printed, player: player?.name ?? printed, via: resolved.via });
     }
   }
   if (linked.length > 0) await writeNameChange(ctx, card, fields, args.cache, args.userId);
@@ -269,6 +362,8 @@ export async function applyPickToCard(
     userId: string;
     cache: NameWriteCache;
     entry?: Entry;
+    /** One cache per call, or one a page of picks shares (a memo: it changes cost, never an answer). */
+    teamCache?: CardYearTeamCache;
   },
 ): Promise<{ pending: boolean; written: boolean }> {
   const kind = args.field === "players" ? "player" : "team";
@@ -294,8 +389,17 @@ export async function applyPickToCard(
   }
 
   let anyPending = false;
+  const teamCache = args.teamCache ?? createCardYearTeamCache();
+  // The card's team names are the same for each name it picks: read them once.
+  const cardTeamNames =
+    kind === "player" && setYear !== undefined && (card.teamOnCardIds?.length ?? 0) > 0
+      ? await cardTeamNamesOf(ctx, card)
+      : undefined;
   for (const name of args.names) {
-    const resolved = await resolveName(ctx, card, kind, name, setYear);
+    const resolved = await resolveName(ctx, card, kind, name, setYear, {
+      ...(cardTeamNames ? { cardTeamNames } : {}),
+      teamCache,
+    });
     if (resolved.state === "playerLink") {
       if (!fields.playerIds.includes(resolved.playerId)) {
         fields.playerIds.push(resolved.playerId);

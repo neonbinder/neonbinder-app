@@ -137,6 +137,13 @@ export const SELECTOR_DEPENDANT_TABLES = [
   // ever in the reference-seed bundle.
   "publishedChecklists",
   "publishedChecklistLinks",
+  // NEO-681 — the Set Up wizard's fetch cache (setId, variantTypeId) and
+  // build queue (setId; jobs also leafId). Drained by the reset
+  // (`resetSetUpStateBatch`), before the selector rows; the cache chunks
+  // hold no selector id.
+  "marketplaceFetchCache",
+  "setUpRuns",
+  "setUpJobs",
 ];
 const COUNTED_DEPENDANT_TABLES = SELECTOR_DEPENDANT_TABLES;
 

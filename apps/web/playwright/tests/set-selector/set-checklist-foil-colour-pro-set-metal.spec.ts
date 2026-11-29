@@ -62,7 +62,7 @@ import { matchCardsDialog, savedLine, setChecklistPanel } from "../../support/pu
 import { collectorCascade } from "../../support/collection";
 import {
   applyNameToAll,
-  expectCardsLeft,
+  expectWalkProgress,
   expectTidyEndScreen,
   finishTidyWalk,
   needsYouPill,
@@ -263,7 +263,7 @@ test(
     // one): 4 cards need a person, 3 to fix.
     await expect(needsYouPill(page)).toHaveAccessibleName("4 need you, 3 to fix");
     expect(await settleWalkAfterCommit(page, saved), "two City Designations are unsettled, so the walk opened").toBe(true);
-    await expectCardsLeft(page, 4);
+    await expectWalkProgress(page, 0, 4);
     const teamTile = tidyTile(page, "Team");
     const careerTile = tidyTile(page, "Career");
 
@@ -291,16 +291,17 @@ test(
     await expect(cincinnati.getByRole("checkbox", { name: "Remember “Cincinnati” as a name for this team" })).not.toBeChecked();
     await expectAccessible(page, { within: tidyWalk(page), label: "Tidy up asks which club a City Designation names" });
     await clubs.getByRole("button", { name: /^Link to Cincinnati Reds · 1890–present · MLB$/ }).click();
-    // Pink to blue: the card is still one of the four the walk counts.
+    // Pink to blue: the card is still one of the four the walk counts (each later card shows the
+    // bar one more of four, and the end screen counts all four).
     await expect(careerTile).toHaveAccessibleDescription("To check");
-    await expectCardsLeft(page, 4);
+    await expectWalkProgress(page, 0, 4);
     await skipBlueCareerGap("Cincinnati Reds");
 
     // #89B-2: "Los Angeles N" is no club's name, so the row offers the search. The operator unticks
     // the remember-box (the settled one: the held box is ticked by default once the near matches
     // land) and links the Dodgers from "Search all teams".
     await expect(cardFace(page, CARDS[1])).toBeVisible();
-    await expectCardsLeft(page, 3);
+    await expectWalkProgress(page, 1, 4);
     await expect(pinkTile(page, "Team")).toHaveCount(1);
     const losAngeles = teamTile.getByRole("group", { name: "Team Los Angeles N", exact: true });
     await expect(losAngeles.getByText("“Los Angeles N” isn't linked to a team yet.", { exact: true })).toBeVisible();
@@ -318,21 +319,21 @@ test(
     await expect(teamTile.getByRole("button", { name: "Edit Los Angeles Dodgers", exact: true })).toBeVisible();
     await expect(careerTile).toHaveAccessibleDescription("To check");
     // The answer linked this card only (B1): #89B-2 is blue, #89B-3 still waits on the name, #89B-4
-    // is blue, so 3 cards left. "Apply to all" gives #89B-3 the Dodgers too; that card is then blue
-    // (the Dodgers are not in its player's career either), so the count holds at 3.
-    await expectCardsLeft(page, 3);
+    // is blue, so the bar holds at one card of four. "Apply to all" gives #89B-3 the Dodgers too; that
+    // card is then blue (the Dodgers are not in its player's career either), so it holds again.
+    await expectWalkProgress(page, 1, 4);
     expect(await applyNameToAll(page, "Team", "Los Angeles N")).toBe("Linked 1 more card.");
-    await expectCardsLeft(page, 3);
+    await expectWalkProgress(page, 1, 4);
     await skipBlueCareerGap("Los Angeles Dodgers");
 
     // #89B-3: the Dodgers came by Apply to all; only its blue career gap stops the card.
     await expect(cardFace(page, CARDS[2])).toBeVisible();
-    await expectCardsLeft(page, 2);
+    await expectWalkProgress(page, 2, 4);
     await skipBlueCareerGap("Los Angeles Dodgers");
 
     // #89B-4: "Miami" linked the Marlins by itself; only its blue career gap stopped the card.
     await expect(cardFace(page, CARDS[3])).toBeVisible();
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 3, 4);
     await skipBlueCareerGap("Miami Marlins");
 
     // The end screen counts each walked card by its live level (B20): none pink, all four blue.

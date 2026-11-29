@@ -2397,7 +2397,12 @@ export async function buildExistingPlayerCandidates(
    * `currentYear` (NEO-462) is what an open stint counts through when the
    * career line ranks teams by tenure; defaults to this year.
    */
-  opts?: { cardYear?: number; currentYear?: number },
+  opts?: {
+    cardYear?: number;
+    currentYear?: number;
+    /** NEO-681 — the card's NB team names; see `playersOnCardTeamInYear`. */
+    cardTeamNames?: ReadonlyArray<string>;
+  },
 ): Promise<
   Array<{
     playerId: Id<"players">;
@@ -2405,6 +2410,7 @@ export async function buildExistingPlayerCandidates(
     birthYear?: number;
     careerSummary: string;
     activeInSetYear?: boolean;
+    onCardTeamInSetYear?: boolean;
     matchedAlias?: string;
   }>
 > {
@@ -2427,13 +2433,75 @@ export async function buildExistingPlayerCandidates(
         ).activePlayerIds.map((id) => id as string),
   );
 
+  const currentYear = opts?.currentYear ?? new Date().getFullYear();
   return await renderExistingPlayerCandidates(
     ctx,
     candidates,
     normalized,
     activeInSetYear,
-    opts?.currentYear ?? new Date().getFullYear(),
+    currentYear,
+    undefined,
+    await playersOnCardTeamInYear(ctx, candidates, {
+      cardYear: opts?.cardYear,
+      cardTeamNames: opts?.cardTeamNames,
+      currentYear,
+    }),
   );
+}
+
+/**
+ * NEO-681 — which of these players have a stint on one of the card's teams
+ * that covers the card's year.
+ *
+ * Rule 4 of `narrowSameNamePlayersByCardYear`, as a read of its own: "was he on
+ * THAT team that season" (`stintCoversYear`, no tolerance; an undated stint
+ * covers nothing), matched against the team's full-name or nickname key, with
+ * rule 4's per-name allowance of team reads. The narrowing's other rules are
+ * not run: this answers one question and picks nobody. Jason, 2026-11-28:
+ * a Dodgers card with two Max Muncys should offer the one on the Dodgers that
+ * year. The caller (the walk's pick step) preselects only when exactly one
+ * candidate is in the returned set.
+ *
+ * Empty when there is no year, no team, or the allowance runs out before every
+ * career was read: a partial read must not name anyone (rule 4's own stance).
+ */
+export async function playersOnCardTeamInYear(
+  ctx: QueryCtx | MutationCtx,
+  candidates: ReadonlyArray<Doc<"players">>,
+  opts: {
+    cardYear?: number;
+    cardTeamNames?: ReadonlyArray<string>;
+    currentYear?: number;
+    teamCache?: CardYearTeamCache;
+  },
+): Promise<Set<string>> {
+  const found = new Set<string>();
+  const { cardYear } = opts;
+  if (cardYear === undefined || !Number.isInteger(cardYear)) return found;
+  const teamKeys = new Set(
+    (opts.cardTeamNames ?? [])
+      .map((raw) => normalizeEntityName(raw))
+      .filter((key) => key.length > 0),
+  );
+  if (teamKeys.size === 0) return found;
+  const currentYear = opts.currentYear ?? new Date().getFullYear();
+  const cache = opts.teamCache ?? createCardYearTeamCache();
+  const consulted = new Set<string>();
+  for (const player of candidates) {
+    for (const stint of player.teamYears ?? []) {
+      if (!stintCoversYear(stint, cardYear, currentYear)) continue;
+      const key = stint.teamId as string;
+      if (!consulted.has(key)) {
+        if (consulted.size >= CARD_YEAR_TEAM_READS_PER_NAME) return new Set<string>();
+        consulted.add(key);
+      }
+      if ((await memoTeam(ctx, cache, stint.teamId)).nameKeys.some((k) => k && teamKeys.has(k))) {
+        found.add(player._id as string);
+        break;
+      }
+    }
+  }
+  return found;
 }
 
 /** One entry of the wizard's "which of these is it?" list. */
@@ -2443,6 +2511,13 @@ export type ExistingPlayerCandidate = {
   birthYear?: number;
   careerSummary: string;
   activeInSetYear?: boolean;
+  /**
+   * NEO-681 — this row has a stint on one of the card's teams that covers the
+   * SET'S year (rule 4's test). Omitted, never false, like `activeInSetYear`.
+   * A fact about the row, not a pick: the wizard preselects only when exactly
+   * one row carries it.
+   */
+  onCardTeamInSetYear?: boolean;
   matchedAlias?: string;
   /**
    * NEO-424 — the player's HOME sport label, set only by
@@ -2467,6 +2542,7 @@ export async function renderExistingPlayerCandidates(
   activeInSetYear: ReadonlySet<string>,
   currentYear: number,
   sportValueById?: ReadonlyMap<string, string>,
+  onCardTeamInSetYear?: ReadonlySet<string>,
 ): Promise<ExistingPlayerCandidate[]> {
   // One cache across every candidate: two same-named men often share a team.
   const teamNameById = new Map<string, string>();
@@ -2484,6 +2560,7 @@ export async function renderExistingPlayerCandidates(
       // Omitted rather than false when it is not known, so the wizard can tell
       // "not that year" from "no year to compare against".
       ...(activeInSetYear.has(player._id as string) ? { activeInSetYear: true } : {}),
+      ...(onCardTeamInSetYear?.has(player._id as string) ? { onCardTeamInSetYear: true } : {}),
       // NEO-254 — say WHY a row whose name looks nothing like the card's is on
       // this list. Absent when the primary name matched, which is the norm.
       ...(matchedAliasFor(player, normalized)
@@ -2537,7 +2614,13 @@ export const MAX_CANDIDATES_FOR_IDS = 16;
 export async function buildExistingPlayerCandidatesForIds(
   ctx: QueryCtx | MutationCtx,
   playerIds: ReadonlyArray<Id<"players">>,
-  opts?: { name?: string; cardYear?: number; currentYear?: number },
+  opts?: {
+    name?: string;
+    cardYear?: number;
+    currentYear?: number;
+    /** NEO-681 — the card's NB team names; see `playersOnCardTeamInYear`. */
+    cardTeamNames?: ReadonlyArray<string>;
+  },
 ): Promise<ExistingPlayerCandidate[]> {
   const seen = new Set<string>();
   const ids: Array<Id<"players">> = [];
@@ -2581,6 +2664,11 @@ export async function buildExistingPlayerCandidatesForIds(
     active,
     currentYear,
     sportValueById,
+    await playersOnCardTeamInYear(ctx, players, {
+      cardYear,
+      cardTeamNames: opts?.cardTeamNames,
+      currentYear,
+    }),
   );
 }
 

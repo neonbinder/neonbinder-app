@@ -37,3 +37,10 @@ Card ids: `selectorOptions:getCardChecklist '{"selectorOptionId":…}'` the same
 first card; `&tidy=<cardId>` at that card, so other cards can be shown without answering anything.
 Screenshots: `save_to_disk` saves at the `scale` you pass, so omit scale for a full-res file; `zoom` on the dialog's
 box gives a crisp crop. Hover the mouse off the dialog first or the cursor lands in the image.
+
+Fake BSC on a worktree deployment (2026-11-26): it answers only RECORDED catalogue requests. A real set the
+Sets column lists but no spec uses (e.g. an unlisted 2024 Topps set) fails "Couldn't sync variant types" every
+time, so it cannot be walked. Registry sets are claimed by sole-writer specs. For a wizard/flow walk, make your
+own hand-made set (+ Custom set, then + Custom variant types Base / Insert / Parallel) and paste a checklist with
+sections; it runs end to end with no marketplace. Say in the report that the BSC fetch / Match Cards path was
+therefore not exercised.

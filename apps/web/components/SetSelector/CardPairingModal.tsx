@@ -7,8 +7,6 @@ import React, {
   useState,
   type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
-import { Theme } from "@radix-ui/themes";
 import {
   DndContext,
   DragOverlay,
@@ -24,6 +22,7 @@ import {
 } from "@dnd-kit/core";
 import NeonButton from "../modules/NeonButton";
 import { ConfirmDialog } from "../modules/confirm-dialog";
+import DialogFrame, { trapTab } from "../modules/DialogFrame";
 import { Input } from "../primitives/Input";
 import { countPairingEdits } from "./pairing-session-edits";
 import { useFieldTestClass } from "@/src/hooks/useFieldTestClass";
@@ -5403,20 +5402,19 @@ export default function CardPairingModal({
                     );
   };
 
-  return createPortal(
-    <Theme>
-      <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-focus"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="card-pairing-heading"
-        ref={dialogRef}
+  return (
+    <DialogFrame
+      labelledBy="card-pairing-heading"
+      scrimClassName="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-focus"
+      panelClassName="bg-raised-deep border border-rule-strong rounded-lg shadow-offset w-full max-w-5xl max-h-[92vh] flex flex-col"
+      scrimRef={dialogRef}
+      scrimProps={{
         // A programmatic focus target (the open effect above): out of the tab
         // order, with its own ring drawn inside the viewport edge, because the
         // box is the whole screen and a ring outside it would be off-screen
         // (WCAG 2.4.7).
-        tabIndex={-1}
-        onKeyDown={(e) => {
+        tabIndex: -1,
+        onKeyDown: (e) => {
           if (e.key === "Escape") {
             // NEO-220: the discard confirm owns Escape while it is open. It is
             // a sibling in this portal, not a descendant, so a keypress inside
@@ -5440,34 +5438,41 @@ export default function CardPairingModal({
             requestClose();
             return;
           }
-          if (e.key !== "Tab") return;
           // Keep Tab inside the dialog — aria-modal="true" promises this.
-          const root = dialogRef.current;
-          if (!root) return;
-          const focusable = root.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), input:not([disabled]), [href], select, textarea, [tabindex]:not([tabindex="-1"])',
-          );
-          if (focusable.length === 0) return;
-          const first = focusable[0];
-          const last = focusable[focusable.length - 1];
           // Focus parked on the dialog itself (the open effect): Shift+Tab
           // from here would walk out to the page behind, so it wraps to the
           // last control; plain Tab already lands on the first.
-          if (e.shiftKey && document.activeElement === root) {
-            e.preventDefault();
-            last.focus();
-            return;
-          }
-          if (e.shiftKey && document.activeElement === first) {
-            e.preventDefault();
-            last.focus();
-          } else if (!e.shiftKey && document.activeElement === last) {
-            e.preventDefault();
-            first.focus();
-          }
-        }}
-      >
-        <div className="bg-raised-deep border border-rule-strong rounded-lg shadow-offset w-full max-w-5xl max-h-[92vh] flex flex-col">
+          trapTab(e, dialogRef.current, {
+            isParked: (active) => active === dialogRef.current,
+          });
+        },
+      }}
+      beside={
+        /* NEO-220 — a SIBLING of the overlay, not a child of it.
+           The overlay stack in this directory closes on backdrop click, and a
+           confirm nested inside one would hand its own backdrop click straight
+           to the thing it is protecting: click "no, keep working" on the
+           backdrop and lose the session anyway. Rendered here it is also
+           outside the modal root's `onKeyDown`, so ConfirmDialog's Escape is
+           its own. */
+        discardOpen && (
+          <ConfirmDialog
+            title={`Discard ${plural(pendingEdits, "pairing")}?`}
+            description="Closing throws away every link, keep and name choice on this screen. No cards have been saved."
+            confirmLabel={`Discard ${plural(pendingEdits, "pairing")}`}
+            // Nothing is written on this path, so there is no in-flight window to
+            // label — the same string keeps ConfirmDialog's contract honest.
+            busyLabel={`Discard ${plural(pendingEdits, "pairing")}`}
+            busy={false}
+            onConfirm={() => {
+              setDiscardOpen(false);
+              onClose();
+            }}
+            onCancel={() => setDiscardOpen(false)}
+          />
+        )
+      }
+    >
           <header className="p-4 border-b border-rule-strong">
             <h2
               id="card-pairing-heading"
@@ -6246,31 +6251,6 @@ export default function CardPairingModal({
               </NeonButton>
             </div>
           </footer>
-        </div>
-      </div>
-      {/* NEO-220 — a SIBLING of the overlay, not a child of it.
-          The overlay stack in this directory closes on backdrop click, and a
-          confirm nested inside one would hand its own backdrop click straight
-          to the thing it is protecting: click "no, keep working" on the
-          backdrop and lose the session anyway. Rendered here it is also outside
-          the modal root's `onKeyDown`, so ConfirmDialog's Escape is its own. */}
-      {discardOpen && (
-        <ConfirmDialog
-          title={`Discard ${plural(pendingEdits, "pairing")}?`}
-          description="Closing throws away every link, keep and name choice on this screen. No cards have been saved."
-          confirmLabel={`Discard ${plural(pendingEdits, "pairing")}`}
-          // Nothing is written on this path, so there is no in-flight window to
-          // label — the same string keeps ConfirmDialog's contract honest.
-          busyLabel={`Discard ${plural(pendingEdits, "pairing")}`}
-          busy={false}
-          onConfirm={() => {
-            setDiscardOpen(false);
-            onClose();
-          }}
-          onCancel={() => setDiscardOpen(false)}
-        />
-      )}
-    </Theme>,
-    document.body,
+    </DialogFrame>
   );
 }

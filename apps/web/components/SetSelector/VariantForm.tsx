@@ -3,6 +3,7 @@ import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { GenericId } from "convex/values";
 import NeonButton from "../modules/NeonButton";
+import type { DialogPresentation, RenderDialogFooter } from "../modules/DialogFrame";
 import { WaitingOnMarketplaceRun } from "../modules/WaitingOnMarketplace";
 import { mintWaitKey } from "@/lib/marketplace/wait-key";
 import { primarySlot, slotEntries, slotIds, slotLabel } from "../../convex/platformSlots";
@@ -15,6 +16,7 @@ import ReconciliationModal, {
   type SlCandidateGroup,
 } from "./ReconciliationModal";
 import SyncDoneNotice from "./SyncDoneNotice";
+import { usePausedPlatforms } from "@/src/hooks/usePausedPlatforms";
 import {
   blockedMessageFromErrors,
   buildUnlinkedNotices,
@@ -103,6 +105,14 @@ export function fetchSourceCount(result: {
   };
 }
 
+/**
+ * NEO-681 — the fetch carries a checklist whose sections are all linked to rows
+ * already: the saved sets and their links, with nothing left to place.
+ */
+function hasSavedChecklistLinks(result: { checklist?: { rowLinks: readonly unknown[] } }): boolean {
+  return (result.checklist?.rowLinks.length ?? 0) > 0;
+}
+
 // Stable, unique-to-this-error-mode string. Maestro flows assert on this
 // substring to verify the column surfaced (not silently swallowed) a
 // platform fetch failure.
@@ -115,19 +125,43 @@ const GROUPED_TOGGLE_LABEL = "Show grouped";
 // collides with "Show grouped" when both notes are up.
 const LINKED_TOGGLE_LABEL = "Show linked sets";
 
+/** The Pending columns Reconcile leaves off while SportLots is paused. */
+const HIDDEN_WHILE_SL_PAUSED = ["sportlots"] as const;
+
 export default function VariantForm({
   variantTypeId,
   onDone,
+  presentation,
+  renderFooter,
+  onBusyChange,
 }: {
   variantTypeId: GenericId<"selectorOptions">;
   onDone?: () => void;
+  /**
+   * NEO-681 — handed to the Reconcile dialog this form opens: `"embedded"`
+   * shows it inline in a wizard step. Default `"modal"`.
+   */
+  presentation?: DialogPresentation;
+  /**
+   * NEO-681 — handed to the Reconcile dialog: a host that owns the buttons
+   * (a wizard's Back / Next) draws them in place of the dialog's own.
+   */
+  renderFooter?: RenderDialogFooter;
+  /**
+   * NEO-681 — a wizard host asks to hear when there is nothing to act on yet:
+   * the sync has not settled, or Reconcile is waiting on its data. Embedded only.
+   */
+  onBusyChange?: (busy: boolean) => void;
 }) {
   const fetchRawOptions = useAction(api.setReconciliation.fetchRawOptions);
   const storeReconciledOptions = useMutation(api.setReconciliation.storeReconciledOptions);
   const ancestorChain = useQuery(api.selectorOptions.getAncestorChain, {
     id: variantTypeId,
   });
+  const pausedSites = usePausedPlatforms();
   const [loading, setLoading] = useState(false);
+  // NEO-681: the first sync has run its course (a result, a refusal or a failure).
+  const [settled, setSettled] = useState(false);
   // PR 451 (NEO-487) — the current fetch's run key for the wait line.
   const [waitKey, setWaitKey] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -201,6 +235,13 @@ export default function VariantForm({
   const variantKind = variantTypeKind(variantTypeRow);
   const checklistScope: ReconcileChecklist["scope"] =
     variantKind === "parallel" ? "base-child" : variantKind === "insert" ? "other" : "all";
+  // NEO-681 — inside the Set Up wizard (never in the Set Builder).
+  const embedded = presentation === "embedded";
+  // The checklist is why Reconcile opens: a section to place (NEO-496) or, in the wizard
+  // only, a revisit after saving, which shows the saved sets and their links to edit in place.
+  // The Set Builder's sync, with nothing left to place, stays as it was.
+  const checklistOpened = (result: Parameters<typeof fetchSourceCount>[0] & { checklist?: { rowLinks: readonly unknown[] } }) =>
+    fetchSourceCount(result).checklist || (embedded && hasSavedChecklistLinks(result));
   // Pluralized variantType label ("Insert" → "Inserts") for headings and
   // the reconciliation modal title. Falls back to "Variants" until the
   // ancestor chain resolves.
@@ -352,7 +393,6 @@ export default function VariantForm({
         return;
       }
 
-      const sourceCount = fetchSourceCount(result);
       if (result.bscOptions.length > 0 && result.slOptions.length > 0) {
         // Both platforms have data — show reconciliation modal
         setReconciliationData(result);
@@ -360,7 +400,7 @@ export default function VariantForm({
         // Not `result.message`: its warning suffix interpolates each adapter's
         // own error text. The modal is opening anyway, so there is nothing to say.
         setMessage(null);
-      } else if (sourceCount.checklist) {
+      } else if (checklistOpened(result)) {
         // NEO-496 — one marketplace plus the checklist is two sources, and a
         // checklist alone is one the operator must place by hand: Reconcile
         // opens on this fetch, the first auto-sync included, exactly as it
@@ -558,6 +598,7 @@ export default function VariantForm({
       setMessage(`${SYNC_FAILED_PREFIX}. Nothing was changed.`);
     } finally {
       setLoading(false);
+      setSettled(true);
     }
   };
 
@@ -724,8 +765,23 @@ export default function VariantForm({
     }
   }, [unlinked]);
 
+  // NEO-681: Reconcile is wanted but not drawable yet (its fetch result or the rows it
+  // reads are still arriving). In the wizard the step says so instead of showing nothing.
+  const reconcileReady =
+    showReconciliation &&
+    !!reconciliationData &&
+    existingVariantRows !== undefined &&
+    insertTree !== undefined;
+  const busy = embedded && (loading || !settled || (showReconciliation && !reconcileReady));
+  useEffect(() => {
+    onBusyChange?.(busy);
+  }, [busy, onBusyChange]);
+
   return (
     <>
+      {/* NEO-681: in the wizard the Reconcile dialog is the step's own heading, so the
+          "Syncing" card steps aside once it is on screen. The Set Builder keeps it. */}
+      {!(embedded && showReconciliation) && (
       <div
         ref={panelRef}
         tabIndex={-1}
@@ -844,25 +900,35 @@ export default function VariantForm({
                 holds={storeHolds && !showReconciliation && !isError ? storeHolds : null}
               />
 
-              {!loading && !showReconciliation && (
+              {!loading && !showReconciliation && !(embedded && !isError) && (
                 <div className="flex gap-2">
                   {isError && <NeonButton onClick={doSync}>Retry</NeonButton>}
-                  <NeonButton variant="negative" onClick={onDone}>
-                    {isError ? "Cancel" : "Close"}
-                  </NeonButton>
+                  {/* NEO-681: the wizard's footer (Back, Next) is how a step is left. */}
+                  {!embedded && (
+                    <NeonButton variant="negative" onClick={onDone}>
+                      {isError ? "Cancel" : "Close"}
+                    </NeonButton>
+                  )}
                 </div>
               )}
             </>
           );
         })()}
       </div>
+      )}
 
-      {showReconciliation &&
-        reconciliationData &&
-        existingVariantRows !== undefined &&
-        insertTree !== undefined && (
+      {embedded && showReconciliation && !reconcileReady && (
+        <EmbeddedReconcileLoading title={`Reconcile ${variantsLabel}`} />
+      )}
+
+      {reconcileReady && reconciliationData && (
         <ReconciliationModal
           isOpen={showReconciliation}
+          presentation={presentation}
+          // NEO-681 (Jason, 2026-11-26): the wizard's Reconcile parallels lists every
+          // pending checklist section, as if "Show all checklist sections" were ticked.
+          showAllChecklistInitially={embedded && variantKind === "parallel"}
+          renderFooter={renderFooter}
           onClose={() => {
             setSaveError(null);
             setShowReconciliation(false);
@@ -886,7 +952,7 @@ export default function VariantForm({
             // a two-sided reconcile is what the operator expects. NEO-496: a
             // dialog the checklist opened was never going to be a store.
             reconciliationData.twinIds &&
-            !fetchSourceCount(reconciliationData).checklist &&
+            !checklistOpened(reconciliationData) &&
             (reconciliationData.bscOptions.length === 0 ||
               reconciliationData.slOptions.length === 0)
               ? twinReconcileNotice(reconciliationData.twinIds)
@@ -894,12 +960,14 @@ export default function VariantForm({
           }
           showAllSlInitially={
             !!reconciliationData.twinIds &&
-            !fetchSourceCount(reconciliationData).checklist &&
+            !checklistOpened(reconciliationData) &&
             (reconciliationData.bscOptions.length === 0 ||
               reconciliationData.slOptions.length === 0)
           }
           pausedSides={reconciliationData.pausedSides ?? []}
           skippedSides={skippedSidesOf(reconciliationData)}
+          // Jason, 2026-11-26: "with SL paused that column can hide right now" (temporary).
+          hiddenSources={pausedSites.has("sportlots") ? HIDDEN_WHILE_SL_PAUSED : undefined}
           checklist={
             reconciliationData.checklist
               ? {
@@ -966,5 +1034,26 @@ export default function VariantForm({
         />
       )}
     </>
+  );
+}
+
+/**
+ * NEO-681 — the wizard's Reconcile step while its data arrives: the step's
+ * heading and "Loading…" where the dialog will be, so the area is never blank.
+ * It takes focus when the "Syncing" card it replaces dropped it to the body.
+ */
+function EmbeddedReconcileLoading({ title }: { title: string }) {
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => {
+    const active = document.activeElement;
+    if (!active || active === document.body) headingRef.current?.focus({ preventScroll: true });
+  }, []);
+  return (
+    <div role="group" aria-label={title} className="space-y-4">
+      <h2 ref={headingRef} tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus-outline">
+        {title}
+      </h2>
+      <p className="text-sm text-ink-3">Loading…</p>
+    </div>
   );
 }

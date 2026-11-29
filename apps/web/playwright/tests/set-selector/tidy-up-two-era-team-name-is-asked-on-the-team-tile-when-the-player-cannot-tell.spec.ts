@@ -46,7 +46,7 @@ import { addCareerStint, addPlayerByHand, createTeamInCareerEditor, expectPlayer
 import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import {
   EDIT,
-  expectCardsLeft,
+  expectWalkProgress,
   expectTidyEndScreen,
   finishTidyWalk,
   mustFixLine,
@@ -80,7 +80,7 @@ async function syncAndExpectTheTeamAsked(
   expect(opened, `the unsettled ${o.printed} opens the walk`).toBe(true);
   const walk = tidyWalk(page);
   await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: o.set }));
-  await expectCardsLeft(page, 1);
+  await expectWalkProgress(page, 0, 1);
   await expect(tidyCardHeader(page, `#1 · ${o.player}`)).toBeVisible();
 
   // Positive: the printed name's own row asks which team. Two rows answer to the name, so it is a
@@ -209,7 +209,7 @@ test(
     // Live (J5): the era now on the card is not in his (empty) career, so the card turns blue and
     // stays in the walk. Skip writes nothing; the end screen counts it by its live level.
     await expect(tidyTile(page, "Career")).toHaveAccessibleDescription(/To check/);
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 0, 1);
     await skipCard(page);
     await expectTidyEndScreen(page, { fixed: 0, stillToCheck: 1 });
     await finishTidyWalk(page);

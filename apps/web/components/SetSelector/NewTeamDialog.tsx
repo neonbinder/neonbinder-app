@@ -1,8 +1,7 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { createPortal } from "react-dom";
 import { inertBackground } from "../../lib/dom/inert-background";
 import { focusWithoutOpening } from "../primitives/Autocomplete";
-import { Theme } from "@radix-ui/themes";
+import DialogFrame, { trapTab } from "../modules/DialogFrame";
 import { useMutation } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "../../convex/_generated/api";
@@ -131,6 +130,9 @@ export function aliasHolderRefusal(
   });
   return holders.length > 0 ? holders : null;
 }
+
+const NEW_TEAM_TABBABLE =
+  'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), a[href], select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 export default function NewTeamDialog({
   sportId,
@@ -376,9 +378,6 @@ export default function NewTeamDialog({
       if (!creating) onClose();
       return;
     }
-    if (event.key !== "Tab") return;
-    const dialog = dialogRef.current;
-    if (!dialog) return;
     // `:not([tabindex="-1"])` on the element selectors as well as the attribute
     // one: a roving-tabindex group keeps all but one of its `<button>`s out of
     // the Tab order, and matching those as `button:not([disabled])` would put
@@ -387,65 +386,47 @@ export default function NewTeamDialog({
     // single combobox (one Tab stop; its options carry no tabindex). The guard
     // stays, because it costs nothing and a group of that shape added to this
     // form later would otherwise break the wrap silently.
-    const focusable = Array.from(
-      dialog.querySelectorAll<HTMLElement>(
-        'button:not([disabled]):not([tabindex="-1"]), input:not([disabled]):not([tabindex="-1"]), a[href], select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      ),
-    );
-    if (focusable.length === 0) {
-      event.preventDefault();
-      dialog.focus();
-      return;
-    }
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    trapTab(event, dialogRef.current, {
+      selector: NEW_TEAM_TABBABLE,
+      holdWhenEmpty: true,
+    });
   };
 
-  return createPortal(
-    <Theme>
-      <div
-        ref={dialogRef}
-        tabIndex={-1}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className="fixed inset-0 z-[60] flex items-center justify-center bg-scrim p-4 outline-none"
-        onKeyDown={onKeyDown}
-        onClick={() => {
+  /*
+   NEO-254 — header / body / footer, with only the BODY scrolling.
+
+   The panel used to be one box that grew as tall as its contents, inside
+   a centred flex container with no maximum. That was survivable while the
+   form was four fields; the era fields added ~60px, and the League
+   picker (a pill list then, a type-ahead since NEO-307) and the inline
+   New League form add more still, which between them push
+   the button row and the `role="alert"` refusal off the bottom of the
+   1024x629 viewport CI runs at. An operator cannot press a button they
+   cannot reach, and a refusal nobody can see reads as the dialog doing
+   nothing.
+
+   So the panel is capped at the viewport and the FIELDS scroll inside it,
+   while the title, the error and the actions sit outside that region and
+   are always on screen. Same header/body/footer split the review wizard
+   uses, and for the same reason. `min-h-0` on the scroller is what makes
+   it actually shrink inside a flex column — without it the child's
+   content height wins and the cap does nothing.
+   */
+  return (
+    <DialogFrame
+      labelledBy={titleId}
+      scrimClassName="fixed inset-0 z-[60] flex items-center justify-center bg-scrim p-4 outline-none"
+      panelClassName="flex max-h-[calc(100dvh-2rem)] w-full max-w-lg flex-col rounded-lg border border-rule-strong bg-raised-deep shadow-xl shadow-offset"
+      scrimRef={dialogRef}
+      scrimProps={{
+        tabIndex: -1,
+        onKeyDown,
+        onClick: () => {
           if (!creating) onClose();
-        }}
-      >
-        {/*
-          NEO-254 — header / body / footer, with only the BODY scrolling.
-
-          The panel used to be one box that grew as tall as its contents, inside
-          a centred flex container with no maximum. That was survivable while the
-          form was four fields; the era fields added ~60px, and the League
-          picker (a pill list then, a type-ahead since NEO-307) and the inline
-          New League form add more still, which between them push
-          the button row and the `role="alert"` refusal off the bottom of the
-          1024x629 viewport CI runs at. An operator cannot press a button they
-          cannot reach, and a refusal nobody can see reads as the dialog doing
-          nothing.
-
-          So the panel is capped at the viewport and the FIELDS scroll inside it,
-          while the title, the error and the actions sit outside that region and
-          are always on screen. Same header/body/footer split the review wizard
-          uses, and for the same reason. `min-h-0` on the scroller is what makes
-          it actually shrink inside a flex column — without it the child's
-          content height wins and the cap does nothing.
-        */}
-        <div
-          className="flex max-h-[calc(100dvh-2rem)] w-full max-w-lg flex-col rounded-lg border border-rule-strong bg-raised-deep shadow-xl shadow-offset"
-          onClick={(event) => event.stopPropagation()}
-        >
+        },
+      }}
+      panelProps={{ onClick: (event) => event.stopPropagation() }}
+    >
           <h2
             id={titleId}
             className="shrink-0 px-5 pt-5 pb-4 text-lg font-semibold text-ink"
@@ -565,9 +546,6 @@ export default function NewTeamDialog({
               </NeonButton>
             </div>
           </div>
-        </div>
-      </div>
-    </Theme>,
-    document.body,
+    </DialogFrame>
   );
 }

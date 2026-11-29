@@ -51,6 +51,8 @@
  * enforces the omission, and the validator is public.
  */
 
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
@@ -59,7 +61,8 @@ import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
 import { syncPlayerAliases } from "./players";
-import { addPlayer, printCard, seedTidyWorld } from "../lib/testing/tidy-world";
+import { addPlayer, addTeam, printCard, seedTidyWorld } from "../lib/testing/tidy-world";
+import { normalizeEntityName } from "../lib/entities/normalize-name";
 
 // NEO-315: the placeholder download mints sign with a storage client. A fake one
 // records every probe and signature so "refused" can be asserted as "touched
@@ -1228,13 +1231,37 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
         ],
       });
       const playerId = await addPlayer(ctx, w, "Sam Veteran");
+      // A team answers to a name another card waits on: an admin settle links it,
+      // so a refusal that wrote nothing is not vacuous.
+      const angels = await addTeam(ctx, w, "Los Angeles", "Angels");
+      await ctx.db.insert("teamAliases", {
+        aliasNormalized: normalizeEntityName("LA Angels"),
+        sportId: w.sport,
+        teamId: angels,
+      });
+      const waitingCardId = await printCard(ctx, w, {
+        number: "2",
+        printed: [{ kind: "team", name: "LA Angels" }],
+      });
       // The one player the card's waiting name answers to (by an alias), so
       // `tidyCards.linkOnOpen` has something an admin call would link.
       const aliasHolderId = await addPlayer(ctx, w, "Newguy Rookie Jr", undefined, {
         aliases: ["Rookie Newguy"],
       });
       await syncPlayerAliases(ctx, { playerId: aliasHolderId });
-      return { w, cardId, playerId, aliasHolderId };
+      // Two players answer to "Max Muncy"; one has a stint on the card's linked
+      // team (the Padres) covering the set's year. An admin settle or open links
+      // that one, so the refusals of both are not vacuous for the player leg.
+      const muncyOnPadres = await addPlayer(ctx, w, "Max Muncy", [
+        { teamId: w.padres, fromYear: 2020, toYear: 2026 },
+      ]);
+      await addPlayer(ctx, w, "Max Muncy", [{ teamId: angels, fromYear: 2020, toYear: 2026 }]);
+      const teamCardId = await printCard(ctx, w, {
+        number: "3",
+        pendingPlayerNames: ["Max Muncy"],
+        extra: { teamOnCardIds: [w.padres] },
+      });
+      return { w, cardId, playerId, angels, waitingCardId, aliasHolderId, muncyOnPadres, teamCardId };
     });
     return { t, ...seeded };
   }
@@ -1318,6 +1345,10 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
       (c, as) => as().mutation(api.tidyCards.linkOnOpen, { cardId: c.cardId }),
     ],
     [
+      "tidyCards.linkOnOpen (a name the card's team settles)",
+      (c, as) => as().mutation(api.tidyCards.linkOnOpen, { cardId: c.teamCardId }),
+    ],
+    [
       "tidyNames.answerOfferedName",
       (c, as) =>
         as().action(api.tidyNames.answerOfferedName, {
@@ -1328,6 +1359,10 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
           answer: { kind: "linkPlayer", playerId: c.playerId, saveAsAlias: true },
           offered: true,
         }),
+    ],
+    [
+      "tidySettleTeamNames.settleTeamNames",
+      (c, as) => as().action(api.tidySettleTeamNames.settleTeamNames, { leafId: c.w.base }),
     ],
     [
       "tidyNames.applyNameToAll",
@@ -1365,6 +1400,30 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
     expect(await snapshot(c.t, c.w.base)).not.toEqual(before);
     const card = await c.t.run((ctx) => ctx.db.get(c.cardId));
     expect(card?.playerIds).toEqual([c.aliasHolderId]);
+  });
+
+  test("the settle and linkOnOpen rows are not vacuous: an admin links the Muncy on the card's team", async () => {
+    const c = await world();
+    const asAdmin = c.t.withIdentity(ADMIN);
+    const before = await c.t.run((ctx) => ctx.db.get(c.teamCardId));
+    expect(before?.pendingPlayerNames).toEqual(["Max Muncy"]);
+
+    // The settle links the card's team name AND the card-team player.
+    await asAdmin.action(api.tidySettleTeamNames.settleTeamNames, { leafId: c.w.base });
+    const settled = await c.t.run((ctx) => ctx.db.get(c.teamCardId));
+    expect(settled?.playerIds).toEqual([c.muncyOnPadres]);
+    expect(settled?.pendingPlayerNames).toBeUndefined();
+  });
+
+  test("linkOnOpen links the Muncy on the card's team for an admin, with no note", async () => {
+    const c = await world();
+    const noted = await c.t
+      .withIdentity(ADMIN)
+      .mutation(api.tidyCards.linkOnOpen, { cardId: c.teamCardId });
+    expect(noted).toBeNull();
+    const card = await c.t.run((ctx) => ctx.db.get(c.teamCardId));
+    expect(card?.playerIds).toEqual([c.muncyOnPadres]);
+    expect(card?.pendingPlayerNames).toBeUndefined();
   });
 
   test.each(calls)("%s refuses a non-admin and writes nothing", async (_name, call) => {
@@ -1563,6 +1622,175 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
   });
 });
 
+test("NEO-681: the settle call links a waiting name for an admin (the refusals above are not vacuous)", async () => {
+  const t = convexTest(schema, modules);
+  const seeded = await t.run(async (ctx) => {
+    const w = await seedTidyWorld(ctx);
+    const angels = await addTeam(ctx, w, "Los Angeles", "Angels");
+    await ctx.db.insert("teamAliases", {
+      aliasNormalized: normalizeEntityName("LA Angels"),
+      sportId: w.sport,
+      teamId: angels,
+    });
+    const cardId = await printCard(ctx, w, { number: "1", printed: [{ kind: "team", name: "LA Angels" }] });
+    // Two Max Muncys, one with a stint on the card's linked team in the set's year.
+    const muncy = await addPlayer(ctx, w, "Max Muncy", [{ teamId: w.padres, fromYear: 2020, toYear: 2026 }]);
+    await addPlayer(ctx, w, "Max Muncy", [{ teamId: w.mets, fromYear: 2020, toYear: 2026 }]);
+    const muncyCardId = await printCard(ctx, w, {
+      number: "2",
+      pendingPlayerNames: ["Max Muncy"],
+      extra: { teamOnCardIds: [w.padres] },
+    });
+    return { w, angels, cardId, muncy, muncyCardId };
+  });
+  await t.withIdentity(ADMIN).action(api.tidySettleTeamNames.settleTeamNames, { leafId: seeded.w.base });
+  const card = await t.run((ctx) => ctx.db.get(seeded.cardId));
+  expect(card?.teamOnCardIds).toEqual([seeded.angels]);
+  expect(card?.pendingTeamNames).toBeUndefined();
+  // The player leg links too: the Muncy on the card's team, and only him.
+  const muncyCard = await t.run((ctx) => ctx.db.get(seeded.muncyCardId));
+  expect(muncyCard?.playerIds).toEqual([seeded.muncy]);
+  expect(muncyCard?.pendingPlayerNames).toBeUndefined();
+});
+
 async function scheduledCount(t: ReturnType<typeof convexTest>): Promise<number> {
   return (await t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).length;
 }
+
+// NEO-681 — the Set Up build queue. `setUp.test.ts` proves each call refuses a
+// signed-out caller and a member; this pins WHICH functions are public, so a
+// seventh added by copying a neighbour cannot ship without an entry here and a
+// gate of its own.
+describe("NEO-681: setUp's public surface is the eight admin-gated calls", () => {
+  const src = readFileSync(join(__dirname, "setUp.ts"), "utf8");
+  const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
+
+  test("exactly eligibility, go, claim, renew, report, retry, skip and jobs", () => {
+    expect(publicFns.sort()).toEqual(["claim", "eligibility", "go", "jobs", "renew", "report", "retry", "skip"]);
+  });
+
+  test.each(["eligibility", "go", "claim", "renew", "report", "retry", "skip", "jobs"])(
+    "%s calls requireAdmin first",
+    (name) => {
+      const at = src.indexOf(`export const ${name} = `);
+      const handler = src.indexOf("handler: async (ctx", at);
+      const body = src.slice(handler, handler + 200);
+      expect(body).toMatch(/await requireAdmin\(ctx\)/);
+    },
+  );
+
+  test("continueGo is internal", () => {
+    expect(src).toContain("export const continueGo = internalMutation({");
+  });
+});
+
+// NEO-681 — a refused Set Up write persists nothing. The gate sits first in each
+// handler (pinned above); this pins the property that survives however the
+// refusal is reported: the queue, the run, the fetch cache, the staged candidates
+// and the schedule are exactly as they were.
+describe("NEO-681: a refused Set Up call writes nothing and schedules nothing", () => {
+  type T = ReturnType<typeof convexTest>;
+
+  async function world(t: T) {
+    return t.run(async (ctx) => {
+      const row = (level: "setName" | "variantType", value: string, parentId?: Id<"selectorOptions">) =>
+        ctx.db.insert("selectorOptions", {
+          level,
+          value,
+          ...(parentId ? { parentId } : {}),
+          platformData: {},
+          children: [],
+          lastUpdated: 1_700_000_000_000,
+          ...(level === "setName" ? { subtreeCardCount: 0 } : {}),
+        });
+      const setId = await row("setName", "Chrome");
+      const base = await row("variantType", "Base", setId);
+      const runId = await ctx.db.insert("setUpRuns", {
+        setId,
+        startedByUserId: "admin_neo202",
+        startedAt: 1,
+        lastActivityAt: 1,
+      });
+      const queued = await ctx.db.insert("setUpJobs", {
+        runId,
+        setId,
+        leafId: base,
+        kind: "checklist",
+        status: "queued",
+        attempts: 0,
+        updatedAt: 1,
+      });
+      const failed = await ctx.db.insert("setUpJobs", {
+        runId,
+        setId,
+        leafId: setId,
+        kind: "checklist",
+        status: "failed",
+        failure: "x",
+        attempts: 1,
+        updatedAt: 1,
+      });
+      const cacheId = await ctx.db.insert("marketplaceFetchCache", {
+        setId,
+        side: "bsc",
+        kind: "checklist",
+        requestKey: "{}",
+        domain: "deployment",
+        status: "waiting",
+        generation: 0,
+        createdByUserId: "admin_neo202",
+      });
+      return { setId, queued, failed, cacheId };
+    });
+  }
+
+  const snapshot = (t: T) =>
+    t.run(async (ctx) => ({
+      runs: await ctx.db.query("setUpRuns").collect(),
+      jobs: await ctx.db.query("setUpJobs").collect(),
+      headers: await ctx.db.query("marketplaceFetchCache").collect(),
+      chunks: await ctx.db.query("marketplaceFetchCacheChunks").collect(),
+      candidates: await ctx.db.query("checklistCandidates").collect(),
+      options: await ctx.db.query("selectorOptions").collect(),
+    }));
+
+  type W = Awaited<ReturnType<typeof world>>;
+  const calls: Array<[string, (t: T, w: W) => Promise<unknown>]> = [
+    ["setUp.go", (t, w) => t.mutation(api.setUp.go, { setId: w.setId })],
+    ["setUp.claim", (t, w) => t.mutation(api.setUp.claim, { jobId: w.queued })],
+    ["setUp.renew", (t, w) => t.mutation(api.setUp.renew, { jobId: w.queued, attempt: 1 })],
+    [
+      "setUp.report (built)",
+      (t, w) => t.mutation(api.setUp.report, { jobId: w.queued, outcome: { kind: "built" } }),
+    ],
+    [
+      "setUp.report (parked)",
+      (t, w) =>
+        t.mutation(api.setUp.report, {
+          jobId: w.queued,
+          outcome: { kind: "parked", batchId: "b1", sources: ["bsc"] },
+        }),
+    ],
+    ["setUp.retry", (t, w) => t.mutation(api.setUp.retry, { jobId: w.failed })],
+    ["setUp.skip", (t, w) => t.mutation(api.setUp.skip, { jobId: w.failed })],
+    ["setUpFetch.fetchOptions", (t, w) => t.action(api.setUpFetch.fetchOptions, { setId: w.setId })],
+  ];
+
+  test.each(calls)("%s refuses a signed-out caller and writes nothing", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    const before = await snapshot(t);
+    await expect(call(t, w)).rejects.toThrow(/Not authenticated/);
+    expect(await snapshot(t)).toEqual(before);
+    expect(await scheduledCount(t)).toBe(0);
+  });
+
+  test.each(calls)("%s refuses a member and writes nothing", async (_name, call) => {
+    const t = convexTest(schema, modules);
+    const w = await world(t);
+    const before = await snapshot(t);
+    await expect(call(t.withIdentity(MEMBER), w)).rejects.toThrow(/admin access required/i);
+    expect(await snapshot(t)).toEqual(before);
+    expect(await scheduledCount(t)).toBe(0);
+  });
+});

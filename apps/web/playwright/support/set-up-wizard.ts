@@ -1,0 +1,155 @@
+/**
+ * NEO-681 — the Set Up wizard (`/admin/set-builder/set-up?set=…`), driven the way an admin drives
+ * it: the "Set up this set" door on a brand-new set's own row, one footer ("Wizard actions") whose
+ * primary button walks the steps, and the Build step's ledger ("Build results").
+ *
+ * `buildTwoTidyRowsInSetUp` is the fixture a ledger-level spec needs and no step-by-step spec
+ * reaches: a hand-made set whose Build ends with TWO built rows waiting on Tidy Up, the Base and
+ * an insert that the "Reconcile inserts" step made from the pasted checklist's second section.
+ *
+ * Every wait is 7 s (R5): the set has no marketplace id, so nothing is fetched, and each step and
+ * each row's build is our own work.
+ */
+import { expect, type Locator, type Page } from "@playwright/test";
+import type { FlowEnv } from "./env";
+import {
+  columnOption,
+  columnSelection,
+  customSport,
+  drillToCustom,
+  drillToCustomSet,
+  selectOrCreate,
+} from "./set-builder";
+import { setChecklistPanel } from "./published-checklist";
+
+/** A step's own heading (an h2; the shell focuses it as the step opens). */
+export function setUpStepHeading(page: Page, name: string): Locator {
+  return page.getByRole("heading", { name, exact: true, level: 2 });
+}
+
+/** The wizard's one footer. */
+export function setUpFooter(page: Page): Locator {
+  return page.getByRole("group", { name: "Wizard actions" });
+}
+
+/** The footer's primary button by its words ("Next", "Confirm Base Set", "Save 1 set", "Build it", "Done"). */
+export function setUpNext(page: Page, name = "Next"): Locator {
+  return setUpFooter(page).getByRole("button", { name, exact: true });
+}
+
+/** Press the footer's `name` once it is usable (a held one is `aria-disabled`). */
+async function pressNext(page: Page, name = "Next"): Promise<void> {
+  const next = setUpNext(page, name);
+  await expect(next, `"${name}" is usable`).not.toHaveAttribute("aria-disabled", "true");
+  await next.click();
+}
+
+/** The Build step's ledger. */
+export function buildResults(page: Page): Locator {
+  return page.getByRole("list", { name: "Build results" });
+}
+
+/** A built row's "Tidy Up for <row>" (the ledger's own row action). */
+export function tidyUpRowButton(page: Page, row: string): Locator {
+  return page.getByRole("button", { name: `Tidy Up for ${row}`, exact: true });
+}
+
+/** One checklist line in the published line format, with NO team part (a blank team: no claim). */
+export interface UnteamedCard {
+  number: string;
+  player: string;
+}
+
+/**
+ * Make a hand-made set and walk the Set Up wizard to its Build step, where two rows end waiting
+ * on Tidy Up.
+ *
+ * The set: `<set>` under `E2E Test Sport <worker>` › 2026 › `Topps` (drillToCustomSet, R9), with
+ * an empty `Insert` type, then a `Base` type (one Base, no cards: the door shows). No marketplace
+ * id anywhere beneath it. The checklist is pasted on the Checklist step: `BASE CARDS` with `base`,
+ * then `insert.section` with `insert.cards`, every line naming a player with NO team. The players
+ * are names nobody has (the caller mints them) in a sport with no lookup, so every card is pink on
+ * two counts (an unknown player, no team) and the build asks nothing first. Map Base confirms the
+ * preselected `BASE CARDS`; "Reconcile inserts" makes the insert section its own set (the insert
+ * `insert.name`, the product's Title Case of the section); Group Parallels and Attributes go on
+ * unchanged; Build it builds both rows (one checklist job at a time).
+ *
+ * Contract: ENTRY signed in, the Set Builder ready. EXIT on the Build step; "Tidy Up for Base" and
+ * "Tidy Up for <insert.name>" are visible (both rows built, both with cards to tidy). Nothing is
+ * deleted: the set, its rows, its cards and its run are this attempt's alone.
+ */
+export async function buildTwoTidyRowsInSetUp(
+  page: Page,
+  env: FlowEnv,
+  {
+    set,
+    base,
+    insert,
+  }: {
+    set: string;
+    base: readonly UnteamedCard[];
+    insert: { section: string; name: string; cards: readonly UnteamedCard[] };
+  },
+): Promise<void> {
+  // ══ The set: an empty Insert type, then the Base (R9) ══
+  await drillToCustomSet(page, env, { set, variantType: "Insert" });
+  await drillToCustom(page, { sport: customSport(env), year: "2026", manufacturer: "Topps", set });
+  await selectOrCreate(page, "Variant Types", "Base", { via: "list", confirm: "required" });
+  await expect(columnSelection(page, "Variant Types", "Base")).toBeVisible();
+  // The door is on the set's own row, not on its Base.
+  await page.goBack();
+  await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
+  await page.getByRole("link", { name: "Set up this set", exact: true }).click();
+
+  // ══ Checklist: pasted, two sections ══
+  await expect(setUpStepHeading(page, "Checklist")).toBeVisible();
+  const line = (c: UnteamedCard) => `${c.number} ${c.player}`;
+  const text = [
+    "BASE CARDS",
+    ...base.map(line),
+    insert.section,
+    ...insert.cards.map(line),
+    "",
+  ].join("\n");
+  await setChecklistPanel(page).getByRole("button", { name: "Paste one instead" }).click();
+  const preview = page.getByRole("dialog", { name: "Checklist preview" });
+  await preview.getByRole("textbox", { name: "Paste the set's checklist" }).fill(text);
+  const cards = base.length + insert.cards.length;
+  await expect(preview.getByText("2 sections", { exact: true })).toBeVisible();
+  await expect(preview.getByText(`${cards} cards`, { exact: true })).toBeVisible();
+  await preview.getByRole("button", { name: "Save checklist" }).click();
+  await expect(preview).toBeHidden();
+  await pressNext(page);
+
+  // ══ Fetch: nothing to ask (no marketplace id) ══
+  await expect(setUpStepHeading(page, "Fetch from marketplaces")).toBeVisible();
+  await pressNext(page);
+
+  // ══ Map Base: the checklist's BASE CARDS, preselected ══
+  const mapBase = page.getByRole("group", { name: "Map Base", exact: true });
+  await expect(mapBase.getByRole("option", { name: "Checklist base section: BASE CARDS" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await pressNext(page, "Confirm Base Set");
+
+  // ══ Reconcile inserts: the second section becomes its own insert ══
+  const ownSet = page.getByRole("button", {
+    name: `Make its own set from checklist section: ${insert.section}`,
+    exact: true,
+  });
+  await ownSet.click();
+  await expect(page.getByRole("textbox", { name: `NeonBinder set name for ${insert.name}`, exact: true })).toBeVisible();
+  await pressNext(page, "Save 1 set");
+
+  // ══ Group Parallels (one insert, nothing to group), then Attributes, unchanged ══
+  await expect(page.getByRole("heading", { name: "Group Parallels" }).first()).toBeVisible();
+  await pressNext(page);
+  await expect(setUpStepHeading(page, "Attributes")).toBeVisible();
+  await pressNext(page, "Build it");
+
+  // ══ Build: the Base, then the insert (one checklist job at a time), each ending on Tidy Up ══
+  await expect(setUpStepHeading(page, "Build")).toBeVisible();
+  await expect(tidyUpRowButton(page, "Base")).toBeVisible();
+  await expect(tidyUpRowButton(page, insert.name)).toBeVisible();
+}

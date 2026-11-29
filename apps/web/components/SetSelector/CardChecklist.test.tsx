@@ -60,6 +60,8 @@ import {
 
 vi.mock("../../convex/_generated/api", () => ({
   api: {
+    // NEO-681: the leaf settles its waiting names on first read (`useSettleLeafOnRead`).
+    tidySettleTeamNames: { settleTeamNames: "tidySettleTeamNames.settleTeamNames" },
     careerCoverage: { careerGaps: "careerCoverage.careerGaps" },
     selectorOptions: {
       getCardChecklist: "getCardChecklist",
@@ -264,6 +266,8 @@ const discardCandidatesForThisTest = () => {
 const mockGetParallelsForBuild = vi.fn();
 const mockApplyChecklistPairs = vi.fn();
 const mockBuildParallelChecklist = vi.fn();
+// NEO-681: the leaf's settle on read (`useSettleLeafOnRead`).
+const mockSettleLeaf = vi.fn(async (..._args: unknown[]) => ({ linked: 0 }));
 // NEO-208: the quick-add form's mutation. It was already listed in the `api`
 // mock above but never routed to a spy, because nothing exercised the form —
 // it had no component test at all before this ticket.
@@ -370,6 +374,7 @@ vi.mock("convex/react", () => ({
     // NEO-312: `ParallelBuildButton`'s own `useAction` call — the manual,
     // one-parallel build from its own row.
     if (ref === "buildParallelChecklist") return mockBuildParallelChecklist;
+    if (ref === "tidySettleTeamNames.settleTeamNames") return mockSettleLeaf;
     return vi.fn();
   },
   // NEO-203: the content-diff review is a ONE-SHOT query (see the note on
@@ -3408,6 +3413,35 @@ describe("CardChecklist — NEO-102 attention count and walker (NEO-335: one 'N 
       renderChecklist();
       fireEvent.click(needsYou());
       expect(screen.getByText("Set No Team: no")).toBeTruthy();
+    });
+  });
+
+  describe("NEO-681: the Set Builder settles the row's waiting names on first read", () => {
+    const waiting = () => settledCard({ pendingPlayerNames: ["Max Muncy"] });
+
+    it("asks the server once, when the row is first read with a player name waiting beside a team", () => {
+      mockSettleLeaf.mockClear();
+      state.cards = [waiting()];
+      renderChecklist();
+      expect(mockSettleLeaf).toHaveBeenCalledTimes(1);
+      expect(mockSettleLeaf).toHaveBeenCalledWith({ leafId: VARIANT_ID });
+    });
+
+    it("asks nothing for a row with nothing waiting", () => {
+      mockSettleLeaf.mockClear();
+      state.cards = [settledCard()];
+      renderChecklist();
+      expect(mockSettleLeaf).not.toHaveBeenCalled();
+    });
+
+    it("never asks while the walk is open, and asks again when it closes", () => {
+      mockSettleLeaf.mockClear();
+      state.cards = [waiting(), attentionCard()];
+      renderChecklist();
+      expect(mockSettleLeaf).toHaveBeenCalledTimes(1);
+      fireEvent.click(needsYou());
+      fireEvent.click(screen.getByRole("button", { name: "Close the walk" }));
+      expect(mockSettleLeaf).toHaveBeenCalledTimes(2);
     });
   });
 

@@ -111,4 +111,11 @@ export type CardChecklistRow = {
   sourceDisagreements?: TidyDisagreement[];
   /** NEO-645: the card's own photos; the face on the walk draws them. */
   imageUrls?: { front?: string; back?: string };
+  /**
+   * NEO-21: a guest row, a card printed in another product and visiting this
+   * checklist. NEO-681: the walk's Delete card is not offered on it (the card
+   * belongs to the set it was printed in; the checklist offers Unlink there).
+   */
+  isCrossListed?: boolean;
+  crossListingId?: Id<"cardCrossListings">;
 };

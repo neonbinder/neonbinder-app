@@ -217,6 +217,26 @@ describe("setSelectorOptionFeature", () => {
     expect(root!.features?.subsetLabel).toBe("MLB-International");
   });
 
+  test("onlyIfEmpty fills an empty key and never overwrites a stored value", async () => {
+    const t = convexTest(schema, modules);
+    const asAdmin = t.withIdentity(ADMIN_IDENTITY);
+    const subtree = await seedSubtree(t);
+    const fill = (value: string) =>
+      asAdmin.mutation(api.selectorOptions.setSelectorOptionFeature, {
+        selectorOptionId: subtree.sportId,
+        key: "subsetLabel",
+        value,
+        onlyIfEmpty: true,
+      });
+
+    await fill("MLB");
+    expect((await t.run((ctx) => ctx.db.get(subtree.sportId)))!.features?.subsetLabel).toBe("MLB");
+
+    // A value stored since the caller looked is the operator's: the fill leaves it.
+    await fill("MLB-International");
+    expect((await t.run((ctx) => ctx.db.get(subtree.sportId)))!.features?.subsetLabel).toBe("MLB");
+  });
+
   test("a descendant card that independently already holds the same value is not touched by an ancestor edit", async () => {
     const t = convexTest(schema, modules);
     const asAdmin = t.withIdentity(ADMIN_IDENTITY);

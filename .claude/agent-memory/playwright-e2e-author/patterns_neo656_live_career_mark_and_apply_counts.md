@@ -18,7 +18,7 @@ After NEO-656 (2026-11-24) the walk's "N cards left" and the pill are live count
   "needs"). A spec that used to assert `needsYouPill` count 0 after such an edit must assert the
   mark and the pill instead.
 - **Plant for both:** replace the `applyNameToAll` server call in `NameApplyToAll.tsx` with a fake
-  `{ linked: waiting.length }`: the helper's line passes, the next `expectCardsLeft` goes red. That
+  `{ linked: waiting.length }`: the helper's line passes, the next `expectCardsLeft (removed NEO-681: use expectWalkProgress, see patterns_tidy_walk_bar_percent_no_count)` goes red. That
   proves the spec checks the data, not the result line.
 
 - **Team era picks (B11).** After a link the printed name's row (`Team <printed>`) is gone; the

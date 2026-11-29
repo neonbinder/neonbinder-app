@@ -30,11 +30,16 @@
  *    that number and an agreeing who counts. Card numbers are never unique
  *    (invariant 7), so every Base card on the number is tried; none of them
  *    is assumed to be the one.
- *  - COUNT. Exact equality with `perSide[side]` — the Base cards linked on
- *    THAT marketplace, not the Base's total: a Base of 335 cards may have
- *    only 300 with SportLots refs, and the parallel's SportLots listing is
- *    measured against those 300. A side with no linked Base cards (`0`) is
- *    judged on the first card alone.
+ *  - COUNT. Equality with `perSide[side]` — the non-variation Base cards
+ *    linked on THAT marketplace — OR with `totalPerSide[side]`, every Base
+ *    card linked there, variations included (Jason, 2026-11-26: "These are
+ *    expected diffs on parallel counts because parallels do not always have
+ *    the error/variations that exist in the base. We should call it a match
+ *    if it matches the total number in base or the number of base that are
+ *    not variations"). A Base of 335 cards may have only 300 with SportLots
+ *    refs, and the parallel's SportLots listing is measured against those
+ *    300. A side with no linked Base cards (`0`) is judged on the first card
+ *    alone.
  *  - A probe that failed or was refused is NEVER a mismatch. It is
  *    "unverifiable": the row stays listed, and says it could not be checked.
  */
@@ -61,6 +66,11 @@ export type BaseSignature = {
   first: BaseSignatureCard;
   /** Non-variation Base cards linked on each marketplace. */
   perSide: { bsc: number; sportlots: number };
+  /**
+   * Every Base card linked on each marketplace, variations included (Jason,
+   * 2026-11-26). Absent reads as `perSide`.
+   */
+  totalPerSide?: { bsc: number; sportlots: number };
   /** Already stripped from every Base card number here, when set. */
   cardNumberPrefix?: string;
   /** Every non-variation Base card, in NB order. */
@@ -298,8 +308,15 @@ function mismatchReason(
     );
   }
   const expected = signature.perSide[side];
+  const total = signature.totalPerSide?.[side] ?? expected;
   const base: string[] = [];
-  if (expected > 0) base.push(`${expected} on ${MARKETPLACE_LABEL[side]}`);
+  if (expected > 0) {
+    base.push(
+      total !== expected
+        ? `${expected} on ${MARKETPLACE_LABEL[side]}, ${total} with variations`
+        : `${expected} on ${MARKETPLACE_LABEL[side]}`,
+    );
+  }
   base.push(
     `first ${cardLabel(
       signature.first.cardNumber,
@@ -321,8 +338,8 @@ function mismatchReason(
  *   first card disagrees                   → mismatch
  *   side has linked Base cards:
  *     count missing                        → unverifiable (never guessed)
- *     count differs                        → mismatch
- *     count equal                          → match (first agreed, or the
+ *     count differs from both the non-variation and the total → mismatch
+ *     count equal to either                → match (first agreed, or the
  *                                            marketplace listed no card to
  *                                            compare but the count is exact)
  *   side has no linked Base cards:
@@ -355,7 +372,7 @@ export function judgeAgainstBase(
     if (observed.count === undefined) {
       return { verdict: "unverifiable", reason: BASE_MATCH_COPY.unverifiable };
     }
-    if (observed.count !== expected) {
+    if (observed.count !== expected && observed.count !== signature.totalPerSide?.[side]) {
       return {
         verdict: "mismatch",
         reason: mismatchReason(signature, side, observed.first, observed.count),

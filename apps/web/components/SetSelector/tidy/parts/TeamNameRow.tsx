@@ -20,6 +20,7 @@ import TeamCandidates, { type TeamCandidate } from "./TeamCandidates";
 import { orderCandidateTeams } from "./team-candidates";
 import type { TidyWrite } from "./tidy-write";
 import { useReopenedFocus } from "./use-reopened-focus";
+import { useSettleTeamNames } from "./use-settle-team-names";
 
 const NO_IDS: Array<Id<"teams">> = [];
 
@@ -151,6 +152,7 @@ function UnansweredTeamName({
   leafCards: readonly TidyRow[];
 }) {
   const answerName = useMutation(api.tidyNames.answerName);
+  const settleLeaf = useSettleTeamNames(leafId);
   const answered = useAnswered();
   const memory = useWalkMemory();
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -267,6 +269,8 @@ function UnansweredTeamName({
         printed: name.printed,
         teamId: teamId as Id<"teams">,
       });
+      // The alias now answers every other card waiting on this name.
+      if (saveAsAlias) settleLeaf();
     }, "Couldn't link that team. Try again.");
 
   const notATeam = () =>
@@ -370,6 +374,7 @@ function UnansweredTeamName({
               printed: name.printed,
               teamId,
             });
+            settleLeaf();
             answered();
           }}
           onUseExisting={(teamId) => void link(teamId)}

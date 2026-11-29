@@ -341,7 +341,7 @@ describe("BaseSetPicker — keyboard contract (NEO-219)", () => {
     expect(screen.getByText("Re-map Base Set")).toBeTruthy();
     expect(
       screen.getByText(
-        "7 cards are linked through the current mapping; their refs will point at the new set.",
+        "7 cards are linked through the current mapping; those cards will move to the new set.",
       ),
     ).toBeTruthy();
     // One side only → no per-side breakdown to invent.
@@ -400,7 +400,7 @@ describe("BaseSetPicker — keyboard contract (NEO-219)", () => {
 
     expect(
       screen.getByText(
-        "12 cards are linked through the current mapping; their refs will point at the new set.",
+        "12 cards are linked through the current mapping; those cards will move to the new set.",
       ),
     ).toBeTruthy();
     expect(screen.getByText("5 through SportLots, 7 through BSC.")).toBeTruthy();

@@ -1,0 +1,781 @@
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from "react";
+import { useMutation, useQuery, type ReactMutation } from "convex/react";
+import { ChevronDownIcon, ChevronRightIcon, PencilSquareIcon } from "@heroicons/react/24/outline";
+import { api } from "@/convex/_generated/api";
+import type { Doc, Id } from "@/convex/_generated/dataModel";
+import { Input } from "@/components/primitives/Input";
+import SetAttributesPanel, {
+  parallelSampleTitleFor,
+  parallelTitlesSkipText,
+  setNameInTitlesFor,
+} from "@/components/SetSelector/SetAttributesPanel";
+import { EXPECTED_FEATURES, type ExpectedFeature } from "@/convex/features/expectedFeatures";
+import { AUTOGRAPH_CHOICE_LABEL, AUTOGRAPH_FORMATS, type AutographFormat } from "@/components/SetSelector/autograph-format";
+import { VARIANT_STRIPE, type VariantRole } from "@/lib/variants/colours";
+import { useMediaQuery } from "@/src/hooks/useMediaQuery";
+import { useRowCardCounts } from "./useRowCardCounts";
+import { ChoiceChip, ChoiceRadioGroup, Drawer, plural } from "./ui";
+
+/**
+ * NEO-681 — step 8: every insert's and parallel's attributes in one grid,
+ * before any card is built. A cell saves the moment it changes, through the
+ * same mutations the Attributes panel calls, so the grid and the panel (a
+ * row's name opens the real SetAttributesPanel in a drawer) always agree.
+ *
+ * The columns are the panel's own rows: its feature list (`EXPECTED_FEATURES`,
+ * filtered the way the panel filters it), the card prefix, "Set name in
+ * titles" and the insert's "Parallel titles skip" switch (NEO-619). A few
+ * rarely-set features (era, material, language…) stay in the drawer so the
+ * grid fits.
+ *
+ * The rows are read live from the set's own tree (`getSelectorOptionById`,
+ * `getInsertTreeByVariantType`, `getSelectorOptions`), so the real wizard and
+ * its demo (a fake Convex client answering the same queries) share this file.
+ * Nothing is stored here.
+ */
+
+type Row = Doc<"selectorOptions">;
+/** A row of a title chain, as the panel's sample-title helper reads it. */
+type ChainRow = Parameters<typeof parallelSampleTitleFor>[1][number];
+
+type Column =
+  | { kind: "prefix" }
+  | { kind: "shortName" }
+  | { kind: "parallelTitles" }
+  | { kind: "autographFormat" }
+  | { kind: "feature"; feat: ExpectedFeature };
+
+/** In the panel but not in the grid: the less common ones, set from the drawer. */
+const DRAWER_ONLY = new Set([
+  "autographed", // the grid asks the one autograph question: the format
+  "era",
+  "vintage",
+  "season",
+  "isReprint",
+  "isCaseHit",
+  "countryOfOrigin",
+  "cardSize",
+  "cardMaterial",
+  "cardThickness",
+  "language",
+  "eventTournament",
+  "conventionEvent",
+]);
+
+/** The panel's feature rows (`applicable` there), less the drawer-only ones, in the panel's order. */
+function gridColumns(): Column[] {
+  const features = EXPECTED_FEATURES.filter(
+    (f) => !f.hiddenAtLevels?.includes("set") && f.key !== "autographFormat" && f.key !== "league" && !DRAWER_ONLY.has(f.key),
+  );
+  const toggles = features.filter((f) => f.inputType === "checkbox" || f.inputType === "toggleOptions");
+  const others = features.filter((f) => f.inputType !== "checkbox" && f.inputType !== "toggleOptions");
+  return [
+    { kind: "shortName" },
+    { kind: "parallelTitles" },
+    { kind: "autographFormat" },
+    ...toggles.map((feat) => ({ kind: "feature" as const, feat })),
+    ...others.map((feat) => ({ kind: "feature" as const, feat })),
+    // Jason, 2026-11-26: the card prefix is the far-right column.
+    { kind: "prefix" },
+  ];
+}
+
+const COLUMNS = gridColumns();
+
+function headerOf(col: Column): string {
+  switch (col.kind) {
+    case "prefix":
+      return "Card prefix";
+    case "shortName":
+      return "Set name in titles";
+    case "parallelTitles":
+      return "Parallel titles";
+    case "autographFormat":
+      return "Autograph format";
+    case "feature":
+      return col.feat.label;
+  }
+}
+
+interface GridRow {
+  option: Row;
+  depth: 0 | 1;
+  isSet?: boolean;
+  /** An insert under the Insert variant type: the row the "Parallel titles skip" switch belongs to. */
+  insertRole?: boolean;
+  /** An insert's parallels, in their own order. */
+  parallels: readonly Row[];
+  /**
+   * The Pick List's divider role for the row's stripe (NEO-681): the Base, a Base parallel, an
+   * insert, an insert's parallel. The whole-set row has none.
+   */
+  role: VariantRole | null;
+  /** The row a parallel sits beneath (the Base or an insert): the row whose toggle hides it. */
+  parentId?: Id<"selectorOptions">;
+  /** How many parallel rows sit beneath this one (Base and inserts); the toggle's count. */
+  parallelCount: number;
+  /**
+   * Root first, ending at this row. An insert row's chain feeds the parallel sample title; the
+   * set's, the Base's and an insert's feed the "Set name in titles" placeholder.
+   */
+  chain?: ChainRow[];
+}
+
+const NO_ROWS: readonly Row[] = [];
+
+/** What a cell saves through: the Attributes panel's own mutations. */
+interface GridActions {
+  setFeature: ReactMutation<typeof api.selectorOptions.setSelectorOptionFeature>;
+  setPrefix: ReactMutation<typeof api.selectorOptions.setSelectorOptionCardNumberPrefix>;
+  setShortName: ReactMutation<typeof api.selectorOptions.setSelectorOptionListingShortName>;
+  setParallelTitles: ReactMutation<typeof api.selectorOptions.setSelectorOptionParallelsNameThemselves>;
+  setFormat: ReactMutation<typeof api.autographFormat.setAutographFormat>;
+}
+
+function TextCell({
+  value,
+  label,
+  placeholder,
+  wide,
+  onSave,
+}: {
+  value: string;
+  label: string;
+  placeholder?: string;
+  /** Room for a whole title description (the "Set name in titles" cell), not the 6rem of a short value. */
+  wide?: boolean;
+  onSave: (next: string) => void;
+}) {
+  // `null` while the cell is untouched, so it follows the stored value.
+  const [edit, setEdit] = useState<string | null>(null);
+  // The placeholder, once focus has filled it in as text (an empty cell only): left as it
+  // came it is a suggestion, not something the admin typed, so it is not saved by leaving.
+  const [filled, setFilled] = useState<string | null>(null);
+  // Set when focus fills the suggestion; the first mouseup after it re-selects (a click's mouseup can collapse the selection).
+  const justFilled = useRef(false);
+  const draft = edit ?? value;
+  const commit = () => {
+    if (edit !== null && edit.trim() !== value && edit !== filled) onSave(edit.trim());
+    setEdit(null);
+    setFilled(null);
+    justFilled.current = false;
+  };
+  return (
+    <Input
+      bare
+      type="text"
+      value={draft}
+      placeholder={placeholder}
+      aria-label={label}
+      onChange={(event) => setEdit(event.target.value)}
+      onFocus={(event) => {
+        // Jason, 2026-11-26: clicking into an empty cell fills its placeholder in as real, editable text.
+        if (edit === null && value === "" && placeholder) {
+          setEdit(placeholder);
+          setFilled(placeholder);
+          // Selected, so typing replaces the suggestion (after the fill has rendered).
+          const input = event.currentTarget;
+          justFilled.current = true;
+          requestAnimationFrame(() => input.select());
+        }
+      }}
+      onMouseUp={(event) => {
+        // A pointer click can collapse the selection on mouseup: select again, once, so typing replaces the suggestion.
+        if (justFilled.current) {
+          justFilled.current = false;
+          event.currentTarget.select();
+        }
+      }}
+      onBlur={commit}
+      onKeyDown={(event) => {
+        justFilled.current = false;
+        if (event.key === "Enter") {
+          event.preventDefault();
+          commit();
+        }
+      }}
+      className={`w-full px-2 py-1 text-sm placeholder:italic ${wide ? "min-w-[20rem]" : "min-w-[6rem]"} ${
+        // The suggestion, still unsaved: it reads like the placeholder until the admin types.
+        filled !== null && edit === filled ? "italic text-ink-3" : ""
+      }`}
+    />
+  );
+}
+
+/**
+ * Whether a column has anything to show for a row: the set row carries no card prefix or
+ * autograph format, and "Parallel titles skip" belongs to an insert with a parallel beneath
+ * it (the panel's own rule, `parallelsSwitchWanted`) or one already on.
+ */
+function applies(row: GridRow, col: Column): boolean {
+  switch (col.kind) {
+    case "prefix":
+    case "autographFormat":
+      return !row.isSet;
+    case "parallelTitles":
+      return !!row.insertRole && (row.parallels.length > 0 || row.option.metadata?.parallelsNameThemselves === true);
+    default:
+      return true;
+  }
+}
+
+/** A top-level component, so a save (which re-reads the rows) never remounts a cell mid-edit. */
+const Cell = memo(function Cell({
+  row,
+  col,
+  actions,
+  suggestedTotal,
+}: {
+  row: GridRow;
+  col: Column;
+  actions: GridActions;
+  /** The row's card count, offered as Total Cards while that is empty. */
+  suggestedTotal?: number;
+}) {
+  const o = row.option;
+  const name = row.isSet ? "the whole set" : o.value;
+  const features: Record<string, string> = o.features ?? {};
+  const cardLevel = !row.isSet; // the set row carries no card prefix or autograph format
+  const [failed, setFailed] = useState<string | null>(null);
+  // What a save that reached more than the one row says to a screen reader (the carry-down).
+  const [saved, setSaved] = useState("");
+  /**
+   * A save that fails says so, naming the cell; the draft already reads the stored value again.
+   * `copy` words a save that touched more than this row: its own failure line, and a polite line on success.
+   */
+  const run = (what: string, save: () => Promise<unknown>, copy?: { failed: string; saved: string }) => {
+    setFailed(null);
+    setSaved("");
+    const fail = () => setFailed(copy?.failed ?? `Couldn't save ${what} for ${name}.`);
+    const done = () => {
+      if (copy) setSaved(copy.saved);
+    };
+    try {
+      save().then(done, fail);
+    } catch {
+      fail();
+    }
+  };
+
+  const content = ((): ReactNode => {
+    if (!applies(row, col)) return null;
+    switch (col.kind) {
+      case "prefix":
+        return cardLevel ? (
+          <TextCell
+            value={o.metadata?.cardNumberPrefix ?? ""}
+            label={`Card prefix for ${name}`}
+            onSave={(v) => run("Card prefix", () => actions.setPrefix({ id: o._id, cardNumberPrefix: v }))}
+          />
+        ) : null;
+      case "shortName":
+        return (
+          <TextCell
+            value={o.metadata?.listingShortName ?? ""}
+            label={`Set name in titles for ${name}`}
+            // What this row's cards read without one (the drawer's placeholder), so the cell is not blank.
+            placeholder={row.chain ? setNameInTitlesFor(o, row.chain, features) : undefined}
+            wide
+            onSave={(v) => run("Set name in titles", () => actions.setShortName({ id: o._id, listingShortName: v }))}
+          />
+        );
+      case "parallelTitles": {
+        const on = o.metadata?.parallelsNameThemselves === true;
+        const first = row.parallels[0];
+        return (
+          <div className="space-y-1">
+            <ChoiceChip
+              pressed={on}
+              label={`Parallel titles skip ${o.value}`}
+              onClick={() => run("Parallel titles", () => actions.setParallelTitles({ id: o._id, on: !on }))}
+            >
+              {parallelTitlesSkipText(o.value)}
+            </ChoiceChip>
+            {on && first && row.chain && (
+              <p className="text-xs text-ink-3 wrap-anywhere">
+                {`${first.value} cards read: ${parallelSampleTitleFor(o, row.chain, features, first)}`}
+              </p>
+            )}
+          </div>
+        );
+      }
+      case "autographFormat":
+        return cardLevel ? (
+          <ChoiceRadioGroup
+            label={`Autograph format for ${name}`}
+            value={features.autographFormat ?? ""}
+            options={AUTOGRAPH_FORMATS.map((format) => ({
+              value: format,
+              label: `Autograph format ${format} for ${name}`,
+              children: AUTOGRAPH_CHOICE_LABEL[format],
+            }))}
+            onChange={(next) => {
+              const value = next as "" | AutographFormat;
+              // An insert's choice carries down to its parallels: they are set to match, cleared included.
+              const carried = row.insertRole ? row.parallels : [];
+              run(
+                "Autograph format",
+                () =>
+                  Promise.all([
+                    actions.setFormat({ selectorOptionId: o._id, value }),
+                    ...carried.map((p) => actions.setFormat({ selectorOptionId: p._id, value })),
+                  ]),
+                carried.length > 0
+                  ? {
+                      failed: `Couldn't save Autograph format for ${name} and its parallels. Check each row.`,
+                      // Pressing the checked chip clears it (value ""): the line says so.
+                      saved: `Autograph format ${value === "" ? "cleared" : "set"} for ${name} and its ${plural(carried.length, "parallel")}.`,
+                    }
+                  : undefined,
+              );
+            }}
+          />
+        ) : null;
+      case "feature": {
+        const { feat } = col;
+        const value = features[feat.key] ?? "";
+        const save = (next: string) =>
+          run(feat.label, () => actions.setFeature({ selectorOptionId: o._id, key: feat.key, value: next }));
+        if (feat.inputType === "toggleOptions") {
+          const choices = (feat.options ?? []).slice(1);
+          return (
+            <ChoiceRadioGroup
+              label={`${feat.label} for ${name}`}
+              value={value}
+              options={choices.map((choice, i) => ({
+                value: choice,
+                label: `${feat.label} ${choice} for ${name}`,
+                children: feat.toggleLabels?.[i + 1] ?? choice,
+              }))}
+              onChange={save}
+            />
+          );
+        }
+        if (feat.inputType === "checkbox") {
+          // The visible word never changes; aria-pressed carries the state (SC 2.5.3).
+          return (
+            <ChoiceChip
+              pressed={value === "true"}
+              label={`${feat.label} Yes for ${name}`}
+              onClick={() => save(value === "true" ? "" : "true")}
+            >
+              Yes
+            </ChoiceChip>
+          );
+        }
+        return (
+          <TextCell
+            value={value}
+            label={`${feat.label} for ${name}`}
+            placeholder={feat.key === "totalCardCount" && suggestedTotal !== undefined ? String(suggestedTotal) : undefined}
+            onSave={save}
+          />
+        );
+      }
+    }
+  })();
+
+  if (content === null) return null;
+  return (
+    <>
+      {content}
+      {/* Always mounted, so the carry-down's result is announced when it lands; nothing visible. */}
+      {col.kind === "autographFormat" && row.insertRole && (
+        <p role="status" className="sr-only">
+          {saved}
+        </p>
+      )}
+      {failed && (
+        <p role="alert" className="mt-1 text-xs text-neon-pink-text wrap-anywhere">
+          {failed}
+        </p>
+      )}
+    </>
+  );
+});
+
+/**
+ * The stripe down a row's left edge, copied from the Pick List's own (`VARIANT_STRIPE`, the same
+ * colour roles in both themes). Colour is never the only cue: the row is also named and indented.
+ * The whole-set row has no role and no stripe.
+ */
+function RoleStripe({ role, className }: { role: VariantRole | null; className: string }) {
+  if (!role) return null;
+  return <span aria-hidden="true" className={`absolute rounded-sm border ${className} ${VARIANT_STRIPE[role]}`} />;
+}
+
+/**
+ * A view-only fold of a row's parallels (Base, or an insert with parallels). It holds nothing but
+ * its own open state, in the grid: no mutation, no URL, no storage. The visible words are the
+ * chevron and the count; the name says what it does and to which row.
+ */
+function ParallelsToggle({
+  name,
+  count,
+  collapsed,
+  controls,
+  roomy,
+  onToggle,
+}: {
+  name: string;
+  count: number;
+  collapsed: boolean;
+  /** The element the parallel rows sit in, where they share one (the table). */
+  controls?: string;
+  /** A finger-sized target (the phone's cards). */
+  roomy?: boolean;
+  onToggle: () => void;
+}) {
+  const Chevron = collapsed ? ChevronRightIcon : ChevronDownIcon;
+  return (
+    <button
+      type="button"
+      aria-expanded={!collapsed}
+      aria-controls={controls}
+      aria-label={`${collapsed ? "Show" : "Hide"} ${plural(count, "parallel")} of ${name}`}
+      onClick={onToggle}
+      className={`inline-flex shrink-0 items-center gap-0.5 rounded border border-rule px-1 py-0.5 text-xs text-ink-2 hover:bg-hover-raised focus-outline ${roomy ? "min-h-11 min-w-11 justify-center" : "min-h-6 min-w-6 justify-center"}`}
+    >
+      <Chevron aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+      <span className="tabular-nums">{count.toLocaleString("en-US")}</span>
+    </button>
+  );
+}
+
+/** Rows in runs of the same parent: the parallels under one row share a run, so one element can fold them. */
+function runsOf(rows: readonly GridRow[]): Array<{ parentId?: Id<"selectorOptions">; rows: GridRow[] }> {
+  const runs: Array<{ parentId?: Id<"selectorOptions">; rows: GridRow[] }> = [];
+  for (const row of rows) {
+    const last = runs[runs.length - 1];
+    if (last && last.parentId === row.parentId) last.rows.push(row);
+    else runs.push({ parentId: row.parentId, rows: [row] });
+  }
+  return runs;
+}
+
+export interface AttributesGridProps {
+  /** The set. */
+  setId: Id<"selectorOptions">;
+  /** The set's variant types (absent: the set has none of that kind). */
+  baseId?: Id<"selectorOptions">;
+  insertTypeId?: Id<"selectorOptions">;
+  parallelTypeId?: Id<"selectorOptions">;
+  /** True while the drawer is open (the footer holds its Next then). */
+  onEditingChange?: (editing: boolean) => void;
+  /**
+   * Offer each row's card count as its Total Cards (the real wizard, which has the fetches and
+   * the checklist's links; the demo does not). The whole-set row offers the Base's count.
+   */
+  suggestTotals?: boolean;
+  /**
+   * Handed a function that writes every offered Total Cards still empty (Jason, 2026-11-26: filled
+   * in for us). The Attributes step calls it when Build it is pressed.
+   */
+  fillTotalsRef?: MutableRefObject<(() => void) | null>;
+}
+
+export default function AttributesGrid({
+  setId,
+  baseId,
+  insertTypeId,
+  parallelTypeId,
+  onEditingChange,
+  suggestTotals = false,
+  fillTotalsRef,
+}: AttributesGridProps) {
+  const setFeature = useMutation(api.selectorOptions.setSelectorOptionFeature);
+  const setPrefix = useMutation(api.selectorOptions.setSelectorOptionCardNumberPrefix);
+  const setShortName = useMutation(api.selectorOptions.setSelectorOptionListingShortName);
+  const setParallelTitles = useMutation(api.selectorOptions.setSelectorOptionParallelsNameThemselves);
+  const setFormat = useMutation(api.autographFormat.setAutographFormat);
+  const [editing, setEditing] = useState<Id<"selectorOptions"> | null>(null);
+  // The rows whose parallels are folded away. A view only: never saved, never in the URL.
+  const [folded, setFolded] = useState<ReadonlySet<Id<"selectorOptions">>>(() => new Set());
+  const foldId = useId();
+  const openerRef = useRef<HTMLElement | null>(null);
+
+  useEffect(() => {
+    onEditingChange?.(editing !== null);
+  }, [editing, onEditingChange]);
+
+  const set = useQuery(api.selectorOptions.getSelectorOptionById, { id: setId });
+  const setChain = useQuery(api.selectorOptions.getAncestorChain, { id: setId });
+  const base = useQuery(api.selectorOptions.getSelectorOptionById, baseId ? { id: baseId } : "skip");
+  const insertType = useQuery(
+    api.selectorOptions.getSelectorOptionById,
+    insertTypeId ? { id: insertTypeId } : "skip",
+  );
+  const insertTree = useQuery(
+    api.selectorOptions.getInsertTreeByVariantType,
+    insertTypeId ? { variantTypeId: insertTypeId } : "skip",
+  );
+  const parallelType = useQuery(
+    api.selectorOptions.getSelectorOptionById,
+    parallelTypeId ? { id: parallelTypeId } : "skip",
+  );
+  const baseParallels = useQuery(
+    api.selectorOptions.getSelectorOptions,
+    parallelTypeId ? { level: "insert", parentId: parallelTypeId } : "skip",
+  );
+
+  const actions = useMemo<GridActions>(
+    () => ({ setFeature, setPrefix, setShortName, setParallelTitles, setFormat }),
+    [setFeature, setPrefix, setShortName, setParallelTitles, setFormat],
+  );
+
+  const ready =
+    set !== undefined &&
+    setChain !== undefined &&
+    (!baseId || base !== undefined) &&
+    (!insertTypeId || (insertType !== undefined && insertTree !== undefined)) &&
+    (!parallelTypeId || (parallelType !== undefined && baseParallels !== undefined));
+
+  const rows = useMemo<GridRow[]>(() => {
+    if (!ready || !set) return [];
+    const out: GridRow[] = [
+      { option: set, depth: 0, isSet: true, parallels: NO_ROWS, role: null, parallelCount: 0, chain: setChain },
+    ];
+    if (base) {
+      out.push({
+        option: base,
+        depth: 0,
+        parallels: NO_ROWS,
+        role: "base",
+        parallelCount: baseParallels?.length ?? 0,
+        chain: [...(setChain ?? []), base],
+      });
+    }
+    for (const option of baseParallels ?? []) {
+      // A parallel's chain, root first: the set's own, the Parallel variant type, the parallel.
+      out.push({
+        option,
+        depth: 1,
+        parallels: NO_ROWS,
+        role: "parallel",
+        parentId: base?._id,
+        parallelCount: 0,
+        chain: [...(setChain ?? []), ...(parallelType ? [parallelType] : []), option],
+      });
+    }
+    // Inserts read A to Z in this grid; each keeps its own parallels beneath it, in their own order.
+    const insertsAtoZ = [...(insertTree ?? [])].sort((a, b) =>
+      a.insert.value.localeCompare(b.insert.value, undefined, { sensitivity: "base", numeric: true }),
+    );
+    for (const { insert, parallels } of insertsAtoZ) {
+      // The insert's chain, root first: the set's own, the Insert variant type, the insert.
+      const chain: ChainRow[] = [...(setChain ?? []), ...(insertType ? [insertType] : []), insert];
+      out.push({ option: insert, depth: 0, insertRole: true, parallels, role: "insert", parallelCount: parallels.length, chain });
+      for (const option of parallels) {
+        out.push({
+          option,
+          depth: 1,
+          parallels: NO_ROWS,
+          role: "insertParallel",
+          parentId: insert._id,
+          parallelCount: 0,
+          chain: [...chain, option],
+        });
+      }
+    }
+    return out;
+  }, [ready, set, setChain, base, baseParallels, parallelType, insertTree, insertType]);
+
+  // Each row's card count (checklist, else the marketplace's), offered as its Total Cards. The set row has
+  // no cards of its own; it offers the Base's count.
+  const countable = useMemo(() => rows.filter((row) => !row.isSet).map((row) => row.option), [rows]);
+  const counts = useRowCardCounts(setId, countable, suggestTotals);
+  const suggestedTotalOf = useCallback(
+    (row: GridRow): number | undefined => counts.get(row.isSet ? (baseId ?? "") : row.option._id),
+    [counts, baseId],
+  );
+  useEffect(() => {
+    if (!fillTotalsRef) return;
+    fillTotalsRef.current = () => {
+      for (const row of rows) {
+        const count = suggestedTotalOf(row);
+        if ((row.option.features?.totalCardCount ?? "") !== "" || count === undefined) continue;
+        // Fire and forget: the Build step is already open by the time these land, and a row that did not save stays empty.
+        void actions
+          .setFeature({ selectorOptionId: row.option._id, key: "totalCardCount", value: String(count), onlyIfEmpty: true })
+          .catch(() => undefined);
+      }
+    };
+    return () => {
+      fillTotalsRef.current = null;
+    };
+  }, [fillTotalsRef, rows, suggestedTotalOf, actions]);
+
+  // Phone: a card per row, each cell under its heading. From tablet up: the table.
+  const phone = useMediaQuery("(max-width: 47.99rem)");
+
+  // A fade on the scroller's right edge while there is more to scroll to.
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const [moreRight, setMoreRight] = useState(false);
+  const measure = useCallback(() => {
+    const el = scrollerRef.current;
+    if (el) setMoreRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 1);
+  }, []);
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [measure, ready, phone, rows.length]);
+
+  if (!ready) {
+    return <p className="text-sm text-ink-3">Loading…</p>;
+  }
+
+  const editingRow = editing ? rows.find((row) => row.option._id === editing) : undefined;
+  const editingName = editingRow ? (editingRow.isSet ? "the whole set" : editingRow.option.value) : "this row";
+
+  const toggleFold = (id: Id<"selectorOptions">) =>
+    setFolded((prev) => {
+      const next = new Set(prev);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  const isFolded = (row: GridRow) => folded.has(row.option._id);
+  const runId = (parentId: Id<"selectorOptions">) => `${foldId}-parallels-${parentId}`;
+  const toggleOf = (row: GridRow, controls?: string, roomy?: boolean) =>
+    row.parallelCount > 0 ? (
+      <ParallelsToggle
+        name={row.option.value}
+        count={row.parallelCount}
+        collapsed={isFolded(row)}
+        controls={controls}
+        roomy={roomy}
+        onToggle={() => toggleFold(row.option._id)}
+      />
+    ) : null;
+
+  const openDrawer = (event: { currentTarget: HTMLElement }, id: Id<"selectorOptions">) => {
+    openerRef.current = event.currentTarget;
+    setEditing(id);
+  };
+
+  return (
+    <>
+      {phone ? (
+        <ul aria-label="Attributes by insert and parallel" className="space-y-2">
+          {rows.map((row) => {
+            const name = row.isSet ? "the whole set" : row.option.value;
+            return (
+              <li
+                key={row.option._id}
+                hidden={!!row.parentId && folded.has(row.parentId)}
+                className={`relative rounded-md border border-rule p-3 ${row.isSet ? "bg-chip" : ""} ${row.depth === 1 ? "ml-3" : ""}`}
+              >
+                <RoleStripe role={row.role} className="inset-y-2 left-0 w-1.5" />
+                <div className="flex items-start gap-2">
+                  <button
+                    type="button"
+                    aria-label={`Edit attributes for ${name}`}
+                    onClick={(event) => openDrawer(event, row.option._id)}
+                    className="flex min-h-11 min-w-0 flex-1 items-start gap-1.5 rounded text-left text-sm font-medium text-ink focus-outline"
+                  >
+                    <PencilSquareIcon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" />
+                    <span className="min-w-0 wrap-anywhere">{row.isSet ? "Whole set" : row.option.value}</span>
+                  </button>
+                  {toggleOf(row, undefined, true)}
+                </div>
+                <div className="mt-2 space-y-3">
+                  {COLUMNS.filter((col) => applies(row, col)).map((col) => (
+                    <div key={headerOf(col)}>
+                      <p className={`mb-1 text-xs wrap-anywhere ${row.isSet ? "text-ink-2" : "text-ink-3"}`}>{headerOf(col)}</p>
+                      <Cell row={row} col={col} actions={actions} suggestedTotal={suggestedTotalOf(row)} />
+                    </div>
+                  ))}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <div className="relative">
+          <div
+            ref={scrollerRef}
+            role="group"
+            aria-label="Attributes by insert and parallel"
+            tabIndex={0}
+            onScroll={measure}
+            className="scroll-pl-40 overflow-x-auto rounded-md border border-rule focus-outline sm:scroll-pl-60"
+          >
+            <table className="w-full min-w-[72rem] border-separate border-spacing-0 text-left">
+              <caption className="sr-only">Attributes for the set, each insert and each parallel. A change saves as you make it.</caption>
+              <thead className="text-xs text-ink-3">
+                <tr>
+                  <th scope="col" className="sticky left-0 z-10 w-36 min-w-36 border-b border-rule bg-raised-deep px-3 py-2 font-medium sm:w-56 sm:min-w-56">
+                    Name
+                  </th>
+                  {COLUMNS.map((col) => (
+                    <th
+                      key={headerOf(col)}
+                      scope="col"
+                      className="min-w-28 border-b border-rule px-2 py-2 align-bottom font-medium wrap-break-word"
+                    >
+                      {headerOf(col)}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              {runsOf(rows).map((run) => (
+                <tbody
+                  key={run.rows[0].option._id}
+                  id={run.parentId ? runId(run.parentId) : undefined}
+                  hidden={!!run.parentId && folded.has(run.parentId)}
+                >
+                  {run.rows.map((row) => (
+                    <tr key={row.option._id} className={row.isSet ? "bg-chip" : "hover:bg-row-hover"}>
+                      <th
+                        scope="row"
+                        className={`sticky left-0 z-10 border-b border-row-rule px-3 py-2 text-left ${row.isSet ? "bg-chip" : "bg-raised-deep"}`}
+                      >
+                        <RoleStripe role={row.role} className="inset-y-1 left-0 w-1.5" />
+                        <div className="flex items-start gap-1.5">
+                          <button
+                            type="button"
+                            aria-label={`Edit attributes for ${row.isSet ? "the whole set" : row.option.value}`}
+                            onClick={(event) => openDrawer(event, row.option._id)}
+                            className={`flex min-w-0 flex-1 items-start gap-1.5 rounded text-left text-sm font-medium text-ink focus-outline max-sm:min-h-11 ${
+                              row.depth === 1 ? "pl-4" : ""
+                            }`}
+                          >
+                            <PencilSquareIcon aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0 text-ink-3" />
+                            <span className="min-w-0 wrap-anywhere">{row.isSet ? "Whole set" : row.option.value}</span>
+                          </button>
+                          {toggleOf(row, runId(row.option._id))}
+                        </div>
+                      </th>
+                      {COLUMNS.map((col) => (
+                        <td key={headerOf(col)} className="border-b border-row-rule px-2 py-1.5 align-top text-sm">
+                          <Cell row={row} col={col} actions={actions} suggestedTotal={suggestedTotalOf(row)} />
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              ))}
+            </table>
+          </div>
+          {/* More columns off the right edge: the grid fades out instead of stopping at a hard cut. */}
+          {moreRight && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-y-px right-px w-12 rounded-r-md bg-linear-to-l from-raised-deep to-transparent"
+            />
+          )}
+        </div>
+      )}
+
+      {editing && (
+        <Drawer title={`Attributes for ${editingName}`} onClose={() => setEditing(null)} openerRef={openerRef}>
+          <SetAttributesPanel selectorOptionId={editing} embedded />
+        </Drawer>
+      )}
+    </>
+  );
+}

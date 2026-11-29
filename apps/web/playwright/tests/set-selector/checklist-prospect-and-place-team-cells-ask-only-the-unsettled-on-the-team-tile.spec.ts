@@ -33,9 +33,9 @@
 //     operator skips it; it stays teamless and badged (the commit wrote no Cubs either: "New York" was a claim then).
 // The leaf's checklist preview reads each claim as printed, never "We'll look it up": none of
 // these cards is looked up.
-// R2: the walk's stops are proved by the exact set of card numbers it shows AND its count
-// ("N cards left"), each move by the card that lands; Back from the end screen returns to the
-// last card.
+// R2: the walk's stops are proved by the exact set of card numbers it shows (its bar, NEO-681,
+// starts at none of them passed), each move by the card that lands; Back from the end screen
+// returns to the last card.
 //
 // The fixture is the 5-row CSV fixtures/checklists/prospect-team-cells.csv of catalogue players
 // the seed already holds (2024 Topps Chrome Base names, each one player on file, so no player
@@ -79,7 +79,7 @@ import {
 } from "../../support/published-checklist";
 import {
   expectCardSettled,
-  expectCardsLeft,
+  expectWalkProgress,
   expectTidyEndScreen,
   finishTidyWalk,
   mustFixLine,
@@ -193,7 +193,7 @@ test(
     await expect(matchCardsDialog(page)).toHaveCount(0);
     // #1 (a No Team claim), #4 (Seattle, its one team by his stint) and #7 (Chicago, by his Cubs
     // stint) make no stop.
-    await expectCardsLeft(page, STOPS.length);
+    await expectWalkProgress(page, 0, STOPS.length);
 
     // ── 3. The walk, card by card. Its order is (lookups landed, number), so each card is
     //       handled by the number it shows; the set of numbers shown is asserted after. ──

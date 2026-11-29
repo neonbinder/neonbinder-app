@@ -85,7 +85,7 @@ function renderModal(
 }
 
 async function save(onConfirm: ReturnType<typeof vi.fn>): Promise<SavedItem[]> {
-  fireEvent.click(screen.getByText(/^Save \d+ sets$/));
+  fireEvent.click(screen.getByText(/^Save \d+ sets?$/));
   await waitFor(() => expect(onConfirm).toHaveBeenCalled());
   return onConfirm.mock.calls[0][0].items as SavedItem[];
 }

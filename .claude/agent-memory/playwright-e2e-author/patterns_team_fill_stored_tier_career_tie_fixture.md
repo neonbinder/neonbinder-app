@@ -14,7 +14,7 @@ so neither fixture commit has a Career gap or opens the walk (`settleWalkAfterCo
 - Hand-made Base: `drillToCustom` to the set, then `selectOrCreate(page, "Variant Types", "Base", { via: "list" })`;
   inserts via `drillToCustom(..., variantType: "Insert", variant)`. `tidyUpName` omits Base.
 - Players: `addPlayerByHand` + `createTeamInCareerEditor` x2 + `addCareerStint` x2 + Save.
-- The filled card has no stop, so it is absent from the walk (`expectCardsLeft(1)`, `#1 · ` count 0);
+- The filled card has no stop, so it is absent from the walk (`expectCardsLeft (removed NEO-681: use expectWalkProgress, see patterns_tidy_walk_bar_percent_no_count)(1)`, `#1 · ` count 0);
   read it back with `teamChip(drawer, team)`.
 - Plants that go red: stored "answer" ignored in `planCardFill` (Ann's card enters the walk);
   `storedTeamEvidence` treating another node's card as this node's (Bob filled, walk never opens).

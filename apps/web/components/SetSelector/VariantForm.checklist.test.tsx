@@ -36,6 +36,8 @@ vi.mock("../../convex/_generated/api", () => ({
       probeSlCount: "probeSlCount",
     },
     marketplaceWaits: { forRun: "marketplaceWaits.forRun" },
+    // NEO-681: Reconcile leaves the SportLots column off while SportLots is paused.
+    marketplacePause: { getPausedPlatforms: "getPausedPlatforms" },
   },
 }));
 
@@ -202,7 +204,7 @@ describe("VariantForm — the checklist opens Reconcile", () => {
       await screen.findByLabelText("Make its own set from checklist section: FUTURE STARS"),
     );
     await act(async () => {
-      fireEvent.click(screen.getByText(/Save 1 sets/));
+      fireEvent.click(screen.getByText(/Save 1 set/));
     });
     await waitFor(() => expect(mockStore).toHaveBeenCalledTimes(1));
     expect(mockStore.mock.calls[0][0].reconciledItems).toEqual([
