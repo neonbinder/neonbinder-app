@@ -12,7 +12,7 @@
 - [Flake forensics](reference_flake_runtime_forensics.md) — runtime proof for an intermittent flake
 - [Retire custom flow](reference_neo239_retire_custom_flow_impact.md) — NEO-239 isCustom retirement impact
 - [One-marketplace surfaces](reference_neo255_one_marketplace_surfaces.md) — what a one-marketplace sync shows
-- [Team link remembers name](reference_neo284_team_alias_fixture.md) — New Haven Ravens fixture, alias read-back
+- [Team link remembers name](reference_neo284_team_alias_fixture.md) — New Haven Ravens fixture; link vs alias (NEO-681); alias read-back
 - [Placeholder pair count](reference_placeholder_pair_count_forensics.md) — wrong "N pairs ready to print"
 - [SportLots twin names](reference_sportlots_twin_names_and_public_search.md) — NEO-325 shared name, two ids
 - [Team picker ranking](reference_neo331_team_picker_ranking.md) — 4 tiers; zero-write proof
