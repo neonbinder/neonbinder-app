@@ -107,7 +107,7 @@ test(
 
     // ── Two sets with one title block Save ──
     const clash = /Two sets are both named .Chrome Update Sapphire.\. Rename one so you can tell them apart\./;
-    const save = dialog.getByRole("button", { name: /^Save [0-9]+ sets$/ });
+    const save = dialog.getByRole("button", { name: /^Save [0-9]+ sets?$/ });
     await expect(dialog.getByText(clash)).toBeVisible();
     await expect(save).toBeDisabled();
     await expect(save).toHaveAccessibleDescription(clash);

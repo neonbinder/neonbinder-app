@@ -10,7 +10,7 @@ Rewrote the two Career tile specs after J6 dropped stored career checks (2026-11
 - **Gap without a second player:** a per-worker hand-made Baseball set, one pre-made player (Players
   admin, one stint), six pasted rows on catalogue teams. Two rows on the SAME uncovered team prove
   "Save & next writes the default stint and clears his other cards": the walk lands on the card
-  after the sibling (`expectCardsLeft` drops by two).
+  after the sibling (`expectCardsLeft (removed NEO-681: use expectWalkProgress, see patterns_tidy_walk_bar_percent_no_count)` drops by two).
 - **Team-tile Change closes a gap:** `group "Team <team>"` > `Edit <team>` > textbox "Search existing
   teams" > option `Link to <covered team>` (assert count 1 before click). The Career tile goes; no
   stint is written (read back in Players admin).

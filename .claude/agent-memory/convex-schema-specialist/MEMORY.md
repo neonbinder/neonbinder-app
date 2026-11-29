@@ -31,7 +31,7 @@
 - [Character caps are not byte caps](character-caps-are-not-byte-caps.md) — 120-char name = up to 360 B; worst checklist row 10.3 KB not 3.6; byte-cap every bulk text shape via getConvexSize
 - [Card-derived table checklist](card-derived-table-checklist.md) — strict getCardChecklist returns, removeCardRow, subtree wipe graph, E2E reset drain, pin test, parallel copy
 - [Version-stamp rewind pattern](version-stamp-rewind-pattern.md) — "absent = old version" rewinds: stamp at insert, give-up path for page-capped reads, never move the stored cursor back
-- [Filter after take caps read rows](filter-after-take-caps-read-rows.md) — capped read + in-memory filter hides shown rows; index the filter field; undefined sorts before numbers, so "unknown or >0" = two ranges
+- [Filter after take caps read rows](filter-after-take-caps-read-rows.md) — capped read + in-memory filter hides rows; index the filter; sweepers skip kept batches by range
 - [Derived card field from an entity fact](derived-card-field-from-entity-fact.md) — settle at the link seam (id→doc param), compute pre-insert, follow-rule recompute off the live entity
 - [Retiring a features key](retiring-a-features-key.md) — every mint/copy point of a features key incl. backfillCardFeatures seed list; strip leaves sport rows
 - [Concurrent reads are batched](convex-concurrent-reads-are-batched.md) — Promise.all reads go to storage in batches (16 OSS); "system operations" error = 15 s syscall wall time
@@ -43,3 +43,4 @@
 - [Dropping a whole table](dropping-a-whole-table.md) — one PR, rows outside schema unvalidated; CLI large-index check fails non-TTY deploy at 100k+ docs
 - [Field removal on a staying table is two releases](field-removal-on-a-staying-table-is-two-releases.md) — clear and tighten cannot share a push; PR1 stop writes + armed clear, ops, PR2 tighten; stale previews; orphan sub-validators
 - [Pointer field re-verified on read](pointer-field-reverified-on-read.md) — optional v.id pointer on selectorOptions: dangling is safe if read re-verifies; wipe graph + finalize clear; seed untouched
+- [Raw external JSON cache in chunks](raw-external-json-cache-in-chunks.md) — JSON text slices at 256 Ki UTF-16 units, generation-stamped chunks, 8-chunk pages, key cap = bypass

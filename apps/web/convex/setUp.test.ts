@@ -1,0 +1,996 @@
+/**
+ * NEO-681 — the Set Up build queue (`convex/setUp.ts`).
+ *
+ * Tree under test (children in column order):
+ *
+ *   setName "Chrome" (no cards)
+ *     ├─ variantType "Base"
+ *     ├─ variantType "Inserts"    ├─ insert "Aces"  └─ parallel "Gold"
+ *     │                           └─ insert "Zeds"
+ *     └─ variantType "Parallels"  ├─ insert "Silver Wave"   (a base parallel)
+ *                                 └─ insert "Bronze Wave"
+ *
+ * Build order the queue reads: Base, Aces, Zeds, then the parallels: Gold, Silver
+ * Wave, Bronze Wave.
+ *
+ * Scheduled functions stay pending (fake setTimeout), so a test reads what a
+ * mutation scheduled instead of running it.
+ */
+
+import { convexTest } from "convex-test";
+import type { FunctionArgs } from "convex/server";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { api, internal } from "./_generated/api";
+import schema from "./schema";
+import type { Id } from "./_generated/dataModel";
+import { insertTestCard } from "../lib/testing/card-row";
+import { teamRowFields } from "./lib/teamRow";
+import {
+  GO_JOBS_PER_PAGE,
+  LEASE_MS,
+  NOT_A_NEW_SET,
+  sweepSetUpStateForDeletedRow,
+} from "./setUp";
+
+const modules = (import.meta as unknown as {
+  glob: (pattern: string) => Record<string, () => Promise<unknown>>;
+}).glob("./**/*.*s");
+
+const ADMIN = { subject: "admin_neo681_setup", role: "admin" };
+const MEMBER = { subject: "member_neo681_setup", role: "user" };
+const SENTINEL = 1_700_000_000_000;
+
+type T = ReturnType<typeof convexTest>;
+type SO = Id<"selectorOptions">;
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+async function seedWorld(t: T, opts: { withBase?: boolean; subtreeCardCount?: number | null } = {}) {
+  return t.run(async (ctx) => {
+    const row = (
+      level: "sport" | "year" | "setName" | "variantType" | "insert" | "parallel",
+      value: string,
+      parentId?: SO,
+      extra: Record<string, unknown> = {},
+    ) =>
+      ctx.db.insert("selectorOptions", {
+        level,
+        value,
+        ...(parentId ? { parentId } : {}),
+        platformData: {},
+        children: [],
+        lastUpdated: SENTINEL,
+        ...extra,
+      });
+    const sport = await row("sport", "Baseball");
+    const year = await row("year", "2024", sport);
+    const set = await row("setName", "Chrome", year, {
+      ...(opts.subtreeCardCount === null ? {} : { subtreeCardCount: opts.subtreeCardCount ?? 0 }),
+    });
+    const base = opts.withBase === false ? undefined : await row("variantType", "Base", set);
+    const inserts = await row("variantType", "Inserts", set);
+    const parallels = await row("variantType", "Parallels", set);
+    const aces = await row("insert", "Aces", inserts);
+    const zeds = await row("insert", "Zeds", inserts);
+    const gold = await row("parallel", "Gold", aces);
+    const silver = await row("insert", "Silver Wave", parallels);
+    const bronze = await row("insert", "Bronze Wave", parallels);
+    await ctx.db.patch(set, { children: [...(base ? [base] : []), inserts, parallels] });
+    await ctx.db.patch(inserts, { children: [aces, zeds] });
+    await ctx.db.patch(aces, { children: [gold] });
+    await ctx.db.patch(parallels, { children: [silver, bronze] });
+    const team = await ctx.db.insert("teams", {
+      ...teamRowFields({ location: "Neutral", name: "Neutrals" }),
+      sportId: sport,
+      lastUpdated: SENTINEL,
+    });
+    return { sport, year, set, base: base!, inserts, parallels, aces, zeds, gold, silver, bronze, team };
+  });
+}
+type World = Awaited<ReturnType<typeof seedWorld>>;
+
+const asAdmin = (t: T) => t.withIdentity(ADMIN);
+
+/** A staged fetch for a leaf: what a runner has written before it reports `parked`. */
+async function stageBatch(t: T, selectorOptionId: SO, batchId: string, count = 1) {
+  await t.mutation(internal.checklistCandidates.startCandidateBatch, {
+    selectorOptionId,
+    batchId,
+    userId: ADMIN.subject,
+    candidates: Array.from({ length: count }, (_, i) => ({
+      cardNumber: String(i + 1),
+      cardName: `Card ${i + 1}`,
+      platformData: { bsc: { ref: `${batchId}-${i}` } },
+      bucket: "matched" as const,
+    })),
+    readyImmediately: true,
+  });
+}
+
+async function jobsOf(t: T, setId: SO) {
+  return asAdmin(t).query(api.setUp.jobs, { setId });
+}
+const byName = (rows: Awaited<ReturnType<typeof jobsOf>>, name: string) => {
+  const row = rows.find((r) => r.name === name);
+  if (!row) throw new Error(`no job named ${name}`);
+  return row;
+};
+
+/** Marks a job built, as if a runner had reported it. */
+async function markBuilt(t: T, jobId: Id<"setUpJobs">) {
+  await t.run(async (ctx) => ctx.db.patch(jobId, { status: "built" }));
+}
+
+async function addCard(
+  t: T,
+  w: World,
+  selectorOptionId: SO,
+  extra: Record<string, unknown> = {},
+) {
+  return t.run(async (ctx) =>
+    insertTestCard(ctx, {
+      selectorOptionId,
+      cardNumber: "1",
+      cardName: "Someone",
+      platformData: {},
+      teamOnCardIds: [w.team],
+      sortOrder: 0,
+      lastUpdated: SENTINEL,
+      ...extra,
+    }),
+  );
+}
+
+async function scheduled(t: T) {
+  return t.run(async (ctx) =>
+    (await ctx.db.system.query("_scheduled_functions").collect()).map((j) => ({
+      name: j.name,
+      args: j.args,
+    })),
+  );
+}
+
+describe("eligibility", () => {
+  test("a brand-new set with one Base is eligible, with no run yet", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    expect(await asAdmin(t).query(api.setUp.eligibility, { setId: w.set })).toEqual({
+      eligible: true,
+      hasRun: false,
+    });
+  });
+
+  test("a set holding cards, an unknown count, no Base or two Bases is not eligible", async () => {
+    const t = convexTest(schema, modules);
+    const withCards = await seedWorld(t, { subtreeCardCount: 3 });
+    const unknown = await seedWorld(t, { subtreeCardCount: null });
+    const noBase = await seedWorld(t, { withBase: false });
+    const twoBases = await seedWorld(t);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("selectorOptions", {
+        level: "variantType",
+        value: "Bases",
+        parentId: twoBases.set,
+        platformData: {},
+        children: [],
+        lastUpdated: SENTINEL,
+      });
+    });
+    for (const w of [withCards, unknown, noBase, twoBases]) {
+      expect((await asAdmin(t).query(api.setUp.eligibility, { setId: w.set })).eligible).toBe(false);
+    }
+  });
+
+  test("a row that is not a set answers not eligible, no run", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    expect(await asAdmin(t).query(api.setUp.eligibility, { setId: w.aces })).toEqual({
+      eligible: false,
+      hasRun: false,
+    });
+  });
+
+  test("hasRun reads true once Go has made the run", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    expect((await asAdmin(t).query(api.setUp.eligibility, { setId: w.set })).hasRun).toBe(true);
+  });
+});
+
+describe("go", () => {
+  test("makes the run and one job per Base, insert and parallel, with their kinds", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const res = await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    expect(res).toMatchObject({ created: 6, hasMore: false });
+
+    const rows = await jobsOf(t, w.set);
+    expect(rows.map((r) => [r.name, r.level, r.kind, r.status])).toEqual([
+      ["Base", "variantType", "checklist", "queued"],
+      ["Aces", "insert", "checklist", "queued"],
+      ["Zeds", "insert", "checklist", "queued"],
+      ["Gold", "parallel", "parallel", "queued"],
+      ["Silver Wave", "insert", "parallel", "queued"],
+      ["Bronze Wave", "insert", "parallel", "queued"],
+    ]);
+    // Sources are resolved live: an insert's parallel reads its insert, a base
+    // parallel reads the Base.
+    expect(byName(rows, "Gold").sourceLeafId).toBe(w.aces);
+    expect(byName(rows, "Silver Wave").sourceLeafId).toBe(w.base);
+    expect(byName(rows, "Aces").sourceLeafId).toBeUndefined();
+  });
+
+  test("schedules the run's 7-day idle check and records it", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const { runId } = await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    const run = await t.run(async (ctx) => ctx.db.get(runId));
+    expect(run?.startedByUserId).toBe(ADMIN.subject);
+    expect(run?.purgeCheckId).toBeDefined();
+    expect((await scheduled(t)).some((j) => j.name === "marketplaceFetchCache:idleCheck")).toBe(true);
+  });
+
+  test("is idempotent: a second call makes no run and no job", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const first = await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    const second = await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    expect(second).toEqual({ runId: first.runId, created: 0, hasMore: false });
+    expect(await t.run(async (ctx) => (await ctx.db.query("setUpRuns").collect()).length)).toBe(1);
+    expect(await t.run(async (ctx) => (await ctx.db.query("setUpJobs").collect()).length)).toBe(6);
+  });
+
+  test("a later call adds a job for a leaf made since", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    await t.run(async (ctx) => {
+      const late = await ctx.db.insert("selectorOptions", {
+        level: "parallel",
+        value: "Red",
+        parentId: w.aces,
+        platformData: {},
+        children: [],
+        lastUpdated: SENTINEL,
+      });
+      await ctx.db.patch(w.aces, { children: [w.gold, late] });
+    });
+    expect((await asAdmin(t).mutation(api.setUp.go, { setId: w.set })).created).toBe(1);
+  });
+
+  test("refuses a set with cards and no run, and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t, { subtreeCardCount: 4 });
+    await expect(asAdmin(t).mutation(api.setUp.go, { setId: w.set })).rejects.toThrow(NOT_A_NEW_SET);
+    expect(await t.run(async (ctx) => (await ctx.db.query("setUpRuns").collect()).length)).toBe(0);
+  });
+
+  test("a set that already has a run goes on after its cards land", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    await t.run(async (ctx) => ctx.db.patch(w.set, { subtreeCardCount: 12 }));
+    await expect(asAdmin(t).mutation(api.setUp.go, { setId: w.set })).resolves.toMatchObject({
+      created: 0,
+    });
+  });
+
+  test("a big set is made in pages: the first page is full, the next finishes it", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run(async (ctx) => {
+      const ids: SO[] = [];
+      for (let i = 0; i < GO_JOBS_PER_PAGE + 5; i++) {
+        ids.push(
+          await ctx.db.insert("selectorOptions", {
+            level: "insert",
+            value: `Extra ${i}`,
+            parentId: w.inserts,
+            platformData: {},
+            children: [],
+            lastUpdated: SENTINEL,
+          }),
+        );
+      }
+      await ctx.db.patch(w.inserts, { children: [w.aces, w.zeds, ...ids] });
+    });
+    const first = await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    expect(first.created).toBe(GO_JOBS_PER_PAGE);
+    expect(first.hasMore).toBe(true);
+    expect((await scheduled(t)).some((j) => j.name === "setUp:continueGo")).toBe(true);
+
+    await t.mutation(internal.setUp.continueGo, { runId: first.runId });
+    const total = await t.run(async (ctx) => (await ctx.db.query("setUpJobs").collect()).length);
+    expect(total).toBe(6 + GO_JOBS_PER_PAGE + 5);
+    expect((await asAdmin(t).mutation(api.setUp.go, { setId: w.set })).created).toBe(0);
+  });
+});
+
+describe("jobs", () => {
+  test("names are live and a job whose leaf is gone is left out", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(w.aces, { value: "Aces Renamed" });
+      await ctx.db.delete(w.zeds);
+    });
+    const names = (await jobsOf(t, w.set)).map((r) => r.name);
+    expect(names).toContain("Aces Renamed");
+    expect(names).not.toContain("Zeds");
+  });
+
+  test("a building job whose lease ran out reads queued", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    const base = byName(await jobsOf(t, w.set), "Base");
+    await asAdmin(t).mutation(api.setUp.claim, { jobId: base.jobId });
+    expect(byName(await jobsOf(t, w.set), "Base").status).toBe("building");
+    await t.run(async (ctx) => ctx.db.patch(base.jobId, { leaseExpiresAt: Date.now() - 1 }));
+    expect(byName(await jobsOf(t, w.set), "Base").status).toBe("queued");
+  });
+
+  test("no run, no rows", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    expect(await jobsOf(t, w.set)).toEqual([]);
+  });
+});
+
+describe("claim", () => {
+  async function started(t: T) {
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    const rows = await jobsOf(t, w.set);
+    return { w, id: (name: string) => byName(rows, name).jobId };
+  }
+  const claim = (t: T, jobId: Id<"setUpJobs">) => asAdmin(t).mutation(api.setUp.claim, { jobId });
+
+  test("takes a queued job: building, a lease, the attempt number", async () => {
+    const t = convexTest(schema, modules);
+    const { w, id } = await started(t);
+    const res = await claim(t, id("Base"));
+    expect(res).toEqual({ claimed: true, attempt: 1, kind: "checklist", leafId: w.base });
+    const job = await t.run(async (ctx) => ctx.db.get(id("Base")));
+    expect(job?.status).toBe("building");
+    expect(job!.leaseExpiresAt!).toBeGreaterThan(Date.now() + LEASE_MS - 60_000);
+  });
+
+  test("a job that is already building is not claimed twice", async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await started(t);
+    await claim(t, id("Base"));
+    expect(await claim(t, id("Base"))).toEqual({ claimed: false, reason: "notQueued" });
+  });
+
+  test("an expired lease reads as queued: the job is claimed again, and the dead runner's report is stale", async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await started(t);
+    const first = await claim(t, id("Base"));
+    await t.run(async (ctx) => ctx.db.patch(id("Base"), { leaseExpiresAt: Date.now() - 1 }));
+    const second = await claim(t, id("Base"));
+    expect(first).toMatchObject({ claimed: true, attempt: 1 });
+    expect(second).toMatchObject({ claimed: true, attempt: 2 });
+
+    const late = await asAdmin(t).mutation(api.setUp.report, {
+      jobId: id("Base"),
+      attempt: 1,
+      outcome: { kind: "built" },
+    });
+    expect(late).toEqual({ ok: false, reason: "stale" });
+    expect((await t.run(async (ctx) => ctx.db.get(id("Base"))))?.status).toBe("building");
+  });
+
+  test("a job whose leaf is gone is not claimed", async () => {
+    const t = convexTest(schema, modules);
+    const { w, id } = await started(t);
+    await t.run(async (ctx) => ctx.db.delete(w.zeds));
+    expect(await claim(t, id("Zeds"))).toEqual({ claimed: false, reason: "gone" });
+  });
+
+  test("throttle: one checklist job at a time", async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await started(t);
+    expect(await claim(t, id("Base"))).toMatchObject({ claimed: true });
+    expect(await claim(t, id("Aces"))).toEqual({ claimed: false, reason: "throttled" });
+  });
+
+  test("throttle: two at once, so a parallel runs beside a checklist job but a third waits", async () => {
+    const t = convexTest(schema, modules);
+    const { w, id } = await started(t);
+    // The Base is built and tidy, so the base parallels are free to start.
+    await markBuilt(t, id("Base"));
+    await addCard(t, w, w.base);
+
+    expect(await claim(t, id("Aces"))).toMatchObject({ claimed: true });
+    expect(await claim(t, id("Silver Wave"))).toMatchObject({ claimed: true });
+    // Two are building; neither another parallel nor another checklist job starts.
+    expect(await claim(t, id("Bronze Wave"))).toEqual({ claimed: false, reason: "throttled" });
+    expect(await claim(t, id("Zeds"))).toEqual({ claimed: false, reason: "throttled" });
+  });
+
+  test("an expired lease frees its throttle slot", async () => {
+    const t = convexTest(schema, modules);
+    const { id } = await started(t);
+    await claim(t, id("Base"));
+    await t.run(async (ctx) => ctx.db.patch(id("Base"), { leaseExpiresAt: Date.now() - 1 }));
+    expect(await claim(t, id("Aces"))).toMatchObject({ claimed: true });
+  });
+
+  describe("a parallel", () => {
+    test("waits while its source's job is not built", async () => {
+      const t = convexTest(schema, modules);
+      const { id } = await started(t);
+      expect(await claim(t, id("Silver Wave"))).toEqual({ claimed: false, reason: "waitingOnSource" });
+      expect(await claim(t, id("Gold"))).toEqual({ claimed: false, reason: "waitingOnSource" });
+    });
+
+    test("starts once its source is built and every source card is tidy", async () => {
+      const t = convexTest(schema, modules);
+      const { w, id } = await started(t);
+      await markBuilt(t, id("Base"));
+      await addCard(t, w, w.base);
+      expect(await claim(t, id("Silver Wave"))).toMatchObject({ claimed: true, kind: "parallel" });
+    });
+
+    test("a pink source card holds it back (NEO-661), and tidying it lets it start", async () => {
+      const t = convexTest(schema, modules);
+      const { w, id } = await started(t);
+      await markBuilt(t, id("Base"));
+      const card = await addCard(t, w, w.base, { pendingPlayerNames: ["S. Ohtani"] });
+      expect(await claim(t, id("Silver Wave"))).toEqual({ claimed: false, reason: "tidyUpFirst" });
+      await t.run(async (ctx) => ctx.db.patch(card, { pendingPlayerNames: undefined }));
+      expect(await claim(t, id("Silver Wave"))).toMatchObject({ claimed: true });
+    });
+
+    test("a source card still waiting on its team lookup holds it back", async () => {
+      const t = convexTest(schema, modules);
+      const { w, id } = await started(t);
+      await markBuilt(t, id("Base"));
+      await addCard(t, w, w.base, { teamOnCardIds: [], platformData: { bsc: { ref: "r1" } } });
+      expect(await claim(t, id("Silver Wave"))).toEqual({ claimed: false, reason: "lookingUpTeams" });
+    });
+
+    test("pink wins when both holds are present", async () => {
+      const t = convexTest(schema, modules);
+      const { w, id } = await started(t);
+      await markBuilt(t, id("Base"));
+      await addCard(t, w, w.base, { teamOnCardIds: [], platformData: { bsc: { ref: "r1" } } });
+      await addCard(t, w, w.base, { cardNumber: "2", pendingPlayerNames: ["A B"] });
+      expect(await claim(t, id("Silver Wave"))).toEqual({ claimed: false, reason: "tidyUpFirst" });
+    });
+
+    test("its source follows Group Parallels: re-parented, it waits on the new source", async () => {
+      const t = convexTest(schema, modules);
+      const { w, id } = await started(t);
+      await markBuilt(t, id("Base"));
+      await addCard(t, w, w.base);
+      await addCard(t, w, w.zeds);
+      // Gold moves from Aces to Zeds; Zeds' job is not built.
+      await t.run(async (ctx) => {
+        await ctx.db.patch(w.gold, { parentId: w.zeds });
+        await ctx.db.patch(w.aces, { children: [] });
+        await ctx.db.patch(w.zeds, { children: [w.gold] });
+      });
+      expect(await claim(t, id("Gold"))).toEqual({ claimed: false, reason: "waitingOnSource" });
+      await markBuilt(t, id("Zeds"));
+      expect(await claim(t, id("Gold"))).toMatchObject({ claimed: true });
+    });
+  });
+});
+
+describe("renew", () => {
+  async function held(t: T) {
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    const row = byName(await jobsOf(t, w.set), "Base");
+    const res = await asAdmin(t).mutation(api.setUp.claim, { jobId: row.jobId });
+    if (!res.claimed) throw new Error("not claimed");
+    return { w, jobId: row.jobId, attempt: res.attempt };
+  }
+  const renew = (t: T, jobId: Id<"setUpJobs">, attempt: number) =>
+    asAdmin(t).mutation(api.setUp.renew, { jobId, attempt });
+  const read = (t: T, jobId: Id<"setUpJobs">) => t.run(async (ctx) => ctx.db.get(jobId));
+
+  test("the holder's renew pushes the lease a full lease from now", async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, attempt } = await held(t);
+    await t.run(async (ctx) => ctx.db.patch(jobId, { leaseExpiresAt: Date.now() + 1_000 }));
+    expect(await renew(t, jobId, attempt)).toEqual({ ok: true });
+    const job = await read(t, jobId);
+    expect(job?.status).toBe("building");
+    expect(job?.attempts).toBe(attempt);
+    expect(job!.leaseExpiresAt!).toBeGreaterThan(Date.now() + LEASE_MS - 60_000);
+  });
+
+  test("a renew from an older claim is stale and leaves the lease alone", async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, attempt } = await held(t);
+    await t.run(async (ctx) => ctx.db.patch(jobId, { leaseExpiresAt: Date.now() - 1 }));
+    const second = await asAdmin(t).mutation(api.setUp.claim, { jobId });
+    expect(second).toMatchObject({ claimed: true, attempt: attempt + 1 });
+    const before = (await read(t, jobId))?.leaseExpiresAt;
+    expect(await renew(t, jobId, attempt)).toEqual({ ok: false, reason: "stale" });
+    expect((await read(t, jobId))?.leaseExpiresAt).toBe(before);
+  });
+
+  test("a job that is not building is not renewed (built, queued, parked)", async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, attempt } = await held(t);
+    await asAdmin(t).mutation(api.setUp.report, { jobId, attempt, outcome: { kind: "built" } });
+    expect(await renew(t, jobId, attempt)).toEqual({ ok: false, reason: "notBuilding" });
+    expect((await read(t, jobId))?.leaseExpiresAt).toBeUndefined();
+
+    await t.run(async (ctx) => ctx.db.patch(jobId, { status: "queued" }));
+    expect(await renew(t, jobId, attempt)).toEqual({ ok: false, reason: "notBuilding" });
+    await t.run(async (ctx) => ctx.db.patch(jobId, { status: "parked" }));
+    expect(await renew(t, jobId, attempt)).toEqual({ ok: false, reason: "notBuilding" });
+  });
+
+  test("after the lease ran out: renewed while nobody re-claimed it, stale once someone did", async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, attempt } = await held(t);
+    await t.run(async (ctx) => ctx.db.patch(jobId, { leaseExpiresAt: Date.now() - 1 }));
+    expect(await renew(t, jobId, attempt)).toEqual({ ok: true });
+    expect((await read(t, jobId))!.leaseExpiresAt!).toBeGreaterThan(Date.now() + LEASE_MS - 60_000);
+
+    await t.run(async (ctx) => ctx.db.patch(jobId, { leaseExpiresAt: Date.now() - 1 }));
+    await asAdmin(t).mutation(api.setUp.claim, { jobId });
+    expect(await renew(t, jobId, attempt)).toEqual({ ok: false, reason: "stale" });
+  });
+
+  test("a job that is gone answers gone", async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, attempt } = await held(t);
+    await t.run(async (ctx) => ctx.db.delete(jobId));
+    expect(await renew(t, jobId, attempt)).toEqual({ ok: false, reason: "gone" });
+  });
+});
+
+describe("report", () => {
+  async function claimed(t: T, name = "Base") {
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    const row = byName(await jobsOf(t, w.set), name);
+    const res = await asAdmin(t).mutation(api.setUp.claim, { jobId: row.jobId });
+    if (!res.claimed) throw new Error("not claimed");
+    return { w, jobId: row.jobId, attempt: res.attempt };
+  }
+  const report = (
+    t: T,
+    jobId: Id<"setUpJobs">,
+    outcome: FunctionArgs<typeof api.setUp.report>["outcome"],
+    attempt?: number,
+  ) => asAdmin(t).mutation(api.setUp.report, { jobId, ...(attempt ? { attempt } : {}), outcome });
+  const statusOf = async (t: T, jobId: Id<"setUpJobs">) =>
+    t.run(async (ctx) => ctx.db.get(jobId));
+
+  test("built: the job is built and its lease cleared", async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, attempt } = await claimed(t);
+    expect(await report(t, jobId, { kind: "built" }, attempt)).toEqual({ ok: true });
+    const job = await statusOf(t, jobId);
+    expect(job?.status).toBe("built");
+    expect(job?.leaseExpiresAt).toBeUndefined();
+  });
+
+  test("parked: keeps the batch and the sources for Match Cards", async () => {
+    const t = convexTest(schema, modules);
+    const { w, jobId, attempt } = await claimed(t);
+    await stageBatch(t, w.base, "batch-9");
+    await report(t, jobId, { kind: "parked", batchId: "batch-9", sources: ["bsc", "checklist"] }, attempt);
+    const row = byName(await jobsOf(t, w.set), "Base");
+    expect(row).toMatchObject({
+      status: "parked",
+      candidateBatchId: "batch-9",
+      sources: ["bsc", "checklist"],
+    });
+  });
+
+  test("a parked job reports again: built after Match Cards, or parked on a fresh batch", async () => {
+    const t = convexTest(schema, modules);
+    const { w, jobId, attempt } = await claimed(t);
+    await stageBatch(t, w.base, "b1");
+    await report(t, jobId, { kind: "parked", batchId: "b1", sources: ["bsc"] }, attempt);
+    await stageBatch(t, w.base, "b2"); // a fresh fetch clears the leaf's earlier batch
+    expect(await report(t, jobId, { kind: "parked", batchId: "b2", sources: ["bsc"] })).toEqual({ ok: true });
+    expect((await statusOf(t, jobId))?.candidateBatchId).toBe("b2");
+    expect(await report(t, jobId, { kind: "built" })).toEqual({ ok: true });
+    const job = await statusOf(t, jobId);
+    expect(job?.status).toBe("built");
+    expect(job?.candidateBatchId).toBeUndefined();
+    expect(job?.sources).toBeUndefined();
+  });
+
+  test("a parked job is never held", async () => {
+    const t = convexTest(schema, modules);
+    const { w, jobId, attempt } = await claimed(t);
+    await stageBatch(t, w.base, "b1");
+    await report(t, jobId, { kind: "parked", batchId: "b1", sources: ["bsc"] }, attempt);
+    expect(await report(t, jobId, { kind: "held" })).toEqual({ ok: false, reason: "notBuilding" });
+  });
+
+  test("held: back to queued, claimable again", async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, attempt } = await claimed(t);
+    await report(t, jobId, { kind: "held" }, attempt);
+    expect((await statusOf(t, jobId))?.status).toBe("queued");
+    expect(await asAdmin(t).mutation(api.setUp.claim, { jobId })).toMatchObject({ claimed: true, attempt: 2 });
+  });
+
+  test("failed: keeps the sentence, cut at 300 characters", async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, attempt } = await claimed(t);
+    await report(t, jobId, { kind: "failed", failure: "x".repeat(500) }, attempt);
+    const job = await statusOf(t, jobId);
+    expect(job?.status).toBe("failed");
+    expect(job?.failure).toHaveLength(300);
+  });
+
+  test("a job that is not building (queued, built, failed) refuses a report", async () => {
+    const t = convexTest(schema, modules);
+    const { jobId, attempt } = await claimed(t);
+    await report(t, jobId, { kind: "built" }, attempt);
+    expect(await report(t, jobId, { kind: "built" })).toEqual({ ok: false, reason: "notBuilding" });
+  });
+
+  test("a deleted job answers gone", async () => {
+    const t = convexTest(schema, modules);
+    const { jobId } = await claimed(t);
+    await t.run(async (ctx) => ctx.db.delete(jobId));
+    expect(await report(t, jobId, { kind: "built" })).toEqual({ ok: false, reason: "gone" });
+  });
+
+  describe("purge on the last built job", () => {
+    test("the cache purge is scheduled only when no job is queued, building, parked or failed", async () => {
+      const t = convexTest(schema, modules);
+      const w = await seedWorld(t);
+      await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+      const rows = await jobsOf(t, w.set);
+      const purges = async () => (await scheduled(t)).filter((j) => j.name === "marketplaceFetchCache:purgeSet");
+
+      // Every job but one built.
+      for (const row of rows.slice(1)) await markBuilt(t, row.jobId);
+      const last = rows[0];
+      const claim = await asAdmin(t).mutation(api.setUp.claim, { jobId: last.jobId });
+      expect(claim).toMatchObject({ claimed: true });
+      // A failed neighbour keeps the run open: no purge.
+      await t.run(async (ctx) => {
+        const other = rows[1];
+        await ctx.db.patch(other.jobId, { status: "failed", failure: "no" });
+      });
+      await report(t, last.jobId, { kind: "built" });
+      expect(await purges()).toEqual([]);
+
+      await t.run(async (ctx) => ctx.db.patch(rows[1].jobId, { status: "queued" }));
+      const second = await asAdmin(t).mutation(api.setUp.claim, { jobId: rows[1].jobId });
+      expect(second).toMatchObject({ claimed: true });
+      await report(t, rows[1].jobId, { kind: "built" });
+      expect(await purges()).toEqual([{ name: "marketplaceFetchCache:purgeSet", args: [{ setId: w.set, cacheOnly: true }] }]);
+    });
+  });
+});
+
+describe("retry", () => {
+  test("a failed job goes back to queued with its failure cleared", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    const row = byName(await jobsOf(t, w.set), "Base");
+    const c = await asAdmin(t).mutation(api.setUp.claim, { jobId: row.jobId });
+    if (!c.claimed) throw new Error("not claimed");
+    await asAdmin(t).mutation(api.setUp.report, {
+      jobId: row.jobId,
+      attempt: c.attempt,
+      outcome: { kind: "failed", failure: "BSC would not answer." },
+    });
+    expect(byName(await jobsOf(t, w.set), "Base")).toMatchObject({
+      status: "failed",
+      failure: "BSC would not answer.",
+    });
+    expect(await asAdmin(t).mutation(api.setUp.retry, { jobId: row.jobId })).toEqual({ ok: true });
+    const after = byName(await jobsOf(t, w.set), "Base");
+    expect(after.status).toBe("queued");
+    expect(after.failure).toBeUndefined();
+  });
+
+  test("only a failed job retries", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    const row = byName(await jobsOf(t, w.set), "Base");
+    expect(await asAdmin(t).mutation(api.setUp.retry, { jobId: row.jobId })).toEqual({
+      ok: false,
+      reason: "notFailed",
+    });
+  });
+});
+
+describe("skip", () => {
+  async function started(t: T) {
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    return w;
+  }
+  const failJob = (t: T, jobId: Id<"setUpJobs">) =>
+    t.run(async (ctx) => ctx.db.patch(jobId, { status: "failed", failure: "BSC would not answer.", attempts: 1 }));
+  const statusesOf = async (t: T, setId: SO) =>
+    Object.fromEntries((await jobsOf(t, setId)).map((row) => [row.name, row.status]));
+
+  test("a failed insert is skipped with its parallels; the leaf and the others are untouched", async () => {
+    const t = convexTest(schema, modules);
+    const w = await started(t);
+    const aces = byName(await jobsOf(t, w.set), "Aces");
+    await failJob(t, aces.jobId);
+    expect(await asAdmin(t).mutation(api.setUp.skip, { jobId: aces.jobId })).toEqual({ ok: true });
+    expect(await statusesOf(t, w.set)).toEqual({
+      Base: "queued",
+      Aces: "skipped",
+      Zeds: "queued",
+      Gold: "skipped",
+      "Silver Wave": "queued",
+      "Bronze Wave": "queued",
+    });
+    expect(byName(await jobsOf(t, w.set), "Aces").failure).toBeUndefined();
+    // Not built, not deleted: the leaf rows are as they were.
+    expect(await t.run(async (ctx) => (await ctx.db.get(w.aces))?.value)).toBe("Aces");
+    expect(await t.run(async (ctx) => (await ctx.db.get(w.gold))?.value)).toBe("Gold");
+  });
+
+  test("the Base skipped takes the base parallels with it, not an insert's parallels", async () => {
+    const t = convexTest(schema, modules);
+    const w = await started(t);
+    const base = byName(await jobsOf(t, w.set), "Base");
+    await failJob(t, base.jobId);
+    await asAdmin(t).mutation(api.setUp.skip, { jobId: base.jobId });
+    expect(await statusesOf(t, w.set)).toEqual({
+      Base: "skipped",
+      Aces: "queued",
+      Zeds: "queued",
+      Gold: "queued",
+      "Silver Wave": "skipped",
+      "Bronze Wave": "skipped",
+    });
+  });
+
+  test("a dependent that is failed is skipped too; a built one stays built", async () => {
+    const t = convexTest(schema, modules);
+    const w = await started(t);
+    const rows = await jobsOf(t, w.set);
+    await failJob(t, byName(rows, "Aces").jobId);
+    await failJob(t, byName(rows, "Gold").jobId);
+    await asAdmin(t).mutation(api.setUp.skip, { jobId: byName(rows, "Aces").jobId });
+    expect((await statusesOf(t, w.set)).Gold).toBe("skipped");
+
+    const t2 = convexTest(schema, modules);
+    const w2 = await started(t2);
+    const rows2 = await jobsOf(t2, w2.set);
+    await markBuilt(t2, byName(rows2, "Gold").jobId);
+    await failJob(t2, byName(rows2, "Aces").jobId);
+    await asAdmin(t2).mutation(api.setUp.skip, { jobId: byName(rows2, "Aces").jobId });
+    expect((await statusesOf(t2, w2.set)).Gold).toBe("built");
+  });
+
+  test("only a failed job can be skipped", async () => {
+    const t = convexTest(schema, modules);
+    const w = await started(t);
+    const rows = await jobsOf(t, w.set);
+    const base = byName(rows, "Base");
+    expect(await asAdmin(t).mutation(api.setUp.skip, { jobId: base.jobId })).toEqual({
+      ok: false,
+      reason: "notFailed",
+    });
+    await markBuilt(t, base.jobId);
+    expect(await asAdmin(t).mutation(api.setUp.skip, { jobId: base.jobId })).toEqual({
+      ok: false,
+      reason: "notFailed",
+    });
+    expect((await statusesOf(t, w.set)).Base).toBe("built");
+    await t.run(async (ctx) => ctx.db.delete(base.jobId));
+    expect(await asAdmin(t).mutation(api.setUp.skip, { jobId: base.jobId })).toEqual({
+      ok: false,
+      reason: "gone",
+    });
+  });
+
+  test("a skipped job is never claimed, retried or skipped again", async () => {
+    const t = convexTest(schema, modules);
+    const w = await started(t);
+    const aces = byName(await jobsOf(t, w.set), "Aces");
+    await failJob(t, aces.jobId);
+    await asAdmin(t).mutation(api.setUp.skip, { jobId: aces.jobId });
+    expect(await asAdmin(t).mutation(api.setUp.claim, { jobId: aces.jobId })).toEqual({
+      claimed: false,
+      reason: "notQueued",
+    });
+    expect(await asAdmin(t).mutation(api.setUp.retry, { jobId: aces.jobId })).toEqual({
+      ok: false,
+      reason: "notFailed",
+    });
+    expect(await asAdmin(t).mutation(api.setUp.skip, { jobId: aces.jobId })).toEqual({
+      ok: false,
+      reason: "notFailed",
+    });
+    const gold = byName(await jobsOf(t, w.set), "Gold");
+    expect(await asAdmin(t).mutation(api.setUp.claim, { jobId: gold.jobId })).toEqual({
+      claimed: false,
+      reason: "notQueued",
+    });
+  });
+
+  test("skipping the last open job finishes the run: the cache purge is scheduled", async () => {
+    const t = convexTest(schema, modules);
+    const w = await started(t);
+    const rows = await jobsOf(t, w.set);
+    for (const row of rows) if (row.name !== "Aces") await markBuilt(t, row.jobId);
+    await markBuilt(t, byName(rows, "Gold").jobId);
+    const aces = byName(rows, "Aces");
+    await failJob(t, aces.jobId);
+    const purges = async () => (await scheduled(t)).filter((j) => j.name === "marketplaceFetchCache:purgeSet");
+    expect(await purges()).toEqual([]);
+    await asAdmin(t).mutation(api.setUp.skip, { jobId: aces.jobId });
+    expect(await purges()).toEqual([{ name: "marketplaceFetchCache:purgeSet", args: [{ setId: w.set, cacheOnly: true }] }]);
+  });
+});
+
+describe("the stale-candidate sweep skips a parked job's batch", () => {
+  const OLD = () => Date.now() - 2 * 60 * 60 * 1000;
+  async function stage(t: T, selectorOptionId: SO, batchId: string, count: number) {
+    await t.mutation(internal.checklistCandidates.startCandidateBatch, {
+      selectorOptionId,
+      batchId,
+      userId: ADMIN.subject,
+      candidates: Array.from({ length: count }, (_, i) => ({
+        cardNumber: String(i + 1),
+        cardName: `Card ${i + 1}`,
+        platformData: { bsc: { ref: `${batchId}-${i}` } },
+        bucket: "matched" as const,
+      })),
+      readyImmediately: true,
+    });
+    await t.run(async (ctx) => {
+      for (const row of await ctx.db.query("checklistCandidates").collect()) {
+        if (row.batchId === batchId) await ctx.db.patch(row._id, { lastUpdated: OLD() });
+      }
+    });
+  }
+  const remaining = (t: T) =>
+    t.run(async (ctx) => {
+      const rows = await ctx.db.query("checklistCandidates").collect();
+      const out: Record<string, number> = {};
+      for (const r of rows) out[r.batchId] = (out[r.batchId] ?? 0) + 1;
+      return out;
+    });
+
+  test("an old parked batch stays whole; an old batch nobody holds is reaped", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    const base = byName(await jobsOf(t, w.set), "Base");
+    const c = await asAdmin(t).mutation(api.setUp.claim, { jobId: base.jobId });
+    if (!c.claimed) throw new Error("not claimed");
+    await stage(t, w.base, "b-parked", 4);
+    await asAdmin(t).mutation(api.setUp.report, {
+      jobId: base.jobId,
+      attempt: c.attempt,
+      outcome: { kind: "parked", batchId: "b-parked", sources: ["bsc", "checklist"] },
+    });
+    await stage(t, w.aces, "b-abandoned", 3);
+    await stage(t, w.zeds, "b-zzz-abandoned", 2);
+
+    const res = await t.mutation(internal.checklistCandidates.sweepStaleCandidates, {});
+    expect(res).toEqual({ deleted: 5, hasMore: false });
+    expect(await remaining(t)).toEqual({ "b-parked": 4 });
+  });
+
+  test("a batch that stops being parked is swept on the next run", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    const base = byName(await jobsOf(t, w.set), "Base");
+    const c = await asAdmin(t).mutation(api.setUp.claim, { jobId: base.jobId });
+    if (!c.claimed) throw new Error("not claimed");
+    await stage(t, w.base, "b-parked", 2);
+    await asAdmin(t).mutation(api.setUp.report, {
+      jobId: base.jobId,
+      attempt: c.attempt,
+      outcome: { kind: "parked", batchId: "b-parked", sources: ["bsc"] },
+    });
+    await t.mutation(internal.checklistCandidates.sweepStaleCandidates, {});
+    expect(await remaining(t)).toEqual({ "b-parked": 2 });
+
+    await asAdmin(t).mutation(api.setUp.report, { jobId: base.jobId, outcome: { kind: "built" } });
+    await t.mutation(internal.checklistCandidates.sweepStaleCandidates, {});
+    expect(await remaining(t)).toEqual({});
+  });
+});
+
+describe("a deleted row takes its Set Up state with it", () => {
+  test("a leaf's job goes; the run stays while others are open", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    await asAdmin(t).mutation(api.selectorOptions.deleteSelectorOption, { id: w.zeds });
+    const names = (await jobsOf(t, w.set)).map((r) => r.name);
+    expect(names).not.toContain("Zeds");
+    expect(names).toHaveLength(5);
+    expect((await scheduled(t)).filter((j) => j.name === "marketplaceFetchCache:purgeSet")).toEqual([]);
+  });
+
+  test("deleting the last open leaf purges the cache, as the last built job does", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    for (const row of await jobsOf(t, w.set)) {
+      if (row.name !== "Zeds") await markBuilt(t, row.jobId);
+    }
+    await asAdmin(t).mutation(api.selectorOptions.deleteSelectorOption, { id: w.zeds });
+    expect((await scheduled(t)).filter((j) => j.name === "marketplaceFetchCache:purgeSet")).toEqual([
+      { name: "marketplaceFetchCache:purgeSet", args: [{ setId: w.set, cacheOnly: true }] },
+    ]);
+  });
+
+  test("a set row's run and jobs go, its idle check is cancelled, and everything is purged", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const { runId } = await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    const run = await t.run(async (ctx) => ctx.db.get(runId));
+    await t.run(async (ctx) => {
+      const set = (await ctx.db.get(w.set))!;
+      await sweepSetUpStateForDeletedRow(ctx, set, 500);
+    });
+    expect(await t.run(async (ctx) => ctx.db.get(runId))).toBeNull();
+    expect(await t.run(async (ctx) => (await ctx.db.query("setUpJobs").collect()).length)).toBe(0);
+    const idle = await t.run(async (ctx) => ctx.db.system.get(run!.purgeCheckId!));
+    expect(idle?.state.kind).toBe("canceled");
+    expect((await scheduled(t)).filter((j) => j.name === "marketplaceFetchCache:purgeSet")).toEqual([
+      { name: "marketplaceFetchCache:purgeSet", args: [{ setId: w.set }] },
+    ]);
+  });
+
+  test("past the cap the run stays, so the purge can finish the jobs", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const { runId } = await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    await t.run(async (ctx) => {
+      const set = (await ctx.db.get(w.set))!;
+      await sweepSetUpStateForDeletedRow(ctx, set, 2);
+    });
+    expect(await t.run(async (ctx) => ctx.db.get(runId))).not.toBeNull();
+    expect(await t.run(async (ctx) => (await ctx.db.query("setUpJobs").collect()).length)).toBe(4);
+  });
+});
+
+describe("every public function is admin-only", () => {
+  test("a signed-out caller and a member are refused, and nothing is written", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const { runId } = await asAdmin(t).mutation(api.setUp.go, { setId: w.set });
+    void runId;
+    const jobId = byName(await jobsOf(t, w.set), "Base").jobId;
+    const before = await t.run(async (ctx) => (await ctx.db.query("setUpJobs").collect()).map((j) => [j._id, j.status]));
+
+    const calls: Array<(c: T) => Promise<unknown>> = [
+      (c) => c.query(api.setUp.eligibility, { setId: w.set }),
+      (c) => c.query(api.setUp.jobs, { setId: w.set }),
+      (c) => c.mutation(api.setUp.go, { setId: w.set }),
+      (c) => c.mutation(api.setUp.claim, { jobId }),
+      (c) => c.mutation(api.setUp.renew, { jobId, attempt: 1 }),
+      (c) => c.mutation(api.setUp.report, { jobId, outcome: { kind: "built" } }),
+      (c) => c.mutation(api.setUp.retry, { jobId }),
+      (c) => c.mutation(api.setUp.skip, { jobId }),
+    ];
+    for (const call of calls) {
+      await expect(call(t)).rejects.toThrow(/not authenticated/i);
+      await expect(call(t.withIdentity(MEMBER) as T)).rejects.toThrow(/admin access required/i);
+    }
+    expect(await t.run(async (ctx) => (await ctx.db.query("setUpJobs").collect()).map((j) => [j._id, j.status]))).toEqual(before);
+  });
+});

@@ -24,6 +24,8 @@ import type { ParallelBuildRunner } from "./ParallelBuildPanel";
 
 vi.mock("../../convex/_generated/api", () => ({
   api: {
+    // NEO-681: the leaf settles its waiting names on first read (`useSettleLeafOnRead`).
+    tidySettleTeamNames: { settleTeamNames: "tidySettleTeamNames.settleTeamNames" },
     careerCoverage: { careerGaps: "careerCoverage.careerGaps" },
     selectorOptions: {
       getCardChecklist: "getCardChecklist",

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { createPortal } from "react-dom";
-import { Theme } from "@radix-ui/themes";
+import DialogFrame, { trapTab } from "../modules/DialogFrame";
 import NeonButton from "../modules/NeonButton";
 import { Checkbox } from "../primitives/Checkbox";
 import { ConfirmDialog } from "../modules/confirm-dialog";
@@ -576,15 +575,14 @@ export default function SyncReviewModal({
   const allOrphansSelected =
     orphans.length > 0 && selectedDeleteIds.length === selectableOrphanCount;
 
-  return createPortal(
-    <Theme>
-      <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="sync-review-heading"
-        ref={dialogRef}
-        onKeyDown={(e) => {
+  return (
+    <DialogFrame
+      labelledBy="sync-review-heading"
+      scrimClassName="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
+      panelClassName="bg-raised-deep border border-rule-strong shadow-offset rounded-lg w-full max-w-4xl max-h-[92vh] flex flex-col"
+      scrimRef={dialogRef}
+      scrimProps={{
+        onKeyDown: (e) => {
           if (e.key === "Escape") {
             // The nested delete confirm owns its own Escape; it stops
             // propagation, so reaching here means it is not open.
@@ -599,26 +597,159 @@ export default function SyncReviewModal({
             requestSkip();
             return;
           }
-          if (e.key !== "Tab") return;
           // Keep Tab inside the dialog — aria-modal="true" promises this.
-          const root = dialogRef.current;
-          if (!root) return;
-          const focusable = root.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), input:not([disabled]), [href], select, textarea, [tabindex]:not([tabindex="-1"])',
-          );
-          if (focusable.length === 0) return;
-          const first = focusable[0];
-          const last = focusable[focusable.length - 1];
-          if (e.shiftKey && document.activeElement === first) {
-            e.preventDefault();
-            last.focus();
-          } else if (!e.shiftKey && document.activeElement === last) {
-            e.preventDefault();
-            first.focus();
-          }
-        }}
-      >
-        <div className="bg-raised-deep border border-rule-strong shadow-offset rounded-lg w-full max-w-4xl max-h-[92vh] flex flex-col">
+          trapTab(e, dialogRef.current);
+        },
+      }}
+      afterPanel={
+        /* One confirm, for deletions only. Not a type-to-confirm: that is
+            proportionate to deleting a whole set, not to a handful of cards an
+            operator has just individually ticked. */
+        confirmingDeletes && (
+          <div
+            ref={confirmDialogRef}
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-scrim p-4"
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="sync-delete-confirm-heading"
+            aria-describedby="sync-delete-confirm-body"
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                // Escape here backs out of the confirm ONLY. It must not also
+                // skip the review behind it — one keypress that dismisses two
+                // dialogs is how an operator loses work they had just
+                // finished.
+                e.stopPropagation();
+                setConfirmingDeletes(false);
+                // a11y: Apply & Continue is still mounted (only the confirm's
+                // own DOM unmounts), so it is safe to focus synchronously —
+                // no rAF/remount race to wait out. See applyBtnRef's comment.
+                applyBtnRef.current?.focus();
+                return;
+              }
+              if (e.key !== "Tab") return;
+              // a11y: this alertdialog is a DOM descendant of the outer
+              // review dialog's own `dialogRef`, so without stopping
+              // propagation AND trapping Tab locally here, an unhandled Tab
+              // bubbles up to the outer dialog's onKeyDown, which computes
+              // its focusable set from the WHOLE subtree — including the
+              // review dialog's own checkboxes and buttons sitting behind
+              // this overlay. Concretely: Shift+Tab from this dialog's own
+              // first focusable (Cancel) would not match the outer handler's
+              // "first" element (the review dialog's own first checkbox), so
+              // the outer handler no-ops and native Tab order takes over,
+              // walking focus straight into content that is supposed to be
+              // inert while this confirm is open. Trapping — and stopping
+              // propagation — here keeps Tab entirely inside whichever
+              // dialog is actually on top, matching what `aria-modal="true"`
+              // promises.
+              e.stopPropagation();
+              const root = confirmDialogRef.current;
+              if (!root) return;
+              const focusable = root.querySelectorAll<HTMLElement>(
+                'button:not([disabled]), input:not([disabled]), [href], select, textarea, [tabindex]:not([tabindex="-1"])',
+              );
+              if (focusable.length === 0) return;
+              const first = focusable[0];
+              const last = focusable[focusable.length - 1];
+              if (e.shiftKey && document.activeElement === first) {
+                e.preventDefault();
+                last.focus();
+              } else if (!e.shiftKey && document.activeElement === last) {
+                e.preventDefault();
+                first.focus();
+              }
+            }}
+          >
+            <div className="bg-raised-deep border border-rule-strong shadow-offset rounded-lg w-full max-w-md p-4">
+              <h3
+                id="sync-delete-confirm-heading"
+                className="text-base font-semibold text-ink"
+              >
+                Delete {selectedDeleteIds.length.toLocaleString()} card
+                {selectedDeleteIds.length === 1 ? "" : "s"}?
+              </h3>
+              <p
+                id="sync-delete-confirm-body"
+                className="text-xs text-ink-3 mt-2"
+              >
+                These rows and their cross-listings are removed from NeonBinder.
+                Anything that varies them is re-parented rather than deleted.
+                This cannot be undone.
+                {/* NEO-294 — a capped selection says what it is leaving
+                    behind, at the last moment it matters.
+                    Gated on the cap ACTUALLY BITING, not on the list merely
+                    being long. `orphansOverCap` alone is a fact about the
+                    LIST: a dealer who scans 1,247 delisted rows and
+                    deliberately ticks three of them — the normal case — was
+                    told "1,244 of the 1,247 … stay for now — run the sync
+                    again to clear them", which instructs him to delete 1,244
+                    cards he had just chosen to keep. The sentence is only
+                    true when the ceiling, not the operator, decided what was
+                    left out. */}
+                {orphansOverCap && deleteListFull && (
+                  <>
+                    {" "}
+                    {(orphans.length - selectedDeleteIds.length).toLocaleString()}{" "}
+                    of the {orphans.length.toLocaleString()} cards in this list
+                    are staying — one pass can only take{" "}
+                    {maxDeleteSelection.toLocaleString()}. Run Sync Sets again
+                    to clear the rest.
+                  </>
+                )}
+              </p>
+              <div className="flex justify-end gap-2 mt-4">
+                <NeonButton
+                  ref={confirmCancelRef}
+                  variant="secondary"
+                  size="2"
+                  onClick={() => {
+                    setConfirmingDeletes(false);
+                    // a11y: see applyBtnRef's comment above — this button is
+                    // about to unmount while focused, and the review dialog
+                    // stays open, so without this the browser drops focus to
+                    // <body> the instant it disappears.
+                    applyBtnRef.current?.focus();
+                  }}
+                  aria-label="Cancel deleting cards"
+                >
+                  Cancel
+                </NeonButton>
+                <NeonButton
+                  variant="negative"
+                  size="2"
+                  onClick={submit}
+                  aria-label={`Confirm deleting ${selectedDeleteIds.length.toLocaleString()} cards`}
+                >
+                  Delete
+                </NeonButton>
+              </div>
+            </div>
+          </div>
+        )
+      }
+      beside={
+        /* NEO-220 — a SIBLING of the review dialog, so its Escape and its
+          backdrop click are its own. Unlike the delete confirm above (which is
+          a descendant and has to stop propagation to stay that way), this one
+          needs no such arrangement. */
+        skipConfirmOpen && (
+        <ConfirmDialog
+          title={`${plural(unappliedSelections, "selection")} not applied — skip anyway?`}
+          description="Skip applies none of your ticked changes and deletes nothing. The cards you paired still save."
+          confirmLabel="Skip anyway"
+          // Nothing is written on this path, so there is no in-flight window.
+          busyLabel="Skip anyway"
+          busy={false}
+          onConfirm={() => {
+            setSkipConfirmOpen(false);
+            onSkip();
+          }}
+          onCancel={() => setSkipConfirmOpen(false)}
+        />
+      )
+      }
+    >
           <header className="p-4 border-b border-rule-strong">
             <h2
               id="sync-review-heading"
@@ -1116,154 +1247,6 @@ export default function SyncReviewModal({
               </NeonButton>
             </div>
           </footer>
-        </div>
-
-        {/* One confirm, for deletions only. Not a type-to-confirm: that is
-            proportionate to deleting a whole set, not to a handful of cards an
-            operator has just individually ticked. */}
-        {confirmingDeletes && (
-          <div
-            ref={confirmDialogRef}
-            className="fixed inset-0 z-[60] flex items-center justify-center bg-scrim p-4"
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="sync-delete-confirm-heading"
-            aria-describedby="sync-delete-confirm-body"
-            onKeyDown={(e) => {
-              if (e.key === "Escape") {
-                // Escape here backs out of the confirm ONLY. It must not also
-                // skip the review behind it — one keypress that dismisses two
-                // dialogs is how an operator loses work they had just
-                // finished.
-                e.stopPropagation();
-                setConfirmingDeletes(false);
-                // a11y: Apply & Continue is still mounted (only the confirm's
-                // own DOM unmounts), so it is safe to focus synchronously —
-                // no rAF/remount race to wait out. See applyBtnRef's comment.
-                applyBtnRef.current?.focus();
-                return;
-              }
-              if (e.key !== "Tab") return;
-              // a11y: this alertdialog is a DOM descendant of the outer
-              // review dialog's own `dialogRef`, so without stopping
-              // propagation AND trapping Tab locally here, an unhandled Tab
-              // bubbles up to the outer dialog's onKeyDown, which computes
-              // its focusable set from the WHOLE subtree — including the
-              // review dialog's own checkboxes and buttons sitting behind
-              // this overlay. Concretely: Shift+Tab from this dialog's own
-              // first focusable (Cancel) would not match the outer handler's
-              // "first" element (the review dialog's own first checkbox), so
-              // the outer handler no-ops and native Tab order takes over,
-              // walking focus straight into content that is supposed to be
-              // inert while this confirm is open. Trapping — and stopping
-              // propagation — here keeps Tab entirely inside whichever
-              // dialog is actually on top, matching what `aria-modal="true"`
-              // promises.
-              e.stopPropagation();
-              const root = confirmDialogRef.current;
-              if (!root) return;
-              const focusable = root.querySelectorAll<HTMLElement>(
-                'button:not([disabled]), input:not([disabled]), [href], select, textarea, [tabindex]:not([tabindex="-1"])',
-              );
-              if (focusable.length === 0) return;
-              const first = focusable[0];
-              const last = focusable[focusable.length - 1];
-              if (e.shiftKey && document.activeElement === first) {
-                e.preventDefault();
-                last.focus();
-              } else if (!e.shiftKey && document.activeElement === last) {
-                e.preventDefault();
-                first.focus();
-              }
-            }}
-          >
-            <div className="bg-raised-deep border border-rule-strong shadow-offset rounded-lg w-full max-w-md p-4">
-              <h3
-                id="sync-delete-confirm-heading"
-                className="text-base font-semibold text-ink"
-              >
-                Delete {selectedDeleteIds.length.toLocaleString()} card
-                {selectedDeleteIds.length === 1 ? "" : "s"}?
-              </h3>
-              <p
-                id="sync-delete-confirm-body"
-                className="text-xs text-ink-3 mt-2"
-              >
-                These rows and their cross-listings are removed from NeonBinder.
-                Anything that varies them is re-parented rather than deleted.
-                This cannot be undone.
-                {/* NEO-294 — a capped selection says what it is leaving
-                    behind, at the last moment it matters.
-                    Gated on the cap ACTUALLY BITING, not on the list merely
-                    being long. `orphansOverCap` alone is a fact about the
-                    LIST: a dealer who scans 1,247 delisted rows and
-                    deliberately ticks three of them — the normal case — was
-                    told "1,244 of the 1,247 … stay for now — run the sync
-                    again to clear them", which instructs him to delete 1,244
-                    cards he had just chosen to keep. The sentence is only
-                    true when the ceiling, not the operator, decided what was
-                    left out. */}
-                {orphansOverCap && deleteListFull && (
-                  <>
-                    {" "}
-                    {(orphans.length - selectedDeleteIds.length).toLocaleString()}{" "}
-                    of the {orphans.length.toLocaleString()} cards in this list
-                    are staying — one pass can only take{" "}
-                    {maxDeleteSelection.toLocaleString()}. Run Sync Sets again
-                    to clear the rest.
-                  </>
-                )}
-              </p>
-              <div className="flex justify-end gap-2 mt-4">
-                <NeonButton
-                  ref={confirmCancelRef}
-                  variant="secondary"
-                  size="2"
-                  onClick={() => {
-                    setConfirmingDeletes(false);
-                    // a11y: see applyBtnRef's comment above — this button is
-                    // about to unmount while focused, and the review dialog
-                    // stays open, so without this the browser drops focus to
-                    // <body> the instant it disappears.
-                    applyBtnRef.current?.focus();
-                  }}
-                  aria-label="Cancel deleting cards"
-                >
-                  Cancel
-                </NeonButton>
-                <NeonButton
-                  variant="negative"
-                  size="2"
-                  onClick={submit}
-                  aria-label={`Confirm deleting ${selectedDeleteIds.length.toLocaleString()} cards`}
-                >
-                  Delete
-                </NeonButton>
-              </div>
-            </div>
-          </div>
-        )}
-      </div>
-      {/* NEO-220 — a SIBLING of the review dialog, so its Escape and its
-          backdrop click are its own. Unlike the delete confirm above (which is
-          a descendant and has to stop propagation to stay that way), this one
-          needs no such arrangement. */}
-      {skipConfirmOpen && (
-        <ConfirmDialog
-          title={`${plural(unappliedSelections, "selection")} not applied — skip anyway?`}
-          description="Skip applies none of your ticked changes and deletes nothing. The cards you paired still save."
-          confirmLabel="Skip anyway"
-          // Nothing is written on this path, so there is no in-flight window.
-          busyLabel="Skip anyway"
-          busy={false}
-          onConfirm={() => {
-            setSkipConfirmOpen(false);
-            onSkip();
-          }}
-          onCancel={() => setSkipConfirmOpen(false)}
-        />
-      )}
-    </Theme>,
-    document.body,
+    </DialogFrame>
   );
 }

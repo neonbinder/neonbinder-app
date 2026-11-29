@@ -7,13 +7,14 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement, useEffect, useRef, useState } from "react";
-import { MemoryRouter, useLocation, useSearchParams } from "react-router";
+import { MemoryRouter, Router, parsePath, useLocation, useNavigationType, useSearchParams, type Location, type To } from "react-router";
+import { ConvexError } from "convex/values";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../convex/_generated/api", () => ({
   api: {
     tidyCards: { cardContext: "cardContext", saveCard: "saveCard", linkOnOpen: "linkOnOpen" },
-    selectorOptions: { updateCard: "updateCard", tidyLeafFacts: "tidyLeafFacts" },
+    selectorOptions: { updateCard: "updateCard", tidyLeafFacts: "tidyLeafFacts", deleteCard: "deleteCard" },
     adapters: { wikidata: { lookupTidyName: "lookupTidyName" } },
     drillPath: { resolveDrillPath: "resolveDrillPath" },
   },
@@ -24,6 +25,7 @@ const { convexQuery } = vi.hoisted(() => ({ convexQuery: vi.fn(async (): Promise
 
 const saveCard = vi.fn();
 const updateCard = vi.fn();
+const deleteCard = vi.fn(async (_args: unknown): Promise<null> => null);
 type Linked = { printed: string; player: string }[] | null;
 const linkOnOpen = vi.fn(async (_args: unknown): Promise<Linked> => null);
 const tidyLeafFacts = vi.fn(async (): Promise<unknown> => ({ gateItems: [] }));
@@ -52,9 +54,11 @@ vi.mock("convex/react", () => ({
       ? saveCard
       : ref === "updateCard"
         ? updateCard
-        : ref === "linkOnOpen"
-          ? linkOnOpen
-          : vi.fn(),
+        : ref === "deleteCard"
+          ? deleteCard
+          : ref === "linkOnOpen"
+            ? linkOnOpen
+            : vi.fn(),
   useAction: (ref: string) =>
     ref === "tidyLeafFacts" ? tidyLeafFacts : ref === "lookupTidyName" ? lookupTidyName : vi.fn(),
   useConvex: () => ({ query: convexQuery }),
@@ -171,8 +175,10 @@ vi.mock("./tiles/TitleTile", async () => {
 import TidyUpWalk, { checkStillToCheckLabel, mustFixLine, reviewButtonLabel, reviewSkippedLabel } from "./TidyUpWalk";
 import { useDrillUrlState } from "../useDrillUrlState";
 import { useTidyWalkUrl } from "./useTidyWalkUrl";
+import { useTidyAll } from "../../SetUp/useTidyAll";
 import { forgetSearchWrite } from "../live-search-params";
 import { resetSitting } from "./walk-order";
+import { TIDY_DELETE_FAILED, cardDeletedLine } from "./TidyUpWalk";
 import { deriveCardAttention } from "../card-attention";
 import type { CardChecklistRow } from "../card-checklist-row";
 
@@ -216,6 +222,12 @@ const gapCard = (id: string, number: string) =>
 const GAP = { playerId: "p1", teamId: "t1" };
 const gapsFor = (...ids: string[]) => new Map(ids.map((id) => [id, [GAP]]));
 
+/** The header's bar, and what it says: the percent is all there is (no count of cards left). */
+const bar = () => screen.getByRole("progressbar", { name: "Wizard progress" });
+const barPercent = () => bar().getAttribute("aria-valuenow");
+const title = () => screen.getByRole("heading", { name: "Tidy up 2024 Topps Chrome" });
+const blueTitleNow = () => title().className.includes("text-neon-blue-text");
+
 function UrlProbe() {
   const location = useLocation();
   return <output data-testid="url">{location.search}</output>;
@@ -230,6 +242,9 @@ function mount(
     careerGaps?: ReadonlyMap<string, readonly { playerId: string; teamId: string }[]>;
     careerGapsReady?: boolean;
     sportId?: string;
+    skipSummary?: boolean;
+    onFinished?: (cleared: number) => void;
+    run?: { before: number; after: number };
   } = {},
 ) {
   const onClose = opts.onClose ?? vi.fn();
@@ -246,6 +261,9 @@ function mount(
         {...(o.careerGaps ? { careerGaps: o.careerGaps } : {})}
         {...(o.careerGapsReady !== undefined ? { careerGapsReady: o.careerGapsReady } : {})}
         {...(opts.setNoTeam !== undefined ? { setNoTeam: opts.setNoTeam } : {})}
+        {...(opts.skipSummary ? { skipSummary: true } : {})}
+        {...(opts.onFinished ? { onFinished: opts.onFinished } : {})}
+        {...(opts.run ? { run: opts.run } : {})}
       />
     </MemoryRouter>
   );
@@ -256,6 +274,60 @@ function mount(
     rerenderWith: (o: typeof opts) => view.rerender(tree({ ...opts, ...o })),
     rerenderCards: (rows: CardChecklistRow[]) => view.rerender(tree(opts, rows)),
   };
+}
+
+/**
+ * A router whose navigations commit when the test says so: `hold()` queues every
+ * push and replace, `release()` commits them in order. The history is real (the
+ * walk's own `replace` runs through `useNavigate`); only the moment its commit
+ * reaches the page is the test's, as the router's transition makes it in the
+ * browser.
+ */
+function createLateRouter(initial: string) {
+  type Entry = { to: To; mode: "push" | "replace" };
+  let holding = false;
+  let queue: Entry[] = [];
+  let commit!: (entry: Entry) => void;
+  let seq = 0;
+  const at = (to: To, key: string): Location => {
+    const path = typeof to === "string" ? parsePath(to) : to;
+    return { pathname: path.pathname ?? "/", search: path.search ?? "", hash: path.hash ?? "", state: null, key };
+  };
+  const control = {
+    hold: () => {
+      holding = true;
+    },
+    /** Commits a navigation at once, past anything held (a Back press, say). */
+    commitNow: (to: To) => act(() => commit({ to, mode: "push" })),
+    release: () => {
+      holding = false;
+      const waiting = queue;
+      queue = [];
+      act(() => waiting.forEach((entry) => commit(entry)));
+    },
+  };
+  function LateRouter({ children }: { children: React.ReactNode }) {
+    const [location, setLocation] = useState<Location>(() => at(initial, "start"));
+    const [navigationType, setNavigationType] = useState<"PUSH" | "REPLACE" | "POP">("POP");
+    useEffect(() => {
+      commit = ({ to, mode }) => {
+        setLocation(at(to, `k${++seq}`));
+        setNavigationType(mode === "push" ? "PUSH" : "REPLACE");
+      };
+    }, []);
+    const navigator = {
+      createHref: (to: To) => (typeof to === "string" ? to : `${to.pathname ?? ""}${to.search ?? ""}`),
+      go: () => {},
+      push: (to: To) => (holding ? queue.push({ to, mode: "push" }) : commit({ to, mode: "push" })),
+      replace: (to: To) => (holding ? queue.push({ to, mode: "replace" }) : commit({ to, mode: "replace" })),
+    };
+    return (
+      <Router location={location} navigationType={navigationType} navigator={navigator}>
+        {children}
+      </Router>
+    );
+  }
+  return { LateRouter, ...control };
 }
 
 /** One animation frame, inside act, so the walk's focus repair has run. */
@@ -282,6 +354,8 @@ beforeEach(() => {
   comboboxFocus.quiet = null;
   realCardName = false;
   updateCard.mockReset();
+  deleteCard.mockReset();
+  deleteCard.mockResolvedValue(null);
   teamCallsAnswered = true;
   careerBeforeSave = null;
 });
@@ -309,11 +383,14 @@ describe("opening", () => {
     await waitFor(() => expect(url()).toBe("?tidy=done"));
   });
 
-  it("names the dialog, counts the cards left and prints the header; the pink count lives in the footer line only", async () => {
+  it("names the dialog and prints the header; the bar says how far along, with no count of cards left; the pink count lives in the footer line only", async () => {
     mount([pink("a", "38b", { cardVariation: "Image Variation" }), blue("b", "40")]);
     await screen.findByRole("group", { name: "#38b · Image Variation · Mike Trout" });
     expect(screen.getByRole("dialog", { name: "Tidy up 2024 Topps Chrome" })).toBeTruthy();
-    expect(screen.getByText("2 cards left")).toBeTruthy();
+    // Jason, 2026-11-28: the green bar alone, no "N cards left".
+    expect(screen.queryByText(/cards? left/)).toBeNull();
+    expect(barPercent()).toBe("0");
+    expect(bar().getAttribute("aria-valuetext")).toBeNull();
     // T7: no "1 to fix" under the header; the footer's status line says it (and describes Save).
     expect(screen.queryByText("1 to fix")).toBeNull();
     expect(screen.getByText(/^1 to fix before this card can save\./)).toBeTruthy();
@@ -1002,6 +1079,56 @@ describe("the end screen", () => {
     expect(await screen.findByText("All tidy. Nothing on this checklist needs you.")).toBeTruthy();
   });
 
+  it("closes at the end of the walk, with no summary screen, when the host skips it (the Set Up wizard)", async () => {
+    const { onClose } = mount([pink("a", "1")], { skipSummary: true });
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+    expect(screen.queryByText(/cards? still to check|fixed|skipped|All tidy/)).toBeNull();
+  });
+
+  it("closes at once when the walk has nothing to walk, with the summary skipped", async () => {
+    const { onClose } = mount([], { search: "?tidy=done", skipSummary: true });
+    await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
+  });
+
+  it("ends with onFinished, not onClose, when the host gives one (Tidy Up All's next row)", async () => {
+    const onFinished = vi.fn();
+    const { onClose } = mount([pink("a", "1")], { skipSummary: true, onFinished });
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("still ends the whole run with onClose on Save for later and Esc, whatever onFinished is", async () => {
+    const onFinished = vi.fn();
+    const { onClose } = mount([pink("a", "1"), pink("b", "2")], { skipSummary: true, onFinished });
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    fireEvent.click(button("Save for later (Esc)"));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    act(() => {
+      fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    });
+    expect(onClose).toHaveBeenCalledTimes(2);
+    expect(onFinished).not.toHaveBeenCalled();
+  });
+
+  it("ignores onFinished without skipSummary (the Set Builder's walk keeps its summary and Done closes it)", async () => {
+    const onFinished = vi.fn();
+    const { onClose } = mount([], { search: "?tidy=done", onFinished });
+    await screen.findByText("All tidy. Nothing on this checklist needs you.");
+    fireEvent.click(button("Done (Esc)"));
+    expect(onFinished).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps its summary by default (the Set Builder's own walk)", async () => {
+    const { onClose } = mount([], { search: "?tidy=done" });
+    await screen.findByText("All tidy. Nothing on this checklist needs you.");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("Done and Enter both close the walk", async () => {
     const { onClose } = mount([], { search: "?tidy=done" });
     await screen.findByText("All tidy. Nothing on this checklist needs you.");
@@ -1046,8 +1173,8 @@ describe("the end screen: Review the skipped (NEO-645 audit)", () => {
     expect(screen.getByText("3 cards skipped, not ready to list")).toBeTruthy();
     fireEvent.click(button("Review the 3 skipped"));
     await waitFor(() => expect(url()).toBe("?tidy=a"));
-    // Offered again: the bar and the count start over for the skipped ones.
-    expect(screen.getByText("3 cards left")).toBeTruthy();
+    // Offered again: the bar starts over for the skipped ones.
+    expect(barPercent()).toBe("0");
     expect(screen.queryByRole("button", { name: /^Review the/ })).toBeNull();
     // Skipping through them again lands on the end screen with the same count.
     for (let i = 0; i < 3; i++) fireEvent.click(button("Skip: not ready to list"));
@@ -1060,22 +1187,21 @@ describe("the end screen: Review the skipped (NEO-645 audit)", () => {
     fireEvent.click(button("Review the skipped card"));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
     // The blue card is still offered, after the pink one.
-    expect(screen.getByText("2 cards left")).toBeTruthy();
+    expect(barPercent()).toBe("0");
     fireEvent.click(button("Skip: not ready to list"));
     await waitFor(() => expect(url()).toBe("?tidy=a"));
   });
 
-  it("keeps a review through a refresh: no 'No cards left' while cards remain (C6)", async () => {
+  it("keeps a review through a refresh: the bar is not full while cards remain (C6)", async () => {
     const cards = [pink("a", "1"), pink("b", "2")];
     await skipAll(cards);
     fireEvent.click(button("Review the 2 skipped"));
     await waitFor(() => expect(url()).toBe("?tidy=a"));
-    expect(screen.getByText("2 cards left")).toBeTruthy();
+    expect(barPercent()).toBe("0");
     cleanup();
     mount(cards, { search: "?tidy=a" });
     await waitFor(() => expect(url()).toBe("?tidy=a"));
-    expect(screen.getByText("2 cards left")).toBeTruthy();
-    expect(screen.queryByText("No cards left")).toBeNull();
+    expect(barPercent()).toBe("0");
   });
 
   it("activated by keyboard, it lands focus on the first skipped card's header", async () => {
@@ -1107,7 +1233,7 @@ describe("the end screen: Review the skipped (NEO-645 audit)", () => {
     expect(screen.getByRole("button", { name: "Review the 3 skipped" })).toBeTruthy();
     expect(screen.getByText("0 cards fixed, 3 skipped.")).toBeTruthy();
     expect(screen.getByText("3 cards skipped, not ready to list")).toBeTruthy();
-    expect(screen.getByText("No cards left")).toBeTruthy();
+    expect(barPercent()).toBe("100");
   });
 
   it("Back after reviewing part of the skipped still shows every skipped card on the end screen", async () => {
@@ -1116,7 +1242,7 @@ describe("the end screen: Review the skipped (NEO-645 audit)", () => {
     await waitFor(() => expect(url()).toBe("?tidy=a"));
     fireEvent.click(button("Skip: not ready to list"));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
-    expect(screen.getByText("1 card left")).toBeTruthy();
+    expect(barPercent()).toBe("50");
     fireEvent.click(button("Skip: not ready to list"));
     await waitFor(() => expect(url()).toBe("?tidy=done"));
     expect(screen.getByRole("button", { name: "Review the 2 skipped" })).toBeTruthy();
@@ -1145,7 +1271,7 @@ describe("the end screen: Review the skipped (NEO-645 audit)", () => {
     await waitFor(() => expect(url()).toBe("?tidy=done"));
     fireEvent.click(button("Review the skipped card"));
     await waitFor(() => expect(url()).toBe("?tidy=b"));
-    expect(screen.getByText("1 card left")).toBeTruthy();
+    expect(barPercent()).toBe("50");
     fireEvent.click(button("Skip: not ready to list"));
     await waitFor(() => expect(url()).toBe("?tidy=done"));
     expect(await screen.findByText("1 card fixed, 1 skipped.")).toBeTruthy();
@@ -1451,5 +1577,557 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
     expect(reviewButtonLabel(1, 0)).toBe("Review the skipped card");
     expect(reviewButtonLabel(3, 2)).toBe("Review the 3 skipped");
     expect(reviewButtonLabel(0, 4)).toBe("Check the 4 cards still to check");
+  });
+});
+
+describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
+  const del = () => button("Delete card");
+
+  /** Mounts the walk and makes the server's delete take the card out of the live rows first, as Convex does. */
+  function mountDeleting(cards: CardChecklistRow[], opts: Parameters<typeof mount>[1] = {}) {
+    const view = mount(cards, opts);
+    deleteCard.mockImplementation(async (args) => {
+      const { id } = args as { id: string };
+      view.rerenderCards(cards.filter((c) => c._id !== id));
+      return null;
+    });
+    return view;
+  }
+
+  it("takes two presses: Delete card arms, Confirm delete deletes", async () => {
+    mountDeleting([pink("a", "1"), pink("b", "2")]);
+    await screen.findByTestId("tile-player");
+    fireEvent.click(del());
+    expect(deleteCard).not.toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Delete card" })).toBeNull();
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(deleteCard).toHaveBeenCalledWith({ id: "a" }));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+  });
+
+  it("sits left, beside Back, and not among the buttons on the right", async () => {
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-player");
+    const names = screen.getAllByRole("button").map((b) => b.textContent);
+    const at = (label: string) => names.findIndex((n) => n === label);
+    expect(at("Delete card")).toBe(at("Back") + 1);
+    expect(at("Delete card")).toBeLessThan(at("Save for later (Esc)"));
+  });
+
+  it("shows the next card in place of the deleted one: a replace, no new history entry", async () => {
+    function Nav() {
+      return <output data-testid="nav-type">{useNavigationType()}</output>;
+    }
+    const cards = [pink("a", "1"), pink("b", "2"), pink("c", "3")];
+    const tree = (rows: CardChecklistRow[]) => (
+      <MemoryRouter initialEntries={["/?tidy=first"]}>
+        <UrlProbe />
+        <Nav />
+        <TidyUpWalk leafId={LEAF} setName="2024 Topps Chrome" cards={rows} onClose={vi.fn()} />
+      </MemoryRouter>
+    );
+    const view = render(tree(cards));
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(screen.getByTestId("nav-type").textContent).toBe("PUSH");
+    deleteCard.mockImplementation(async () => {
+      view.rerender(tree(cards.filter((c) => c._id !== "b")));
+      return null;
+    });
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
+    expect(screen.getByTestId("nav-type").textContent).toBe("REPLACE");
+  });
+
+  it("Back, the footer's and the browser's, lands on the card before the deleted one", async () => {
+    const cards = [pink("a", "1"), pink("b", "2"), pink("c", "3")];
+    const view = mountDeleting(cards);
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
+    // The deleted card's entry became c's, so one Back is a. (The history did not grow.)
+    fireEvent.click(button("Back"));
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    view.unmount();
+  });
+
+  it("lets the walk step to the next card itself: the repair does not jump to the first card in between", async () => {
+    // b is open and the card leaves the live rows before the delete resolves.
+    const keys: string[] = [];
+    function Keys() {
+      const l = useLocation();
+      useEffect(() => {
+        keys.push(`${l.key}:${l.search}`);
+      }, [l]);
+      return null;
+    }
+    const cards = [pink("a", "1"), pink("b", "2"), pink("c", "3")];
+    let view!: ReturnType<typeof render>;
+    const tree = (rows: CardChecklistRow[]) => (
+      <MemoryRouter initialEntries={["/?tidy=b"]}>
+        <Keys />
+        <UrlProbe />
+        <TidyUpWalk leafId={LEAF} setName="2024 Topps Chrome" cards={rows} onClose={vi.fn()} />
+      </MemoryRouter>
+    );
+    view = render(tree(cards));
+    await screen.findByTestId("tile-player");
+    deleteCard.mockImplementation(async () => {
+      view.rerender(tree(cards.filter((c) => c._id !== "b")));
+      return null;
+    });
+    const before = keys.length;
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    await nextFrame();
+    // One navigation, ours. The repair (needsResolve) waited for the delete.
+    expect(keys.slice(before).map((k) => k.split(":")[1])).toEqual(["?tidy=a"]);
+  });
+
+  it("drops the card from the bar's plan", async () => {
+    mountDeleting([pink("a", "1"), pink("b", "2"), pink("c", "3")]);
+    await screen.findByTestId("tile-player");
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    // One of three done.
+    expect(barPercent()).toBe("33");
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    // One of two now: the plan shrank with the checklist.
+    await waitFor(() => expect(barPercent()).toBe("50"));
+  });
+
+  it("says it for a screen reader: Card #1 deleted.", async () => {
+    mountDeleting([pink("a", "1"), pink("b", "2")]);
+    await screen.findByTestId("tile-player");
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(cardDeletedLine("1")).toBe("Card #1 deleted.");
+    // Said from the frame that places focus on the arriving card, not before it.
+    await nextFrame();
+    expect(screen.getByText("Card #1 deleted.")).toBeTruthy();
+  });
+
+  it("puts focus on the next card by the arriving-card rule: its first pink control", async () => {
+    playerLevel = "fix";
+    mountDeleting([pink("a", "1"), pink("b", "2")]);
+    await screen.findByTestId("tile-team");
+    await nextFrame();
+    button("Delete card").focus();
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await nextFrame();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Player control" }));
+  });
+
+  it("puts focus on Save & next when the next card has nothing pink", async () => {
+    mountDeleting([blue("a", "1"), blue("b", "2")]);
+    await screen.findByTestId("tile-team");
+    await nextFrame();
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await nextFrame();
+    expect(document.activeElement).toBe(button("Save & next (Enter)"));
+  });
+
+  it("says the server's sentence when a collector owns the card, keeps the card, and refocuses Delete card", async () => {
+    deleteCard.mockRejectedValueOnce(new ConvexError("Hold up! 3 collectors have this card, so it stays in the catalog."));
+    mount([pink("a", "1"), pink("b", "2")]);
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    // A real press focuses the button first.
+    del().focus();
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Hold up! 3 collectors have this card, so it stays in the catalog.");
+    expect(url()).toBe("?tidy=a");
+    await nextFrame();
+    expect(document.activeElement).toBe(del());
+    // The walk is not stuck: Skip still moves on, and the sentence went with the card.
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("gives the plain sentence when the failure is not one the server worded", async () => {
+    deleteCard.mockRejectedValueOnce(new Error("Server Error"));
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-player");
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    expect((await screen.findByRole("alert")).textContent).toBe(TIDY_DELETE_FAILED);
+    expect(url()).toBe("?tidy=a");
+  });
+
+  it("Escape puts Confirm delete back to Delete card and does not close the walk; the next Escape does", async () => {
+    const { onClose } = mount([pink("a", "1")]);
+    await screen.findByTestId("tile-player");
+    del().focus();
+    fireEvent.click(del());
+    const confirm = button("Confirm delete");
+    fireEvent.keyDown(confirm, { key: "Escape" });
+    expect(button("Delete card")).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(deleteCard).not.toHaveBeenCalled();
+    fireEvent.keyDown(del(), { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaving the button disarms it", async () => {
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-player");
+    del().focus();
+    fireEvent.click(del());
+    expect(button("Confirm delete")).toBeTruthy();
+    act(() => button("Confirm delete").blur());
+    expect(button("Delete card")).toBeTruthy();
+    expect(deleteCard).not.toHaveBeenCalled();
+  });
+
+  it("says what arming does, once: the card, Confirm delete and Esc", async () => {
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-player");
+    del().focus();
+    fireEvent.click(del());
+    expect(
+      screen.getByText("Card #1 will be deleted. Press Confirm delete to go ahead, Esc to keep it."),
+    ).toBeTruthy();
+  });
+
+  it("says 'Delete cancelled.' when Escape puts it back, and nothing when focus leaves", async () => {
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-player");
+    del().focus();
+    fireEvent.click(del());
+    fireEvent.keyDown(button("Confirm delete"), { key: "Escape" });
+    expect(screen.getByText("Delete cancelled.")).toBeTruthy();
+    expect(screen.queryByText(/will be deleted/)).toBeNull();
+    fireEvent.click(del());
+    act(() => button("Confirm delete").blur());
+    expect(button("Delete card")).toBeTruthy();
+    expect(screen.queryByText(/will be deleted/)).toBeNull();
+    expect(screen.queryByText("Delete cancelled.")).toBeNull();
+    // Armed again on the same card: the sentence is said again.
+    fireEvent.click(del());
+    expect(screen.getByText(/Card #1 will be deleted/)).toBeTruthy();
+  });
+
+  it("a held Enter or Space cannot arm and delete in one gesture", async () => {
+    mountDeleting([pink("a", "1"), pink("b", "2")]);
+    await screen.findByTestId("tile-player");
+    del().focus();
+    for (const key of ["Enter", " "]) {
+      // The browser's click comes from a keydown's default action; a repeat's is cancelled.
+      expect(fireEvent.keyDown(del(), { key, repeat: true })).toBe(false);
+    }
+    expect(fireEvent.keyDown(del(), { key: "Enter", repeat: false })).toBe(true);
+    fireEvent.click(del());
+    expect(button("Confirm delete")).toBeTruthy();
+    expect(fireEvent.keyDown(button("Confirm delete"), { key: "Enter", repeat: true })).toBe(false);
+    expect(deleteCard).not.toHaveBeenCalled();
+  });
+
+  it("a press outside the button disarms it (a tap that never focuses it), a press on it does not", async () => {
+    mount([pink("a", "1")]);
+    await screen.findByTestId("tile-player");
+    del().focus();
+    fireEvent.click(del());
+    fireEvent.pointerDown(button("Confirm delete"));
+    expect(button("Confirm delete")).toBeTruthy();
+    fireEvent.pointerDown(screen.getByTestId("tile-player"));
+    expect(button("Delete card")).toBeTruthy();
+    expect(screen.queryByText(/will be deleted/)).toBeNull();
+    expect(deleteCard).not.toHaveBeenCalled();
+  });
+
+  it("says the card is deleted a frame after the walk moves on", async () => {
+    mountDeleting([pink("a", "1"), pink("b", "2")]);
+    await screen.findByTestId("tile-player");
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    expect(await screen.findByText("Card #1 deleted.")).toBeTruthy();
+  });
+
+  it("keeps the line when the router commits the next card late: it is said on the card that arrives, not before it", async () => {
+    // The replace is real, but its commit reaches the page only when the test releases it,
+    // after more than a frame: the line may not be said (and wiped) on the card being left.
+    const { LateRouter, hold, release } = createLateRouter("/?tidy=a");
+    const cards = [pink("a", "1"), pink("b", "2")];
+    const tree = (rows: CardChecklistRow[]) => (
+      <LateRouter>
+        <UrlProbe />
+        <TidyUpWalk leafId={LEAF} setName="2024 Topps Chrome" cards={rows} onClose={vi.fn()} />
+      </LateRouter>
+    );
+    const view = render(tree(cards));
+    await screen.findByTestId("tile-player");
+    deleteCard.mockImplementation(async () => {
+      view.rerender(tree(cards.filter((c) => c._id !== "a")));
+      return null;
+    });
+    hold();
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(deleteCard).toHaveBeenCalledWith({ id: "a" }));
+    await nextFrame();
+    expect(url()).toBe("?tidy=a");
+    expect(screen.queryByText("Card #1 deleted.")).toBeNull();
+    release();
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await nextFrame();
+    expect(screen.getByText("Card #1 deleted.")).toBeTruthy();
+    await nextFrame();
+    expect(screen.getByText("Card #1 deleted.")).toBeTruthy();
+  });
+
+  it("says the line from the frame that places focus on the arriving card", async () => {
+    playerLevel = "fix";
+    mountDeleting([pink("a", "1"), pink("b", "2")]);
+    await screen.findByTestId("tile-team");
+    await nextFrame();
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await nextFrame();
+    // Focus is on the arriving card's first pink control, and the line is said with it.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Player control" }));
+    expect(screen.getByText("Card #1 deleted.")).toBeTruthy();
+  });
+
+  it("adds a link-on-open line to the delete line instead of wiping it", async () => {
+    let resolveLink: (linked: Linked) => void = () => {};
+    linkOnOpen.mockImplementationOnce(() => new Promise<Linked>((resolve) => (resolveLink = resolve)));
+    mountDeleting([pink("a", "1"), pink("b", "2", { pendingPlayerNames: ["Hyeseong Kim"] })]);
+    await screen.findByTestId("tile-player");
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await nextFrame();
+    await act(async () => resolveLink([{ printed: "Hyeseong Kim", player: "Hye-Seong Kim" }]));
+    const line = screen.getAllByRole("status").find((el) => el.className.includes("sr-only"));
+    expect(line?.textContent).toBe("Card #1 deleted. Linked Hyeseong Kim to Hye-Seong Kim.");
+  });
+
+  it("drops the line when the router settles on another card than the one it was for", async () => {
+    // a is deleted (next: b), but before the replace commits the walk lands on c
+    // (the next card vanished, or Back was pressed): b, visited later, must not
+    // be greeted with a stale "Card #1 deleted."
+    const { LateRouter, hold, commitNow } = createLateRouter("/?tidy=a");
+    const cards = [pink("a", "1"), pink("b", "2"), pink("c", "3")];
+    const tree = (rows: CardChecklistRow[]) => (
+      <LateRouter>
+        <UrlProbe />
+        <TidyUpWalk leafId={LEAF} setName="2024 Topps Chrome" cards={rows} onClose={vi.fn()} />
+      </LateRouter>
+    );
+    const view = render(tree(cards));
+    await screen.findByTestId("tile-player");
+    deleteCard.mockImplementation(async () => {
+      view.rerender(tree(cards.filter((c) => c._id !== "a")));
+      return null;
+    });
+    hold();
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(deleteCard).toHaveBeenCalledWith({ id: "a" }));
+    await nextFrame();
+    expect(screen.queryByText("Card #1 deleted.")).toBeNull();
+    commitNow("/?tidy=c");
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
+    await nextFrame();
+    expect(screen.queryByText("Card #1 deleted.")).toBeNull();
+    commitNow("/?tidy=b");
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await nextFrame();
+    await nextFrame();
+    expect(screen.queryByText("Card #1 deleted.")).toBeNull();
+  });
+
+  it("holds Save & next and Skip while the delete is in flight", async () => {
+    let finish!: () => void;
+    deleteCard.mockImplementationOnce(() => new Promise<null>((resolve) => (finish = () => resolve(null))));
+    mount([blue("a", "1"), blue("b", "2")]);
+    await screen.findByTestId("tile-team");
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(deleteCard).toHaveBeenCalledTimes(1));
+    expect(button("Save & next (Enter)").getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button("Skip: not ready to list"));
+    expect(url()).toBe("?tidy=a");
+    await act(async () => finish());
+  });
+
+  it("is not offered on a card visiting from another product (the checklist unlinks it)", async () => {
+    mount([pink("a", "1", { isCrossListed: true, crossListingId: "x1" as never })]);
+    await screen.findByTestId("tile-player");
+    expect(screen.queryByRole("button", { name: "Delete card" })).toBeNull();
+  });
+
+  it("is not offered on the end screen", async () => {
+    mount([], { search: "?tidy=done" });
+    await screen.findByText("All tidy. Nothing on this checklist needs you.");
+    expect(screen.queryByRole("button", { name: "Delete card" })).toBeNull();
+  });
+
+  it("goes to the end screen when the last card is deleted", async () => {
+    mountDeleting([pink("a", "1")]);
+    await screen.findByTestId("tile-player");
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(url()).toBe("?tidy=done"));
+    // The line is said on the end screen, the card that arrives.
+    expect(await screen.findByText("Card #1 deleted.")).toBeTruthy();
+  });
+
+  it("ends with onFinished when the last card is deleted in the wizard's walk", async () => {
+    const onFinished = vi.fn();
+    const { onClose } = mountDeleting([pink("a", "1")], { skipSummary: true, onFinished });
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    fireEvent.click(del());
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+
+describe("the bar and the title (NEO-681, Jason 2026-11-28)", () => {
+  const blueTitle = () => title().className.includes("text-neon-blue-text");
+
+  it("is the only progress there is: no count, a named progressbar with a percent and no text value", async () => {
+    mount([pink("a", "1"), pink("b", "2")]);
+    await screen.findByTestId("tile-player");
+    expect(screen.queryByText(/cards? left/)).toBeNull();
+    expect(bar().getAttribute("aria-label")).toBe("Wizard progress");
+    expect(bar().getAttribute("aria-valuemin")).toBe("0");
+    expect(bar().getAttribute("aria-valuemax")).toBe("100");
+    expect(barPercent()).toBe("0");
+    expect(bar().hasAttribute("aria-valuetext")).toBe(false);
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(barPercent()).toBe("50"));
+    expect(screen.queryByText(/cards? left/)).toBeNull();
+  });
+
+  it("goes down when more cards need tidying, as well as up", async () => {
+    const cards = [pink("a", "1"), pink("b", "2")];
+    const view = mount(cards);
+    await screen.findByTestId("tile-player");
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(barPercent()).toBe("50"));
+    view.rerenderCards([...cards, pink("c", "3")]);
+    await waitFor(() => expect(barPercent()).toBe("33"));
+  });
+
+  it("covers a whole Tidy Up All run: the earlier rows' cards are done, the later rows' are still to do", async () => {
+    mount([pink("a", "1"), pink("b", "2")], { run: { before: 2, after: 4 } });
+    await screen.findByTestId("tile-player");
+    // 2 finished of 2 + 2 here + 4 after.
+    expect(barPercent()).toBe("25");
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(barPercent()).toBe("38"));
+  });
+
+  it("tells a run's next row how many cards this one moved past", async () => {
+    const onFinished = vi.fn();
+    mount([pink("a", "1"), pink("b", "2")], { skipSummary: true, onFinished });
+    await screen.findByTestId("tile-player");
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(onFinished).toHaveBeenCalledTimes(1));
+    expect(onFinished).toHaveBeenCalledWith(2);
+  });
+
+  it("turns the title blue on the set's first card only, and again on Back to it; the title's text is unchanged", async () => {
+    mount([pink("a", "1"), pink("b", "2")]);
+    await screen.findByTestId("tile-player");
+    expect(blueTitle()).toBe(true);
+    expect(title().textContent).toBe("Tidy up 2024 Topps Chrome");
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(blueTitle()).toBe(false);
+    expect(title().className).toContain("text-ink");
+    fireEvent.click(button("Back"));
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    expect(blueTitle()).toBe(true);
+  });
+
+  describe("in a Tidy Up All run (the real hook, two rows)", () => {
+    const ROWS = [
+      { id: "r1", tidy: true, count: 2 },
+      { id: "r2", tidy: true, count: 2 },
+    ];
+    const CARDS: Record<string, CardChecklistRow[]> = {
+      r1: [pink("a1", "1"), pink("a2", "2")],
+      r2: [pink("b1", "1"), pink("b2", "2")],
+    };
+
+    function Run() {
+      const [params] = useSearchParams();
+      const walk = useTidyWalkUrl();
+      const rowId = walk.location.kind !== "closed" ? params.get("row") : null;
+      const tidyAll = useTidyAll({ walk, params, rowId, rows: ROWS });
+      return (
+        <>
+          <UrlProbe />
+          <button type="button" onClick={() => tidyAll.start("r1")}>
+            Start run
+          </button>
+          {rowId && (
+            <TidyUpWalk
+              key={rowId}
+              leafId={rowId as never}
+              setName="2024 Topps Chrome"
+              title="Tidy up 2024 Topps Chrome"
+              cards={CARDS[rowId]}
+              onClose={walk.close}
+              onFinished={tidyAll.onFinished}
+              run={tidyAll.run}
+              skipSummary
+            />
+          )}
+        </>
+      );
+    }
+
+    it("spans the rows: finishing a card moves the bar, and switching rows does not reset it", async () => {
+      resetSitting("r1");
+      resetSitting("r2");
+      render(
+        <MemoryRouter initialEntries={["/"]}>
+          <Run />
+        </MemoryRouter>,
+      );
+      fireEvent.click(button("Start run"));
+      await screen.findByTestId("tile-player");
+      // Nothing done of 4 cards over the two rows, and the title is blue on the run's first card.
+      expect(barPercent()).toBe("0");
+      expect(blueTitleNow()).toBe(true);
+      fireEvent.click(button("Skip: not ready to list"));
+      await waitFor(() => expect(url()).toContain("tidy=a2"));
+      // One of four.
+      expect(barPercent()).toBe("25");
+      expect(blueTitleNow()).toBe(false);
+      fireEvent.click(button("Skip: not ready to list"));
+      // The next row opens: two of four are done, the bar is where it was, and the new set's title is blue again.
+      await waitFor(() => expect(url()).toContain("row=r2"));
+      await waitFor(() => expect(url()).toContain("tidy=b1"));
+      expect(barPercent()).toBe("50");
+      expect(blueTitleNow()).toBe(true);
+      fireEvent.click(button("Skip: not ready to list"));
+      await waitFor(() => expect(url()).toContain("tidy=b2"));
+      expect(barPercent()).toBe("75");
+      expect(blueTitleNow()).toBe(false);
+      expect(screen.queryByText(/cards? left/)).toBeNull();
+    });
   });
 });

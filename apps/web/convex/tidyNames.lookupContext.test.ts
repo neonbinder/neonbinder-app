@@ -13,7 +13,7 @@ import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { mergeLookupEnrichment } from "./tidyNames";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
-import { addPlayer, printCard, seedTidyWorld } from "../lib/testing/tidy-world";
+import { addPlayer, addTeam, printCard, seedTidyWorld } from "../lib/testing/tidy-world";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -179,5 +179,129 @@ describe("tidyNames.lookupContext", () => {
         sportId: w.sport,
       }),
     ).rejects.toThrow(/gone/);
+  });
+  // NEO-681 (Jason, 2026-11-28): a Dodgers card with two Max Muncys. The flag
+  // is a fact about each row; the walk preselects only when exactly one has it.
+  describe("onCardTeamInSetYear", () => {
+    async function muncys(t: T, cardTeams: "dodgers" | "athletics" | "none") {
+      return t.run(async (ctx) => {
+        const w = await seedTidyWorld(ctx, { year: "2026" });
+        const dodgers = await addTeam(ctx, w, "Los Angeles", "Dodgers");
+        const athletics = await addTeam(ctx, w, "Athletics", "Athletics", { location: undefined });
+        const young = await addPlayer(ctx, w, "Max Muncy", [{ teamId: athletics, fromYear: 2025 }], {
+          birthYear: 2002,
+        });
+        const old = await addPlayer(
+          ctx,
+          w,
+          "Max Muncy",
+          [
+            { teamId: dodgers, fromYear: 2018 },
+            { teamId: athletics, fromYear: 2015, toYear: 2016 },
+          ],
+          { birthYear: 1990 },
+        );
+        const teams = { dodgers: [dodgers], athletics: [athletics], none: [] }[cardTeams];
+        const card = await printCard(ctx, w, {
+          number: "CHAMP-13",
+          printed: [{ kind: "player", name: "Max Muncy" }],
+          extra: teams.length > 0 ? { teamOnCardIds: teams } : {},
+        });
+        return { w, young, old, card, athletics };
+      });
+    }
+    const flagged = (out: { live: Array<{ playerId: unknown; onCardTeamInSetYear?: boolean }> }) =>
+      out.live.filter((c) => c.onCardTeamInSetYear === true).map((c) => c.playerId);
+
+    test("flags only the Muncy with a Dodgers stint covering the set's year", async () => {
+      const t = newT();
+      const { w, old, card } = await muncys(t, "dodgers");
+      const out = await t.query(internal.tidyNames.lookupContext, {
+        cardId: card,
+        kind: "player",
+        name: "Max Muncy",
+        sportId: w.sport,
+      });
+      expect(flagged(out)).toEqual([old]);
+    });
+
+    test("flags the other one when the card's team is the one he is on", async () => {
+      const t = newT();
+      const { w, young, card } = await muncys(t, "athletics");
+      const out = await t.query(internal.tidyNames.lookupContext, {
+        cardId: card,
+        kind: "player",
+        name: "Max Muncy",
+        sportId: w.sport,
+      });
+      // Both Muncys have an Athletics stint covering 2026 (the 2015-16 one does
+      // not): the old one's 2015-16 stint is over, so only the young one counts.
+      expect(flagged(out)).toEqual([young]);
+    });
+
+    test("flags the history candidates the same way", async () => {
+      const t = newT();
+      const { w, old, young, card } = await muncys(t, "dodgers");
+      const out = await t.query(internal.tidyNames.lookupContext, {
+        cardId: card,
+        kind: "player",
+        name: "Max Muncy",
+        sportId: w.sport,
+        historyPlayerIds: [young, old],
+      });
+      expect(out.history.filter((c) => c.onCardTeamInSetYear).map((c) => c.playerId)).toEqual([old]);
+    });
+
+    test("a card with no team flags nobody", async () => {
+      const t = newT();
+      const { w, card } = await muncys(t, "none");
+      const out = await t.query(internal.tidyNames.lookupContext, {
+        cardId: card,
+        kind: "player",
+        name: "Max Muncy",
+        sportId: w.sport,
+      });
+      expect(flagged(out)).toEqual([]);
+    });
+
+    test("an undated stint, or one that ended before the year, is not on the team that year", async () => {
+      const t = newT();
+      const out = await t.run(async (ctx) => {
+        const w = await seedTidyWorld(ctx, { year: "2026" });
+        const dodgers = await addTeam(ctx, w, "Los Angeles", "Dodgers");
+        await addPlayer(ctx, w, "Max Muncy", [{ teamId: dodgers }]);
+        await addPlayer(ctx, w, "Max Muncy", [{ teamId: dodgers, fromYear: 2018, toYear: 2020 }]);
+        const card = await printCard(ctx, w, {
+          number: "1",
+          printed: [{ kind: "player", name: "Max Muncy" }],
+          extra: { teamOnCardIds: [dodgers] },
+        });
+        return { w, card };
+      });
+      const res = await t.query(internal.tidyNames.lookupContext, {
+        cardId: out.card,
+        kind: "player",
+        name: "Max Muncy",
+        sportId: out.w.sport,
+      });
+      expect(flagged(res)).toEqual([]);
+    });
+
+    test("two on the team that year are both flagged: a tie, left to the walk to leave unchosen", async () => {
+      const t = newT();
+      const { w, card, old, young, athletics } = await muncys(t, "athletics");
+      // Give the old one an open Athletics stint too.
+      await t.run(async (ctx) => {
+        const p = (await ctx.db.get(old))!;
+        await ctx.db.patch(old, { teamYears: [...(p.teamYears ?? []), { teamId: athletics, fromYear: 2025 }] });
+      });
+      const out = await t.query(internal.tidyNames.lookupContext, {
+        cardId: card,
+        kind: "player",
+        name: "Max Muncy",
+        sportId: w.sport,
+      });
+      expect(flagged(out).sort()).toEqual([old, young].sort());
+    });
   });
 });

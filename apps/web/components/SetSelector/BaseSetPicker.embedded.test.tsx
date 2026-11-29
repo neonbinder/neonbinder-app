@@ -1,0 +1,187 @@
+/**
+ * NEO-681 — the Base picker shown inline in a wizard step: no popup chrome, no
+ * focus grab, no Escape, and the host's own footer in place of Cancel/Confirm.
+ */
+
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { Theme } from "@radix-ui/themes";
+import { describe, expect, it, vi } from "vitest";
+
+import BaseSetPicker from "./BaseSetPicker";
+import type { RenderDialogFooter } from "../modules/DialogFrame";
+
+type PickerProps = React.ComponentProps<typeof BaseSetPicker>;
+
+const SL = [{ value: "Topps Chrome", platformValue: "tc" }];
+
+function renderPicker(overrides: Partial<PickerProps> = {}) {
+  const onConfirm = vi.fn().mockResolvedValue(undefined);
+  const onClose = vi.fn();
+  const utils = render(
+    <Theme>
+      <button type="button">Opener</button>
+      <BaseSetPicker
+        isOpen
+        onClose={onClose}
+        onConfirm={onConfirm}
+        slOptions={SL}
+        bscOptions={[]}
+        setName="Topps Chrome"
+        manufacturer="Topps"
+        loading={false}
+        {...overrides}
+      />
+    </Theme>,
+  );
+  return { ...utils, onConfirm, onClose };
+}
+
+const hostFooter: RenderDialogFooter = (a) => (
+  <div>
+    <button type="button" onClick={a.cancel}>
+      Wizard back
+    </button>
+    <button
+      type="button"
+      onClick={a.confirm}
+      disabled={!a.canConfirm}
+      aria-busy={a.busy || undefined}
+    >
+      {`Wizard next: ${a.confirmLabel}`}
+    </button>
+  </div>
+);
+
+describe("BaseSetPicker — embedded in a wizard step", () => {
+  it("renders inline as a named group: no dialog, no scrim, heading kept", () => {
+    const { container } = renderPicker({ presentation: "embedded" });
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("group", { name: "Map Base" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Map Base" })).toBeTruthy();
+    expect(container.querySelector(".fixed")).toBeNull();
+    // The popup's own buttons are still its own until a host takes over.
+    expect(screen.getByRole("button", { name: "Cancel" })).toBeTruthy();
+  });
+
+  it("does not take focus on open, and Escape does nothing", () => {
+    const { onClose } = renderPicker({ presentation: "embedded" });
+    expect(document.activeElement).toBe(document.body);
+
+    fireEvent.keyDown(screen.getByRole("group", { name: "Map Base" }), {
+      key: "Escape",
+    });
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("does not close on a click outside its panel", () => {
+    const { onClose } = renderPicker({ presentation: "embedded" });
+    fireEvent.click(screen.getByRole("group", { name: "Map Base" }));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("does not trap Tab", () => {
+    renderPicker({ presentation: "embedded" });
+    const cancel = screen.getByRole("button", { name: "Cancel" });
+    const confirm = screen.getByRole("button", { name: "Confirm Base Set" });
+    confirm.focus();
+    // Past the last control, the browser decides: nothing wraps it back.
+    expect(fireEvent.keyDown(confirm, { key: "Tab" })).toBe(true);
+    expect(document.activeElement).toBe(confirm);
+    cancel.focus();
+    expect(fireEvent.keyDown(cancel, { key: "Tab", shiftKey: true })).toBe(true);
+  });
+});
+
+describe("BaseSetPicker — renderFooter", () => {
+  it("replaces Cancel and Confirm with the host's buttons, keeping the status line", () => {
+    renderPicker({ presentation: "embedded", renderFooter: hostFooter });
+
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Confirm Base Set" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Wizard back" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Wizard next: Confirm Base Set" }),
+    ).toBeTruthy();
+  });
+
+  it("hands over the dialog's own state: label, and canConfirm follows the pick", () => {
+    // Nothing pre-selects: a name that is not an exact match.
+    renderPicker({
+      presentation: "embedded",
+      renderFooter: hostFooter,
+      slOptions: [{ value: "Something Else", platformValue: "x" }],
+    });
+    const next = screen.getByRole("button", {
+      name: "Wizard next: Confirm Base Set",
+    }) as HTMLButtonElement;
+    expect(next.disabled).toBe(true);
+
+    fireEvent.click(screen.getByRole("option", { name: /Something Else/ }));
+    expect(next.disabled).toBe(false);
+  });
+
+  it("confirm() does what the dialog's own Confirm does, and shows busy while it runs", async () => {
+    let finish: () => void = () => {};
+    const onConfirm = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    renderPicker({ presentation: "embedded", renderFooter: hostFooter, onConfirm });
+
+    const next = screen.getByRole("button", { name: "Wizard next: Confirm Base Set" });
+    await act(async () => {
+      fireEvent.click(next);
+    });
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onConfirm).toHaveBeenCalledWith({
+      sl: SL[0],
+      bsc: undefined,
+    });
+    const busy = screen.getByRole("button", { name: "Wizard next: Saving..." });
+    expect(busy.getAttribute("aria-busy")).toBe("true");
+    // A second press while it is in flight is the dialog's own no-op.
+    fireEvent.click(busy);
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      finish();
+    });
+    expect(
+      screen.getByRole("button", { name: "Wizard next: Confirm Base Set" }),
+    ).toBeTruthy();
+  });
+
+  it("cancel() is the dialog's own onClose", () => {
+    const { onClose } = renderPicker({
+      presentation: "embedded",
+      renderFooter: hostFooter,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Wizard back" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("works as a popup too: the host's buttons sit inside the modal", () => {
+    renderPicker({ renderFooter: hostFooter });
+    const dialog = screen.getByRole("dialog", { name: "Select Base Set" });
+    expect(dialog.contains(screen.getByRole("button", { name: "Wizard back" }))).toBe(
+      true,
+    );
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
+  it("embedded: named Map Base like its step, at the step's heading size and inset; the popup keeps Select Base Set", () => {
+    const { unmount } = renderPicker({ presentation: "embedded" });
+    const heading = screen.getByRole("heading", { name: "Map Base" });
+    expect(heading.className).toContain("text-lg");
+    const group = screen.getByRole("group", { name: "Map Base" });
+    expect(group.innerHTML).not.toContain("px-6");
+    unmount();
+
+    renderPicker({});
+    expect(screen.getByRole("heading", { name: "Select Base Set" }).className).toContain("text-xl");
+    expect(screen.getByRole("dialog", { name: "Select Base Set" }).innerHTML).toContain("px-6");
+  });
+});

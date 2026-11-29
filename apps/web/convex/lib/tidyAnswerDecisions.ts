@@ -151,6 +151,7 @@ export type PreludeEnrichment = {
     birthYear?: number;
     careerSummary: string;
     activeInSetYear?: boolean;
+    onCardTeamInSetYear?: boolean;
     matchedAlias?: string;
     sportValue?: string;
   }>;

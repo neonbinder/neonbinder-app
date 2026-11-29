@@ -188,6 +188,7 @@ vi.mock("../SetSelector/SetAttributesPanel", () => ({
     </div>
   ),
 }));
+vi.mock("../SetUp/SetUpEntry", () => ({ default: () => null }));
 vi.mock("../SetSelector/SportForm", () => ({ SportForm: () => null }));
 
 import SetSelector from "./SetSelector";

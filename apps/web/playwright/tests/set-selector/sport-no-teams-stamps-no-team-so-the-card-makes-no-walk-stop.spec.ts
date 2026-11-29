@@ -5,13 +5,13 @@
 //      reads pressed.
 //   2. A checklist-only fetch saves three cards for ONE new player of that sport: #1 and #2 with
 //      a BLANK team cell (no claim), #3 with a team the checklist names. The commit saves them
-//      (the player still a pending name) and the walk opens on #1, "3 cards left". #1's Team
+//      (the player still a pending name) and the walk opens on #1, all three flagged. #1's Team
 //      tile is pink: nothing can be stamped while the name is unknown (he could play anywhere).
 //   3. Adding him as a new player (his sport is the set's, the teamless one) links #1 only
 //      (NEO-656: an answer links the open card) and stamps its default: #1's Team tile turns to
-//      "No team on this card." by itself and #1 leaves the count ("2 cards left"). "Apply to all
-//      cards printing “<player>”" links #2 and #3; #2 is stamped the same way and leaves the
-//      walk without ever being shown ("1 card left").
+//      "No team on this card." by itself and #1 leaves the walk. "Apply to all cards printing
+//      “<player>”" links #2 and #3 ("Linked 2 more cards."); #2 is stamped the same way and leaves
+//      the walk without ever being shown (on #3 the bar reads one card of two: #2 in no count).
 //   4. #3 is the counter-case (invariant 8: a data claim holds a default back): its Team tile
 //      stays pink with the checklist's team for the operator to answer, never "No team on this
 //      card.". Answered, the walk ends "All tidy" with both walked cards fixed.
@@ -27,7 +27,8 @@
 // The listing-names-a-team half is `sport-no-teams-listing-team-holds-back-the-default`; BSC
 // answering "no team" is `sport-no-teams-bsc-no-team-answer-stamps-no-team-once-the-person-is-added`.
 //
-// R2: every move of the walk is proved by the card that lands and the count ("N cards left");
+// R2: every move of the walk is proved by the card that lands and the bar (NEO-681: the cards
+// moved past over those plus the flagged cards ahead, no count);
 // each negative (`toHaveCount(0)`) sits beside a positive.
 //
 // FIXTURE (SET-REGISTRY.md, the `tls` custom-set prefix): a per-attempt hand-made set
@@ -60,7 +61,8 @@ import {
   createPlayerOnOpenRow,
   createTeamOnOpenRow,
   expectCardSettled,
-  expectCardsLeft,
+  expectCardsNeedingYou,
+  expectWalkProgress,
   expectTidyEndScreen,
   finishTidyWalk,
   mustFixLine,
@@ -224,7 +226,7 @@ test(
     written.cards.push("1", "2", "3");
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
-    await expectCardsLeft(page, 3);
+    await expectWalkProgress(page, 0, 3);
     const header = (number: string) => walk.getByText(`#${number} · ${PLAYER}`, { exact: true });
     const teamTile = tidyTile(page, "Team");
     const stampedLine = teamTile.getByText("No team on this card.", { exact: true });
@@ -249,13 +251,16 @@ test(
     await expect(teamTile.getByRole("button", { name: "No team on this card", exact: true })).toHaveCount(0);
     await expect(mustFixLine(page)).toHaveCount(0);
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
-    // The answer linked #1 only: #1 has nothing left and drops out; #2 and #3 still wait on the name.
-    await expectCardsLeft(page, 2);
+    // The answer linked #1 only: #1 has nothing left and drops out; #2 and #3 still wait on the name
+    // (Apply to all, next, links exactly those two).
+    await expectWalkProgress(page, 0, 2);
+    await expectCardsNeedingYou(page, 2);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk on a card stamped No team by its sport" });
     // Apply to all links the two cards still waiting on him: #2, stamped too, has nothing else and
     // drops out; #3 (its claimed team) stays.
     expect(await applyNameToAll(page, "Player", PLAYER)).toBe("Linked 2 more cards.");
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 0, 1);
+    await expectCardsNeedingYou(page, 1);
     // #1 is untouched by it: still stamped, nothing pink.
     await expect(stampedLine).toBeVisible();
     await expect(pinkTile(page, "Team")).toHaveCount(0);
@@ -264,7 +269,7 @@ test(
     await saveAndNext(page);
     await expect(header("3")).toBeVisible();
     await expect(walk.getByText(/^#2 · /), "#2 was stamped, so the walk never shows it").toHaveCount(0);
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 1, 2);
     await expect(playerRow.getByRole("button", { name: `Edit ${PLAYER}`, exact: true })).toBeVisible();
     await expect(pinkTile(page, "Team")).toHaveCount(1);
     await expect(teamTile.getByRole("group", { name: `Team ${CLAIMED}`, exact: true })).toBeVisible();
@@ -283,7 +288,7 @@ test(
     await saveAndNext(page);
     // #1 and #3, both walked and both clear now.
     await expectTidyEndScreen(page, { fixed: 2 });
-    await expectCardsLeft(page, 0);
+    await expectWalkProgress(page, 2, 2);
     await finishTidyWalk(page);
 
     // ══ 5. THE CARDS: #1 and #2 No Team, #3 its named team; none badged or counted ══

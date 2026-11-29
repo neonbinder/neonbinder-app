@@ -1379,6 +1379,10 @@ export const fetchRawOptions = action({
       // Build platform-specific filters from the ancestor chain
       let slPlatformFilters: Record<string, string> | undefined;
       let bscPlatformFilters: Record<string, string[]> | undefined;
+      // NEO-681 — the set whose Set Up run caches this call's BSC request: the
+      // chain's setName row when it has a live run. Absent above the set level
+      // (nothing to cache by) and for a set with no run.
+      let cacheSetId: Id<"selectorOptions"> | undefined;
       // NEO-237 — the manufacturer ancestor's `metadata.setNamePrefix`, for
       // the SportLots all-brands narrowing. Response filter only.
       let slBrandScope: { setNamePrefix: string } | undefined;
@@ -1407,6 +1411,12 @@ export const fetchRawOptions = action({
 
         slPlatformFilters = {};
         bscPlatformFilters = {};
+        const chainSetId = chain.find((ancestor) => ancestor.level === "setName")?._id;
+        cacheSetId = chainSetId
+          ? ((await ctx
+              .runQuery(internal.marketplaceFetchCache.liveSet, { setId: chainSetId })
+              .catch(() => null)) ?? undefined)
+          : undefined;
 
         for (const ancestor of chain) {
           const lvl = ancestor.level;
@@ -1512,6 +1522,8 @@ export const fetchRawOptions = action({
             // NEO-237 — narrows the all-brands list to this brand's sets;
             // inert when the brand has its own SportLots id.
             ...(slBrandScope ? { brandScope: slBrandScope } : {}),
+            // NEO-681 — the list is kept under the set's Set Up run, when it has one.
+            ...(cacheSetId ? { cacheSetId } : {}),
           },
         );
         if (result.success && result.options) {
@@ -1559,6 +1571,7 @@ export const fetchRawOptions = action({
             parentFilters: parentFilters || {},
             ...(bscPlatformFilters ? { platformFilters: bscPlatformFilters } : {}),
             ...(args.waitKey !== undefined ? { waitKey: args.waitKey } : {}),
+            ...(cacheSetId ? { cacheSetId } : {}),
           },
         );
         if (result.success && result.options) {

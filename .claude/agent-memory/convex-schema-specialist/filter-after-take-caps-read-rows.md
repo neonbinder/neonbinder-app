@@ -32,3 +32,10 @@ filter.
   OCC conflict as long as only queries read it (see [[convex-occ-read-set-is-the-third-budget]]).
 - No migration: an added index is built by the deploy; no field changes, so the
   preview schema rejects nothing.
+
+**Same trap in sweepers (NEO-681 plan).** `checklistCandidates.sweepStaleCandidates`
+reads `.take(2000)` from the table head and skips live rows. Teach it to skip a
+whole batch that must survive (a parked Set Up job's batch, kept for days) and a
+few parked ~900-row batches fill the window forever, so stale rows behind them are
+never reached. Skip by RANGE, not by row: walk `by_batch` and jump past a kept
+batch with `q.gt("batchId", kept)`, one membership lookup per distinct batch.

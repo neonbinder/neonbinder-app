@@ -9,8 +9,7 @@ import {
   type KeyboardEvent,
   type Ref,
 } from "react";
-import { createPortal } from "react-dom";
-import { Theme } from "@radix-ui/themes";
+import DialogFrame from "../modules/DialogFrame";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -207,8 +206,14 @@ export default function PublishedChecklistPanel({
   setYear,
   onStatus,
   readers,
+  embedded,
 }: {
   setId: Id<"selectorOptions">;
+  /**
+   * NEO-681 — shown in the Set Up wizard, where nothing syncs: the empty hint
+   * drops "Nothing changes until you sync." Default off.
+   */
+  embedded?: boolean;
   /** The set's own name, for the remove confirm. */
   setName: string;
   /** The set's year, so a "2026 …" title line is read as a title, not a card. */
@@ -343,8 +348,9 @@ export default function PublishedChecklistPanel({
         </div>
       ) : (
         <p className="text-xs text-ink-3">
-          Got the official checklist? Upload it once and every insert and parallel sync in this
-          set reads it. Nothing changes until you sync.
+          {embedded
+            ? "Got the official checklist? Upload it once. Every insert and parallel in this set reads it."
+            : "Got the official checklist? Upload it once and every insert and parallel sync in this set reads it. Nothing changes until you sync."}
         </p>
       )}
 
@@ -643,18 +649,16 @@ export function SetChecklistPreviewDialog({
       : "Paste the whole checklist, section headings and all. Each heading (like FUTURE STARS) starts a section.";
   }
 
-  return createPortal(
-    <Theme>
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4">
-        <div
-          ref={dialogRef}
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby={titleId}
-          aria-describedby={leadId}
-          onKeyDown={onDialogKeyDown}
-          className="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-lg border border-rule-strong bg-raised-deep shadow-xl shadow-offset"
-        >
+  return (
+    <DialogFrame
+      dialogOn="panel"
+      labelledBy={titleId}
+      describedBy={leadId}
+      scrimClassName="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
+      panelClassName="flex max-h-[85vh] w-full max-w-3xl flex-col rounded-lg border border-rule-strong bg-raised-deep shadow-xl shadow-offset"
+      panelRef={dialogRef}
+      panelProps={{ onKeyDown: onDialogKeyDown }}
+    >
           <header className="border-b border-rule-strong px-5 py-4">
             <h2 id={titleId} className="text-lg font-semibold text-ink">
               Checklist preview
@@ -920,10 +924,7 @@ export function SetChecklistPreviewDialog({
               </NeonButton>
             </div>
           </footer>
-        </div>
-      </div>
-    </Theme>,
-    document.body,
+    </DialogFrame>
   );
 }
 

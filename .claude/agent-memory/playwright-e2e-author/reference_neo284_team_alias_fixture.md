@@ -26,6 +26,14 @@ combobox `Search all teams` (opens EMPTY, placeholder `Type a team name`: `toHav
 answer saves at once; the row reads `Change team`. The open `New team: <printed>` form stands in for the search and
 its remember box; `Cancel new team` closes it and writes nothing.
 
+**Linked and alias are two concepts (NEO-681, Jason's ruling).** Remember UNTICKED: the link answers the open card
+only, Team `Apply to all cards printing “<printed>”` stays offered, the next card still asks. Remember ON (or a
+team created in the walk): the walk settles the leaf, so every other card printing the name links by itself and
+the Team Apply to all is hidden (held during the settle plus a short grace, so it is never offered for linked
+cards). Prove the alias half with `toHaveCount(0)` on that button right after the link AND again after a
+next-card/Back round trip (the later one cannot pass on a pre-render instant), paired with the next card's `Edit
+<team>`. Plant: drop the `settleLeaf()` call in `TeamNameRow.tsx`; the absence goes red with Received 1.
+
 **Assert the box by its effect**, not its value: the answer reaches the NEXT card that prints the club (Back returns
 to the first), and Team Management (`/admin/teams`, filter by the single token, open the row by its short name)
 lists the printed spelling under `Also known as` (on screen twice: the textarea value and the chip; the

@@ -1,0 +1,91 @@
+/**
+ * NEO-681 (Jason: "brand new sets only") — the wizard checks the set when it
+ * opens. A set that already has cards and no run shows the refusal and the way
+ * back instead of the steps; a set with a run under way keeps working.
+ */
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import SetUpPage from "./page";
+
+const state = vi.hoisted(() => ({
+  eligibility: undefined as { eligible: boolean; hasRun: boolean } | undefined,
+}));
+
+vi.mock("convex/react", () => ({
+  useQuery: () => undefined,
+  useMutation: () => vi.fn(),
+  useAction: () => vi.fn(),
+  useConvex: () => ({ query: vi.fn() }),
+}));
+vi.mock("@/components/SetUp/SetUpCredentialsGate", () => ({
+  default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
+}));
+vi.mock("@/components/SetUp/setUpApi", () => ({
+  useFetchStatus: () => undefined,
+  useSetUpJobStatuses: () => undefined,
+  useSetUpEligibility: () => state.eligibility,
+}));
+vi.mock("./set-up-facts", () => ({
+  useSetUpFacts: () => ({
+    set: { _id: "set1" },
+    ready: true,
+    title: "Set up 2026 Chrome",
+    setName: "Chrome",
+    year: "2026",
+    base: undefined,
+    insertType: undefined,
+    parallelType: undefined,
+    baseMapped: false,
+    builderPath: "/admin/set-builder?set=set1",
+  }),
+}));
+vi.mock("./ChecklistStep", () => ({ default: () => <h2>Checklist step</h2> }));
+vi.mock("./FetchStep", () => ({ default: () => null }));
+vi.mock("./BaseStep", () => ({ default: () => null }));
+vi.mock("./ReconcileStep", () => ({ default: () => null }));
+vi.mock("./GroupStep", () => ({ default: () => null }));
+vi.mock("./AttributesStep", () => ({ default: () => null }));
+vi.mock("./BuildStep", () => ({ default: () => null }));
+
+function renderWizard() {
+  return render(
+    <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1"]}>
+      <SetUpPage />
+    </MemoryRouter>,
+  );
+}
+
+beforeEach(() => {
+  state.eligibility = undefined;
+});
+
+describe("Set Up page, brand new sets only", () => {
+  it("waits for the set's eligibility before drawing anything", () => {
+    renderWizard();
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(screen.queryByRole("heading", { level: 2, name: "Set up 2026 Chrome" })).toBeNull();
+  });
+
+  it("shows the refusal and the way back for a set with cards and no run, and no steps", () => {
+    state.eligibility = { eligible: false, hasRun: false };
+    renderWizard();
+    expect(screen.getByText("Set Up is for a set with no cards yet.")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Back to the Set Builder" }).getAttribute("href")).toBe("/admin/set-builder");
+    expect(screen.queryByRole("navigation", { name: "Set up steps" })).toBeNull();
+  });
+
+  it("opens the steps for a brand-new set", () => {
+    state.eligibility = { eligible: true, hasRun: false };
+    renderWizard();
+    expect(screen.getByRole("heading", { level: 2, name: "Set up 2026 Chrome" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Checklist step" })).toBeTruthy();
+  });
+
+  it("keeps a set with a run under way working, though it now has cards", () => {
+    state.eligibility = { eligible: false, hasRun: true };
+    renderWizard();
+    expect(screen.getByRole("heading", { level: 2, name: "Set up 2026 Chrome" })).toBeTruthy();
+    expect(screen.queryByText("Set Up is for a set with no cards yet.")).toBeNull();
+  });
+});

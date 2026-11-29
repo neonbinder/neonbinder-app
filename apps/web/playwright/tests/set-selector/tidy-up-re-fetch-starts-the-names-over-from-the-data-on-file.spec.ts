@@ -31,7 +31,7 @@ import { usePastedChecklist } from "../../support/published-checklist";
 import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import {
   createPlayerOnOpenRow,
-  expectCardsLeft,
+  expectWalkProgress,
   needsYouPill,
   pinkTile,
   ruleOutOpenPlayerRows,
@@ -73,7 +73,7 @@ test(
     expect(opened, "three cards with unanswered names, so the walk opened").toBe(true);
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
-    await expectCardsLeft(page, 3);
+    await expectWalkProgress(page, 0, 3);
     const header = (number: string, who: string) => walk.getByText(`#${number} · ${who}`, { exact: true });
     const spellingRow = tidyTile(page, "Player").getByRole("group", { name: `Player ${SPELLING}`, exact: true });
     const linkedRow = spellingRow.getByRole("button", { name: `Edit ${PLAYER}`, exact: true });
@@ -113,7 +113,7 @@ test(
     const reopened = await settleWalkAfterCommit(page, page.getByText(/Saved 3 cards\./).first());
     expect(reopened, "#1's name is waiting again and #3 still has no team, so the walk opened again").toBe(true);
     // #1 and #3 need someone; #2 (linked to the player it created, No Team) does not.
-    await expectCardsLeft(page, 2);
+    await expectWalkProgress(page, 0, 2);
 
     // ── STEP 3: nothing remembered the ruling, so #1's name is asked again ──
     await expect(header("1", RULED_OUT)).toBeVisible();
@@ -127,7 +127,7 @@ test(
 
     // ── STEP 4: the name a card links stays linked, with no note ──
     await expect(header("3", SPELLING)).toBeVisible();
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 1, 2);
     // The set's own saved card links the name, so the re-fetch asks nothing about it.
     await expect(linkedRow).toBeVisible();
     await expect(pinkTile(page, "Player")).toHaveCount(0);

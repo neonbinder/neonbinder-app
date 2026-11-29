@@ -24,8 +24,12 @@
  *     on screen it ADDS the default stint to the player, NEO-656 D14), and the
  *     status line "N to fix before this card can save. Skip it and it can't be
  *     listed until it's fixed.";
- *   - the header's progress bar ("Wizard progress") reads "N cards left" in its
- *     `aria-valuetext` (`expectCardsLeft`);
+ *   - the header's progress bar ("Wizard progress"), with no count beside it
+ *     (NEO-681, Jason 2026-11-28: "lets just have the green bar"): its
+ *     `aria-valuenow` is the rounded percent of the cards moved past this
+ *     sitting over those plus the flagged cards still ahead, the open card
+ *     included; it can go down when the plan grows (`expectWalkProgress`). In a
+ *     Tidy Up All run it spans every tidy row of the run;
  *   - the end screen: a verdict line by each walked card's LIVE level (NEO-656
  *     B20): pink "N cards skipped, not ready to list", else blue "N cards still
  *     to check", else "All tidy. Nothing on this checklist needs you."; the
@@ -123,7 +127,7 @@ export function tidyWalk(page: Page): Locator {
   return page.getByRole("dialog", { name: TIDY_WALK_NAME });
 }
 
-/** The header's progress bar; its `aria-valuetext` is "N cards left". */
+/** The header's progress bar ("Wizard progress"): a percent alone, no value text (NEO-681). */
 export function tidyWalkProgress(page: Page): Locator {
   return tidyWalk(page).getByRole("progressbar", { name: "Wizard progress" });
 }
@@ -175,21 +179,58 @@ function cardOnScreen(page: Page): Locator {
   return tidyTile(page, "More about this card");
 }
 
-/** "31 cards left" / "1 card left" / "No cards left" (the walk's own wording). */
-export function cardsLeftText(n: number): string {
-  if (n <= 0) return "No cards left";
-  return `${n} ${n === 1 ? "card" : "cards"} left`;
+/**
+ * The bar's percent for `done` of `planned` cards, as the walk rounds it
+ * (`aria-valuenow`); 0 when nothing is planned (an empty bar).
+ */
+export function walkPercent(done: number, planned: number): number {
+  if (!(planned > 0)) return 0;
+  return Math.round((100 * Math.min(planned, Math.max(0, done))) / planned);
 }
 
 /**
- * The walk shows exactly `n` cards still to walk: the header's subtitle, read
- * off the progress bar's `aria-valuetext` (one node; the subtitle's own live
- * region repeats it). Contract: a 7 s web-first assert.
+ * NEO-681: the walk's bar reads `done` of `planned`, exactly (the rounded
+ * percent, `walkPercent`), and carries no value text (the "N cards left" count
+ * is gone: Jason, 2026-11-28, "lets just have the green bar").
+ *
+ * - `done`: the cards this sitting moved past (Save & next or Skip), counted
+ *   once each, whatever they read now. Opening the walk (the pill, a commit)
+ *   starts a new sitting at 0; Back moves no card back. While "Review the
+ *   skipped" is on, the cards it reopened and that are not yet left again do
+ *   not count.
+ * - `planned`: `done` plus the flagged (pink or blue) cards not moved past, the
+ *   open card included while it is flagged. A card that stops needing a person
+ *   before the walk reaches it (Apply to all, a lookup) leaves `planned`; one
+ *   that starts needing one joins it, so the bar can go down.
+ * - Tidy Up All: `done` also counts the cards earlier rows moved past, and
+ *   `planned` adds the later tidy rows' cards, so the bar spans the run.
+ *
+ * A move between two states with the same percent proves nothing here: prove
+ * it by the card that lands. Contract: a 7 s web-first assert.
  */
-export async function expectCardsLeft(page: Page, n: number): Promise<void> {
-  await expect(tidyWalkProgress(page), `the walk has ${cardsLeftText(n)}`).toHaveAttribute(
-    "aria-valuetext",
-    cardsLeftText(n),
+export async function expectWalkProgress(page: Page, done: number, planned: number): Promise<void> {
+  const bar = tidyWalkProgress(page);
+  const percent = walkPercent(done, planned);
+  await expect(bar, `the walk's bar reads ${done} of ${planned} cards (${percent}%)`).toHaveAttribute(
+    "aria-valuenow",
+    String(percent),
+  );
+  await expect(bar, "the walk's bar carries no count (NEO-681)").not.toHaveAttribute("aria-valuetext");
+}
+
+/**
+ * The checklist's "N need you" pill, read with the walk open, names exactly `n`
+ * cards (its ", M to fix" suffix, if any, is not pinned). Before the walk has
+ * moved past any card, those are the walk's own plan, live: the settle signal
+ * for an answer or an Apply to all that takes a card out of the walk before
+ * the first move, where the bar reads 0 whatever is planned (NEO-681), and the
+ * wait a spec needs before Save & next so the walk moves on from the settled
+ * plan. The pill and the walk read the same live rows. Contract: a 7 s
+ * web-first assert; `n` is at least 1 (with none the pill is not rendered).
+ */
+export async function expectCardsNeedingYou(page: Page, n: number): Promise<void> {
+  await expect(needsYouPill(page), `the checklist counts ${n} cards needing a person`).toHaveAccessibleName(
+    new RegExp(`^${n} ${n === 1 ? "needs" : "need"} you(, [0-9]+ to fix)?$`),
   );
 }
 

@@ -56,6 +56,8 @@ vi.mock("../../convex/_generated/api", () => ({
     },
     // PR 451 (NEO-487): the panel's "Waiting on BuySportsCards…" line.
     marketplaceWaits: { forRun: "marketplaceWaits.forRun" },
+    // NEO-681: Reconcile leaves the SportLots column off while SportLots is paused.
+    marketplacePause: { getPausedPlatforms: "getPausedPlatforms" },
   },
 }));
 
@@ -394,7 +396,7 @@ describe("VariantForm — reconciliation confirm (NEO-211 F1)", () => {
     // saves, so Save stays enabled (it is disabled at zero sets).
     fireEvent.click(await screen.findByLabelText("Remove set Team Canada"));
     await act(async () => {
-      fireEvent.click(screen.getByText(/Save 1 sets/));
+      fireEvent.click(screen.getByText(/Save 1 set/));
     });
 
     await waitFor(() => expect(mockStore).toHaveBeenCalledTimes(1));
@@ -739,7 +741,7 @@ describe("VariantForm — grouped parallels are left alone (NEO-300)", () => {
     await renderForm();
 
     // Only the genuinely new set is Ready.
-    expect(await screen.findByText(/Save 1 sets/)).toBeTruthy();
+    expect(await screen.findByText(/Save 1 set/)).toBeTruthy();
     // Only Kanji came back, so only Kanji is counted — Gold was not fetched.
     expect(
       screen.getByText("1 already grouped as a parallel. Leaving it be."),
@@ -752,7 +754,7 @@ describe("VariantForm — grouped parallels are left alone (NEO-300)", () => {
     expect(item.parentElement?.textContent).toBe("Anime Kanji→grouped under Anime");
 
     await act(async () => {
-      fireEvent.click(screen.getByText(/Save 1 sets/));
+      fireEvent.click(screen.getByText(/Save 1 set/));
     });
     await waitFor(() => expect(mockStore).toHaveBeenCalledTimes(1));
     const args = mockStore.mock.calls[0][0];
@@ -950,7 +952,7 @@ describe("VariantForm — grouped parallels are left alone (NEO-300)", () => {
     const { onDone } = await renderForm();
 
     await act(async () => {
-      fireEvent.click(await screen.findByText(/Save 1 sets/));
+      fireEvent.click(await screen.findByText(/Save 1 set/));
     });
 
     const status = await findLiveStatus();
@@ -999,7 +1001,7 @@ describe("VariantForm — grouped parallels are left alone (NEO-300)", () => {
     const { onDone } = await renderForm();
 
     await act(async () => {
-      fireEvent.click(await screen.findByText(/Save 1 sets/));
+      fireEvent.click(await screen.findByText(/Save 1 set/));
     });
     await waitFor(() => expect(onDone).toHaveBeenCalled());
   });
@@ -1132,7 +1134,7 @@ describe("VariantForm — grouped parallels are left alone (NEO-300)", () => {
     const { onDone } = await renderForm();
 
     await act(async () => {
-      fireEvent.click(await screen.findByText(/Save 1 sets/));
+      fireEvent.click(await screen.findByText(/Save 1 set/));
     });
 
     expect(
@@ -1198,7 +1200,7 @@ describe("VariantForm — ids another set in the brand holds are left alone (NEO
     });
     await renderForm();
 
-    expect(await screen.findByText(/Save 1 sets/)).toBeTruthy();
+    expect(await screen.findByText(/Save 1 set/)).toBeTruthy();
     expect(
       screen.getByText("1 already linked to another set in this brand. Leaving it be."),
     ).toBeTruthy();
@@ -1209,7 +1211,7 @@ describe("VariantForm — ids another set in the brand holds are left alone (NEO
     expect(screen.getByText("Topps Blue", { selector: "li > span" })).toBeTruthy();
 
     await act(async () => {
-      fireEvent.click(screen.getByText(/Save 1 sets/));
+      fireEvent.click(screen.getByText(/Save 1 set/));
     });
     await waitFor(() => expect(mockStore).toHaveBeenCalledTimes(1));
     const args = mockStore.mock.calls[0][0];
@@ -1341,14 +1343,14 @@ describe("VariantForm — ids another variant type holds are left alone (NEO-312
     });
     await renderForm();
 
-    expect(await screen.findByText(/Save 1 sets/)).toBeTruthy();
+    expect(await screen.findByText(/Save 1 set/)).toBeTruthy();
     // Its BSC half is an ordinary loose set, not dropped with its partner.
     expect(
       screen.getByRole("button", { name: `Make its own set: ${MOVED_BSC.value}` }),
     ).toBeTruthy();
 
     await act(async () => {
-      fireEvent.click(screen.getByText(/Save 1 sets/));
+      fireEvent.click(screen.getByText(/Save 1 set/));
     });
     await waitFor(() => expect(mockStore).toHaveBeenCalledTimes(1));
     const args = mockStore.mock.calls[0][0];
@@ -1686,7 +1688,7 @@ describe("VariantForm — marketplace ids on the wire and caught errors (NEO-625
     await renderForm();
 
     await act(async () => {
-      fireEvent.click(await screen.findByText(/Save 1 sets/));
+      fireEvent.click(await screen.findByText(/Save 1 set/));
     });
     await waitFor(() => expect(mockStore).toHaveBeenCalledTimes(1));
 
@@ -1710,7 +1712,7 @@ describe("VariantForm — marketplace ids on the wire and caught errors (NEO-625
     await renderForm();
 
     await act(async () => {
-      fireEvent.click(await screen.findByText(/Save 1 sets/));
+      fireEvent.click(await screen.findByText(/Save 1 set/));
     });
 
     const alert = await screen.findByRole("alert");

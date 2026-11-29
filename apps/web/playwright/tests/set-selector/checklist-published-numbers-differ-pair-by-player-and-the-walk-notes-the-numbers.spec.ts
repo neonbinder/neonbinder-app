@@ -654,14 +654,17 @@ test(
       await expect(
         reconcileParallels.getByRole("button", { name: "Remove checklist section Base Rated Prospects Red from Red" }),
       ).toBeVisible();
-      // NEO-496: the set has no SportLots link (filed under All Brands from BSC), so SportLots is
-      // skipped, not paused: its column says it wasn't asked, in place of a search box and a
-      // "Nothing pending" that would claim an answer nobody got. UNMEASURED live: whether the
-      // Donruss set gains a SportLots link with SportLots back is not known, so the live run
-      // asserts nothing here. R2: BSC's own column, searchable, is the positive half.
+      // NEO-681 (Jason, 2026-11-26: "with SL paused that column can hide right now"): while SportLots
+      // is paused Reconcile draws no SportLots Pending column at all: no label, no search box, no
+      // "Nothing pending" and no "wasn't asked" line (NEO-496's skipped-side sentence lives in that
+      // column, so it is unobservable while paused). UNMEASURED live: whether the Donruss set gains a
+      // SportLots link with SportLots back is not known, so the live run asserts nothing here. R2:
+      // BSC's own column, labelled and searchable, is the positive half.
       if (env.SL_PAUSED) {
-        await expect(reconcileParallels.getByText(`SportLots wasn't asked: ${SET} has no SportLots link.`, { exact: true })).toBeVisible();
+        await expect(reconcileParallels.getByText(/^BSC \([0-9]+\)$/)).toBeVisible();
         await expect(reconcileParallels.getByRole("textbox", { name: "Filter BSC items" })).toBeVisible();
+        await expect(reconcileParallels.getByText(/^SportLots \(/)).toHaveCount(0);
+        await expect(reconcileParallels.getByText(/^SportLots wasn't asked/)).toHaveCount(0);
         await expect(reconcileParallels.getByRole("textbox", { name: "Search SportLots items" })).toHaveCount(0);
         await expect(reconcileParallels.getByText("Nothing pending on SportLots")).toHaveCount(0);
       }
@@ -672,7 +675,7 @@ test(
       await expect(reconcileParallels.getByRole("heading", { name: /^Pending \([1-9][0-9]*\)$/ })).toBeInViewport();
       await expect(reconcileParallels.getByText(/^BSC \([1-9][0-9]*\)$/)).toBeInViewport();
       await expectAccessible(page, { within: reconcileParallels, label: "Reconcile Parallels with the Base's checklist runs" });
-      await reconcileParallels.getByRole("button", { name: /^Save [0-9]+ sets$/ }).click();
+      await reconcileParallels.getByRole("button", { name: /^Save [0-9]+ sets?$/ }).click();
       await expect(reconcileParallels).toBeHidden();
 
       // ── C3. Sync Inserts: a near-miss section name still finds its insert ──
@@ -691,7 +694,7 @@ test(
       await expect(reconcileInserts.getByRole("button", { name: `Remove checklist section ${UNLEASHED} from ${UNLEASHED}` })).toBeVisible();
       await expect(reconcileInserts.getByText("Nothing pending on the checklist")).toBeVisible();
       await expectAccessible(page, { within: reconcileInserts, label: "Reconcile Inserts with a near-miss checklist section" });
-      await reconcileInserts.getByRole("button", { name: /^Save [0-9]+ sets$/ }).click();
+      await reconcileInserts.getByRole("button", { name: /^Save [0-9]+ sets?$/ }).click();
       await expect(reconcileInserts).toBeHidden();
 
       // ── C4. Unleashed: BSC lists two football cards the checklist does not ──

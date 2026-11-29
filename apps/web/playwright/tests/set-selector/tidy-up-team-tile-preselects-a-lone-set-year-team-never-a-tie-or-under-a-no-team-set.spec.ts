@@ -60,7 +60,7 @@ import {
 } from "../../support/cards";
 import { addCareerStint, addPlayerByHand, createTeamInCareerEditor, expectPlayersLoaded } from "../../support/players";
 import {
-  expectCardsLeft,
+  expectWalkProgress,
   needsYouPill,
   openTidyWalk,
   saveAndNext,
@@ -169,7 +169,7 @@ test(
 
     // ── STEP 1: #961, ONE team in the window: its chip is PRESSED ──
     await openTidyWalk(page, { title: tidyUpName({ year: YEAR, set: SET }) });
-    await expectCardsLeft(page, 4);
+    await expectWalkProgress(page, 0, 4);
     await expect(tidyCardHeader(page, `#961 · ${SOLO}`)).toBeVisible();
     await expect(team).toHaveAccessibleDescription("To fix");
     const suggested = careerList(SUGGESTED);
@@ -235,7 +235,7 @@ test(
 
     // ── STEP 4: #963 under No Team: the one-team chip is OFFERED, NOT pressed, with his years ──
     await openTidyWalk(page, { title: tidyUpName({ year: YEAR, set: SET }) });
-    await expectCardsLeft(page, 3);
+    await expectWalkProgress(page, 0, 3);
     await expect(tidyCardHeader(page, `#962 · ${TIE}`)).toBeVisible();
     await skipCard(page);
     await expect(tidyCardHeader(page, `#963 · ${SOLO}`)).toBeVisible();

@@ -1,0 +1,674 @@
+/**
+ * NEO-681 — the Build step on the queue: one row per job, each with its own
+ * button that opens the real dialog right there (Match Cards, Tidy Up) or
+ * builds again (Try again); a parallel says what it waits on; the headline and
+ * the tab line follow the queue; the footer's Done is held until everything is
+ * built; with no run the step offers Build it.
+ */
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { ConvexError } from "convex/values";
+import { MemoryRouter, useLocation, useNavigate } from "react-router";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { Id } from "@/convex/_generated/dataModel";
+import type { SetUpJobView } from "@/components/SetUp/setUpApi";
+import { loadSitting, saveSitting } from "@/components/SetSelector/tidy/walk-order";
+import BuildStep from "./BuildStep";
+
+const job = (over: Omit<Partial<SetUpJobView>, "leafId"> & { name: string; leafId: string }): SetUpJobView =>
+  ({
+    jobId: `job-${over.leafId}` as Id<"setUpJobs">,
+    level: "insert",
+    kind: "checklist",
+    status: "built",
+    attempts: 1,
+    ...over,
+    leafId: over.leafId as Id<"selectorOptions">,
+  }) as SetUpJobView;
+
+const hoisted = vi.hoisted(() => ({
+  jobs: undefined as unknown,
+  running: false,
+  attention: {} as Record<string, { total: number; attention: number; blocking: boolean }>,
+  retry: vi.fn(async () => undefined),
+  skip: vi.fn(async () => true),
+  start: vi.fn(async () => undefined),
+  runnerArgs: [] as unknown[],
+  walkInstances: 0,
+}));
+
+// The rows the ledger shows Waiting while the run starts: read from the set's own tree.
+vi.mock("convex/react", async () => {
+  const { getFunctionName } = await import("convex/server");
+  return {
+    useQuery: (ref: never, args: unknown) => {
+      if (args === "skip") return undefined;
+      switch (getFunctionName(ref)) {
+        case "selectorOptions:getInsertTreeByVariantType":
+          return [{ insert: { _id: "i1", value: "Rookies" }, parallels: [{ _id: "p1", value: "Refractor" }] }];
+        case "selectorOptions:getSelectorOptions":
+          return [{ _id: "bp1", value: "Gold Foil" }];
+        default:
+          return undefined;
+      }
+    },
+  };
+});
+
+vi.mock("@/components/SetUp/setUpApi", () => ({
+  useSetUpJobStatuses: () => hoisted.jobs,
+  useRetryJob: () => hoisted.retry,
+  useSkipJob: () => hoisted.skip,
+  useStartBuild: () => hoisted.start,
+}));
+
+vi.mock("@/components/SetUp/useSetUpRunner", () => ({
+  useSetUpRunner: (setId: string, options: unknown) => {
+    hoisted.runnerArgs.push([setId, options]);
+    return { running: hoisted.running, inFlight: new Set() };
+  },
+}));
+
+vi.mock("@/components/SetUp/BuildDialogs", async () => {
+  const { useEffect, useRef, useState } = await import("react");
+  return {
+    LeafAttentionProbe: ({
+      leafId,
+      onChange,
+    }: {
+      leafId: string;
+      onChange: (id: string, facts: unknown) => void;
+    }) => {
+      const facts = hoisted.attention[leafId];
+      useEffect(() => {
+        onChange(leafId, facts);
+      }, [leafId, facts, onChange]);
+      return null;
+    },
+    MatchCardsDialog: ({ job: j, onClose }: { job: { name: string }; onClose: () => void }) => (
+      <div role="dialog" aria-label={`Match Cards dialog for ${j.name}`}>
+        <button type="button" onClick={onClose}>
+          Close dialog
+        </button>
+      </div>
+    ),
+    // Like TidyUpWalk: focuses its own button when it opens, and gives focus back (in a frame) when it goes.
+    TidyWalkHost: ({
+      leafId,
+      onClose,
+      onFinished,
+      run,
+      restoreFocusRef,
+    }: {
+      leafId: string;
+      onClose: () => void;
+      onFinished?: (cleared: number) => void;
+      run?: unknown;
+      restoreFocusRef?: { current: HTMLElement | null };
+    }) => {
+      const [instance] = useState(() => ++hoisted.walkInstances);
+      const saveRef = useRef<HTMLButtonElement | null>(null);
+      useEffect(() => {
+        const opener = restoreFocusRef?.current ?? (document.activeElement as HTMLElement | null);
+        saveRef.current?.focus();
+        return () => {
+          requestAnimationFrame(() => {
+            // eslint-disable-next-line react-hooks/exhaustive-deps -- read at close time on purpose, as TidyUpWalk does
+            const target = restoreFocusRef?.current ?? opener;
+            if (target && document.contains(target)) target.focus?.();
+          });
+        };
+      }, [restoreFocusRef]);
+      return (
+        <div role="dialog" aria-label={`Tidy up walk for ${leafId}`} data-instance={instance}>
+          <button ref={saveRef} type="button" onClick={onClose}>
+            Save for later
+          </button>
+          <button type="button" onClick={() => (onFinished ? onFinished(1) : onClose())}>
+            Finish walk
+          </button>
+          <output aria-label={`run for ${leafId}`}>{run ? JSON.stringify(run) : "none"}</output>
+        </div>
+      );
+    },
+  };
+});
+
+vi.mock("@/components/SetUp/footer-host", () => ({
+  StepFooter: ({
+    nextLabel,
+    onNext,
+    held,
+    reason,
+    children,
+  }: {
+    nextLabel: string;
+    onNext: () => void;
+    held?: boolean;
+    reason?: string;
+    children?: React.ReactNode;
+  }) => (
+    <footer>
+      {children}
+      {held && reason && <p>{reason}</p>}
+      <button type="button" aria-disabled={held || undefined} onClick={() => !held && onNext()}>
+        {nextLabel}
+      </button>
+    </footer>
+  ),
+}));
+
+const BUILDER_PATH = "/admin/set-builder?sport=s1&year=y1&brand=b1&set=set1";
+const props = {
+  setId: "set1" as Id<"selectorOptions">,
+  facts: {
+    builderPath: BUILDER_PATH,
+    base: { _id: "base1", value: "Base" },
+    insertType: { _id: "ins1" },
+    parallelType: { _id: "par1" },
+  } as never,
+  go: {} as never,
+};
+
+function Where() {
+  const location = useLocation();
+  return <output aria-label="where">{location.pathname + location.search}</output>;
+}
+
+function renderStep(url: string | { pathname: string; search: string; state?: unknown } = "/admin/set-builder/set-up?set=set1&step=build") {
+  return render(
+    <MemoryRouter initialEntries={[url]}>
+      <BuildStep {...props} />
+      <Where />
+    </MemoryRouter>,
+  );
+}
+
+const ROOKIES = job({ name: "Rookies", leafId: "i1" });
+const PARALLEL = job({ name: "Refractor", leafId: "p1", kind: "parallel", level: "parallel", status: "queued", sourceLeafId: "i1" as Id<"selectorOptions"> });
+
+beforeEach(() => {
+  hoisted.jobs = [ROOKIES, PARALLEL];
+  hoisted.running = false;
+  hoisted.attention = { i1: { total: 20, attention: 0, blocking: false } };
+  hoisted.retry.mockClear();
+  hoisted.skip.mockClear();
+  hoisted.start.mockClear();
+  hoisted.runnerArgs = [];
+});
+
+describe("Build step", () => {
+  it("runs the queue while there are jobs, and says so only while this tab is building", () => {
+    const { unmount } = renderStep();
+    expect(hoisted.runnerArgs.at(-1)).toEqual(["set1", { enabled: true }]);
+    expect(screen.queryByText("Keep this tab open while it builds.")).toBeNull();
+    unmount();
+    hoisted.running = true;
+    renderStep();
+    expect(screen.getByText("Keep this tab open while it builds.")).toBeTruthy();
+  });
+
+  it("does not run the queue before there is one", () => {
+    hoisted.jobs = [];
+    renderStep();
+    expect(hoisted.runnerArgs.at(-1)).toEqual(["set1", { enabled: false }]);
+  });
+
+  it("draws a row per job with its state, and the headline", () => {
+    renderStep();
+    const list = screen.getByRole("list", { name: "Build results" });
+    expect(list.textContent).toContain("Rookies: Built 20 cards");
+    expect(list.textContent).toContain("Refractor: Waiting");
+    expect(screen.getByRole("region").textContent).toContain("Building 1 of 2");
+  });
+
+  it("holds a parallel whose source still has cards that hold the build back", () => {
+    hoisted.attention = { i1: { total: 20, attention: 4, blocking: true } };
+    renderStep();
+    const list = screen.getByRole("list", { name: "Build results" });
+    expect(list.textContent).toContain("Rookies: Built · 4 cards left");
+    expect(list.textContent).toContain("Refractor: Waiting on Rookies");
+    expect(screen.getByRole("region").textContent).toContain("1 need you");
+    expect(screen.getByText("1 still needs you.")).toBeTruthy();
+  });
+
+  it("opens Match Cards for a parked row right there, and closing leaves it parked", () => {
+    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "parked", candidateBatchId: "b1" })];
+    renderStep();
+    expect(screen.getByRole("list", { name: "Build results" }).textContent).toContain("Rookies: Needs matching");
+    fireEvent.click(screen.getByRole("button", { name: "Match Cards for Rookies" }));
+    expect(screen.getByRole("dialog", { name: "Match Cards dialog for Rookies" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close dialog" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "Match Cards for Rookies" })).toBeTruthy();
+    expect(hoisted.retry).not.toHaveBeenCalled();
+  });
+
+  it("closes Match Cards by itself when the row moves on", () => {
+    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "parked", candidateBatchId: "b1" })];
+    const view = renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Match Cards for Rookies" }));
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "built" })];
+    view.rerender(
+      <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
+        <BuildStep {...props} />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("opens Tidy Up's walk for that row from the URL, and Back out of it closes it", async () => {
+    hoisted.attention = { i1: { total: 20, attention: 3, blocking: false } };
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up for Rookies" }));
+    expect(screen.getByRole("button", { name: "Tidy Up for Rookies" }).textContent).toBe("Tidy Up");
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Tidy up walk for i1" })).toBeTruthy());
+    expect(screen.getByLabelText("where").textContent).toContain("row=i1");
+    expect(screen.getByLabelText("where").textContent).toContain("tidy=");
+    fireEvent.click(screen.getByRole("button", { name: "Save for later" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("opens Tidy Up as a new sitting: cards skipped last time are offered again", async () => {
+    hoisted.attention = { i1: { total: 20, attention: 3, blocking: false } };
+    saveSitting("i1", { passed: ["c1", "c2"], trail: ["c1", "c2"], reviewing: [] });
+    saveSitting("p1", { passed: ["c9"], trail: ["c9"], reviewing: [] });
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up for Rookies" }));
+    await waitFor(() => expect(screen.getByRole("dialog", { name: "Tidy up walk for i1" })).toBeTruthy());
+    expect(loadSitting("i1").passed).toEqual([]);
+    expect(loadSitting("i1").trail).toEqual([]);
+    // Only the row being opened is a new sitting.
+    expect(loadSitting("p1").passed).toEqual(["c9"]);
+  });
+
+  it("ignores a pasted row that is not one of this run's built rows", () => {
+    renderStep("/admin/set-builder/set-up?set=set1&step=build&tidy=first&row=nonsense");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("Try again builds a failed row once more", () => {
+    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "failed", failure: "Cards didn't save." })];
+    renderStep();
+    expect(screen.getByRole("list", { name: "Build results" }).textContent).toContain("Rookies: Didn't finish. Cards didn't save.");
+    fireEvent.click(screen.getByRole("button", { name: "Try again for Rookies" }));
+    expect(hoisted.retry).toHaveBeenCalledWith("job-i1");
+  });
+
+  it("Skip sits beside Try again on a failed row, and sets that job aside", () => {
+    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "failed", failure: "Cards didn't save." }), PARALLEL];
+    renderStep();
+    const item = screen.getByRole("button", { name: "Skip Rookies" }).closest("li")!;
+    expect([...item.querySelectorAll("button")].map((b) => b.getAttribute("aria-label"))).toEqual([
+      "Try again for Rookies",
+      "Skip Rookies",
+    ]);
+    // Only a failed row has one.
+    expect(screen.getAllByRole("button", { name: /^Skip / })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "Skip Rookies" }));
+    expect(hoisted.skip).toHaveBeenCalledWith("job-i1");
+    expect(hoisted.retry).not.toHaveBeenCalled();
+  });
+
+  it("a skipped row reads Skipped with no button, is not counted as needing you, and Done opens", () => {
+    hoisted.jobs = [
+      job({ name: "Base", leafId: "b1", level: "variantType" }),
+      job({ name: "Rookies", leafId: "i1", status: "skipped" }),
+      job({ name: "Refractor", leafId: "p1", kind: "parallel", level: "parallel", status: "skipped", sourceLeafId: "i1" as Id<"selectorOptions"> }),
+    ];
+    hoisted.attention = { b1: { total: 200, attention: 0, blocking: false } };
+    renderStep();
+    const list = screen.getByRole("list", { name: "Build results" });
+    expect(list.textContent).toContain("Rookies: Skipped");
+    expect(list.textContent).toContain("Refractor: Skipped");
+    expect(screen.getByRole("region").textContent).toContain("Built 1 of 3 · 2 skipped");
+    expect(screen.queryByText(/need you|needs you/)).toBeNull();
+    expect(screen.queryByText("Still building.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.getByLabelText("where").textContent).toBe(BUILDER_PATH);
+  });
+
+  it("after Skip, focus goes to the next row that needs you, else the headline", () => {
+    const failed = (name: string, leafId: string) => job({ name, leafId, status: "failed" });
+    hoisted.jobs = [failed("Rookies", "i1"), failed("Stars", "i2")];
+    const view = renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Skip Rookies" }));
+    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "skipped" }), failed("Stars", "i2")];
+    view.rerender(
+      <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
+        <BuildStep {...props} />
+      </MemoryRouter>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again for Stars" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Skip Stars" }));
+    hoisted.jobs = [job({ name: "Rookies", leafId: "i1", status: "skipped" }), job({ name: "Stars", leafId: "i2", status: "skipped" })];
+    view.rerender(
+      <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
+        <BuildStep {...props} />
+      </MemoryRouter>,
+    );
+    const headline = screen.getByRole("region").querySelector("p[tabindex='-1']");
+    expect(headline?.textContent).toContain("Built 0 of 2");
+    expect(document.activeElement).toBe(headline);
+  });
+
+  it("Done is held until every row is built, then leaves for the Set Builder", () => {
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.getByLabelText("where").textContent).toContain("/admin/set-builder/set-up");
+    expect(screen.getByText("Still building.")).toBeTruthy();
+  });
+
+  it("Done leaves for the Set Builder, on the set's own drill path, once everything is built", () => {
+    hoisted.jobs = [ROOKIES];
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Done" }));
+    expect(screen.getByLabelText("where").textContent).toBe(BUILDER_PATH);
+  });
+
+  it("offers Build it when no run has started, and shows the server's own refusal", async () => {
+    hoisted.jobs = [];
+    hoisted.start.mockRejectedValueOnce(new ConvexError("Set Up is for a set with no cards yet."));
+    renderStep();
+    expect(screen.getByText("Nothing is building yet. Press Build it to start.")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Build it" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("Set Up is for a set with no cards yet.");
+    // A refusal is pink, in the error role.
+    expect(alert.className).toContain("text-neon-pink-text");
+  });
+
+  it("opened by Attributes' Build it, starts the run itself and shows every row Waiting until the first job arrives", async () => {
+    hoisted.jobs = [];
+    let finish: () => void = () => {};
+    hoisted.start.mockImplementationOnce(() => new Promise<undefined>((resolve) => (finish = () => resolve(undefined))));
+    renderStep({ pathname: "/admin/set-builder/set-up", search: "?set=set1&step=build", state: { from: "attributes" } });
+    await waitFor(() => expect(hoisted.start).toHaveBeenCalledTimes(1));
+    const list = screen.getByRole("list", { name: "Build results" });
+    expect(Array.from(list.querySelectorAll("li")).map((li) => li.textContent)).toEqual([
+      "Base: Waiting",
+      "Rookies: Waiting",
+      "Refractor: Waiting",
+      "Gold Foil: Waiting",
+    ]);
+    expect(screen.queryByText("Nothing is building yet. Press Build it to start.")).toBeNull();
+    // The one Build it is held while it starts, so a second press cannot start it twice.
+    expect(screen.getByText("Starting…")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Build it" }));
+    expect(hoisted.start).toHaveBeenCalledTimes(1);
+    finish();
+  });
+
+  it("does not start a run on its own when the step is opened any other way", () => {
+    hoisted.jobs = [];
+    renderStep();
+    expect(hoisted.start).not.toHaveBeenCalled();
+    expect(screen.getByText("Nothing is building yet. Press Build it to start.")).toBeTruthy();
+  });
+
+  it("opened by Attributes, a refused start falls back to Build it with the server's sentence", async () => {
+    hoisted.jobs = [];
+    hoisted.start.mockRejectedValueOnce(new ConvexError("Set Up is for a set with no cards yet."));
+    renderStep({ pathname: "/admin/set-builder/set-up", search: "?set=set1&step=build", state: { from: "attributes" } });
+    expect((await screen.findByRole("alert")).textContent).toBe("Set Up is for a set with no cards yet.");
+    expect(screen.getByText("Nothing is building yet. Press Build it to start.")).toBeTruthy();
+  });
+
+  it("keeps the one footer button (so focus stays on it) when the jobs arrive and Build it becomes Done", () => {
+    hoisted.jobs = [];
+    const view = renderStep();
+    const button = screen.getByRole("button", { name: "Build it" });
+    button.focus();
+    hoisted.jobs = [ROOKIES];
+    view.rerender(
+      <MemoryRouter initialEntries={["/admin/set-builder/set-up?set=set1&step=build"]}>
+        <BuildStep {...props} />
+        <Where />
+      </MemoryRouter>,
+    );
+    const done = screen.getByRole("button", { name: "Done" });
+    expect(done).toBe(button);
+    expect(document.activeElement).toBe(button);
+  });
+
+  it("waits quietly for the queue to load", () => {
+    hoisted.jobs = undefined;
+    renderStep();
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(screen.queryByRole("list", { name: "Build results" })).toBeNull();
+  });
+});
+
+describe("Tidy Up All (NEO-681, Jason 2026-11-28)", () => {
+  const A = job({ name: "Rookies", leafId: "i1" });
+  const B = job({ name: "Stars", leafId: "i2" });
+  const C = job({ name: "Legends", leafId: "i3" });
+  const pink = (attention = 2) => ({ total: 10, attention, blocking: false });
+  const BUILD_URL = "/admin/set-builder/set-up?set=set1&step=build";
+  const where = () => screen.getByLabelText("where").textContent ?? "";
+  const dialog = (leafId: string) => screen.getByRole("dialog", { name: `Tidy up walk for ${leafId}` });
+  const frames = (n = 3) =>
+    act(async () => {
+      for (let i = 0; i < n; i++) await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+    });
+
+  beforeEach(() => {
+    hoisted.walkInstances = 0;
+    hoisted.jobs = [A, B, C];
+    hoisted.attention = { i1: pink(), i2: pink(), i3: pink() };
+  });
+
+  it("shows Tidy Up All only while a row is waiting on Tidy Up", () => {
+    hoisted.attention = { i1: pink(0), i2: pink(0), i3: pink(0) };
+    const view = renderStep();
+    expect(screen.queryByRole("button", { name: "Tidy Up All" })).toBeNull();
+    hoisted.attention = { i1: pink(0), i2: pink(1), i3: pink(0) };
+    view.rerender(
+      <MemoryRouter initialEntries={[BUILD_URL]}>
+        <BuildStep {...props} />
+        <Where />
+      </MemoryRouter>,
+    );
+    expect(screen.getByRole("button", { name: "Tidy Up All" })).toBeTruthy();
+  });
+
+  it("starts a new sitting for every tidy row when the run starts, and not on the row switch", async () => {
+    hoisted.attention = { i1: pink(), i2: pink(0), i3: pink() };
+    for (const id of ["i1", "i2", "i3"]) saveSitting(id, { passed: ["c1"], trail: ["c1"], reviewing: [] });
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    // Both tidy rows are reset up front, the row that is not tidy keeps its sitting.
+    expect(loadSitting("i1").passed).toEqual([]);
+    expect(loadSitting("i3").passed).toEqual([]);
+    expect(loadSitting("i2").passed).toEqual(["c1"]);
+    // Progress made in row 1 survives the switch to row 3.
+    saveSitting("i3", { passed: ["c7"], trail: ["c7"], reviewing: [] });
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i3")).toBeTruthy());
+    expect(loadSitting("i3").passed).toEqual(["c7"]);
+  });
+
+  it("hands each row the run's progress: cards finished before it, and the cards still to tidy in the rows after it, read live", async () => {
+    const runOf = (leafId: string) => JSON.parse(screen.getByLabelText(`run for ${leafId}`).textContent ?? "null");
+    hoisted.attention = { i1: pink(2), i2: pink(3), i3: pink(4) };
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    expect(runOf("i1")).toEqual({ before: 0, own: 0, here: 2, after: 7 });
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i2")).toBeTruthy());
+    // The first row moved past one card; row 3 is all that is left after row 2.
+    expect(runOf("i2")).toEqual({ before: 1, own: 0, here: 3, after: 4 });
+  });
+
+  it("keeps the run's count per row: Back to the finished row and finishing it again never counts its cards twice", async () => {
+    const runOf = (leafId: string) => JSON.parse(screen.getByLabelText(`run for ${leafId}`).textContent ?? "null");
+    hoisted.attention = { i1: pink(2), i2: pink(3), i3: pink(4) };
+    // The real walk pushes one entry per card; the row switch replaces, so Back from row 2's
+    // first card lands on row 1's last card. The mock walk pushes none, so this does.
+    function GoBack() {
+      const navigate = useNavigate();
+      const location = useLocation();
+      return (
+        <>
+          <button type="button" onClick={() => navigate(location.pathname + location.search)}>
+            Move to next card
+          </button>
+          <button type="button" onClick={() => navigate(-1)}>
+            History back
+          </button>
+        </>
+      );
+    }
+    render(
+      <MemoryRouter initialEntries={[BUILD_URL]}>
+        <BuildStep {...props} />
+        <Where />
+        <GoBack />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Move to next card" }));
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i2")).toBeTruthy());
+    expect(runOf("i2")).toMatchObject({ before: 1, own: 0 });
+    // Back from row 2 reopens row 1: its card is its own now, not a "before" card.
+    fireEvent.click(screen.getByRole("button", { name: "History back" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    expect(runOf("i1")).toMatchObject({ before: 0, own: 1 });
+    // Finishing row 1 again reports its sitting again: row 2 still sees one, not two.
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i2")).toBeTruthy());
+    expect(runOf("i2")).toMatchObject({ before: 1, own: 0 });
+  });
+
+  it("gives a single row's Tidy Up no run: its bar is its own", async () => {
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up for Rookies" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    expect(screen.getByLabelText("run for i1").textContent).toBe("none");
+  });
+
+  it("opens the first tidy row with one history entry, row and tidyAll in the URL", async () => {
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    expect(where()).toContain("row=i1");
+    expect(where()).toContain("tidyAll=1");
+    expect(where()).toContain("tidy=first");
+  });
+
+  it("walks row 1, then row 2 with a fresh walk, then closes at the end of the last", async () => {
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    const first = dialog("i1").getAttribute("data-instance");
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i2")).toBeTruthy());
+    expect(screen.queryByRole("dialog", { name: "Tidy up walk for i1" })).toBeNull();
+    expect(dialog("i2").getAttribute("data-instance")).not.toBe(first);
+    expect(where()).toContain("row=i2");
+    expect(where()).toContain("tidyAll=1");
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i3")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(where()).toBe(BUILD_URL);
+    await frames();
+    // The run opened from the Tidy Up All button; it is where focus comes back to.
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Tidy Up All" }));
+  });
+
+  it("skips a row that is not tidy and only goes forward", async () => {
+    hoisted.attention = { i1: pink(), i2: pink(0), i3: pink() };
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i3")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("starts at the first tidy row in ledger order, not at row 1", async () => {
+    hoisted.attention = { i1: pink(0), i2: pink(), i3: pink() };
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i2")).toBeTruthy());
+  });
+
+  it("reads the next row live: a row that stopped being tidy mid-run is passed over", async () => {
+    const view = renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    hoisted.attention = { i1: pink(), i2: pink(0), i3: pink() };
+    view.rerender(
+      <MemoryRouter initialEntries={[BUILD_URL]}>
+        <BuildStep {...props} />
+        <Where />
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i3")).toBeTruthy());
+  });
+
+  it("Save for later mid-run ends the whole run, back at the ledger", async () => {
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i2")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Save for later" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(where()).toBe(BUILD_URL);
+  });
+
+  it("a refresh with tidyAll=1 restores the run: the row it was on, and the rows after it", async () => {
+    renderStep(`${BUILD_URL}&row=i2&tidy=first&tidyAll=1`);
+    await waitFor(() => expect(dialog("i2")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i3")).toBeTruthy());
+  });
+
+  it("a single row's Tidy Up is not a run, even over a stale tidyAll flag", async () => {
+    renderStep(`${BUILD_URL}&tidyAll=1`);
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up for Rookies" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    expect(where()).not.toContain("tidyAll");
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("ignores a pasted tidyAll on a row that is not a built row of this run", () => {
+    renderStep(`${BUILD_URL}&tidy=first&row=nonsense&tidyAll=1`);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  // Risk 1: the row that goes away hands focus back a frame later, which would land on the ledger
+  // while (or after) the next row's dialog has taken it.
+  it("does not let the finished row take focus back from the next row's dialog", async () => {
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    fireEvent.click(screen.getByRole("button", { name: "Finish walk" }));
+    await waitFor(() => expect(dialog("i2")).toBeTruthy());
+    expect(document.activeElement).toBe(within(dialog("i2")).getByRole("button", { name: "Save for later" }));
+    await frames(4);
+    expect(document.activeElement).toBe(within(dialog("i2")).getByRole("button", { name: "Save for later" }));
+  });
+
+  it("hands focus to the headline when the run ends with no Tidy Up All left", async () => {
+    renderStep();
+    fireEvent.click(screen.getByRole("button", { name: "Tidy Up All" }));
+    await waitFor(() => expect(dialog("i1")).toBeTruthy());
+    hoisted.attention = { i1: pink(0), i2: pink(0), i3: pink(0) };
+    fireEvent.click(screen.getByRole("button", { name: "Save for later" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await frames();
+    expect(document.activeElement).toBe(screen.getByRole("region").querySelector("p"));
+  });
+});
+

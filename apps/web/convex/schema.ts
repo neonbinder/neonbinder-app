@@ -1,6 +1,7 @@
 import { defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { rejectedSummaryValidator } from "./lib/extractRejections";
+import { fetchFailureKindValidator } from "./lib/marketplaceFetchFailure";
 import { minorLeagueClassesValidator } from "./lib/leagueClass";
 import { parentClubsValidator } from "./lib/parentClubs";
 
@@ -1425,6 +1426,37 @@ export const publishedChecklistFormatValidator = v.union(
   v.literal("tsv"),
   v.literal("txt"),
   v.literal("paste"),
+);
+
+/**
+ * NEO-681 — the Set Up wizard's fetch cache and build queue. Shared by the
+ * schema and the args/returns of marketplaceFetchCache.ts, setUpFetch.ts and
+ * setUp.ts. Widen only while rows exist.
+ */
+export const fetchCacheSideValidator = v.union(v.literal("bsc"), v.literal("sportlots"));
+export const fetchCacheKindValidator = v.union(v.literal("checklist"), v.literal("options"));
+export const fetchCacheStatusValidator = v.union(
+  v.literal("waiting"),
+  v.literal("fetching"),
+  v.literal("ok"),
+  v.literal("failed"),
+);
+export const setUpJobKindValidator = v.union(v.literal("checklist"), v.literal("parallel"));
+export const setUpJobStatusValidator = v.union(
+  v.literal("queued"),
+  v.literal("building"),
+  v.literal("parked"),
+  v.literal("failed"),
+  v.literal("built"),
+  // NEO-681: an operator-skipped row (and the parallels that cannot build
+  // without it). Never claimed; the leaf is left as it is.
+  v.literal("skipped"),
+);
+/** Mirrors `fetchSourceValidator` (selectorOptions.ts, `fetchCardChecklist`'s `sources`). */
+export const setUpFetchSourceValidator = v.union(
+  v.literal("bsc"),
+  v.literal("sportlots"),
+  v.literal("checklist"),
 );
 
 /**
@@ -5801,6 +5833,82 @@ export default defineSchema({
     .index("by_set_and_key", ["setId", "sectionKey"])
     // Account deletion: `forgetUploader` pages the deleted user's links.
     .index("by_created_by_user_id", ["createdByUserId"]),
+
+  // ── NEO-681: the Set Up wizard ───────────────────────────────────────────
+  // A set's temporary marketplace fetch cache (one header per marketplace
+  // REQUEST, its raw answer as JSON text in chunks) and the build queue Go
+  // makes (one run per set, one job per Base / insert / parallel leaf).
+  // Marketplace input only (rule 2a): never NB data, never returned to a
+  // client (queries return status and counts only), cache purged when the
+  // run's last job is built, everything 7 idle days after the run's last
+  // activity. Limits live in `convex/lib/fetchCacheKey.ts`.
+  marketplaceFetchCache: defineTable({
+    setId: v.id("selectorOptions"),
+    side: fetchCacheSideValidator,
+    kind: fetchCacheKindValidator,
+    // fetchCacheKey(side, kind, domain, request): sorted-key JSON of the request
+    // as sent (BSC: callFilters; options: the adapter's args), at most
+    // MAX_REQUEST_KEY_CHARS. Longer → never cached (fetch live, write nothing).
+    requestKey: v.string(),
+    // bscCallDomainFor(...).gateKey; "deployment" for SportLots. Never returned.
+    domain: v.string(),
+    // Fetch-step line display only (cut to 200 chars). variantTypeId re-verified on read.
+    label: v.optional(v.string()),
+    platformValue: v.optional(v.string()),
+    variantTypeId: v.optional(v.id("selectorOptions")),
+    status: fetchCacheStatusValidator,
+    failureKind: v.optional(fetchFailureKindValidator),
+    // failed only: answer over MAX_ENTRY_CHUNKS, not kept, used live. No Retry.
+    skippedOverCap: v.optional(v.object({ rowCount: v.number(), byteSize: v.number() })),
+    // Write generation: begin bumps; chunks carry it; writeChunks/finish refuse
+    // stale; readers read only this generation; purge deletes chunks below it.
+    generation: v.number(),
+    // A `fetching` row older than FETCHING_STALE_MS reads as failed, may be taken over.
+    attemptStartedAt: v.optional(v.number()),
+    rowCount: v.optional(v.number()),
+    nonVariationCount: v.optional(v.number()),
+    byteSize: v.optional(v.number()),
+    chunkCount: v.optional(v.number()),
+    fetchedAt: v.optional(v.number()),
+    createdByUserId: v.string(),
+  })
+    .index("by_set_side_key", ["setId", "side", "requestKey"]),
+
+  marketplaceFetchCacheChunks: defineTable({
+    cacheId: v.id("marketplaceFetchCache"),
+    generation: v.number(),
+    seq: v.number(), // 0..chunkCount-1 within one generation
+    // Slice of JSON.stringify(raw rows), ≤ CHUNK_CHARS UTF-16 units, never cut
+    // inside a surrogate pair. Concatenate by seq, then JSON.parse.
+    json: v.string(),
+  })
+    .index("by_cache_generation_seq", ["cacheId", "generation", "seq"]),
+
+  setUpRuns: defineTable({
+    setId: v.id("selectorOptions"), // one run per set
+    startedByUserId: v.string(),
+    startedAt: v.number(),
+    lastActivityAt: v.number(), // touched only when older than ACTIVITY_TOUCH_MS (1 h)
+    purgeCheckId: v.optional(v.id("_scheduled_functions")), // self-re-arming 7-day idle check
+  })
+    .index("by_set", ["setId"]),
+
+  setUpJobs: defineTable({
+    runId: v.id("setUpRuns"),
+    setId: v.id("selectorOptions"),
+    leafId: v.id("selectorOptions"), // re-verified on every read
+    kind: setUpJobKindValidator,
+    status: setUpJobStatusValidator,
+    leaseExpiresAt: v.optional(v.number()), // building only; expired reads as queued
+    candidateBatchId: v.optional(v.string()), // parked only
+    sources: v.optional(v.array(setUpFetchSourceValidator)), // parked only
+    failure: v.optional(v.string()), // failed only, fixed operator sentence ≤300 chars
+    attempts: v.number(), // bumped per claim; claim generation for report/retry
+    updatedAt: v.number(),
+  })
+    .index("by_run_and_status", ["runId", "status"])
+    .index("by_leaf", ["leafId"])
+    .index("by_candidate_batch", ["candidateBatchId"]),
 
   /**
    * ── NEO-536: a collector's report of one held-back set ───────────────────

@@ -207,7 +207,7 @@ describe("ReconciliationModal — discard guard", () => {
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.queryByRole("dialog", { name: /Discard/ })).toBeNull();
     // The promoted set survived — the confirm never touched the reducer.
-    expect(screen.getByText(/Save 1 sets/)).toBeTruthy();
+    expect(screen.getByText(/Save 1 set/)).toBeTruthy();
   });
 
   test("confirming the discard closes the modal", () => {

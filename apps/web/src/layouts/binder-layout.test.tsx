@@ -24,6 +24,8 @@ function renderAt(url: string) {
           <Route path="/inventory" element={<p>page body</p>} />
           <Route path="/demo/inventory" element={<p>page body</p>} />
           <Route path="/collection" element={<p>page body</p>} />
+          <Route path="/admin/set-builder/set-up" element={<p>page body</p>} />
+          <Route path="/admin/set-builder" element={<p>page body</p>} />
         </Route>
       </Routes>
     </MemoryRouter>,
@@ -51,6 +53,14 @@ describe("BinderLayout's width", () => {
     expect(frame().className).not.toContain("max-w-6xl");
     act(() => setPickDensity("spacious"));
     expect(frame().className).toContain("max-w-[1600px]");
+  });
+
+  it("opens the Set Up wizard to the wide page, and keeps the Set Builder's own page at 6xl (NEO-681)", () => {
+    const wizard = renderAt("/admin/set-builder/set-up?set=abc&step=inserts");
+    expect(wizard().className).toContain("max-w-[1600px]");
+    cleanup();
+    const builder = renderAt("/admin/set-builder");
+    expect(builder().className).toContain("max-w-6xl");
   });
 
   it.each(["/inventory?tab=sales", "/collection?tab=pick"])("keeps the 6xl column on %s", (url) => {

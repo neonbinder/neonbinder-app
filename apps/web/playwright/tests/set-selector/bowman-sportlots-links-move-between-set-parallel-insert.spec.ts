@@ -76,7 +76,7 @@ test(
       // Blue pairs both links: two chips on the one NB row.
       await expect(reconcile.getByRole("button", { name: `Remove ${COLOUR} from ${COLOUR}` }).nth(1)).toBeVisible();
       await expectAccessible(page, { within: reconcile, label: "Reconcile Parallels dialog" });
-      await reconcile.getByRole("button", { name: /Save [0-9]+ sets/ }).click();
+      await reconcile.getByRole("button", { name: /^Save [0-9]+ sets?$/ }).click();
       await expect(reconcile).toBeHidden();
     } else {
       // Measured 1.8 s at most on the #487 merge-group run (GUIDE).
@@ -179,7 +179,7 @@ test(
 
     if (!env.SL_PAUSED) {
       await expect(reconcile).toBeVisible({ timeout: PARALLELS_FETCH });
-      await reconcile.getByRole("button", { name: /Save [0-9]+ sets/ }).click();
+      await reconcile.getByRole("button", { name: /^Save [0-9]+ sets?$/ }).click();
       await expect(reconcile).toBeHidden();
     } else {
       // The form announces itself while it runs, then closes by itself when the

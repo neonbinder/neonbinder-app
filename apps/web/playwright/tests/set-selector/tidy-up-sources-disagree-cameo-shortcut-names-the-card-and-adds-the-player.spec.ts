@@ -16,10 +16,10 @@
 //      Cards opens (not every card is 100%) and its Confirm SAVES the 18 cards; the walk opens.
 //   2. Every row prints "Fort Worth Fire", a club NB does not hold, so every card's Team tile is
 //      pink (measured: the pill read "18 need you, 18 to fix"). The first card's "+ New team"
-//      creates it and links that card only (NEO-656); its "Apply to all cards printing “Fort Worth
-//      Fire”" links the other 17 ("Linked 17 more cards."), so #17's only pink is the
-//      disagreement. Save for
-//      later: the pill reads "18 need you, 16 to fix": two cards' players NB links by itself,
+//      creates it, and a team made in the walk links every card printing its name (NEO-681,
+//      Jason 2026-11-28: "Agreed the rule should be as this branches code"), so no "Apply to all
+//      cards printing “Fort Worth Fire”" is offered and #17's only pink is the disagreement.
+//      Save for later: the pill reads "18 need you, 16 to fix": two cards' players NB links by itself,
 //      and each is blue for a career gap (no stint with the new club; read live, J5/J6), and the
 //      other 15 names are unknown to NB (pink). The pill reopens the walk; every card but #17 is skipped
 //      (nothing written).
@@ -48,7 +48,7 @@
 // that set (BSC only, 18 cards, reached through the All Brands view); FRESH-ONLY: it commits the
 // checklist, so a re-run on the same seed fails at "No cards in this checklist yet." by name.
 // Writes: the 18 cards; the team "Fort Worth Fire" (Hockey, created in the walk: NB holds none,
-// so the first card's "+ New team" makes it, and its Apply to all reaches the other 17 cards); on
+// so the first card's "+ New team" makes it, and the walk links the other 17 cards to it); on
 // #17 "Scorch" off the card's waiting names (not a player, this card only), the picked card name
 // and the cameo (the catalogue's Wayne Gretzky, the one Hockey row of that name; no other spec
 // counts his cameos). Nothing else is stored (Jason, 2026-09-28: "We should not be keeping
@@ -60,7 +60,6 @@ import { editCardButton } from "../../support/cards";
 import { CHECKLISTS, checklistRows, settleChecklistFetch, usePastedChecklist } from "../../support/published-checklist";
 import { openOneMarketplaceSetBase, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import {
-  applyNameToAll,
   createTeamOnOpenRow,
   expectCardSettled,
   needsYouPill,
@@ -123,11 +122,16 @@ test(
 
     // ── 2. The club, so that #17's only pink is the disagreement; then the pill before ──
     // "Fort Worth Fire" is printed on all 18 cards and NB holds no team of that name, so every
-    // card's Team tile is pink. Creating it (the row's "+ New team") links this card; its Apply to
-    // all links the 17 others still waiting on the name.
+    // card's Team tile is pink. Creating it (the row's "+ New team") links this card and, being a
+    // team made in the walk, the 17 others printing the name too (NEO-681), so the tile offers no
+    // Apply to all. The positive proofs: the row's Edit (createTeamOnOpenRow), the pill's
+    // "16 to fix" below and #17's Team tile not pink in step 3.
     expect(await createTeamOnOpenRow(page)).toBe(`Team ${CLUB}`);
     await expect(pinkTile(page, "Team")).toHaveCount(0);
-    expect(await applyNameToAll(page, "Team", CLUB)).toBe(`Linked ${rows.length - 1} more cards.`);
+    await expect(
+      tidyTile(page, "Team").getByRole("button", { name: `Apply to all cards printing “${CLUB}”`, exact: true }),
+      "the team made in the walk linked the other cards, leaving nothing to apply",
+    ).toHaveCount(0);
     await saveForLater(page);
     // All 18 need you: 16 pink, #17 among them (their player names are unknown to NB or, on #17,
     // disputed), and 2 blue, whose players NB links by itself and whose careers hold no stint

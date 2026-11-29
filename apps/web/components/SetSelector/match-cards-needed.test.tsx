@@ -276,6 +276,24 @@ describe("matchCardsNeeded — one marketplace and the checklist", () => {
     ).toBe(true);
   });
 
+  it("skips a stem link: the row's number beside a variation's letter is no disagreement", () => {
+    expect(
+      matchCardsNeeded(
+        [bscLinked({ checklistLink: { via: "stem", checklistNumber: "38" } })],
+        BSC_CHECKLIST,
+      ),
+    ).toBe(false);
+  });
+
+  it("opens a stem link below full confidence", () => {
+    expect(
+      matchCardsNeeded(
+        [bscLinked({ checklistLink: { via: "stem", checklistNumber: "38", confidence: 0.9 } })],
+        BSC_CHECKLIST,
+      ),
+    ).toBe(true);
+  });
+
   it("reads a blank checklistNumber as no number", () => {
     expect(
       matchCardsNeeded(

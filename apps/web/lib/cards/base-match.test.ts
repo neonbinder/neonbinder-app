@@ -209,6 +209,33 @@ describe("judgeAgainstBase — count", () => {
     }
   });
 
+  test("a count equal to the Base's total, variations included, is a match too", () => {
+    const s = sig({
+      perSide: { bsc: 300, sportlots: 0 },
+      totalPerSide: { bsc: 370, sportlots: 0 },
+    });
+    const at = (count: number) =>
+      judgeAgainstBase(s, "bsc", { status: "ok", first: seen("1", "Mike Trout"), count });
+    expect(at(300).verdict).toBe("match");
+    expect(at(370).verdict).toBe("match");
+    for (const count of [305, 315, 350, 371]) expect(at(count).verdict).toBe("mismatch");
+    // The mismatch says both numbers the count was measured against.
+    expect(at(350).reason).toContain("300 on BSC, 370 with variations");
+  });
+
+  test("a Base with no variations says only its one number", () => {
+    const s = sig({
+      perSide: { bsc: 300, sportlots: 0 },
+      totalPerSide: { bsc: 300, sportlots: 0 },
+    });
+    const j = judgeAgainstBase(s, "bsc", {
+      status: "ok",
+      first: seen("1", "Mike Trout"),
+      count: 305,
+    });
+    expect(j.reason).toContain("(Base: 300 on BSC, first");
+  });
+
   test("a correct count does not rescue a first card that disagrees", () => {
     const j = judgeAgainstBase(withSl(3), "sportlots", {
       status: "ok",

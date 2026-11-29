@@ -1,0 +1,152 @@
+/**
+ * NEO-681 — the demo wizard on the shared shell: the rail names every step,
+ * the step is in the URL, and one footer (Back, Next) is drawn for the step
+ * on screen.
+ */
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter, useLocation } from "react-router";
+import { describe, expect, it, vi } from "vitest";
+import SetUpDemoPage from "./page";
+import { BUILD_ROWS, ROW_BY_ID } from "./fixture";
+
+// The theme switch reads Clerk; it is not what these tests are about.
+vi.mock("@/app/collection/final/DemoThemeToggle", () => ({ default: () => null }));
+
+function Where() {
+  const location = useLocation();
+  return <output data-testid="where">{location.pathname + location.search}</output>;
+}
+
+function renderAt(url: string) {
+  return render(
+    <MemoryRouter initialEntries={[url]}>
+      <SetUpDemoPage />
+      <Where />
+    </MemoryRouter>,
+  );
+}
+
+describe("Set Up demo on the shared shell", () => {
+  it("lists the eight steps in the rail and marks the one in the URL", () => {
+    renderAt("/demo/set-up?step=fetch");
+    const rail = screen.getByRole("navigation", { name: "Set up steps" });
+    expect(rail.querySelectorAll("li")).toHaveLength(8);
+    const current = rail.querySelector('[aria-current="step"]');
+    expect(current?.textContent).toContain("Fetch from marketplaces");
+    expect(screen.getByText("Step 2 of 8")).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Set up 2026 Bowman Chrome" })).toBeTruthy();
+  });
+
+  it("draws the one wizard footer on the step on screen", async () => {
+    renderAt("/demo/set-up?step=fetch");
+    expect(await screen.findByRole("group", { name: "Wizard actions" })).toBeTruthy();
+    expect(screen.getAllByRole("button", { name: "Next" })).toHaveLength(1);
+  });
+
+  it("opens on the checklist without a step", () => {
+    renderAt("/demo/set-up");
+    expect(screen.getByText("Step 1 of 8")).toBeTruthy();
+  });
+
+  it("offers Tidy Up All on the Build step, and it opens the first tidy row's walk in the URL (NEO-681)", async () => {
+    // A run that has already built every row, so the rows that need Tidy Up show their buttons at once.
+    window.sessionStorage.setItem(
+      "nb.setUpDemo.wizard.v2",
+      JSON.stringify({
+        done: ["checklist", "base", "group", "attributes", "fetch", "reconcile"],
+        fetch: { started: true, status: {}, failedOnce: [] },
+        run: {
+          started: true,
+          status: Object.fromEntries(BUILD_ROWS.map((row) => [row.id, "built"])),
+          matched: BUILD_ROWS.map((row) => row.id),
+          failedOnce: BUILD_ROWS.map((row) => row.id),
+        },
+        passAt: "9:00 AM",
+      }),
+    );
+    try {
+      renderAt("/demo/set-up?step=build");
+      const all = await screen.findByRole("button", { name: "Tidy Up All" });
+      expect(all.textContent).toBe("Tidy Up All");
+      fireEvent.click(all);
+      expect(await screen.findByRole("dialog", { name: /Tidy up/ })).toBeTruthy();
+      expect(screen.getByTestId("where").textContent).toMatch(/tidyAll=1/);
+      expect(screen.getByTestId("where").textContent).toMatch(/row=/);
+    } finally {
+      window.sessionStorage.clear();
+    }
+  });
+
+  it("Skip beside Try again sets a failed row and the parallels built from it aside (NEO-681)", async () => {
+    const status = Object.fromEntries(BUILD_ROWS.map((row) => [row.id, "queued"]));
+    status.base = "failed";
+    window.sessionStorage.setItem(
+      "nb.setUpDemo.wizard.v2",
+      JSON.stringify({
+        done: ["checklist", "base", "group", "attributes", "fetch", "reconcile"],
+        fetch: { started: true, status: {}, failedOnce: [] },
+        run: { started: true, status, matched: [], failedOnce: ["base"] },
+        passAt: "9:00 AM",
+      }),
+    );
+    try {
+      renderAt("/demo/set-up?step=build");
+      const baseName = ROW_BY_ID.get("base")!.name;
+      const skip = await screen.findByRole("button", { name: `Skip ${baseName}` });
+      expect(skip.textContent).toBe("Skip");
+      expect(screen.getByRole("button", { name: `Try again for ${baseName}` })).toBeTruthy();
+      fireEvent.click(skip);
+      const list = screen.getByRole("list", { name: "Build results" });
+      await waitFor(() => expect(list.textContent).toContain(`${baseName}: Skipped`));
+      expect(screen.queryByRole("button", { name: `Skip ${baseName}` })).toBeNull();
+      // The base parallels cannot build without it; the other rows are untouched.
+      const children = BUILD_ROWS.filter((row) => row.parentId === "base");
+      expect(children.length).toBeGreaterThan(0);
+      for (const child of children) expect(list.textContent).toContain(`${child.name}: Skipped`);
+      expect(list.textContent).not.toContain(`${ROW_BY_ID.get("prospects")!.name}: Skipped`);
+      expect(screen.getByRole("region").textContent).toContain(`${children.length + 1} skipped`);
+    } finally {
+      window.sessionStorage.clear();
+    }
+  });
+
+  it("deletes a card from Tidy Up with Delete card then Confirm delete, and the walk moves on and counts one fewer (NEO-681)", async () => {
+    window.sessionStorage.setItem(
+      "nb.setUpDemo.wizard.v2",
+      JSON.stringify({
+        done: ["checklist", "base", "group", "attributes", "fetch", "reconcile"],
+        fetch: { started: true, status: {}, failedOnce: [] },
+        run: {
+          started: true,
+          status: Object.fromEntries(BUILD_ROWS.map((row) => [row.id, "built"])),
+          matched: BUILD_ROWS.map((row) => row.id),
+          failedOnce: BUILD_ROWS.map((row) => row.id),
+        },
+        passAt: "9:00 AM",
+      }),
+    );
+    try {
+      renderAt("/demo/set-up?step=build");
+      fireEvent.click(await screen.findByRole("button", { name: "Tidy Up All" }));
+      const dialog = await screen.findByRole("dialog", { name: /Tidy up/ });
+      const bar = () => Number(within(dialog).getByRole("progressbar", { name: "Wizard progress" }).getAttribute("aria-valuenow"));
+      expect(dialog.textContent).not.toMatch(/cards? left/);
+      await screen.findByRole("button", { name: "Delete card" });
+      // Move past one card so the bar has something done, then read it.
+      fireEvent.click(screen.getByRole("button", { name: /^Skip/ }));
+      await waitFor(() => expect(bar()).toBeGreaterThan(0));
+      await screen.findByRole("button", { name: "Delete card" });
+      const before = bar();
+      const header = () => screen.getByRole("group", { name: /^#/ }).textContent;
+      const first = header();
+      fireEvent.click(screen.getByRole("button", { name: "Delete card" }));
+      fireEvent.click(screen.getByRole("button", { name: "Confirm delete" }));
+      // One card fewer to tidy: the plan shrinks, so the bar moves up.
+      await waitFor(() => expect(bar()).toBeGreaterThan(before));
+      await waitFor(() => expect(header()).not.toBe(first));
+    } finally {
+      window.sessionStorage.clear();
+    }
+  });
+});
+

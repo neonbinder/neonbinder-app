@@ -107,3 +107,9 @@
 - [Gate key = rate-limit domain, one value](reference_gate_key_is_the_rate_limit_domain_one_value.md) — key + x-nb-fake-ns from one helper; queuedBy on lane items; defer per-ns blocks; lib helper avoids testing.ts cycle
 - [Convex return record keys must be ASCII](reference_convex_return_record_keys_must_be_ascii.md) — accented record key fails the return validator; return {key, entry}[] and rebuild with jq
 - [convexTest under adapters/ needs a re-keyed glob](reference_convex_test_in_adapters_dir_needs_rekeyed_glob.md) — map ../x to ./x and ./y to ./adapters/y, or "Could not find module"
+- [New optional adapter arg reddens mocked callers](reference_new_optional_adapter_arg_reddens_mocked_callers.md) — gate the arg on a live check so the off path sends old args; 263 tests went red
+- [Cache seam begin must always settle](reference_cache_seam_begin_must_always_settle.md) — early return after begin = Retry refused as in_flight; waiting line needs markLineFailed; ledger mixes seam headers
+- [Flag on the query, not a probe call](reference_flag_on_the_query_not_a_probe_call.md) — optional literal field on a status variant gates a client fallback; old path stays byte-identical
+
+- [Cache seam wait belongs at begin](reference_cache_seam_wait_belongs_at_begin.md) — read-then-begin races; one acquire helper polls on in_flight; fake only setTimeout in tests
+- [Cache wrapper must replay live guards](reference_cache_wrapper_must_replay_live_guards.md) — kept answers skip pause/unscoped/unserved guards that read the call, not the key; guard before the cache read

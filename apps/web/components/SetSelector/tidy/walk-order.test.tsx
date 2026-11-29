@@ -18,6 +18,7 @@ import {
   saveSitting,
   tallyText,
   walkOrder,
+  withoutCard,
   withPassed,
   withShown,
   type WalkRow,
@@ -159,6 +160,15 @@ describe("the sitting", () => {
   it("answers the last card shown when asked from the end screen", () => {
     const s = withShown(withShown(EMPTY_SITTING, "a"), "b");
     expect(previousCardId(s, null)).toBe("b");
+  });
+
+  it("withoutCard drops a deleted card from what was passed, shown and reviewed, so Back skips it", () => {
+    const sitting = { passed: ["a", "b"], trail: ["a", "b", "c"], reviewing: ["b"] };
+    const gone = withoutCard(sitting, "b");
+    expect(gone).toEqual({ passed: ["a"], trail: ["a", "c"], reviewing: [] });
+    expect(previousCardId(gone, "c")).toBe("a");
+    // Nothing to drop: the same lists.
+    expect(withoutCard(gone, "b").passed).toBe(gone.passed);
   });
 
   it("returns the same sitting when nothing changed", () => {

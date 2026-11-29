@@ -10,8 +10,6 @@ import {
   useRef,
   useState,
 } from "react";
-import { createPortal } from "react-dom";
-import { Theme } from "@radix-ui/themes";
 import { useMutation, useQuery } from "convex/react";
 import {
   DndContext,
@@ -34,6 +32,12 @@ import NeonButton from "../modules/NeonButton";
 import { Input } from "../primitives/Input";
 import { Switch } from "../primitives/Switch";
 import { ConfirmDialog } from "../modules/confirm-dialog";
+import DialogFrame, {
+  DialogFooterSlot,
+  trapTab,
+  type DialogPresentation,
+  type RenderDialogFooter,
+} from "../modules/DialogFrame";
 import { isEditableTarget } from "../../lib/dom/is-editable-target";
 import { useDebouncedValue } from "../../src/hooks/useDebouncedValue";
 import { keyboardAwareCollision } from "../../lib/dnd/keyboard-aware-collision";
@@ -834,13 +838,30 @@ type ParallelGroupingModalProps = {
   isOpen: boolean;
   onClose: () => void;
   variantTypeId: RowId;
+  /**
+   * NEO-681 — `"embedded"` shows this inline in a wizard step instead of as a
+   * popup: no scrim, no Tab trap, no Escape, no focus grab or restore.
+   * Default `"modal"`.
+   */
+  presentation?: DialogPresentation;
+  /**
+   * NEO-681 — a host that owns the buttons (a wizard's Back / Next) draws them
+   * here, in place of this dialog's own Cancel and Save. The counts, the
+   * refusal and the selection status beside them stay. What confirm and
+   * cancel do is unchanged.
+   */
+  renderFooter?: RenderDialogFooter;
 };
 
 export default function ParallelGroupingModal({
   isOpen,
   onClose,
   variantTypeId,
+  presentation = "modal",
+  renderFooter,
 }: ParallelGroupingModalProps) {
+  // NEO-681: inline in a wizard step the dialog takes the step's own inset and heading size.
+  const embedded = presentation === "embedded";
   const tree = useQuery(
     api.selectorOptions.getInsertTreeByVariantType,
     isOpen ? { variantTypeId } : "skip",
@@ -1439,13 +1460,15 @@ export default function ParallelGroupingModal({
    * this dialog.
    */
   useEffect(() => {
-    if (!isOpen) return;
+    // Embedded in a wizard step, the host owns focus: nothing is grabbed on
+    // open and nothing restored on close.
+    if (!isOpen || presentation === "embedded") return;
     triggerRef.current = document.activeElement as HTMLElement | null;
     headingRef.current?.focus();
     return () => {
       if (triggerRef.current?.isConnected) triggerRef.current.focus();
     };
-  }, [isOpen]);
+  }, [isOpen, presentation]);
 
   /**
    * NEO-472 (a11y) — the filter's match count. Shown at once, but announced
@@ -1510,6 +1533,12 @@ export default function ParallelGroupingModal({
     ? state.selected.filter((id) => !visibleRowIds.has(id)).length
     : 0;
 
+  const saveLabel = confirming
+    ? "Saving..."
+    : totalChanges === 0
+      ? "No changes"
+      : `Save ${totalChanges} change${totalChanges === 1 ? "" : "s"}`;
+
   const renderRow = (
     info: RowInfo,
     isMovable: boolean,
@@ -1537,90 +1566,91 @@ export default function ParallelGroupingModal({
     />
   );
 
-  return createPortal(
-    // NEO-71-74 QA fix: see BaseSetPicker.tsx for why this nested <Theme> is
-    // needed — createPortal(document.body) escapes the root Theme's CSS scope.
-    <Theme>
-    <div
-      className="fixed inset-0 bg-scrim flex items-center justify-center z-50 p-4 outline-none"
-      // NEO-220 a11y fix: this dialog announced itself to nothing — no role,
-      // no accessible name, and (until the Tab trap below) no keyboard
-      // containment, unlike every sibling dialog in this directory.
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="parallel-grouping-heading"
-      ref={overlayRef}
-      // Focusable only programmatically — it exists so Escape has somewhere to
-      // land inside this dialog rather than on `window`. NEO-308: nothing
-      // parks focus here any more (see `headingRef`); it stays focusable so a
-      // pointer click on the panel's blank space keeps focus in the dialog.
-      tabIndex={-1}
-      onClick={requestClose}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          // The discard confirm is a sibling in this portal and owns Escape
-          // while it is open.
-          if (discardOpen) return;
-          // D8: Escape inside a text field means something smaller and local.
-          if (isEditableTarget(e.target)) return;
-          // Escape during a drag cancels the DRAG (dnd-kit's own document
-          // listener); one keypress must not also end the session.
-          if (activeDragId) return;
-          e.preventDefault();
-          // NEO-300 — Escape peels one layer at a time: a selection first,
-          // then the dialog (through the discard guard, as before).
-          if (state.selected.length > 0) {
-            dispatch({ type: "CLEAR_SELECTION" });
+  return (
+    <DialogFrame
+      presentation={presentation}
+      labelledBy="parallel-grouping-heading"
+      scrimClassName="fixed inset-0 bg-scrim flex items-center justify-center z-50 p-4 outline-none"
+      // NEO-472 — wide and nearly full height: from `md` up the body holds
+      // two panes side by side, and each needs the room to scroll.
+      panelClassName="bg-raised-deep border border-rule-strong shadow-offset rounded-xl max-w-7xl w-full max-h-full md:h-full flex flex-col"
+      scrimRef={overlayRef}
+      scrimProps={{
+        // Focusable only programmatically — it exists so Escape has somewhere
+        // to land inside this dialog rather than on `window`. NEO-308: nothing
+        // parks focus here any more (see `headingRef`); it stays focusable so
+        // a pointer click on the panel's blank space keeps focus in the dialog.
+        tabIndex: -1,
+        onClick: requestClose,
+        onKeyDown: (e) => {
+          if (e.key === "Escape") {
+            // The discard confirm is a sibling in this portal and owns Escape
+            // while it is open.
+            if (discardOpen) return;
+            // D8: Escape inside a text field means something smaller and local.
+            if (isEditableTarget(e.target)) return;
+            // Escape during a drag cancels the DRAG (dnd-kit's own document
+            // listener); one keypress must not also end the session.
+            if (activeDragId) return;
+            e.preventDefault();
+            // NEO-300 — Escape peels one layer at a time: a selection first,
+            // then the dialog (through the discard guard, as before).
+            if (state.selected.length > 0) {
+              dispatch({ type: "CLEAR_SELECTION" });
+              return;
+            }
+            requestClose();
             return;
           }
-          requestClose();
-          return;
-        }
-        if (e.key !== "Tab") return;
-        // Keep Tab inside the dialog — aria-modal="true" promises this.
-        // Copied from ReconciliationModal / CardPairingModal's own trap.
-        const root = overlayRef.current;
-        if (!root) return;
-        const focusable = root.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), [href], select, textarea, [tabindex]:not([tabindex="-1"])',
-        );
-        if (focusable.length === 0) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        // NEO-308 — the heading (and the overlay) are parked-focus targets
-        // outside that list: Shift+Tab from one of them would otherwise walk
-        // out of the dialog, since nothing focusable precedes the heading.
-        // NEO-472 — named, not "anything off the list": a box the jump
-        // focused (tabIndex -1) is off the list too, and Shift+Tab from it
-        // belongs to the browser (the control just above it), not the footer.
-        const parked =
-          document.activeElement === root ||
-          document.activeElement === headingRef.current;
-        if (e.shiftKey && (document.activeElement === first || parked)) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
+          // NEO-308 — the heading (and the overlay) are parked-focus targets
+          // outside the tabbable list: Shift+Tab from one of them would
+          // otherwise walk out of the dialog, since nothing focusable precedes
+          // the heading.
+          // NEO-472 — named, not "anything off the list": a box the jump
+          // focused (tabIndex -1) is off the list too, and Shift+Tab from it
+          // belongs to the browser (the control just above it), not the footer.
+          trapTab(e, overlayRef.current, {
+            isParked: (active) =>
+              active === overlayRef.current || active === headingRef.current,
+          });
+        },
       }}
+      panelProps={{ onClick: (e) => e.stopPropagation() }}
+      beside={
+        /* NEO-220 — a SIBLING of the overlay, not a child of it: this overlay
+           closes on backdrop click, and a confirm nested inside it would hand
+           its own backdrop click straight to the thing it is protecting. */
+        discardOpen && (
+          <ConfirmDialog
+            title={`Discard ${plural(totalChanges, "pending move")}?`}
+            description="Closing puts every parallel back where it was. Nothing has been saved yet."
+            confirmLabel={`Discard ${plural(totalChanges, "pending move")}`}
+            // Nothing is written on this path, so there is no in-flight window.
+            busyLabel={`Discard ${plural(totalChanges, "pending move")}`}
+            busy={false}
+            onConfirm={() => {
+              setDiscardOpen(false);
+              onClose();
+            }}
+            onCancel={() => setDiscardOpen(false)}
+          />
+        )
+      }
     >
-      <div
-        // NEO-472 — wide and nearly full height: from `md` up the body holds
-        // two panes side by side, and each needs the room to scroll.
-        className="bg-raised-deep border border-rule-strong shadow-offset rounded-xl max-w-7xl w-full max-h-full md:h-full flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-rule-strong flex items-start justify-between gap-4">
-          <div>
+        <div
+          className={`border-b border-rule-strong flex flex-col items-stretch gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4 ${
+            embedded ? "pb-3" : "px-6 py-4"
+          }`}
+        >
+          <div className="min-w-0 flex-1">
             <h2
               id="parallel-grouping-heading"
               ref={headingRef}
               // NEO-308 — the parked-focus target (see `headingRef`), so it
               // needs a visible ring of its own (WCAG 2.4.7).
               tabIndex={-1}
-              className="text-xl font-semibold text-ink rounded-sm focus-outline"
+              className={`${embedded ? "text-lg w-fit" : "text-xl"} font-semibold text-ink rounded-sm focus-outline`}
             >
               Group Parallels
             </h2>
@@ -1633,6 +1663,7 @@ export default function ParallelGroupingModal({
             <NeonButton
               variant="secondary"
               onClick={() => dispatch({ type: "ACCEPT_ALL_SUGGESTIONS" })}
+              className="max-sm:w-full max-sm:min-h-11 sm:shrink-0"
             >
               Accept all suggestions ({suggestionCount})
             </NeonButton>
@@ -1641,7 +1672,7 @@ export default function ParallelGroupingModal({
 
         {/* NEO-472 — the filter, above both panes and outside the body's
             scroll, so it stays put on a phone too. */}
-        <div className="px-6 pt-4 flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div className={`pt-4 flex flex-wrap items-center gap-x-3 gap-y-1 ${embedded ? "" : "px-6"}`}>
           <div className="relative w-full max-w-sm">
             <Input
               bare
@@ -1723,7 +1754,7 @@ export default function ParallelGroupingModal({
           role="group"
           aria-label={bodyOverflows ? "Inserts and their parallels" : undefined}
           tabIndex={bodyOverflows ? 0 : undefined}
-          className="flex-1 min-h-0 overflow-y-auto px-6 py-4 md:overflow-hidden md:flex md:flex-col focus-outline focus-visible:-outline-offset-2"
+          className={`flex-1 min-h-0 overflow-y-auto py-4 md:overflow-hidden md:flex md:flex-col focus-outline focus-visible:-outline-offset-2 ${embedded ? "" : "px-6"}`}
           data-grouping-body
         >
           {isLoading ? (
@@ -1888,7 +1919,11 @@ export default function ParallelGroupingModal({
         </div>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-rule-strong flex flex-wrap items-center justify-between gap-3">
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 ${
+            embedded ? "pt-3" : "px-6 py-4 border-t border-rule-strong"
+          }`}
+        >
           {/* The counts keep their own element: a Maestro flow reads
               "0 promotions, 1 demotion, 1 re-parented" off exactly this. */}
           <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
@@ -1951,6 +1986,22 @@ export default function ParallelGroupingModal({
             )}
           </div>
           </div>
+          {renderFooter ? (
+            // NEO-681 — the host's own buttons, on a row of their own under
+            // the counts and the refusal above.
+            <div className="basis-full">
+              <DialogFooterSlot
+                render={renderFooter}
+                actions={{
+                  confirm: () => void handleConfirm(),
+                  cancel: requestClose,
+                  canConfirm: !(isLoading || totalChanges === 0),
+                  confirmLabel: saveLabel,
+                  busy: confirming,
+                }}
+              />
+            </div>
+          ) : (
           <div className="flex gap-3">
             <NeonButton variant="negative" onClick={requestClose} disabled={confirming}>
               Cancel
@@ -1964,35 +2015,11 @@ export default function ParallelGroupingModal({
               aria-disabled={confirming || undefined}
               disabled={isLoading || totalChanges === 0}
             >
-              {confirming
-                ? "Saving..."
-                : totalChanges === 0
-                  ? "No changes"
-                  : `Save ${totalChanges} change${totalChanges === 1 ? "" : "s"}`}
+              {saveLabel}
             </NeonButton>
           </div>
+          )}
         </div>
-      </div>
-    </div>
-    {/* NEO-220 — a SIBLING of the overlay, not a child of it: this overlay
-        closes on backdrop click, and a confirm nested inside it would hand
-        its own backdrop click straight to the thing it is protecting. */}
-    {discardOpen && (
-      <ConfirmDialog
-        title={`Discard ${plural(totalChanges, "pending move")}?`}
-        description="Closing puts every parallel back where it was. Nothing has been saved yet."
-        confirmLabel={`Discard ${plural(totalChanges, "pending move")}`}
-        // Nothing is written on this path, so there is no in-flight window.
-        busyLabel={`Discard ${plural(totalChanges, "pending move")}`}
-        busy={false}
-        onConfirm={() => {
-          setDiscardOpen(false);
-          onClose();
-        }}
-        onCancel={() => setDiscardOpen(false)}
-      />
-    )}
-    </Theme>,
-    document.body,
+    </DialogFrame>
   );
 }

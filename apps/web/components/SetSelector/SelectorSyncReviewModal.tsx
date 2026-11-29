@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RefObject } from "react";
-import { createPortal } from "react-dom";
-import { Theme } from "@radix-ui/themes";
+import DialogFrame, { trapTab } from "../modules/DialogFrame";
 import NeonButton from "../modules/NeonButton";
 import type { Id } from "../../convex/_generated/dataModel";
 import {
@@ -434,44 +433,28 @@ export default function SelectorSyncReviewModal({
   // English. Only the verb ("stays" / "stay") tracks the number.
   const nounPlural = levelNoun(level, 2);
 
-  return createPortal(
-    <Theme>
-      <div
-        className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="selector-sync-suggestions-heading"
+  return (
+    <DialogFrame
+      labelledBy="selector-sync-suggestions-heading"
+      scrimClassName="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-4"
+      panelClassName="bg-raised-deep border border-rule-strong shadow-offset rounded-lg w-full max-w-2xl max-h-[92vh] flex flex-col"
+      scrimRef={dialogRef}
+      scrimProps={{
         // A valid landing spot for the busy-park effect above: -1 keeps it out
         // of the normal Tab order while still being programmatically
         // focusable, and aria-labelledby already gives it an accessible name.
-        tabIndex={-1}
-        ref={dialogRef}
-        onKeyDown={(e) => {
+        tabIndex: -1,
+        onKeyDown: (e) => {
           if (e.key === "Escape") {
             e.stopPropagation();
             onClose();
             return;
           }
-          if (e.key !== "Tab") return;
           // aria-modal="true" promises Tab stays inside; deliver on it.
-          const root = dialogRef.current;
-          if (!root) return;
-          const focusable = root.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), input:not([disabled]), [href], select, textarea, [tabindex]:not([tabindex="-1"])',
-          );
-          if (focusable.length === 0) return;
-          const first = focusable[0];
-          const last = focusable[focusable.length - 1];
-          if (e.shiftKey && document.activeElement === first) {
-            e.preventDefault();
-            last.focus();
-          } else if (!e.shiftKey && document.activeElement === last) {
-            e.preventDefault();
-            first.focus();
-          }
-        }}
-      >
-        <div className="bg-raised-deep border border-rule-strong shadow-offset rounded-lg w-full max-w-2xl max-h-[92vh] flex flex-col">
+          trapTab(e, dialogRef.current);
+        },
+      }}
+    >
           <header className="p-4 border-b border-rule-strong">
             <h2
               id="selector-sync-suggestions-heading"
@@ -605,9 +588,6 @@ export default function SelectorSyncReviewModal({
               </NeonButton>
             </div>
           </footer>
-        </div>
-      </div>
-    </Theme>,
-    document.body,
+    </DialogFrame>
   );
 }

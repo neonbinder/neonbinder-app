@@ -4,6 +4,7 @@ import BinderHeader from "@/components/modules/binder-header";
 import BinderTabs, { type NavItem } from "@/components/modules/binder-tabs";
 import MobileNav from "@/components/modules/mobile-nav";
 import { isPickListPage } from "@/src/hooks/usePickDensity";
+import { isSetUpPage } from "@/components/SetUp/steps";
 
 /**
  * SCROLL HEADROOM — 208px of empty, non-interactive space below every page in
@@ -59,9 +60,10 @@ export default function BinderLayout({
   const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
   // The Pick List's table takes the wide page whatever the row size, signed in and
   // in the demo (NEO-598: Condensed fits more text on a line, so it needs the room
-  // too). Every other page keeps the 6xl column.
+  // too). The Set Up wizard takes it as well (NEO-681: its Reconcile titles are long and its
+  // grid is wide). Every other page keeps the 6xl column.
   const { pathname, search } = useLocation();
-  const wide = isPickListPage(pathname, search);
+  const wide = isPickListPage(pathname, search) || isSetUpPage(pathname);
 
   return (
     <div className="min-h-screen flex flex-col">

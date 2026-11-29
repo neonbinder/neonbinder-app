@@ -32,6 +32,7 @@ const FN = {
   bsc: "baseMatchProbe:probeBscSets",
   slFirst: "baseMatchProbe:probeSlFirstPage",
   slCount: "baseMatchProbe:probeSlCount",
+  fromCache: "baseMatchProbe:baseSignatureFromCache",
 } as const;
 
 const TROUT = { cardNumber: "1", cardName: "Mike Trout" };
@@ -209,6 +210,69 @@ describe("useBaseMatchProbe — the signature", () => {
       expect(h.raw.action).not.toHaveBeenCalled();
     },
   );
+
+  describe("NEO-681 — a Base with no cards, in a set with a Set Up run", () => {
+    test("the Base's cached cards stand in: one extra call, then the check runs as usual", async () => {
+      const h = harness({ status: "noCards", setUpRun: true });
+      const { result } = mount(h, sides(ids("b", 2), ids("s", 2)));
+      await settle();
+
+      expect(result.current.phase).toBe("loading");
+      const [fromCache] = h.of(FN.fromCache);
+      expect(h.of(FN.fromCache)).toHaveLength(1);
+      expect(fromCache.args).toEqual({ variantTypeId: VT });
+      expect(h.of(FN.bsc)).toHaveLength(0);
+
+      await answer(fromCache, signature());
+
+      expect(result.current.phase).toBe("on");
+      expect(result.current.signature?.baseId).toBe("base1");
+      expect(h.of(FN.bsc).length).toBeGreaterThan(0);
+    });
+
+    test("the SportLots probes carry the variant type, so a set with a run reads its kept walks", async () => {
+      const h = harness();
+      mount(h, sides([], ids("s", 2)));
+      await settle();
+
+      const [first] = h.of(FN.slFirst);
+      expect((first.args as { variantTypeId?: string }).variantTypeId).toBe(VT);
+    });
+
+    test("a fallback that says noCards again turns the check off", async () => {
+      const h = harness({ status: "noCards", setUpRun: true });
+      const { result } = mount(h, sides(ids("b", 3)));
+      await settle();
+      await answer(h.of(FN.fromCache)[0], { status: "noCards" });
+
+      expect(result.current.phase).toBe("off");
+      expect(h.of(FN.bsc)).toHaveLength(0);
+    });
+
+    test("a fallback that throws turns the check off", async () => {
+      const h = harness({ status: "noCards", setUpRun: true });
+      const { result } = mount(h, sides(ids("b", 3)));
+      await settle();
+      await act(async () => {
+        h.of(FN.fromCache)[0].reject(new Error("boom"));
+      });
+      await settle();
+
+      expect(result.current.phase).toBe("off");
+    });
+
+    test("a close while the fallback is out ignores its answer", async () => {
+      const h = harness({ status: "noCards", setUpRun: true });
+      const { result, rerender } = mount(h, sides(ids("b", 3)));
+      await settle();
+      rerender({ client: null, variantTypeId: undefined, scope: sides(), view: sides() });
+      await settle();
+      await answer(h.of(FN.fromCache)[0], signature());
+
+      expect(result.current.phase).toBe("off");
+      expect(h.of(FN.bsc)).toHaveLength(0);
+    });
+  });
 
   test("a signature call that throws turns the check off", async () => {
     const h = harness(new Error("boom"));

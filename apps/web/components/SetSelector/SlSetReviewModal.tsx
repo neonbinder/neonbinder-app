@@ -8,8 +8,7 @@ import {
   type ReactNode,
   type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
-import { Theme } from "@radix-ui/themes";
+import DialogFrame, { trapTab } from "../modules/DialogFrame";
 import { useAction, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -1713,26 +1712,12 @@ export default function SlSetReviewModal({
       else if (!busy) onClose();
       return;
     }
-    if (event.key !== "Tab") return;
-    const dialog = dialogRef.current;
-    if (!dialog) return;
-    const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-      (el) => el.closest("[inert]") === null,
-    );
-    if (focusable.length === 0) {
-      event.preventDefault();
-      dialog.focus();
-      return;
-    }
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (event.shiftKey && (document.activeElement === first || document.activeElement === dialog)) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && document.activeElement === last) {
-      event.preventDefault();
-      first.focus();
-    }
+    trapTab(event, dialogRef.current, {
+      selector: FOCUSABLE,
+      filter: (el) => el.closest("[inert]") === null,
+      isParked: (active) => active === dialogRef.current,
+      holdWhenEmpty: true,
+    });
   };
 
   const brand = review?.brandValue;
@@ -1741,20 +1726,19 @@ export default function SlSetReviewModal({
   if (tally.parallels > 0) tallyParts.push(plural(tally.parallels, "parallel"));
   if (tally.inserts > 0) tallyParts.push(plural(tally.inserts, "insert"));
 
-  return createPortal(
-    <Theme>
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={error ? `${descriptionId} ${errorId}` : descriptionId}
-        aria-busy={busy || undefined}
-        tabIndex={-1}
-        onKeyDown={onDialogKeyDown}
-        className="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-2 outline-none sm:p-4"
-      >
-        <div className="flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-rule-strong bg-field shadow-xl shadow-offset">
+  return (
+    <DialogFrame
+      labelledBy={titleId}
+      describedBy={error ? `${descriptionId} ${errorId}` : descriptionId}
+      scrimClassName="fixed inset-0 z-50 flex items-center justify-center bg-scrim p-2 outline-none sm:p-4"
+      panelClassName="flex max-h-full w-full max-w-4xl flex-col overflow-hidden rounded-lg border border-rule-strong bg-field shadow-xl shadow-offset"
+      scrimRef={dialogRef}
+      scrimProps={{
+        "aria-busy": busy || undefined,
+        tabIndex: -1,
+        onKeyDown: onDialogKeyDown,
+      }}
+    >
           <header className="flex flex-col gap-2 border-b border-rule px-4 pb-3 pt-4">
             <h2 id={titleId} className="text-lg font-semibold text-ink">
               {brand ? slReviewCopy.title(brand) : slReviewCopy.titleEmpty}
@@ -1942,9 +1926,6 @@ export default function SlSetReviewModal({
           <p aria-live="polite" className="sr-only">
             {announcement}
           </p>
-        </div>
-      </div>
-    </Theme>,
-    document.body,
+    </DialogFrame>
   );
 }

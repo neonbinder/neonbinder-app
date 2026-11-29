@@ -25,7 +25,7 @@
 // Proven able to fail by a one-fact counter-fixture (memory: career-team-link-fixture-and-counter-
 // fixture-proof): give the silent player a 1901–1902 stint on the past era. He then votes against
 // the voter, the players disagree, and both cards are asked ("Which team:"), so the spec goes red
-// at "1 card left".
+// at the end screen (Skip on the one card would land on the second instead).
 //
 // FIXTURE (SET-REGISTRY.md "Custom sets", the `aeo`/`aeu` prefixes; R7a): its OWN per-attempt
 // sport `aeo<token>` › 2025 › Topps › `aeu<token>` › Insert › Base, all hand-made with no
@@ -50,7 +50,7 @@ import {
 } from "../../support/players";
 import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import {
-  expectCardsLeft,
+  expectWalkProgress,
   expectTidyEndScreen,
   finishTidyWalk,
   needsYouPill,
@@ -125,7 +125,7 @@ test(
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
     // Positive: one card to walk, the silent one. Negative: the voter's card is not in the walk.
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 0, 1);
     await expect(tidyCardHeader(page, `#2 · ${SILENT}`)).toBeVisible();
     await expect(tidyCardHeader(page, `#1 · ${VOTER}`)).toHaveCount(0);
 

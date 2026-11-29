@@ -1,6 +1,4 @@
 import React, { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Theme } from "@radix-ui/themes";
 import {
   DndContext,
   DragOverlay,
@@ -21,6 +19,12 @@ import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import NeonButton from "../modules/NeonButton";
 import { ConfirmDialog } from "../modules/confirm-dialog";
+import DialogFrame, {
+  DialogFooterSlot,
+  trapTab,
+  type DialogPresentation,
+  type RenderDialogFooter,
+} from "../modules/DialogFrame";
 import { useFieldTestClass } from "@/src/hooks/useFieldTestClass";
 import { keyboardAwareCollision } from "@/lib/dnd/keyboard-aware-collision";
 import { countReconciliationEdits } from "./reconciliation-edits";
@@ -62,6 +66,7 @@ import {
   type RowCheck,
 } from "./base-match-probe";
 import { BASE_MATCH_COPY } from "@/lib/cards/base-match";
+import { useMediaQuery } from "@/src/hooks/useMediaQuery";
 import { PAUSE_NOTICE_COPY, sideLabel } from "@/lib/marketplace/pause-notice";
 import { unaskedSideCopy, unaskedSideName } from "@/lib/marketplace/unasked-side";
 import { WaitingOnMarketplaceRun } from "../modules/WaitingOnMarketplace";
@@ -213,6 +218,7 @@ export type ReconcileChecklist = {
 /** The no-sides default, one array for the dialog's life (a fresh `[]` per
  *  render would re-run every memo keyed on it). */
 const NO_SIDES: readonly string[] = [];
+const NO_HIDDEN: readonly SourceKey[] = [];
 
 type ReconciliationModalProps = {
   isOpen: boolean;
@@ -343,6 +349,31 @@ type ReconciliationModalProps = {
    * a paused one keeps the pause sentence instead.
    */
   skippedSides?: readonly string[];
+  /**
+   * Pending columns left off the page (Jason, 2026-11-26: "with SL paused that
+   * column can hide right now"; temporary). Nothing in a hidden column is
+   * dropped; it is only not drawn. The caller decides, from the pause switch.
+   */
+  hiddenSources?: readonly SourceKey[];
+  /**
+   * NEO-681 — `"embedded"` shows this inline in a wizard step instead of as a
+   * popup: no scrim, no Tab trap, no Escape, no focus grab or restore.
+   * Default `"modal"`.
+   */
+  presentation?: DialogPresentation;
+  /**
+   * NEO-681 (Jason, 2026-11-26) — open with "Show all checklist sections"
+   * already ticked, so a wizard step lists every pending section. Default off:
+   * the production dialog keeps its filter.
+   */
+  showAllChecklistInitially?: boolean;
+  /**
+   * NEO-681 — a host that owns the buttons (a wizard's Back / Next) draws them
+   * here, in place of this dialog's own Cancel and Save. The save error and
+   * the title-clash status beside them stay. What confirm and cancel do is
+   * unchanged.
+   */
+  renderFooter?: RenderDialogFooter;
   existingRows?: Array<{
     /** The row's own `_id` — see `ReadySet.existingId`. Optional so callers
      *  that predate NEO-211 (and the tests that construct rows by hand) keep
@@ -869,7 +900,7 @@ function ReadySetRow({
       <button
         type="button"
         onClick={() => onDetach(source.key, item.platformValue)}
-        className="hit-area-24 text-neon-pink-text px-0.5 rounded focus-outline"
+        className="hit-area-24 inline-flex min-h-6 min-w-6 items-center justify-center text-neon-pink-text px-0.5 rounded focus-outline max-sm:min-h-11 max-sm:min-w-11"
         title={source.kind === "checklist" ? "Remove this section" : "Remove this mapping"}
         aria-label={
           // NEO-496: a checklist section can share its name with a
@@ -1117,6 +1148,10 @@ function ReconciliationDialog({
   checklist,
   pausedSides = NO_SIDES,
   skippedSides = NO_SIDES,
+  hiddenSources = NO_HIDDEN,
+  presentation = "modal",
+  showAllChecklistInitially = false,
+  renderFooter,
   client,
 }: ReconciliationModalProps & { client: BaseMatchClient | null }) {
   // NEO-496: the columns this dialog lines up. The two marketplaces always;
@@ -1124,6 +1159,10 @@ function ReconciliationDialog({
   // the dialog's life (the caller decides before it opens).
   const hasChecklist = checklist !== undefined;
   const sources = hasChecklist ? SOURCES_WITH_CHECKLIST : MARKETPLACE_SOURCES;
+  const shownSources = useMemo(
+    () => sources.filter((source) => !hiddenSources.includes(source.key)),
+    [sources, hiddenSources],
+  );
   const sourceByKey = useMemo(
     () => new Map(sources.map((source) => [source.key, source])),
     [sources],
@@ -1598,7 +1637,7 @@ function ReconciliationDialog({
   // NEO-496 — the checklist column's "Show all": off, it lists the sections
   // this dialog's kind wants (the Base's runs for Parallels, the rest for
   // Inserts); on, every section not already linked.
-  const [showAllChecklist, setShowAllChecklist] = useState(false);
+  const [showAllChecklist, setShowAllChecklist] = useState<boolean>(showAllChecklistInitially);
   const sectionKindByKey = useMemo(
     () =>
       new Map(
@@ -2369,13 +2408,24 @@ function ReconciliationDialog({
    * button opened it (WCAG 2.4.3).
    */
   useEffect(() => {
-    if (!isOpen) return;
+    // Embedded in a wizard step, the host owns focus: nothing is grabbed on
+    // open and nothing restored on close.
+    if (!isOpen || presentation === "embedded") return;
     triggerRef.current = document.activeElement as HTMLElement | null;
     dialogRef.current?.focus();
     return () => {
       if (triggerRef.current?.isConnected) triggerRef.current.focus();
     };
-  }, [isOpen]);
+  }, [isOpen, presentation]);
+
+  // NEO-681: embedded, the dialog replaces the "Syncing" card (or its loading line), which
+  // takes focus with it; when that leaves focus on the page body, the heading takes it.
+  const headingRef = useRef<HTMLHeadingElement | null>(null);
+  useEffect(() => {
+    if (presentation !== "embedded") return;
+    const active = document.activeElement;
+    if (!active || active === document.body) headingRef.current?.focus({ preventScroll: true });
+  }, [presentation]);
 
   // Find the dragged item for the overlay. Resolved by id, like the drop, so
   // the overlay names the item that will actually land.
@@ -2396,6 +2446,11 @@ function ReconciliationDialog({
     selected && selectedItem
       ? sourceItemLabel(selectedItem, selected.source, dups)
       : undefined;
+
+  // The side-by-side panes (embedded only) scroll on their own from md up (the step gives the body a
+  // height); below md the page scrolls, so a pane there is neither a region nor a tab stop.
+  const mdUp = useMediaQuery("(min-width: 48rem)");
+  const scrollingPanes = presentation === "embedded" && mdUp;
 
   if (!isOpen) return null;
 
@@ -2868,72 +2923,75 @@ function ReconciliationDialog({
     );
   };
 
-  return createPortal(
-    // NEO-71-74 QA fix: see BaseSetPicker.tsx for why this nested <Theme> is
-    // needed — createPortal(document.body) escapes the root Theme's CSS scope.
-    <Theme>
-    <div
-      className="fixed inset-0 bg-scrim flex items-center justify-center z-50 p-4 outline-none"
-      // NEO-220: this dialog announced itself to nothing. Every other modal in
-      // this directory carries the role/aria-modal/labelledby trio and owns its
-      // keyboard contract; this one had no role, no name and no keydown
-      // handler, so assistive tech read it as an anonymous div and Escape did
-      // nothing at all.
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="reconciliation-heading"
+  const saveLabel = confirming ? "Saving..." : `Save ${plural(saveCount, "set")}`;
+  // NEO-681: inline in a wizard step the dialog takes the step's own inset and heading size.
+  const embedded = presentation === "embedded";
+
+  return (
+    <DialogFrame
+      presentation={presentation}
+      labelledBy="reconciliation-heading"
       // NEO-325 — the twin sentence is why this dialog opened in place of a
       // save; it is read with the heading, not announced.
-      aria-describedby={twinNotice ? twinNoticeId : undefined}
-      tabIndex={-1}
-      ref={dialogRef}
-      onClick={requestClose}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          // The discard confirm owns Escape while it is open. It is a sibling
-          // in this portal rather than a descendant, so its own keypresses
-          // never reach here; this covers focus left behind it.
-          if (discardOpen) return;
-          // D8: inside a text field Escape already means something smaller —
-          // clear the filter, revert the title — and those handlers stop
-          // propagation. Anything arriving here from a field is a field with
-          // no local meaning for the key.
-          if (isEditableTarget(e.target)) return;
-          // Escape during a drag cancels the DRAG (dnd-kit's own document
-          // listener). One keypress must not also end the session.
-          if (activeDragId) return;
-          e.preventDefault();
-          requestClose();
-          return;
-        }
-        if (e.key !== "Tab") return;
-        // Keep Tab inside the dialog — aria-modal="true" promises this.
-        const root = dialogRef.current;
-        if (!root) return;
-        const focusable = root.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input:not([disabled]), [href], select, textarea, [tabindex]:not([tabindex="-1"])',
-        );
-        if (focusable.length === 0) return;
-        const first = focusable[0];
-        const last = focusable[focusable.length - 1];
-        if (e.shiftKey && document.activeElement === first) {
-          e.preventDefault();
-          last.focus();
-        } else if (!e.shiftKey && document.activeElement === last) {
-          e.preventDefault();
-          first.focus();
-        }
+      describedBy={twinNotice ? twinNoticeId : undefined}
+      scrimClassName="fixed inset-0 bg-scrim flex items-center justify-center z-50 p-4 outline-none"
+      panelClassName="bg-raised-deep border border-rule-strong shadow-offset rounded-xl max-w-6xl w-full max-h-[90vh] flex flex-col"
+      scrimRef={dialogRef}
+      scrimProps={{
+        tabIndex: -1,
+        onClick: requestClose,
+        onKeyDown: (e) => {
+          if (e.key === "Escape") {
+            // The discard confirm owns Escape while it is open. It is a sibling
+            // in this portal rather than a descendant, so its own keypresses
+            // never reach here; this covers focus left behind it.
+            if (discardOpen) return;
+            // D8: inside a text field Escape already means something smaller —
+            // clear the filter, revert the title — and those handlers stop
+            // propagation. Anything arriving here from a field is a field with
+            // no local meaning for the key.
+            if (isEditableTarget(e.target)) return;
+            // Escape during a drag cancels the DRAG (dnd-kit's own document
+            // listener). One keypress must not also end the session.
+            if (activeDragId) return;
+            e.preventDefault();
+            requestClose();
+            return;
+          }
+          // Keep Tab inside the dialog — aria-modal="true" promises this.
+          trapTab(e, dialogRef.current);
+        },
       }}
+      panelProps={{ onClick: (e) => e.stopPropagation() }}
+      beside={
+        /* NEO-220 — a SIBLING of the overlay, not a child of it. This overlay
+           closes on backdrop click; a confirm nested inside it would hand its
+           own backdrop click straight to the thing it is protecting. */
+        discardOpen && (
+          <ConfirmDialog
+            title={`Discard ${plural(pendingEdits, "set change")}?`}
+            description="Closing throws away the sets you built here. Nothing has been saved yet."
+            confirmLabel={`Discard ${plural(pendingEdits, "set change")}`}
+            // Nothing is written on this path, so there is no in-flight window.
+            busyLabel={`Discard ${plural(pendingEdits, "set change")}`}
+            busy={false}
+            onConfirm={() => {
+              setDiscardOpen(false);
+              onClose();
+            }}
+            onCancel={() => setDiscardOpen(false)}
+          />
+        )
+      }
     >
-      <div
-        className="bg-raised-deep border border-rule-strong shadow-offset rounded-xl max-w-6xl w-full max-h-[90vh] flex flex-col"
-        onClick={(e) => e.stopPropagation()}
-      >
         {/* Header */}
-        <div className="px-6 py-4 border-b border-rule-strong">
+        <div className={embedded ? "pb-3 border-b border-rule-strong" : "px-6 py-4 border-b border-rule-strong"}>
           <h2
             id="reconciliation-heading"
-            className="text-xl font-semibold text-ink"
+            ref={headingRef}
+            // NEO-681: inline, the heading is where focus lands when the step opens.
+            tabIndex={embedded ? -1 : undefined}
+            className={`${embedded ? "text-lg w-fit rounded-sm focus-outline" : "text-xl"} font-semibold text-ink`}
           >
             Reconcile {levelLabel}
           </h2>
@@ -2999,9 +3057,22 @@ function ReconciliationDialog({
           onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
         >
-          <div className="flex-1 overflow-y-auto px-6 py-4 space-y-6">
+          {/* NEO-681: inline in the wizard (from md up) the Ready list and the Pending
+              columns sit side by side and each scrolls on its own, so a long Ready list
+              never carries the Pending columns off screen (the step gives this body a
+              height). Below md it is the one stacked column it always was. */}
+          <div
+            className={`flex-1 min-h-0 overflow-y-auto py-4 space-y-6 ${
+              embedded
+                ? "md:grid md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:gap-6 md:space-y-0 md:overflow-hidden"
+                : "px-6"
+            }`}
+          >
             {/* ── READY ─────────────────────────────────────────────── */}
-            <div>
+            <div
+              {...(scrollingPanes ? { role: "region", "aria-label": "Ready cards", tabIndex: 0 } : {})}
+              className={embedded ? "md:min-h-0 md:overflow-y-auto md:px-1 rounded-lg focus-outline focus-visible:-outline-offset-2" : undefined}
+            >
               <h3 className="text-sm font-medium text-ink-2 mb-1">
                 Ready ({filteredReady.length}
                 {filteredReady.length !== state.ready.length
@@ -3075,7 +3146,10 @@ function ReconciliationDialog({
             </div>
 
             {/* ── PENDING ───────────────────────────────────────────── */}
-            <div>
+            <div
+              {...(scrollingPanes ? { role: "region", "aria-label": "Pending cards", tabIndex: 0 } : {})}
+              className={embedded ? "md:min-h-0 md:overflow-y-auto md:px-1 rounded-lg focus-outline focus-visible:-outline-offset-2" : undefined}
+            >
               <h3
                 ref={pendingHeadingRef}
                 tabIndex={-1}
@@ -3109,9 +3183,9 @@ function ReconciliationDialog({
                   set" button left the item name one letter wide. */}
               <div
                 ref={pendingGridRef}
-                className={`grid ${PENDING_GRID_COLS[sources.length] ?? "grid-cols-2"} max-sm:grid-cols-1 gap-4`}
+                className={`grid ${PENDING_GRID_COLS[shownSources.length] ?? "grid-cols-2"} max-sm:grid-cols-1 gap-4`}
               >
-                {sources.map((source) => renderPendingColumn(source))}
+                {shownSources.map((source) => renderPendingColumn(source))}
               </div>
             </div>
           </div>
@@ -3132,7 +3206,11 @@ function ReconciliationDialog({
         </DndContext>
 
         {/* Footer */}
-        <div className="px-6 py-4 border-t border-rule-strong flex justify-end items-center gap-3 flex-wrap">
+        <div
+          className={`flex justify-end items-center gap-3 flex-wrap ${
+            embedded ? "pt-2" : "px-6 py-4 border-t border-rule-strong"
+          }`}
+        >
           {saveError && (
             // role="alert": the operator pressed Save and is watching the
             // button, not this spot, so this has to interrupt.
@@ -3156,6 +3234,23 @@ function ReconciliationDialog({
               </p>
             ))}
           </div>
+          {renderFooter ? (
+            // NEO-681 — the host's own buttons, on a row of their own under
+            // the save error and the title-clash status above.
+            <div className="basis-full">
+              <DialogFooterSlot
+                render={renderFooter}
+                actions={{
+                  confirm: () => void handleConfirm(),
+                  cancel: requestClose,
+                  canConfirm: !(confirming || saveCount === 0),
+                  confirmLabel: saveLabel,
+                  busy: confirming,
+                }}
+              />
+            </div>
+          ) : (
+            <>
           <NeonButton variant="negative" onClick={requestClose} disabled={confirming}>
             Cancel
           </NeonButton>
@@ -3182,30 +3277,11 @@ function ReconciliationDialog({
                 : undefined
             }
           >
-            {confirming ? "Saving..." : `Save ${saveCount} sets`}
+            {saveLabel}
           </NeonButton>
+            </>
+          )}
         </div>
-      </div>
-    </div>
-    {/* NEO-220 — a SIBLING of the overlay, not a child of it. This overlay
-        closes on backdrop click; a confirm nested inside it would hand its own
-        backdrop click straight to the thing it is protecting. */}
-    {discardOpen && (
-      <ConfirmDialog
-        title={`Discard ${plural(pendingEdits, "set change")}?`}
-        description="Closing throws away the sets you built here. Nothing has been saved yet."
-        confirmLabel={`Discard ${plural(pendingEdits, "set change")}`}
-        // Nothing is written on this path, so there is no in-flight window.
-        busyLabel={`Discard ${plural(pendingEdits, "set change")}`}
-        busy={false}
-        onConfirm={() => {
-          setDiscardOpen(false);
-          onClose();
-        }}
-        onCancel={() => setDiscardOpen(false)}
-      />
-    )}
-    </Theme>,
-    document.body,
+    </DialogFrame>
   );
 }

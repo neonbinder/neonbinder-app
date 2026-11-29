@@ -314,6 +314,21 @@ export const SUBTREE_REFERENCE_GRAPH = {
     handling:
       "NEO-496 a row's links to checklist sections: links on wiped rows are deleted with the row, in the same transaction (at most 50 per row). The variant type's own links stay with it; setId is set-level",
   },
+  marketplaceFetchCache: {
+    fields: ["setId", "variantTypeId"],
+    handling:
+      "NEO-681 the Set Up wizard's temporary fetch cache (marketplace input, never NB data). Untouched: setId is set-level and variantTypeId names the variant type itself, which the wipe keeps; a reader re-verifies variantTypeId. Its chunks name only their header",
+  },
+  setUpRuns: {
+    fields: ["setId"],
+    handling:
+      "NEO-681 the Set Up wizard's build queue for one set: set-level, above the subtree. Untouched",
+  },
+  setUpJobs: {
+    fields: ["setId", "leafId"],
+    handling:
+      "NEO-681 one build job per Base / insert / parallel leaf. Untouched: every read re-verifies leafId, so a job on a wiped leaf builds nothing, and it is purged with its run. setId is set-level",
+  },
 } as const;
 
 /** The tables this wipe deletes rows from. */

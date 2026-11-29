@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
-import { createPortal } from "react-dom";
-import { Theme } from "@radix-ui/themes";
+import DialogFrame from "../modules/DialogFrame";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -515,23 +514,19 @@ export default function CrossListingImportModal({
 
   const parentValue = activeIndex > 0 ? picked[activeIndex - 1]?.value : null;
 
-  return createPortal(
-    // Nested <Theme> is required for any createPortal(document.body) dialog in
-    // this directory — see the NEO-71-74 note in BaseSetPicker.tsx.
-    <Theme>
-      <div
-        className="fixed inset-0 bg-scrim flex items-center justify-center z-50 p-4"
-        onClick={() => {
+  return (
+    <DialogFrame
+      dialogOn="panel"
+      label="Add cross-release cards"
+      scrimClassName="fixed inset-0 bg-scrim flex items-center justify-center z-50 p-4"
+      panelClassName="bg-raised-deep border border-rule-strong rounded-xl shadow-offset max-w-lg w-full max-h-[85vh] flex flex-col"
+      scrimProps={{
+        onClick: () => {
           if (!submitting) onClose();
-        }}
-      >
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Add cross-release cards"
-          className="bg-raised-deep border border-rule-strong rounded-xl shadow-offset max-w-lg w-full max-h-[85vh] flex flex-col"
-          onClick={(e) => e.stopPropagation()}
-        >
+        },
+      }}
+      panelProps={{ onClick: (e) => e.stopPropagation() }}
+    >
           <div className="px-6 py-3 border-b border-rule-strong">
             <h2 className="text-lg font-semibold text-ink">
               Add Cross-Release Cards
@@ -816,9 +811,6 @@ export default function CrossListingImportModal({
               </NeonButton>
             </div>
           </form>
-        </div>
-      </div>
-    </Theme>,
-    document.body,
+    </DialogFrame>
   );
 }

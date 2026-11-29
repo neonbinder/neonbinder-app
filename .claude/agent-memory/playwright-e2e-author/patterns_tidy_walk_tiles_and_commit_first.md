@@ -169,7 +169,7 @@ that must not write a real set, there is no pre-save exit any more: give it its 
   back teamless after Skip; the old wizard's "none picked" is gone (NEO-639 rule 8).
 - **A settled auto-link (place by stint, exact name, known Prospect X) makes no walk stop**; a
   catalogue player whose linked team is outside his career still stops the card BLUE (Career "To
-  check"). Prove the walk's membership by the exact set of numbers shown plus `expectCardsLeft`.
+  check"). Prove the walk's membership by the exact set of numbers shown plus `expectCardsLeft (removed NEO-681: use expectWalkProgress, see patterns_tidy_walk_bar_percent_no_count)`.
 - **BSC answered "no team" shows on the pink Team tile** as "The listing has no team for this
   card. …" while the person is pending; adding the person in a teamless home sport replaces the
   chips with "No team on this card." by itself.

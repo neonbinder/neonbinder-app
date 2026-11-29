@@ -104,6 +104,7 @@ import BaseParallelsBuildSection, {
 import ParallelGroupingModal from "../SetSelector/ParallelGroupingModal";
 import MultiSourcePanel from "../SetSelector/MultiSourcePanel";
 import SetAttributesPanel from "../SetSelector/SetAttributesPanel";
+import SetUpEntry from "../SetUp/SetUpEntry";
 import type { SelectorLevel } from "../SetSelector/selector-sync-feedback";
 import NeonButton from "./NeonButton";
 
@@ -1845,6 +1846,11 @@ export default function SetSelector() {
           runner={parallelRun}
           showsRun={baseSectionShowsRun}
         />
+      )}
+
+      {/* NEO-681: the door to the Set Up wizard, on the set row itself. */}
+      {selectedSetId && deepestSelectedId === selectedSetId && (
+        <SetUpEntry setId={selectedSetId} />
       )}
 
       {/* NEO-38/NEO-71-74: set ATTRIBUTES editor. Mounts at the DEEPEST

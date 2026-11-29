@@ -49,7 +49,7 @@ import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../suppo
 import {
   EDIT,
   expectCardSettled,
-  expectCardsLeft,
+  expectWalkProgress,
   expectTidyEndScreen,
   finishTidyWalk,
   pinkTile,
@@ -128,7 +128,7 @@ test(
     expect(opened, "card #1's club needs the operator, so the walk opens").toBe(true);
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
-    await expectCardsLeft(page, 2);
+    await expectWalkProgress(page, 0, 2);
 
     const team = tidyTile(page, "Team");
     const header1 = tidyCardHeader(page, `#1 · ${PLAYER}`);
@@ -200,7 +200,7 @@ test(
     await expect(team.getByRole("note")).toHaveCount(0);
     // Live (J5): the team now on the card is not in the player's career, so the card turns blue.
     await expect(tidyTile(page, "Career")).toHaveAccessibleDescription(/To check/);
-    await expectCardsLeft(page, 2);
+    await expectWalkProgress(page, card2First ? 1 : 0, 2);
 
     if (!card2First) {
       // Card #1 opened the walk: Skip reaches card #2, and Back returns to #1 with the pick still

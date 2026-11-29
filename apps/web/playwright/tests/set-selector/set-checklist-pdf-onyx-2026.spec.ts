@@ -116,7 +116,7 @@ test(
     await expect(reconcile).toBeVisible();
     await reconcile.getByRole("button", { name: `Make its own set from checklist section: ${SECTION}` }).click();
     await expect(reconcile.getByRole("textbox", { name: `NeonBinder set name for ${SECTION}` })).toHaveValue(SECTION);
-    await reconcile.getByRole("button", { name: "Save 1 sets" }).click();
+    await reconcile.getByRole("button", { name: "Save 1 set", exact: true }).click();
     await expect(reconcile).toBeHidden();
     await columnOption(page, "Inserts", SECTION).click();
     await expect(columnSelection(page, "Inserts", SECTION)).toBeVisible();

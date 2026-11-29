@@ -20,11 +20,23 @@ import {
   LEVEL_TO_BSC_FACET,
   MAX_BSC_FAN_OUT,
   bscFacetValidator,
-  legacyBscFacetForLevel,
   missingBscChecklistScope,
   planBscFanOut,
   type BscFacet,
 } from "../bscFacets";
+import { fetchCacheKey } from "../lib/fetchCacheKey";
+import {
+  acquireCacheAnswer,
+  failCachedAnswer,
+  storeCachedAnswer,
+  type CacheTarget,
+  type CacheWrite,
+} from "../lib/fetchCacheSeam";
+import {
+  bscCallFilters,
+  bscChecklistFilters,
+  bscOptionsFilters,
+} from "../lib/bscChecklistRequests";
 import {
   platformServesLevel,
   unsupportedLevelMessage,
@@ -70,6 +82,7 @@ import {
   normalizeBscAttributeTokens,
 } from "../lib/bscAttributeTokens";
 import {
+  failureFromMessage,
   fetchFailureValidator,
   isAbortTimeout,
   logMarketplaceLimiter,
@@ -355,6 +368,119 @@ const BSC_UNSCOPED_MESSAGE =
   "scope the request with.";
 
 /**
+ * The scoped levels a caller named (`parentFilters`) that carry no BSC id in
+ * `filters`: the request that would go out is wider than anybody asked for.
+ * One definition for the live path and the cache wrapper in front of it.
+ */
+function unscopedBscLevels(
+  parentFilters: Partial<Record<(typeof BSC_SCOPED_LEVELS)[number], string>>,
+  filters: Record<string, string[]>,
+): Array<(typeof BSC_SCOPED_LEVELS)[number]> {
+  return BSC_SCOPED_LEVELS.filter(
+    (lvl) => parentFilters[lvl] && !filters[LEVEL_TO_BSC_FACET[lvl]],
+  );
+}
+
+/** What `fetchBscSelectorOptions` answers. */
+type BscOptionsResult = {
+  success: boolean;
+  options: Array<{ value: string; platformValue: string }>;
+  message?: string;
+};
+
+/** The cached JSON as a successful options answer, or undefined when it is not one. */
+function parseCachedOptions(json: string): BscOptionsResult | undefined {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (parsed === null || typeof parsed !== "object") return undefined;
+    const { success, options, message } = parsed as Record<string, unknown>;
+    if (success !== true || !Array.isArray(options)) return undefined;
+    const kept: BscOptionsResult["options"] = [];
+    for (const option of options) {
+      if (option === null || typeof option !== "object") return undefined;
+      const { value, platformValue } = option as Record<string, unknown>;
+      if (typeof value !== "string" || typeof platformValue !== "string") return undefined;
+      kept.push({ value, platformValue });
+    }
+    return { success: true, options: kept, ...(typeof message === "string" ? { message } : {}) };
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * NEO-681 — the options list is one BSC request per (level, filters), kept
+ * under the set's Set Up run so the wizard asks for it once. `live` is the
+ * production fetch, called only when nothing is kept. A failed answer is not
+ * kept (the next call asks again); only a successful one is. Without a
+ * `cacheSetId` or a live run this is `live()`.
+ */
+async function withBscOptionsCache(
+  ctx: ActionCtx,
+  args: {
+    level: string;
+    parentFilters: Partial<Record<(typeof BSC_SCOPED_LEVELS)[number], string>>;
+    platformFilters?: Record<string, string[]>;
+    cacheSetId?: Id<"selectorOptions">;
+  },
+  live: () => Promise<BscOptionsResult>,
+): Promise<BscOptionsResult> {
+  if (!args.cacheSetId || !platformServesLevel("bsc", args.level)) return await live();
+  // NEO-239 stays ahead of the cache. The key names the level and the ids that
+  // were sent, never `parentFilters`, so a kept answer for a scoped request
+  // would otherwise be replayed to a call the live path refuses as unscoped.
+  const unscoped = unscopedBscLevels(args.parentFilters, bscOptionsFilters(args.platformFilters));
+  if (unscoped.length > 0) {
+    console.warn(
+      `[fetchBscSelectorOptions] refusing an unscoped request — no BSC id ` +
+        `on: ${unscoped.join(", ")}`,
+    );
+    return { success: false, options: [], message: BSC_UNSCOPED_MESSAGE };
+  }
+  let write: CacheWrite | undefined;
+  try {
+    const userId = await getCurrentUserId(ctx);
+    if (!userId) return await live();
+    const domain = (await bscCallDomainOfCaller(ctx)).gateKey;
+    const requestKey = fetchCacheKey("bsc", "options", domain, {
+      level: args.level,
+      filters: bscOptionsFilters(args.platformFilters),
+    });
+    if (requestKey === null) return await live();
+    const target: CacheTarget = {
+      setId: args.cacheSetId,
+      side: "bsc",
+      kind: "options",
+      requestKey,
+      domain,
+      userId,
+    };
+    const acquired = await acquireCacheAnswer(ctx, target);
+    if (!acquired.live) return await live();
+    if (acquired.json !== undefined) {
+      const kept = parseCachedOptions(acquired.json);
+      if (kept) return kept;
+    }
+    write = acquired.write;
+  } catch {
+    return await live();
+  }
+  const result = await live();
+  if (write) {
+    const target = { side: "bsc", kind: "options" } as const;
+    if (result.success) {
+      await storeCachedAnswer(ctx, target, write, JSON.stringify(result), {
+        rowCount: result.options.length,
+        nonVariationCount: 0, // a checklist count; an options list has none
+      });
+    } else {
+      await failCachedAnswer(ctx, target, write, failureFromMessage(result.message).kind);
+    }
+  }
+  return result;
+}
+
+/**
  * Call the BSC bulk-upload API to get available filter options for a level
  */
 export const fetchBscSelectorOptions = action({
@@ -376,6 +502,10 @@ export const fetchBscSelectorOptions = action({
     // PR 451 (NEO-487) — see `fetchBscChecklist.waitKey`. Absent or
     // malformed: nothing is written. Never sent to BSC.
     waitKey: v.optional(v.string()),
+    // NEO-681 — the set (`setName` row) whose Set Up run caches this answer.
+    // Absent, or no live run on it: nothing is cached and BSC is asked as
+    // before. Never sent to BSC.
+    cacheSetId: v.optional(v.id("selectorOptions")),
   },
   returns: v.object({
     success: v.boolean(),
@@ -387,66 +517,28 @@ export const fetchBscSelectorOptions = action({
     ),
     message: v.optional(v.string()),
   }),
-  handler: async (ctx, args): Promise<{ success: boolean; options: Array<{ value: string; platformValue: string }>; message?: string }> => {
+  handler: async (ctx, args): Promise<BscOptionsResult> => {
     await requireAdmin(ctx);
-    const requestId = args.requestId ?? newRequestId();
-    const start = Date.now();
-    let tokenMs: number | undefined;
-    let filtersCallMs: number | undefined;
-    let statusCode: number | undefined;
+    // NEO-681 — with a live Set Up run on `cacheSetId`, the answer to this
+    // request is kept and replayed (before a token is read); otherwise this is
+    // the live fetch below, unchanged.
+    const live = async (): Promise<BscOptionsResult> => {
+      const requestId = args.requestId ?? newRequestId();
+      const start = Date.now();
+      let tokenMs: number | undefined;
+      let filtersCallMs: number | undefined;
+      let statusCode: number | undefined;
 
-    // NEO-216 — BEFORE the token. BSC has no `manufacturer` or `parallel` axis
-    // (see convex/platformLevels.ts), and the check for that used to sit below
-    // the credential fetch, so every Sync Manufacturers paid a real BSC session
-    // round-trip to be told there was nothing to ask for. Callers consult the
-    // same table and no longer call us here at all; this is the backstop for
-    // one that does not, and it is deliberately a `success: false` so a caller
-    // that ignores the table still cannot mistake "no such level" for "asked
-    // and the level is empty" — the second licenses an unlink, the first must
-    // never be able to.
-    if (!platformServesLevel("bsc", args.level)) {
-      await recordAdapterCall(ctx, {
-        requestId,
-        operation: "fetchBscSelectorOptions",
-        platform: "bsc",
-        level: args.level,
-        parentSport: args.parentFilters.sport,
-        parentYear: args.parentFilters.year,
-        parentSetName: args.parentFilters.setName,
-        duration_ms: Date.now() - start,
-        success: false,
-        result_count: 0,
-        stage: "adapter",
-        error_class: "unsupported_level",
-      });
-      return {
-        success: false,
-        options: [],
-        message: unsupportedLevelMessage("bsc", args.level),
-      };
-    }
-
-    // NEO-475 — this invocation's BSC calls (the filters attempts below).
-    // PR 451 (NEO-487) — and their wait edges, for "Waiting on
-    // BuySportsCards…" on the Sync that asked.
-    const waits = createMarketplaceWaitWriter(ctx, args.waitKey, "fetchBscSelectorOptions");
-    const rec = createBscRecorder("fetchBscSelectorOptions", {
-      deployment: deploymentName(),
-      ...(waits ? { onWaitEdge: waits.onWaitEdge } : {}),
-    });
-    try {
-      // Get BSC token. PR 451 (NEO-487) — as BSC wait time: a stale session
-      // is a BSC sign-in through the browser service (seconds), and the
-      // status must show during it. A cached token is milliseconds and joins
-      // the first call's wait, below the client's 1.5 s announce.
-      const tokenStart = Date.now();
-      const tokenResult: { success: boolean; token?: string; error?: string } =
-        await whileWaitingOnBsc(rec, () =>
-          readBscToken(ctx, requestId),
-        );
-      tokenMs = Date.now() - tokenStart;
-
-      if (!tokenResult.success || !tokenResult.token) {
+      // NEO-216 — BEFORE the token. BSC has no `manufacturer` or `parallel` axis
+      // (see convex/platformLevels.ts), and the check for that used to sit below
+      // the credential fetch, so every Sync Manufacturers paid a real BSC session
+      // round-trip to be told there was nothing to ask for. Callers consult the
+      // same table and no longer call us here at all; this is the backstop for
+      // one that does not, and it is deliberately a `success: false` so a caller
+      // that ignores the table still cannot mistake "no such level" for "asked
+      // and the level is empty" — the second licenses an unlink, the first must
+      // never be able to.
+      if (!platformServesLevel("bsc", args.level)) {
         await recordAdapterCall(ctx, {
           requestId,
           operation: "fetchBscSelectorOptions",
@@ -456,200 +548,267 @@ export const fetchBscSelectorOptions = action({
           parentYear: args.parentFilters.year,
           parentSetName: args.parentFilters.setName,
           duration_ms: Date.now() - start,
-          token_ms: tokenMs,
           success: false,
-          error_class: "no_credentials",
-        });
-        return {
-          success: false,
-          options: [],
-          message: tokenResult.error || "No BSC token available",
-        };
-      }
-
-      // NEO-198 — publish progress BEFORE the marketplace fetch can hang. See
-      // the SportLots twin and recordAdapterPhase's docs: when
-      // fetchAggregatedOptions abandons this action at BSC_CHILD_DEADLINE_MS it
-      // gets no return value, so this breadcrumb is the only signal that
-      // separates "stuck getting a token" from "stuck talking to BSC".
-      recordAdapterPhase(ctx, {
-        requestId,
-        operation: "fetchBscSelectorOptions",
-        platform: "bsc",
-        level: args.level,
-        phase: "token_ready",
-        elapsed_ms: tokenMs,
-      });
-
-      // Build nested filters matching the BSC bulk-upload/filters shape.
-      // NB levels are mapped to BSC facets via LEVEL_TO_BSC_FACET.
-      // Levels without a BSC facet (manufacturer, parallel) are skipped.
-      const filters: Record<string, string[]> = {};
-
-      // NEO-239 — SLOT IDS ONLY.
-      //
-      // This used to have an `else` branch that filled `filters` from
-      // `parentFilters` — NB DISPLAY VALUES — whenever no `platformFilters`
-      // arrived. That is the reverse dependency the product invariant forbids:
-      // a marketplace query built from an NB name. It is also fail-open, since
-      // a name BSC does not know scopes nothing and BSC answers 200 with a
-      // superset or an empty body, neither of which raises an error the caller
-      // could see.
-      //
-      // `parentFilters` now reaches `recordAdapterCall` and the log line only.
-      // A caller with no ids to send must not call this action at all — see
-      // `resolvableSides` in convex/marketplaceResolvability.ts.
-      for (const [lvl, values] of Object.entries(args.platformFilters ?? {})) {
-        const facet = LEVEL_TO_BSC_FACET[lvl];
-        if (facet && values.length > 0) {
-          filters[facet] = values;
-        }
-      }
-
-      // NEO-239 — refuse an UNSCOPED request rather than send one. Distinct
-      // from the NEO-216 served-level guard above: that one asks "does BSC have
-      // this level at all", this one asks "did the caller's chain supply the
-      // ids for the level it says it is scoping by". A level named in
-      // `parentFilters` with no id in `filters` means the query that would go
-      // out is wider than anybody asked for.
-      const unscoped = BSC_SCOPED_LEVELS.filter(
-        (lvl) => args.parentFilters[lvl] && !filters[LEVEL_TO_BSC_FACET[lvl]],
-      );
-      if (unscoped.length > 0) {
-        await recordAdapterCall(ctx, {
-          requestId,
-          operation: "fetchBscSelectorOptions",
-          platform: "bsc",
-          level: args.level,
-          parentSport: args.parentFilters.sport,
-          parentYear: args.parentFilters.year,
-          parentSetName: args.parentFilters.setName,
-          duration_ms: Date.now() - start,
-          token_ms: tokenMs,
-          success: false,
-          stage: "adapter",
-          error_class: "precondition_missing_slot_id",
-        });
-        console.warn(
-          `[fetchBscSelectorOptions] refusing an unscoped request — no BSC id ` +
-            `on: ${unscoped.join(", ")}`,
-        );
-        return { success: false, options: [], message: BSC_UNSCOPED_MESSAGE };
-      }
-
-      // Unreachable since the NEO-216 guard above (which reads the same
-      // `LEVEL_TO_BSC_FACET`-derived table), and kept as defence in depth: if
-      // the table and the facet map ever disagree, this is what stops a
-      // facet-less request going out. platformLevels.test.ts pins them equal.
-      const facetKey = LEVEL_TO_BSC_FACET[args.level];
-      if (!facetKey) {
-        await recordAdapterCall(ctx, {
-          requestId,
-          operation: "fetchBscSelectorOptions",
-          platform: "bsc",
-          level: args.level,
-          parentSport: args.parentFilters.sport,
-          parentYear: args.parentFilters.year,
-          parentSetName: args.parentFilters.setName,
-          duration_ms: Date.now() - start,
-          token_ms: tokenMs,
-          success: false,
+          result_count: 0,
           stage: "adapter",
           error_class: "unsupported_level",
         });
         return {
           success: false,
           options: [],
-          message: `BSC has no aggregation for level: ${args.level}`,
+          message: unsupportedLevelMessage("bsc", args.level),
         };
       }
 
-      // Bounded retry loop for the selector-filters fetch. Per attempt we
-      // cap at BSC_FETCH_TIMEOUT_MS (10s). We retry on transient failures —
-      // a per-attempt timeout, a network throw, or a 5xx status — and stop
-      // immediately on a 2xx (success) or any 4xx, which won't improve on
-      // retry. Up to BSC_FETCH_MAX_ATTEMPTS total.
-      //
-      // NEO-552: a 429 is never retried. It used to be, three times inside
-      // 1.5 s, which is exactly the burst that extends BSC's IP block.
-      // `bscFetch` reports it to the call gate, which opens the breaker for
-      // every caller; the gate's own refusal is a 429 too.
-      // NEO-628 — the gate is the token owner's domain (the fake's namespace
-      // for them, `"deployment"` against real BSC).
-      const gate = bscCallGateFor(ctx, (await bscCallDomainOfCaller(ctx)).gateKey);
-      let response: Response | undefined;
-      // NEO-475 — the attempt whose 2xx body is read below.
-      let okCall: BscCallToken | undefined;
-      let attempt = 0;
-      let lastErrorMsg = "";
-      const filtersStart = Date.now();
-      while (attempt < BSC_FETCH_MAX_ATTEMPTS) {
-        attempt += 1;
-        let attemptStatus: number | undefined;
-        const call = rec.start({
-          pathTemplate: BSC_FILTERS_PATH_TEMPLATE,
-          timeoutMs: BSC_FETCH_TIMEOUT_MS,
-          attempt,
-        });
-        try {
-          const resp = await bscFetch(
-            BSC_FILTERS_PATH_TEMPLATE,
-            {
-              method: "POST",
-              headers: bscHeaders(tokenResult.token),
-              body: JSON.stringify({ filters }),
-              signal: AbortSignal.timeout(BSC_FETCH_TIMEOUT_MS),
-            },
-            { idToken: nodeBscIdToken, pathTemplate: BSC_FILTERS_PATH_TEMPLATE, gate },
+      // NEO-475 — this invocation's BSC calls (the filters attempts below).
+      // PR 451 (NEO-487) — and their wait edges, for "Waiting on
+      // BuySportsCards…" on the Sync that asked.
+      const waits = createMarketplaceWaitWriter(ctx, args.waitKey, "fetchBscSelectorOptions");
+      const rec = createBscRecorder("fetchBscSelectorOptions", {
+        deployment: deploymentName(),
+        ...(waits ? { onWaitEdge: waits.onWaitEdge } : {}),
+      });
+      try {
+        // Get BSC token. PR 451 (NEO-487) — as BSC wait time: a stale session
+        // is a BSC sign-in through the browser service (seconds), and the
+        // status must show during it. A cached token is milliseconds and joins
+        // the first call's wait, below the client's 1.5 s announce.
+        const tokenStart = Date.now();
+        const tokenResult: { success: boolean; token?: string; error?: string } =
+          await whileWaitingOnBsc(rec, () =>
+            readBscToken(ctx, requestId),
           );
-          // Non-2xx: the recorder samples the body from a clone, so the
-          // `errText` reads below still get the whole body.
-          rec.respond(call, resp);
-          attemptStatus = resp.status;
-          statusCode = resp.status;
+        tokenMs = Date.now() - tokenStart;
 
-          if (resp.ok) {
-            // Success — keep this response and break out of the loop.
-            response = resp;
-            okCall = call;
-            break;
-          }
-
-          // Non-ok: decide retry vs. permanent failure by status. NEO-552:
-          // our own call gate's refusal (a 503 when the gate itself could not
-          // be read) is never retried: BSC was not asked, and asking the gate
-          // again inside 1.5 s gets the same answer.
-          const retryableStatus = resp.status >= 500 && !isBscBreakerRefusal(resp);
-          if (!retryableStatus) {
-            // Any 4xx, 429 included (NEO-552) — won't improve on retry. Keep
-            // the response and break so the non-ok handler below records it.
-            response = resp;
-            break;
-          }
-          // Retryable status: drain the body to free the socket, record the
-          // message, and fall through to backoff/retry.
-          const errText = await resp.text().catch(() => "");
-          lastErrorMsg = `BSC API ${resp.status}`;
-          console.error(
-            `[fetchBscSelectorOptions] BSC API ${resp.status} (attempt ${attempt}/${BSC_FETCH_MAX_ATTEMPTS}): ${errText.slice(0, 300)}`,
-          );
-        } catch (err) {
-          rec.fail(call, { error: err });
-          const isTimeout = err instanceof Error && err.name === "TimeoutError";
-          lastErrorMsg = isTimeout
-            ? `BSC API request timed out after ${BSC_FETCH_TIMEOUT_MS / 1000}s`
-            : `BSC API request failed: ${err instanceof Error ? err.message : String(err)}`;
-          console.error(
-            `[fetchBscSelectorOptions] ${lastErrorMsg} (attempt ${attempt}/${BSC_FETCH_MAX_ATTEMPTS})`,
-          );
-          // Timeout or network throw — retryable. Fall through to backoff.
+        if (!tokenResult.success || !tokenResult.token) {
+          await recordAdapterCall(ctx, {
+            requestId,
+            operation: "fetchBscSelectorOptions",
+            platform: "bsc",
+            level: args.level,
+            parentSport: args.parentFilters.sport,
+            parentYear: args.parentFilters.year,
+            parentSetName: args.parentFilters.setName,
+            duration_ms: Date.now() - start,
+            token_ms: tokenMs,
+            success: false,
+            error_class: "no_credentials",
+          });
+          return {
+            success: false,
+            options: [],
+            message: tokenResult.error || "No BSC token available",
+          };
         }
 
-        // Exhausted all attempts with a retryable failure — give up.
-        if (attempt >= BSC_FETCH_MAX_ATTEMPTS) {
-          filtersCallMs = Date.now() - filtersStart;
-          const msg = lastErrorMsg || "BSC API request failed";
-          const timedOut = msg.includes("timed out");
+        // NEO-198 — publish progress BEFORE the marketplace fetch can hang. See
+        // the SportLots twin and recordAdapterPhase's docs: when
+        // fetchAggregatedOptions abandons this action at BSC_CHILD_DEADLINE_MS it
+        // gets no return value, so this breadcrumb is the only signal that
+        // separates "stuck getting a token" from "stuck talking to BSC".
+        recordAdapterPhase(ctx, {
+          requestId,
+          operation: "fetchBscSelectorOptions",
+          platform: "bsc",
+          level: args.level,
+          phase: "token_ready",
+          elapsed_ms: tokenMs,
+        });
+
+        // Build nested filters matching the BSC bulk-upload/filters shape.
+        // NB levels are mapped to BSC facets via LEVEL_TO_BSC_FACET.
+        // Levels without a BSC facet (manufacturer, parallel) are skipped.
+        // NEO-239 — SLOT IDS ONLY.
+        //
+        // This used to have an `else` branch that filled `filters` from
+        // `parentFilters` — NB DISPLAY VALUES — whenever no `platformFilters`
+        // arrived. That is the reverse dependency the product invariant forbids:
+        // a marketplace query built from an NB name. It is also fail-open, since
+        // a name BSC does not know scopes nothing and BSC answers 200 with a
+        // superset or an empty body, neither of which raises an error the caller
+        // could see.
+        //
+        // `parentFilters` now reaches `recordAdapterCall` and the log line only.
+        // A caller with no ids to send must not call this action at all — see
+        // `resolvableSides` in convex/marketplaceResolvability.ts.
+        const filters = bscOptionsFilters(args.platformFilters);
+
+        // NEO-239 — refuse an UNSCOPED request rather than send one. Distinct
+        // from the NEO-216 served-level guard above: that one asks "does BSC have
+        // this level at all", this one asks "did the caller's chain supply the
+        // ids for the level it says it is scoping by". A level named in
+        // `parentFilters` with no id in `filters` means the query that would go
+        // out is wider than anybody asked for.
+        const unscoped = unscopedBscLevels(args.parentFilters, filters);
+        if (unscoped.length > 0) {
+          await recordAdapterCall(ctx, {
+            requestId,
+            operation: "fetchBscSelectorOptions",
+            platform: "bsc",
+            level: args.level,
+            parentSport: args.parentFilters.sport,
+            parentYear: args.parentFilters.year,
+            parentSetName: args.parentFilters.setName,
+            duration_ms: Date.now() - start,
+            token_ms: tokenMs,
+            success: false,
+            stage: "adapter",
+            error_class: "precondition_missing_slot_id",
+          });
+          console.warn(
+            `[fetchBscSelectorOptions] refusing an unscoped request — no BSC id ` +
+              `on: ${unscoped.join(", ")}`,
+          );
+          return { success: false, options: [], message: BSC_UNSCOPED_MESSAGE };
+        }
+
+        // Unreachable since the NEO-216 guard above (which reads the same
+        // `LEVEL_TO_BSC_FACET`-derived table), and kept as defence in depth: if
+        // the table and the facet map ever disagree, this is what stops a
+        // facet-less request going out. platformLevels.test.ts pins them equal.
+        const facetKey = LEVEL_TO_BSC_FACET[args.level];
+        if (!facetKey) {
+          await recordAdapterCall(ctx, {
+            requestId,
+            operation: "fetchBscSelectorOptions",
+            platform: "bsc",
+            level: args.level,
+            parentSport: args.parentFilters.sport,
+            parentYear: args.parentFilters.year,
+            parentSetName: args.parentFilters.setName,
+            duration_ms: Date.now() - start,
+            token_ms: tokenMs,
+            success: false,
+            stage: "adapter",
+            error_class: "unsupported_level",
+          });
+          return {
+            success: false,
+            options: [],
+            message: `BSC has no aggregation for level: ${args.level}`,
+          };
+        }
+
+        // Bounded retry loop for the selector-filters fetch. Per attempt we
+        // cap at BSC_FETCH_TIMEOUT_MS (10s). We retry on transient failures —
+        // a per-attempt timeout, a network throw, or a 5xx status — and stop
+        // immediately on a 2xx (success) or any 4xx, which won't improve on
+        // retry. Up to BSC_FETCH_MAX_ATTEMPTS total.
+        //
+        // NEO-552: a 429 is never retried. It used to be, three times inside
+        // 1.5 s, which is exactly the burst that extends BSC's IP block.
+        // `bscFetch` reports it to the call gate, which opens the breaker for
+        // every caller; the gate's own refusal is a 429 too.
+        // NEO-628 — the gate is the token owner's domain (the fake's namespace
+        // for them, `"deployment"` against real BSC).
+        const gate = bscCallGateFor(ctx, (await bscCallDomainOfCaller(ctx)).gateKey);
+        let response: Response | undefined;
+        // NEO-475 — the attempt whose 2xx body is read below.
+        let okCall: BscCallToken | undefined;
+        let attempt = 0;
+        let lastErrorMsg = "";
+        const filtersStart = Date.now();
+        while (attempt < BSC_FETCH_MAX_ATTEMPTS) {
+          attempt += 1;
+          let attemptStatus: number | undefined;
+          const call = rec.start({
+            pathTemplate: BSC_FILTERS_PATH_TEMPLATE,
+            timeoutMs: BSC_FETCH_TIMEOUT_MS,
+            attempt,
+          });
+          try {
+            const resp = await bscFetch(
+              BSC_FILTERS_PATH_TEMPLATE,
+              {
+                method: "POST",
+                headers: bscHeaders(tokenResult.token),
+                body: JSON.stringify({ filters }),
+                signal: AbortSignal.timeout(BSC_FETCH_TIMEOUT_MS),
+              },
+              { idToken: nodeBscIdToken, pathTemplate: BSC_FILTERS_PATH_TEMPLATE, gate },
+            );
+            // Non-2xx: the recorder samples the body from a clone, so the
+            // `errText` reads below still get the whole body.
+            rec.respond(call, resp);
+            attemptStatus = resp.status;
+            statusCode = resp.status;
+
+            if (resp.ok) {
+              // Success — keep this response and break out of the loop.
+              response = resp;
+              okCall = call;
+              break;
+            }
+
+            // Non-ok: decide retry vs. permanent failure by status. NEO-552:
+            // our own call gate's refusal (a 503 when the gate itself could not
+            // be read) is never retried: BSC was not asked, and asking the gate
+            // again inside 1.5 s gets the same answer.
+            const retryableStatus = resp.status >= 500 && !isBscBreakerRefusal(resp);
+            if (!retryableStatus) {
+              // Any 4xx, 429 included (NEO-552) — won't improve on retry. Keep
+              // the response and break so the non-ok handler below records it.
+              response = resp;
+              break;
+            }
+            // Retryable status: drain the body to free the socket, record the
+            // message, and fall through to backoff/retry.
+            const errText = await resp.text().catch(() => "");
+            lastErrorMsg = `BSC API ${resp.status}`;
+            console.error(
+              `[fetchBscSelectorOptions] BSC API ${resp.status} (attempt ${attempt}/${BSC_FETCH_MAX_ATTEMPTS}): ${errText.slice(0, 300)}`,
+            );
+          } catch (err) {
+            rec.fail(call, { error: err });
+            const isTimeout = err instanceof Error && err.name === "TimeoutError";
+            lastErrorMsg = isTimeout
+              ? `BSC API request timed out after ${BSC_FETCH_TIMEOUT_MS / 1000}s`
+              : `BSC API request failed: ${err instanceof Error ? err.message : String(err)}`;
+            console.error(
+              `[fetchBscSelectorOptions] ${lastErrorMsg} (attempt ${attempt}/${BSC_FETCH_MAX_ATTEMPTS})`,
+            );
+            // Timeout or network throw — retryable. Fall through to backoff.
+          }
+
+          // Exhausted all attempts with a retryable failure — give up.
+          if (attempt >= BSC_FETCH_MAX_ATTEMPTS) {
+            filtersCallMs = Date.now() - filtersStart;
+            const msg = lastErrorMsg || "BSC API request failed";
+            const timedOut = msg.includes("timed out");
+            await recordAdapterCall(ctx, {
+              requestId,
+              operation: "fetchBscSelectorOptions",
+              platform: "bsc",
+              level: args.level,
+              parentSport: args.parentFilters.sport,
+              parentYear: args.parentFilters.year,
+              parentSetName: args.parentFilters.setName,
+              duration_ms: Date.now() - start,
+              token_ms: tokenMs,
+              filters_call_ms: filtersCallMs,
+              status_code: attemptStatus,
+              success: false,
+              stage: "marketplace_fetch",
+              attempt,
+              timed_out_platform: timedOut ? "bsc" : undefined,
+              error_class: classifyAdapterError(msg),
+            });
+            return { success: false, options: [], message: msg };
+          }
+
+          // Sleep the backoff between attempts (not after the last).
+          const backoff = BSC_FETCH_BACKOFF_MS[attempt - 1] ?? 0;
+          if (backoff > 0) await sleep(backoff);
+        }
+
+        filtersCallMs = Date.now() - filtersStart;
+
+        // After the loop `response` is always set: either a 2xx (success) or a
+        // permanent non-retryable status that broke out early.
+        if (response && isBscBreakerRefusal(response)) {
+          // NEO-552: NB's own call gate held this back, unsent. Say so in NB's
+          // words (the dialog shows `message` as written), never "BSC API 429".
+          await response.text().catch(() => "");
           await recordAdapterCall(ctx, {
             requestId,
             operation: "fetchBscSelectorOptions",
@@ -661,29 +820,80 @@ export const fetchBscSelectorOptions = action({
             duration_ms: Date.now() - start,
             token_ms: tokenMs,
             filters_call_ms: filtersCallMs,
-            status_code: attemptStatus,
             success: false,
             stage: "marketplace_fetch",
             attempt,
-            timed_out_platform: timedOut ? "bsc" : undefined,
-            error_class: classifyAdapterError(msg),
+            error_class: "paced",
           });
-          return { success: false, options: [], message: msg };
+          return {
+            success: false,
+            options: [],
+            message: bscPacedCatalogueMessage(pacedRetryAfterS(response.headers)),
+          };
+        }
+        if (!response || !response.ok) {
+          const status = response?.status ?? statusCode;
+          const errText = response ? await response.text().catch(() => "") : "";
+          console.error(
+            `[fetchBscSelectorOptions] BSC API ${status} (attempt ${attempt}/${BSC_FETCH_MAX_ATTEMPTS}): ${errText.slice(0, 300)}`,
+          );
+          await recordAdapterCall(ctx, {
+            requestId,
+            operation: "fetchBscSelectorOptions",
+            platform: "bsc",
+            level: args.level,
+            parentSport: args.parentFilters.sport,
+            parentYear: args.parentFilters.year,
+            parentSetName: args.parentFilters.setName,
+            duration_ms: Date.now() - start,
+            token_ms: tokenMs,
+            filters_call_ms: filtersCallMs,
+            status_code: status,
+            success: false,
+            stage: "marketplace_fetch",
+            attempt,
+            error_class: classifyAdapterError(`BSC API ${status}`),
+          });
+          return {
+            success: false,
+            options: [],
+            message: `BSC API error: ${status}`,
+          };
         }
 
-        // Sleep the backoff between attempts (not after the last).
-        const backoff = BSC_FETCH_BACKOFF_MS[attempt - 1] ?? 0;
-        if (backoff > 0) await sleep(backoff);
-      }
+        // Response shape: { aggregations: { sport: Filter[], year: Filter[], ... } }
+        // where Filter = { label: string, slug: string, count: number, active: boolean }
+        // NEO-475: a 2xx body that times out or will not parse is recorded on
+        // its attempt, then rethrown unchanged to the catch below.
+        const data = await response.json().catch((err: unknown) => {
+          if (okCall) rec.fail(okCall, { kind: isAbortTimeout(err) ? "body_timeout" : "parse", error: err });
+          throw err;
+        }) as {
+          aggregations?: Record<
+            string,
+            Array<{ label?: string; slug?: string; count?: number; active?: boolean }>
+          >;
+        };
+        const levelFacet = data.aggregations?.[facetKey] ?? [];
 
-      filtersCallMs = Date.now() - filtersStart;
+        const options: Array<{ value: string; platformValue: string }> = [];
+        for (const item of levelFacet) {
+          // Skip facet entries with zero inventory — BSC returns them but
+          // they're not actually available options.
+          if (typeof item.count === "number" && item.count <= 0) continue;
+          // NEO-643: the label is a display name ("…B\eisbol…" for Béisbol), so it
+          // is cleansed; the slug is the filter value BSC reads back and is only
+          // trimmed, exactly as before.
+          const label =
+            typeof item.label === "string" ? cleanseExternalName(item.label) : undefined;
+          const slug = item.slug?.trim();
+          if (!label || !slug) continue;
+          options.push({
+            value: label,
+            platformValue: slug,
+          });
+        }
 
-      // After the loop `response` is always set: either a 2xx (success) or a
-      // permanent non-retryable status that broke out early.
-      if (response && isBscBreakerRefusal(response)) {
-        // NEO-552: NB's own call gate held this back, unsent. Say so in NB's
-        // words (the dialog shows `message` as written), never "BSC API 429".
-        await response.text().catch(() => "");
         await recordAdapterCall(ctx, {
           requestId,
           operation: "fetchBscSelectorOptions",
@@ -695,23 +905,20 @@ export const fetchBscSelectorOptions = action({
           duration_ms: Date.now() - start,
           token_ms: tokenMs,
           filters_call_ms: filtersCallMs,
-          success: false,
+          status_code: statusCode,
+          success: true,
           stage: "marketplace_fetch",
           attempt,
-          error_class: "paced",
+          result_count: options.length,
         });
+
         return {
-          success: false,
-          options: [],
-          message: bscPacedCatalogueMessage(pacedRetryAfterS(response.headers)),
+          success: true,
+          options,
+          message: `Found ${options.length} ${args.level} options from BSC`,
         };
-      }
-      if (!response || !response.ok) {
-        const status = response?.status ?? statusCode;
-        const errText = response ? await response.text().catch(() => "") : "";
-        console.error(
-          `[fetchBscSelectorOptions] BSC API ${status} (attempt ${attempt}/${BSC_FETCH_MAX_ATTEMPTS}): ${errText.slice(0, 300)}`,
-        );
+      } catch (error) {
+        console.error("[fetchBscSelectorOptions] Error:", error);
         await recordAdapterCall(ctx, {
           requestId,
           operation: "fetchBscSelectorOptions",
@@ -723,103 +930,23 @@ export const fetchBscSelectorOptions = action({
           duration_ms: Date.now() - start,
           token_ms: tokenMs,
           filters_call_ms: filtersCallMs,
-          status_code: status,
+          status_code: statusCode,
           success: false,
-          stage: "marketplace_fetch",
-          attempt,
-          error_class: classifyAdapterError(`BSC API ${status}`),
+          error_class: classifyAdapterError(
+            error instanceof Error ? error.message : String(error),
+          ),
         });
         return {
           success: false,
           options: [],
-          message: `BSC API error: ${status}`,
+          message: `BSC error: ${error instanceof Error ? error.message : "Unknown error"}`,
         };
+      } finally {
+        await flushBscRecorder(ctx, rec);
+        await waits?.drain();
       }
-
-      // Response shape: { aggregations: { sport: Filter[], year: Filter[], ... } }
-      // where Filter = { label: string, slug: string, count: number, active: boolean }
-      // NEO-475: a 2xx body that times out or will not parse is recorded on
-      // its attempt, then rethrown unchanged to the catch below.
-      const data = await response.json().catch((err: unknown) => {
-        if (okCall) rec.fail(okCall, { kind: isAbortTimeout(err) ? "body_timeout" : "parse", error: err });
-        throw err;
-      }) as {
-        aggregations?: Record<
-          string,
-          Array<{ label?: string; slug?: string; count?: number; active?: boolean }>
-        >;
-      };
-      const levelFacet = data.aggregations?.[facetKey] ?? [];
-
-      const options: Array<{ value: string; platformValue: string }> = [];
-      for (const item of levelFacet) {
-        // Skip facet entries with zero inventory — BSC returns them but
-        // they're not actually available options.
-        if (typeof item.count === "number" && item.count <= 0) continue;
-        // NEO-643: the label is a display name ("…B\eisbol…" for Béisbol), so it
-        // is cleansed; the slug is the filter value BSC reads back and is only
-        // trimmed, exactly as before.
-        const label =
-          typeof item.label === "string" ? cleanseExternalName(item.label) : undefined;
-        const slug = item.slug?.trim();
-        if (!label || !slug) continue;
-        options.push({
-          value: label,
-          platformValue: slug,
-        });
-      }
-
-      await recordAdapterCall(ctx, {
-        requestId,
-        operation: "fetchBscSelectorOptions",
-        platform: "bsc",
-        level: args.level,
-        parentSport: args.parentFilters.sport,
-        parentYear: args.parentFilters.year,
-        parentSetName: args.parentFilters.setName,
-        duration_ms: Date.now() - start,
-        token_ms: tokenMs,
-        filters_call_ms: filtersCallMs,
-        status_code: statusCode,
-        success: true,
-        stage: "marketplace_fetch",
-        attempt,
-        result_count: options.length,
-      });
-
-      return {
-        success: true,
-        options,
-        message: `Found ${options.length} ${args.level} options from BSC`,
-      };
-    } catch (error) {
-      console.error("[fetchBscSelectorOptions] Error:", error);
-      await recordAdapterCall(ctx, {
-        requestId,
-        operation: "fetchBscSelectorOptions",
-        platform: "bsc",
-        level: args.level,
-        parentSport: args.parentFilters.sport,
-        parentYear: args.parentFilters.year,
-        parentSetName: args.parentFilters.setName,
-        duration_ms: Date.now() - start,
-        token_ms: tokenMs,
-        filters_call_ms: filtersCallMs,
-        status_code: statusCode,
-        success: false,
-        error_class: classifyAdapterError(
-          error instanceof Error ? error.message : String(error),
-        ),
-      });
-      return {
-        success: false,
-        options: [],
-        message: `BSC error: ${error instanceof Error ? error.message : "Unknown error"}`,
-      };
-    } finally {
-      await flushBscRecorder(ctx, rec);
-      await waits?.drain();
-    }
+    };
+    return await withBscOptionsCache(ctx, args, live);
   },
 });
 
@@ -1210,6 +1337,102 @@ export type BscSession = {
 };
 
 /**
+ * NEO-681 — what the cache holds for one BSC checklist request, as `runOne`
+ * reads it: the replayable raw rows, or the header taken for writing the
+ * answer this request is about to fetch, or neither (no run, an answer kept
+ * by someone else's attempt in flight, an unreadable entry). Never throws.
+ */
+async function openBscChecklistCache(
+  ctx: ActionCtx,
+  setId: Id<"selectorOptions">,
+  callFilters: Record<string, string[]>,
+): Promise<{ raw?: Record<string, unknown>[]; write?: CacheWrite }> {
+  try {
+    const userId = await getCurrentUserId(ctx);
+    if (!userId) return {};
+    const domain = (await bscCallDomainOfCaller(ctx)).gateKey;
+    const requestKey = fetchCacheKey("bsc", "checklist", domain, callFilters);
+    if (requestKey === null) return {};
+    const target: CacheTarget = {
+      setId,
+      side: "bsc",
+      kind: "checklist",
+      requestKey,
+      domain,
+      userId,
+    };
+    const acquired = await acquireCacheAnswer(ctx, target);
+    if (!acquired.live) return {};
+    if (acquired.json !== undefined) {
+      const raw = parseCachedRawRows(acquired.json);
+      if (raw) return { raw };
+    }
+    return acquired.write ? { write: acquired.write } : {};
+  } catch {
+    return {};
+  }
+}
+
+/** The cached JSON as raw rows, or undefined when it is not an array of objects. */
+function parseCachedRawRows(json: string): Record<string, unknown>[] | undefined {
+  try {
+    const parsed: unknown = JSON.parse(json);
+    if (!Array.isArray(parsed)) return undefined;
+    for (const row of parsed) {
+      if (row === null || typeof row !== "object" || Array.isArray(row)) return undefined;
+    }
+    return parsed as Record<string, unknown>[];
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The rows `fetchBscChecklist` would turn into cards that are not variations:
+ * the same number, attribute and variation reads the card mapping uses, so the
+ * Fetch ledger's count is the one the Match Cards step will show.
+ */
+function countNonVariationRows(raw: readonly Record<string, unknown>[]): number {
+  let count = 0;
+  for (const r of raw) {
+    const cardNumberRaw = r.cardNo ?? r.cardNumber ?? r.number;
+    const cardNumber =
+      typeof cardNumberRaw === "string" || typeof cardNumberRaw === "number"
+        ? String(cardNumberRaw).trim()
+        : "";
+    if (!cardNumber) continue;
+    const { attributes } = normalizeBscAttributeTokens(
+      boundBscAttributeTokens(parsePlayerAttributeTokens(r.playerAttribute)).tokens,
+    );
+    if (!isBscVariationRow({ attributes, playerAttributeDesc: r.playerAttributeDesc })) count += 1;
+  }
+  return count;
+}
+
+/** Keep the answer a live request just got, or mark the attempt failed. Never throws. */
+async function settleBscChecklistCache(
+  ctx: ActionCtx,
+  write: CacheWrite,
+  res:
+    | { ok: true; raw: Record<string, unknown>[] }
+    | { ok: false; failure: FetchFailure },
+): Promise<void> {
+  const target = { side: "bsc", kind: "checklist" } as const;
+  try {
+    if (!res.ok) {
+      await failCachedAnswer(ctx, target, write, res.failure.kind);
+      return;
+    }
+    await storeCachedAnswer(ctx, target, write, JSON.stringify(res.raw), {
+      rowCount: res.raw.length,
+      nonVariationCount: countNonVariationRows(res.raw),
+    });
+  } catch {
+    await failCachedAnswer(ctx, target, write);
+  }
+}
+
+/**
  * NEO-325 — everything `fetchBscChecklist` does after it has a token, lifted
  * out so a batch (`probeBscChecklistBatch`) reads the token ONCE and reuses
  * it. `session.token` is updated in place when a 401 forces a re-auth, so the
@@ -1235,6 +1458,12 @@ async function bscChecklistWithSession(
      * post-re-auth retry) is recorded on it. The caller flushes it.
      */
     recorder?: BscRecorder;
+    /**
+     * NEO-681 — the set whose Set Up run caches this call's answers (the
+     * `setName` row). Absent, or a set with no live run: every request goes
+     * to BSC exactly as before. Read and written per REQUEST, in `runOne`.
+     */
+    cacheSetId?: Id<"selectorOptions">;
   } = {},
 ): Promise<BscChecklistResult> {
   // Build nested `filters: { sport: [...], year: [...], ... }`.
@@ -1254,18 +1483,10 @@ async function bscChecklistWithSession(
   // an NB DISPLAY VALUE built a marketplace query, and BSC's variant set is
   // not the closed base/insert/parallel enum it assumed ("Promo", "Mail In"
   // occur upstream). `parentFilters` is now telemetry and log text only.
-  const filters: Record<string, string[]> = {};
-  const facetSource = args.facetFilters
-    ? Object.entries(args.facetFilters).map(
-        ([facet, values]) => [facet, values] as const,
-      )
-    : Object.entries(args.platformFilters ?? {}).map(
-        ([lvl, values]) => [legacyBscFacetForLevel(lvl), values] as const,
-      );
-  for (const [facet, values] of facetSource) {
-    if (!facet) continue;
-    if (values.length > 0) filters[facet] = values;
-  }
+  // NEO-681 — the two steps (`bscChecklistFilters`, `bscCallFilters`) live in
+  // `lib/bscChecklistRequests.ts`, unchanged, so the Set Up cache key and the
+  // Fetch step read the same code as the request.
+  const filters = bscChecklistFilters(args);
 
   // REQUIRED FACETS — refuse, never widen.
   //
@@ -1363,13 +1584,10 @@ async function bscChecklistWithSession(
     return parts.length > 0 ? parts.join(" ") : "(no fan-out)";
   };
 
-  const runOne = async (
+  const runOneLive = async (
     combo: Record<string, string>,
   ): Promise<OneResult> => {
-    const callFilters: Record<string, string[]> = { ...filters };
-    for (const [facet, value] of Object.entries(combo)) {
-      callFilters[facet] = [value];
-    }
+    const callFilters = bscCallFilters(filters, combo);
     // BSC's /search/bulk-upload/results ignores `size`/`page` and returns
     // the full filtered set in one response — confirmed live. `size` is
     // passed as a defense in case that changes.
@@ -1698,6 +1916,27 @@ async function bscChecklistWithSession(
     return { ok: true, raw, elapsedMs };
   };
 
+  /**
+   * NEO-681 — the Set Up fetch cache, at the one place a request is sent.
+   * With a live run on `limits.cacheSetId`, a request already answered is
+   * replayed from the cache (the raw rows, unchanged, so every parse below is
+   * production code on the same input) and nothing is sent; otherwise it goes
+   * out as always and its answer or failure is kept. Without a run this is
+   * `runOneLive` and nothing else.
+   */
+  const runOne = async (combo: Record<string, string>): Promise<OneResult> => {
+    if (!limits.cacheSetId) return runOneLive(combo);
+    const cache = await openBscChecklistCache(
+      ctx,
+      limits.cacheSetId,
+      bscCallFilters(filters, combo),
+    );
+    if (cache.raw) return { ok: true, raw: cache.raw, elapsedMs: 0 };
+    const res = await runOneLive(combo);
+    if (cache.write) await settleBscChecklistCache(ctx, cache.write, res);
+    return res;
+  };
+
   const tagged: Array<{
     raw: Record<string, unknown>;
     queriedSlug?: string;
@@ -1996,6 +2235,10 @@ export const fetchBscChecklist = action({
     // BuySportsCards…" (`marketplaceWaits`). Absent or malformed: nothing is
     // written. Never sent to BSC.
     waitKey: v.optional(v.string()),
+    // NEO-681 — the set (`setName` row) whose Set Up run caches this fetch's
+    // requests. Absent, or no live run on it: nothing is cached and every
+    // request goes to BSC as before. Never sent to BSC.
+    cacheSetId: v.optional(v.id("selectorOptions")),
   },
   returns: v.object({
     success: v.boolean(),
@@ -2058,12 +2301,12 @@ export const fetchBscChecklist = action({
         };
       }
 
-      const { waitKey: _waitKey, ...checklistArgs } = args;
+      const { waitKey: _waitKey, cacheSetId, ...checklistArgs } = args;
       return await bscChecklistWithSession(
         ctx,
         checklistArgs,
         { token: tokenResult.token },
-        { recorder: rec },
+        { recorder: rec, ...(cacheSetId ? { cacheSetId } : {}) },
       );
     } catch (error) {
       console.error("[fetchBscChecklist] Error:", error);
@@ -2112,6 +2355,8 @@ export const probeBscChecklistBatch = internalAction({
     requests: v.array(bscProbeRequestValidator),
     // PR 451 (NEO-487) — see `fetchBscChecklist.waitKey`.
     waitKey: v.optional(v.string()),
+    // NEO-681 — see `fetchBscChecklist.cacheSetId`. One set for the batch.
+    cacheSetId: v.optional(v.id("selectorOptions")),
   },
   returns: v.array(bscProbeSummaryValidator),
   handler: async (ctx, args): Promise<BscProbeSummary[]> => {
@@ -2188,7 +2433,11 @@ export const probeBscChecklistBatch = internalAction({
             ctx,
             { parentFilters: {}, facetFilters: request.facetFilters },
             session,
-            { deadlineAt, recorder: rec },
+            {
+              deadlineAt,
+              recorder: rec,
+              ...(args.cacheSetId ? { cacheSetId: args.cacheSetId } : {}),
+            },
           );
           if (!res.success) {
             results.push({

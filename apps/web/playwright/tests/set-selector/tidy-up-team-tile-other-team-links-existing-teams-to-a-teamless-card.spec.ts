@@ -46,7 +46,7 @@ import { drillToCustom, setBuilderReady } from "../../support/set-builder";
 import { addCardViaForm, cardAttentionMark, createTeamInCardForm, escapeRe } from "../../support/cards";
 import { expectDrawerTeams } from "../../support/also-pictured";
 import {
-  expectCardsLeft,
+  expectWalkProgress,
   expectTidyEndScreen,
   needsYouPill,
   openTidyWalk,
@@ -147,7 +147,7 @@ test(
     // ── #2: two teams picked, both saved ──
     await openTidyWalk(page, { title: tidyUpName({ year: "2024", set }) });
     await expect(tidyCardHeader(page, header(both))).toBeVisible();
-    await expectCardsLeft(page, 3);
+    await expectWalkProgress(page, 0, 3);
     await expect(team).toHaveAccessibleDescription("To fix");
     // Nothing is written until a team is picked, and there is no Save team button at all.
     await expect(team.getByRole("button", { name: /^Save teams?$/ })).toHaveCount(0);
@@ -165,7 +165,7 @@ test(
 
     // ── #3: one team picked, so ONE is saved ──
     await expect(tidyCardHeader(page, header(one))).toBeVisible();
-    await expectCardsLeft(page, 2);
+    await expectWalkProgress(page, 1, 3);
     await pickOtherTeam(TEAM_A, "Other team…");
     await expect(savedRow(TEAM_B)).toHaveCount(0);
     await expect(pinkTile(page, "Team")).toHaveCount(0);
@@ -173,7 +173,7 @@ test(
 
     // ── #4: a catalogue team found by name, told apart by its league and years ──
     await expect(tidyCardHeader(page, header(real))).toBeVisible();
-    await expectCardsLeft(page, 1);
+    await expectWalkProgress(page, 2, 3);
     await team.getByRole("button", { name: "Other team…", exact: true }).click();
     await search.fill(MLB_TEAM);
     // The name alone may answer for several rows (eras, other leagues): the detail line picks one,
@@ -191,7 +191,7 @@ test(
     // ── The end screen: nothing left to walk, #2 still to check (blue stays after Save & next) ──
     await expectTidyEndScreen(page, { fixed: 2, stillToCheck: 1 });
     await expect(walk.getByText(TIDY_ALL_CLEAR, { exact: true })).toHaveCount(0);
-    await expectCardsLeft(page, 0);
+    await expectWalkProgress(page, 3, 3);
     const checkBlue = walk.getByRole("button", { name: "Check the card still to check", exact: true });
     await expect(checkBlue).toBeVisible();
     await expect(walk.getByRole("button", { name: /^Review the / })).toHaveCount(0);
