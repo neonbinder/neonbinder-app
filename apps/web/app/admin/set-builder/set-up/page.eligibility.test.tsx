@@ -3,13 +3,14 @@
  * opens. A set that already has cards and no run shows the refusal and the way
  * back instead of the steps; a set with a run under way keeps working.
  */
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import SetUpPage from "./page";
 
 const state = vi.hoisted(() => ({
   eligibility: undefined as { eligible: boolean; hasRun: boolean } | undefined,
+  status: undefined as unknown,
   fetchOptions: vi.fn(() => Promise.resolve()),
   fetchLine: vi.fn((_cacheId: string) => Promise.resolve()),
 }));
@@ -24,7 +25,7 @@ vi.mock("@/components/SetUp/SetUpCredentialsGate", () => ({
   default: ({ children }: { children: React.ReactNode }) => <>{children}</>,
 }));
 vi.mock("@/components/SetUp/setUpApi", () => ({
-  useFetchStatus: () => undefined,
+  useFetchStatus: () => state.status,
   useFetchActions: () => ({ fetchOptions: state.fetchOptions, fetchLine: state.fetchLine }),
   useSetUpJobStatuses: () => undefined,
   useSetUpEligibility: () => state.eligibility,
@@ -61,6 +62,7 @@ function renderWizard() {
 
 beforeEach(() => {
   state.eligibility = undefined;
+  state.status = undefined;
   state.fetchOptions.mockClear();
   state.fetchLine.mockClear();
 });
@@ -122,5 +124,14 @@ describe("Set Up page, the marketplace fetch starts when the wizard opens (NEO-6
     state.eligibility = { eligible: false, hasRun: false };
     renderWizard();
     expect(state.fetchOptions).not.toHaveBeenCalled();
+  });
+
+  it("asks for a waiting checklist line while the Checklist step is showing, with no Next pressed", async () => {
+    state.eligibility = { eligible: true, hasRun: false };
+    state.status = { lines: [{ cacheId: "line1", kind: "checklist", status: "waiting" }] };
+    renderWizard();
+    expect(screen.getByRole("heading", { name: "Checklist step" })).toBeTruthy();
+    await waitFor(() => expect(state.fetchLine).toHaveBeenCalledWith("line1"));
+    expect(state.fetchLine).toHaveBeenCalledTimes(1);
   });
 });
