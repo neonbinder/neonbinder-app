@@ -58,7 +58,11 @@ public MLB Stats API host, `statsapi.mlb.com`.
   to let it through.
 - **The apply watches itself.** It keeps running totals of the same four counts
   and stops scheduling write chunks once one passes what the plan counted plus a
-  margin of 10 (and, without the override, once it passes its threshold). The
+  margin of 10 (and, without the override, once it passes its threshold).
+  Suggestions are the exception: the plan cannot see a namesake who collides
+  with a player created earlier that same night, so its suggestion count is an
+  estimate (the 2026 rehearsal planned 92 and wrote over 100). Apply stops on
+  suggestions only past the larger of the plan plus 10 and the threshold. The
   night then fails with a "Safety stop ... No further chunk was written" reason;
   what the earlier chunks wrote stays (it is ordinary additive NB data) and the
   next run reads the rest.
