@@ -1,4 +1,5 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import type { RefObject } from "react";
 import { Link } from "react-router";
 import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
@@ -93,16 +94,38 @@ export function MlbReviewToggle({
   count,
   pressed,
   onToggle,
+  parkFocusRef,
 }: {
   count: { count: number; capped: boolean } | undefined;
   pressed: boolean;
   onToggle: () => void;
+  /**
+   * Where focus goes when the button leaves (the count reached zero) while it
+   * held focus: the screen's own scope select, the control just before it.
+   */
+  parkFocusRef?: RefObject<HTMLElement | null>;
 }) {
   const shown = count !== undefined && count.count > 0;
+  const hadFocus = useRef(false);
+  // A callback-ref cleanup runs while the node is still in the document, so it
+  // is the one place that can see the button held focus as it goes.
+  const buttonRef = useCallback((node: HTMLButtonElement | null) => {
+    if (!node) return;
+    return () => {
+      if (document.activeElement === node) hadFocus.current = true;
+    };
+  }, []);
+  useEffect(() => {
+    if (shown || !hadFocus.current) return;
+    hadFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body) parkFocusRef?.current?.focus();
+  }, [shown, parkFocusRef]);
   return (
     <div className="w-40 shrink-0">
       {shown && (
         <NeonButton
+          ref={buttonRef}
           type="button"
           variant="secondary"
           outline={!pressed}
@@ -175,7 +198,7 @@ export function MlbReviewList({
   }
   return (
     <>
-      <ul>
+      <ul role="list">
         {targets.map(({ head, kinds }) => {
           const isSelected = head.targetId === selectedId;
           const fullName =
@@ -290,7 +313,14 @@ function Chip({
   );
 }
 
-/** Buttons for one row; `Approve` is green, `Dismiss` the pink outline. */
+/**
+ * Buttons for one row; `Approve` is green, `Dismiss` the pink outline.
+ *
+ * `aria-disabled` plus a guard, never native `disabled`: a focused button that
+ * goes native-disabled while the write runs drops focus to <body>, and on the
+ * error path nothing would put it back. `approveHint` is the visible reason the
+ * approve button is held (`approveDisabled`); it describes that button.
+ */
 function Actions({
   approveLabel,
   approveName,
@@ -298,6 +328,7 @@ function Actions({
   dismissName,
   busy,
   approveDisabled,
+  approveHint,
   onApprove,
   onDismiss,
 }: {
@@ -307,17 +338,24 @@ function Actions({
   dismissName?: string;
   busy: boolean;
   approveDisabled?: boolean;
+  approveHint?: string;
   onApprove: () => void;
   onDismiss: () => void;
 }) {
+  const hintId = useId();
+  const approveHeld = busy || approveDisabled === true;
   return (
-    <div className="flex flex-wrap gap-2">
+    <div className="flex flex-wrap items-center gap-2">
       <NeonButton
         type="button"
         variant="primary"
         aria-label={approveName}
-        disabled={busy || approveDisabled}
-        onClick={onApprove}
+        aria-disabled={approveHeld ? true : undefined}
+        aria-describedby={approveDisabled && approveHint ? hintId : undefined}
+        onClick={() => {
+          if (approveHeld) return;
+          onApprove();
+        }}
       >
         {approveLabel}
       </NeonButton>
@@ -326,11 +364,19 @@ function Actions({
         variant="negative"
         outline
         aria-label={dismissName}
-        disabled={busy}
-        onClick={onDismiss}
+        aria-disabled={busy ? true : undefined}
+        onClick={() => {
+          if (busy) return;
+          onDismiss();
+        }}
       >
         {dismissLabel}
       </NeonButton>
+      {approveDisabled && approveHint && (
+        <span id={hintId} className="text-sm text-ink-2">
+          {approveHint}
+        </span>
+      )}
     </div>
   );
 }
@@ -347,7 +393,7 @@ export function MlbSuggestionBlock({
   onOpenPlayer,
 }: {
   targetId: TargetId;
-  onOpenPlayer?: (id: Id<"players">) => void;
+  onOpenPlayer?: (id: Id<"players">, notice?: string) => void;
 }) {
   const found = useQuery(api.mlbSyncSuggestions.forTarget, { targetId });
   const approve = useMutation(api.mlbSyncSuggestions.approve);
@@ -374,15 +420,22 @@ export function MlbSuggestionBlock({
     outcome: "approved" | "dismissed",
     choice?: string,
   ) => {
+    if (busy) return;
     setBusy(true);
     setProblem(null);
     try {
       const result = await run();
-      setNotice(
-        result.status === "stale" ? "Already settled." : settledText(row, outcome, choice),
-      );
+      const text =
+        result.status === "stale" ? "Already settled." : settledText(row, outcome, choice);
+      setNotice(text);
       setSettledTick((n) => n + 1);
-      if (result.playerId !== undefined) onOpenPlayer?.(result.playerId);
+      // Another player's panel replaces this one (and this block with it), so
+      // the result goes with the open: the screen shows it at the head of the
+      // panel it lands on. Staying on the same player, this block stays and
+      // its own status line, which takes focus, says it.
+      if (result.playerId !== undefined) {
+        onOpenPlayer?.(result.playerId, result.playerId === targetId ? undefined : text);
+      }
     } catch (e) {
       // The collision carries the OTHER player's id so the operator can go
       // there; `.data` is the only thing that survives production's redaction.
@@ -420,14 +473,14 @@ export function MlbSuggestionBlock({
 
   // `contents` while there is nothing to show, so an empty root adds no gap to
   // the panel's own vertical rhythm. The status line is mounted only once there
-  // is a result: the panels already carry their own `role="status"` (the Saved
-  // line), and a second, permanent one would make that role ambiguous.
+  // is a result, and carries no live-region role: it takes focus, which is what
+  // makes a screen reader read it (a role on an element inserted already
+  // focused is a second, unreliable channel).
   return (
     <div className={visible ? "space-y-3" : "contents"}>
       {notice !== null && (
         <p
           ref={statusRef}
-          role="status"
           tabIndex={-1}
           className="rounded-sm text-sm text-ink-2 focus-outline"
         >
@@ -563,7 +616,7 @@ function Suggestion({
         ? (formatBirthDate(row.mlbBirthDate) ?? row.mlbBirthDate)
         : null;
       return (
-        <fieldset aria-busy={busy} disabled={busy} className={frame}>
+        <fieldset aria-busy={busy} className={frame}>
           <legend className="sr-only">{groupName}</legend>
           <p className={line}>
             MLB&apos;s {row.mlbName}
@@ -581,6 +634,7 @@ function Suggestion({
               group={row._id}
               value={row.targetId}
               checked={choice === row.targetId}
+              busy={busy}
               onChoose={onChoice}
               text={`${row.targetName} (this player)`}
             />
@@ -590,6 +644,7 @@ function Suggestion({
                 group={row._id}
                 value={other._id}
                 checked={choice === other._id}
+                busy={busy}
                 onChoose={onChoice}
                 text={`${other.name}${other.birthYear !== undefined ? `, born ${other.birthYear}` : ""}`}
               />
@@ -598,6 +653,7 @@ function Suggestion({
               group={row._id}
               value="new"
               checked={choice === "new"}
+              busy={busy}
               onChoose={onChoice}
               text="A new player"
             />
@@ -609,6 +665,7 @@ function Suggestion({
             dismissName={`Dismiss ${row.mlbName}`}
             busy={busy}
             approveDisabled={choice === undefined}
+            approveHint="Pick who this is first."
             onApprove={onApprove}
             onDismiss={onDismiss}
           />
@@ -622,12 +679,14 @@ function Option({
   group,
   value,
   checked,
+  busy,
   onChoose,
   text,
 }: {
   group: string;
   value: string;
   checked: boolean;
+  busy: boolean;
   onChoose: (value: string) => void;
   text: string;
 }) {
@@ -638,7 +697,10 @@ function Option({
         name={group}
         value={value}
         checked={checked}
-        onChange={() => onChoose(value)}
+        aria-disabled={busy ? true : undefined}
+        onChange={() => {
+          if (!busy) onChoose(value);
+        }}
       />
       <span>{text}</span>
     </label>

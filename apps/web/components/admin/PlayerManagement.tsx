@@ -1427,7 +1427,7 @@ function PlayerDetail({
    * already is. See `revealId` in the screen.
    */
   reveal: boolean;
-  onSelect: (id: Id<"players">) => void;
+  onSelect: (id: Id<"players">, notice?: string) => void;
 }) {
   const savePlayerFields = useMutation(api.players.savePlayerFields);
   const enrichFromWikidata = useAction(api.players.enrichFromWikidata);
@@ -1801,6 +1801,14 @@ function PlayerDetail({
   const [birthYearFixError, setBirthYearFixError] = useState<string | null>(
     null,
   );
+  const birthDateRef = useRef<HTMLParagraphElement>(null);
+  const birthYearFixErrorRef = useRef<HTMLParagraphElement>(null);
+  const birthYearNoteId = useId();
+  // The error line is mounted on demand: `Use <year>` stays focusable while it
+  // saves (aria-disabled), so on failure focus moves to the line that says why.
+  useEffect(() => {
+    if (birthYearFixError !== null) birthYearFixErrorRef.current?.focus();
+  }, [birthYearFixError]);
 
   /** The note's `Use <year>`: the existing `savePlayerFields` path, `birthYear` only. */
   const adoptBirthDateYear = async () => {
@@ -1811,6 +1819,9 @@ function PlayerDetail({
     try {
       await savePlayerFields({ id: player._id, birthYear: birthDateYearNum });
       setStatus({ text: `Saved ${player.name}.`, isError: false });
+      // The note and its button leave once the year agrees, so park focus on
+      // the line that stays: the stored birth date.
+      birthDateRef.current?.focus();
     } catch (e) {
       setBirthYearFixError(
         userFacingMessage(e, "Could not save that birth year."),
@@ -1894,9 +1905,6 @@ function PlayerDetail({
 
   return (
     <div className="space-y-5">
-      {/* NEO-677 — what MLB says that this player does not, above the fields it
-          would change. */}
-      <MlbSuggestionBlock targetId={player._id} onOpenPlayer={onSelect} />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         {/* NEO-212 (a11y): h3, not h4. Nothing on this screen renders an
             <h3> above it, so an <h4> here skipped a level and a screen reader
@@ -1937,6 +1945,11 @@ function PlayerDetail({
             <span className="text-sm text-ink-3">Wikidata {qid}</span>
           ))}
       </div>
+
+      {/* NEO-677 — what MLB says that this player does not, right after the
+          heading (which takes focus on selection, so Tab lands here next) and
+          above the fields it would change. */}
+      <MlbSuggestionBlock targetId={player._id} onOpenPlayer={onSelect} />
 
       {nameTakenId && (
         <div
@@ -2020,24 +2033,36 @@ function PlayerDetail({
             disagree; both are kept until an operator picks one. */}
         {birthDateText !== null && (
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <p className="text-base text-ink-2">Birth date: {birthDateText}</p>
+            <p
+              ref={birthDateRef}
+              tabIndex={-1}
+              className="rounded-sm text-base text-ink-2 focus-outline"
+            >
+              Birth date: {birthDateText}
+            </p>
             {birthYearDisagrees && (
               <>
-                <p role="status" className="text-sm text-ink-2">
+                <p id={birthYearNoteId} className="text-sm text-ink-2">
                   Birth year doesn&apos;t match the birth date ({birthDateYearNum})
                 </p>
                 <NeonButton
                   type="button"
                   variant="secondary"
                   onClick={() => void adoptBirthDateYear()}
-                  disabled={busy !== null}
+                  aria-disabled={busy !== null ? true : undefined}
+                  aria-describedby={birthYearNoteId}
                 >
                   {busy === "birth-year" ? "Saving…" : `Use ${birthDateYearNum}`}
                 </NeonButton>
               </>
             )}
             {birthYearFixError && (
-              <p role="alert" className="text-sm text-neon-pink-text">
+              <p
+                ref={birthYearFixErrorRef}
+                role="alert"
+                tabIndex={-1}
+                className="rounded-sm text-sm text-neon-pink-text focus-outline"
+              >
                 {birthYearFixError}
               </p>
             )}
@@ -2431,6 +2456,7 @@ export default function PlayerManagement() {
   // NEO-677 — what MLB's nightly sync is asking about, for the toggle, the row
   // glyphs and the "Needs review" list.
   const review = useMlbReview("players");
+  const sportFilterRef = useRef<HTMLSelectElement>(null);
 
   const searchTerm = debouncedFilter.trim();
   const searching = filter.trim().length >= SEARCH_MIN_CHARS;
@@ -2793,6 +2819,7 @@ export default function PlayerManagement() {
           </label>
           <select
             id="sport-filter"
+            ref={sportFilterRef}
             value={sportFilter}
             onChange={(e) => setSportFilter(e.target.value)}
             className="w-full rounded-md border border-field-rule bg-field px-3 py-2 text-base text-ink focus-outline"
@@ -2814,6 +2841,7 @@ export default function PlayerManagement() {
           count={review.count}
           pressed={review.on}
           onToggle={() => review.setOn(!review.on)}
+          parkFocusRef={sportFilterRef}
         />
         {/* NEO-212 (a11y): the counter is the only feedback that a filter or
             a sport change did anything — silent for a screen-reader user until

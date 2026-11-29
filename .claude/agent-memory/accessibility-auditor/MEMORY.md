@@ -58,3 +58,4 @@
 - [describedby on activedescendant options NEO-616](describedby-on-activedescendant-options-neo616.md) — option description via aria-describedby is unreliable; ink-2 ratios on row/pick fills
 - [Step counter high-water vs vanishing step NEO-426](step-counter-high-water-vs-vanishing-step-neo426.md) — trackSteps never shrinks; async-fact step drop-outs leave a phantom step; Save sentence needs describedby on Confirm
 - [Opener isConnected races the query](opener-disconnected-check-races-query.md) — rAF restore after a deleting mutation focuses a row about to unmount; null the opener (NEO-645)
+- [MLB suggestion block NEO-677](mlb-suggestion-block-neo677.md) — on-demand status focus, native disabled on busy, block above focused heading, review counter not announced

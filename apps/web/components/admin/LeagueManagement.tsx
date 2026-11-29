@@ -653,6 +653,7 @@ function LeagueDetail({
                 Class by year
               </h3>
               <ul
+                role="list"
                 aria-labelledby={classHeadingId}
                 className="flex flex-wrap gap-1.5"
               >

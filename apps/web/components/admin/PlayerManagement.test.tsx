@@ -2964,10 +2964,13 @@ describe("NEO-677: birth date", () => {
   it("notes a disagreement and keeps both values until Use is pressed", async () => {
     renderPlayer({ birthYear: 1960, birthDate: "1961-05-04" });
     expect(screen.getByText("Birth date: May 4, 1961")).toBeTruthy();
-    expect(
-      screen.getByText("Birth year doesn't match the birth date (1961)")
-        .getAttribute("role"),
-    ).toBe("status");
+    // No live-region role: the note is the Use button's description, and it
+    // is on screen from the first render, so there is nothing to announce.
+    const note = screen.getByText("Birth year doesn't match the birth date (1961)");
+    expect(note.getAttribute("role")).toBeNull();
+    const use = screen.getByRole("button", { name: "Use 1961" });
+    expect(use.getAttribute("aria-describedby")).toBe(note.id);
+    expect(use.getAttribute("aria-label")).toBeNull();
     // The field still holds what is stored; nothing was cleared.
     expect(screen.getByLabelText("Birth year")).toHaveProperty("value", "1960");
     expect(mockSavePlayerFields).not.toHaveBeenCalled();
@@ -2979,6 +2982,28 @@ describe("NEO-677: birth date", () => {
         birthYear: 1961,
       }),
     );
+    // The note and its button leave once the year agrees, so focus is parked
+    // on the stored birth date, which stays.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByText("Birth date: May 4, 1961")),
+    );
+  });
+
+  it("holds Use with aria-disabled while it saves, focus kept on it", async () => {
+    let release: (v?: unknown) => void = () => {};
+    mockSavePlayerFields.mockReturnValueOnce(new Promise((r) => (release = r)));
+    renderPlayer({ birthYear: 1960, birthDate: "1961-05-04" });
+    const use = screen.getByRole("button", { name: "Use 1961" });
+    use.focus();
+    fireEvent.click(use);
+    const saving = screen.getByRole("button", { name: "Saving…" });
+    expect(saving).toBe(use);
+    expect((saving as HTMLButtonElement).disabled).toBe(false);
+    expect(saving.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(saving);
+    fireEvent.click(saving);
+    expect(mockSavePlayerFields).toHaveBeenCalledTimes(1);
+    await act(async () => release());
   });
 
   it("says why when the save is refused, beside the note", async () => {
@@ -2988,6 +3013,8 @@ describe("NEO-677: birth date", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBeTruthy();
     expect(screen.getByRole("button", { name: "Use 1961" })).toBeTruthy();
+    // Focus goes to the line that says why.
+    await waitFor(() => expect(document.activeElement).toBe(alert));
   });
 });
 
@@ -3062,10 +3089,15 @@ describe("NEO-677: MLB suggestions", () => {
     expect(screen.getByTestId("search").textContent).toBe("?player=p-gwynn");
     const group = screen.getByRole("group", { name: "MLB suggestion: name" });
     expect(group.textContent).toContain("MLB lists him as Anthony Gwynn.");
-    // The block sits above the panel's own fields.
+    // The block follows the panel's heading (which takes focus, so Tab lands
+    // in the block next) and sits above the panel's own fields.
     const heading = screen.getByRole("heading", { name: "Tony Gwynn" });
     expect(
-      group.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING,
+      heading.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      group.compareDocumentPosition(screen.getByLabelText("Player name")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
   });
 
@@ -3126,6 +3158,23 @@ describe("NEO-677: MLB suggestions", () => {
       suggestionId: "s-id",
       choice: "p-griffey",
     });
+    // The panel remounts on the other player, so the result is said at the head
+    // of the panel it lands on rather than lost with the block.
+    const notice = await screen.findByText("Linked Tony Gwynn Jr..");
+    expect(notice.getAttribute("role")).toBe("status");
+  });
+
+  it("parks focus on the Sport select when the toggle goes away under focus", () => {
+    mlbCount = { count: 1, capped: false };
+    mlbList = { rows: [NAME_ROW], capped: false };
+    const { rerender } = renderBare(<PlayerManagement />, { wrapper: MemoryRouter });
+    const toggle = screen.getByRole("button", { name: "Needs review (1)" });
+    fireEvent.click(toggle);
+    act(() => toggle.focus());
+    mlbCount = { count: 0, capped: false };
+    rerender(<PlayerManagement />);
+    expect(screen.queryByRole("button", { name: /^Needs review/ })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByLabelText("Sport"));
   });
 
   it("leaves the counter sentences alone when the toggle is off", () => {

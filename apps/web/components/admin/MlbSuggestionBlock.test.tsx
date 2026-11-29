@@ -57,7 +57,7 @@ beforeEach(() => {
   mockDismiss.mockReset().mockResolvedValue({ status: "dismissed" });
 });
 
-const block = (onOpenPlayer?: (id: never) => void) =>
+const block = (onOpenPlayer?: Parameters<typeof MlbSuggestionBlock>[0]["onOpenPlayer"]) =>
   render(<MlbSuggestionBlock targetId={TARGET} onOpenPlayer={onOpenPlayer} />);
 
 describe("MlbSuggestionBlock", () => {
@@ -79,8 +79,10 @@ describe("MlbSuggestionBlock", () => {
       fireEvent.click(screen.getByRole("button", { name: "Add the new name from 2026" }));
     });
     expect(mockApprove).toHaveBeenCalledWith({ suggestionId: "s1" });
-    const status = screen.getByRole("status");
-    expect(status.textContent).toBe("Added Sacramento Athletics from 2026.");
+    // The status line takes focus, so a screen reader reads it from there; it
+    // carries no live-region role of its own.
+    const status = screen.getByText("Added Sacramento Athletics from 2026.");
+    expect(status.getAttribute("role")).toBeNull();
     expect(document.activeElement).toBe(status);
   });
 
@@ -92,7 +94,7 @@ describe("MlbSuggestionBlock", () => {
     });
     expect(mockDismiss).toHaveBeenCalledWith({ suggestionId: "s1" });
     expect(mockApprove).not.toHaveBeenCalled();
-    expect(screen.getByRole("status").textContent).toBe(
+    expect(document.activeElement?.textContent).toBe(
       "Kept our name. Sacramento Athletics is saved as an alias.",
     );
   });
@@ -126,7 +128,7 @@ describe("MlbSuggestionBlock", () => {
       fireEvent.click(screen.getByRole("button", { name: "Use MLB's name" }));
     });
     expect(mockApprove).toHaveBeenCalledWith({ suggestionId: "s1" });
-    expect(screen.getByRole("status").textContent).toBe(
+    expect(document.activeElement?.textContent).toBe(
       "Now named Ken Griffey Jr.. The old name is saved as an alias.",
     );
   });
@@ -170,17 +172,27 @@ describe("MlbSuggestionBlock", () => {
         "A new player",
       ]);
       const link = screen.getByRole("button", { name: "Link Will Smith" }) as HTMLButtonElement;
-      expect(link.disabled).toBe(true);
+      // Held with aria-disabled, never native disabled, and the reason is on
+      // screen and describes the button.
+      expect(link.disabled).toBe(false);
+      expect(link.getAttribute("aria-disabled")).toBe("true");
+      const hint = screen.getByText("Pick who this is first.");
+      expect(link.getAttribute("aria-describedby")).toBe(hint.id);
+      fireEvent.click(link);
+      expect(mockApprove).not.toHaveBeenCalled();
 
       fireEvent.click(screen.getByRole("radio", { name: "Will Smith, born 1989" }));
-      expect(link.disabled).toBe(false);
+      expect(link.getAttribute("aria-disabled")).toBeNull();
+      expect(link.getAttribute("aria-describedby")).toBeNull();
+      expect(screen.queryByText("Pick who this is first.")).toBeNull();
       mockApprove.mockResolvedValue({ status: "approved", playerId: "p-other" });
       await act(async () => {
         fireEvent.click(link);
       });
       expect(mockApprove).toHaveBeenCalledWith({ suggestionId: "s1", choice: "p-other" });
-      expect(onOpenPlayer).toHaveBeenCalledWith("p-other");
-      expect(screen.getByRole("status").textContent).toBe("Linked Will Smith.");
+      // Another player's panel replaces this block, so the result goes with it.
+      expect(onOpenPlayer).toHaveBeenCalledWith("p-other", "Linked Will Smith.");
+      expect(document.activeElement?.textContent).toBe("Linked Will Smith.");
     });
 
     it("A new player sends choice new and follows the player it made", async () => {
@@ -193,8 +205,38 @@ describe("MlbSuggestionBlock", () => {
         fireEvent.click(screen.getByRole("button", { name: "Link Will Smith" }));
       });
       expect(mockApprove).toHaveBeenCalledWith({ suggestionId: "s1", choice: "new" });
-      expect(onOpenPlayer).toHaveBeenCalledWith("p-new");
-      expect(screen.getByRole("status").textContent).toBe("Added Will Smith as a new player.");
+      expect(onOpenPlayer).toHaveBeenCalledWith("p-new", "Added Will Smith as a new player.");
+      expect(document.activeElement?.textContent).toBe("Added Will Smith as a new player.");
+    });
+
+    it("linking the player already open keeps the result in the block", async () => {
+      rowsForTarget = [identity];
+      const onOpenPlayer = vi.fn();
+      block(onOpenPlayer);
+      fireEvent.click(screen.getByRole("radio", { name: "Ken Griffey (this player)" }));
+      mockApprove.mockResolvedValue({ status: "approved", playerId: "p-target" });
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Link Will Smith" }));
+      });
+      expect(onOpenPlayer).toHaveBeenCalledWith("p-target", undefined);
+      expect(document.activeElement?.textContent).toBe("Linked Will Smith.");
+    });
+
+    it("holds the radios while a write is in flight", async () => {
+      rowsForTarget = [identity];
+      let release: (v: unknown) => void = () => {};
+      mockApprove.mockReturnValue(new Promise((r) => (release = r)));
+      block();
+      const mine = screen.getByRole("radio", { name: "Ken Griffey (this player)" });
+      const other = screen.getByRole("radio", { name: "A new player" });
+      fireEvent.click(mine);
+      fireEvent.click(screen.getByRole("button", { name: "Link Will Smith" }));
+      expect(mine.getAttribute("aria-disabled")).toBe("true");
+      expect((mine as HTMLInputElement).disabled).toBe(false);
+      fireEvent.click(other);
+      expect((other as HTMLInputElement).checked).toBe(false);
+      expect((mine as HTMLInputElement).checked).toBe(true);
+      await act(async () => release({ status: "approved" }));
     });
 
     it("Dismiss settles it without a choice", async () => {
@@ -214,7 +256,7 @@ describe("MlbSuggestionBlock", () => {
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Use MLB's name" }));
     });
-    expect(screen.getByRole("status").textContent).toBe("Already settled.");
+    expect(document.activeElement?.textContent).toBe("Already settled.");
   });
 
   it("shows a refusal's own text in an alert", async () => {
@@ -241,7 +283,7 @@ describe("MlbSuggestionBlock", () => {
     ).toBe("/admin/players?player=p-else");
   });
 
-  it("disables every button while a write is in flight", async () => {
+  it("holds every button with aria-disabled while a write is in flight, focus kept", async () => {
     rowsForTarget = [
       row({ kind: "playerName", mlbName: "Ken Griffey Jr." }),
       { _id: "s2", ...base, kind: "playerBirthDate", mlbBirthDate: "1969-11-21" },
@@ -249,13 +291,22 @@ describe("MlbSuggestionBlock", () => {
     let release: (v: unknown) => void = () => {};
     mockApprove.mockReturnValue(new Promise((r) => (release = r)));
     block();
-    fireEvent.click(screen.getByRole("button", { name: "Use MLB's name" }));
-    for (const b of screen.getAllByRole("button")) {
-      expect((b as HTMLButtonElement).disabled).toBe(true);
-    }
-    await act(async () => release({ status: "approved" }));
+    const approve = screen.getByRole("button", { name: "Use MLB's name" });
+    approve.focus();
+    fireEvent.click(approve);
     for (const b of screen.getAllByRole("button")) {
       expect((b as HTMLButtonElement).disabled).toBe(false);
+      expect(b.getAttribute("aria-disabled")).toBe("true");
+    }
+    // Focus stays on the button that was pressed, and a second press is a no-op.
+    expect(document.activeElement).toBe(approve);
+    fireEvent.click(approve);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss birth date" }));
+    expect(mockApprove).toHaveBeenCalledTimes(1);
+    expect(mockDismiss).not.toHaveBeenCalled();
+    await act(async () => release({ status: "approved" }));
+    for (const b of screen.getAllByRole("button")) {
+      expect(b.getAttribute("aria-disabled")).toBeNull();
     }
   });
 });
@@ -272,6 +323,37 @@ describe("MlbReviewToggle", () => {
     );
     const toggle = screen.getByRole("button", { name: "Needs review (3)" });
     expect(toggle.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("parks focus on the scope select when the count empties under the button", () => {
+    const select = document.createElement("select");
+    document.body.appendChild(select);
+    const ref = { current: select };
+    const { rerender } = render(
+      <MlbReviewToggle count={{ count: 2, capped: false }} pressed={false} onToggle={() => {}} parkFocusRef={ref} />,
+    );
+    const toggle = screen.getByRole("button", { name: "Needs review (2)" });
+    act(() => toggle.focus());
+    expect(document.activeElement).toBe(toggle);
+    rerender(
+      <MlbReviewToggle count={{ count: 0, capped: false }} pressed={false} onToggle={() => {}} parkFocusRef={ref} />,
+    );
+    expect(document.activeElement).toBe(select);
+    select.remove();
+  });
+
+  it("leaves focus alone when the count empties and the button was not focused", () => {
+    const select = document.createElement("select");
+    document.body.appendChild(select);
+    const ref = { current: select };
+    const { rerender } = render(
+      <MlbReviewToggle count={{ count: 2, capped: false }} pressed={false} onToggle={() => {}} parkFocusRef={ref} />,
+    );
+    rerender(
+      <MlbReviewToggle count={{ count: 0, capped: false }} pressed={false} onToggle={() => {}} parkFocusRef={ref} />,
+    );
+    expect(document.activeElement).not.toBe(select);
+    select.remove();
   });
 
   it("marks a capped count with a plus and toggles on click", () => {
@@ -300,6 +382,7 @@ describe("MlbReviewList", () => {
     );
     const items = screen.getAllByRole("button");
     expect(items).toHaveLength(2);
+    expect(screen.getByRole("list")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Oakland Athletics" }).getAttribute("aria-describedby")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Aces" }).getAttribute("aria-current")).toBe("true");
     expect(screen.getByText("New name, Parent club")).toBeTruthy();

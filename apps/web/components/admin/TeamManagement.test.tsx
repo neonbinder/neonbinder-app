@@ -414,6 +414,13 @@ const counter = () => {
   return lines[0];
 };
 
+/** The screen's always-mounted sr-only status line (the settled counter). */
+const srStatus = () => {
+  const el = document.querySelector('p[role="status"].sr-only');
+  expect(el).not.toBeNull();
+  return el as HTMLElement;
+};
+
 /** A select by id — "League" labels two of them, so a label lookup is ambiguous. */
 const select = (id: string) =>
   document.getElementById(id) as HTMLSelectElement | null;
@@ -2453,6 +2460,8 @@ describe("NEO-677: Parent club by year", () => {
     renderAt("/admin/teams?team=t-mudhens");
 
     const list = screen.getByRole("list", { name: "Parent club" });
+    // One level under the panel's own h4 title.
+    expect(screen.getByRole("heading", { level: 5, name: "Parent club" })).toBeTruthy();
     const items = within(list).getAllByRole("listitem");
     expect(items.map((li) => li.textContent)).toEqual([
       "2000–2005 · Team no longer on file",
@@ -2524,11 +2533,50 @@ describe("NEO-677: MLB suggestions", () => {
     expect(screen.getByText("New name")).toBeTruthy();
     // The master rows are gone, and the counter counts what is listed.
     expect(screen.queryByRole("button", { name: /Mariners/ })).toBeNull();
-    expect(screen.getByText("1 to review")).toBeTruthy();
+    // The counter's sentence, and the same one in the screen's sr-only status.
+    const sentences = screen.getAllByText("1 to review");
+    expect(sentences).toHaveLength(2);
+    expect(sentences.filter((el) => el.getAttribute("role") === "status")).toHaveLength(1);
 
     fireEvent.click(toggle);
     expect(row("Mariners")).toBeTruthy();
     expect(counter().textContent).toMatch(/teams/);
+    expect(srStatus().textContent).toMatch(/teams/);
+  });
+
+  it("announces the way back when the count reaching zero ends review", () => {
+    mlbCount = { count: 1, capped: false };
+    mlbList = { rows: [RENAME], capped: false };
+    const view = renderAt("/admin/teams");
+    fireEvent.click(screen.getByRole("button", { name: "Needs review (1)" }));
+    expect(srStatus().textContent).toBe("1 to review");
+    mlbCount = { count: 0, capped: false };
+    view.rerender(
+      <MemoryRouter initialEntries={["/admin/teams"]}>
+        <TeamManagement />
+        <LocationProbe />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole("button", { name: /^Needs review/ })).toBeNull();
+    expect(srStatus().textContent).toMatch(/teams/);
+  });
+
+  it("parks focus on the League select when the toggle goes away under focus", () => {
+    mlbCount = { count: 1, capped: false };
+    mlbList = { rows: [RENAME], capped: false };
+    const view = renderAt("/admin/teams");
+    const toggle = screen.getByRole("button", { name: "Needs review (1)" });
+    fireEvent.click(toggle);
+    act(() => toggle.focus());
+    mlbCount = { count: 0, capped: false };
+    view.rerender(
+      <MemoryRouter initialEntries={["/admin/teams"]}>
+        <TeamManagement />
+        <LocationProbe />
+      </MemoryRouter>,
+    );
+    expect(screen.queryByRole("button", { name: /^Needs review/ })).toBeNull();
+    expect(document.activeElement).toBe(select("league-filter"));
   });
 
   it("opens the team from the review list with the block above its fields", () => {

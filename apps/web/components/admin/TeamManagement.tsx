@@ -243,10 +243,14 @@ function ParentClubs({
 
   return (
     <div className="space-y-1">
-      <h3 id={headingId} className="text-sm font-medium text-ink-2">
+      <h5 id={headingId} className="text-sm font-medium text-ink-2">
         Parent club
-      </h3>
-      <ul aria-labelledby={headingId} className="flex flex-col items-start gap-1.5">
+      </h5>
+      <ul
+        role="list"
+        aria-labelledby={headingId}
+        className="flex flex-col items-start gap-1.5"
+      >
         {entries.map((entry) => {
           const label = labelById.get(entry.parentTeamId);
           const years = `${entry.fromYear}–${entry.toYear ?? "present"}`;
@@ -1633,6 +1637,7 @@ export default function TeamManagement() {
   // NEO-677 — what MLB's nightly sync is asking about, for the toggle, the row
   // glyphs and the "Needs review" list.
   const review = useMlbReview("teams");
+  const leagueFilterRef = useRef<HTMLSelectElement>(null);
 
   const teams = useMemo(() => management?.teams ?? [], [management]);
   // Sorted once here so the filter dropdown and the detail panel's league
@@ -1767,16 +1772,26 @@ export default function TeamManagement() {
   // hand belong to the league just left. The counter goes blank for that round
   // trip and the live region holds its last settled sentence.
   const countPending = listPending && searchAnswer === undefined;
+  // NEO-677 — while "Needs review" is on the list is the pending teams, so the
+  // counter counts them. The live region says the same sentence once the list
+  // has answered, so a screen reader hears the switch in and (the count
+  // reaching zero turns review off) back out.
+  const reviewSentence =
+    review.on && review.list !== undefined
+      ? `${new Set(review.list.rows.map((r) => r.targetId as string)).size.toLocaleString("en-US")}${review.list.capped ? "+" : ""} to review`
+      : null;
   const settledAnnouncement =
-    management === undefined || countPending
-      ? null
-      : teamCounterAnnouncement({
-          typed: filter.trim(),
-          matched: visible.length,
-          answered: searchAnswer !== undefined,
-          serverTruncated: searchAnswer?.truncated ?? false,
-          scope: leagueScopePhrase(leagueFilter, leagueById.get(leagueFilter)),
-        });
+    reviewSentence !== null
+      ? reviewSentence
+      : management === undefined || countPending
+        ? null
+        : teamCounterAnnouncement({
+            typed: filter.trim(),
+            matched: visible.length,
+            answered: searchAnswer !== undefined,
+            serverTruncated: searchAnswer?.truncated ?? false,
+            scope: leagueScopePhrase(leagueFilter, leagueById.get(leagueFilter)),
+          });
   const counterText = countPending
     ? ""
     : teamCounterSentence({
@@ -1844,6 +1859,7 @@ export default function TeamManagement() {
           </label>
           <select
             id="league-filter"
+            ref={leagueFilterRef}
             value={leagueFilter}
             onChange={(e) => {
               const value = e.target.value;
@@ -1875,6 +1891,7 @@ export default function TeamManagement() {
           count={review.count}
           pressed={review.on}
           onToggle={() => review.setOn(!review.on)}
+          parkFocusRef={leagueFilterRef}
         />
         {/* NEO-330 — the counter always takes a line of its own, under the
             fields and directly over the list it counts (`basis-full` in a
@@ -1895,11 +1912,7 @@ export default function TeamManagement() {
               changes on every keystroke, and a screen reader would read the
               interim count. The settled sentence is the sr-only status line
               beside it. */}
-          {review.on
-            ? review.list === undefined
-              ? ""
-              : `${new Set(review.list.rows.map((r) => r.targetId as string)).size.toLocaleString("en-US")}${review.list.capped ? "+" : ""} to review`
-            : counterText}
+          {review.on ? (reviewSentence ?? "") : counterText}
         </p>
         {/* NEO-330 (SC 4.1.3) — mounted for the screen's whole life: a live
             region inserted together with its text is announced unreliably
