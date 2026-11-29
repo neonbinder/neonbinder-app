@@ -1,23 +1,25 @@
-// NEO-681 (R1): the Set Builder's door to the Set Up wizard, on a set's own row, says what the set
-// needs. "Set up this set" shows once the set has its one Base and no cards; it opens the wizard on
-// its first step (no Back, Next held until the set has a checklist), and the wizard's "Back to the
-// Set Builder" returns to the set's own row having started nothing (the door still reads "Set up
-// this set"). The moment
-// the set gains a card (added in another tab) the door is gone from the row, live, and it comes back
-// when the card goes. Once a run has begun (the wizard's Fetch step, reached from its step list,
-// starts it), the door reads "Continue set up".
+// NEO-681, NEO-691 (R1): the Set Builder's door to the Set Up wizard, on a set's own row, says what
+// the set needs. "Set up this set" shows once the set has its one Base and no cards; the moment the
+// set gains a card (added in another tab) the door is gone from the row, live, and it comes back when
+// the card goes. The door opens the wizard on its first step (no Back, Next held until the set has a
+// checklist), and opening it begins the set's run: the wizard starts its marketplace fetch as it
+// opens (NEO-691), so after "Back to the Set Builder" (or browser Back) the set's own row reads
+// "Continue set up" (Jason, 2026-11-29: accepted). The run's door reopens the wizard, whose Fetch
+// step (from its step list) has nothing to fetch, and leaving again still reads "Continue set up".
 //
 // R2: the door's absence before the Base is read on a row whose Variant Types column is open and
 // empty (positive beside it); its absence after the card is a live change on a page where it was
-// visible a moment before, and its return when the card goes is the positive that closes it. "Started
-// nothing" and "a run has begun" are the door's own label, which the server derives from whether the
-// set has a run. Browser Back steps out of the wizard to the set's row (the drill is in the URL).
+// visible a moment before, and its return when the card goes is the positive that closes it. "A run
+// has begun" is the door's own label, which the server derives from whether the set has a run; the
+// card step runs before the wizard is first opened, because a begun run keeps its door whatever the
+// set holds. Browser Back steps out of the wizard to the set's row (the drill is in the URL).
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `sue`): ONE hand-made set per attempt, `sue<token>`, under
 // the REAL `Baseball` › 2024 › `Topps`, with ONE variant type titled `Base` made by hand. No
-// marketplace id anywhere beneath it, so the Fetch step asks no marketplace. One hand-added card (`1`,
-// card name `Sue<token>`, no player) is added in a second tab and DELETED again; the set, its Base
-// and its run (no jobs) stand (per attempt, read by no other spec). Re-runnable without a re-seed.
+// marketplace id anywhere beneath it, so the fetch asks no marketplace. One hand-added card (`1`,
+// card name `Sue<token>`, no player) is added in a second tab and DELETED again; then opening the
+// wizard starts the set's run (no jobs), which stands with the set and its Base (per attempt, read by
+// no other spec). Re-runnable without a re-seed.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
   columnOption,
@@ -29,7 +31,7 @@ import {
 import { addCardViaForm, confirmDeleteCardButton, deleteCardButton, editCardButton } from "../../support/cards";
 
 test(
-  "Set Up entry — the door shows on a set with a Base and no cards, Back to the Set Builder starts nothing, a card closes it live, and a begun run reads Continue set up (NEO-681)",
+  "Set Up entry — the door shows on a set with a Base and no cards, a card closes it live, and opening the wizard begins the run, so leaving it reads Continue set up (NEO-681, NEO-691)",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env, isMobile }) => {
     const SET = `sue${env.ATTEMPT_TOKEN}`;
@@ -58,38 +60,8 @@ test(
     await expect(setUp).toBeVisible();
     await expect(continueSetUp).toHaveCount(0);
 
-    // ══ 3. THE WIZARD'S FIRST STEP ══
-    await setUp.click();
-    await expect(checklistHeading).toBeVisible();
-    await expect(page.getByRole("heading", { name: `Set up 2024 ${SET}`, exact: true })).toBeVisible();
-    // It is a page of the Admin section, not a screen of its own: the section's tabs are there, Set Builder lit.
-    await expect(
-      page.getByRole("navigation", { name: "Admin sections" }).getByRole("link", { name: "Set Builder", exact: true }),
-    ).toHaveAttribute("aria-current", "page");
-    const footer = page.getByRole("group", { name: "Wizard actions" });
-    await expect(footer.getByRole("button", { name: "Next", exact: true })).toHaveAttribute("aria-disabled", "true");
-    await expect(footer.getByText("Add your checklist to go on.")).toBeVisible();
-    // The first step has nowhere back to go.
-    await expect(footer.getByRole("button", { name: "Back", exact: true })).toHaveCount(0);
-    await expectAccessible(page, { label: "Set Up wizard: first step, no checklist" });
-
-    // ══ 4. BACK TO THE SET BUILDER STARTS NOTHING ══
-    await backToBuilder.click();
-    await expect(setBuilderReady(page)).toBeVisible();
-    // It opens the set's own drill path, not the Set Builder's root: the set's row, its door unchanged.
-    await expect(page).toHaveURL(/\/admin\/set-builder\?.*set=/);
-    await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
-    await expect(setUp).toBeVisible();
-    await expect(continueSetUp).toHaveCount(0);
-    // Browser Back steps through the URL: the wizard, then the set's row, its door unchanged.
-    await page.goBack();
-    await expect(checklistHeading).toBeVisible();
-    await page.goBack();
-    await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
-    await expect(setUp).toBeVisible();
-    await expect(continueSetUp).toHaveCount(0);
-
-    // ══ 5. A CARD CLOSES THE DOOR, LIVE; IT REOPENS WHEN THE CARD GOES ══
+    // ══ 3. A CARD CLOSES THE DOOR, LIVE; IT REOPENS WHEN THE CARD GOES ══
+    // Before the wizard is first opened: once a run has begun its door stays whatever the set holds.
     const other = await page.context().newPage();
     try {
       await drillToCustom(other, target);
@@ -108,9 +80,41 @@ test(
       await other.close();
     }
     await expect(setUp).toBeVisible();
+    await expect(continueSetUp).toHaveCount(0);
 
-    // ══ 6. A BEGUN RUN: the Fetch step, from the step list, starts it ══
+    // ══ 4. THE WIZARD'S FIRST STEP ══
     await setUp.click();
+    await expect(checklistHeading).toBeVisible();
+    await expect(page.getByRole("heading", { name: `Set up 2024 ${SET}`, exact: true })).toBeVisible();
+    // It is a page of the Admin section, not a screen of its own: the section's tabs are there, Set Builder lit.
+    await expect(
+      page.getByRole("navigation", { name: "Admin sections" }).getByRole("link", { name: "Set Builder", exact: true }),
+    ).toHaveAttribute("aria-current", "page");
+    const footer = page.getByRole("group", { name: "Wizard actions" });
+    await expect(footer.getByRole("button", { name: "Next", exact: true })).toHaveAttribute("aria-disabled", "true");
+    await expect(footer.getByText("Add your checklist to go on.")).toBeVisible();
+    // The first step has nowhere back to go.
+    await expect(footer.getByRole("button", { name: "Back", exact: true })).toHaveCount(0);
+    await expectAccessible(page, { label: "Set Up wizard: first step, no checklist" });
+
+    // ══ 5. OPENING THE WIZARD BEGAN THE RUN: leaving it, the door reads Continue set up (NEO-691) ══
+    await backToBuilder.click();
+    await expect(setBuilderReady(page)).toBeVisible();
+    // It opens the set's own drill path, not the Set Builder's root: the set's row, its door now Continue.
+    await expect(page).toHaveURL(/\/admin\/set-builder\?.*set=/);
+    await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
+    await expect(continueSetUp).toBeVisible();
+    await expect(setUp).toHaveCount(0);
+    // Browser Back steps through the URL: the wizard, then the set's row, its door still Continue.
+    await page.goBack();
+    await expect(checklistHeading).toBeVisible();
+    await page.goBack();
+    await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
+    await expect(continueSetUp).toBeVisible();
+    await expect(setUp).toHaveCount(0);
+
+    // ══ 6. THE BEGUN RUN'S DOOR: the wizard again, its Fetch step has nothing to fetch ══
+    await continueSetUp.click();
     await expect(checklistHeading).toBeVisible();
     // On a phone the step list is behind a disclosure naming the step.
     if (isMobile) {
