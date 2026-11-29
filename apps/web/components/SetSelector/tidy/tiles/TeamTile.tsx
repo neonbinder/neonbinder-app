@@ -349,6 +349,7 @@ export default function TeamTile({
             {sourceTeamIds.length > 0 && (
               <ApplyToAllButton
                 count={proposed.length}
+                cardIds={proposed.map((c) => c._id)}
                 label={applyLabel(proposed.length, who)}
                 onApply={async () => {
                   return await applyTeamToPlayerCards({

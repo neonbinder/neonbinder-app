@@ -59,3 +59,4 @@ Entity-review, Tidy Up and walk flows, team/player resolution, card titles and d
 - [Tidy lookup flags ride existingCandidates](pattern_tidy_lookup_flags_ride_existing_candidates.md) — new per-candidate flag: players.ts render + tidyNames validator + PreludeEnrichment
 - [Post-build auto link goes through resolveName](project_post_build_auto_link_goes_through_resolvename.md) — linkOnOpen/pick/settle share one resolver; `via` decides the note; cardTeamNamesOf in lib to dodge a cycle
 - [Pending name beside a linked name: the writer](reference_pending_name_beside_linked_name_writer.md) — NEO-694: commit re-sync merge re-added a pending spelling of a linked name; withoutLinkedNames at each writer
+- [Next-card pick waits on a card being resolved](pattern_next_card_pick_waits_on_a_card_being_resolved.md) — pickHold gate (resolving/linking/check) + busy wait with timeout; Apply-to-all passes cardIds; row fingerprint release (NEO-694)

@@ -5,6 +5,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { AnsweredProvider } from "./answered";
+import { WalkMemory, WalkMemoryProvider } from "./walk-memory";
 import TidyTile, { ApplyToAllButton, TidyNote, WRAP_LABEL_CLASS } from "./TidyTile";
 
 describe("TidyTile", () => {
@@ -225,5 +226,55 @@ describe("ApplyToAllButton", () => {
     expect(screen.getByRole("status").textContent).toBe("Applied.");
     rerender(<ApplyToAllButton count={3} label="Apply to all 3 cards" onApply={onApply} />);
     expect(screen.getByRole("status").textContent).toBe("");
+  });
+});
+
+describe("ApplyToAllButton and the walk's next-card pick (NEO-694)", () => {
+  it("holds the cards it was given while its call is in flight, and every card when it was given none", async () => {
+    const memory = new WalkMemory();
+    memory.noteRows(new Map([["a", {}], ["b", {}], ["c", {}]]));
+    let done!: () => void;
+    const onApply = vi.fn(() => new Promise<void>((resolve) => (done = resolve)));
+    const { rerender } = render(
+      <WalkMemoryProvider value={memory}>
+        <ApplyToAllButton count={2} label="Apply to both" onApply={onApply} cardIds={["a", "b"]} />
+      </WalkMemoryProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Apply to both" }));
+    expect(memory.pickHold("a", 0)).toBe("resolving");
+    expect(memory.pickHold("b", 0)).toBe("resolving");
+    expect(memory.pickHold("c", 0)).toBeNull();
+    await act(async () => done());
+
+    const all = new WalkMemory();
+    all.noteRows(new Map([["a", {}], ["b", {}]]));
+    rerender(
+      <WalkMemoryProvider value={all}>
+        <ApplyToAllButton count={2} label="Apply to everyone" onApply={() => new Promise<void>(() => {})} />
+      </WalkMemoryProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Apply to everyone" }));
+    expect(all.pickHold("a", 0)).toBe("resolving");
+    expect(all.pickHold("b", 0)).toBe("resolving");
+  });
+
+  it("a failed call still lets go (after the grace), and counts as no write the walk need check again for", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const memory = new WalkMemory();
+      memory.noteRows(new Map([["a", {}]]));
+      render(
+        <WalkMemoryProvider value={memory}>
+          <ApplyToAllButton count={1} label="Apply" onApply={() => Promise.reject(new Error("no"))} cardIds={["a"]} />
+        </WalkMemoryProvider>,
+      );
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Apply" })));
+      await act(async () => {
+        vi.advanceTimersByTime(20000);
+      });
+      expect(memory.pickHold("a", 0)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

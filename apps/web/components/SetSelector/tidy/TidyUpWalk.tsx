@@ -14,6 +14,7 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import DialogFrame, { trapTab } from "../../modules/DialogFrame";
 import { inertBackground } from "@/lib/dom/inert-background";
+import { normalizeEntityName } from "@/lib/entities/normalize-name";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { isEditableTarget } from "@/lib/dom/is-editable-target";
 import NeonButton from "../../modules/NeonButton";
@@ -44,10 +45,9 @@ import TitleTile from "./tiles/TitleTile";
 import { useTidyKeys } from "./useTidyKeys";
 import { TIDY_DONE, useTidyWalkUrl } from "./useTidyWalkUrl";
 import {
-  pendingNamesOf,
-  useCardNameLookups,
   useLeafFacts,
   useLinkOnOpen,
+  useOpenPass,
   useWalkMemory,
   useWalkMemoryStore,
   WalkMemoryProvider,
@@ -61,6 +61,7 @@ import {
   cardsTallyText,
   loadSitting,
   nextCardId,
+  pickNextCard,
   previousCardId,
   saveSitting,
   walkOrder,
@@ -94,9 +95,11 @@ import {
  * ## What the walk remembers
  *
  * Only for the sitting, only in memory (`walk-memory.tsx`): the set's facts
- * (asked once when the walk opens), each name's lookup (asked when its card
- * opens, and the next card's names ahead of it), and what was answered on the
- * open card. The card is the record of its names; nothing else is stored.
+ * (asked once when the walk opens), the open pass (NEO-694: every pink card's
+ * names linked and their lookups queued as soon as the facts are in), and what
+ * was answered on the open card. The card is the record of its names. A
+ * name's lookup is a short-lived server row (`tidyLookups`), deleted when the
+ * walk closes.
  *
  * ## The queue is derived, not held
  *
@@ -169,6 +172,13 @@ export function reviewButtonLabel(skipped: number, stillToCheck: number): string
 export function mustFixLine(fix: number): string {
   return `${fix} to fix before this card can save. Skip it and it can't be listed until it's fixed.`;
 }
+
+/**
+ * NEO-694: how long Save & next / Skip waits on the card it would show next
+ * (being linked, being resolved by an Apply to all, or its names being checked)
+ * before it shows it anyway. Nothing waits forever.
+ */
+export const PICK_WAIT_MS = 5000;
 
 /** Nothing skipped, nothing waiting. */
 export const TIDY_ALL_CLEAR = "All tidy. Nothing on this checklist needs you.";
@@ -343,6 +353,12 @@ function WalkDialog({
   useLeafFacts(memory, leafId);
   const order = useMemo(() => walkOrder(cards, careerGaps), [cards, careerGaps]);
   const rowsById = useMemo(() => new Map(cards.map((c) => [c._id as string, c])), [cards]);
+  // NEO-694: where the lookups are keyed, known before any row of the card asks (set while
+  // rendering, never an effect: a row's own effect runs before this component's).
+  memory.setLeaf(leafId);
+  useMemo(() => {
+    for (const c of cards) if (c.isCrossListed) memory.noteCardLeaf(c._id, c.selectorOptionId);
+  }, [memory, cards]);
   const awaitingLookup = useMemo(() => cards.filter(isAwaitingTeamLookup).length, [cards]);
   // The end screen's lookup line must not say "nothing for you to do" while cards still need a person.
   const needYouCount = useMemo(
@@ -369,19 +385,6 @@ function WalkDialog({
   const context = useQuery(
     api.tidyCards.cardContext,
     current ? { cardId: current._id } : "skip",
-  );
-  // The card's names are asked about when it opens, and the next card's ahead
-  // of it (one try each; the tile offers Try again).
-  const upNextId = current
-    ? nextCardId(order, withPassed({ passed: openPassed, trail: [], reviewing: [] }, current._id), current._id)
-    : null;
-  const upNext = upNextId ? rowsById.get(upNextId) : undefined;
-  useCardNameLookups(
-    memory,
-    sportId,
-    [current, upNext].flatMap((card) =>
-      card ? [{ id: card._id, names: pendingNamesOf(card) }] : [],
-    ),
   );
   // What the walk held for a card goes when the walk leaves it.
   useEffect(() => {
@@ -450,18 +453,80 @@ function WalkDialog({
   }, [skipSummary, isDone, onClose, onFinished]);
 
   // ── moving ──────────────────────────────────────────────────────────────
+  // NEO-694: the card Save & next / Skip just left, while the walk waits on the
+  // card it would show next. The wait is busy (nothing else is pressable) and ends
+  // when the hold lifts or `PICK_WAIT_MS` passes.
+  const [advancing, setAdvancing] = useState<string | null>(null);
+  const [pickExpired, setPickExpired] = useState(false);
+  const linkOnOpenOne = useMutation(api.tidyCards.linkOnOpen);
+  const holdFor = useCallback(
+    (id: string) =>
+      pickExpired ? null : memory.pickHold(id, rowsById.get(id)?.pendingPlayerNames?.length ?? 0),
+    [memory, rowsById, pickExpired],
+  );
+
   /** Leave `fromId` going forward: to the next card still to walk, or the end. */
   const advance = useCallback(
     (fromId: string) => {
       const sitting = withPassed({ passed: openPassed, trail, reviewing: [] }, fromId);
       setPassed((prev) => (prev.includes(fromId) ? prev : [...prev, fromId]));
       setReviewing((prev) => (prev.includes(fromId) ? prev.filter((id) => id !== fromId) : prev));
-      const next = nextCardId(order, sitting, fromId);
-      if (next) goToCard(next, fromId);
+      const pick = pickNextCard(order, sitting, fromId, holdFor);
+      if (pick.kind === "wait") {
+        setPickExpired(false);
+        setAdvancing(fromId);
+      } else if (pick.kind === "card") goToCard(pick.id, fromId);
       else finish(fromId);
     },
-    [openPassed, trail, order, goToCard, finish],
+    [openPassed, trail, order, goToCard, finish, holdFor],
   );
+
+  // The wait: re-picked on every render until the card to show is clear to show.
+  // A card whose waiting names have not been checked since the walk's last write
+  // is checked first, with the same call the walk makes on open.
+  const advanceSent = useRef<string | null>(null);
+  // The walk moved on its own (the browser's Back): nothing left to wait for.
+  if (advancing !== null && currentId !== advancing) setAdvancing(null);
+  // The holds change in memory, not in props: a change re-runs the pick.
+  const memoryVersion = memory.getVersion();
+  useEffect(() => {
+    if (advancing === null) {
+      advanceSent.current = null;
+      return;
+    }
+    if (advanceSent.current === advancing) return;
+    const sitting = withPassed({ passed: openPassed, trail, reviewing: [] }, advancing);
+    const pick = pickNextCard(order, sitting, advancing, holdFor);
+    if (pick.kind === "wait") {
+      if (pick.hold === "check" && !memory.isChecking(pick.id)) {
+        const cardId = pick.id as Id<"cardChecklist">;
+        const waiting = rowsById.get(pick.id)?.pendingPlayerNames ?? [];
+        const keys = new Set(waiting.map((n) => normalizeEntityName(n.trim())));
+        const skip = memory
+          .heldBackNames(pick.id, "player")
+          .filter((n) => keys.has(normalizeEntityName(n.trim())));
+        memory.checkCard(pick.id, async () => {
+          const linked = await linkOnOpenOne({ cardId, ...(skip.length > 0 ? { skip } : {}) });
+          return linked && linked.length > 0
+            ? linked.map((l) => `Linked ${l.printed} to ${l.player}.`).join(" ")
+            : undefined;
+        });
+      }
+      return;
+    }
+    advanceSent.current = advancing;
+    const from = advancing;
+    startTransition(() => {
+      setAdvancing(null);
+      if (pick.kind === "card") goToCard(pick.id, from);
+      else finish(from);
+    });
+  }, [advancing, openPassed, trail, order, holdFor, memory, memoryVersion, rowsById, linkOnOpenOne, goToCard, finish]);
+  useEffect(() => {
+    if (advancing === null) return;
+    const timer = setTimeout(() => setPickExpired(true), PICK_WAIT_MS);
+    return () => clearTimeout(timer);
+  }, [advancing]);
 
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -474,14 +539,15 @@ function WalkDialog({
   // shows no gap until the live answer comes back, and a Save pressed in that
   // moment would write no default stint and leave the card blue.
   const canSave =
-    isDone || (!!current && pinkCount === 0 && !saving && deleting === null && careerGapsReady);
+    isDone ||
+    (!!current && pinkCount === 0 && !saving && advancing === null && deleting === null && careerGapsReady);
 
   const save = async () => {
     if (isDone) {
       onClose();
       return;
     }
-    if (!current || saving || deleting !== null || pinkCount > 0 || !careerGapsReady) return;
+    if (!current || saving || advancing !== null || deleting !== null || pinkCount > 0 || !careerGapsReady) return;
     setSaving(true);
     setSaveFailed(false);
     const cardId = current._id;
@@ -511,6 +577,7 @@ function WalkDialog({
     // too, so the walk moves on only once the cards and the career gaps have
     // been read again (`afterSave` below): `order` here is from before the write.
     if (shown.length > 0 || wrote.size > 0) {
+      memory.noteWrite();
       setAfterSave(cardId);
       return;
     }
@@ -571,13 +638,13 @@ function WalkDialog({
   };
 
   const skip = () => {
-    if (!current || saving || deleting !== null) return;
+    if (!current || saving || advancing !== null || deleting !== null) return;
     setSaveFailed(false);
     advance(current._id);
   };
 
   const back = () => {
-    if (saving || deleting !== null) return;
+    if (saving || advancing !== null || deleting !== null) return;
     setSaveFailed(false);
     if (canStepBack) {
       stepBack();
@@ -588,7 +655,7 @@ function WalkDialog({
   };
 
   const canGoBack =
-    !saving && deleting === null && (canStepBack || previousCardId({ passed, trail, reviewing }, currentId ?? null) !== null);
+    !saving && advancing === null && deleting === null && (canStepBack || previousCardId({ passed, trail, reviewing }, currentId ?? null) !== null);
 
   // ── Delete card (NEO-681) ───────────────────────────────────────────────
   // Jason, 2026-11-28: "in Tidy Up we simply add a 'Delete Card' button that
@@ -631,7 +698,7 @@ function WalkDialog({
   }, []);
 
   const deleteCurrent = async () => {
-    if (!current || saving || deleting !== null) return;
+    if (!current || saving || advancing !== null || deleting !== null) return;
     const cardId = current._id as string;
     const number = current.cardNumber;
     setArmed(false);
@@ -832,9 +899,11 @@ function WalkDialog({
   // from the page, so it sees the card as the answer left it.
   const [answerTick, setAnswerTick] = useState(0);
   const onAnswered = useCallback((message?: string) => {
+    // An answer is a write: the cards after this one are looked at again before they are shown.
+    memory.noteWrite();
     setAnswerTick((t) => t + 1);
     if (message) setAnnouncement(message);
-  }, []);
+  }, [memory]);
   // Names linked on open ADD to what is being said (a delete's line may be
   // mid-announcement); every other answer replaces it.
   const onLinked = useCallback((message: string) => {
@@ -845,6 +914,53 @@ function WalkDialog({
   // It is said through the same line an answer is, and focus is placed by the
   // same rule, since the row the operator was on may have just been replaced.
   useLinkOnOpen(memory, current, onLinked);
+  // NEO-694: the open pass. Jason: "queue up all of the look ups as soon as we open
+  // Tidy Up". Every pink card is linked and its names queued, in walk order, once the facts are in.
+  const pinkIds = useMemo(
+    () => order.filter((e) => e.attention.level === "fix").map((e) => e.row._id as string),
+    [order],
+  );
+  useOpenPass(memory, {
+    leafId,
+    setSportId: sportId,
+    ready: memory.factsSettled() && careerGapsReady,
+    cardIds: pinkIds,
+    rows: rowsById,
+    onLinked,
+  });
+  // The walk's rows and open card, for the holds on the next-card pick.
+  useEffect(() => {
+    memory.noteRows(rowsById);
+  }, [memory, rowsById]);
+  useEffect(() => {
+    memory.setOpenCard(currentId ?? null);
+  }, [memory, currentId]);
+  // The walk is the lookups' owner: its rows go when it closes or ends.
+  const forgetLeaf = useMutation(api.tidyLookups.forgetLeaf);
+  const forgetLeafRef = useRef(forgetLeaf);
+  useEffect(() => {
+    forgetLeafRef.current = forgetLeaf;
+  });
+  const forget = useCallback(() => {
+    memory.forgetRows();
+    for (const leaf of memory.leaves()) {
+      try {
+        void Promise.resolve(forgetLeafRef.current({ leafId: leaf })).catch(() => {});
+      } catch {
+        // Best effort: the rows expire on their own.
+      }
+    }
+  }, [memory]);
+  useEffect(() => {
+    memory.open();
+    return () => {
+      memory.close();
+      forget();
+    };
+  }, [memory, forget]);
+  useEffect(() => {
+    if (isDone) forget();
+  }, [isDone, forget]);
   // A sentence belongs to the card it was said on: a new card starts with
   // nothing said, so the same sentence can be said again.
   const [saidOnCard, setSaidOnCard] = useState(currentId);
@@ -1078,7 +1194,7 @@ function WalkDialog({
                     outline={!armed}
                     className="mr-auto"
                     onClick={() => {
-                      if (saving || deleting !== null) return;
+                      if (saving || advancing !== null || deleting !== null) return;
                       if (!armed) {
                         arm();
                         return;
@@ -1099,7 +1215,7 @@ function WalkDialog({
                       setArmed(false);
                       setAnnouncement(TIDY_DELETE_CANCELLED_LINE);
                     }}
-                    aria-disabled={saving || deleting !== null || undefined}
+                    aria-disabled={saving || advancing !== null || deleting !== null || undefined}
                   >
                     {armed ? TIDY_DELETE_CONFIRM_LABEL : TIDY_DELETE_LABEL}
                   </NeonButton>
@@ -1131,7 +1247,7 @@ function WalkDialog({
                       variant="negative"
                       outline
                       onClick={skip}
-                      aria-disabled={!current || saving || undefined}
+                      aria-disabled={!current || saving || advancing !== null || undefined}
                     >
                       {TIDY_SKIP_LABEL}
                     </NeonButton>

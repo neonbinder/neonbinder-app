@@ -447,6 +447,7 @@ function DisagreementEntry({
         {chosen && !changing && (
           <ApplyToAllButton
             count={candidates.length}
+            cardIds={candidates.map((c) => c._id)}
             label={`Apply to the ${candidates.length} ${candidates.length === 1 ? "card" : "cards"} with the same disagreement`}
             onApply={applyToSame}
           />

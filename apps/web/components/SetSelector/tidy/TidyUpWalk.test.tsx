@@ -13,15 +13,29 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../convex/_generated/api", () => ({
   api: {
-    tidyCards: { cardContext: "cardContext", saveCard: "saveCard", linkOnOpen: "linkOnOpen" },
+    tidyCards: {
+      cardContext: "cardContext",
+      saveCard: "saveCard",
+      linkOnOpen: "linkOnOpen",
+      linkOnOpenCards: "linkOnOpenCards",
+    },
     selectorOptions: { updateCard: "updateCard", tidyLeafFacts: "tidyLeafFacts", deleteCard: "deleteCard" },
-    adapters: { wikidata: { lookupTidyName: "lookupTidyName" } },
+    tidyLookups: {
+      enqueue: "enqueue",
+      retry: "retryLookup",
+      runNow: "runNow",
+      forgetLeaf: "forgetLeaf",
+      nameLookup: "nameLookup",
+    },
+    players: { nearMatchesBatch: "nearMatchesBatch" },
     drillPath: { resolveDrillPath: "resolveDrillPath" },
   },
 }));
 
 // Nothing in the walk asks the server on demand; any call that does lands here.
-const { convexQuery } = vi.hoisted(() => ({ convexQuery: vi.fn(async (): Promise<unknown> => undefined) }));
+const { convexQuery } = vi.hoisted(() => ({
+  convexQuery: vi.fn(async (_ref: unknown, _args: unknown): Promise<unknown> => undefined),
+}));
 
 const saveCard = vi.fn();
 const updateCard = vi.fn();
@@ -29,7 +43,11 @@ const deleteCard = vi.fn(async (_args: unknown): Promise<null> => null);
 type Linked = { printed: string; player: string }[] | null;
 const linkOnOpen = vi.fn(async (_args: unknown): Promise<Linked> => null);
 const tidyLeafFacts = vi.fn(async (): Promise<unknown> => ({ gateItems: [] }));
-const lookupTidyName = vi.fn(async (): Promise<unknown> => ({ status: "ready" }));
+type Bulk = { linked: { cardId: string; printed: string; player: string }[]; unvisited: string[] };
+const linkOnOpenCards = vi.fn(async (_args: unknown): Promise<Bulk> => ({ linked: [], unvisited: [] }));
+const enqueue = vi.fn(async (args: unknown) => ((args as { items: unknown[] }).items ?? []).map((_, i) => `row-${i}`));
+const runNow = vi.fn(async (_args: unknown): Promise<null> => null);
+const forgetLeaf = vi.fn(async (_args: unknown): Promise<null> => null);
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string, args: unknown) => {
@@ -58,9 +76,15 @@ vi.mock("convex/react", () => ({
           ? deleteCard
           : ref === "linkOnOpen"
             ? linkOnOpen
-            : vi.fn(),
+            : ref === "linkOnOpenCards"
+              ? linkOnOpenCards
+              : ref === "enqueue"
+                ? enqueue
+                : ref === "forgetLeaf"
+                  ? forgetLeaf
+                  : vi.fn(),
   useAction: (ref: string) =>
-    ref === "tidyLeafFacts" ? tidyLeafFacts : ref === "lookupTidyName" ? lookupTidyName : vi.fn(),
+    ref === "tidyLeafFacts" ? tidyLeafFacts : ref === "runNow" ? runNow : vi.fn(),
   useConvex: () => ({ query: convexQuery }),
 }));
 
@@ -124,16 +148,23 @@ vi.mock("./tiles/CareerTile", async () => {
     },
   };
 });
+// NEO-694: what an "Apply to all" does to the walk's memory while its call is in flight.
+let endApply: (() => void) | null = null;
 vi.mock("./tiles/TeamTile", async () => {
   const { useAnswered } = await import("./answered");
+  const { useWalkMemory } = await import("./walk-memory");
   return {
     // The shape of "No team on this card": the pressed button leaves the page,
     // and the tile says it was answered (what every real tile does).
     default: function TeamTile({ setNoTeam }: { setNoTeam?: boolean }) {
       const [answered, setAnswered] = useState(false);
       const onAnswered = useAnswered();
+      const memory = useWalkMemory();
       return (
         <div data-testid="tile-team" data-set-no-team={setNoTeam ? "yes" : "no"}>
+          <button type="button" onClick={() => (endApply = memory.beginResolving(["b"]))}>
+            Apply to card b
+          </button>
           {answered ? (
             <p>No team on this card: saved</p>
           ) : (
@@ -172,7 +203,7 @@ vi.mock("./tiles/TitleTile", async () => {
   };
 });
 
-import TidyUpWalk, { checkStillToCheckLabel, mustFixLine, reviewButtonLabel, reviewSkippedLabel } from "./TidyUpWalk";
+import TidyUpWalk, { checkStillToCheckLabel, mustFixLine, PICK_WAIT_MS, reviewButtonLabel, reviewSkippedLabel } from "./TidyUpWalk";
 import { useDrillUrlState } from "../useDrillUrlState";
 import { useTidyWalkUrl } from "./useTidyWalkUrl";
 import { useTidyAll } from "../../SetUp/useTidyAll";
@@ -346,8 +377,15 @@ beforeEach(() => {
   saveCard.mockReset();
   saveCard.mockResolvedValue({ keys: [] });
   tidyLeafFacts.mockClear();
-  lookupTidyName.mockClear();
+  linkOnOpenCards.mockReset();
+  linkOnOpenCards.mockResolvedValue({ linked: [], unvisited: [] });
+  enqueue.mockClear();
+  runNow.mockClear();
+  forgetLeaf.mockClear();
+  convexQuery.mockReset();
+  convexQuery.mockResolvedValue(undefined);
   linkOnOpen.mockClear();
+  endApply = null;
   playerLevel = "plain";
   playerControl = "button";
   playerControlLate = false;
@@ -1463,6 +1501,134 @@ describe("opening the walk beside the drill and other writers (NEO-645: a produc
   });
 });
 
+describe("NEO-694: the next-card pick never lands on a card that has just been resolved", () => {
+  /** The card is whole: nothing pink, nothing blue. */
+  const whole = (id: string, number: string) =>
+    ({ _id: id, cardNumber: number, cardName: "Mike Trout", playerIds: ["p1"], teamOnCardIds: ["t1"] }) as unknown as CardChecklistRow;
+  const save = () => fireEvent.click(button("Save & next (Enter)"));
+
+  it("Apply to all, then Save at once, never opens the card it resolved (Max Muncy on #158)", async () => {
+    const a = blue("a", "1");
+    const b = pink("b", "2");
+    const c = pink("c", "3");
+    const view = mount([a, b, c], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    // The Apply to all is in flight for b; Save is pressed at once.
+    fireEvent.click(button("Apply to card b"));
+    save();
+    await nextFrame();
+    expect(url()).toBe("?tidy=a");
+    expect(button("Save & next (Enter)").getAttribute("aria-disabled")).toBe("true");
+    // The apply lands: b is whole. Its live row changed, so the hold lifts and the pick skips it.
+    act(() => view.rerenderCards([a, whole("b", "2"), c]));
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
+    expect(button("Save & next (Enter)")).toBeTruthy();
+  });
+
+  it("a hold on a card the call did not change lifts the settle grace after the call resolves", async () => {
+    const a = blue("a", "1");
+    mount([a, pink("b", "2")], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    fireEvent.click(button("Apply to card b"));
+    save();
+    await nextFrame();
+    expect(url()).toBe("?tidy=a");
+    act(() => endApply?.());
+    await waitFor(() => expect(url()).toBe("?tidy=b"), { timeout: 4000 });
+  });
+
+  it("a hold times out, so Save is never stuck", async () => {
+    mount([blue("a", "1"), pink("b", "2")], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    fireEvent.click(button("Apply to card b"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      save();
+      await act(async () => {});
+      expect(url()).toBe("?tidy=a");
+      await act(async () => {
+        vi.advanceTimersByTime(PICK_WAIT_MS - 1);
+      });
+      expect(url()).toBe("?tidy=a");
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+  });
+
+  it("a card whose waiting names were last checked before the walk's last write is linked first, then shown or dropped", async () => {
+    const a = blue("a", "1");
+    const b = pink("b", "2", { pendingPlayerNames: ["Max Muncy"] });
+    const c = pink("c", "3");
+    let view!: ReturnType<typeof mount>;
+    // The pass looked at b before the operator linked Max Muncy on a card: it found nothing to link.
+    view = mount([a, b, c], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await waitFor(() => expect(enqueue).toHaveBeenCalled());
+    await nextFrame();
+    // The operator answers on the open card (a write), then presses Save.
+    fireEvent.click(button("No team on this card"));
+    linkOnOpen.mockClear();
+    linkOnOpen.mockImplementationOnce(async () => {
+      // The name links; b is whole by the time the call returns.
+      act(() => view.rerenderCards([a, whole("b", "2"), c]));
+      return [{ printed: "Max Muncy", player: "Max Muncy" }];
+    });
+    save();
+    await nextFrame();
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
+    expect(linkOnOpen).toHaveBeenCalledTimes(1);
+    expect(linkOnOpen).toHaveBeenCalledWith({ cardId: "b" });
+  });
+
+  it("with no write since the pass checked it, the next card opens at once with no extra call", async () => {
+    const a = blue("a", "1");
+    const b = pink("b", "2", { pendingPlayerNames: ["Max Muncy"] });
+    mount([a, b], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await waitFor(() => expect(enqueue).toHaveBeenCalled());
+    await nextFrame();
+    linkOnOpen.mockClear();
+    save();
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(linkOnOpen).not.toHaveBeenCalled();
+  });
+
+  it("a card the open pass is linking right now is waited on until its chunk lands", async () => {
+    const a = blue("a", "1");
+    const b = pink("b", "2", { pendingPlayerNames: ["Max Muncy"] });
+    let land!: () => void;
+    linkOnOpenCards.mockImplementationOnce(() => new Promise((resolve) => (land = () => resolve({ linked: [], unvisited: [] }))));
+    mount([a, b], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await waitFor(() => expect(linkOnOpenCards).toHaveBeenCalled());
+    save();
+    await nextFrame();
+    expect(url()).toBe("?tidy=a");
+    await act(async () => land());
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+  });
+
+  it("never moves the open card on its own: it stays when it becomes whole, and when the call returns", async () => {
+    const b = pink("b", "2");
+    const c = pink("c", "3");
+    const view = mount([pink("a", "1"), b, c], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    fireEvent.click(button("Apply to card b"));
+    act(() => view.rerenderCards([whole("a", "1"), b, c]));
+    await nextFrame();
+    act(() => endApply?.());
+    await nextFrame();
+    expect(url()).toBe("?tidy=a");
+  });
+});
+
 describe("NEO-656: the walk reads live data and keeps nothing", () => {
   it("asks the set's facts once when it opens", async () => {
     mount([pink("a", "1"), pink("b", "2")]);
@@ -1471,7 +1637,7 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
     expect(tidyLeafFacts).toHaveBeenCalledWith({ selectorOptionId: LEAF });
   });
 
-  it("asks about the open card's pending names, and the next card's, once each, when it opens", async () => {
+  it("queues every pending name of the leaf as soon as the walk opens, in walk order, in each name's sport (NEO-694)", async () => {
     mount(
       [
         pink("a", "1", { pendingPlayerNames: ["Mike Trout"], pendingTeamNames: ["Angels"] }),
@@ -1481,13 +1647,103 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
       { sportId: "sport-1" },
     );
     await screen.findByTestId("tile-player");
-    await waitFor(() => expect(lookupTidyName).toHaveBeenCalledTimes(3));
-    const asked = lookupTidyName.mock.calls.map((c) => c[0] as { cardId: string; kind: string; name: string });
-    expect(asked.map((a) => `${a.cardId}|${a.kind}|${a.name}`).sort()).toEqual([
-      "a|player|Mike Trout",
-      "a|team|Angels",
-      "b|player|Shohei Ohtani",
-    ]);
+    await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1));
+    expect(enqueue).toHaveBeenCalledWith({
+      leafId: LEAF,
+      items: [
+        { kind: "player", name: "Mike Trout", sportId: "sport-1" },
+        { kind: "team", name: "Angels", sportId: "sport-1" },
+        { kind: "player", name: "Shohei Ohtani", sportId: "sport-1" },
+        { kind: "player", name: "Not Yet", sportId: "sport-1" },
+      ],
+    });
+    // One call for the whole leaf, the cards in walk order, nothing asked on demand.
+    expect(linkOnOpenCards).toHaveBeenCalledTimes(1);
+    expect(linkOnOpenCards).toHaveBeenCalledWith({
+      cards: [{ cardId: "a" }, { cardId: "b" }, { cardId: "c" }],
+    });
+    await waitFor(() => expect(convexQuery).toHaveBeenCalledTimes(1));
+    expect(convexQuery.mock.calls[0][1]).toEqual({
+      items: [
+        { name: "Mike Trout", sportId: "sport-1" },
+        { name: "Shohei Ohtani", sportId: "sport-1" },
+        { name: "Not Yet", sportId: "sport-1" },
+      ],
+    });
+  });
+
+  it("waits for the facts: nothing is linked or queued before they land (NEO-694)", async () => {
+    let landed: (v: unknown) => void = () => {};
+    tidyLeafFacts.mockImplementationOnce(() => new Promise((resolve) => (landed = resolve)));
+    mount([pink("a", "1", { pendingPlayerNames: ["Mike Trout"] })], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    expect(linkOnOpenCards).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+    await act(async () => landed({ gateItems: [] }));
+    await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1));
+  });
+
+  it("a name the open pass linked falls out of the walk: its card is not opened by Skip (NEO-694)", async () => {
+    const a = pink("a", "1", { pendingPlayerNames: ["Max Muncy"] });
+    const b = pink("b", "2", { pendingPlayerNames: ["Max Muncy"] });
+    const c = pink("c", "3");
+    // b's name links; the card is whole.
+    const linkedB = { ...b, pendingPlayerNames: undefined, teamOnCardIds: ["t1"] } as CardChecklistRow;
+    let view!: ReturnType<typeof mount>;
+    linkOnOpenCards.mockImplementationOnce(async () => {
+      act(() => view.rerenderCards([a, linkedB, c]));
+      return { linked: [], unvisited: [] };
+    });
+    view = mount([a, b, c], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await waitFor(() => expect(enqueue).toHaveBeenCalled());
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
+  });
+
+  it("cards the link did not reach are fed back until none is left, 50 at a time (NEO-694)", async () => {
+    const rows = Array.from({ length: 120 }, (_, i) =>
+      pink(`c${i}`, String(i + 1), { pendingPlayerNames: ["Max Muncy"] }),
+    );
+    linkOnOpenCards.mockImplementation(async (args) => {
+      const cards = (args as { cards: { cardId: string }[] }).cards;
+      return cards.length > 30
+        ? { linked: [], unvisited: cards.slice(30).map((c) => c.cardId) }
+        : { linked: [], unvisited: [] };
+    });
+    mount(rows, { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await waitFor(() => expect(linkOnOpenCards.mock.calls.length).toBeGreaterThan(4));
+    const sizes = linkOnOpenCards.mock.calls.map((c) => (c[0] as { cards: unknown[] }).cards.length);
+    expect(Math.max(...sizes)).toBeLessThanOrEqual(50);
+    const seen = new Set(linkOnOpenCards.mock.calls.flatMap((c) => (c[0] as { cards: { cardId: string }[] }).cards.map((x) => x.cardId)));
+    expect(seen.size).toBe(120);
+  });
+
+  it("a lookup queue that fails never blocks the walk or Skip", async () => {
+    enqueue.mockRejectedValue(new Error("down"));
+    mount([pink("a", "1", { pendingPlayerNames: ["Mike Trout"] })], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    expect(button("Skip: not ready to list").getAttribute("aria-disabled")).toBeNull();
+    enqueue.mockImplementation(async (args: unknown) => ((args as { items: unknown[] }).items ?? []).map((_, i) => `row-${i}`));
+  });
+
+  it("forgets the leaf's lookup rows when the walk closes, and when it ends (NEO-694)", async () => {
+    const view = mount([pink("a", "1", { pendingPlayerNames: ["Mike Trout"] })], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    expect(forgetLeaf).not.toHaveBeenCalled();
+    view.unmount();
+    expect(forgetLeaf).toHaveBeenCalledWith({ leafId: LEAF });
+  });
+
+  it("forgets them at the end screen too", async () => {
+    mount([blue("a", "1")], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    fireEvent.click(button("Save & next (Enter)"));
+    await screen.findByRole("button", { name: "Done (Esc)" });
+    await waitFor(() => expect(forgetLeaf).toHaveBeenCalledWith({ leafId: LEAF }));
   });
 
   it("link on open (NEO-680): the open card's waiting player names go to the server once, the next card's do not", async () => {
@@ -1519,15 +1775,6 @@ describe("NEO-656: the walk reads live data and keeps nothing", () => {
     expect(dialog.contains(document.activeElement)).toBe(true);
     const line = screen.getAllByRole("status").find((el) => el.className.includes("sr-only"));
     expect(line?.textContent).toBe("Linked Hyeseong Kim to Hye-Seong Kim.");
-  });
-
-  it("a lookup that errors never blocks the walk or Skip", async () => {
-    lookupTidyName.mockRejectedValue(new Error("down"));
-    mount([pink("a", "1", { pendingPlayerNames: ["Mike Trout"] })]);
-    await screen.findByTestId("tile-player");
-    await nextFrame();
-    expect(button("Skip: not ready to list").getAttribute("aria-disabled")).toBeNull();
-    lookupTidyName.mockResolvedValue({ status: "ready" });
   });
 
   it("keeps nothing in storage but the sitting's own place", async () => {
@@ -1907,6 +2154,8 @@ describe("Delete card (NEO-681, Jason 2026-11-28)", () => {
   it("adds a link-on-open line to the delete line instead of wiping it", async () => {
     let resolveLink: (linked: Linked) => void = () => {};
     linkOnOpen.mockImplementationOnce(() => new Promise<Linked>((resolve) => (resolveLink = resolve)));
+    // The open pass has not reached b yet: the card pinned by the walk links on its own.
+    linkOnOpenCards.mockImplementation(() => new Promise(() => {}));
     mountDeleting([pink("a", "1"), pink("b", "2", { pendingPlayerNames: ["Hyeseong Kim"] })]);
     await screen.findByTestId("tile-player");
     fireEvent.click(del());

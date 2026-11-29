@@ -28,13 +28,22 @@ vi.mock("../../../../convex/_generated/api", () => ({
 }));
 
 const queryResults: Record<string, unknown> = {};
+// What `tidyLookups.nameLookup` answers for a question, keyed `cardId|kind|name|sportId` (NEO-694).
+const nameLookups = new Map<string, unknown>();
 const mutations: Record<string, ReturnType<typeof vi.fn>> = {};
 const mutation = (ref: string) => (mutations[ref] ??= vi.fn().mockResolvedValue(null));
 // An action that never answers by default: a name's lookup stays "pending" until a test seeds it.
 const actions: Record<string, ReturnType<typeof vi.fn>> = {};
 const action = (ref: string) => (actions[ref] ??= vi.fn(() => new Promise(() => {})));
 vi.mock("convex/react", () => ({
-  useQuery: (ref: string, args: unknown) => (args === "skip" ? undefined : queryResults[ref]),
+  useQuery: (ref: string, args: unknown) => {
+    if (args === "skip") return undefined;
+    if (ref === "tidyLookups.nameLookup") {
+      const a = args as { cardId: string; kind: string; name: string; sportId: string };
+      return nameLookups.get(`${a.cardId}|${a.kind}|${a.name}|${a.sportId}`) ?? { status: "pending" };
+    }
+    return queryResults[ref];
+  },
   useMutation: (ref: string) => mutation(ref),
   useAction: (ref: string) => action(ref),
   useConvex: () => ({ query: vi.fn() }),
@@ -89,7 +98,7 @@ vi.mock("../../NewTeamForm", async (importOriginal) => ({
 }));
 
 import { AnsweredProvider } from "../answered";
-import { SETTLE_GRACE_MS, WalkMemory, WalkMemoryProvider, lookupKeyOf, nameKeyOf } from "../walk-memory";
+import { SETTLE_GRACE_MS, WalkMemory, WalkMemoryProvider, nameKeyOf } from "../walk-memory";
 import { normalizeEntityName } from "@/lib/entities/normalize-name";
 import TeamTile from "./TeamTile";
 import type { TidyAttentionItem } from "../../../../convex/features/cardAttention";
@@ -148,8 +157,8 @@ function seedName(
   printed: string,
   seed: { status?: string; enrichment?: unknown; candidateTeamIds?: string[]; candidatePlace?: boolean },
 ) {
-  const inner = m as unknown as { lookups: Map<string, unknown>; gateItems: Map<string, unknown> };
-  inner.lookups.set(lookupKeyOf(CARD, "team", printed, SPORT), {
+  const inner = m as unknown as { gateItems: Map<string, unknown> };
+  nameLookups.set(`${CARD}|team|${printed}|${SPORT}`, {
     status: seed.status ?? "ready",
     ...(seed.enrichment ? { enrichment: seed.enrichment } : {}),
   });
@@ -209,6 +218,8 @@ const click = (el: HTMLElement) => act(async () => fireEvent.click(el));
 
 beforeEach(() => {
   memory = new WalkMemory();
+  memory.setLeaf("leaf-1" as never);
+  nameLookups.clear();
   for (const k of Object.keys(actions)) delete actions[k];
   for (const k of Object.keys(queryResults)) delete queryResults[k];
   for (const k of Object.keys(mutations)) delete mutations[k];
@@ -723,17 +734,18 @@ describe("TeamTile", () => {
   });
 
   describe("the lookup is the walk's, read live", () => {
-    it("is asked once through the lookup action, in the set's sport, and holds nothing in storage", async () => {
+    it("is run right now while it reads pending, in the set's sport, and holds nothing in storage", async () => {
       const setItem = vi.spyOn(Storage.prototype, "setItem");
       queryResults["teams.nearMatches"] = [];
+      mutation("tidyLookups.enqueue").mockResolvedValue(["row-1"]);
       renderTile({ unseeded: true });
-      expect(action("adapters.wikidata.lookupTidyName")).toHaveBeenCalledTimes(1);
-      expect(action("adapters.wikidata.lookupTidyName")).toHaveBeenCalledWith({
-        cardId: CARD,
-        kind: "team",
-        name: "Padres",
-        sportId: SPORT,
+      await act(async () => {});
+      expect(mutation("tidyLookups.enqueue")).toHaveBeenCalledWith({
+        leafId: "leaf-1",
+        items: [{ kind: "team", name: "Padres", sportId: SPORT }],
       });
+      expect(action("tidyLookups.runNow")).toHaveBeenCalledTimes(1);
+      expect(action("tidyLookups.runNow")).toHaveBeenCalledWith({ rowId: "row-1" });
       expect(setItem).not.toHaveBeenCalled();
       setItem.mockRestore();
     });
@@ -745,8 +757,10 @@ describe("TeamTile", () => {
       // Missing data is not a claim: the normal answers are all still on offer.
       expect(screen.getByRole("button", { name: "Not a team" })).toBeTruthy();
       expect(screen.getByRole("button", { name: "+ New team" }).getAttribute("aria-disabled")).toBeNull();
+      mutation("tidyLookups.enqueue").mockResolvedValue(["row-1"]);
       await click(screen.getByRole("button", { name: "Try again" }));
-      expect(action("adapters.wikidata.lookupTidyName")).toHaveBeenCalledTimes(1);
+      expect(mutation("tidyLookups.retry")).toHaveBeenCalledWith({ rowId: "row-1" });
+      expect(action("tidyLookups.runNow")).toHaveBeenCalledWith({ rowId: "row-1" });
     });
 
     it("no Try again while the lookup is pending or ready", () => {
@@ -1680,6 +1694,21 @@ describe("TeamTile", () => {
           teamIds: ["team-7"],
           cardIds: ["c2", "c3"],
         });
+      });
+
+      it("holds the cards it proposes out of the next-card pick while the call is in flight (NEO-694)", async () => {
+        const b = base();
+        let done!: (v: unknown) => void;
+        applied().mockReturnValue(new Promise((resolve) => (done = resolve)));
+        const leafCards = [b.row, sibling("c2"), sibling("c3"), sibling("c4", { teamOnCardIds: ["team-1"] })];
+        memory.noteRows(new Map(leafCards.map((c) => [c._id as string, c])));
+        renderTile({ ...b, leafCards });
+        await click(screen.getByRole("button", { name: "Apply to all 2 other Jackson Merrill cards" }));
+        expect(memory.pickHold("c2", 0)).toBe("resolving");
+        expect(memory.pickHold("c3", 0)).toBe("resolving");
+        // c4 is not on the line: it is not what the call resolves.
+        expect(memory.pickHold("c4", 0)).toBeNull();
+        await act(async () => done({ applied: 2, skipped: 0 }));
       });
 
       it("there is no career gate: it is offered whatever the career says (a card the career never gave this team)", async () => {
