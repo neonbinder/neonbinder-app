@@ -19,8 +19,18 @@ metadata:
   fieldset+legend, still role group). Identity radios: the painted radio covers the input, so
   `.check()` times out on "intercepts pointer events": click the choice TEXT, assert `toBeChecked`.
 - **Never assert counts** (all accounts admin; a red run leaves its suggestions pending).
-- **Review mode is component state:** a goto resets it; a same-route Link/Back does not. The toggle
-  vanishes at count 0, so leave review mode while one of your own rows is still pending.
+- **Review mode is in the URL (round 5, `?review=1`, written with replace):** a refresh or pasted link
+  keeps it; the toggle vanishes at count 0 (param dropped), so leave review mode while one of your own
+  rows is still pending. One refresh assert is enough (teams spec); after `page.reload()` the first
+  assert takes LAUNCH_GATE (cold load, R4).
+- **Round 5-6 copy:** blocks are "Ours: …" / "MLB: …" `<p>`s (a bold label span + text), so
+  `group.getByText("Ours: X", { exact: true })` matches the line. The block's result line and its
+  role=alert refusal sit OUTSIDE the group (siblings); filter the alert by its words. A team rename
+  with no Active from is refused server-side; fill "Active from" on Team Management's own form and Save.
+  Identity reasons (idHeldTwice: both players hold the id via seedMlbFields; holdsOtherId: target holds
+  another id, row id held by nobody) render like nameTie; only holderOutsideSport differs.
+- **Geometry checks** (note under the question, phone fit): `expect.poll` over boundingBox predicates,
+  `scrollIntoViewIfNeeded` first for viewport fit.
 - **Product reds found (2026-11-28):** (1) TeamDetail's draft ("Also known as", Active to) seeds only
   on selection, so after "Keep ours"/"Add the new name" the box shows stale values (a later Save would
   drop the alias / reopen the era). (2) Parent club Link pushes `?team=<parent>`; Back restores the

@@ -1,35 +1,46 @@
 // ONE FEATURE (NEO-677): Player Management reviews the nightly MLB sync's
 // suggestions. "Needs review" lists the players MLB disagrees with; opening one
-// shows each suggestion as a block at the head of the panel, and the operator
-// settles it there:
+// shows each suggestion as a block at the head of the panel, our value over
+// MLB's ("Ours: …" / "MLB: …"), and the operator settles it there:
 //   - a name: "Use MLB's name" renames the player and keeps the old name as an
 //     alias; "Keep ours" leaves the name and saves MLB's as an alias;
-//   - which player an MLB person is: "Link" is held ("Pick who this is first.")
-//     until a choice is picked; "A new player" adds MLB's person as a player of
-//     its own and opens it, with the notice at the head of its panel;
+//   - which player an MLB person is ("MLB's {season} roster has {name} (born
+//     {date}) on the {team} roster. Who is this?"): "Link" is held ("Pick who
+//     this is first.") until a choice is picked; "A new player" adds MLB's
+//     person as a player of its own and opens it, with the notice at the head
+//     of its panel; "Dismiss" leaves every player as he is. Each reason the
+//     sync raises the question for (a name shared by two players, an MLB id two
+//     players hold, a player already linked to another MLB person) asks it the
+//     same way;
 //   - an MLB id held by one player outside baseball: the only choice is "this
 //     player" (no "A new player"), and Link puts him in baseball;
-//   - a birth date: "Approve" writes MLB's date (and its year).
-// A settled player leaves the review list. The panel also shows the stored
-// birth date (NEO-676) read-only, and while its year and the stored birth year
-// disagree, a note with "Use YEAR" that settles it.
+//   - a birth date: "Approve" writes MLB's date (and its year); "Dismiss"
+//     leaves the stored date as it was.
+// A settled player leaves the review list, and review mode is in the URL
+// (`?review=1`). The panel also shows the stored birth date (NEO-676)
+// read-only, and while its year and the stored birth year disagree, a note
+// with "Use YEAR" that settles it: in the Birth date row, or, while MLB's
+// birth-date question is open, directly under that question, reworded to say
+// both are ours.
 //
 // The filter row at 1024x629 (desktop only; the phone's row wraps by design):
 // "Add player" stays on the first line beside "Filter players", with the
-// toggle off and on (NEO-677 check).
+// toggle off and on (NEO-677 check). On the phone, a question's choices and
+// buttons sit inside the viewport.
 //
 // Fixtures (GUIDE "Fixtures come from the UI"): every player is made by hand in
 // the worker's custom sport (`customSport(env)`: no `sportConfig.wikidata`, so
 // no create reaches a lookup, and the spec re-runs on the same seed; every name
-// carries the attempt token). The suggestions themselves have no UI writer (the
-// nightly sync needs MLB's API), so `seedMlbSuggestion` plants them through the
-// NEO-677 testing hop, by each player's exact name, and the NEO-676 fields
-// they disagree with (a stored birth date, an MLB id) have no UI writer either,
-// so `seedMlbFields` plants those first. Every MLB person id is minted per
-// attempt in the synthetic range (>= 900000), so "A new player" never meets an
-// earlier attempt's holder of it, and the outside-baseball holder is the only
-// one of his. Every suggestion planted here is settled
-// here (approved or kept), and nothing is deleted (R7).
+// carries the attempt token), and the roster team in the career editor
+// (`createTeamInCareerEditor`, no stint). The suggestions themselves have no UI
+// writer (the nightly sync needs MLB's API), so `seedMlbSuggestion` plants them
+// through the NEO-677 testing hop, by each player's exact name, and the NEO-676
+// fields they disagree with (a stored birth date, an MLB id) have no UI writer
+// either, so `seedMlbFields` plants those first. Every MLB person id is minted
+// per attempt in the synthetic range (>= 900000), so "A new player" never
+// meets an earlier attempt's holder of it, and each holder is the only one of
+// his. Every suggestion planted here is settled here (approved, kept or
+// dismissed), and nothing is deleted (R7).
 //
 // Counts are never asserted: every E2E account is an admin and other workers'
 // suggestions share the deployment, so the toggle is matched by its words and
@@ -37,11 +48,16 @@
 //
 // Back (house rule): Set Builder -> Players is a real navigation; selecting a
 // player replaces the URL by design (`setSearchParams(..., { replace: true })`),
-// the identity Link's follow included, so Back leaves Player Management for the
-// Set Builder rather than stepping between players.
+// the identity Link's follow and the review toggle included, so Back leaves
+// Player Management for the Set Builder rather than stepping between players.
 import type { Locator, Page } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { addPlayerByHand, emptyListAndPickSport, expectPlayersLoaded } from "../../support/players";
+import {
+  addPlayerByHand,
+  createTeamInCareerEditor,
+  emptyListAndPickSport,
+  expectPlayersLoaded,
+} from "../../support/players";
 import { customSport, drillToCustom, setBuilderReady } from "../../support/set-builder";
 import { seedMlbFields, seedMlbSuggestion } from "../../support/mlb-suggestions";
 
@@ -78,8 +94,25 @@ async function onFilterLine(page: Page, control: Locator): Promise<boolean> {
   return middle >= filter.y && middle <= filter.y + filter.height;
 }
 
+/** Whether `control`, scrolled to, lies wholly inside the viewport (not clipped off either edge). */
+async function insideViewport(page: Page, control: Locator): Promise<boolean> {
+  await control.scrollIntoViewIfNeeded();
+  const size = page.viewportSize();
+  const box = await control.boundingBox();
+  if (!size || !box) return false;
+  return box.x >= 0 && box.y >= 0 && box.x + box.width <= size.width && box.y + box.height <= size.height;
+}
+
+/** Whether `below` starts at or under the bottom edge of `above`. */
+async function sitsUnder(above: Locator, below: Locator): Promise<boolean> {
+  const a = await above.boundingBox();
+  const b = await below.boundingBox();
+  if (!a || !b) return false;
+  return b.y >= a.y + a.height;
+}
+
 test(
-  "Player Management — MLB's suggestions are reviewed from Needs review: a name is taken or kept as an alias, and an MLB person is linked once the operator picks who he is",
+  "Player Management — MLB's suggestions are reviewed from Needs review: a name is taken or kept as an alias, an MLB person is linked once the operator picks who he is or dismissed, and a birth date is approved or dismissed",
   { tag: ["@admin"] },
   async ({ page, signIn, env, isMobile }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -96,9 +129,20 @@ test(
     const keptAlias = `Reynaldo Idn${T}`;
     // A stored birth date whose year disagrees with the birth year, and MLB's date.
     const born = `Bo Bdt${T}`;
+    // The same, but MLB's date is dismissed.
+    const dismissedDate = `Di Bdt${T}`;
     // Holds MLB's id here, but only in the custom sport, not baseball.
     const holder = `Hal Out${T}`;
     const holderMlb = `Harold Out${T}`;
+    // Two players hold one MLB id; MLB's person on a roster team, with a birth date.
+    const twice = `Al Twc${T}`;
+    const twiceOther = `Ab Twc${T}`;
+    const twiceMlb = `Alan Twc${T}`;
+    const rosterLocation = `Loc${T}`;
+    const rosterTeam = `${rosterLocation} Rst${T}`;
+    // Linked to another MLB person already; MLB's person is someone new.
+    const linked = `Ot Hld${T}`;
+    const linkedMlb = `Otto Hld${T}`;
 
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
@@ -108,6 +152,8 @@ test(
     await page.getByRole("link", { name: "Players", exact: true }).click();
     await expectPlayersLoaded(page);
     await addPlayerByHand(page, renamed, sport);
+    // The roster team for the which-player sentence, made on his career editor (no stint).
+    await createTeamInCareerEditor(page, { search: `Rst${T}`, location: rosterLocation });
     await addPlayerByHand(page, asked, sport);
     // The other candidate carries a birth year, so the choice tells them apart.
     await emptyListAndPickSport(page, sport);
@@ -118,10 +164,19 @@ test(
     await page.getByRole("button", { name: `Create player ${other}` }).click();
     await expect(page.getByText(`Added ${other}`)).toBeVisible();
     await addPlayerByHand(page, born, sport);
+    await addPlayerByHand(page, dismissedDate, sport);
     await addPlayerByHand(page, holder, sport);
+    await addPlayerByHand(page, twice, sport);
+    await addPlayerByHand(page, twiceOther, sport);
+    await addPlayerByHand(page, linked, sport);
     const holderId = mlbamIdFor(`${T}Out`);
+    const twiceId = mlbamIdFor(`${T}Twc`);
     await seedMlbFields(page, { player: { name: born, birthDate: "1994-05-04", birthYear: 1993 } });
+    await seedMlbFields(page, { player: { name: dismissedDate, birthDate: "1980-01-01", birthYear: 1979 } });
     await seedMlbFields(page, { player: { name: holder, mlbamId: holderId } });
+    await seedMlbFields(page, { player: { name: twice, birthYear: 1988, mlbamId: twiceId } });
+    await seedMlbFields(page, { player: { name: twiceOther, mlbamId: twiceId } });
+    await seedMlbFields(page, { player: { name: linked, mlbamId: mlbamIdFor(`${T}Hld`) } });
 
     await seedMlbSuggestion(page, { kind: "playerName", targetName: renamed, season, mlbName: renamedTo });
     await seedMlbSuggestion(page, {
@@ -136,6 +191,12 @@ test(
     await seedMlbSuggestion(page, { kind: "playerName", targetName: other, season, mlbName: keptAlias });
     await seedMlbSuggestion(page, { kind: "playerBirthDate", targetName: born, season, mlbBirthDate: "1995-06-10" });
     await seedMlbSuggestion(page, {
+      kind: "playerBirthDate",
+      targetName: dismissedDate,
+      season,
+      mlbBirthDate: "1981-02-02",
+    });
+    await seedMlbSuggestion(page, {
       kind: "playerIdentity",
       targetName: holder,
       season,
@@ -143,11 +204,31 @@ test(
       mlbamId: holderId,
       reason: "holderOutsideSport",
     });
+    await seedMlbSuggestion(page, {
+      kind: "playerIdentity",
+      targetName: twice,
+      season,
+      mlbName: twiceMlb,
+      mlbamId: twiceId,
+      mlbBirthDate: "1988-07-04",
+      reason: "idHeldTwice",
+      otherPlayerNames: [twiceOther],
+      rosterTeamName: rosterTeam,
+    });
+    await seedMlbSuggestion(page, {
+      kind: "playerIdentity",
+      targetName: linked,
+      season,
+      mlbName: linkedMlb,
+      mlbamId: mlbamIdFor(`${T}New`),
+      reason: "holdsOtherId",
+    });
 
     // ── Needs review: the list is the players MLB disagrees with ──
     const toggle = reviewToggle(page);
     await expect(toggle).toBeVisible();
     await expect(toggle).toHaveAttribute("aria-pressed", "false");
+    await expect(page).not.toHaveURL(/[?&]review=1/);
     const addPlayer = page.getByRole("button", { name: "Add player", exact: true });
     const viewport = page.viewportSize()!;
     if (!isMobile) {
@@ -160,6 +241,8 @@ test(
     await toggle.click();
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
     await expect(page.getByText(/^[\d,]+\+? to review$/)).toBeVisible();
+    // Review mode is in the URL.
+    await expect(page).toHaveURL(/[?&]review=1/);
     if (!isMobile) {
       // ...and toggle on, with "N to review" in the counter.
       await expect(addPlayer).toBeVisible();
@@ -174,8 +257,11 @@ test(
     // ── A name: "Use MLB's name" ──
     await reviewRow(page, renamed).click();
     await expect(page.getByRole("heading", { name: renamed, exact: true })).toBeVisible();
+    // Selecting a row keeps review mode.
+    await expect(page).toHaveURL(/[?&]review=1/);
     const nameBlock = page.getByRole("group", { name: "MLB suggestion: name" });
-    await expect(nameBlock).toContainText(`MLB lists him as ${renamedTo}.`);
+    await expect(nameBlock.getByText(`Ours: ${renamed}`, { exact: true })).toBeVisible();
+    await expect(nameBlock.getByText(`MLB: ${renamedTo}`, { exact: true })).toBeVisible();
     await expectAccessible(page, { label: "Player Management, MLB name suggestion" });
     await nameBlock.getByRole("button", { name: "Use MLB's name" }).click();
     await expect(page.getByText(`Now named ${renamedTo}. The old name is saved as an alias.`)).toBeVisible();
@@ -191,9 +277,11 @@ test(
     await reviewRow(page, asked).click();
     await expect(page.getByRole("heading", { name: asked, exact: true })).toBeVisible();
     const who = page.getByRole("group", { name: `MLB suggestion: which player for ${mlbPerson}` });
+    // No birth date or roster team on file for this one: the sentence names him alone.
+    await expect(who.getByText(`MLB's ${season} roster has ${mlbPerson}. Who is this?`, { exact: true })).toBeVisible();
     const choices = who.getByRole("radiogroup", { name: `Who is ${mlbPerson}` });
-    await expect(choices.getByRole("radio", { name: `${asked} (this player)` })).not.toBeChecked();
-    await expect(choices.getByRole("radio", { name: `${other}, born 1990` })).not.toBeChecked();
+    await expect(choices.getByRole("radio", { name: `${asked} (this player)`, exact: true })).not.toBeChecked();
+    await expect(choices.getByRole("radio", { name: `${other}, born 1990`, exact: true })).not.toBeChecked();
     const newPlayer = choices.getByRole("radio", { name: "A new player" });
     await expect(newPlayer).not.toBeChecked();
     const link = who.getByRole("button", { name: `Link ${mlbPerson}` });
@@ -226,7 +314,8 @@ test(
     await reviewRow(page, other).click();
     await expect(page.getByRole("heading", { name: other, exact: true })).toBeVisible();
     const keepBlock = page.getByRole("group", { name: "MLB suggestion: name" });
-    await expect(keepBlock).toContainText(`MLB lists him as ${keptAlias}.`);
+    await expect(keepBlock.getByText(`Ours: ${other}`, { exact: true })).toBeVisible();
+    await expect(keepBlock.getByText(`MLB: ${keptAlias}`, { exact: true })).toBeVisible();
     await keepBlock.getByRole("button", { name: "Keep ours" }).click();
     await expect(page.getByText(`Kept our name. ${keptAlias} is saved as an alias.`)).toBeVisible();
     await expect(page.getByRole("heading", { name: other, exact: true })).toBeVisible();
@@ -234,25 +323,30 @@ test(
     await expect(keepBlock).toHaveCount(0);
     await expect(reviewRow(page, other)).toHaveCount(0);
 
-    // ── A birth date: the stored one, the year note, then MLB's date ──
+    // ── A birth date: the stored one, the year note under MLB's question, then MLB's date ──
     await expect(reviewRow(page, born)).toHaveAccessibleDescription(/Birth date/);
     await reviewRow(page, born).click();
     await expect(page.getByRole("heading", { name: born, exact: true })).toBeVisible();
     const birthYear = page.getByRole("spinbutton", { name: "Birth year", exact: true });
     await expect(birthYear).toHaveValue("1993");
     await expect(page.getByText("Birth date: May 4, 1994", { exact: true })).toBeVisible();
-    const yearNote = page.getByText("Birth year doesn't match the birth date (1994)", { exact: true });
-    await expect(yearNote).toBeVisible();
-    const useYear = page.getByRole("button", { name: "Use 1994", exact: true });
-    await expect(useYear).toHaveAccessibleDescription("Birth year doesn't match the birth date (1994)");
     const dateBlock = page.getByRole("group", { name: "MLB suggestion: birth date" });
-    await expect(dateBlock).toContainText("MLB has the birth date as June 10, 1995.");
-    await expectAccessible(page, { label: "Player Management, birth date with a year note and MLB's date" });
+    await expect(dateBlock.getByText("Ours: May 4, 1994", { exact: true })).toBeVisible();
+    await expect(dateBlock.getByText("MLB: June 10, 1995", { exact: true })).toBeVisible();
+    // While MLB's question is open, the note is ours against ours, directly under the question.
+    const underNote = page.getByText("Our birth year doesn't match our stored birth date (1994)", { exact: true });
+    await expect(underNote).toBeVisible();
+    await expect(dateBlock.getByText("Our birth year doesn't match", { exact: false })).toHaveCount(0);
+    await expect.poll(() => sitsUnder(dateBlock, underNote)).toBe(true);
+    await expect(page.getByText("Birth year doesn't match the birth date (1994)", { exact: true })).toHaveCount(0);
+    const useYear = page.getByRole("button", { name: "Use 1994", exact: true });
+    await expect(useYear).toHaveAccessibleDescription("Our birth year doesn't match our stored birth date (1994)");
+    await expectAccessible(page, { label: "Player Management, birth date with MLB's date and the year note under it" });
     // "Use 1994" takes the date's year; the note goes and focus parks on the date line.
     await useYear.click();
     await expect(page.getByText(`Saved ${born}.`)).toBeVisible();
     await expect(birthYear).toHaveValue("1994");
-    await expect(yearNote).toHaveCount(0);
+    await expect(underNote).toHaveCount(0);
     await expect(useYear).toHaveCount(0);
     await expect(page.getByText("Birth date: May 4, 1994", { exact: true })).toBeFocused();
     // MLB's date is still a different one, so its block stays until it is settled.
@@ -261,9 +355,27 @@ test(
     await expect(page.getByText("Birth date set to June 10, 1995.", { exact: true })).toBeFocused();
     await expect(page.getByText("Birth date: June 10, 1995", { exact: true })).toBeVisible();
     await expect(birthYear).toHaveValue("1995");
-    await expect(yearNote).toHaveCount(0);
+    await expect(underNote).toHaveCount(0);
     await expect(dateBlock).toHaveCount(0);
     await expect(reviewRow(page, born)).toHaveCount(0);
+
+    // ── A birth date dismissed: the stored date stays, and the note goes back to its row ──
+    await reviewRow(page, dismissedDate).click();
+    await expect(page.getByRole("heading", { name: dismissedDate, exact: true })).toBeVisible();
+    const dismissBlock = page.getByRole("group", { name: "MLB suggestion: birth date" });
+    await expect(dismissBlock.getByText("Ours: January 1, 1980", { exact: true })).toBeVisible();
+    await expect(dismissBlock.getByText("MLB: February 2, 1981", { exact: true })).toBeVisible();
+    await expect(page.getByText("Our birth year doesn't match our stored birth date (1980)", { exact: true })).toBeVisible();
+    await dismissBlock.getByRole("button", { name: "Dismiss birth date" }).click();
+    await expect(page.getByText("Left the birth date as it was.", { exact: true })).toBeFocused();
+    await expect(dismissBlock).toHaveCount(0);
+    await expect(page.getByText("Birth date: January 1, 1980", { exact: true })).toBeVisible();
+    await expect(page.getByRole("spinbutton", { name: "Birth year", exact: true })).toHaveValue("1979");
+    // No MLB question open: the note is back in the Birth date row, in its own words.
+    await expect(page.getByText("Birth year doesn't match the birth date (1980)", { exact: true })).toBeVisible();
+    await expect(page.getByText("Our birth year doesn't match our stored birth date (1980)", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Use 1980", exact: true })).toBeVisible();
+    await expect(reviewRow(page, dismissedDate)).toHaveCount(0);
 
     // ── An MLB id held outside baseball: "this player" is the only choice ──
     await reviewRow(page, holder).click();
@@ -289,6 +401,59 @@ test(
     await expect(page.getByRole("button", { name: "Remove sport Baseball" })).toBeVisible();
     await expect(outside).toHaveCount(0);
     await expect(reviewRow(page, holder)).toHaveCount(0);
+
+    // ── An MLB id two players hold: asked the same way, then dismissed ──
+    await expect(reviewRow(page, twice)).toHaveAccessibleDescription(/Which player/);
+    await reviewRow(page, twice).click();
+    await expect(page.getByRole("heading", { name: twice, exact: true })).toBeVisible();
+    const held = page.getByRole("group", { name: `MLB suggestion: which player for ${twiceMlb}` });
+    await expect(
+      held.getByText(`MLB's ${season} roster has ${twiceMlb} (born July 4, 1988) on the ${rosterTeam} roster. Who is this?`, {
+        exact: true,
+      }),
+    ).toBeVisible();
+    const heldChoices = held.getByRole("radiogroup", { name: `Who is ${twiceMlb}` });
+    // Our stored year is on "this player"; the other holder has none.
+    const heldOptions = [`${twice}, born 1988 (this player)`, twiceOther, "A new player"];
+    await expect(heldChoices.getByRole("radio")).toHaveCount(heldOptions.length);
+    for (const option of heldOptions) {
+      await expect(heldChoices.getByRole("radio", { name: option, exact: true })).not.toBeChecked();
+    }
+    const heldLink = held.getByRole("button", { name: `Link ${twiceMlb}` });
+    const heldDismiss = held.getByRole("button", { name: `Dismiss ${twiceMlb}` });
+    await expect(heldLink).toBeDisabled();
+    if (isMobile) {
+      // On the phone every choice and both buttons fit the screen.
+      for (const option of heldOptions) {
+        await expect.poll(() => insideViewport(page, heldChoices.getByText(option, { exact: true }))).toBe(true);
+      }
+      await expect.poll(() => insideViewport(page, heldLink)).toBe(true);
+      await expect.poll(() => insideViewport(page, heldDismiss)).toBe(true);
+    }
+    await expectAccessible(page, { label: "Player Management, MLB which-player suggestion with a birth date and roster team" });
+    await heldDismiss.click();
+    await expect(page.getByText(`Dismissed ${twiceMlb}.`, { exact: true })).toBeFocused();
+    await expect(held).toHaveCount(0);
+    await expect(page.getByRole("heading", { name: twice, exact: true })).toBeVisible();
+    await expect(reviewRow(page, twice)).toHaveCount(0);
+
+    // ── A player linked to another MLB person: asked the same way, settled as a new player ──
+    await reviewRow(page, linked).click();
+    await expect(page.getByRole("heading", { name: linked, exact: true })).toBeVisible();
+    const otherId = page.getByRole("group", { name: `MLB suggestion: which player for ${linkedMlb}` });
+    await expect(otherId.getByText(`MLB's ${season} roster has ${linkedMlb}. Who is this?`, { exact: true })).toBeVisible();
+    const otherIdChoices = otherId.getByRole("radiogroup", { name: `Who is ${linkedMlb}` });
+    await expect(otherIdChoices.getByRole("radio")).toHaveCount(2);
+    await expect(otherIdChoices.getByRole("radio", { name: `${linked} (this player)`, exact: true })).not.toBeChecked();
+    const otherIdNew = otherIdChoices.getByRole("radio", { name: "A new player", exact: true });
+    await expect(otherIdNew).not.toBeChecked();
+    await otherIdChoices.getByText("A new player", { exact: true }).click();
+    await expect(otherIdNew).toBeChecked();
+    await otherId.getByRole("button", { name: `Link ${linkedMlb}` }).click();
+    await expect(page.getByRole("heading", { name: linkedMlb, exact: true })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: `Added ${linkedMlb} as a new player.` })).toBeVisible();
+    await expect(otherId).toHaveCount(0);
+    await expect(reviewRow(page, linked)).toHaveCount(0);
 
     // Back leaves Player Management for the Set Builder (selection replaces the URL).
     await page.goBack();
