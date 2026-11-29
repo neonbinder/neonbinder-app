@@ -75,9 +75,7 @@ import { MIN_BIRTH_YEAR } from "../lib/players/career-years";
 import { sortTeamYears } from "../lib/players/team-tenure";
 import { teamFullName } from "../lib/teams/team-name";
 import { playerBelongsToSport } from "./players";
-
-/** The NB sport every MLB row belongs to. Matched case-insensitively by the loaders. */
-export const MLB_SYNC_SPORT = "baseball";
+import { baseballSportId, MLB_SYNC_SPORT } from "./lib/mlbSync/sportRow";
 
 /** How long a run holds the lease; each step renews it. */
 export const MLB_SYNC_LEASE_MS = 2 * 60 * 60 * 1000;
@@ -131,24 +129,6 @@ async function planOrApply(
   const out = await run(!plan);
   if (plan) throw new ConvexError({ mlbSyncPlan: out });
   return out;
-}
-
-async function baseballSportId(
-  ctx: QueryCtx | MutationCtx,
-): Promise<Id<"selectorOptions">> {
-  const rows = await ctx.db
-    .query("selectorOptions")
-    .withIndex("by_level", (q) => q.eq("level", "sport"))
-    .collect();
-  const hit = rows.find(
-    (r) => (r.value ?? "").trim().toLowerCase() === MLB_SYNC_SPORT,
-  );
-  if (!hit) {
-    throw new ConvexError(
-      `No "${MLB_SYNC_SPORT}" sport row on this deployment. The marketplace sync creates sports; the MLB sync never does.`,
-    );
-  }
-  return hit._id;
 }
 
 /** The raise path: `inserted` is the only outcome that is a NEW suggestion. */
@@ -444,8 +424,13 @@ export const applyTeams = internalMutation({
           }
         } else if (det.state === "present") {
           for (const draft of det.suggestions) await raise(ctx, counts, draft);
-          // The whole scope was re-read: what no longer differs is cleared.
-          if (!det.suggestions.some((s) => s.kind === "teamParentClub")) {
+          // The whole scope was re-read: what no longer differs is cleared. A
+          // parent MLB did not name (`parentUnknown`) is no opinion, so it
+          // clears nothing.
+          if (
+            !input.parentUnknown &&
+            !det.suggestions.some((s) => s.kind === "teamParentClub")
+          ) {
             await clear(ctx, counts, det.eraId, "teamParentClub");
           }
           for (const era of eras) await clear(ctx, counts, era.id, "teamName");
@@ -499,9 +484,12 @@ async function identityFacts(
   ctx: QueryCtx | MutationCtx,
   link: LinkPlan,
   incoming: ReadonlyMap<string, IncomingPerson>,
+  sportId: Id<"selectorOptions">,
 ): Promise<IdentityFacts> {
   const holders = new Map<string, Id<"players">[]>();
   const holdsOtherId = new Map<string, Set<Id<"players">>>();
+  const holderOutsideSport = new Set<string>();
+  const holderBirthYearContradicts = new Set<string>();
   for (const g of link.ambiguous) {
     const person = incoming.get(g.key);
     if (!person) continue;
@@ -515,6 +503,22 @@ async function identityFacts(
       g.key,
       held.map((h) => h._id),
     );
+    if (held.length === 1) {
+      const holder = held[0];
+      if (!(await playerBelongsToSport(ctx, holder, sportId))) {
+        holderOutsideSport.add(g.key);
+      } else if (
+        holder.birthYear !== undefined &&
+        person.mlbBirthDate !== undefined &&
+        isBirthDate(person.mlbBirthDate)
+      ) {
+        // The loader's own test: a datable MLB year that differs from the holder's.
+        const year = Number(person.mlbBirthDate.slice(0, 4));
+        if (year >= MIN_BIRTH_YEAR && year !== holder.birthYear) {
+          holderBirthYearContradicts.add(g.key);
+        }
+      }
+    }
     if (held.length === 0 && g.candidates.length === 1) {
       const candidate = await ctx.db.get(g.candidates[0]);
       const other = candidate?.externalIds?.mlbamId;
@@ -523,7 +527,7 @@ async function identityFacts(
       }
     }
   }
-  return { holders, holdsOtherId };
+  return { holders, holdsOtherId, holderOutsideSport, holderBirthYearContradicts };
 }
 
 export const applyRoster = internalMutation({
@@ -687,7 +691,7 @@ export const applyRoster = internalMutation({
             },
           ]),
         );
-        const facts = await identityFacts(ctx, link, incoming);
+        const facts = await identityFacts(ctx, link, incoming, sportId);
         for (const draft of identityDrafts(link, incoming, season, facts)) {
           await raise(ctx, counts, draft);
         }
@@ -867,8 +871,6 @@ const cursorsValidator = v.object({
   teams: v.optional(v.number()),
   rosters: v.optional(v.number()),
   people: v.optional(v.number()),
-  /** The transactions read's own cursor (S3): `rosters.lastRun.detail.transactionsReadAt`. */
-  transactions: v.optional(v.number()),
 });
 
 /** The pass row that carries the run lease (the first pass: any one row would do). */
@@ -918,9 +920,6 @@ export const takeLease = internalMutation({
         ...(rows.people.lastSuccessStartedAt !== undefined
           ? { people: rows.people.lastSuccessStartedAt }
           : {}),
-        ...(rows.rosters.lastRun?.detail?.transactionsReadAt !== undefined
-          ? { transactions: rows.rosters.lastRun.detail.transactionsReadAt }
-          : {}),
       },
     };
   },
@@ -958,11 +957,6 @@ export const finishRun = internalMutation({
     startedAt: v.number(),
     finishedAt: v.number(),
     dryRun: v.boolean(),
-    /**
-     * Set by a real run whose transactions read succeeded: the rosters row
-     * keeps it as that read's own cursor (S3). Absent, the row keeps its last.
-     */
-    transactionsReadAt: v.optional(v.number()),
     passes: v.object({
       teams: passOutcomeValidator,
       rosters: passOutcomeValidator,
@@ -975,9 +969,6 @@ export const finishRun = internalMutation({
       const row = await passRow(ctx, pass);
       const result = args.passes[pass];
       const c = result.counts as Partial<SyncCounts>;
-      // A dry run (or a run whose read failed) leaves the cursor where it was.
-      const transactionsReadAt =
-        args.transactionsReadAt ?? row.lastRun?.detail?.transactionsReadAt;
       await ctx.db.patch(row._id, {
         lastRun: {
           startedAt: args.startedAt,
@@ -1005,20 +996,7 @@ export const finishRun = internalMutation({
           ...(result.error !== undefined
             ? { error: truncateSyncError(result.error) }
             : {}),
-          ...(result.detail
-            ? {
-                detail: {
-                  ...result.detail,
-                  ...(pass === "rosters"
-                    ? {
-                        ...(transactionsReadAt !== undefined
-                          ? { transactionsReadAt }
-                          : {}),
-                      }
-                    : {}),
-                },
-              }
-            : {}),
+          ...(result.detail ? { detail: result.detail } : {}),
         },
         ...(result.outcome === "ok" && !args.dryRun
           ? { lastSuccessStartedAt: args.startedAt }

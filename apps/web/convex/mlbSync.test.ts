@@ -243,7 +243,6 @@ type PassState = {
       counts: Record<string, number>;
       failures: string[];
       dryRun?: boolean;
-      transactionsReadAt?: number;
     };
     counts: {
       fetched: number;
@@ -319,9 +318,7 @@ describe("the cron", () => {
     const job = crons.crons["sync MLB teams, rosters and people"];
     expect(job).toBeDefined();
     expect(job.schedule).toEqual({ type: "daily", hourUTC: 10, minuteUTC: 0 });
-    expect(getFunctionName(job.name)).toBe(
-      getFunctionName(internal.mlbSync.nightly),
-    );
+    expect(job.name).toBe(getFunctionName(internal.mlbSync.nightly));
     expect(job.args).toEqual([{}]);
   });
 });
@@ -404,8 +401,6 @@ describe("the flag, the lease and the dry run", () => {
     expect(s.teams.lastRun?.detail).toMatchObject({ dryRun: true, failures: [] });
     expect(s.teams.lastRun?.detail?.counts).toMatchObject({ teamsCreated: 12, leaguesCreated: 8 });
     expect(s.rosters.lastRun?.detail?.counts).toMatchObject({ playersCreated: 13 });
-    // A dry run leaves the transactions read's own cursor alone.
-    expect(s.rosters.lastRun?.detail?.transactionsReadAt).toBeUndefined();
     // The cursors are not moved by a dry run.
     expect(s.teams.lastSuccessStartedAt).toBeUndefined();
     expect(s.rosters.lastSuccessStartedAt).toBeUndefined();
@@ -596,7 +591,7 @@ describe("stints", () => {
     const t = convexTest(schema, modules);
     const { sportId, mlb } = await seedWorld(t);
     const sparksRoster = (
-      rosterFixture as Record<
+      rosterFixture as unknown as Record<
         string,
         { roster: Array<{ person: { id: number } }> }
       >

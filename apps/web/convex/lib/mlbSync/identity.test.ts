@@ -128,10 +128,46 @@ describe("identityDrafts: the reason is what the live rows say (P19)", () => {
     expect(d).toMatchObject({ reason: "idHeldTwice", targetId: "h1", otherPlayerIds: ["h2"], mlbamId: 900101 });
   });
 
-  test("one player holds it (the loader refused him by id): no reason describes it, no row", () => {
+  test("one player holds it and neither fact applies: no row", () => {
     expect(
       identityDrafts(ambiguous(["a"]), incoming, 2026, { holders: new Map([["1", [p("a")]]]) }),
     ).toEqual([]);
+  });
+
+  test("one player holds it outside the sport: holderOutsideSport on him alone", () => {
+    const [d, ...rest] = identityDrafts(ambiguous(["a"]), incoming, 2026, {
+      holders: new Map([["1", [p("a")]]]),
+      holderOutsideSport: new Set(["1"]),
+    });
+    expect(rest).toEqual([]);
+    expect(d).toMatchObject({
+      kind: "playerIdentity",
+      reason: "holderOutsideSport",
+      targetId: "a",
+      otherPlayerIds: [],
+      mlbamId: 900101,
+    });
+  });
+
+  test("one player holds it with a contradicting birth year: the existing playerBirthDate kind, carrying MLB's date", () => {
+    const withDate = new Map([["1", { mlbamId: 900101, mlbName: "Alden Quillfeather", mlbBirthDate: "1990-05-05" }]]);
+    const drafts = identityDrafts(ambiguous(["a"]), withDate, 2026, {
+      holders: new Map([["1", [p("a")]]]),
+      holderBirthYearContradicts: new Set(["1"]),
+    });
+    expect(drafts).toEqual([
+      { kind: "playerBirthDate", targetId: "a", season: 2026, mlbBirthDate: "1990-05-05" },
+    ]);
+  });
+
+  test("outside the sport wins over a contradicting year, as the loader's own order does", () => {
+    const withDate = new Map([["1", { mlbamId: 900101, mlbName: "Alden Quillfeather", mlbBirthDate: "1990-05-05" }]]);
+    const drafts = identityDrafts(ambiguous(["a"]), withDate, 2026, {
+      holders: new Map([["1", [p("a")]]]),
+      holderOutsideSport: new Set(["1"]),
+      holderBirthYearContradicts: new Set(["1"]),
+    });
+    expect(drafts.map((d) => d.kind)).toEqual(["playerIdentity"]);
   });
 
   test("nobody holds it and the lone candidate carries another MLB id: holdsOtherId", () => {

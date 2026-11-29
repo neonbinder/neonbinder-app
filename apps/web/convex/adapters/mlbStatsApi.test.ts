@@ -329,6 +329,24 @@ describe("a response past the size ceiling (S2)", () => {
     expect(pulled).toBeLessThan(40);
   });
 
+  test("a multi-byte character split across stream chunks is decoded whole", async () => {
+    const bytes = new TextEncoder().encode(JSON.stringify({ people: [{ id: 900001, fullName: "Zoë Ñandú" }] }));
+    // Cut inside the two-byte "ë" (and again inside "Ñ"), so a per-chunk decode would corrupt it.
+    const at = bytes.indexOf(0xc3) + 1;
+    const at2 = bytes.lastIndexOf(0xc3) + 1;
+    const parts = [bytes.slice(0, at), bytes.slice(at, at2), bytes.slice(at2)];
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        for (const part of parts) controller.enqueue(part);
+        controller.close();
+      },
+    });
+    const f = fakeFetch(() => new Response(body, { status: 200 }));
+    const res = await getPeople([900001], opts(f));
+    expect(res.ok).toBe(true);
+    if (res.ok) expect(res.data[0].fullName).toBe("Zoë Ñandú");
+  });
+
   test("a body exactly at the ceiling is read; one byte over is not", async () => {
     const payload = JSON.stringify({ transactions: [], pad: "" });
     const exact = payload.length;

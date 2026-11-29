@@ -177,6 +177,18 @@ describe("suggestionStillHolds", () => {
       expect(suggestionStillHolds(row, player({ externalIds: { mlbamId: 900001 } }))).toBe(false);
       expect(suggestionStillHolds(row, player())).toBe(false);
     });
+    test("holderOutsideSport holds while exactly the target holds the id and is outside the sport", () => {
+      const row: MlbSyncSuggestion = { ...base, otherPlayerIds: [], reason: "holderOutsideSport" };
+      const outside = { mlbamHolderIds: [player1], holderInSport: false };
+      expect(suggestionStillHolds(row, player({ externalIds: { mlbamId: 900001 } }), outside)).toBe(true);
+      // In the sport now, or unknown: nothing to ask.
+      expect(suggestionStillHolds(row, player(), { mlbamHolderIds: [player1], holderInSport: true })).toBe(false);
+      expect(suggestionStillHolds(row, player(), { mlbamHolderIds: [player1] })).toBe(false);
+      // Two holders, or somebody else alone: a different question.
+      expect(suggestionStillHolds(row, player(), { mlbamHolderIds: [player1, player2], holderInSport: false })).toBe(false);
+      expect(suggestionStillHolds(row, player(), { mlbamHolderIds: [player2], holderInSport: false })).toBe(false);
+      expect(suggestionStillHolds(row, player(), { holderInSport: false })).toBe(false);
+    });
     test("nameTie holds only while nobody carries the id", () => {
       const row: MlbSyncSuggestion = { ...base, reason: "nameTie" };
       expect(suggestionStillHolds(row, player(), { mlbamHolderIds: [] })).toBe(true);

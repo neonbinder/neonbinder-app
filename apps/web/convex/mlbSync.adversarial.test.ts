@@ -15,6 +15,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { normalizeTeamName } from "./teams";
 import { normalizePlayerName } from "./players";
+import { CARRY_CAPS } from "./lib/mlbSync/carryCaps";
 import seasonsFixture from "./lib/mlbSync/__fixtures__/seasons.json";
 
 const modules = (
@@ -303,7 +304,7 @@ type PassState = {
     outcome?: string;
     error?: string;
     counts: Record<string, number>;
-    detail?: { counts: Record<string, number>; failures: string[]; dryRun?: boolean; transactionsReadAt?: number };
+    detail?: { counts: Record<string, number>; failures: string[]; dryRun?: boolean };
   };
   leaseHeldUntil?: number;
 };
@@ -961,30 +962,44 @@ const failedScheduled = async (t: T) =>
 const isoDay = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const DAY = 86_400_000;
 
-describe("the transactions read's own cursor and floor (S3, S2)", () => {
-  test("a night whose rosters partly failed still moves the transactions cursor, and the next night reads one short window", async () => {
+describe("the transactions window and floor (S3, S2)", () => {
+  test("a night whose rosters partly failed leaves the rosters cursor, and the next night reads from the season start again", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);
     void w;
     const first = installMlb({ failRoster: [900512] });
-    const startedBefore = Date.now();
     await night(t);
     let s = await state(t);
-    // The rosters pass was partial: its cursor stayed, the read's own cursor moved.
+    // The rosters pass was partial: its cursor stayed, and there is no cursor of the read's own.
     expect(s.rosters.lastRun?.outcome).toBe("partial");
     expect(s.rosters.lastSuccessStartedAt).toBeUndefined();
-    const readAt = s.rosters.lastRun?.detail?.transactionsReadAt as number;
-    expect(readAt).toBeGreaterThanOrEqual(startedBefore);
+    expect(s.rosters.lastRun?.detail).not.toHaveProperty("transactionsReadAt");
     // The first ever night read from the season start, in month windows.
     expect(first.txnUrls.length).toBeGreaterThan(2);
 
     const second = installMlb({ failRoster: [900512] });
     await night(t);
     s = await state(t);
-    // Plan and apply each read ONE window from the day before that read.
+    // With no cursor the same windows are read again (plan and apply each read them).
+    expect(second.txnUrls.length).toBe(first.txnUrls.length);
+    expect(second.txnUrls.map((u) => u.searchParams.get("startDate"))).toEqual(
+      first.txnUrls.map((u) => u.searchParams.get("startDate")),
+    );
+    expect(s.rosters.lastRun?.detail).not.toHaveProperty("transactionsReadAt");
+  });
+
+  test("after a fully successful night the next one reads one short window from the day before the rosters cursor", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    installMlb();
+    const startedBefore = Date.now();
+    await night(t);
+    const cursor = (await state(t)).rosters.lastSuccessStartedAt as number;
+    expect(cursor).toBeGreaterThanOrEqual(startedBefore);
+    const second = installMlb();
+    await night(t);
     const starts = second.txnUrls.map((u) => u.searchParams.get("startDate"));
-    expect(starts).toEqual([isoDay(readAt - DAY), isoDay(readAt - DAY)]);
-    expect(s.rosters.lastRun?.detail?.transactionsReadAt).toBeGreaterThan(readAt);
+    expect(starts).toEqual([isoDay(cursor - DAY), isoDay(cursor - DAY)]);
   });
 
   test("a cursor older than the season start reads from the season start, never earlier", async () => {
@@ -999,28 +1014,18 @@ describe("the transactions read's own cursor and floor (S3, S2)", () => {
     expect(startDates.every((d) => d >= "2026-03-25")).toBe(true);
   });
 
-  test("a failed read, a dry run and a stopped night leave the cursor where it was", async () => {
+  test("a failed read, a dry run and a stopped night leave the rosters cursor where it was", async () => {
     const t = convexTest(schema, modules);
     await seedWorld(t);
     const prior = Date.now() - 2 * DAY;
-    await t.run(async (ctx) => {
-      await ctx.db.insert("mlbSyncState", {
-        pass: "rosters",
-        lastRun: {
-          startedAt: prior,
-          outcome: "ok",
-          counts: { fetched: 1, created: 0, updated: 0, raised: 0, cleared: 0, failedFetches: 0 },
-          detail: { counts: {}, failures: [], transactionsReadAt: prior },
-        },
-      });
-    });
+    await seedCursors(t, prior, ["teams", "rosters", "people"]);
     installMlb({ failTxns: true });
     await night(t);
-    expect((await state(t)).rosters.lastRun?.detail?.transactionsReadAt).toBe(prior);
+    expect((await state(t)).rosters.lastSuccessStartedAt).toBe(prior);
 
     installMlb();
     await night(t, { dryRun: true });
-    expect((await state(t)).rosters.lastRun?.detail?.transactionsReadAt).toBe(prior);
+    expect((await state(t)).rosters.lastSuccessStartedAt).toBe(prior);
 
     // Over a threshold with no override: stopped, nothing moves.
     const { teams: api } = await (async () => {
@@ -1036,16 +1041,16 @@ describe("the transactions read's own cursor and floor (S3, S2)", () => {
     })();
     installMlb({ teams: api });
     await night(t, { override: false });
-    expect((await state(t)).rosters.lastRun?.detail?.transactionsReadAt).toBe(prior);
+    expect((await state(t)).rosters.lastSuccessStartedAt).toBe(prior);
   });
 
-  test("at most two month windows are being read at once", async () => {
+  test("one month window is being read at a time", async () => {
     const t = convexTest(schema, modules);
     await seedWorld(t);
     const mlb = installMlb({ txnDelayMs: 15 });
     await night(t);
     expect(mlb.txnUrls.length).toBeGreaterThan(4);
-    expect(mlb.maxTxnInFlight()).toBe(2);
+    expect(mlb.maxTxnInFlight()).toBe(1);
   });
 
   test("a rehab assignment and a release read across windows still count (the reduction loses nothing)", async () => {
@@ -1172,10 +1177,8 @@ describe("one-candidate holds are questions (P19)", () => {
     expect(await suggestions(t)).toHaveLength(1);
   });
 
-  test("an id held outside baseball, or by a player whose birth year contradicts, raises nothing and creates nobody", async () => {
-    const t = convexTest(schema, modules);
-    const w = await seedWorld(t);
-    const hockey = await t.run(async (ctx) =>
+  const hockeySport = (t: T) =>
+    t.run(async (ctx) =>
       ctx.db.insert("selectorOptions", {
         level: "sport",
         value: "Hockey",
@@ -1184,24 +1187,58 @@ describe("one-candidate holds are questions (P19)", () => {
         lastUpdated: 1_700_000_000_000,
       }),
     );
-    await seedPlayer(t, hockey, "Rutherford Oakhallow", { mlbamId: 900823 });
-    await seedPlayer(t, w.sportId, "Percival Dunmore", { mlbamId: 900824, birthYear: 1980 });
-    installMlb({
-      rosters: {
-        900511: roster(
-          { id: 900823, name: "Rutherford Oakhallow" },
-          { id: 900824, name: "Percival Dunmore", born: "1990-05-05" },
-        ),
-      },
+
+  test("an id held outside baseball: a holderOutsideSport row on the holder alone, nobody created, rerun quiet", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const hockey = await hockeySport(t);
+    const holder = await seedPlayer(t, hockey, "Rutherford Oakhallow", { mlbamId: 900823 });
+    installMlb({ rosters: { 900511: roster({ id: 900823, name: "Rutherford Oakhallow" }) } });
+    await night(t);
+    const rows = await identityRows(t);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: "playerIdentity",
+      reason: "holderOutsideSport",
+      targetId: holder,
+      mlbamId: 900823,
+      otherPlayerIds: [],
+      rosterTeamId: w.sparks,
     });
+    expect((await players(t)).filter((p) => p.externalIds?.mlbamId === 900823)).toHaveLength(1);
+    // He is not moved, and the sweep that ends the night keeps the row (he is still outside baseball).
+    expect(await get(t, holder)).toMatchObject({ sportId: hockey });
+    // Counted as held, so the operator's numbers show him.
+    expect((await state(t)).rosters.lastRun?.detail?.counts.held).toBeGreaterThanOrEqual(1);
+    const before = await suggestions(t);
+    installMlb({ rosters: { 900511: roster({ id: 900823, name: "Rutherford Oakhallow" }) } });
+    await night(t);
+    expect(await suggestions(t)).toEqual(before);
+  });
+
+  test("an id held by one player whose birth year contradicts MLB's: the existing playerBirthDate kind on him, with MLB's date", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const holder = await seedPlayer(t, w.sportId, "Percival Dunmore", { mlbamId: 900824, birthYear: 1980 });
+    installMlb({ rosters: { 900511: roster({ id: 900824, name: "Percival Dunmore", born: "1990-05-05" }) } });
     await night(t);
     expect(await identityRows(t)).toEqual([]);
-    expect(await playerBy(t, 900823)).toMatchObject({ name: "Rutherford Oakhallow" });
-    expect((await players(t)).filter((p) => p.externalIds?.mlbamId === 900823)).toHaveLength(1);
+    const rows = (await suggestions(t)).filter((r) => r.kind === "playerBirthDate");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ targetId: holder, mlbBirthDate: "1990-05-05" });
+    // Nobody is created or changed: the holder keeps his year and his id.
     expect((await players(t)).filter((p) => p.externalIds?.mlbamId === 900824)).toHaveLength(1);
-    expect((await players(t)).filter((p) => p.name === "Percival Dunmore")).toHaveLength(1);
-    // Counted as held, so the operator's numbers show them.
-    expect((await state(t)).rosters.lastRun?.detail?.counts.held).toBeGreaterThanOrEqual(2);
+    expect(await get(t, holder)).toMatchObject({ birthYear: 1980, name: "Percival Dunmore" });
+    expect((await state(t)).rosters.lastRun?.detail?.counts.held).toBeGreaterThanOrEqual(1);
+  });
+
+  test("a birth year that agrees with MLB's, or MLB with no usable date, raises nothing on the holder", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await seedPlayer(t, w.sportId, "Percival Dunmore", { mlbamId: 900824, birthYear: 1990 });
+    installMlb({ rosters: { 900511: roster({ id: 900824, name: "Percival Dunmore", born: "1990-05-05" }) } });
+    await night(t);
+    expect(await suggestions(t)).toEqual([]);
   });
 });
 
@@ -1271,5 +1308,224 @@ describe("a new league seen in two classes (P25)", () => {
       [...(league?.minorLeagueClasses ?? [])].map((c: { class: string }) => c.class).sort(),
     ).toEqual(["aa", "aaa"]);
     expect(league?.minorLeagueClasses?.every((c: { fromYear: number }) => c.fromYear === S)).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Round-2 delta fixes
+// ---------------------------------------------------------------------------
+
+/** The widest object and the longest array anywhere in a value (Convex caps them at 1024 keys and 8192 entries). */
+function widest(value: unknown): { keys: number; items: number } {
+  let keys = 0;
+  let items = 0;
+  const walk = (x: unknown) => {
+    if (Array.isArray(x)) {
+      items = Math.max(items, x.length);
+      x.forEach(walk);
+    } else if (x !== null && typeof x === "object") {
+      const own = Object.values(x as object);
+      keys = Math.max(keys, own.length);
+      own.forEach(walk);
+    }
+  };
+  walk(value);
+  return { keys, items };
+}
+
+describe("people on a night-wide shared target are counted as suggestions by the plan (D1)", () => {
+  /** `n` NB players, each named on both clubs' rosters by a different MLB person. */
+  async function sharedWorld(t: T, n: number) {
+    const w = await seedWorld(t);
+    const names = Array.from({ length: n }, (_, i) => `Fixture Shared${i} Surname${i}`);
+    await t.run(async (ctx) => {
+      for (const name of names) {
+        await ctx.db.insert("players", {
+          name,
+          nameNormalized: normalizePlayerName(name),
+          sportId: w.sportId,
+          lastUpdated: 1_700_000_000_000,
+        });
+      }
+    });
+    return {
+      w,
+      mock: {
+        rosters: {
+          900511: roster(...names.map((name, i) => ({ id: 902000 + i, name }))),
+          900512: roster(...names.map((name, i) => ({ id: 903000 + i, name }))),
+        },
+      },
+    };
+  }
+  const identityOf = async (t: T) => (await suggestions(t)).filter((r) => r.kind === "playerIdentity");
+
+  test("a two-club night with six shared targets runs to the end: twelve people are asked, nobody adopted", async () => {
+    const t = convexTest(schema, modules);
+    const { mock } = await sharedWorld(t, 6);
+    installMlb(mock);
+    await night(t);
+    const s = await state(t);
+    for (const pass of ["teams", "rosters", "people"]) expect(s[pass].lastRun?.outcome).toBe("ok");
+    expect(await failedScheduled(t)).toBe(0);
+    expect(await identityOf(t)).toHaveLength(12);
+    expect((await players(t)).filter((p) => p.externalIds?.mlbamId !== undefined)).toEqual([]);
+    expect((await state(t)).teams.leaseHeldUntil).toBeUndefined();
+  });
+
+  test("a dry run reports them as suggestions and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { mock } = await sharedWorld(t, 6);
+    installMlb(mock);
+    await night(t, { dryRun: true });
+    const s = await state(t);
+    expect(s.rosters.lastRun?.detail?.counts.suggestionsRaised).toBe(12);
+    expect(await suggestions(t)).toEqual([]);
+  });
+
+  test("the safety stop sees them: past its limit without the override, nothing is written", async () => {
+    const t = convexTest(schema, modules);
+    const { mock } = await sharedWorld(t, 151);
+    installMlb(mock);
+    await night(t, { override: false });
+    const s = await state(t);
+    expect(s.rosters.lastRun?.outcome).toBe("failed");
+    expect(s.rosters.lastRun?.error).toMatch(/Safety stop: .*302 suggestions raised \(limit 300\)/);
+    expect(await suggestions(t)).toEqual([]);
+    expect((await players(t)).filter((p) => p.externalIds?.mlbamId !== undefined)).toEqual([]);
+  });
+});
+
+describe("the plan's carry is bounded arrays (D2)", () => {
+  test("more than 1024 newly linked players: the night applies whole and no step argument holds a wide object", { timeout: 60_000 }, async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const n = 1030;
+    const names = Array.from({ length: n }, (_, i) => `Fixture Linked${i} Surname${i}`);
+    await t.run(async (ctx) => {
+      for (const name of names) {
+        await ctx.db.insert("players", {
+          name,
+          nameNormalized: normalizePlayerName(name),
+          sportId: w.sportId,
+          lastUpdated: 1_700_000_000_000,
+        });
+      }
+    });
+    installMlb({ rosters: { 900511: roster(...names.map((name, i) => ({ id: 904000 + i, name }))) } });
+    await night(t);
+    const s = await state(t);
+    expect(s.rosters.lastRun?.outcome).toBe("ok");
+    expect((await players(t)).filter((p) => p.externalIds?.mlbamId !== undefined)).toHaveLength(n);
+    const steps = (await scheduled(t)).filter((f) => f.name.endsWith("mlbSync:step"));
+    expect(steps.length).toBeGreaterThan(5);
+    for (const f of steps) {
+      const { keys, items } = widest(f.args);
+      expect(keys).toBeLessThanOrEqual(1024);
+      expect(items).toBeLessThanOrEqual(8192);
+    }
+    // The plan really did carry every pair (an array, not a record).
+    const mostPairs = Math.max(
+      ...steps.map((f) => ((f.args[0] as { carry: { targets?: unknown[] } }).carry.targets ?? []).length),
+    );
+    expect(mostPairs).toBe(n);
+  });
+});
+
+describe("a plan past the carry cap fails closed (D2)", () => {
+  const realCaps = { ...CARRY_CAPS };
+  beforeEach(() => {
+    CARRY_CAPS.targets = 30;
+    CARRY_CAPS.planned = 30;
+  });
+  afterEach(() => Object.assign(CARRY_CAPS, realCaps));
+
+  async function linkable(t: T, n: number, base: number) {
+    const w = await seedWorld(t);
+    const names = Array.from({ length: n }, (_, i) => `Fixture Capped${i} Surname${i}`);
+    await t.run(async (ctx) => {
+      for (const name of names) {
+        await ctx.db.insert("players", {
+          name,
+          nameNormalized: normalizePlayerName(name),
+          sportId: w.sportId,
+          lastUpdated: 1_700_000_000_000,
+        });
+      }
+    });
+    return { 900511: roster(...names.map((name, i) => ({ id: base + i, name }))) };
+  }
+
+  test("more newly linked players than the cap: the plan records a failure and the night writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    installMlb({ rosters: await linkable(t, 31, 910000) });
+    await night(t, { override: true });
+    const s = await state(t);
+    for (const pass of ["teams", "rosters", "people"]) {
+      expect(s[pass].lastRun?.outcome).toBe("failed");
+      expect(s[pass].lastSuccessStartedAt).toBeUndefined();
+    }
+    expect(s.rosters.lastRun?.error).toMatch(/links more than 30 players/);
+    expect(s.rosters.lastRun?.detail?.failures.join(" ")).toMatch(/more than one step can carry/);
+    expect((await players(t)).filter((p) => p.externalIds?.mlbamId !== undefined)).toEqual([]);
+    expect(s.teams.leaseHeldUntil).toBeUndefined();
+    // The only failed scheduled function is the final step's throw (Sentry hears of it).
+    expect(await failedScheduled(t)).toBe(1);
+  });
+
+  test("exactly the cap goes through", async () => {
+    const t = convexTest(schema, modules);
+    installMlb({ rosters: await linkable(t, 30, 910000) });
+    await night(t, { override: true });
+    expect((await state(t)).rosters.lastRun?.outcome).toBe("ok");
+    expect((await players(t)).filter((p) => p.externalIds?.mlbamId !== undefined)).toHaveLength(30);
+  });
+
+  test("more new players than the planned cap: the same failure", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    const names = Array.from({ length: 31 }, (_, i) => `Fixture Newcomer${i} Surname${i}`);
+    installMlb({ rosters: { 900511: roster(...names.map((name, i) => ({ id: 911000 + i, name }))) } });
+    await night(t, { override: true });
+    const s = await state(t);
+    expect(s.rosters.lastRun?.outcome).toBe("failed");
+    expect(s.rosters.lastRun?.error).toMatch(/lists more than 30 new players/);
+    expect(await players(t)).toEqual([]);
+  });
+
+  test("a dry run that hits the cap reports the failure and does not throw", async () => {
+    const t = convexTest(schema, modules);
+    installMlb({ rosters: await linkable(t, 31, 910000) });
+    await night(t, { dryRun: true });
+    expect((await state(t)).rosters.lastRun?.outcome).toBe("failed");
+    expect(await failedScheduled(t)).toBe(0);
+    expect(await suggestions(t)).toEqual([]);
+  });
+});
+
+describe("a parent MLB did not name clears nothing (F1)", () => {
+  test("a pending parent-club suggestion survives a night whose response carries no usable parent", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    // MLB listed no parent for Sparks earlier; NB still has one, so the question holds.
+    await t.run(async (ctx) =>
+      ctx.db.insert("mlbSyncSuggestions", {
+        kind: "teamParentClub",
+        targetId: w.sparks,
+        season: S,
+        updatedAt: 1_700_000_000_000,
+      }),
+    );
+    installMlb({
+      teams: [
+        apiTeam(900501, "Harbor City Lanterns", "Lanterns", 1),
+        apiTeam(900511, "Lakeside Sparks", "Sparks", 11, { parentOrgId: 900999 }),
+        apiTeam(900512, "Millbrook Foxes", "Foxes", 11, { parentOrgId: 900501 }),
+        apiTeam(900513, "Cedar Falls Owls", "Owls", 11, { parentOrgId: 900501 }),
+      ],
+    });
+    await night(t);
+    const asks = (await suggestions(t)).filter((r) => r.kind === "teamParentClub");
+    expect(asks.map((r) => r.targetId)).toEqual([w.sparks]);
   });
 });

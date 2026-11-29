@@ -615,20 +615,30 @@ function Suggestion({
       const born = row.mlbBirthDate
         ? (formatBirthDate(row.mlbBirthDate) ?? row.mlbBirthDate)
         : null;
+      // The one player holding MLB's id is outside baseball: one choice (he is
+      // him) or dismiss; "A new player" would mint a second row for his id.
+      const outsideSport = row.reason === "holderOutsideSport";
       return (
         <fieldset aria-busy={busy} className={frame}>
           <legend className="sr-only">{groupName}</legend>
-          <p className={line}>
-            MLB&apos;s {row.mlbName}
-            {born ? `, born ${born}` : ""}
-            {row.rosterTeam && (
-              <>
-                {" "}
-                on <Chip team={row.rosterTeam} />
-              </>
-            )}{" "}
-            in {row.season} could be:
-          </p>
+          {outsideSport ? (
+            <p className={line}>
+              MLB lists {row.mlbName} in baseball; {row.targetName} isn&apos;t in baseball
+              here yet.
+            </p>
+          ) : (
+            <p className={line}>
+              MLB&apos;s {row.mlbName}
+              {born ? `, born ${born}` : ""}
+              {row.rosterTeam && (
+                <>
+                  {" "}
+                  on <Chip team={row.rosterTeam} />
+                </>
+              )}{" "}
+              in {row.season} could be:
+            </p>
+          )}
           <div role="radiogroup" aria-label={`Who is ${row.mlbName}`} className="space-y-1.5">
             <Option
               group={row._id}
@@ -649,14 +659,16 @@ function Suggestion({
                 text={`${other.name}${other.birthYear !== undefined ? `, born ${other.birthYear}` : ""}`}
               />
             ))}
-            <Option
-              group={row._id}
-              value="new"
-              checked={choice === "new"}
-              busy={busy}
-              onChoose={onChoice}
-              text="A new player"
-            />
+            {!outsideSport && (
+              <Option
+                group={row._id}
+                value="new"
+                checked={choice === "new"}
+                busy={busy}
+                onChoose={onChoice}
+                text="A new player"
+              />
+            )}
           </div>
           <Actions
             approveLabel="Link"

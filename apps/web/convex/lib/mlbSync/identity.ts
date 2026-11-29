@@ -117,6 +117,16 @@ export type IncomingPerson = {
 export type IdentityDraft = Omit<Extract<MlbSyncSuggestion, { kind: "playerIdentity" }>, "updatedAt">;
 
 /**
+ * The other thing a held id can raise: the one player holding the MLB id has a
+ * birth year MLB contradicts, so the question is the birth date (the existing
+ * `playerBirthDate` kind, upserted by target and kind), not who the person is.
+ */
+export type HolderBirthDateDraft = Omit<
+  Extract<MlbSyncSuggestion, { kind: "playerBirthDate" }>,
+  "updatedAt"
+>;
+
+/**
  * What the database says about a group's incoming MLB id, read by the writer
  * (this module reads nothing). Both maps are keyed by the roster key.
  */
@@ -125,6 +135,16 @@ export type IdentityFacts = {
   holders?: ReadonlyMap<string, ReadonlyArray<Id<"players">>>;
   /** The group's candidates that carry an MLB id other than the incoming one. */
   holdsOtherId?: ReadonlyMap<string, ReadonlySet<Id<"players">>>;
+  /**
+   * Keys whose ONE holder of the incoming id is outside the sport (the writer
+   * decides with `playerBelongsToSport`, never from the loader's text).
+   */
+  holderOutsideSport?: ReadonlySet<string>;
+  /**
+   * Keys whose ONE holder (in the sport) has a birth year that contradicts the
+   * roster row's birth date (an undatable date never contradicts).
+   */
+  holderBirthYearContradicts?: ReadonlySet<string>;
 };
 
 /**
@@ -134,9 +154,11 @@ export type IdentityFacts = {
  * between them. The reason is what the live rows say (`facts`), the same three
  * `suggestionStillHolds` re-reads:
  *  - two players hold the incoming id: `idHeldTwice`, the holders are the choices;
- *  - one player holds it (the loader found him by his id and refused: another
- *    sport, or a contradicting birth year): no reason describes that, so no
- *    row, and the person stays counted as held;
+ *  - one player holds it (the loader found him by his id and refused): he is
+ *    outside the sport, a `holderOutsideSport` row on him alone; or his birth
+ *    year contradicts MLB's, a `playerBirthDate` row on him carrying the roster
+ *    row's birth date (the existing kind, upserted by target and kind). Either
+ *    way the person stays counted as held;
  *  - nobody holds it and the only candidate is linked to a different MLB
  *    person: `holdsOtherId`;
  *  - otherwise `nameTie` (nobody holds the incoming id yet).
@@ -147,12 +169,12 @@ export function identityDrafts(
   incomingByKey: ReadonlyMap<string, IncomingPerson>,
   season: number,
   facts: IdentityFacts = {},
-): IdentityDraft[] {
+): Array<IdentityDraft | HolderBirthDateDraft> {
   const groups: Array<{ key: string; candidates: Id<"players">[] }> = [
     ...plan.ambiguous,
     ...plan.shared.flatMap(([id, keys]) => keys.map((key) => ({ key, candidates: [id] }))),
   ];
-  const out: IdentityDraft[] = [];
+  const out: Array<IdentityDraft | HolderBirthDateDraft> = [];
   for (const g of groups) {
     const person = incomingByKey.get(g.key);
     if (!person || g.candidates.length === 0) continue;
@@ -163,7 +185,21 @@ export function identityDrafts(
       reason = "idHeldTwice";
       choices = [...holders];
     } else if (holders.length === 1) {
-      continue;
+      const holder = holders[0];
+      if (facts.holderOutsideSport?.has(g.key)) {
+        reason = "holderOutsideSport";
+        choices = [holder];
+      } else {
+        if (facts.holderBirthYearContradicts?.has(g.key) && person.mlbBirthDate !== undefined) {
+          out.push({
+            kind: "playerBirthDate",
+            targetId: holder,
+            season,
+            mlbBirthDate: person.mlbBirthDate,
+          });
+        }
+        continue;
+      }
     } else if (
       g.candidates.length === 1 &&
       facts.holdsOtherId?.get(g.key)?.has(g.candidates[0])

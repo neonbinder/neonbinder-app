@@ -81,6 +81,8 @@ const playerIdentity = v.object({
     v.literal("nameTie"),
     v.literal("idHeldTwice"),
     v.literal("holdsOtherId"),
+    // The one player holding the MLB id is outside the sport: asked about, never moved.
+    v.literal("holderOutsideSport"),
   ),
   // SERVER-ONLY: never projected into a public return.
   mlbamId: v.number(),
@@ -145,11 +147,6 @@ export const mlbSyncLastRunValidator = v.object({
       /** The pass's failure messages, each cut to `MLB_SYNC_ERROR_MAX`, at most `MLB_SYNC_DETAIL_FAILURES_MAX`. */
       failures: v.array(v.string()),
       dryRun: v.optional(v.boolean()),
-      /**
-       * `rosters` row only: the start of the last real run whose transactions
-       * read succeeded, the read's own cursor (S3). A dry run leaves it as it was.
-       */
-      transactionsReadAt: v.optional(v.number()),
     }),
   ),
 });
@@ -228,6 +225,12 @@ export type SuggestionExtras = {
    * (`playerIdentity` only). Absent reads as no holders.
    */
   mlbamHolderIds?: ReadonlyArray<Id<"players">>;
+  /**
+   * Whether the target belongs to the MLB sport (`holderOutsideSport` only; the
+   * caller computes it for that reason alone). Absent reads as unknown, which
+   * never holds.
+   */
+  holderInSport?: boolean;
 };
 
 const yearOf = (isoDate: string): number => Number(isoDate.slice(0, 4));
@@ -303,6 +306,12 @@ export function suggestionStillHolds(
           );
         case "nameTie":
           return holders.length === 0;
+        case "holderOutsideSport":
+          return (
+            holders.length === 1 &&
+            holders[0] === row.targetId &&
+            extras.holderInSport === false
+          );
       }
     }
   }

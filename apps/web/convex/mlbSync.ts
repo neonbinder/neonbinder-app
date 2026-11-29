@@ -68,6 +68,7 @@ import {
   checkSafetyStop,
   DEFAULT_SAFETY_THRESHOLDS,
 } from "./lib/mlbSync/safetyStop";
+import { CARRY_CAPS } from "./lib/mlbSync/carryCaps";
 import { MLB_SYNC_SPORT_IDS } from "./lib/mlbSync/sports";
 import {
   rehabIndex,
@@ -95,8 +96,12 @@ import { deploymentName } from "./observability";
 
 /** Fetches in flight at once (the contract: at most four). */
 const MAX_IN_FLIGHT = 4;
-/** Transaction windows read at once: each is up to a month, so two keeps memory small (S2). */
-const TRANSACTION_WINDOWS_IN_FLIGHT = 2;
+/**
+ * Transaction windows read at once. One: a window is up to `MAX_RESPONSE_BYTES`
+ * of text and its parse is several times that, and this action runs in the V8
+ * runtime (a 64 MiB limit), so two parsed at once are not provably bounded (S2).
+ */
+const TRANSACTION_WINDOWS_IN_FLIGHT = 1;
 /** Teams asked about per `detectTeams` query. */
 const DETECT_CHUNK = 50;
 /** A runaway guard on the sweep's paging loop. */
@@ -154,13 +159,14 @@ type Carry = {
   skipRosters: boolean;
   counts: RunCounts;
   failures: Failure[];
-  /** Plan phase only: MLB person ids a plan chunk already counted as created. */
+  /** Plan phase only: MLB person ids a plan chunk already counted as created (at most `CARRY_CAPS.planned`). */
   planned: number[];
   /**
-   * Plan phase only: NB player id -> the MLB people a roster plan would newly
-   * link to it. Two or more on one id is a night-wide shared target (A2).
+   * Plan phase only: [NB player id, MLB person id] pairs a roster plan would
+   * newly link, each pair once (at most `CARRY_CAPS.targets`). Two or more
+   * people on one player id is a night-wide shared target (A2).
    */
-  targets?: Record<string, number[]>;
+  targets?: Array<[string, number]>;
   /** Apply phase only: the NB players the plan found targeted by two or more people. */
   nightShared?: Id<"players">[];
   /** Set by the plan phase once it has run (the apply phase reports beside it). */
@@ -185,13 +191,36 @@ const freshCarry = (
   ...(nightShared && nightShared.length > 0 ? { nightShared } : {}),
 });
 
-/** The NB players two or more MLB people would newly be linked to, over the whole night. */
+/**
+ * The NB players two or more distinct MLB people would newly be linked to, over
+ * the whole night, and how many people stand on them (the apply phase asks each
+ * of those people about it, so the count is what the night would raise).
+ */
 const sharedTargetsOf = (
-  targets: Record<string, number[]> | undefined,
-): Id<"players">[] =>
-  Object.entries(targets ?? {})
-    .filter(([, people]) => people.length >= 2)
-    .map(([id]) => id as Id<"players">);
+  targets: ReadonlyArray<readonly [string, number]> | undefined,
+): { ids: Id<"players">[]; people: number } => {
+  const byPlayer = new Map<string, Set<number>>();
+  for (const [playerId, personId] of targets ?? []) {
+    const set = byPlayer.get(playerId) ?? new Set<number>();
+    set.add(personId);
+    byPlayer.set(playerId, set);
+  }
+  const ids: Id<"players">[] = [];
+  let people = 0;
+  for (const [playerId, set] of byPlayer) {
+    if (set.size < 2) continue;
+    ids.push(playerId as Id<"players">);
+    people += set.size;
+  }
+  return { ids, people };
+};
+
+/** Stop the plan: record why, and let the chain walk to its end, which reports it and writes nothing. */
+const haltPlan = (carry: Carry, message: string): void => {
+  if (carry.halted) return;
+  carry.halted = message;
+  carry.failures.push({ pass: "rosters", message });
+};
 
 const runValidator = v.object({
   runId: v.string(),
@@ -202,7 +231,6 @@ const runValidator = v.object({
     teams: v.optional(v.number()),
     rosters: v.optional(v.number()),
     people: v.optional(v.number()),
-    transactions: v.optional(v.number()),
   }),
 });
 type Run = {
@@ -214,7 +242,6 @@ type Run = {
     teams?: number;
     rosters?: number;
     people?: number;
-    transactions?: number;
   };
 };
 
@@ -427,9 +454,9 @@ async function transactionsStep(
     carry.failures.push({ pass: "rosters", message });
   };
   const seasonStart = earliestSeasonStart(Object.values(carry.seasons));
-  // The read's own cursor (S3), else the rosters pass's: a deploy that finds
-  // only the older cursor still starts from it.
-  const cursor = run.cursors.transactions ?? run.cursors.rosters;
+  // The window starts where the rosters pass last succeeded (a failed night
+  // re-reads it); the season-start clamp below bounds an old cursor.
+  const cursor = run.cursors.rosters;
   const windows = transactionWindows({
     ...(cursor !== undefined ? { lastSuccessStartedAt: cursor } : {}),
     ...(seasonStart
@@ -512,6 +539,9 @@ async function rostersStep(
   const rehabPairs = new Set(txn.rehabPairs);
   const seasonStart = seasonStartDate(season);
   const hasCursor = run.cursors.rosters !== undefined;
+  const seenPairs = new Set(
+    (carry.targets ?? []).map(([playerId, personId]) => `${playerId}:${personId}`),
+  );
 
   await mapLimit(eligible, MAX_IN_FLIGHT, async (team) => {
     if (carry.halted) return;
@@ -621,12 +651,30 @@ async function rostersStep(
             }),
           );
           first = false;
-          if (plan && out.createdIds) carry.planned.push(...out.createdIds);
+          if (plan && out.createdIds) {
+            if (carry.planned.length + out.createdIds.length > CARRY_CAPS.planned) {
+              haltPlan(
+                carry,
+                `The night's plan lists more than ${CARRY_CAPS.planned} new players, more than one step can carry. Nothing was written.`,
+              );
+            } else {
+              carry.planned.push(...out.createdIds);
+            }
+          }
           if (plan && out.targets) {
-            const seen = (carry.targets ??= {});
+            const pairs = (carry.targets ??= []);
             for (const t of out.targets) {
-              const people = (seen[t.playerId] ??= []);
-              if (!people.includes(t.personId)) people.push(t.personId);
+              const key = `${t.playerId}:${t.personId}`;
+              if (seenPairs.has(key)) continue;
+              if (pairs.length >= CARRY_CAPS.targets) {
+                haltPlan(
+                  carry,
+                  `The night's plan links more than ${CARRY_CAPS.targets} players, more than one step can carry. Nothing was written.`,
+                );
+                break;
+              }
+              seenPairs.add(key);
+              pairs.push([t.playerId, t.personId]);
             }
           }
           tally("rosters", out.counts);
@@ -768,11 +816,6 @@ async function finish(
     startedAt: run.startedAt,
     finishedAt: now,
     dryRun: run.dryRun,
-    // The transactions read's own cursor moves when that read succeeded in a
-    // real, applied night (a dry run and a stopped night move nothing).
-    ...(!run.dryRun && !stop && carry.phase === "apply" && carry.txn
-      ? { transactionsReadAt: run.startedAt }
-      : {}),
     passes,
   });
 
@@ -810,6 +853,33 @@ async function finish(
   }
 }
 
+/**
+ * Schedule the next link of the chain. A throw here (an argument the scheduler
+ * refuses, a size past a limit) happens outside every step's own try, so left
+ * alone it would end the chain with the lease held and no `lastRun`: it is
+ * recorded as a failure and the run finishes (which releases the lease, and for
+ * a real night throws so Sentry hears of it).
+ */
+export async function scheduleNext(
+  ctx: ActionCtx,
+  run: Run,
+  pass: MlbSyncPass,
+  step: Step,
+  carry: Carry,
+): Promise<void> {
+  try {
+    await ctx.scheduler.runAfter(0, internal.mlbSync.step, { run, step, carry });
+  } catch (e) {
+    carry.failures.push({
+      pass,
+      message: `The next step could not be scheduled: ${messageOf(e)}`,
+    });
+    await finish(ctx, run, carry, {
+      reason: "The MLB sync could not schedule its next step. Nothing further was written.",
+    });
+  }
+}
+
 async function endStep(
   ctx: ActionCtx,
   run: Run,
@@ -824,6 +894,18 @@ async function endStep(
     );
     return null;
   }
+  // A plan that outgrew what a step can carry reports that and writes nothing.
+  if (carry.halted) {
+    await finish(ctx, run, carry, { reason: carry.halted });
+    return null;
+  }
+  // Each person on a night-wide shared target is asked about in the apply phase
+  // (none is linked), so the plan counts them as suggestions now: a ceiling (an
+  // over-count is fine), so the stop and the dry run's numbers see them.
+  const shared = sharedTargetsOf(carry.targets);
+  carry.counts = addToPass(carry.counts, "rosters", {
+    suggestionsRaised: shared.people,
+  });
   // The plan is done. A dry run reports it; a real night checks the stop first.
   if (run.dryRun) {
     await finish(ctx, run, carry);
@@ -838,11 +920,13 @@ async function endStep(
     await finish(ctx, run, carry, { reason: verdict.reason });
     return null;
   }
-  await ctx.scheduler.runAfter(0, internal.mlbSync.step, {
+  await scheduleNext(
+    ctx,
     run,
-    step: ORDER[0],
-    carry: freshCarry("apply", carry.counts, sharedTargetsOf(carry.targets)),
-  });
+    "rosters",
+    ORDER[0],
+    freshCarry("apply", carry.counts, shared.ids),
+  );
   return null;
 }
 
@@ -991,11 +1075,7 @@ export const step = internalAction({
     const at = ORDER.findIndex(
       (s) => s.kind === current.kind && s.index === current.index,
     );
-    await ctx.scheduler.runAfter(0, internal.mlbSync.step, {
-      run,
-      step: ORDER[at + 1],
-      carry,
-    });
+    await scheduleNext(ctx, run, PASS_OF[current.kind], ORDER[at + 1], carry);
     return null;
   },
 });

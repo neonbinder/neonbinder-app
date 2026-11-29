@@ -36,6 +36,7 @@ import { assertBirthDate, isBirthDate } from "./lib/birthDate";
 import { isMlbamId } from "./lib/mlbamId";
 import { planBirthDate } from "./lib/mlbSync/people";
 import { classifyStint } from "./lib/mlbSync/stints";
+import { baseballSportId, findBaseballSportId } from "./lib/mlbSync/sportRow";
 import { MIN_BIRTH_YEAR } from "../lib/players/career-years";
 import { MAX_PARENT_CLUBS } from "./lib/parentClubs";
 import { teamFullName } from "../lib/teams/team-name";
@@ -44,9 +45,11 @@ import { loadRosterPlayers, loadTeams, unionPlayerAliases } from "./bulkLoad";
 import { refreshDescriptionsAfterRename } from "./cardDescriptionFanOut";
 import {
   additionalSportIds,
+  MAX_PLAYER_ALIAS_LENGTH,
   MAX_PLAYER_TEAM_YEARS,
   normalizePlayerAliasList,
   normalizePlayerName,
+  playerBelongsToSport,
   syncPlayerAliases,
   syncPlayerSports,
 } from "./players";
@@ -101,6 +104,7 @@ const reasonValidator = v.union(
   v.literal("nameTie"),
   v.literal("idHeldTwice"),
   v.literal("holdsOtherId"),
+  v.literal("holderOutsideSport"),
 );
 
 const colorsValidator = v.object({
@@ -185,8 +189,18 @@ async function holdsLive(
   if (target === null) return false;
   if (row.kind === "playerIdentity") {
     const holders = await mlbamHolders(ctx, row.mlbamId);
+    // The sport is read for this reason alone (one more read, only here).
+    let holderInSport: boolean | undefined;
+    if (row.reason === "holderOutsideSport") {
+      const sportId = await findBaseballSportId(ctx);
+      holderInSport =
+        sportId === null
+          ? undefined
+          : await playerBelongsToSport(ctx, target as Doc<"players">, sportId);
+    }
     return suggestionStillHolds(row, target as Doc<"players">, {
       mlbamHolderIds: holders.map((h) => h._id),
+      ...(holderInSport !== undefined ? { holderInSport } : {}),
     });
   }
   return suggestionStillHolds(row, target as Doc<"teams"> | Doc<"players">);
@@ -880,6 +894,10 @@ async function approvePlayerIdentity(
   }
 
   if (choice === "new") {
+    if (row.reason === "holderOutsideSport") {
+      // He is already a player here, only outside baseball: no second row for his id.
+      throw new ConvexError("That MLB person is already a player here. Link him, or dismiss it.");
+    }
     const sport = await sportNameOf(ctx, target.sportId);
     const loaded = await loadRosterPlayers(
       ctx,
@@ -921,6 +939,18 @@ async function approvePlayerIdentity(
   const holders = await mlbamHolders(ctx, row.mlbamId);
   if (holders.some((h) => h._id !== chosen._id)) {
     throw new ConvexError("Another player already holds this MLB id.");
+  }
+  // The holder is outside baseball: the operator's "same as this player" adds
+  // the sport through the one additional-sports writer, then the normal body
+  // below (the stint, the birth date, the alias) runs as for any adopt.
+  if (row.reason === "holderOutsideSport") {
+    const sportId = await baseballSportId(ctx);
+    if (!(await playerBelongsToSport(ctx, chosen, sportId))) {
+      await syncPlayerSports(ctx, chosen._id, [
+        ...(await additionalSportIds(ctx, chosen._id)),
+        sportId,
+      ]);
+    }
   }
   const held = chosen.externalIds?.mlbamId;
   if (held !== undefined && held !== row.mlbamId) {
@@ -969,8 +999,12 @@ async function approvePlayerIdentity(
     patch.birthDate = birth.birthDate;
     if (birth.birthYear !== undefined) patch.birthYear = birth.birthYear;
   }
-  // MLB's name is an alias when it is not already the player's name.
-  const merged = unionPlayerAliases(chosen, [row.mlbName]);
+  // MLB's name is an alias when it is not already the player's name. A name
+  // over the alias limit is skipped (the link itself still holds), never a throw.
+  const merged =
+    row.mlbName.trim().length > MAX_PLAYER_ALIAS_LENGTH
+      ? null
+      : unionPlayerAliases(chosen, [row.mlbName]);
   if (merged !== null && merged.added > 0) patch.aliases = merged.next;
   if (row.rosterTeamId !== undefined) {
     const team = await ctx.db.get(row.rosterTeamId);

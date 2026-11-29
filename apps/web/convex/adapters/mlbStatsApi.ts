@@ -116,8 +116,11 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
     const text = await response.text();
     return new TextEncoder().encode(text).byteLength > maxBytes ? null : text;
   }
+  // Decode as the chunks arrive and drop each one: no second full-size byte
+  // copy is held, so peak memory is the text itself.
   const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
+  const decoder = new TextDecoder("utf-8", { fatal: false });
+  let text = "";
   let total = 0;
   for (;;) {
     const { done, value } = await reader.read();
@@ -127,15 +130,9 @@ async function readBoundedText(response: Response, maxBytes: number): Promise<st
       await reader.cancel().catch(() => undefined);
       return null;
     }
-    chunks.push(value);
+    text += decoder.decode(value, { stream: true });
   }
-  const all = new Uint8Array(total);
-  let at = 0;
-  for (const chunk of chunks) {
-    all.set(chunk, at);
-    at += chunk.byteLength;
-  }
-  return new TextDecoder().decode(all);
+  return text + decoder.decode();
 }
 
 /** One GET with a timeout and a single retry on 429 / 5xx. Never throws. */

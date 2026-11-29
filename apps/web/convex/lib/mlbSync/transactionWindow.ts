@@ -2,7 +2,7 @@
  * NEO-677 P5 — which dates the nightly transactions call asks for.
  *
  * The transactions endpoint has no paging and no cursor, so the window is the
- * only bound: from the transactions read's own last SUCCESSFUL run's start minus
+ * only bound: from the rosters pass's last SUCCESSFUL run's start minus
  * one day (overlap, so a transaction filed late is seen twice rather than
  * never), through today, and never before the current season's start (S3: a
  * pass that keeps failing cannot grow the window past one season). The first

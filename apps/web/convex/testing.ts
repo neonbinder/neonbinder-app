@@ -3468,7 +3468,12 @@ export const seedMyTestMlbSuggestion = mutation({
     /** `teamParentClub`: the parent's full name; absent = MLB names none. */
     mlbParentTeamName: v.optional(v.string()),
     reason: v.optional(
-      v.union(v.literal("nameTie"), v.literal("idHeldTwice"), v.literal("holdsOtherId")),
+      v.union(
+        v.literal("nameTie"),
+        v.literal("idHeldTwice"),
+        v.literal("holdsOtherId"),
+        v.literal("holderOutsideSport"),
+      ),
     ),
     /** `playerIdentity`: the roster person's MLB id (server-side only). */
     mlbamId: v.optional(v.number()),

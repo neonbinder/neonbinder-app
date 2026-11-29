@@ -209,6 +209,48 @@ describe("MlbSuggestionBlock", () => {
       expect(document.activeElement?.textContent).toBe("Added Will Smith as a new player.");
     });
 
+    it("holderOutsideSport: one line, only the target radio (never preselected), no new player, Link and Dismiss", async () => {
+      rowsForTarget = [
+        row({
+          kind: "playerIdentity",
+          reason: "holderOutsideSport",
+          mlbName: "Will Smith",
+          mlbBirthDate: "1995-03-28",
+          rosterTeam: { _id: "t2", name: "Dodgers", location: "Los Angeles" },
+          otherPlayers: [],
+        }),
+      ];
+      const onOpenPlayer = vi.fn();
+      block(onOpenPlayer);
+      const group = screen.getByRole("group", {
+        name: "MLB suggestion: which player for Will Smith",
+      });
+      expect(group.textContent).toContain(
+        "MLB lists Will Smith in baseball; Ken Griffey isn't in baseball here yet.",
+      );
+      expect(group.textContent).not.toContain("could be:");
+      const radios = screen.getAllByRole("radio") as HTMLInputElement[];
+      expect(radios.map((r) => r.closest("label")?.textContent)).toEqual([
+        "Ken Griffey (this player)",
+      ]);
+      expect(screen.queryByRole("radio", { name: "A new player" })).toBeNull();
+      // Not preselected: Link still waits for the pick.
+      expect(radios[0].checked).toBe(false);
+      const link = screen.getByRole("button", { name: "Link Will Smith" });
+      expect(link.getAttribute("aria-disabled")).toBe("true");
+      expect(screen.getByText("Pick who this is first.")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Dismiss Will Smith" })).toBeTruthy();
+
+      fireEvent.click(radios[0]);
+      await act(async () => {
+        fireEvent.click(link);
+      });
+      expect(mockApprove).toHaveBeenCalledWith({ suggestionId: "s1", choice: "p-target" });
+      // The same player stays open: the result is in the block.
+      expect(onOpenPlayer).not.toHaveBeenCalled();
+      expect(document.activeElement?.textContent).toBe("Linked Will Smith.");
+    });
+
     it("linking the player already open keeps the result in the block", async () => {
       rowsForTarget = [identity];
       const onOpenPlayer = vi.fn();

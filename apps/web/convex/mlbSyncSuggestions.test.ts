@@ -626,6 +626,133 @@ describe("playerIdentity", () => {
     expect(await rowsOf(t)).toEqual([]);
   });
 
+  describe("holderOutsideSport (P19)", () => {
+    async function outsideWorld(t: T) {
+      const sportId = await seedSport(t);
+      const hockey = await t.run(async (ctx) =>
+        ctx.db.insert("selectorOptions", {
+          level: "sport",
+          value: "Hockey",
+          platformData: {},
+          children: [],
+          lastUpdated: 1_700_000_000_000,
+        }),
+      );
+      const teamId = await seedTeam(t, sportId, { name: "Hounds" });
+      const holder = await seedPlayer(t, hockey, "Quill Ferrent", { mlbamId: 987654 });
+      await upsert(
+        t,
+        identityDraft(holder, {
+          reason: "holderOutsideSport",
+          rosterTeamId: teamId,
+          mlbBirthDate: "1991-04-05",
+        }),
+      );
+      return { sportId, hockey, teamId, holder };
+    }
+    const sportsOf = (t: T, playerId: Id<"players">) =>
+      t.run(async (ctx) =>
+        (await ctx.db.query("playerSports").collect())
+          .filter((r) => r.playerId === playerId)
+          .map((r) => r.sportId),
+      );
+
+    test("the row is live while the holder is outside baseball, and projects no other players", async () => {
+      const t = convexTest(schema, modules);
+      const { holder } = await outsideWorld(t);
+      const view = await t.withIdentity(ADMIN).query(api.mlbSyncSuggestions.forTarget, { targetId: holder });
+      expect(view).toHaveLength(1);
+      expect(view[0]).toMatchObject({ kind: "playerIdentity", reason: "holderOutsideSport", otherPlayers: [] });
+    });
+
+    test("approving 'same as this player' adds baseball, the stint, the birth date and the alias, and clears the row", async () => {
+      const t = convexTest(schema, modules);
+      const { sportId, hockey, teamId, holder } = await outsideWorld(t);
+      const id = await suggestionIdFor(t, holder, "playerIdentity");
+      const res = await t
+        .withIdentity(ADMIN)
+        .mutation(api.mlbSyncSuggestions.approve, { suggestionId: id, choice: holder });
+      expect(res).toEqual({ status: "approved", playerId: holder });
+      expect(await sportsOf(t, holder)).toEqual([sportId]);
+      expect(await get(t, "players", holder)).toMatchObject({
+        sportId: hockey,
+        externalIds: { mlbamId: 987654 },
+        teamYears: [{ teamId, fromYear: S, toYear: S }],
+        birthDate: "1991-04-05",
+        birthYear: 1991,
+        aliases: ["Quill Ferrant"],
+      });
+      expect(await rowsOf(t)).toEqual([]);
+      expect((await t.run((ctx) => ctx.db.query("players").collect())).length).toBe(1);
+    });
+
+    test("'A new player' is refused: his id is already a player here", async () => {
+      const t = convexTest(schema, modules);
+      const { holder } = await outsideWorld(t);
+      const id = await suggestionIdFor(t, holder, "playerIdentity");
+      await expect(
+        t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId: id, choice: "new" }),
+      ).rejects.toThrow(/already a player here/);
+      expect(await rowsOf(t)).toHaveLength(1);
+      expect(await sportsOf(t, holder)).toEqual([]);
+    });
+
+    test("stale once the holder is in baseball, or a second player holds the id; dismiss deletes it", async () => {
+      const t = convexTest(schema, modules);
+      const { sportId, holder } = await outsideWorld(t);
+      const id = await suggestionIdFor(t, holder, "playerIdentity");
+      // A second holder: no longer a one-holder question.
+      const other = await seedPlayer(t, sportId, "Someone Else", { mlbamId: 987654 });
+      expect(
+        await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId: id, choice: holder }),
+      ).toEqual({ status: "stale" });
+      await t.run(async (ctx) => ctx.db.patch(other, { externalIds: undefined }));
+      // The operator added baseball some other way: nothing left to ask.
+      await t.run(async (ctx) => ctx.db.insert("playerSports", { playerId: holder, sportId, nameNormalized: "quill ferrent" }));
+      expect(
+        await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.dismiss, { suggestionId: id }),
+      ).toEqual({ status: "stale" });
+      expect(await t.withIdentity(ADMIN).query(api.mlbSyncSuggestions.forTarget, { targetId: holder })).toEqual([]);
+    });
+
+    test("dismiss deletes the row and moves nobody", async () => {
+      const t = convexTest(schema, modules);
+      const { holder } = await outsideWorld(t);
+      const id = await suggestionIdFor(t, holder, "playerIdentity");
+      expect(
+        await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.dismiss, { suggestionId: id }),
+      ).toEqual({ status: "dismissed" });
+      expect(await rowsOf(t)).toEqual([]);
+      expect(await sportsOf(t, holder)).toEqual([]);
+    });
+
+    test("the nightly sweep keeps it while outside and drops it once he is in baseball", async () => {
+      vi.stubEnv("MLB_SYNC_ENABLED", "true");
+      const t = convexTest(schema, modules);
+      const { sportId, holder } = await outsideWorld(t);
+      const run = () => t.mutation(internal.mlbSyncSuggestions.sweepResolved, { cursor: null });
+      expect((await run()).cleared).toBe(0);
+      await t.run(async (ctx) => ctx.db.insert("playerSports", { playerId: holder, sportId, nameNormalized: "quill ferrent" }));
+      expect((await run()).cleared).toBe(1);
+      expect(await rowsOf(t)).toEqual([]);
+    });
+  });
+
+  test("an MLB name over the alias limit is not stored as an alias, and the link still lands (D4)", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a } = await world(t);
+    const long = `Quill ${"Ferrantelongname ".repeat(5)}`.trim();
+    expect(long.length).toBeGreaterThan(64);
+    await upsert(t, identityDraft(a, { mlbName: long, rosterTeamId: teamId }));
+    const id = await suggestionIdFor(t, a, "playerIdentity");
+    const res = await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId: id, choice: a });
+    expect(res).toEqual({ status: "approved", playerId: a });
+    const after = await get(t, "players", a);
+    expect(after?.externalIds?.mlbamId).toBe(987654);
+    expect(after?.aliases ?? []).toEqual([]);
+    expect(after?.teamYears).toEqual([{ teamId, fromYear: S, toYear: S }]);
+  });
+
   test("the stint dedupes the way the loader does: an existing overlapping stint is not doubled", async () => {
     const t = convexTest(schema, modules);
     const { teamId, a } = await world(t);

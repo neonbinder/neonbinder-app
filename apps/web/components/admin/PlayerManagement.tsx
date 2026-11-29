@@ -2712,14 +2712,17 @@ export default function PlayerManagement() {
 
   /**
    * Every path that opens a player goes through here — a master row, the add
-   * form's `Added {name}.`, its near-match `Open {name}` pick, and the detail
-   * panel's `NAME_TAKEN` destination — so the URL cannot fall out of step with
-   * the panel by one of them forgetting to write it.
+   * form's `Added {name}.`, its near-match `Open {name}` pick, the detail
+   * panel's `NAME_TAKEN` destination, and an MLB identity suggestion's approve
+   * (`Linked {mlbName}.` / `Added {mlbName} as a new player.`, when it lands on
+   * a different player than the open one) — so the URL cannot fall out of step
+   * with the panel by one of them forgetting to write it.
    *
-   * `notice` is the add form's confirmation and ONLY the add form's: every
-   * other caller omits it, which is what clears a stale one. A message about
-   * the row that was just created must not still be on screen over the next
-   * row the operator clicks (NEO-260).
+   * `notice` is a confirmation about the row being opened and nothing else: the
+   * add form's, or the MLB identity approve's. Every other caller omits it,
+   * which is what clears a stale one. A message about the row that was just
+   * created or linked must not still be on screen over the next row the
+   * operator clicks (NEO-260).
    */
   const selectPlayer = (
     id: Id<"players">,

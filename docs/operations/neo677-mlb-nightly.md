@@ -90,19 +90,27 @@ suggestion sweep). For each:
   `rehabSkipped`, `teamsWaiting`, ...), `failures` (up to 25 failure messages,
   each cut to 500 characters) and `dryRun`. This is where a dry run's players /
   clubs / leagues split is read, because `lastRun.counts` folds them together.
-  `held` counts people the night left alone: a roster name that is not usable, an
-  id held outside baseball, a birth year that contradicts, or a person asked
-  about as a `playerIdentity` suggestion.
+  `held` counts people the night left alone: a roster name that is not usable,
+  an id held outside baseball (asked about as a `playerIdentity` row with the
+  reason `holderOutsideSport`), an id held by a player whose birth year
+  contradicts MLB's (asked about as a `playerBirthDate` row carrying MLB's
+  date), or a person asked about as a `playerIdentity` suggestion.
+  In a plan, every person on an NB player that two or more people would be
+  linked to is counted in `suggestionsRaised` (a ceiling: the apply phase asks
+  about each of them), so the safety stop and a dry run see them.
+- A plan that would link more than 4000 existing players, or create more than
+  8000, is more than one step can carry between scheduled steps (Convex caps an
+  array at 8192 entries). It fails closed: the `rosters` pass reports "more
+  than one step can carry", nothing is written and no cursor moves. A step that
+  cannot be scheduled at all ends the same way (the failure is recorded and the
+  lease released, rather than left held).
 - `lastSuccessStartedAt`: the pass's cursor. It moves only when the whole pass
   succeeded and never on a dry run; the next night reads from there.
-- `rosters.lastRun.detail.transactionsReadAt`: the transactions read's OWN
-  cursor. It moves when a real, applied night read the transactions
-  successfully, even if a roster fetch failed, so one bad roster does not make
-  every later night re-read a growing span. The window starts a day before it
-  (overlap) and never earlier than the season's start. A dry run, a stopped
-  night and a failed read leave it where it was. A release or rehab row from a
-  night whose roster apply failed is not re-read (the stint stays open, which
-  is the safe side: a missing release never closes anything).
+- The transactions read has no cursor of its own: its window starts a day
+  before the rosters pass's `lastSuccessStartedAt` (overlap) and never earlier
+  than the season's start. A rosters pass that did not fully succeed re-reads
+  the same window the next night; the season-start clamp keeps that window to
+  one season at most.
 - `leaseHeldUntil`: set only while a run is going.
 
 The same counters go to the Convex log as one line
