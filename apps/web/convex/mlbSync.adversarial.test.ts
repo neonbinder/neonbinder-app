@@ -97,6 +97,8 @@ type Mock = {
   txnDelayMs?: number;
   /** Fail the whole-window transactions reads (not the per-person one). */
   failTxns?: boolean;
+  /** Answer every /seasons read with a season that names no start date. */
+  seasonsWithoutStart?: boolean;
 };
 
 function installMlb(mock: Mock = {}) {
@@ -114,6 +116,9 @@ function installMlb(mock: Mock = {}) {
       const url = new URL(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
       const path = url.pathname.replace("/api/v1", "");
       calls.push(path);
+      if (path === "/seasons" && mock.seasonsWithoutStart) {
+        return json({ seasons: [{ seasonId: String(S) }] });
+      }
       if (path === "/seasons") {
         const seasons = seasonsFixture as Record<string, unknown>;
         return json(seasons[url.searchParams.get("sportId") ?? ""] ?? seasons["11"]);
@@ -1580,6 +1585,35 @@ describe("the clubs, releases and rehab pairs a plan carries are capped too (NEO
     await failedClosed(t, /more than 1 rehab assignments/);
   });
 
+  test("more new clubs than the cap: the plan stops before it keeps the list, nothing written (N1)", async () => {
+    const t = convexTest(schema, modules);
+    await seedWorld(t);
+    // A club NB does not hold yet, so the plan counts it as created.
+    installMlb({
+      teams: [...WORLD_TEAMS, apiTeam(900530, "Nowhere Brand Pennants", "Pennants", 11)],
+    });
+    // The clubs list's own check reads the cap first; every read after that (the
+    // new-club tally) sees a cap of 0, so the first chunk's created id passes it.
+    let reads = 0;
+    Object.defineProperty(CARRY_CAPS, "teams", {
+      configurable: true,
+      enumerable: true,
+      get: () => (++reads === 1 ? 100 : 0),
+    });
+    try {
+      await night(t, { override: true });
+    } finally {
+      Object.defineProperty(CARRY_CAPS, "teams", {
+        configurable: true,
+        enumerable: true,
+        writable: true,
+        value: realCaps.teams,
+      });
+    }
+    await failedClosed(t, /more than 0 new clubs/);
+    expect(await players(t)).toEqual([]);
+  });
+
   test("the plan's stop says nothing was written; an apply's stop only says it stopped (G3)", () => {
     const carryOf = (phase: Carry["phase"]): Carry => ({
       phase,
@@ -1747,6 +1781,33 @@ describe("the per-person rehab read starts at the earliest season start (B)", ()
     for (const url of api.personUrls) expect(url.searchParams.get("startDate")).toBe("2026-03-25");
     // The 03-26 rehab is inside that read, so he is a rehabber and gets no stint.
     expect((await get(t, id))?.teamYears).toBeUndefined();
+  });
+});
+
+describe("no season start is known (fail closed)", () => {
+  test("night 2: an RA person stays skipped when the season cannot be read; a person on the active roster is unaffected", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await seedCursors(t, Date.now() - 3_600_000, ["teams", "rosters"]);
+    const ra = await seedPlayer(t, w.sportId, "Ottoline Fairweather", { mlbamId: 900930 });
+    const active = await seedPlayer(t, w.sportId, "Peregrine Ashdown", { mlbamId: 900931 });
+    const api = installMlb({
+      seasonsWithoutStart: true,
+      rosters: {
+        900511: roster(
+          { id: 900930, name: "Ottoline Fairweather", code: "RA" },
+          { id: 900931, name: "Peregrine Ashdown", code: "A" },
+        ),
+      },
+      txns: [],
+      personTxns: () => [],
+    });
+    await night(t);
+    // No person read was possible, and the RA person got no stint.
+    expect(api.personUrls).toEqual([]);
+    expect((await get(t, ra))?.teamYears).toBeUndefined();
+    expect((await state(t)).rosters.lastRun?.detail?.counts.rehabSkipped).toBeGreaterThanOrEqual(1);
+    expect(stintsAt(await get(t, active), w.sparks)).toEqual([{ fromYear: S, toYear: S }]);
   });
 });
 

@@ -454,7 +454,16 @@ async function teamsStep(
       ctx.runMutation(internal.mlbSyncWrites.applyTeams, { plan, teams: part }),
     );
     if (plan && out.createdIds) {
-      (carry.plannedTeams ??= []).push(...out.createdIds);
+      const planned = carry.plannedTeams ?? [];
+      if (planned.length + out.createdIds.length > CARRY_CAPS.teams) {
+        haltPlan(
+          carry,
+          `The night's plan lists more than ${CARRY_CAPS.teams} new clubs, more than one step can carry.`,
+        );
+        return out;
+      }
+      carry.plannedTeams = planned;
+      planned.push(...out.createdIds);
     }
     return out;
   };
@@ -652,6 +661,12 @@ async function rostersStep(
             : hasCursor && !rehab.get(p.personId),
         )
         .map((p) => p.personId);
+      if (toCheck.length > 0 && !readStart) {
+        // No season start is known, so the season cannot be read: an RA person
+        // stays skipped (fail closed) rather than getting a stint unchecked.
+        for (const personId of toCheck)
+          if (isRa.get(personId)) rehab.set(personId, true);
+      }
       if (toCheck.length > 0 && readStart) {
         // A new club (a plan before its creation) has no stints: all are new.
         const need =
