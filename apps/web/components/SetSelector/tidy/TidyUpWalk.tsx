@@ -179,6 +179,10 @@ export function mustFixLine(fix: number): string {
  * before it shows it anyway. Nothing waits forever.
  */
 export const PICK_WAIT_MS = 5000;
+/** The wait for the next card is announced once it has lasted this long. */
+export const PICK_WAIT_ANNOUNCE_MS = 1000;
+/** The status line while Save & next waits on the next card (screen readers; not an answer). */
+export const TIDY_NEXT_CARD_WAIT_LINE = "Checking the next card…";
 
 /** Nothing skipped, nothing waiting. */
 export const TIDY_ALL_CLEAR = "All tidy. Nothing on this checklist needs you.";
@@ -527,6 +531,18 @@ function WalkDialog({
     const timer = setTimeout(() => setPickExpired(true), PICK_WAIT_MS);
     return () => clearTimeout(timer);
   }, [advancing]);
+
+  // Once the wait for the next card has lasted a second, the status line says so.
+  const [waitAnnouncedFor, setWaitAnnouncedFor] = useState<string | null>(null);
+  useEffect(() => {
+    if (advancing === null) return;
+    const timer = setTimeout(() => setWaitAnnouncedFor(advancing), PICK_WAIT_ANNOUNCE_MS);
+    return () => {
+      clearTimeout(timer);
+      setWaitAnnouncedFor(null);
+    };
+  }, [advancing]);
+  const waitAnnounced = advancing !== null && waitAnnouncedFor === advancing;
 
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -1169,7 +1185,10 @@ function WalkDialog({
             </div>
 
             <div className="grid shrink-0 gap-2 border-t border-rule-strong px-5 py-3.5">
-              <div className="flex flex-wrap items-center justify-end gap-2">
+              <div
+                className="flex flex-wrap items-center justify-end gap-2"
+                aria-busy={advancing !== null || undefined}
+              >
                 <NeonButton
                   type="button"
                   variant="secondary"
@@ -1267,9 +1286,13 @@ function WalkDialog({
               <p
                 id={statusId}
                 role="status"
-                className="min-h-4 text-right text-xs text-neon-pink-text"
+                className={`min-h-4 text-right text-xs ${waitAnnounced ? "text-ink-3" : "text-neon-pink-text"}`}
               >
-                {!isDone && pinkCount > 0 ? mustFixLine(pinkCount) : ""}
+                {waitAnnounced
+                  ? TIDY_NEXT_CARD_WAIT_LINE
+                  : !isDone && pinkCount > 0
+                    ? mustFixLine(pinkCount)
+                    : ""}
               </p>
               {/* Always mounted: what the last answer saved, for a screen reader. Kept
                   apart from the alert below. */}

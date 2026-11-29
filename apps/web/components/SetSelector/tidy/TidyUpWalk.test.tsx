@@ -203,7 +203,7 @@ vi.mock("./tiles/TitleTile", async () => {
   };
 });
 
-import TidyUpWalk, { checkStillToCheckLabel, mustFixLine, PICK_WAIT_MS, reviewButtonLabel, reviewSkippedLabel } from "./TidyUpWalk";
+import TidyUpWalk, { checkStillToCheckLabel, mustFixLine, PICK_WAIT_ANNOUNCE_MS, PICK_WAIT_MS, reviewButtonLabel, reviewSkippedLabel, TIDY_NEXT_CARD_WAIT_LINE } from "./TidyUpWalk";
 import { useDrillUrlState } from "../useDrillUrlState";
 import { useTidyWalkUrl } from "./useTidyWalkUrl";
 import { useTidyAll } from "../../SetUp/useTidyAll";
@@ -1560,6 +1560,41 @@ describe("NEO-694: the next-card pick never lands on a card that has just been r
       vi.useRealTimers();
     }
     await waitFor(() => expect(url()).toBe("?tidy=b"));
+  });
+
+  it("a wait on the next card is announced after a second, in the existing status line, and the button group is busy until it ends", async () => {
+    mount([blue("a", "1"), pink("b", "2")], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    const saveButton = () => button("Save & next (Enter)");
+    expect(saveButton().parentElement!.getAttribute("aria-busy")).toBeNull();
+    fireEvent.click(button("Apply to card b"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      save();
+      await act(async () => {});
+      expect(url()).toBe("?tidy=a");
+      // Busy at once; the line says nothing until the wait has lasted a second.
+      expect(saveButton().parentElement!.getAttribute("aria-busy")).toBe("true");
+      await act(async () => {
+        vi.advanceTimersByTime(PICK_WAIT_ANNOUNCE_MS - 1);
+      });
+      expect(screen.queryByText(TIDY_NEXT_CARD_WAIT_LINE)).toBeNull();
+      await act(async () => {
+        vi.advanceTimersByTime(1);
+      });
+      expect(screen.getByText(TIDY_NEXT_CARD_WAIT_LINE).getAttribute("role")).toBe("status");
+      // Not the must-fix line: Save is not described by it.
+      expect(saveButton().getAttribute("aria-describedby")).toBeNull();
+      await act(async () => {
+        vi.advanceTimersByTime(PICK_WAIT_MS);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(screen.queryByText(TIDY_NEXT_CARD_WAIT_LINE)).toBeNull();
+    expect(button("Save & next (Enter)").parentElement!.getAttribute("aria-busy")).toBeNull();
   });
 
   it("a card whose waiting names were last checked before the walk's last write is linked first, then shown or dropped", async () => {

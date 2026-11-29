@@ -19,8 +19,8 @@
  *                    (`wikidataPool.enqueueTidyLookups`).
  *   - `retry`        bump the row's generation, queue it again.
  *   - `runNow`       run one row's lookup right now, without waiting for the
- *                    pool. An unavailable Wikidata leaves the row queued and
- *                    the pool item takes over.
+ *                    pool (claimed first: once a minute per row). An unavailable
+ *                    Wikidata settles the row `error` at once.
  *   - `nameLookup`   the walk's subscription: the card's live same-name players,
  *                    the hold rule, then the row. Same shape as
  *                    `adapters/wikidata.lookupTidyName` plus `pending`.
@@ -28,7 +28,8 @@
  *   - `reap`         internal: delete expired rows, rescheduling itself only
  *                    while rows remain. No cron.
  *
- * TTL: a row lives 2 hours after the last touch (`enqueue` or `retry`).
+ * TTL: a row lives 2 hours after the last touch (`enqueue`, `retry` or `runNow`).
+ * One reap chain runs per leaf: `enqueue` starts it only when the leaf had no rows.
  *
  * The lookup body is `adapters/wikidata.runTidyLookupImpl` (a "use node" file,
  * so this V8 module reaches it through `ctx.runAction`). The pool's completion
@@ -112,6 +113,12 @@ export const enqueue = mutation({
     if (!(await ctx.db.get(args.leafId))) {
       throw new ConvexError("That set is gone. Refresh and try again.");
     }
+    // The leaf's reap chain runs while it has rows: start one only when it had none.
+    const leafHadRows =
+      (await ctx.db
+        .query("tidyLookups")
+        .withIndex("by_leaf_expires", (q) => q.eq("leafId", args.leafId))
+        .first()) !== null;
     const sportsChecked = new Set<string>();
     const expiresAt = Date.now() + TIDY_LOOKUP_TTL_MS;
     const ids: Array<Id<"tidyLookups">> = [];
@@ -155,9 +162,11 @@ export const enqueue = mutation({
 
     if (fresh.length > 0) {
       await ctx.scheduler.runAfter(0, internal.wikidataPool.enqueueTidyLookups, { items: fresh });
-      await ctx.scheduler.runAfter(TIDY_LOOKUP_TTL_MS, internal.tidyLookups.reap, {
-        leafId: args.leafId,
-      });
+      if (!leafHadRows) {
+        await ctx.scheduler.runAfter(TIDY_LOOKUP_TTL_MS, internal.tidyLookups.reap, {
+          leafId: args.leafId,
+        });
+      }
     }
     return ids;
   },
@@ -175,6 +184,7 @@ export const retry = mutation({
       gen,
       status: "queued",
       expiresAt: Date.now() + TIDY_LOOKUP_TTL_MS,
+      runNowAt: undefined,
     });
     await ctx.scheduler.runAfter(0, internal.wikidataPool.enqueueTidyLookups, {
       items: [{ rowId: row._id, gen }],
@@ -211,21 +221,43 @@ export const getForLookup = internalQuery({
   },
 });
 
+/** A `runNow` claim holds this long: another `runNow` on the row within it is refused. */
+export const TIDY_RUN_NOW_CLAIM_MS = 60 * 1000;
+
+/**
+ * `runNow`'s claim on a row, taken before any lookup: only a `queued` row with
+ * no claim under a minute old is claimed. It stamps `runNowAt` and refreshes the
+ * row's expiry; `null` means "do not run".
+ */
+export const claimRunNow = internalMutation({
+  args: { rowId: v.id("tidyLookups") },
+  returns: v.union(v.null(), v.object({ gen: v.number() })),
+  handler: async (ctx, args) => {
+    const row = await ctx.db.get(args.rowId);
+    if (!row || row.status !== "queued") return null;
+    const now = Date.now();
+    if (row.runNowAt !== undefined && now - row.runNowAt < TIDY_RUN_NOW_CLAIM_MS) return null;
+    await ctx.db.patch(row._id, { runNowAt: now, expiresAt: now + TIDY_LOOKUP_TTL_MS });
+    return { gen: row.gen };
+  },
+});
+
 /**
  * One lookup, right now. The same body the pool runs, minus the throw: an
- * unavailable Wikidata leaves the row `queued`, and the pool item (or a later
- * `runNow`) takes over. A row that is gone or already settled is a no-op.
+ * unavailable Wikidata settles the row `error` at once (one try; the walk offers
+ * Try again). A row that is gone, already settled, or claimed by a `runNow` in
+ * the last minute is a no-op.
  */
 export const runNow = action({
   args: { rowId: v.id("tidyLookups") },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
     await requireAdmin(ctx);
-    const row = await ctx.runQuery(internal.tidyLookups.getForLookup, { id: args.rowId });
-    if (!row) return null;
+    const claim = await ctx.runMutation(internal.tidyLookups.claimRunNow, { rowId: args.rowId });
+    if (!claim) return null;
     await ctx.runAction(internal.adapters.wikidata.runTidyLookupNow, {
       rowId: args.rowId,
-      gen: row.gen,
+      gen: claim.gen,
     });
     return null;
   },
@@ -288,6 +320,8 @@ export async function backstopTidyLookupImpl(
 export type NameLookupAnswer = {
   status: "pending" | "ready" | "error";
   enrichment?: Enrichment;
+  /** `pending` with no row at all (expired or reaped): the walk queues the name again. */
+  missing?: true;
 };
 
 /**
@@ -328,6 +362,7 @@ export const nameLookup = query({
   returns: v.object({
     status: v.union(v.literal("pending"), v.literal("ready"), v.literal("error")),
     enrichment: v.optional(tidyNameEnrichmentValidator),
+    missing: v.optional(v.literal(true)),
   }),
   handler: async (ctx, args): Promise<NameLookupAnswer> => {
     await requireAdmin(ctx);
@@ -360,7 +395,8 @@ export const nameLookup = query({
       }
     }
 
-    if (!row || row.status === "queued") return { status: "pending" as const };
+    if (!row) return { status: "pending" as const, missing: true as const };
+    if (row.status === "queued") return { status: "pending" as const };
     const incoming: Enrichment | undefined =
       row.status === "ready" ? row.enrichment : undefined;
     const enrichment = mergeLookupEnrichment({

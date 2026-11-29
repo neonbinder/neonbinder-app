@@ -5935,6 +5935,8 @@ export default defineSchema({
     gen: v.number(),
     enrichment: v.optional(tidyLookupEnrichmentValidator),
     expiresAt: v.number(),
+    /** When `runNow` last claimed the row; a claim under a minute old refuses another. A retry clears it. */
+    runNowAt: v.optional(v.number()),
   })
     .index("by_leaf_key", ["leafId", "kind", "nameKey", "sportId"])
     .index("by_leaf_expires", ["leafId", "expiresAt"]),

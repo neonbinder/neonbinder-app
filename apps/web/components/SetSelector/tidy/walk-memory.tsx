@@ -69,6 +69,8 @@ const ENQUEUE_CHUNK = 2000;
 export type NameLookup = {
   status: "pending" | "ready" | "error";
   enrichment?: NonNullable<LookupResult["enrichment"]>;
+  /** `pending` because there is no row at all (it expired or was reaped), not because it is queued. */
+  missing?: true;
 };
 
 export type LeafFacts = FunctionReturnType<typeof api.selectorOptions.tidyLeafFacts>;
@@ -454,11 +456,19 @@ export class WalkMemory {
    * The open card's row is run at once, rather than waiting its turn in the
    * pool: once per row per sitting, while its lookup reads "pending". A row that
    * cannot be queued or run is left to the pool; the tile offers Try again on an error.
+   *
+   * `missing`: the server has no row for the name (it expired), so the row id
+   * and the "already ran" mark held for it are dropped and the name is queued
+   * again, which makes a fresh row with a fresh expiry.
    */
-  async ensureRun(cardId: string, item: NameItem, io: LookupIo): Promise<void> {
+  async ensureRun(cardId: string, item: NameItem, io: LookupIo, missing = false): Promise<void> {
     const leafId = this.leafFor(cardId);
     if (!leafId) return;
     const key = this.rowKey(leafId, item.kind, item.name, item.sportId);
+    if (missing) {
+      this.rowIds.delete(key);
+      this.ran.delete(key);
+    }
     if (this.ran.has(key)) return;
     this.ran.add(key);
     try {
@@ -1099,17 +1109,40 @@ export function useNameLookup({
         }
       : "skip",
   );
+  // Add anyway re-asks with `full`, and a query with new args reads `undefined`
+  // while it loads: keep the last answer for this question on screen until the
+  // full one lands (what is shown stays shown, as `askFull` did on main).
+  const [shown, setShown] = useState<{ key: string; fingerprint: string; lookup: NameLookup } | null>(null);
+  if (lookup !== undefined && key !== undefined) {
+    const next = JSON.stringify(lookup);
+    if (shown?.key !== key || shown.fingerprint !== next) {
+      setShown({ key, fingerprint: next, lookup });
+    }
+  }
+  const asked = fullFor !== null && fullFor === key;
+  const held: NameLookup | undefined =
+    lookup === undefined && asked && shown?.key === key
+      ? { ...shown.lookup, status: "pending" }
+      : lookup;
   const status = lookup?.status;
+  const missing = lookup?.missing === true;
   useEffect(() => {
     if (!sportId || loading || status !== "pending") return;
-    void memory.ensureRun(cardId, { kind, name, sportId }, io.current);
-  }, [memory, cardId, kind, name, sportId, loading, status]);
+    void memory.ensureRun(cardId, { kind, name, sportId }, io.current, missing);
+  }, [memory, cardId, kind, name, sportId, loading, status, missing]);
   return {
-    lookup,
+    lookup: held,
     retry: () => {
       if (sportId) void memory.retryLookup(cardId, { kind, name, sportId }, io.current);
     },
     askFull: () => {
+      // Main's guard: an answer that is settled and held nothing back (no
+      // same-name choice, no preselect) has nothing to add. No answer yet, or a
+      // pending one, goes out full.
+      const heldBack =
+        (lookup?.enrichment?.existingCandidates?.length ?? 0) > 0 ||
+        lookup?.enrichment?.preselect !== undefined;
+      if (lookup && lookup.status !== "pending" && !heldBack) return;
       if (key && kind === "player") setFullFor(key);
     },
   };

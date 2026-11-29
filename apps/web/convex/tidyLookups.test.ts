@@ -201,6 +201,44 @@ describe("enqueue", () => {
     expect(await scheduled(s, "tidyLookups:reap")).toHaveLength(1);
   });
 
+  test("one reap chain per leaf: more names on a leaf that has rows start no second chain; another leaf starts its own", async () => {
+    const s = await setup();
+    await s.admin.mutation(api.tidyLookups.enqueue, {
+      leafId: s.w.base,
+      items: [item(s, "Luis Castillo")],
+    });
+    await s.admin.mutation(api.tidyLookups.enqueue, {
+      leafId: s.w.base,
+      items: [item(s, "Juan Soto"), item(s, "Padres", "team")],
+    });
+    // New rows were queued and handed to the pool, but the leaf's chain is the first call's.
+    expect(await allRows(s)).toHaveLength(3);
+    expect(await scheduled(s, "enqueueTidyLookups")).toHaveLength(2);
+    expect(await scheduled(s, "tidyLookups:reap")).toHaveLength(1);
+    await s.admin.mutation(api.tidyLookups.enqueue, {
+      leafId: s.w.insert,
+      items: [item(s, "Luis Castillo")],
+    });
+    const reaps = await scheduled(s, "tidyLookups:reap");
+    expect(reaps.map((r) => (r.args[0] as { leafId: string }).leafId).sort()).toEqual(
+      [s.w.base, s.w.insert].sort(),
+    );
+  });
+
+  test("a leaf whose rows are all gone starts a new reap chain", async () => {
+    const s = await setup();
+    await s.admin.mutation(api.tidyLookups.enqueue, {
+      leafId: s.w.base,
+      items: [item(s, "Luis Castillo")],
+    });
+    await s.admin.mutation(api.tidyLookups.forgetLeaf, { leafId: s.w.base });
+    await s.admin.mutation(api.tidyLookups.enqueue, {
+      leafId: s.w.base,
+      items: [item(s, "Luis Castillo")],
+    });
+    expect(await scheduled(s, "tidyLookups:reap")).toHaveLength(2);
+  });
+
   test("the whole list goes to the pool lane in ONE scheduled hand-off (the lane itself chunks by 25)", async () => {
     const s = await setup();
     const items = Array.from({ length: 60 }, (_, i) => item(s, `Name Number${"x".repeat(i)}`));
@@ -251,6 +289,18 @@ describe("retry", () => {
       { items: [{ rowId: id, gen: 0 }] },
       { items: [{ rowId: id, gen: 5 }] },
     ]);
+  });
+
+  test("a retry clears the runNow claim, so its own runNow is not refused", async () => {
+    const s = await setup();
+    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+      leafId: s.w.base,
+      items: [item(s, "Luis Castillo")],
+    });
+    await s.t.run((ctx) => ctx.db.patch(id, { status: "error", runNowAt: Date.now() }));
+    await s.admin.mutation(api.tidyLookups.retry, { rowId: id });
+    expect((await row(s, id))!.runNowAt).toBeUndefined();
+    expect(await s.t.mutation(internal.tidyLookups.claimRunNow, { rowId: id })).toEqual({ gen: 1 });
   });
 
   test("two retries ask under two generations", async () => {
@@ -446,9 +496,9 @@ describe("nameLookup", () => {
       ...extra,
     });
 
-  test("is pending with no row, and pending while the row is queued", async () => {
+  test("with no row it is pending AND missing; with a queued row it is pending only", async () => {
     const s = await setup();
-    expect(await ask(s)).toEqual({ status: "pending" });
+    expect(await ask(s)).toEqual({ status: "pending", missing: true });
     await s.admin.mutation(api.tidyLookups.enqueue, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
@@ -527,7 +577,7 @@ describe("nameLookup", () => {
       enrichment: { preselect: { ...preselect, name: "Luis Castillo" } },
     });
     // full: true waits for the row.
-    expect(await ask(lone, { preselect, full: true })).toEqual({ status: "pending" });
+    expect(await ask(lone, { preselect, full: true })).toEqual({ status: "pending", missing: true });
   });
 
   test("a team name has no hold rule: pending until its row is ready", async () => {
@@ -563,7 +613,18 @@ describe("nameLookup", () => {
       items: [item(s, "Luis Castillo")],
     });
     await s.t.mutation(internal.tidyLookups.applyResult, { rowId: id, gen: 0, status: "ready" });
+    expect(await ask(s)).toEqual({ status: "pending", missing: true });
+  });
+
+  test("a row that expired and was reaped reads missing again (the walk queues it afresh)", async () => {
+    const s = await setup();
+    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+      leafId: s.w.base,
+      items: [item(s, "Luis Castillo")],
+    });
     expect(await ask(s)).toEqual({ status: "pending" });
+    await s.t.run((ctx) => ctx.db.delete(id));
+    expect(await ask(s)).toEqual({ status: "pending", missing: true });
   });
 
   test("a card that is gone is refused by name", async () => {

@@ -167,6 +167,7 @@ import type * as lib_pairing_types from "../lib/pairing/types.js";
 import type * as lib_parallelBuildRefusals from "../lib/parallelBuildRefusals.js";
 import type * as lib_parallelCardLink from "../lib/parallelCardLink.js";
 import type * as lib_parentClubs from "../lib/parentClubs.js";
+import type * as lib_pendingLinkedNames from "../lib/pendingLinkedNames.js";
 import type * as lib_photoEdit from "../lib/photoEdit.js";
 import type * as lib_pickLines from "../lib/pickLines.js";
 import type * as lib_placeTeam from "../lib/placeTeam.js";
@@ -449,6 +450,7 @@ declare const fullApi: ApiFromModules<{
   "lib/parallelBuildRefusals": typeof lib_parallelBuildRefusals;
   "lib/parallelCardLink": typeof lib_parallelCardLink;
   "lib/parentClubs": typeof lib_parentClubs;
+  "lib/pendingLinkedNames": typeof lib_pendingLinkedNames;
   "lib/photoEdit": typeof lib_photoEdit;
   "lib/pickLines": typeof lib_pickLines;
   "lib/placeTeam": typeof lib_placeTeam;

@@ -13,7 +13,8 @@
  *     or on a newer generation;
  *   - a failed WRITE is a non-retryable throw (a stub ctx: convex-test never
  *     loses an optimistic-concurrency race), and the backstop then settles it;
- *   - `runNow` runs the same body without the throw and leaves the row `queued`.
+ *   - `runNow` claims the row first (once a minute, `queued` rows only), then runs
+ *     the same body without the throw: an unavailable Wikidata is `error` at once.
  */
 
 import { convexTest } from "convex-test";
@@ -382,6 +383,29 @@ describe("a failed write", () => {
     ]);
   });
 
+  test("a lookup that throws is logged by error name and scrubbed message, never the raw error or a URL", async () => {
+    const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { ctx, writes } = stubCtx(false);
+    const failing = {
+      ...ctx,
+      runQuery: async (ref: FunctionReference<"query">, args: unknown) => {
+        if (getFunctionName(ref) === getFunctionName(internal.selectorOptions.getSportEnrichmentContext)) {
+          throw new TypeError("fetch failed for https://query.wikidata.org/sparql?query=SECRET_Q&format=json");
+        }
+        return (ctx as unknown as { runQuery: (r: unknown, a: unknown) => unknown }).runQuery(ref, args);
+      },
+    } as unknown as TidyLookupCtx;
+    await runTidyLookupImpl(failing, { rowId: ROW_ID, gen: 2 });
+    expect(writes).toEqual([{ rowId: ROW_ID, gen: 2, status: "error" }]);
+    const logged = errorSpy.mock.calls.map((c) => c.map(String).join(" ")).join("\n");
+    expect(logged).toContain("TypeError");
+    expect(logged).toContain("tidy_lookup_failed");
+    expect(logged).not.toContain("query.wikidata.org");
+    expect(logged).not.toContain("SECRET_Q");
+    // A string, not an error object: nothing with a stack or a cause reaches the log.
+    expect(errorSpy.mock.calls.every((c) => c.every((a) => typeof a === "string"))).toBe(true);
+  });
+
   test("an unavailable Wikidata throws WikidataUnavailableError before any write", async () => {
     stubSlowFailure(503);
     const { ctx, writes } = stubCtx(false);
@@ -404,16 +428,64 @@ describe("runNow", () => {
     expect(row.enrichment).toMatchObject({ wikidataId: MATCHED_QID });
   });
 
-  test("leaves the row `queued` when Wikidata is unavailable, and does not throw", async () => {
+  test("writes `error` at once when Wikidata is unavailable (one try, main's behaviour), and does not throw", async () => {
     stubSlowFailure(503);
     const s = await seedRow("player");
     await expect(
       s.t.withIdentity(ADMIN).action(api.tidyLookups.runNow, { rowId: s.rowId }),
     ).resolves.toBeNull();
     const row = (await getRow(s))!;
-    expect(row.status).toBe("queued");
+    expect(row.status).toBe("error");
     expect(row.gen).toBe(2);
     expect(row.enrichment).toBeUndefined();
+    // The pool item then finds the row settled and does nothing.
+    stubPlayerFetch(MATCHED_QID);
+    expect(await attempt(s)).toBe("resolved");
+    expect((await getRow(s))!.status).toBe("error");
+  });
+
+  test("a team's ESPN half is still written `ready` when Wikidata is unavailable", async () => {
+    stubTeamFetch(jsonResponse(ESPN_NATIONALS), "timeout");
+    const s = await seedRow("team");
+    await s.t.withIdentity(ADMIN).action(api.tidyLookups.runNow, { rowId: s.rowId });
+    const row = (await getRow(s))!;
+    expect(row.status).toBe("ready");
+    expect(row.enrichment).toBeDefined();
+  });
+
+  test("claims the row: a second runNow inside a minute does no lookup, a later one may", async () => {
+    const fetchSpy = vi.fn(async () => jsonResponse({ results: { bindings: [] } }));
+    vi.stubGlobal("fetch", fetchSpy as unknown as typeof fetch);
+    const s = await seedRow("player");
+    const run = () => s.t.withIdentity(ADMIN).action(api.tidyLookups.runNow, { rowId: s.rowId });
+    // Take the claim by hand, so the row stays `queued` under a fresh stamp.
+    const claim = await s.t.mutation(internal.tidyLookups.claimRunNow, { rowId: s.rowId });
+    expect(claim).toEqual({ gen: 2 });
+    const stamped = (await getRow(s))!;
+    expect(stamped.runNowAt).toBeDefined();
+    await run();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect((await getRow(s))!.status).toBe("queued");
+    vi.setSystemTime(Date.now() + 60_001);
+    await run();
+    expect(fetchSpy).toHaveBeenCalled();
+    expect((await getRow(s))!.status).toBe("ready");
+  });
+
+  test("refuses a row that is not `queued`, without a lookup", async () => {
+    const fetchSpy = vi.fn();
+    vi.stubGlobal("fetch", fetchSpy);
+    const s = await seedRow("player", { row: { status: "ready" } });
+    await s.t.withIdentity(ADMIN).action(api.tidyLookups.runNow, { rowId: s.rowId });
+    expect(await s.t.mutation(internal.tidyLookups.claimRunNow, { rowId: s.rowId })).toBeNull();
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect((await getRow(s))!.runNowAt).toBeUndefined();
+  });
+
+  test("a claim refreshes the row's expiry", async () => {
+    const s = await seedRow("player", { row: { expiresAt: Date.now() + 1000 } });
+    await s.t.mutation(internal.tidyLookups.claimRunNow, { rowId: s.rowId });
+    expect((await getRow(s))!.expiresAt).toBeGreaterThan(Date.now() + 60 * 60 * 1000);
   });
 
   test("a row that is gone is a no-op", async () => {

@@ -32,7 +32,10 @@ vi.mock("convex/react", () => ({
   useMutation: (ref: unknown) => (mutations[String(ref)] ??= vi.fn(() => Promise.resolve(null))),
   useQuery: (ref: unknown, args: unknown) => {
     queryArgs.push({ ref: String(ref), args });
-    return args === "skip" ? undefined : queries[String(ref)];
+    if (args === "skip") return undefined;
+    const answer = queries[String(ref)];
+    // A function answers per args (a query whose new args are still loading reads undefined).
+    return typeof answer === "function" ? (answer as (a: unknown) => unknown)(args) : answer;
   },
   useConvex: () => ({ query: convexQuery }),
 }));
@@ -152,6 +155,22 @@ describe("WalkMemory lookup rows (NEO-694)", () => {
     // The row was run by the retry: the open card's own pass does not run it again.
     await m.ensureRun("c1", ITEM, calls);
     expect(calls.runNow).toHaveBeenCalledTimes(1);
+  });
+
+  it("a missing row (expired on the server) drops the cached id and the ran mark and queues the name again", async () => {
+    const m = new WalkMemory();
+    m.setLeaf("leaf-1" as never);
+    m.noteRowIds("leaf-1" as never, [ITEM], ["row-old" as never]);
+    const calls = io();
+    await m.ensureRun("c1", ITEM, calls);
+    expect(calls.runNow).toHaveBeenLastCalledWith({ rowId: "row-old" });
+    await m.ensureRun("c1", ITEM, calls, true);
+    expect(calls.enqueue).toHaveBeenCalledTimes(1);
+    expect(calls.runNow).toHaveBeenLastCalledWith({ rowId: "row-0" });
+    expect(calls.runNow).toHaveBeenCalledTimes(2);
+    // Back to once per row.
+    await m.ensureRun("c1", ITEM, calls);
+    expect(calls.runNow).toHaveBeenCalledTimes(2);
   });
 
   it("forgetting the rows (the walk closed) makes a later need queue them afresh", async () => {
@@ -747,16 +766,23 @@ describe("hooks", () => {
     expect(actions["tidyLookups.runNow"]).toHaveBeenLastCalledWith({ rowId: "row-2" });
   });
 
-  it("useNameLookup's retry is retry plus runNow, and Add anyway is the full flag on the query for this sport only", async () => {
-    const m = new WalkMemory();
-    m.setLeaf("leaf-1" as never);
-    m.noteRowIds("leaf-1" as never, [ITEM], ["row-7" as never]);
-    queries["tidyLookups.nameLookup"] = { status: "error" };
-    const { result, rerender } = renderHook(
+  const CANDIDATES = {
+    status: "ready",
+    enrichment: { existingCandidates: [{ playerId: "p1" }, { playerId: "p2" }] },
+  };
+  const mountLookup = (m: WalkMemory) =>
+    renderHook(
       ({ sportId }: { sportId: string }) =>
         useNameLookup({ memory: m, cardId: "c1" as never, kind: "player", name: "Jackson Merrill", sportId: sportId as never }),
       { initialProps: { sportId: "sport-1" } },
     );
+
+  it("useNameLookup's retry is retry plus runNow, and Add anyway is the full flag on the query for this sport only", async () => {
+    const m = new WalkMemory();
+    m.setLeaf("leaf-1" as never);
+    m.noteRowIds("leaf-1" as never, [ITEM], ["row-7" as never]);
+    queries["tidyLookups.nameLookup"] = CANDIDATES;
+    const { result, rerender } = mountLookup(m);
     await act(async () => result.current.retry());
     expect(mutations["tidyLookups.retry"]).toHaveBeenCalledWith({ rowId: "row-7" });
     expect(actions["tidyLookups.runNow"]).toHaveBeenCalledWith({ rowId: "row-7" });
@@ -764,6 +790,80 @@ describe("hooks", () => {
     expect(queryArgs.at(-1)?.args).toMatchObject({ full: true });
     rerender({ sportId: "sport-2" });
     expect(queryArgs.at(-1)?.args).not.toHaveProperty("full");
+  });
+
+  it("Add anyway does nothing for a settled answer that held nothing back, and goes out full for a pending one, no answer yet, or a held-back one", async () => {
+    const m = new WalkMemory();
+    m.setLeaf("leaf-1" as never);
+    const noFull = () => queryArgs.every((q) => !(q.args as object)?.hasOwnProperty?.("full"));
+    for (const answer of [
+      { status: "error" },
+      { status: "ready" },
+      { status: "ready", enrichment: { wikidataId: "Q1" } },
+      { status: "ready", enrichment: { existingCandidates: [] } },
+    ]) {
+      queries["tidyLookups.nameLookup"] = answer;
+      queryArgs.length = 0;
+      const { result, unmount } = mountLookup(m);
+      act(() => result.current.askFull());
+      expect(noFull()).toBe(true);
+      unmount();
+    }
+    for (const answer of [
+      { status: "pending" },
+      undefined,
+      { status: "ready", enrichment: { preselect: { playerId: "p1", name: "Jackson Merrill" } } },
+      CANDIDATES,
+    ]) {
+      queries["tidyLookups.nameLookup"] = answer;
+      queryArgs.length = 0;
+      const { result, unmount } = mountLookup(m);
+      act(() => result.current.askFull());
+      expect(queryArgs.at(-1)?.args).toMatchObject({ full: true });
+      unmount();
+    }
+  });
+
+  it("while the full query loads the last answer stays on screen as pending, then the full answer replaces it", async () => {
+    const m = new WalkMemory();
+    m.setLeaf("leaf-1" as never);
+    let fullAnswer: unknown = undefined;
+    queries["tidyLookups.nameLookup"] = (args: { full?: true }) => (args.full ? fullAnswer : CANDIDATES);
+    const { result, rerender } = mountLookup(m);
+    expect(result.current.lookup).toEqual(CANDIDATES);
+    act(() => result.current.askFull());
+    expect(result.current.lookup).toEqual({ ...CANDIDATES, status: "pending" });
+    fullAnswer = { status: "ready", enrichment: { wikidataId: "Q9" } };
+    rerender({ sportId: "sport-1" });
+    expect(result.current.lookup).toEqual(fullAnswer);
+  });
+
+  it("a name the server has no row for (it expired) drops its cached row and ran mark and is queued afresh", async () => {
+    const m = new WalkMemory();
+    m.setLeaf("leaf-1" as never);
+    m.noteRowIds("leaf-1" as never, [ITEM], ["row-old" as never]);
+    mutations["tidyLookups.enqueue"] = vi.fn(async () => ["row-new"]);
+    queries["tidyLookups.nameLookup"] = { status: "pending" };
+    const { rerender } = mountLookup(m);
+    await flush();
+    expect(actions["tidyLookups.runNow"]).toHaveBeenLastCalledWith({ rowId: "row-old" });
+    expect(mutations["tidyLookups.enqueue"]).not.toHaveBeenCalled();
+    // The row is reaped: the query now says it is missing.
+    queries["tidyLookups.nameLookup"] = { status: "pending", missing: true };
+    rerender({ sportId: "sport-1" });
+    await flush();
+    expect(mutations["tidyLookups.enqueue"]).toHaveBeenCalledTimes(1);
+    expect(mutations["tidyLookups.enqueue"]).toHaveBeenCalledWith({
+      leafId: "leaf-1",
+      items: [{ kind: "player", name: "Jackson Merrill", sportId: "sport-1" }],
+    });
+    expect(actions["tidyLookups.runNow"]).toHaveBeenLastCalledWith({ rowId: "row-new" });
+    // The new row reads queued: nothing is asked a third time.
+    queries["tidyLookups.nameLookup"] = { status: "pending" };
+    rerender({ sportId: "sport-1" });
+    await flush();
+    expect(mutations["tidyLookups.enqueue"]).toHaveBeenCalledTimes(1);
+    expect(actions["tidyLookups.runNow"]).toHaveBeenCalledTimes(2);
   });
 
   it("useLeafFacts asks tidyLeafFacts once for the leaf", async () => {

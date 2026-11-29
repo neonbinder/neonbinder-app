@@ -13,6 +13,7 @@ import {
 // A lookup that could not reach Wikidata is retried by the pool; a failed
 // write settles at once (the completion backstop).
 import { NonRetryableError } from "@convex-dev/workpool";
+import { scrubLogText } from "../lib/marketplaceFetchFailure";
 import { ConvexError, v, type Infer } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import { requireAdmin } from "../auth";
@@ -2270,8 +2271,8 @@ export type TidyLookupOptions = {
   occRetry?: OccRetryOptions;
   /**
    * The pool's work item throws when Wikidata is unavailable so the pool retries
-   * (the default). `runNow` passes `false`: an unavailable Wikidata leaves the
-   * row `queued` for the pool item.
+   * (the default). `runNow` passes `false`: an unavailable Wikidata writes the
+   * row `error` at once (one try; the walk offers Try again).
    */
   throwOnUnavailable?: boolean;
 };
@@ -2334,7 +2335,15 @@ export async function runTidyLookupImpl(
       );
     }
   } catch (error) {
-    console.error(`[tidy-lookup] lookup for ${args.rowId} failed:`, error);
+    console.error(
+      JSON.stringify({
+        msg: "tidy_lookup_failed",
+        rowId: args.rowId,
+        kind: row.kind,
+        errorName: error instanceof Error ? error.name : "unknown",
+        errorMessage: scrubLogText(error instanceof Error ? error.message : String(error)),
+      }),
+    );
     payload = { status: "error" };
   }
 
@@ -2344,8 +2353,10 @@ export async function runTidyLookupImpl(
     trace.unavailable && row.kind === "team" && payload.status === "ready";
   if (trace.unavailable && !writePartialThenRetry) {
     if (throwOnUnavailable) throwIfUnavailable(row.kind, args.rowId, trace);
+    // `runNow` is one try (main's on-demand lookup): an unavailable Wikidata is an
+    // `error` at once, and the pool item then finds the row no longer `queued`.
     logUnavailable(row.kind, args.rowId, trace);
-    return null;
+    payload = { status: "error" };
   }
 
   try {
