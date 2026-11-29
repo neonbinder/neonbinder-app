@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { useAction } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
@@ -40,6 +41,12 @@ export default function NameApplyToAll({
 }) {
   const applyNameToAll = useAction(api.tidyNames.applyNameToAll);
   const memory = useWalkMemory();
+  // The live list's count of team names still waiting: how the walk's memory
+  // sees a settle's result reach the client (`WalkMemory.endSettle`).
+  const teamNamesWaiting = leafCards.reduce((sum, c) => sum + (c.pendingTeamNames?.length ?? 0), 0);
+  useEffect(() => {
+    memory.noteTeamNamesWaiting(teamNamesWaiting);
+  }, [memory, teamNamesWaiting]);
   const waiting = cardsWaitingOn(leafCards, kind, printed).filter((c) => c._id !== cardId);
   if (kind === "team" && memory.isSettling()) return null;
   return (

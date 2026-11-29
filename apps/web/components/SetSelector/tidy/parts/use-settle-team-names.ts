@@ -10,7 +10,10 @@ import { useWalkMemory } from "../walk-memory";
  * the walk as the new answer links them. Fire and forget: a refusal or a network
  * blip leaves the cards as they were, and the walk still asks. While it runs the
  * walk's memory says so (`isSettling`), so the Team tile offers no "Apply to
- * all" for cards the settle is already linking.
+ * all" for cards the settle is already linking. The hold outlasts the action
+ * until the card list shows what it linked, or a short grace period passes
+ * (`endSettle`): Convex does not promise the list updates before the action's
+ * promise resolves.
  */
 export function useSettleTeamNames(leafId: Id<"selectorOptions">): () => void {
   const settle = useAction(api.tidySettleTeamNames.settleTeamNames);
@@ -18,8 +21,9 @@ export function useSettleTeamNames(leafId: Id<"selectorOptions">): () => void {
   return useCallback(() => {
     memory.beginSettle();
     void Promise.resolve(settle({ leafId }))
-      .catch(() => undefined)
-      .finally(() => memory.endSettle());
+      .then((out) => out.linked)
+      .catch(() => 0)
+      .then((linked) => memory.endSettle(linked));
   }, [settle, leafId, memory]);
 }
 

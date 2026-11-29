@@ -86,6 +86,14 @@ export function lookupKeyOf(
   return `${cardId}|${nameKeyOf(kind, name)}|${sportId}`;
 }
 
+/**
+ * NEO-681: how long a settle that linked something keeps the Team "Apply to all"
+ * held after its action resolves, if the card list never shows the result.
+ */
+export const SETTLE_GRACE_MS = 1500;
+
+type SettleHold = { baseline: number | undefined; timer: ReturnType<typeof setTimeout> | undefined };
+
 export class WalkMemory {
   private lookups = new Map<string, NameLookup>();
   /** The newest request per lookup key: an older answer never overwrites a newer ask. */
@@ -113,6 +121,10 @@ export class WalkMemory {
    * all": the settle is linking those cards, and the card list has not caught up.
    */
   private settling = 0;
+  /** Settles that resolved having linked something, held until the card list shows it. */
+  private holds = new Set<SettleHold>();
+  /** The last count the card list reported; undefined until something reports it. */
+  private teamNamesWaiting: number | undefined;
   private picks = new Map<string, KeptPick>();
   /** `cardId|playerId` for each player made on an open card (NEO-657's prefilled stint). */
   private madePlayers = new Set<string>();
@@ -143,8 +155,42 @@ export class WalkMemory {
     this.settling += 1;
     this.bump();
   }
-  /** Called when the settle ends, whatever the outcome. */
-  endSettle(): void {
+  /**
+   * Called when the settle action resolves. Convex does not promise the query
+   * updates its mutations caused reach the client before the action's promise
+   * resolves, so a settle that linked something keeps its hold until the walk's
+   * card list shows it (`noteTeamNamesWaiting` sees fewer waiting team names than
+   * when the action resolved) or `SETTLE_GRACE_MS` passes. A settle that linked
+   * nothing, or failed, releases at once.
+   */
+  endSettle(linked = 0): void {
+    if (this.settling === 0) return;
+    if (linked <= 0) {
+      this.releaseSettle();
+      return;
+    }
+    const hold: SettleHold = { baseline: this.teamNamesWaiting, timer: undefined };
+    hold.timer = setTimeout(() => this.dropHold(hold), SETTLE_GRACE_MS);
+    this.holds.add(hold);
+  }
+  /**
+   * The live card list's count of team names still waiting (`pendingTeamNames`,
+   * summed over the leaf), reported by whatever shows the list. A drop below what
+   * it was when a settle resolved is that settle reaching the client.
+   */
+  noteTeamNamesWaiting(count: number): void {
+    this.teamNamesWaiting = count;
+    for (const hold of [...this.holds]) {
+      if (hold.baseline === undefined) hold.baseline = count;
+      else if (count < hold.baseline) this.dropHold(hold);
+    }
+  }
+  private dropHold(hold: SettleHold): void {
+    if (!this.holds.delete(hold)) return;
+    clearTimeout(hold.timer);
+    this.releaseSettle();
+  }
+  private releaseSettle(): void {
     if (this.settling === 0) return;
     this.settling -= 1;
     this.bump();

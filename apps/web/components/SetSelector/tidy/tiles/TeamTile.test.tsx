@@ -5,7 +5,7 @@
  * "No team on this card"); the purple fill note; and the guarded "Apply to all".
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../../convex/_generated/api", () => ({
   api: new Proxy(
@@ -89,7 +89,7 @@ vi.mock("../../NewTeamForm", async (importOriginal) => ({
 }));
 
 import { AnsweredProvider } from "../answered";
-import { WalkMemory, WalkMemoryProvider, lookupKeyOf, nameKeyOf } from "../walk-memory";
+import { SETTLE_GRACE_MS, WalkMemory, WalkMemoryProvider, lookupKeyOf, nameKeyOf } from "../walk-memory";
 import { normalizeEntityName } from "@/lib/entities/normalize-name";
 import TeamTile from "./TeamTile";
 import type { TidyAttentionItem } from "../../../../convex/features/cardAttention";
@@ -673,6 +673,52 @@ describe("TeamTile", () => {
       expect(screen.queryByRole("button", APPLY)).toBeNull();
       await act(async () => finish());
       expect(screen.getByRole("button", APPLY)).toBeTruthy();
+    });
+
+    describe("the hold outlasts a settle that linked cards (Convex may deliver the list after the action resolves)", () => {
+      /** The settle's action resolves having linked `names` names; returns the tile and a way to rerender it. */
+      const settleAndResolve = async (names: number) => {
+        vi.useFakeTimers({ shouldAdvanceTime: true });
+        queryResults["teams.nearMatches"] = [];
+        let finish!: (out: { linked: number }) => void;
+        action("tidySettleTeamNames.settleTeamNames").mockImplementation(
+          () => new Promise<{ linked: number }>((resolve) => (finish = resolve)),
+        );
+        const second = waitingCard();
+        const third = card({ _id: "card-3", cardNumber: "USC44", pendingTeamNames: ["Padres"] });
+        const view = renderTile({ leafCards: [card({ pendingTeamNames: ["Padres"] }), second, third] });
+        await click(screen.getByRole("button", { name: "Pick San Diego Padres" }));
+        view.rerender(linked([second, third]));
+        await act(async () => finish({ linked: names }));
+        return { ...view, second, third };
+      };
+
+      afterEach(() => {
+        vi.useRealTimers();
+      });
+
+      it("holds after the action resolves, and hands the button back when the list shows the link", async () => {
+        const { rerender, third } = await settleAndResolve(1);
+        // The action is done; the list has not caught up.
+        expect(screen.queryByRole("button", APPLY)).toBeNull();
+        // The list updates: the second card is linked, the third still waits.
+        rerender(linked([card({ _id: "card-2", teamOnCardIds: ["team-7"] }), third]));
+        expect(screen.getByRole("button", APPLY)).toBeTruthy();
+      });
+
+      it("hands the button back after the grace period when the list never changes", async () => {
+        const { rerender, second, third } = await settleAndResolve(1);
+        rerender(linked([second, third]));
+        await act(async () => vi.advanceTimersByTimeAsync(SETTLE_GRACE_MS - 100));
+        expect(screen.queryByRole("button", APPLY)).toBeNull();
+        await act(async () => vi.advanceTimersByTimeAsync(100));
+        expect(screen.getByRole("button", APPLY)).toBeTruthy();
+      });
+
+      it("a settle that linked nothing hands the button back at once", async () => {
+        await settleAndResolve(0);
+        expect(screen.getByRole("button", APPLY)).toBeTruthy();
+      });
     });
   });
 
