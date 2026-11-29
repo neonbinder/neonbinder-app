@@ -107,6 +107,12 @@ export class WalkMemory {
    * answer can be given a moment before the name links by itself.
    */
   private linkingOnOpen = new Set<string>();
+  /**
+   * NEO-681: settles in flight (`settleTeamNames`, started by a team made or an
+   * alias saved in the walk). While one runs the Team tile offers no "Apply to
+   * all": the settle is linking those cards, and the card list has not caught up.
+   */
+  private settling = 0;
   private picks = new Map<string, KeptPick>();
   /** `cardId|playerId` for each player made on an open card (NEO-657's prefilled stint). */
   private madePlayers = new Set<string>();
@@ -130,6 +136,21 @@ export class WalkMemory {
   private bump() {
     this.version += 1;
     for (const listener of [...this.listeners]) listener();
+  }
+
+  // ── settle in flight ─────────────────────────────────────────────────────
+  beginSettle(): void {
+    this.settling += 1;
+    this.bump();
+  }
+  /** Called when the settle ends, whatever the outcome. */
+  endSettle(): void {
+    if (this.settling === 0) return;
+    this.settling -= 1;
+    this.bump();
+  }
+  isSettling(): boolean {
+    return this.settling > 0;
   }
 
   // ── link on open ─────────────────────────────────────────────────────────

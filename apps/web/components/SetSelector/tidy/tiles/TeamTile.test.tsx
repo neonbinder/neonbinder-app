@@ -611,27 +611,68 @@ describe("TeamTile", () => {
       expect(memory.answersOn(CARD, "team")).toHaveLength(1);
     });
 
-    it("a link made on the open card is offered to the other cards still waiting on the name (Apply to all)", async () => {
+    const APPLY = { name: "Apply to all cards printing “Padres”" } as const;
+    const waitingCard = () => card({ _id: "card-2", cardNumber: "USC43", pendingTeamNames: ["Padres"] });
+    /** The tile after the open card is linked to San Diego, with `others` as the rest of the leaf. */
+    const linked = (others: TidyRow[]) => (
+      <WalkMemoryProvider value={memory}>
+        <AnsweredProvider value={() => {}}>
+          <TeamTile
+            row={card({ teamOnCardIds: ["team-7"] })}
+            context={context({ teams: [{ teamId: "team-7", name: "San Diego Padres", onCard: true, candidate: false }] })}
+            attention={{ level: "none", items: [] } as never}
+            leafId={"leaf-1" as never}
+            sportId={SPORT as never}
+            leafCards={[card({ teamOnCardIds: ["team-7"] }), ...others]}
+            setName="Set"
+          />
+        </AnsweredProvider>
+      </WalkMemoryProvider>
+    );
+
+    it("a link made on the open card without an alias is offered to the other cards still waiting on the name (Apply to all)", async () => {
       queryResults["teams.nearMatches"] = [];
-      const waiting = card({ _id: "card-2", cardNumber: "USC43", pendingTeamNames: ["Padres"] });
+      const waiting = waitingCard();
+      const { rerender } = renderTile({ leafCards: [card({ pendingTeamNames: ["Padres"] }), waiting] });
+      await click(screen.getByRole("checkbox", { name: "Remember “Padres” as a name for this team" }));
+      await click(screen.getByRole("button", { name: "Pick San Diego Padres" }));
+      expect(action("tidySettleTeamNames.settleTeamNames")).not.toHaveBeenCalled();
+      rerender(linked([waiting]));
+      expect(screen.getByRole("button", APPLY)).toBeTruthy();
+    });
+
+    it("a link that saves an alias holds the button while the settle runs, then shows it only if cards still wait", async () => {
+      queryResults["teams.nearMatches"] = [];
+      let finish!: () => void;
+      action("tidySettleTeamNames.settleTeamNames").mockImplementation(
+        () => new Promise<void>((resolve) => (finish = resolve)),
+      );
+      const waiting = waitingCard();
       const { rerender } = renderTile({ leafCards: [card({ pendingTeamNames: ["Padres"] }), waiting] });
       await click(screen.getByRole("button", { name: "Pick San Diego Padres" }));
-      rerender(
-        <WalkMemoryProvider value={memory}>
-          <AnsweredProvider value={() => {}}>
-            <TeamTile
-              row={card({ teamOnCardIds: ["team-7"] })}
-              context={context({ teams: [{ teamId: "team-7", name: "San Diego Padres", onCard: true, candidate: false }] })}
-              attention={{ level: "none", items: [] } as never}
-              leafId={"leaf-1" as never}
-              sportId={SPORT as never}
-              leafCards={[card({ teamOnCardIds: ["team-7"] }), waiting]}
-              setName="Set"
-            />
-          </AnsweredProvider>
-        </WalkMemoryProvider>,
+      expect(action("tidySettleTeamNames.settleTeamNames")).toHaveBeenCalledTimes(1);
+      // The card list has not caught up: the other card still waits, but the settle is linking it.
+      rerender(linked([waiting]));
+      expect(screen.queryByRole("button", APPLY)).toBeNull();
+      // The settle linked the rest: nothing is left to apply.
+      await act(async () => finish());
+      rerender(linked([card({ _id: "card-2", teamOnCardIds: ["team-7"] })]));
+      expect(screen.queryByRole("button", APPLY)).toBeNull();
+    });
+
+    it("a settle that leaves another card waiting hands the button back when it ends", async () => {
+      queryResults["teams.nearMatches"] = [];
+      let finish!: () => void;
+      action("tidySettleTeamNames.settleTeamNames").mockImplementation(
+        () => new Promise<void>((resolve) => (finish = resolve)),
       );
-      expect(screen.getByRole("button", { name: "Apply to all cards printing “Padres”" })).toBeTruthy();
+      const waiting = waitingCard();
+      const { rerender } = renderTile({ leafCards: [card({ pendingTeamNames: ["Padres"] }), waiting] });
+      await click(screen.getByRole("button", { name: "Pick San Diego Padres" }));
+      rerender(linked([waiting]));
+      expect(screen.queryByRole("button", APPLY)).toBeNull();
+      await act(async () => finish());
+      expect(screen.getByRole("button", APPLY)).toBeTruthy();
     });
   });
 

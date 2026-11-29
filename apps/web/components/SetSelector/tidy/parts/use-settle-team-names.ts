@@ -2,18 +2,25 @@ import { useCallback, useEffect, useRef } from "react";
 import { useAction } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import { useWalkMemory } from "../walk-memory";
 
 /**
  * NEO-681 — settle the walk's leaf after the operator makes a team or saves an
  * alias from inside the walk, so the other cards waiting on that name drop out of
  * the walk as the new answer links them. Fire and forget: a refusal or a network
- * blip leaves the cards as they were, and the walk still asks.
+ * blip leaves the cards as they were, and the walk still asks. While it runs the
+ * walk's memory says so (`isSettling`), so the Team tile offers no "Apply to
+ * all" for cards the settle is already linking.
  */
 export function useSettleTeamNames(leafId: Id<"selectorOptions">): () => void {
   const settle = useAction(api.tidySettleTeamNames.settleTeamNames);
+  const memory = useWalkMemory();
   return useCallback(() => {
-    void Promise.resolve(settle({ leafId })).catch(() => undefined);
-  }, [settle, leafId]);
+    memory.beginSettle();
+    void Promise.resolve(settle({ leafId }))
+      .catch(() => undefined)
+      .finally(() => memory.endSettle());
+  }, [settle, leafId, memory]);
 }
 
 /** The part of a card the settle's "is anything waiting" test reads. */

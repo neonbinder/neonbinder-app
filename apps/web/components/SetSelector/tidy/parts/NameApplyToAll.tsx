@@ -3,6 +3,7 @@ import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { ApplyToAllButton } from "../TidyTile";
 import type { TidyRow } from "../tile-types";
+import { useWalkMemory } from "../walk-memory";
 import { cardsWaitingOn } from "./printed-on";
 
 /** What Apply to all copies: this card's answer to a printed name. Never an undo. */
@@ -20,7 +21,9 @@ export type NameAnswer =
  * when it is pressed (`tidyNames.applyNameToAll`, which also reaches the
  * parallels). The count is the cards this checklist holds, so the button is
  * offered only while one of them still waits. The open card must already carry
- * the answer, so this is shown after `answerName`, never before.
+ * the answer, so this is shown after `answerName`, never before. A team answer
+ * that started a settle (a team made, an alias saved) offers nothing while it
+ * runs: the settle links those cards itself (NEO-681).
  */
 export default function NameApplyToAll({
   cardId,
@@ -36,7 +39,9 @@ export default function NameApplyToAll({
   leafCards: readonly TidyRow[];
 }) {
   const applyNameToAll = useAction(api.tidyNames.applyNameToAll);
+  const memory = useWalkMemory();
   const waiting = cardsWaitingOn(leafCards, kind, printed).filter((c) => c._id !== cardId);
+  if (kind === "team" && memory.isSettling()) return null;
   return (
     <ApplyToAllButton
       count={waiting.length}
