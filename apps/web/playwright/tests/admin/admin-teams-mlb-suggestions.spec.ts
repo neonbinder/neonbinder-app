@@ -7,7 +7,8 @@
 //     the season and ends the old era the year before (a second era row);
 //   - a parent club: "Approve" writes it, and the "Parent club" list links
 //     the parent ("{from}–present · {full name}"), which opens that team.
-// A settled team leaves the review list.
+// A settled team leaves the review list. A parent club already on file
+// (NEO-676) is listed the same way, with its years.
 //
 // Fixtures (GUIDE "Fixtures come from the UI"): Team Management has no "add a
 // team", so every team is born in a hand-made player's career editor
@@ -16,7 +17,8 @@
 // and every name carries the attempt token, so the spec re-runs on the same
 // seed. The suggestions have no UI writer (the nightly sync needs MLB's API),
 // so `seedMlbSuggestion` plants them through the NEO-677 testing hop, by each
-// team's exact full name. Every suggestion planted here is settled here, and
+// team's exact full name; a stored parent club has no UI writer either, so
+// `seedMlbFields` plants one the same way. Every suggestion planted here is settled here, and
 // nothing is deleted (R7).
 //
 // Counts are never asserted: every E2E account is an admin and other workers'
@@ -29,7 +31,7 @@ import type { Locator, Page } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { addPlayerByHand, createTeamInCareerEditor, expectPlayersLoaded, teamsCounter } from "../../support/players";
 import { customSport, drillToCustom, setBuilderReady } from "../../support/set-builder";
-import { seedMlbSuggestion } from "../../support/mlb-suggestions";
+import { seedMlbFields, seedMlbSuggestion } from "../../support/mlb-suggestions";
 
 /** The "Needs review (N)" toggle; N is other workers' business too, so only its words are matched. */
 function reviewToggle(page: Page): Locator {
@@ -73,6 +75,8 @@ test(
     await createTeamInCareerEditor(page, { search: `Cub${T}`, location, from: "2001" });
     await createTeamInCareerEditor(page, { search: `Par${T}`, location: `Big${T}`, from: "1990" });
 
+    // The renamed team was the parent's affiliate once already.
+    await seedMlbFields(page, { team: { name: renamed, parentClubs: [{ parentTeamName: parent, fromYear: 2019, toYear: 2024 }] } });
     await seedMlbSuggestion(page, { kind: "teamName", targetName: renamed, season, mlbLocation: location, mlbName: `Alt${T}` });
     await seedMlbSuggestion(page, { kind: "teamParentClub", targetName: child, season, mlbParentTeamName: parent });
 
@@ -95,6 +99,13 @@ test(
     await expect(page.getByRole("heading", { name: renamed, exact: true })).toBeVisible();
     const nameBlock = page.getByRole("group", { name: "MLB suggestion: new name" });
     await expect(nameBlock).toContainText(`MLB calls this team ${keptAlias} from ${season}.`);
+    // The parent club on file, with its years, links the parent.
+    await expect(page.getByRole("heading", { name: "Parent club", exact: true, level: 5 })).toBeVisible();
+    const storedParent = page
+      .getByRole("list", { name: "Parent club" })
+      .getByRole("listitem")
+      .getByRole("link", { name: `2019–2024 · ${parent}`, exact: true });
+    await expect(storedParent).toHaveAttribute("title", `Open ${parent} in Team Management`);
     await expectAccessible(page, { label: "Team Management, MLB new-name suggestion" });
     await nameBlock.getByRole("button", { name: "Keep ours" }).click();
     await expect(page.getByText(`Kept our name. ${keptAlias} is saved as an alias.`)).toBeVisible();

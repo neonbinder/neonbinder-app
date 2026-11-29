@@ -193,4 +193,4 @@
 - [Alias-linked Player row](patterns_alias_linked_player_row_neo680.md) — NEO-680 Aliases fixture, note, title; link on open; helpers settle rows by exact name
 - [Label text is the target](patterns_label_text_is_the_target_and_its_plant.md) — click title text, assert role; plant = label onClick preventDefault; plant --fresh
 - [Drawer toast lost to a build](patterns_drawer_toast_lost_to_a_build_hold.md) — save releases a build: toast ~80 ms; prove by read-back; titles door waits
-- [MLB suggestion specs](patterns_mlb_suggestion_review_specs.md) — NEO-677 seed hop, custom-sport fixtures, radio text click, team draft stale
+- [MLB suggestion specs](patterns_mlb_suggestion_review_specs.md) — NEO-677 seed hops, custom-sport fixtures, radio text click, in-spec 1024 check

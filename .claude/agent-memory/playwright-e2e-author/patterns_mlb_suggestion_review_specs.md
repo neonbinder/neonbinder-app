@@ -1,6 +1,6 @@
 ---
 name: patterns_mlb_suggestion_review_specs
-description: NEO-677 Player/Team Management MLB suggestion specs — seed hop, fixtures, handles, the two product reds found, and the 1024px probe recipe
+description: NEO-677 Player/Team Management MLB suggestion specs — seed hops (suggestion + NEO-676 fields), fixtures, handles, the in-spec 1024px check, why league chips live elsewhere
 metadata:
   type: reference
 ---
@@ -26,5 +26,17 @@ metadata:
   drop the alias / reopen the era). (2) Parent club Link pushes `?team=<parent>`; Back restores the
   child URL but the screen stays on the parent (followed-param guard). Validate the tail past a red
   with a fix plant + `--expect` on the next known red.
+- **NEO-676 fields:** `seedMlbFields(page, {player|team|league})` BEFORE the suggestion that reads them
+  (one player per call). Birth date line `Birth date: May 4, 1994` is a focusable <p> (focus parks
+  there after `Use YEAR`); block result lines sit OUTSIDE the group (group goes to count 0, the line
+  takes focus: `getByText(..., {exact}).toBeFocused()`). holderOutsideSport: seed the holder's
+  mlbamId via seedMlbFields, then the identity row; Link adds Baseball (`Remove sport Baseball`).
+  Both 2026-11-28 product reds are fixed (asserts unchanged went green).
+- **League "Class by year" does not fit these specs:** a league created by hand is looked up on
+  Wikidata even in a custom sport (class-only search), so it needs a `recordedNoMatchName` (fresh-only).
+  Home for it: the league-management spec.
+- **1024 filter row:** in-spec under `if (!isMobile)`: `setViewportSize`, `expect.poll` a boundingBox
+  predicate (control's middle within the Filter box's height), restore the viewport (house precedent:
+  demo-pick-list-condensed-rows). Plant `min-w-[13rem]` on the counter turns it red.
 - **Layout probe:** a throwaway spec with `test.use({ viewport })`, boundingBox of perceivable
   locators pushed as annotations, screenshot into scratchpad; read annotations from e2e.json; `rm`.

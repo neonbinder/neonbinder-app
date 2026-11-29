@@ -52,5 +52,20 @@ Delta round (fix commits) — what to check when the gaps above are fixed:
 - Bounded reader that held: declared-length refusal, then a running byte count
   on the decompressed stream, under the same AbortSignal timeout as the fetch.
 
+Round 3 (carry caps, field seed, outside-sport holder):
+
+- **Carry caps that held**: each capped list is checked where it is built and
+  `halted` is set before the list is stored; the step dispatcher skips every
+  later step on `halted`, and `scheduleNext` wraps `runAfter` so a refused
+  argument finishes the run (lease released). Check all three, not one.
+- **"Add a sport to the holder" approve**: safe when the choices are exactly
+  `[the one holder of the id]`, the live re-check requires holders == [target]
+  AND not-in-sport, the sport id is resolved server-side, and "new" is refused.
+- **Testing field seed by exact name, deployment-wide**: the id-range guard
+  (>= synthetic floor) is not enough when the patch REPLACES an existing real
+  id on the found row; refuse when the row already holds a real id. A GET page
+  that auto-runs the seed on load is a lure-an-admin write on previews (house
+  pattern; non-prod only).
+
 Related: [[patterns-public-surface-prs-skip-the-guards-file-pins]],
 [[patterns-testing-endpoint-gate]], [[patterns-neo676-id-first-link-pass]].
