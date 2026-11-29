@@ -9,9 +9,11 @@
  * the unit tests can drive them without mounting the workpool component, which
  * convex-test cannot register.
  *
- * NEO-656: the review-row and Tidy Up name lanes are gone. The walk asks
- * Wikidata on demand (`adapters/wikidata.lookupTidyName`) and holds the answer
- * in memory; the pool now carries only row enrichment (`enqueueEnrichment`).
+ * NEO-656: the review-row and the old Tidy Up name lanes are gone.
+ * NEO-694 restores one lane for Tidy Up's name lookups: `tidyLookups` rows,
+ * queued by `enqueueTidyLookups` and answered by `adapters/wikidata.runTidyLookup`.
+ * The New team form still asks on demand (`adapters/wikidata.lookupTidyName`).
+ * Besides that lane the pool carries row enrichment (`enqueueEnrichment`).
  *
  * WHY THIS POOL EXISTS — the "Looking up…" hang (NEO-99):
  * Wikidata documents a hard limit of 5 parallel SPARQL queries per client IP,
@@ -35,6 +37,8 @@ import type { RunResult } from "@convex-dev/workpool";
 import { components, internal } from "./_generated/api";
 import type { MutationCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
+import { backstopTidyLookupImpl } from "./tidyLookups";
 import {
   enrichmentCompletionLogLine,
   type WikidataLookupKind,
@@ -146,6 +150,65 @@ export const onEntityReviewLookupComplete = wikidataPool.defineOnComplete({
   context: v.any(),
   handler: async (_ctx: MutationCtx, _args: { context: unknown; result: RunResult }) => {
     return;
+  },
+});
+
+/**
+ * NEO-694 — completion for a Tidy Up name lookup (`runTidyLookup`), run once
+ * after its final attempt. A row still `queued` at the generation the item
+ * carried was never answered (Wikidata unreachable for every attempt, a lost
+ * write, a cancellation), so it becomes `error` and the walk offers Try again.
+ * Reads and writes the one row; no shared document, so the batched-inline
+ * `onComplete` trap (NEO-170) cannot bite.
+ */
+export const onTidyLookupComplete = wikidataPool.defineOnComplete({
+  context: v.object({ rowId: v.id("tidyLookups"), gen: v.number() }),
+  handler: async (
+    ctx: MutationCtx,
+    { context, result }: { context: { rowId: Id<"tidyLookups">; gen: number }; result: RunResult },
+  ) => {
+    await backstopTidyLookupImpl(ctx, context, result);
+  },
+});
+
+/** Work items enqueued per mutation; the rest continue through the scheduler. */
+export const WIKIDATA_ENQUEUE_CHUNK_SIZE = 25;
+
+/**
+ * NEO-694 — put Tidy Up's queued name lookups on the 5-wide lane, 25 per
+ * mutation, then schedule the rest. Each item carries the generation it was
+ * asked under, so a result for a question the row has since moved past is
+ * dropped. Scheduled (not called inline) by `tidyLookups.enqueue` and
+ * `tidyLookups.retry`, so the mutation the walk waits on stays small.
+ */
+export const enqueueTidyLookups = internalMutation({
+  args: {
+    items: v.array(v.object({ rowId: v.id("tidyLookups"), gen: v.number() })),
+    from: v.optional(v.number()),
+  },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const from = args.from ?? 0;
+    const chunk = args.items.slice(from, from + WIKIDATA_ENQUEUE_CHUNK_SIZE);
+    for (const { rowId, gen } of chunk) {
+      await wikidataPool.enqueueAction(
+        ctx,
+        internal.adapters.wikidata.runTidyLookup,
+        { rowId, gen },
+        {
+          onComplete: internal.wikidataPool.onTidyLookupComplete,
+          context: { rowId, gen },
+        },
+      );
+    }
+    const nextFrom = from + WIKIDATA_ENQUEUE_CHUNK_SIZE;
+    if (nextFrom < args.items.length) {
+      await ctx.scheduler.runAfter(0, internal.wikidataPool.enqueueTidyLookups, {
+        items: args.items,
+        from: nextFrom,
+      });
+    }
+    return null;
   },
 });
 

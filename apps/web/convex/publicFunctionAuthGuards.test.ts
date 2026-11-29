@@ -445,6 +445,13 @@ describe("NEO-212 — admin-gated reads still omit their audit fields", () => {
     });
     expect(near).toHaveLength(1);
     expect(near[0]).not.toHaveProperty("createdByUserId");
+
+    // NEO-694 — the batch shares the helper, so it ships the same rows.
+    const [batched] = await asAdmin.query(api.players.nearMatchesBatch, {
+      items: [{ name: "Ronald Acuna Jr", sportId }],
+    });
+    expect(batched.nearMatches).toEqual(near);
+    expect(batched.nearMatches[0]).not.toHaveProperty("createdByUserId");
   });
 });
 
@@ -1349,6 +1356,13 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
       (c, as) => as().mutation(api.tidyCards.linkOnOpen, { cardId: c.teamCardId }),
     ],
     [
+      "tidyCards.linkOnOpenCards",
+      (c, as) =>
+        as().mutation(api.tidyCards.linkOnOpenCards, {
+          cards: [{ cardId: c.cardId }, { cardId: c.teamCardId }],
+        }),
+    ],
+    [
       "tidyNames.answerOfferedName",
       (c, as) =>
         as().action(api.tidyNames.answerOfferedName, {
@@ -1402,7 +1416,23 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
     expect(card?.playerIds).toEqual([c.aliasHolderId]);
   });
 
-  test("the settle and linkOnOpen rows are not vacuous: an admin links the Muncy on the card's team", async () => {
+  test("the linkOnOpenCards row is not vacuous: an admin call links the waiting name and says so", async () => {
+    const c = await world();
+    const before = await snapshot(c.t, c.w.base);
+
+    const out = await c.t
+      .withIdentity(ADMIN)
+      .mutation(api.tidyCards.linkOnOpenCards, { cards: [{ cardId: c.cardId }, { cardId: c.teamCardId }] });
+
+    expect(out).toEqual({
+      linked: [{ cardId: c.cardId, printed: "Rookie Newguy", player: "Newguy Rookie Jr" }],
+      unvisited: [],
+    });
+    expect(await snapshot(c.t, c.w.base)).not.toEqual(before);
+    expect((await c.t.run((ctx) => ctx.db.get(c.teamCardId)))?.playerIds).toEqual([c.muncyOnPadres]);
+  });
+
+    test("the settle and linkOnOpen rows are not vacuous: an admin links the Muncy on the card's team", async () => {
     const c = await world();
     const asAdmin = c.t.withIdentity(ADMIN);
     const before = await c.t.run((ctx) => ctx.db.get(c.teamCardId));
@@ -1609,5 +1639,61 @@ describe("NEO-681: a refused Set Up call writes nothing and schedules nothing", 
     await expect(call(t.withIdentity(MEMBER), w)).rejects.toThrow(/admin access required/i);
     expect(await snapshot(t)).toEqual(before);
     expect(await scheduledCount(t)).toBe(0);
+  });
+});
+
+
+// ---------------------------------------------------------------------------
+// NEO-694 — Tidy Up's lookup queue. The writes (`enqueue`, `retry`,
+// `forgetLeaf`) refuse before they touch a row or schedule a pool item.
+// ---------------------------------------------------------------------------
+describe("NEO-694 — a refused tidyLookups write persists and schedules nothing", () => {
+  async function lookupsWorld() {
+    const t = convexTest(schema, modules);
+    const w = await t.run((ctx) => seedTidyWorld(ctx));
+    const rowId = await t.run((ctx) =>
+      ctx.db.insert("tidyLookups", {
+        leafId: w.base,
+        kind: "player",
+        nameKey: "rookie newguy",
+        name: "Rookie Newguy",
+        sportId: w.sport,
+        status: "error",
+        gen: 1,
+        expiresAt: 4_000_000_000_000,
+      }),
+    );
+    return { t, w, rowId };
+  }
+  type LookupsWorld = Awaited<ReturnType<typeof lookupsWorld>>;
+  const snapshot = (c: LookupsWorld) => c.t.run((ctx) => ctx.db.query("tidyLookups").collect());
+
+  const calls: Array<[string, (c: LookupsWorld, t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
+    [
+      "tidyLookups.enqueue",
+      (c, t) =>
+        t.mutation(api.tidyLookups.enqueue, {
+          leafId: c.w.base,
+          items: [{ kind: "player", name: "Brand New", sportId: c.w.sport }],
+        }),
+    ],
+    ["tidyLookups.retry", (c, t) => t.mutation(api.tidyLookups.retry, { rowId: c.rowId })],
+    ["tidyLookups.forgetLeaf", (c, t) => t.mutation(api.tidyLookups.forgetLeaf, { leafId: c.w.base })],
+  ];
+
+  test.each(calls)("%s refuses a signed-out caller and writes nothing", async (_name, call) => {
+    const c = await lookupsWorld();
+    const before = await snapshot(c);
+    await expect(call(c, c.t)).rejects.toThrow(/not authenticated/i);
+    expect(await snapshot(c)).toEqual(before);
+    expect(await scheduledCount(c.t)).toBe(0);
+  });
+
+  test.each(calls)("%s refuses a non-admin and writes nothing", async (_name, call) => {
+    const c = await lookupsWorld();
+    const before = await snapshot(c);
+    await expect(call(c, c.t.withIdentity(MEMBER))).rejects.toThrow(/admin access required/i);
+    expect(await snapshot(c)).toEqual(before);
+    expect(await scheduledCount(c.t)).toBe(0);
   });
 });

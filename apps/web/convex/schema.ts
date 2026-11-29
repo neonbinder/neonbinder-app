@@ -4,6 +4,7 @@ import { rejectedSummaryValidator } from "./lib/extractRejections";
 import { fetchFailureKindValidator } from "./lib/marketplaceFetchFailure";
 import { minorLeagueClassesValidator } from "./lib/leagueClass";
 import { parentClubsValidator } from "./lib/parentClubs";
+import { tidyLookupEnrichmentValidator } from "./lib/tidyLookupEnrichment";
 
 /**
  * NEO-356 — the collector's saved theme preference, shared by the schema and
@@ -5909,6 +5910,34 @@ export default defineSchema({
     .index("by_run_and_status", ["runId", "status"])
     .index("by_leaf", ["leafId"])
     .index("by_candidate_batch", ["candidateBatchId"]),
+
+  /**
+   * ── NEO-694: Tidy Up's name lookups, queued at open and read as they land ──
+   *
+   * One short-lived row per (leaf, kind, normalized name, sport), holding ONE
+   * thing: what Wikidata and ESPN answered for that name. It is the result of a
+   * `wikidataPool` work item, nothing more. It never holds an operator answer
+   * and never the same-name players or the set's preselect, which
+   * `tidyLookups.nameLookup` reads live and merges on every call (Jason's
+   * accepted exception to "nothing stored", for this lane only).
+   *
+   * `gen` is bumped by a retry; a result for an older generation is dropped.
+   * `expiresAt` is 2 hours after the last touch; `tidyLookups.reap` deletes an
+   * expired row and the walk's `forgetLeaf` deletes the leaf's rows on close.
+   */
+  tidyLookups: defineTable({
+    leafId: v.id("selectorOptions"),
+    kind: v.union(v.literal("player"), v.literal("team")),
+    nameKey: v.string(),
+    name: v.string(),
+    sportId: v.id("selectorOptions"),
+    status: v.union(v.literal("queued"), v.literal("ready"), v.literal("error")),
+    gen: v.number(),
+    enrichment: v.optional(tidyLookupEnrichmentValidator),
+    expiresAt: v.number(),
+  })
+    .index("by_leaf_key", ["leafId", "kind", "nameKey", "sportId"])
+    .index("by_leaf_expires", ["leafId", "expiresAt"]),
 
   /**
    * ── NEO-536: a collector's report of one held-back set ───────────────────

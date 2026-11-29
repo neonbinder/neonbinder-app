@@ -377,6 +377,7 @@ import {
 // NEO-253: the shared normalisation core, imported rather than transcribed —
 // this file used to carry two separate hand copies of it.
 import { normalizeEntityName, rosterCompareKey } from "../lib/entities/normalize-name";
+import { withoutLinkedNames } from "./lib/pendingLinkedNames";
 // NEO-591: the one names-first pairing core, shared with the publisher
 // checklist matcher (lib/checklists/match-published-checklist.ts).
 import { pairNamesFirst } from "../lib/cards/pair-names-first";
@@ -11437,6 +11438,8 @@ export const resetSetUpStateBatch = internalMutation({
       "marketplaceFetchCache",
       "setUpJobs",
       "setUpRuns",
+      // NEO-694 — Tidy Up's short-lived name-lookup rows name leaf and sport rows.
+      "tidyLookups",
     ] as const) {
       if (room <= 0) break;
       const rows = await ctx.db.query(table).take(room);
@@ -23423,9 +23426,19 @@ export const commitCardChecklistChunk = internalMutation({
             dropped: merged.length - next.length,
           };
         };
+        // NEO-694 — a name this card already has LINKED (as the row will hold
+        // its links after this patch) is not added as a pending one again:
+        // "Wikelman González" linked and a marketplace's "Wikelman Gonzalez"
+        // are one name under the fold, and the card showed a further Player
+        // row for it.
         const nextPendingPlayers = mergePendingNames(
           existing.pendingPlayerNames,
-          card.pendingPlayerNames,
+          card.pendingPlayerNames
+            ? withoutLinkedNames(
+                card.pendingPlayerNames,
+                contentPatch.playerIds !== undefined ? card.playerLinks : existing.playerLinks,
+              )
+            : undefined,
           settledPlayerNames,
           MAX_PENDING_PLAYER_NAMES,
         );
@@ -23536,7 +23549,8 @@ export const commitCardChecklistChunk = internalMutation({
         // makes the mutation self-sufficient about the shape of a field
         // `updateCard` now enforces.
         const insertPendingPlayerNames = boundPendingNames(
-          card.pendingPlayerNames ?? [],
+          // NEO-694 — never a pending name the card's own links already cover.
+          withoutLinkedNames(card.pendingPlayerNames ?? [], card.playerLinks),
           MAX_PENDING_PLAYER_NAMES,
         );
         const insertPendingTeamNames = boundPendingNames(

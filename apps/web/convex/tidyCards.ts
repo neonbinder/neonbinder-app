@@ -39,7 +39,12 @@ import { internalMutation, mutation, query, type MutationCtx } from "./_generate
 import { internal } from "./_generated/api";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
-import { MAX_TIDY_NAME_LENGTH, tidyNameKindValidator } from "./tidyNames";
+import {
+  MAX_TIDY_NAME_LENGTH,
+  SETTLE_LINK_WRITE_READS,
+  SETTLE_PAGE_READ_BUDGET,
+  tidyNameKindValidator,
+} from "./tidyNames";
 import {
   MAX_CARD_PLAYERS,
   MAX_CARD_TEAMS,
@@ -492,6 +497,20 @@ export const pickSourceValue = mutation({
 
 /** Most names the walk may hold back in one `linkOnOpen` call (a card carries at most `MAX_CARD_PLAYERS`). */
 const LINK_ON_OPEN_MAX_SKIP = MAX_CARD_PLAYERS;
+/** Most cards one `linkOnOpenCards` call takes (NEO-694). */
+export const LINK_ON_OPEN_CARDS_MAX = 50;
+
+/** The held-back names as keys; the same bounds for `linkOnOpen` and `linkOnOpenCards`. */
+function skipKeysOf(skip: ReadonlyArray<string> | undefined): Set<string> {
+  const names = skip ?? [];
+  if (names.length > LINK_ON_OPEN_MAX_SKIP) {
+    throw new ConvexError(`At most ${LINK_ON_OPEN_MAX_SKIP} names can be held back.`);
+  }
+  if (names.some((name) => name.length > MAX_TIDY_NAME_LENGTH)) {
+    throw new ConvexError(`A name is at most ${MAX_TIDY_NAME_LENGTH} characters.`);
+  }
+  return new Set(names.map((name) => normalizeEntityName(name)));
+}
 
 /**
  * NEO-680 — the walk opened a card: each player name still waiting on it that
@@ -508,6 +527,9 @@ const LINK_ON_OPEN_MAX_SKIP = MAX_CARD_PLAYERS;
  *   one player in the card's sport answering to the name links; none, or two or
  *   more, leaves the name waiting, unless the card's own linked team has exactly
  *   one of them on it in the set's year (NEO-681), which links with no note.
+ * - NEO-694: a waiting name that is the same name as one the card already has
+ *   linked (one key under `normalizeEntityName`, "Wikelman Gonzalez" beside a
+ *   linked "Wikelman González") is dropped from the card, not resolved.
  * - Returns the names it linked (`printed` as the card has it, `player` as NB
  *   names him), so the walk can say so; null when nothing was linked.
  * - Idempotent: a card with nothing waiting, or nothing that resolves, is not
@@ -522,20 +544,15 @@ export const linkOnOpen = mutation({
   returns: v.union(v.null(), v.array(v.object({ printed: v.string(), player: v.string() }))),
   handler: async (ctx, args) => {
     const userId = await requireAdmin(ctx);
-    const skip = args.skip ?? [];
-    if (skip.length > LINK_ON_OPEN_MAX_SKIP) {
-      throw new ConvexError(`At most ${LINK_ON_OPEN_MAX_SKIP} names can be held back.`);
-    }
-    if (skip.some((name) => name.length > MAX_TIDY_NAME_LENGTH)) {
-      throw new ConvexError(`A name is at most ${MAX_TIDY_NAME_LENGTH} characters.`);
-    }
+    const skip = skipKeysOf(args.skip);
     const card = await ctx.db.get(args.cardId);
     if (!card || (card.pendingPlayerNames ?? []).length === 0) return null;
     const linked = await linkWaitingPlayerNames(ctx, card, {
       userId,
       cache: newNameWriteCache(ctx),
       teamCache: createCardYearTeamCache(),
-      skip: new Set(skip.map((name) => normalizeEntityName(name))),
+      skip,
+      dropLinkedDuplicates: true,
     });
     // NEO-681: a name the card's own team settled links with no note (production's
     // build-time rule 4 links silently too); only NEO-680's lone match says so.
@@ -543,6 +560,93 @@ export const linkOnOpen = mutation({
       .filter((l) => l.via === "lone")
       .map(({ printed, player }) => ({ printed, player }));
     return noted.length > 0 ? noted : null;
+  },
+});
+
+/** What `linkOnOpenCards` answers (NEO-694). */
+export type LinkOnOpenCardsResult = {
+  linked: Array<{ cardId: Id<"cardChecklist">; printed: string; player: string }>;
+  unvisited: Array<Id<"cardChecklist">>;
+};
+
+/** `linkOnOpenCards`' body, exported so a test can meter the reads a chunk makes. */
+export async function linkOnOpenCardsImpl(
+  ctx: MutationCtx,
+  userId: string,
+  cards: ReadonlyArray<{ cardId: Id<"cardChecklist">; skip?: string[] }>,
+): Promise<LinkOnOpenCardsResult> {
+  const skips = cards.map((c) => skipKeysOf(c.skip));
+  const cache = newNameWriteCache(ctx);
+  const teamCache = createCardYearTeamCache();
+  const setYears = new Map<string, number | null>();
+  const meter = { reads: 0 };
+  const linked: LinkOnOpenCardsResult["linked"] = [];
+  for (const [at, { cardId }] of cards.entries()) {
+    // End the call, never the answer. The first card always runs.
+    if (at > 0 && meter.reads + teamCache.reads >= SETTLE_PAGE_READ_BUDGET) {
+      return { linked, unvisited: cards.slice(at).map((c) => c.cardId) };
+    }
+    meter.reads += 1; // the card
+    const card = await ctx.db.get(cardId);
+    if (!card || (card.pendingPlayerNames ?? []).length === 0) continue;
+    const leaf = card.selectorOptionId as string;
+    let setYear = setYears.get(leaf);
+    if (setYear === undefined) {
+      setYear = (await findSetYearForSelectorOption(ctx, card.selectorOptionId)) ?? null;
+      setYears.set(leaf, setYear);
+      meter.reads += 4; // the set-year walk up the ancestry
+    }
+    const done = await linkWaitingPlayerNames(ctx, card, {
+      userId,
+      cache,
+      teamCache,
+      skip: skips[at],
+      setYear,
+      meter,
+      dropLinkedDuplicates: true,
+    });
+    meter.reads += SETTLE_LINK_WRITE_READS * done.length;
+    for (const l of done) {
+      if (l.via === "lone") linked.push({ cardId, printed: l.printed, player: l.player });
+    }
+  }
+  return { linked, unvisited: [] };
+}
+
+/**
+ * NEO-694 — `linkOnOpen` for a chunk of cards: the walk opens a leaf's cards
+ * ahead of the operator. Each card runs exactly the rule `linkOnOpen` runs
+ * (`linkWaitingPlayerNames`, its own `skip`), with one name-write cache, one
+ * card-year team memo and one set-year memo shared across the chunk (they change
+ * what a read costs, never what it concludes).
+ *
+ * The call stops before the transaction's read limit: the meter is the settle's
+ * (`tidySettleTeamNames.settleTeamNamesPage`, `SETTLE_PAGE_READ_BUDGET`), checked
+ * BEFORE each card, so a card that is reached is settled in full and the first
+ * card always runs. The cards it did not reach come back in `unvisited`, in
+ * order, for the caller's next call.
+ *
+ * Returns the names it linked with a note (`linkOnOpen`'s own, `via: "lone"`), each
+ * with the card it was on, in card order.
+ */
+export const linkOnOpenCards = mutation({
+  args: {
+    cards: v.array(
+      v.object({ cardId: v.id("cardChecklist"), skip: v.optional(v.array(v.string())) }),
+    ),
+  },
+  returns: v.object({
+    linked: v.array(
+      v.object({ cardId: v.id("cardChecklist"), printed: v.string(), player: v.string() }),
+    ),
+    unvisited: v.array(v.id("cardChecklist")),
+  }),
+  handler: async (ctx, args) => {
+    const userId = await requireAdmin(ctx);
+    if (args.cards.length > LINK_ON_OPEN_CARDS_MAX) {
+      throw new ConvexError(`At most ${LINK_ON_OPEN_CARDS_MAX} cards can be opened at once.`);
+    }
+    return await linkOnOpenCardsImpl(ctx, userId, args.cards);
   },
 });
 

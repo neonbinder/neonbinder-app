@@ -329,6 +329,11 @@ export const SUBTREE_REFERENCE_GRAPH = {
     handling:
       "NEO-681 one build job per Base / insert / parallel leaf. Untouched: every read re-verifies leafId, so a job on a wiped leaf builds nothing, and it is purged with its run. setId is set-level",
   },
+  tidyLookups: {
+    fields: ["leafId", "sportId"],
+    handling:
+      "NEO-694 Tidy Up's short-lived name-lookup results (Wikidata/ESPN answers only, never NB data). Untouched: a read finds its row through the card's own leaf, so a row on a wiped leaf is never read, and it is deleted when the walk closes or two hours after its last touch. sportId is sport-level",
+  },
 } as const;
 
 /** The tables this wipe deletes rows from. */

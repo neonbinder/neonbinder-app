@@ -1,7 +1,18 @@
 "use node";
 
-import { action, internalAction } from "../_generated/server";
+import { action, internalAction, type ActionCtx } from "../_generated/server";
 import { internal } from "../_generated/api";
+// NEO-694: a Tidy Up lookup row's resolution is WRITTEN through this. A write
+// that loses an optimistic-concurrency race is not "Wikidata found nothing".
+import {
+  isOccConflict,
+  OCC_RETRY_ATTEMPTS,
+  runWithOccRetry,
+  type OccRetryOptions,
+} from "../../lib/errors/occ-retry";
+// A lookup that could not reach Wikidata is retried by the pool; a failed
+// write settles at once (the completion backstop).
+import { NonRetryableError } from "@convex-dev/workpool";
 import { ConvexError, v, type Infer } from "convex/values";
 import type { Id } from "../_generated/dataModel";
 import { requireAdmin } from "../auth";
@@ -2250,6 +2261,158 @@ export const lookupTidyName = action({
     });
     return { status: settled.status, ...(enrichment ? { enrichment } : {}) };
   },
+});
+
+/** The slice of an action ctx a Tidy Up lookup uses (so tests drive it with a two-method stub). */
+export type TidyLookupCtx = Pick<ActionCtx, "runQuery" | "runMutation">;
+
+export type TidyLookupOptions = {
+  occRetry?: OccRetryOptions;
+  /**
+   * The pool's work item throws when Wikidata is unavailable so the pool retries
+   * (the default). `runNow` passes `false`: an unavailable Wikidata leaves the
+   * row `queued` for the pool item.
+   */
+  throwOnUnavailable?: boolean;
+};
+
+/**
+ * NEO-694 — one `tidyLookups` row's Wikidata/ESPN lookup: the `wikidataPool`
+ * work item behind Tidy Up's queued name lookups, and `tidyLookups.runNow`.
+ * Ports `runTidyNameLookupImpl` (NEO-645, removed by NEO-656).
+ *
+ *  - returns at once when the row is gone, no longer `queued`, or has moved to a
+ *    newer generation (a retry asked the question again);
+ *  - the LOOKUP is caught and decided as a payload; the WRITE is outside the
+ *    catch under `runWithOccRetry` (a lost write is never reported as "Wikidata
+ *    found nothing");
+ *  - an unreachable Wikidata writes nothing and throws, so the pool retries; a
+ *    team's partial ESPN answer is written `ready` first;
+ *  - a lookup that FINISHED and found nothing, or a sport with no Wikidata
+ *    mapping, is `ready` with no enrichment; one that could not complete is
+ *    `error`;
+ *  - only the Wikidata/ESPN keys are stored (`tidyLookups.pickStoredEnrichment`).
+ *
+ * Ids, kinds and counts only in logs, never the name.
+ */
+export async function runTidyLookupImpl(
+  ctx: TidyLookupCtx,
+  args: { rowId: Id<"tidyLookups">; gen: number },
+  options: TidyLookupOptions = {},
+): Promise<null> {
+  const throwOnUnavailable = options.throwOnUnavailable !== false;
+  const row = await ctx.runQuery(internal.tidyLookups.getForLookup, { id: args.rowId });
+  if (!row) return null;
+  if (row.status !== "queued") return null;
+  if (row.gen !== args.gen) return null;
+
+  let payload: { status: "ready" | "error"; enrichment?: Record<string, unknown> };
+  const trace = newLookupTrace();
+  try {
+    const sportCtx = await ctx.runQuery(internal.selectorOptions.getSportEnrichmentContext, {
+      sportId: row.sportId,
+    });
+    const result = !sportCtx
+      ? null
+      : row.kind === "player"
+        ? await lookupPlayerEnrichment(row.name, sportCtx, trace)
+        : await lookupTeamEnrichment(row.name, sportCtx, undefined, trace);
+    const failed = trace.transportFailed || trace.unavailable;
+    payload = result
+      ? { status: "ready", enrichment: result as unknown as Record<string, unknown> }
+      : failed
+        ? { status: "error" }
+        : { status: "ready" };
+    if (!result && !failed) {
+      console.log(
+        JSON.stringify({
+          msg: "tidy_lookup_no_match",
+          rowId: args.rowId,
+          kind: row.kind,
+          sportContext: Boolean(sportCtx),
+        }),
+      );
+    }
+  } catch (error) {
+    console.error(`[tidy-lookup] lookup for ${args.rowId} failed:`, error);
+    payload = { status: "error" };
+  }
+
+  // A team's ESPN half is still an answer (NEO-301): write it, then retry for
+  // the rest. Anything else that was unavailable writes nothing.
+  const writePartialThenRetry =
+    trace.unavailable && row.kind === "team" && payload.status === "ready";
+  if (trace.unavailable && !writePartialThenRetry) {
+    if (throwOnUnavailable) throwIfUnavailable(row.kind, args.rowId, trace);
+    logUnavailable(row.kind, args.rowId, trace);
+    return null;
+  }
+
+  try {
+    await runWithOccRetry(
+      () =>
+        ctx.runMutation(internal.tidyLookups.applyResult, {
+          rowId: args.rowId,
+          gen: args.gen,
+          status: payload.status,
+          ...(payload.enrichment ? { enrichment: payload.enrichment } : {}),
+        }),
+      options.occRetry,
+    );
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        msg: "tidy_lookup_write_failed",
+        rowId: args.rowId,
+        kind: row.kind,
+        attempted: payload.status,
+        occConflict: isOccConflict(error),
+        attempts: options.occRetry?.attempts ?? OCC_RETRY_ATTEMPTS,
+      }),
+    );
+    if (writePartialThenRetry && throwOnUnavailable) {
+      throwIfUnavailable(row.kind, args.rowId, trace);
+    }
+    // Settled at once (NEO-294/301): a retry would spend another round trip on
+    // the shared lane to re-derive an answer we already had, and lose the same
+    // race. The completion backstop turns the still-`queued` row into `error`.
+    throw new NonRetryableError(
+      error instanceof Error ? error.message : String(error),
+      { cause: error },
+    );
+  }
+  if (writePartialThenRetry) {
+    if (throwOnUnavailable) throwIfUnavailable(row.kind, args.rowId, trace);
+    logUnavailable(row.kind, args.rowId, trace);
+  }
+  return null;
+}
+
+/** The structured line `throwIfUnavailable` logs, for the path that does not throw. */
+function logUnavailable(kind: WikidataLookupKind, id: string, trace: LookupTrace): void {
+  console.warn(
+    JSON.stringify({
+      msg: "wikidata_lookup_unavailable",
+      kind,
+      id,
+      reason: trace.unavailableReason ?? "unknown",
+    }),
+  );
+}
+
+/** The pool's work item: retried on an unavailable Wikidata (`WIKIDATA_POOL_RETRY`). */
+export const runTidyLookup = internalAction({
+  args: { rowId: v.id("tidyLookups"), gen: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => runTidyLookupImpl(ctx, args),
+});
+
+/** `tidyLookups.runNow`'s body: the same lookup, never throwing for an unavailable Wikidata. */
+export const runTidyLookupNow = internalAction({
+  args: { rowId: v.id("tidyLookups"), gen: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> =>
+    runTidyLookupImpl(ctx, args, { throwOnUnavailable: false }),
 });
 
 /**

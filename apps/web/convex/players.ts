@@ -1133,29 +1133,39 @@ export async function assertNotNameFragment(
  * mononym with no clash reads `{ isFragment: false, matches: [], truncated: false }`.
  * A truncated read keeps `isFragment` but withholds the list (`matches: []`).
  */
+const nameFragmentCheckValidator = v.object({
+  isFragment: v.boolean(),
+  matches: v.array(
+    v.object({ _id: v.id("players"), name: v.string(), birthYear: v.optional(v.number()) }),
+  ),
+  /**
+   * A search read filled its bound, so the list is not the whole answer and
+   * is withheld (`matches: []`): the UI asks for the whole name instead.
+   */
+  truncated: v.boolean(),
+});
+
+/** `nameFragmentCheck`'s body, shared with `nearMatchesBatch` (NEO-694). The caller has gated admin. */
+async function nameFragmentCheckImpl(
+  ctx: QueryCtx,
+  args: { name: string; sportId: Id<"selectorOptions"> },
+) {
+  // Same bounds the writes apply, so a pasted essay never reaches the index.
+  const name = clampSearchQuery(args.name).trim();
+  if (!name || !isSingleToken(name)) return { isFragment: false, matches: [], truncated: false };
+  const { matches, truncated } = await nameFragmentScan(ctx, name, args.sportId);
+  return { isFragment: matches.length > 0, matches: truncated ? [] : matches, truncated };
+}
+
 export const nameFragmentCheck = query({
   args: {
     name: v.string(),
     sportId: v.id("selectorOptions"),
   },
-  returns: v.object({
-    isFragment: v.boolean(),
-    matches: v.array(
-      v.object({ _id: v.id("players"), name: v.string(), birthYear: v.optional(v.number()) }),
-    ),
-    /**
-     * A search read filled its bound, so the list is not the whole answer and
-     * is withheld (`matches: []`): the UI asks for the whole name instead.
-     */
-    truncated: v.boolean(),
-  }),
+  returns: nameFragmentCheckValidator,
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    // Same bounds the writes apply, so a pasted essay never reaches the index.
-    const name = clampSearchQuery(args.name).trim();
-    if (!name || !isSingleToken(name)) return { isFragment: false, matches: [], truncated: false };
-    const { matches, truncated } = await nameFragmentScan(ctx, name, args.sportId);
-    return { isFragment: matches.length > 0, matches: truncated ? [] : matches, truncated };
+    return await nameFragmentCheckImpl(ctx, args);
   },
 });
 
@@ -3103,184 +3113,227 @@ const NEAR_MATCH_MAX_LIMIT = 25;
  * globally-shared reference data, and its only caller is the review wizard.
  * Returns the public shape (never `createdByUserId` — see `toPublicPlayer`).
  */
+const nearMatchesValidator = v.array(
+  v.object({
+    _id: v.id("players"),
+    name: v.string(),
+    confidence: v.union(v.literal("exact"), v.literal("close")),
+    // NEO-254: the one fact that separates two rows this query now returns
+    // TOGETHER. Since the exact key stopped being read with `.first()`, a
+    // forked name comes back as two `exact` rows, and a caller rendering a
+    // control per row would give both the same accessible name. Optional
+    // because a row created before the column, or by a picker, has none.
+    birthYear: v.optional(v.number()),
+    // NEO-254 — the alias that answered, when it was not the primary name.
+    matchedAlias: v.optional(v.string()),
+    // NEO-462 — the player's career, ranked by tenure, for the row's
+    // description line. Structured so the client can style the parts;
+    // `lib/players/player-description.ts` formats it. Omitted for a player
+    // with no stints on file.
+    career: v.optional(
+      v.object({
+        teams: v.array(
+          v.object({
+            name: v.string(),
+            spans: v.array(
+              v.object({
+                fromYear: v.number(),
+                toYear: v.optional(v.number()),
+              }),
+            ),
+          }),
+        ),
+        moreTeams: v.number(),
+      }),
+    ),
+  }),
+);
+
+/** `nearMatches`' body, shared with `nearMatchesBatch` (NEO-694). The caller has gated admin. */
+async function nearMatchesImpl(
+  ctx: QueryCtx,
+  args: { name: string; sportId: Id<"selectorOptions">; limit?: number },
+) {
+  const name = args.name.trim();
+  if (!name) return [];
+  // NEO-212 security review: the same bound `createByAdmin` and
+  // `savePlayerFields` put on a stored name, applied to the SEARCH TERM too.
+  // An unbounded term is fed straight to a search index and to
+  // `rankPlayerCandidates`'s per-token work; nothing that could ever match a
+  // stored row is longer than a storable name, so refusing costs nothing
+  // real. Refused rather than truncated, matching the write paths.
+  if (name.length > MAX_PLAYER_NAME_LENGTH) {
+    throw new ConvexError(
+      `A player name is ${name.length} characters; the limit is ${MAX_PLAYER_NAME_LENGTH}.`,
+    );
+  }
+
+  // Floored as well as capped — see NEAR_MATCH_DEFAULT_LIMIT above for what
+  // `limit: 0` and `limit: -1` did without the `Math.max`.
+  const limit = Math.max(
+    1,
+    Math.min(args.limit ?? NEAR_MATCH_DEFAULT_LIMIT, NEAR_MATCH_MAX_LIMIT),
+  );
+
+  // Keyed by id so the exact hit and a search hit for the same row collapse.
+  const candidates = new Map<
+    Id<"players">,
+    {
+      _id: Id<"players">;
+      name: string;
+      birthYear?: number;
+      matchedAlias?: string;
+      // NEO-462 — kept so the career line can be built for the rows that
+      // survive the `limit`, without re-reading the player.
+      teamYears?: Doc<"players">["teamYears"];
+    }
+  >();
+
+  const normalized = normalizePlayerName(name);
+  if (normalized) {
+    /**
+     * NEO-254 — every row on the exact key, not just the first.
+     *
+     * `.first()` was defensible while the key behaved as if it were unique.
+     * It is not unique, and the bulk preload makes that ordinary: with two
+     * "Bob Allen"s on file this panel showed ONE of them as an exact match,
+     * and the wizard then promoted that single row to its primary "Link to
+     * Bob Allen" button — a one-tap path to binding a card to the wrong man,
+     * with the other row nowhere on screen. Listing them all is what turns
+     * that into the choice it always was.
+     */
+    const exact = await sameNamePlayers(ctx, normalized, args.sportId);
+    for (const row of exact) {
+      candidates.set(row._id, {
+        _id: row._id,
+        name: row.name,
+        birthYear: row.birthYear,
+        teamYears: row.teamYears,
+        ...(matchedAliasFor(row, normalized)
+          ? { matchedAlias: matchedAliasFor(row, normalized)! }
+          : {}),
+      });
+    }
+  }
+
+  const searchPlayers = async (term: string) =>
+    await ctx.db
+      .query("players")
+      .withSearchIndex("search_name", (q) =>
+        q.search("name", term).eq("sportId", args.sportId),
+      )
+      .take(NEAR_MATCH_SEARCH_CANDIDATES);
+
+  let hits = await searchPlayers(name);
+  if (hits.length === 0) {
+    const tokens = nameTokens(name);
+    const fallbackTerm = tokens.length > 0 ? tokens[tokens.length - 1] : longestToken(name);
+    if (fallbackTerm) hits = await searchPlayers(fallbackTerm);
+  }
+  for (const hit of hits) {
+    // NEO-284 — do not let the search leg clobber an exact-leg entry for
+    // the same row: it carries no `matchedAlias`, so overwriting here would
+    // silently drop the `matchedAlias` the exact leg attached. Mirrors the
+    // same fix in `teams.nearMatches`.
+    if (candidates.has(hit._id)) continue;
+    candidates.set(hit._id, {
+      _id: hit._id,
+      name: hit.name,
+      birthYear: hit.birthYear,
+      teamYears: hit.teamYears,
+    });
+  }
+
+  const rows = [...candidates.values()];
+  /*
+   * NEO-254 — an alias-matched row is ranked on the name that MATCHED.
+   *
+   * `rankPlayerCandidates` scores each row's name against the query, and
+   * "Metta World Peace" shares no token with "Ron Artest" — so a row the
+   * exact leg had just found was then discarded by the ranker and never
+   * reached the panel at all. Scoring the alias is what makes the two legs
+   * agree about whether this row answers.
+   *
+   * The DISPLAY name is untouched: the operator picks between people, and a
+   * row that rendered as its old name would be a second way to read one man
+   * two ways, which is the whole defect being fixed.
+   */
+  const ranked = rows.map((row) => ({
+    ...row,
+    name: row.matchedAlias ?? row.name,
+  }));
+  const shown = rankPlayerCandidates(name, ranked).slice(0, limit);
+  // NEO-462 — career lines only for the rows that survived the `limit`, and
+  // only their shown teams are read; one cache so a shared team is read once.
+  const currentYear = new Date().getFullYear();
+  const teamNameById = new Map<string, string>();
+  const results = [];
+  for (const { index, confidence } of shown) {
+    const row = rows[index];
+    const career = await careerLineFor(
+      ctx,
+      row.teamYears,
+      currentYear,
+      teamNameById,
+    );
+    results.push({
+      _id: row._id,
+      name: row.name,
+      confidence,
+      // Omitted rather than sent as `undefined`, matching every other
+      // optional field this file returns.
+      ...(row.birthYear !== undefined ? { birthYear: row.birthYear } : {}),
+      ...(row.matchedAlias ? { matchedAlias: row.matchedAlias } : {}),
+      ...(career ? { career } : {}),
+    });
+  }
+  return results;
+}
+
 export const nearMatches = query({
   args: {
     name: v.string(),
     sportId: v.id("selectorOptions"),
     limit: v.optional(v.number()),
   },
+  returns: nearMatchesValidator,
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    return await nearMatchesImpl(ctx, args);
+  },
+});
+
+/** Most names one `nearMatchesBatch` call answers (each runs the exact, search and career reads). */
+export const NEAR_MATCHES_BATCH_MAX = 25;
+
+/**
+ * NEO-694 — `nearMatches` and `nameFragmentCheck` for several names in one
+ * call: per item, in order, exactly what the two queries return for it (the
+ * same helpers, `nearMatches` at its default limit). Admin only, like both.
+ */
+export const nearMatchesBatch = query({
+  args: {
+    items: v.array(v.object({ name: v.string(), sportId: v.id("selectorOptions") })),
+  },
   returns: v.array(
     v.object({
-      _id: v.id("players"),
-      name: v.string(),
-      confidence: v.union(v.literal("exact"), v.literal("close")),
-      // NEO-254: the one fact that separates two rows this query now returns
-      // TOGETHER. Since the exact key stopped being read with `.first()`, a
-      // forked name comes back as two `exact` rows, and a caller rendering a
-      // control per row would give both the same accessible name. Optional
-      // because a row created before the column, or by a picker, has none.
-      birthYear: v.optional(v.number()),
-      // NEO-254 — the alias that answered, when it was not the primary name.
-      matchedAlias: v.optional(v.string()),
-      // NEO-462 — the player's career, ranked by tenure, for the row's
-      // description line. Structured so the client can style the parts;
-      // `lib/players/player-description.ts` formats it. Omitted for a player
-      // with no stints on file.
-      career: v.optional(
-        v.object({
-          teams: v.array(
-            v.object({
-              name: v.string(),
-              spans: v.array(
-                v.object({
-                  fromYear: v.number(),
-                  toYear: v.optional(v.number()),
-                }),
-              ),
-            }),
-          ),
-          moreTeams: v.number(),
-        }),
-      ),
+      nearMatches: nearMatchesValidator,
+      nameFragmentCheck: nameFragmentCheckValidator,
     }),
   ),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-
-    const name = args.name.trim();
-    if (!name) return [];
-    // NEO-212 security review: the same bound `createByAdmin` and
-    // `savePlayerFields` put on a stored name, applied to the SEARCH TERM too.
-    // An unbounded term is fed straight to a search index and to
-    // `rankPlayerCandidates`'s per-token work; nothing that could ever match a
-    // stored row is longer than a storable name, so refusing costs nothing
-    // real. Refused rather than truncated, matching the write paths.
-    if (name.length > MAX_PLAYER_NAME_LENGTH) {
-      throw new ConvexError(
-        `A player name is ${name.length} characters; the limit is ${MAX_PLAYER_NAME_LENGTH}.`,
-      );
+    if (args.items.length > NEAR_MATCHES_BATCH_MAX) {
+      throw new ConvexError(`At most ${NEAR_MATCHES_BATCH_MAX} names can be checked at once.`);
     }
-
-    // Floored as well as capped — see NEAR_MATCH_DEFAULT_LIMIT above for what
-    // `limit: 0` and `limit: -1` did without the `Math.max`.
-    const limit = Math.max(
-      1,
-      Math.min(args.limit ?? NEAR_MATCH_DEFAULT_LIMIT, NEAR_MATCH_MAX_LIMIT),
-    );
-
-    // Keyed by id so the exact hit and a search hit for the same row collapse.
-    const candidates = new Map<
-      Id<"players">,
-      {
-        _id: Id<"players">;
-        name: string;
-        birthYear?: number;
-        matchedAlias?: string;
-        // NEO-462 — kept so the career line can be built for the rows that
-        // survive the `limit`, without re-reading the player.
-        teamYears?: Doc<"players">["teamYears"];
-      }
-    >();
-
-    const normalized = normalizePlayerName(name);
-    if (normalized) {
-      /**
-       * NEO-254 — every row on the exact key, not just the first.
-       *
-       * `.first()` was defensible while the key behaved as if it were unique.
-       * It is not unique, and the bulk preload makes that ordinary: with two
-       * "Bob Allen"s on file this panel showed ONE of them as an exact match,
-       * and the wizard then promoted that single row to its primary "Link to
-       * Bob Allen" button — a one-tap path to binding a card to the wrong man,
-       * with the other row nowhere on screen. Listing them all is what turns
-       * that into the choice it always was.
-       */
-      const exact = await sameNamePlayers(ctx, normalized, args.sportId);
-      for (const row of exact) {
-        candidates.set(row._id, {
-          _id: row._id,
-          name: row.name,
-          birthYear: row.birthYear,
-          teamYears: row.teamYears,
-          ...(matchedAliasFor(row, normalized)
-            ? { matchedAlias: matchedAliasFor(row, normalized)! }
-            : {}),
-        });
-      }
-    }
-
-    const searchPlayers = async (term: string) =>
-      await ctx.db
-        .query("players")
-        .withSearchIndex("search_name", (q) =>
-          q.search("name", term).eq("sportId", args.sportId),
-        )
-        .take(NEAR_MATCH_SEARCH_CANDIDATES);
-
-    let hits = await searchPlayers(name);
-    if (hits.length === 0) {
-      const tokens = nameTokens(name);
-      const fallbackTerm = tokens.length > 0 ? tokens[tokens.length - 1] : longestToken(name);
-      if (fallbackTerm) hits = await searchPlayers(fallbackTerm);
-    }
-    for (const hit of hits) {
-      // NEO-284 — do not let the search leg clobber an exact-leg entry for
-      // the same row: it carries no `matchedAlias`, so overwriting here would
-      // silently drop the `matchedAlias` the exact leg attached. Mirrors the
-      // same fix in `teams.nearMatches`.
-      if (candidates.has(hit._id)) continue;
-      candidates.set(hit._id, {
-        _id: hit._id,
-        name: hit.name,
-        birthYear: hit.birthYear,
-        teamYears: hit.teamYears,
+    const out = [];
+    for (const item of args.items) {
+      out.push({
+        nearMatches: await nearMatchesImpl(ctx, item),
+        nameFragmentCheck: await nameFragmentCheckImpl(ctx, item),
       });
     }
-
-    const rows = [...candidates.values()];
-    /*
-     * NEO-254 — an alias-matched row is ranked on the name that MATCHED.
-     *
-     * `rankPlayerCandidates` scores each row's name against the query, and
-     * "Metta World Peace" shares no token with "Ron Artest" — so a row the
-     * exact leg had just found was then discarded by the ranker and never
-     * reached the panel at all. Scoring the alias is what makes the two legs
-     * agree about whether this row answers.
-     *
-     * The DISPLAY name is untouched: the operator picks between people, and a
-     * row that rendered as its old name would be a second way to read one man
-     * two ways, which is the whole defect being fixed.
-     */
-    const ranked = rows.map((row) => ({
-      ...row,
-      name: row.matchedAlias ?? row.name,
-    }));
-    const shown = rankPlayerCandidates(name, ranked).slice(0, limit);
-    // NEO-462 — career lines only for the rows that survived the `limit`, and
-    // only their shown teams are read; one cache so a shared team is read once.
-    const currentYear = new Date().getFullYear();
-    const teamNameById = new Map<string, string>();
-    const results = [];
-    for (const { index, confidence } of shown) {
-      const row = rows[index];
-      const career = await careerLineFor(
-        ctx,
-        row.teamYears,
-        currentYear,
-        teamNameById,
-      );
-      results.push({
-        _id: row._id,
-        name: row.name,
-        confidence,
-        // Omitted rather than sent as `undefined`, matching every other
-        // optional field this file returns.
-        ...(row.birthYear !== undefined ? { birthYear: row.birthYear } : {}),
-        ...(row.matchedAlias ? { matchedAlias: row.matchedAlias } : {}),
-        ...(career ? { career } : {}),
-      });
-    }
-    return results;
+    return out;
   },
 });
 

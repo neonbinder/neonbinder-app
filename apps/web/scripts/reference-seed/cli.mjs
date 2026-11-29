@@ -144,6 +144,9 @@ export const SELECTOR_DEPENDANT_TABLES = [
   "marketplaceFetchCache",
   "setUpRuns",
   "setUpJobs",
+  // NEO-694 — Tidy Up's short-lived name-lookup rows (leafId, sportId).
+  // Drained by the reset (`resetSetUpStateBatch`), before the selector rows.
+  "tidyLookups",
 ];
 const COUNTED_DEPENDANT_TABLES = SELECTOR_DEPENDANT_TABLES;
 
