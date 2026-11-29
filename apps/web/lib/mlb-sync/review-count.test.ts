@@ -6,6 +6,10 @@ describe("reviewCountOf", () => {
     expect(reviewCountOf(undefined)).toBeUndefined();
   });
 
+  it("is zero, not capped, when nothing is pending", () => {
+    expect(reviewCountOf({ targetIds: [], capped: false })).toEqual({ count: 0, capped: false });
+  });
+
   it("counts a target once however many suggestions it has", () => {
     expect(reviewCountOf({ targetIds: ["a", "a", "b"], capped: false })).toEqual({ count: 2, capped: false });
   });

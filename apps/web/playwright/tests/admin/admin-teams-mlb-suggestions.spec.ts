@@ -114,6 +114,10 @@ test(
     const teamsTile = mlbTiles.getByRole("link", { name: /^Teams [\d,]+\+? to review$/ });
     await expect(teamsTile).toBeVisible();
     await expect(teamsTile).toHaveAttribute("href", "/admin/teams?review=1");
+    if (isMobile) {
+      // On the phone the tile fits the screen: no part of it runs off the right edge.
+      await expect.poll(() => insideViewport(page, teamsTile)).toBe(true);
+    }
     await expectAccessible(page, { within: mlbTiles, label: "Dashboard, MLB sync review tiles" });
     await teamsTile.click();
     await expect(page.getByRole("heading", { name: "Team Management" })).toBeVisible();
