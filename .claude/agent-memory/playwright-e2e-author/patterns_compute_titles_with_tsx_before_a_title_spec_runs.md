@@ -1,6 +1,6 @@
 ---
 name: patterns-compute-titles-with-tsx-before-a-title-spec-runs
-description: Derive an expected listing title offline with npx tsx over convex/features/generateListing.ts before spending a fresh-only run; variation is never cut
+description: Derive an expected listing title offline with npx tsx over convex/features/generateListing.ts before spending a run; since NEO-693 the variation name can be cut, level names never
 metadata:
   type: feedback
 ---
@@ -31,3 +31,12 @@ Football" vs new `/New England Patriots #6a?/`). Quote both titles in the report
 proof the assertion discriminates. Stored titles take `subjectName` only via
 `cardSubjectName` (placeholder "Card #N" and names made of the linked players' words
 are dropped), so pass what the card really stores.
+
+**Since NEO-693 the variation NAME is cut** ("Variation: X" -> "VAR: X" quiet, then
+"Variation"/"VAR" from the Tidy Up line), so a long variation no longer makes an over-80
+rebuild. For a Regenerate that must stay over 80, use words no cut takes: a level's own
+name (an insert named with ~55 characters under a per-attempt set) plus the card's name;
+`assessListingTitle` then reports `fits: false` with team and number dropped. A tile that
+arrives over the cap opens in its editor already: type a fitting title, Regenerate twice
+(the dirty-draft confirm), and assert the rebuilt value with aria-invalid, "N over" and
+Save title disabled. Plant: `setDraft(title.slice(0, 80))` in TitleTile's applyGenerated.

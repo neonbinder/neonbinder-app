@@ -76,8 +76,8 @@ test(
     await expect(showFeatures).toBeVisible();
 
     // The format pills are there only while AU is on (NEO-693). A hand-added card starts without it.
-    const sticker = drawer.getByRole("button", { name: /Value for Autographed: Auto \(Sticker\)/ });
-    const onCard = drawer.getByRole("button", { name: /Value for Autographed: Auto \(On Card\)/ });
+    const sticker = drawer.getByRole("button", { name: "Value for Autographed: Sticker", exact: true });
+    const onCard = drawer.getByRole("button", { name: "Value for Autographed: On card", exact: true });
     const au = drawer.getByRole("group", { name: "Card attributes", exact: true }).getByRole("button", {
       name: "Toggle AU",
       exact: true,
