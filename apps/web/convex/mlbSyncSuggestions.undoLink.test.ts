@@ -747,4 +747,18 @@ describe("testing.seedMyTestMlbFields: a team's MLB id", () => {
     expect((await t.run(async (ctx) => ctx.db.get(fresh)))?.externalIds).toBeUndefined();
     expect((await t.run(async (ctx) => ctx.db.get(real)))?.externalIds?.mlbamId).toBe(660271);
   });
+
+  test("refuses a team MLB id that is not a safe integer, writing nothing", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const fresh = await seedTeam(t, sportId, "Toledo Mud Hens");
+    const admin = t.withIdentity(ADMIN);
+    for (const bad of [900000.5, 2 ** 60]) {
+      await expect(
+        admin.mutation(api.testing.seedMyTestMlbFields, { team: { name: "Toledo Mud Hens", mlbamId: bad } }),
+      ).rejects.toThrow(/900000 or higher/);
+    }
+    expect((await t.run(async (ctx) => ctx.db.get(fresh)))?.externalIds).toBeUndefined();
+  });
 });

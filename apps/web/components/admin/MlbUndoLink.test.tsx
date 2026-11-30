@@ -4,7 +4,8 @@
  * by the (string-mocked) function reference, as `MlbSuggestionBlock.test.tsx`
  * does.
  */
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { ConvexError } from "convex/values";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../convex/_generated/api", () => ({
@@ -18,19 +19,27 @@ vi.mock("../../convex/_generated/api", () => ({
 }));
 
 let rowsForTarget: unknown[] | undefined;
+let previewRow: unknown;
+const undoMlbLinkMutation = vi.fn();
 vi.mock("convex/react", () => ({
   useQuery: (ref: string) =>
-    ref === "mlbSyncSuggestions.forTarget" ? rowsForTarget : undefined,
-  useMutation: () => vi.fn(),
+    ref === "mlbSyncSuggestions.forTarget"
+      ? rowsForTarget
+      : ref === "mlbSyncSuggestions.undoMlbLinkPreview"
+        ? previewRow
+        : undefined,
+  useMutation: () => undoMlbLinkMutation,
 }));
 
-import { MlbUndoneNote } from "./MlbUndoLink";
+import { MlbUndoLink, MlbUndoneNote } from "./MlbUndoLink";
 
 const PLAYER = "p-target" as never;
 const identityRow = { _id: "s1", kind: "playerIdentity", targetId: "p-target", mlbName: "Will Smith" };
 
 beforeEach(() => {
   rowsForTarget = undefined;
+  previewRow = undefined;
+  undoMlbLinkMutation.mockReset();
 });
 
 const note = (onSettled: () => void) =>
@@ -95,5 +104,27 @@ describe("MlbUndoneNote", () => {
     rerender(<MlbUndoneNote playerId={PLAYER} asked onSettled={onSettled} />);
     expect(onSettled).toHaveBeenCalledWith(false);
     elsewhere.remove();
+  });
+});
+
+describe("MlbUndoLink: a refused undo", () => {
+  it("shows the refusal in the dialog's alert, keeps the dialog open and focus inside it", async () => {
+    previewRow = { birthDate: undefined, birthYear: undefined, stints: [] };
+    undoMlbLinkMutation.mockRejectedValue(
+      new ConvexError("The player changed since you opened this. Close and try again."),
+    );
+    const onUndone = vi.fn();
+    render(<MlbUndoLink playerId={PLAYER} playerName="Will Smith" onUndone={onUndone} />);
+    fireEvent.click(screen.getByRole("button", { name: "Undo link" }));
+    const dialog = screen.getByRole("dialog");
+    fireEvent.click(screen.getByRole("button", { name: "Yes, take it back" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe("The player changed since you opened this. Close and try again.");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "Yes, take it back" }).hasAttribute("disabled")).toBe(false),
+    );
+    expect(screen.getByRole("dialog")).toBe(dialog);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    expect(onUndone).not.toHaveBeenCalled();
   });
 });
