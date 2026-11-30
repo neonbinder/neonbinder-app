@@ -24,8 +24,9 @@
  * the attribute label ("AU  SN1"), so it is never offered as a team.
  *
  * `FY` (First Year) and `EXCH` (Exchange Card) were seen live on the
- * card-listing endpoint; they are kept raw like every token without an NB
- * meaning, and listed here only so a label made of them is recognised.
+ * card-listing endpoint. `FY` is kept raw like every token without an NB
+ * meaning, and listed here only so a label made of them is recognised;
+ * `EXCH` is canonical (NEO-693).
  */
 const KNOWN_BSC_ATTRIBUTE_TOKENS = new Set([
   "AU",
@@ -56,7 +57,17 @@ const KNOWN_BSC_ATTRIBUTE_TOKENS = new Set([
 const RELIC_TOKENS = new Set(["RELIC", "MEM", "JSY", "JERSEY", "PATCH"]);
 
 /** Tokens kept under their canonical upper-case spelling. */
-const CANONICAL_TOKENS = new Set(["AU", "RC", "SP", "SSP", "VAR", "UER", "NUM"]);
+const CANONICAL_TOKENS = new Set([
+  "AU",
+  "RC",
+  "SP",
+  "SSP",
+  "VAR",
+  "UER",
+  "ERR",
+  "EXCH",
+  "NUM",
+]);
 
 /** A print run is a positive whole number no larger than this. */
 export const MAX_BSC_PRINT_RUN = 1_000_000;
@@ -147,7 +158,7 @@ export function normalizeBscAttributeTokensDetailed(
       push(upper);
       continue;
     }
-    // IA, BP, ASR, FBC, MGR, HC, PC, FY, EXCH and anything unknown: kept as
+    // IA, BP, ASR, FBC, MGR, HC, PC, FY and anything unknown: kept as
     // BSC wrote it, never dropped.
     push(token);
   }
@@ -180,7 +191,7 @@ export function normalizeBscAttributeTokensDetailed(
  * - `RC` -> `RC` (the row's `isRookie`); `SP`/`SSP` kept (shortPrint is
  *   derived from them downstream).
  * - `RELIC`/`MEM`/`JSY`/`JERSEY`/`PATCH` -> `RELIC` (the row's `isRelic`).
- * - `VAR`, `UER` kept; every other token (IA, BP, ASR, FBC, MGR, HC, PC,
+ * - `VAR`, `UER`, `ERR`, `EXCH` kept (upper-cased); every other token (IA, BP, ASR, FBC, MGR, HC, PC,
  *   unknown) kept raw, never dropped.
  *
  * Idempotent: a normalised list normalises to itself (with no print run,

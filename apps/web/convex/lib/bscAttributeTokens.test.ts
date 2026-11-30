@@ -59,6 +59,19 @@ describe("normalizeBscAttributeTokens", () => {
     expect(normalizeBscAttributeTokens(["rc"])).toStrictEqual({ attributes: ["RC"] });
   });
 
+  test("NEO-693: ERR and EXCH are canonical upper-case tokens, like VAR and UER", () => {
+    expect(normalizeBscAttributeTokens(["err", "exch", "var", "uer"]).attributes).toEqual([
+      "ERR",
+      "EXCH",
+      "VAR",
+      "UER",
+    ]);
+  });
+
+  test("FY and other unknown tokens are still kept as BSC wrote them", () => {
+    expect(normalizeBscAttributeTokens(["fy", "Ia"]).attributes).toEqual(["fy", "Ia"]);
+  });
+
   test("is idempotent on its own output", () => {
     const once = normalizeBscAttributeTokens(["AU", "SN99", "JSY"]);
     expect(normalizeBscAttributeTokens(once.attributes).attributes).toEqual(once.attributes);
