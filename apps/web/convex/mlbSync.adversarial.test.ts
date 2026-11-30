@@ -2228,6 +2228,35 @@ describe("the career-read gate (NEO-701)", () => {
     expect(out.sort((a, b) => a - b)).toEqual([1, 5]);
   });
 
+  test("over its read budget the gate stops reading and lists every person still to come", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const school = await seedTeam(t, w.sportId, { name: "Wolverines" });
+    // Would not be listed if read: a college stint is no stint in MLB's world.
+    await seedPlayer(t, w.sportId, "Bo Gated", { birthYear: 1990, teamYears: [{ teamId: school }] });
+    const letters = (n: number) =>
+      String.fromCharCode(97 + Math.floor(n / 26) % 26) + String.fromCharCode(97 + (n % 26));
+    const born = "1990-01-01";
+    const COUNT = 300;
+    const rows = Array.from({ length: COUNT }, (_, i) => ({
+      personId: 1000 + i,
+      fullName: `Pat Nobody${letters(i)}`,
+      birthDate: born,
+    }));
+    rows[COUNT - 1] = { personId: 1000 + COUNT - 1, fullName: "Bo Gated", birthDate: born };
+    const out = (await t.query(internal.mlbSyncWrites.careerReadsNeeded, { rows })).sort(
+      (a, b) => a - b,
+    );
+    // The first rows were read and need nothing; once the budget is spent every
+    // later row is listed, Bo Gated included though a read would have cleared him.
+    expect(out.length).toBeGreaterThan(0);
+    expect(out.length).toBeLessThan(COUNT);
+    const first = out[0] - 1000;
+    expect(first).toBeGreaterThan(0);
+    expect(out).toEqual(Array.from({ length: COUNT - first }, (_, i) => 1000 + first + i));
+    expect(out).toContain(1000 + COUNT - 1);
+  });
+
   test("a person with an open identity question is not listed", async () => {
     const t = convexTest(schema, modules);
     const w = await seedWorld(t);

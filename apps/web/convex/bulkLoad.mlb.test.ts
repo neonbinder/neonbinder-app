@@ -1526,6 +1526,68 @@ describe("the team test on a link by name (NEO-701)", () => {
     expect(lone.results[0].candidates?.map((c) => c.id)).toEqual([only]);
   });
 
+  test("a lone birth-year match holding another MLB id is held with the id disagreement, as without mlbTeamIds; alone or beside undated rivals", async () => {
+    // Alone.
+    const { t, sportId } = await world();
+    const holder = await stinted(t, sportId, "Di Alone", { birthYear: YEAR, mlbamId: 55 });
+    const e = await epoch();
+    const row = { key: "a", name: "Di Alone", birthYear: YEAR, mlbamId: 9 };
+    const plain = await players(t, e, [row]);
+    const withTeams = await players(t, e, [{ ...row, mlbTeamIds: [111] }]);
+    for (const out of [plain, withTeams]) {
+      expect(out.results[0]).toMatchObject({ status: "ambiguous", playerId: null });
+      expect(out.results[0].disagreements).toEqual([
+        { field: "mlbamId", nb: "55", mlb: "9" },
+      ]);
+      expect(out.results[0].candidates?.map((c) => c.id)).toEqual([holder]);
+    }
+    expect((await player(t, holder))?.externalIds?.mlbamId).toBe(55);
+    expect(await allPlayers(t)).toHaveLength(1);
+
+    // The only candidate of his year, with undated rivals beside it.
+    const { t: t2, sportId: s2 } = await world();
+    const dated = await stinted(t2, s2, "Eve Rivals", { birthYear: YEAR, mlbamId: 55 });
+    await stinted(t2, s2, "Eve Rivals");
+    await stinted(t2, s2, "Eve Rivals");
+    const rival = await players(t2, await epoch(), [
+      { key: "a", name: "Eve Rivals", birthYear: YEAR, mlbamId: 9, mlbTeamIds: [111] },
+    ]);
+    expect(rival.results[0]).toMatchObject({ status: "ambiguous", playerId: null });
+    expect(rival.results[0].disagreements).toEqual([
+      { field: "mlbamId", nb: "55", mlb: "9" },
+    ]);
+    expect(rival.results[0].candidates?.map((c) => c.id)).toEqual([dated]);
+    expect((await player(t2, dated))?.externalIds?.mlbamId).toBe(55);
+  });
+
+  test("a lone simulated candidate (a row this preview would create) is created-this-run, not a bare tie", async () => {
+    const { t } = await world();
+    const out = await previewPlayers(t, await epoch(), [
+      { key: "a", name: "Kit Twin", birthYear: YEAR, mlbamId: 1, mlbTeamIds: [111] },
+      { key: "b", name: "Kit Twin", birthYear: YEAR, mlbamId: 2, mlbTeamIds: [111] },
+    ]);
+    expect(out.results[0]).toMatchObject({ status: "would-create" });
+    expect(out.results[1]).toMatchObject({
+      status: "ambiguous",
+      reason: "created-this-run",
+      twinOfKey: "a",
+    });
+  });
+
+  test("a simulated candidate beside another eligible one is a tie, whichever fits", async () => {
+    const { t, sportId } = await world();
+    const real = await stinted(t, sportId, "Mo Twin", { birthYear: YEAR });
+    const out = await previewPlayers(t, await epoch(), [
+      // Creates (no NB player answers to this name) and answers to "Mo Twin" by alias.
+      { key: "a", name: "Ned Alias", birthYear: YEAR, mlbamId: 1, mlbTeamIds: [111], aliases: ["Mo Twin"] },
+      { key: "b", name: "Mo Twin", birthYear: YEAR, mlbamId: 2, mlbTeamIds: [111] },
+    ]);
+    expect(out.results[0]).toMatchObject({ status: "would-create" });
+    expect(out.results[1]).toMatchObject({ status: "ambiguous", playerId: null });
+    // The simulated twin cannot be listed (no row yet); the real one is.
+    expect(out.results[1].candidates?.map((c) => c.id)).toEqual([real]);
+  });
+
   test("teams outside MLB's world neither block nor confirm; an unlinked MLB-world team blocks", async () => {
     const { t, sportId, minor, college, indie, club } = await world();
     const school = await club("Wolverines", { name: "Wolverines", leagueId: college });

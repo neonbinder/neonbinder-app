@@ -25,3 +25,14 @@ metadata:
 
 **Why:** NEO-701 audit and delta, 2026-11-29. **How to apply:** any later undo or repair of MLB links.
 Related: [[patterns_public_surface_prs_skip_the_guards_file_pins]].
+
+Delta 2 (career-team test on the nightly name link, 2026-11-30):
+
+- Fail-closed check for a "read only when needed" gate: confirm the loader runs the test whenever
+  the row carries the field (writer passes `?? []`, never undefined), and that a skipped read
+  falls back to the minimal set (roster club only), so gate drift can only hold, never adopt.
+- Trace every auto-adopt door: the planner turns a loader `held` with ONE candidate into
+  `decision: { adopt }`. A new rejection must surface as `ambiguous` (or `held` with 2+), never
+  `held`-single, or the planner adopts what the rule refused.
+- A gate `internalQuery` doing per-candidate stint reads has no op budget; a throw is caught per
+  team (fail closed) but would silently skip that team nightly. Note, not block.

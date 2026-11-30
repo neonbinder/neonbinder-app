@@ -3591,11 +3591,16 @@ type RosterCandidate = {
   createdThisRun: boolean;
   viaAlias: boolean;
   /**
-   * NEO-701 — set only when the row carries `mlbTeamIds`: this candidate holds
-   * no other MLB id and every MLB-world team in its stints is one MLB lists for
-   * the person. Absent on a simulated candidate (nothing to read).
+   * NEO-701 — set only when the row carries `mlbTeamIds`: every MLB-world team
+   * in this candidate's stints is one MLB lists for the person. Absent on a
+   * simulated candidate (nothing to read) and on one that `holdsOtherId`.
    */
   fits?: boolean;
+  /**
+   * NEO-701 — set only when the row carries `mlbTeamIds`: this candidate holds
+   * another MLB person's id. Not a team misfit: main's hold path raises it.
+   */
+  holdsOtherId?: boolean;
 };
 
 type RosterIdentity =
@@ -3606,11 +3611,17 @@ type RosterIdentity =
 /**
  * The identity table in the section note, as a pure function.
  *
- * NEO-701 — `useTeams` (the row carries `mlbTeamIds`) adds one filter: every
- * adopt goes through `pickByTeams` over the candidates the birth year left, so
- * a lone candidate whose teams do not fit is `ambiguous`, and two or more
- * candidates of the row's birth year are settled by the one that fits. The
- * create, forked and scan-full outcomes do not change.
+ * NEO-701 — `useTeams` (the row carries `mlbTeamIds`) adds one filter over the
+ * candidates the birth year left:
+ *  - a simulated candidate among them is main's rule: one eligible is an
+ *    `adopt` (the caller answers `created-this-run`), more than one is
+ *    `ambiguous`;
+ *  - one eligible candidate holding another MLB id is an `adopt`, so main's
+ *    hold path raises it; otherwise it is adopted only when its teams fit,
+ *    else `ambiguous`;
+ *  - two or more are settled by the one that fits, candidates holding another
+ *    MLB id left out of the pick.
+ * The create, forked and scan-full outcomes do not change.
  */
 function decideRosterIdentity(
   candidates: ReadonlyArray<RosterCandidate>,
@@ -3623,7 +3634,18 @@ function decideRosterIdentity(
   if (scanFull) return { kind: "ambiguous" };
   const adoptEligible = (eligible: ReadonlyArray<RosterCandidate>): RosterIdentity => {
     if (!useTeams) return { kind: "adopt", candidate: eligible[0] };
-    const pick = pickByTeams(eligible, (c) => c.fits === true);
+    if (eligible.some((c) => c.player === null)) {
+      return eligible.length === 1
+        ? { kind: "adopt", candidate: eligible[0] }
+        : { kind: "ambiguous" };
+    }
+    if (eligible.length === 1 && eligible[0].holdsOtherId === true) {
+      return { kind: "adopt", candidate: eligible[0] };
+    }
+    const pick = pickByTeams(
+      eligible,
+      (c) => c.holdsOtherId !== true && c.fits === true,
+    );
     return pick ? { kind: "adopt", candidate: pick } : { kind: "ambiguous" };
   };
   if (candidates.length === 1) {
@@ -3959,15 +3981,16 @@ export async function loadRosterPlayers(
       for (const sim of wouldCreate) {
         if (sim.answersTo.has(nameNormalized)) candidates.push(sim);
       }
-      // NEO-701 — the team test: a candidate fits when it holds no other MLB id
-      // and every MLB-world team in its stints is a club MLB lists for him.
+      // NEO-701 — the team test: a candidate fits when every MLB-world team in
+      // its stints is a club MLB lists for him. One holding another MLB id is
+      // flagged instead (main's hold path raises it).
       if (mlbTeamIds !== undefined) {
         const career = new Set(mlbTeamIds);
         for (const c of candidates) {
           if (!c.player) continue;
           const otherId = c.player.externalIds?.mlbamId;
           if (mlbamId !== undefined && otherId !== undefined && otherId !== mlbamId) {
-            c.fits = false;
+            c.holdsOtherId = true;
             continue;
           }
           const facts = await readStintTeamFacts(

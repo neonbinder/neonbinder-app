@@ -1102,16 +1102,34 @@ describe("roster identity by team (NEO-701)", () => {
     expect(await playerBy(t, 900102)).toBeDefined();
   });
 
-  test("a person MLB leaves out of the career answer is left alone for the night", async () => {
+  test("a person MLB leaves out of the career answer is sent with the roster club only: a lone candidate with a stint in MLB's world elsewhere goes to review", async () => {
     const t = convexTest(schema, modules);
     const { sportId, foreign } = await setup(t);
-    await seedPlayer(t, sportId, "Alden Quillfeather", {
+    const other = await seedPlayer(t, sportId, "Alden Quillfeather", {
       birthYear: 1994,
       teamYears: [{ teamId: foreign }],
     });
+    const mlb = installMlb({ careers: {} });
+    await night(t);
+    // The career was asked for, MLB left him out, and he was not skipped.
+    expect(new Set(mlb.careerUrls.flatMap(idsOf))).toEqual(new Set(["900101"]));
+    expect(await playerBy(t, 900101)).toBeUndefined();
+    expect(
+      (await players(t)).filter((p) => p.name === "Alden Quillfeather"),
+    ).toHaveLength(1);
+    expect((await t.run(async (ctx) => ctx.db.get(other)))?.externalIds).toBeUndefined();
+    const ask = (await suggestions(t)).filter((r) => r.kind === "playerIdentity");
+    expect(ask).toHaveLength(1);
+    expect(ask[0]).toMatchObject({ reason: "nameTie", mlbamId: 900101, targetId: other });
+  });
+
+  test("a person MLB leaves out of the career answer links when his one candidate holds no stint in MLB's world", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await setup(t);
+    const mine = await seedPlayer(t, sportId, "Alden Quillfeather", { birthYear: 1994 });
     installMlb({ careers: {} });
     await night(t);
-    expect(await playerBy(t, 900101)).toBeUndefined();
+    expect((await playerBy(t, 900101))?._id).toBe(mine);
     expect(
       (await players(t)).filter((p) => p.name === "Alden Quillfeather"),
     ).toHaveLength(1);

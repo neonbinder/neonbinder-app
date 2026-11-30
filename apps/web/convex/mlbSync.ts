@@ -729,9 +729,6 @@ async function rostersStep(
             carry.failures.push({ pass: "rosters", message: read.error });
           } else {
             for (const c of read.data) careers.set(c.id, c.teamIds);
-            // MLB left this person out: no career to test him against.
-            for (const personId of needed)
-              if (!careers.has(personId)) unreadable.add(personId);
           }
         }
       }

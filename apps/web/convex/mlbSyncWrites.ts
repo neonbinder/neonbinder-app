@@ -43,6 +43,7 @@ import {
   type QueryCtx,
 } from "./_generated/server";
 import {
+  BULK_LOAD_PLAYER_OP_BUDGET,
   loadLeagues,
   loadRosterPlayers,
   loadTeams,
@@ -376,6 +377,11 @@ export const rosterNewCandidates = internalQuery({
  *    other MLB id, and its birth year does not contradict his) has a stint on a
  *    team in MLB's world. With none, every candidate fits whatever his career
  *    is, so the read would change nothing.
+ *
+ * The gate reads a few documents per person, so it keeps its own op count and,
+ * once it reaches the loader's budget (`BULK_LOAD_PLAYER_OP_BUDGET`, checked
+ * between rows), stops reading and lists every remaining row's person: the
+ * answer stays a superset of who needs a read.
  */
 export const careerReadsNeeded = internalQuery({
   args: {
@@ -396,8 +402,17 @@ export const careerReadsNeeded = internalQuery({
     );
     const caches: StintFactCaches = { teams: new Map(), leagueLevels: new Map() };
     const out: number[] = [];
-    for (const row of args.rows) {
+    // The open-question lookup cost one read per row; the loop adds the rest.
+    let ops = args.rows.length;
+    for (let rowIndex = 0; rowIndex < args.rows.length; rowIndex++) {
+      if (rowIndex > 0 && ops >= BULK_LOAD_PLAYER_OP_BUDGET) {
+        // Out of budget: whoever is left might need a read, so all of them do.
+        for (const rest of args.rows.slice(rowIndex)) out.push(rest.personId);
+        break;
+      }
+      const row = args.rows[rowIndex];
       if (askedOpen.has(row.personId)) continue;
+      ops += 1;
       const holder = await ctx.db
         .query("players")
         .withIndex("by_mlbam_id", (q) =>
@@ -414,13 +429,16 @@ export const careerReadsNeeded = internalQuery({
       }
       const year = datableBirthYear(row.birthDate);
       const candidates = await sameNamePlayers(ctx, nameNormalized, sportId);
+      ops += 3 + candidates.length;
       let needed = false;
       for (const c of candidates) {
         const other = c.externalIds?.mlbamId;
         if (other !== undefined && other !== row.personId) continue;
         if (c.birthYear !== undefined && year !== undefined && c.birthYear !== year)
           continue;
-        const facts = await readStintTeamFacts(ctx, c, sportId, caches, () => {});
+        const facts = await readStintTeamFacts(ctx, c, sportId, caches, () => {
+          ops += 1;
+        });
         if (facts.some((f) => isMlbWorldTeam(f))) {
           needed = true;
           break;
@@ -870,7 +888,7 @@ export const applyRoster = internalMutation({
             name: row.fullName,
             ...(datable ? { birthYear: year, birthDate: row.birthDate } : {}),
             mlbamId: row.personId,
-            mlbTeamIds: row.mlbTeamIds ?? [],
+            ...(row.mlbTeamIds !== undefined ? { mlbTeamIds: row.mlbTeamIds } : {}),
             stints,
           },
         });
