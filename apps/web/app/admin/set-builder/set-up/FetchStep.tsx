@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import { SITE_TO_SIDE, CHECKLIST_SITES } from "@/convex/lib/marketplacePause";
@@ -13,12 +13,8 @@ import FetchLedger, {
   type FetchLedgerStatus,
 } from "@/components/SetUp/FetchLedger";
 import { StepFooter } from "@/components/SetUp/footer-host";
-import {
-  useFetchActions,
-  useFetchStatus,
-  type FetchCacheId,
-  type FetchLine,
-} from "@/components/SetUp/setUpApi";
+import { useFetchStatus, type FetchLine } from "@/components/SetUp/setUpApi";
+import type { SetUpFetchDriver } from "@/components/SetUp/useSetUpFetchDriver";
 import type { SetUpStepProps } from "./step-types";
 
 /**
@@ -29,12 +25,12 @@ import type { SetUpStepProps } from "./step-types";
  * first pass is over with any line failed the footer's button is **Retry all** (every
  * failed line, one after the other); Next is back only when every line has loaded.
  *
- * The lines are the server's (`marketplaceFetchCache.statusForSet`): opening
- * the step asks each marketplace for its lists (`fetchOptions`), which writes
- * the lines; each line is then one request (`fetchLine`).
+ * The lines are the server's (`marketplaceFetchCache.statusForSet`). NEO-691:
+ * the requests are not made here. The wizard's driver (`useSetUpFetchDriver`)
+ * asks each marketplace for its lists as soon as the wizard opens and goes on
+ * while the admin moves between steps; this step draws what it has done and
+ * hands Retry back to it.
  */
-
-const NO_TRIES: ReadonlySet<FetchCacheId> = new Set();
 
 function sideText(status: FetchLedgerStatus, line: FetchLine): string {
   switch (status) {
@@ -51,9 +47,8 @@ function sideText(status: FetchLedgerStatus, line: FetchLine): string {
   }
 }
 
-export default function FetchStep({ setId, facts, go }: SetUpStepProps) {
+export default function FetchStep({ setId, facts, go, driver }: SetUpStepProps & { driver: SetUpFetchDriver }) {
   const status = useFetchStatus(setId);
-  const { fetchOptions, fetchLine } = useFetchActions(setId);
   // The Base's own ancestor chain says which marketplaces the set is linked to.
   const baseChain = useQuery(api.selectorOptions.getAncestorChain, facts.base ? { id: facts.base._id } : "skip");
   const pausedSites = useQuery(api.marketplacePause.getPausedPlatforms, {});
@@ -66,86 +61,15 @@ export default function FetchStep({ setId, facts, go }: SetUpStepProps) {
     return out;
   }, [pausedSites]);
 
-  // The marketplaces' lists are asked for the moment the admin gets here, once.
-  const [listsState, setListsState] = useState<"running" | "done" | "failed">("running");
-  const started = useRef(false);
+  const { listsState, retryingAll, askAgain, enter, retry, retryAll, shown } = driver;
+  // Every arrival at this step asks again, once (the ref keeps StrictMode's second effect run from doubling it).
+  const entered = useRef(false);
   useEffect(() => {
-    if (started.current) return;
-    started.current = true;
-    fetchOptions().then(
-      () => setListsState("done"),
-      () => setListsState("failed"),
-    );
-  }, [fetchOptions]);
-  const askAgain = () => {
-    setListsState("running");
-    fetchOptions().then(
-      () => setListsState("done"),
-      () => setListsState("failed"),
-    );
-  };
-
-  // One request at a time, in the order the server wrote them. A request that
-  // threw (the server never answered it) is shown as not answered and is not
-  // asked again by itself; Retry is the admin's call.
-  const asked = useRef<Set<FetchCacheId>>(new Set());
-  const inFlight = useRef(false);
-  const [unanswered, setUnanswered] = useState<ReadonlySet<FetchCacheId>>(NO_TRIES);
-  const [turn, setTurn] = useState(0);
-  const runLine = useCallback(
-    async (cacheId: FetchCacheId) => {
-      inFlight.current = true;
-      asked.current.add(cacheId);
-      try {
-        await fetchLine(cacheId);
-      } catch {
-        setUnanswered((prev) => new Set(prev).add(cacheId));
-      } finally {
-        inFlight.current = false;
-        setTurn((n) => n + 1);
-      }
-    },
-    [fetchLine],
-  );
-
+    if (entered.current) return;
+    entered.current = true;
+    enter();
+  }, [enter]);
   const checklistLines = (status?.lines ?? []).filter((line) => line.kind === "checklist");
-  useEffect(() => {
-    if (listsState !== "done" || inFlight.current) return;
-    const next = checklistLines.find((line) => line.status === "waiting" && !asked.current.has(line.cacheId));
-    if (next) void runLine(next.cacheId);
-    // `turn` re-runs this after each request ends.
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- checklistLines is a fresh array each render; `status` is the real input
-  }, [listsState, status, turn, runLine]);
-
-  // Retry all: every failed line again, one request at a time like the first pass.
-  const [retryingAll, setRetryingAll] = useState(false);
-
-  const retry = (cacheId: FetchCacheId) => {
-    setUnanswered((prev) => {
-      const out = new Set(prev);
-      out.delete(cacheId);
-      return out;
-    });
-    void runLine(cacheId);
-  };
-
-  const shown = (line: FetchLine): FetchLedgerStatus => {
-    if (line.status === "ok") return "fetched";
-    if (line.status === "failed" || unanswered.has(line.cacheId)) return "failed";
-    return line.status === "fetching" ? "fetching" : "waiting";
-  };
-
-  const retryAll = () => {
-    if (listsState === "failed") askAgain();
-    const failedIds = checklistLines.filter((line) => shown(line) === "failed").map((line) => line.cacheId);
-    if (failedIds.length === 0) return;
-    setUnanswered(NO_TRIES);
-    setRetryingAll(true);
-    void (async () => {
-      for (const cacheId of failedIds) await runLine(cacheId);
-      setRetryingAll(false);
-    })();
-  };
 
   const ledger: FetchLedgerLine[] = checklistLines.map((line) => {
     const state = shown(line);

@@ -275,6 +275,13 @@ describe("ScannerJoin", () => {
         });
         return { held, raf };
       };
+      /**
+       * The panel is in the DOM a beat before React flushes the effect that asks for the
+       * frame, so a test that grabs the frame right after finding the panel can hold the
+       * no-op stand-in. Wait for the request itself.
+       */
+      const frameAsked = (raf: { mock: { calls: unknown[] } }) =>
+        waitFor(() => expect(raf.mock.calls.length).toBeGreaterThan(0));
 
       afterEach(() => {
         vi.useRealTimers();
@@ -282,9 +289,10 @@ describe("ScannerJoin", () => {
       });
 
       it("keeps the words back until the panel has had focus for the wait", async () => {
-        const { held } = holdFrame();
+        const { held, raf } = holdFrame();
         renderJoin({ runId: RUN });
         const panel = await openPanel();
+        await frameAsked(raf);
         await waitFor(() => expect(onClipboard.text).toBe("AB3X7K"));
         await act(async () => {});
         expect(document.activeElement).not.toBe(panel);
@@ -309,9 +317,10 @@ describe("ScannerJoin", () => {
       });
 
       it("drops the timer when the panel goes away during the wait", async () => {
-        const { held } = holdFrame();
+        const { held, raf } = holdFrame();
         const { view } = renderJoin({ runId: RUN });
         await openPanel();
+        await frameAsked(raf);
         vi.useFakeTimers(NOW);
         act(() => held.frame(0));
         expect(vi.getTimerCount()).toBe(1);
@@ -321,9 +330,10 @@ describe("ScannerJoin", () => {
 
       it("cancels the frame when the panel goes away before the focus move", async () => {
         const cancel = vi.spyOn(window, "cancelAnimationFrame");
-        holdFrame();
+        const { raf } = holdFrame();
         const { view } = renderJoin({ runId: RUN });
         await openPanel();
+        await frameAsked(raf);
         expect(cancel).not.toHaveBeenCalled();
         view.unmount();
         expect(cancel).toHaveBeenCalledWith(7);
