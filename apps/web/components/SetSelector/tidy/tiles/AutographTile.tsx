@@ -140,6 +140,7 @@ export default function AutographTile({ row, leafId, leafCards }: TidyTileProps)
         {format && signed > 1 && (
           <ApplyToAllButton
             count={signed}
+            cardIds={leafCards.filter((c) => carriesAutograph(c.attributes)).map((c) => c._id)}
             label={`Apply to all ${signed} autographed cards`}
             onApply={async () => {
               await setAutographFormat({

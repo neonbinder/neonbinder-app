@@ -159,5 +159,6 @@
 - [Neo671 player alias on link](patterns_neo671_player_alias_on_link.md) — card-sourced string held; owner check home-sport only vs per-sport alias rows
 - [Neo681 fetch cache + build queue](patterns_neo681_fetch_cache_and_build_queue.md) — take()-capped existence set in a re-walk loops forever; cache hit skips live() refusals
 - [Neo676 id-first link pass](patterns_neo676_id_first_link_pass.md) — id step before replay; dup ids; take before filter; narrowing; alias-only holder beats exact name
+- [Neo694 TTL lookup rows](patterns_neo694_ttl_lookup_rows.md) — absent row reads pending forever; TTL not refreshed on read; ownerless forget; runNow skips pool
 - [Neo677 nightly external sync](patterns_neo677_nightly_external_sync.md) — plan-by-rollback; window growth; carry caps + scheduleNext; holder add-sport approve; seed id overwrite
 - [Neo701 undo link + split](patterns_neo701_undo_link_and_split.md) — expect-arg binding; repair env arm; career gate: held-single auto-adopt door

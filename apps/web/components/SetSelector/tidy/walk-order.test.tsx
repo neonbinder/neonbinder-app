@@ -13,6 +13,7 @@ import {
   loadSitting,
   lookupsFinished,
   nextCardId,
+  pickNextCard,
   previousCardId,
   resetSitting,
   saveSitting,
@@ -241,5 +242,43 @@ describe("sessionStorage", () => {
     expect(loadSitting("leaf1")).toEqual(EMPTY_SITTING);
     window.sessionStorage.setItem("nb:tidy-walk:leaf1", JSON.stringify({ passed: [1], trail: "x" }));
     expect(loadSitting("leaf1")).toEqual(EMPTY_SITTING);
+  });
+});
+
+describe("pickNextCard (NEO-694)", () => {
+  const order = [{ row: { _id: "a" } }, { row: { _id: "b" } }, { row: { _id: "c" } }];
+
+  it("is nextCardId when nothing holds the card", () => {
+    expect(pickNextCard(order, EMPTY_SITTING, "a", () => null)).toEqual({ kind: "card", id: "b" });
+    expect(pickNextCard(order, withPassed(EMPTY_SITTING, "b"), "a", () => null)).toEqual({ kind: "card", id: "c" });
+  });
+
+  it("picks the card it would show, flagged held, when that card is being resolved", () => {
+    expect(pickNextCard(order, EMPTY_SITTING, "a", (id) => (id === "b" ? "resolving" : null))).toEqual({
+      kind: "held",
+      id: "b",
+      hold: "resolving",
+    });
+    expect(pickNextCard(order, EMPTY_SITTING, "a", (id) => (id === "b" ? "check" : null))).toMatchObject({
+      kind: "held",
+      hold: "check",
+    });
+  });
+
+  it("a card further down held, or the current one, does not stop the pick", () => {
+    expect(pickNextCard(order, EMPTY_SITTING, "a", (id) => (id === "c" || id === "a" ? "linking" : null))).toEqual({
+      kind: "card",
+      id: "b",
+    });
+  });
+
+  it("ends the walk when no card is left, whatever is held", () => {
+    const passed = withPassed(withPassed(EMPTY_SITTING, "b"), "c");
+    expect(pickNextCard(order, passed, "a", () => "linking")).toEqual({ kind: "end" });
+  });
+
+  it("re-picked once the held card has left the order, it is simply the next one", () => {
+    const left = order.filter((e) => e.row._id !== "b");
+    expect(pickNextCard(left, EMPTY_SITTING, "a", () => null)).toEqual({ kind: "card", id: "c" });
   });
 });

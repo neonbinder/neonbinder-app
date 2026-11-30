@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { ExclamationTriangleIcon, EyeIcon } from "@heroicons/react/16/solid";
 import { useAnswered } from "./answered";
+import { useWalkMemory } from "./walk-memory";
 
 /**
  * NEO-645 — the tile shell for the per-card Tidy Up walk.
@@ -211,9 +212,16 @@ export function ApplyToAllButton({
   count,
   label,
   onApply,
+  cardIds,
 }: {
   count: number;
   label: string;
+  /**
+   * NEO-694: the cards this apply may resolve. The walk's next-card pick holds off
+   * them until their live row changes (or the settle grace passes), so Save & next
+   * never opens a card the apply has just made right. Omitted: every card of the leaf.
+   */
+  cardIds?: readonly string[];
   /**
    * Resolve to the server's `{applied, skipped}` so the line says how many cards
    * changed and how many were left as they were; resolve to nothing when the
@@ -222,6 +230,7 @@ export function ApplyToAllButton({
   onApply: () => Promise<void | ApplyCounts>;
 }) {
   const answered = useAnswered();
+  const memory = useWalkMemory();
   const [busy, setBusy] = useState(false);
   // The words on the button when it was pressed: the caller's label counts the
   // cards on offer, and "Apply to all 0 cards" is no label for a button that
@@ -252,6 +261,7 @@ export function ApplyToAllButton({
     setPressedLabel(label);
     setBusy(true);
     setOutcome(null);
+    const endResolving = memory.beginResolving(cardIds ?? "all");
     try {
       const result = await onApply();
       const text = applyOutcomeText(result);
@@ -264,6 +274,7 @@ export function ApplyToAllButton({
     } catch {
       if (alive.current) setOutcome({ at: count, kind: "failed" });
     } finally {
+      endResolving();
       if (alive.current) setBusy(false);
     }
   };

@@ -3,8 +3,8 @@
  * unsettled, one row per printed name READ FROM THE CARD (linked or still
  * pending), every way to answer a name inline (add as new, not a player,
  * change), "Printed on", and never an empty "Possible matches". The lookup a
- * row shows lives in the walk's memory (`WalkMemory`), keyed by
- * `cardId|kind|name|sportId`; these tests seed it. There is no "Linked for
+ * row shows is a live read of `tidyLookups.nameLookup` (NEO-694), keyed by
+ * `cardId|kind|name|sportId`; these tests seed what it answers. There is no "Linked for
  * you" note, and "Not a player" is held in memory only while the card is open.
  */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
@@ -32,13 +32,22 @@ vi.mock("../../../../convex/_generated/api", () => ({
 }));
 
 const queryResults: Record<string, unknown> = {};
+// What `tidyLookups.nameLookup` answers for a question, keyed `cardId|kind|name|sportId`.
+const nameLookups = new Map<string, unknown>();
 const mutations: Record<string, ReturnType<typeof vi.fn>> = {};
 const mutation = (ref: string) => (mutations[ref] ??= vi.fn().mockResolvedValue(null));
 // An action that never answers by default: a name's lookup stays "pending" until a test seeds it.
 const actions: Record<string, ReturnType<typeof vi.fn>> = {};
 const action = (ref: string) => (actions[ref] ??= vi.fn(() => new Promise(() => {})));
 vi.mock("convex/react", () => ({
-  useQuery: (ref: string, args: unknown) => (args === "skip" ? undefined : queryResults[ref]),
+  useQuery: (ref: string, args: unknown) => {
+    if (args === "skip") return undefined;
+    if (ref === "tidyLookups.nameLookup") {
+      const a = args as { cardId: string; kind: string; name: string; sportId: string };
+      return nameLookups.get(`${a.cardId}|${a.kind}|${a.name}|${a.sportId}`) ?? { status: "pending" };
+    }
+    return queryResults[ref];
+  },
   useMutation: (ref: string) => mutation(ref),
   useAction: (ref: string) => action(ref),
   useConvex: () => ({ query: vi.fn() }),
@@ -69,7 +78,7 @@ vi.mock("../../EntityLinkSearch", () => ({
 }));
 
 import { AnsweredProvider } from "../answered";
-import { WalkMemory, WalkMemoryProvider, lookupKeyOf, nameKeyOf, useLinkOnOpen } from "../walk-memory";
+import { WalkMemory, WalkMemoryProvider, nameKeyOf, useLinkOnOpen } from "../walk-memory";
 import { normalizeEntityName } from "@/lib/entities/normalize-name";
 import PlayerTile from "./PlayerTile";
 import { WRAP_LABEL_CLASS } from "../TidyTile";
@@ -139,12 +148,12 @@ function seedLookup(
   lookup: { status?: string; enrichment?: unknown; sportId?: string },
 ) {
   const sportId = lookup.sportId ?? SPORT;
-  const inner = m as unknown as { lookups: Map<string, unknown>; gateItems: Map<string, unknown> };
+  const inner = m as unknown as { gateItems: Map<string, unknown> };
   // A lookup in another sport than the set's is the facts' sport for the name (an auto-linked player's home).
   if (sportId !== SPORT) {
     inner.gateItems.set(nameKeyOf(name.kind, name.printed), { kind: name.kind, name: name.printed, sportId });
   }
-  inner.lookups.set(lookupKeyOf(CARD, name.kind, name.printed, sportId), {
+  nameLookups.set(`${CARD}|${name.kind}|${name.printed}|${sportId}`, {
     status: lookup.status ?? "ready",
     ...(lookup.enrichment ? { enrichment: lookup.enrichment } : {}),
   });
@@ -227,6 +236,8 @@ beforeEach(() => {
   for (const k of Object.keys(actions)) delete actions[k];
   linkSearchProps.length = 0;
   for (const k of Object.keys(queryResults)) delete queryResults[k];
+  nameLookups.clear();
+  memory.setLeaf("leaf-1" as never);
   for (const k of Object.keys(mutations)) delete mutations[k];
   queryResults["players.nameFragmentCheck"] = { isFragment: false };
   // The real mutation answers with the player it made (NEO-657's prefilled stint reads it).
@@ -1319,18 +1330,20 @@ describe("PlayerTile: answers live on the card, the lookup in the walk's memory 
       expect(screen.queryByText("Checking for players by that name…")).toBeNull();
       const add = screen.getByRole("button", { name: "Add as new player" });
       expect(add.getAttribute("aria-disabled")).toBeNull();
-      const lookup = action("adapters.wikidata.lookupTidyName");
-      expect(lookup).not.toHaveBeenCalled();
+      mutation("tidyLookups.enqueue").mockResolvedValue(["row-1"]);
+      const retry = mutation("tidyLookups.retry");
+      const runNow = action("tidyLookups.runNow");
+      expect(retry).not.toHaveBeenCalled();
       await act(async () => fireEvent.click(screen.getByRole("button", { name: "Try again" })));
-      expect(lookup).toHaveBeenCalledTimes(1);
-      expect(lookup).toHaveBeenCalledWith({
-        cardId: CARD,
-        kind: "player",
-        name: "Jackson Merrill",
-        sportId: SPORT,
+      // Try again is the row's retry, then a run right now.
+      expect(mutation("tidyLookups.enqueue")).toHaveBeenCalledWith({
+        leafId: "leaf-1",
+        items: [{ kind: "player", name: "Jackson Merrill", sportId: SPORT, cardId: CARD }],
       });
-      // Asked again: pending now, so Try again is gone until it answers.
-      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+      expect(retry).toHaveBeenCalledTimes(1);
+      expect(retry).toHaveBeenCalledWith({ rowId: "row-1" });
+      expect(runNow).toHaveBeenCalledTimes(1);
+      expect(runNow).toHaveBeenCalledWith({ rowId: "row-1" });
     });
 
     it("a lookup still pending holds 'Add as new player' (a created player can't be taken back)", async () => {
@@ -1686,7 +1699,8 @@ describe("PlayerTile: a held row is inert as a whole (NEO-680)", () => {
     renderTile({ ctx: context({ names: [printedName({ row: nameRow({ status: "error" }) })] }) });
     const retry = screen.getByRole("button", { name: "Try again" });
     expect(retry.getAttribute("aria-disabled")).toBe("true");
-    const lookup = action("adapters.wikidata.lookupTidyName");
+    mutation("tidyLookups.enqueue").mockResolvedValue(["row-1"]);
+    const lookup = mutation("tidyLookups.retry");
     await act(async () => fireEvent.click(retry));
     expect(lookup).not.toHaveBeenCalled();
 

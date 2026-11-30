@@ -44,3 +44,9 @@ time, so it cannot be walked. Registry sets are claimed by sole-writer specs. Fo
 own hand-made set (+ Custom set, then + Custom variant types Base / Insert / Parallel) and paste a checklist with
 sections; it runs end to end with no marketplace. Say in the report that the BSC fetch / Match Cards path was
 therefore not exercised.
+
+Fastest Tidy Up walk (2026-11-29): Baseball > year > + Custom brand > + Custom set > "Paste one instead" (BASE heading +
+"N Name, Team" lines) > + Custom "Base" > select it > Confirm Base Set (checklist ticked) > "Fetch from Marketplaces" in the
+empty Cards panel. With no ids it builds from the checklist only and the walk auto-opens (~3 s). On a local deployment
+lookups are near-instant, so "Checking…" lines are hard to catch; say so rather than claim they never show. End-screen
+"N cards fixed" counts Save & next presses only; cards resolved by Apply to all are not counted.

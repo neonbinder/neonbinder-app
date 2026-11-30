@@ -47,17 +47,25 @@
 //      offers no lead, no "is new to NeonBinder"). Axe runs on that tile.
 //   3b. NEO-680 link on open (Jason, 2026-11-25, Q1: "Link when card opens"; Edit
 //      on it un-links and it stays un-linked): a name the commit left WAITING
-//      (#16, no player answered to it then) links by itself when the walk opens
+//      (#16, no player answered to it then) links by itself before the walk shows
 //      its card. The alias can only arrive after the commit (the commit links a
-//      lone alias match itself), so once the walk is open on another card a
-//      second tab gives a second per-attempt Hockey player that one alias. When
-//      the walk reaches #16, with no click: its row "Player <name>" reads "Edit
-//      <him>" with the "Linked by alias" note, no Player tile is pink, and the
-//      walk's status line says exactly "Linked <name> to <him>." (only a waiting
-//      name links on open, so the line is the proof the commit left it waiting).
-//      Axe on that tile. Then Edit takes it back: the row waits again (pink), and
-//      after Skip and the browser's Back to #16 (same sitting, no reload) it
-//      still waits, with no "Linked" line; Forward returns to where Skip went.
+//      lone alias match itself), so once the walk is open on another card, and
+//      BEFORE ANY ANSWER IS WRITTEN, a second tab gives a second per-attempt Hockey
+//      player that one alias. NEO-694: the walk's open pass has already looked at
+//      #16 by then (it found nobody), so the link comes from the walk's check of a
+//      card whose names were last looked at before a write: #2's pick is a write
+//      and the walk goes by card number (#2 before #16; only #6, waiting on its BSC
+//      lookup, can move later), so #16 is always checked again, and linked, just
+//      before it is shown. Linking its player does not take #16 out of the walk:
+//      its team is still pink or the linked player's career is a gap (he has no
+//      stint), so the card is shown with the link and its line. When the walk
+//      reaches #16, with no click: its row "Player <name>" reads "Edit <him>" with
+//      the "Linked by alias" note, no Player tile is pink, and the walk's status
+//      line says exactly "Linked <name> to <him>." (only a waiting name links, so
+//      the line is the proof the commit left it waiting). Axe on that tile. Then
+//      Edit takes it back: the row waits again (pink), and after Skip and the
+//      browser's Back to #16 (same sitting, no reload) it still waits, with no
+//      "Linked" line; Forward returns to where Skip went.
 //   4. D2 (Jason, 2026-11-10): card #6, which no row could be pinned to, is
 //      looked up on BSC for just that card. Proof from the user's side:
 //      the "17 of 18" line (the other 17 took the checklist's answer, so BSC was
@@ -398,7 +406,7 @@ test(
     expect(await settleWalkAfterCommit(page, saved), "two cards disagree with the checklist, so the walk opens").toBe(true);
     const walk = tidyWalk(page);
 
-    // ── 3b. NEO-680: the walk is open on another card; a second tab gives #16's waiting name to one player, by alias ──
+    // ── 3b. NEO-680: the walk is open on another card, nothing answered yet; a second tab gives #16's waiting name to one player, by alias ──
     await expectCardSettled(page);
     const firstCard = /^#(\S+)/.exec((await tidyCardIdentity(page).allTextContents())[0] ?? "")?.[1];
     expect(firstCard, "the walk opened on another card, so #16 opens after its alias exists").not.toBe(late.number);
@@ -440,8 +448,11 @@ test(
       seen.push(number);
       if (number === late.number) {
         // NEO-680, link on open: nothing is clicked. #16's name waited after the commit and one player
-        // now answers to it by alias, so opening the card linked him: his Edit line, the purple note,
-        // a plain tile, and the walk says what it did (the line only a waiting name's link makes).
+        // now answers to it by alias, so the walk linked him before showing the card: his Edit line,
+        // the purple note, a plain tile, and the walk says what it did (the line only a waiting name's
+        // link makes). NEO-694 precondition: a pick was written after the alias and before #16, so the
+        // walk looked at #16's names again before showing it (the open pass ran before the alias).
+        expect(seen, "#2's pick, a write, came before #16").toContain("2");
         const playerTile = tidyTile(page, "Player");
         const lateRow = playerTile.getByRole("group", { name: `Player ${late.player}`, exact: true });
         const lateEdit = lateRow.getByRole("button", { name: `Edit ${lateHolder}`, exact: true });
@@ -450,6 +461,8 @@ test(
         await expect(lateEdit).toBeVisible();
         await expect(lateRow.getByRole("note")).toHaveText(["Linked by alias"]);
         await expect(pinkTile(page, "Player")).toHaveCount(0);
+        // Why the linked card is still in the walk: its team is still pink, or his career is a gap.
+        await expect(pinkTile(page, "Team").or(tidyTile(page, "Career")).first()).toBeVisible();
         await expect(said).toHaveText(linkedLine);
         await expectAccessible(page, { within: playerTile, label: "Tidy Up walk, a waiting name linked by alias when its card opened" });
         // Edit takes the link back: the name waits again, pink, with no Edit line and no note.

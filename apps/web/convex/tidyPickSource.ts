@@ -51,6 +51,7 @@ import { resolveTeamForSetYear } from "./lib/teamRow";
 import { stampNoTeam } from "./lib/selectorTeams";
 import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
+import { withoutLinkedNames } from "./lib/pendingLinkedNames";
 
 /** Names one picked value may hold (a card carries at most 20 players). */
 export const MAX_PICK_NAMES = 20;
@@ -294,12 +295,29 @@ export async function linkWaitingPlayerNames(
     fewerThanTwo?: Set<string>;
     /** Reads this card's player lookups made, added to the caller's page meter. */
     meter?: { reads: number };
+    /**
+     * NEO-694 — the walk's open: a waiting name that is the same name as one the
+     * card already has linked (one key under `normalizeEntityName`) is dropped
+     * from the card, and is not resolved. Off for the settle.
+     */
+    dropLinkedDuplicates?: boolean;
   },
 ): Promise<{ printed: string; player: string; via: "lone" | "cardTeam" }[]> {
   let fields = nameFieldsOf(card);
   const linked: { printed: string; player: string; via: "lone" | "cardTeam" }[] = [];
-  const waiting = card.pendingPlayerNames ?? [];
-  if (waiting.length === 0) return linked;
+  let dropped = false;
+  if (args.dropLinkedDuplicates) {
+    const kept = withoutLinkedNames(fields.pendingPlayerNames, fields.playerLinks);
+    if (kept.length !== fields.pendingPlayerNames.length) {
+      fields = { ...fields, pendingPlayerNames: kept };
+      dropped = true;
+    }
+  }
+  const waiting = fields.pendingPlayerNames;
+  if (waiting.length === 0) {
+    if (dropped) await writeNameChange(ctx, card, fields, args.cache, args.userId);
+    return linked;
+  }
   const setYear =
     args.setYear === undefined
       ? await findSetYearForSelectorOption(ctx, card.selectorOptionId)
@@ -338,7 +356,7 @@ export async function linkWaitingPlayerNames(
       linked.push({ printed, player: player?.name ?? printed, via: resolved.via });
     }
   }
-  if (linked.length > 0) await writeNameChange(ctx, card, fields, args.cache, args.userId);
+  if (linked.length > 0 || dropped) await writeNameChange(ctx, card, fields, args.cache, args.userId);
   return linked;
 }
 

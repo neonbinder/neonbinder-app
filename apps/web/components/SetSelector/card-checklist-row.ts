@@ -15,6 +15,12 @@ export type TeamCheckOutcome = "answered" | "gaveUp" | "checklist";
 
 export type CardChecklistRow = {
   _id: Id<"cardChecklist">;
+  /**
+   * The checklist the card was printed in. On a guest row (`isCrossListed`) that
+   * is the home set, not the checklist being viewed: the Tidy Up lookups are
+   * keyed by it (NEO-694).
+   */
+  selectorOptionId?: Id<"selectorOptions">;
   cardNumber: string;
   cardName: string;
   playerIds?: Array<Id<"players">>;

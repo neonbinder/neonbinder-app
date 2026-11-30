@@ -52,6 +52,7 @@ export default function NameApplyToAll({
   return (
     <ApplyToAllButton
       count={waiting.length}
+      cardIds={waiting.map((c) => c._id)}
       label={`Apply to all cards printing “${printed}”`}
       onApply={async () => {
         const result = await applyNameToAll({ cardId, kind, name: printed, answer });

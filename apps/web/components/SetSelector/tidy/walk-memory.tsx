@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useAction, useMutation } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
@@ -16,10 +16,14 @@ import { normalizeEntityName } from "@/lib/entities/normalize-name";
  *    opens): per pending name, the set-history picks, the obvious candidate
  *    (the preselect) and the team rows the name reached. Missing data is not a
  *    claim: a facts call that failed holds nothing back.
- *  - **Name lookups** (`adapters/wikidata.lookupTidyName`): what Wikidata (and
- *    the live same-name players) said about a name, keyed
- *    `cardId|kind|name|sportId`. A response lands under its own key, so one for
- *    a question the operator has since changed (the Sport chip) is never read.
+ *  - **Name lookups** (NEO-694, `tidyLookups`): every pending name of the leaf
+ *    is queued when the walk opens (`enqueue`, after the open's link pass), the
+ *    open card's rows are run at once (`runNow`), and a tile reads one name with
+ *    a live query (`nameLookup`). The walk holds only which rows it asked for.
+ *  - **Open pass** (NEO-694): when the walk opens it runs the auto-link over
+ *    every pink card (`tidyCards.linkOnOpenCards`, 50 at a time), queues the
+ *    names still pending. Cards whose names all link fall out of the walk. `pickHold` is what keeps the next-card pick off a card that
+ *    is being resolved right now.
  *  - **What the operator answered while a card is open**: "Not a player" (so
  *    Edit can take it back), a team link (so "Apply to all" knows what to
  *    copy) and a Sources pick (so "Using", Change and Apply-to-same still
@@ -27,29 +31,68 @@ import { normalizeEntityName } from "@/lib/entities/normalize-name";
  *    walk leaves the card.
  */
 
-type LookupResult = FunctionReturnType<typeof api.adapters.wikidata.lookupTidyName>;
-type LookupArgs = {
-  cardId: Id<"cardChecklist">;
+type LookupResult = FunctionReturnType<typeof api.tidyLookups.nameLookup>;
+type NameItem = {
   kind: "player" | "team";
   name: string;
   sportId: Id<"selectorOptions">;
-  historyPlayerIds?: Array<Id<"players">>;
-  preselect?: {
-    playerId: Id<"players">;
-    sportId: Id<"selectorOptions">;
-    sportValue: string;
-    reason: "priorYearProduct" | "onlyNamesake";
-  };
-  /** "Add anyway": ask Wikidata too, for a name the first answer held back from it. */
-  full?: true;
+  /**
+   * A player name's card and the set's facts for it (the history picks, the
+   * preselect), so the server can read the hold rule before it queues the name:
+   * a name `nameLookup` holds for the operator is not looked up until "Add anyway".
+   */
+  cardId?: Id<"cardChecklist">;
+  historyPlayerIds?: Id<"players">[];
+  preselect?: NonNullable<GateItem["preselect"]>;
 };
-type AskArgs = Omit<LookupArgs, "historyPlayerIds" | "preselect" | "full">;
-export type LookupRunner = (args: LookupArgs) => Promise<LookupResult>;
+/** The three calls that put a name's lookup row in motion (`useNameLookup` and the open pass). */
+export type LookupIo = {
+  enqueue: (args: {
+    leafId: Id<"selectorOptions">;
+    items: NameItem[];
+  }) => Promise<ReadonlyArray<Id<"tidyLookups"> | null> | undefined | null>;
+  retry: (args: { rowId: Id<"tidyLookups"> }) => Promise<unknown>;
+  runNow: (args: { rowId: Id<"tidyLookups"> }) => Promise<unknown>;
+};
+
+/**
+ * The longest name `tidyLookups.enqueue` takes (it throws for the whole call
+ * above it). Hand copy of `tidyNames.MAX_TIDY_NAME_LENGTH`; keep in step. A
+ * client cannot import that module (its server graph would ride in the bundle).
+ */
+const ENQUEUE_NAME_MAX = 120;
+/** Cards one `linkOnOpenCards` call takes (the server's bound). */
+const LINK_CHUNK = 50;
+/** Names one `enqueue` call takes (`tidyLookups.TIDY_LOOKUP_ENQUEUE_MAX`). */
+const ENQUEUE_CHUNK = 200;
+/** Of those, the ones carrying a card (`tidyLookups.TIDY_LOOKUP_ENQUEUE_CARD_ITEMS_MAX`). */
+const ENQUEUE_CARD_ITEMS_CHUNK = 50;
+
+/** `items` in the calls `enqueue` takes: at most 200 names, at most 50 of them with a card. */
+export function enqueueParts<T extends object>(items: readonly T[]): T[][] {
+  const parts: T[][] = [];
+  let part: T[] = [];
+  let withCard = 0;
+  for (const item of items) {
+    const carries = "cardId" in item && item.cardId !== undefined;
+    if (part.length >= ENQUEUE_CHUNK || (carries && withCard >= ENQUEUE_CARD_ITEMS_CHUNK)) {
+      parts.push(part);
+      part = [];
+      withCard = 0;
+    }
+    part.push(item);
+    if (carries) withCard += 1;
+  }
+  if (part.length > 0) parts.push(part);
+  return parts;
+}
 
 /** What a name's lookup said. `pending` is "asked, not back yet" (and "held for the facts"). */
 export type NameLookup = {
   status: "pending" | "ready" | "error";
   enrichment?: NonNullable<LookupResult["enrichment"]>;
+  /** `pending` because there is no row at all (it expired or was reaped), not because it is queued. */
+  missing?: true;
 };
 
 export type LeafFacts = FunctionReturnType<typeof api.selectorOptions.tidyLeafFacts>;
@@ -92,14 +135,41 @@ export function lookupKeyOf(
  */
 export const SETTLE_GRACE_MS = 1500;
 
+/** Why the next-card pick waits on a card (`pickHold`). */
+export type CardHold = "linking" | "resolving" | "check";
+
+/**
+ * NEO-694: an Apply to all keeps the cards it is resolving out of the next-card
+ * pick: until their live row changes, or this long after the call resolves.
+ * The call itself is held no longer than `RESOLVE_HOLD_MAX_MS`.
+ */
+export const RESOLVE_HOLD_MAX_MS = 20000;
+
+/** A skeleton that has stood this long gives way to the card (an Apply to all keeps its own, longer cap). */
+export const SKELETON_MAX_MS = 5000;
+
+type ResolveHold = {
+  /** Card id -> what its row looked like when the call started. */
+  ids: Map<string, string | undefined>;
+  timer: ReturnType<typeof setTimeout> | undefined;
+  max: ReturnType<typeof setTimeout> | undefined;
+};
+
+/** A row's content, for "has its live row changed". Not an identity: every query result is a fresh object. */
+function fingerprint(row: unknown): string | undefined {
+  return row === undefined ? undefined : JSON.stringify(row);
+}
+
 type SettleHold = { baseline: number | undefined; timer: ReturnType<typeof setTimeout> | undefined };
 
 export class WalkMemory {
-  private lookups = new Map<string, NameLookup>();
-  /** The newest request per lookup key: an older answer never overwrites a newer ask. */
-  private seqs = new Map<string, number>();
-  /** Keys the operator asked to look up in full ("Add anyway"). */
-  private fullKeys = new Set<string>();
+  /** The checklist the walk is on, and the leaf a guest card was printed in (its own `selectorOptionId`). */
+  private leafId: Id<"selectorOptions"> | undefined;
+  private cardLeaves = new Map<string, Id<"selectorOptions">>();
+  /** `leaf|kind|key|sport` -> the `tidyLookups` row the walk queued for it. */
+  private rowIds = new Map<string, Id<"tidyLookups">>();
+  /** Rows `runNow` was asked about this sitting: once per row. */
+  private ran = new Set<string>();
   private answers = new Map<string, OpenAnswer>();
   /**
    * NEO-680: `cardId|kind|key` -> printed spelling, for each linked name the
@@ -115,6 +185,26 @@ export class WalkMemory {
    * answer can be given a moment before the name links by itself.
    */
   private linkingOnOpen = new Set<string>();
+  /**
+   * NEO-694: the open pass's auto-link, per card: "queued" (its chunk has not
+   * been sent), "inflight" (its chunk is out), "done". A card that is "inflight"
+   * is being linked right now, so the next-card pick waits for it.
+   */
+  private bulk = new Map<string, "queued" | "inflight" | "done">();
+  /** The walk's writes so far; a card checked at an older count is checked again before it is shown. */
+  private writeEpoch = 0;
+  /** `cardId` -> the write count it was last checked at (the open pass or the card's own link on open). */
+  private checked = new Map<string, number>();
+  /** "Linked X to Y." said for a card that was linked before it was open, held until it opens. */
+  private linkNotes = new Map<string, string>();
+  /** The card on screen, for the open pass's announcement. */
+  private openCard: string | null = null;
+  private opened = true;
+  private pipelineStarted = false;
+  /** Apply-to-all calls in flight (and their grace): the cards they are resolving. */
+  private resolvers = new Set<ResolveHold>();
+  /** The walk's live rows, for "its live row changed" (`noteRows`). */
+  private liveRows: ReadonlyMap<string, unknown> = new Map();
   /**
    * NEO-681: settles in flight (`settleTeamNames`, started by a team made or an
    * alias saved in the walk). While one runs the Team tile offers no "Apply to
@@ -228,7 +318,7 @@ export class WalkMemory {
     if (this.linkingOnOpen.delete(cardId)) this.bump();
   }
   isLinkingOnOpen(cardId: string): boolean {
-    return this.linkingOnOpen.has(cardId);
+    return this.linkingOnOpen.has(cardId) || this.bulk.get(cardId) === "inflight";
   }
 
   // ── leaf facts ────────────────────────────────────────────────────────────
@@ -252,6 +342,10 @@ export class WalkMemory {
     );
   }
   /** Lookups wait for the facts: the history picks and the preselect ride on the first ask. */
+  /** The facts call has answered (or failed): the open pass can run. */
+  factsSettled(): boolean {
+    return this.factsState === "ready" || this.factsState === "failed";
+  }
   factsLoading(): boolean {
     return this.factsState === "loading" || this.refreshing > 0;
   }
@@ -302,98 +396,271 @@ export class WalkMemory {
     return this.gateItemFor(kind, name)?.sportId ?? setSportId;
   }
 
-  // ── lookups ───────────────────────────────────────────────────────────────
-  lookupFor(cardId: string, kind: "player" | "team", name: string, sportId: string): NameLookup | undefined {
-    return this.lookups.get(lookupKeyOf(cardId, kind, name, sportId));
+  // ── the walk's place ─────────────────────────────────────────────────────
+  setLeaf(leafId: Id<"selectorOptions">): void {
+    this.leafId = leafId;
+  }
+  /** A guest card (printed in another product) is looked up under the leaf it belongs to. */
+  noteCardLeaf(cardId: string, leafId: Id<"selectorOptions"> | undefined): void {
+    if (leafId && leafId !== this.leafId) this.cardLeaves.set(cardId, leafId);
+  }
+  /** The walk's leaf and every guest card's own: the leaves whose lookup rows this walk may have queued. */
+  leaves(): Array<Id<"selectorOptions">> {
+    const out = new Set<Id<"selectorOptions">>(this.cardLeaves.values());
+    if (this.leafId) out.add(this.leafId);
+    return [...out];
+  }
+  /** The leaf a card's lookup rows are keyed by: its own `selectorOptionId`, else the walk's. */
+  leafFor(cardId: string): Id<"selectorOptions"> | undefined {
+    return this.cardLeaves.get(cardId) ?? this.leafId;
+  }
+  setOpenCard(cardId: string | null): void {
+    this.openCard = cardId;
+  }
+  openCardId(): string | null {
+    return this.openCard;
+  }
+  /** The walk is mounted (a closed walk's open pass stops where it is). */
+  open(): void {
+    this.opened = true;
+  }
+  close(): void {
+    this.opened = false;
+  }
+  isOpen(): boolean {
+    return this.opened;
+  }
+  /** The open pass runs once per walk; true to the first caller. */
+  startPipeline(): boolean {
+    if (this.pipelineStarted) return false;
+    this.pipelineStarted = true;
+    return true;
   }
 
-  /** Ask once per key. Held while the facts load; the caller asks again when they land. */
-  ask(args: AskArgs, run: LookupRunner): void {
-    if (this.factsLoading()) return;
-    const key = lookupKeyOf(args.cardId, args.kind, args.name, args.sportId);
-    if (this.lookups.has(key)) return;
-    this.lookups.set(key, { status: "pending" });
-    this.bump();
-    this.send(key, args, run, undefined);
+  // ── lookups (NEO-694: queued rows, read with `nameLookup`) ───────────────
+  private rowKey(leafId: string, kind: "player" | "team", name: string, sportId: string): string {
+    return `${leafId}|${nameKeyOf(kind, name)}|${sportId}`;
   }
-
-  private send(
-    key: string,
-    args: AskArgs,
-    run: LookupRunner,
-    before: NameLookup | undefined,
+  /** Remember the rows an `enqueue` answered for these items (ids come back in item order). */
+  noteRowIds(
+    leafId: Id<"selectorOptions">,
+    items: readonly NameItem[],
+    ids: ReadonlyArray<Id<"tidyLookups"> | null> | undefined | null,
   ): void {
-    const seq = (this.seqs.get(key) ?? 0) + 1;
-    this.seqs.set(key, seq);
-    const item = this.gateItemFor(args.kind, args.name);
-    const history = item?.historyPlayerIds ?? [];
-    const request: LookupArgs = {
-      ...args,
-      ...(history.length > 0 ? { historyPlayerIds: [...history] } : {}),
-      ...(args.kind === "player" && item?.preselect ? { preselect: item.preselect } : {}),
-      ...(args.kind === "player" && this.fullKeys.has(key) ? { full: true as const } : {}),
+    if (!ids) return;
+    items.forEach((item, at) => {
+      const id = ids[at];
+      if (id) this.rowIds.set(this.rowKey(leafId, item.kind, item.name, item.sportId), id);
+    });
+  }
+  /** `item` with the card and facts the server reads the hold rule from (players only; a team is never held). */
+  withHoldFacts(cardId: string, item: NameItem): NameItem {
+    if (item.kind !== "player") return item;
+    const facts = this.gateItemFor("player", item.name);
+    return {
+      ...item,
+      cardId: cardId as Id<"cardChecklist">,
+      ...((facts?.historyPlayerIds?.length ?? 0) > 0 ? { historyPlayerIds: [...facts!.historyPlayerIds!] } : {}),
+      ...(facts?.preselect ? { preselect: facts.preselect } : {}),
     };
-    let answered: Promise<LookupResult>;
-    try {
-      answered = run(request);
-    } catch {
-      answered = Promise.reject(new Error("lookup"));
+  }
+  hasRow(leafId: string, item: NameItem): boolean {
+    return this.rowIds.has(this.rowKey(leafId, item.kind, item.name, item.sportId));
+  }
+  /**
+   * The row for a name, queueing it when the open pass has not (a Sport chip, a card that joined late).
+   * `held` (the default) sends the card's facts, so the server may hold the name back: it makes no
+   * row for a name the hold rule holds (`undefined` here). "Add anyway" and "Try again" send none.
+   */
+  private async rowFor(
+    cardId: string,
+    item: NameItem,
+    io: Pick<LookupIo, "enqueue">,
+    held = true,
+  ): Promise<Id<"tidyLookups"> | undefined> {
+    const leafId = this.leafFor(cardId);
+    if (!leafId) return undefined;
+    const key = this.rowKey(leafId, item.kind, item.name, item.sportId);
+    const known = this.rowIds.get(key);
+    if (known) return known;
+    const queued = held ? this.withHoldFacts(cardId, item) : item;
+    const ids = await io.enqueue({ leafId, items: [queued] });
+    this.noteRowIds(leafId, [queued], ids);
+    return this.rowIds.get(key);
+  }
+  /**
+   * The open card's row is run at once, rather than waiting its turn in the
+   * pool: once per row per sitting, while its lookup reads "pending". A row that
+   * cannot be queued or run is left to the pool; the tile offers Try again on an error.
+   *
+   * `missing`: the server has no row for the name (it expired), so the row id
+   * and the "already ran" mark held for it are dropped and the name is queued
+   * again, which makes a fresh row with a fresh expiry.
+   */
+  async ensureRun(cardId: string, item: NameItem, io: LookupIo, missing = false): Promise<void> {
+    const leafId = this.leafFor(cardId);
+    if (!leafId) return;
+    const key = this.rowKey(leafId, item.kind, item.name, item.sportId);
+    if (missing) {
+      this.rowIds.delete(key);
+      this.ran.delete(key);
     }
-    // A newer ask for the same key (Add anyway) outranks this one.
-    const current = () => this.seqs.get(key) === seq;
-    answered.then(
-      (result) => {
-        if (!current()) return;
-        this.lookups.set(key, {
-          status: result.status,
-          ...(result.enrichment ? { enrichment: result.enrichment } : {}),
-        });
-        this.bump();
-      },
-      () => {
-        if (!current()) return;
-        this.lookups.set(key, {
-          status: "error",
-          ...(before?.enrichment ? { enrichment: before.enrichment } : {}),
-        });
-        this.bump();
-      },
-    );
+    if (this.ran.has(key)) return;
+    this.ran.add(key);
+    try {
+      const rowId = await this.rowFor(cardId, item, io);
+      if (rowId) await io.runNow({ rowId });
+    } catch {
+      // Left to the pool.
+    }
+  }
+  /**
+   * "Try again" and "Add anyway": the row goes back to queued and runs now.
+   * `queued` is called once the row is queued again (or could not be), before the
+   * lookup runs, so a caller can start reading the row's real answer.
+   * `anyway` ("Add anyway"): the name is queued without the card's facts, so nothing holds it back.
+   */
+  async retryLookup(
+    cardId: string,
+    item: NameItem,
+    io: LookupIo,
+    queued?: () => void,
+    anyway = false,
+  ): Promise<void> {
+    let told = false;
+    const tell = () => {
+      if (told) return;
+      told = true;
+      queued?.();
+    };
+    try {
+      const leafId = this.leafFor(cardId);
+      if (!leafId) return;
+      const rowId = await this.rowFor(cardId, item, io, !anyway);
+      if (!rowId) return;
+      this.ran.add(this.rowKey(leafId, item.kind, item.name, item.sportId));
+      await io.retry({ rowId });
+      tell();
+      await io.runNow({ rowId });
+    } catch {
+      // The row's own answer says whether it took.
+    } finally {
+      tell();
+    }
+  }
+  /** The walk closed (or ended) and told the server to forget its rows: nothing it queued is known any more. */
+  forgetRows(): void {
+    this.rowIds.clear();
+    this.ran.clear();
   }
 
-  /** "Try again": forget the answer and ask once more. */
-  retry(args: AskArgs, run: LookupRunner): void {
-    const key = lookupKeyOf(args.cardId, args.kind, args.name, args.sportId);
-    this.lookups.delete(key);
-    this.ask(args, run);
+  // ── the open pass: link state, writes, holds on the next-card pick ───────
+  /** A write the walk made (an answer, an Apply to all, a saved stint): cards are checked again before they are shown. */
+  noteWrite(): void {
+    this.writeEpoch += 1;
+  }
+  queueBulk(cardIds: readonly string[]): void {
+    for (const id of cardIds) if (!this.bulk.has(id)) this.bulk.set(id, "queued");
+    this.bump();
+  }
+  sendBulk(cardIds: readonly string[]): number {
+    for (const id of cardIds) this.bulk.set(id, "inflight");
+    this.bump();
+    return this.writeEpoch;
+  }
+  finishBulk(cardIds: readonly string[], epoch: number): void {
+    for (const id of cardIds) {
+      this.bulk.set(id, "done");
+      const was = this.checked.get(id);
+      if (was === undefined || was < epoch) this.checked.set(id, epoch);
+    }
+    this.bump();
+  }
+  /** Every card's link pass is over (or was never started): nothing in `bulk` is queued or in flight. */
+  addLinkNote(cardId: string, message: string): void {
+    const now = this.linkNotes.get(cardId);
+    this.linkNotes.set(cardId, now ? `${now} ${message}` : message);
+  }
+  takeLinkNote(cardId: string): string | undefined {
+    const note = this.linkNotes.get(cardId);
+    this.linkNotes.delete(cardId);
+    return note;
+  }
+  /** The card's waiting names have been looked at since the walk's last write. */
+  isCheckedSinceWrite(cardId: string): boolean {
+    const at = this.checked.get(cardId);
+    return at !== undefined && at >= this.writeEpoch;
+  }
+  /**
+   * The card's own link-on-open call (`useLinkOnOpen`) has answered, whatever the
+   * outcome (missing data is not a claim): its waiting names were looked at at
+   * write count `epoch`, so the card is no longer held for a check.
+   */
+  markChecked(cardId: string, epoch: number): void {
+    const was = this.checked.get(cardId);
+    if (was === undefined || was < epoch) this.checked.set(cardId, epoch);
+    this.bump();
+  }
+  /** The walk's write count now (see `markChecked`). */
+  writes(): number {
+    return this.writeEpoch;
   }
 
   /**
-   * "Add anyway" on a player whose first answer was a same-name choice or a
-   * preselect: `lookupTidyName` held Wikidata back for it (main's
-   * `awaitsOperatorBeforeLookup`), so ask again with `full: true`. What is
-   * already shown stays on screen while it runs. Does nothing for a name whose
-   * first answer already included the Wikidata call.
+   * Why the pick must not land on this card yet, if it must not: an Apply to all
+   * is resolving it ("resolving"), the open pass's link is in flight on it
+   * ("linking"), or it has waiting player names nobody has checked since the
+   * walk's last write ("check": its own link on open settles it).
    */
-  askFull(args: AskArgs, run: LookupRunner): void {
-    if (args.kind !== "player") return;
-    const key = lookupKeyOf(args.cardId, args.kind, args.name, args.sportId);
-    if (this.fullKeys.has(key)) return;
-    const before = this.lookups.get(key);
-    const heldBack =
-      (before?.enrichment?.existingCandidates?.length ?? 0) > 0 ||
-      before?.enrichment?.preselect !== undefined;
-    // Answered with Wikidata already (or failed with nothing held back): nothing to add.
-    if (before && before.status !== "pending" && !heldBack) return;
-    this.fullKeys.add(key);
-    // The facts are still loading, or the first ask has not gone out: it goes out full.
-    if (!before) return;
-    this.lookups.set(key, {
-      status: "pending",
-      ...(before.enrichment ? { enrichment: before.enrichment } : {}),
-    });
+  pickHold(cardId: string, waitingPlayerNames: number): CardHold | null {
+    for (const hold of this.resolvers) if (hold.ids.has(cardId)) return "resolving";
+    if (this.bulk.get(cardId) === "inflight") return "linking";
+    if (waitingPlayerNames > 0 && !this.isCheckedSinceWrite(cardId)) return "check";
+    return null;
+  }
+
+  /**
+   * An Apply to all is about to resolve these cards (`ids`, or every card the
+   * walk knows). The pick holds off them until their live row changes, or until
+   * `SETTLE_GRACE_MS` after the call resolves (nothing changed), or
+   * `RESOLVE_HOLD_MAX_MS` whatever happens. Returns the call's end.
+   */
+  beginResolving(ids: readonly string[] | "all"): () => void {
+    const list = ids === "all" ? [...this.liveRows.keys()] : ids;
+    const hold: ResolveHold = {
+      ids: new Map(list.map((id) => [id, fingerprint(this.liveRows.get(id))])),
+      timer: undefined,
+      max: undefined,
+    };
+    this.resolvers.add(hold);
+    hold.max = setTimeout(() => this.dropResolver(hold), RESOLVE_HOLD_MAX_MS);
     this.bump();
-    this.send(key, args, run, before);
+    return () => {
+      if (!this.resolvers.has(hold)) return;
+      hold.timer = setTimeout(() => this.dropResolver(hold), SETTLE_GRACE_MS);
+    };
+  }
+  private dropResolver(hold: ResolveHold): void {
+    if (!this.resolvers.delete(hold)) return;
+    clearTimeout(hold.timer);
+    clearTimeout(hold.max);
+    this.bump();
+  }
+  /** The walk's live rows: a held card whose row has changed is released. */
+  noteRows(rows: ReadonlyMap<string, unknown>): void {
+    this.liveRows = rows;
+    let released = false;
+    for (const hold of [...this.resolvers]) {
+      for (const [id, before] of hold.ids) {
+        if (before !== undefined && fingerprint(rows.get(id)) !== before) {
+          hold.ids.delete(id);
+          released = true;
+        }
+      }
+      if (hold.ids.size === 0) this.dropResolver(hold);
+    }
+    // A card released from a hold that still holds others: whoever waits on it re-reads.
+    if (released) this.bump();
   }
 
   // ── answers given on the open card ────────────────────────────────────────
@@ -496,17 +763,6 @@ export function useWalkMemory(): WalkMemory {
   return memory;
 }
 
-/** `lookupTidyName` as a stable function: the latest `useAction` result, behind one identity. */
-export function useLookupRunner(): LookupRunner {
-  const lookup = useAction(api.adapters.wikidata.lookupTidyName);
-  const ref = useRef(lookup);
-  useEffect(() => {
-    ref.current = lookup;
-  });
-  const [runner] = useState<LookupRunner>(() => (args: LookupArgs) => ref.current(args));
-  return runner;
-}
-
 /**
  * The walk asks once, when it opens: what the set's history and the name rules
  * say about the pending names of this leaf. Held in memory (`WalkMemory`).
@@ -525,6 +781,9 @@ export function useLeafFacts(memory: WalkMemory, leafId: Id<"selectorOptions">) 
 /**
  * NEO-680: when the walk opens a card, each player name still waiting on it
  * that exactly one player answers to links by itself (`tidyCards.linkOnOpen`).
+ * NEO-694: the open pass already did this for every pink card of the leaf, so
+ * this stays for a card pinned by the URL before its chunk has run, and for one
+ * whose names were last looked at before a later write.
  * One call per open of a card, however often the card re-renders; the server
  * re-reads the card and does nothing when nothing waits or nothing resolves.
  * The names the operator took back with Edit this sitting go along as `skip`,
@@ -549,7 +808,9 @@ export function useLinkOnOpen(
   const cardId = card?._id;
   // NEO-680: held from the first render of a card the effect below will ask
   // about, so no row of it ever shows an unheld frame.
-  if (cardId && (waiting?.length ?? 0) > 0) memory.holdForLinkOnOpen(cardId);
+  if (cardId && (waiting?.length ?? 0) > 0 && !memory.isCheckedSinceWrite(cardId)) {
+    memory.holdForLinkOnOpen(cardId);
+  }
   useEffect(() => {
     if (!cardId) {
       memory.setLinkOnOpenCard(null);
@@ -557,14 +818,23 @@ export function useLinkOnOpen(
     }
     if (memory.linkOnOpenCard() === cardId) return;
     memory.setLinkOnOpenCard(cardId);
+    // NEO-694: a card the open pass (or the pick's own check) linked ahead says so now it is open.
+    const note = memory.takeLinkNote(cardId);
+    if (note) latest.current.onLinked(note);
     const names = latest.current.waiting ?? [];
     if (names.length === 0) return;
+    // Its names have been looked at since the walk's last write: nothing to ask again.
+    if (memory.isCheckedSinceWrite(cardId)) {
+      memory.endLinkOnOpen(cardId);
+      return;
+    }
     const waitingKeys = new Set(names.map((n) => normalizeEntityName(n.trim())));
     const skip = memory
       .heldBackNames(cardId, "player")
       .filter((n) => waitingKeys.has(normalizeEntityName(n.trim())));
     // The rows hold while the call is in flight; any outcome releases them.
     memory.beginLinkOnOpen(cardId);
+    const epoch = memory.writes();
     latest.current
       .linkOnOpen({ cardId, ...(skip.length > 0 ? { skip } : {}) })
       .then((linked) => {
@@ -574,8 +844,211 @@ export function useLinkOnOpen(
         );
       })
       .catch(() => {})
-      .finally(() => memory.endLinkOnOpen(cardId));
+      .finally(() => {
+        // NEO-694: looked at since the walk's last write, so a pick that lands on it is no longer held for a check.
+        memory.markChecked(cardId, epoch);
+        memory.endLinkOnOpen(cardId);
+      });
   }, [memory, cardId]);
+}
+
+/** The row fields the open pass reads. */
+type PassRow = {
+  _id: string;
+  selectorOptionId?: Id<"selectorOptions">;
+  pendingPlayerNames?: readonly string[];
+  pendingTeamNames?: readonly string[];
+};
+
+const nextTick = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+/**
+ * `names` as `enqueue` takes them: a usable name, once, in the sport it is first asked in,
+ * a player with the card it is on and the set's facts for it (the hold rule is read from those).
+ */
+function itemsFor(
+  memory: WalkMemory,
+  setSportId: Id<"selectorOptions"> | undefined,
+  cardId: string,
+  names: ReadonlyArray<{ kind: "player" | "team"; name: string }>,
+): NameItem[] {
+  const seen = new Set<string>();
+  const items: NameItem[] = [];
+  for (const { kind, name } of names) {
+    const trimmed = name.trim();
+    if (!trimmed || trimmed.length > ENQUEUE_NAME_MAX || !normalizeEntityName(trimmed)) continue;
+    const sportId = memory.defaultSportFor(kind, name, setSportId);
+    if (!sportId) continue;
+    const key = `${nameKeyOf(kind, name)}|${sportId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    items.push(memory.withHoldFacts(cardId, { kind, name, sportId }));
+  }
+  return items;
+}
+
+/**
+ * NEO-694 — what the walk does when it opens, once. Jason: "queue up all of the
+ * look ups as soon as we open Tidy Up". For the leaf's pink cards, in walk
+ * order, 50 at a time and one chunk at a time:
+ *
+ *   1. the auto-link (`linkOnOpenCards`, fed its `unvisited` until none is left),
+ *      with each card's held-back names as `skip`;
+ *   2. the names of the chunk still waiting once the cards say so are queued
+ *      (`tidyLookups.enqueue`), each in its default sport.
+ *
+ * A call that fails holds nothing back (missing data is not a claim): the cards
+ * are released and the names stay waiting. The open card's own lookups are run
+ * at once by its rows (`useNameLookup`), so it goes first.
+ */
+export async function runOpenPass(
+  memory: WalkMemory,
+  pass: {
+    setSportId: Id<"selectorOptions"> | undefined;
+    leafId: Id<"selectorOptions">;
+    /** The pink cards, in walk order, as they were when the pass started. */
+    cardIds: readonly string[];
+    /** The walk's rows now (read after each chunk, once the cards reflect it). */
+    rows: () => ReadonlyMap<string, PassRow>;
+    link: (cards: Array<{ cardId: Id<"cardChecklist">; skip?: string[] }>) => Promise<
+      | {
+          linked: Array<{ cardId: string; printed: string; player: string }>;
+          unvisited: string[];
+        }
+      | undefined
+      | null
+    >;
+    io: LookupIo;
+    /** Said for the open card only (the others' notes wait until they open). */
+    onLinked: (message: string) => void;
+  },
+): Promise<void> {
+  const start = pass.rows();
+  const targets = pass.cardIds.filter((id) => {
+    const row = start.get(id);
+    return !!row && (row.pendingPlayerNames?.length ?? 0) + (row.pendingTeamNames?.length ?? 0) > 0;
+  });
+  memory.queueBulk(targets);
+  for (let at = 0; at < targets.length; at += LINK_CHUNK) {
+    if (!memory.isOpen()) return;
+    const chunk = targets.slice(at, at + LINK_CHUNK);
+    const rows = pass.rows();
+    const epoch = memory.sendBulk(chunk);
+    let todo = chunk.flatMap((id) => {
+      const row = rows.get(id);
+      const waiting = row?.pendingPlayerNames ?? [];
+      if (!row || waiting.length === 0) return [];
+      const keys = new Set(waiting.map((n) => normalizeEntityName(n.trim())));
+      const skip = memory.heldBackNames(id, "player").filter((n) => keys.has(normalizeEntityName(n.trim())));
+      return [{ cardId: id as Id<"cardChecklist">, ...(skip.length > 0 ? { skip } : {}) }];
+    });
+    try {
+      for (let round = 0; todo.length > 0 && round <= chunk.length; round += 1) {
+        const result = await pass.link(todo);
+        const byCard = new Map<string, string[]>();
+        for (const l of result?.linked ?? []) {
+          byCard.set(l.cardId, [...(byCard.get(l.cardId) ?? []), `Linked ${l.printed} to ${l.player}.`]);
+        }
+        for (const [cardId, lines] of byCard) {
+          if (memory.openCardId() === cardId) pass.onLinked(lines.join(" "));
+          else memory.addLinkNote(cardId, lines.join(" "));
+        }
+        const left = new Set<string>(result?.unvisited ?? []);
+        todo = todo.filter((t) => left.has(t.cardId));
+      }
+    } catch {
+      // Not a claim: the names simply stay waiting.
+    }
+    memory.finishBulk(chunk, epoch);
+    if (!memory.isOpen()) return;
+    // The cards say what is still waiting once the link's writes have reached the client.
+    await nextTick();
+    const after = pass.rows();
+    const leaves = new Map<string, NameItem[]>();
+    for (const id of chunk) {
+      const row = after.get(id);
+      if (!row) continue;
+      const leafId = row.selectorOptionId ?? pass.leafId;
+      memory.noteCardLeaf(id, leafId);
+      const own = itemsFor(
+        memory,
+        pass.setSportId,
+        id,
+        [
+          ...(row.pendingPlayerNames ?? []).map((name) => ({ kind: "player" as const, name })),
+          ...(row.pendingTeamNames ?? []).map((name) => ({ kind: "team" as const, name })),
+        ],
+      ).filter((item) => !memory.hasRow(leafId, item));
+      const list = leaves.get(leafId) ?? [];
+      for (const item of own) {
+        if (!list.some((l) => l.kind === item.kind && l.sportId === item.sportId && nameKeyOf(l.kind, l.name) === nameKeyOf(item.kind, item.name))) {
+          list.push(item);
+        }
+      }
+      leaves.set(leafId, list);
+    }
+    for (const [leafId, items] of leaves) {
+      for (const part of enqueueParts(items)) {
+        if (!memory.isOpen()) return;
+        try {
+          memory.noteRowIds(leafId as Id<"selectorOptions">, part, await pass.io.enqueue({ leafId: leafId as Id<"selectorOptions">, items: part }));
+        } catch {
+          // The open card's rows queue their own names; the rest wait for the card.
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Starts the open pass once the facts are in (`ready`). The pass reads the
+ * walk's rows and the open card through refs, so nothing it started chases a
+ * render.
+ */
+export function useOpenPass(
+  memory: WalkMemory,
+  {
+    leafId,
+    setSportId,
+    ready,
+    cardIds,
+    rows,
+    onLinked,
+  }: {
+    leafId: Id<"selectorOptions">;
+    setSportId: Id<"selectorOptions"> | undefined;
+    ready: boolean;
+    /** The pink cards in walk order (read when the pass starts). */
+    cardIds: readonly string[];
+    rows: ReadonlyMap<string, PassRow>;
+    onLinked: (message: string) => void;
+  },
+) {
+  const linkCards = useMutation(api.tidyCards.linkOnOpenCards);
+  const enqueue = useMutation(api.tidyLookups.enqueue);
+  const retry = useMutation(api.tidyLookups.retry);
+  const runNow = useAction(api.tidyLookups.runNow);
+  const latest = useRef({ linkCards, enqueue, retry, runNow, rows, cardIds, onLinked, setSportId });
+  useEffect(() => {
+    latest.current = { linkCards, enqueue, retry, runNow, rows, cardIds, onLinked, setSportId };
+  });
+  useEffect(() => {
+    if (!ready || !memory.startPipeline()) return;
+    const now = latest.current;
+    void runOpenPass(memory, {
+      leafId,
+      setSportId: now.setSportId,
+      cardIds: now.cardIds,
+      rows: () => latest.current.rows,
+      link: (cards) => latest.current.linkCards({ cards }),
+      io: {
+        enqueue: (args) => latest.current.enqueue(args),
+        retry: (args) => latest.current.retry(args),
+        runNow: (args) => latest.current.runNow(args),
+      },
+      onLinked: (message) => latest.current.onLinked(message),
+    }).catch(() => {});
+  }, [memory, leafId, ready]);
 }
 
 /** A pending name on a card, as the lookup hooks take it. */
@@ -592,41 +1065,12 @@ export function pendingNamesOf(row: {
 }
 
 /**
- * The open card's names are asked about when it opens, and the next card's as
- * well, so its tile has an answer by the time Save & next gets there. One try
- * per question; the tile offers Try again on an error. Each name is asked in
- * its own default sport (the facts', else the set's). The walk does not wait
- * on any of them.
- */
-export function useCardNameLookups(
-  memory: WalkMemory,
-  setSportId: Id<"selectorOptions"> | undefined,
-  cards: ReadonlyArray<{ id: Id<"cardChecklist">; names: readonly PendingName[] }>,
-) {
-  const run = useLookupRunner();
-  useSyncExternalStore(memory.subscribe, memory.getVersion, memory.getVersion);
-  const loading = memory.factsLoading();
-  // The ids and names, flattened: the effect re-runs on what is asked, not on identity.
-  const wanted = cards
-    .flatMap((c) => c.names.map((n) => `${c.id}\u001f${n.kind}\u001f${n.name}`))
-    .join("\u001e");
-  useEffect(() => {
-    if (loading) return;
-    for (const card of cards) {
-      for (const n of card.names) {
-        const sportId = memory.defaultSportFor(n.kind, n.name, setSportId);
-        if (sportId) memory.ask({ cardId: card.id, kind: n.kind, name: n.name, sportId }, run);
-      }
-    }
-    // `wanted` stands for `cards`.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [memory, run, loading, setSportId, wanted]);
-}
-
-/**
- * One name's lookup for a tile: asked once its sport is known (and the facts
- * are in), read back by the same key. A change of sport is a new key, so the
- * answer to the old question is never shown for the new one.
+ * One name's lookup for a tile: a live read of `tidyLookups.nameLookup` once its
+ * sport is known (and the facts are in), so the answer is whatever the queue has
+ * landed by now. A change of sport is a new question and a new row. While the
+ * lookup reads "pending" this card's row is run at once (`ensureRun`), once per
+ * row per sitting. "Try again" is `retry` plus `runNow`; "Add anyway" is the
+ * local `full` flag on the query.
  */
 export function useNameLookup({
   memory,
@@ -641,19 +1085,73 @@ export function useNameLookup({
   name: string;
   sportId: Id<"selectorOptions"> | undefined;
 }): { lookup: NameLookup | undefined; retry: () => void; askFull: () => void } {
-  const run = useLookupRunner();
-  const loading = memory.factsLoading();
+  const enqueue = useMutation(api.tidyLookups.enqueue);
+  const retryRow = useMutation(api.tidyLookups.retry);
+  const runNow = useAction(api.tidyLookups.runNow);
+  const io = useRef<LookupIo>({ enqueue, retry: retryRow, runNow });
   useEffect(() => {
-    if (loading || !sportId) return;
-    memory.ask({ cardId, kind, name, sportId }, run);
-  }, [memory, run, loading, cardId, kind, name, sportId]);
+    io.current = { enqueue, retry: retryRow, runNow };
+  });
+  const loading = memory.factsLoading();
+  const key = sportId ? lookupKeyOf(cardId, kind, name, sportId) : undefined;
+  // "Add anyway", for this question only (a new sport is a new key).
+  const [fullFor, setFullFor] = useState<string | null>(null);
+  const item = memory.gateItemFor(kind, name);
+  const history = item?.historyPlayerIds ?? [];
+  const lookup = useQuery(
+    api.tidyLookups.nameLookup,
+    sportId && !loading
+      ? {
+          cardId,
+          kind,
+          name,
+          sportId,
+          ...(history.length > 0 ? { historyPlayerIds: [...history] } : {}),
+          ...(kind === "player" && item?.preselect ? { preselect: item.preselect } : {}),
+          ...(kind === "player" && fullFor === key ? { full: true as const } : {}),
+        }
+      : "skip",
+  );
+  // Add anyway re-asks with `full`, and a query with new args reads `undefined`
+  // while it loads: keep the last answer for this question on screen until the
+  // full one lands (what is shown stays shown, as `askFull` did on main).
+  const [shown, setShown] = useState<{ key: string; fingerprint: string; lookup: NameLookup } | null>(null);
+  if (lookup !== undefined && key !== undefined) {
+    const next = JSON.stringify(lookup);
+    if (shown?.key !== key || shown.fingerprint !== next) {
+      setShown({ key, fingerprint: next, lookup });
+    }
+  }
+  const asked = fullFor !== null && fullFor === key;
+  const held: NameLookup | undefined =
+    lookup === undefined && asked && shown?.key === key
+      ? { ...shown.lookup, status: "pending" }
+      : lookup;
+  const status = lookup?.status;
+  const missing = lookup?.missing === true;
+  useEffect(() => {
+    if (!sportId || loading || status !== "pending") return;
+    void memory.ensureRun(cardId, { kind, name, sportId }, io.current, missing);
+  }, [memory, cardId, kind, name, sportId, loading, status, missing]);
   return {
-    lookup: sportId ? memory.lookupFor(cardId, kind, name, sportId) : undefined,
+    lookup: held,
     retry: () => {
-      if (sportId) memory.retry({ cardId, kind, name, sportId }, run);
+      if (sportId) void memory.retryLookup(cardId, { kind, name, sportId }, io.current);
     },
     askFull: () => {
-      if (sportId) memory.askFull({ cardId, kind, name, sportId }, run);
+      // Main's guard: an answer that is settled and held nothing back (no
+      // same-name choice, no preselect) has nothing to add. No answer yet, or a
+      // pending one, goes out full.
+      const heldBack =
+        (lookup?.enrichment?.existingCandidates?.length ?? 0) > 0 ||
+        lookup?.enrichment?.preselect !== undefined;
+      if (lookup && lookup.status !== "pending" && !heldBack) return;
+      if (!key || kind !== "player") return;
+      // A name held for the operator was never looked up: Add anyway queues the real lookup
+      // and runs it now, and the query reads the full answer once it is queued.
+      if (heldBack && sportId) {
+        void memory.retryLookup(cardId, { kind, name, sportId }, io.current, () => setFullFor(key), true);
+      } else setFullFor(key);
     },
   };
 }

@@ -125,6 +125,38 @@ export function nextCardId(
   return null;
 }
 
+/** Why the pick must not land on a card yet (`WalkMemory.pickHold`). */
+export type PickHold = "linking" | "resolving" | "check";
+
+/** What Save & next / Skip does after the card: show one, show one held (as a skeleton), or end the walk. */
+export type NextPick =
+  | { kind: "card"; id: string }
+  | { kind: "held"; id: string; hold: PickHold }
+  | { kind: "end" };
+
+/**
+ * NEO-694 — `nextCardId`, and whether the walk is still looking at the card it
+ * picked: the first card still to walk is picked as before, and when `holdFor`
+ * says it is being resolved right now (the open pass's link is on it, an Apply to
+ * all is writing it, or its waiting names have not been looked at since the
+ * walk's last write) the pick comes back `held`. The walk goes to it at once and
+ * draws a skeleton until the hold lifts; a card that has left the walk by then is
+ * stepped off silently, one that still needs the operator is shown. Jason: "once
+ * we've seen that pink on screen ... it should be for the user to click next": a
+ * card that has been shown is never moved off by itself.
+ */
+export function pickNextCard(
+  order: ReadonlyArray<{ row: { _id: string } }>,
+  sitting: WalkSitting,
+  currentId: string | null,
+  holdFor: (cardId: string) => PickHold | null,
+): NextPick {
+  const id = nextCardId(order, sitting, currentId);
+  if (id === null) return { kind: "end" };
+  const hold = holdFor(id);
+  return hold ? { kind: "held", id, hold } : { kind: "card", id };
+}
+
 /** The card shown before `currentId` on the trail, if any. */
 export function previousCardId(sitting: WalkSitting, currentId: string | null): string | null {
   const trail = sitting.trail;

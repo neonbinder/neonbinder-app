@@ -481,6 +481,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName }: TidyTileP
           <div className="flex flex-wrap items-center gap-2">
             <ApplyToAllButton
               count={setNameDraft.trim() ? leafCards.length : 0}
+              cardIds={leafCards.map((c) => c._id)}
               label={`Save and apply to all ${plural(leafCards.length, "card", "cards")}`}
               onApply={applySetName}
             />
@@ -544,6 +545,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName }: TidyTileP
             {variationSaved !== null && (
               <ApplyToAllButton
                 count={sameVariation.length}
+                cardIds={sameVariation.map((c) => c._id)}
                 label={`Apply to the ${plural(sameVariation.length, "card", "cards")} with the same variation`}
                 onApply={() =>
                   applyVariation({

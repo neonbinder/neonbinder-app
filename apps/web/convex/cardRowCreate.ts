@@ -57,6 +57,7 @@ import {
 } from "./cardSecondaryPlayers";
 import { newStoredCardReadCache } from "./storedCardTitle";
 import { MAX_CARD_PLAYERS } from "./features/cardAttention";
+import { withoutLinkedNames } from "./lib/pendingLinkedNames";
 import {
   planCardPlayerDefaults,
   type CardPlayerFacts,
@@ -439,6 +440,7 @@ export function buildCardRowForInsert(
     card.listingTitleKept !== listingTitle.title;
 
   const carried = card.carried ?? {};
+  const pendingPlayerNames = withoutLinkedNames(card.pendingPlayerNames, card.playerLinks);
   const row: BuiltCardRowFields = {
     selectorOptionId: card.selectorOptionId,
     cardNumber: card.cardNumber,
@@ -478,9 +480,8 @@ export function buildCardRowForInsert(
     ...(flagTruncated ? { listingTitleTruncated: true } : {}),
     // NEO-221 / NEO-246 — omitted entirely when empty, so a fully-reviewed
     // commit writes exactly the row it wrote before these fields existed.
-    ...(card.pendingPlayerNames.length
-      ? { pendingPlayerNames: card.pendingPlayerNames }
-      : {}),
+    // NEO-694 — never a pending name the card's own links already cover.
+    ...(pendingPlayerNames.length ? { pendingPlayerNames } : {}),
     // NEO-528 round 3 — provenance, only when true (absent on every other
     // card, so their rows are exactly what they were).
     ...(card.listingNamedPlayer === true ? { listingNamedPlayer: true as const } : {}),

@@ -326,5 +326,17 @@ export function registerTidyAnswers(client: DemoClient, store: DemoStore) {
       return { applied: cardIds.length, skipped: 0 };
     })
     .answerQuery(api.selectorOptions.previewListingTitle, ({ cardId }) => previewTitle(store, cardId))
-    .answerMutation(api.tidyCards.saveCard, () => null);
+    .answerMutation(api.tidyCards.saveCard, () => null)
+    // NEO-694: the walk's open pass and its name lookups. The demo's cards carry
+    // no waiting names, so nothing is linked, nothing is left unvisited, and a
+    // lookup reads ready with nothing to add.
+    .answerMutation(api.tidyCards.linkOnOpen, () => null)
+    .answerMutation(api.tidyCards.linkOnOpenCards, () => ({ linked: [], unvisited: [] }))
+    .answerMutation(api.tidyLookups.enqueue, ({ items }) =>
+      items.map((_, i) => `demo_tidy_lookup_${i}` as Id<"tidyLookups">),
+    )
+    .answerMutation(api.tidyLookups.retry, () => null)
+    .answerAction(api.tidyLookups.runNow, () => null)
+    .answerMutation(api.tidyLookups.forgetLeaf, () => null)
+    .answerQuery(api.tidyLookups.nameLookup, () => ({ status: "ready" as const }));
 }

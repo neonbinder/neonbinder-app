@@ -1284,6 +1284,8 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
     "marketplaceFetchCache",
     "setUpRuns",
     "setUpJobs",
+    // NEO-694 — Tidy Up's name-lookup rows (leafId, sportId).
+    "tidyLookups",
   ] as const;
 
   const runScoped = (
@@ -1355,6 +1357,17 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
         cardChecklistId: card._id,
         playerId: player._id,
         sportId,
+      });
+      // NEO-694 — one Tidy Up name-lookup row on that card's leaf.
+      await ctx.db.insert("tidyLookups", {
+        leafId: card.selectorOptionId,
+        kind: "player",
+        nameKey: "a",
+        name: "A",
+        sportId,
+        status: "ready",
+        gen: 0,
+        expiresAt: 4_000_000_000_000,
       });
       // NEO-379 — one intake run in the card's variant, with one match.
       const home = (await ctx.db.query("collectionContainers").first())!;
@@ -1580,7 +1593,7 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       publishedChecklistChunksDeleted: 25,
       publishedChecklistSectionsDeleted: 13,
       publishedChecklistsDeleted: 14,
-      setUpRowsDeleted: 15,
+      setUpRowsDeleted: 16, // NEO-694: + one tidyLookups row
       selectorOptionsDeleted: 0,
       cardPlayerLinksDeleted: 1,
       cardTeamLinksDeleted: 9,

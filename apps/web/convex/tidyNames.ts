@@ -42,9 +42,10 @@ import {
   internalQuery,
   mutation,
   type MutationCtx,
+  type QueryCtx,
 } from "./_generated/server";
 import { internal } from "./_generated/api";
-import type { Id } from "./_generated/dataModel";
+import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import {
   cardHoldsName,
@@ -78,6 +79,7 @@ import { assertCareerStintYears, maxCareerYear } from "../lib/players/career-yea
 import { isWikidataQid } from "../lib/players/wikidata-id";
 import { cleanseExternalName } from "../lib/entities/cleanse-name";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
+import { tidyLookupEnrichmentFields } from "./lib/tidyLookupEnrichment";
 
 /** Longest printed name accepted, in characters. */
 export const MAX_TIDY_NAME_LENGTH = 120;
@@ -149,22 +151,7 @@ export const existingCandidateValidator = v.object({
 
 /** The lookup's payload, held by the walk for the sitting and never stored. */
 export const tidyNameEnrichmentValidator = v.object({
-  wikidataId: v.optional(v.string()),
-  careerTeams: v.optional(
-    v.array(
-      v.object({
-        name: v.string(),
-        fromYear: v.number(),
-        toYear: v.optional(v.number()),
-        wikidataId: v.optional(v.string()),
-      }),
-    ),
-  ),
-  undatedCareerTeams: v.optional(v.array(v.string())),
-  isHallOfFame: v.optional(v.boolean()),
-  description: v.optional(v.string()),
-  birthYear: v.optional(v.number()),
-  enwikiTitle: v.optional(v.string()),
+  ...tidyLookupEnrichmentFields,
   existingCandidates: v.optional(v.array(existingCandidateValidator)),
   preselect: v.optional(
     v.object({
@@ -181,14 +168,6 @@ export const tidyNameEnrichmentValidator = v.object({
       ),
     }),
   ),
-  league: v.optional(v.string()),
-  leagueWikidataId: v.optional(v.string()),
-  location: v.optional(v.string()),
-  yearsActive: v.optional(v.object({ from: v.number(), to: v.optional(v.number()) })),
-  colors: v.optional(
-    v.object({ primary: v.optional(v.string()), secondary: v.optional(v.string()) }),
-  ),
-  espnId: v.optional(v.string()),
 });
 
 /**
@@ -264,8 +243,8 @@ export const gateItemValidator = v.object({
 });
 export type GateItem = Infer<typeof gateItemValidator>;
 
-type Enrichment = Infer<typeof tidyNameEnrichmentValidator>;
-type ExistingCandidate = Infer<typeof existingCandidateValidator>;
+export type Enrichment = Infer<typeof tidyNameEnrichmentValidator>;
+export type ExistingCandidate = Infer<typeof existingCandidateValidator>;
 
 // ─── helpers ────────────────────────────────────────────────────────────────
 
@@ -281,7 +260,7 @@ function cleanName(raw: string): string {
 }
 
 /** The name as cleaned and its matcher key. */
-function nameAndKey(raw: string): { name: string; key: string } {
+export function nameAndKey(raw: string): { name: string; key: string } {
   const name = cleanName(raw);
   const key = normalizeEntityName(name);
   if (!key) throw new ConvexError("A name is required.");
@@ -363,7 +342,75 @@ export function mergeLookupEnrichment(args: {
  * `ctx.db`): the same-name players a name could be, history candidates first
  * (`historyPlayerIds`, the set's own links, in the order the gate gave them),
  * then the live ones. Nothing is written.
+ *
+ * `readLookupContext` is the read itself, shared with `tidyLookups.nameLookup`
+ * (NEO-694), which runs it inside a query and also needs the card.
  */
+export async function readLookupContext(
+  ctx: QueryCtx,
+  args: {
+    cardId: Id<"cardChecklist">;
+    kind: "player" | "team";
+    name: string;
+    sportId: Id<"selectorOptions">;
+    historyPlayerIds?: ReadonlyArray<Id<"players">>;
+  },
+  /** The card-level reads, when the caller has already made them for this card (`readCardLookupFacts`). */
+  cardFacts?: CardLookupFacts,
+): Promise<{
+  card: Doc<"cardChecklist">;
+  history: ExistingCandidate[];
+  live: ExistingCandidate[];
+}> {
+  const card = cardFacts?.card ?? (await readCardOrRefuse(ctx, args.cardId));
+  const sport = await ctx.db.get(args.sportId);
+  if (!sport || sport.level !== "sport") throw new ConvexError("Pick a sport.");
+  if (args.kind !== "player") return { card, history: [], live: [] };
+  const name = cleanName(args.name);
+  const { cardYear, cardTeamNames } = cardFacts ?? (await readCardLookupFacts(ctx, card));
+  const history =
+    (args.historyPlayerIds?.length ?? 0) > 0
+      ? await buildExistingPlayerCandidatesForIds(ctx, [...args.historyPlayerIds!], {
+          name,
+          cardYear,
+          cardTeamNames,
+        })
+      : [];
+  const live = await buildExistingPlayerCandidates(ctx, name, args.sportId, {
+    cardYear,
+    cardTeamNames,
+  });
+  return { card, history, live };
+}
+
+/** The card-level reads a player's lookup context makes, once per card (NEO-694 `enqueue` shares them across a call's names). */
+export type CardLookupFacts = {
+  card: Doc<"cardChecklist">;
+  cardYear: number | undefined;
+  cardTeamNames: string[];
+};
+
+async function readCardOrRefuse(ctx: QueryCtx, cardId: Id<"cardChecklist">) {
+  const card = await ctx.db.get(cardId);
+  if (!card) throw new ConvexError("That card is gone. Refresh and try again.");
+  return card;
+}
+
+/**
+ * The card, its set's year (the ancestor walk) and the NB teams on it
+ * (NEO-681: its own linked rows, for "on the card's team that year"; a card
+ * with none, or a team row that is gone, contributes nothing).
+ */
+export async function readCardLookupFacts(
+  ctx: QueryCtx,
+  cardOrId: Id<"cardChecklist"> | Doc<"cardChecklist">,
+): Promise<CardLookupFacts> {
+  const card = typeof cardOrId === "string" ? await readCardOrRefuse(ctx, cardOrId) : cardOrId;
+  const cardYear = await findSetYearForSelectorOption(ctx, card.selectorOptionId);
+  const cardTeamNames = await cardTeamNamesOf(ctx, card);
+  return { card, cardYear, cardTeamNames };
+}
+
 export const lookupContext = internalQuery({
   args: {
     cardId: v.id("cardChecklist"),
@@ -377,29 +424,7 @@ export const lookupContext = internalQuery({
     live: v.array(existingCandidateValidator),
   }),
   handler: async (ctx, args) => {
-    const card = await ctx.db.get(args.cardId);
-    if (!card) throw new ConvexError("That card is gone. Refresh and try again.");
-    const sport = await ctx.db.get(args.sportId);
-    if (!sport || sport.level !== "sport") throw new ConvexError("Pick a sport.");
-    if (args.kind !== "player") return { history: [], live: [] };
-    const name = cleanName(args.name);
-    const cardYear = await findSetYearForSelectorOption(ctx, card.selectorOptionId);
-    // NEO-681: the NB teams on the card (its own linked rows), for "on the
-    // card's team that year". A card with none, or a team row that is gone,
-    // contributes nothing.
-    const cardTeamNames = await cardTeamNamesOf(ctx, card);
-    const history =
-      (args.historyPlayerIds?.length ?? 0) > 0
-        ? await buildExistingPlayerCandidatesForIds(ctx, args.historyPlayerIds!, {
-            name,
-            cardYear,
-            cardTeamNames,
-          })
-        : [];
-    const live = await buildExistingPlayerCandidates(ctx, name, args.sportId, {
-      cardYear,
-      cardTeamNames,
-    });
+    const { history, live } = await readLookupContext(ctx, args);
     return { history, live };
   },
 });

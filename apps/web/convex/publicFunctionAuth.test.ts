@@ -4319,7 +4319,20 @@ describe("NEO-645: the Tidy Up surface is admin-gated", () => {
         sportId,
         lastUpdated: 1_700_000_000_000,
       });
-      return { sportId, leafId, cardId, playerId, teamId };
+      // NEO-694: a row id that is already gone, so `retry` and `runNow` reach
+      // their body (a refusal about the row, not an auth error) and schedule nothing.
+      const lookupId = await ctx.db.insert("tidyLookups", {
+        leafId,
+        kind: "player",
+        nameKey: "doc gooden",
+        name: "Doc Gooden",
+        sportId,
+        status: "queued",
+        gen: 0,
+        expiresAt: 1_700_000_000_000,
+      });
+      await ctx.db.delete(lookupId);
+      return { sportId, leafId, cardId, playerId, teamId, lookupId };
     });
   }
 
@@ -4393,6 +4406,24 @@ describe("NEO-645: the Tidy Up surface is admin-gated", () => {
       (t, s) => t.action(api.selectorOptions.tidyLeafFacts, { selectorOptionId: s.leafId }),
     ],
     ["tidyCards.cardContext", (t, s) => t.query(api.tidyCards.cardContext, { cardId: s.cardId })],
+    // NEO-694: Tidy Up's lookup queue.
+    [
+      "tidyLookups.enqueue",
+      (t, s) => t.mutation(api.tidyLookups.enqueue, { leafId: s.leafId, items: [] }),
+    ],
+    ["tidyLookups.retry", (t, s) => t.mutation(api.tidyLookups.retry, { rowId: s.lookupId })],
+    ["tidyLookups.runNow", (t, s) => t.action(api.tidyLookups.runNow, { rowId: s.lookupId })],
+    [
+      "tidyLookups.nameLookup",
+      (t, s) =>
+        t.query(api.tidyLookups.nameLookup, {
+          cardId: s.cardId,
+          kind: "player",
+          name: "Doc Gooden",
+          sportId: s.sportId,
+        }),
+    ],
+    ["tidyLookups.forgetLeaf", (t, s) => t.mutation(api.tidyLookups.forgetLeaf, { leafId: s.leafId })],
     [
       "tidyCards.saveCard",
       (t, s) => t.mutation(api.tidyCards.saveCard, { cardId: s.cardId, gaps: [] }),
@@ -4409,6 +4440,10 @@ describe("NEO-645: the Tidy Up surface is admin-gated", () => {
     [
       "tidyCards.linkOnOpen",
       (t, s) => t.mutation(api.tidyCards.linkOnOpen, { cardId: s.cardId }),
+    ],
+    [
+      "tidyCards.linkOnOpenCards",
+      (t, s) => t.mutation(api.tidyCards.linkOnOpenCards, { cards: [{ cardId: s.cardId }] }),
     ],
     [
       "tidyCameo.pickSourceAsCameo",

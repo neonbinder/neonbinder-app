@@ -17,6 +17,7 @@ vi.mock("convex/react", () => ({
 
 import NameApplyToAll from "./NameApplyToAll";
 import type { TidyRow } from "../tile-types";
+import { SETTLE_GRACE_MS, WalkMemory, WalkMemoryProvider } from "../walk-memory";
 
 const card = (id: string, extra: Record<string, unknown> = {}) =>
   ({ _id: id, cardNumber: id.toUpperCase(), ...extra }) as unknown as TidyRow;
@@ -122,5 +123,61 @@ describe("NameApplyToAll", () => {
     await act(async () => fireEvent.click(button()));
     expect(screen.getByRole("alert").textContent).toBe("Didn't apply, try again.");
     expect(button().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  describe("the next-card pick (NEO-694)", () => {
+    const rows = [
+      card("c1", { playerIds: ["player-1"] }),
+      card("c2", { pendingPlayerNames: ["Jackson Merrill"] }),
+      card("c3", { pendingPlayerNames: ["jackson merrill"] }),
+      card("c4", { pendingPlayerNames: ["Someone Else"] }),
+    ];
+    function renderWithMemory() {
+      const memory = new WalkMemory();
+      memory.noteRows(new Map(rows.map((r) => [r._id as string, r])));
+      render(
+        <WalkMemoryProvider value={memory}>
+          <NameApplyToAll
+            cardId={"c1" as never}
+            kind="player"
+            printed="Jackson Merrill"
+            answer={{ kind: "linkPlayer", playerId: "player-1" as never }}
+            leafCards={rows}
+          />
+        </WalkMemoryProvider>,
+      );
+      return memory;
+    }
+
+    it("holds the cards it offered, and no other, while the call is in flight", async () => {
+      let done!: (v: unknown) => void;
+      mockApply.mockReturnValue(new Promise((resolve) => (done = resolve)));
+      const memory = renderWithMemory();
+      expect(memory.pickHold("c2", 0)).toBeNull();
+      await act(async () => fireEvent.click(button()));
+      expect(memory.pickHold("c2", 0)).toBe("resolving");
+      expect(memory.pickHold("c3", 0)).toBe("resolving");
+      expect(memory.pickHold("c4", 0)).toBeNull();
+      expect(memory.pickHold("c1", 0)).toBeNull();
+      await act(async () => done({ linked: 2, skipped: 0 }));
+    });
+
+    it("lets a card go when its live row changes, and the rest the settle grace after the call resolves", async () => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      try {
+        const memory = renderWithMemory();
+        await act(async () => fireEvent.click(button()));
+        expect(memory.pickHold("c2", 0)).toBe("resolving");
+        act(() => memory.noteRows(new Map([...rows.map((r) => [r._id as string, r] as const), ["c2", { ...rows[1], pendingPlayerNames: undefined }]])));
+        expect(memory.pickHold("c2", 0)).toBeNull();
+        expect(memory.pickHold("c3", 0)).toBe("resolving");
+        await act(async () => {
+          vi.advanceTimersByTime(SETTLE_GRACE_MS);
+        });
+        expect(memory.pickHold("c3", 0)).toBeNull();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });
