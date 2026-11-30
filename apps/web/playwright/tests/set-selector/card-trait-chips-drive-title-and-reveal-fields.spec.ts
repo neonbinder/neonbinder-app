@@ -82,7 +82,7 @@ test(
     const regenerate = drawer.getByRole("button", { name: "Regenerate card title", exact: true });
     const onCard = drawer.getByRole("button", { name: "Value for Autographed: On card" });
     const sticker = drawer.getByRole("button", { name: "Value for Autographed: Sticker" });
-    const cardError = drawer.getByRole("textbox", { name: "Card error" });
+    const cardError = drawer.getByRole("textbox", { name: "Error on the card" });
 
     // A new card carries no trait: every chip is offered, none pressed.
     for (const name of CHIPS) {

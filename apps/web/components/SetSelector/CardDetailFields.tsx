@@ -1422,7 +1422,11 @@ export function CardDetailFields({
             errorId={attributesErrorId}
           />
           {/* NEO-693 — what the error is. Present only while ERR or UER is
-              on; the text lives in `cardError`, never in the chip. */}
+              on; the text lives in `cardError`, never in the chip. a11y
+              (WCAG 2.5.3): the caption is a visual label with no `htmlFor`
+              (the Input primitive never emits an id, same as the Variation
+              of field below), so the input's `aria-label` repeats the
+              caption word for word. */}
           {traits.error && (
             <div className="mt-2">
               <label className="block text-[10px] uppercase tracking-wide text-ink-3 mb-1">
@@ -1442,7 +1446,7 @@ export function CardDetailFields({
                 aria-describedby={errorField.error ? errorErrorId : undefined}
                 className={`${fieldClass("cardError")} w-full p-1.5 text-sm`}
                 placeholder="e.g. Wrong birth year"
-                aria-label="Card error"
+                aria-label="Error on the card"
               />
               <FieldFeedback
                 busy={errorField.busy}

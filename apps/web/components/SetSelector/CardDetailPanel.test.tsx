@@ -1168,22 +1168,22 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
 
   it("shows the Error field only while ERR or UER is on", () => {
     const off = renderPanel({ card: makeCard({ attributes: ["RC"] }) });
-    expect(screen.queryByLabelText("Card error")).toBeNull();
+    expect(screen.queryByLabelText("Error on the card")).toBeNull();
     off.unmount();
 
     const err = renderPanel({ card: makeCard({ attributes: ["ERR"] }) });
-    expect(screen.getByLabelText("Card error")).toBeTruthy();
+    expect(screen.getByLabelText("Error on the card")).toBeTruthy();
     err.unmount();
 
     renderPanel({ card: makeCard({ attributes: ["uer"] }) });
-    expect(screen.getByLabelText("Card error")).toBeTruthy();
+    expect(screen.getByLabelText("Error on the card")).toBeTruthy();
   });
 
   it("never shows a stored error detail once the chip is off", () => {
     renderPanel({
       card: makeCard({ attributes: [], cardError: "Wrong birth year" }),
     });
-    expect(screen.queryByLabelText("Card error")).toBeNull();
+    expect(screen.queryByLabelText("Error on the card")).toBeNull();
     expect(screen.queryByDisplayValue("Wrong birth year")).toBeNull();
   });
 
@@ -1192,7 +1192,7 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
       card: makeCard({ attributes: ["UER"], cardError: "Wrong birth year" }),
     });
 
-    const input = screen.getByLabelText("Card error") as HTMLInputElement;
+    const input = screen.getByLabelText("Error on the card") as HTMLInputElement;
     expect(input.value).toBe("Wrong birth year");
 
     await editAndCommit(input, "Reversed photo");
@@ -1209,7 +1209,7 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
       card: makeCard({ attributes: ["ERR"], cardError: "Wrong birth year" }),
     });
 
-    await editAndCommit(screen.getByLabelText("Card error") as HTMLInputElement, "  ");
+    await editAndCommit(screen.getByLabelText("Error on the card") as HTMLInputElement, "  ");
 
     await waitFor(() => expect(mockUpdateCard).toHaveBeenCalledTimes(1));
     expect(mockUpdateCard).toHaveBeenCalledWith({ id: CARD_ID, cardError: "" });
@@ -1230,13 +1230,13 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
         hasNext={false}
       />
     );
-    expect(screen.queryByLabelText("Card error")).toBeNull();
+    expect(screen.queryByLabelText("Error on the card")).toBeNull();
 
     rerender(panel(["ERR"]));
-    expect(screen.getByLabelText("Card error")).toBeTruthy();
+    expect(screen.getByLabelText("Error on the card")).toBeTruthy();
 
     rerender(panel([]));
-    expect(screen.queryByLabelText("Card error")).toBeNull();
+    expect(screen.queryByLabelText("Error on the card")).toBeNull();
   });
 
   it("says so when a chip toggle adds or removes a control, and only then", async () => {
@@ -1292,7 +1292,7 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
     const { rerender } = renderPanel({ card: makeCard({ attributes: ["ERR"] }) });
 
     // Typed, then the click on the chip: the blur starts the save first.
-    const input = screen.getByLabelText("Card error") as HTMLInputElement;
+    const input = screen.getByLabelText("Error on the card") as HTMLInputElement;
     await act(async () => {
       focusField(input);
       typeInto(input, "Reversed photo");
@@ -1312,7 +1312,7 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
         hasNext={false}
       />,
     );
-    expect(screen.queryByLabelText("Card error")).toBeNull();
+    expect(screen.queryByLabelText("Error on the card")).toBeNull();
 
     await act(async () => {
       refuse?.(new Error("That error note is too long"));
