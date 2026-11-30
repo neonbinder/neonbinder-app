@@ -300,10 +300,17 @@ function TeamDetail({
   leagues,
   franchises,
   onSelect,
+  autoFocusName,
 }: {
   team: Team;
   leagues: League[];
   franchises: Franchise[];
+  /**
+   * NEO-709 — set when this panel opened because the operator just created the
+   * team from "Add team". That button unmounts with the dialog, so focus would
+   * land on the body; the Name field takes it instead, once, on mount.
+   */
+  autoFocusName?: boolean;
   /**
    * NEO-253 — open another team from this panel. Today's only caller is the
    * `NAME_TAKEN` alert below, which has the OTHER row's id and would otherwise
@@ -337,6 +344,13 @@ function TeamDetail({
     { id: Id<"leagues">; name: string }[]
   >([]);
   const leagueSelectRef = useRef<HTMLSelectElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (autoFocusName) nameInputRef.current?.focus();
+    // Once, on mount: the panel is keyed by team, so a later prop change
+    // must not pull focus back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   /**
    * NEO-254 — the franchise thread. NEO-307 — picked from a type-ahead.
    *
@@ -944,6 +958,7 @@ function TeamDetail({
         />
 
         <Input
+          ref={nameInputRef}
           label="Name"
           value={name}
           placeholder="Padres"
@@ -1666,6 +1681,9 @@ export default function TeamManagement() {
     setSearchParams(next, { replace: true });
   };
 
+  /** NEO-709 — the team "Add team" just made, so its panel can take focus once. */
+  const [justCreatedId, setJustCreatedId] = useState<Id<"teams"> | null>(null);
+
   /**
    * NEO-253 — open a team this screen was handed the id of.
    *
@@ -2023,6 +2041,7 @@ export default function TeamManagement() {
               onOpen={(id) => {
                 // The same selection a master row makes.
                 const teamId = id as Id<"teams">;
+                setJustCreatedId(null);
                 setSelectedId(teamId);
                 followedTeam.follow(teamId);
                 syncUrl(teamId, leagueFilter);
@@ -2068,6 +2087,7 @@ export default function TeamManagement() {
                       type="button"
                       ref={isSelected ? selectedRowRef : null}
                       onClick={() => {
+                        setJustCreatedId(null);
                         setSelectedId(team._id);
                         // Keep the URL in step with the selection so this
                         // team can be linked, shared or reloaded. Marking the
@@ -2250,6 +2270,7 @@ export default function TeamManagement() {
               leagues={leagueList.filter((l) => l.sportId === selected.sportId)}
               franchises={franchises?.franchises ?? []}
               onSelect={selectTeam}
+              autoFocusName={justCreatedId === selected._id}
             />
           ) : (
             <p className="text-sm text-ink-3">
@@ -2266,6 +2287,7 @@ export default function TeamManagement() {
           initialLeagueId={addTeamLeague._id}
           onCreated={(id) => {
             setAddingTeam(false);
+            setJustCreatedId(id);
             selectTeam(id);
           }}
           onClose={() => setAddingTeam(false)}

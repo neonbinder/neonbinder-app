@@ -2958,4 +2958,20 @@ describe("TeamManagement — Add team (NEO-709)", () => {
     // Written with `replace`, so Back is still an exit from the screen.
     expect(navTypes[navTypes.length - 1]).toBe("REPLACE?team=t-mariners");
   });
+
+  it("moves focus to the new team's Name field after a create", async () => {
+    mockFindOrCreateTeam.mockResolvedValue("t-mariners");
+    renderAt("/admin/teams?league=l-mlb");
+
+    fireEvent.click(addTeam()!);
+    fireEvent.change(screen.getByLabelText("New team name"), {
+      target: { value: "Mariners" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create team Mariners" }));
+
+    await waitFor(() =>
+      expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Mariners"),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Name")));
+  });
 });

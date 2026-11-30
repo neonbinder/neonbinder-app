@@ -365,9 +365,9 @@ export default function TeamTile({
           }
           disabled={write.busy}
           onCreated={async (teamId) => {
-            createdRef.current = true;
-            await saveTeams([...new Set([...teamsOnCard, teamId])]);
-            settleLeaf();
+            const ok = await saveTeams([...new Set([...teamsOnCard, teamId])]);
+            createdRef.current = ok;
+            if (ok) settleLeaf();
           }}
           onClose={() => {
             setNewOpen(false);
@@ -399,8 +399,10 @@ export default function TeamTile({
                 ref={newRef}
                 size="1"
                 variant="secondary"
+                outline
                 aria-disabled={write.busy ? true : undefined}
                 onClick={() => {
+                  if (write.busy) return;
                   createdRef.current = false;
                   setNewOpen(true);
                 }}

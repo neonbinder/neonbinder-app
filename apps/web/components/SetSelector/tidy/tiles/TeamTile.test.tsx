@@ -1637,6 +1637,17 @@ describe("TeamTile", () => {
         expect(swapPill("San Diego Padres", "Pittsburgh Pirates", "2026–").getAttribute("aria-disabled")).toBe("true");
       });
 
+      it("'+ Add new team' does nothing while a save is running (NEO-709)", async () => {
+        mutation("selectorOptions.updateCard").mockReturnValue(new Promise(() => {}));
+        render2026();
+        await click(swapPill("San Diego Padres", "Boston Red Sox", "2025–"));
+        const addNew = screen.getByRole("button", { name: "+ Add new team" });
+        expect(addNew.getAttribute("aria-disabled")).toBe("true");
+        await click(addNew);
+        expect(screen.queryByRole("group", { name: /^New team: / })).toBeNull();
+        expect(screen.getByRole("button", { name: "+ Add new team" })).toBeTruthy();
+      });
+
       it("hides the pills while Edit's team search is open, and brings them back on cancel", async () => {
         render2026();
         await click(screen.getByRole("button", { name: "Edit San Diego Padres" }));
@@ -2227,6 +2238,20 @@ describe("TeamTile: + Add new team", () => {
     expect(mutation("selectorOptions.updateCard")).not.toHaveBeenCalled();
     expect(action("tidySettleTeamNames.settleTeamNames")).not.toHaveBeenCalled();
     expect(onAnswered).not.toHaveBeenCalled();
+  });
+
+  it("a refused save settles nothing and hands focus back to the button", async () => {
+    mutation("teams.findOrCreate").mockResolvedValue("team-new");
+    mutation("selectorOptions.updateCard").mockRejectedValueOnce(new Error("Server Error"));
+    renderTile(teamCard());
+    const addNew = screen.getByRole("button", ADD_NEW);
+    addNew.focus();
+    await click(addNew);
+    await click(screen.getByRole("button", { name: "Type a team name" }));
+    await click(screen.getByRole("button", { name: "Submit new team form" }));
+    expect(mutation("selectorOptions.updateCard")).toHaveBeenCalledTimes(1);
+    expect(action("tidySettleTeamNames.settleTeamNames")).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", ADD_NEW)));
   });
 
   it("after a create the walk moves focus on: it is not handed back to the button", async () => {
