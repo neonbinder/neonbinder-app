@@ -25,3 +25,13 @@ Pattern to check on any "short-lived result row" lane:
   Compare [[neo299-shared-pool-warmups]].
 - One reap chain is scheduled per enqueue that inserts; chains end only when
   the scope is empty, so count chains per scope, not per row.
+- A row written with a terminal status from caller-asserted facts (NEO-694's
+  "held" rows: `ready`, nothing found, because the caller sent a preselect)
+  is read by every caller of that key, whose facts may differ. If the row
+  carries no marker of WHY it is terminal, the reader cannot re-evaluate it
+  and the client's "nothing to add" guard hides the escape. Ask for a marker
+  field plus re-evaluation on read/enqueue, not just tighter validators.
+- A per-item helper that runs a whole read path (candidates, careers,
+  ancestry) inside a loop makes the item cap a read-budget question: multiply
+  the helper's worst case by the cap and compare to the per-transaction
+  index-range/doc limits before accepting the cap.

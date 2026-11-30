@@ -23,6 +23,11 @@ needs an extra seed per copy. Run the real specs once instead:
 Baseline on a healthy run (NEO-574, 2026-11-17): only two warnings per page load, the
 PostHog "already initialized" and Clerk "development keys" lines. Anything else is new.
 
+Alternative for one non-fresh-only spec (NEO-694): `e2e-run.mjs plant --edit` that adds a
+`page.on("console"|"pageerror")` collector plus a final `expect(errors, "MARKER").toEqual([])`,
+with `--expect MARKER`. PLANT STAYED GREEN = zero errors; a red lists them. `--expect` skips
+the re-seed and the tool restores the spec byte-exact, so no scratch copy is left behind.
+
 **Why:** the coordinator asks for a console check at release time; the trace route
 covers every spec in the one run that also proves pass/fail, on both projects.
 **How to apply:** add `--trace=on` to the final run's command; scan; `rm -rf` the

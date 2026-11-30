@@ -4,10 +4,13 @@
 // answer made its name a lone match.
 //
 // Jason's case: he linked a name on one card, pressed "Apply to all", then Enter, and the other
-// card printing that name opened already fully resolved. "It must never open." The next-card pick
-// holds off a card an Apply to all is resolving, or one whose waiting names nobody has checked
-// since the walk's last write (busy, at most 5 s, the footer saying "Checking the next card…" after
-// 1 s), rather than land on it.
+// card printing that name opened already fully resolved. "It must never open." Save & next moves at
+// once; when the next card may still be resolving (an Apply to all is writing it, or its waiting
+// names have not been checked since the walk's last write) the walk shows a skeleton in place of
+// the card, with nothing that names it, and if the card resolves the walk silently replaces it
+// with the next one (a history replace, so Back never lands on it). The skeleton itself has no
+// role or name to assert on (it is aria-busy and says nothing), so the spec proves the outcome:
+// a resolved card's `#N · name` header never shows, and Back steps over it.
 //
 // The operator meets it like this:
 //   1. The commit opens the walk; nobody answers to any name yet, so all seven cards wait. Save
@@ -22,7 +25,9 @@
 //   5. On #4, "Add as new player" for its name and Enter at once, no Apply to all: #6 prints the
 //      same name, now a lone match, so the walk checks it and it drops out; the walk lands on #7,
 //      the one card still pink, and #6 never opens.
-//   6. The browser's Back walks back to #4; Save for later leaves one card (#7) needing a person.
+//   6. The browser's Back walks back to #4 (never #6), and again to #1 (never #2 or #3): the
+//      silent steps off resolved cards are replaces. Save for later leaves one card (#7)
+//      needing a person.
 //
 // FIXTURE (SET-REGISTRY.md, the `tpo`/`tpp` prefixes; R7a): a per-attempt sport `tpo<token>` with
 // year 2026, brand Topps and ONE set `tpp<token>` with `Insert` › `Base`, all hand-made with no
@@ -143,16 +148,21 @@ test(
     await page.keyboard.press("Enter");
     await expect(header("7", STAYS)).toBeVisible();
     await expect(walk.getByText(/^#6 · /), "#6's name links once the walk checks it, so it never opens").toHaveCount(0);
-    await expect(walk.getByText("Checking the next card…")).toHaveCount(0);
     await expect(pinkTile(page, "Player")).toHaveCount(1);
     // #1 and #4 passed, #7 open: two cards of three (with #6 still counted it would be two of four).
     await expectWalkProgress(page, 2, 3);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, the card after an answer then Enter" });
 
-    // ── STEP 6: Back walks back to #4; Save for later leaves #7 alone needing a person ──
+    // ── STEP 6: Back steps over every resolved card; Save for later leaves #7 alone needing a person ──
+    // The walk left #6 (and #2, #3) by a replace, so Back's trail is #1, #4, #7.
     await page.goBack();
     await expect(header("4", SECOND)).toBeVisible();
     await expect(header("7", STAYS)).toHaveCount(0);
+    await expect(walk.getByText(/^#6 · /), "Back from #7 never lands on #6, which the walk replaced").toHaveCount(0);
+    await page.goBack();
+    await expect(header("1", SHARED)).toBeVisible();
+    await expect(header("4", SECOND)).toHaveCount(0);
+    await expect(walk.getByText(/^#[23] · /), "Back from #4 never lands on #2 or #3, which the walk replaced").toHaveCount(0);
     await saveForLater(page);
     await expect(needsYouPill(page)).toHaveAccessibleName("1 needs you, 1 to fix");
   },
