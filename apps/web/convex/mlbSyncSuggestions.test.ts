@@ -1278,6 +1278,12 @@ describe("testing.seedMyTestMlbFields", () => {
         team: { name: "Toledo Mud Hens", parentClubs: [{ parentTeamName: "New York Yankees", fromYear: 2019 }] },
       }),
     ).rejects.toThrow(/parent-club list that already has entries/);
+    // An empty list is a replacement too: it would wipe the entry.
+    await expect(
+      admin.mutation(api.testing.seedMyTestMlbFields, {
+        team: { name: "Toledo Mud Hens", parentClubs: [] },
+      }),
+    ).rejects.toThrow(/parent-club list that already has entries/);
     await expect(
       admin.mutation(api.testing.seedMyTestMlbFields, {
         league: { name: "International League", minorLeagueClasses: [{ class: "aa", fromYear: 1960 }] },

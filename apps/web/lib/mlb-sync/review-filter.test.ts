@@ -26,9 +26,11 @@ describe("filterReviewRows: players", () => {
     expect(players("   ")).toEqual(names(rows));
   });
 
-  test("under 2 characters reads as a substring of the name, accents folded", () => {
+  test("under 2 characters reads as a lower-cased substring of the name, as the normal list does", () => {
     expect(players("j")).toEqual(["José Ramírez", "Bo Jackson"]);
-    expect(players("í")).toEqual(["José Ramírez"]);
+    expect(players("Í")).toEqual(["José Ramírez"]);
+    // No accent folding on this leg: the normal list does not fold either.
+    expect(players("i")).toEqual([]);
   });
 
   test("from 2 characters every typed word starts a word of the stored name, accents folded", () => {

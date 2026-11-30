@@ -23,6 +23,7 @@ import type { MutationCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { loadRosterPlayers } from "./bulkLoad";
 import { assertBirthDate } from "./lib/birthDate";
+import { isMlbamId } from "./lib/mlbamId";
 import { normalizePlayerAliasList, syncPlayerAliases } from "./players";
 import { sortTeamYears } from "../lib/players/team-tenure";
 
@@ -109,6 +110,12 @@ export const splitMergedPlayer = internalMutation({
     if (!player) throw new ConvexError("That player does not exist.");
 
     // ---- guards -----------------------------------------------------------
+    // A real run needs the flag set on the deployment; a dry run never does.
+    if (args.apply && process.env.ALLOW_PLAYER_SPLIT !== "true") {
+      throw new ConvexError(
+        "Applying a player split is off: set ALLOW_PLAYER_SPLIT=true on this deployment first. Nothing was changed.",
+      );
+    }
     if (
       player.externalIds?.mlbamId !== args.expect.mlbamId ||
       player.birthDate !== args.expect.birthDate
@@ -116,6 +123,9 @@ export const splitMergedPlayer = internalMutation({
       throw new ConvexError(
         "That player's MLB id or birth date is not what the plan expects. Nothing was changed.",
       );
+    }
+    if (!isMlbamId(args.keep.mlbamId)) {
+      throw new ConvexError("The MLB id the plan keeps is not a valid MLB id.");
     }
     assertBirthDate(args.expect.birthDate);
     assertBirthDate(args.keep.birthDate);

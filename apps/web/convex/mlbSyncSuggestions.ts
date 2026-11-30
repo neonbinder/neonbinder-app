@@ -1335,7 +1335,15 @@ export const undoMlbLinkPreview = query({
  * stored, or another player still holds the id).
  */
 export const undoMlbLink = mutation({
-  args: { playerId: v.id("players") },
+  args: {
+    playerId: v.id("players"),
+    /**
+     * What the preview the operator confirmed showed: the birth date that goes
+     * (absent when none does) and how many stints go. A player who changed
+     * since is refused with no write.
+     */
+    expect: v.object({ birthDate: v.optional(v.string()), stintCount: v.number() }),
+  },
   returns: v.object({
     status: v.union(v.literal("undone"), v.literal("notLinked")),
     asked: v.boolean(),
@@ -1352,6 +1360,14 @@ export const undoMlbLink = mutation({
       season,
       mlbTeamIds: await mlbTeamIdsOf(ctx, player, season),
     });
+
+    const plannedBirthDate = plan.clearBirthDate ? player.birthDate : undefined;
+    if (
+      plannedBirthDate !== args.expect.birthDate ||
+      plan.removeStintIndexes.length !== args.expect.stintCount
+    ) {
+      throw new ConvexError("The player changed since you opened this. Close and try again.");
+    }
 
     const removed = new Set(plan.removeStintIndexes);
     const kept = (player.teamYears ?? []).filter((_, index) => !removed.has(index));
@@ -1377,7 +1393,9 @@ export const undoMlbLink = mutation({
     }
     await raiseBirthYearEdit(ctx, player._id);
 
-    const others = (await sameNamePlayers(ctx, player.nameNormalized, player.sportId))
+    // The candidates come from the baseball sport, as the nightly's do.
+    const candidateSportId = (await findBaseballSportId(ctx)) ?? player.sportId;
+    const others = (await sameNamePlayers(ctx, player.nameNormalized, candidateSportId))
       .filter((p) => p._id !== player._id)
       .map((p) => p._id);
     const clearedDate =

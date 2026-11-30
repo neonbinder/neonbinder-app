@@ -199,12 +199,15 @@ export function MlbReviewList({
   selectedId,
   onOpen,
   variant,
+  filteredOut = false,
 }: {
   rows: View[] | undefined;
   capped: boolean;
   selectedId: string | null;
   onOpen: (id: TargetId) => void;
   variant: "team" | "player";
+  /** The queue has rows but the screen's search or filter hid them all. */
+  filteredOut?: boolean;
 }) {
   const prefix = useId();
   const targets = useMemo(() => {
@@ -224,7 +227,11 @@ export function MlbReviewList({
     return <p className="p-3 text-sm text-ink-3">Loading suggestions…</p>;
   }
   if (targets.length === 0) {
-    return <p className="p-3 text-sm text-ink-3">Nothing to review.</p>;
+    return (
+      <p className="p-3 text-sm text-ink-3">
+        {filteredOut ? "Nothing here matches that filter." : "Nothing to review."}
+      </p>
+    );
   }
   return (
     <>
@@ -468,6 +475,17 @@ export type MlbOurs = {
    */
   yearsActive?: { from: number; to?: number };
 };
+
+/**
+ * Is MLB's "Who is this?" question open on this player? `undefined` while the
+ * read loads. Same query and args as the block's own read.
+ */
+export function useMlbIdentityOpen(targetId: TargetId): boolean | undefined {
+  const found = useQuery(api.mlbSyncSuggestions.forTarget, { targetId });
+  return found === undefined
+    ? undefined
+    : found.some((r) => r.kind === "playerIdentity" && isActionable(r));
+}
 
 /**
  * Is a birth-date question with an MLB date open on this player? The panel
@@ -871,7 +889,10 @@ function Suggestion({
             {/* MLB's side of the question: first in the source so a screen
                 reader hears what is being matched before the choices, and
                 beside them from md up. */}
-            <dl className="space-y-1 rounded-md border border-rule px-3 py-2 text-sm md:col-start-2 md:row-start-1 md:self-start">
+            <dl
+              aria-hidden={outsideSport ? undefined : true}
+              className="space-y-1 rounded-md border border-rule px-3 py-2 text-sm md:col-start-2 md:row-start-1 md:self-start"
+            >
               <div>
                 <dt className="text-xs text-ink-3">MLB name</dt>
                 <dd className="text-ink wrap-anywhere">{row.mlbName}</dd>

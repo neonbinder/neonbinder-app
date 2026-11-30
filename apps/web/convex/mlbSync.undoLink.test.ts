@@ -175,8 +175,18 @@ async function night(t: T) {
   await settle(t);
 }
 
-const undo = (t: T, playerId: Id<"players">) =>
-  t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoMlbLink, { playerId });
+// What the client sends: the preview it showed.
+const undo = async (t: T, playerId: Id<"players">) => {
+  const admin = t.withIdentity(ADMIN);
+  const preview = await admin.query(api.mlbSyncSuggestions.undoMlbLinkPreview, { playerId });
+  return admin.mutation(api.mlbSyncSuggestions.undoMlbLink, {
+    playerId,
+    expect: {
+      ...(preview?.birthDate !== undefined ? { birthDate: preview.birthDate } : {}),
+      stintCount: preview?.stints.length ?? 0,
+    },
+  });
+};
 const dismissIdentity = async (t: T) => {
   const [row] = await identityRows(t);
   await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.dismiss, { suggestionId: row._id });

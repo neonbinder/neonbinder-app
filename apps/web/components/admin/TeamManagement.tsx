@@ -2004,6 +2004,9 @@ export default function TeamManagement() {
               variant="team"
               rows={reviewRows}
               capped={review.list?.capped ?? false}
+              filteredOut={
+                (review.list?.rows.length ?? 0) > 0 && (reviewRows?.length ?? 0) === 0
+              }
               selectedId={selectedId}
               onOpen={(id) => {
                 // The same selection a master row makes.

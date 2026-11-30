@@ -437,7 +437,7 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
             lastUpdated: 1,
           }),
         );
-        return t.mutation(api.mlbSyncSuggestions.undoMlbLink, { playerId });
+        return t.mutation(api.mlbSyncSuggestions.undoMlbLink, { playerId, expect: { stintCount: 0 } });
       },
     ],
   ];

@@ -3719,7 +3719,7 @@ export const seedMyTestMlbFields = mutation({
         throw new Error(`The MLB fields fixture takes at most ${MAX_PARENT_CLUBS} parent clubs`);
       }
       teamRow = await teamNamed(team.name);
-      if (entries.length > 0 && (teamRow.parentClubs?.length ?? 0) > 0) {
+      if (team.parentClubs !== undefined && (teamRow.parentClubs?.length ?? 0) > 0) {
         throw new Error("The MLB fields fixture never replaces a parent-club list that already has entries");
       }
       if (team.mlbamId !== undefined) {

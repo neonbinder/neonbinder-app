@@ -1552,7 +1552,10 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
     ],
     [
       "undoMlbLink (NEO-701)",
-      (w, t) => t.mutation(api.mlbSyncSuggestions.undoMlbLink, { playerId: w.targetPlayerId }),
+      (w, t) => t.mutation(api.mlbSyncSuggestions.undoMlbLink, {
+        playerId: w.targetPlayerId,
+        expect: { stintCount: 0 },
+      }),
     ],
     [
       "seedMyTestMlbSuggestion",

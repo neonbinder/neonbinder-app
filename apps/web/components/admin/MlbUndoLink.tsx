@@ -8,6 +8,7 @@ import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { teamFullName } from "@/lib/teams/team-name";
 import { formatBirthDate } from "@/lib/players/birth-date";
 import { stintRange } from "@/lib/players/stint-range";
+import { useMlbIdentityOpen } from "./MlbSuggestionBlock";
 
 /**
  * NEO-699 — "Linked to MLB" and its Undo link, in the player panel's header
@@ -63,11 +64,18 @@ export function MlbUndoLink({
   };
 
   const confirm = async () => {
-    if (busy) return;
+    if (busy || !preview) return;
     setBusy(true);
     setError(null);
     try {
-      const result = await undoMlbLink({ playerId });
+      // What this dialog listed; the server refuses if the player has moved on.
+      const result = await undoMlbLink({
+        playerId,
+        expect: {
+          ...(preview.birthDate !== undefined ? { birthDate: preview.birthDate } : {}),
+          stintCount: preview.stints.length,
+        },
+      });
       if (result.status === "notLinked") {
         setError("This player is not linked to MLB any more.");
         return;
@@ -156,13 +164,29 @@ export function MlbUndoLink({
 /**
  * The line that follows a finished undo, mounted by the panel above MLB's
  * re-raised question. It takes focus when it mounts, because the Undo link
- * that had focus is gone.
+ * that had focus is gone. It points at that question, so it goes (`onSettled`)
+ * once the question has been open and is open no more: answered, dismissed or
+ * no longer holding.
  */
-export function MlbUndoneNote({ asked }: { asked: boolean }) {
+export function MlbUndoneNote({
+  playerId,
+  asked,
+  onSettled,
+}: {
+  playerId: Id<"players">;
+  asked: boolean;
+  onSettled: () => void;
+}) {
   const ref = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
     ref.current?.focus();
   }, []);
+  const identityOpen = useMlbIdentityOpen(playerId);
+  const seenOpen = useRef(false);
+  useEffect(() => {
+    if (identityOpen === true) seenOpen.current = true;
+    else if (identityOpen === false && seenOpen.current) onSettled();
+  }, [identityOpen, onSettled]);
   return (
     <p
       ref={ref}

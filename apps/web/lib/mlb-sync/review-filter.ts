@@ -1,4 +1,4 @@
-import { nameMatchesQuery, storedNameMatchesTyped } from "../entities/name-search";
+import { storedNameMatchesTyped } from "../entities/name-search";
 import { entityNameCompareReadings, entityNameQueryReadings } from "../entities/normalize-name";
 import { teamFilterReadings, teamMatchesFilter, teamSearchReadings } from "../teams/team-filter";
 
@@ -8,7 +8,7 @@ import { teamFilterReadings, teamMatchesFilter, teamSearchReadings } from "../te
  *
  * No matching rule lives here that the screens do not already have: Players
  * reads a typed name as `PlayerManagement` does (under two characters
- * `nameMatchesQuery` on the name; from two, `storedNameMatchesTyped` on the
+ * a lower-cased substring of the name; from two, `storedNameMatchesTyped` on the
  * stored key, with no alias leg, as `players.search` applies it), and Teams
  * reads it as `TeamManagement` does (`teamMatchesFilter`, aliases included).
  * The view rows carry what each rule reads, so there is no read per row.
@@ -54,7 +54,7 @@ export function filterReviewRows<T extends ReviewFilterRow>(
       if (!typed) return true;
       return typed.length >= SEARCH_MIN_CHARS
         ? storedNameMatchesTyped(row.targetNameNormalized, readings, storedReadings)
-        : nameMatchesQuery(row.targetName, typed);
+        : row.targetName.toLowerCase().includes(typed.toLowerCase());
     });
   }
   const readings = teamFilterReadings(text);

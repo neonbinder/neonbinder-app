@@ -8,7 +8,7 @@
  * that is linked to P. Ids are invented (>= 900000).
  */
 import { convexTest } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
@@ -20,6 +20,14 @@ const modules = (import.meta as unknown as {
 }).glob("./**/*.*s");
 
 const ADMIN = { subject: "admin", role: "admin" };
+
+// An apply is armed by a deployment flag; every test but the unarmed one sets it.
+beforeEach(() => {
+  process.env.ALLOW_PLAYER_SPLIT = "true";
+});
+afterEach(() => {
+  delete process.env.ALLOW_PLAYER_SPLIT;
+});
 
 /** The id and date P holds now (they belong to the second person). */
 const HELD = { mlbamId: 900601, birthDate: "1990-05-06" };
@@ -120,6 +128,7 @@ describe("splitMergedPlayer: guards refuse and write nothing", () => {
       newPlayer: { name: "Luis Garcia", mlbamId: HELD.mlbamId, birthDate: "1990-05-07" },
     }), /must take the birth date/],
     ["the id the plan keeps is the one the player holds", () => ({ keep: { ...KEPT, mlbamId: HELD.mlbamId } }), /already holds the MLB id/],
+    ["the id the plan keeps is not a valid MLB id", () => ({ keep: { ...KEPT, mlbamId: 1.5 } }), /not a valid MLB id/],
     ["the kept birth date is not a real date", () => ({ keep: { ...KEPT, birthDate: "1987-02-30" } }), /real date/],
     ["a stint to move matches none of the player's stints", (w) => ({
       moveStints: [{ teamId: w.leon, fromYear: 2018, toYear: 2020 }],
@@ -182,6 +191,27 @@ describe("splitMergedPlayer: guards refuse and write nothing", () => {
       }),
     ).rejects.toThrow(/matches 0/);
     expect(await snapshot(w)).toEqual(before);
+  });
+});
+
+describe("splitMergedPlayer: the apply flag", () => {
+  test.each([[undefined], ["false"], ["1"], ["TRUE"]])(
+    "an apply with ALLOW_PLAYER_SPLIT=%s is refused before any write",
+    async (flag) => {
+      const w = await world();
+      if (flag === undefined) delete process.env.ALLOW_PLAYER_SPLIT;
+      else process.env.ALLOW_PLAYER_SPLIT = flag;
+      const before = await snapshot(w);
+      await expect(run(w)).rejects.toThrow(/ALLOW_PLAYER_SPLIT/);
+      expect(await snapshot(w)).toEqual(before);
+    },
+  );
+
+  test("a dry run needs no flag", async () => {
+    const w = await world();
+    delete process.env.ALLOW_PLAYER_SPLIT;
+    const result = await run(w, { apply: false });
+    expect(result.applied).toBe(false);
   });
 });
 

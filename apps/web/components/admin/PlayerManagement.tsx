@@ -1997,7 +1997,14 @@ function PlayerDetail({
       </div>
 
       {/* NEO-699 — what the undo did, right above the question it raised. */}
-      {undone && <MlbUndoneNote key={undone.n} asked={undone.asked} />}
+      {undone && (
+        <MlbUndoneNote
+          key={undone.n}
+          playerId={player._id}
+          asked={undone.asked}
+          onSettled={() => setUndone(null)}
+        />
+      )}
 
       {/* NEO-677 — what MLB says that this player does not, right after the
           heading (which takes focus on selection, so Tab lands here next) and
@@ -2948,6 +2955,9 @@ export default function PlayerManagement() {
               variant="player"
               rows={reviewRows}
               capped={review.list?.capped ?? false}
+              filteredOut={
+                (review.list?.rows.length ?? 0) > 0 && (reviewRows?.length ?? 0) === 0
+              }
               selectedId={selectedId}
               onOpen={(id) => selectPlayer(id as Id<"players">)}
             />
