@@ -12,6 +12,8 @@ import { cleanseExternalName } from "../../lib/entities/cleanse-name";
 export const CARD_NAME_TOO_LONG = `A card name can be at most ${MAX_PLAYER_NAME_LENGTH} characters.`;
 
 export function cleanCardNameForWrite(raw: string): string {
+  // Refused before cleansing, so a huge paste never reaches the cleanser.
+  if (raw.length > MAX_PLAYER_NAME_LENGTH * 4) throw new ConvexError(CARD_NAME_TOO_LONG);
   const name = cleanseExternalName(raw);
   if (name.length > MAX_PLAYER_NAME_LENGTH) throw new ConvexError(CARD_NAME_TOO_LONG);
   return name;

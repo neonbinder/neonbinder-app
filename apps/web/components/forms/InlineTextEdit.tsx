@@ -42,6 +42,7 @@ export default function InlineTextEdit({
   fieldLabel,
   disabled,
   ariaDisabled,
+  describedBy,
   describeError,
   onBusyChange,
   onSaved,
@@ -61,6 +62,8 @@ export default function InlineTextEdit({
    * focusable (a keyboard operator parked on it is not thrown to `<body>`).
    */
   ariaDisabled?: boolean;
+  /** `aria-describedby` on the pencil: the id of text that says why it is held. */
+  describedBy?: string;
   /** The refusal line for a thrown error. Default: the error's message. */
   describeError?: (e: unknown) => string;
   /**
@@ -225,6 +228,7 @@ export default function InlineTextEdit({
         type="button"
         disabled={disabled}
         aria-disabled={ariaDisabled ? true : undefined}
+        aria-describedby={describedBy}
         onClick={() => {
           if (ariaDisabled) return;
           setEditing(true);

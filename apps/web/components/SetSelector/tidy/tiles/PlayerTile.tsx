@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
@@ -45,6 +45,8 @@ function CardNamesEdit({ row }: { row: TidyRow }) {
   const scopeRef = useRef<HTMLDivElement | null>(null);
   const editRef = useRef<InlineTextEditHandle | null>(null);
   const noteRef = useRef("");
+  const lookingId = useId();
+  const looking = memory.isLinkingOnOpen(row._id);
   useInlinePart(open, () => editRef.current?.cancel(), scopeRef);
 
   const save = async (text: string) => {
@@ -66,12 +68,26 @@ function CardNamesEdit({ row }: { row: TidyRow }) {
         currentValue={row.cardName ?? ""}
         editLabel="Edit names"
         fieldLabel="Names on this card"
-        ariaDisabled={memory.isLinkingOnOpen(row._id)}
+        ariaDisabled={looking}
+        describedBy={looking ? lookingId : undefined}
         describeError={(e) => errorMessage(e, "Couldn't save the names. Try again.")}
         onBusyChange={setOpen}
         onSave={save}
-        onSaved={() => answered(noteRef.current)}
+        onSaved={() => {
+          // A save that came from a blur (the operator went to another control)
+          // is announced but never moves focus. Enter leaves focus in the field
+          // (or on <body> once it closes), so the walk still places it then.
+          const active = document.activeElement;
+          const elsewhere =
+            active !== null && active !== document.body && !scopeRef.current?.contains(active);
+          answered(noteRef.current, elsewhere ? { keepFocus: true } : undefined);
+        }}
       />
+      {looking ? (
+        <span id={lookingId} className="sr-only">
+          Looking at this card
+        </span>
+      ) : null}
     </div>
   );
 }
