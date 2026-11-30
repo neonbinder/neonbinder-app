@@ -11,9 +11,11 @@ import type { SetUpStepProps } from "./step-types";
  * (its fetch, its picker, its checklist sections, its refusals) shown inline;
  * the wizard footer draws the Back and Next. Next saves the pick, asks the wizard's
  * fetch driver again in the background (the Base's request is known only now) and goes
- * on. A Base that is already mapped opens the same form in re-map mode (each
- * marketplace's current pick preselected, "Currently mapped" notice), so the admin
- * sees what is mapped instead of a bare summary.
+ * on. A Base that is already mapped opens the same form in re-map mode (the
+ * "Currently mapped" notice, the Base's linked checklist sections ticked), so the
+ * admin sees what is mapped instead of a bare summary. The footer reads "Next"
+ * while the picks match the current mapping (nothing is written) and "Re-map
+ * Base Set" once a pick differs.
  */
 export default function BaseStep(props: SetUpStepProps & { driver: SetUpFetchDriver }) {
   const { facts, go } = props;
@@ -56,7 +58,7 @@ function BaseStepBody({
         }}
         renderFooter={(actions) => (
           <StepFooter
-            nextLabel={actions.confirmLabel === "Confirm" ? "Next" : actions.confirmLabel}
+            nextLabel={actions.confirmLabel}
             onNext={actions.confirm}
             held={!actions.canConfirm || actions.busy}
             reason="Pick a set to go on."

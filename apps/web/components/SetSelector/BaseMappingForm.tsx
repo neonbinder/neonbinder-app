@@ -1,7 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
-import { primarySlot, slotIds, slotLabel } from "../../convex/platformSlots";
+import {
+  primaryId,
+  primarySlot,
+  slotEntries,
+  slotFacet,
+  slotIds,
+  slotLabel,
+} from "../../convex/platformSlots";
 import type { PlatformSide, SlotBearingRow } from "../../convex/platformSlots";
 import type { GenericId } from "convex/values";
 import NeonButton from "../modules/NeonButton";
@@ -9,7 +16,10 @@ import type { DialogPresentation, RenderDialogFooter } from "../modules/DialogFr
 import { WaitingOnMarketplaceRun } from "../modules/WaitingOnMarketplace";
 import { mintWaitKey } from "@/lib/marketplace/wait-key";
 import BaseSetPicker, {
+  picksUnchanged,
+  sameKeys,
   type BaseChecklistSection,
+  type BaseCurrentLinks,
   type BaseRemapNotice,
 } from "./BaseSetPicker";
 import type { PlatformItem } from "./ReconciliationModal";
@@ -76,13 +86,6 @@ export function baseChecklistOf(
   ];
   if (sections.length === 0) return null;
   return { sections, linkedKeys };
-}
-
-/** Same members, any order. */
-function sameKeys(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false;
-  const have = new Set(a);
-  return b.every((k) => have.has(k));
 }
 
 /**
@@ -313,6 +316,20 @@ export default function BaseMappingForm({
       }
     : undefined;
 
+  // What the Base holds now, by marketplace id: the SportLots primary, and the
+  // BSC slot a confirm refreshes in place (the setName slot, else a row
+  // written before facets existed, its untagged one).
+  const currentLinks: BaseCurrentLinks | undefined = variantTypeRow
+    ? (() => {
+        const row = variantTypeRow as unknown as SlotBearingRow;
+        const bscSlots = slotEntries(row, "bsc");
+        const bscSlot =
+          bscSlots.find((e) => slotFacet(row, "bsc", e.slot) === "setName") ??
+          bscSlots.find((e) => slotFacet(row, "bsc", e.slot) === undefined);
+        return { slId: primaryId(row, "sportlots"), bscId: bscSlot?.id };
+      })()
+    : undefined;
+
   const writePlatformData = async (
     platformData: {
       bsc?: string;
@@ -464,6 +481,14 @@ export default function BaseMappingForm({
     // NEO-496 — the Base's checklist sections, only when the pick changed
     // them. A list the picker never showed (`pickerChecklist` null) is never
     // sent: its links are unknown, and replacing them could drop one.
+    // NEO-708 — every pick is what the Base holds now (the wizard's "Next"):
+    // nothing to write, and the Base is linked.
+    if (picksUnchanged(selected, currentLinks, pickerChecklist?.linkedKeys)) {
+      setStaleNotice(null);
+      setPickerOpen(false);
+      onClose("mapped");
+      return;
+    }
     const checklistSectionKeys =
       pickerChecklist &&
       selected.checklistSectionKeys !== undefined &&
@@ -579,6 +604,7 @@ export default function BaseMappingForm({
           loading={loading}
           mode={mode}
           remapNotice={remapNotice}
+          currentLinks={currentLinks}
           notice={staleNotice}
           // PR 451 (NEO-487) — the fetch runs with the picker open over it,
           // so the picker carries the line; nothing else on the page does.

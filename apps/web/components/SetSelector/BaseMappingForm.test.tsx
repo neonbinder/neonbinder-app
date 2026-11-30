@@ -615,6 +615,43 @@ describe("BaseMappingForm — cancel-recovery fix (NEO-71-74)", () => {
     expect(screen.queryByText("Confirm Base Set")).toBeNull();
   });
 
+  it("a re-map whose picks are what the Base holds writes nothing and closes mapped, reading Next in the wizard (NEO-708)", async () => {
+    currentRow = {
+      _id: "vt-id",
+      level: "variantType",
+      value: "Base",
+      lastUpdated: 4242,
+      platformData: { sportlots: { s0: "tc2024" } },
+      platformLabels: { sportlots: { s0: "2024 Topps Chrome" } },
+      primaryPlatformId: { sportlots: "s0" },
+    };
+    currentCounts = { bsc: {}, sportlots: { s0: 3 }, total: 3 };
+    mockFetchRawOptions.mockResolvedValue({
+      success: true,
+      bscOptions: [],
+      slOptions: [{ value: "2024 Topps Chrome", platformValue: "tc2024" }],
+    });
+
+    const { onClose } = renderForm({
+      mode: "remap",
+      presentation: "embedded",
+      renderFooter: (a) => (
+        <button type="button" onClick={a.confirm}>
+          {`Wizard next: ${a.confirmLabel}`}
+        </button>
+      ),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Wizard next: Next" })).toBeTruthy();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Wizard next: Next" }));
+    });
+    expect(mockSetPlatformData).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledWith("mapped");
+  });
+
   it("sends the row's baseVersion on a re-map, and re-opens on BASE_MAPPING_STALE without writing", async () => {
     currentRow = {
       _id: "vt-id",

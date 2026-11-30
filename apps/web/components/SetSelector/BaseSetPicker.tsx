@@ -20,6 +20,43 @@ import {
 /** Which job this dialog is doing — see `remapNotice`. */
 export type BaseSetPickerMode = "initial" | "remap";
 
+/** Same members, any order. */
+export function sameKeys(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const have = new Set(a);
+  return b.every((k) => have.has(k));
+}
+
+/**
+ * The marketplace ids the Base is mapped to now: the SportLots primary, and
+ * the BSC set (the slot a confirm refreshes in place).
+ */
+export type BaseCurrentLinks = { slId?: string; bscId?: string };
+
+/**
+ * NEO-708 — true when a confirm would change nothing: something is picked,
+ * every picked marketplace set is the one the Base already holds, and the
+ * checklist sections (when the picker lists them) are the ones it links. A
+ * side that was not picked is not touched by a confirm, so it cannot differ.
+ * The one comparison behind both the footer's "Next" and the no-write close.
+ */
+export function picksUnchanged(
+  selected: {
+    sl?: PlatformItem;
+    bsc?: PlatformItem;
+    checklistSectionKeys?: readonly string[];
+  },
+  current: BaseCurrentLinks | undefined,
+  linkedKeys: readonly string[] | undefined,
+): boolean {
+  const keys = selected.checklistSectionKeys;
+  if (!selected.sl && !selected.bsc && (keys?.length ?? 0) === 0) return false;
+  if (selected.sl && selected.sl.platformValue !== current?.slId) return false;
+  if (selected.bsc && selected.bsc.platformValue !== current?.bscId) return false;
+  if (linkedKeys && keys !== undefined && !sameKeys(keys, linkedKeys)) return false;
+  return true;
+}
+
 /**
  * What a RE-MAP is about to move (NEO-219).
  *
@@ -122,6 +159,11 @@ type BaseSetPickerProps = {
   mode?: BaseSetPickerMode;
   /** Impact statement for `mode="remap"`. Ignored in `initial` mode. */
   remapNotice?: BaseRemapNotice;
+  /**
+   * NEO-708 — the marketplace ids the Base holds now, so the picker can tell
+   * a confirm that changes nothing (its embedded footer then reads "Next").
+   */
+  currentLinks?: BaseCurrentLinks;
   /**
    * A fixed, caller-composed alert rendered at the top of the dialog (the
    * stale-mapping refusal). Never marketplace text.
@@ -361,6 +403,7 @@ export default function BaseSetPicker({
   loading = false,
   mode = "initial",
   remapNotice,
+  currentLinks,
   notice,
   pausedSides = [],
   skippedSides = [],
@@ -557,6 +600,15 @@ export default function BaseSetPicker({
     : slOptions.find((o) => o.platformValue === selectedPlatformValue);
   const selectedBsc = bscCandidates.find((c) => c.key === selectedBscKey)?.item;
   const hasPick = !!selectedSl || !!selectedBsc || checklistKeys.length > 0;
+  const picksAreCurrent = picksUnchanged(
+    {
+      sl: selectedSl,
+      bsc: selectedBsc,
+      ...(checklist ? { checklistSectionKeys: checklistKeys } : {}),
+    },
+    currentLinks,
+    checklist?.linkedKeys,
+  );
 
   // `override` exists for Enter-on-an-option: that keystroke both selects and
   // confirms, and the selection setState is not visible to this call.
@@ -772,14 +824,22 @@ export default function BaseSetPicker({
         // picker's loaded signal.
         "Loading…"
       : isRemap
-        ? "Re-map Base Set"
+        ? // NEO-708 — in the wizard, a re-map whose picks are what the Base
+          // holds now just moves on: "Next" until a pick changes.
+          embedded && picksAreCurrent
+          ? "Next"
+          : "Re-map Base Set"
         : "Confirm Base Set";
 
   return (
     <DialogFrame
       presentation={presentation}
       labelledBy="base-set-picker-title"
-      describedBy="base-set-picker-description"
+      describedBy={
+        showImpact
+          ? "base-set-picker-description base-set-picker-notice"
+          : "base-set-picker-description"
+      }
       scrimClassName="fixed inset-0 bg-scrim flex items-center justify-center z-50 p-4 outline-none"
       panelClassName="bg-raised-deep border border-rule-strong rounded-xl shadow-offset max-w-lg w-full max-h-[85vh] flex flex-col"
       scrimRef={dialogRef}
@@ -811,7 +871,7 @@ export default function BaseSetPicker({
               cards. Only what you pick is linked; nothing else changes.
             </p>
             {showImpact && remapNotice && (
-              <div className="mt-2 text-sm text-notice-warn-ink">
+              <div id="base-set-picker-notice" className="mt-2 text-sm text-notice-warn-ink">
                 <p>
                   {remapTotal > 0
                     ? `${remapTotal} cards are linked through the current mapping; those cards will move to the new set.`
