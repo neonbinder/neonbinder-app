@@ -19,6 +19,7 @@ export default function TeamChip({
   suffix,
   accessibleName,
   busy,
+  locked,
   onClick,
   describedBy,
   variant = "chip",
@@ -30,6 +31,8 @@ export default function TeamChip({
   suffix?: string;
   accessibleName: string;
   busy: boolean;
+  /** A chip whose click does nothing (the ON chip in add mode): announced as unavailable, still focusable. */
+  locked?: boolean;
   onClick: () => void;
   describedBy?: string;
   /** "chip": a choice among teams (default). "action": a button that does something on click. */
@@ -40,7 +43,7 @@ export default function TeamChip({
     <button
       type="button"
       aria-label={accessibleName}
-      aria-disabled={busy || undefined}
+      aria-disabled={busy || locked || undefined}
       aria-describedby={describedBy}
       onClick={() => {
         if (busy) return;
