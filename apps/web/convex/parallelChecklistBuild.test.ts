@@ -1177,6 +1177,32 @@ describe("buildParallelChecklist — traits are chips, the copy keeps its source
     }
   });
 
+  test("a RELIC chip on the insert card reaches the copy's attributes, with no trait column", async () => {
+    const t = convexTest(schema, modules);
+    const { insert } = await seedTree(t);
+    await t.run((ctx) =>
+      ctx.db.patch(insert, { features: { cardType: "Insert", autographed: "None" } }),
+    );
+    const parallelId = await seedParallel(t, insert, { value: "Gold" });
+    await t.run((ctx) =>
+      ctx.db.patch(parallelId, { features: { cardType: "Parallel", isReprint: "false" } }),
+    );
+    await insertCard(t, insert, {
+      cardNumber: "1",
+      cardName: "Ken Griffey Jr.",
+      attributes: ["RELIC"],
+    });
+    bscState.cards = [{ cardNumber: "1", cardName: "Ken Griffey Jr.", platformRef: "bsc-1" }];
+
+    await t
+      .withIdentity(ADMIN)
+      .action(api.parallelChecklistBuild.buildParallelChecklist, { parallelId });
+
+    const [copy] = await cardsOn(t, parallelId);
+    expect(copy.attributes).toEqual(["RELIC"]);
+    expect(copy.features ?? {}).not.toHaveProperty("isRelic");
+  });
+
   test("the parallel node's own trait defaults reach its copies, beside the source's chips (production parity)", async () => {
     const t = convexTest(schema, modules);
     const { insert } = await seedTree(t);
