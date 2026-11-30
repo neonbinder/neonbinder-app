@@ -159,6 +159,16 @@ describe("TitleTile: a title that fits because the set name was shortened (Jason
     expect(screen.getByRole("group", { name: "Listing title" }).getAttribute("data-tidy-level")).toBe("plain");
   });
 
+  it("a code the cut left out does not stop the note, and its pill still shows (Jason, 2026-11-29: List them)", () => {
+    previewResult = boxed({
+      inputs: { ...inputs, setShortName: "2024 TC Update", otherAttributes: ["UER"] },
+    });
+    renderTile(cardOf("c1"));
+    expect(screen.getByText(NOTE)).toBeTruthy();
+    const list = screen.getByRole("list", { name: "Left out to fit" });
+    expect(within(list).getByText("UER")).toBeTruthy();
+  });
+
   it("says nothing when the title was not built from the set name box", () => {
     previewResult = boxed({ shortNameUsed: undefined, coreFits: true });
     renderTile(cardOf("c1"));

@@ -390,6 +390,15 @@ describe("CardTitlesStep — accessibility wiring", () => {
     expect(after).toContain("Too long to list as-is.");
   });
 
+  test("a code the cut left out is listed under the field, and describes it", () => {
+    setup({ cards: [card("1", { attributes: ["UER"] })] });
+    const field = screen.getByRole("textbox", { name: "Title for #1 Card 1" });
+    const texts = (field.getAttribute("aria-describedby") ?? "")
+      .split(" ")
+      .map((id) => document.getElementById(id)?.textContent);
+    expect(texts.some((t) => /^Left out to fit.*UER/.test(t ?? ""))).toBe(true);
+  });
+
   test("a group of cards is described by the drop they share; its <li> stays a list item", () => {
     setup({
       cards: [

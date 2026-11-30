@@ -227,11 +227,14 @@ export function attributesFromNodeDefaults(
   return out;
 }
 
-/** The chips each trait feature key stands for (`attributesFromNodeDefaults`). */
+/**
+ * The chips each trait feature key stands for (`attributesFromNodeDefaults`).
+ * `isRookie` and `isRelic` are not here: production copied a parallel's source
+ * columns as-is, so a parallel's Rookie / Relic default never changes a copy's
+ * RC / RELIC (NEO-693 parity).
+ */
 const TRAIT_KEY_CHIPS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
   ["shortPrint", ["SP", "SSP"]],
-  ["isRookie", ["RC"]],
-  ["isRelic", ["RELIC"]],
   ["isReprint", ["REPRINT"]],
   ["isCaseHit", ["CASEHIT"]],
   ["isProspect", ["PROSPECT"]],

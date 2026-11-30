@@ -8,6 +8,7 @@ import {
   attributesFromNodeDefaults,
   cardTraits,
   hasAttribute,
+  withoutParallelOwnedTraitChips,
 } from "./cardAttributes";
 
 describe("token table", () => {
@@ -248,5 +249,40 @@ describe("attributesFromNodeDefaults", () => {
       }),
     ).toEqual(["SSP", "REPRINT", "CASEHIT", "PROSPECT", "RC", "RELIC"]);
     expect(attributesFromNodeDefaults({ shortPrint: "SP" })).toEqual(["SP"]);
+  });
+});
+
+describe("withoutParallelOwnedTraitChips", () => {
+  test("a parallel that owns Short Print / Reprint / Case Hit / Prospect drops the source's chip", () => {
+    expect(
+      withoutParallelOwnedTraitChips(
+        ["SP", "REPRINT", "CASEHIT", "PROSPECT", "ERR"],
+        { shortPrint: "SP", isReprint: "true", isCaseHit: "true", isProspect: "true" },
+        { shortPrint: "None", isReprint: "false", isCaseHit: "false", isProspect: "false" },
+      ),
+    ).toEqual(["ERR"]);
+    // SSP goes with SP: one trait.
+    expect(
+      withoutParallelOwnedTraitChips(["SSP"], { shortPrint: "SSP" }, { shortPrint: "None" }),
+    ).toEqual([]);
+  });
+
+  test("a parallel's Rookie / Relic default never changes a copy's RC / RELIC (production copied the columns)", () => {
+    expect(
+      withoutParallelOwnedTraitChips(
+        ["RC", "RELIC"],
+        { isRookie: "true", isRelic: "true" },
+        { isRookie: "false", isRelic: "false" },
+      ),
+    ).toEqual(["RC", "RELIC"]);
+    expect(
+      withoutParallelOwnedTraitChips(["RC", "RELIC"], {}, { isRookie: "true", isRelic: "true" }),
+    ).toEqual(["RC", "RELIC"]);
+  });
+
+  test("a trait the parallel does not own, or owns at the insert's own value, is kept", () => {
+    expect(
+      withoutParallelOwnedTraitChips(["SP", "REPRINT"], { shortPrint: "SP" }, { shortPrint: "SP" }),
+    ).toEqual(["SP", "REPRINT"]);
   });
 });

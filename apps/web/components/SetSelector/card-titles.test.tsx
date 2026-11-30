@@ -366,6 +366,33 @@ describe("NEO-535 — 'Left out to fit' is read from the text in each field", ()
   });
 });
 
+describe("NEO-693 — the codes a cut left out are listed (Jason, 2026-11-29: List them)", () => {
+  test("shownLeftOut carries them; leftOut and the grouping decisions do not", () => {
+    const { titleGroups } = buildTitleGroups(
+      [card("1", { attributes: ["UER"] }), card("2", { players: ["Doc Gooden"] })],
+      context(),
+    );
+    const [coded, plain] = rowsOf(titleGroups);
+    expect(coded.title).not.toContain("UER");
+    expect(coded.leftOut).not.toContain("UER");
+    expect(coded.shownLeftOut).toContain("UER");
+    expect(plain.shownLeftOut).not.toContain("UER");
+    // Same decision list, so a code never splits or forms a group.
+    expect(titleGroups.map((g) => g.cards.map((c) => c.cardNumber))).toEqual([["1", "2"]]);
+    expect(titleGroups[0].leftOut).toEqual([]);
+  });
+
+  test("a code every card in a group lost is on the shared line", () => {
+    const { titleGroups } = buildTitleGroups(
+      [card("1", { attributes: ["UER"] }), card("2", { players: ["Doc Gooden"], attributes: ["UER"] })],
+      context(),
+    );
+    expect(titleGroups[0].shownLeftOut).toEqual(["UER"]);
+    expect(titleGroups[0].leftOut).toEqual([]);
+    expect(rowsOf(titleGroups).map((c) => c.shownLeftOut)).toEqual([["Shohei"], ["Dwight"]]);
+  });
+});
+
 describe("NEO-535 — grouping", () => {
   test("cards whose titles left out the same things share one line; each card's own names sit on its row", () => {
     // NEO-609: a variation is never cut, so the shared thing is a RELIC

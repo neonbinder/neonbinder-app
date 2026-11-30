@@ -1056,9 +1056,11 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
   if (inputs.isReprint) push("reprint", "Reprint");
   if (isAutographed(inputs)) push("auto", "AUTO");
   // NEO-693 (Jason, 2026-11-29: "EXCH sticks with AUTO"): EXCH sits right
-  // after AUTO, or where AUTO would be on a card with no autograph, and is
-  // cut only with it.
-  const exchange = otherAttributesOf(inputs).find((t) => t.toUpperCase() === "EXCH");
+  // after AUTO and is cut only with it. On a card with no autograph it is an
+  // ordinary end-of-title code.
+  const exchange = isAutographed(inputs)
+    ? otherAttributesOf(inputs).find((t) => t.toUpperCase() === "EXCH")
+    : undefined;
   if (exchange) push("exch", exchange);
   if (inputs.isRelic) push("relic", "RELIC");
   if (inputs.printRun) push("printRun", `/${inputs.printRun}`);
@@ -1103,7 +1105,7 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
   const sport = inputs.sport?.trim();
   if (sport) pushUnlessSaid("sport", sport);
   // NEO-693 (Jason, Q2) — every other chip closes the title, as stored.
-  // EXCH is not one of them: it rides with AUTO (above).
+  // EXCH is not one of them on an autographed card: it rides with AUTO (above).
   for (const token of otherAttributesOf(inputs)) {
     if (token !== exchange) push("other", token);
   }
@@ -1212,7 +1214,7 @@ type Cut = {
  * The cut list, in order (1 = first to go; NEO-609):
  *
  *   0  the other chips (ERR, UER, FY ...), last first (NEO-693, quiet); EXCH is
- *      not one of them: it rides with AUTO
+ *      one of them unless the card is autographed, when it rides with AUTO
  *   1  Base: a Base level's word, or a type named Base (a variation card is
  *      built without it)
  *   1½ "Variation: X" -> "VAR: X", "Variation" -> "VAR" (NEO-693, quiet)
@@ -1244,7 +1246,7 @@ type Cut = {
  *   17½ "VAR: X" -> "VAR" (NEO-693)
  *   18 first names, last player first, one per step
  *   19 RC
- *   20 AUTO (EXCH with it; EXCH on a card with no AUTO goes here too)
+ *   20 AUTO (EXCH with it)
  *
  * Never cut: the year, the maker and set words, every level's own name, /N,
  * the surname, "Reprint" and "VAR". Still over 80 after the list: `fits` is
@@ -1322,8 +1324,8 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
     }
   }
   // NEO-693 (Jason, 2026-11-29): EXCH goes in the same step as AUTO, so a
-  // title never says AUTO without EXCH (and EXCH on a card with no AUTO goes
-  // at row 20, where AUTO would).
+  // title never says AUTO without EXCH. (EXCH on a card with no AU is an
+  // ordinary end-of-title code, row 0.)
   const exch = tokens("exch")[0];
   const autos = tokens("auto");
   for (const t of autos) {
@@ -1339,7 +1341,6 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
       repeats.auto,
     );
   }
-  if (exch && autos.length === 0) toggle(ROW.auto, exch);
   for (const t of tokens("rc")) {
     if (repeats.rc) toggle(ROW.rcRepeat, t, true);
     else toggle(ROW.rc, t);

@@ -6,10 +6,11 @@
  *     just before SP; a description line each.
  *   - Q2: every other chip (ERR, UER, FY ...) closes the title, as
  *     stored, and goes first (a quiet cut: row 0, before Base); each shows in
- *     the description as an attribute. EXCH is the exception (Jason,
- *     2026-11-29: "EXCH sticks with AUTO"): it sits right after AUTO and is
- *     cut with it. The cut codes are listed as left out to fit, and still
- *     send the card nowhere.
+ *     the description as an attribute. EXCH is the exception on an
+ *     autographed card (Jason, 2026-11-29: "EXCH sticks with AUTO"): it sits
+ *     right after AUTO and is cut with it. Without AU it is an ordinary code.
+ *     The cut codes are listed as left out to fit, and still send the card
+ *     nowhere.
  *   - Q3: Prospect is a chip with a "Prospect Card." line, never in the title.
  *   - AU gives AUTO with or without a format.
  *   - The variation's cut rows (1.5, 11.5, 17.5) are in
@@ -152,7 +153,7 @@ describe("Prospect (Jason, Q3): a description line, never in the title", () => {
 describe("the other chips close the title and go first (Jason, Q2)", () => {
   const base = { ...ichiro, setName: "Chrome" };
 
-  test("as stored, after the sport, ERR UER FY and the rest; EXCH rides with AUTO", () => {
+  test("as stored, after the sport, ERR UER FY and the rest; EXCH too when the card has no AU", () => {
     expect(
       assessListingTitle({
         ...base,
@@ -161,7 +162,7 @@ describe("the other chips close the title and go first (Jason, Q2)", () => {
         sport: "Baseball",
         otherAttributes: ["UER", "ERR", "EXCH", "FY", "IA"],
       }).title,
-    ).toBe("2001 Chrome Ichiro #7 EXCH RC Seattle Mariners Rookie Baseball UER ERR FY IA");
+    ).toBe("2001 Chrome Ichiro #7 RC Seattle Mariners Rookie Baseball UER ERR EXCH FY IA");
   });
 
   test("row 0, quiet: last token first, one at a time, no Tidy Up, no box text", () => {
@@ -287,16 +288,32 @@ describe("EXCH sticks with AUTO (Jason, 2026-11-29)", () => {
     expect(a.title).toMatch(/\bRC\b/);
   });
 
-  test("EXCH alone sits where AUTO would be and is cut at row 20, after RC", () => {
+  test("EXCH on a card without AU is an ordinary end-of-title code: row 0, cut first, listed, no Tidy Up", () => {
     const solo = { ...ichiro, setName: "Chrome", isRookie: true, otherAttributes: ["EXCH"] };
-    expect(assessListingTitle(solo).title).toBe("2001 Chrome Ichiro #7 EXCH RC Rookie");
-    const a = assessListingTitle(atFullLength(solo, 92));
-    expect(a.title).toMatch(/EXCH$/);
-    expect(a.title).not.toMatch(/\bRC\b/);
-    expect(a.tidyUp).toBe(true);
-    const b = assessListingTitle(atFullLength(solo, 97));
-    expect(b.title).not.toContain("EXCH");
-    expect(b.tidyUp).toBe(true);
+    expect(assessListingTitle(solo).title).toBe("2001 Chrome Ichiro #7 RC Rookie EXCH");
+    // One over: EXCH goes before anything else (RC stays), with no Tidy Up.
+    const inputs = atFullLength(solo, 80 + " EXCH".length);
+    const a = assessListingTitle(inputs);
+    expect(a.title).toMatch(/Ichiro #7 RC Rookie$/);
+    expect(a.title).not.toContain("EXCH");
+    expect(a.tidyUp).toBe(false);
+    expect(a.dropped).toEqual([]);
+    expect(leftOutOfTitle(inputs, a.title)).toEqual(["EXCH"]);
+    expect(leftOutOfTitle(inputs, a.title, { codes: false })).toEqual([]);
+    // Far over: it is never the last thing to go (row 20 is AUTO's).
+    const long = assessListingTitle(atFullLength(solo, 97));
+    expect(long.title).not.toContain("EXCH");
+  });
+
+  test("EXCH does not sit with AUTO when the card is not autographed, and sits last when it is cut with nothing else", () => {
+    const withUer = { ...ichiro, setName: "Chrome", otherAttributes: ["EXCH", "UER"] };
+    expect(assessListingTitle(withUer).title).toBe("2001 Chrome Ichiro #7 EXCH UER");
+    // The last chip goes first (UER), then EXCH.
+    const a = assessListingTitle(atFullLength(withUer, 80 + " UER".length));
+    expect(a.title).toMatch(/Ichiro #7 EXCH$/);
+    const b = assessListingTitle(atFullLength(withUer, 80 + " EXCH UER".length));
+    expect(b.title).not.toMatch(/EXCH|UER/);
+    expect(b.tidyUp).toBe(false);
   });
 
   test("the description and eBay are as before: its own line", () => {
