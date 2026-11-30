@@ -167,7 +167,7 @@ import {
 export { BLOCKED_SOURCE_LOOKING_UP_TEAMS, BLOCKED_SOURCE_NOT_TIDY };
 import { titleChainFacts } from "./listingShortName";
 import { newCardLeagueCache } from "./cardLeague";
-import { deriveOwnLevelFeatures } from "./features/deriveCardFeatures";
+import { bornCardAttributes, deriveOwnLevelFeatures } from "./features/deriveCardFeatures";
 import { classifyAdapterError } from "./observability";
 import { isValidWaitKey } from "./lib/marketplaceWaitWriter";
 import {
@@ -2142,11 +2142,20 @@ export const insertParallelCardsPage = internalMutation({
         // the source's teams; a copy given the parallel's Set Team derives
         // its own from that team.
         ...(!teamDefault.defaulted && source.leagueId ? { leagueId: source.leagueId } : {}),
-        attributes: source.attributes,
-        isRookie: source.isRookie,
-        isRelic: source.isRelic,
+        // NEO-693 — the copy keeps its SOURCE card's chips only (no leaf
+        // defaults: the source already took them). A trait a not-yet-backfilled
+        // source holds only in a column is folded into a chip here, so the
+        // copy's title and stored chips agree; no column is written.
+        attributes: bornCardAttributes({
+          attributes: source.attributes,
+          isRookie: source.isRookie,
+          isRelic: source.isRelic,
+          copy: true,
+        }),
         printRun: copy.printRun,
         cardVariation: source.cardVariation,
+        // NEO-693 — carried wherever `cardVariation` is (an ERR / UER detail).
+        ...(source.cardError !== undefined ? { cardError: source.cardError } : {}),
         // A legacy row may still carry it; observed only, never stored.
         autographType: source.autographType,
         platformData: toStored({

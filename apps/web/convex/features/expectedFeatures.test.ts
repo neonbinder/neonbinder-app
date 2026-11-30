@@ -35,11 +35,15 @@ describe("EXPECTED_FEATURES typed entries", () => {
     expect(feature("autographed").options!.slice(1)).toEqual([...AUTOGRAPH_FORMATS]);
   });
 
-  test("isRookie is a boolean bound to cardChecklist.isRookie, hidden at set level", () => {
-    const isRookie = feature("isRookie");
-    expect(isRookie.inputType).toBe("boolean");
-    expect(isRookie.boundColumn).toBe("isRookie");
-    expect(isRookie.hiddenAtLevels).toContain("set");
+  test("NEO-693: RC is a chip, so no feature row binds the isRookie column", () => {
+    expect(EXPECTED_FEATURES.some((f) => f.key === "isRookie")).toBe(false);
+    expect(EXPECTED_FEATURES.some((f) => f.inputType === "boolean")).toBe(false);
+  });
+
+  test("NEO-693: the trait rows are set-level defaults only, hidden at card level", () => {
+    for (const key of ["shortPrint", "isReprint", "isCaseHit", "isProspect", "isRelic"]) {
+      expect(feature(key).hiddenAtLevels).toContain("card");
+    }
   });
 
   test("vintage is an editable checkbox toggle, not a read-only derived display", () => {

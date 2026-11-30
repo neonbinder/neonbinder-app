@@ -53,7 +53,7 @@ const KNOWN_BSC_ATTRIBUTE_TOKENS = new Set([
   "NUM",
 ]);
 
-/** Tokens that become NB's `RELIC` (and `isRelic`). Mirrors SportLots. */
+/** Tokens that become NB's `RELIC` chip. Mirrors SportLots. */
 const RELIC_TOKENS = new Set(["RELIC", "MEM", "JSY", "JERSEY", "PATCH"]);
 
 /** Tokens kept under their canonical upper-case spelling. */
@@ -188,9 +188,9 @@ export function normalizeBscAttributeTokensDetailed(
  * - `SN<n>` (1..1,000,000) and `1/1` -> `NUM` (replacing the raw token),
  *   `printRun = n`.
  * - `AU` -> `AU`. The FORMAT never comes from here (see the module note).
- * - `RC` -> `RC` (the row's `isRookie`); `SP`/`SSP` kept (shortPrint is
- *   derived from them downstream).
- * - `RELIC`/`MEM`/`JSY`/`JERSEY`/`PATCH` -> `RELIC` (the row's `isRelic`).
+ * - `RC` -> `RC`; `SP`/`SSP` kept. NEO-693: these chips ARE the card's
+ *   traits; nothing mirrors them into a column or a feature key.
+ * - `RELIC`/`MEM`/`JSY`/`JERSEY`/`PATCH` -> `RELIC`.
  * - `VAR`, `UER`, `ERR`, `EXCH` kept (upper-cased); every other token (IA, BP, ASR, FBC, MGR, HC, PC,
  *   unknown) kept raw, never dropped.
  *

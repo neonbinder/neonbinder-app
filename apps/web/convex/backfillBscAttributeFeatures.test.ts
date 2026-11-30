@@ -200,9 +200,10 @@ describe("backfillBscAttributeFeatures — what an armed run writes", () => {
     expect([...armed.leaves]).toEqual([...dry.leaves]);
 
     expect(armed.totals).toEqual({
-      // numbered, relic, rookie, auto, disagreeing (canonicalised to NUM
-      // with the raw token kept beside it).
-      rowsNormalised: 5,
+      // numbered, relic, auto, disagreeing (canonicalised to NUM with the raw
+      // token kept beside it). NEO-693: the rookie row is no longer written,
+      // its RC chip is already the whole record (no column, no feature key).
+      rowsNormalised: 4,
       printRunsSet: 1,
       printRunDisagreements: 1,
       autographsFormatted: 1,
@@ -219,11 +220,12 @@ describe("backfillBscAttributeFeatures — what an armed run writes", () => {
     const relic = await get(ids.relic);
     // Union, nothing removed: BSC's own MEM stays beside NB's RELIC.
     expect(relic!.attributes).toEqual(["MEM", "RELIC"]);
-    expect(relic!.isRelic).toBe(true);
+    expect(relic!.isRelic).toBeUndefined();
 
     const rookie = await get(ids.rookie);
-    expect(rookie!.isRookie).toBe(true);
-    expect(rookie!.features?.isRookie).toBe("true");
+    expect(rookie!.isRookie).toBeUndefined();
+    expect(rookie!.features?.isRookie).toBeUndefined();
+    expect(rookie!.lastUpdated).toBe(SEEDED_AT);
 
     const auto = await get(ids.auto);
     expect(auto!.features?.autographed).toBe("On Card");
@@ -282,7 +284,7 @@ describe("backfillBscAttributeFeatures — paging", () => {
     const t = convexTest(schema, modules);
     const { leafId } = await seedLeaf(t);
     for (let i = 1; i <= 5; i++) {
-      await seedCard(t, leafId, String(i), { attributes: i % 2 ? ["RC"] : [] });
+      await seedCard(t, leafId, String(i), { attributes: i % 2 ? [`SN${i}`] : [] });
     }
     const dry = await walk(t, { scanLimit: 2 });
     process.env[ENV_FLAG] = "1";

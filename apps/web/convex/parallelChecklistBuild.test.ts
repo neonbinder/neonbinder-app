@@ -1144,6 +1144,66 @@ describe("buildParallelChecklist — card-level facts carry, the parallel wins o
   });
 });
 
+describe("buildParallelChecklist — traits are chips, the copy keeps its source's (NEO-693)", () => {
+  test("the copy keeps the insert card's chips and cardError, writes no trait column or key, and takes no leaf default", async () => {
+    const t = convexTest(schema, modules);
+    const { insert } = await seedTree(t);
+    await t.run((ctx) =>
+      ctx.db.patch(insert, { features: { cardType: "Insert", autographed: "None" } }),
+    );
+    const parallelId = await seedParallel(t, insert, { value: "Gold" });
+    await t.run((ctx) =>
+      // A leaf-level trait default on the parallel: the copy keeps its
+      // SOURCE's chips only, so it is not applied again.
+      ctx.db.patch(parallelId, { features: { cardType: "Parallel", isReprint: "true" } }),
+    );
+    await insertCard(t, insert, {
+      cardNumber: "1",
+      cardName: "Ken Griffey Jr.",
+      attributes: ["RC", "SP", "UER"],
+      isRookie: true,
+      cardError: "Wrong birth year",
+      // An older source that still carries trait keys does not hand them on.
+      features: { cardType: "Insert", autographed: "None", shortPrint: "SP", isRookie: "true" },
+    });
+    bscState.cards = [{ cardNumber: "1", cardName: "Ken Griffey Jr.", platformRef: "bsc-1" }];
+
+    await t
+      .withIdentity(ADMIN)
+      .action(api.parallelChecklistBuild.buildParallelChecklist, { parallelId });
+
+    const [copy] = await cardsOn(t, parallelId);
+    expect(copy.attributes).toEqual(["RC", "SP", "UER"]);
+    expect(copy.cardError).toBe("Wrong birth year");
+    expect(copy.isRookie).toBeUndefined();
+    expect(copy.isRelic).toBeUndefined();
+    for (const key of ["shortPrint", "isRookie", "isRelic", "isReprint", "isCaseHit", "isProspect"]) {
+      expect(copy.features ?? {}).not.toHaveProperty(key);
+    }
+  });
+
+  test("a source that holds RC only in the legacy column still gives its copy the RC chip", async () => {
+    const t = convexTest(schema, modules);
+    const { insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert, { value: "Silver" });
+    await insertCard(t, insert, {
+      cardNumber: "1",
+      cardName: "Ken Griffey Jr.",
+      attributes: [],
+      isRookie: true,
+    });
+    bscState.cards = [{ cardNumber: "1", cardName: "Ken Griffey Jr.", platformRef: "bsc-1" }];
+
+    await t
+      .withIdentity(ADMIN)
+      .action(api.parallelChecklistBuild.buildParallelChecklist, { parallelId });
+
+    const [copy] = await cardsOn(t, parallelId);
+    expect(copy.attributes).toEqual(["RC"]);
+    expect(copy.isRookie).toBeUndefined();
+  });
+});
+
 describe("buildParallelChecklist — rebuild (J3)", () => {
   test("rebuilding deletes the old cards, then inserts the fresh copies", async () => {
     const t = convexTest(schema, modules);
