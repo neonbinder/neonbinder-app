@@ -55,3 +55,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Players insert spread pin](reference_players_insert_spread_pin_allows_one_conditional_form.md) — only `...(cond ? { f } : {})` spreads pass in insert("players" blocks; compute nested ternaries into a const first
 - [players.ts must not reach bulkLoad through an import](reference_players_must_not_reach_bulkload_through_an_import.md) — a cycle makes bulkLoad's module-level read of a players export undefined; read inside a function
 - [Page budget ends the page; memos per page](reference_page_budget_ends_the_page_and_memos_are_per_page.md) — settle pattern: shared cache + fewer-than-two memo + read budget returning unvisited ids; mock a constant getter to test
+- [alsoSportIds pin bans any mention](reference_alsosportids_pin_bans_any_mention.md) — use additionalSportIds(ctx,id) outside players.ts/schema.ts; a comment mention fails the pin
