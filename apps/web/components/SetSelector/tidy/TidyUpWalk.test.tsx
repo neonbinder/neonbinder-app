@@ -93,7 +93,9 @@ vi.mock("./tiles/SourcesDisagreeTile", () => ({ default: () => <div data-testid=
 let playerLevel: "fix" | "plain" = "plain";
 // What the pink tile's first control is, and when it arrives: `late` mounts it
 // after the card is shown (a tile whose controls wait for the card's context).
-let playerControl: "button" | "combobox" | "gone" = "button";
+let playerControl: "button" | "combobox" | "edit" | "gone" = "button";
+// NEO-706: what the "edit" stub's inline text edit saves with, and what it announces.
+const saveNames = vi.fn(async (_text: string): Promise<void> => {});
 let playerControlLate = false;
 // A late control arrives when the test says so, never on a wall-clock timer:
 // under load a timer can fire before the assertions that precede the arrival.
@@ -102,9 +104,17 @@ const comboboxFocus = { quiet: null as boolean | null };
 // Off, the stub team tile answers without telling the walk: the focus repair for
 // a tile that has not been taught to (an unmounted button must not strand focus).
 let teamCallsAnswered = true;
-vi.mock("./tiles/PlayerTile", () => ({
+vi.mock("./tiles/PlayerTile", async () => {
+  const { default: InlineTextEdit } = await import("../../forms/InlineTextEdit");
+  const { useInlinePart } = await import("./inline-stack");
+  const { useAnswered } = await import("./answered");
+  return {
   default: function PlayerTile() {
     const [ready, setReady] = useState(!playerControlLate);
+    const [open, setOpen] = useState(false);
+    const editRef = useRef<{ cancel: () => void; focusField: () => void } | null>(null);
+    const answered = useAnswered();
+    useInlinePart(open, () => editRef.current?.cancel());
     useEffect(() => {
       if (ready) return;
       arriveLate = () => setReady(true);
@@ -114,8 +124,20 @@ vi.mock("./tiles/PlayerTile", () => ({
     }, [ready]);
     return (
       <section data-testid="tile-player" data-tidy-level={playerLevel}>
+        {ready && playerControl === "edit" && (
+          <InlineTextEdit
+            ref={editRef}
+            currentValue="Mike Trout"
+            editLabel="Edit names"
+            fieldLabel="Names on this card"
+            onBusyChange={setOpen}
+            onSave={saveNames}
+            onSaved={() => answered("Saved the names.", { keepFocus: true })}
+          />
+        )}
         {ready &&
           playerControl !== "gone" &&
+          playerControl !== "edit" &&
           (playerControl === "combobox" ? (
             createElement("input", {
               role: "combobox",
@@ -131,7 +153,8 @@ vi.mock("./tiles/PlayerTile", () => ({
       </section>
     );
   },
-}));
+  };
+});
 // The real Card name tile when a test asks for it, the stub otherwise.
 let realCardName = false;
 vi.mock("./tiles/CardNameTile", async () => {
@@ -398,6 +421,8 @@ beforeEach(() => {
   playerControl = "button";
   playerControlLate = false;
   comboboxFocus.quiet = null;
+  saveNames.mockReset();
+  saveNames.mockResolvedValue(undefined);
   realCardName = false;
   updateCard.mockReset();
   deleteCard.mockReset();
@@ -934,6 +959,34 @@ describe("focus", () => {
     fireEvent.click(answer);
     await nextFrame();
     expect(document.activeElement).toBe(field);
+  });
+});
+
+describe("an open inline text edit saves when the operator clicks away (NEO-706)", () => {
+  const openEdit = async () => {
+    playerControl = "edit";
+    const view = mount([pink("a", "1")]);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit names" }));
+    const field = screen.getByRole("textbox", { name: "Names on this card" }) as HTMLTextAreaElement;
+    await nextFrame();
+    fireEvent.change(field, { target: { value: "Jack McKeon" } });
+    return { field, ...view };
+  };
+
+  it("saves the typed text when the card header takes focus", async () => {
+    await openEdit();
+    const header = screen.getByRole("group", { name: /^#1/ });
+    await act(async () => header.focus());
+    await nextFrame();
+    expect(saveNames).toHaveBeenCalledExactlyOnceWith("Jack McKeon");
+  });
+
+  it("saves the typed text when the walk's own panel takes focus", async () => {
+    await openEdit();
+    const panel = screen.getByRole("dialog").querySelector<HTMLElement>("[tabindex='-1']")!;
+    await act(async () => panel.focus());
+    await nextFrame();
+    expect(saveNames).toHaveBeenCalledExactlyOnceWith("Jack McKeon");
   });
 });
 

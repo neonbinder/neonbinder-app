@@ -1356,6 +1356,11 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
         }),
     ],
     [
+      "tidyEditNames.editCardNames",
+      (c, as) =>
+        as().mutation(api.tidyEditNames.editCardNames, { cardId: c.cardId, text: "Newguy Rookie" }),
+    ],
+    [
       "tidyNames.answerOfferedName",
       (c, as) =>
         as().action(api.tidyNames.answerOfferedName, {
