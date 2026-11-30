@@ -957,7 +957,7 @@ type LeagueRowInput = Infer<typeof leagueRowValidator>;
  * The league load, once, for the write run and the preview. `write: false`
  * reads and reports only (the way `loadTeams` and `loadRosterPlayers` do).
  */
-async function loadLeagues(
+export async function loadLeagues(
   ctx: QueryCtx | MutationCtx,
   args: { sport: string; leagues: LeagueRowInput[] },
   write: boolean,
@@ -1396,7 +1396,7 @@ function candidateOf(team: Doc<"teams">): NonNullable<TeamResult["candidates"]>[
  * dry run cannot drift from what the write run does — the dry run's only job is
  * to predict it.
  */
-async function loadTeams(
+export async function loadTeams(
   ctx: QueryCtx | MutationCtx,
   args: { sport: string; teams: TeamRowInput[] },
   write: boolean,
@@ -3336,8 +3336,13 @@ export const previewPlayerStints = internalQuery({
  */
 export const BULK_LOAD_PLAYER_OP_BUDGET = 900;
 
-/** The most stints a row may carry: the most a player may store. */
-const MAX_ROSTER_STINTS_PER_ROW = MAX_PLAYER_TEAM_YEARS;
+/**
+ * The most stints a row may carry: the most a player may store. A function, not
+ * a constant: `players.ts` reaches this module through `mlbSyncSuggestions.ts`
+ * (NEO-677), so when `players.ts` is the entry point this file loads before
+ * `MAX_PLAYER_TEAM_YEARS` exists and a module-level read would capture nothing.
+ */
+const maxRosterStintsPerRow = (): number => MAX_PLAYER_TEAM_YEARS;
 
 /** How many `nearExisting` players a create reports. */
 const NEAR_EXISTING_PLAYER_LIMIT = 3;
@@ -3579,7 +3584,7 @@ function boundedAliasList(raw: ReadonlyArray<string> | undefined, key: string): 
  * or reorders one that is there; stops at the alias cap and says how many it
  * left off. Null when nothing changes.
  */
-function unionPlayerAliases(
+export function unionPlayerAliases(
   player: Doc<"players">,
   incoming: ReadonlyArray<string>,
 ): { next: string[]; added: number; skipped: number } | null {
@@ -3623,7 +3628,7 @@ async function nearExistingPlayers(
     });
 }
 
-async function loadRosterPlayers(
+export async function loadRosterPlayers(
   ctx: QueryCtx | MutationCtx,
   args: { sport: string; loadStartedAt: number; players: RosterPlayerRow[] },
   write: boolean,
@@ -3681,7 +3686,7 @@ async function loadRosterPlayers(
     const key = boundedKey(row.key);
     const { name, nameNormalized } = rowPlayerName(row.name, key);
     assertRowBirthYear(row.birthYear, key, MIN_BIRTH_YEAR, maxBirth);
-    const stints = cleanStints(row.stints, key, MAX_ROSTER_STINTS_PER_ROW);
+    const stints = cleanStints(row.stints, key, maxRosterStintsPerRow());
     const aliasesIn = boundedAliasList(row.aliases, key);
     const decision = row.decision;
     // NEO-676 — the MLB link pass inputs, and where this row and NB disagree.

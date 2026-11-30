@@ -2,6 +2,7 @@
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { expectTeamsLoaded } from "../../support/players";
 import { recordedNoMatchName } from "../../support/recorded-names";
+import { seedMlbFields } from "../../support/mlb-suggestions";
 
 test(
   "League Management — add a league by hand, classify it, and edit what we know about it",
@@ -63,6 +64,26 @@ test(
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText(new RegExp(`Saved ${name}`))).toBeVisible();
 
+    // NEO-676/677: a minor league's class by year, read-only on its panel. No
+    // UI writes it (the nightly MLB sync does), so `seedMlbFields` plants it on
+    // this league by its exact name; the open panel picks it up live. Listed
+    // oldest first, whatever order it was stored in.
+    const classes = page.getByRole("list", { name: "Class by year" });
+    await expect(page.getByText("Sport: Baseball")).toBeVisible();
+    await expect(classes).toHaveCount(0);
+    await seedMlbFields(page, {
+      league: {
+        name,
+        minorLeagueClasses: [
+          { class: "aaa", fromYear: 1946 },
+          { class: "high-a", fromYear: 1900, toYear: 1902 },
+        ],
+      },
+    });
+    await expect(page.getByRole("heading", { name: "Class by year", exact: true })).toBeVisible();
+    await expect(classes.getByRole("listitem")).toHaveText(["1900–1902 · High-A", "1946–present · AAA"]);
+    await expectAccessible(page, { label: "League Management, class by year" });
+
     // Reload: the league row carries the classification and abbreviation, and
     // its panel the edits.
     await page.goto("/admin/leagues");
@@ -83,6 +104,7 @@ test(
     await expect(page.getByText(aliasTwo)).toBeVisible();
     await expect(page.getByLabel("Active from")).toHaveValue("1901");
     await expect(page.getByText("No teams yet.")).toBeVisible();
+    await expect(classes.getByRole("listitem")).toHaveText(["1900–1902 · High-A", "1946–present · AAA"]);
     await expectAccessible(page, { label: "League Management, league selected" });
 
     // The Teams screen offers the league in its filter, abbreviation and all.

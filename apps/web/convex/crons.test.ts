@@ -18,6 +18,20 @@ describe("crons", () => {
   });
 });
 
+// NEO-677: the nightly MLB sync is a no-op unless MLB_SYNC_ENABLED, but it must
+// stay registered, daily at 10:00 UTC, or production never runs it.
+describe("crons: MLB nightly sync", () => {
+  test("runs daily at 10:00 UTC through mlbSync.nightly", () => {
+    const job = crons.crons["sync MLB teams, rosters and people"];
+    expect(job).toBeDefined();
+    expect(job.schedule).toEqual({ type: "daily", hourUTC: 10, minuteUTC: 0 });
+    expect(getFunctionName(job.name)).toBe(
+      getFunctionName(internal.mlbSync.nightly),
+    );
+    expect(job.args).toEqual([{}]);
+  });
+});
+
 // NEO-656: nothing about a name lookup is stored any more, so neither tidy
 // cron (aging a stranded lookup, forgetting a day-old one) exists.
 describe("crons: tidy name lookups", () => {

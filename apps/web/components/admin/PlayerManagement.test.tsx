@@ -43,6 +43,7 @@
 
 import {
   act,
+  cleanup,
   fireEvent,
   render as renderBare,
   screen,
@@ -91,6 +92,15 @@ vi.mock("../../convex/_generated/api", () => ({
     selectorOptions: {
       getSelectorOptions: "selectorOptions.getSelectorOptions",
     },
+    // NEO-677: what MLB's nightly sync asks, read by the toggle, the row
+    // glyphs, the review list and the panel's block.
+    mlbSyncSuggestions: {
+      pendingTargets: "mlbSyncSuggestions.pendingTargets",
+      listPending: "mlbSyncSuggestions.listPending",
+      forTarget: "mlbSyncSuggestions.forTarget",
+      approve: "mlbSyncSuggestions.approve",
+      dismiss: "mlbSyncSuggestions.dismiss",
+    },
   },
 }));
 
@@ -107,6 +117,17 @@ const mockSavePlayerFields = vi.fn();
 const mockEnrich = vi.fn();
 /** NEO-313 — the Sports field's own write, independent of Save. */
 const mockSetAdditionalSports = vi.fn();
+/** NEO-677 — MLB suggestions: the answers the screen's reads get, and the two writes. */
+let mlbTargets: { targetIds: string[]; capped: boolean } | undefined;
+let mlbList: { rows: unknown[]; capped: boolean } | undefined;
+let mlbForTarget: Record<string, unknown[]> = {};
+/** `n` pending players, each once: what the toggle and the counter count. */
+const pendingTargetsOf = (n: number) => ({
+  targetIds: Array.from({ length: n }, (_, i) => `p-pending-${i}`),
+  capped: false,
+});
+const mockMlbApprove = vi.fn();
+const mockMlbDismiss = vi.fn();
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string, args: Args) => {
@@ -118,6 +139,8 @@ vi.mock("convex/react", () => ({
     if (ref === "players.createByAdmin") return mockCreateByAdmin;
     if (ref === "players.savePlayerFields") return mockSavePlayerFields;
     if (ref === "players.setAdditionalSports") return mockSetAdditionalSports;
+    if (ref === "mlbSyncSuggestions.approve") return mockMlbApprove;
+    if (ref === "mlbSyncSuggestions.dismiss") return mockMlbDismiss;
     return vi.fn();
   },
   useAction: (ref: string) => {
@@ -446,6 +469,12 @@ function routeQuery(ref: string, args: Record<string, unknown>): unknown {
     // player (so a test can hand different rows to different players).
     case "players.cardsForPlayer":
       return cardsForPlayerById[args.playerId as string] ?? [];
+    case "mlbSyncSuggestions.pendingTargets":
+      return mlbTargets;
+    case "mlbSyncSuggestions.listPending":
+      return mlbList;
+    case "mlbSyncSuggestions.forTarget":
+      return mlbForTarget[args.targetId as string] ?? [];
     default:
       return undefined;
   }
@@ -468,6 +497,11 @@ beforeEach(() => {
   nearMatches = undefined;
   fragmentCheck = undefined;
   cardsForPlayerById = {};
+  mlbTargets = { targetIds: [], capped: false };
+  mlbList = { rows: [], capped: false };
+  mlbForTarget = {};
+  mockMlbApprove.mockReset();
+  mockMlbDismiss.mockReset();
   loadingIds.clear();
   PLAYERS_BY_ID["p-gwynn"] = GWYNN;
   mockCreateByAdmin.mockResolvedValue({ id: "p-trout", created: true });
@@ -2884,6 +2918,331 @@ describe("NEO-254: birth year", () => {
 
     await new Promise((r) => setTimeout(r, 0));
     expect(mockSavePlayerFields).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-677 — the stored birth date, read-only, and the year note
+// ---------------------------------------------------------------------------
+
+describe("NEO-677: birth date", () => {
+  afterEach(() => {
+    PLAYERS_BY_ID["p-gwynn"] = GWYNN;
+  });
+
+  function renderPlayer(extra: Record<string, unknown>) {
+    const player = { ...GWYNN, ...extra };
+    PLAYERS_BY_ID["p-gwynn"] = player;
+    management = {
+      players: [player, GRIFFEY, TROUT],
+      totalCount: 3,
+      truncated: false,
+    };
+    render(<PlayerManagement />);
+    fireEvent.click(screen.getByRole("button", { name: /Tony Gwynn/ }));
+  }
+
+  it("shows nothing when the player has no birth date", () => {
+    renderPlayer({});
+    expect(screen.queryByText(/Birth date/)).toBeNull();
+    expect(screen.queryByText(/doesn't match the birth date/)).toBeNull();
+  });
+
+  it("writes the date for people, with no note when the years agree", () => {
+    renderPlayer({ birthYear: 1994, birthDate: "1994-05-04" });
+    expect(screen.getByText("Birth date: May 4, 1994")).toBeTruthy();
+    expect(screen.queryByText(/doesn't match the birth date/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Use / })).toBeNull();
+  });
+
+  it("shows no note when the player has a date but no birth year", () => {
+    renderPlayer({ birthYear: undefined, birthDate: "1994-05-04" });
+    expect(screen.getByText("Birth date: May 4, 1994")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Use / })).toBeNull();
+  });
+
+  it("notes a disagreement and keeps both values until Use is pressed", async () => {
+    renderPlayer({ birthYear: 1960, birthDate: "1961-05-04" });
+    expect(screen.getByText("Birth date: May 4, 1961")).toBeTruthy();
+    // No live-region role: the note is the Use button's description, and it
+    // is on screen from the first render, so there is nothing to announce.
+    const note = screen.getByText("Birth year doesn't match the birth date (1961)");
+    expect(note.getAttribute("role")).toBeNull();
+    const use = screen.getByRole("button", { name: "Use 1961" });
+    expect(use.getAttribute("aria-describedby")).toBe(note.id);
+    expect(use.getAttribute("aria-label")).toBeNull();
+    // The field still holds what is stored; nothing was cleared.
+    expect(screen.getByLabelText("Birth year")).toHaveProperty("value", "1960");
+    expect(mockSavePlayerFields).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Use 1961" }));
+    await waitFor(() =>
+      expect(mockSavePlayerFields).toHaveBeenCalledWith({
+        id: "p-gwynn",
+        birthYear: 1961,
+      }),
+    );
+    // The note and its button leave once the year agrees, so focus is parked
+    // on the stored birth date, which stays.
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByText("Birth date: May 4, 1961")),
+    );
+  });
+
+  it("holds Use with aria-disabled while it saves, focus kept on it", async () => {
+    let release: (v?: unknown) => void = () => {};
+    mockSavePlayerFields.mockReturnValueOnce(new Promise((r) => (release = r)));
+    renderPlayer({ birthYear: 1960, birthDate: "1961-05-04" });
+    const use = screen.getByRole("button", { name: "Use 1961" });
+    use.focus();
+    fireEvent.click(use);
+    const saving = screen.getByRole("button", { name: "Saving…" });
+    expect(saving).toBe(use);
+    expect((saving as HTMLButtonElement).disabled).toBe(false);
+    expect(saving.getAttribute("aria-disabled")).toBe("true");
+    expect(document.activeElement).toBe(saving);
+    fireEvent.click(saving);
+    expect(mockSavePlayerFields).toHaveBeenCalledTimes(1);
+    await act(async () => release());
+  });
+
+  it("says why when the save is refused, beside the note", async () => {
+    mockSavePlayerFields.mockRejectedValueOnce(new Error("nope"));
+    renderPlayer({ birthYear: 1960, birthDate: "1961-05-04" });
+    fireEvent.click(screen.getByRole("button", { name: "Use 1961" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Use 1961" })).toBeTruthy();
+    // Focus goes to the line that says why.
+    await waitFor(() => expect(document.activeElement).toBe(alert));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-677 — MLB suggestions: the toggle, the row glyph, the list, the block
+// ---------------------------------------------------------------------------
+
+describe("NEO-677: MLB suggestions", () => {
+  const NAME_ROW = {
+    _id: "s-name",
+    kind: "playerName",
+    targetId: "p-gwynn",
+    targetName: "Tony Gwynn",
+    season: 2026,
+    mlbName: "Anthony Gwynn",
+  };
+
+  function renderScreen(entry = "/admin/players") {
+    const tree = () => (
+      <MemoryRouter initialEntries={[entry]}>
+        <PlayerManagement />
+        <LocationProbe />
+      </MemoryRouter>
+    );
+    return renderBare(tree());
+  }
+
+  it("keeps review mode in the URL beside ?player=, so refresh and a pasted link keep it", () => {
+    mlbTargets = pendingTargetsOf(1);
+    mlbList = { rows: [NAME_ROW], capped: false };
+    mlbForTarget = { "p-gwynn": [NAME_ROW] };
+    const { unmount } = renderScreen();
+    fireEvent.click(screen.getByRole("button", { name: "Needs review (1)" }));
+    expect(screen.getByTestId("search").textContent).toBe("?review=1");
+    // Opening a pending player keeps it.
+    fireEvent.click(screen.getByRole("button", { name: "Tony Gwynn" }));
+    expect(screen.getByTestId("search").textContent).toBe("?player=p-gwynn&review=1");
+    unmount();
+
+    // A refresh (a fresh mount on the same URL) lands in review mode on that player.
+    renderScreen("/admin/players?player=p-gwynn&review=1");
+    expect(screen.getByRole("button", { name: "Needs review (1)" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("heading", { name: "Tony Gwynn" })).toBeTruthy();
+    // Leaving review keeps the player.
+    fireEvent.click(screen.getByRole("button", { name: "Needs review (1)" }));
+    expect(screen.getByTestId("search").textContent).toBe("?player=p-gwynn");
+  });
+
+  it("puts the birth-year note under MLB's birth-date question, about our stored date", async () => {
+    const player = { ...GWYNN, birthYear: 1960, birthDate: "1961-05-04" };
+    PLAYERS_BY_ID["p-gwynn"] = player;
+    management = { players: [player, GRIFFEY, TROUT], totalCount: 3, truncated: false };
+    mlbTargets = pendingTargetsOf(1);
+    mlbForTarget = {
+      "p-gwynn": [
+        { _id: "s-born", kind: "playerBirthDate", targetId: "p-gwynn", targetName: "Tony Gwynn", season: 2026, mlbBirthDate: "1960-05-04" },
+      ],
+    };
+    renderScreen();
+    fireEvent.click(screen.getByRole("button", { name: /Tony Gwynn/ }));
+    const group = screen.getByRole("group", { name: "MLB suggestion: birth date" });
+    expect(group.textContent).toContain("Ours: May 4, 1961");
+    expect(group.textContent).toContain("MLB: May 4, 1960");
+    const note = screen.getByText("Our birth year doesn't match our stored birth date (1961)");
+    expect(group.contains(note)).toBe(false);
+    expect(group.nextElementSibling?.contains(note)).toBe(true);
+    // The old in-row wording is gone while the question is open; the stored date stays.
+    expect(screen.queryByText("Birth year doesn't match the birth date (1961)")).toBeNull();
+    expect(screen.getByText("Birth date: May 4, 1961")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Use 1961" }));
+    await waitFor(() =>
+      expect(mockSavePlayerFields).toHaveBeenCalledWith({ id: "p-gwynn", birthYear: 1961 }),
+    );
+    PLAYERS_BY_ID["p-gwynn"] = GWYNN;
+  });
+
+  it("keeps the note in the birth-date row when MLB has no birth-date question open", () => {
+    const player = { ...GWYNN, birthYear: 1960, birthDate: "1961-05-04" };
+    PLAYERS_BY_ID["p-gwynn"] = player;
+    management = { players: [player, GRIFFEY, TROUT], totalCount: 3, truncated: false };
+    mlbForTarget = {};
+    renderScreen();
+    fireEvent.click(screen.getByRole("button", { name: /Tony Gwynn/ }));
+    expect(screen.getByText("Birth year doesn't match the birth date (1961)")).toBeTruthy();
+    expect(screen.getByText("Birth date: May 4, 1961").className).toContain("text-sm");
+    PLAYERS_BY_ID["p-gwynn"] = GWYNN;
+  });
+
+  it("keeps the toggle's slot but shows no button while nothing is pending", () => {
+    render(<PlayerManagement />);
+    expect(screen.queryByRole("button", { name: /^Needs review/ })).toBeNull();
+    // The list is the ordinary one, and the review list is not even asked for.
+    expect(screen.getByRole("button", { name: /Ken Griffey Jr\./ })).toBeTruthy();
+    expect(lastArgs("mlbSyncSuggestions.listPending")).toBeUndefined();
+  });
+
+  it("Needs review (N) swaps the list for the pending players, all sports", () => {
+    mlbTargets = pendingTargetsOf(2);
+    mlbList = {
+      rows: [
+        NAME_ROW,
+        { ...NAME_ROW, _id: "s-2", kind: "playerBirthDate", mlbBirthDate: "1960-05-04" },
+        { ...NAME_ROW, _id: "s-3", targetId: "p-rice", targetName: "Jerry Rice" },
+      ],
+      capped: false,
+    };
+    render(<PlayerManagement />);
+    const toggle = screen.getByRole("button", { name: "Needs review (2)" });
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(lastArgs("mlbSyncSuggestions.listPending")).toEqual({ screen: "players" });
+    // One row per player, however many suggestions; the master rows are gone.
+    expect(screen.getByRole("button", { name: "Tony Gwynn" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Jerry Rice" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Ken Griffey Jr\./ })).toBeNull();
+    expect(screen.getByText("Name, Birth date")).toBeTruthy();
+    expect(screen.getByText("2 to review")).toBeTruthy();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: /Ken Griffey Jr\./ })).toBeTruthy();
+  });
+
+  it("opens a pending player's panel from the review list, block on top", () => {
+    mlbTargets = pendingTargetsOf(1);
+    mlbList = { rows: [NAME_ROW], capped: false };
+    mlbForTarget = { "p-gwynn": [NAME_ROW] };
+    renderScreen();
+    fireEvent.click(screen.getByRole("button", { name: "Needs review (1)" }));
+    fireEvent.click(screen.getByRole("button", { name: "Tony Gwynn" }));
+    expect(screen.getByTestId("search").textContent).toBe("?player=p-gwynn&review=1");
+    const group = screen.getByRole("group", { name: "MLB suggestion: name" });
+    expect(group.textContent).toContain("Ours: Tony Gwynn");
+    expect(group.textContent).toContain("MLB: Anthony Gwynn");
+    // The block follows the panel's heading (which takes focus, so Tab lands
+    // in the block next) and sits above the panel's own fields.
+    const heading = screen.getByRole("heading", { name: "Tony Gwynn" });
+    expect(
+      heading.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      group.compareDocumentPosition(screen.getByLabelText("Player name")) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("turns itself off when the last suggestion is settled", () => {
+    mlbTargets = pendingTargetsOf(1);
+    mlbList = { rows: [NAME_ROW], capped: false };
+    const { rerender } = renderBare(<PlayerManagement />, { wrapper: MemoryRouter });
+    fireEvent.click(screen.getByRole("button", { name: "Needs review (1)" }));
+    mlbTargets = pendingTargetsOf(0);
+    rerender(<PlayerManagement />);
+    expect(screen.queryByRole("button", { name: /^Needs review/ })).toBeNull();
+    expect(screen.getByRole("button", { name: /Ken Griffey Jr\./ })).toBeTruthy();
+  });
+
+  it("marks a row that has a suggestion without changing its name", () => {
+    mlbTargets = { targetIds: ["p-griffey"], capped: false };
+    render(<PlayerManagement />);
+    const row = screen.getByRole("button", { name: /Ken Griffey Jr\./ });
+    expect(row.textContent).toContain("●");
+    // The glyph is aria-hidden and its sentence lives OUTSIDE the button, as
+    // the description, so the name specs find the row by does not move.
+    expect(
+      screen.getByRole("button", { name: "Ken Griffey Jr. Baseball Mariners" }),
+    ).toBe(row);
+    const noteId = row.getAttribute("aria-describedby");
+    expect(noteId).toBeTruthy();
+    const note = document.getElementById(noteId as string) as HTMLElement;
+    expect(note.textContent).toBe("MLB has a suggestion.");
+    expect(row.contains(note)).toBe(false);
+    // A row with none has no description at all.
+    expect(
+      screen.getByRole("button", { name: /Jerry Rice/ }).getAttribute("aria-describedby"),
+    ).toBeNull();
+  });
+
+  it("approving an identity follows ?player to the player it names", async () => {
+    mlbForTarget = {
+      "p-gwynn": [
+        {
+          _id: "s-id",
+          kind: "playerIdentity",
+          targetId: "p-gwynn",
+          targetName: "Tony Gwynn",
+          season: 2026,
+          mlbName: "Tony Gwynn Jr.",
+          otherPlayers: [{ _id: "p-griffey", name: "Ken Griffey Jr." }],
+        },
+      ],
+    };
+    mockMlbApprove.mockResolvedValue({ status: "approved", playerId: "p-griffey" });
+    renderAt("/admin/players?player=p-gwynn");
+    fireEvent.click(await screen.findByRole("radio", { name: "Ken Griffey Jr." }));
+    fireEvent.click(screen.getByRole("button", { name: "Link Tony Gwynn Jr." }));
+    await waitFor(() =>
+      expect(screen.getByTestId("search").textContent).toBe("?player=p-griffey"),
+    );
+    expect(mockMlbApprove).toHaveBeenCalledWith({
+      suggestionId: "s-id",
+      choice: "p-griffey",
+    });
+    // The panel remounts on the other player, so the result is said at the head
+    // of the panel it lands on rather than lost with the block.
+    const notice = await screen.findByText("Linked Tony Gwynn Jr..");
+    expect(notice.getAttribute("role")).toBe("status");
+  });
+
+  it("parks focus on the Sport select when the toggle goes away under focus", () => {
+    mlbTargets = pendingTargetsOf(1);
+    mlbList = { rows: [NAME_ROW], capped: false };
+    const { rerender } = renderBare(<PlayerManagement />, { wrapper: MemoryRouter });
+    const toggle = screen.getByRole("button", { name: "Needs review (1)" });
+    fireEvent.click(toggle);
+    act(() => toggle.focus());
+    mlbTargets = pendingTargetsOf(0);
+    rerender(<PlayerManagement />);
+    expect(screen.queryByRole("button", { name: /^Needs review/ })).toBeNull();
+    expect(document.activeElement).toBe(screen.getByLabelText("Sport"));
+  });
+
+  it("leaves the counter sentences alone when the toggle is off", () => {
+    mlbTargets = pendingTargetsOf(2);
+    render(<PlayerManagement />);
+    expect(screen.getByText("3 players")).toBeTruthy();
   });
 });
 

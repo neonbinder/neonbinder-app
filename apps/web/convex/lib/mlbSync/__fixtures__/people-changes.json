@@ -1,0 +1,23 @@
+{
+  "people": [
+    {
+      "id": 900101,
+      "fullName": "Alden Quillfeather",
+      "birthDate": "1994-03-22"
+    },
+    {
+      "id": 900104,
+      "fullName": "Dorie Ashgrove",
+      "birthDate": "2002-02-28"
+    },
+    {
+      "id": 900113,
+      "fullName": "Merrick Nobirth"
+    },
+    {
+      "id": 900114,
+      "fullName": "Nolan Newcomer",
+      "birthDate": "2005-05-05"
+    }
+  ]
+}

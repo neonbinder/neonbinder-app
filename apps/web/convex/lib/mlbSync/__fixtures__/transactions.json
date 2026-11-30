@@ -1,0 +1,168 @@
+{
+  "transactions": [
+    {
+      "id": 900201,
+      "person": {
+        "id": 900107,
+        "fullName": "Garrick Glimmerton"
+      },
+      "fromTeam": {
+        "id": 900001,
+        "name": "Harbor City Lanterns"
+      },
+      "toTeam": {
+        "id": 900011,
+        "name": "Lakeside Sparks"
+      },
+      "date": "2026-06-02",
+      "effectiveDate": "2026-06-02",
+      "typeCode": "OPT",
+      "typeDesc": "Optioned",
+      "description": "Harbor City Lanterns optioned RHP Garrick Glimmerton to Lakeside Sparks."
+    },
+    {
+      "id": 900202,
+      "person": {
+        "id": 900103,
+        "fullName": "Corvin Tidewell"
+      },
+      "fromTeam": {
+        "id": 900011,
+        "name": "Lakeside Sparks"
+      },
+      "toTeam": {
+        "id": 900021,
+        "name": "FCL Lanterns"
+      },
+      "resolutionDate": "2026-06-03",
+      "date": "2026-06-03",
+      "effectiveDate": "2026-06-03",
+      "typeCode": "ASG",
+      "typeDesc": "Assigned",
+      "description": "Lakeside Sparks sent SS Corvin Tidewell on a rehab assignment to FCL Lanterns."
+    },
+    {
+      "id": 900203,
+      "person": {
+        "id": 900109,
+        "fullName": "Ignatius Ivywood"
+      },
+      "toTeam": {
+        "id": 900011,
+        "name": "Lakeside Sparks"
+      },
+      "resolutionDate": "2026-06-03",
+      "date": "2026-06-03",
+      "effectiveDate": "2026-06-03",
+      "typeCode": "ASG",
+      "typeDesc": "Assigned",
+      "description": "RHP Ignatius Ivywood assigned to Lakeside Sparks."
+    },
+    {
+      "id": 900204,
+      "person": {
+        "id": 900110,
+        "fullName": "Jasper Junebank"
+      },
+      "toTeam": {
+        "id": 900011,
+        "name": "Lakeside Sparks"
+      },
+      "date": "2026-06-04",
+      "effectiveDate": "2026-06-04",
+      "typeCode": "REL",
+      "typeDesc": "Released",
+      "description": "Lakeside Sparks released RHP Jasper Junebank."
+    },
+    {
+      "id": 900205,
+      "person": {
+        "id": 900104,
+        "fullName": "Dorian Ashgrove"
+      },
+      "fromTeam": {
+        "id": 900001,
+        "name": "Harbor City Lanterns"
+      },
+      "toTeam": {
+        "id": 900002,
+        "name": "Prairie Ridge Comets"
+      },
+      "date": "2026-06-05",
+      "effectiveDate": "2026-06-05",
+      "typeCode": "TR",
+      "typeDesc": "Trade",
+      "description": "Harbor City Lanterns traded RHP Dorian Ashgrove to Prairie Ridge Comets for cash."
+    },
+    {
+      "id": 900205,
+      "fromTeam": {
+        "id": 900002,
+        "name": "Prairie Ridge Comets"
+      },
+      "toTeam": {
+        "id": 900001,
+        "name": "Harbor City Lanterns"
+      },
+      "date": "2026-06-05",
+      "effectiveDate": "2026-06-05",
+      "typeCode": "TR",
+      "typeDesc": "Trade",
+      "description": "Harbor City Lanterns traded RHP Dorian Ashgrove to Prairie Ridge Comets for cash."
+    },
+    {
+      "id": 900206,
+      "person": {
+        "id": 900108,
+        "fullName": "Hollis Hollowmere"
+      },
+      "toTeam": {
+        "id": 900011,
+        "name": "Lakeside Sparks"
+      },
+      "date": "2026-06-05",
+      "effectiveDate": "2026-06-05",
+      "typeCode": "SC",
+      "typeDesc": "Status Change",
+      "description": "Lakeside Sparks activated 2B Hollis Hollowmere."
+    },
+    {
+      "id": 900207,
+      "person": {
+        "id": 900112,
+        "fullName": "Lorcan Larkspur"
+      },
+      "toTeam": {
+        "id": 900002,
+        "name": "Prairie Ridge Comets"
+      },
+      "date": "2026-06-06",
+      "effectiveDate": "2026-06-06",
+      "typeCode": "SFA",
+      "typeDesc": "Signed as Free Agent",
+      "description": "Prairie Ridge Comets signed free agent LF Lorcan Larkspur to a minor league contract."
+    },
+    {
+      "id": 900208,
+      "person": {
+        "id": 900105,
+        "fullName": "Emmett Brookhollow"
+      },
+      "toTeam": {
+        "id": 900001,
+        "name": "Harbor City Lanterns"
+      },
+      "date": "2026-06-06",
+      "effectiveDate": "2026-06-06",
+      "typeCode": "DFA",
+      "typeDesc": "Declared Free Agency",
+      "description": "RHP Emmett Brookhollow elected free agency."
+    },
+    {
+      "id": 900209,
+      "date": "2026-06-07",
+      "typeCode": "ASG",
+      "typeDesc": "Assigned"
+    }
+  ]
+}

@@ -14,6 +14,7 @@ import { Chase, FreshPulls } from "./Pulls";
 import { FillingUp, OddsAndEnds } from "./Rail";
 import Shelf from "./Shelf";
 import CrewDesk from "./CrewDesk";
+import MlbReviewTiles from "./MlbReviewTiles";
 import { CollectionStarter, InventoryStarter } from "./Starters";
 import SyncStatus from "./SyncStatus";
 import { pageCount, shelfOrder, type ShelfBinder } from "./shelf-model";
@@ -32,6 +33,10 @@ import "./combined.css";
  *      Under it, what is open with the crew (`CrewDesk`, NEO-536): the
  *      collector's open requests and reports, and for an admin every
  *      collector's. The signed-in page only (the demo has no crew).
+ *      Then, for an admin, what the MLB sync left to review (`MlbReviewTiles`,
+ *      NEO-677): a Players and a Teams tile, each with its count, opening
+ *      that admin screen in review. A tile with nothing to review is not
+ *      drawn; the signed-in page only.
  *   2. The top band: a lead section with a side column beside it.
  *      - Side: In the Hopper (any scans in intake, or a run sorted this
  *        week), then Needs a Look (a problem order, or a box with cards
@@ -243,6 +248,8 @@ export default function DashboardScreen({ data }: { data: DashboardData }) {
       {sync}
       {/* What is open with the crew (NEO-536): the signed-in page's only; it never decides what leads. */}
       <CrewDesk />
+      {/* An admin's MLB sync review counts (NEO-677): the signed-in page's only. */}
+      <MlbReviewTiles />
       {newsLeads && news}
 
       {(lead || side) && (

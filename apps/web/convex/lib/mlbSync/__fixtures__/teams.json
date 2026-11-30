@@ -1,0 +1,208 @@
+{
+  "teams": [
+    {
+      "id": 900001,
+      "name": "Harbor City Lanterns",
+      "season": 2026,
+      "teamName": "Lanterns",
+      "locationName": "Harbor City",
+      "firstYearOfPlay": "1961",
+      "league": {
+        "id": 103,
+        "name": "American League"
+      },
+      "sport": {
+        "id": 1,
+        "name": "Major League Baseball"
+      },
+      "active": true
+    },
+    {
+      "id": 900002,
+      "name": "Prairie Ridge Comets",
+      "season": 2026,
+      "teamName": "Comets",
+      "locationName": "Prairie Ridge",
+      "firstYearOfPlay": "1901",
+      "league": {
+        "id": 104,
+        "name": "National League"
+      },
+      "sport": {
+        "id": 1,
+        "name": "Major League Baseball"
+      },
+      "active": true
+    },
+    {
+      "id": 900011,
+      "name": "Lakeside Sparks",
+      "season": 2026,
+      "teamName": "Sparks",
+      "locationName": "Lakeside",
+      "firstYearOfPlay": "1932",
+      "league": {
+        "id": 900301,
+        "name": "Fixture Triple-A League"
+      },
+      "sport": {
+        "id": 11,
+        "name": "Triple-A"
+      },
+      "parentOrgId": 900001,
+      "active": true
+    },
+    {
+      "id": 900012,
+      "name": "Millbrook Foxes",
+      "season": 2026,
+      "teamName": "Foxes",
+      "locationName": "Millbrook ",
+      "firstYearOfPlay": "1998",
+      "league": {
+        "id": 900302,
+        "name": "Fixture Double-A League"
+      },
+      "sport": {
+        "id": 12,
+        "name": "Double-A"
+      },
+      "parentOrgId": 900002,
+      "active": true
+    },
+    {
+      "id": 900013,
+      "name": "Cedar Falls Owls",
+      "season": 2026,
+      "teamName": "Owls",
+      "locationName": "Cedar Falls",
+      "firstYearOfPlay": "2005",
+      "league": {
+        "id": 900303,
+        "name": "Fixture High-A League"
+      },
+      "sport": {
+        "id": 13,
+        "name": "High-A"
+      },
+      "parentOrgId": 900001,
+      "active": true
+    },
+    {
+      "id": 900014,
+      "name": "Stonebridge Herons",
+      "season": 2026,
+      "teamName": "Herons",
+      "locationName": "Stonebridge",
+      "firstYearOfPlay": "1990",
+      "league": {
+        "id": 900304,
+        "name": "Fixture Single-A League"
+      },
+      "sport": {
+        "id": 14,
+        "name": "Single-A"
+      },
+      "parentOrgId": 900002,
+      "active": true
+    },
+    {
+      "id": 900021,
+      "name": "FCL Lanterns",
+      "season": 2026,
+      "teamName": "FCL Lanterns",
+      "locationName": "Fixture Complex",
+      "firstYearOfPlay": "2021",
+      "league": {
+        "id": 900311,
+        "name": "Fixture Complex League"
+      },
+      "sport": {
+        "id": 16,
+        "name": "Rookie"
+      },
+      "parentOrgId": 900001,
+      "active": true
+    },
+    {
+      "id": 900041,
+      "name": "Halcones del Valle",
+      "season": 2026,
+      "teamName": "Halcones",
+      "locationName": "Valle",
+      "firstYearOfPlay": "1950",
+      "league": {
+        "id": 900321,
+        "name": "Liga Fixture de Invierno"
+      },
+      "sport": {
+        "id": 17,
+        "name": "Winter Leagues"
+      },
+      "parentOrgId": 900099,
+      "active": true
+    },
+    {
+      "id": 900042,
+      "name": "Tren del Sur",
+      "season": 2026,
+      "teamName": "Tren del Sur",
+      "locationName": "Sur",
+      "sport": {
+        "id": 17,
+        "name": "Winter Leagues"
+      },
+      "parentOrgId": 900099,
+      "active": false
+    },
+    {
+      "id": 900051,
+      "name": "Quarry Town Haulers",
+      "season": 2026,
+      "teamName": "Haulers",
+      "locationName": "Quarry Town",
+      "firstYearOfPlay": "2010",
+      "league": {
+        "id": 900331,
+        "name": "Fixture Independent League"
+      },
+      "sport": {
+        "id": 23,
+        "name": "Independent Leagues"
+      },
+      "parentOrgId": 900099,
+      "active": true
+    },
+    {
+      "id": 900052,
+      "name": "Delta Ridge Wardens",
+      "season": 2026,
+      "teamName": "Wardens",
+      "locationName": "Delta",
+      "sport": {
+        "id": 23,
+        "name": "Independent Leagues"
+      },
+      "parentOrgId": 900099,
+      "active": false
+    },
+    {
+      "id": 900053,
+      "name": "Toros del Rio",
+      "season": 2026,
+      "teamName": "Toros",
+      "locationName": "Rio",
+      "firstYearOfPlay": "1955",
+      "league": {
+        "id": 900332,
+        "name": "Liga Fixture Mexicana"
+      },
+      "sport": {
+        "id": 23,
+        "name": "Independent Leagues"
+      },
+      "parentOrgId": 900099,
+      "active": true
+    }
+  ]
+}

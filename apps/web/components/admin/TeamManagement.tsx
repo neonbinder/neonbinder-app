@@ -1,5 +1,10 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router";
+import {
+  Link,
+  useLocation,
+  useNavigationType,
+  useSearchParams,
+} from "react-router";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
@@ -14,10 +19,22 @@ import NeonButton from "@/components/modules/NeonButton";
 import { parseAliases } from "@/components/SetSelector/NewLeagueForm";
 import { AddLeagueDialog } from "./AddLeagueDialog";
 import { contrastRatio, normalizeHexColor } from "@/lib/print/contrast";
+import { teamTextColor } from "@/lib/teams/team-text-color";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { teamFullName, teamShortName } from "@/lib/teams/team-name";
 import { eraLabel, teamOptionLabel } from "@/lib/teams/team-era";
 import { useFollowedParam } from "@/src/hooks/use-followed-param";
+import {
+  MLB_PENDING_NOTE,
+  MlbPendingGlyph,
+  MlbReviewList,
+  MlbReviewToggle,
+  MlbSuggestionBlock,
+  REVIEW_PARAM,
+  useMlbReview,
+} from "./MlbSuggestionBlock";
+import { useTheme } from "@/src/theme/ThemeProvider";
+import { surfaceHex } from "@/src/theme/tokens";
 import { teamFilterReadings, teamMatchesFilter, teamSearchReadings } from "@/lib/teams/team-filter";
 
 /**
@@ -191,6 +208,91 @@ function attentionFor(team: Team): "choice" | "colors" | null {
 // Detail panel
 // ---------------------------------------------------------------------------
 
+/**
+ * NEO-677 — "Parent club" by year: which MLB club a minor-league team was
+ * affiliated with, read-only. The lines are written from the team's own
+ * `parentClubs`, labelled by `teams.parentClubLabels`; each links to that
+ * parent team the way every other team mention does (`?team=<id>`), painted in
+ * the parent's own livery when that colour is readable on the chip behind it.
+ *
+ * Renders nothing for a team with no affiliations. A parent row that has gone
+ * is named as such rather than dropped, so the years it covered stay visible.
+ */
+const PARENT_CLUB_SURFACE = "field" as const;
+
+function ParentClubs({
+  parentClubs,
+}: {
+  parentClubs: Team["parentClubs"];
+}) {
+  const { mode } = useTheme();
+  const background = surfaceHex(PARENT_CLUB_SURFACE, mode);
+  const entries = useMemo(
+    () => [...(parentClubs ?? [])].sort((a, b) => a.fromYear - b.fromYear),
+    [parentClubs],
+  );
+  const ids = useMemo(
+    () => [...new Set(entries.map((entry) => entry.parentTeamId))],
+    [entries],
+  );
+  const labels = useQuery(
+    api.teams.parentClubLabels,
+    entries.length > 0 ? { ids } : "skip",
+  );
+  const headingId = useId();
+  const labelById = useMemo(
+    () => new Map((labels ?? []).map((label) => [label._id, label])),
+    [labels],
+  );
+
+  if (entries.length === 0 || labels === undefined) return null;
+
+  return (
+    <div className="space-y-1">
+      <h5 id={headingId} className="text-sm font-medium text-ink-2">
+        Parent club
+      </h5>
+      <ul
+        role="list"
+        aria-labelledby={headingId}
+        className="flex flex-col items-start gap-1.5"
+      >
+        {entries.map((entry) => {
+          const label = labelById.get(entry.parentTeamId);
+          const years = `${entry.fromYear}–${entry.toYear ?? "present"}`;
+          if (!label) {
+            return (
+              <li
+                key={`${entry.parentTeamId}-${entry.fromYear}`}
+                className="text-sm text-ink-2"
+              >
+                {years} · Team no longer on file
+              </li>
+            );
+          }
+          const name = teamFullName(label);
+          const color = teamTextColor(label.colors, background);
+          return (
+            <li
+              key={`${entry.parentTeamId}-${entry.fromYear}`}
+              className="text-sm text-ink-2"
+            >
+              <Link
+                to={`/admin/teams?team=${label._id}`}
+                title={`Open ${name} in Team Management`}
+                style={color ? { color } : undefined}
+                className="inline-flex min-h-6 items-center rounded-md border border-control bg-field px-2.5 py-1 text-sm text-ink-2 underline underline-offset-2 transition-shadow wrap-anywhere hover:ring-1 hover:ring-control focus-outline"
+              >
+                {years} · {name}
+              </Link>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 function TeamDetail({
   team,
   leagues,
@@ -336,6 +438,11 @@ function TeamDetail({
   // NEO-284: the alias caption. On the paragraph, pointed at by the box.
   const aliasCaptionId = useId();
 
+  const storedAlias = (team.aliases ?? []).join(", ");
+  const storedTo = team.yearsActive?.to ? String(team.yearsActive.to) : "";
+  const storedKey = JSON.stringify([storedAlias, storedTo]);
+  const [seededStored, setSeededStored] = useState(storedKey);
+
   // Re-seed on selection change. Keyed on _id so editing a field does not
   // clobber itself; this is React's documented "adjust state when props
   // change" pattern rather than an effect, which the lint rule rejects.
@@ -361,6 +468,27 @@ function TeamDetail({
     // the parent keys this panel by `_id` — which is why nothing tripped it.
     setPanelStatus(null);
     setNameTakenId(null);
+    setSeededStored(storedKey);
+  }
+
+  /**
+   * NEO-677 — the two fields a SERVER-SIDE settlement moves follow the live
+   * row. "Keep ours" on a suggestion adds an alias, and "Add the new name"
+   * closes the old era (its `to` becomes the season before); both land while
+   * this panel is open, and a draft seeded once per `_id` kept showing the old
+   * values — so a later Save would have sent them straight back. (Active from
+   * is never moved by a settlement, so it keeps being seeded once.)
+   *
+   * Per field, the same three-way comparison PlayerDetail uses for its whole
+   * row: draft === what it was seeded from (untouched) adopts the live value;
+   * draft === live just re-bases; anything else is the operator's edit and is
+   * kept.
+   */
+  if (seededId === team._id && seededStored !== storedKey) {
+    const [wasAlias, wasTo] = JSON.parse(seededStored) as string[];
+    if (aliasText === wasAlias) setAliasText(storedAlias);
+    if (toYear === wasTo) setToYear(storedTo);
+    setSeededStored(storedKey);
   }
 
   /**
@@ -742,6 +870,13 @@ function TeamDetail({
         <h4 className="text-lg font-semibold">{fullName}</h4>
       </div>
 
+      {/* NEO-677 — what MLB says that this team does not, above the fields it
+          would change. */}
+      <MlbSuggestionBlock
+        targetId={team._id}
+        ours={{ parentClubs: team.parentClubs, yearsActive: team.yearsActive }}
+      />
+
       {(team.colorCandidates?.length ?? 0) > 0 && (
         <div className="rounded-md border border-neon-orange/40 bg-neon-orange/5 p-3 shadow-offset space-y-2">
           <p className="text-sm text-neon-orange-text">
@@ -1075,6 +1210,8 @@ function TeamDetail({
             onChange={(e) => setToYear(e.target.value)}
           />
         </div>
+
+        <ParentClubs parentClubs={team.parentClubs} />
 
         <div className="flex gap-2">
           <Input
@@ -1449,6 +1586,27 @@ export default function TeamManagement() {
   // synchronously. Dropped the moment the link was followed, the panel's own
   // read would start cold and the panel would blink to its placeholder for a
   // round trip (NEO-330 audit). Same query, same args — no extra read.
+  //
+  // NEO-677 — the Parent club link is the one PUSH this screen makes to itself,
+  // so Back is the one way a followed param comes back. The memory above exists
+  // to ignore the stale render after the screen's own `replace` writes, and
+  // cannot tell that from a Back to a value it just left. A new location
+  // reached by anything but this screen's own replace (a POP, or a PUSH to a
+  // team followed earlier) whose team is not the open one is a link again, so
+  // it is forgotten and followed afresh.
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const [seenLocationKey, setSeenLocationKey] = useState(location.key);
+  if (location.key !== seenLocationKey) {
+    setSeenLocationKey(location.key);
+    if (
+      navigationType !== "REPLACE" &&
+      teamParam !== null &&
+      teamParam !== selectedId
+    ) {
+      followedTeam.forget(teamParam);
+    }
+  }
   const linkPending = teamParam !== null && !followedTeam.hasFollowed(teamParam);
   const linkedTeam = useQuery(
     api.teams.getByIdParam,
@@ -1497,6 +1655,9 @@ export default function TeamManagement() {
     const next: Record<string, string> = {};
     if (team) next.team = team;
     if (league !== ALL_LEAGUES) next.league = league;
+    // "Needs review" rides in the URL beside them: writing the others must not
+    // drop it, or a click in review mode would leave it on refresh.
+    if (searchParams.get(REVIEW_PARAM) === "1") next[REVIEW_PARAM] = "1";
     setSearchParams(next, { replace: true });
   };
 
@@ -1531,6 +1692,11 @@ export default function TeamManagement() {
     if (followedTeamParam === null) return;
     selectedRowRef.current?.scrollIntoView({ block: "nearest" });
   }, [followedTeamParam]);
+
+  // NEO-677 — what MLB's nightly sync is asking about, for the toggle, the row
+  // glyphs and the "Needs review" list.
+  const review = useMlbReview("teams");
+  const leagueFilterRef = useRef<HTMLSelectElement>(null);
 
   const teams = useMemo(() => management?.teams ?? [], [management]);
   // Sorted once here so the filter dropdown and the detail panel's league
@@ -1665,16 +1831,26 @@ export default function TeamManagement() {
   // hand belong to the league just left. The counter goes blank for that round
   // trip and the live region holds its last settled sentence.
   const countPending = listPending && searchAnswer === undefined;
+  // NEO-677 — while "Needs review" is on the list is the pending teams, so the
+  // counter counts them. The live region says the same sentence once the list
+  // has answered, so a screen reader hears the switch in and (the count
+  // reaching zero turns review off) back out.
+  const reviewSentence =
+    review.on && review.list !== undefined
+      ? `${new Set(review.list.rows.map((r) => r.targetId as string)).size.toLocaleString("en-US")}${review.list.capped ? "+" : ""} to review`
+      : null;
   const settledAnnouncement =
-    management === undefined || countPending
-      ? null
-      : teamCounterAnnouncement({
-          typed: filter.trim(),
-          matched: visible.length,
-          answered: searchAnswer !== undefined,
-          serverTruncated: searchAnswer?.truncated ?? false,
-          scope: leagueScopePhrase(leagueFilter, leagueById.get(leagueFilter)),
-        });
+    reviewSentence !== null
+      ? reviewSentence
+      : management === undefined || countPending
+        ? null
+        : teamCounterAnnouncement({
+            typed: filter.trim(),
+            matched: visible.length,
+            answered: searchAnswer !== undefined,
+            serverTruncated: searchAnswer?.truncated ?? false,
+            scope: leagueScopePhrase(leagueFilter, leagueById.get(leagueFilter)),
+          });
   const counterText = countPending
     ? ""
     : teamCounterSentence({
@@ -1742,6 +1918,7 @@ export default function TeamManagement() {
           </label>
           <select
             id="league-filter"
+            ref={leagueFilterRef}
             value={leagueFilter}
             onChange={(e) => {
               const value = e.target.value;
@@ -1766,6 +1943,15 @@ export default function TeamManagement() {
             ))}
           </select>
         </div>
+        {/* NEO-677 — "Needs review (N)": a fixed-width slot, reserved while the
+            count is 0 and the button is gone, so the row's width never
+            follows the data (see the note on the league select above). */}
+        <MlbReviewToggle
+          count={review.count}
+          pressed={review.on}
+          onToggle={() => review.setOn(!review.on)}
+          parkFocusRef={leagueFilterRef}
+        />
         {/* NEO-330 — the counter always takes a line of its own, under the
             fields and directly over the list it counts (`basis-full` in a
             wrapping row forces the break).
@@ -1778,14 +1964,14 @@ export default function TeamManagement() {
             under the operator's eyes. On its own line its length moves
             nothing: one line at every width the admin screens are used at,
             and floored so the first render does not collapse it. */}
-        <p className="basis-full min-h-5 text-xs leading-5 text-ink-3">
+        <p className="basis-full min-h-5 text-sm leading-5 text-ink-3">
           {/* NEO-330 — one string in ONE text node, as the E2E flows read
               it: "2,000 teams" browsing, "12 matches" / "50+ matches"
               filtering, plus " · K need attention". Not a live region: it
               changes on every keystroke, and a screen reader would read the
               interim count. The settled sentence is the sr-only status line
               beside it. */}
-          {counterText}
+          {review.on ? (reviewSentence ?? "") : counterText}
         </p>
         {/* NEO-330 (SC 4.1.3) — mounted for the screen's whole life: a live
             region inserted together with its text is announced unreliably
@@ -1798,7 +1984,21 @@ export default function TeamManagement() {
       <div className="grid grid-cols-1 md:grid-cols-[minmax(0,18rem)_1fr] gap-4">
         {/* Master */}
         <div className="rounded-lg border border-rule max-h-[32rem] overflow-y-auto">
-          {visible.length === 0 && awaitingSearch ? (
+          {review.on ? (
+            <MlbReviewList
+              variant="team"
+              rows={review.list?.rows}
+              capped={review.list?.capped ?? false}
+              selectedId={selectedId}
+              onOpen={(id) => {
+                // The same selection a master row makes.
+                const teamId = id as Id<"teams">;
+                setSelectedId(teamId);
+                followedTeam.follow(teamId);
+                syncUrl(teamId, leagueFilter);
+              }}
+            />
+          ) : visible.length === 0 && awaitingSearch ? (
             <p className="p-3 text-sm text-ink-3">Searching…</p>
           ) : visible.length === 0 && listPending ? (
             <p className="p-3 text-sm text-ink-3">Loading teams…</p>
@@ -1831,6 +2031,7 @@ export default function TeamManagement() {
                  */
                 const era = eraLabel(team.yearsActive);
                 const isSelected = team._id === selectedId;
+                const hasSuggestion = review.targetIds.has(team._id);
                 return (
                   <li key={team._id}>
                     <button
@@ -1900,7 +2101,9 @@ export default function TeamManagement() {
                         inside a `.map` and `useId` cannot be called per row.
                       */
                       aria-describedby={
-                        attention || league ? `team-row-${team._id}` : undefined
+                        attention || league || hasSuggestion
+                          ? `team-row-${team._id}`
+                          : undefined
                       }
                       className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm border-l-2 transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus ${
                         isSelected
@@ -1986,7 +2189,8 @@ export default function TeamManagement() {
                           {attention === "choice" ? "?" : "—"}
                         </span>
                       )}
-                      {(attention || league) && (
+                      {hasSuggestion && <MlbPendingGlyph />}
+                      {(attention || league || hasSuggestion) && (
                         <span id={`team-row-${team._id}`} className="sr-only">
                           {league
                             ? `${league.abbreviation ?? league.name}. `
@@ -1996,6 +2200,7 @@ export default function TeamManagement() {
                             : attention === "colors"
                               ? "No colors yet."
                               : ""}
+                          {hasSuggestion ? ` ${MLB_PENDING_NOTE}` : ""}
                         </span>
                       )}
                     </button>
