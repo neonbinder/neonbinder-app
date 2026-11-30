@@ -29,7 +29,7 @@
 //   2. Counter-fixture #2 (a person under the same team) still asks; its team linked by itself
 //      when #1 made the club. Skip.
 //   3. #3, "Checklist", is a walk stop for its team alone: its header and title say "Checklist",
-//      no Player tile, no Card name tile, a pink Team tile with "No team on this card". The
+//      no player row (its Player tile holds only its text and Edit names, NEO-706), no Card name tile, a pink Team tile with "No team on this card". The
 //      operator answers it; Save & next.
 //   4. Counter-fixture #4 (a person with a blank team cell) asks both. Skip. The end screen is next:
 //      #5 is never shown.
@@ -222,7 +222,9 @@ test(
     await expect(tidyCardHeader(page, "#3 · Checklist"), "the Checklist row keeps its name").toBeVisible();
     await expectCardSettled(page);
     await expect(titleLine(/ Checklist #3( |$)/), "the card's name is in its title").toBeVisible();
-    await expect(playerTile, "a Checklist row names no player").toHaveCount(0);
+    // NEO-706: the Player tile is on every card (its text and "Edit names"); a Checklist row has no player row in it.
+    await expect(playerTile.getByRole("button", { name: "Edit names", exact: true })).toBeVisible();
+    await expect(playerTile.getByRole("group", { name: /^Player / }), "a Checklist row names no player").toHaveCount(0);
     await expect(cardNameTile, "a Checklist row has its name").toHaveCount(0);
     await expect(pinkTile(page, "Team"), "a Checklist row gets no automatic No team").toHaveCount(1);
     const noTeamOnCard = teamTile.getByRole("button", { name: "No team on this card", exact: true });
