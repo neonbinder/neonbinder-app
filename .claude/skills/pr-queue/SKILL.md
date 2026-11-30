@@ -67,7 +67,8 @@ enqueue.
    unless you mean to leave: a push dequeues it.
 3. **Keep following it in this session, do not rely on Discord:**
    the background queue-follow command in the monorepo `CLAUDE.md` (merge queue, step 6). It wakes the session once, with
-   MERGED, EJECTED or REMOVED.
+   MERGED, CHECKS FAILED (the PR's quick checks failed before it entered the
+   queue: fix, push, follow again) or LEFT THE QUEUE (EJECTED or REMOVED).
 4. **MERGED** → `pr-close` finishes it (Mac notification, production
    check, smoke test, Linear, cleanup).
 5. **EJECTED** (GitHub removed it itself) → same rules as any red:

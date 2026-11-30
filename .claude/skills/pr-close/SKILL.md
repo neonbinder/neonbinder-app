@@ -96,6 +96,9 @@ else, this step and the rest of the skill apply exactly as written.
   `CONFLICTING` PR still stops here. Never use `--admin` or merge around the queue.
 - **Then follow the queue to the end** with the background queue-follow command in the monorepo `CLAUDE.md` (merge queue, step 6).
   The verdicts:
+  - CHECKS FAILED: the PR's quick checks failed, so it never entered the
+    queue. Do not continue the gates: fix the red, push, and follow again
+    (`CLAUDE.md` merge queue, step 6).
   - MERGED: continue below with the merge commit (read it with
     `gh pr view <PR> --json mergeCommit --jq .mergeCommit.oid`).
   - EJECTED (GitHub removed it itself): the PR did not merge. Do not continue the gates. Treat it
