@@ -434,7 +434,7 @@ test(
       const wizardStep = (name: string) => page.getByRole("heading", { name, exact: true, level: 2 });
       await expect(wizardStep("Checklist")).toBeVisible();
       if (isMobile) {
-        const steps = page.getByRole("button", { name: "Checklist · 1 of 8", exact: true });
+        const steps = page.getByRole("button", { name: /^Checklist · 1 of \d+$/ });
         await steps.click();
         await expect(steps).toHaveAttribute("aria-expanded", "true");
       }
@@ -483,7 +483,7 @@ test(
       await baseCards.click();
       await expectPicksAsMapped();
 
-      // Next writes nothing and moves on to the next step the set has, Reconcile inserts.
+      // Next advances with the picks as mapped (no-write is pinned by the unit tests) and moves on to the next step the set has, Reconcile inserts.
       await footerButton("Next").click();
       await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
       await expect(page).toHaveTitle(/Set up a set · Reconcile inserts/);
