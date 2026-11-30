@@ -384,6 +384,32 @@ export class WalkMemory {
       this.bump();
     }
   }
+  /**
+   * NEO-706: Edit names writes the card's whole list of names, so every name it
+   * leaves waiting is new to the walk: the facts are asked again once the write
+   * has landed (as `reopenName` does for one name), and lookups wait for them.
+   * A failed call holds nothing back (missing data is not a claim). The write's
+   * own throw passes through to the caller untouched.
+   */
+  async reopenNames<T>(_kind: "player" | "team", write: () => Promise<T>): Promise<T> {
+    const run = this.runFacts;
+    if (!run) return write();
+    this.refreshing += 1;
+    this.bump();
+    try {
+      const result = await write();
+      try {
+        const facts = await run();
+        for (const item of facts.gateItems) this.gateItems.set(nameKeyOf(item.kind, item.name), item);
+      } catch {
+        // Not a claim: the normal rules go on without it.
+      }
+      return result;
+    } finally {
+      this.refreshing -= 1;
+      this.bump();
+    }
+  }
   gateItemFor(kind: "player" | "team", name: string): GateItem | undefined {
     return this.gateItems.get(nameKeyOf(kind, name));
   }
@@ -670,6 +696,18 @@ export class WalkMemory {
   }
   forgetAnswer(cardId: string, kind: "player" | "team", printed: string): void {
     if (this.answers.delete(`${cardId}|${nameKeyOf(kind, printed)}`)) this.bump();
+  }
+  /** Every answer given on this card for `kind`: its names were rewritten, so they answer nothing now. */
+  forgetAnswersOn(cardId: string, kind: "player" | "team"): void {
+    const prefix = `${cardId}|${kind}|`;
+    let any = false;
+    for (const key of [...this.answers.keys()]) {
+      if (key.startsWith(prefix)) {
+        this.answers.delete(key);
+        any = true;
+      }
+    }
+    if (any) this.bump();
   }
   /** Edit on a linked player name: it is not linked by itself again this sitting. */
   holdBackFromLink(cardId: string, kind: "player" | "team", printed: string): void {

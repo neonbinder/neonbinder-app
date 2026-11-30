@@ -253,9 +253,10 @@ describe("PlayerTile", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("renders nothing for a card with no players and no names", () => {
-    const { container } = renderTile({ row: card(), ctx: context(), items: [] });
-    expect(container.textContent).toBe("");
+  it("shows only the card's text and its Edit names for a card with no players and no names (NEO-706)", () => {
+    renderTile({ row: card(), ctx: context(), items: [] });
+    expect(screen.getByText("Jackson Merrill")).toBeTruthy();
+    expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Edit names"]);
   });
 
   it("waits while the context loads for a card that has players", () => {
@@ -1565,6 +1566,7 @@ describe("PlayerTile: cameos (T5)", () => {
     const names = screen.getAllByRole("button").map((b) => b.getAttribute("aria-label") ?? b.textContent);
     expect(new Set(names).size).toBe(names.length);
     expect(names).toEqual([
+      "Edit names",
       "Edit Jackson Merrill",
       "Edit cameo Francisco Lindor",
       "+ Another player",
