@@ -273,8 +273,14 @@ describe("buildEbayAspects (NEO-415)", () => {
       expect(sticker["Autograph Format"]).toEqual(["Sticker"]);
     });
 
+    test("AU with a non-standard value: Yes and Sticker, as production sent it", () => {
+      const a = buildEbayAspects({ ...base, attributes: ["AU"], autographed: "Maybe" });
+      expect(a.Autographed).toEqual(["Yes"]);
+      expect(a["Autograph Format"]).toEqual(["Sticker"]);
+    });
+
     test("AU with no format, or an unanswered one: Yes and no format", () => {
-      for (const autographed of [undefined, "None", "Maybe"]) {
+      for (const autographed of [undefined, "None"]) {
         const a = buildEbayAspects({ ...base, attributes: ["AU"], ...(autographed ? { autographed } : {}) });
         expect(a.Autographed).toEqual(["Yes"]);
         expect(a["Autograph Format"]).toBeUndefined();

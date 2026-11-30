@@ -16,9 +16,9 @@
  *             feature that says "true" (production read the column).
  *   RELIC     the same, from `isRelic`.
  *   SP / SSP  `features.shortPrint` of "SP" or "SSP".
- *   AU        `features.autographed` is a real format ("On Card" /
- *             "Sticker/Label"); production read that as autographed. The
- *             format itself STAYS on the card (it is the one feature left).
+ *   AU        `features.autographed` is anything but "None" or blank;
+ *             production read that as autographed. The value itself STAYS on
+ *             the card (it is the one feature left).
  *   REPRINT   `features.isReprint === "true"`.
  *   CASEHIT   `features.isCaseHit === "true"`.
  *   PROSPECT  `features.isProspect === "true"`.
@@ -178,9 +178,10 @@ export function planCardTraitMove(row: PlanInput): TraitMovePlan {
   if (features.shortPrint === "SSP") wanted.add("SSP");
   else if (features.shortPrint === "SP") wanted.add("SP");
 
-  // AU: a real format was read as autographed.
+  // AU: production read any value but "None" (or blank) as autographed, so
+  // a non-standard value gets the chip too; it is also reported below.
   const autographed = features.autographed;
-  if (isAutographFormat(autographed)) wanted.add("AU");
+  if (autographed && autographed !== "None") wanted.add("AU");
   const unknownAutographed =
     autographed !== undefined &&
     autographed !== "None" &&
@@ -246,9 +247,15 @@ export const run = internalMutation({
     confirm: v.optional(v.string()),
     /** The previous call's `cursor`. Omit to start at the beginning. */
     cursor: v.optional(v.union(v.number(), v.null())),
-    /** Tests only: can make a page SMALLER, never larger. */
+    /**
+     * Can make a page SMALLER, never larger: for tests, and for an operator
+     * whose page hits the read limit (shrink it and call again).
+     */
     scanLimit: v.optional(v.number()),
-    /** Tests only: can make a page SMALLER, never larger. */
+    /**
+     * Can make a page SMALLER, never larger: for tests, and for an operator
+     * whose page hits the read limit (shrink it and call again).
+     */
     writeLimit: v.optional(v.number()),
   },
   returns: v.object({

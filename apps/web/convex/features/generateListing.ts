@@ -1057,11 +1057,18 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
     // The name as it was said before NEO-693: verbatim, never cut.
     pushUnlessSaid("variation", variation.name ?? "");
   } else if (variation.is) {
-    const text = variationTokenText(variation.name, "full");
+    // Production held a variation's name back when the title already said it
+    // ("already said"). The card is still a variation, so the token reads
+    // "Variation" alone, never the name twice.
+    const name =
+      variation.name && !alreadySaid(renderTitle(state), variation.name)
+        ? variation.name
+        : undefined;
+    const text = variationTokenText(name, "full");
     pushUnlessSaid("variation", text);
     const token = state.tail[state.tail.length - 1];
     token.stage = "full";
-    if (variation.name) token.variationName = variation.name;
+    if (name) token.variationName = name;
   }
   if (inputs.isRookie) push("rc", "RC");
   if (inputs.shortPrint && inputs.shortPrint !== "None") push("sp", inputs.shortPrint);

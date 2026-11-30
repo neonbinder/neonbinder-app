@@ -156,6 +156,33 @@ describe("updateCard: legacy flags from an old tab are chips (NEO-693, D8)", () 
     expect((await get(t, id)).attributes).toEqual(["RC", "SP"]);
   });
 
+  test("isRookie false with no RC chip writes nothing", async () => {
+    const { t, id } = await seeded(["AU"]);
+    const before = await get(t, id);
+    await update(t, { id, isRookie: false });
+    const after = await get(t, id);
+    expect(after.attributes).toEqual(["AU"]);
+    expect(after.isRookie).toBeUndefined();
+    expect(after).toEqual(before);
+  });
+
+  test("isRookie true with attributes in the same call: the call's list, plus RC", async () => {
+    const { t, id } = await seeded(["AU"]);
+    await update(t, { id, attributes: ["SP"], isRookie: true });
+    const card = await get(t, id);
+    expect(card.attributes).toEqual(["SP", "RC"]);
+    expect(card.isRookie).toBeUndefined();
+  });
+
+  test("isRookie and isRelic in one call add both chips", async () => {
+    const { t, id } = await seeded(["AU"]);
+    await update(t, { id, isRookie: true, isRelic: true });
+    const card = await get(t, id);
+    expect(card.attributes).toEqual(["AU", "RC", "RELIC"]);
+    expect(card.isRookie).toBeUndefined();
+    expect(card.isRelic).toBeUndefined();
+  });
+
   test("a flag that already agrees with the chips writes nothing to attributes", async () => {
     const { t, id } = await seeded(["RC"]);
     const before = await get(t, id);

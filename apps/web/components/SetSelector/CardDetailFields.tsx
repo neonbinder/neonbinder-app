@@ -29,7 +29,7 @@ import {
   TitleLengthMeter,
   titleLengthState,
 } from "./TitleLengthMeter";
-import { useTitlePreview } from "./useTitlePreview";
+import { chipShowsLabel, useTitlePreview } from "./useTitlePreview";
 import { LISTING_DESCRIPTION_MAX } from "../../convex/features/listingLimits";
 import { useFieldTestClass } from "@/src/hooks/useFieldTestClass";
 import NeonButton from "@/components/modules/NeonButton";
@@ -739,10 +739,30 @@ export function CardDetailFields({
   // NEO-693 — what the error is (BSC's own note on creation, the operator's
   // afterwards). Saved like Variation; blank is a real answer ("no detail"),
   // sent as "" — the string-field clear every `updateCard` text arg uses.
+  //
+  // The field goes away the moment ERR / UER is toggled off, and a blur
+  // commit started by that very click may still be in flight. The hook can
+  // settle after the field unmounts (its state setters are no-ops by then),
+  // but a refusal would show nowhere. So a refusal that lands with the field
+  // gone is routed to the chips' own error line.
+  const [attributesBusy, setAttributesBusy] = useState(false);
+  const [attributesError, setAttributesError] = useState<string | null>(null);
+  const attributesErrorId = `${uid}-attributes-error`;
+  const errorFieldMountedRef = useRef(false);
+  const saveCardError = async (value: string, done: string) => {
+    try {
+      await commitField({ cardError: value }, done);
+    } catch (e) {
+      if (!errorFieldMountedRef.current) {
+        setAttributesError(e instanceof Error ? e.message : String(e));
+      }
+      throw e;
+    }
+  };
   const errorField = useReactiveField({
     value: card.cardError ?? "",
-    onSave: (trimmed) => commitField({ cardError: trimmed }, "Saved Error"),
-    onEmptyCommit: () => commitField({ cardError: "" }, "Cleared Error"),
+    onSave: (trimmed) => saveCardError(trimmed, "Saved Error"),
+    onEmptyCommit: () => saveCardError("", "Cleared Error"),
   });
 
   // ----- live length readouts (NEO-101) --------------------------------
@@ -887,9 +907,6 @@ export function CardDetailFields({
       card.cardError,
     ],
   );
-  const [attributesBusy, setAttributesBusy] = useState(false);
-  const [attributesError, setAttributesError] = useState<string | null>(null);
-  const attributesErrorId = `${uid}-attributes-error`;
 
   const toggleAttribute = async (token: string) => {
     // Busy-guard: two toggles in flight would both derive `attributes` from
@@ -899,6 +916,33 @@ export function CardDetailFields({
     const next = on
       ? attributes.filter((t) => t.trim().toUpperCase() !== token)
       : [...attributes, token];
+    // A chip can add or remove a control (the Card error field with ERR / UER,
+    // the autograph format choices with AU). A screen-reader user is told, in
+    // the same announcement as the save. Compared as `cardTraits` reads them,
+    // so UER going off while ERR is still on claims nothing.
+    const traitsOf = (list: string[]) =>
+      cardTraits({
+        attributes: list,
+        features: card.features,
+        cardVariation: card.cardVariation,
+        variationOfCardId: card.variationOfCardId,
+        cardError: card.cardError,
+      });
+    const before = traitsOf(attributes);
+    const after = traitsOf(next);
+    const controlNotes: string[] = [];
+    if (!before.error && after.error) controlNotes.push("Card error field added");
+    if (before.error && !after.error) controlNotes.push("Card error field removed");
+    if (!before.autograph && after.autograph) {
+      controlNotes.push("Autograph format choices added");
+    }
+    if (before.autograph && !after.autograph) {
+      controlNotes.push("Autograph format choices removed");
+    }
+    // Cleared as the toggle starts, not when it settles: a refusal of the
+    // Card error field's own save can land in between (see `saveCardError`)
+    // and must not be wiped by this toggle's success.
+    setAttributesError(null);
     setAttributesBusy(true);
     try {
       await commitField(
@@ -908,9 +952,8 @@ export function CardDetailFields({
           // else is written with them: no `isRookie`/`isRelic` columns.
           attributes: next,
         },
-        "Saved Attributes",
+        ["Saved Attributes", ...controlNotes].join(". "),
       );
-      setAttributesError(null);
     } catch (e) {
       setAttributesError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1388,7 +1431,7 @@ export function CardDetailFields({
                   // on this panel in both modes (NEO-356 roles).
                   className="rounded-full border border-rule-strong bg-raised/60 px-2 py-0.5 text-[10px] text-ink-2"
                 >
-                  {chip.label && (
+                  {chipShowsLabel(chip) && (
                     <>
                       <span className="uppercase tracking-wide text-ink-3">
                         {chip.label}
@@ -1581,6 +1624,10 @@ export function CardDetailFields({
               <Input
                 bare
                 {...errorField.inputProps}
+                ref={(el: HTMLInputElement | null) => {
+                  errorFieldMountedRef.current = el !== null;
+                  errorField.inputProps.ref(el);
+                }}
                 type="text"
                 readOnly={errorField.busy}
                 aria-busy={errorField.busy || undefined}

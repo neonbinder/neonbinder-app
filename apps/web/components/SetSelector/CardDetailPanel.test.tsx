@@ -1119,6 +1119,90 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
     expect(screen.queryByLabelText("Card error")).toBeNull();
   });
 
+  it("says so when a chip toggle adds or removes a control, and only then", async () => {
+    const { unmount } = renderPanel({ card: makeCard({ attributes: [] }) });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Toggle ERR"));
+    });
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Saved Attributes. Card error field added",
+    );
+    unmount();
+
+    // UER going off while ERR is still on removes nothing.
+    const both = renderPanel({ card: makeCard({ attributes: ["ERR", "UER"] }) });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Toggle UER"));
+    });
+    expect((await screen.findByRole("status")).textContent).toBe("Saved Attributes");
+    both.unmount();
+
+    const err = renderPanel({ card: makeCard({ attributes: ["ERR"] }) });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Toggle ERR"));
+    });
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Saved Attributes. Card error field removed",
+    );
+    err.unmount();
+
+    const au = renderPanel({ card: makeCard({ attributes: [] }) });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Toggle AU"));
+    });
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Saved Attributes. Autograph format choices added",
+    );
+    au.unmount();
+
+    renderPanel({ card: makeCard({ attributes: ["AU"] }) });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Toggle AU"));
+    });
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Saved Attributes. Autograph format choices removed",
+    );
+  });
+
+  it("a refused Error save that settles after ERR went off is still shown", async () => {
+    let refuse: ((e: Error) => void) | undefined;
+    mockUpdateCard.mockImplementationOnce(
+      () => new Promise<void>((_resolve, reject) => (refuse = reject)),
+    );
+    const { rerender } = renderPanel({ card: makeCard({ attributes: ["ERR"] }) });
+
+    // Typed, then the click on the chip: the blur starts the save first.
+    const input = screen.getByLabelText("Card error") as HTMLInputElement;
+    await act(async () => {
+      focusField(input);
+      typeInto(input, "Reversed photo");
+      blurField(input);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Toggle ERR"));
+    });
+    rerender(
+      <CardDetailPanel
+        card={makeCard({ attributes: [] })}
+        ancestorSport="Baseball"
+        onClose={vi.fn()}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        hasPrev={false}
+        hasNext={false}
+      />,
+    );
+    expect(screen.queryByLabelText("Card error")).toBeNull();
+
+    await act(async () => {
+      refuse?.(new Error("That error note is too long"));
+    });
+    // `userFacingMessage` words a plain Error as the generic refusal.
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Could not save that change",
+    );
+  });
+
   it("busy-guards the chip row so a second toggle cannot interleave with the first", async () => {
     // Both toggles would otherwise derive `attributes` from the same
     // pre-toggle array, and the second would silently undo the first.

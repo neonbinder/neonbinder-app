@@ -1207,6 +1207,34 @@ describe("buildParallelChecklist — traits are chips, the copy keeps its source
     }
   });
 
+  test("a trait the parallel sets differently from the insert is the parallel's: the source's chip is dropped (production parallelOwns)", async () => {
+    const t = convexTest(schema, modules);
+    const { insert } = await seedTree(t);
+    await t.run((ctx) =>
+      ctx.db.patch(insert, { features: { cardType: "Insert", shortPrint: "SP", isReprint: "true" } }),
+    );
+    const parallelId = await seedParallel(t, insert, { value: "Gold" });
+    await t.run((ctx) =>
+      ctx.db.patch(parallelId, {
+        // Short Print "None" differs from the insert's SP; Reprint is the same.
+        features: { cardType: "Parallel", shortPrint: "None", isReprint: "true" },
+      }),
+    );
+    await insertCard(t, insert, {
+      cardNumber: "1",
+      cardName: "Ken Griffey Jr.",
+      attributes: ["RC", "SP", "REPRINT"],
+    });
+    bscState.cards = [{ cardNumber: "1", cardName: "Ken Griffey Jr.", platformRef: "bsc-1" }];
+
+    await t
+      .withIdentity(ADMIN)
+      .action(api.parallelChecklistBuild.buildParallelChecklist, { parallelId });
+
+    const [copy] = await cardsOn(t, parallelId);
+    expect(copy.attributes).toEqual(["RC", "REPRINT"]);
+  });
+
   test("a source that holds RC only in the legacy column still gives its copy the RC chip", async () => {
     const t = convexTest(schema, modules);
     const { insert } = await seedTree(t);

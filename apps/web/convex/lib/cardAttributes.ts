@@ -12,7 +12,6 @@
  * The format is meaningful only while the `AU` chip is on.
  */
 
-import { AUTOGRAPH_FORMATS } from "../features/deriveCardFeatures";
 import { printRunFromToken } from "./bscAttributeTokens";
 
 /** A chip token and the text shown for it. */
@@ -96,7 +95,7 @@ export type CardTraitsInput = {
 
 export type CardTraits = {
   autograph: boolean;
-  /** Only when AU is on and `features.autographed` is a real format. */
+  /** Only when AU is on and `features.autographed` is anything but "None" or blank. */
   autographFormat?: string;
   rookie: boolean;
   relic: boolean;
@@ -146,11 +145,11 @@ export function cardTraits(card: CardTraitsInput): CardTraits {
   const attrs = card.attributes ?? [];
   const autograph = hasAttribute(attrs, "AU");
 
-  const formatValue = card.features?.autographed;
+  // Production printed and sent whatever `features.autographed` held unless
+  // it was "None" (or blank), so a non-standard value is carried as it is.
+  const formatValue = trimmedOrUndefined(card.features?.autographed);
   const autographFormat =
-    autograph &&
-    formatValue !== undefined &&
-    (AUTOGRAPH_FORMATS as ReadonlyArray<string>).includes(formatValue)
+    autograph && formatValue !== undefined && formatValue !== "None"
       ? formatValue
       : undefined;
 
@@ -226,4 +225,39 @@ export function attributesFromNodeDefaults(
   if (f.isRookie === "true") out.push("RC");
   if (f.isRelic === "true") out.push("RELIC");
   return out;
+}
+
+/** The chips each trait feature key stands for (`attributesFromNodeDefaults`). */
+const TRAIT_KEY_CHIPS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
+  ["shortPrint", ["SP", "SSP"]],
+  ["isRookie", ["RC"]],
+  ["isRelic", ["RELIC"]],
+  ["isReprint", ["REPRINT"]],
+  ["isCaseHit", ["CASEHIT"]],
+  ["isProspect", ["PROSPECT"]],
+];
+
+/**
+ * A parallel copy's chips: drop the source card's chip for every trait the
+ * PARALLEL owns. A trait is the parallel's when its node holds the key with a
+ * value different from the insert's; this is `copyFeaturesForParallel`'s
+ * `parallelOwns` test (`cardRowCreate.ts`), so a parallel that says Short
+ * Print "None" under a short-print insert leaves its copies without SP. The
+ * parallel's own chip for that trait comes back through
+ * `attributesFromNodeDefaults(parallelSnapshot)`.
+ */
+export function withoutParallelOwnedTraitChips(
+  attributes: ReadonlyArray<string>,
+  insertSnapshot: Readonly<Record<string, string>> | null | undefined,
+  parallelSnapshot: Readonly<Record<string, string>> | null | undefined,
+): string[] {
+  const insert = insertSnapshot ?? {};
+  const parallel = parallelSnapshot ?? {};
+  const dropped = new Set<string>();
+  for (const [key, chips] of TRAIT_KEY_CHIPS) {
+    if (key in parallel && parallel[key] !== insert[key]) {
+      for (const chip of chips) dropped.add(chip);
+    }
+  }
+  return attributes.filter((token) => !dropped.has(token.trim().toUpperCase()));
 }

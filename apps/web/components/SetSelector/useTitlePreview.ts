@@ -155,6 +155,18 @@ const noValue = (value: string | undefined): boolean =>
   !value?.trim() || value.trim() === "None";
 
 /**
+ * Does a chip print its label before its value? Not when the value says the
+ * same word ("Variation Variation", "Auto AUTO", "Relic RELIC"): the value
+ * stands alone then. Case-insensitive.
+ */
+export function chipShowsLabel(chip: TitleSourceChip): boolean {
+  return (
+    chip.label !== "" &&
+    chip.label.trim().toLowerCase() !== chip.value.trim().toLowerCase()
+  );
+}
+
+/**
  * The chips for a preview, in the order the generator itself lays a title
  * down (NEO-535): the set description (year, maker, set, insert, parallel —
  * or the "Set name in titles" box that stood in for all of it), players,

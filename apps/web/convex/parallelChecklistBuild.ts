@@ -168,6 +168,7 @@ export { BLOCKED_SOURCE_LOOKING_UP_TEAMS, BLOCKED_SOURCE_NOT_TIDY };
 import { titleChainFacts } from "./listingShortName";
 import { newCardLeagueCache } from "./cardLeague";
 import { bornCardAttributes, deriveOwnLevelFeatures } from "./features/deriveCardFeatures";
+import { withoutParallelOwnedTraitChips } from "./lib/cardAttributes";
 import { classifyAdapterError } from "./observability";
 import { isValidWaitKey } from "./lib/marketplaceWaitWriter";
 import {
@@ -2148,10 +2149,22 @@ export const insertParallelCardsPage = internalMutation({
         // Reprint reached its copies). A trait a not-yet-backfilled source
         // holds only in a column is folded into a chip here, so the copy's
         // title and stored chips agree; no column is written.
+        //
+        // Production's `parallelOwns` test (`copyFeaturesForParallel`): a
+        // trait whose value the parallel sets differently from the insert's
+        // is the parallel's, so the source's chip for it is dropped and the
+        // parallel's own comes back through its snapshot.
         attributes: bornCardAttributes({
-          attributes: source.attributes,
-          isRookie: source.isRookie,
-          isRelic: source.isRelic,
+          attributes: withoutParallelOwnedTraitChips(
+            bornCardAttributes({
+              attributes: source.attributes,
+              isRookie: source.isRookie,
+              isRelic: source.isRelic,
+              copy: true,
+            }),
+            sourceRow.features,
+            parallelSnapshot,
+          ),
           inheritedFeatures: parallelSnapshot,
         }),
         printRun: copy.printRun,

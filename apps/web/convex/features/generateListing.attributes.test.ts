@@ -284,6 +284,24 @@ describe("a variation's description line (Jason, 2026-11-29)", () => {
   });
 });
 
+describe("a variation name the title already says (production's \"already said\")", () => {
+  test("reads \"Variation\" alone, never the name twice", () => {
+    const inputs: ListingCardInputs = {
+      ...ichiro,
+      setName: "Chrome Sliding",
+      cardVariation: "Sliding",
+      isVariation: true,
+    };
+    const title = assessListingTitle(inputs).title;
+    expect(title).toBe("2001 Chrome Sliding Ichiro #7 Variation");
+  });
+
+  test("a name the title does not say keeps \"Variation: name\"", () => {
+    const inputs: ListingCardInputs = { ...ichiro, cardVariation: "Sliding", isVariation: true };
+    expect(assessListingTitle(inputs).title).toContain("Variation: Sliding");
+  });
+});
+
 describe("preNeo693Inputs: what the builder wrote before the chips were the record", () => {
   test("the variation reads verbatim and is never cut; the Base word stays", () => {
     const inputs: ListingCardInputs = {

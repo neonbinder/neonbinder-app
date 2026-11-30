@@ -266,12 +266,12 @@ describe("backfillTraitAttributes", () => {
     expect(await snapshot(t)).toEqual(before);
 
     expect(totals).toEqual({
-      rowsWritten: 17,
+      rowsWritten: 18,
       rcAdded: 2, // 1, 2 (18 already has "rc")
       relicAdded: 3, // 5, 6, 18
       spAdded: 1,
       sspAdded: 2, // 9, 18
-      auAdded: 3, // 10, 11, 18
+      auAdded: 4, // 10, 11, 13 (any non-None value), 18
       reprintAdded: 2, // 14, 18
       caseHitAdded: 2, // 16, 18
       prospectAdded: 2, // 17, 18
@@ -344,7 +344,9 @@ describe("backfillTraitAttributes", () => {
     // an unknown value is left alone
     const unknown = await get(t, ids.auUnknown);
     expect(unknown!.features).toEqual({ autographed: "Unknown" });
-    expect(unknown!.attributes).toBeUndefined();
+    // Production read any non-None value as autographed, so the chip is added;
+    // the value itself stays, and is reported.
+    expect(unknown!.attributes).toEqual(["AU"]);
 
     expect((await get(t, ids.reprint))!.attributes).toEqual(["REPRINT"]);
     expect((await get(t, ids.reprintFalse))!.attributes).toBeUndefined();
@@ -405,7 +407,7 @@ describe("backfillTraitAttributes", () => {
     const { last, totals } = await walk(t, { confirm: "BACKFILL" });
     expect(last.armed).toBe(false);
     expect(last.message).toMatch(/^Refused/);
-    expect(totals.rowsWritten).toBe(17);
+    expect(totals.rowsWritten).toBe(18);
     expect(await snapshot(t)).toEqual(before);
   });
 

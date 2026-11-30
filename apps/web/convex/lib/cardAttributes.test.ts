@@ -113,7 +113,7 @@ describe("cardTraits", () => {
   });
 
   describe("autograph format", () => {
-    test("only while AU is on and the feature is a real format", () => {
+    test("only while AU is on and the feature is a format", () => {
       expect(
         cardTraits({ attributes: ["AU"], features: { autographed: "On Card" } })
           .autographFormat,
@@ -123,8 +123,14 @@ describe("cardTraits", () => {
           .autographFormat,
       ).toBe("Sticker/Label");
     });
-    test("None, missing or unknown is unanswered", () => {
-      for (const autographed of ["None", "Unknown", ""]) {
+    test("a non-standard value is carried, as production printed it", () => {
+      expect(
+        cardTraits({ attributes: ["AU"], features: { autographed: "Cut" } })
+          .autographFormat,
+      ).toBe("Cut");
+    });
+    test("None or missing is unanswered", () => {
+      for (const autographed of ["None", "", "  "]) {
         const t = cardTraits({ attributes: ["AU"], features: { autographed } });
         expect(t.autograph).toBe(true);
         expect("autographFormat" in t).toBe(false);

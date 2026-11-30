@@ -28,7 +28,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { titleSourceChips } from "./useTitlePreview";
+import { chipShowsLabel, titleSourceChips } from "./useTitlePreview";
 
 type PreviewInputs = Parameters<typeof titleSourceChips>[0];
 
@@ -236,5 +236,19 @@ describe("titleSourceChips — chips are the card's traits (NEO-693)", () => {
 
   it("Prospect is never a title chip", () => {
     expect(labels(fullInputs({ isProspect: true }))).not.toContain("Prospect");
+  });
+});
+
+describe("chipShowsLabel — no doubled label and value (NEO-693)", () => {
+  it("drops the label when the value is the same word, whatever its case", () => {
+    expect(chipShowsLabel({ label: "Variation", value: "Variation" })).toBe(false);
+    expect(chipShowsLabel({ label: "Auto", value: "AUTO" })).toBe(false);
+    expect(chipShowsLabel({ label: "Relic", value: "RELIC" })).toBe(false);
+  });
+
+  it("keeps the label when the value says something else", () => {
+    expect(chipShowsLabel({ label: "Variation", value: "Sliding" })).toBe(true);
+    expect(chipShowsLabel({ label: "Auto", value: "On Card" })).toBe(true);
+    expect(chipShowsLabel({ label: "Player", value: "Ichiro" })).toBe(true);
   });
 });
