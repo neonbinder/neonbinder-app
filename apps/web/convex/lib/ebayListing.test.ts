@@ -187,20 +187,109 @@ describe("buildEbayAspects (NEO-415)", () => {
     expect(buildEbayAspects({ ...base, manufacturer: "All Brands", manufacturerBrandUnknown: true }).Manufacturer).toBeUndefined();
   });
 
-  test("rookie and short print become Features", () => {
-    expect(buildEbayAspects({ ...base, isRookie: true, shortPrint: "SSP" }).Features).toEqual(["Rookie", "Short Print"]);
-    expect(buildEbayAspects({ ...base, shortPrint: "None" }).Features).toBeUndefined();
+  describe("Features carries every attribute (NEO-693)", () => {
+    const features = (f: Partial<Parameters<typeof buildEbayAspects>[0]>) => buildEbayAspects({ ...base, ...f }).Features;
+
+    test("rookie and short print lead, as production sends them", () => {
+      expect(features({ attributes: ["SSP", "RC"] })).toEqual(["Rookie", "Short Print"]);
+      expect(features({ attributes: ["SP"] })).toEqual(["Short Print"]);
+      expect(features({ attributes: ["SP", "SSP"] })).toEqual(["Short Print"]);
+    });
+
+    test("no chips, no Features", () => {
+      expect(features({})).toBeUndefined();
+      expect(features({ attributes: [] })).toBeUndefined();
+    });
+
+    test("the columns and trait feature keys are not read", () => {
+      expect(
+        features({ isRookie: true, shortPrint: "SSP", isRelic: true } as unknown as Partial<Parameters<typeof buildEbayAspects>[0]>),
+      ).toBeUndefined();
+    });
+
+    test("relic, reprint, case hit and prospect go as their words", () => {
+      expect(features({ attributes: ["PROSPECT", "CASEHIT", "REPRINT", "RELIC"] })).toEqual([
+        "Relic",
+        "Reprint",
+        "Case Hit",
+        "Prospect",
+      ]);
+    });
+
+    test("error, uncorrected error, exchange and first year go as their long words", () => {
+      expect(features({ attributes: ["ERR", "UER", "EXCH", "FY"] })).toEqual([
+        "Error",
+        "Uncorrected Error",
+        "Exchange",
+        "First Year",
+      ]);
+    });
+
+    test("any other chip goes as stored, once", () => {
+      expect(features({ attributes: ["IA", "ia", "Jersey Number"] })).toEqual(["IA", "Jersey Number"]);
+    });
+
+    test("unmatched-*, raw print-run tokens and NUM never go", () => {
+      expect(features({ attributes: ["unmatched-bsc", "unmatched-sl", "SN25", "1/1", "NUM", "AU"] })).toBeUndefined();
+      expect(features({ attributes: ["NUM", "SN10", "RC"] })).toEqual(["Rookie"]);
+    });
+
+    test("a variation by chip, by name or by link says Variation, once", () => {
+      expect(features({ attributes: ["VAR"] })).toEqual(["Variation"]);
+      expect(features({ cardVariation: "Sliding" })).toEqual(["Variation"]);
+      expect(features({ variationOfCardId: "abc123" })).toEqual(["Variation"]);
+      expect(features({ attributes: ["VAR"], cardVariation: "Sliding", variationOfCardId: "abc123" })).toEqual(["Variation"]);
+    });
+
+    test("a blank variation name is not a variation", () => {
+      expect(features({ cardVariation: "   " })).toBeUndefined();
+    });
+
+    test("a stable order: rookie, short print, the named traits, variation, then the rest as stored", () => {
+      expect(features({ attributes: ["FY", "RELIC", "VAR", "SP", "AU", "RC", "ERR", "REPRINT"] })).toEqual([
+        "Rookie",
+        "Short Print",
+        "Relic",
+        "Reprint",
+        "Variation",
+        "First Year",
+        "Error",
+      ]);
+    });
+
+    test("the Features aspect's own max length drops a word that is too long, never cuts it", () => {
+      const a = buildEbayAspects({ ...base, attributes: ["RC", "UER"] }, new Map([["Features", 6]]));
+      expect(a.Features).toEqual(["Rookie"]);
+    });
   });
 
-  test("an on-card autograph sends Yes and On Card; a sticker sends Sticker; None sends No", () => {
-    const onCard = buildEbayAspects({ ...base, autographed: "On Card" });
-    expect(onCard.Autographed).toEqual(["Yes"]);
-    expect(onCard["Autograph Format"]).toEqual(["On Card"]);
-    const sticker = buildEbayAspects({ ...base, autographed: "Sticker/Label" });
-    expect(sticker["Autograph Format"]).toEqual(["Sticker"]);
-    const none = buildEbayAspects({ ...base, autographed: "None" });
-    expect(none.Autographed).toEqual(["No"]);
-    expect(none["Autograph Format"]).toBeUndefined();
+  describe("Autographed follows the AU chip (NEO-693 D7)", () => {
+    test("AU with a format: Yes and the format", () => {
+      const onCard = buildEbayAspects({ ...base, attributes: ["AU"], autographed: "On Card" });
+      expect(onCard.Autographed).toEqual(["Yes"]);
+      expect(onCard["Autograph Format"]).toEqual(["On Card"]);
+      const sticker = buildEbayAspects({ ...base, attributes: ["AU"], autographed: "Sticker/Label" });
+      expect(sticker.Autographed).toEqual(["Yes"]);
+      expect(sticker["Autograph Format"]).toEqual(["Sticker"]);
+    });
+
+    test("AU with no format, or an unanswered one: Yes and no format", () => {
+      for (const autographed of [undefined, "None", "Maybe"]) {
+        const a = buildEbayAspects({ ...base, attributes: ["AU"], ...(autographed ? { autographed } : {}) });
+        expect(a.Autographed).toEqual(["Yes"]);
+        expect(a["Autograph Format"]).toBeUndefined();
+      }
+    });
+
+    test("no AU chip: No, and a stored format alone sends nothing", () => {
+      const a = buildEbayAspects({ ...base, attributes: ["RC"], autographed: "On Card" });
+      expect(a.Autographed).toEqual(["No"]);
+      expect(a["Autograph Format"]).toBeUndefined();
+    });
+
+    test("AU is not a Features word", () => {
+      expect(buildEbayAspects({ ...base, attributes: ["AU"], autographed: "On Card" }).Features).toBeUndefined();
+    });
   });
 
   test("print run is sent only as a positive integer", () => {
