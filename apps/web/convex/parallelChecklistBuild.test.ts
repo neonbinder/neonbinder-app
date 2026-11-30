@@ -1145,7 +1145,7 @@ describe("buildParallelChecklist — card-level facts carry, the parallel wins o
 });
 
 describe("buildParallelChecklist — traits are chips, the copy keeps its source's (NEO-693)", () => {
-  test("the copy keeps the insert card's chips and cardError, writes no trait column or key, and takes no leaf default", async () => {
+  test("the copy keeps the insert card's chips and cardError, writes no trait column or key", async () => {
     const t = convexTest(schema, modules);
     const { insert } = await seedTree(t);
     await t.run((ctx) =>
@@ -1153,9 +1153,7 @@ describe("buildParallelChecklist — traits are chips, the copy keeps its source
     );
     const parallelId = await seedParallel(t, insert, { value: "Gold" });
     await t.run((ctx) =>
-      // A leaf-level trait default on the parallel: the copy keeps its
-      // SOURCE's chips only, so it is not applied again.
-      ctx.db.patch(parallelId, { features: { cardType: "Parallel", isReprint: "true" } }),
+      ctx.db.patch(parallelId, { features: { cardType: "Parallel", isReprint: "false" } }),
     );
     await insertCard(t, insert, {
       cardNumber: "1",
@@ -1178,6 +1176,33 @@ describe("buildParallelChecklist — traits are chips, the copy keeps its source
     expect(copy.isRookie).toBeUndefined();
     expect(copy.isRelic).toBeUndefined();
     for (const key of ["shortPrint", "isRookie", "isRelic", "isReprint", "isCaseHit", "isProspect"]) {
+      expect(copy.features ?? {}).not.toHaveProperty(key);
+    }
+  });
+
+  test("the parallel node's own trait defaults reach its copies, beside the source's chips (production parity)", async () => {
+    const t = convexTest(schema, modules);
+    const { insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert, { value: "Gold" });
+    await t.run((ctx) =>
+      ctx.db.patch(parallelId, {
+        features: { cardType: "Parallel", shortPrint: "SSP", isReprint: "true", isCaseHit: "false" },
+      }),
+    );
+    await insertCard(t, insert, {
+      cardNumber: "1",
+      cardName: "Ken Griffey Jr.",
+      attributes: ["RC"],
+    });
+    bscState.cards = [{ cardNumber: "1", cardName: "Ken Griffey Jr.", platformRef: "bsc-1" }];
+
+    await t
+      .withIdentity(ADMIN)
+      .action(api.parallelChecklistBuild.buildParallelChecklist, { parallelId });
+
+    const [copy] = await cardsOn(t, parallelId);
+    expect(copy.attributes).toEqual(["RC", "SSP", "REPRINT"]);
+    for (const key of ["shortPrint", "isReprint", "isCaseHit"]) {
       expect(copy.features ?? {}).not.toHaveProperty(key);
     }
   });

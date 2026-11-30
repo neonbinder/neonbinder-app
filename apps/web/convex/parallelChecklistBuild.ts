@@ -2142,15 +2142,17 @@ export const insertParallelCardsPage = internalMutation({
         // the source's teams; a copy given the parallel's Set Team derives
         // its own from that team.
         ...(!teamDefault.defaulted && source.leagueId ? { leagueId: source.leagueId } : {}),
-        // NEO-693 — the copy keeps its SOURCE card's chips only (no leaf
-        // defaults: the source already took them). A trait a not-yet-backfilled
-        // source holds only in a column is folded into a chip here, so the
-        // copy's title and stored chips agree; no column is written.
+        // NEO-693 — the source card's chips, plus the trait defaults the
+        // PARALLEL node itself carries (production's `copyFeaturesForParallel`
+        // started from `parallelSnapshot`, so a parallel's own Short Print or
+        // Reprint reached its copies). A trait a not-yet-backfilled source
+        // holds only in a column is folded into a chip here, so the copy's
+        // title and stored chips agree; no column is written.
         attributes: bornCardAttributes({
           attributes: source.attributes,
           isRookie: source.isRookie,
           isRelic: source.isRelic,
-          copy: true,
+          inheritedFeatures: parallelSnapshot,
         }),
         printRun: copy.printRun,
         cardVariation: source.cardVariation,
