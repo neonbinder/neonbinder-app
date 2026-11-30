@@ -38,7 +38,7 @@ import {
   expectPlayersLoaded,
   teamsCounter,
 } from "../../support/players";
-import { customSport, drillToCustom, setBuilderReady } from "../../support/set-builder";
+import { customSport, drillToCustom, escapeRe, setBuilderReady } from "../../support/set-builder";
 import { seedMlbSuggestion } from "../../support/mlb-suggestions";
 
 /** The "Needs review (N)" toggle; N is other workers' business too, so only its words are matched. */
@@ -65,7 +65,7 @@ function playerRow(page: Page, name: string): Locator {
   return page
     .getByRole("main")
     .getByRole("listitem")
-    .getByRole("button", { name: new RegExp(`^${name} `) });
+    .getByRole("button", { name: new RegExp(`^${escapeRe(name)} `) });
 }
 
 /** A team's row in the ordinary list: "<full name> · <era>". */
@@ -148,6 +148,7 @@ test(
     await expect(counter).toHaveText("2 to review");
     await sportPicker.selectOption({ label: "Baseball" });
     await expect(nothing).toBeVisible();
+    await expectAccessible(page, { label: "Player Management, Needs review filter matches nothing" });
     await expect(counter).toHaveText("0 to review");
     await expect(reviewRow(page, ray)).toHaveCount(0);
     // Their own sport: both back.
@@ -229,6 +230,7 @@ test(
     await expect(counter).toHaveText("2 to review");
     await league.selectOption({ label: "MLB" });
     await expect(nothing).toBeVisible();
+    await expectAccessible(page, { label: "Team Management, Needs review filter matches nothing" });
     await expect(counter).toHaveText("0 to review");
     await expect(reviewRow(page, ana)).toHaveCount(0);
     await league.selectOption({ label: "No league" });
