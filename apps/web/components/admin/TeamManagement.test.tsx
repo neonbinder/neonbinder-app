@@ -2954,9 +2954,16 @@ describe("TeamManagement — Add team (NEO-709)", () => {
       expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Mariners"),
     );
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByTestId("search").textContent).toBe("?team=t-mariners");
+    // The router applies the URL write in its own (transition) update, so the
+    // panel can render a tick before `?team=` lands: wait for it, never read it
+    // synchronously.
+    await waitFor(() =>
+      expect(screen.getByTestId("search").textContent).toBe("?team=t-mariners"),
+    );
     // Written with `replace`, so Back is still an exit from the screen.
-    expect(navTypes[navTypes.length - 1]).toBe("REPLACE?team=t-mariners");
+    await waitFor(() =>
+      expect(navTypes[navTypes.length - 1]).toBe("REPLACE?team=t-mariners"),
+    );
   });
 
   it("moves focus to the new team's Name field after a create", async () => {
