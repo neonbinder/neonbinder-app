@@ -4,9 +4,10 @@
 // the player and is NAMED for something else. One button, "“<other name>”, <Surname> as a cameo",
 // settles it: the card is named for the non-player side, that name is answered "not a player", the
 // player is added as a cameo, the card has no player of its own, and the title is rebuilt as
-// `<year> <set> Base <card name> <cameo> #N <team> <sport>` (Base stays while the title fits: it
-// is the first word the cut drops, Jason 2026-11-23; convex/tidyCameo.ts,
-// convex/features/generateListing.ts `subjectName`).
+// `<year> <set> Base <card name> <cameo> #N <team> <sport> <codes>` (Base stays while the title
+// fits: it is the first word the cut drops, Jason 2026-11-23; convex/tidyCameo.ts,
+// convex/features/generateListing.ts `subjectName`; NEO-693: every chip reaches the title, a code
+// with no NB meaning after the sport).
 //
 // The flow, as the operator lives it:
 //   1. Paste the set's own checklist (fixtures/checklists/1995-hockey-fort-worth-fire-chl-base.csv)
@@ -38,11 +39,13 @@
 // The expected title was computed first with `assessListingTitle` (npx tsx), as the commit's
 // inputs give it: year 1995, the set's brand unknown (left out), set "Fort Worth Fire CHL", Base
 // (kept: the title fits), subject "Scorch", cameo "Wayne Gretzky", team Fort Worth Fire (left out:
-// the set name already says it), sport Hockey: "1995 Fort Worth Fire CHL Base Scorch Wayne Gretzky
-// #17 Hockey" (61). No minted token reaches it, so it is the same on every worker and attempt.
-// Without the cameo the same card titles "1995 Fort Worth Fire CHL Base Scorch #17 Hockey" (47),
-// and as the checklist's player "1995 Fort Worth Fire CHL Base Wayne Gretzky #17 Hockey" (54): the
-// exact string below is the proof that the card's name leads and the cameo follows it.
+// the set name already says it), sport Hockey, and BSC's "MAS" chip on #17 (a code with no NB
+// meaning, so it closes the title after the sport, NEO-693): "1995 Fort Worth Fire CHL Base Scorch
+// Wayne Gretzky #17 Hockey MAS" (65). No minted token reaches it, so it is the same on every worker
+// and attempt. Without the cameo the same card titles "1995 Fort Worth Fire CHL Base Scorch #17
+// Hockey MAS" (51), and as the checklist's player "1995 Fort Worth Fire CHL Base Wayne Gretzky #17
+// Hockey MAS" (58): the exact string below is the proof that the card's name leads and the cameo
+// follows it.
 //
 // FIXTURE (SET-REGISTRY.md -> "Hockey -> 1995 -> Unknown -> Fort Worth Fire CHL"): SOLE WRITER of
 // that set (BSC only, 18 cards, reached through the All Brands view); FRESH-ONLY: it commits the
@@ -86,7 +89,7 @@ const SURNAME = "Gretzky";
 /** The team every row prints; NB holds no team of that name until the spec creates it. */
 const CLUB = "Fort Worth Fire";
 /** `assessListingTitle` for the card after the shortcut (see the top comment). */
-const TITLE = "1995 Fort Worth Fire CHL Base Scorch Wayne Gretzky #17 Hockey";
+const TITLE = "1995 Fort Worth Fire CHL Base Scorch Wayne Gretzky #17 Hockey MAS";
 
 /** The pill's whole name for N cards needing you, M of them pink. */
 function pillName(needYou: number, toFix: number): string {
@@ -174,7 +177,7 @@ test(
     await expect(playerTile.getByRole("group", { name: /^Player / })).toHaveCount(1);
     await expect(pinkTile(page, "Player")).toHaveCount(0);
     await expect(pinkTile(page, "Team")).toHaveCount(0);
-    // The title is rebuilt: the card's name, then the cameo, Base kept while it fits (61).
+    // The title is rebuilt: the card's name, then the cameo, Base kept while it fits (65).
     await expect(tidyTile(page, "Listing title").getByText(TITLE, { exact: true })).toBeVisible();
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, the cameo shortcut taken" });
 
