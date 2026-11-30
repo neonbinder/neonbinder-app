@@ -7,6 +7,7 @@ import SetUpShell, { useSetUpSteps } from "@/components/SetUp/SetUpShell";
 import SetUpCredentialsGate from "@/components/SetUp/SetUpCredentialsGate";
 import { useFetchStatus, useSetUpEligibility, useSetUpJobStatuses } from "@/components/SetUp/setUpApi";
 import { usePassedSteps } from "@/components/SetUp/usePassedSteps";
+import { useSetUpFetchDriver } from "@/components/SetUp/useSetUpFetchDriver";
 import { setUpDocumentTitle, type SkippedSteps, type StepKey } from "@/components/SetUp/steps";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import AttributesStep from "./AttributesStep";
@@ -85,6 +86,15 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
   const fetchStatus = useFetchStatus(setId);
   const jobs = useSetUpJobStatuses(setId);
   const eligibility = useSetUpEligibility(setId);
+  // NEO-691: the marketplace fetch starts when the wizard opens on a set that may be set up (the
+  // same test the steps are drawn under below), and goes on while the admin moves between steps.
+  const mayFetch =
+    facts.ready &&
+    facts.set !== null &&
+    facts.set !== undefined &&
+    eligibility !== undefined &&
+    (eligibility.eligible || eligibility.hasRun);
+  const fetchDriver = useSetUpFetchDriver({ setId, status: fetchStatus, enabled: mayFetch });
   const insertRows = useQuery(
     api.selectorOptions.getSelectorOptions,
     facts.insertType ? { level: "insert", parentId: facts.insertType._id } : "skip",
@@ -152,8 +162,8 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
       }
     >
       {current === "checklist" && <ChecklistStep {...stepProps} />}
-      {current === "fetch" && <FetchStep {...stepProps} />}
-      {current === "base" && <BaseStep {...stepProps} />}
+      {current === "fetch" && <FetchStep {...stepProps} driver={fetchDriver} />}
+      {current === "base" && <BaseStep {...stepProps} driver={fetchDriver} />}
       {current === "inserts" && <ReconcileStep {...stepProps} which="inserts" />}
       {current === "parallels" && <ReconcileStep {...stepProps} which="parallels" />}
       {current === "group" && <GroupStep {...stepProps} />}

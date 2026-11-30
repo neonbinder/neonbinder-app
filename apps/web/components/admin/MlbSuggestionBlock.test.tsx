@@ -322,6 +322,20 @@ describe("MlbSuggestionBlock", () => {
   });
 
   describe("playerIdentity", () => {
+    it("hides MLB's summary list from a screen reader (the lead sentence already says it), except outside baseball", () => {
+      rowsForTarget = [
+        row({ kind: "playerIdentity", mlbName: "Will Smith", mlbBirthDate: "1995-03-28", otherPlayers: [] }),
+      ];
+      const { container, unmount } = block();
+      expect(container.querySelector("dl")?.getAttribute("aria-hidden")).toBe("true");
+      unmount();
+      rowsForTarget = [
+        row({ kind: "playerIdentity", reason: "holderOutsideSport", mlbName: "Will Smith", otherPlayers: [] }),
+      ];
+      const outside = block();
+      expect(outside.container.querySelector("dl")?.getAttribute("aria-hidden")).toBeNull();
+    });
+
     const identity = row({
       kind: "playerIdentity",
       mlbName: "Will Smith",
@@ -653,6 +667,12 @@ describe("MlbReviewList", () => {
     expect(screen.getByText("Loading suggestions…")).toBeTruthy();
     rerender(<MlbReviewList variant="player" rows={[]} capped={false} selectedId={null} onOpen={() => {}} />);
     expect(screen.getByText("Nothing to review.")).toBeTruthy();
+    // A search or filter that hid every row says so, instead.
+    rerender(
+      <MlbReviewList variant="player" rows={[]} capped={false} filteredOut selectedId={null} onOpen={() => {}} />,
+    );
+    expect(screen.getByText("Nothing here matches that filter.")).toBeTruthy();
+    expect(screen.queryByText("Nothing to review.")).toBeNull();
     rerender(<MlbReviewList variant="team" rows={rows} capped selectedId={null} onOpen={() => {}} />);
     expect(screen.getByText(/Showing the first 3\. Settle some/)).toBeTruthy();
   });

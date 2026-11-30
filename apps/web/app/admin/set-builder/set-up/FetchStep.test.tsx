@@ -3,9 +3,11 @@
  * or that the set has no link on, says so ("Paused", "No link") instead of
  * waiting "After Map Base"; a lone line draws no sleeve strip.
  */
+import { StrictMode } from "react";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
+import { useSetUpFetchDriver } from "@/components/SetUp/useSetUpFetchDriver";
 import FetchStep from "./FetchStep";
 
 const hoisted = vi.hoisted(() => ({
@@ -26,12 +28,15 @@ vi.mock("@/convex/_generated/api", () => ({
   },
 }));
 
+// One stable pair of actions, like the real hook's memoised ones.
+const actions = vi.hoisted(() => ({
+  fetchOptions: () => Promise.resolve(),
+  fetchLine: (cacheId: string) => hoisted.fetchLine(cacheId),
+}));
+
 vi.mock("@/components/SetUp/setUpApi", () => ({
   useFetchStatus: () => ({ lines: hoisted.lines }),
-  useFetchActions: () => ({
-    fetchOptions: () => Promise.resolve(),
-    fetchLine: (cacheId: string) => hoisted.fetchLine(cacheId),
-  }),
+  useFetchActions: () => actions,
 }));
 
 vi.mock("@/components/SetUp/footer-host", () => ({
@@ -48,9 +53,15 @@ vi.mock("@/components/SetUp/footer-host", () => ({
 const go = { next: vi.fn(), back: vi.fn(), to: vi.fn() };
 const id = (s: string) => s as Id<"selectorOptions">;
 
+/** The wizard's driver (NEO-691) beside the step, as `page.tsx` has them. */
+function Wired({ facts }: { facts: never }) {
+  const driver = useSetUpFetchDriver({ setId: id("set1"), status: { lines: hoisted.lines } as never, enabled: true });
+  return <FetchStep setId={id("set1")} facts={facts} go={go} driver={driver} />;
+}
+
 function renderStep(baseMapped = false) {
   const facts = { base: { _id: id("base") }, baseMapped } as never;
-  return render(<FetchStep setId={id("set1")} facts={facts} go={go} />);
+  return render(<Wired facts={facts} />);
 }
 
 /** A chain with a BuySportsCards set on the set row: BSC is attached, SportLots is not. */
@@ -168,5 +179,27 @@ describe("Fetch step: lines that did not load", () => {
     expect(screen.queryByRole("button", { name: "Retry all" })).toBeNull();
     fireEvent.click(next);
     expect(go.next).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Fetch step: arriving", () => {
+  it("tells the driver it was entered, once, even under StrictMode", () => {
+    const enter = vi.fn();
+    const driver = {
+      listsState: "done",
+      retryingAll: false,
+      askAgain: vi.fn(),
+      enter,
+      retry: vi.fn(),
+      retryAll: vi.fn(),
+      shown: () => "fetched",
+    } as never;
+    const facts = { base: { _id: id("base") }, baseMapped: true } as never;
+    render(
+      <StrictMode>
+        <FetchStep setId={id("set1")} facts={facts} go={go} driver={driver} />
+      </StrictMode>,
+    );
+    expect(enter).toHaveBeenCalledTimes(1);
   });
 });

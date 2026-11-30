@@ -1,0 +1,91 @@
+/**
+ * NEO-701 / NEO-699 — what "Undo link" takes back from a player who holds an
+ * MLB id, pure.
+ *
+ * Nothing is stored about what a link added and MLB is not fetched, so the undo
+ * is a rule over the player's own rows. The link (the nightly sync, or an
+ * operator answering "Who is this?") wrote three things this module names:
+ *  - the birth date, and the birth year that came with it;
+ *  - a closed one-season stint `{S, S}` on a team that carries an MLB club id,
+ *    where `S` is the current calendar year (the season `stampSeason` falls
+ *    back to in `convex/mlbSync.ts`);
+ *  - (kept, not undone) an alias for MLB's name.
+ *
+ * The rule:
+ *  1. the birth date goes;
+ *  2. the birth year goes only when it equals the birth date's year (a year
+ *     that disagrees with the date is the operator's own and stays);
+ *  3. every PLAYING stint with `fromYear === toYear === S` whose team has an MLB
+ *     club id goes; every other stint stays (a stint a link extended over
+ *     several years, a manager stint, a team with no MLB id).
+ *
+ * Pure: no `ctx`, no server module. Takes only types from `_generated`.
+ */
+import type { Id } from "../../_generated/dataModel";
+
+/** A stint as `players.teamYears` stores it. */
+export type UndoStint = {
+  teamId: Id<"teams">;
+  fromYear?: number;
+  toYear?: number;
+  role?: "manager";
+};
+
+export type UndoPlayer = {
+  birthDate?: string;
+  birthYear?: number;
+  teamYears?: ReadonlyArray<UndoStint>;
+};
+
+export type UndoLinkPlan = {
+  /** The player's birth date goes. */
+  clearBirthDate: boolean;
+  /** The player's birth year goes too (it equals the birth date's year). */
+  clearBirthYear: boolean;
+  /** Indexes into `player.teamYears`, ascending. */
+  removeStintIndexes: number[];
+  /** The stints at those indexes, in the same order. */
+  removedStints: UndoStint[];
+};
+
+/** The calendar year of a stored `YYYY-MM-DD` date, or `undefined` when it has none. */
+const yearOfDate = (birthDate: string): number | undefined => {
+  const year = Number(birthDate.slice(0, 4));
+  return Number.isInteger(year) ? year : undefined;
+};
+
+/**
+ * The stints a link may have added: playing, one season, that season `S`.
+ * Whether their team carries an MLB club id is the caller's read (`mlbTeamIds`
+ * in `planUndoLink`).
+ */
+export function isLinkSeasonStint(stint: UndoStint, season: number): boolean {
+  return stint.role === undefined && stint.fromYear === season && stint.toYear === season;
+}
+
+/**
+ * What undoing the link takes from `player`. `mlbTeamIds` is the set of the
+ * team ids (of the player's stints) that carry an MLB club id.
+ */
+export function planUndoLink(input: {
+  player: UndoPlayer;
+  season: number;
+  mlbTeamIds: ReadonlySet<Id<"teams">>;
+}): UndoLinkPlan {
+  const { player, season, mlbTeamIds } = input;
+  const clearBirthDate = player.birthDate !== undefined;
+  const clearBirthYear =
+    player.birthDate !== undefined &&
+    player.birthYear !== undefined &&
+    player.birthYear === yearOfDate(player.birthDate);
+
+  const removeStintIndexes: number[] = [];
+  const removedStints: UndoStint[] = [];
+  (player.teamYears ?? []).forEach((stint, index) => {
+    if (isLinkSeasonStint(stint, season) && mlbTeamIds.has(stint.teamId)) {
+      removeStintIndexes.push(index);
+      removedStints.push(stint);
+    }
+  });
+  return { clearBirthDate, clearBirthYear, removeStintIndexes, removedStints };
+}

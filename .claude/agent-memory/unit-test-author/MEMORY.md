@@ -67,3 +67,4 @@
 - [NEO-639 chip years + failed lookup tests](reference_neo639_chip_years_and_failed_lookup_tests.md) — reaching an unselected chip, cap vs per-player tie, stints read-cap guard
 - [NEO-673 chosen parallel source tests](reference_neo673_chosen_parallel_source_tests.md) — long-box title fixture, wire-level R1 chain check, mutation checks
 - [NEO-681 queue/cache adversarial](reference_neo681_set_up_queue_cache_adversarial.md) — index-order fixture trap, two fake users, mid-read purge, test.fails for known bugs
+- [NEO-701 undo link test patterns](reference_neo701_undo_link_test_patterns.md) — _handler+Proxy read counting, undo season, nightly-after-undo harness, split fixture

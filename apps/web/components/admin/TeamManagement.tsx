@@ -36,6 +36,7 @@ import {
 import { useTheme } from "@/src/theme/ThemeProvider";
 import { surfaceHex } from "@/src/theme/tokens";
 import { teamFilterReadings, teamMatchesFilter, teamSearchReadings } from "@/lib/teams/team-filter";
+import { filterReviewRows } from "@/lib/mlb-sync/review-filter";
 
 /**
  * NEO-236 security review — the browser-side half of `teams.saveTeamFields`'s
@@ -1696,6 +1697,20 @@ export default function TeamManagement() {
   // NEO-677 — what MLB's nightly sync is asking about, for the toggle, the row
   // glyphs and the "Needs review" list.
   const review = useMlbReview("teams");
+  // NEO-700 — the search box and the League filter narrow the review list too,
+  // and "N to review" counts what is left; the toggle's "Needs review (N)"
+  // stays the unfiltered total.
+  const reviewRows = useMemo(
+    () =>
+      review.list === undefined
+        ? undefined
+        : filterReviewRows(review.list.rows, {
+            text: debouncedFilter,
+            screen: "teams",
+            leagueFilter,
+          }),
+    [review.list, debouncedFilter, leagueFilter],
+  );
   const leagueFilterRef = useRef<HTMLSelectElement>(null);
 
   const teams = useMemo(() => management?.teams ?? [], [management]);
@@ -1837,7 +1852,7 @@ export default function TeamManagement() {
   // reaching zero turns review off) back out.
   const reviewSentence =
     review.on && review.list !== undefined
-      ? `${new Set(review.list.rows.map((r) => r.targetId as string)).size.toLocaleString("en-US")}${review.list.capped ? "+" : ""} to review`
+      ? `${new Set((reviewRows ?? []).map((r) => r.targetId as string)).size.toLocaleString("en-US")}${review.list.capped ? "+" : ""} to review`
       : null;
   const settledAnnouncement =
     reviewSentence !== null
@@ -1987,8 +2002,11 @@ export default function TeamManagement() {
           {review.on ? (
             <MlbReviewList
               variant="team"
-              rows={review.list?.rows}
+              rows={reviewRows}
               capped={review.list?.capped ?? false}
+              filteredOut={
+                (review.list?.rows.length ?? 0) > 0 && (reviewRows?.length ?? 0) === 0
+              }
               selectedId={selectedId}
               onOpen={(id) => {
                 // The same selection a master row makes.

@@ -43,6 +43,7 @@ import {
 // the field cannot offer a year the round-trip then refuses.
 import { MIN_BIRTH_YEAR, maxBirthYear } from "@/lib/players/career-years";
 import { birthDateYear, formatBirthDate } from "@/lib/players/birth-date";
+import { stintRange } from "@/lib/players/stint-range";
 // NEO-235: the one rule for painting a team's name in its livery, shared by
 // every screen that does it.
 import { teamTextColor } from "@/lib/teams/team-text-color";
@@ -60,6 +61,8 @@ import {
 // comes from the one module that also gates the href — see
 // lib/players/wikidata-id.ts.
 import { WIKIDATA_QID, wikidataUrl } from "@/lib/players/wikidata-id";
+import { filterReviewRows } from "@/lib/mlb-sync/review-filter";
+import { MlbUndoLink, MlbUndoneNote } from "./MlbUndoLink";
 import { useTheme } from "@/src/theme/ThemeProvider";
 import { surfaceHex } from "@/src/theme/tokens";
 import type { ThemeMode } from "@/src/theme/theme-mode";
@@ -220,13 +223,6 @@ function stintsEqual(a: Stint[], b: Stint[]): boolean {
       ]),
     );
   return key(a) === key(b);
-}
-
-function stintRange(stint: Stint): string {
-  // NEO-285 — the college load writes a stint whenever its source names the
-  // school, with years only when the source has them.
-  if (stint.fromYear === undefined) return "years unknown";
-  return `${stint.fromYear}–${stint.toYear ?? "present"}`;
 }
 
 /**
@@ -1804,6 +1800,11 @@ function PlayerDetail({
     null,
   );
   const birthDateRef = useRef<HTMLParagraphElement>(null);
+  // NEO-699 — set by a finished Undo link; `n` re-mounts the note (and so
+  // re-focuses it) when a player is linked and undone more than once.
+  const [undone, setUndone] = useState<{ asked: boolean; n: number } | null>(
+    null,
+  );
   const birthYearFixErrorRef = useRef<HTMLParagraphElement>(null);
   const birthYearNoteId = useId();
   // While MLB's birth-date question is open the note moves under it, worded as
@@ -1985,7 +1986,30 @@ function PlayerDetail({
             // href verbatim.
             <span className="text-sm text-ink-3">Wikidata {qid}</span>
           ))}
+        {/* NEO-699 — every linked player can take the link back (the server says who). */}
+        <MlbUndoLink
+          playerId={player._id}
+          playerName={player.name}
+          onUndone={(asked) =>
+            setUndone((prev) => ({ asked, n: (prev?.n ?? 0) + 1 }))
+          }
+        />
       </div>
+
+      {/* NEO-699 — what the undo did, right above the question it raised. */}
+      {undone && (
+        <MlbUndoneNote
+          key={undone.n}
+          playerId={player._id}
+          asked={undone.asked}
+          onSettled={(hadFocus) => {
+            // The note unmounts with focus on it: park it on the heading.
+            // Focus anywhere else (the question) stays where it is.
+            if (hadFocus) headingRef.current?.focus({ preventScroll: true });
+            setUndone(null);
+          }}
+        />
+      )}
 
       {/* NEO-677 — what MLB says that this player does not, right after the
           heading (which takes focus on selection, so Tab lands here next) and
@@ -2812,8 +2836,22 @@ export default function PlayerManagement() {
       : "";
   // NEO-677 — while "Needs review" is on the list is the pending players, so
   // the counter counts them; the sentences above are untouched.
+  // NEO-700 — the search box and the Sport filter narrow the review list too,
+  // and "N to review" counts what is left; the toggle's "Needs review (N)"
+  // stays the unfiltered total.
+  const reviewRows = useMemo(
+    () =>
+      review.list === undefined
+        ? undefined
+        : filterReviewRows(review.list.rows, {
+            text: debouncedFilter,
+            screen: "players",
+            sportId: sportFilter === "all" ? undefined : sportFilter,
+          }),
+    [review.list, debouncedFilter, sportFilter],
+  );
   const reviewTargets = review.on
-    ? new Set((review.list?.rows ?? []).map((r) => r.targetId as string)).size
+    ? new Set((reviewRows ?? []).map((r) => r.targetId as string)).size
     : 0;
   const counter = review.on
     ? review.list === undefined
@@ -2920,8 +2958,11 @@ export default function PlayerManagement() {
           {review.on ? (
             <MlbReviewList
               variant="player"
-              rows={review.list?.rows}
+              rows={reviewRows}
               capped={review.list?.capped ?? false}
+              filteredOut={
+                (review.list?.rows.length ?? 0) > 0 && (reviewRows?.length ?? 0) === 0
+              }
               selectedId={selectedId}
               onOpen={(id) => selectPlayer(id as Id<"players">)}
             />

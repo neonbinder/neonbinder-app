@@ -50,3 +50,14 @@ metadata:
   demo-pick-list-condensed-rows). Plant `min-w-[13rem]` on the counter turns it red.
 - **Layout probe:** a throwaway spec with `test.use({ viewport })`, boundingBox of perceivable
   locators pushed as annotations, screenshot into scratchpad; read annotations from e2e.json; `rm`.
+- **Undo link (NEO-699/701, `admin-players-mlb-undo-link`):** what a link writes is seeded with
+  `seedMlbFields` (player birthDate/birthYear/mlbamId; `team: { name, mlbamId }` with no parentClubs);
+  the undo takes back only a playing `{S,S}` stint (S = current UTC year) on a team holding an MLB id.
+  The re-asked "Who is" offers players answering to the name **in baseball** (falls back to the home
+  sport only when no Baseball exists), and alias rows are indexed per sport the player plays: a
+  custom-sport alias holder is offered only after "Add sport" -> "Add sport Baseball", added BEFORE the
+  alias Save. Radio detail (born, stints `<team> <from>–<to>`) is `aria-describedby`:
+  `toHaveAccessibleDescription`. `syntheticMlbamId(token)` in `support/mlb-suggestions.ts` mints ids.
+  Client and server change together here: a sibling builder's uncommitted `convex/` edit makes the
+  live Vite client send args the deployment rejects (the dialog shows "Could not undo the link."):
+  rerun with `--push` once the tree is still.

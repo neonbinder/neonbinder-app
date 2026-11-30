@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import { useAction, useConvex, useMutation, useQuery } from "convex/react";
+import { useAction, useMutation, useQuery } from "convex/react";
 import type { GenericId } from "convex/values";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -100,17 +100,11 @@ export interface FetchActions {
   fetchOptions: () => Promise<void>;
   /** One request, through the cache. On a failed line this is Retry. */
   fetchLine: (cacheId: FetchCacheId) => Promise<void>;
-  /**
-   * Map Base's Next: write the Base line and fetch it. Never throws: a Base
-   * line that fails shows as failed on the Fetch step with its Retry.
-   */
-  startBaseFetch: (baseVariantTypeId: SetId) => Promise<void>;
 }
 
 export function useFetchActions(setId: SetId): FetchActions {
   const fetchOptionsAction = useAction(api.setUpFetch.fetchOptions);
   const fetchLineAction = useAction(api.setUpFetch.fetchLine);
-  const convex = useConvex();
 
   const fetchOptions = useCallback(async () => {
     await fetchOptionsAction({ setId });
@@ -121,25 +115,8 @@ export function useFetchActions(setId: SetId): FetchActions {
     },
     [fetchLineAction, setId],
   );
-  const startBaseFetch = useCallback(
-    async (baseVariantTypeId: SetId) => {
-      try {
-        await fetchOptionsAction({ setId });
-        const status = await convex.query(api.marketplaceFetchCache.statusForSet, { setId });
-        const waiting = status.lines.filter(
-          (line) =>
-            line.kind === "checklist" && line.variantTypeId === baseVariantTypeId && line.status === "waiting",
-        );
-        // Both sides' requests, one after the other, like the step does.
-        for (const line of waiting) await fetchLineAction({ setId, cacheId: line.cacheId });
-      } catch {
-        // The Fetch step shows what did not land, with Retry.
-      }
-    },
-    [convex, fetchLineAction, fetchOptionsAction, setId],
-  );
 
-  return useMemo(() => ({ fetchOptions, fetchLine, startBaseFetch }), [fetchOptions, fetchLine, startBaseFetch]);
+  return useMemo(() => ({ fetchOptions, fetchLine }), [fetchOptions, fetchLine]);
 }
 
 /**

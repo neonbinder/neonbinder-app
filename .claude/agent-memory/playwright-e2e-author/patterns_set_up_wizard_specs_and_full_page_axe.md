@@ -58,3 +58,13 @@ asserts, never the end state in one. Reconcile inserts on a hand-made Insert typ
 form's h2 "Syncing Inserts" (not "Reconcile inserts"). Ledger = region named by its headline
 paragraph (`/^Buil(t|ding) \d+ of \d+/`); the headline is `region.getByRole("paragraph")` (its live
 copy is a status). Pink outline NeonButton ink at rest in dark mode is `rgb(255, 64, 163)`.
+
+**Fetch starts when the wizard opens (NEO-691):** opening the wizard calls `fetchOptions`, whose
+first write is the set's run, so leaving it at once flips the door to "Continue set up" (Jason
+accepted). A begun run keeps its door whatever the set holds (no cards needed), so a spec proving
+"a card closes the door live" must do that BEFORE the first wizard open. Deterministic proof that
+the background fetch ran while still on Checklist: the rail link "Fetch from marketplaces , done"
+(page.tsx marks fetch done once every checklist line is ok/failed, lines > 0). It needs a set with
+marketplace-linked Insert/Parallel types: a hand-made set has zero lines, so its rail never marks
+fetch done and only timing separates old vs new. The fetch lines (`statusForSet`) are per set, not
+per test user, so a rerun on the same seed finds them already fetched.

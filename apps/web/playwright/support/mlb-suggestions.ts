@@ -32,6 +32,20 @@ import type { Page } from "@playwright/test";
 import { expect } from "@playwright/test";
 import { LAUNCH_GATE } from "./fixtures";
 
+/**
+ * A synthetic MLB id (>= 900000, the range the seams accept) for `token`, FNV-1a
+ * of it: mint it from `env.ATTEMPT_TOKEN` plus a suffix per id, so no earlier
+ * attempt's row holds it.
+ */
+export function syntheticMlbamId(token: string): number {
+  let h = 0x811c9dc5;
+  for (const ch of token) {
+    h ^= ch.charCodeAt(0);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return 900_000 + (h % 1_000_000_000);
+}
+
 /** `api.testing.seedMyTestMlbSuggestion`'s arguments (convex/testing.ts). */
 export type MlbSuggestionSeed =
   | { kind: "teamName"; targetName: string; season: number; mlbName: string; mlbLocation?: string }
@@ -83,10 +97,15 @@ export async function seedMlbSuggestion(page: Page, seed: MlbSuggestionSeed): Pr
 export type MlbFieldsSeed = {
   /** By exact player name. `birthYear` is written only when given. `mlbamId` >= 900000. */
   player?: { name: string; birthDate?: string; birthYear?: number; mlbamId?: number };
-  /** By exact full name ("Toledo Mud Hens"); each parent by its exact full name. Replaces the list. */
+  /**
+   * By exact full name ("Toledo Mud Hens"). `parentClubs` (each parent by its exact full name)
+   * replaces the list and is written only when given; `mlbamId` (>= 900000, NEO-701) is the
+   * team's MLB club id, so a spec may plant just the id.
+   */
   team?: {
     name: string;
-    parentClubs: { parentTeamName: string; fromYear: number; toYear?: number }[];
+    parentClubs?: { parentTeamName: string; fromYear: number; toYear?: number }[];
+    mlbamId?: number;
   };
   /** By exact league name. Replaces the list. */
   league?: {

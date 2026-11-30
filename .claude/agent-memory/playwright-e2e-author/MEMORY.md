@@ -194,3 +194,5 @@
 - [Next-card hold proofs](patterns_tidy_walk_next_card_hold_proofs.md) — NEO-694 "check" hold provable by answer-then-Enter; Apply-to-all hold not; resync fold not via paste
 - [Re-sync unresolved name](patterns_resync_unresolved_name_needs_set_history_split.md) — set history settles it; split two cards across same-name players; re-paste needs Remove
 - [NEO-692 add state](patterns_neo692_team_tile_add_state_on_a_two_player_card.md) — 2-player card, teams < players: chips stay, on-chip name, hidden buttons
+- [Review-mode search](patterns_review_mode_search_specs.md) — NEO-700 shared-token fixtures, status counter, filtered-empty copy, OR player search
+- [Aria-hidden visual duplicates](aria-hidden-visual-duplicates-match-by-text.md) — summary that repeats a sentence may be aria-hidden: exact getByText in the group, not term/definition roles

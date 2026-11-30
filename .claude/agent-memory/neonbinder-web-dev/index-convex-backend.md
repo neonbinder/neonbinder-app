@@ -57,3 +57,5 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Page budget ends the page; memos per page](reference_page_budget_ends_the_page_and_memos_are_per_page.md) — settle pattern: shared cache + fewer-than-two memo + read budget returning unvisited ids; mock a constant getter to test
 - [TTL row queue: missing vs queued, claim first](pattern_ttl_row_queue_missing_vs_queued_and_claim.md) — NEO-694: nameLookup `missing`, runNow claim stamp cleared by retry, one reap chain per leaf, keep last answer while args load
 - [Shared row must not cache a per-caller hold](reference_shared_row_must_not_cache_a_per_caller_hold.md) — held names get no row (null id); reader re-applies the rule from its own facts; bounded enqueue
+- [alsoSportIds pin bans any mention](reference_alsosportids_pin_bans_any_mention.md) — use additionalSportIds(ctx,id) outside players.ts/schema.ts; a comment mention fails the pin
+- [Gate a network read with a superset query](reference_gate_a_network_read_with_a_superset_query.md) — fetch only for ids an internalQuery lists; gate eligibility ⊇ loader's, share the loader's reader (NEO-701)

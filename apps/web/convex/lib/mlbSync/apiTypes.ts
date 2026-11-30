@@ -59,3 +59,6 @@ export type MlbPerson = {
   fullName?: string;
   birthDate?: string;
 };
+
+/** A person's career team ids from `/people?hydrate=rosterEntries`: every MLBAM team id on a roster entry, deduped, at most 128. */
+export type MlbCareerTeams = { id: number; teamIds: number[] };

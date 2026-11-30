@@ -6,12 +6,9 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import BaseStep from "./BaseStep";
 
-const hoisted = vi.hoisted(() => ({ startBaseFetch: vi.fn(async () => undefined) }));
+const hoisted = vi.hoisted(() => ({ askAgain: vi.fn() }));
 
 vi.mock("@/components/SetUp/footer-host", () => ({ StepFooter: () => null }));
-vi.mock("@/components/SetUp/setUpApi", () => ({
-  useFetchActions: () => ({ startBaseFetch: hoisted.startBaseFetch }),
-}));
 vi.mock("@/components/SetSelector/BaseMappingForm", () => ({
   default: ({ onClose }: { onClose: (reason: "mapped" | "dismissed") => void }) => (
     <div>
@@ -27,29 +24,31 @@ vi.mock("@/components/SetSelector/BaseMappingForm", () => ({
 
 const go = { next: vi.fn(), back: vi.fn(), to: vi.fn() };
 const setId = "set1" as Id<"selectorOptions">;
+const driver = { askAgain: hoisted.askAgain } as never;
 const facts = (baseMapped: boolean) => ({ base: { _id: "base1" }, baseMapped }) as never;
 
 beforeEach(() => {
   go.next.mockClear();
-  hoisted.startBaseFetch.mockClear();
+  hoisted.askAgain.mockClear();
 });
 
 describe("Base step Close", () => {
   it("stays when nothing is mapped", () => {
-    render(<BaseStep setId={setId} facts={facts(false)} go={go} />);
+    render(<BaseStep setId={setId} facts={facts(false)} go={go} driver={driver} />);
     fireEvent.click(screen.getByRole("button", { name: "Form close" }));
     expect(go.next).not.toHaveBeenCalled();
+    expect(hoisted.askAgain).not.toHaveBeenCalled();
   });
 
-  it("goes on once a Base is mapped, starting its fetch", () => {
-    render(<BaseStep setId={setId} facts={facts(false)} go={go} />);
+  it("goes on once a Base is mapped, asking the wizard's fetch driver for the Base's lines", () => {
+    render(<BaseStep setId={setId} facts={facts(false)} go={go} driver={driver} />);
     fireEvent.click(screen.getByRole("button", { name: "Form mapped" }));
-    expect(hoisted.startBaseFetch).toHaveBeenCalledWith("base1");
+    expect(hoisted.askAgain).toHaveBeenCalledTimes(1);
     expect(go.next).toHaveBeenCalledTimes(1);
   });
 
   it("goes on from a re-map that is closed, because the Base is already mapped", () => {
-    render(<BaseStep setId={setId} facts={facts(true)} go={go} />);
+    render(<BaseStep setId={setId} facts={facts(true)} go={go} driver={driver} />);
     fireEvent.click(screen.getByRole("button", { name: "Re-map Base" }));
     fireEvent.click(screen.getByRole("button", { name: "Form close" }));
     expect(go.next).toHaveBeenCalledTimes(1);
