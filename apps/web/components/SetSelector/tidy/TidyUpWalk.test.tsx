@@ -95,6 +95,9 @@ let playerLevel: "fix" | "plain" = "plain";
 // after the card is shown (a tile whose controls wait for the card's context).
 let playerControl: "button" | "combobox" | "gone" = "button";
 let playerControlLate = false;
+// A late control arrives when the test says so, never on a wall-clock timer:
+// under load a timer can fire before the assertions that precede the arrival.
+let arriveLate: (() => void) | null = null;
 const comboboxFocus = { quiet: null as boolean | null };
 // Off, the stub team tile answers without telling the walk: the focus repair for
 // a tile that has not been taught to (an unmounted button must not strand focus).
@@ -104,8 +107,10 @@ vi.mock("./tiles/PlayerTile", () => ({
     const [ready, setReady] = useState(!playerControlLate);
     useEffect(() => {
       if (ready) return;
-      const t = setTimeout(() => setReady(true), 60);
-      return () => clearTimeout(t);
+      arriveLate = () => setReady(true);
+      return () => {
+        arriveLate = null;
+      };
     }, [ready]);
     return (
       <section data-testid="tile-player" data-tidy-level={playerLevel}>
@@ -812,6 +817,7 @@ describe("focus", () => {
     // Something is pink, so Save & next is not the answer; the card header holds focus.
     expect(document.activeElement).not.toBe(button("Save & next (Enter)"));
     expect(document.activeElement?.textContent).toContain("#1");
+    act(() => arriveLate?.());
     await screen.findByRole("button", { name: "Player control" });
     await waitFor(() => expect(document.activeElement).toBe(playerControlButton()));
   });
@@ -823,6 +829,7 @@ describe("focus", () => {
     await screen.findByTestId("tile-team");
     await nextFrame();
     act(() => button("Back").focus());
+    act(() => arriveLate?.());
     await screen.findByRole("button", { name: "Player control" });
     await nextFrame();
     expect(document.activeElement).toBe(button("Back"));
