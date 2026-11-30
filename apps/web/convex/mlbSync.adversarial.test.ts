@@ -99,12 +99,17 @@ type Mock = {
   failTxns?: boolean;
   /** Answer every /seasons read with a season that names no start date. */
   seasonsWithoutStart?: boolean;
+  /** `/people?hydrate=rosterEntries`: club ids per person; a person not listed is left out of the answer. */
+  careers?: Record<number, number[]>;
+  /** Fail every career read. */
+  failCareers?: boolean;
 };
 
 function installMlb(mock: Mock = {}) {
   const calls: string[] = [];
   const txnUrls: URL[] = [];
   const personUrls: URL[] = [];
+  const careerUrls: URL[] = [];
   const rosterAsked = new Map<number, number>();
   let txnInFlight = 0;
   let txnMaxInFlight = 0;
@@ -154,10 +159,20 @@ function installMlb(mock: Mock = {}) {
         return json({ transactions: rows.map(txRow) });
       }
       if (path === "/people/changes") return json({ people: mock.people ?? [] });
+      if (path === "/people" && url.searchParams.get("hydrate") === "rosterEntries") {
+        careerUrls.push(url);
+        if (mock.failCareers) return new Response("nope", { status: 404 });
+        const ids = (url.searchParams.get("personIds") ?? "").split(",").map(Number);
+        return json({
+          people: ids
+            .filter((id) => mock.careers?.[id] !== undefined)
+            .map((id) => ({ id, rosterEntries: (mock.careers?.[id] ?? []).map((team) => ({ team: { id: team } })) })),
+        });
+      }
       return new Response("nope", { status: 404 });
     }),
   );
-  return { calls, txnUrls, personUrls, maxTxnInFlight: () => txnMaxInFlight };
+  return { calls, txnUrls, personUrls, careerUrls, maxTxnInFlight: () => txnMaxInFlight };
 }
 
 beforeEach(() => {
@@ -2078,5 +2093,156 @@ describe("a club whose years ended before the season is extended (G, R1b)", () =
     expect((await get(t, live))?.yearsActive).toEqual({ from: 2020 });
     expect((await state(t)).teams.lastRun?.detail?.counts.teamsExtended ?? 0).toBe(0);
     expect((await suggestions(t)).filter((r) => r.kind === "teamName").map((r) => r.targetId)).toEqual([live]);
+  });
+});
+
+describe("a name link is tested against the teams NB holds (NEO-701)", () => {
+  const identityRows = async (t: T) =>
+    (await suggestions(t)).filter((r) => r.kind === "playerIdentity");
+  const born = "1990-04-02";
+
+  test("Jose Alvarez: two same-year players that both fit MLB's career stay a nameTie, nothing linked or created", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const a = await seedPlayer(t, w.sportId, "Jose Alvarez", {
+      birthYear: 1990,
+      teamYears: [{ teamId: w.lanterns, fromYear: 2015, toYear: 2016 }],
+    });
+    const b = await seedPlayer(t, w.sportId, "Jose Alvarez", {
+      birthYear: 1990,
+      teamYears: [{ teamId: w.lanterns, fromYear: 2019, toYear: 2020 }],
+    });
+    const mlb = installMlb({
+      rosters: { 900511: roster({ id: 900840, name: "Jose Alvarez", born }) },
+      careers: { 900840: [900501] },
+    });
+    await night(t);
+    const rows = await identityRows(t);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ reason: "nameTie", mlbamId: 900840 });
+    expect([a, b]).toContain((rows[0] as { targetId: Id<"players"> }).targetId);
+    expect(await playerBy(t, 900840)).toBeUndefined();
+    expect((await players(t)).filter((p) => p.name === "Jose Alvarez")).toHaveLength(2);
+    expect(mlb.careerUrls.length).toBeGreaterThan(0);
+  });
+
+  test("two same-year players are settled by the one whose teams fit", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const mine = await seedPlayer(t, w.sportId, "Jose Alvarez", {
+      birthYear: 1990,
+      teamYears: [{ teamId: w.lanterns }],
+    });
+    await seedPlayer(t, w.sportId, "Jose Alvarez", {
+      birthYear: 1990,
+      teamYears: [{ teamId: w.owls }],
+    });
+    installMlb({
+      rosters: { 900511: roster({ id: 900840, name: "Jose Alvarez", born }) },
+      careers: { 900840: [900501] },
+    });
+    await night(t);
+    expect((await playerBy(t, 900840))?._id).toBe(mine);
+    expect(await identityRows(t)).toEqual([]);
+    expect((await players(t)).filter((p) => p.name === "Jose Alvarez")).toHaveLength(2);
+  });
+
+  test("no candidate has a stint in MLB's world: no career is read, and he links as before", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const school = await seedTeam(t, w.sportId, { name: "Wolverines", leagueId: undefined });
+    const mine = await seedPlayer(t, w.sportId, "Jose Alvarez", {
+      birthYear: 1990,
+      teamYears: [{ teamId: school }],
+    });
+    const mlb = installMlb({
+      rosters: { 900511: roster({ id: 900840, name: "Jose Alvarez", born }) },
+    });
+    await night(t);
+    expect(mlb.careerUrls).toEqual([]);
+    expect(mlb.calls.filter((c) => c === "/people")).toEqual([]);
+    expect((await playerBy(t, 900840))?._id).toBe(mine);
+  });
+
+  test("a failed career read: no write, no question, the failure is recorded, the rest of the roster lands", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const other = await seedPlayer(t, w.sportId, "Jose Alvarez", {
+      birthYear: 1990,
+      teamYears: [{ teamId: w.lanterns }],
+    });
+    const mlb = installMlb({
+      rosters: {
+        900511: roster(
+          { id: 900840, name: "Jose Alvarez", born },
+          { id: 900841, name: "Newcomer Fieldstone", born: "1999-01-01" },
+        ),
+      },
+      failCareers: true,
+    });
+    await night(t);
+    expect(mlb.careerUrls.length).toBeGreaterThan(0);
+    expect(await playerBy(t, 900840)).toBeUndefined();
+    expect((await get(t, other))?.externalIds).toBeUndefined();
+    expect(await identityRows(t)).toEqual([]);
+    expect((await players(t)).filter((p) => p.name === "Jose Alvarez")).toHaveLength(1);
+    expect(await playerBy(t, 900841)).toBeDefined();
+    const s = await state(t);
+    expect(s.rosters.lastRun?.outcome).not.toBe("ok");
+    expect(s.rosters.lastRun?.counts.failedFetches).toBeGreaterThan(0);
+    expect((s.rosters.lastRun?.detail?.failures ?? []).length).toBeGreaterThan(0);
+  });
+});
+
+describe("the career-read gate (NEO-701)", () => {
+  test("lists a person only when an adoptable same-name candidate has a stint in MLB's world", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    const school = await seedTeam(t, w.sportId, { name: "Wolverines" });
+    const gate = (rows: Array<{ personId: number; fullName: string; birthDate?: string }>) =>
+      t.query(internal.mlbSyncWrites.careerReadsNeeded, { rows });
+
+    // 1: an adoptable candidate with a major-league stint.
+    await seedPlayer(t, w.sportId, "Ada Gated", { birthYear: 1990, teamYears: [{ teamId: w.lanterns }] });
+    // 2: only a college stint, so nothing to test.
+    await seedPlayer(t, w.sportId, "Bo Gated", { birthYear: 1990, teamYears: [{ teamId: school }] });
+    // 3: the one candidate is linked to another MLB person.
+    await seedPlayer(t, w.sportId, "Cy Gated", { mlbamId: 33, teamYears: [{ teamId: w.lanterns }] });
+    // 4: the one candidate is born in another year.
+    await seedPlayer(t, w.sportId, "Di Gated", { birthYear: 1985, teamYears: [{ teamId: w.lanterns }] });
+    // 5: an undated candidate with an affiliate stint (a parent club counts).
+    await seedPlayer(t, w.sportId, "Ed Gated", { teamYears: [{ teamId: w.sparks }] });
+    // 6: NB already holds his MLB id.
+    await seedPlayer(t, w.sportId, "Flo Gated", { mlbamId: 6, birthYear: 1990, teamYears: [{ teamId: w.lanterns }] });
+
+    const born = "1990-01-01";
+    const out = await gate([
+      { personId: 1, fullName: "Ada Gated", birthDate: born },
+      { personId: 2, fullName: "Bo Gated", birthDate: born },
+      { personId: 3, fullName: "Cy Gated", birthDate: born },
+      { personId: 4, fullName: "Di Gated", birthDate: born },
+      { personId: 5, fullName: "Ed Gated", birthDate: born },
+      { personId: 6, fullName: "Flo Gated", birthDate: born },
+      { personId: 7, fullName: "Nobody Atall", birthDate: born },
+    ]);
+    expect(out.sort((a, b) => a - b)).toEqual([1, 5]);
+  });
+
+  test("a person with an open identity question is not listed", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await seedPlayer(t, w.sportId, "Gil Asked", { teamYears: [{ teamId: w.lanterns }] });
+    await seedPlayer(t, w.sportId, "Gil Asked", { teamYears: [{ teamId: w.lanterns }] });
+    installMlb({
+      rosters: { 900511: roster({ id: 900850, name: "Gil Asked" }) },
+      careers: { 900850: [900501] },
+    });
+    await night(t);
+    expect(await playerBy(t, 900850)).toBeUndefined();
+    expect((await suggestions(t)).filter((r) => r.kind === "playerIdentity")).toHaveLength(1);
+    const out = await t.query(internal.mlbSyncWrites.careerReadsNeeded, {
+      rows: [{ personId: 900850, fullName: "Gil Asked" }],
+    });
+    expect(out).toEqual([]);
   });
 });

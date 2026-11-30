@@ -56,3 +56,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [players.ts must not reach bulkLoad through an import](reference_players_must_not_reach_bulkload_through_an_import.md) — a cycle makes bulkLoad's module-level read of a players export undefined; read inside a function
 - [Page budget ends the page; memos per page](reference_page_budget_ends_the_page_and_memos_are_per_page.md) — settle pattern: shared cache + fewer-than-two memo + read budget returning unvisited ids; mock a constant getter to test
 - [alsoSportIds pin bans any mention](reference_alsosportids_pin_bans_any_mention.md) — use additionalSportIds(ctx,id) outside players.ts/schema.ts; a comment mention fails the pin
+- [Gate a network read with a superset query](reference_gate_a_network_read_with_a_superset_query.md) — fetch only for ids an internalQuery lists; gate eligibility ⊇ loader's, share the loader's reader (NEO-701)

@@ -41,6 +41,7 @@ import { internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import { internalAction, type ActionCtx } from "./_generated/server";
 import {
+  getCareerTeams,
   getPeopleChanges,
   getRoster,
   getSeason,
@@ -697,12 +698,53 @@ async function rostersStep(
         });
       }
 
-      const rows = usable
+      // NEO-701: the clubs MLB lists for each person, read only for the people
+      // whose NB candidates hold a stint in MLB's world (the gate); everyone
+      // else's rule needs just the roster he was read from.
+      const readable = usable.filter((p) => !unreadable.has(p.personId));
+      const careers = new Map<number, number[]>();
+      if (readable.length > 0) {
+        const needed: number[] = [];
+        for (const part of chunk(
+          readable.map((p) => ({
+            personId: p.personId,
+            fullName: p.fullName,
+            ...(p.birthDate ? { birthDate: p.birthDate } : {}),
+          })),
+          ROSTER_ROWS_PER_CALL,
+        )) {
+          needed.push(
+            ...(await ctx.runQuery(internal.mlbSyncWrites.careerReadsNeeded, {
+              rows: part,
+            })),
+          );
+        }
+        if (needed.length > 0) {
+          const read = await getCareerTeams(needed);
+          tally("rosters", { fetched: 1 });
+          if (!read.ok) {
+            // Cannot tell whose career this is: leave them for tomorrow.
+            for (const personId of needed) unreadable.add(personId);
+            tally("rosters", { failedFetches: 1 });
+            carry.failures.push({ pass: "rosters", message: read.error });
+          } else {
+            for (const c of read.data) careers.set(c.id, c.teamIds);
+            // MLB left this person out: no career to test him against.
+            for (const personId of needed)
+              if (!careers.has(personId)) unreadable.add(personId);
+          }
+        }
+      }
+
+      const rows = readable
         .filter((p) => !unreadable.has(p.personId))
         .map((p) => ({
           personId: p.personId,
           fullName: p.fullName,
           ...(p.birthDate ? { birthDate: p.birthDate } : {}),
+          mlbTeamIds: [
+            ...new Set([...(careers.get(p.personId) ?? []), team.mlbamId]),
+          ],
           rehab: rehab.get(p.personId) === true,
         }));
       const releases =
