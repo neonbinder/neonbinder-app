@@ -144,6 +144,19 @@ const EDITABLE_ATTRIBUTES = [
 const CHIP_TEXT_OVERRIDE: Record<string, string> = { NUM: "#'d" };
 
 /**
+ * NEO-693 (Jason, 2026-11-29: "Show it on, read-only") — a chip a field already
+ * implies shows pressed and cannot be pressed: VAR while the card has a
+ * variation name or a "Variation of" link, #'d while it has a print run. The
+ * explanation is the chip's accessible description. Clearing the field turns
+ * the chip off; a chip that is itself stored on stays a normal toggle.
+ */
+const IMPLIED_CHIP_NOTE = {
+  variationName: "Set by the variation name",
+  variationOf: "Set by Variation of",
+  printRun: "Set by the print run",
+} as const;
+
+/**
  * NEO-217 — what a print run may be, said once, in the server's own words.
  *
  * `/0` is not a print run, `/2.5` is not a quantity, and a run past 1,000,000
@@ -749,6 +762,7 @@ export function CardDetailFields({
   const [attributesBusy, setAttributesBusy] = useState(false);
   const [attributesError, setAttributesError] = useState<string | null>(null);
   const attributesErrorId = `${uid}-attributes-error`;
+  const impliedChipNoteId = `${uid}-implied-chip-note`;
   const errorFieldMountedRef = useRef(false);
   const saveCardError = async (value: string, done: string) => {
     try {
@@ -1327,7 +1341,19 @@ export function CardDetailFields({
             }
           >
             {EDITABLE_ATTRIBUTES.map((token) => {
-              const active = hasAttribute(attributes, token);
+              const stored = hasAttribute(attributes, token);
+              // On because a field says so (and the chip itself is not stored).
+              const impliedNote = stored
+                ? undefined
+                : token === "VAR" && traits.variation.isVariation
+                  ? traits.variation.name !== undefined
+                    ? IMPLIED_CHIP_NOTE.variationName
+                    : IMPLIED_CHIP_NOTE.variationOf
+                  : token === "NUM" && card.printRun != null
+                    ? IMPLIED_CHIP_NOTE.printRun
+                    : undefined;
+              const implied = impliedNote !== undefined;
+              const active = stored || implied;
               const shown = attributeShownText(token);
               return (
                 <button
@@ -1335,6 +1361,10 @@ export function CardDetailFields({
                   type="button"
                   aria-label={`Toggle ${CHIP_TEXT_OVERRIDE[token] ?? shown}`}
                   aria-pressed={active}
+                  // A read-only chip stays focusable (aria-disabled, never
+                  // native `disabled`) so a keyboard user can reach its note.
+                  aria-describedby={implied ? `${impliedChipNoteId}-${token}` : undefined}
+                  title={impliedNote}
                   // a11y (audit fix, NEO-216/217): NOT native `disabled`.
                   // The busy flag is shared by the whole row (see
                   // `toggleAttribute`'s comment), so setting it disables
@@ -1348,15 +1378,27 @@ export function CardDetailFields({
                   // `toggleAttribute` already makes a second click while
                   // busy a no-op, so nothing depends on the native
                   // click-blocking behaviour `disabled` would have added.
-                  aria-disabled={attributesBusy || undefined}
-                  onClick={() => void toggleAttribute(token)}
-                  className={`text-xs px-2 py-0.5 rounded border transition-colors aria-disabled:cursor-progress aria-disabled:opacity-60 ${
-                    active
-                      ? "bg-neon-green text-on-neon-green border-neon-green-text font-semibold"
-                      : "bg-transparent text-ink-3 border-control hover:border-neon-green-text hover:text-neon-green-text"
+                  aria-disabled={attributesBusy || implied || undefined}
+                  onClick={() => {
+                    if (implied) return;
+                    void toggleAttribute(token);
+                  }}
+                  className={`text-xs px-2 py-0.5 rounded border transition-colors ${
+                    implied
+                      ? "bg-neon-green text-on-neon-green border-dashed border-neon-green-text font-semibold cursor-default"
+                      : `aria-disabled:cursor-progress aria-disabled:opacity-60 ${
+                          active
+                            ? "bg-neon-green text-on-neon-green border-neon-green-text font-semibold"
+                            : "bg-transparent text-ink-3 border-control hover:border-neon-green-text hover:text-neon-green-text"
+                        }`
                   }`}
                 >
                   {CHIP_TEXT_OVERRIDE[token] ?? shown}
+                  {implied && (
+                    <span id={`${impliedChipNoteId}-${token}`} className="sr-only">
+                      {impliedNote}
+                    </span>
+                  )}
                 </button>
               );
             })}

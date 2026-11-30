@@ -111,7 +111,7 @@ export function titleShowsLeftOut(inputs: ListingCardInputs, title: string): boo
   const variation = inputs.cardVariation?.trim();
   const overCapVariation =
     variation && variation.length > ASPECT_VALUE_MAX ? variation : undefined;
-  return leftOutOfTitle(inputs, title.trim()).some((entry) => entry !== overCapVariation);
+  return leftOutOfTitle(inputs, title.trim(), { codes: false }).some((entry) => entry !== overCapVariation);
 }
 
 export type SetNameRetitle =

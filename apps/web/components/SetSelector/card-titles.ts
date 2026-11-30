@@ -499,7 +499,7 @@ function isOwnEntry(entry: string, ownWords: ReadonlySet<string>): boolean {
  * note. Never from the generator's own assessment.
  */
 export function leftOutOfCardTitle(card: CardTitleAssessment, text: string): string[] {
-  return withoutVariation(leftOutOfTitle(card.inputs, text.trim()), card.overCapVariation);
+  return withoutVariation(leftOutOfTitle(card.inputs, text.trim(), { codes: false }), card.overCapVariation);
 }
 
 /**
@@ -651,7 +651,7 @@ export function titleGroupKey(
   ownWords: ReadonlySet<string>,
   overCapVariation?: string,
 ): string {
-  const baseline = withoutVariation(leftOutOfTitle(inputs, title), overCapVariation);
+  const baseline = withoutVariation(leftOutOfTitle(inputs, title, { codes: false }), overCapVariation);
   return `left:${baseline.filter((e) => !isOwnEntry(e, ownWords)).join("\u0000")}`;
 }
 

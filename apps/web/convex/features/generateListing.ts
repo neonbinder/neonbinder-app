@@ -13,8 +13,8 @@
  * ## The layout (NEO-535, approved by Jason 2026-11-13)
  *
  *   <description> [Insert/Parallel labels] <players> #<num> [Reprint]
- *     AUTO RELIC /<N> <variation> RC SP|SSP [Case Hit] <teams> Rookie <sport>
- *     [other chips: ERR UER EXCH FY ...]
+ *     AUTO [EXCH] RELIC /<N> <variation> RC SP|SSP [Case Hit] <teams> Rookie
+ *     <sport> [other chips: ERR UER FY ...]
  *
  * NEO-693: the traits come from the card's chips (`lib/cardAttributes`), and
  * a variation says "Variation: <name>" (or "Variation"), never "Base".
@@ -273,8 +273,11 @@ export type ListingTitleAssessment = {
   firstNameLost: boolean;
   /**
    * What the title leaves out that an operator should see ("Left out to
-   * fit"): `leftOutOfTitle(inputs, title)`. Repeats, labels, the sport and
-   * the second "Rookie" are never listed, nor a "#" dropped on its own.
+   * fit"): `leftOutOfTitle(inputs, title, { codes: false })`. Repeats, labels,
+   * the sport and the second "Rookie" are never listed, nor a "#" dropped on
+   * its own. NEO-693: the other chips cut at row 0 are not in this list (it
+   * drives the box text and the cut-short flag, which they never do); the line
+   * an operator reads lists them (`leftOutOfTitle` without `codes: false`).
    */
   dropped: string[];
   /**
@@ -847,6 +850,7 @@ type TailKind =
   | "rookie"
   | "sport"
   | "caseHit"
+  | "exch"
   | "other";
 
 /**
@@ -1051,6 +1055,11 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
   // NEO-693 (Jason, Q1) — Reprint follows the number and is never cut.
   if (inputs.isReprint) push("reprint", "Reprint");
   if (isAutographed(inputs)) push("auto", "AUTO");
+  // NEO-693 (Jason, 2026-11-29: "EXCH sticks with AUTO"): EXCH sits right
+  // after AUTO, or where AUTO would be on a card with no autograph, and is
+  // cut only with it.
+  const exchange = otherAttributesOf(inputs).find((t) => t.toUpperCase() === "EXCH");
+  if (exchange) push("exch", exchange);
   if (inputs.isRelic) push("relic", "RELIC");
   if (inputs.printRun) push("printRun", `/${inputs.printRun}`);
   if (variation.is && inputs.preNeo693 === true) {
@@ -1094,7 +1103,10 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
   const sport = inputs.sport?.trim();
   if (sport) pushUnlessSaid("sport", sport);
   // NEO-693 (Jason, Q2) — every other chip closes the title, as stored.
-  for (const token of otherAttributesOf(inputs)) push("other", token);
+  // EXCH is not one of them: it rides with AUTO (above).
+  for (const token of otherAttributesOf(inputs)) {
+    if (token !== exchange) push("other", token);
+  }
   return { state, repeats };
 }
 
@@ -1199,11 +1211,13 @@ type Cut = {
 /**
  * The cut list, in order (1 = first to go; NEO-609):
  *
- *   0  the other chips (ERR, UER, EXCH, FY ...), last first (NEO-693, quiet)
+ *   0  the other chips (ERR, UER, FY ...), last first (NEO-693, quiet); EXCH is
+ *      not one of them: it rides with AUTO
  *   1  Base: a Base level's word, or a type named Base (a variation card is
  *      built without it)
  *   1½ "Variation: X" -> "VAR: X", "Variation" -> "VAR" (NEO-693, quiet)
- *   2  AUTO, when the title says auto/autograph(s)/autographed (repeat)
+ *   2  AUTO, when the title says auto/autograph(s)/autographed (repeat); EXCH
+ *      goes with it
  *   3  RC, when the title says Rookie/Rookies/RC (repeat)
  *   4  RELIC, when the title says Relic/Relics (repeat)
  *   5  the top level's type name, then each level's below it ("Inserts",
@@ -1223,14 +1237,14 @@ type Cut = {
  *   12 whole teams, last first, the nickname-only ones included
  *   13 the card number (the "#" alone goes first at exactly 81; Q4)
  *   14 RELIC, when the title says Memorabilia
- *   15 AUTO, when the title says Signature(s)
+ *   15 AUTO, when the title says Signature(s) (EXCH with it)
  *   15½ Case Hit (NEO-693, just before SP)
  *   16 SP / SSP
  *   17 RELIC
  *   17½ "VAR: X" -> "VAR" (NEO-693)
  *   18 first names, last player first, one per step
  *   19 RC
- *   20 AUTO
+ *   20 AUTO (EXCH with it; EXCH on a card with no AUTO goes here too)
  *
  * Never cut: the year, the maker and set words, every level's own name, /N,
  * the surname, "Reprint" and "VAR". Still over 80 after the list: `fits` is
@@ -1307,10 +1321,25 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
       step(ROW.variationToVar, "var", "varOnly");
     }
   }
-  for (const t of tokens("auto")) {
-    if (repeats.auto) toggle(ROW.autoRepeat, t, true);
-    else toggle(repeats.signature ? ROW.autoSignature : ROW.auto, t);
+  // NEO-693 (Jason, 2026-11-29): EXCH goes in the same step as AUTO, so a
+  // title never says AUTO without EXCH (and EXCH on a card with no AUTO goes
+  // at row 20, where AUTO would).
+  const exch = tokens("exch")[0];
+  const autos = tokens("auto");
+  for (const t of autos) {
+    const row = repeats.auto
+      ? ROW.autoRepeat
+      : repeats.signature
+        ? ROW.autoSignature
+        : ROW.auto;
+    add(
+      row,
+      () => { t.in = false; if (exch) exch.in = false; },
+      [() => { t.in = true; if (exch) exch.in = true; }],
+      repeats.auto,
+    );
   }
+  if (exch && autos.length === 0) toggle(ROW.auto, exch);
   for (const t of tokens("rc")) {
     if (repeats.rc) toggle(ROW.rcRepeat, t, true);
     else toggle(ROW.rc, t);
@@ -1533,7 +1562,12 @@ export function assessListingTitle(inputs: ListingCardInputs): ListingTitleAsses
   let chosen = builder;
   let boxUsed = false;
   const box = inputs.setShortName?.trim();
-  if (box && (!builder.fits || leftOutOfTitle(inputs, builder.title).length > 0)) {
+  // NEO-693: the other chips cut at row 0 are listed as left out but never take
+  // the box text (`codes: false`): they are the quiet cut.
+  if (
+    box &&
+    (!builder.fits || leftOutOfTitle(inputs, builder.title, { codes: false }).length > 0)
+  ) {
     chosen = cutToFit(inputs, boxDescriptionParts(box));
     boxUsed = true;
   }
@@ -1542,7 +1576,7 @@ export function assessListingTitle(inputs: ListingCardInputs): ListingTitleAsses
     title: chosen.title,
     fits: chosen.fits,
     firstNameLost,
-    dropped: leftOutOfTitle(inputs, chosen.title),
+    dropped: leftOutOfTitle(inputs, chosen.title, { codes: false }),
     ...(boxUsed ? { shortNameUsed: true as const } : {}),
     tidyUp: chosen.tidyUp,
     coreFits: !chosen.tidyUp && !boxUsed,
@@ -1574,13 +1608,20 @@ export function generateListingTitle(inputs: ListingCardInputs): string {
  *   3. the card number, as `#<number>` (present with or without its "#");
  *   4. players, last first: the first name when the surname part is there,
  *      the whole name otherwise;
- *   5. SP/SSP, RC, RELIC, the variation, AUTO, then the print run `/N`.
+ *   5. SP/SSP, RC, RELIC, the variation, AUTO, then the print run `/N`;
+ *   6. the other chips (ERR, UER, EXCH, FY ...) the text does not carry
+ *      (NEO-693; left out of the list with `codes: false`, as a decision's
+ *      reading).
  *
  * Never listed: the "Insert" and "Parallel" labels, the sport, the second
  * "Rookie", and AUTO / RC / RELIC when the text already says them (a
  * repeat). Display only; nothing is stored from this.
  */
-export function leftOutOfTitle(inputs: ListingCardInputs, text: string): string[] {
+export function leftOutOfTitle(
+  inputs: ListingCardInputs,
+  text: string,
+  options: { codes?: boolean } = {},
+): string[] {
   const words = wordsOf(text);
   const present = new Set(words);
   const bare = new Set(bareWordsOf(text));
@@ -1662,6 +1703,15 @@ export function leftOutOfTitle(inputs: ListingCardInputs, text: string): string[
   }
   if (isAutographed(inputs) && !repeatOf(AUTO_WORDS)) add("AUTO");
   if (inputs.printRun && !present.has(`/${inputs.printRun}`)) add(`/${inputs.printRun}`);
+  // NEO-693 (Jason, 2026-11-29: "List them") — the other chips (ERR, UER, EXCH,
+  // FY ...) the text does not carry, in stored order. The line is for the
+  // operator to read: a decision (the box text, Tidy Up, the cut-short flag)
+  // reads the list with `codes: false`, because cutting a code is quiet.
+  if (options.codes !== false) {
+    for (const code of otherAttributesOf(inputs)) {
+      if (!bare.has(code.toLowerCase())) add(code);
+    }
+  }
   return out;
 }
 

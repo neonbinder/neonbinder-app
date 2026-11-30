@@ -196,7 +196,7 @@ export function assessParallelCopyTitle(
     const headed = (description: string) => [description, rest].filter(Boolean).join(" ");
     let title = headed(titleDescription(inputs));
     const box = inputs.setShortName?.trim();
-    if (box && (title.length > LISTING_TITLE_MAX || leftOutOfTitle(inputs, title).length > 0)) {
+    if (box && (title.length > LISTING_TITLE_MAX || leftOutOfTitle(inputs, title, { codes: false }).length > 0)) {
       title = headed(box);
     }
     if (title && title.length <= LISTING_TITLE_MAX) {
@@ -205,7 +205,7 @@ export function assessParallelCopyTitle(
         fits: true,
         // The operator's own words: whatever they left out was their call.
         firstNameLost: false,
-        dropped: leftOutOfTitle(inputs, title),
+        dropped: leftOutOfTitle(inputs, title, { codes: false }),
         tidyUp: false,
         coreFits: true,
         carried: true,

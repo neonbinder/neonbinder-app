@@ -4,9 +4,12 @@
  *
  *   - Q1: Reprint right after the number, never cut; Case Hit after SP, cut
  *     just before SP; a description line each.
- *   - Q2: every other chip (ERR, UER, EXCH, FY ...) closes the title, as
+ *   - Q2: every other chip (ERR, UER, FY ...) closes the title, as
  *     stored, and goes first (a quiet cut: row 0, before Base); each shows in
- *     the description as an attribute.
+ *     the description as an attribute. EXCH is the exception (Jason,
+ *     2026-11-29: "EXCH sticks with AUTO"): it sits right after AUTO and is
+ *     cut with it. The cut codes are listed as left out to fit, and still
+ *     send the card nowhere.
  *   - Q3: Prospect is a chip with a "Prospect Card." line, never in the title.
  *   - AU gives AUTO with or without a format.
  *   - The variation's cut rows (1.5, 11.5, 17.5) are in
@@ -28,6 +31,17 @@ const ichiro = { year: "2001", cardNumber: "7", playerNames: ["Ichiro"] };
 /** Pads the set name so the FULL (uncut) title is exactly `fullLength`. */
 function atFullLength(inputs: ListingCardInputs, fullLength: number): ListingCardInputs {
   const build = (pad: string) => ({ ...inputs, setName: pad });
+  const base = assessListingTitle(build("S")).title;
+  return build("S".padEnd(1 + fullLength - base.length, "x"));
+}
+
+/** As `atFullLength`, the set name keeping `words` (a word the title says). */
+function atFullLengthSaying(
+  words: string,
+  inputs: ListingCardInputs,
+  fullLength: number,
+): ListingCardInputs {
+  const build = (pad: string) => ({ ...inputs, setName: `${words} ${pad}` });
   const base = assessListingTitle(build("S")).title;
   return build("S".padEnd(1 + fullLength - base.length, "x"));
 }
@@ -138,7 +152,7 @@ describe("Prospect (Jason, Q3): a description line, never in the title", () => {
 describe("the other chips close the title and go first (Jason, Q2)", () => {
   const base = { ...ichiro, setName: "Chrome" };
 
-  test("as stored, after the sport, ERR UER EXCH FY and the rest", () => {
+  test("as stored, after the sport, ERR UER FY and the rest; EXCH rides with AUTO", () => {
     expect(
       assessListingTitle({
         ...base,
@@ -147,21 +161,22 @@ describe("the other chips close the title and go first (Jason, Q2)", () => {
         sport: "Baseball",
         otherAttributes: ["UER", "ERR", "EXCH", "FY", "IA"],
       }).title,
-    ).toBe("2001 Chrome Ichiro #7 RC Seattle Mariners Rookie Baseball UER ERR EXCH FY IA");
+    ).toBe("2001 Chrome Ichiro #7 EXCH RC Seattle Mariners Rookie Baseball UER ERR FY IA");
   });
 
-  test("row 0, quiet: last token first, one at a time, no Tidy Up, never left out", () => {
-    const inputs = { ...base, otherAttributes: ["UER", "EXCH", "FY"] };
+  test("row 0, quiet: last token first, one at a time, no Tidy Up, no box text", () => {
+    const inputs = { ...base, otherAttributes: ["UER", "ERR", "FY"] };
     const full = assessListingTitle(inputs).title;
-    expect(full).toBe("2001 Chrome Ichiro #7 UER EXCH FY");
+    expect(full).toBe("2001 Chrome Ichiro #7 UER ERR FY");
     const padded = (extra: number) => assessListingTitle(atFullLength(inputs, 80 + extra));
     const one = padded(" FY".length);
-    expect(one.title).toMatch(/Ichiro #7 UER EXCH$/);
-    const two = padded(" FY EXCH".length);
+    expect(one.title).toMatch(/Ichiro #7 UER ERR$/);
+    const two = padded(" FY ERR".length);
     expect(two.title).toMatch(/Ichiro #7 UER$/);
-    const three = padded(" FY EXCH UER".length);
+    const three = padded(" FY ERR UER".length);
     expect(three.title).toMatch(/Ichiro #7$/);
     for (const a of [one, two, three]) {
+      // The assessment's own list drives the box text and the cut-short flag.
       expect(a.dropped).toEqual([]);
       expect(a.tidyUp).toBe(false);
       expect(a.coreFits).toBe(true);
@@ -173,13 +188,13 @@ describe("the other chips close the title and go first (Jason, Q2)", () => {
       {
         ...ichiro,
         titleLevels: [{ name: "Base", base: true }],
-        otherAttributes: ["EXCH"],
+        otherAttributes: ["FY"],
       },
-      80 + " EXCH".length,
+      80 + " FY".length,
     );
     const a = assessListingTitle(inputs);
     expect(a.title).toContain("Base");
-    expect(a.title).not.toContain("EXCH");
+    expect(a.title).not.toContain("FY");
   });
 
   test("refilled last: a shorter chip comes back where a longer, more valuable token cannot", () => {
@@ -192,6 +207,165 @@ describe("the other chips close the title and go first (Jason, Q2)", () => {
     const a = assessListingTitle(inputs);
     expect(a.title.length).toBeLessThanOrEqual(LISTING_TITLE_MAX);
     expect(a.dropped).not.toContain("UER");
+  });
+});
+
+describe("EXCH sticks with AUTO (Jason, 2026-11-29)", () => {
+  const base = { ...ichiro, setName: "Chrome", isAutograph: true };
+
+  test("EXCH sits right after AUTO, ahead of RELIC, the run and RC; the other codes stay last", () => {
+    expect(
+      assessListingTitle({
+        ...base,
+        isRelic: true,
+        printRun: "10",
+        isRookie: true,
+        otherAttributes: ["UER", "EXCH", "FY"],
+      }).title,
+    ).toBe("2001 Chrome Ichiro #7 AUTO EXCH RELIC /10 RC Rookie UER FY");
+  });
+
+  test("a title never says AUTO without EXCH, at any length", () => {
+    const inputs = { ...base, otherAttributes: ["EXCH"] };
+    const seen = new Set<string>();
+    for (let length = 70; length <= 110; length++) {
+      const a = assessListingTitle(atFullLength(inputs, length));
+      const auto = /\bAUTO\b/.test(a.title);
+      const exch = /\bEXCH\b/.test(a.title);
+      expect(auto, `${length}: ${a.title}`).toBe(exch);
+      seen.add(`${auto}`);
+    }
+    // Both outcomes occurred: the pair fits, and the pair is gone.
+    expect([...seen].sort()).toEqual(["false", "true"]);
+  });
+
+  test("short, 90 and 95 characters", () => {
+    const inputs = { ...base, otherAttributes: ["EXCH"] };
+    const short = assessListingTitle(inputs);
+    expect(short.title).toBe("2001 Chrome Ichiro #7 AUTO EXCH");
+    expect(short.tidyUp).toBe(false);
+    // 90: the number goes first (row 13), then AUTO with EXCH (row 20).
+    const mid = assessListingTitle(atFullLength(inputs, 90));
+    expect(mid.title).not.toMatch(/AUTO|EXCH/);
+    expect(mid.tidyUp).toBe(true);
+    const long = assessListingTitle(atFullLength(inputs, 95));
+    expect(long.title).not.toMatch(/AUTO|EXCH/);
+  });
+
+  test("the other codes are cut first: at one over, UER goes and the pair stays", () => {
+    const inputs = { ...base, otherAttributes: ["EXCH", "UER"] };
+    const a = assessListingTitle(atFullLength(inputs, 80 + " UER".length));
+    expect(a.title).toMatch(/Ichiro #7 AUTO EXCH$/);
+    expect(a.tidyUp).toBe(false);
+  });
+
+  test("at exactly 81 the \"#\" goes before the pair does", () => {
+    const a = assessListingTitle(atFullLength({ ...base, otherAttributes: ["EXCH"] }, 81));
+    expect(a.title).toMatch(/Ichiro 7 AUTO EXCH$/);
+  });
+
+  test("a repeat AUTO (the title says autograph) is cut at row 2 and EXCH with it", () => {
+    const inputs = atFullLengthSaying(
+      "Autographs",
+      { ...ichiro, isAutograph: true, otherAttributes: ["EXCH"] },
+      85,
+    );
+    const a = assessListingTitle(inputs);
+    expect(a.title).not.toMatch(/\bAUTO\b|EXCH/);
+    expect(a.title).toContain("#7");
+    expect(a.tidyUp).toBe(false);
+  });
+
+  test("a title that says Signature cuts the pair at row 15, before RC (row 19)", () => {
+    const inputs = atFullLengthSaying(
+      "Signature",
+      { ...ichiro, isAutograph: true, isRookie: true, otherAttributes: ["EXCH"] },
+      100,
+    );
+    const a = assessListingTitle(inputs);
+    expect(a.title).not.toMatch(/\bAUTO\b|EXCH/);
+    expect(a.title).toMatch(/\bRC\b/);
+  });
+
+  test("EXCH alone sits where AUTO would be and is cut at row 20, after RC", () => {
+    const solo = { ...ichiro, setName: "Chrome", isRookie: true, otherAttributes: ["EXCH"] };
+    expect(assessListingTitle(solo).title).toBe("2001 Chrome Ichiro #7 EXCH RC Rookie");
+    const a = assessListingTitle(atFullLength(solo, 92));
+    expect(a.title).toMatch(/EXCH$/);
+    expect(a.title).not.toMatch(/\bRC\b/);
+    expect(a.tidyUp).toBe(true);
+    const b = assessListingTitle(atFullLength(solo, 97));
+    expect(b.title).not.toContain("EXCH");
+    expect(b.tidyUp).toBe(true);
+  });
+
+  test("the description and eBay are as before: its own line", () => {
+    const text = generateListingDescription({ ...base, otherAttributes: ["EXCH"] });
+    expect(text.split("\n")).toContain("Exchange card (EXCH).");
+  });
+});
+
+describe("Left out to fit lists what was cut quietly (Jason, 2026-11-29: \"List them\")", () => {
+  const withBox = {
+    ...ichiro,
+    setName: "Chrome",
+    setShortName: "Chr",
+    otherAttributes: ["UER", "FY"],
+  };
+
+  test("a row-0 code the title lost is listed, in stored order", () => {
+    const inputs = atFullLength(withBox, 80 + " FY UER".length);
+    const a = assessListingTitle(inputs);
+    expect(a.title).not.toMatch(/UER|FY/);
+    expect(leftOutOfTitle(inputs, a.title)).toEqual(["UER", "FY"]);
+    const one = assessListingTitle(atFullLength(withBox, 80 + " FY".length));
+    expect(leftOutOfTitle(atFullLength(withBox, 80 + " FY".length), one.title)).toEqual(["FY"]);
+  });
+
+  test("a code the text carries is not listed (case and edge punctuation folded)", () => {
+    expect(leftOutOfTitle(withBox, "2001 Chrome Ichiro #7 UER, fy")).toEqual([]);
+  });
+
+  test("it does not send the card to Tidy Up, flag it, or take the box text", () => {
+    const inputs = atFullLength(withBox, 80 + " FY UER".length);
+    const a = assessListingTitle(inputs);
+    expect(a.tidyUp).toBe(false);
+    expect(a.coreFits).toBe(true);
+    expect(a.shortNameUsed).toBeUndefined();
+    // The assessment's own list (it drives the cut-short flag) is untouched.
+    expect(a.dropped).toEqual([]);
+    expect(leftOutOfTitle(inputs, a.title, { codes: false })).toEqual([]);
+  });
+
+  test("a real cut still takes the box text, and the codes ride on the line", () => {
+    const inputs = atFullLength({ ...withBox, teamNames: ["Seattle Mariners"] }, 120);
+    const a = assessListingTitle(inputs);
+    expect(a.shortNameUsed).toBe(true);
+  });
+
+  test("the variation's name, lost at row 11.5, is listed (and the card goes to Tidy Up)", () => {
+    const inputs = atFullLength({ ...ichiro, setName: "Chrome", cardVariation: "Sliding", isVariation: true }, 89);
+    const a = assessListingTitle(inputs);
+    expect(a.title).toMatch(/Ichiro #7 Variation$/);
+    expect(a.tidyUp).toBe(true);
+    expect(leftOutOfTitle(inputs, a.title)).toEqual(["Sliding"]);
+  });
+
+  test("the name lost at row 17.5 (\"VAR\" left) is listed", () => {
+    const inputs = atFullLength({ ...ichiro, setName: "Chrome", cardVariation: "Sliding", isVariation: true }, 100);
+    const a = assessListingTitle(inputs);
+    expect(a.title).toMatch(/VAR$/);
+    expect(leftOutOfTitle(inputs, a.title)).toContain("Sliding");
+  });
+
+  test("a code cut with AUTO (EXCH, row 2) is listed too; AUTO itself is a repeat and is not", () => {
+    const inputs = atFullLengthSaying(
+      "Autographs",
+      { ...ichiro, isAutograph: true, otherAttributes: ["EXCH"] },
+      85,
+    );
+    const a = assessListingTitle(inputs);
+    expect(leftOutOfTitle(inputs, a.title)).toEqual(["EXCH"]);
   });
 });
 

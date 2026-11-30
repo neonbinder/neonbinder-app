@@ -998,6 +998,117 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
   });
 
   // -------------------------------------------------------------------------
+  // A chip a field implies shows on, read-only (NEO-693, Jason 2026-11-29)
+  // -------------------------------------------------------------------------
+
+  const chipNote = (chip: HTMLElement) =>
+    (chip.getAttribute("aria-describedby") ?? "")
+      .split(/\s+/)
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ")
+      .trim();
+
+  it("VAR shows pressed and read-only while the card has a variation name, and says why", async () => {
+    renderPanel({ card: makeCard({ attributes: [], cardVariation: "Sliding" }) });
+
+    const chip = screen.getByRole("button", { name: "Toggle VAR" });
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    expect(chip.getAttribute("aria-disabled")).toBe("true");
+    expect(chipNote(chip)).toBe("Set by the variation name");
+
+    await act(async () => {
+      fireEvent.click(chip);
+    });
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+  });
+
+  it("VAR shows pressed and read-only while the card is a variation of another", () => {
+    renderPanel({
+      card: makeCard({
+        attributes: [],
+        variationOfCardId: "card-2" as unknown as Id<"cardChecklist">,
+      }),
+    });
+
+    const chip = screen.getByRole("button", { name: "Toggle VAR" });
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    expect(chip.getAttribute("aria-disabled")).toBe("true");
+    expect(chipNote(chip)).toBe("Set by Variation of");
+  });
+
+  it("#'d shows pressed and read-only while there is a print run, and cannot be pressed", async () => {
+    renderPanel({ card: makeCard({ attributes: [], printRun: 99 }) });
+
+    const chip = screen.getByRole("button", { name: "Toggle #'d" });
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    expect(chip.getAttribute("aria-disabled")).toBe("true");
+    expect(chipNote(chip)).toBe("Set by the print run");
+
+    await act(async () => {
+      fireEvent.click(chip);
+    });
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+  });
+
+  it("with no name, link or print run the chips are off and press normally", async () => {
+    renderPanel({ card: makeCard({ attributes: [] }) });
+
+    for (const name of ["Toggle VAR", "Toggle #'d"]) {
+      const chip = screen.getByRole("button", { name });
+      expect(chip.getAttribute("aria-pressed")).toBe("false");
+      expect(chip.getAttribute("aria-disabled")).toBeNull();
+      expect(chip.getAttribute("aria-describedby")).toBeNull();
+    }
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Toggle VAR" }));
+    });
+    await waitFor(() => expect(mockUpdateCard).toHaveBeenCalledTimes(1));
+    expect(mockUpdateCard).toHaveBeenCalledWith({ id: CARD_ID, attributes: ["VAR"] });
+  });
+
+  it("a stored VAR or NUM chip stays a normal toggle beside the field that implies it", async () => {
+    renderPanel({
+      card: makeCard({ attributes: ["VAR", "NUM"], cardVariation: "Sliding", printRun: 99 }),
+    });
+
+    const chip = screen.getByRole("button", { name: "Toggle VAR" });
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    expect(chip.getAttribute("aria-disabled")).toBeNull();
+    expect(chip.getAttribute("aria-describedby")).toBeNull();
+    await act(async () => {
+      fireEvent.click(chip);
+    });
+    await waitFor(() => expect(mockUpdateCard).toHaveBeenCalledTimes(1));
+    expect(mockUpdateCard).toHaveBeenCalledWith({ id: CARD_ID, attributes: ["NUM"] });
+  });
+
+  it("clearing the field turns the implied chip off", () => {
+    const panel = (card: ReturnType<typeof makeCard>) => (
+      <CardDetailPanel
+        card={card}
+        ancestorSport="Baseball"
+        onClose={vi.fn()}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        hasPrev={false}
+        hasNext={false}
+      />
+    );
+    const { rerender } = render(
+      panel(makeCard({ attributes: [], cardVariation: "Sliding", printRun: 99 })),
+    );
+    const pressed = (name: string) =>
+      screen.getByRole("button", { name }).getAttribute("aria-pressed");
+    expect(pressed("Toggle VAR")).toBe("true");
+    expect(pressed("Toggle #'d")).toBe("true");
+
+    rerender(panel(makeCard({ attributes: [], cardVariation: "", printRun: undefined })));
+    expect(pressed("Toggle VAR")).toBe("false");
+    expect(pressed("Toggle #'d")).toBe("false");
+    expect(screen.getByRole("button", { name: "Toggle VAR" }).getAttribute("aria-disabled")).toBeNull();
+  });
+
+  // -------------------------------------------------------------------------
   // The autograph format follows the AU chip (NEO-693, D1)
   // -------------------------------------------------------------------------
 

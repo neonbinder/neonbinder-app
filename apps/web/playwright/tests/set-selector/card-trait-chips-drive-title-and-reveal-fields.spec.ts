@@ -146,6 +146,10 @@ test(
     await variationField.fill(variation);
     await variationField.press("Enter");
     await expect(saved("Saved Variation")).toBeVisible();
+    // The name implies the VAR chip: shown on, read-only, and it says why.
+    await expect(chip("VAR")).toHaveAttribute("aria-pressed", "true");
+    await expect(chip("VAR")).toHaveAttribute("aria-disabled", "true");
+    await expect(chip("VAR")).toHaveAccessibleDescription("Set by the variation name");
     await regenerateTitle();
     await expect(title).toHaveValue(new RegExp(`Variation: ${variation}`));
     await expect(title).not.toHaveValue(/\bBase\b/);
@@ -160,6 +164,8 @@ test(
     await expect(chip("SP")).toHaveAttribute("aria-pressed", "true");
     await expect(chip("AU")).toHaveAttribute("aria-pressed", "false");
     await expect(chip("ERR")).toHaveAttribute("aria-pressed", "false");
+    await expect(chip("VAR")).toHaveAttribute("aria-pressed", "true");
+    await expect(chip("VAR")).toHaveAccessibleDescription("Set by the variation name");
     await expect(title).toHaveValue(new RegExp(`Variation: ${variation}`));
     await expect(onCard).toHaveCount(0);
     await expect(cardError).toHaveCount(0);
