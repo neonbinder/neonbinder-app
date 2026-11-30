@@ -14,6 +14,9 @@ metadata:
   A count-only binding (`stintCount`) lets through a same-count swap. Note it, don't block on it,
   when the surface is admin-only. Also check that the preview's count filter matches the plan's,
   or the undo refuses forever.
+- The full fix binds the exact items (`stints: [{teamId, fromYear, toYear}]`), compared as a sorted
+  key multiset; the client arg only gates, the write still uses the server plan's indexes. Check
+  any preview-side filter (dropped label, undefined years) is impossible under the planner.
 - One-off repair `internalMutation`s (split, merge): look for the env-flag arm (strict `=== "true"`,
   apply only, dry run free), not just a confirm literal (the NEO-214 house pattern).
   `expect`-binding on current state makes replay a refusal.
