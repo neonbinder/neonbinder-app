@@ -18,6 +18,7 @@ import PublisherChecklistLinks from "./PublisherChecklistLinks";
 import { ConfirmDialog } from "../modules/confirm-dialog";
 import { Input } from "../primitives/Input";
 import { Textarea } from "../primitives/Textarea";
+import { useFileDrop } from "@/src/hooks/useFileDrop";
 import { inertBackground } from "@/lib/dom/inert-background";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import {
@@ -319,7 +320,15 @@ export default function PublishedChecklistPanel({
   );
 
   const ready = stored ?? null;
-  const fileHint = ".xlsx, .pdf, .csv, .tsv or .txt. One file covers the whole set.";
+  // No checklist yet: the whole panel takes a dropped file (NEO-707), by the
+  // same door as Upload checklist, so the same types, checks and messages.
+  // One file at a time, as the picker does: the first of several is read.
+  const { dragging, dropProps } = useFileDrop({
+    onFiles: (files) => void onFile(files[0], uploadInputRef.current),
+  });
+  const fileHint = ready
+    ? ".xlsx, .pdf, .csv, .tsv or .txt. One file covers the whole set."
+    : "Drop or upload .xlsx, .pdf, .csv, .tsv or .txt. One file covers the whole set.";
   // The picker reads the refusal out with its hint while one stands (A-N6).
   const pickDescribedBy = readError ? `${hintId} ${readErrorId}` : hintId;
 
@@ -327,7 +336,13 @@ export default function PublishedChecklistPanel({
     <section
       aria-labelledby={headingId}
       aria-busy={reading !== null || undefined}
-      className="space-y-2 rounded-md border border-rule p-3"
+      // A drag over the empty panel lights it the way the photo drop zone does:
+      // a dashed neon-purple frame and a wash, so the cue is shape as well as colour.
+      {...(ready ? {} : dropProps)}
+      className={[
+        "space-y-2 rounded-md border p-3 transition-colors",
+        !ready && dragging ? "border-dashed border-neon-purple bg-neon-purple/10" : "border-rule",
+      ].join(" ")}
     >
       <h4 id={headingId} className="text-sm font-semibold text-ink">
         Official checklist
