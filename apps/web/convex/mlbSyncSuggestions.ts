@@ -1339,10 +1339,15 @@ export const undoMlbLink = mutation({
     playerId: v.id("players"),
     /**
      * What the preview the operator confirmed showed: the birth date that goes
-     * (absent when none does) and how many stints go. A player who changed
-     * since is refused with no write.
+     * (absent when none does) and which stints go. A player who changed since
+     * is refused with no write.
      */
-    expect: v.object({ birthDate: v.optional(v.string()), stintCount: v.number() }),
+    expect: v.object({
+      birthDate: v.optional(v.string()),
+      stints: v.array(
+        v.object({ teamId: v.id("teams"), fromYear: v.number(), toYear: v.number() }),
+      ),
+    }),
   },
   returns: v.object({
     status: v.union(v.literal("undone"), v.literal("notLinked")),
@@ -1362,9 +1367,15 @@ export const undoMlbLink = mutation({
     });
 
     const plannedBirthDate = plan.clearBirthDate ? player.birthDate : undefined;
+    // The stints compare as a set: the same team and years, in any order.
+    const stintKey = (stint: { teamId: Id<"teams">; fromYear?: number; toYear?: number }) =>
+      `${stint.teamId}:${stint.fromYear}:${stint.toYear}`;
+    const plannedStints = plan.removedStints.map(stintKey).sort();
+    const expectedStints = args.expect.stints.map(stintKey).sort();
     if (
       plannedBirthDate !== args.expect.birthDate ||
-      plan.removeStintIndexes.length !== args.expect.stintCount
+      plannedStints.length !== expectedStints.length ||
+      plannedStints.some((key, index) => key !== expectedStints[index])
     ) {
       throw new ConvexError("The player changed since you opened this. Close and try again.");
     }

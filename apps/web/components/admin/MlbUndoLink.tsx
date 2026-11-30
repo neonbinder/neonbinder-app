@@ -73,7 +73,11 @@ export function MlbUndoLink({
         playerId,
         expect: {
           ...(preview.birthDate !== undefined ? { birthDate: preview.birthDate } : {}),
-          stintCount: preview.stints.length,
+          stints: preview.stints.map((stint) => ({
+            teamId: stint.team._id,
+            fromYear: stint.fromYear,
+            toYear: stint.toYear,
+          })),
         },
       });
       if (result.status === "notLinked") {
@@ -166,7 +170,8 @@ export function MlbUndoLink({
  * re-raised question. It takes focus when it mounts, because the Undo link
  * that had focus is gone. It points at that question, so it goes (`onSettled`)
  * once the question has been open and is open no more: answered, dismissed or
- * no longer holding.
+ * no longer holding. `onSettled` says whether the note still had focus, so
+ * the panel can park it on its heading instead of letting it drop to `<body>`.
  */
 export function MlbUndoneNote({
   playerId,
@@ -175,7 +180,7 @@ export function MlbUndoneNote({
 }: {
   playerId: Id<"players">;
   asked: boolean;
-  onSettled: () => void;
+  onSettled: (hadFocus: boolean) => void;
 }) {
   const ref = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -185,7 +190,9 @@ export function MlbUndoneNote({
   const seenOpen = useRef(false);
   useEffect(() => {
     if (identityOpen === true) seenOpen.current = true;
-    else if (identityOpen === false && seenOpen.current) onSettled();
+    else if (identityOpen === false && seenOpen.current) {
+      onSettled(document.activeElement === ref.current);
+    }
   }, [identityOpen, onSettled]);
   return (
     <p

@@ -2002,7 +2002,12 @@ function PlayerDetail({
           key={undone.n}
           playerId={player._id}
           asked={undone.asked}
-          onSettled={() => setUndone(null)}
+          onSettled={(hadFocus) => {
+            // The note unmounts with focus on it: park it on the heading.
+            // Focus anywhere else (the question) stays where it is.
+            if (hadFocus) headingRef.current?.focus({ preventScroll: true });
+            setUndone(null);
+          }}
         />
       )}
 

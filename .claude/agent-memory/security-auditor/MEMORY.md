@@ -160,4 +160,4 @@
 - [Neo681 fetch cache + build queue](patterns_neo681_fetch_cache_and_build_queue.md) — take()-capped existence set in a re-walk loops forever; cache hit skips live() refusals
 - [Neo676 id-first link pass](patterns_neo676_id_first_link_pass.md) — id step before replay; dup ids; take before filter; narrowing; alias-only holder beats exact name
 - [Neo677 nightly external sync](patterns_neo677_nightly_external_sync.md) — plan-by-rollback; window growth; carry caps + scheduleNext; holder add-sport approve; seed id overwrite
-- [Neo701 undo link + split](patterns_neo701_undo_link_and_split.md) — preview/mutation re-plan unbound; repair internalMutation needs env arm
+- [Neo701 undo link + split](patterns_neo701_undo_link_and_split.md) — preview-bound expect arg (count binding misses swaps); repair internalMutation needs env arm

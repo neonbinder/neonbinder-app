@@ -306,7 +306,7 @@ describe("undoMlbLink and undoMlbLinkPreview (NEO-699)", () => {
       playerId: w.henryId,
       expect: {
         ...(preview?.birthDate !== undefined ? { birthDate: preview.birthDate } : {}),
-        stintCount: preview?.stints.length ?? 0,
+        stints: (preview?.stints ?? []).map((s) => ({ teamId: s.team._id, fromYear: s.fromYear, toYear: s.toYear })),
       },
     };
   }
@@ -327,6 +327,28 @@ describe("undoMlbLink and undoMlbLinkPreview (NEO-699)", () => {
     const w = await henry();
     const args = await undoArgs(w);
     await change(w);
+    const before = await playerOf(w.t, w.henryId);
+    await expect(
+      w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoMlbLink, args),
+    ).rejects.toThrow(/The player changed since you opened this/);
+    expect(await playerOf(w.t, w.henryId)).toEqual(before);
+    expect(await rowsOf(w.t)).toEqual([]);
+  });
+
+  test("refuses with no write when the same number of stints go but one is a different stint", async () => {
+    const w = await henry();
+    const args = await undoArgs(w);
+    // Omaha's one-season stint leaves and a second MLB club's takes its place:
+    // still one stint to remove, but not the one the operator was shown.
+    await w.t.run(async (ctx) =>
+      ctx.db.patch(w.henryId, {
+        teamYears: [
+          { teamId: w.oldClub, fromYear: 1939, toYear: 1939 },
+          { teamId: w.second, fromYear: S, toYear: S },
+          { teamId: w.indie, fromYear: S, toYear: S },
+        ],
+      }),
+    );
     const before = await playerOf(w.t, w.henryId);
     await expect(
       w.t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.undoMlbLink, args),

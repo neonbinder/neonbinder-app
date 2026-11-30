@@ -73,4 +73,27 @@ describe("MlbUndoneNote", () => {
     rerender(<MlbUndoneNote playerId={PLAYER} asked onSettled={onSettled} />);
     expect(onSettled).not.toHaveBeenCalled();
   });
+
+  it("tells the panel the note had focus, so focus is not lost when it goes", () => {
+    rowsForTarget = [identityRow];
+    const onSettled = vi.fn();
+    const { rerender } = note(onSettled);
+    expect(document.activeElement).toBe(screen.getByRole("status"));
+    rowsForTarget = [];
+    rerender(<MlbUndoneNote playerId={PLAYER} asked onSettled={onSettled} />);
+    expect(onSettled).toHaveBeenCalledWith(true);
+  });
+
+  it("tells the panel the note did not have focus when focus is elsewhere", () => {
+    rowsForTarget = [identityRow];
+    const onSettled = vi.fn();
+    const { rerender } = note(onSettled);
+    const elsewhere = document.createElement("button");
+    document.body.appendChild(elsewhere);
+    elsewhere.focus();
+    rowsForTarget = [];
+    rerender(<MlbUndoneNote playerId={PLAYER} asked onSettled={onSettled} />);
+    expect(onSettled).toHaveBeenCalledWith(false);
+    elsewhere.remove();
+  });
 });

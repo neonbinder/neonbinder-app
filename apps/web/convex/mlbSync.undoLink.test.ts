@@ -183,7 +183,7 @@ const undo = async (t: T, playerId: Id<"players">) => {
     playerId,
     expect: {
       ...(preview?.birthDate !== undefined ? { birthDate: preview.birthDate } : {}),
-      stintCount: preview?.stints.length ?? 0,
+      stints: (preview?.stints ?? []).map((s) => ({ teamId: s.team._id, fromYear: s.fromYear, toYear: s.toYear })),
     },
   });
 };
