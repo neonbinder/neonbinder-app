@@ -250,6 +250,25 @@ describe("BaseSetPicker — the wizard's re-map footer (NEO-708)", () => {
     expect(footerBtn("Confirm Base Set")).toBeTruthy();
   });
 
+  it("reads Next for a BSC candidate equal to the held BSC id, Re-map Base Set when it is not", () => {
+    const { unmount } = remap({
+      slOptions: [],
+      bscOptions: [{ value: "Topps Chrome", platformValue: "tc-bsc" }],
+      currentLinks: { bscId: "tc-bsc" },
+    });
+    fireEvent.click(screen.getByLabelText("BSC base candidate: Topps Chrome"));
+    expect(footerBtn("Next")).toBeTruthy();
+    unmount();
+
+    remap({
+      slOptions: [],
+      bscOptions: [{ value: "Topps Chrome", platformValue: "tc-bsc" }],
+      currentLinks: { bscId: "some-other-slug" },
+    });
+    fireEvent.click(screen.getByLabelText("BSC base candidate: Topps Chrome"));
+    expect(footerBtn("Re-map Base Set")).toBeTruthy();
+  });
+
   it("pressing Next hands the unchanged picks to the confirm", async () => {
     const { onConfirm } = remap();
     await act(async () => {
