@@ -198,3 +198,4 @@
 - [NEO-692 add state](patterns_neo692_team_tile_add_state_on_a_two_player_card.md) — 2-player card, teams < players: chips stay, on-chip name, hidden buttons
 - [Review-mode search](patterns_review_mode_search_specs.md) — NEO-700 shared-token fixtures, status counter, filtered-empty copy, OR player search
 - [Aria-hidden visual duplicates](aria-hidden-visual-duplicates-match-by-text.md) — summary that repeats a sentence may be aria-hidden: exact getByText in the group, not term/definition roles
+- [Map Base re-map needs ids](patterns_set_up_wizard_map_base_remap_needs_marketplace_ids.md) — NEO-708 hand-made Base stays first-map on revisit; "Next"/"Re-map" footer needs a real set
