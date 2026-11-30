@@ -74,9 +74,10 @@ const PLAYERS: Readonly<Record<string, string>> = {
 };
 const BOWMAN_DRAFT = { sport: "Baseball", year: "2025", manufacturer: "Bowman", set: "Bowman Draft" };
 
+// The drawer's format pills (NEO-693 collector fixes: "On card" / "Sticker").
 const PILL = {
-  onCard: /Value for Autographed: Auto \(On Card\)/,
-  sticker: /Value for Autographed: Auto \(Sticker\)/,
+  onCard: "Value for Autographed: On card",
+  sticker: "Value for Autographed: Sticker",
 };
 
 test(
@@ -251,9 +252,15 @@ test(
       await expect(drawer.getByRole("textbox", { name: "Value for Signed By" })).toHaveValue(PLAYERS[card]);
     };
     const expectFormat = async (drawer: Locator, format: "onCard" | "sticker") => {
+      // NEO-693: the format pills exist only while the card's AU chip is on, so the chip is read
+      // first: an AU card born from BSC's AU tag shows it pressed, then its format.
+      const au = drawer
+        .getByRole("group", { name: "Card attributes", exact: true })
+        .getByRole("button", { name: "Toggle AU", exact: true });
+      await expect(au, "the AU card's AU chip is pressed").toHaveAttribute("aria-pressed", "true");
       const [on, off] = format === "onCard" ? [PILL.onCard, PILL.sticker] : [PILL.sticker, PILL.onCard];
-      await expect(drawer.getByRole("button", { name: on })).toHaveAttribute("aria-pressed", "true");
-      await expect(drawer.getByRole("button", { name: off })).toHaveAttribute("aria-pressed", "false");
+      await expect(drawer.getByRole("button", { name: on, exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect(drawer.getByRole("button", { name: off, exact: true })).toHaveAttribute("aria-pressed", "false");
     };
 
     // (b) Apply to all reached a card the tile never showed: autographed ON CARD. The cascade is
@@ -301,9 +308,9 @@ test(
     await expect(page.getByText(/Cleared Autograph format/)).toBeVisible();
     await expect(formatShown).toHaveText("No value");
     drawer = await openCard(other);
-    await drawer.getByRole("button", { name: PILL.sticker }).click();
-    await expect(drawer.getByRole("button", { name: PILL.sticker })).toHaveAttribute("aria-pressed", "false");
-    await expect(drawer.getByRole("button", { name: PILL.onCard })).toHaveAttribute("aria-pressed", "false");
+    await drawer.getByRole("button", { name: PILL.sticker, exact: true }).click();
+    await expect(drawer.getByRole("button", { name: PILL.sticker, exact: true })).toHaveAttribute("aria-pressed", "false");
+    await expect(drawer.getByRole("button", { name: PILL.onCard, exact: true })).toHaveAttribute("aria-pressed", "false");
     await closeDrawer(drawer);
 
     const prompt = page.getByRole("group", { name: "1 autographed card — on card or sticker?", exact: true });

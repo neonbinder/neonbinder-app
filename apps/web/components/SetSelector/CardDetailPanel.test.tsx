@@ -29,8 +29,8 @@
  *
  * ## Still locked in from NEO-71-74
  *
- *   - The Autographed control renders as two toggle pills ("Auto (On Card)" /
- *     "Auto (Sticker)"), NOT a <select> or text input, and clicking a pill
+ *   - The Autographed control renders as two toggle pills ("On card" /
+ *     "Sticker"), NOT a <select> or text input, and clicking a pill
  *     calls `setCardFeature` — never `updateCard`.
  *   - The Players picker renders with the card's playerIds.
  *   - The Variation field's label reads "Variation" (not "Variation /
@@ -327,18 +327,18 @@ describe("CardDetailPanel", () => {
   // -------------------------------------------------------------------------
 
   it("renders the Autographed control as toggle pills, not a <select>", () => {
-    renderPanel({ card: makeCard({ features: { autographed: "On Card" } }) });
+    renderPanel({ card: makeCard({ attributes: ["AU"], features: { autographed: "On Card" } }) });
 
     // No <select> anymore — the base "Value for Autographed" aria-label is
     // no longer unique on its own (it's now a prefix shared by both pills:
-    // "Value for Autographed: Auto (On Card)" / "Value for Autographed: Auto (Sticker)").
+    // "Value for Autographed: On card" / "Value for Autographed: Sticker").
     expect(screen.queryByRole("combobox")).toBeNull();
 
     const onCardPill = screen.getByLabelText(
-      "Value for Autographed: Auto (On Card)",
+      "Value for Autographed: On card",
     );
     const stickerPill = screen.getByLabelText(
-      "Value for Autographed: Auto (Sticker)",
+      "Value for Autographed: Sticker",
     );
     expect(onCardPill.tagName).toBe("BUTTON");
     expect(stickerPill.tagName).toBe("BUTTON");
@@ -346,11 +346,11 @@ describe("CardDetailPanel", () => {
     expect(stickerPill.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("clicking the 'Auto (On Card)' pill calls setCardFeature (not updateCard) with the card id, key, and new value", async () => {
-    renderPanel({ card: makeCard({ features: { autographed: "None" } }) });
+  it("clicking the 'On card' pill calls setCardFeature (not updateCard) with the card id, key, and new value", async () => {
+    renderPanel({ card: makeCard({ attributes: ["AU"], features: { autographed: "None" } }) });
 
     const onCardPill = screen.getByLabelText(
-      "Value for Autographed: Auto (On Card)",
+      "Value for Autographed: On card",
     );
     await act(async () => {
       fireEvent.click(onCardPill);
@@ -366,11 +366,11 @@ describe("CardDetailPanel", () => {
     expect(mockUpdateCard).not.toHaveBeenCalled();
   });
 
-  it("clicking the 'Auto (Sticker)' pill calls setCardFeature with the stored value 'Sticker/Label' (the display label differs, the stored value doesn't)", async () => {
-    renderPanel({ card: makeCard({ features: { autographed: "None" } }) });
+  it("clicking the 'Sticker' pill calls setCardFeature with the stored value 'Sticker/Label' (the display label differs, the stored value doesn't)", async () => {
+    renderPanel({ card: makeCard({ attributes: ["AU"], features: { autographed: "None" } }) });
 
     const stickerPill = screen.getByLabelText(
-      "Value for Autographed: Auto (Sticker)",
+      "Value for Autographed: Sticker",
     );
     await act(async () => {
       fireEvent.click(stickerPill);
@@ -388,11 +388,11 @@ describe("CardDetailPanel", () => {
 
   it("changing Autographed leaves the drawer closable with no discard prompt", async () => {
     const { onClose } = renderPanel({
-      card: makeCard({ features: { autographed: "None" } }),
+      card: makeCard({ attributes: ["AU"], features: { autographed: "None" } }),
     });
 
     const onCardPill = screen.getByLabelText(
-      "Value for Autographed: Auto (On Card)",
+      "Value for Autographed: On card",
     );
     await act(async () => {
       fireEvent.click(onCardPill);
@@ -895,7 +895,7 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
   // Attribute chips (NEO-217 C)
   // -------------------------------------------------------------------------
 
-  it("toggling RC on writes attributes plus both derived booleans", async () => {
+  it("toggling RC on writes attributes only — the chips are the one record (NEO-693)", async () => {
     renderPanel({ card: makeCard({ attributes: [] }) });
 
     await act(async () => {
@@ -906,17 +906,12 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
     expect(mockUpdateCard).toHaveBeenCalledWith({
       id: CARD_ID,
       attributes: ["RC"],
-      isRookie: true,
-      isRelic: false,
     });
   });
 
-  it("toggling RC OFF sets isRookie back to false, even on a card already flagged rookie", async () => {
-    // The old `isRookie: attributes.includes("RC") || card.isRookie === true`
-    // made RC a one-way switch: unticking it left isRookie true and the
-    // generated title kept its "RC" token forever.
+  it("toggling RC OFF removes the chip and writes nothing else", async () => {
     renderPanel({
-      card: makeCard({ attributes: ["RC"], isRookie: true }),
+      card: makeCard({ attributes: ["RC"] }),
     });
 
     await act(async () => {
@@ -927,8 +922,6 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
     expect(mockUpdateCard).toHaveBeenCalledWith({
       id: CARD_ID,
       attributes: [],
-      isRookie: false,
-      isRelic: false,
     });
   });
 
@@ -943,9 +936,391 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
     expect(mockUpdateCard).toHaveBeenCalledWith({
       id: CARD_ID,
       attributes: ["unmatched-sl", "RELIC"],
-      isRookie: false,
-      isRelic: true,
     });
+  });
+
+  it("offers every trait chip, named by its shown text (NEO-693)", () => {
+    renderPanel({ card: makeCard({ attributes: [] }) });
+
+    for (const name of [
+      "Toggle RC",
+      "Toggle AU",
+      "Toggle RELIC",
+      "Toggle SP",
+      "Toggle SSP",
+      "Toggle #'d",
+      "Toggle Reprint",
+      "Toggle Case Hit",
+      "Toggle Prospect",
+      "Toggle VAR",
+      "Toggle ERR",
+      "Toggle UER",
+      "Toggle EXCH",
+    ]) {
+      expect(screen.getByLabelText(name)).toBeTruthy();
+    }
+  });
+
+  it("puts the chip row above the title, so a title that grows or wraps never moves it (NEO-693)", () => {
+    renderPanel({ card: makeCard({ attributes: [] }) });
+
+    const chips = screen.getByRole("group", { name: "Card attributes" });
+    const title = screen.getByLabelText("Card title");
+    // DOCUMENT_POSITION_FOLLOWING: the title comes after the chips.
+    expect(chips.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("toggling Case Hit on writes the CASEHIT token", async () => {
+    renderPanel({ card: makeCard({ attributes: ["unmatched-sl"] }) });
+
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Toggle Case Hit"));
+    });
+
+    await waitFor(() => expect(mockUpdateCard).toHaveBeenCalledTimes(1));
+    expect(mockUpdateCard).toHaveBeenCalledWith({
+      id: CARD_ID,
+      attributes: ["unmatched-sl", "CASEHIT"],
+    });
+  });
+
+  it("a stored chip in another case reads as on and toggles off", async () => {
+    renderPanel({ card: makeCard({ attributes: ["Reprint"] }) });
+
+    const chip = screen.getByLabelText("Toggle Reprint");
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    await act(async () => {
+      fireEvent.click(chip);
+    });
+
+    await waitFor(() => expect(mockUpdateCard).toHaveBeenCalledTimes(1));
+    expect(mockUpdateCard).toHaveBeenCalledWith({ id: CARD_ID, attributes: [] });
+  });
+
+  // -------------------------------------------------------------------------
+  // A chip a field implies shows on, read-only (NEO-693, Jason 2026-11-29)
+  // -------------------------------------------------------------------------
+
+  const chipNote = (chip: HTMLElement) =>
+    (chip.getAttribute("aria-describedby") ?? "")
+      .split(/\s+/)
+      .map((id) => document.getElementById(id)?.textContent ?? "")
+      .join(" ")
+      .trim();
+
+  it("VAR shows pressed and read-only while the card has a variation name, and says why", async () => {
+    renderPanel({ card: makeCard({ attributes: [], cardVariation: "Sliding" }) });
+
+    const chip = screen.getByRole("button", { name: "Toggle VAR" });
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    expect(chip.getAttribute("aria-disabled")).toBe("true");
+    expect(chipNote(chip)).toBe("Set by the variation name");
+
+    await act(async () => {
+      fireEvent.click(chip);
+    });
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+  });
+
+  it("VAR shows pressed and read-only while the card is a variation of another", () => {
+    renderPanel({
+      card: makeCard({
+        attributes: [],
+        variationOfCardId: "card-2" as unknown as Id<"cardChecklist">,
+      }),
+    });
+
+    const chip = screen.getByRole("button", { name: "Toggle VAR" });
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    expect(chip.getAttribute("aria-disabled")).toBe("true");
+    expect(chipNote(chip)).toBe("Set by Variation of");
+  });
+
+  it("#'d shows pressed and read-only while there is a print run, and cannot be pressed", async () => {
+    renderPanel({ card: makeCard({ attributes: [], printRun: 99 }) });
+
+    const chip = screen.getByRole("button", { name: "Toggle #'d" });
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    expect(chip.getAttribute("aria-disabled")).toBe("true");
+    expect(chipNote(chip)).toBe("Set by the print run");
+
+    await act(async () => {
+      fireEvent.click(chip);
+    });
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+  });
+
+  it("with no name, link or print run the chips are off and press normally", async () => {
+    renderPanel({ card: makeCard({ attributes: [] }) });
+
+    for (const name of ["Toggle VAR", "Toggle #'d"]) {
+      const chip = screen.getByRole("button", { name });
+      expect(chip.getAttribute("aria-pressed")).toBe("false");
+      expect(chip.getAttribute("aria-disabled")).toBeNull();
+      expect(chip.getAttribute("aria-describedby")).toBeNull();
+    }
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Toggle VAR" }));
+    });
+    await waitFor(() => expect(mockUpdateCard).toHaveBeenCalledTimes(1));
+    expect(mockUpdateCard).toHaveBeenCalledWith({ id: CARD_ID, attributes: ["VAR"] });
+  });
+
+  it("a stored VAR or NUM chip stays a normal toggle beside the field that implies it", async () => {
+    renderPanel({
+      card: makeCard({ attributes: ["VAR", "NUM"], cardVariation: "Sliding", printRun: 99 }),
+    });
+
+    const chip = screen.getByRole("button", { name: "Toggle VAR" });
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    expect(chip.getAttribute("aria-disabled")).toBeNull();
+    expect(chip.getAttribute("aria-describedby")).toBeNull();
+    await act(async () => {
+      fireEvent.click(chip);
+    });
+    await waitFor(() => expect(mockUpdateCard).toHaveBeenCalledTimes(1));
+    expect(mockUpdateCard).toHaveBeenCalledWith({ id: CARD_ID, attributes: ["NUM"] });
+  });
+
+  it("clearing the field turns the implied chip off", () => {
+    const panel = (card: ReturnType<typeof makeCard>) => (
+      <CardDetailPanel
+        card={card}
+        ancestorSport="Baseball"
+        onClose={vi.fn()}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        hasPrev={false}
+        hasNext={false}
+      />
+    );
+    const { rerender } = render(
+      panel(makeCard({ attributes: [], cardVariation: "Sliding", printRun: 99 })),
+    );
+    const pressed = (name: string) =>
+      screen.getByRole("button", { name }).getAttribute("aria-pressed");
+    expect(pressed("Toggle VAR")).toBe("true");
+    expect(pressed("Toggle #'d")).toBe("true");
+
+    rerender(panel(makeCard({ attributes: [], cardVariation: "", printRun: undefined })));
+    expect(pressed("Toggle VAR")).toBe("false");
+    expect(pressed("Toggle #'d")).toBe("false");
+    expect(screen.getByRole("button", { name: "Toggle VAR" }).getAttribute("aria-disabled")).toBeNull();
+  });
+
+  // -------------------------------------------------------------------------
+  // The autograph format follows the AU chip (NEO-693, D1)
+  // -------------------------------------------------------------------------
+
+  it("shows the Autographed format control only while AU is on", () => {
+    const { unmount } = renderPanel({ card: makeCard({ attributes: [] }) });
+    expect(
+      screen.queryByLabelText("Value for Autographed: On card"),
+    ).toBeNull();
+    expect(
+      screen.queryByLabelText("Value for Autographed: Sticker"),
+    ).toBeNull();
+    unmount();
+
+    renderPanel({ card: makeCard({ attributes: ["AU"] }) });
+    expect(
+      screen.getByLabelText("Value for Autographed: On card"),
+    ).toBeTruthy();
+    expect(
+      screen.getByLabelText("Value for Autographed: Sticker"),
+    ).toBeTruthy();
+  });
+
+  it("hides the format control for a stored format when the AU chip is off", () => {
+    renderPanel({
+      card: makeCard({ attributes: ["RC"], features: { autographed: "On Card" } }),
+    });
+    expect(
+      screen.queryByLabelText("Value for Autographed: On card"),
+    ).toBeNull();
+  });
+
+  it("the format control appears as soon as the AU chip arrives on the live row", () => {
+    const { rerender } = renderPanel({ card: makeCard({ attributes: [] }) });
+    expect(
+      screen.queryByLabelText("Value for Autographed: On card"),
+    ).toBeNull();
+
+    rerender(
+      <CardDetailPanel
+        card={makeCard({ attributes: ["AU"] })}
+        ancestorSport="Baseball"
+        onClose={vi.fn()}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        hasPrev={false}
+        hasNext={false}
+      />,
+    );
+    expect(
+      screen.getByLabelText("Value for Autographed: On card"),
+    ).toBeTruthy();
+  });
+
+  // -------------------------------------------------------------------------
+  // The Error field follows ERR / UER (NEO-693, D11)
+  // -------------------------------------------------------------------------
+
+  it("shows the Error field only while ERR or UER is on", () => {
+    const off = renderPanel({ card: makeCard({ attributes: ["RC"] }) });
+    expect(screen.queryByLabelText("Error on the card")).toBeNull();
+    off.unmount();
+
+    const err = renderPanel({ card: makeCard({ attributes: ["ERR"] }) });
+    expect(screen.getByLabelText("Error on the card")).toBeTruthy();
+    err.unmount();
+
+    renderPanel({ card: makeCard({ attributes: ["uer"] }) });
+    expect(screen.getByLabelText("Error on the card")).toBeTruthy();
+  });
+
+  it("never shows a stored error detail once the chip is off", () => {
+    renderPanel({
+      card: makeCard({ attributes: [], cardError: "Wrong birth year" }),
+    });
+    expect(screen.queryByLabelText("Error on the card")).toBeNull();
+    expect(screen.queryByDisplayValue("Wrong birth year")).toBeNull();
+  });
+
+  it("the Error field shows the stored detail and writes only cardError", async () => {
+    renderPanel({
+      card: makeCard({ attributes: ["UER"], cardError: "Wrong birth year" }),
+    });
+
+    const input = screen.getByLabelText("Error on the card") as HTMLInputElement;
+    expect(input.value).toBe("Wrong birth year");
+
+    await editAndCommit(input, "Reversed photo");
+
+    await waitFor(() => expect(mockUpdateCard).toHaveBeenCalledTimes(1));
+    expect(mockUpdateCard).toHaveBeenCalledWith({
+      id: CARD_ID,
+      cardError: "Reversed photo",
+    });
+  });
+
+  it("clearing the Error field sends an empty string", async () => {
+    renderPanel({
+      card: makeCard({ attributes: ["ERR"], cardError: "Wrong birth year" }),
+    });
+
+    await editAndCommit(screen.getByLabelText("Error on the card") as HTMLInputElement, "  ");
+
+    await waitFor(() => expect(mockUpdateCard).toHaveBeenCalledTimes(1));
+    expect(mockUpdateCard).toHaveBeenCalledWith({ id: CARD_ID, cardError: "" });
+  });
+
+  it("toggling ERR on reveals the Error field, and toggling it off hides it again", async () => {
+    // The live row drives the chip and the field: simulate the subscription
+    // by re-rendering with what the mutation would have written.
+    const { rerender } = renderPanel({ card: makeCard({ attributes: [] }) });
+    const panel = (attributes: string[]) => (
+      <CardDetailPanel
+        card={makeCard({ attributes })}
+        ancestorSport="Baseball"
+        onClose={vi.fn()}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        hasPrev={false}
+        hasNext={false}
+      />
+    );
+    expect(screen.queryByLabelText("Error on the card")).toBeNull();
+
+    rerender(panel(["ERR"]));
+    expect(screen.getByLabelText("Error on the card")).toBeTruthy();
+
+    rerender(panel([]));
+    expect(screen.queryByLabelText("Error on the card")).toBeNull();
+  });
+
+  it("says so when a chip toggle adds or removes a control, and only then", async () => {
+    const { unmount } = renderPanel({ card: makeCard({ attributes: [] }) });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Toggle ERR"));
+    });
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Saved Attributes. Card error field added",
+    );
+    unmount();
+
+    // UER going off while ERR is still on removes nothing.
+    const both = renderPanel({ card: makeCard({ attributes: ["ERR", "UER"] }) });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Toggle UER"));
+    });
+    expect((await screen.findByRole("status")).textContent).toBe("Saved Attributes");
+    both.unmount();
+
+    const err = renderPanel({ card: makeCard({ attributes: ["ERR"] }) });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Toggle ERR"));
+    });
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Saved Attributes. Card error field removed",
+    );
+    err.unmount();
+
+    const au = renderPanel({ card: makeCard({ attributes: [] }) });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Toggle AU"));
+    });
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Saved Attributes. Autograph format choices added",
+    );
+    au.unmount();
+
+    renderPanel({ card: makeCard({ attributes: ["AU"] }) });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Toggle AU"));
+    });
+    expect((await screen.findByRole("status")).textContent).toBe(
+      "Saved Attributes. Autograph format choices removed",
+    );
+  });
+
+  it("a refused Error save that settles after ERR went off is still shown", async () => {
+    let refuse: ((e: Error) => void) | undefined;
+    mockUpdateCard.mockImplementationOnce(
+      () => new Promise<void>((_resolve, reject) => (refuse = reject)),
+    );
+    const { rerender } = renderPanel({ card: makeCard({ attributes: ["ERR"] }) });
+
+    // Typed, then the click on the chip: the blur starts the save first.
+    const input = screen.getByLabelText("Error on the card") as HTMLInputElement;
+    await act(async () => {
+      focusField(input);
+      typeInto(input, "Reversed photo");
+      blurField(input);
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("Toggle ERR"));
+    });
+    rerender(
+      <CardDetailPanel
+        card={makeCard({ attributes: [] })}
+        ancestorSport="Baseball"
+        onClose={vi.fn()}
+        onPrev={vi.fn()}
+        onNext={vi.fn()}
+        hasPrev={false}
+        hasNext={false}
+      />,
+    );
+    expect(screen.queryByLabelText("Error on the card")).toBeNull();
+
+    await act(async () => {
+      refuse?.(new Error("That error note is too long"));
+    });
+    // `userFacingMessage` words a plain Error as the generic refusal.
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "Could not save that change",
+    );
   });
 
   it("busy-guards the chip row so a second toggle cannot interleave with the first", async () => {

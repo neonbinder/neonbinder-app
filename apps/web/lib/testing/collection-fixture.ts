@@ -164,7 +164,9 @@ export async function seedCollectionCatalog(t: T) {
         bscTeamName: "BSC Team",
         pendingTeamNames: ["Pending Team"],
         pendingPlayerNames: ["Pending Player"],
-        attributes: ["RC", "platform-attr"],
+        // NEO-693 — traits are chips, so only Gooden #1 (below) is a rookie;
+        // "platform-attr" is a raw marketplace token that must never leak.
+        attributes: ["platform-attr"],
         autographType: "On-Card",
         sortOrder,
         lastUpdated: NOW,
@@ -179,7 +181,10 @@ export async function seedCollectionCatalog(t: T) {
 
     const gooden1 = await card(
       baseId, "1", "2024 Topps Chrome #1 Doc Gooden Mets", goodenId, "Doc Gooden", [metsId], 0,
-      { isRookie: true, features: { autographed: "On Card", shortPrint: "SP" } },
+      {
+        attributes: ["RC", "AU", "SP", "platform-attr"],
+        features: { autographed: "On Card" },
+      },
     );
     const strawberry2 = await card(
       baseId, "2", "2024 Topps Chrome #2 Darryl Strawberry Mets RC", strawberryId,

@@ -97,8 +97,18 @@ const listingInputsValidator = v.object({
   parallelIsRole: v.optional(v.boolean()),
   isRookie: v.optional(v.boolean()),
   isRelic: v.optional(v.boolean()),
+  // NEO-693 — the card's chips as the title reads them: AU gives AUTO whether
+  // or not a format is known, plus Reprint, Case Hit, Prospect, a variation
+  // (VAR chip, name or link), every other chip, and an ERR / UER's detail.
+  isAutograph: v.optional(v.boolean()),
   autographed: v.optional(v.string()),
   shortPrint: v.optional(v.string()),
+  isReprint: v.optional(v.boolean()),
+  isCaseHit: v.optional(v.boolean()),
+  isProspect: v.optional(v.boolean()),
+  isVariation: v.optional(v.boolean()),
+  otherAttributes: v.optional(v.array(v.string())),
+  cardError: v.optional(v.string()),
   printRun: v.optional(v.number()),
   cardVariation: v.optional(v.string()),
   teamNames: v.array(v.string()),

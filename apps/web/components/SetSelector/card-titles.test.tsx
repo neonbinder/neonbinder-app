@@ -366,6 +366,33 @@ describe("NEO-535 — 'Left out to fit' is read from the text in each field", ()
   });
 });
 
+describe("NEO-693 — the codes a cut left out are listed (Jason, 2026-11-29: List them)", () => {
+  test("shownLeftOut carries them; leftOut and the grouping decisions do not", () => {
+    const { titleGroups } = buildTitleGroups(
+      [card("1", { attributes: ["UER"] }), card("2", { players: ["Doc Gooden"] })],
+      context(),
+    );
+    const [coded, plain] = rowsOf(titleGroups);
+    expect(coded.title).not.toContain("UER");
+    expect(coded.leftOut).not.toContain("UER");
+    expect(coded.shownLeftOut).toContain("UER");
+    expect(plain.shownLeftOut).not.toContain("UER");
+    // Same decision list, so a code never splits or forms a group.
+    expect(titleGroups.map((g) => g.cards.map((c) => c.cardNumber))).toEqual([["1", "2"]]);
+    expect(titleGroups[0].leftOut).toEqual([]);
+  });
+
+  test("a code every card in a group lost is on the shared line", () => {
+    const { titleGroups } = buildTitleGroups(
+      [card("1", { attributes: ["UER"] }), card("2", { players: ["Doc Gooden"], attributes: ["UER"] })],
+      context(),
+    );
+    expect(titleGroups[0].shownLeftOut).toEqual(["UER"]);
+    expect(titleGroups[0].leftOut).toEqual([]);
+    expect(rowsOf(titleGroups).map((c) => c.shownLeftOut)).toEqual([["Shohei"], ["Dwight"]]);
+  });
+});
+
 describe("NEO-535 — grouping", () => {
   test("cards whose titles left out the same things share one line; each card's own names sit on its row", () => {
     // NEO-609: a variation is never cut, so the shared thing is a RELIC
@@ -433,6 +460,33 @@ describe("titleDraftState", () => {
   });
 });
 
+describe("a card not yet saved is titled with the chips it will be born with (NEO-693)", () => {
+  // A long variation puts the card on the step; the step's answer then gives
+  // the title it shows (`listingTitleKept`), so the title is read off that.
+  const shownTitle = (extra: Partial<PreviewCardForTitles>): string =>
+    titleAnswersForCommit(
+      [card("5", { cardVariation: LONG_VARIATION, ...extra })],
+      SHORT,
+      undefined,
+      { answers: [{ cardVariation: "Throwback" }] },
+    )[0]?.listingTitleKept ?? "";
+
+  test("a checklist variation flag is titled Variation, never Base", () => {
+    const title = shownTitle({ isVariation: true });
+    expect(title).toContain("Variation: Throwback");
+    expect(title).not.toMatch(/\bBase\b/);
+  });
+
+  test("the AU chip puts AUTO in the preview title with no format", () => {
+    expect(shownTitle({ attributes: ["AU"] })).toContain("AUTO");
+    expect(shownTitle({})).not.toContain("AUTO");
+  });
+
+  test("a Prospect flag never changes the title", () => {
+    expect(shownTitle({ isProspect: true })).toBe(shownTitle({}));
+  });
+});
+
 describe("titleAnswersForCommit — never blocks, never invents", () => {
   test("an untouched title card sends 'kept'; a card not on the step sends nothing", () => {
     const out = titleAnswersForCommit([card("1"), card("2")], context(), undefined, {
@@ -471,10 +525,11 @@ describe("titleAnswersForCommit — never blocks, never invents", () => {
       {
         cardVariation: "Throwback",
         cardVariationAnswered: true,
-        // The card is on the step for its ORIGINAL variation (a variation is
-        // never cut, NEO-609, so that title ran over the cap), and the step
-        // showed the title the answer gives it: kept as shown.
-        listingTitleKept: "2026 Topps Chrome Shohei Ohtani #2 Throwback Baseball",
+        // The card is on the step for its ORIGINAL variation (too long to
+        // fit even after the variation cuts, NEO-693), and the step showed
+        // the title the answer gives it: kept as shown. A variation card
+        // says "Variation: <name>" and never the Base word.
+        listingTitleKept: "2026 Topps Chrome Shohei Ohtani #2 Variation: Throwback Baseball",
       },
     ]);
     expect(

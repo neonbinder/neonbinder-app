@@ -1,0 +1,288 @@
+import { describe, expect, test } from "vitest";
+import {
+  ATTRIBUTE_TOKENS,
+  CARD_TRAIT_FEATURE_KEYS,
+  ERROR_DETAIL_TOKENS,
+  attributeLongForm,
+  attributeShownText,
+  attributesFromNodeDefaults,
+  cardTraits,
+  hasAttribute,
+  withoutParallelOwnedTraitChips,
+} from "./cardAttributes";
+
+describe("token table", () => {
+  test("shown text and long forms", () => {
+    expect(ATTRIBUTE_TOKENS.map((t) => t.token)).toEqual([
+      "RC",
+      "AU",
+      "RELIC",
+      "SP",
+      "SSP",
+      "NUM",
+      "REPRINT",
+      "CASEHIT",
+      "PROSPECT",
+      "VAR",
+      "ERR",
+      "UER",
+      "EXCH",
+      "FY",
+    ]);
+    expect(attributeShownText("REPRINT")).toBe("Reprint");
+    expect(attributeShownText("casehit")).toBe("Case Hit");
+    expect(attributeShownText("PROSPECT")).toBe("Prospect");
+    expect(attributeShownText("IA")).toBe("IA");
+    expect(attributeLongForm("VAR")).toBe("Variation");
+    expect(attributeLongForm("err")).toBe("Error card");
+    expect(attributeLongForm("UER")).toBe("Uncorrected error");
+    expect(attributeLongForm("EXCH")).toBe("Exchange card");
+    expect(attributeLongForm("FY")).toBe("First Year");
+    expect(attributeLongForm("RC")).toBeUndefined();
+  });
+
+  test("constants", () => {
+    expect(ERROR_DETAIL_TOKENS).toEqual(["ERR", "UER"]);
+    expect(CARD_TRAIT_FEATURE_KEYS).toEqual([
+      "shortPrint",
+      "isRookie",
+      "isRelic",
+      "isReprint",
+      "isCaseHit",
+      "isProspect",
+    ]);
+  });
+});
+
+describe("hasAttribute", () => {
+  test("is case-insensitive and tolerates a missing list", () => {
+    expect(hasAttribute(["rc", "Au"], "RC")).toBe(true);
+    expect(hasAttribute(["rc", "Au"], "au")).toBe(true);
+    expect(hasAttribute(["RC"], "AU")).toBe(false);
+    expect(hasAttribute(undefined, "AU")).toBe(false);
+    expect(hasAttribute(null, "AU")).toBe(false);
+  });
+});
+
+describe("cardTraits", () => {
+  test("a bare card has no traits", () => {
+    expect(cardTraits({})).toEqual({
+      autograph: false,
+      rookie: false,
+      relic: false,
+      reprint: false,
+      caseHit: false,
+      prospect: false,
+      numbered: false,
+      variation: { isVariation: false },
+      other: [],
+    });
+  });
+
+  test("reads every trait from the chips", () => {
+    const t = cardTraits({
+      attributes: ["rc", "RELIC", "NUM", "Reprint", "CASEHIT", "PROSPECT", "AU", "SP"],
+    });
+    expect(t).toMatchObject({
+      autograph: true,
+      rookie: true,
+      relic: true,
+      shortPrint: "SP",
+      reprint: true,
+      caseHit: true,
+      prospect: true,
+      numbered: true,
+      other: [],
+    });
+  });
+
+  test("SSP wins over SP", () => {
+    expect(cardTraits({ attributes: ["SP", "SSP"] }).shortPrint).toBe("SSP");
+    expect(cardTraits({ attributes: ["SSP"] }).shortPrint).toBe("SSP");
+    expect(cardTraits({ attributes: ["RC"] }).shortPrint).toBeUndefined();
+  });
+
+  test("a feature never makes a trait; only the chips do", () => {
+    const t = cardTraits({
+      attributes: [],
+      features: { shortPrint: "SP", isRookie: "true", isRelic: "true", isReprint: "true" },
+    });
+    expect(t.rookie).toBe(false);
+    expect(t.relic).toBe(false);
+    expect(t.reprint).toBe(false);
+    expect(t.shortPrint).toBeUndefined();
+  });
+
+  describe("autograph format", () => {
+    test("only while AU is on and the feature is a format", () => {
+      expect(
+        cardTraits({ attributes: ["AU"], features: { autographed: "On Card" } })
+          .autographFormat,
+      ).toBe("On Card");
+      expect(
+        cardTraits({ attributes: ["AU"], features: { autographed: "Sticker/Label" } })
+          .autographFormat,
+      ).toBe("Sticker/Label");
+    });
+    test("a non-standard value is carried, as production printed it", () => {
+      expect(
+        cardTraits({ attributes: ["AU"], features: { autographed: "Cut" } })
+          .autographFormat,
+      ).toBe("Cut");
+    });
+    test("None or missing is unanswered", () => {
+      for (const autographed of ["None", "", "  "]) {
+        const t = cardTraits({ attributes: ["AU"], features: { autographed } });
+        expect(t.autograph).toBe(true);
+        expect("autographFormat" in t).toBe(false);
+      }
+      expect("autographFormat" in cardTraits({ attributes: ["AU"] })).toBe(false);
+    });
+    test("a format without AU is ignored", () => {
+      const t = cardTraits({ attributes: ["RC"], features: { autographed: "On Card" } });
+      expect(t.autograph).toBe(false);
+      expect("autographFormat" in t).toBe(false);
+    });
+  });
+
+  describe("variation", () => {
+    test("VAR chip alone flags a nameless variation", () => {
+      expect(cardTraits({ attributes: ["VAR"] }).variation).toEqual({ isVariation: true });
+    });
+    test("a cardVariation name flags it and is the name", () => {
+      expect(cardTraits({ cardVariation: "  Sliding " }).variation).toEqual({
+        isVariation: true,
+        name: "Sliding",
+      });
+    });
+    test("a blank name is no variation", () => {
+      expect(cardTraits({ cardVariation: "   " }).variation).toEqual({
+        isVariation: false,
+      });
+    });
+    test("a variationOfCardId link flags it", () => {
+      expect(cardTraits({ variationOfCardId: "abc" }).variation).toEqual({
+        isVariation: true,
+      });
+    });
+    test("the chip and the name together keep the name", () => {
+      expect(
+        cardTraits({ attributes: ["var"], cardVariation: "Sliding" }).variation,
+      ).toEqual({ isVariation: true, name: "Sliding" });
+    });
+    test("VAR is never in other", () => {
+      expect(cardTraits({ attributes: ["VAR", "IA"] }).other).toEqual(["IA"]);
+    });
+  });
+
+  describe("error", () => {
+    test("detail only while ERR or UER is on", () => {
+      expect(cardTraits({ cardError: "wrong birth year" }).error).toBeUndefined();
+      expect(cardTraits({ attributes: ["UER"], cardError: " wrong birth year " }).error).toEqual({
+        token: "UER",
+        detail: "wrong birth year",
+      });
+      expect(cardTraits({ attributes: ["err"], cardError: "typo" }).error).toEqual({
+        token: "ERR",
+        detail: "typo",
+      });
+    });
+    test("chip without detail", () => {
+      expect(cardTraits({ attributes: ["ERR"] }).error).toEqual({ token: "ERR" });
+      expect(cardTraits({ attributes: ["ERR"], cardError: "  " }).error).toEqual({
+        token: "ERR",
+      });
+    });
+    test("ERR and UER stay in other for the title tail", () => {
+      expect(cardTraits({ attributes: ["UER", "ERR"] }).other).toEqual(["UER", "ERR"]);
+    });
+  });
+
+  describe("other", () => {
+    test("everything not named, in stored order, case-insensitive dedupe", () => {
+      const t = cardTraits({
+        attributes: ["RC", "IA", "exch", "EXCH", "FY", "ia", "AU"],
+      });
+      expect(t.other).toEqual(["IA", "exch", "FY"]);
+    });
+    test("drops unmatched-* and raw SN<n>", () => {
+      const t = cardTraits({
+        attributes: ["NUM", "SN10", "sn 25", "unmatched-bsc", "Unmatched-SL", "HC"],
+      });
+      expect(t.other).toEqual(["HC"]);
+    });
+    test("drops a raw 1/1 print run, whatever its spacing (NEO-693)", () => {
+      const t = cardTraits({ attributes: ["NUM", "1/1", " 1 / 1 ", "SN99", "FY"] });
+      expect(t.other).toEqual(["FY"]);
+    });
+    test("drops blanks", () => {
+      expect(cardTraits({ attributes: ["", "  ", "PC"] }).other).toEqual(["PC"]);
+    });
+  });
+});
+
+describe("attributesFromNodeDefaults", () => {
+  test("no defaults, no chips", () => {
+    expect(attributesFromNodeDefaults(undefined)).toEqual([]);
+    expect(attributesFromNodeDefaults({})).toEqual([]);
+    expect(
+      attributesFromNodeDefaults({
+        shortPrint: "None",
+        isReprint: "false",
+        isCaseHit: "false",
+        isProspect: "false",
+        isRookie: "false",
+        isRelic: "false",
+        autographed: "On Card",
+      }),
+    ).toEqual([]);
+  });
+  test("each default becomes its chip, in a fixed order", () => {
+    expect(
+      attributesFromNodeDefaults({
+        isRelic: "true",
+        isRookie: "true",
+        isProspect: "true",
+        isCaseHit: "true",
+        isReprint: "true",
+        shortPrint: "SSP",
+      }),
+    ).toEqual(["SSP", "REPRINT", "CASEHIT", "PROSPECT", "RC", "RELIC"]);
+    expect(attributesFromNodeDefaults({ shortPrint: "SP" })).toEqual(["SP"]);
+  });
+});
+
+describe("withoutParallelOwnedTraitChips", () => {
+  test("a parallel that owns Short Print / Reprint / Case Hit / Prospect drops the source's chip", () => {
+    expect(
+      withoutParallelOwnedTraitChips(
+        ["SP", "REPRINT", "CASEHIT", "PROSPECT", "ERR"],
+        { shortPrint: "SP", isReprint: "true", isCaseHit: "true", isProspect: "true" },
+        { shortPrint: "None", isReprint: "false", isCaseHit: "false", isProspect: "false" },
+      ),
+    ).toEqual(["ERR"]);
+    // SSP goes with SP: one trait.
+    expect(
+      withoutParallelOwnedTraitChips(["SSP"], { shortPrint: "SSP" }, { shortPrint: "None" }),
+    ).toEqual([]);
+  });
+
+  test("a parallel's Rookie / Relic default never changes a copy's RC / RELIC (production copied the columns)", () => {
+    expect(
+      withoutParallelOwnedTraitChips(
+        ["RC", "RELIC"],
+        { isRookie: "true", isRelic: "true" },
+        { isRookie: "false", isRelic: "false" },
+      ),
+    ).toEqual(["RC", "RELIC"]);
+    expect(
+      withoutParallelOwnedTraitChips(["RC", "RELIC"], {}, { isRookie: "true", isRelic: "true" }),
+    ).toEqual(["RC", "RELIC"]);
+  });
+
+  test("a trait the parallel does not own, or owns at the insert's own value, is kept", () => {
+    expect(
+      withoutParallelOwnedTraitChips(["SP", "REPRINT"], { shortPrint: "SP" }, { shortPrint: "SP" }),
+    ).toEqual(["SP", "REPRINT"]);
+  });
+});

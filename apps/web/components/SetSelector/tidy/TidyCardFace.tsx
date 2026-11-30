@@ -8,6 +8,7 @@ import type {
   VariantKind,
 } from "../../../app/collection/final/data/types";
 import type { TidyCardContext, TidyRow } from "./tile-types";
+import { cardTraits } from "../../../convex/lib/cardAttributes";
 
 /** Windows at most this tall draw the small card (`CardFace` `sm`). */
 export const SHORT_VIEWPORT = "(max-height: 720px)";
@@ -52,12 +53,12 @@ export default function TidyCardFace({
     const teams = (context?.teams ?? [])
       .filter((t) => t.onCard)
       .map((t) => ({ id: t.teamId as string, name: t.name, location: "" }));
-    const tokens = new Set((row.attributes ?? []).map((a) => a.trim().toUpperCase()));
+    const traits = cardTraits({ attributes: row.attributes });
     const features: CardFeature[] = [];
-    if (tokens.has("RC")) features.push("RC");
-    if (tokens.has("AU")) features.push("AU");
-    if (tokens.has("RELIC")) features.push("Relic");
-    if (tokens.has("SP") || tokens.has("SSP")) features.push("SP");
+    if (traits.rookie) features.push("RC");
+    if (traits.autograph) features.push("AU");
+    if (traits.relic) features.push("Relic");
+    if (traits.shortPrint) features.push("SP");
     const variant = {
       id: "",
       kind: variantKind,

@@ -116,9 +116,8 @@ describe("addCustomCard inherits the write-once feature snapshot (NEO-71-74)", (
     // season defaults from the year node and copies down through
     // manufacturer/setName/variantType the same way.
     expect(f.season).toBe("2024");
-    // RC attribute → observed rookie (still derived per-card, wins over
-    // the inherited snapshot — deriveCardObservedFeatures is unaffected).
-    expect(f.isRookie).toBe("true");
+    // NEO-693: an RC attribute is a chip, never an `isRookie` feature key.
+    expect(f).not.toHaveProperty("isRookie");
   });
 
   test("operator-set ancestor feature is inherited by a new custom card", async () => {

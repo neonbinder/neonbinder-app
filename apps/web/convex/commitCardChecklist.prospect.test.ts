@@ -160,7 +160,7 @@ async function settle(t: T): Promise<Set<string>> {
 }
 
 describe("commitCardChecklist — the Prospect Card attribute", () => {
-  test("a new card the checklist called a prospect is born with features.isProspect", async () => {
+  test("a new card the checklist called a prospect is born with the PROSPECT chip (NEO-693)", async () => {
     const t = convexTest(schema, modules);
     const { sportId, leafId } = await seedTree(t);
 
@@ -170,12 +170,13 @@ describe("commitCardChecklist — the Prospect Card attribute", () => {
     ]);
 
     const rows = await rowsByNumber(t, leafId);
-    expect(rows.get("1")!.features?.isProspect).toBe("true");
-    expect(rows.get("2")!.features?.isProspect).toBeUndefined();
+    expect(rows.get("1")!.attributes).toContain("PROSPECT");
+    expect(rows.get("1")!.features ?? {}).not.toHaveProperty("isProspect");
+    expect(rows.get("2")!.attributes ?? []).not.toContain("PROSPECT");
     await settle(t);
   });
 
-  test("is a feature only: no typed column is written", async () => {
+  test("is a chip only: no typed column and no feature key is written", async () => {
     const t = convexTest(schema, modules);
     const { sportId, leafId } = await seedTree(t);
 
@@ -191,7 +192,7 @@ describe("commitCardChecklist — the Prospect Card attribute", () => {
     const { sportId, leafId } = await seedTree(t);
     await commit(t, sportId, leafId, [card({ cardNumber: "1", bscRef: "B1" })]);
     const before = (await rowsByNumber(t, leafId)).get("1")!;
-    expect(before.features?.isProspect).toBeUndefined();
+    expect(before.attributes ?? []).not.toContain("PROSPECT");
 
     await commit(t, sportId, leafId, [
       card({ cardNumber: "1", bscRef: "B1", isProspect: true, applyFields: ["cardName"], baseVersion: before.lastUpdated }),
@@ -199,7 +200,7 @@ describe("commitCardChecklist — the Prospect Card attribute", () => {
 
     const after = (await rowsByNumber(t, leafId)).get("1")!;
     expect(after._id).toBe(before._id);
-    expect(after.features?.isProspect).toBeUndefined();
+    expect(after.attributes ?? []).not.toContain("PROSPECT");
     await settle(t);
   });
 
@@ -208,11 +209,11 @@ describe("commitCardChecklist — the Prospect Card attribute", () => {
     const { sportId, leafId } = await seedTree(t);
     await commit(t, sportId, leafId, [card({ cardNumber: "1", bscRef: "B1", isProspect: true })]);
     const before = (await rowsByNumber(t, leafId)).get("1")!;
-    expect(before.features?.isProspect).toBe("true");
+    expect(before.attributes).toContain("PROSPECT");
 
     await commit(t, sportId, leafId, [card({ cardNumber: "1", bscRef: "B1" })]);
 
-    expect((await rowsByNumber(t, leafId)).get("1")!.features?.isProspect).toBe("true");
+    expect((await rowsByNumber(t, leafId)).get("1")!.attributes).toContain("PROSPECT");
     await settle(t);
   });
 });
@@ -240,7 +241,7 @@ describe("commitCardChecklist — a Prospect (X) whose X is the printed team", (
     const row = (await rowsByNumber(t, leafId)).get("1")!;
     expect(row.teamOnCardIds).toEqual([teamId]);
     expect(row.teamNoneConfirmedAt).toBeUndefined();
-    expect(row.features?.isProspect).toBe("true");
+    expect(row.attributes).toContain("PROSPECT");
     await settle(t);
   });
 
@@ -256,7 +257,7 @@ describe("commitCardChecklist — a Prospect (X) whose X is the printed team", (
     expect(row.teamNoneConfirmedAt).toEqual(expect.any(Number));
     expect(row.teamCheckOutcome).toBe("checklist");
     expect(row.bscTeamName).toBeUndefined();
-    expect(row.features?.isProspect).toBe("true");
+    expect(row.attributes).toContain("PROSPECT");
     await settle(t);
   });
 });

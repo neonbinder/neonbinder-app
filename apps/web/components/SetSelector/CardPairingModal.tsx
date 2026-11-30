@@ -167,6 +167,12 @@ export type PairingCard = {
   autographType?: string;
   cardVariation?: string;
   /**
+   * NEO-693 — BSC's note behind an UER / ERR chip ("wrong birth year"). It
+   * rides to the commit, which stores it on a NEW card only; a re-synced card
+   * never reads it.
+   */
+  cardError?: string;
+  /**
    * NEO-189 — this card is a second version of another card in the set.
    *
    * It was missing here, and that silently broke variations end to end: the
@@ -1693,6 +1699,10 @@ function mergePair(bsc: PairingCard, sl: PairingCard): PairingCard {
     printRun: bsc.printRun ?? sl.printRun,
     autographType: bsc.autographType ?? sl.autographType,
     cardVariation: bsc.cardVariation ?? sl.cardVariation,
+    // NEO-693: BSC's error note rides on whichever half carried it.
+    ...((bsc.cardError ?? sl.cardError)
+      ? { cardError: bsc.cardError ?? sl.cardError }
+      : {}),
     // Either side recognising a variation makes it one. BSC suffixes the
     // number, SportLots brackets the description, and one may have catalogued
     // a variation the other has not.

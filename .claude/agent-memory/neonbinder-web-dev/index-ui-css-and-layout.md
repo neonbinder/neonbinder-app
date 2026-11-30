@@ -37,3 +37,4 @@ Radix, Tailwind, theming, sticky/scroll layout, wrapping, Clerk appearance and d
 - [Radix size-1 button does not wrap](reference_radix_button_size1_does_not_wrap_long_labels.md) — 24px fixed height, no wrap; data-driven labels overflow phones; use h-auto min-h-6 max-w-full wrap-anywhere
 - [Grid auto-fit stops last-row stretch](reference_grid_autofit_stops_last_row_stretching.md) — flex-wrap+grow stretches a short last row; grid auto-fit keeps equal cards
 - [Embedded dialog panes need a bounded step height](embedded-dialog-panes-need-a-bounded-step-height.md) — PANE_STEP_HEIGHT on the wizard step, md:grid panes with md:overflow-y-auto each
+- [Controls above the block they resize](reference_drawer_controls_go_above_the_block_they_resize.md) — a click that resizes a block above its own row moves it under the cursor; reorder, don't reserve space

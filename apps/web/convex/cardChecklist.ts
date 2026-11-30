@@ -75,7 +75,6 @@ import {
 } from "./lib/bscAttributeTokens";
 import {
   carriesAutographToken,
-  deriveCardObservedFeatures,
   isAutographFormat,
 } from "./features/deriveCardFeatures";
 import { variantTypeKind } from "./variantRole";
@@ -364,11 +363,11 @@ function hasToken(list: ReadonlyArray<string>, token: string): boolean {
  * - `printRun`: set only when the row has none. When the row's differs, it is
  *   left, BSC's raw `SN<n>` is kept beside `NUM`, and the disagreement is
  *   reported.
- * - `isRookie` / `isRelic`: set true from `RC` / `RELIC` when not already
- *   true (an explicit false counts as empty).
- * - `features.shortPrint` / `isRookie` / `isRelic`: only where the key is
- *   absent or "None".
- * - `features.autographed`: only when the card carries `AU`, a format is
+ * - NEO-693: a card's traits (RC, RELIC, SP/SSP, AU, …) are its chips and
+ *   nothing else. This fill writes no `isRookie` / `isRelic` column and no
+ *   `shortPrint` / `isRookie` / `isRelic` feature key; the union above IS the
+ *   trait fill.
+ * - `features.autographed` (the autograph FORMAT, never the trait): only when the card carries `AU`, a format is
  *   known (the LEAF's `autographFormat`, never a marketplace's wording), and
  *   the card's value is absent/"None" or equals `previousAutographFormat`
  *   (the cascade re-answering a leaf). Signed By is then seeded from the
@@ -468,21 +467,11 @@ export async function applyBscAttributeFill(
   }
   if (numbered) add("NUM");
 
-  // ── typed flags ────────────────────────────────────────────────────────
-  const isRookie = hasToken(merged, "RC") && row.isRookie !== true;
-  const isRelic = hasToken(merged, "RELIC") && row.isRelic !== true;
-
   // ── features ───────────────────────────────────────────────────────────
+  // NEO-693: only the autograph FORMAT. Traits are chips (above), never
+  // feature keys and never the `isRookie` / `isRelic` columns.
   const features: Record<string, string> = { ...(row.features ?? {}) };
   let featuresChanged = false;
-  const observed = deriveCardObservedFeatures({ attributes: merged });
-  for (const key of ["shortPrint", "isRookie", "isRelic"] as const) {
-    const value = observed[key];
-    if (value !== undefined && featureIsEmpty(features[key])) {
-      features[key] = value;
-      featuresChanged = true;
-    }
-  }
 
   let autographFormatted = false;
   if (
@@ -520,8 +509,6 @@ export async function applyBscAttributeFill(
     merged.some((t, i) => t !== stored[i]);
   if (attributesChanged) patch.attributes = merged;
   if (printRun !== row.printRun) patch.printRun = printRun;
-  if (isRookie) patch.isRookie = true;
-  if (isRelic) patch.isRelic = true;
   if (featuresChanged) patch.features = features;
 
   // NEO-535 — a print run, RC, RELIC, SP or autograph the fill adds is a fact

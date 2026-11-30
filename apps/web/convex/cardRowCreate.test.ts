@@ -244,7 +244,7 @@ describe("buildCardRowForInsert — the leaf's autographFormat (NEO-345)", () =>
     expect(built.row.features?.signedBy).toBe("Someone Else");
   });
 
-  test("the listing title reads the formatted autograph (AUTO token)", () => {
+  test("the listing title says AUTO whenever AU is on, format or not (NEO-693 D4)", () => {
     const formatted = buildCardRowForInsert(
       baseCard({ attributes: ["AU"] }),
       leaf("On Card"),
@@ -256,18 +256,21 @@ describe("buildCardRowForInsert — the leaf's autographFormat (NEO-345)", () =>
       1_700_000_000_000,
     );
     expect(formatted.row.listingTitle).toMatch(/\bAUTO\b/);
-    expect(unformatted.row.listingTitle).not.toMatch(/\bAUTO\b/);
+    expect(unformatted.row.listingTitle).toMatch(/\bAUTO\b/);
+    // The format is the leaf's: only the formatted card stores one.
+    expect(formatted.row.features?.autographed).toBe("On Card");
+    expect(unformatted.row.features?.autographed).toBe("None");
   });
 });
 
 describe("buildCardRowForInsert — features precedence (NEO-71-74)", () => {
   test("a card-observed fact beats the inherited set-level feature", () => {
     const built = buildCardRowForInsert(
-      baseCard({ isRookie: true }),
-      baseSet({ inheritedFeatures: { isRookie: "false" } }),
+      baseCard({ cardVariation: "Gold Refractor" }),
+      baseSet({ inheritedFeatures: { parallelName: "Base" } }),
       1_700_000_000_000,
     );
-    expect(built.row.features?.isRookie).toBe("true");
+    expect(built.row.features?.parallelName).toBe("Gold Refractor");
   });
 
   test("with no observed fact, the inherited feature survives unchanged", () => {
@@ -277,6 +280,107 @@ describe("buildCardRowForInsert — features precedence (NEO-71-74)", () => {
       1_700_000_000_000,
     );
     expect(built.row.features?.parallelName).toBe("Gold Foil");
+  });
+});
+
+// NEO-693: a card's traits are its chips and nothing else.
+describe("buildCardRowForInsert — traits are chips (NEO-693)", () => {
+  const NOW = 1_700_000_000_000;
+  const TRAIT_KEYS = ["shortPrint", "isRookie", "isRelic", "isReprint", "isCaseHit", "isProspect"];
+
+  test("the isRookie / isRelic columns are never written, and no trait key reaches features", () => {
+    const built = buildCardRowForInsert(
+      baseCard({ attributes: ["RC", "RELIC", "SP"], isRookie: true, isRelic: true, isProspect: true }),
+      baseSet({
+        inheritedFeatures: {
+          shortPrint: "SP",
+          isRookie: "true",
+          isReprint: "true",
+          isCaseHit: "true",
+          isProspect: "true",
+          isRelic: "true",
+          cardSize: "Standard",
+        },
+      }),
+      NOW,
+    );
+    expect(built.row).not.toHaveProperty("isRookie");
+    expect(built.row).not.toHaveProperty("isRelic");
+    for (const key of TRAIT_KEYS) expect(built.row.features ?? {}).not.toHaveProperty(key);
+    expect(built.row.features?.cardSize).toBe("Standard");
+  });
+
+  test("typed flags are folded into chips after the card's own", () => {
+    const built = buildCardRowForInsert(
+      baseCard({ attributes: ["AU"], isRookie: true, isRelic: true, isProspect: true }),
+      baseSet(),
+      NOW,
+    );
+    expect(built.row.attributes).toEqual(["AU", "RC", "RELIC", "PROSPECT"]);
+  });
+
+  test("the leaf's trait defaults are born as chips: attributes union node defaults", () => {
+    const built = buildCardRowForInsert(
+      baseCard({ attributes: ["RC"] }),
+      baseSet({
+        inheritedFeatures: { shortPrint: "SSP", isReprint: "true", isCaseHit: "true", isRookie: "true" },
+      }),
+      NOW,
+    );
+    expect(built.row.attributes).toEqual(["RC", "SSP", "REPRINT", "CASEHIT"]);
+  });
+
+  test("a card with nothing to record keeps the attributes it came with", () => {
+    expect(buildCardRowForInsert(baseCard({ attributes: [] }), baseSet(), NOW).row.attributes).toEqual([]);
+    expect(
+      buildCardRowForInsert(baseCard({ attributes: undefined }), baseSet(), NOW).row.attributes,
+    ).toBeUndefined();
+  });
+
+  test("a checklist variation row is born with VAR whether or not it has a name", () => {
+    const named = buildCardRowForInsert(
+      baseCard({ isVariation: true, cardVariation: "Sliding" }),
+      baseSet(),
+      NOW,
+    );
+    const nameless = buildCardRowForInsert(baseCard({ isVariation: true }), baseSet(), NOW);
+    expect(named.row.attributes).toEqual(["VAR"]);
+    expect(named.row.cardVariation).toBe("Sliding");
+    expect(nameless.row.attributes).toEqual(["VAR"]);
+    expect(nameless.row.cardVariation).toBeUndefined();
+    // A BSC "VAR" token already on the card is the chip: never doubled.
+    expect(
+      buildCardRowForInsert(baseCard({ attributes: ["VAR"], isVariation: true }), baseSet(), NOW).row
+        .attributes,
+    ).toEqual(["VAR"]);
+  });
+
+  test("a parallel copy keeps its source's chips only: the leaf's defaults are not applied again", () => {
+    const built = buildCardRowForInsert(
+      baseCard({
+        attributes: ["AU", "SP"],
+        baseFeatures: { cardType: "Parallel", shortPrint: "SP", isRookie: "true", signedBy: "Ken" },
+      }),
+      baseSet({ inheritedFeatures: { shortPrint: "SSP", isReprint: "true" } }),
+      NOW,
+    );
+    expect(built.row.attributes).toEqual(["AU", "SP"]);
+    // An older source that still carries trait keys does not hand them on.
+    for (const key of TRAIT_KEYS) expect(built.row.features ?? {}).not.toHaveProperty(key);
+    expect(built.row.features?.signedBy).toBe("Ken");
+  });
+
+  test("cardError is written once at birth, trimmed; blank writes nothing", () => {
+    const withNote = buildCardRowForInsert(
+      baseCard({ attributes: ["UER"], cardError: "  Wrong birth year  " }),
+      baseSet(),
+      NOW,
+    );
+    expect(withNote.row.cardError).toBe("Wrong birth year");
+    expect(buildCardRowForInsert(baseCard({ cardError: "   " }), baseSet(), NOW).row).not.toHaveProperty(
+      "cardError",
+    );
+    expect(buildCardRowForInsert(baseCard(), baseSet(), NOW).row).not.toHaveProperty("cardError");
   });
 });
 

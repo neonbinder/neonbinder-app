@@ -2384,6 +2384,12 @@ export default defineSchema({
     // printing variety may reach it — see `parseVariationDescription` in
     // adapters/buysportscards.ts for the shelf notes that used to leak in here.
     cardVariation: v.optional(v.string()),
+    // NEO-693: the detail behind an ERR or UER chip (what the error is, e.g.
+    // "wrong birth year"). Read only while ERR or UER is on `attributes`; the
+    // chip is the record that the card is an error card, this is its optional
+    // note. At creation BSC's own error note may fill it; NB's afterwards, and
+    // a sync never overwrites it.
+    cardError: v.optional(v.string()),
     // NEO-189: when this card is a VARIATION of another card in the same set,
     // the card it varies. Absent on a normal card and on a parent.
     //
@@ -3526,6 +3532,9 @@ export default defineSchema({
     printRun: v.optional(v.number()),
     autographType: v.optional(v.string()),
     cardVariation: v.optional(v.string()),
+    // NEO-693 (Q6): BSC's note behind an UER / ERR chip, offered once when the
+    // card is created. Never written to an existing card.
+    cardError: v.optional(v.string()),
     isVariation: v.optional(v.boolean()),
     platformData: cardPlatformWireDataValidator,
     // NEO-199 — BSC and SportLots name this card differently. Written only on a

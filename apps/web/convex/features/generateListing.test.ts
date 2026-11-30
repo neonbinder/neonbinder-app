@@ -199,7 +199,7 @@ describe("assessListingTitle (NEO-101)", () => {
     expect(generateListingTitle(inputs)).toBe(assessListingTitle(inputs).title);
   });
 
-  test("cardVariation goes into the title VERBATIM, not parsed", () => {
+  test("cardVariation goes into the title VERBATIM, not parsed (NEO-693: after \"Variation:\", quietly \"VAR:\" when over)", () => {
     // The `;`-separated shape some rows carry is an artefact of how the string
     // was authored, not a schema. Splitting on it would be re-introducing the
     // marketplace vocabulary NEO-189 removed.
@@ -207,9 +207,15 @@ describe("assessListingTitle (NEO-101)", () => {
       ...BASE,
       cardVariation: "Image Variation; Wearing sunglasses",
     });
+    // NEO-693: the whole line is 82 characters, so the quiet row 1.5 reads it
+    // "VAR: <name>"; the name itself is kept as typed.
     expect(title).toBe(
-      "2024 Topps Chrome Elly De La Cruz #50 Image Variation; Wearing sunglasses",
+      "2024 Topps Chrome Elly De La Cruz #50 VAR: Image Variation; Wearing sunglasses",
     );
+    // Room for the full word: "Variation: <name>" verbatim.
+    expect(
+      assessListingTitle({ ...BASE, cardVariation: "Image; Wearing sunglasses" }).title,
+    ).toBe("2024 Topps Chrome Elly De La Cruz #50 Variation: Image; Wearing sunglasses");
   });
 
   test("tokens come out in the NEO-535 layout order", () => {
@@ -230,8 +236,10 @@ describe("assessListingTitle (NEO-101)", () => {
       teamNames: ["Reds"],
       sport: "Baseball",
     });
+    // NEO-693: "Variation: Action" would make this 82 characters, so the quiet
+    // row 1.5 reads it "VAR: Action"; nothing is left out.
     expect(title).toBe(
-      "2024 Gold A Player #1 AUTO RELIC /25 Action RC SSP Reds Rookie Baseball",
+      "2024 Gold A Player #1 AUTO RELIC /25 VAR: Action RC SSP Reds Rookie Baseball",
     );
     expect(dropped).toEqual([]);
     expect(title.length).toBeLessThanOrEqual(LISTING_TITLE_MAX);
@@ -251,7 +259,7 @@ describe("assessListingTitle (NEO-101)", () => {
       parallelName: "Image Variation",
       cardVariation: "Image Variation",
     });
-    expect(title).toBe("2024 Topps Chrome Julio Rodriguez #300b Image Variation");
+    expect(title).toBe("2024 Topps Chrome Julio Rodriguez #300b Variation: Image Variation");
     // A duplicate is not "dropped" — it is right there in the title.
     expect(dropped).toEqual([]);
   });
@@ -264,7 +272,7 @@ describe("assessListingTitle (NEO-101)", () => {
       parallelName: "  Gold Refractor ",
       cardVariation: "gold refractor",
     });
-    expect(title).toBe("#1 gold refractor");
+    expect(title).toBe("#1 Variation: gold refractor");
     expect(title.toLowerCase().split("gold refractor")).toHaveLength(2);
   });
 
@@ -276,20 +284,21 @@ describe("assessListingTitle (NEO-101)", () => {
     }
   });
 
-  test("the cut list, not token length, decides what goes: a long variation outlasts RC and SP", () => {
-    // NEO-535 cuts in a fixed order (row 15, the variation, is near the end)
-    // and the refill puts a cut token back only where it still fits. So a
-    // long variation stays while the number, the first name, SP and RC go,
-    // and none of those comes back because none fits.
+  test("the cut list, not token length, decides what goes: a long parallel name outlasts RC and SP", () => {
+    // NEO-535 cuts in a fixed order and the refill puts a cut token back only
+    // where it still fits. So a long (never cut) parallel name stays while the
+    // number, the first name, SP and RC go, and none of those comes back
+    // because none fits. (A variation's name is no longer never-cut, NEO-693:
+    // see the next test.)
     const longVariation = "A Preposterously Long Photo Variation Description";
     const a = assessListingTitle({
       ...BASE,
-      cardVariation: longVariation,
+      parallelName: longVariation,
       isRookie: true,
       shortPrint: "SP",
     });
     expect(a.title).toBe(
-      "2024 Topps Chrome De La Cruz A Preposterously Long Photo Variation Description",
+      "2024 Topps Chrome A Preposterously Long Photo Variation Description De La Cruz",
     );
     expect(a.fits).toBe(true);
     expect(a.firstNameLost).toBe(true);
@@ -299,6 +308,24 @@ describe("assessListingTitle (NEO-101)", () => {
     for (const token of a.dropped) {
       expect(a.title.length + 1 + token.length).toBeGreaterThan(LISTING_TITLE_MAX);
     }
+  });
+
+  test("NEO-693: a long variation name gives way to \"Variation\" before a number, first name, SP or RC goes", () => {
+    const longVariation = "A Preposterously Long Photo Variation Description";
+    const a = assessListingTitle({
+      ...BASE,
+      cardVariation: longVariation,
+      isRookie: true,
+      shortPrint: "SP",
+    });
+    // 1.5 makes it "VAR: ..." (still over), 11.5 makes it "Variation" and that
+    // alone fits, so the title keeps everything else.
+    expect(a.title).toBe("2024 Topps Chrome Elly De La Cruz #50 Variation RC SP Rookie");
+    expect(a.fits).toBe(true);
+    expect(a.firstNameLost).toBe(false);
+    expect(a.tidyUp).toBe(true);
+    expect(a.coreFits).toBe(false);
+    expect(a.dropped).toEqual([longVariation]);
   });
 
   test("an over-cap title is never cut mid-word or with an ellipsis: whole words of the source only", () => {
@@ -748,13 +775,13 @@ describe("generateListingDescription", () => {
     const variation = "A ".repeat(60) + "Variation";
     const desc = generateListingDescription({ cardNumber: "1", cardVariation: variation });
     expect(desc).toContain(variation);
-    // The 129-character variation alone is over the cap and a variation is
-    // never cut (NEO-609): the number goes (row 13), the title stays over the
-    // cap, and the card is flagged by its length rather than by a lost word.
+    // The 129-character variation alone is over the cap. NEO-693: it reads
+    // "VAR: ..." (row 1.5, still over), then "Variation" (row 11.5: that alone
+    // fits), and the name is what the title left out.
     const a = assessListingTitle({ cardNumber: "1", cardVariation: variation });
-    expect(a.title).toBe(variation);
-    expect(a.fits).toBe(false);
-    expect(a.dropped).toEqual(["#1"]);
+    expect(a.title).toBe("#1 Variation");
+    expect(a.fits).toBe(true);
+    expect(a.dropped).toEqual([variation]);
   });
 
   test("NEO-101: teams get their own line, named in full", () => {
@@ -881,23 +908,25 @@ describe("a set whose brand NB has not identified (NEO-272)", () => {
     // 84 characters and loses the card number (cut row 10); without it the
     // same card fits whole, number included. The characters it reclaimed were
     // spent on a word that told a buyer nothing.
-    const variation = "Image Variation Sunglasses On";
-    expect(variation).toHaveLength(29);
+    // NEO-693: a parallel's name stands in for the 29 characters, because a
+    // variation's name is now cut (rows 1.5, 11.5, 17.5) ahead of the number.
+    const parallelName = "Image Variation Sunglasses On";
+    expect(parallelName).toHaveLength(29);
 
-    const withBucket = assessListingTitle({ ...BUCKET, cardVariation: variation });
+    const withBucket = assessListingTitle({ ...BUCKET, parallelName });
     expect(withBucket.dropped).toEqual(["#12"]);
     expect(withBucket.title).toBe(
-      "1995 All Brands Roanoke Express ECHL Chris Grassie Image Variation Sunglasses On",
+      "1995 All Brands Roanoke Express ECHL Image Variation Sunglasses On Chris Grassie",
     );
 
     const withoutBucket = assessListingTitle({
       ...BUCKET,
-      cardVariation: variation,
+      parallelName,
       manufacturerBrandUnknown: true,
     });
     expect(withoutBucket.dropped).toEqual([]);
     expect(withoutBucket.title).toBe(
-      "1995 Roanoke Express ECHL Chris Grassie #12 Image Variation Sunglasses On",
+      "1995 Roanoke Express ECHL Image Variation Sunglasses On Chris Grassie #12",
     );
     expect(withoutBucket.title.length).toBeLessThanOrEqual(LISTING_TITLE_MAX);
     expect(withoutBucket.coreFits).toBe(true);
@@ -1050,7 +1079,9 @@ describe("NEO-535 — the box (\"Set name in titles\") replaces the whole descri
     isRelic: true,
     isRookie: true,
     printRun: 99,
-    cardVariation: "Image Variation",
+    // NEO-693: a variation's name is now cut (row 17.5) before a first name, so
+    // the 15 characters this fixture spends are a parallel level's, never cut.
+    parallelName: "Image Variation",
     setShortName: "Topps Debut",
   };
   // Fits with full names, but a real token (the team) is still left out.
@@ -1092,7 +1123,7 @@ describe("NEO-535 — the box (\"Set name in titles\") replaces the whole descri
   test("(b) a title that lost a first name is built from the box when the box keeps it", () => {
     const a = assessListingTitle(losesFirstName);
     expect(a.shortNameUsed).toBe(true);
-    expect(a.title).toBe("Topps Debut Elly De La Cruz #1 AUTO RELIC /99 Image Variation RC Rookie");
+    expect(a.title).toBe("Topps Debut Elly De La Cruz #1 AUTO RELIC /99 RC Rookie");
     expect(a.firstNameLost).toBe(false);
     // Born flagged, so the card is on the Card titles step.
     expect(a.coreFits).toBe(false);
@@ -1220,7 +1251,7 @@ describe("NEO-335 — the \"Insert\" and \"Parallel\" labels (cut rows 4 and 5)"
         cardVariation: "Image Variation",
         parallelIsRole: true,
       }),
-    ).toBe("1996 Score Ken Griffey Jr. #5 Image Variation");
+    ).toBe("1996 Score Ken Griffey Jr. #5 Variation: Image Variation");
   });
 
   test("\"Insert\" goes first: the team and the parallel label keep their room, and no label is ever reported", () => {
@@ -1350,10 +1381,12 @@ describe("NEO-535 — \"Rookie\" → \"RC\" in an insert's name is cut row 8", (
       printRun: 99,
       cardVariation: "Gold Glove",
     });
+    // NEO-693: the variation reads "VAR: Gold Glove" (row 1.5) and RELIC goes
+    // (row 17) with the number; the name is not cut (row 17.5 is after RELIC).
     expect(a.title).toBe(
-      "2024 Topps Chrome RC Debut Patch Autographs Elly De La Cruz RELIC /99 Gold Glove",
+      "2024 Topps Chrome RC Debut Patch Autographs Elly De La Cruz /99 VAR: Gold Glove",
     );
-    expect(a.dropped).toEqual(["#RD-12"]);
+    expect(a.dropped).toEqual(["#RD-12", "RELIC"]);
   });
 
   test("never touches a name without \"Rookie\", nor the description", () => {
@@ -2131,15 +2164,26 @@ describe("NEO-606 a team gives up its location before it goes", () => {
         }),
       );
 
-    test("stays out: a variation is never cut (NEO-609), so what it says never comes back", () => {
-      // The variation says the team, and nothing may cut the variation, so the
-      // team is not added after it, whole or as its nickname.
-      const a = withVariation(60, [NY]);
-      expect(a.title.endsWith("New York Yankees Logo")).toBe(true);
+    test("stays out while the variation says it, whole or as \"VAR:\"", () => {
+      // The variation says the team, so the team is not added after it, whole
+      // or as its nickname (NEO-693: the name reads "VAR: ..." here, row 1.5).
+      const a = withVariation(50, [NY]);
+      expect(a.title.endsWith("#17 VAR: New York Yankees Logo")).toBe(true);
       expect(a.title.split("Yankees")).toHaveLength(2);
-      expect(a.dropped).toEqual(["#17"]);
+      expect(a.dropped).toEqual([]);
       // The same card without a split reads the same.
-      expect(withVariation(60, []).title).toBe(a.title);
+      expect(withVariation(50, []).title).toBe(a.title);
+    });
+
+    test("comes back once the variation is cut to \"Variation\" (NEO-693, row 11.5)", () => {
+      // What the variation said is no longer said: the team returns, as its
+      // nickname where its row is split, and the cut name is left out.
+      const a = withVariation(60, [NY]);
+      expect(a.title.endsWith("#17 Variation Yankees")).toBe(true);
+      expect(a.dropped).toEqual(["New York Yankees Logo"]);
+      const whole = withVariation(60, []);
+      expect(whole.title.endsWith("#17 Variation")).toBe(true);
+      expect(whole.dropped).toEqual(["New York Yankees", "New York Yankees Logo"]);
     });
   });
 
@@ -2183,13 +2227,15 @@ describe("NEO-606 a team gives up its location before it goes", () => {
           }),
         );
       const a = withVariation(58, [NY]);
-      expect(a.title.endsWith("#17 Yankees")).toBe(true);
+      expect(a.title.endsWith("#17 Variation: Yankees")).toBe(true);
       expect(a.title).not.toMatch(/Yankees.*Yankees/);
       expect(a.dropped).toEqual([]);
       // It is the title a card with no split would get.
       expect(withVariation(58, []).title).toBe(a.title);
       // With room, the whole team is still said (the variation is not the team).
-      expect(withVariation(50, [NY]).title.endsWith("#17 Yankees New York Yankees")).toBe(true);
+      expect(withVariation(40, [NY]).title.endsWith("#17 Variation: Yankees New York Yankees")).toBe(
+        true,
+      );
     });
   });
 

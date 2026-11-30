@@ -1,0 +1,266 @@
+/**
+ * NEO-693 — a card's chips (`cardChecklist.attributes`) are the one record of
+ * its traits. This module is the one reading of them, shared by the server
+ * (listing inputs, titles, descriptions, eBay, catalogue) and the browser
+ * (badges, search, the drawer).
+ *
+ * Pure: no env reads, no Convex imports, no marketplace values. It lives in
+ * `convex/lib/` so both sides can import it (see `bscAttributeTokens.ts`).
+ *
+ * `features` appears here only for the one thing that is NOT a chip: an
+ * autograph's FORMAT (`features.autographed`, "On Card" / "Sticker/Label").
+ * The format is meaningful only while the `AU` chip is on.
+ */
+
+import { printRunFromToken } from "./bscAttributeTokens";
+
+/** A chip token and the text shown for it. */
+export type AttributeToken = {
+  token: string;
+  /** What the chip reads on screen, in the title tail and in aria-labels. */
+  shown: string;
+  /** The longer form a description line leads with, where there is one. */
+  long?: string;
+};
+
+/**
+ * Every token NB reads, in display order. `shown` is the chip's text;
+ * `long` is the description's wording for the tokens that carry detail or
+ * only a presence (VAR, ERR, UER, EXCH, FY).
+ */
+export const ATTRIBUTE_TOKENS: ReadonlyArray<AttributeToken> = [
+  { token: "RC", shown: "RC" },
+  { token: "AU", shown: "AU" },
+  { token: "RELIC", shown: "RELIC" },
+  { token: "SP", shown: "SP" },
+  { token: "SSP", shown: "SSP" },
+  { token: "NUM", shown: "NUM" },
+  { token: "REPRINT", shown: "Reprint" },
+  { token: "CASEHIT", shown: "Case Hit" },
+  { token: "PROSPECT", shown: "Prospect" },
+  { token: "VAR", shown: "VAR", long: "Variation" },
+  { token: "ERR", shown: "ERR", long: "Error card" },
+  { token: "UER", shown: "UER", long: "Uncorrected error" },
+  { token: "EXCH", shown: "EXCH", long: "Exchange card" },
+  { token: "FY", shown: "FY", long: "First Year" },
+];
+
+const TOKEN_BY_UPPER: ReadonlyMap<string, AttributeToken> = new Map(
+  ATTRIBUTE_TOKENS.map((t) => [t.token, t]),
+);
+
+/** The text a chip is shown with; an unknown token is shown as written. */
+export function attributeShownText(token: string): string {
+  return TOKEN_BY_UPPER.get(token.trim().toUpperCase())?.shown ?? token;
+}
+
+/** The description's long form for a token, when it has one. */
+export function attributeLongForm(token: string): string | undefined {
+  return TOKEN_BY_UPPER.get(token.trim().toUpperCase())?.long;
+}
+
+/** Is `token` among `attrs`? Case-insensitive; tolerates a missing list. */
+export function hasAttribute(
+  attrs: ReadonlyArray<string> | null | undefined,
+  token: string,
+): boolean {
+  if (!attrs) return false;
+  const want = token.trim().toUpperCase();
+  return attrs.some((a) => a.trim().toUpperCase() === want);
+}
+
+/** The chips whose detail lives in `cardChecklist.cardError`. */
+export const ERROR_DETAIL_TOKENS: ReadonlyArray<string> = ["ERR", "UER"];
+
+/**
+ * Feature keys that used to carry a card's traits. A card's `features` no
+ * longer carries them; the chips do.
+ */
+export const CARD_TRAIT_FEATURE_KEYS: ReadonlyArray<string> = [
+  "shortPrint",
+  "isRookie",
+  "isRelic",
+  "isReprint",
+  "isCaseHit",
+  "isProspect",
+];
+
+export type CardTraitsInput = {
+  attributes?: ReadonlyArray<string> | null;
+  features?: Readonly<Record<string, string>> | null;
+  cardVariation?: string | null;
+  variationOfCardId?: string | null;
+  cardError?: string | null;
+};
+
+export type CardTraits = {
+  autograph: boolean;
+  /** Only when AU is on and `features.autographed` is anything but "None" or blank. */
+  autographFormat?: string;
+  rookie: boolean;
+  relic: boolean;
+  shortPrint?: "SP" | "SSP";
+  reprint: boolean;
+  caseHit: boolean;
+  prospect: boolean;
+  numbered: boolean;
+  /**
+   * A card is a variation when it has the VAR chip, a `cardVariation` name,
+   * or a `variationOfCardId` link. Derived on read, never stored twice.
+   */
+  variation: { isVariation: boolean; name?: string };
+  /** ERR or UER, with its detail only while that chip is on. */
+  error?: { token: string; detail?: string };
+  /**
+   * Every remaining chip: not one of the named traits above, not
+   * `unmatched-*`, not a raw print-run token (`SN<n>`, `1/1`). Stored order,
+   * case-insensitive dedupe.
+   */
+  other: string[];
+};
+
+/** Chips with a field of their own on `CardTraits`; never in `other`. */
+const NAMED_TOKENS: ReadonlySet<string> = new Set([
+  "RC",
+  "AU",
+  "RELIC",
+  "SP",
+  "SSP",
+  "NUM",
+  "REPRINT",
+  "CASEHIT",
+  "PROSPECT",
+  "VAR",
+]);
+
+const RAW_PRINT_RUN = /^SN\s*\d+$/i;
+
+function trimmedOrUndefined(value: string | null | undefined): string | undefined {
+  const t = value?.trim();
+  return t ? t : undefined;
+}
+
+/** Read a card's traits from its chips (and its autograph format). */
+export function cardTraits(card: CardTraitsInput): CardTraits {
+  const attrs = card.attributes ?? [];
+  const autograph = hasAttribute(attrs, "AU");
+
+  // Production printed and sent whatever `features.autographed` held unless
+  // it was "None" (or blank), so a non-standard value is carried as it is.
+  const formatValue = trimmedOrUndefined(card.features?.autographed);
+  const autographFormat =
+    autograph && formatValue !== undefined && formatValue !== "None"
+      ? formatValue
+      : undefined;
+
+  const shortPrint = hasAttribute(attrs, "SSP")
+    ? "SSP"
+    : hasAttribute(attrs, "SP")
+      ? "SP"
+      : undefined;
+
+  const name = trimmedOrUndefined(card.cardVariation);
+  const isVariation =
+    hasAttribute(attrs, "VAR") || name !== undefined || !!card.variationOfCardId;
+
+  const errorToken = attrs
+    .map((a) => a.trim().toUpperCase())
+    .find((a) => ERROR_DETAIL_TOKENS.includes(a));
+  const errorDetail = errorToken ? trimmedOrUndefined(card.cardError) : undefined;
+
+  const other: string[] = [];
+  const seen = new Set<string>();
+  for (const raw of attrs) {
+    const token = raw.trim();
+    if (!token) continue;
+    const upper = token.toUpperCase();
+    if (NAMED_TOKENS.has(upper)) continue;
+    if (upper.startsWith("UNMATCHED-")) continue;
+    // A raw print run (`SN<n>`, `1/1`) is the print run, never an attribute.
+    if (RAW_PRINT_RUN.test(token) || printRunFromToken(token) !== undefined) continue;
+    if (seen.has(upper)) continue;
+    seen.add(upper);
+    other.push(token);
+  }
+
+  return {
+    autograph,
+    ...(autographFormat !== undefined ? { autographFormat } : {}),
+    rookie: hasAttribute(attrs, "RC"),
+    relic: hasAttribute(attrs, "RELIC"),
+    ...(shortPrint ? { shortPrint } : {}),
+    reprint: hasAttribute(attrs, "REPRINT"),
+    caseHit: hasAttribute(attrs, "CASEHIT"),
+    prospect: hasAttribute(attrs, "PROSPECT"),
+    numbered: hasAttribute(attrs, "NUM"),
+    variation: { isVariation, ...(name !== undefined ? { name } : {}) },
+    ...(errorToken
+      ? {
+          error: {
+            token: errorToken,
+            ...(errorDetail !== undefined ? { detail: errorDetail } : {}),
+          },
+        }
+      : {}),
+    other,
+  };
+}
+
+/**
+ * The chips a new card starts with from the trait defaults its set / insert /
+ * parallel carries (`shortPrint`, `isReprint`, `isCaseHit`, `isProspect`,
+ * `isRookie`, `isRelic`). A node's own defaults stay on the node; a card
+ * records them as chips. Values read as production reads them: `"true"` for
+ * the checkboxes, `"SP"` / `"SSP"` for short print.
+ */
+export function attributesFromNodeDefaults(
+  inheritedFeatures: Readonly<Record<string, string>> | null | undefined,
+): string[] {
+  const f = inheritedFeatures ?? {};
+  const out: string[] = [];
+  if (f.shortPrint === "SP" || f.shortPrint === "SSP") out.push(f.shortPrint);
+  if (f.isReprint === "true") out.push("REPRINT");
+  if (f.isCaseHit === "true") out.push("CASEHIT");
+  if (f.isProspect === "true") out.push("PROSPECT");
+  if (f.isRookie === "true") out.push("RC");
+  if (f.isRelic === "true") out.push("RELIC");
+  return out;
+}
+
+/**
+ * The chips each trait feature key stands for (`attributesFromNodeDefaults`).
+ * `isRookie` and `isRelic` are not here: production copied a parallel's source
+ * columns as-is, so a parallel's Rookie / Relic default never changes a copy's
+ * RC / RELIC (NEO-693 parity).
+ */
+const TRAIT_KEY_CHIPS: ReadonlyArray<readonly [string, ReadonlyArray<string>]> = [
+  ["shortPrint", ["SP", "SSP"]],
+  ["isReprint", ["REPRINT"]],
+  ["isCaseHit", ["CASEHIT"]],
+  ["isProspect", ["PROSPECT"]],
+];
+
+/**
+ * A parallel copy's chips: drop the source card's chip for every trait the
+ * PARALLEL owns. A trait is the parallel's when its node holds the key with a
+ * value different from the insert's; this is `copyFeaturesForParallel`'s
+ * `parallelOwns` test (`cardRowCreate.ts`), so a parallel that says Short
+ * Print "None" under a short-print insert leaves its copies without SP. The
+ * parallel's own chip for that trait comes back through
+ * `attributesFromNodeDefaults(parallelSnapshot)`.
+ */
+export function withoutParallelOwnedTraitChips(
+  attributes: ReadonlyArray<string>,
+  insertSnapshot: Readonly<Record<string, string>> | null | undefined,
+  parallelSnapshot: Readonly<Record<string, string>> | null | undefined,
+): string[] {
+  const insert = insertSnapshot ?? {};
+  const parallel = parallelSnapshot ?? {};
+  const dropped = new Set<string>();
+  for (const [key, chips] of TRAIT_KEY_CHIPS) {
+    if (key in parallel && parallel[key] !== insert[key]) {
+      for (const chip of chips) dropped.add(chip);
+    }
+  }
+  return attributes.filter((token) => !dropped.has(token.trim().toUpperCase()));
+}

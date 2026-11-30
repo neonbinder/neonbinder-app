@@ -31,6 +31,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import {
   assessListingTitle,
   generateListingDescription,
+  preNeo693Inputs,
   type ListingCardInputs,
   type ListingTeamSplit,
   type ListingTitleAssessment,
@@ -263,10 +264,14 @@ export async function listingInputsForStoredCard(
   const inputs: ListingCardInputs = listingInputsForCard(
     {
       cardNumber: card.cardNumber,
-      isRookie: card.isRookie,
-      isRelic: card.isRelic,
+      // NEO-693 — the chips are the one record of the card's traits (RC, RELIC,
+      // SP/SSP, AU ...). The `isRookie` / `isRelic` columns are no longer read:
+      // a card with only an SP or AU chip titles with SP / AUTO.
+      attributes: card.attributes,
       printRun: card.printRun,
       cardVariation: card.cardVariation,
+      variationOfCardId: card.variationOfCardId,
+      cardError: card.cardError,
     },
     {
       sportValue: sportValue ?? "",
@@ -308,4 +313,36 @@ export async function titleForStoredCard(
 ): Promise<StoredCardTitle> {
   const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
   return { ...assessListingTitle(inputs), inputs };
+}
+
+/**
+ * NEO-693 (Q4: existing text is never rewritten) — every text the builder
+ * would have written for `inputs`: today's and the one it wrote before NEO-693
+ * (`preNeo693Inputs`). A stored title or description that equals either is
+ * still the builder's own, so the write paths that refresh generated text
+ * (a rename, a player link, a cameo, a team removal, a new set name) keep
+ * refreshing a card written before the chips became the record, rather than
+ * mistaking it for hand-typed text.
+ *
+ * `titles`: today's first. `descriptions`: for each build, with the cameo line
+ * (`cameoNames`, else the inputs' own) and without it (a card described before
+ * NEO-528 carries none), today's first. No duplicates.
+ */
+export function generatedTextForms(
+  inputs: ListingCardInputs,
+  options: { cameoNames?: ReadonlyArray<string> } = {},
+): { titles: string[]; descriptions: string[] } {
+  const builds = [inputs, preNeo693Inputs(inputs)];
+  const withCameos = options.cameoNames === undefined ? {} : { cameoNames: options.cameoNames };
+  return {
+    titles: [...new Set(builds.map((b) => assessListingTitle(b).title))],
+    descriptions: [
+      ...new Set(
+        builds.flatMap((b) => [
+          generateListingDescription(b, withCameos),
+          generateListingDescription(b, { cameoNames: [] }),
+        ]),
+      ),
+    ],
+  };
 }

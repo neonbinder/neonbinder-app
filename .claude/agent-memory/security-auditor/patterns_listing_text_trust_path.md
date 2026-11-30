@@ -36,3 +36,12 @@ subject gives a 320-char title, `fits:false`). The checklist door caps it at
 check the operator doors' bounds whenever a never-cut title input widens. A
 quick offline check: a tsx script importing `assessListingTitle` from the
 worktree.
+
+**NEO-693 addendum:** chips became generator inputs. `cardTraits(...).other`
+(every chip not named, incl. BSC tokens "kept as BSC wrote it") now reaches
+the title, description and eBay `Features` aspect; `cardError` (BSC's
+UER/ERR note, `cleanseExternalName`d, capped at `CARD_NOTES_MAX`) reaches the
+description. Same class as `cardVariation` (marketplace text taken at an
+admin-run commit). Aspect values are length-capped and 30-max in `put`; the
+description is not escaped. When a diff widens which chips are shown, re-ask
+where raw tokens come from.

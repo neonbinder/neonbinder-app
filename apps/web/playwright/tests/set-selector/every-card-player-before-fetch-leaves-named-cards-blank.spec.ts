@@ -129,11 +129,14 @@ const RULED_OUT = [
   // omits, so #18 keeps "Base" (74). #10's would run to 94: "Base" goes first (89), then the cameo
   // (76), and the drawer's "Left out to fit" list has one pill, the cameo (NEO-665; the cut word
   // "Base" is a label, never a pill).
+  // NEO-693: every chip reaches the title, and BSC tags #10 "UER", a code with no NB meaning, so
+  // it closes the title after the sport (80 with the cameo still cut; it would be the first quiet
+  // cut if the title ran over).
   // Computed offline with `assessListingTitle` (agent memory: compute titles with tsx first).
   {
     number: "10",
     printed: "1975 World Champions",
-    title: `${SET_TITLE} 1975 World Champions #10 Cincinnati Reds Baseball`,
+    title: `${SET_TITLE} 1975 World Champions #10 Cincinnati Reds Baseball UER`,
     leftOut: CAMEO,
   },
   { number: "18", printed: "Former Teammates", title: `${SET_TITLE} Base Former Teammates ${CAMEO} #18 Baseball`, leftOut: undefined },

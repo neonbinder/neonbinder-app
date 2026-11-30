@@ -37,9 +37,12 @@ import type { AttentionItem } from "./cardAttention";
 import type { Id } from "../_generated/dataModel";
 import {
   autographedFromFormat,
+  bornCardAttributes,
   deriveCardObservedFeatures,
   RETIRED_FEATURE_KEYS,
+  stripCardTraitFeatures,
 } from "./deriveCardFeatures";
+import { cardTraits } from "../lib/cardAttributes";
 import {
   assessListingTitle,
   leftOutOfTitle,
@@ -151,14 +154,30 @@ export type TitleContext = ListingSetContext & {
 /** The facts a card itself contributes to its features and title. */
 export type ListingCardFacts = {
   cardNumber: string;
+  /**
+   * NEO-693 — the card's chips (`cardChecklist.attributes`) are the one record
+   * of its traits: RC, RELIC, SP/SSP, AU, REPRINT, CASEHIT, PROSPECT, VAR and
+   * every other chip. A STORED card passes its own `attributes` and nothing
+   * else; a NEW card passes the chips it is born with (`bornCardAttributes`).
+   */
+  attributes?: ReadonlyArray<string>;
+  /**
+   * NEO-693 — typed flags a NEW card may arrive with, folded into chips
+   * (`bornCardAttributes`: `isRookie` -> RC, `isRelic` -> RELIC, `isProspect`
+   * -> PROSPECT, `isVariation` -> VAR). Never read off a stored row's
+   * columns.
+   */
   isRookie?: boolean;
   isRelic?: boolean;
-  /** NEO-591 — folded into `features.isProspect`; never read by the title. */
   isProspect?: boolean;
+  isVariation?: boolean;
   /** Observed only: folded into `features.autographed`. */
   autographType?: string;
   cardVariation?: string;
-  attributes?: ReadonlyArray<string>;
+  /** NEO-693 — the card is a variation of another (its `variationOfCardId`). */
+  variationOfCardId?: string | null;
+  /** NEO-693 — `cardChecklist.cardError`: ERR / UER detail. */
+  cardError?: string;
   printRun?: number;
   /**
    * NEO-312 — the features map to merge onto INSTEAD of the set snapshot (a
@@ -220,7 +239,10 @@ export function mergeCardFeatures(
   // NEO-569 — a retired key (the free-text League) is never born on a card,
   // whatever an un-stripped snapshot or a copy's base still carries.
   for (const key of RETIRED_FEATURE_KEYS) delete merged[key];
-  return merged;
+  // NEO-693 — a card's `features` never carries a trait key: the chips do. A
+  // leaf's trait default (a short-print insert) reached the card as a chip
+  // through `bornCardAttributes`, so the key is not copied beside it.
+  return stripCardTraitFeatures(merged);
 }
 
 /**
@@ -263,6 +285,22 @@ export function listingInputsForCard(
   // label. `parallelLeafValue` is set by `titleChainFacts` only on that role
   // (`derivedVariantFlags`), so its presence is the role, never its wording.
   const parallelIsRole = !!set.parallelLeafValue?.trim();
+  // NEO-693 — the traits are read off the card's chips, one reading
+  // (`cardTraits`) shared with every other surface. `features` appears only
+  // for an autograph's FORMAT, meaningful while AU is on.
+  const traits = cardTraits({
+    attributes: bornCardAttributes({
+      attributes: card.attributes,
+      isRookie: card.isRookie,
+      isRelic: card.isRelic,
+      isProspect: card.isProspect,
+      isVariation: card.isVariation,
+    }),
+    features: mergedFeatures,
+    cardVariation: card.cardVariation,
+    variationOfCardId: card.variationOfCardId,
+    cardError: card.cardError,
+  });
   return {
     cardNumber: card.cardNumber,
     playerNames: names.playerNames,
@@ -280,12 +318,20 @@ export function listingInputsForCard(
     ...(setShortName ? { setShortName } : {}),
     parallelName,
     ...(parallelIsRole ? { parallelIsRole: true } : {}),
-    isRookie: card.isRookie,
-    isRelic: card.isRelic,
-    autographed: mergedFeatures.autographed,
+    ...(traits.rookie ? { isRookie: true } : {}),
+    ...(traits.relic ? { isRelic: true } : {}),
+    // AU gives AUTO whether or not a format is known (NEO-693).
+    ...(traits.autograph ? { isAutograph: true } : {}),
+    ...(traits.autographFormat ? { autographed: traits.autographFormat } : {}),
     printRun: card.printRun,
-    shortPrint: mergedFeatures.shortPrint,
+    ...(traits.shortPrint ? { shortPrint: traits.shortPrint } : {}),
+    ...(traits.reprint ? { isReprint: true } : {}),
+    ...(traits.caseHit ? { isCaseHit: true } : {}),
+    ...(traits.prospect ? { isProspect: true } : {}),
+    ...(traits.variation.isVariation ? { isVariation: true } : {}),
     cardVariation: card.cardVariation,
+    ...(traits.other.length > 0 ? { otherAttributes: traits.other } : {}),
+    ...(traits.error?.detail ? { cardError: traits.error.detail } : {}),
     teamNames: names.teamNames,
     // NEO-606 — absent when no team on the card has a split, so a card without
     // one builds exactly the inputs it did before.
@@ -442,8 +488,23 @@ export function assessNewCardListing(
   assessment: ListingTitleAssessment;
   items: TitleAttentionItem[];
 } {
-  const mergedFeatures = mergeCardFeatures(card, set);
-  const inputs = listingInputsForCard(card, set, names, mergedFeatures);
+  // NEO-693 — a card that is not a row yet is titled with the chips it WILL be
+  // born with, its leaf's trait defaults included (`bornCardAttributes`), so
+  // the title shown before save is the one written at insert.
+  const born: ListingCardFacts = {
+    ...card,
+    attributes: bornCardAttributes({
+      attributes: card.attributes,
+      isRookie: card.isRookie,
+      isRelic: card.isRelic,
+      isProspect: card.isProspect,
+      isVariation: card.isVariation,
+      inheritedFeatures: card.baseFeatures ?? set.inheritedFeatures,
+      copy: card.baseFeatures !== undefined,
+    }),
+  };
+  const mergedFeatures = mergeCardFeatures(born, set);
+  const inputs = listingInputsForCard(born, set, names, mergedFeatures);
   const subjectName = cardSubjectName({
     cardName: names.cardName,
     playerNames: names.playerNames,

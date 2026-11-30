@@ -25,6 +25,7 @@ import type { Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { variantTypeKind, type VariantTypeKind } from "../variantRole";
+import { cardTraits } from "./cardAttributes";
 
 type Ctx = Pick<QueryCtx, "db">;
 type Row = Doc<"selectorOptions">;
@@ -187,14 +188,17 @@ export type CardFeature = Infer<typeof cardFeatureValidator>;
 // Pure pieces
 // ───────────────────────────────────────────────────────────────────────────
 
-/** The card's traits, from NB's own derived fields. */
+/**
+ * The card's traits, read from its chips through the one shared reading
+ * (NEO-693, `cardTraits`). The raw chips never leave; only these words do.
+ */
 export function cardFeatures(card: CardRow): CardFeature[] {
-  const f = card.features ?? {};
+  const traits = cardTraits({ attributes: card.attributes, features: card.features });
   const out: CardFeature[] = [];
-  if (card.isRookie === true || f.isRookie === "true") out.push("RC");
-  if (f.autographed && f.autographed !== "None") out.push("AU");
-  if (card.isRelic === true || f.isRelic === "true") out.push("Relic");
-  if (f.shortPrint === "SP" || f.shortPrint === "SSP") out.push("SP");
+  if (traits.rookie) out.push("RC");
+  if (traits.autograph) out.push("AU");
+  if (traits.relic) out.push("Relic");
+  if (traits.shortPrint) out.push("SP");
   return out;
 }
 

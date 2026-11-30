@@ -14,6 +14,7 @@ import { internal } from "./_generated/api";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
+import { buildEbayAspects, type EbayAspectFacts } from "./lib/ebayListing";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -97,5 +98,39 @@ describe("ebayCardFacts — insertName under Parallels name themselves (NEO-619)
     const s = await seed(t, { on: true, typeTitle: "Promo" });
     expect((await factsOf(t, s.onGold)).insertName).toBeUndefined();
     expect((await factsOf(t, s.onInsert)).insertName).toBeUndefined();
+  });
+});
+
+describe("ebayCardFacts — the card's traits come from its chips (NEO-693)", () => {
+  test("chips, autograph format, variation fields and error note reach the aspects; the old columns do not", async () => {
+    const t = convexTest(schema, modules);
+    const s = await seed(t, { on: false });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(s.onInsert, {
+        attributes: ["AU", "SSP", "FY", "ERR", "unmatched-bsc", "SN25"],
+        cardVariation: "Sliding",
+        cardError: "wrong birth year",
+        features: { autographed: "On Card", isRookie: "true", shortPrint: "SP" },
+        isRookie: true,
+      });
+    });
+    const facts = await factsOf(t, s.onInsert);
+    expect(facts.attributes).toEqual(["AU", "SSP", "FY", "ERR", "unmatched-bsc", "SN25"]);
+    expect(facts.autographed).toBe("On Card");
+    expect(facts.cardVariation).toBe("Sliding");
+    expect(facts.cardError).toBe("wrong birth year");
+    const aspects = buildEbayAspects(facts as EbayAspectFacts);
+    expect(aspects.Features).toEqual(["Short Print", "Variation", "First Year", "Error"]);
+    expect(aspects.Autographed).toEqual(["Yes"]);
+    expect(aspects["Autograph Format"]).toEqual(["On Card"]);
+  });
+
+  test("a card with no chips has no Features and is not autographed", async () => {
+    const t = convexTest(schema, modules);
+    const s = await seed(t, { on: false });
+    const facts = await factsOf(t, s.onInsert);
+    const aspects = buildEbayAspects(facts as EbayAspectFacts);
+    expect(aspects.Features).toBeUndefined();
+    expect(aspects.Autographed).toEqual(["No"]);
   });
 });

@@ -436,8 +436,8 @@ test(
       const prospectTitle = prospectDrawer.getByRole("textbox", { name: "Card title" });
       await expect(prospectTitle).toHaveValue(new RegExp(`(^| )${PROSPECT.card} #${PROSPECT.number}( |$)`));
       await expect(prospectTitle).not.toHaveValue(new RegExp(`${PROSPECT.card}.*${PROSPECT.card}`));
-      await prospectDrawer.getByRole("button", { name: "Show features editor" }).click();
-      await expect(prospectDrawer.getByRole("button", { name: "Value for Prospect Card" })).toHaveAttribute("aria-pressed", "true");
+      // NEO-693: a card's Prospect trait is its chip, not a features row.
+      await expect(prospectDrawer.getByRole("button", { name: "Toggle Prospect", exact: true })).toHaveAttribute("aria-pressed", "true");
       await prospectDrawer.getByRole("button", { name: "Done editing card" }).click();
       await expect(prospectDrawer).toBeHidden();
 

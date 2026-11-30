@@ -4,8 +4,11 @@ import {
   normalizeBscAttributeTokens,
   parsePlayerAttributeTokens,
   parsePlayersField,
+  parseBscErrorNote,
   parseVariationDescription,
+  withBscErrorNote,
 } from "./buysportscards";
+import { CARD_NOTES_MAX } from "../cardNotes";
 import {
   MAX_BSC_ATTRIBUTE_TOKENS,
   MAX_BSC_ATTRIBUTE_TOKEN_LENGTH,
@@ -553,5 +556,45 @@ describe("isBscAttributeLabel (NEO-345)", () => {
   test("empty is not a label", () => {
     expect(isBscAttributeLabel("", [])).toBe(false);
     expect(isBscAttributeLabel("   ", ["AU"])).toBe(false);
+  });
+});
+
+describe("BSC's error note (NEO-693, Q6: take BSC's note at creation)", () => {
+  test("UER and ERR notes are read as the chip's detail", () => {
+    expect(parseBscErrorNote("UER: wrong birth year")).toEqual({
+      token: "UER",
+      note: "wrong birth year",
+    });
+    expect(parseBscErrorNote("ERR: name misspelled")).toEqual({
+      token: "ERR",
+      note: "name misspelled",
+    });
+  });
+
+  test("a bare marker, a variety, a base note and a shelf note are not error notes", () => {
+    expect(parseBscErrorNote("UER:")).toBeUndefined();
+    expect(parseBscErrorNote("VAR: Action")).toBeUndefined();
+    expect(parseBscErrorNote("BASE: posed")).toBeUndefined();
+    expect(parseBscErrorNote("Puzzle piece B2 on back")).toBeUndefined();
+    expect(parseBscErrorNote(undefined)).toBeUndefined();
+  });
+
+  test("the note rides beside the chip BSC's token already gave; the chip is added when the token is missing", () => {
+    expect(withBscErrorNote(["SP", "UER"], "UER: wrong birth year")).toEqual({
+      attributes: ["SP", "UER"],
+      cardError: "wrong birth year",
+    });
+    expect(withBscErrorNote(["SP"], "UER: wrong birth year")).toEqual({
+      attributes: ["SP", "UER"],
+      cardError: "wrong birth year",
+    });
+    expect(withBscErrorNote(["uer"], "UER: x").attributes).toEqual(["uer"]);
+  });
+
+  test("a row with no error note is returned untouched; an over-cap note keeps the chip and drops the text", () => {
+    const attributes = ["RC"];
+    expect(withBscErrorNote(attributes, "VAR: Action")).toEqual({ attributes: ["RC"] });
+    const long = withBscErrorNote([], `ERR: ${"x".repeat(CARD_NOTES_MAX + 1)}`);
+    expect(long).toEqual({ attributes: ["ERR"] });
   });
 });

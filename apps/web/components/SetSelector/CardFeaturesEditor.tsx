@@ -1,4 +1,4 @@
-import { useId, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -7,7 +7,6 @@ import {
   type ExpectedFeature,
 } from "../../convex/features/expectedFeatures";
 import { FeatureValueControl } from "./FeatureValueControl";
-import { Checkbox } from "../primitives/Checkbox";
 import { useFieldTestClass } from "@/src/hooks/useFieldTestClass";
 
 /**
@@ -34,7 +33,6 @@ export default function CardFeaturesEditor({
   cardChecklistId,
   cardFeatures,
   ancestorSport,
-  cardIsRookie,
   onFieldSaved,
 }: {
   cardChecklistId: Id<"cardChecklist">;
@@ -42,8 +40,6 @@ export default function CardFeaturesEditor({
   cardFeatures: Record<string, string> | undefined;
   /** Sport from the ancestor chain — drives `applicableSports` filtering. */
   ancestorSport?: string;
-  /** The card's real typed Rookie column — backs the "boolean" input type (NEO-71). */
-  cardIsRookie?: boolean;
   /**
    * a11y (audit fix, NEO-216/217): announce a successful commit through the
    * host's own live region — same reason `CardDetailPanel`'s host page has
@@ -63,7 +59,6 @@ export default function CardFeaturesEditor({
 }) {
   const [expanded, setExpanded] = useState(false);
   const setCardFeature = useMutation(api.selectorOptions.setCardFeature);
-  const updateCard = useMutation(api.selectorOptions.updateCard);
 
   const applicable = useMemo(() => {
     return EXPECTED_FEATURES.filter((f) => {
@@ -117,7 +112,6 @@ export default function CardFeaturesEditor({
             key={feat.key}
             feat={feat}
             cardValue={cardFeatures?.[feat.key]}
-            cardIsRookie={cardIsRookie}
             onSave={async (value) => {
               await setCardFeature({
                 cardChecklistId,
@@ -144,10 +138,6 @@ export default function CardFeaturesEditor({
                   : `Saved ${feat.label}`,
               );
             }}
-            onSaveBoolean={async (v) => {
-              await updateCard({ id: cardChecklistId, isRookie: v });
-              onFieldSaved?.(`Saved ${feat.label}`);
-            }}
           />
         ))}
       </div>
@@ -158,20 +148,13 @@ export default function CardFeaturesEditor({
 function CardFeatureRow({
   feat,
   cardValue,
-  cardIsRookie,
   onSave,
-  onSaveBoolean,
 }: {
   feat: ExpectedFeature;
   cardValue: string | undefined;
-  cardIsRookie: boolean | undefined;
   onSave: (value: string) => Promise<unknown>;
-  onSaveBoolean: (value: boolean) => Promise<unknown>;
 }) {
   const label = feat.label;
-  const [boolBusy, setBoolBusy] = useState(false);
-  const [boolError, setBoolError] = useState<string | null>(null);
-  const errorId = useId();
   // Unique per-field marker class so Maestro's inputText targets THIS field's
   // input rather than the FIRST card-feature input sharing the className (see
   // useFieldTestClass). Mirrors SetFeatureRow — without it, typing into any
@@ -192,44 +175,6 @@ function CardFeatureRow({
           dataFeatKey={feat.key}
           className=""
         />
-      </div>
-    );
-  }
-
-  if (feat.inputType === "boolean") {
-    const handleToggle = async (checked: boolean) => {
-      setBoolBusy(true);
-      try {
-        await onSaveBoolean(checked);
-        setBoolError(null);
-      } catch (e) {
-        setBoolError(e instanceof Error ? e.message : String(e));
-      } finally {
-        setBoolBusy(false);
-      }
-    };
-    return (
-      <div
-        role="group"
-        className="flex flex-row flex-wrap items-center gap-x-2 p-1.5 rounded border text-xs border-rule-strong bg-raised-deep/30"
-        aria-label={`Feature ${label}`}
-      >
-        <Checkbox
-          checked={cardIsRookie === true}
-          disabled={boolBusy}
-          onChange={(e) => void handleToggle(e.target.checked)}
-          aria-label={`Value for ${label}`}
-          aria-describedby={boolError ? errorId : undefined}
-        >
-          <span className="text-[10px] uppercase tracking-wide text-ink-3">
-            {label}
-          </span>
-        </Checkbox>
-        {boolError && (
-          <span id={errorId} className="text-[10px] text-neon-pink-text" role="alert">
-            {boolError}
-          </span>
-        )}
       </div>
     );
   }

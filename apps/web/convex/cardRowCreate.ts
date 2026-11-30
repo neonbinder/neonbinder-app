@@ -44,6 +44,7 @@ import {
   type ListingSetContext,
 } from "./features/listingInputs";
 import { cardSubjectName } from "../lib/cards/unnamed-card";
+import { bornCardAttributes, stripCardTraitFeatures } from "./features/deriveCardFeatures";
 import { generateSku } from "./sku";
 import { syncCardPlayerLinks } from "./cardPlayerLinks";
 import { syncCardTeamLinks } from "./cardTeamLinks";
@@ -110,16 +111,32 @@ export type NewCardRow = {
    */
   leagueId?: Id<"leagues">;
   attributes?: string[];
+  /**
+   * NEO-693 — typed trait flags a caller may still hold. They are folded into
+   * the card's chips at birth (`bornCardAttributes`: RC, RELIC, PROSPECT) and
+   * written nowhere else: no `isRookie` / `isRelic` column, no feature key.
+   */
   isRookie?: boolean;
   isRelic?: boolean;
   /**
-   * NEO-591 — the checklist said "Prospect": folded into
-   * `features.isProspect`, never a column (`deriveCardObservedFeatures`).
-   * New cards only, by `isRookie`'s route.
+   * NEO-591 — the checklist said "Prospect": born as the PROSPECT chip
+   * (NEO-693; it used to be `features.isProspect`).
    */
   isProspect?: boolean;
+  /**
+   * NEO-693 (section 13) — a checklist VARIATION row (NEO-591 `variationName`,
+   * which may be empty): born with the VAR chip. The name, when there is one,
+   * is `cardVariation`. A BSC "VAR" token already rides in `attributes`.
+   */
+  isVariation?: boolean;
   printRun?: number;
   cardVariation?: string;
+  /**
+   * NEO-693 — the detail of an ERR / UER chip. Set at creation only (BSC's own
+   * note, the operator's text afterwards); a sync never overwrites it. A
+   * parallel copy carries its source's.
+   */
+  cardError?: string;
   /** Observed only: folded into `features.autographed`, never stored. */
   autographType?: string;
   /** STORED shape — slot keys on `selectorOptionId`, already resolved. */
@@ -339,7 +356,26 @@ export function buildCardRowForInsert(
   // `features/listingInputs.ts`, shared with the wizard's pre-save "Card
   // titles" step, so the title it shows and the one written here cannot
   // drift.
-  const mergedFeatures = mergeCardFeatures(card, set);
+  //
+  // NEO-693 — a card's traits are its chips: what it arrived with, its typed
+  // flags, VAR for a checklist variation row and the trait defaults its leaf
+  // holds. A parallel copy (it brings `baseFeatures`) keeps its source's chips
+  // only. The title below is built from the SAME chips that are stored, and
+  // the features never carry a trait key.
+  const bornAttributes = bornCardAttributes({
+    attributes: card.attributes,
+    isRookie: card.isRookie,
+    isRelic: card.isRelic,
+    isProspect: card.isProspect,
+    isVariation: card.isVariation,
+    inheritedFeatures: set.inheritedFeatures,
+    copy: card.baseFeatures !== undefined,
+  });
+  const born: NewCardRow = {
+    ...card,
+    attributes: bornAttributes.length > 0 ? bornAttributes : card.attributes,
+  };
+  const mergedFeatures = stripCardTraitFeatures(mergeCardFeatures(born, set));
   // NEO-345 — the leaf's autograph format is applied (and stripped from the
   // card) inside `mergeCardFeatures`, so the pre-save title preview and this
   // insert read one answer.
@@ -365,7 +401,7 @@ export function buildCardRowForInsert(
   // are the first meaningful thing it gives up, NEO-535's order).
   const cameos = bornCameoList(card);
   const listingInputs = listingInputsForCard(
-    card,
+    born,
     set,
     {
       playerNames,
@@ -413,15 +449,17 @@ export function buildCardRowForInsert(
     // Never written without the ids beside it.
     playerLinks: card.playerLinks,
     teamOnCardIds: card.teamOnCardIds,
-    attributes: card.attributes,
-    isRookie: card.isRookie,
-    isRelic: card.isRelic,
+    // NEO-693 — the chips are the one record of the card's traits; the
+    // `isRookie` / `isRelic` columns are never written.
+    attributes: born.attributes,
     printRun: card.printRun,
     // NEO-217: `autographType` is NOT written; `features.autographed` is the
     // one truth for "this card is an autograph".
     // NEO-335 — stored trimmed (blank is none), the value the pre-save
     // "Card titles" step measured; see `listingInputs.storedCardVariation`.
     cardVariation: storedCardVariation(card.cardVariation),
+    // NEO-693 — an ERR / UER chip's detail, written once at birth.
+    ...(card.cardError?.trim() ? { cardError: card.cardError.trim() } : {}),
     platformData: card.platformData,
     // NEO-528 round 3 — absent when it has none; the field is named only by
     // its one writer (`cardSecondaryPlayers.ts`).
@@ -615,8 +653,10 @@ export async function insertCardRow(
  *      now lives under (`cardType: Parallel`, its release date, …);
  *   2. the insert card's CARD-LEVEL facts — every key whose value on the card
  *      differs from the insert row's snapshot, i.e. a fact observed on that
- *      card or set on it by an operator (an autograph, Signed By, a short
- *      print, a prospect flag). A fact the card merely inherited is not one;
+ *      card or set on it by an operator (an autograph format, Signed By).
+ *      NEO-693: a trait (short print, prospect, rookie…) is a chip and
+ *      travels as one, never as a feature key; `buildCardRowForInsert`
+ *      strips any such key an older card still carries. A fact the card merely inherited is not one;
  *      the parallel's own snapshot already speaks for the set level;
  *   3. except on PARALLEL facts, where the parallel's snapshot wins: the keys
  *      in `PARALLEL_FACT_KEYS`, and any key the parallel's snapshot sets to a

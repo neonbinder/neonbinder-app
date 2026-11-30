@@ -12,8 +12,12 @@
  *
  * ## The layout (NEO-535, approved by Jason 2026-11-13)
  *
- *   <description> [Insert/Parallel labels] <players> #<num>
- *     AUTO RELIC /<N> <variation> RC SP|SSP <teams> Rookie <sport>
+ *   <description> [Insert/Parallel labels] <players> #<num> [Reprint]
+ *     AUTO [EXCH] RELIC /<N> <variation> RC SP|SSP [Case Hit] <teams> Rookie
+ *     <sport> [other chips: ERR UER FY ...]
+ *
+ * NEO-693: the traits come from the card's chips (`lib/cardAttributes`), and
+ * a variation says "Variation: <name>" (or "Variation"), never "Base".
  *
  * The description is the year, the maker and set, the insert's name and the
  * parallel's name. The parallel is part of the description, not the optional
@@ -167,12 +171,52 @@ export type ListingCardInputs = {
    * itself present only on the insert role.
    */
   parallelIsRole?: boolean;
+  /** NEO-693 — the card's RC chip. */
   isRookie?: boolean;
+  /** NEO-693 — the card's RELIC chip. */
   isRelic?: boolean;
-  /** features.autographed — "None" / "On Card" / "Sticker/Label". */
+  /**
+   * NEO-693 — the card's AU chip: AUTO is in the title and the description
+   * whether or not a format is known. Absent, an `autographed` format that is
+   * not "None" still reads as autographed (a caller that has only the format).
+   */
+  isAutograph?: boolean;
+  /**
+   * The autograph's FORMAT, "On Card" / "Sticker/Label" (NEO-693: read only
+   * while the AU chip is on). "None" or absent: no format known.
+   */
   autographed?: string;
-  /** features.shortPrint — "None" / "SP" / "SSP". */
+  /** The SP / SSP chip — "None" / "SP" / "SSP". */
   shortPrint?: string;
+  /** NEO-693 — the REPRINT chip: "Reprint" follows the number, never cut. */
+  isReprint?: boolean;
+  /** NEO-693 — the CASEHIT chip: "Case Hit" follows SP, cut just before it. */
+  isCaseHit?: boolean;
+  /** NEO-693 — the PROSPECT chip: a description line, never in the title. */
+  isProspect?: boolean;
+  /**
+   * NEO-693 — the card is a variation: its VAR chip, a `cardVariation` name or
+   * a `variationOfCardId` link (`cardTraits`). A name alone also makes one.
+   * The title then says "Variation: <name>" (or "Variation"), never the Base
+   * word.
+   */
+  isVariation?: boolean;
+  /**
+   * NEO-693 — every chip with no field of its own, as stored (ERR, UER, EXCH,
+   * FY, IA ...; `cardTraits().other`). They close the title (quiet cut, row 0)
+   * and each has a description line.
+   */
+  otherAttributes?: string[];
+  /** NEO-693 — `cardChecklist.cardError`: the detail of an ERR / UER chip. */
+  cardError?: string;
+  /**
+   * NEO-693 (Q4: existing text is never rewritten) — build the title and the
+   * description as they were built BEFORE NEO-693: a variation's name verbatim
+   * and never cut, the Base word kept, no Reprint / Case Hit / Prospect /
+   * other-chip text. Set only by `preNeo693Inputs`, to recognise text that was
+   * written then as still the builder's own (`storedCardTitle.generatedTextForms`).
+   */
+  preNeo693?: true;
   printRun?: number;
   /**
    * NEO-101/189 — `cardChecklist.cardVariation`, NB's OWN per-card variation
@@ -181,7 +225,8 @@ export type ListingCardInputs = {
    * Used VERBATIM. Deliberately not parsed: the `;`-separated shape some rows
    * carry is an artefact of how the string was first authored, not a schema.
    * A variation is very often the reason a buyer searched, which is why it is
-   * a title token at all rather than description-only.
+   * a title token at all rather than description-only. NEO-693: the title says
+   * "Variation: <name>"; with no name, "Variation".
    */
   cardVariation?: string;
   /**
@@ -228,8 +273,11 @@ export type ListingTitleAssessment = {
   firstNameLost: boolean;
   /**
    * What the title leaves out that an operator should see ("Left out to
-   * fit"): `leftOutOfTitle(inputs, title)`. Repeats, labels, the sport and
-   * the second "Rookie" are never listed, nor a "#" dropped on its own.
+   * fit"): `leftOutOfTitle(inputs, title, { codes: false })`. Repeats, labels,
+   * the sport and the second "Rookie" are never listed, nor a "#" dropped on
+   * its own. NEO-693: the other chips cut at row 0 are not in this list (it
+   * drives the box text and the cut-short flag, which they never do); the line
+   * an operator reads lists them (`leftOutOfTitle` without `codes: false`).
    */
   dropped: string[];
   /**
@@ -443,6 +491,65 @@ function says(text: string, words: ReadonlySet<string>): boolean {
   return bareWordsOf(text).some((w) => words.has(w));
 }
 
+const REPRINT_WORDS: ReadonlySet<string> = new Set(["reprint", "reprints"]);
+
+/** NEO-693 — AU is on (or, for a caller with only the format, a real format). */
+function isAutographed(inputs: ListingCardInputs): boolean {
+  if (inputs.isAutograph === true) return true;
+  return !!inputs.autographed && inputs.autographed !== "None";
+}
+
+/** NEO-693 — the autograph format, when one is really known. */
+function autographFormat(inputs: ListingCardInputs): string | undefined {
+  const format = inputs.autographed?.trim();
+  return format && format !== "None" ? format : undefined;
+}
+
+/**
+ * NEO-693 — a variation card, and its name when it has one. A name alone
+ * makes a card a variation, as `cardTraits` reads it.
+ */
+function variationOf(inputs: ListingCardInputs): { is: boolean; name?: string } {
+  const name = inputs.cardVariation?.trim() || undefined;
+  const flagged = inputs.preNeo693 !== true && inputs.isVariation === true;
+  return { is: flagged || name !== undefined, ...(name ? { name } : {}) };
+}
+
+/** NEO-693 — a variation card is built without the Base word (Jason, 2026-11-29). */
+function leavesOutBase(inputs: ListingCardInputs): boolean {
+  return inputs.preNeo693 !== true && variationOf(inputs).is;
+}
+
+/**
+ * NEO-693 (Q4: existing text is never rewritten) — `inputs` as the card's text
+ * was built before NEO-693, so a title or description written then still reads
+ * as the builder's own. Traits that had no text of their own then (Reprint,
+ * Case Hit, Prospect, every other chip, an error's detail, a variation with no
+ * name, an autograph with no format) are left out, and a variation's name is
+ * said verbatim and never cut.
+ */
+export function preNeo693Inputs(inputs: ListingCardInputs): ListingCardInputs {
+  const {
+    isReprint: _isReprint,
+    isCaseHit: _isCaseHit,
+    isProspect: _isProspect,
+    isVariation: _isVariation,
+    isAutograph: _isAutograph,
+    otherAttributes: _otherAttributes,
+    cardError: _cardError,
+    ...rest
+  } = inputs;
+  return { ...rest, preNeo693: true };
+}
+
+/** NEO-693 — the chips `otherAttributes` carries that hold an error's detail. */
+const ERROR_TOKENS: ReadonlySet<string> = new Set(["ERR", "UER"]);
+
+/** NEO-693 — the other chips, trimmed and blanks dropped, in stored order. */
+function otherAttributesOf(inputs: ListingCardInputs): string[] {
+  return (inputs.otherAttributes ?? []).map((t) => t.trim()).filter(Boolean);
+}
+
 /**
  * NEO-535 — a player's name with the first name cut (row 11), or undefined
  * when it may not be cut. One display name per player (`players.name`); the
@@ -545,10 +652,15 @@ type DescriptionParts = {
  */
 function effectiveLevels(inputs: ListingCardInputs): ListingTitleLevel[] {
   const levels: ListingTitleLevel[] = [];
+  // NEO-693 (Jason, 2026-11-29: "If it is a Variation then we should never
+  // include the word Base"): a variation card is never built with the Base
+  // word, so a Base level (and below, a Base type name) is not a token at all.
+  const variationCard = leavesOutBase(inputs);
   if (inputs.titleLevels) {
     for (const level of inputs.titleLevels) {
       const name = level.name.trim();
       if (!name) continue;
+      if (variationCard && level.base) continue;
       levels.push({
         name,
         ...(level.typeName?.trim() ? { typeName: level.typeName.trim() } : {}),
@@ -573,7 +685,7 @@ function effectiveLevels(inputs: ListingCardInputs): ListingTitleLevel[] {
   // Q1 — a Base card with no level in its chain says Base through its
   // features' parallel name, when that is the Base kind's word.
   const featuresName = inputs.parallelName?.trim();
-  if (levels.length === 0 && featuresName && isBaseWord(featuresName)) {
+  if (levels.length === 0 && !variationCard && featuresName && isBaseWord(featuresName)) {
     levels.push({ name: featuresName, base: true });
   }
   return levels;
@@ -656,6 +768,7 @@ function builderDescriptionParts(inputs: ListingCardInputs): DescriptionParts {
     const typeRaw = level.typeName?.trim();
     const typeName =
       typeRaw &&
+      !(leavesOutBase(inputs) && isBaseWord(typeRaw)) &&
       (text !== undefined || above === undefined) &&
       !endsWithTypeName(text ?? raw, typeRaw)
         ? typeNameAsSaid(typeRaw)
@@ -726,6 +839,7 @@ export function titleDescriptionForms(inputs: ListingCardInputs): string[] {
 }
 
 type TailKind =
+  | "reprint"
   | "auto"
   | "relic"
   | "printRun"
@@ -734,7 +848,31 @@ type TailKind =
   | "sp"
   | "team"
   | "rookie"
-  | "sport";
+  | "sport"
+  | "caseHit"
+  | "exch"
+  | "other";
+
+/**
+ * NEO-693 (Jason, 2026-11-29) — how a variation's token reads as it is cut
+ * down: "Variation: Sliding" (or "Variation"), then "VAR: Sliding" (row 1.5,
+ * quiet), then either "Variation" (row 11.5, Tidy Up, only when that cut alone
+ * brings the title to the cap) or "VAR" (row 17.5, Tidy Up). "VAR" never goes.
+ */
+type VariationStage = "full" | "var" | "variation" | "varOnly";
+
+function variationTokenText(name: string | undefined, stage: VariationStage): string {
+  switch (stage) {
+    case "full":
+      return name ? `Variation: ${name}` : "Variation";
+    case "var":
+      return name ? `VAR: ${name}` : "VAR";
+    case "variation":
+      return "Variation";
+    case "varOnly":
+      return "VAR";
+  }
+}
 
 /**
  * One tail token. `latent`: left out when the full title was built because
@@ -753,6 +891,9 @@ type TailToken = {
    */
   short?: string;
   shrunk?: boolean;
+  /** NEO-693 — a variation token's name and where it is on its way down. */
+  variationName?: string;
+  stage?: VariationStage;
 };
 
 /** One title under construction: what is in, what is cut. */
@@ -799,6 +940,8 @@ function renderTitle(state: TitleState): string {
       // location and has nothing left to add, so it adds nothing.
       if (alreadySaid(out.filter(Boolean).join(" "), token.short)) continue;
       out.push(token.short);
+    } else if (token.kind === "variation" && token.stage) {
+      out.push(variationTokenText(token.variationName, token.stage));
     } else {
       out.push(token.text);
     }
@@ -888,8 +1031,8 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
   const description = [parts.head, ...parts.levels.filter((l) => !l.base).map((l) => l.text)]
     .filter(Boolean)
     .join(" ");
-  const variation = inputs.cardVariation?.trim();
-  const context = [description, variation].filter(Boolean).join(" ");
+  const variation = variationOf(inputs);
+  const context = [description, variation.name].filter(Boolean).join(" ");
   const repeats: Repeats = {
     auto: says(context, AUTO_WORDS),
     rc: says(context, ROOKIE_WORDS),
@@ -909,12 +1052,39 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
       push(kind, text);
     }
   };
-  if (inputs.autographed && inputs.autographed !== "None") push("auto", "AUTO");
+  // NEO-693 (Jason, Q1) — Reprint follows the number and is never cut.
+  if (inputs.isReprint) push("reprint", "Reprint");
+  if (isAutographed(inputs)) push("auto", "AUTO");
+  // NEO-693 (Jason, 2026-11-29: "EXCH sticks with AUTO"): EXCH sits right
+  // after AUTO and is cut only with it. On a card with no autograph it is an
+  // ordinary end-of-title code.
+  const exchange = isAutographed(inputs)
+    ? otherAttributesOf(inputs).find((t) => t.toUpperCase() === "EXCH")
+    : undefined;
+  if (exchange) push("exch", exchange);
   if (inputs.isRelic) push("relic", "RELIC");
   if (inputs.printRun) push("printRun", `/${inputs.printRun}`);
-  if (variation) pushUnlessSaid("variation", variation);
+  if (variation.is && inputs.preNeo693 === true) {
+    // The name as it was said before NEO-693: verbatim, never cut.
+    pushUnlessSaid("variation", variation.name ?? "");
+  } else if (variation.is) {
+    // Production held a variation's name back when the title already said it
+    // ("already said"). The card is still a variation, so the token reads
+    // "Variation" alone, never the name twice.
+    const name =
+      variation.name && !alreadySaid(renderTitle(state), variation.name)
+        ? variation.name
+        : undefined;
+    const text = variationTokenText(name, "full");
+    pushUnlessSaid("variation", text);
+    const token = state.tail[state.tail.length - 1];
+    token.stage = "full";
+    if (name) token.variationName = name;
+  }
   if (inputs.isRookie) push("rc", "RC");
   if (inputs.shortPrint && inputs.shortPrint !== "None") push("sp", inputs.shortPrint);
+  // NEO-693 (Jason, Q1) — Case Hit follows SP, cut just before it.
+  if (inputs.isCaseHit) push("caseHit", "Case Hit");
   const nicknames = teamNicknames(inputs.teamSplits);
   for (const team of inputs.teamNames ?? []) {
     const trimmed = team.trim();
@@ -934,6 +1104,11 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
   }
   const sport = inputs.sport?.trim();
   if (sport) pushUnlessSaid("sport", sport);
+  // NEO-693 (Jason, Q2) — every other chip closes the title, as stored.
+  // EXCH is not one of them on an autographed card: it rides with AUTO (above).
+  for (const token of otherAttributesOf(inputs)) {
+    if (token !== exchange) push("other", token);
+  }
   return { state, repeats };
 }
 
@@ -955,7 +1130,11 @@ type Repeats = {
  * make differently").
  */
 const ROW = {
+  /** NEO-693 — the other chips (ERR, UER, EXCH, FY ...), last first; quiet. */
+  other: 0,
   base: 1,
+  /** NEO-693 — "Variation: X" -> "VAR: X", "Variation" -> "VAR"; quiet. */
+  variationShort: 1.5,
   autoRepeat: 2,
   rcRepeat: 3,
   relicRepeat: 4,
@@ -965,17 +1144,24 @@ const ROW = {
   secondRookie: 9,
   rookieAsRc: 10,
   teamCity: 11,
+  /** NEO-693 — "VAR: X" -> "Variation", only when that cut alone fits; Tidy Up. */
+  variationToWord: 11.5,
   team: 12,
   number: 13,
   relicMemorabilia: 14,
   autoSignature: 15,
+  /** NEO-693 — Case Hit, cut just before SP. */
+  caseHit: 15.5,
   shortPrint: 16,
   relic: 17,
+  /** NEO-693 — "VAR: X" -> "VAR"; "VAR" itself is never cut. */
+  variationToVar: 17.5,
   firstName: 18,
   rc: 19,
   auto: 20,
 } as const;
-const TIDY_UP_ROW = ROW.team;
+/** NEO-693 — the first Tidy Up row is now "VAR: X" -> "Variation" (11.5). */
+const TIDY_UP_ROW: number = ROW.variationToWord;
 
 /**
  * Q4 — the first row whose cut is preceded by the "#" rule (at exactly 81
@@ -1008,15 +1194,32 @@ type Cut = {
   /** Rows 2-4: AUTO, RC or RELIC the title already says. */
   repeat: boolean;
   out: boolean;
+  /**
+   * NEO-693 — the cut does not apply right now (a variation token already past
+   * this step): the loop passes over it and makes no cut.
+   */
+  applies?: () => boolean;
+  /**
+   * NEO-693 — made only when it alone brings the title to the cap
+   * (row 11.5): the loop tries it and undoes it when the title still does not
+   * fit.
+   */
+  onlyIfFits?: true;
   cut: () => void;
-  restores: Array<() => void>;
+  /** A restore that returns `false` does not apply now: the cut stays out. */
+  restores: Array<() => void | false>;
 };
 
 /**
  * The cut list, in order (1 = first to go; NEO-609):
  *
- *   1  Base: a Base level's word, or a type named Base
- *   2  AUTO, when the title says auto/autograph(s)/autographed (repeat)
+ *   0  the other chips (ERR, UER, FY ...), last first (NEO-693, quiet); EXCH is
+ *      one of them unless the card is autographed, when it rides with AUTO
+ *   1  Base: a Base level's word, or a type named Base (a variation card is
+ *      built without it)
+ *   1½ "Variation: X" -> "VAR: X", "Variation" -> "VAR" (NEO-693, quiet)
+ *   2  AUTO, when the title says auto/autograph(s)/autographed (repeat); EXCH
+ *      goes with it
  *   3  RC, when the title says Rookie/Rookies/RC (repeat)
  *   4  RELIC, when the title says Relic/Relics (repeat)
  *   5  the top level's type name, then each level's below it ("Inserts",
@@ -1031,18 +1234,22 @@ type Cut = {
  *      Name split gives up its location; a team with no split has none.
  *   --- Tidy Up line: from here a cut still out after the refill sends the
  *       card to Tidy Up ---
+ *   11½ "VAR: X" -> "Variation", only when that cut alone brings the title
+ *      to the cap (NEO-693)
  *   12 whole teams, last first, the nickname-only ones included
  *   13 the card number (the "#" alone goes first at exactly 81; Q4)
  *   14 RELIC, when the title says Memorabilia
- *   15 AUTO, when the title says Signature(s)
+ *   15 AUTO, when the title says Signature(s) (EXCH with it)
+ *   15½ Case Hit (NEO-693, just before SP)
  *   16 SP / SSP
  *   17 RELIC
+ *   17½ "VAR: X" -> "VAR" (NEO-693)
  *   18 first names, last player first, one per step
  *   19 RC
- *   20 AUTO
+ *   20 AUTO (EXCH with it)
  *
  * Never cut: the year, the maker and set words, every level's own name, /N,
- * the surname and the variation. Still over 80 after the list: `fits` is
+ * the surname, "Reprint" and "VAR". Still over 80 after the list: `fits` is
  * false and the card is flagged `titleOverLimit`.
  *
  * Rows 5, 10 and the levels exist only on the builder's description, never on
@@ -1077,6 +1284,11 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
       token.kind === "team" ? teamPlace(state, token) : 0,
     );
 
+  // Row 0 (NEO-693, Jason Q2): the other chips close the title and go first,
+  // last first. Quiet: not a real cut, never listed as left out.
+  tokens("other").forEach((t, index) => {
+    add(ROW.other, () => { t.in = false; }, [() => { t.in = true; }], false, LAST_FIRST - index);
+  });
   // Row 1: Base, wherever the chain has it (a level of that name, or a type).
   state.parts.levels.forEach((level, index) => {
     const now = state.levels[index];
@@ -1086,9 +1298,48 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
       add(ROW.base, () => { now.typeIn = false; }, [() => { now.typeIn = true; }], false, index);
     }
   });
-  for (const t of tokens("auto")) {
-    if (repeats.auto) toggle(ROW.autoRepeat, t, true);
-    else toggle(repeats.signature ? ROW.autoSignature : ROW.auto, t);
+  // NEO-693 (Jason, 2026-11-29): the variation's words come down in steps.
+  for (const t of tokens("variation")) {
+    if (t.stage === undefined) continue;
+    const step = (
+      row: number,
+      from: VariationStage,
+      to: VariationStage,
+      extra: { onlyIfFits?: true } = {},
+    ) => {
+      add(row, () => { t.stage = to; }, [
+        () => {
+          if (t.stage !== to) return false;
+          t.stage = from;
+        },
+      ]);
+      const made = cuts[cuts.length - 1];
+      made.applies = () => t.stage === from;
+      if (extra.onlyIfFits) made.onlyIfFits = true;
+    };
+    step(ROW.variationShort, "full", "var");
+    if (t.variationName) {
+      step(ROW.variationToWord, "var", "variation", { onlyIfFits: true });
+      step(ROW.variationToVar, "var", "varOnly");
+    }
+  }
+  // NEO-693 (Jason, 2026-11-29): EXCH goes in the same step as AUTO, so a
+  // title never says AUTO without EXCH. (EXCH on a card with no AU is an
+  // ordinary end-of-title code, row 0.)
+  const exch = tokens("exch")[0];
+  const autos = tokens("auto");
+  for (const t of autos) {
+    const row = repeats.auto
+      ? ROW.autoRepeat
+      : repeats.signature
+        ? ROW.autoSignature
+        : ROW.auto;
+    add(
+      row,
+      () => { t.in = false; if (exch) exch.in = false; },
+      [() => { t.in = true; if (exch) exch.in = true; }],
+      repeats.auto,
+    );
   }
   for (const t of tokens("rc")) {
     if (repeats.rc) toggle(ROW.rcRepeat, t, true);
@@ -1149,6 +1400,7 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
       () => { number.mode = "bare"; },
     ]);
   }
+  for (const t of tokens("caseHit")) toggle(ROW.caseHit, t);
   for (const t of tokens("sp")) toggle(ROW.shortPrint, t);
   for (const [index, player] of [...state.players.entries()].reverse()) {
     if (player.short === undefined) continue;
@@ -1242,8 +1494,14 @@ function cutToFit(
   const done: Cut[] = [];
   for (const cut of planned) {
     if (length() <= LISTING_TITLE_MAX) break;
+    if (cut.applies && !cut.applies()) continue;
     if (cut.row >= HASH_RULE_FROM_ROW && hashRule()) break;
     cut.cut();
+    if (cut.onlyIfFits && length() > LISTING_TITLE_MAX) {
+      // Not helpful on its own: put the words back and go on.
+      cut.restores[0]();
+      continue;
+    }
     cut.out = true;
     done.push(cut);
   }
@@ -1258,7 +1516,7 @@ function cutToFit(
     if (!stillOut(cut)) continue;
     if (cut.repeat && refill.some((d) => d.real && stillOut(d))) continue;
     for (const restore of cut.restores) {
-      restore();
+      if (restore() === false) continue;
       if (length() <= LISTING_TITLE_MAX) {
         cut.out = false;
         break;
@@ -1305,7 +1563,12 @@ export function assessListingTitle(inputs: ListingCardInputs): ListingTitleAsses
   let chosen = builder;
   let boxUsed = false;
   const box = inputs.setShortName?.trim();
-  if (box && (!builder.fits || leftOutOfTitle(inputs, builder.title).length > 0)) {
+  // NEO-693: the other chips cut at row 0 are listed as left out but never take
+  // the box text (`codes: false`): they are the quiet cut.
+  if (
+    box &&
+    (!builder.fits || leftOutOfTitle(inputs, builder.title, { codes: false }).length > 0)
+  ) {
     chosen = cutToFit(inputs, boxDescriptionParts(box));
     boxUsed = true;
   }
@@ -1314,7 +1577,7 @@ export function assessListingTitle(inputs: ListingCardInputs): ListingTitleAsses
     title: chosen.title,
     fits: chosen.fits,
     firstNameLost,
-    dropped: leftOutOfTitle(inputs, chosen.title),
+    dropped: leftOutOfTitle(inputs, chosen.title, { codes: false }),
     ...(boxUsed ? { shortNameUsed: true as const } : {}),
     tidyUp: chosen.tidyUp,
     coreFits: !chosen.tidyUp && !boxUsed,
@@ -1346,13 +1609,20 @@ export function generateListingTitle(inputs: ListingCardInputs): string {
  *   3. the card number, as `#<number>` (present with or without its "#");
  *   4. players, last first: the first name when the surname part is there,
  *      the whole name otherwise;
- *   5. SP/SSP, RC, RELIC, the variation, AUTO, then the print run `/N`.
+ *   5. SP/SSP, RC, RELIC, the variation, AUTO, then the print run `/N`;
+ *   6. the other chips (ERR, UER, EXCH, FY ...) the text does not carry
+ *      (NEO-693; left out of the list with `codes: false`, as a decision's
+ *      reading).
  *
  * Never listed: the "Insert" and "Parallel" labels, the sport, the second
  * "Rookie", and AUTO / RC / RELIC when the text already says them (a
  * repeat). Display only; nothing is stored from this.
  */
-export function leftOutOfTitle(inputs: ListingCardInputs, text: string): string[] {
+export function leftOutOfTitle(
+  inputs: ListingCardInputs,
+  text: string,
+  options: { codes?: boolean } = {},
+): string[] {
   const words = wordsOf(text);
   const present = new Set(words);
   const bare = new Set(bareWordsOf(text));
@@ -1413,14 +1683,36 @@ export function leftOutOfTitle(inputs: ListingCardInputs, text: string): string[
   // A repeat is judged on the text itself ("the title says auto"): an
   // operator who removed "Autographs" left the title with no autograph word.
   const repeatOf = (set: ReadonlySet<string>) => says(text, set);
+  if (inputs.isReprint && !repeatOf(REPRINT_WORDS)) add("Reprint");
+  if (inputs.isCaseHit && !phraseIn("case hit")) add("Case Hit");
   const shortPrint = inputs.shortPrint?.trim();
   if (shortPrint && shortPrint !== "None" && !bare.has(shortPrint.toLowerCase())) add(shortPrint);
   if (inputs.isRookie && !repeatOf(ROOKIE_WORDS)) add("RC");
   if (inputs.isRelic && !repeatOf(RELIC_WORDS)) add("RELIC");
-  const variation = inputs.cardVariation?.trim();
-  if (variation && !alreadySaid(text, variation)) add(variation);
-  if (inputs.autographed && inputs.autographed !== "None" && !repeatOf(AUTO_WORDS)) add("AUTO");
+  // NEO-693 — a variation's name can come down to "VAR" (row 17.5) or
+  // "Variation" (row 11.5); the name is then what the title left out. A card
+  // with no name says only that it is one, and "VAR" or "Variation" says it.
+  // The other chips (ERR, UER ...) are never listed: they close the title and
+  // are the first thing it gives up.
+  const variation = variationOf(inputs);
+  if (variation.is) {
+    if (variation.name) {
+      if (!alreadySaid(text, variation.name)) add(variation.name);
+    } else if (!bare.has("var") && !bare.has("variation")) {
+      add("Variation");
+    }
+  }
+  if (isAutographed(inputs) && !repeatOf(AUTO_WORDS)) add("AUTO");
   if (inputs.printRun && !present.has(`/${inputs.printRun}`)) add(`/${inputs.printRun}`);
+  // NEO-693 (Jason, 2026-11-29: "List them") — the other chips (ERR, UER, EXCH,
+  // FY ...) the text does not carry, in stored order. The line is for the
+  // operator to read: a decision (the box text, Tidy Up, the cut-short flag)
+  // reads the list with `codes: false`, because cutting a code is quiet.
+  if (options.codes !== false) {
+    for (const code of otherAttributesOf(inputs)) {
+      if (!bare.has(code.toLowerCase())) add(code);
+    }
+  }
   return out;
 }
 
@@ -1500,6 +1792,17 @@ function descriptionSetLabel(inputs: ListingCardInputs): string {
   return [inputs.year?.trim(), ...tokens].filter(Boolean).join(" ");
 }
 
+/** A line that ends in one full stop, whether or not it already did. */
+function withStop(line: string): string {
+  return line.endsWith(".") ? line : `${line}.`;
+}
+
+/** NEO-693 — an ERR / UER line: "Error card (ERR): <detail>." or just its label. */
+function describedError(label: string, detail: string | undefined): string {
+  const text = detail?.trim();
+  return text ? withStop(`${label}: ${text}`) : `${label}.`;
+}
+
 /**
  * Full prose description: EVERY fact NB knows about the card (NEO-535, Jason
  * Q4), one fact per line. Collector search substring-matches it, so it states
@@ -1528,7 +1831,8 @@ export function generateListingDescription(
   const players = distinctNames(inputs.playerNames);
   const isParallel = isRealParallel(inputs);
   const parallel = isParallel ? inputs.parallelName!.trim() : undefined;
-  const variation = inputs.cardVariation?.trim();
+  const variationInfo = variationOf(inputs);
+  const variation = variationInfo.name;
   // NEO-189 copies a card's variation into `features.parallelName`; a parallel
   // that IS the variation is stated once, as the variation.
   const parallelIsVariation =
@@ -1594,20 +1898,46 @@ export function generateListingDescription(
     if (insert) lines.push(`Insert: ${insert}.`);
     if (parallel && !parallelIsVariation) lines.push(`Parallel: ${parallel}.`);
   }
-  if (variation) {
-    lines.push(variation.endsWith(".") ? `Variation: ${variation}` : `Variation: ${variation}.`);
-  }
+  // NEO-693 (Jason, 2026-11-29): "Variation: Sliding." or, with no name known,
+  // "Variation.".
+  if (variationInfo.is) lines.push(withStop(variation ? `Variation: ${variation}` : "Variation"));
   if (inputs.printRun) {
     lines.push(`Serial numbered to ${inputs.printRun} (/${inputs.printRun}).`);
   }
-  if (inputs.autographed && inputs.autographed !== "None") {
-    lines.push(`Autographed (AUTO), ${inputs.autographed}.`);
+  if (isAutographed(inputs)) {
+    const format = autographFormat(inputs);
+    lines.push(format ? `Autographed (AUTO), ${format}.` : "Autographed (AUTO).");
   }
   if (inputs.isRelic) lines.push("Includes a memorabilia relic piece (RELIC).");
   if (inputs.isRookie) lines.push("Rookie Card (RC).");
   if (inputs.shortPrint && inputs.shortPrint !== "None") {
     const label = inputs.shortPrint === "SSP" ? "Super Short Print" : "Short Print";
     lines.push(`${label} (${inputs.shortPrint}).`);
+  }
+  if (inputs.isCaseHit) lines.push("Case Hit Card.");
+  if (inputs.isReprint) lines.push("Reprint Card.");
+  if (inputs.isProspect) lines.push("Prospect Card.");
+  // NEO-693 (Jason, Q2): every other chip is an attribute with a line of its
+  // own. ERR and UER carry their detail (`cardError`) on the first of the two.
+  const others = otherAttributesOf(inputs);
+  const errorToken = others.find((t) => ERROR_TOKENS.has(t.toUpperCase()));
+  for (const token of others) {
+    const upper = token.toUpperCase();
+    if (token === errorToken && upper === "ERR") {
+      lines.push(describedError("Error card (ERR)", inputs.cardError));
+    } else if (token === errorToken && upper === "UER") {
+      lines.push(describedError("Uncorrected error (UER)", inputs.cardError));
+    } else if (upper === "ERR") {
+      lines.push("Error card (ERR).");
+    } else if (upper === "UER") {
+      lines.push("Uncorrected error (UER).");
+    } else if (upper === "EXCH") {
+      lines.push("Exchange card (EXCH).");
+    } else if (upper === "FY") {
+      lines.push("First Year (FY).");
+    } else {
+      lines.push(`Attribute: ${token}.`);
+    }
   }
   const teamNames = (inputs.teamNames ?? []).map((t) => t.trim()).filter(Boolean);
   if (teamNames.length > 0) lines.push(`Team: ${teamNames.join(", ")}.`);
@@ -1639,11 +1969,23 @@ const DESCRIPTION_FACT_LINES: readonly RegExp[] = [
   // whatever that is: "Proof: Animated Autographs Pre-Production Proofs Lazer Red."
   /^[^:\n]{1,60}: .+\.$/,
   /^Variation: .+$/,
+  // NEO-693 — a variation with no name known.
+  /^Variation\.$/,
   /^Serial numbered to \d+ \(\/\d+\)\.$/,
   /^Autographed \(AUTO\), .+\.$/,
+  // NEO-693 — AU with no format known.
+  /^Autographed \(AUTO\)\.$/,
   /^Includes a memorabilia relic piece \(RELIC\)\.$/,
   /^Rookie Card \(RC\)\.$/,
   /^(?:Super )?Short Print \(.+\)\.$/,
+  // NEO-693 — the trait chips that have a line of their own, and the other
+  // chips (ERR / UER with or without their detail, EXCH, FY, anything else).
+  /^(?:Case Hit|Reprint|Prospect) Card\.$/,
+  /^Error card \(ERR\)(?:: .+|\.)$/,
+  /^Uncorrected error \(UER\)(?:: .+|\.)$/,
+  /^Exchange card \(EXCH\)\.$/,
+  /^First Year \(FY\)\.$/,
+  /^Attribute: .+\.$/,
   /^Team: .+\.$/,
   // NEO-528 — the cameo line (no second full stop after "Jr.").
   /^Cameos?: .+$/,

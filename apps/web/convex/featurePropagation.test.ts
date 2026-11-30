@@ -675,8 +675,9 @@ describe("commitCardChecklist (ancestor feature inheritance)", () => {
       expect(card.features?.subsetLabel).toBe("Flagship");
       // Own-level heuristic at the leaf (variantType).
       expect(card.features?.cardType).toBe("Base");
-      // Seeded at setName creation, copied down through the leaf.
-      expect(card.features?.isReprint).toBe("false");
+      // Seeded at setName creation and copied down the nodes, but a trait is a
+      // chip (NEO-693): the card's own features never carry it.
+      expect(card.features ?? {}).not.toHaveProperty("isReprint");
     }
   });
 
@@ -812,10 +813,12 @@ describe("commitCardChecklist (ancestor feature inheritance)", () => {
     // (`mergeCardFeatures` drops retired keys); the card's league is
     // `cardChecklist.leagueId`.
     expect(c1.features).not.toHaveProperty("league");
-    expect(c2.features).not.toHaveProperty("league");
+    expect(c2.features ?? {}).not.toHaveProperty("league");
 
-    // Derived from per-card columns — wins over the inherited snapshot.
-    expect(c1.features?.isRookie).toBe("true");
+    // NEO-693: a trait is a chip, never a feature key and never a column.
+    expect(c1.attributes).toEqual(expect.arrayContaining(["RC", "AU"]));
+    expect(c1.features).not.toHaveProperty("isRookie");
+    expect(c1.isRookie).toBeUndefined();
     // NEO-345: card 1 carries AU and the leaf now holds the operator's
     // format, so it is born "On Card"; that's a blank->set transition on
     // insert with a resolved player on the card, so signedBy defaults from
@@ -835,7 +838,9 @@ describe("commitCardChecklist (ancestor feature inheritance)", () => {
     expect(c1.features?.parallelName).toBe("Gold");
     expect(c1.features?.isRelic).toBeUndefined();
 
-    expect(c2.features?.isRelic).toBe("true");
+    expect(c2.attributes).toEqual(["RELIC"]);
+    expect(c2.isRelic).toBeUndefined();
+    expect(c2.features?.isRelic).toBeUndefined();
     expect(c2.features?.isRookie).toBeUndefined();
     expect(c2.features?.autographed).toBeUndefined();
     expect(c2.features?.signedBy).toBeUndefined();
@@ -1351,8 +1356,10 @@ describe("commitCardChecklist generates listingTitle/listingDescription (NEO-24/
         .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", variantTypeId))
         .collect(),
     );
+    // NEO-693 (Jason, 2026-11-29): a variation says "Variation: <name>" and is
+    // never built with the Base word.
     expect(card.listingTitle).toBe(
-      "2024 Topps Chrome Base Julio Rodriguez #300b Image Variation Baseball",
+      "2024 Topps Chrome Julio Rodriguez #300b Variation: Image Variation Baseball",
     );
     // Once, not twice: `deriveCardObservedFeatures` also copies cardVariation
     // into `features.parallelName`; a parallel that IS the variation is stated

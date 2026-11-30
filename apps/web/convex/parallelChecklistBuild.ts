@@ -167,7 +167,8 @@ import {
 export { BLOCKED_SOURCE_LOOKING_UP_TEAMS, BLOCKED_SOURCE_NOT_TIDY };
 import { titleChainFacts } from "./listingShortName";
 import { newCardLeagueCache } from "./cardLeague";
-import { deriveOwnLevelFeatures } from "./features/deriveCardFeatures";
+import { bornCardAttributes, deriveOwnLevelFeatures } from "./features/deriveCardFeatures";
+import { withoutParallelOwnedTraitChips } from "./lib/cardAttributes";
 import { classifyAdapterError } from "./observability";
 import { isValidWaitKey } from "./lib/marketplaceWaitWriter";
 import {
@@ -2142,11 +2143,34 @@ export const insertParallelCardsPage = internalMutation({
         // the source's teams; a copy given the parallel's Set Team derives
         // its own from that team.
         ...(!teamDefault.defaulted && source.leagueId ? { leagueId: source.leagueId } : {}),
-        attributes: source.attributes,
-        isRookie: source.isRookie,
-        isRelic: source.isRelic,
+        // NEO-693 — the source card's chips, plus the trait defaults the
+        // PARALLEL node itself carries (production's `copyFeaturesForParallel`
+        // started from `parallelSnapshot`, so a parallel's own Short Print or
+        // Reprint reached its copies). A trait a not-yet-backfilled source
+        // holds only in a column is folded into a chip here, so the copy's
+        // title and stored chips agree; no column is written.
+        //
+        // Production's `parallelOwns` test (`copyFeaturesForParallel`): a
+        // trait whose value the parallel sets differently from the insert's
+        // is the parallel's, so the source's chip for it is dropped and the
+        // parallel's own comes back through its snapshot.
+        attributes: bornCardAttributes({
+          attributes: withoutParallelOwnedTraitChips(
+            bornCardAttributes({
+              attributes: source.attributes,
+              isRookie: source.isRookie,
+              isRelic: source.isRelic,
+              copy: true,
+            }),
+            sourceRow.features,
+            parallelSnapshot,
+          ),
+          inheritedFeatures: parallelSnapshot,
+        }),
         printRun: copy.printRun,
         cardVariation: source.cardVariation,
+        // NEO-693 — carried wherever `cardVariation` is (an ERR / UER detail).
+        ...(source.cardError !== undefined ? { cardError: source.cardError } : {}),
         // A legacy row may still carry it; observed only, never stored.
         autographType: source.autographType,
         platformData: toStored({

@@ -350,10 +350,21 @@ test(
       for (const team of teams) {
         await expect(drawer.getByRole("button", { name: `Remove team ${team}`, exact: true })).toBeVisible();
       }
-      // A Prospect row makes a Prospect Card (the mixed cell too); a place row does not.
-      const prospect = card === PLACE || card === AMBIGUOUS || card === BY_PLAYER ? "false" : "true";
-      await drawer.getByRole("button", { name: "Show features editor" }).click();
-      await expect(drawer.getByRole("button", { name: "Value for Prospect Card" })).toHaveAttribute("aria-pressed", prospect);
+      // A Prospect row makes a Prospect Card (the mixed cell too); a place row does not. NEO-693: the
+      // trait is the card's PROSPECT chip and a "Prospect Card." description line, never the title.
+      const prospect = !(card === PLACE || card === AMBIGUOUS || card === BY_PLAYER);
+      const traitChips = drawer.getByRole("group", { name: "Card attributes", exact: true });
+      await expect(traitChips.getByRole("button", { name: "Toggle Prospect", exact: true })).toHaveAttribute(
+        "aria-pressed",
+        String(prospect),
+      );
+      const description = drawer.getByRole("textbox", { name: "Card description", exact: true });
+      const title = drawer.getByRole("textbox", { name: "Card title", exact: true });
+      // R2: the title is filled whatever the trait, so its "no Prospect" is not a dead page.
+      await expect(title).toHaveValue(/\S/);
+      await expect(title).not.toHaveValue(/Prospect/i);
+      if (prospect) await expect(description).toHaveValue(/(^|\s)Prospect Card\./);
+      else await expect(description).not.toHaveValue(/Prospect Card/);
       if (card === BARE) await expectAccessible(page, { within: drawer, label: "Card drawer of a Prospect Card" });
       await drawer.getByRole("button", { name: "Done editing card" }).click();
       await expect(drawer).toBeHidden();
