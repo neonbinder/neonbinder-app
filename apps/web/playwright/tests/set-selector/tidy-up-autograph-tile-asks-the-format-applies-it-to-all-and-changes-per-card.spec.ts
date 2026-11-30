@@ -251,6 +251,12 @@ test(
       await expect(drawer.getByRole("textbox", { name: "Value for Signed By" })).toHaveValue(PLAYERS[card]);
     };
     const expectFormat = async (drawer: Locator, format: "onCard" | "sticker") => {
+      // NEO-693: the format pills exist only while the card's AU chip is on, so the chip is read
+      // first: an AU card born from BSC's AU tag shows it pressed, then its format.
+      const au = drawer
+        .getByRole("group", { name: "Card attributes", exact: true })
+        .getByRole("button", { name: "Toggle AU", exact: true });
+      await expect(au, "the AU card's AU chip is pressed").toHaveAttribute("aria-pressed", "true");
       const [on, off] = format === "onCard" ? [PILL.onCard, PILL.sticker] : [PILL.sticker, PILL.onCard];
       await expect(drawer.getByRole("button", { name: on })).toHaveAttribute("aria-pressed", "true");
       await expect(drawer.getByRole("button", { name: off })).toHaveAttribute("aria-pressed", "false");
