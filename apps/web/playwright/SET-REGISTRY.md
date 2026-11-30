@@ -3434,7 +3434,7 @@ approved by Jason, 2026-09-09 — and neither touches the checklist itself:
 
 | Flow | What it writes | Tolerance |
 |---|---|---|
-| `tests/set-selector/signed-by-autofills-from-players.spec.ts` | `autographed` / `signedBy` on card **#300** | sole writer of those two fields; no other flow reads or writes them |
+| `tests/set-selector/signed-by-autofills-from-players.spec.ts` | `autographed` / `signedBy` on card **#300**, and its AU chip (NEO-693: the format pills show only while AU is on) | sole writer of those two fields and of #300's AU chip; turns AU on, then off again (back on only if the card started with it); no other flow reads or writes them. While AU is on with no format (seconds), #300 is a pink Autograph card on Base |
 | `tests/set-selector/topps-chrome-add-feature.spec.ts` | toggles one feature on the anchor, twice per run | sole writer of that feature; returns it to its starting state |
 | `tests/set-selector/base-parallels-build-from-section.spec.ts` (NEO-321) | the CARDS of the first two buildable base parallels under `Parallel` (measured first: `Sepia Refractors`), rebuilt from Base by the section's two runs, each stopped after the one in flight (NEO-496: the second run skips the first parallel, blocked by the spec's own collection copy of one of its cards, removed before the spec ends) | sole writer of those rows' cards; no queue flow reads any base parallel's cards; never writes Base, a player, a team or a row. Approved: Jason, 2026-10-04; two parallels (NEO-496): Jason, 2026-11-12 — see the section below |
 
