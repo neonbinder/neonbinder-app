@@ -802,8 +802,15 @@ export default function BaseSetPicker({
    * common case and the one where a notice would be noise.
    */
   const showImpact = !!remapNotice && (isRemap || remapTotal > 0);
+  // NEO-708 — the impact sentence and its per-side breakdown describe what a
+  // change would move, so they show only while the picks differ from what the
+  // Base holds; while they match, only the "Currently mapped" line remains.
+  const showImpactSentence = showImpact && !picksAreCurrent;
   const showRemapBreakdown =
-    !!remapNotice && remapNotice.slCards > 0 && remapNotice.bscCards > 0;
+    showImpactSentence &&
+    !!remapNotice &&
+    remapNotice.slCards > 0 &&
+    remapNotice.bscCards > 0;
   const currentMapping = remapNotice
     ? [
         remapNotice.currentSlLabel
@@ -814,6 +821,11 @@ export default function BaseSetPicker({
           : null,
       ].filter((s): s is string => s !== null)
     : [];
+
+  // The notice block renders only when it has a line to show, so the dialog's
+  // aria-describedby never points at an id that is not in the DOM.
+  const showNotice =
+    showImpact && (showImpactSentence || currentMapping.length > 0);
 
   const confirmLabel = confirming
     ? "Saving..."
@@ -836,7 +848,7 @@ export default function BaseSetPicker({
       presentation={presentation}
       labelledBy="base-set-picker-title"
       describedBy={
-        showImpact
+        showNotice
           ? "base-set-picker-description base-set-picker-notice"
           : "base-set-picker-description"
       }
@@ -870,13 +882,15 @@ export default function BaseSetPicker({
               <strong className="text-ink-2">{setName}</strong>&rsquo;s base
               cards. Only what you pick is linked; nothing else changes.
             </p>
-            {showImpact && remapNotice && (
+            {showNotice && remapNotice && (
               <div id="base-set-picker-notice" className="mt-2 text-sm text-notice-warn-ink">
-                <p>
-                  {remapTotal > 0
-                    ? `${remapTotal} cards are linked through the current mapping; those cards will move to the new set.`
-                    : "No cards are linked through the current mapping yet."}
-                </p>
+                {showImpactSentence && (
+                  <p>
+                    {remapTotal > 0
+                      ? `${remapTotal} cards are linked through the current mapping; those cards will move to the new set.`
+                      : "No cards are linked through the current mapping yet."}
+                  </p>
+                )}
                 {showRemapBreakdown && (
                   <p className="text-xs text-notice-warn-ink mt-0.5">
                     {remapNotice.slCards} through SportLots,{" "}
@@ -884,7 +898,9 @@ export default function BaseSetPicker({
                   </p>
                 )}
                 {currentMapping.length > 0 && (
-                  <p className="text-xs text-ink-3 mt-0.5">
+                  <p
+                    className={`text-xs text-ink-3${showImpactSentence ? " mt-0.5" : ""}`}
+                  >
                     Currently mapped: {currentMapping.join(" · ")}
                   </p>
                 )}
@@ -1246,7 +1262,16 @@ export default function BaseSetPicker({
                 {loading
                   ? "Loading marketplace options…"
                   : hasPick
-                    ? ""
+                    ? embedded && isRemap
+                      ? // NEO-708 — the footer's Next / Re-map Base Set flip is
+                        // a label change a screen reader would not hear.
+                        // Visually hidden: no always-on helper text.
+                        <span className="sr-only">
+                          {picksAreCurrent
+                            ? "Next will keep the current mapping."
+                            : "Re-map Base Set will link these picks."}
+                        </span>
+                      : ""
                     : checklist
                       ? "Pick a SportLots or BSC set, or a checklist section, to continue."
                       : "Pick a SportLots or BSC set to continue."}
