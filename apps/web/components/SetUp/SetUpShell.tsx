@@ -237,7 +237,7 @@ export default function SetUpShell({
                     <Link
                       to={{ search: searchFor(step.key) }}
                       aria-current={active ? "step" : undefined}
-                      className={`flex items-start gap-2.5 rounded-md border px-3 py-2 focus-outline max-sm:min-h-11 ${
+                      className={`group flex items-start gap-2.5 rounded-md border px-3 py-2 focus-outline max-sm:min-h-11 ${
                         active ? "border-neon-green-text bg-wash-green" : "border-transparent hover:bg-hover-raised"
                       }`}
                     >
@@ -247,7 +247,7 @@ export default function SetUpShell({
                           {step.label}
                           <span className="sr-only">{skip ? ", skipped" : isDone ? ", done" : ", not done"}</span>
                         </span>
-                        {skip && <span className="block text-xs text-ink-3">{skip}</span>}
+                        {skip && <span className="block text-xs text-ink-3 group-hover:text-ink-2">{skip}</span>}
                       </span>
                     </Link>
                   </li>
