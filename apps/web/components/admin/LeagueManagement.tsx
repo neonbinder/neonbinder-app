@@ -20,12 +20,15 @@ import {
   type Status,
 } from "./AddLeagueForm";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
-// NEO-240: the same two helpers PlayerManagement's row and TeamManagement's
-// contrast readout use, so no two screens can disagree about what a colour
-// pair scores.
-import { contrastRatio, normalizeHexColor } from "@/lib/print/contrast";
+// NEO-240: the one livery text-colour rule PlayerManagement's row and
+// TeamManagement use, so no two screens can disagree about it.
+import { teamTextColor } from "@/lib/teams/team-text-color";
 import { WIKIDATA_QID, wikidataUrl } from "@/lib/players/wikidata-id";
 import { teamFullName } from "@/lib/teams/team-name";
+import {
+  MINOR_LEAGUE_CLASS_LABELS,
+  type MinorLeagueClassEntry,
+} from "@/convex/lib/leagueClass";
 import { useTheme } from "@/src/theme/ThemeProvider";
 import { surfaceHex } from "@/src/theme/tokens";
 
@@ -86,6 +89,8 @@ export interface League {
   yearsActive?: { from: number; to?: number };
   externalIds?: { wikidataId?: string };
   aliases?: string[];
+  /** NEO-677: a minor league's class by year (NEO-676); shown read-only. */
+  minorLeagueClasses?: MinorLeagueClassEntry[];
 }
 
 /** One row of `leagues.teamsIn` — only what the panel paints. */
@@ -125,35 +130,6 @@ const COUNTER_ANNOUNCE_DEBOUNCE_MS = 400;
  * that carries its own background can be measured honestly.
  */
 const TEAM_CHIP_SURFACE = "field" as const;
-
-/** WCAG 2.2 SC 1.4.3 for text this size. Not a readout, a gate — this is UI. */
-const TEXT_MIN_CONTRAST = 4.5;
-
-/**
- * The team's own colour for a chip, or null to leave it muted.
- *
- * Primary first, secondary as the fallback, muted when neither clears the
- * floor — the order PlayerManagement's row uses, for the reason documented
- * there: a great many franchises are built on a near-black navy or maroon, and
- * their secondary is the pale one precisely because it is what they print the
- * dark on.
- *
- * Colour is never the only carrier here: the chip reads the same team name down
- * every branch, so a muted chip has lost decoration and no information.
- */
-function teamTextColor(
-  colors: { primary?: string; secondary?: string } | undefined,
-  background: string,
-): string | null {
-  for (const candidate of [colors?.primary, colors?.secondary]) {
-    if (!candidate) continue;
-    const hex = normalizeHexColor(candidate);
-    if (!hex) continue;
-    const ratio = contrastRatio(hex, background);
-    if (ratio !== null && ratio >= TEXT_MIN_CONTRAST) return hex;
-  }
-  return null;
-}
 
 /**
  * What still needs a human, per league. Derived rather than served as buckets:
@@ -364,6 +340,7 @@ function LeagueDetail({
   const qidCaptionId = useId();
   const yearsCaptionId = useId();
   const aliasCaptionId = useId();
+  const classHeadingId = useId();
 
   /**
    * The panel's own heading takes focus whenever the league it is showing
@@ -665,6 +642,35 @@ function LeagueDetail({
         {/* NEO-331: a stored league always has a level, so this opens with
             it pressed and it cannot be cleared — only moved to another. */}
         <LevelGroup value={level} onChange={setLevel} idPrefix="detail" />
+
+        {/* NEO-677 — a minor league's class by year, read-only. Read off the
+            STORED row (a league whose level moves off minor has its classes
+            cleared on save), and only when it has any. */}
+        {league.level === "minor" &&
+          (league.minorLeagueClasses ?? []).length > 0 && (
+            <div className="space-y-1">
+              <h3 id={classHeadingId} className="text-sm font-medium text-ink-2">
+                Class by year
+              </h3>
+              <ul
+                role="list"
+                aria-labelledby={classHeadingId}
+                className="flex flex-wrap gap-1.5"
+              >
+                {[...(league.minorLeagueClasses ?? [])]
+                  .sort((a, b) => a.fromYear - b.fromYear)
+                  .map((entry) => (
+                    <li
+                      key={`${entry.class}-${entry.fromYear}`}
+                      className="rounded-full bg-chip px-2.5 py-0.5 text-sm text-ink-2"
+                    >
+                      {entry.fromYear}–{entry.toYear ?? "present"} ·{" "}
+                      {MINOR_LEAGUE_CLASS_LABELS[entry.class]}
+                    </li>
+                  ))}
+              </ul>
+            </div>
+          )}
 
         {/* Aliases are the reason this screen exists as much as anything else:
             two spellings of one league is the failure `nameNormalized` cannot

@@ -1462,6 +1462,189 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// NEO-677 — the MLB suggestion functions
+// ---------------------------------------------------------------------------
+
+describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin reads never ship an MLB id", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  // Synthetic ids only (>= 900000). Each carries a distinct value so a leak of
+  // any one of them is found by a plain substring search of the answer.
+  const SEEDED = {
+    targetTeam: 900611,
+    parentTeam: 900612,
+    rosterTeam: 900613,
+    targetPlayer: 900621,
+    candidate: 900622,
+    identity: 900777,
+  } as const;
+
+  async function world() {
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const ids = await t.run(async (ctx) => {
+      const team = (name: string, location: string, mlbamId: number, extra: object = {}) =>
+        ctx.db.insert("teams", {
+          name,
+          location,
+          nameNormalized: `${location} ${name}`.toLowerCase(),
+          sportId,
+          externalIds: { mlbamId },
+          lastUpdated: 1_700_000_000_000,
+          ...extra,
+        });
+      const parentTeamId = await team("Elders", "Oakland", SEEDED.parentTeam);
+      const targetTeamId = await team("Athletics", "Oakland", SEEDED.targetTeam, {
+        aliases: ["Oakland Elephants"],
+        yearsActive: { from: 1968 },
+        parentClubs: [{ parentTeamId, fromYear: 1990 }],
+      });
+      const rosterTeamId = await team("Hounds", "Lakeside", SEEDED.rosterTeam);
+      const player = (name: string, mlbamId: number, extra: object = {}) =>
+        ctx.db.insert("players", {
+          name,
+          nameNormalized: name.toLowerCase(),
+          sportId,
+          externalIds: { mlbamId },
+          lastUpdated: 1_700_000_000_000,
+          ...extra,
+        });
+      const targetPlayerId = await player("Quill Ferrent", SEEDED.targetPlayer, {
+        aliases: ["Q Ferrent"],
+        birthYear: 1991,
+        teamYears: [{ teamId: rosterTeamId, fromYear: 2024, toYear: 2024 }],
+      });
+      const candidateId = await player("Quill Ferrant", SEEDED.candidate);
+      const suggest = (row: object) =>
+        ctx.db.insert("mlbSyncSuggestions", { season: 2026, updatedAt: 1_700_000_000_000, ...row } as never);
+      const teamNameId = await suggest({
+        kind: "teamName",
+        targetId: targetTeamId,
+        mlbLocation: "Las Vegas",
+        mlbName: "Athletics",
+      });
+      await suggest({ kind: "teamParentClub", targetId: targetTeamId, mlbParentTeamId: parentTeamId });
+      const playerNameId = await suggest({ kind: "playerName", targetId: targetPlayerId, mlbName: "Quill Ferrant" });
+      const identityId = await suggest({
+        kind: "playerIdentity",
+        targetId: targetPlayerId,
+        reason: "nameTie",
+        mlbamId: SEEDED.identity,
+        mlbName: "Quill Ferrant",
+        otherPlayerIds: [candidateId],
+        rosterTeamId,
+      });
+      return { parentTeamId, targetTeamId, rosterTeamId, targetPlayerId, candidateId, teamNameId, playerNameId, identityId };
+    });
+    return { t, sportId, ...ids };
+  }
+
+  type World = Awaited<ReturnType<typeof world>>;
+
+  /** Every row the calls below could touch, whole. */
+  const snapshotOf = (w: World) =>
+    w.t.run(async (ctx) => ({
+      teams: await ctx.db.query("teams").collect(),
+      players: await ctx.db.query("players").collect(),
+      suggestions: await ctx.db.query("mlbSyncSuggestions").collect(),
+      teamAliases: await ctx.db.query("teamAliases").collect(),
+      playerAliases: await ctx.db.query("playerAliases").collect(),
+    }));
+
+  const writes: Array<[string, (w: World, t: World["t"]) => Promise<unknown>]> = [
+    [
+      "approve (a team rename)",
+      (w, t) => t.mutation(api.mlbSyncSuggestions.approve, { suggestionId: w.teamNameId }),
+    ],
+    [
+      "approve (an identity, same as a candidate)",
+      (w, t) => t.mutation(api.mlbSyncSuggestions.approve, { suggestionId: w.identityId, choice: w.candidateId }),
+    ],
+    [
+      "approve (an identity, a new player)",
+      (w, t) => t.mutation(api.mlbSyncSuggestions.approve, { suggestionId: w.identityId, choice: "new" }),
+    ],
+    [
+      "dismiss (a player name)",
+      (w, t) => t.mutation(api.mlbSyncSuggestions.dismiss, { suggestionId: w.playerNameId }),
+    ],
+    [
+      "dismiss (a team rename)",
+      (w, t) => t.mutation(api.mlbSyncSuggestions.dismiss, { suggestionId: w.teamNameId }),
+    ],
+    [
+      "seedMyTestMlbSuggestion",
+      (_w, t) =>
+        t.mutation(api.testing.seedMyTestMlbSuggestion, {
+          kind: "playerName",
+          targetName: "Quill Ferrent",
+          season: 2026,
+          mlbName: "Someone Else",
+        }),
+    ],
+    [
+      "seedMyTestMlbFields",
+      (_w, t) =>
+        t.mutation(api.testing.seedMyTestMlbFields, {
+          player: { name: "Quill Ferrent", birthDate: "1991-03-04" },
+        }),
+    ],
+  ];
+
+  test("the fixture is not vacuous: an admin approve changes the rows", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const w = await world();
+    const before = await snapshotOf(w);
+    expect(before.suggestions).toHaveLength(4);
+    await w.t
+      .withIdentity(ADMIN)
+      .mutation(api.mlbSyncSuggestions.dismiss, { suggestionId: w.playerNameId });
+    expect(await snapshotOf(w)).not.toEqual(before);
+  });
+
+  for (const [who, identity] of [
+    ["an anonymous caller", undefined],
+    ["a signed-in non-admin", MEMBER],
+  ] as const) {
+    test.each(writes)(`%s refuses ${who} and leaves every row and schedule alone`, async (_name, call) => {
+      vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+      const w = await world();
+      const before = await snapshotOf(w);
+      // Not vacuous: the seeded row and its targets exist, each carrying an MLB id.
+      expect(before.suggestions).toHaveLength(4);
+      expect(before.teams.every((x) => x.externalIds?.mlbamId !== undefined)).toBe(true);
+
+      const caller = (identity ? w.t.withIdentity(identity) : w.t) as World["t"];
+      await expect(call(w, caller)).rejects.toThrow(
+        identity ? /admin access required/i : /not authenticated/i,
+      );
+
+      // Target team and player: name, aliases, external ids, team years, parent clubs.
+      expect(await snapshotOf(w)).toEqual(before);
+      expect(await scheduledCount(w.t)).toBe(0);
+    });
+  }
+
+  test("an admin's reads carry neither the MLB id key nor any seeded id value", async () => {
+    const w = await world();
+    const admin = w.t.withIdentity(ADMIN);
+    const answers = [
+      await admin.query(api.mlbSyncSuggestions.listPending, { screen: "teams" }),
+      await admin.query(api.mlbSyncSuggestions.listPending, { screen: "players" }),
+      await admin.query(api.mlbSyncSuggestions.forTarget, { targetId: w.targetTeamId }),
+      await admin.query(api.mlbSyncSuggestions.forTarget, { targetId: w.targetPlayerId }),
+      await admin.query(api.teams.parentClubLabels, { ids: [w.parentTeamId] }),
+    ];
+    // Not vacuous: every answer holds something the carrying rows could leak.
+    expect(answers.every((a) => (Array.isArray(a) ? a.length > 0 : a.rows.length > 0))).toBe(true);
+    const everything = JSON.stringify(answers);
+    expect(everything).not.toContain("mlbamId");
+    expect(everything).not.toContain("externalIds");
+    for (const value of Object.values(SEEDED)) expect(everything).not.toContain(String(value));
+  });
+});
+
 test("NEO-681: the settle call links a waiting name for an admin (the refusals above are not vacuous)", async () => {
   const t = convexTest(schema, modules);
   const seeded = await t.run(async (ctx) => {

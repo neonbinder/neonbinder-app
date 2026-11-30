@@ -1,0 +1,27 @@
+{
+  "people": [
+    {
+      "id": 900101,
+      "fullName": "Alden Quillfeather",
+      "firstName": "Alden",
+      "lastName": "Quillfeather",
+      "useName": "Alden",
+      "birthDate": "1994-03-22"
+    },
+    {
+      "id": 900104,
+      "fullName": "Dorie Ashgrove",
+      "firstName": "Dorian",
+      "lastName": "Ashgrove",
+      "useName": "Dorie",
+      "birthDate": "2002-02-28"
+    },
+    {
+      "id": 900113,
+      "fullName": "Merrick Nobirth",
+      "firstName": "Merrick",
+      "lastName": "Nobirth",
+      "useName": "Merrick"
+    }
+  ]
+}

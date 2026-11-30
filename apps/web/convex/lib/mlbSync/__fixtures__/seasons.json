@@ -1,0 +1,50 @@
+{
+  "1": {
+    "seasons": [
+      {
+        "seasonId": "2026",
+        "seasonStartDate": "2026-02-20",
+        "regularSeasonStartDate": "2026-03-25",
+        "regularSeasonEndDate": "2026-09-27",
+        "seasonEndDate": "2026-10-28",
+        "offseasonStartDate": "2026-10-29"
+      }
+    ]
+  },
+  "11": {
+    "seasons": [
+      {
+        "seasonId": "2026",
+        "seasonStartDate": "2026-03-27",
+        "regularSeasonStartDate": "2026-03-27",
+        "regularSeasonEndDate": "2026-09-20",
+        "seasonEndDate": "2026-09-26",
+        "offseasonStartDate": "2026-09-27"
+      }
+    ]
+  },
+  "17": {
+    "seasons": [
+      {
+        "seasonId": "2026",
+        "seasonStartDate": "2026-10-03",
+        "regularSeasonStartDate": "2026-10-03",
+        "regularSeasonEndDate": "2027-02-10",
+        "seasonEndDate": "2027-02-10",
+        "offseasonStartDate": "2027-02-11"
+      }
+    ]
+  },
+  "23": {
+    "seasons": [
+      {
+        "seasonId": "2026",
+        "seasonStartDate": "2026-04-16",
+        "regularSeasonStartDate": "2026-04-16",
+        "regularSeasonEndDate": "2026-08-06",
+        "seasonEndDate": "2026-08-06",
+        "offseasonStartDate": "2026-09-16"
+      }
+    ]
+  }
+}

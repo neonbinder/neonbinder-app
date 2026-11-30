@@ -20,6 +20,9 @@ vi.mock("./real/useCrewDesk", () => ({
     withdraw: async () => null,
   }),
 }));
+vi.mock("./real/useMlbReviewCounts", () => ({
+  useRealMlbReviewCounts: () => ({ players: undefined, teams: undefined }),
+}));
 vi.mock("@/app/collection/final/data/convexStore", () => ({
   ConvexCollectionProvider: ({ children }: { children: ReactNode }) => <>{children}</>,
 }));

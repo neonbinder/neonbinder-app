@@ -59,6 +59,10 @@ const NO_CONTEXT_YET = {
  * Waits (`level="waiting"`) while a TEAMS disagreement is unsettled: the
  * spelling decides which name this tile asks about.
  *
+ * A multi-player card with fewer teams than players (NEO-692) keeps the fill
+ * chips beneath its team rows until the teams equal the players: the chips add
+ * to the card's teams, and "+ Another team" and "Apply to all" wait until then.
+ *
  * "Apply to all" (answer, then offer it to the card's LINE) is main's wizard
  * grouping: one line per player set plus claim key (`convex/lib/teamLine`), so
  * every teamless card under this checklist with the same players and the same
@@ -162,6 +166,14 @@ export default function TeamTile({
   const multi = teamNames.length > 1;
   const open = nameOpen || noTeam;
   const atCap = teamsOnCard.length >= MAX_CARD_TEAMS;
+  // NEO-692: a multi-player card keeps the fill chips until it has as many
+  // teams as players. Cameos are not in `playerIds` (`secondaryPlayerIds`).
+  const playerCount = new Set(row.playerIds ?? []).size;
+  const addMore =
+    teamsOnCard.length > 0 &&
+    teamsOnCard.length < playerCount &&
+    !atCap &&
+    !open;
 
   const saveTeams = (next: Array<Id<"teams">>, announcement?: string) =>
     write.run(async () => {
@@ -310,7 +322,7 @@ export default function TeamTile({
 
       {confirmedNone && !noTeam && <p className="text-sm text-ink-2">No team on this card.</p>}
 
-      {noTeam && (
+      {(noTeam || addMore) && (
         <TeamFillChips
           row={row}
           sportId={sportId}
@@ -319,6 +331,7 @@ export default function TeamTile({
           write={write}
           leafCards={leafCards}
           setNoTeam={setNoTeam}
+          {...(addMore ? { onCardTeamIds: teamsOnCard } : {})}
         />
       )}
 
@@ -336,16 +349,18 @@ export default function TeamTile({
         !open &&
         !atCap && (
           <div className="flex flex-wrap items-center gap-2">
-            <NeonButton
-              ref={addRef}
-              size="1"
-              variant="secondary"
-              outline
-              aria-disabled={write.busy ? true : undefined}
-              onClick={(e) => openSearch({ kind: "add" }, e.currentTarget)}
-            >
-              {teamsOnCard.length === 0 ? "+ Add team" : "+ Another team"}
-            </NeonButton>
+            {!addMore && (
+              <NeonButton
+                ref={addRef}
+                size="1"
+                variant="secondary"
+                outline
+                aria-disabled={write.busy ? true : undefined}
+                onClick={(e) => openSearch({ kind: "add" }, e.currentTarget)}
+              >
+                {teamsOnCard.length === 0 ? "+ Add team" : "+ Another team"}
+              </NeonButton>
+            )}
             {sourceTeamIds.length > 0 && (
               <ApplyToAllButton
                 count={proposed.length}

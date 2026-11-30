@@ -141,6 +141,29 @@ async function seedEveryDrainedTable(
       );
     }
 
+    // mlbSyncSuggestions: 7 (NEO-677) — the nightly MLB sync's review rows.
+    // They name a team or a player, so the reset drains them before both.
+    for (let i = 0; i < 7; i += 1) {
+      await ctx.db.insert(
+        "mlbSyncSuggestions",
+        i % 2 === 0
+          ? {
+              kind: "teamName" as const,
+              targetId: teamId,
+              season: 2026,
+              updatedAt: NOW,
+              mlbName: `Renamed ${i}`,
+            }
+          : {
+              kind: "playerName" as const,
+              targetId: playerIds[i % playerIds.length],
+              season: 2026,
+              updatedAt: NOW,
+              mlbName: `Renamed ${i}`,
+            },
+      );
+    }
+
     // cardChecklist: 5
     const cardIds: Id<"cardChecklist">[] = [];
     for (let i = 1; i <= 5; i += 1) {
@@ -433,6 +456,8 @@ async function tableCounts(t: ReturnType<typeof convexTest>) {
     checklistNameResolutions: (
       await ctx.db.query("checklistNameResolutions").collect()
     ).length,
+    mlbSyncSuggestions: (await ctx.db.query("mlbSyncSuggestions").collect())
+      .length,
     players: (await ctx.db.query("players").collect()).length,
     teams: (await ctx.db.query("teams").collect()).length,
     franchises: (await ctx.db.query("franchises").collect()).length,
@@ -482,6 +507,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       cardCrossListings: 6,
       checklistCandidates: 8,
       checklistNameResolutions: 1,
+      mlbSyncSuggestions: 7,
       players: 4,
       teams: 2,
       franchises: 1,
@@ -512,6 +538,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       cardCrossListings: 6,
       checklistCandidates: 8,
       checklistNameResolutions: 1,
+      mlbSyncSuggestions: 7,
       players: 4,
       teams: 2,
       franchises: 1,
@@ -555,6 +582,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       checklistCandidatesDeleted: 8,
       checklistNameResolutionsDeleted: 1,
       playerSportsDeleted: 0,
+      mlbSyncSuggestionsDeleted: 7,
       playersDeleted: 4,
       playerAliasesDeleted: 0,
       teamsDeleted: 2,
@@ -577,6 +605,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       cardCrossListings: 0,
       checklistCandidates: 0,
       checklistNameResolutions: 0,
+      mlbSyncSuggestions: 0,
       players: 0,
       teams: 0,
       franchises: 0,
@@ -646,6 +675,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
         cardCrossListings: 6,
         checklistCandidates: 8,
         checklistNameResolutions: 1,
+        mlbSyncSuggestions: 7,
         players: 4,
         teams: 2,
         franchises: 1,
@@ -688,6 +718,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       checklistCandidatesDeleted: 0,
       checklistNameResolutionsDeleted: 0,
       playerSportsDeleted: 0,
+      mlbSyncSuggestionsDeleted: 0,
       playersDeleted: 0,
       playerAliasesDeleted: 0,
       teamsDeleted: 0,
@@ -773,6 +804,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       checklistCandidatesDeleted: 0,
       checklistNameResolutionsDeleted: 0,
       playerSportsDeleted: 0,
+      mlbSyncSuggestionsDeleted: 0,
       playersDeleted: 0,
       playerAliasesDeleted: 0,
       teamsDeleted: 0,
@@ -823,6 +855,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       checklistCandidatesDeleted: 8,
       checklistNameResolutionsDeleted: 1,
       playerSportsDeleted: 0,
+      mlbSyncSuggestionsDeleted: 7,
       playersDeleted: 4,
       playerAliasesDeleted: 0,
       teamsDeleted: 2,
@@ -843,6 +876,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       cardCrossListings: 0,
       checklistCandidates: 0,
       checklistNameResolutions: 0,
+      mlbSyncSuggestions: 0,
       players: 0,
       teams: 0,
       franchises: 0,
@@ -873,6 +907,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       cardCrossListings: 6,
       checklistCandidates: 8,
       checklistNameResolutions: 1,
+      mlbSyncSuggestions: 7,
       players: 4,
       teams: 2,
       franchises: 1,
@@ -1568,6 +1603,7 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       checklistCandidatesDeleted: 8,
       checklistNameResolutionsDeleted: 1,
       playerSportsDeleted: 0,
+      mlbSyncSuggestionsDeleted: 7,
       playersDeleted: 0,
       playerAliasesDeleted: 0,
       teamsDeleted: 0,
@@ -1576,6 +1612,25 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       leaguesDeleted: 0,
       complete: true,
     });
+  });
+
+  test("NEO-677: the scoped run also drains mlbSyncSuggestions (not a reference-seed table, no selector id)", async () => {
+    // The suggestions hold team and player ids, and the reference import does
+    // not carry them, so the scoped reset must empty them itself. They are
+    // not in DEPENDANTS: that list is the selector-id holders, and a
+    // suggestion holds none.
+    vi.stubEnv("ALLOW_RESET_SET_BUILDER_DATA", "true");
+    const t = convexTest(schema, modules);
+    await seedAll(t);
+    const count = () =>
+      t.run(async (ctx) => (await ctx.db.query("mlbSyncSuggestions").collect()).length);
+    expect(await count()).toBe(7);
+
+    const result = await runScoped(t, "exceptReferenceSeed");
+
+    expect(result.complete).toBe(true);
+    expect(result.mlbSyncSuggestionsDeleted).toBe(7);
+    expect(await count()).toBe(0);
   });
 
   test("a second scoped run is a no-op that still completes", async () => {
