@@ -15,7 +15,7 @@
 //      walk stays open, the pencil gets focus back: Esc there never means Save for later).
 //   3. "Edit names" again: the "Names on this card" field holds the raw text. The operator types
 //      `Kai Tep<t> / Uma Teq<t>` and presses Enter (Enter there never means Save & next). The walk
-//      says "Saved the names. Linked Kai Tep<t> to Kai Tep<t>."; Kai's row is linked, Uma's is a new
+//      says "Saved the names. Linked Kai Tep<t>."; Kai's row is linked, Uma's is a new
 //      pink name; #2 is still the open card, its header and title no longer say "Leaders".
 //   4. Back walks to #1 (navigation lives in the URL); Save for later. The pill counts #2 (Uma is
 //      pink), and #2's drawer holds the new text as its card name and Kai as its player.
@@ -111,7 +111,7 @@ test(
     await field.press("Enter");
 
     await expect(
-      walk.getByRole("status").filter({ hasText: new RegExp(`^Saved the names\\. Linked ${escapeRe(KAI)} to ${escapeRe(KAI)}\\.$`) }),
+      walk.getByRole("status").filter({ hasText: new RegExp(`^Saved the names\\. Linked ${escapeRe(KAI)}\\.$`) }),
       "the walk says what the save did",
     ).toHaveCount(1);
     await expect(field, "the save closed the field").toHaveCount(0);

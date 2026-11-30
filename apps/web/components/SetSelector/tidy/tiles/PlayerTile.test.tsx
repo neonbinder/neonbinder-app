@@ -1809,6 +1809,23 @@ describe("PlayerTile: Edit names (NEO-706)", () => {
     expect(onAnswered.mock.calls[0][0]).toBe("Saved the names. Linked Jackson Merrill to Jackson Merrill Jr.");
   });
 
+  it("says 'Linked X.' when the printed name is the player's own name", async () => {
+    const onAnswered = vi.fn((_note?: string) => {});
+    editNames().mockResolvedValue({
+      linked: [
+        { printed: "Jackson Merrill", player: "Jackson Merrill" },
+        { printed: "Kendry", player: "Kendry Morales" },
+      ],
+    });
+    renderTile({ onAnswered });
+    const field = openEdit();
+    fireEvent.change(field, { target: { value: "Jackson Merrill / Kendry" } });
+    await act(async () => {
+      fireEvent.keyDown(field, { key: "Enter" });
+    });
+    expect(onAnswered.mock.calls[0][0]).toBe("Saved the names. Linked Jackson Merrill. Linked Kendry to Kendry Morales.");
+  });
+
   it("omits skip when nothing was taken back, and announces just the save when nothing linked", async () => {
     const onAnswered = vi.fn((_note?: string) => {});
     editNames().mockResolvedValue({ linked: [] });

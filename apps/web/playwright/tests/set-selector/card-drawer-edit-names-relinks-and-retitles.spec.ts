@@ -12,7 +12,7 @@
 //   2. #1's drawer: Kai is its player, its title and description name Kai. Under the Players picker
 //      the card's text reads `Kai Cdp<t>` with an "Edit names" pencil; the "Names on this card" field
 //      holds that text. The operator types `Lee Cdq<t> / Max Cdr<t>` and presses Enter.
-//   3. The drawer says "Saved names. Linked Lee Cdq<t> to Lee Cdq<t>.", the pencil has focus again,
+//   3. The drawer says "Saved names. Linked Lee Cdq<t>.", the pencil has focus again,
 //      Lee is #1's player and Kai is gone, the Card name is the new text, and the title and
 //      description name Lee and no longer Kai.
 //   4. Closing the drawer, the pill counts #1: Max waits on the operator (pink).
@@ -92,7 +92,7 @@ test(
     await field.fill(EDITED);
     await field.press("Enter");
     await expect(
-      page.getByRole("status").filter({ hasText: new RegExp(`^Saved names\\. Linked ${escapeRe(LEE)} to ${escapeRe(LEE)}\\.$`) }).first(),
+      page.getByRole("status").filter({ hasText: new RegExp(`^Saved names\\. Linked ${escapeRe(LEE)}\\.$`) }).first(),
       "the drawer says what the save did",
     ).toBeVisible();
     await expect(field, "the save closed the field").toHaveCount(0);

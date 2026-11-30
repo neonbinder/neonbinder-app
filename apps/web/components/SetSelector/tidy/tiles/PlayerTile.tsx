@@ -7,6 +7,7 @@ import { normalizeEntityName } from "@/lib/entities/normalize-name";
 import InlineTextEdit, { type InlineTextEditHandle } from "../../../forms/InlineTextEdit";
 import NeonButton from "../../../modules/NeonButton";
 import EntityLinkSearch from "../../EntityLinkSearch";
+import { linkedNameNote } from "../../edit-names-note";
 import { ALREADY_A_PLAYER_MESSAGE } from "../../player-picker-labels";
 import { useAnswered } from "../answered";
 import { useInlinePart } from "../inline-stack";
@@ -55,7 +56,7 @@ function CardNamesEdit({ row }: { row: TidyRow }) {
       editCardNames({ cardId: row._id, text, ...(skip.length > 0 ? { skip } : {}) }),
     );
     memory.forgetAnswersOn(row._id, "player");
-    noteRef.current = ["Saved the names.", ...linked.map((l) => `Linked ${l.printed} to ${l.player}.`)].join(" ");
+    noteRef.current = ["Saved the names.", ...linked.map(linkedNameNote)].join(" ");
   };
 
   return (

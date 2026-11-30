@@ -114,6 +114,18 @@ describe("CardDetailFields Edit names (NEO-706)", () => {
     );
   });
 
+  it("says 'Linked X.' when the printed name is the player's own name, and keeps 'X to Y' when they differ", async () => {
+    editNames().mockResolvedValue({
+      linked: [
+        { printed: "Mike Trout", player: "Mike Trout" },
+        { printed: "Ohtani", player: "Shohei Ohtani" },
+      ],
+    });
+    render(<Host />);
+    await saveText("Mike Trout / Ohtani");
+    expect(screen.getByRole("status").textContent).toBe("Saved names. Linked Mike Trout. Linked Ohtani to Shohei Ohtani.");
+  });
+
   it("puts focus back on the pencil after a save", async () => {
     editNames().mockResolvedValue({ linked: [] });
     render(<Host />);

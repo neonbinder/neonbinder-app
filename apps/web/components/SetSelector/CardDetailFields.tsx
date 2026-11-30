@@ -31,6 +31,7 @@ import {
   titleLengthState,
 } from "./TitleLengthMeter";
 import { chipShowsLabel, useTitlePreview } from "./useTitlePreview";
+import { linkedNameNote } from "./edit-names-note";
 import { LISTING_DESCRIPTION_MAX } from "../../convex/features/listingLimits";
 import { useFieldTestClass } from "@/src/hooks/useFieldTestClass";
 import NeonButton from "@/components/modules/NeonButton";
@@ -1955,9 +1956,7 @@ export function CardDetailFields({
                   cardId: card._id,
                   text,
                 });
-                const notes = linked.map(
-                  (l) => `Linked ${l.printed} to ${l.player}.`,
-                );
+                const notes = linked.map(linkedNameNote);
                 announce(
                   notes.length > 0
                     ? `Saved names. ${notes.join(" ")}`
