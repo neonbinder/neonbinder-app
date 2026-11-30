@@ -252,29 +252,31 @@ describe("NEO-535 worked examples", () => {
     );
   });
 
-  test("11. Heritage Action Image Variation: the number goes, the variation stays (NEO-189 copy)", () => {
+  // NEO-693 (Jason, 2026-11-29): a variation reads "Variation: <name>" and is
+  // cut down by rows 1.5, 11.5 and 17.5, so 11 and 12 read differently.
+  test("11. Heritage Action Image Variation: the number and SSP go, the variation stays as VAR: (NEO-189 copy)", () => {
     golden(
       {
         ...ellyHeritage,
         parallelName: "Action Image Variation",
         cardVariation: "Action Image Variation",
       },
-      "2024 Topps Heritage High Number Elly De La Cruz Action Image Variation RC SSP",
-      77,
+      "2024 Topps Heritage High Number Elly De La Cruz VAR: Action Image Variation RC",
+      78,
     );
   });
 
-  test("12. a longer variation: first name, SSP and RC go", () => {
+  test("12. a longer variation: it gives way to VAR (row 17.5) before a first name, RC or the number go", () => {
     const a = golden(
       {
         ...ellyHeritage,
         parallelName: "Action Image Variation Batting Helmet",
         cardVariation: "Action Image Variation Batting Helmet",
       },
-      "2024 Topps Heritage High Number De La Cruz Action Image Variation Batting Helmet",
-      80,
+      "2024 Topps Heritage High Number Elly De La Cruz #713 VAR RC SSP Cincinnati Reds",
+      79,
     );
-    expect(a.dropped).toEqual(["Cincinnati Reds", "#713", "Elly", "SSP", "RC"]);
+    expect(a.dropped).toEqual(["Action Image Variation Batting Helmet"]);
   });
 
   test("13. 1996 Score Dugout Collection: fits whole, Insert label and sport included", () => {
@@ -600,7 +602,7 @@ describe("NEO-609 cut rows 1-20, one each", () => {
     expect(a.tidyUp).toBe(true);
   });
 
-  test("never cut, however far over: year, set, level names, /N, surname, variation", () => {
+  test("never cut, however far over: year, set, level names, /N, surname; the variation comes down to VAR and stays", () => {
     const a = assessListingTitle({
       year: "2026",
       manufacturer: "Leaf",
@@ -624,10 +626,12 @@ describe("NEO-609 cut rows 1-20, one each", () => {
       "Animated Autographs Pre-Production Proofs Lazer Red",
       "Carlon",
       "/1",
-      "Wearing an extraordinarily long throwback uniform",
+      // NEO-693: the name goes (row 17.5), the word VAR never does.
+      "VAR",
     ]) {
       expect(a.title).toContain(kept);
     }
+    expect(a.title).not.toContain("Wearing");
   });
 });
 
@@ -1109,7 +1113,7 @@ describe("NEO-535 checkTitleAnswer", () => {
 });
 
 describe("NEO-535 a token the title already said comes back when what said it is cut", () => {
-  test("a team said by the variation does not come back: a variation is never cut (NEO-609)", () => {
+  test("a team said by the variation comes back once the variation is cut to \"Variation\" (NEO-693, row 11.5)", () => {
     const a = assessListingTitle({
       cardNumber: "T-12",
       year: "1999",
@@ -1120,14 +1124,13 @@ describe("NEO-535 a token the title already said comes back when what said it is
       teamNames: ["Seattle Mariners"],
       sport: "Baseball",
     });
-    // Over the cap even with the number and the first name gone: the title is
-    // stored as it stands and flagged by its length, the variation whole.
-    expect(a.title).toBe(
-      "1999 Topps Stadium Club Chrome Griffey Jr. Seattle Mariners Turn Ahead The Clock Jersey Variation",
-    );
-    expect(a.fits).toBe(false);
+    // The name goes to "Variation" (row 11.5: that cut alone brings the title
+    // to the cap), the team it said is no longer said and returns, and the
+    // number and first name come back with the room.
+    expect(a.title).toBe("1999 Topps Stadium Club Chrome Ken Griffey Jr. #T-12 Variation Seattle Mariners");
+    expect(a.fits).toBe(true);
     expect(a.tidyUp).toBe(true);
-    expect(a.dropped).toEqual(["#T-12", "Ken"]);
+    expect(a.dropped).toEqual(["Seattle Mariners Turn Ahead The Clock Jersey Variation"]);
   });
 
   test("while the variation stays in, the team stays latent (said once, not twice)", () => {
@@ -1141,7 +1144,7 @@ describe("NEO-535 a token the title already said comes back when what said it is
       teamNames: ["Seattle Mariners"],
       sport: "Baseball",
     });
-    expect(a.title).toBe("1999 Topps Ken Griffey Jr. #T-12 Seattle Mariners Turn Ahead Baseball");
+    expect(a.title).toBe("1999 Topps Ken Griffey Jr. #T-12 Variation: Seattle Mariners Turn Ahead Baseball");
     expect(a.dropped).toEqual([]);
   });
 

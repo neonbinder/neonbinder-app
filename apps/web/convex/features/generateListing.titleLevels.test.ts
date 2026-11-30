@@ -357,49 +357,107 @@ describe("Base is in the full title and is the first thing cut", () => {
   });
 });
 
-describe("a variation is never cut", () => {
-  const long = "Wearing an extraordinarily long throwback uniform from nineteen seventy";
+/**
+ * NEO-693 (Jason, 2026-11-29): "we don't need VAR itself in the title. We need
+ * Variation: Sliding or just Variation if we don't know anymore." The words
+ * come down in steps: row 1.5 (quiet) "Variation: X" -> "VAR: X" and
+ * "Variation" -> "VAR"; row 11.5 (Tidy Up) "VAR: X" -> "Variation", only when
+ * that cut alone brings the title to the cap; row 17.5 (Tidy Up) "VAR: X" ->
+ * "VAR". "VAR" itself never goes.
+ */
+describe("a variation comes down in steps; VAR is never cut", () => {
+  const sliding = { ...ichiro, cardVariation: "Sliding" };
+  const nameless = { ...ichiro, isVariation: true };
+  const titleAt = (inputs: Parameters<typeof atFullLength>[0], length: number) =>
+    assessListingTitle(atFullLength(inputs, length));
 
-  test("a title over the cap with it stays over, flagged by its length; the variation is whole", () => {
-    const a = assessListingTitle({
-      ...ichiro,
-      manufacturer: "Topps",
-      setName: "Chrome Update Series Sapphire Edition",
-      cardVariation: long,
-    });
-    expect(a.title).toContain(long);
-    expect(a.fits).toBe(false);
-    expect(a.title.length).toBeGreaterThan(LISTING_TITLE_MAX);
-    // Everything cuttable went first: the number, then the player's... only
-    // the surname is left, and a one-word name has no first name to give up.
-    expect(a.dropped).toEqual(["#7"]);
+  test("with room, a name reads \"Variation: <name>\"; a card with no name reads \"Variation\"", () => {
+    const named = titleAt(sliding, 78);
+    expect(named.title).toMatch(/Ichiro #7 Variation: Sliding$/);
+    expect(named.dropped).toEqual([]);
+    expect(named.coreFits).toBe(true);
+    expect(titleAt(nameless, 78).title).toMatch(/Ichiro #7 Variation$/);
+  });
+
+  test("row 1.5, quiet: over the cap it reads \"VAR: <name>\" / \"VAR\", nothing else goes, no Tidy Up", () => {
+    const named = titleAt(sliding, 85);
+    expect(named.title).toMatch(/Ichiro #7 VAR: Sliding$/);
+    expect(named.dropped).toEqual([]);
+    expect(named.tidyUp).toBe(false);
+    expect(named.coreFits).toBe(true);
+    const bare = titleAt(nameless, 85);
+    expect(bare.title).toMatch(/Ichiro #7 VAR$/);
+    expect(bare.tidyUp).toBe(false);
+  });
+
+  test("row 11.5, Tidy Up: \"VAR: <name>\" -> \"Variation\" when that cut alone fits; the name is left out", () => {
+    const a = titleAt(sliding, 88);
+    expect(a.title).toMatch(/Ichiro #7 Variation$/);
+    expect(a.title.length).toBeLessThanOrEqual(LISTING_TITLE_MAX);
+    expect(a.dropped).toEqual(["Sliding"]);
+    expect(a.tidyUp).toBe(true);
+    expect(a.coreFits).toBe(false);
+    // A title that took row 11.5 keeps "Variation": row 17.5 never reaches it.
+    expect(a.title).not.toMatch(/VAR\b/);
+  });
+
+  test("row 11.5 is skipped when it would not alone fit; row 17.5 then takes \"VAR: <name>\" to \"VAR\"", () => {
+    const a = titleAt(sliding, 92);
+    expect(a.title).toMatch(/Ichiro #7 VAR$/);
+    expect(a.title).not.toContain("Variation");
+    expect(a.dropped).toEqual(["Sliding"]);
     expect(a.tidyUp).toBe(true);
   });
 
-  test("at exactly 80 with it the title fits; one character more and only the cuttable goes", () => {
-    const fits = assessListingTitle(
-      atFullLength({ ...ichiro, cardVariation: "Sliding", teamNames: ["Seattle Mariners"] }, 80),
-    );
-    expect(fits.title).toMatch(/Ichiro #7 Sliding Seattle Mariners$/);
-    const over = assessListingTitle(
-      atFullLength({ ...ichiro, cardVariation: "Sliding", teamNames: ["Seattle Mariners"] }, 81),
-    );
-    // The "#" alone (exactly 81, from the Tidy Up line), never the variation.
-    expect(over.title).toContain("Sliding");
-    expect(over.title).toMatch(/Ichiro 7 Sliding Seattle Mariners$/);
+  test("VAR is never cut: a title that stays over the cap keeps it, flagged by its length", () => {
+    const a = assessListingTitle({
+      ...sliding,
+      manufacturer: "Topps",
+      setName: "Chrome Update Series Sapphire Edition Platinum Anniversary Collection Limited",
+    });
+    expect(a.fits).toBe(false);
+    expect(a.title).toMatch(/Ichiro VAR$/);
+    expect(a.title.length).toBeGreaterThan(LISTING_TITLE_MAX);
+    expect(a.dropped).toEqual(["#7", "Sliding"]);
   });
 
-  test("its words are not a repeat of anything else: a variation that says Auto lets nothing else go early", () => {
+  test("a variation card is never built with the Base word", () => {
+    const base = {
+      ...ichiro,
+      setName: "Chrome",
+      titleLevels: [{ name: "Base", typeName: "Base", base: true as const }],
+    };
+    expect(assessListingTitle(base).title).toBe("2001 Chrome Base Ichiro #7");
+    expect(assessListingTitle({ ...base, cardVariation: "Sliding" }).title).toBe(
+      "2001 Chrome Ichiro #7 Variation: Sliding",
+    );
+    expect(assessListingTitle({ ...base, isVariation: true }).title).toBe(
+      "2001 Chrome Ichiro #7 Variation",
+    );
+    // A Base TYPE name on a real level is left out too.
+    expect(
+      assessListingTitle({
+        ...ichiro,
+        setName: "Chrome",
+        titleLevels: [{ name: "Gold", typeName: "Base" }],
+        isVariation: true,
+      }).title,
+    ).toBe("2001 Chrome Gold Ichiro #7 Variation");
+  });
+
+  test("a variation's words are not a repeat of anything else: a name that says Auto lets AUTO go (row 2) after row 1.5", () => {
     const a = assessListingTitle(
       atFullLength(
         { ...ichiro, cardVariation: "Auto Sliding", autographed: "On Card", isRelic: true },
-        80 + "AUTO ".length,
+        // 6 characters come off at row 1.5, 5 at row 2: exactly 80 after both.
+        80 + "Variation: ".length - "VAR: ".length + "AUTO ".length,
       ),
     );
-    // AUTO is a repeat (the variation says it): it goes first, the variation stays.
-    expect(a.title).toMatch(/Ichiro #7 RELIC Auto Sliding$/);
+    // Row 1.5 first ("VAR: ..."), then AUTO is a repeat (the name says it) and
+    // goes, the variation stays.
+    expect(a.title).toMatch(/Ichiro #7 RELIC VAR: Auto Sliding$/);
     expect(a.title).not.toMatch(/\bAUTO\b/);
-    expect(a.title.length).toBe(80);
+    expect(a.title.length).toBeLessThanOrEqual(80);
   });
 });
 

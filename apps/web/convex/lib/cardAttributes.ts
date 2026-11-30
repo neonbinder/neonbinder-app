@@ -13,6 +13,7 @@
  */
 
 import { AUTOGRAPH_FORMATS } from "../features/deriveCardFeatures";
+import { printRunFromToken } from "./bscAttributeTokens";
 
 /** A chip token and the text shown for it. */
 export type AttributeToken = {
@@ -113,7 +114,8 @@ export type CardTraits = {
   error?: { token: string; detail?: string };
   /**
    * Every remaining chip: not one of the named traits above, not
-   * `unmatched-*`, not a raw `SN<n>`. Stored order, case-insensitive dedupe.
+   * `unmatched-*`, not a raw print-run token (`SN<n>`, `1/1`). Stored order,
+   * case-insensitive dedupe.
    */
   other: string[];
 };
@@ -175,7 +177,8 @@ export function cardTraits(card: CardTraitsInput): CardTraits {
     const upper = token.toUpperCase();
     if (NAMED_TOKENS.has(upper)) continue;
     if (upper.startsWith("UNMATCHED-")) continue;
-    if (RAW_PRINT_RUN.test(token)) continue;
+    // A raw print run (`SN<n>`, `1/1`) is the print run, never an attribute.
+    if (RAW_PRINT_RUN.test(token) || printRunFromToken(token) !== undefined) continue;
     if (seen.has(upper)) continue;
     seen.add(upper);
     other.push(token);

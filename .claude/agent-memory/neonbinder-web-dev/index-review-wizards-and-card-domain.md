@@ -58,3 +58,4 @@ Entity-review, Tidy Up and walk flows, team/player resolution, card titles and d
 - [Tidy walk preselect is a mark and a click](pattern_tidy_walk_preselect_is_a_mark_and_a_click_not_a_stored_choice.md) — green checked look + ", suggested" name; click writes; Save & next writes only gaps
 - [Tidy lookup flags ride existingCandidates](pattern_tidy_lookup_flags_ride_existing_candidates.md) — new per-candidate flag: players.ts render + tidyNames validator + PreludeEnrichment
 - [Post-build auto link goes through resolveName](project_post_build_auto_link_goes_through_resolvename.md) — linkOnOpen/pick/settle share one resolver; `via` decides the note; cardTeamNamesOf in lib to dodge a cycle
+- [Title cut loop: decimal rows and conditional cuts](reference_title_cut_loop_conditional_rows.md) — rows 1.5/11.5/17.5, applies/onlyIfFits, restore returns false, Tidy Up line follows the first Tidy Up row

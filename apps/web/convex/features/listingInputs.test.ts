@@ -224,14 +224,14 @@ describe("the stored variation is the trimmed one (NEO-335 adversarial pass)", (
     const padded = CASES.find((c) => c.card.cardNumber === "44b")!;
     const built = buildCardRowForInsert(newCardRow(padded), padded.set, NOW);
     expect(built.row.cardVariation).toBe("v".repeat(ASPECT_VALUE_MAX));
-    // NEO-609: a variation is never cut from the title, so a 65-character one
-    // beside the set and player runs the title over the cap. That is the ONLY
-    // thing flagged (by length): the padding is not counted against the
+    // NEO-693: a 65-character variation beside the set and player runs the title
+    // over the cap, so its name comes down to "Variation" (row 11.5, Tidy Up).
+    // That is the ONLY thing flagged: the padding is not counted against the
     // variation's own aspect limit, and the trimmed card reads the same.
     const items = assessNewCardListing(padded.card, padded.set, {
       playerNames: padded.playerNames,
     }).items;
-    expect(items.map((i) => i.kind)).toEqual(["titleOverLimit"]);
+    expect(items.map((i) => i.kind)).toEqual(["titleTruncated"]);
     const trimmed = assessNewCardListing(
       { ...padded.card, cardVariation: "v".repeat(ASPECT_VALUE_MAX) },
       padded.set,
@@ -281,15 +281,30 @@ describe("titleAttentionItems — the rules deriveLegacyCardAttention had, uncha
 describe("mergeCardFeatures / listingInputsForCard", () => {
   test("observed facts beat the set snapshot; a variation becomes the parallel name", () => {
     const merged = mergeCardFeatures(
-      { cardNumber: "1", isRookie: true, cardVariation: "Sliding" },
-      { ...SET, inheritedFeatures: { ...SET.inheritedFeatures, isRookie: "false" } },
+      { cardNumber: "1", cardVariation: "Sliding" },
+      { ...SET, inheritedFeatures: { ...SET.inheritedFeatures, parallelName: "Gold" } },
     );
-    expect(merged).toMatchObject({ isRookie: "true", parallelName: "Sliding", season: "2026" });
+    expect(merged).toMatchObject({ parallelName: "Sliding", season: "2026" });
   });
 
-  test("NEO-591: a prospect card's merged features carry the Prospect Card attribute", () => {
-    expect(mergeCardFeatures({ cardNumber: "1", isProspect: true }, SET).isProspect).toBe("true");
-    expect(mergeCardFeatures({ cardNumber: "1" }, SET).isProspect).toBeUndefined();
+  test("NEO-693: a card's features never carry a trait key; the chips do", () => {
+    const merged = mergeCardFeatures(
+      { cardNumber: "1", isRookie: true, isProspect: true, attributes: ["RELIC", "SP"] },
+      {
+        ...SET,
+        inheritedFeatures: {
+          ...SET.inheritedFeatures,
+          isRookie: "false",
+          shortPrint: "SSP",
+          isReprint: "true",
+          isCaseHit: "true",
+        },
+      },
+    );
+    for (const key of ["isRookie", "isRelic", "isProspect", "shortPrint", "isReprint", "isCaseHit"]) {
+      expect(merged).not.toHaveProperty(key);
+    }
+    expect(merged.season).toBe("2026");
   });
 
   test("the inputs read the merged snapshot and the set's facts", () => {
@@ -306,6 +321,102 @@ describe("mergeCardFeatures / listingInputsForCard", () => {
       playerNames: ["A"],
       teamNames: ["B"],
     });
+  });
+});
+
+describe("listingInputsForCard reads a card's traits from its chips (NEO-693)", () => {
+  const names = { playerNames: ["Ken Griffey Jr."] };
+  const inputsOf = (
+    card: Partial<Parameters<typeof listingInputsForCard>[0]>,
+    features?: Record<string, string>,
+  ) => listingInputsForCard({ cardNumber: "5", ...card }, SET, names, features ?? mergeCardFeatures({ cardNumber: "5", ...card }, SET));
+
+  test("a card with only an SP chip, or an AU chip, titles with SP / AUTO (the stored-card bug)", () => {
+    expect(assessListingTitle(inputsOf({ attributes: ["SP"] })).title).toBe(
+      "2026 Topps Chrome Ken Griffey Jr. #5 SP Baseball",
+    );
+    expect(assessListingTitle(inputsOf({ attributes: ["SSP"] })).title).toContain("#5 SSP");
+    // AU gives AUTO with no format known.
+    expect(assessListingTitle(inputsOf({ attributes: ["AU"] })).title).toBe(
+      "2026 Topps Chrome Ken Griffey Jr. #5 AUTO Baseball",
+    );
+  });
+
+  test("an autograph format shows only while AU is on; the format alone is no AUTO", () => {
+    const withFormat = inputsOf({ attributes: ["AU"] }, { autographed: "On Card" });
+    expect(withFormat).toMatchObject({ isAutograph: true, autographed: "On Card" });
+    const formatOnly = inputsOf({ attributes: ["RC"] }, { autographed: "On Card" });
+    expect(formatOnly).not.toHaveProperty("isAutograph");
+    expect(formatOnly).not.toHaveProperty("autographed");
+    expect(assessListingTitle(formatOnly).title).not.toContain("AUTO");
+    // "None" is no format.
+    const none = inputsOf({ attributes: ["AU"] }, { autographed: "None" });
+    expect(none).toMatchObject({ isAutograph: true });
+    expect(none).not.toHaveProperty("autographed");
+  });
+
+  test("a stale feature key never prints a trait; only the chips do", () => {
+    const inputs = inputsOf({}, { shortPrint: "SSP", isRookie: "true", isRelic: "true" });
+    expect(inputs).not.toHaveProperty("shortPrint");
+    expect(inputs).not.toHaveProperty("isRookie");
+    expect(inputs).not.toHaveProperty("isRelic");
+  });
+
+  test("every other chip rides along, in stored order; raw print runs and unmatched-* do not", () => {
+    const inputs = inputsOf({
+      attributes: ["RC", "UER", "SN99", "1/1", "unmatched-bsc", "EXCH", "FY", "ia"],
+    });
+    expect(inputs.otherAttributes).toEqual(["UER", "EXCH", "FY", "ia"]);
+    expect(inputs.isRookie).toBe(true);
+  });
+
+  test("Reprint, Case Hit and Prospect chips reach the inputs", () => {
+    expect(inputsOf({ attributes: ["REPRINT", "CASEHIT", "PROSPECT"] })).toMatchObject({
+      isReprint: true,
+      isCaseHit: true,
+      isProspect: true,
+    });
+  });
+
+  test("a card is a variation by its VAR chip, its name, or its variationOfCardId; the error detail rides with ERR / UER only", () => {
+    expect(inputsOf({ attributes: ["VAR"] })).toMatchObject({ isVariation: true });
+    expect(inputsOf({ attributes: ["VAR"] })).not.toHaveProperty("cardVariation", "x");
+    expect(inputsOf({ cardVariation: "Sliding" })).toMatchObject({ isVariation: true });
+    expect(inputsOf({ variationOfCardId: "card-1" })).toMatchObject({ isVariation: true });
+    expect(inputsOf({})).not.toHaveProperty("isVariation");
+    expect(inputsOf({ attributes: ["UER"], cardError: "Wrong birth year" })).toMatchObject({
+      otherAttributes: ["UER"],
+      cardError: "Wrong birth year",
+    });
+    expect(inputsOf({ attributes: ["RC"], cardError: "Wrong birth year" })).not.toHaveProperty(
+      "cardError",
+    );
+  });
+
+  test("typed flags a new card arrives with fold into chips", () => {
+    expect(inputsOf({ isRookie: true, isRelic: true, isProspect: true })).toMatchObject({
+      isRookie: true,
+      isRelic: true,
+      isProspect: true,
+    });
+  });
+
+  test("a new card is titled with its leaf's trait defaults, as the insert will store them", () => {
+    const set = {
+      ...SET,
+      inheritedFeatures: { ...SET.inheritedFeatures, shortPrint: "SP", isReprint: "true" },
+    };
+    const born = assessNewCardListing({ cardNumber: "5" }, set, names);
+    expect(born.inputs).toMatchObject({ shortPrint: "SP", isReprint: true });
+    expect(born.assessment.title).toBe("2026 Topps Chrome Ken Griffey Jr. #5 Reprint SP Baseball");
+    // A parallel copy keeps its source card's chips only.
+    const copy = assessNewCardListing(
+      { cardNumber: "5", attributes: ["RC"], baseFeatures: set.inheritedFeatures },
+      set,
+      names,
+    );
+    expect(copy.inputs).toMatchObject({ isRookie: true });
+    expect(copy.inputs).not.toHaveProperty("shortPrint");
   });
 });
 
@@ -623,7 +734,7 @@ describe("NEO-335 — the insert name, the parallel leaf and the short name reac
     expect(inputs).not.toHaveProperty("parallelIsRole");
     expect(inputs).not.toHaveProperty("insertName");
     expect(assessListingTitle(inputs).title).toBe(
-      "2026 Topps Chrome Ken Griffey Jr. #5 Image Variation Baseball",
+      "2026 Topps Chrome Ken Griffey Jr. #5 Variation: Image Variation Baseball",
     );
   });
 

@@ -204,6 +204,10 @@ describe("cardTraits", () => {
       });
       expect(t.other).toEqual(["HC"]);
     });
+    test("drops a raw 1/1 print run, whatever its spacing (NEO-693)", () => {
+      const t = cardTraits({ attributes: ["NUM", "1/1", " 1 / 1 ", "SN99", "FY"] });
+      expect(t.other).toEqual(["FY"]);
+    });
     test("drops blanks", () => {
       expect(cardTraits({ attributes: ["", "  ", "PC"] }).other).toEqual(["PC"]);
     });

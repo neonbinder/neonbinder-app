@@ -14,8 +14,9 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
-import { generateListingDescription } from "./features/generateListing";
+import { generateListingDescription, preNeo693Inputs } from "./features/generateListing";
 import { listingInputsForStoredCard } from "./storedCardTitle";
+import { refreshedListingDescription } from "./cardDescriptionRefresh";
 import { applyBscAttributeFill } from "./cardChecklist";
 import { moveCards } from "./setShapeMove";
 import { rehomeSetRowsToBrand } from "./brandRehome";
@@ -70,6 +71,69 @@ async function setup() {
 
 const HAND_WRITTEN = "Mint condition. Ships in a top loader.";
 
+describe("NEO-693: a card's chips are what the description follows", () => {
+  const cardOf = (t: T, id: CardId) => t.run(async (ctx) => (await ctx.db.get(id))!);
+
+  test("a chip added in a patch reaches the description; one that is not a fact does not", async () => {
+    const { t, fx } = await setup();
+    const before = await cardOf(t, fx.strawberry2);
+    const next = await t.run(async (ctx) =>
+      refreshedListingDescription(ctx, before, { attributes: [...(before.attributes ?? []), "RC", "FY"] }),
+    );
+    expect(next).toContain("Rookie Card (RC).");
+    expect(next).toContain("First Year (FY).");
+    // The error note is only read while an ERR / UER chip is on.
+    const noted = await t.run(async (ctx) =>
+      refreshedListingDescription(ctx, before, { cardError: "Wrong year" }),
+    );
+    expect(noted ?? undefined).toBeUndefined();
+    const withErr = await t.run(async (ctx) =>
+      refreshedListingDescription(ctx, before, {
+        attributes: [...(before.attributes ?? []), "UER"],
+        cardError: "Wrong year",
+      }),
+    );
+    expect(withErr).toContain("Uncorrected error (UER): Wrong year.");
+  });
+
+  test("a description written before NEO-693 is still the builder's: a chip change refreshes it", async () => {
+    const { t, fx } = await setup();
+    const before = await cardOf(t, fx.strawberry2);
+    // Written the old way: no line for the card's other chips.
+    const old = await t.run(async (ctx) =>
+      generateListingDescription(
+        preNeo693Inputs((await listingInputsForStoredCard(ctx, before)).inputs),
+      ),
+    );
+    expect(old).not.toContain("Attribute:");
+    await setDescription(t, fx.strawberry2, old);
+    const next = await t.run(async (ctx) =>
+      refreshedListingDescription(ctx, before, { attributes: [...(before.attributes ?? []), "RC"] }),
+    );
+    expect(next).toContain("Rookie Card (RC).");
+    expect(next).toContain("Attribute: platform-attr.");
+    // Hand-written text is still left alone.
+    await setDescription(t, fx.strawberry2, HAND_WRITTEN);
+    const kept = await t.run(async (ctx) =>
+      refreshedListingDescription(
+        ctx,
+        { ...before, listingDescription: HAND_WRITTEN },
+        { attributes: [...(before.attributes ?? []), "RC"] },
+      ),
+    );
+    expect(kept ?? undefined).toBeUndefined();
+  });
+
+  test("the isRookie / isRelic columns are no longer a fact the description reads", async () => {
+    const { t, fx } = await setup();
+    const before = await cardOf(t, fx.strawberry2);
+    const next = await t.run(async (ctx) =>
+      refreshedListingDescription(ctx, before, { isRookie: true, isRelic: true }),
+    );
+    expect(next ?? undefined).toBeUndefined();
+  });
+});
+
 describe("updateCard: a fact change rebuilds an unedited description", () => {
   test("a new team: the description names it, in the same write", async () => {
     const { t, fx, asAdmin } = await setup();
@@ -88,10 +152,12 @@ describe("updateCard: a fact change rebuilds an unedited description", () => {
 
   test("print run, RC and a variation all reach the description", async () => {
     const { t, fx, asAdmin } = await setup();
+    // NEO-693: RC is a chip, written through `attributes`.
+    const chips = await t.run(async (ctx) => (await ctx.db.get(fx.strawberry2))!.attributes ?? []);
     await asAdmin.mutation(api.selectorOptions.updateCard, {
       id: fx.strawberry2,
       printRun: 25,
-      isRookie: true,
+      attributes: [...chips, "RC"],
       cardVariation: "Batting Helmet",
     });
     const after = await storedDescription(t, fx.strawberry2);
@@ -223,10 +289,11 @@ describe("updateCard regenerateDescription (the drawer's Regenerate)", () => {
 describe("the other fact writers", () => {
   test("setCardFeature: a short print reaches the description", async () => {
     const { t, fx, asAdmin } = await setup();
-    await asAdmin.mutation(api.selectorOptions.setCardFeature, {
-      cardChecklistId: fx.strawberry2,
-      key: "shortPrint",
-      value: "SSP",
+    // NEO-693: short print is a chip, not a feature key.
+    const chips = await t.run(async (ctx) => (await ctx.db.get(fx.strawberry2))!.attributes ?? []);
+    await asAdmin.mutation(api.selectorOptions.updateCard, {
+      id: fx.strawberry2,
+      attributes: [...chips, "SSP"],
     });
     expect(await storedDescription(t, fx.strawberry2)).toContain("Super Short Print (SSP).");
   });

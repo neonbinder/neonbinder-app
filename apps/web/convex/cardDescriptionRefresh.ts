@@ -43,6 +43,7 @@ import {
   readsAsGeneratedDescription,
 } from "./features/generateListing";
 import {
+  generatedTextForms,
   listingInputsForStoredCard,
   newStoredCardReadCache,
   type StoredCardReadCache,
@@ -62,8 +63,12 @@ const DESCRIPTION_FACT_FIELDS = [
   "teamOnCardIds",
   "pendingTeamNames",
   "printRun",
-  "isRookie",
-  "isRelic",
+  // NEO-693 — the chips are the record of a card's traits; the error note and
+  // the variation link are read beside them. (`isRookie` / `isRelic` columns
+  // are no longer read.)
+  "attributes",
+  "cardError",
+  "variationOfCardId",
   "cardVariation",
   "features",
   "selectorOptionId",
@@ -105,11 +110,18 @@ async function descriptionFor(
   ctx: { db: StoredCardReader },
   card: CardDoc,
   cache: StoredCardReadCache,
-): Promise<{ description: string; withoutCameos: string; resolved: boolean }> {
+): Promise<{
+  description: string;
+  withoutCameos: string;
+  /** Every text the builder would have written (`generatedTextForms`). */
+  forms: string[];
+  resolved: boolean;
+}> {
   const { inputs, unresolved } = await listingInputsForStoredCard(ctx, card, cache);
   return {
     description: generateListingDescription(inputs),
     withoutCameos: generateListingDescription(inputs, { cameoNames: [] }),
+    forms: generatedTextForms(inputs).descriptions,
     resolved:
       unresolved.players === 0 &&
       unresolved.teams === 0 &&
@@ -118,12 +130,12 @@ async function descriptionFor(
   };
 }
 
-/** Is `stored` the builder's text in `was` (with or without the cameo line)? */
-function wasBuilders(
-  stored: string,
-  was: { description: string; withoutCameos: string },
-): boolean {
-  return stored === was.description || stored === was.withoutCameos;
+/**
+ * Is `stored` the builder's text in `was`: with or without the cameo line, or
+ * as the builder wrote it before NEO-693 (`generatedTextForms`)?
+ */
+function wasBuilders(stored: string, was: { forms: ReadonlyArray<string> }): boolean {
+  return was.forms.includes(stored);
 }
 
 /**

@@ -15,6 +15,7 @@ import { describe, expect, test } from "vitest";
 import {
   assessListingTitle,
   leftOutOfTitle,
+  preNeo693Inputs,
   titleDescription,
   type ListingCardInputs,
 } from "./generateListing";
@@ -90,6 +91,31 @@ describe("retitleForSetName — a generated title", () => {
       newShortName: SHORT,
     });
     expect(out).toEqual({ kind: "leave" });
+  });
+});
+
+describe("retitleForSetName — a title written before NEO-693 (Q4: never rewritten, still the builder's)", () => {
+  // A variation card: before NEO-693 the name was said verbatim, never cut, and
+  // the Base word stayed; today it reads "Variation: <name>" and is cut down.
+  const variationCard: ListingCardInputs = {
+    ...LONG,
+    titleLevels: [{ name: "Base", base: true }],
+    cardVariation: "Sliding",
+    isVariation: true,
+  };
+
+  test("is rebuilt under the new set name, not mistaken for a hand edit", () => {
+    const old = assessListingTitle(preNeo693Inputs(variationCard)).title;
+    expect(old).not.toBe(assessListingTitle(variationCard).title);
+    const out = retitleForSetName({
+      storedTitle: old,
+      inputsAfter: { ...variationCard, setShortName: SHORT },
+      oldShortName: undefined,
+      newShortName: SHORT,
+    });
+    expect(out.kind).toBe("generated");
+    if (out.kind !== "generated") return;
+    expect(out.title).toBe(assessListingTitle({ ...variationCard, setShortName: SHORT }).title);
   });
 });
 

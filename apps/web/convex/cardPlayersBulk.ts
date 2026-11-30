@@ -72,6 +72,7 @@ import {
   setCardSecondaryPlayers,
 } from "./cardSecondaryPlayers";
 import {
+  generatedTextForms,
   newStoredCardReadCache,
   titleForStoredCard,
   type StoredCardReadCache,
@@ -858,7 +859,9 @@ async function putPlayerOnCard(
   // What the generator builds for the card as it stands, to tell generated
   // text from typed text.
   const before = await titleForStoredCard(ctx, card, cache);
-  const titleUntouched = card.listingTitle === before.title;
+  // NEO-693 — a title written before the chips were the record is still the
+  // builder's own (`generatedTextForms`), so it is refreshed, not kept.
+  const titleUntouched = generatedTextForms(before.inputs).titles.includes(card.listingTitle);
   const descriptionUntouched = descriptionIsGenerated(
     card.listingDescription,
     before.inputs,
