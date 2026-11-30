@@ -21,3 +21,14 @@ Back past skipped steps pops to `step=base`). Plant for that assert: in BaseSetP
 make the initial branch read "Next" when `embedded && picksAreCurrent` (first visit stays
 "Confirm", revisit flips). Re-map-mode E2E needs a real set's sole writer; flag it, don't fake
 ids. Single-section checklist: no "Show all checklist sections" box renders.
+
+**Re-map mode IS reachable on a real set (NEO-708):** `set-checklist-pdf-topps-chrome-2026` (sole
+writer, fresh-only) maps the Base to BSC in the Set Builder, then deletes its token set's cards, so
+at its cleanup the set is card-less with one Base: the row shows "Set up this set". Rail link
+`/^Map Base\s*, done$/` (mobile: "Checklist · 1 of 8" disclosure first) opens re-map mode:
+"Currently mapped: BSC — Base" (BSC's slot label, not the candidate's "… set listing"), footer
+"Next", sr-only status "Next will keep the current mapping." (role=status, filter by text);
+untick BASE CARDS -> "Re-map Base Set" + "No cards are linked through the current mapping yet.".
+The wizard's background fetch there made no fake-BSC miss. Footer asserts: `toBeEnabled()`, never
+`not.toHaveAttribute("aria-disabled")` (vacuous on a missing button). Plants: `embedded &&
+picksAreCurrent` -> `false &&` (red at Next), `picksAreCurrent = true ||` (red at Re-map Base Set).
