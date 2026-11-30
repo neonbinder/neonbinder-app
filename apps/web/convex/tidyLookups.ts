@@ -70,16 +70,35 @@ export const TIDY_LOOKUP_TTL_MS = 2 * 60 * 60 * 1000;
 export const TIDY_LOOKUP_DELETE_PAGE = 200;
 
 /**
- * The most names one `enqueue` takes. One index read and at most one write per
- * item keeps the mutation far inside Convex's per-mutation limits; a bigger
- * leaf calls `enqueue` again with the rest.
+ * The most names one `enqueue` takes. A player name that comes with its card is
+ * read against the hold rule first (the same-name players, the card's year and
+ * teams), several reads each, so the bound keeps the mutation well inside
+ * Convex's per-mutation read limits; a bigger leaf calls `enqueue` again with
+ * the rest.
  */
-export const TIDY_LOOKUP_ENQUEUE_MAX = 2000;
+export const TIDY_LOOKUP_ENQUEUE_MAX = 200;
+
+/** Rule E's obvious candidate (`tidyLeafFacts`), as `nameLookup` takes it. */
+const preselectValidator = v.object({
+  playerId: v.id("players"),
+  sportId: v.id("selectorOptions"),
+  sportValue: v.string(),
+  reason: v.union(v.literal("priorYearProduct"), v.literal("onlyNamesake")),
+});
 
 const itemValidator = v.object({
   kind: tidyNameKindValidator,
   name: v.string(),
   sportId: v.id("selectorOptions"),
+  /**
+   * A player name's facts, so the hold rule can be read before a lookup is
+   * queued (`heldBeforeLookup`): the card the name is on and what `nameLookup`
+   * is given for it. Without a card nothing is held back (missing data is not a
+   * claim) and the name is queued.
+   */
+  cardId: v.optional(v.id("cardChecklist")),
+  historyPlayerIds: v.optional(v.array(v.id("players"))),
+  preselect: v.optional(preselectValidator),
 });
 
 type StoredEnrichment = Infer<typeof tidyLookupEnrichmentValidator>;
@@ -96,6 +115,42 @@ export function pickStoredEnrichment(
 }
 
 // ─── enqueue / retry ────────────────────────────────────────────────────────
+
+/**
+ * The hold rule, read before a name is queued: the same reads and the same
+ * rule `nameLookup` (and main's `lookupTidyName`) apply. A player name that
+ * already has a same-name choice or a preselect is answered from those alone and
+ * waits for the operator's "Add anyway" before any Wikidata call
+ * (`awaitsOperatorBeforeLookup`, NEO-332/424), so queueing it would spend a
+ * Wikidata call main never made. Teams are never held. A read that fails holds
+ * nothing back.
+ */
+async function heldBeforeLookup(
+  ctx: QueryCtx,
+  item: Infer<typeof itemValidator>,
+): Promise<boolean> {
+  if (item.kind !== "player" || item.cardId === undefined) return false;
+  try {
+    const { name } = nameAndKey(item.name);
+    const history = (item.historyPlayerIds ?? []).slice(0, LOOKUP_HISTORY_IDS_MAX);
+    const known = await readLookupContext(ctx, {
+      cardId: item.cardId,
+      kind: "player",
+      name,
+      sportId: item.sportId,
+      ...(history.length > 0 ? { historyPlayerIds: history } : {}),
+    });
+    const held = mergeLookupEnrichment({
+      incoming: undefined,
+      history: known.history,
+      live: known.live,
+      preselect: item.preselect ? { ...item.preselect, name } : undefined,
+    });
+    return awaitsOperatorBeforeLookup(held);
+  } catch {
+    return false;
+  }
+}
 
 export const enqueue = mutation({
   args: {
@@ -123,6 +178,7 @@ export const enqueue = mutation({
     const expiresAt = Date.now() + TIDY_LOOKUP_TTL_MS;
     const ids: Array<Id<"tidyLookups">> = [];
     const fresh: Array<{ rowId: Id<"tidyLookups">; gen: number }> = [];
+    let inserted = 0;
 
     for (const item of args.items) {
       const { name, key } = nameAndKey(item.name);
@@ -146,22 +202,28 @@ export const enqueue = mutation({
         ids.push(existing._id);
         continue;
       }
+      // A held name is not queued: its row reads `ready` with nothing found, which is
+      // all `nameLookup` ever shows for it until "Add anyway" (`retry`) queues it.
+      const held = await heldBeforeLookup(ctx, item);
       const rowId = await ctx.db.insert("tidyLookups", {
         leafId: args.leafId,
         kind: item.kind,
         nameKey: key,
         name,
         sportId: item.sportId,
-        status: "queued",
+        status: held ? "ready" : "queued",
         gen: 0,
         expiresAt,
       });
       ids.push(rowId);
-      fresh.push({ rowId, gen: 0 });
+      inserted += 1;
+      if (!held) fresh.push({ rowId, gen: 0 });
     }
 
     if (fresh.length > 0) {
       await ctx.scheduler.runAfter(0, internal.wikidataPool.enqueueTidyLookups, { items: fresh });
+    }
+    if (inserted > 0) {
       if (!leafHadRows) {
         await ctx.scheduler.runAfter(TIDY_LOOKUP_TTL_MS, internal.tidyLookups.reap, {
           leafId: args.leafId,
@@ -348,14 +410,7 @@ export const nameLookup = query({
     /** The set's own history picks (`tidyLeafFacts`), carried first among the candidates. */
     historyPlayerIds: v.optional(v.array(v.id("players"))),
     /** Rule E's obvious candidate (`tidyLeafFacts`), carried onto the answer. */
-    preselect: v.optional(
-      v.object({
-        playerId: v.id("players"),
-        sportId: v.id("selectorOptions"),
-        sportValue: v.string(),
-        reason: v.union(v.literal("priorYearProduct"), v.literal("onlyNamesake")),
-      }),
-    ),
+    preselect: v.optional(preselectValidator),
     /** "Add anyway": hold nothing back. */
     full: v.optional(v.literal(true)),
   },

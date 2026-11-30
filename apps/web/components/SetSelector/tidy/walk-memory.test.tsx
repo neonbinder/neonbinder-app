@@ -116,7 +116,7 @@ describe("WalkMemory lookup rows (NEO-694)", () => {
     await m.ensureRun("c1", ITEM, calls);
     await m.ensureRun("c1", ITEM, calls);
     expect(calls.enqueue).toHaveBeenCalledTimes(1);
-    expect(calls.enqueue).toHaveBeenCalledWith({ leafId: "leaf-1", items: [ITEM] });
+    expect(calls.enqueue).toHaveBeenCalledWith({ leafId: "leaf-1", items: [{ ...ITEM, cardId: "c1" }] });
     expect(calls.runNow).toHaveBeenCalledTimes(1);
     expect(calls.runNow).toHaveBeenCalledWith({ rowId: "row-0" });
   });
@@ -132,7 +132,31 @@ describe("WalkMemory lookup rows (NEO-694)", () => {
 
     m.noteCardLeaf("guest", "leaf-home" as never);
     await m.ensureRun("guest", ITEM, calls);
-    expect(calls.enqueue).toHaveBeenCalledWith({ leafId: "leaf-home", items: [ITEM] });
+    expect(calls.enqueue).toHaveBeenCalledWith({ leafId: "leaf-home", items: [{ ...ITEM, cardId: "guest" }] });
+  });
+
+  it("a player name is queued with its card and the set's facts for it, so the server can read the hold rule; a team goes plain", async () => {
+    const m = new WalkMemory();
+    m.setLeaf("leaf-1" as never);
+    const preselect = { playerId: "p9", sportId: "sport-1", sportValue: "Baseball", reason: "onlyNamesake" };
+    m.loadFacts(
+      async () =>
+        ({
+          gateItems: [
+            { kind: "player", name: ITEM.name, sportId: ITEM.sportId, historyPlayerIds: ["p1", "p2"], preselect },
+          ],
+        }) as unknown as LeafFacts,
+    );
+    await flush();
+    const calls = io();
+    await m.ensureRun("c1", ITEM, calls);
+    expect(calls.enqueue).toHaveBeenCalledWith({
+      leafId: "leaf-1",
+      items: [{ ...ITEM, cardId: "c1", historyPlayerIds: ["p1", "p2"], preselect }],
+    });
+    const team = { kind: "team" as const, name: "Padres", sportId: ITEM.sportId };
+    await m.ensureRun("c1", team, calls);
+    expect(calls.enqueue).toHaveBeenLastCalledWith({ leafId: "leaf-1", items: [team] });
   });
 
   it("does nothing with no leaf to key by, and a call that throws is left to the pool", async () => {
@@ -196,24 +220,6 @@ describe("WalkMemory lookup rows (NEO-694)", () => {
   });
 });
 
-describe("WalkMemory near-match answers (display-only)", () => {
-  const answer = { nearMatches: [], nameFragmentCheck: { isFragment: false, matches: [], truncated: false } };
-
-  it("are read by sport and the shared name key, and dropped for a name a player was made or linked under", () => {
-    const m = new WalkMemory();
-    m.setNear([
-      { name: "Max Muncy", sportId: "s1", answer },
-      { name: "Max Muncy", sportId: "s2", answer },
-      { name: "Someone Else", sportId: "s1", answer },
-    ]);
-    expect(m.nearFor("  MAX  muncy ", "s1")).toBe(answer);
-    m.dropNear("Max Muncy");
-    expect(m.nearFor("Max Muncy", "s1")).toBeUndefined();
-    expect(m.nearFor("Max Muncy", "s2")).toBeUndefined();
-    expect(m.nearFor("Someone Else", "s1")).toBe(answer);
-  });
-});
-
 describe("WalkMemory holds on the next-card pick (NEO-694)", () => {
   it("a card in the open pass's in-flight chunk is held until the chunk lands; a queued one is checked, not waited on", () => {
     const m = new WalkMemory();
@@ -238,27 +244,18 @@ describe("WalkMemory holds on the next-card pick (NEO-694)", () => {
     expect(m.pickHold("a", 0)).toBeNull();
   });
 
-  it("a single-card check holds the card while it runs, then marks it checked at the epoch it started", async () => {
+  it("a card's own link on open, once it answers, marks it checked at the write count it started at", () => {
     const m = new WalkMemory();
-    const call = deferred<string | undefined>();
-    m.checkCard("a", () => call.promise);
-    m.checkCard("a", () => Promise.reject(new Error("never run twice")));
-    expect(m.isChecking("a")).toBe(true);
-    expect(m.pickHold("a", 1)).toBe("linking");
-    m.noteWrite();
-    call.resolve("Linked A to B.");
-    await flush();
-    expect(m.isChecking("a")).toBe(false);
-    // Written to during the check: it is looked at again.
     expect(m.pickHold("a", 1)).toBe("check");
-    expect(m.takeLinkNote("a")).toBe("Linked A to B.");
-    expect(m.takeLinkNote("a")).toBeUndefined();
-  });
-
-  it("a check that fails releases the card (missing data is not a claim)", async () => {
-    const m = new WalkMemory();
-    m.checkCard("a", () => Promise.reject(new Error("offline")));
-    await flush();
+    const epoch = m.writes();
+    m.noteWrite();
+    m.markChecked("a", epoch);
+    // Written to while the call was out: it is looked at again.
+    expect(m.pickHold("a", 1)).toBe("check");
+    m.markChecked("a", m.writes());
+    expect(m.pickHold("a", 1)).toBeNull();
+    // An older answer never lowers what a newer one marked.
+    m.markChecked("a", epoch);
     expect(m.pickHold("a", 1)).toBeNull();
   });
 
@@ -318,14 +315,12 @@ describe("the open pass (NEO-694)", () => {
     rows: () => Map<string, never>;
     link?: ReturnType<typeof vi.fn>;
     calls?: LookupIo;
-    nearBatch?: ReturnType<typeof vi.fn>;
     onLinked?: (m: string) => void;
   }) {
     const m = new WalkMemory();
     m.setLeaf("leaf-1" as never);
     const calls = over.calls ?? io();
     const link = over.link ?? vi.fn(async () => ({ linked: [], unvisited: [] }));
-    const nearBatch = over.nearBatch ?? vi.fn(async (items: unknown[]) => items.map(() => ({ nearMatches: [], nameFragmentCheck: { isFragment: false, matches: [], truncated: false } })));
     const onLinked = over.onLinked ?? vi.fn();
     const done = () =>
       runOpenPass(m, {
@@ -335,10 +330,9 @@ describe("the open pass (NEO-694)", () => {
         rows: over.rows,
         link: link as never,
         io: calls,
-        nearBatch: nearBatch as never,
         onLinked,
       });
-    return { m, calls, link, nearBatch, onLinked, done };
+    return { m, calls, link, onLinked, done };
   }
 
   it("links every pink card 50 at a time, one chunk at a time, in walk order", async () => {
@@ -402,7 +396,7 @@ describe("the open pass (NEO-694)", () => {
     expect(calls.enqueue).toHaveBeenCalledWith({
       leafId: "leaf-1",
       items: [
-        { kind: "player", name: "Max Muncy", sportId: "sport-set" },
+        { kind: "player", name: "Max Muncy", sportId: "sport-set", cardId: "a" },
         { kind: "team", name: "Padres", sportId: "sport-set" },
       ],
     });
@@ -415,23 +409,8 @@ describe("the open pass (NEO-694)", () => {
     await done();
     expect(calls.enqueue).toHaveBeenCalledWith({
       leafId: "leaf-1",
-      items: [{ kind: "player", name: "Ok Name", sportId: "sport-set" }],
+      items: [{ kind: "player", name: "Ok Name", sportId: "sport-set", cardId: "a" }],
     });
-  });
-
-  it("prefetches the near-match check in batches of 25, deduped, and keeps the answers as display data", async () => {
-    const names = Array.from({ length: 30 }, (_, i) => `Player Number${i}`);
-    const rows = rowsOf([
-      ...names.map((n, i) => ({ _id: `c${i}`, pendingPlayerNames: [n] })),
-      { _id: "dupe", pendingPlayerNames: [names[0].toUpperCase()] },
-    ]);
-    const { m, nearBatch, done } = pass({ cardIds: [...names.map((_, i) => `c${i}`), "dupe"], rows: () => rows });
-    await done();
-    expect(nearBatch).toHaveBeenCalledTimes(2);
-    expect(nearBatch.mock.calls[0][0]).toHaveLength(25);
-    expect(nearBatch.mock.calls[1][0]).toHaveLength(5);
-    expect(nearBatch.mock.calls[0][0][0]).toEqual({ name: names[0], sportId: "sport-set" });
-    expect(m.nearFor(names[3], "sport-set")).toBeDefined();
   });
 
   it("says what linked for the open card at once, and holds the note for a card that opens later", async () => {
@@ -683,7 +662,6 @@ describe("nothing is stored", () => {
     m.setLeaf("leaf-1" as never);
     await m.ensureRun("c1", ITEM, io());
     await m.retryLookup("c2", ITEM, io());
-    m.setNear([{ name: "A One", sportId: "s1", answer: { nearMatches: [], nameFragmentCheck: { isFragment: false, matches: [], truncated: false } } }]);
     m.queueBulk(["c1"]);
     m.noteWrite();
     m.rememberAnswer("c1", "player", "A One", { kind: "notEntity", printed: "A One" });
@@ -761,7 +739,7 @@ describe("hooks", () => {
     await flush();
     expect(mutations["tidyLookups.enqueue"]).toHaveBeenLastCalledWith({
       leafId: "leaf-1",
-      items: [{ kind: "player", name: "Jackson Merrill", sportId: "sport-2" }],
+      items: [{ kind: "player", name: "Jackson Merrill", sportId: "sport-2", cardId: "c1" }],
     });
     expect(actions["tidyLookups.runNow"]).toHaveBeenLastCalledWith({ rowId: "row-2" });
   });
@@ -786,8 +764,11 @@ describe("hooks", () => {
     await act(async () => result.current.retry());
     expect(mutations["tidyLookups.retry"]).toHaveBeenCalledWith({ rowId: "row-7" });
     expect(actions["tidyLookups.runNow"]).toHaveBeenCalledWith({ rowId: "row-7" });
-    act(() => result.current.askFull());
+    await act(async () => result.current.askFull());
     expect(queryArgs.at(-1)?.args).toMatchObject({ full: true });
+    // The answer was held back: Add anyway queues the real lookup and runs it now.
+    expect(mutations["tidyLookups.retry"]).toHaveBeenCalledTimes(2);
+    expect(actions["tidyLookups.runNow"]).toHaveBeenCalledTimes(2);
     rerender({ sportId: "sport-2" });
     expect(queryArgs.at(-1)?.args).not.toHaveProperty("full");
   });
@@ -818,7 +799,7 @@ describe("hooks", () => {
       queries["tidyLookups.nameLookup"] = answer;
       queryArgs.length = 0;
       const { result, unmount } = mountLookup(m);
-      act(() => result.current.askFull());
+      await act(async () => result.current.askFull());
       expect(queryArgs.at(-1)?.args).toMatchObject({ full: true });
       unmount();
     }
@@ -831,7 +812,7 @@ describe("hooks", () => {
     queries["tidyLookups.nameLookup"] = (args: { full?: true }) => (args.full ? fullAnswer : CANDIDATES);
     const { result, rerender } = mountLookup(m);
     expect(result.current.lookup).toEqual(CANDIDATES);
-    act(() => result.current.askFull());
+    await act(async () => result.current.askFull());
     expect(result.current.lookup).toEqual({ ...CANDIDATES, status: "pending" });
     fullAnswer = { status: "ready", enrichment: { wikidataId: "Q9" } };
     rerender({ sportId: "sport-1" });
@@ -855,7 +836,7 @@ describe("hooks", () => {
     expect(mutations["tidyLookups.enqueue"]).toHaveBeenCalledTimes(1);
     expect(mutations["tidyLookups.enqueue"]).toHaveBeenCalledWith({
       leafId: "leaf-1",
-      items: [{ kind: "player", name: "Jackson Merrill", sportId: "sport-1" }],
+      items: [{ kind: "player", name: "Jackson Merrill", sportId: "sport-1", cardId: "c1" }],
     });
     expect(actions["tidyLookups.runNow"]).toHaveBeenLastCalledWith({ rowId: "row-new" });
     // The new row reads queued: nothing is asked a third time.
@@ -946,6 +927,8 @@ describe("useLinkOnOpen (NEO-680)", () => {
     });
     await flush();
     m.holdBackFromLink("c1", "player", "Hye-Seong Kim");
+    // Edit is an answer, and an answer is a write: the card is looked at again when it is next opened.
+    m.noteWrite();
     // Edit put the name back to waiting; the card stays open: no second call.
     rerender({ card: row("c1", ["Hye-Seong Kim"]) });
     await flush();

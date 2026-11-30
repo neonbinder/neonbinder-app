@@ -14,7 +14,6 @@ import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import DialogFrame, { trapTab } from "../../modules/DialogFrame";
 import { inertBackground } from "@/lib/dom/inert-background";
-import { normalizeEntityName } from "@/lib/entities/normalize-name";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { isEditableTarget } from "@/lib/dom/is-editable-target";
 import NeonButton from "../../modules/NeonButton";
@@ -45,6 +44,7 @@ import TitleTile from "./tiles/TitleTile";
 import { useTidyKeys } from "./useTidyKeys";
 import { TIDY_DONE, useTidyWalkUrl } from "./useTidyWalkUrl";
 import {
+  RESOLVE_HOLD_MAX_MS,
   useLeafFacts,
   useLinkOnOpen,
   useOpenPass,
@@ -172,17 +172,6 @@ export function reviewButtonLabel(skipped: number, stillToCheck: number): string
 export function mustFixLine(fix: number): string {
   return `${fix} to fix before this card can save. Skip it and it can't be listed until it's fixed.`;
 }
-
-/**
- * NEO-694: how long Save & next / Skip waits on the card it would show next
- * (being linked, being resolved by an Apply to all, or its names being checked)
- * before it shows it anyway. Nothing waits forever.
- */
-export const PICK_WAIT_MS = 5000;
-/** The wait for the next card is announced once it has lasted this long. */
-export const PICK_WAIT_ANNOUNCE_MS = 1000;
-/** The status line while Save & next waits on the next card (screen readers; not an answer). */
-export const TIDY_NEXT_CARD_WAIT_LINE = "Checking the next card…";
 
 /** Nothing skipped, nothing waiting. */
 export const TIDY_ALL_CLEAR = "All tidy. Nothing on this checklist needs you.";
@@ -385,6 +374,28 @@ function WalkDialog({
     ? deriveCardAttention(current, { careerGaps: careerGaps.get(current._id) })
     : undefined;
 
+  // NEO-694: the cards the pick landed on while the walk was still looking at them (the open
+  // pass's link on them, an Apply to all resolving them, or their names not yet checked since
+  // the walk's last write). Jason: "show skeletons for a moment while we do a look up ... if we
+  // need to skip on to the next the user never knows the first ever occurred."
+  // `ids` is the chain of cards the skeleton has stood on; `key` the router entry it was last set
+  // at, so a move the walk did not make (Back) drops it.
+  const [probe, setProbe] = useState<{ ids: readonly string[]; key: string } | null>(null);
+  const holdOf = useCallback(
+    (id: string) => memory.pickHold(id, rowsById.get(id)?.pendingPlayerNames?.length ?? 0),
+    [memory, rowsById],
+  );
+  const probing = probe !== null && currentId !== undefined && probe.ids.includes(currentId);
+  const probedLeft = probing && !order.some((e) => e.row._id === currentId);
+  const probedHold = probing && currentId !== undefined ? holdOf(currentId) : null;
+  // A move the walk did not make (Back, a pasted link) leaves the skeleton nothing to stand on.
+  if (probe !== null && !probing && entryKey !== probe.key) setProbe(null);
+  // Settled, and the card still needs the operator: it is shown, and stays theirs (never held again).
+  if (probe !== null && probing && !probedLeft && probedHold === null) setProbe(null);
+  // The skeleton stands while the card is held, and after it settles for as long as it takes
+  // to step off a card that has left the walk. A card that still needs the operator is shown.
+  const skeleton = probing && (probedLeft || probedHold !== null);
+
   // One card's names, players and teams: subscribed for the open card only.
   const context = useQuery(
     api.tidyCards.cardContext,
@@ -428,7 +439,8 @@ function WalkDialog({
   // The trail, for Back after a refresh. Grown in the render that first shows
   // a card (the render-phase update React documents for "information from
   // previous renders"), so no effect chases the URL.
-  if (currentId) {
+  // A card under the skeleton is not "shown" yet: if it steps off silently, Back never lands on it.
+  if (currentId && !skeleton) {
     const shown = withShown({ passed, trail, reviewing }, currentId);
     if (shown.trail !== trail) setTrail(shown.trail);
   }
@@ -457,92 +469,61 @@ function WalkDialog({
   }, [skipSummary, isDone, onClose, onFinished]);
 
   // ── moving ──────────────────────────────────────────────────────────────
-  // NEO-694: the card Save & next / Skip just left, while the walk waits on the
-  // card it would show next. The wait is busy (nothing else is pressable) and ends
-  // when the hold lifts or `PICK_WAIT_MS` passes.
-  const [advancing, setAdvancing] = useState<string | null>(null);
-  const [pickExpired, setPickExpired] = useState(false);
-  const linkOnOpenOne = useMutation(api.tidyCards.linkOnOpen);
-  const holdFor = useCallback(
-    (id: string) =>
-      pickExpired ? null : memory.pickHold(id, rowsById.get(id)?.pendingPlayerNames?.length ?? 0),
-    [memory, rowsById, pickExpired],
-  );
-
   /** Leave `fromId` going forward: to the next card still to walk, or the end. */
   const advance = useCallback(
     (fromId: string) => {
       const sitting = withPassed({ passed: openPassed, trail, reviewing: [] }, fromId);
       setPassed((prev) => (prev.includes(fromId) ? prev : [...prev, fromId]));
       setReviewing((prev) => (prev.includes(fromId) ? prev.filter((id) => id !== fromId) : prev));
-      const pick = pickNextCard(order, sitting, fromId, holdFor);
-      if (pick.kind === "wait") {
-        setPickExpired(false);
-        setAdvancing(fromId);
-      } else if (pick.kind === "card") goToCard(pick.id, fromId);
-      else finish(fromId);
+      const pick = pickNextCard(order, sitting, fromId, holdOf);
+      if (pick.kind === "end") {
+        finish(fromId);
+        return;
+      }
+      // At once, whatever the card is being held for: a held card is shown as a skeleton (below).
+      if (pick.kind === "held") setProbe({ ids: [pick.id], key: entryKey });
+      goToCard(pick.id, fromId);
     },
-    [openPassed, trail, order, goToCard, finish, holdFor],
+    [openPassed, trail, order, goToCard, finish, holdOf, entryKey],
   );
 
-  // The wait: re-picked on every render until the card to show is clear to show.
-  // A card whose waiting names have not been checked since the walk's last write
-  // is checked first, with the same call the walk makes on open.
-  const advanceSent = useRef<string | null>(null);
-  // The walk moved on its own (the browser's Back): nothing left to wait for.
-  if (advancing !== null && currentId !== advancing) setAdvancing(null);
-  // The holds change in memory, not in props: a change re-runs the pick.
-  const memoryVersion = memory.getVersion();
+  // The skeleton's end. Its check is the card's own link on open (`useLinkOnOpen`), which
+  // lifts the "check" hold when it answers; the other holds lift on their own (and the
+  // Apply to all hold has its own cap, `RESOLVE_HOLD_MAX_MS`).
+  //  - held: wait.
+  //  - settled and the card still needs the operator: show it, and say what linking did to it.
+  //  - settled and the card has left the walk: step to the next card in place of it, a
+  //    replace, so Back never lands on it. The next card may be held too: the skeleton stays.
+  const steppedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (advancing === null) {
-      advanceSent.current = null;
+    if (!probe) {
+      steppedFor.current = null;
       return;
     }
-    if (advanceSent.current === advancing) return;
-    const sitting = withPassed({ passed: openPassed, trail, reviewing: [] }, advancing);
-    const pick = pickNextCard(order, sitting, advancing, holdFor);
-    if (pick.kind === "wait") {
-      if (pick.hold === "check" && !memory.isChecking(pick.id)) {
-        const cardId = pick.id as Id<"cardChecklist">;
-        const waiting = rowsById.get(pick.id)?.pendingPlayerNames ?? [];
-        const keys = new Set(waiting.map((n) => normalizeEntityName(n.trim())));
-        const skip = memory
-          .heldBackNames(pick.id, "player")
-          .filter((n) => keys.has(normalizeEntityName(n.trim())));
-        memory.checkCard(pick.id, async () => {
-          const linked = await linkOnOpenOne({ cardId, ...(skip.length > 0 ? { skip } : {}) });
-          return linked && linked.length > 0
-            ? linked.map((l) => `Linked ${l.printed} to ${l.player}.`).join(" ")
-            : undefined;
-        });
-      }
+    if (!probing || currentId === undefined || probedHold !== null || !probedLeft) return;
+    const sitting = withPassed({ passed: openPassed, trail, reviewing: [] }, currentId);
+    const next = nextCardId(order, sitting, currentId);
+    const step = `${currentId}>${next ?? TIDY_DONE}`;
+    if (steppedFor.current === step) return;
+    steppedFor.current = step;
+    // The skeleton stays until the replace has committed: the card being left is never drawn.
+    // (The next card's own turn clears it, or the end screen's: no card to stand on.)
+    if (next === null) {
+      showDone();
       return;
     }
-    advanceSent.current = advancing;
-    const from = advancing;
+    // One transition for the state and the replace (router navigation is a transition).
     startTransition(() => {
-      setAdvancing(null);
-      if (pick.kind === "card") goToCard(pick.id, from);
-      else finish(from);
+      setProbe({ ids: [...probe.ids, next], key: entryKey });
+      replaceCard(next);
     });
-  }, [advancing, openPassed, trail, order, holdFor, memory, memoryVersion, rowsById, linkOnOpenOne, goToCard, finish]);
+  }, [probe, probing, currentId, entryKey, probedHold, probedLeft, order, openPassed, trail, replaceCard, showDone]);
+  // Nothing waits forever: a skeleton that has stood this long gives way to the card.
   useEffect(() => {
-    if (advancing === null) return;
-    const timer = setTimeout(() => setPickExpired(true), PICK_WAIT_MS);
+    if (!probe) return;
+    const timer = setTimeout(() => setProbe(null), RESOLVE_HOLD_MAX_MS);
     return () => clearTimeout(timer);
-  }, [advancing]);
-
-  // Once the wait for the next card has lasted a second, the status line says so.
-  const [waitAnnouncedFor, setWaitAnnouncedFor] = useState<string | null>(null);
-  useEffect(() => {
-    if (advancing === null) return;
-    const timer = setTimeout(() => setWaitAnnouncedFor(advancing), PICK_WAIT_ANNOUNCE_MS);
-    return () => {
-      clearTimeout(timer);
-      setWaitAnnouncedFor(null);
-    };
-  }, [advancing]);
-  const waitAnnounced = advancing !== null && waitAnnouncedFor === advancing;
+  }, [probe]);
 
   const [saving, setSaving] = useState(false);
   const [saveFailed, setSaveFailed] = useState(false);
@@ -556,14 +537,14 @@ function WalkDialog({
   // moment would write no default stint and leave the card blue.
   const canSave =
     isDone ||
-    (!!current && pinkCount === 0 && !saving && advancing === null && deleting === null && careerGapsReady);
+    (!!current && pinkCount === 0 && !saving && !skeleton && deleting === null && careerGapsReady);
 
   const save = async () => {
     if (isDone) {
       onClose();
       return;
     }
-    if (!current || saving || advancing !== null || deleting !== null || pinkCount > 0 || !careerGapsReady) return;
+    if (!current || saving || skeleton || deleting !== null || pinkCount > 0 || !careerGapsReady) return;
     setSaving(true);
     setSaveFailed(false);
     const cardId = current._id;
@@ -654,13 +635,13 @@ function WalkDialog({
   };
 
   const skip = () => {
-    if (!current || saving || advancing !== null || deleting !== null) return;
+    if (!current || saving || deleting !== null) return;
     setSaveFailed(false);
     advance(current._id);
   };
 
   const back = () => {
-    if (saving || advancing !== null || deleting !== null) return;
+    if (saving || deleting !== null) return;
     setSaveFailed(false);
     if (canStepBack) {
       stepBack();
@@ -671,7 +652,7 @@ function WalkDialog({
   };
 
   const canGoBack =
-    !saving && advancing === null && deleting === null && (canStepBack || previousCardId({ passed, trail, reviewing }, currentId ?? null) !== null);
+    !saving && deleting === null && (canStepBack || previousCardId({ passed, trail, reviewing }, currentId ?? null) !== null);
 
   // ── Delete card (NEO-681) ───────────────────────────────────────────────
   // Jason, 2026-11-28: "in Tidy Up we simply add a 'Delete Card' button that
@@ -714,7 +695,7 @@ function WalkDialog({
   }, []);
 
   const deleteCurrent = async () => {
-    if (!current || saving || advancing !== null || deleting !== null) return;
+    if (!current || saving || skeleton || deleting !== null) return;
     const cardId = current._id as string;
     const number = current.cardNumber;
     setArmed(false);
@@ -929,7 +910,20 @@ function WalkDialog({
   // NEO-680: a waiting name that exactly one player answers to links by itself.
   // It is said through the same line an answer is, and focus is placed by the
   // same rule, since the row the operator was on may have just been replaced.
-  useLinkOnOpen(memory, current, onLinked);
+  const onLinkedRef = useRef(onLinked);
+  useEffect(() => {
+    onLinkedRef.current = onLinked;
+  });
+  // A card shown once its skeleton has gone says what linking did to it.
+  useEffect(() => {
+    if (skeleton || !currentId) return;
+    const note = memory.takeLinkNote(currentId);
+    if (note) onLinkedRef.current(note);
+  }, [skeleton, currentId, memory]);
+  // Said for a card on screen; one linked under the skeleton waits for it to be shown (or is never said).
+  const sayLinked = (message: string) =>
+    skeleton && currentId ? memory.addLinkNote(currentId, message) : onLinked(message);
+  useLinkOnOpen(memory, current, sayLinked);
   // NEO-694: the open pass. Jason: "queue up all of the look ups as soon as we open
   // Tidy Up". Every pink card is linked and its names queued, in walk order, once the facts are in.
   const pinkIds = useMemo(
@@ -942,7 +936,7 @@ function WalkDialog({
     ready: memory.factsSettled() && careerGapsReady,
     cardIds: pinkIds,
     rows: rowsById,
-    onLinked,
+    onLinked: sayLinked,
   });
   // The walk's rows and open card, for the holds on the next-card pick.
   useEffect(() => {
@@ -1144,6 +1138,33 @@ function WalkDialog({
                     </p>
                   )}
                 </div>
+              ) : skeleton ? (
+                // NEO-694: a card the walk is still looking at. Nothing here says which card it is.
+                <div
+                  ref={headerRef}
+                  tabIndex={-1}
+                  aria-busy="true"
+                  className="focus-outline grid gap-3.5"
+                >
+                  <div className="grid justify-items-center gap-3 sm:grid-cols-[9rem_minmax(0,1fr)] sm:justify-items-start">
+                    <div
+                      aria-hidden="true"
+                      className="w-36 rounded-md bg-chip motion-safe:animate-pulse"
+                      style={{ aspectRatio: "5 / 7" }}
+                    />
+                    <div aria-hidden="true" className="h-5 w-3/5 rounded bg-chip motion-safe:animate-pulse" />
+                  </div>
+                  {[0, 1].map((n) => (
+                    <div
+                      key={n}
+                      aria-hidden="true"
+                      className="grid gap-2 rounded-[10px] border-[1.5px] border-dashed border-rule-strong px-3.5 py-3"
+                    >
+                      <div className="h-3.5 w-1/4 rounded bg-chip motion-safe:animate-pulse" />
+                      <div className="h-2.5 w-3/5 rounded bg-chip motion-safe:animate-pulse" />
+                    </div>
+                  ))}
+                </div>
               ) : tileProps ? (
                 <div className="grid gap-3.5" key={tileProps.row._id}>
                   <div className="grid justify-items-center gap-3 text-center sm:grid-cols-[auto_minmax(0,1fr)] sm:justify-items-start sm:text-left">
@@ -1185,10 +1206,7 @@ function WalkDialog({
             </div>
 
             <div className="grid shrink-0 gap-2 border-t border-rule-strong px-5 py-3.5">
-              <div
-                className="flex flex-wrap items-center justify-end gap-2"
-                aria-busy={advancing !== null || undefined}
-              >
+              <div className="flex flex-wrap items-center justify-end gap-2">
                 <NeonButton
                   type="button"
                   variant="secondary"
@@ -1213,7 +1231,7 @@ function WalkDialog({
                     outline={!armed}
                     className="mr-auto"
                     onClick={() => {
-                      if (saving || advancing !== null || deleting !== null) return;
+                      if (saving || skeleton || deleting !== null) return;
                       if (!armed) {
                         arm();
                         return;
@@ -1234,7 +1252,7 @@ function WalkDialog({
                       setArmed(false);
                       setAnnouncement(TIDY_DELETE_CANCELLED_LINE);
                     }}
-                    aria-disabled={saving || advancing !== null || deleting !== null || undefined}
+                    aria-disabled={saving || deleting !== null || undefined}
                   >
                     {armed ? TIDY_DELETE_CONFIRM_LABEL : TIDY_DELETE_LABEL}
                   </NeonButton>
@@ -1266,7 +1284,7 @@ function WalkDialog({
                       variant="negative"
                       outline
                       onClick={skip}
-                      aria-disabled={!current || saving || advancing !== null || undefined}
+                      aria-disabled={!current || saving || undefined}
                     >
                       {TIDY_SKIP_LABEL}
                     </NeonButton>
@@ -1286,13 +1304,9 @@ function WalkDialog({
               <p
                 id={statusId}
                 role="status"
-                className={`min-h-4 text-right text-xs ${waitAnnounced ? "text-ink-3" : "text-neon-pink-text"}`}
+                className="min-h-4 text-right text-xs text-neon-pink-text"
               >
-                {waitAnnounced
-                  ? TIDY_NEXT_CARD_WAIT_LINE
-                  : !isDone && pinkCount > 0
-                    ? mustFixLine(pinkCount)
-                    : ""}
+                {!isDone && !skeleton && pinkCount > 0 ? mustFixLine(pinkCount) : ""}
               </p>
               {/* Always mounted: what the last answer saved, for a screen reader. Kept
                   apart from the alert below. */}

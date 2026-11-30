@@ -267,11 +267,6 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
     // reads which fuller-named players the word belongs to, behind the same
     // admin-only editors that write players.
     ["players.nameFragmentCheck", (t, sportId) => t.query(api.players.nameFragmentCheck, { name: "Walker", sportId })],
-    // NEO-694. Both pre-checks for a list of names in one call.
-    [
-      "players.nearMatchesBatch",
-      (t, sportId) => t.query(api.players.nearMatchesBatch, { items: [{ name: "Trout", sportId }] }),
-    ],
     ["teams.resolveNames", (t, sportId) => t.query(api.teams.resolveNames, { names: [], sportId })],
     ["teams.nearMatches", (t, sportId) => t.query(api.teams.nearMatches, { name: "Yankees", sportId })],
     // NEO-284. Advisory as it is, it still reads which OTHER team a proposed

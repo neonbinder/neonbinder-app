@@ -128,22 +128,22 @@ export function nextCardId(
 /** Why the pick must not land on a card yet (`WalkMemory.pickHold`). */
 export type PickHold = "linking" | "resolving" | "check";
 
-/** What Save & next / Skip does after the card: show one, wait on one, or end the walk. */
+/** What Save & next / Skip does after the card: show one, show one held (as a skeleton), or end the walk. */
 export type NextPick =
   | { kind: "card"; id: string }
-  | { kind: "wait"; id: string; hold: PickHold }
+  | { kind: "held"; id: string; hold: PickHold }
   | { kind: "end" };
 
 /**
- * NEO-694 — `nextCardId`, but a card that has just been (or is being) resolved is
- * never the one shown: the first card still to walk is picked as before, and when
- * `holdFor` says it is being resolved right now (the open pass's link is on it, an
- * Apply to all is writing it, or its waiting names have not been looked at since
- * the walk's last write) the pick WAITS on it rather than showing it. The caller
- * re-picks when the hold lifts (the card may by then have left the order), and
- * every hold has a timeout, so a wait is never forever. Jason: "once we've seen
- * that pink on screen ... it should be for the user to click next": a card is
- * never moved off by itself; this only keeps one from opening already resolved.
+ * NEO-694 — `nextCardId`, and whether the walk is still looking at the card it
+ * picked: the first card still to walk is picked as before, and when `holdFor`
+ * says it is being resolved right now (the open pass's link is on it, an Apply to
+ * all is writing it, or its waiting names have not been looked at since the
+ * walk's last write) the pick comes back `held`. The walk goes to it at once and
+ * draws a skeleton until the hold lifts; a card that has left the walk by then is
+ * stepped off silently, one that still needs the operator is shown. Jason: "once
+ * we've seen that pink on screen ... it should be for the user to click next": a
+ * card that has been shown is never moved off by itself.
  */
 export function pickNextCard(
   order: ReadonlyArray<{ row: { _id: string } }>,
@@ -154,7 +154,7 @@ export function pickNextCard(
   const id = nextCardId(order, sitting, currentId);
   if (id === null) return { kind: "end" };
   const hold = holdFor(id);
-  return hold ? { kind: "wait", id, hold } : { kind: "card", id };
+  return hold ? { kind: "held", id, hold } : { kind: "card", id };
 }
 
 /** The card shown before `currentId` on the trail, if any. */

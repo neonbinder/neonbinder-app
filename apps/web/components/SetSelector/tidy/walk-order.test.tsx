@@ -253,14 +253,14 @@ describe("pickNextCard (NEO-694)", () => {
     expect(pickNextCard(order, withPassed(EMPTY_SITTING, "b"), "a", () => null)).toEqual({ kind: "card", id: "c" });
   });
 
-  it("waits on the card it would show when that card is being resolved, never offering it", () => {
+  it("picks the card it would show, flagged held, when that card is being resolved", () => {
     expect(pickNextCard(order, EMPTY_SITTING, "a", (id) => (id === "b" ? "resolving" : null))).toEqual({
-      kind: "wait",
+      kind: "held",
       id: "b",
       hold: "resolving",
     });
     expect(pickNextCard(order, EMPTY_SITTING, "a", (id) => (id === "b" ? "check" : null))).toMatchObject({
-      kind: "wait",
+      kind: "held",
       hold: "check",
     });
   });

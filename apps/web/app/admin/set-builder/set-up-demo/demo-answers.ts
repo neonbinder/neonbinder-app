@@ -332,12 +332,6 @@ export function registerTidyAnswers(client: DemoClient, store: DemoStore) {
     // lookup reads ready with nothing to add.
     .answerMutation(api.tidyCards.linkOnOpen, () => null)
     .answerMutation(api.tidyCards.linkOnOpenCards, () => ({ linked: [], unvisited: [] }))
-    .answerQuery(api.players.nearMatchesBatch, ({ items }) =>
-      items.map(() => ({
-        nearMatches: [],
-        nameFragmentCheck: { isFragment: false, matches: [], truncated: false },
-      })),
-    )
     .answerMutation(api.tidyLookups.enqueue, ({ items }) =>
       items.map((_, i) => `demo_tidy_lookup_${i}` as Id<"tidyLookups">),
     )

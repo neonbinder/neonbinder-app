@@ -445,13 +445,6 @@ describe("NEO-212 — admin-gated reads still omit their audit fields", () => {
     });
     expect(near).toHaveLength(1);
     expect(near[0]).not.toHaveProperty("createdByUserId");
-
-    // NEO-694 — the batch shares the helper, so it ships the same rows.
-    const [batched] = await asAdmin.query(api.players.nearMatchesBatch, {
-      items: [{ name: "Ronald Acuna Jr", sportId }],
-    });
-    expect(batched.nearMatches).toEqual(near);
-    expect(batched.nearMatches[0]).not.toHaveProperty("createdByUserId");
   });
 });
 

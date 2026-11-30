@@ -270,11 +270,7 @@ function UnansweredPlayerName({
   const answer = async (fn: () => Promise<unknown>, fallback: string): Promise<boolean> => {
     if (linking) return false;
     const ok = await write.run(fn, fallback);
-    if (ok) {
-      // A player linked or made under this name: what was fetched ahead for it is stale.
-      memory.dropNear(name.printed);
-      answered();
-    }
+    if (ok) answered();
     return ok;
   };
 
@@ -313,20 +309,14 @@ function UnansweredPlayerName({
   };
   useInlinePart(linkOpen, closeLink, wrapRef);
 
-  const liveNearMatches = useQuery(
+  const nearMatches = useQuery(
     api.players.nearMatches,
     rowSportId ? { name: queryName, sportId: rowSportId } : "skip",
   );
-  const liveFragmentCheck = useQuery(
+  const fragmentCheck = useQuery(
     api.players.nameFragmentCheck,
     rowSportId ? { name: queryName, sportId: rowSportId } : "skip",
   );
-  // NEO-694: the open pass fetched both ahead (display-only). The live queries
-  // answer for the row the moment they land; until then the batch answer shows,
-  // so the row does not open empty. The create below still waits for the live pair.
-  const batched = rowSportId ? memory.nearFor(queryName, rowSportId) : undefined;
-  const nearMatches = liveNearMatches ?? batched?.nearMatches;
-  const fragmentCheck = liveFragmentCheck ?? batched?.nameFragmentCheck;
   const crossSport = setSportId !== undefined && rowSportId !== undefined && rowSportId !== setSportId;
   const setSportValue = useSportValue(setSportId);
 
@@ -389,7 +379,7 @@ function UnansweredPlayerName({
   const checking =
     linking ||
     (rowSportId !== undefined &&
-      (liveNearMatches === undefined || liveFragmentCheck === undefined || lookupStatus === "pending"));
+      (nearMatches === undefined || fragmentCheck === undefined || lookupStatus === "pending"));
 
   // A player the lookup itself offered may be in another sport: the server
   // takes the link without the sport check only for those (`offered`).

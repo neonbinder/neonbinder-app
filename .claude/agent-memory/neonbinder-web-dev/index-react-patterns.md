@@ -42,3 +42,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Dialog row switch: hand-back race](reference_dialog_row_switch_handback_race.md) — old walk's rAF focus hand-back steals from the next; null falls back to opener, return a detached element
 - [Delete the open item: hold the stale-id repair](reference_delete_the_open_item_hold_the_stale_id_repair.md) — hold repair with state, mounted-ref guard, replace keeping tidyFrom/depth
 - [Announce after navigation keys on the arriving id](reference_announce_after_navigation_keys_on_the_arriving_id.md) — pending {forId,line} said in the render that reaches the card; delayed-commit Router test; opaque pressed chip
+- [Tidy walk skeleton and silent skip](pattern_tidy_walk_skeleton_and_silent_skip.md) — held next card = derived skeleton + replace-step in startTransition; trail/lint/noteRows-bump traps

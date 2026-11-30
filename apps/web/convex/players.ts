@@ -1145,7 +1145,7 @@ const nameFragmentCheckValidator = v.object({
   truncated: v.boolean(),
 });
 
-/** `nameFragmentCheck`'s body, shared with `nearMatchesBatch` (NEO-694). The caller has gated admin. */
+/** `nameFragmentCheck`'s body. The caller has gated admin. */
 async function nameFragmentCheckImpl(
   ctx: QueryCtx,
   args: { name: string; sportId: Id<"selectorOptions"> },
@@ -3149,7 +3149,7 @@ const nearMatchesValidator = v.array(
   }),
 );
 
-/** `nearMatches`' body, shared with `nearMatchesBatch` (NEO-694). The caller has gated admin. */
+/** `nearMatches`' body. The caller has gated admin. */
 async function nearMatchesImpl(
   ctx: QueryCtx,
   args: { name: string; sportId: Id<"selectorOptions">; limit?: number },
@@ -3300,40 +3300,6 @@ export const nearMatches = query({
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
     return await nearMatchesImpl(ctx, args);
-  },
-});
-
-/** Most names one `nearMatchesBatch` call answers (each runs the exact, search and career reads). */
-export const NEAR_MATCHES_BATCH_MAX = 25;
-
-/**
- * NEO-694 — `nearMatches` and `nameFragmentCheck` for several names in one
- * call: per item, in order, exactly what the two queries return for it (the
- * same helpers, `nearMatches` at its default limit). Admin only, like both.
- */
-export const nearMatchesBatch = query({
-  args: {
-    items: v.array(v.object({ name: v.string(), sportId: v.id("selectorOptions") })),
-  },
-  returns: v.array(
-    v.object({
-      nearMatches: nearMatchesValidator,
-      nameFragmentCheck: nameFragmentCheckValidator,
-    }),
-  ),
-  handler: async (ctx, args) => {
-    await requireAdmin(ctx);
-    if (args.items.length > NEAR_MATCHES_BATCH_MAX) {
-      throw new ConvexError(`At most ${NEAR_MATCHES_BATCH_MAX} names can be checked at once.`);
-    }
-    const out = [];
-    for (const item of args.items) {
-      out.push({
-        nearMatches: await nearMatchesImpl(ctx, item),
-        nameFragmentCheck: await nameFragmentCheckImpl(ctx, item),
-      });
-    }
-    return out;
   },
 });
 

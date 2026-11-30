@@ -271,6 +271,115 @@ describe("enqueue", () => {
   });
 });
 
+describe("enqueue reads the hold rule first (a held name makes no Wikidata call)", () => {
+  /** A name asked about with the card it is on, as the walk's open pass asks. */
+  const withCard = (s: S, name: string, extra: Record<string, unknown> = {}) => ({
+    ...item(s, name),
+    cardId: s.cardId,
+    ...extra,
+  });
+  const fetchSpy = () => {
+    const spy = vi.fn(async () => new Response("{}", { status: 200 }));
+    vi.stubGlobal("fetch", spy);
+    return spy;
+  };
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  test("a name with a same-name choice is a ready row with nothing found, handed to no one; Add anyway queues it", async () => {
+    const s = await setup(["Luis Castillo", "Luis Castillo"]);
+    const net = fetchSpy();
+    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+      leafId: s.w.base,
+      items: [withCard(s, "Luis Castillo")],
+    });
+    const held = await row(s, id);
+    expect(held!.status).toBe("ready");
+    expect(held!.enrichment).toBeUndefined();
+    // Not handed to the pool, and runNow finds nothing queued to run.
+    expect(await scheduled(s, "enqueueTidyLookups")).toHaveLength(0);
+    await s.admin.action(api.tidyLookups.runNow, { rowId: id });
+    expect(net).not.toHaveBeenCalled();
+    // The walk reads the held answer (same-name players), as main does.
+    const read = await s.admin.query(api.tidyLookups.nameLookup, {
+      cardId: s.cardId,
+      kind: "player",
+      name: "Luis Castillo",
+      sportId: s.w.sport,
+    });
+    expect(read.status).toBe("ready");
+    expect(read.enrichment?.existingCandidates?.map((c) => c.playerId)).toEqual(s.same);
+    // The chain that deletes the row at its TTL still starts.
+    expect(await scheduled(s, "reap")).toHaveLength(1);
+    // Add anyway: retry queues the real lookup and hands it to the pool.
+    await s.admin.mutation(api.tidyLookups.retry, { rowId: id });
+    expect((await row(s, id))!.status).toBe("queued");
+    const lane = await scheduled(s, "enqueueTidyLookups");
+    expect(lane).toHaveLength(1);
+    expect(lane[0].args[0]).toEqual({ items: [{ rowId: id, gen: 1 }] });
+  });
+
+  test("a preselect holds the name too", async () => {
+    const s = await setup([]);
+    const other = await s.t.run((ctx) => addPlayer(ctx, s.w, "Someone Else"));
+    const preselect = {
+      playerId: other,
+      sportId: s.w.sport,
+      sportValue: "Baseball",
+      reason: "onlyNamesake" as const,
+    };
+    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+      leafId: s.w.base,
+      items: [withCard(s, "Luis Castillo", { preselect })],
+    });
+    expect((await row(s, id))!.status).toBe("ready");
+    expect(await scheduled(s, "enqueueTidyLookups")).toHaveLength(0);
+  });
+
+  test("a name nothing holds is queued as before: a lone namesake, no card, and any team", async () => {
+    const s = await setup(["Luis Castillo"]);
+    const ids = await s.admin.mutation(api.tidyLookups.enqueue, {
+      leafId: s.w.base,
+      items: [
+        withCard(s, "Luis Castillo"),
+        // No card: nothing is known to hold it back (missing data is not a claim).
+        item(s, "Another Name"),
+        { ...item(s, "Padres", "team"), cardId: s.cardId },
+      ],
+    });
+    const rows = await Promise.all(ids.map((id) => row(s, id)));
+    expect(rows.map((r) => r!.status)).toEqual(["queued", "queued", "queued"]);
+    const lane = await scheduled(s, "enqueueTidyLookups");
+    expect((lane[0].args[0] as { items: unknown[] }).items).toHaveLength(3);
+  });
+
+  test("a mixed call hands the pool only the names nothing holds, and ids stay in item order", async () => {
+    const s = await setup(["Luis Castillo", "Luis Castillo"]);
+    const ids = await s.admin.mutation(api.tidyLookups.enqueue, {
+      leafId: s.w.base,
+      items: [withCard(s, "Luis Castillo"), withCard(s, "Fresh Rookie")],
+    });
+    const rows = await Promise.all(ids.map((id) => row(s, id)));
+    expect(rows.map((r) => [r!.name, r!.status])).toEqual([
+      ["Luis Castillo", "ready"],
+      ["Fresh Rookie", "queued"],
+    ]);
+    const lane = await scheduled(s, "enqueueTidyLookups");
+    expect(lane[0].args[0]).toEqual({ items: [{ rowId: ids[1], gen: 0 }] });
+  });
+
+  test("a card that is gone holds nothing back", async () => {
+    const s = await setup(["Luis Castillo", "Luis Castillo"]);
+    await s.t.run((ctx) => ctx.db.delete(s.cardId));
+    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+      leafId: s.w.base,
+      items: [withCard(s, "Luis Castillo")],
+    });
+    expect((await row(s, id))!.status).toBe("queued");
+  });
+});
+
 describe("retry", () => {
   test("bumps gen, sets queued, refreshes the expiry and hands the new generation to the pool lane", async () => {
     const s = await setup();

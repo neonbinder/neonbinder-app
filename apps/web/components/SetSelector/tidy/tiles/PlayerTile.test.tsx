@@ -529,40 +529,6 @@ describe("PlayerTile", () => {
     expect(screen.getByRole("button", { name: "Add as new player anyway" })).toBeTruthy();
   });
 
-  describe("the batched near-match check (NEO-694, display-only)", () => {
-    const exact = [{ _id: "player-1", name: "Jackson Merrill", confidence: "exact", birthYear: 2003 }];
-    const batch = { nearMatches: exact, nameFragmentCheck: { isFragment: false, matches: [], truncated: false } };
-
-    it("shows the open pass's answer while the live queries load, but holds Add as new player until they land", async () => {
-      memory.setNear([{ name: "Jackson Merrill", sportId: SPORT, answer: batch as never }]);
-      queryResults["players.nameFragmentCheck"] = undefined;
-      renderTile();
-      // The batch answer is on screen: the exact link is offered at once.
-      expect(screen.getByRole("button", { name: "Link to Jackson Merrill" })).toBeTruthy();
-      // The create is still held: only the live pair releases it.
-      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add as new player anyway" })));
-      const add = screen.getByRole("button", { name: "Add as new player" });
-      expect(add.getAttribute("aria-disabled")).toBe("true");
-      await act(async () => fireEvent.click(add));
-      expect(mutation("tidyNames.createPlayer")).not.toHaveBeenCalled();
-    });
-
-    it("the live answer wins when it lands", () => {
-      memory.setNear([{ name: "Jackson Merrill", sportId: SPORT, answer: batch as never }]);
-      queryResults["players.nearMatches"] = [];
-      renderTile();
-      expect(screen.queryByRole("button", { name: "Link to Jackson Merrill" })).toBeNull();
-    });
-
-    it("drops the name's batch answer once a player is linked under it", async () => {
-      memory.setNear([{ name: "Jackson Merrill", sportId: SPORT, answer: batch as never }]);
-      queryResults["players.nearMatches"] = exact;
-      renderTile();
-      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Link to Jackson Merrill" })));
-      expect(memory.nearFor("Jackson Merrill", SPORT)).toBeUndefined();
-    });
-  });
-
   it("a linked name is plain and Edit clears the answer; no 'Linked for you' note is ever shown", async () => {
     renderTile({
       row: card({ playerIds: ["player-1"] }),
@@ -1372,7 +1338,7 @@ describe("PlayerTile: answers live on the card, the lookup in the walk's memory 
       // Try again is the row's retry, then a run right now.
       expect(mutation("tidyLookups.enqueue")).toHaveBeenCalledWith({
         leafId: "leaf-1",
-        items: [{ kind: "player", name: "Jackson Merrill", sportId: SPORT }],
+        items: [{ kind: "player", name: "Jackson Merrill", sportId: SPORT, cardId: CARD }],
       });
       expect(retry).toHaveBeenCalledTimes(1);
       expect(retry).toHaveBeenCalledWith({ rowId: "row-1" });
