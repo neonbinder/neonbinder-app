@@ -625,8 +625,14 @@ test(
       await expect(
         checklistBase.getByRole("option", { name: "Checklist base section: Base Rated Prospects", exact: true }),
       ).toHaveAttribute("aria-selected", "true");
-      // Their Red runs are parallels of the base, never the base itself.
-      await expect(checklistBase.getByRole("option", { name: /^Checklist base section: .* Red$/ })).toHaveCount(0);
+      // Their Red runs are parallels of the base, never the base itself: Show all starts checked, so
+      // they are listed, and left unticked.
+      for (const red of ["Base Red", "Base Rated Prospects Red"]) {
+        await expect(checklistBase.getByRole("option", { name: `Checklist base section: ${red}`, exact: true })).toHaveAttribute(
+          "aria-selected",
+          "false",
+        );
+      }
       // It is a multi-select the operator can work, on a phone too: take Base Rated Prospects off and
       // put it back, and both are selected again.
       const ratedProspects = checklistBase.getByRole("option", { name: "Checklist base section: Base Rated Prospects", exact: true });

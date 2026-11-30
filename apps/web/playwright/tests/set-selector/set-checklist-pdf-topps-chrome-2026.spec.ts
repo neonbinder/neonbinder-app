@@ -226,9 +226,10 @@ test(
       });
       const checklistBase = picker.getByRole("listbox", { name: "Checklist base" });
       await expect(checklistBase.getByRole("option", { name: "Checklist base section: BASE CARDS" })).toHaveAttribute("aria-selected", "true");
-      // Only base-like sections are listed; the other two wait behind the toggle.
-      await expect(checklistBase.getByRole("option")).toHaveCount(1);
-      await expect(picker.getByRole("checkbox", { name: "Show all checklist sections" })).toBeVisible();
+      // Show all starts checked: all three sections are listed, and only BASE CARDS is ticked.
+      await expect(checklistBase.getByRole("option")).toHaveCount(3);
+      await expect(checklistBase.getByRole("option", { selected: true })).toHaveCount(1);
+      await expect(picker.getByRole("checkbox", { name: "Show all checklist sections" })).toBeChecked();
       await expect(picker.getByText("Show all checklist sections (2 more)")).toBeVisible();
       await expectAccessible(page, { within: picker, label: "Select Base Set with a checklist base section" });
       await picker.getByRole("button", { name: "Confirm Base Set" }).click();

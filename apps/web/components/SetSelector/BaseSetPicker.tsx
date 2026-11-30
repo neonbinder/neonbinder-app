@@ -402,7 +402,10 @@ export default function BaseSetPicker({
   const [checklistKeys, setChecklistKeys] = useState<string[]>([]);
   const [userPickedChecklist, setUserPickedChecklist] = useState(false);
   const [checklistFocusIndex, setChecklistFocusIndex] = useState(0);
-  const [showAllSections, setShowAllSections] = useState(false);
+  // NEO-708 — starts checked so the operator sees every section and can spot
+  // variations that belong to the Base. It only changes what is listed; the
+  // ticked sections come from `preselectedChecklistKeys`.
+  const [showAllSections, setShowAllSections] = useState(true);
   const checklistRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
