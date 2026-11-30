@@ -78,18 +78,18 @@ describe("EXPECTED_FEATURES typed entries", () => {
     }
   });
 
-  test("autographed is a toggleOptions control with exactly None/On Card/Sticker-Label, displayed as None/Auto (On Card)/Auto (Sticker)", () => {
+  test("autographed is a toggleOptions control with exactly None/On Card/Sticker-Label, displayed as None/On card/Sticker", () => {
     const autographed = feature("autographed");
     expect(autographed.inputType).toBe("toggleOptions");
     expect(autographed.options).toEqual(["None", "On Card", "Sticker/Label"]);
     // toggleLabels overrides the pill button TEXT only — the stored value
-    // (options[1]/[2], "On Card"/"Sticker/Label") is unchanged. The "Auto"
-    // prefix makes the pills unambiguous sitting in the shared toggle row
-    // alongside unrelated toggles like Reprint/Case Hit.
+    // (options[1]/[2], "On Card"/"Sticker/Label") is unchanged. NEO-693: the
+    // pills read "On card"/"Sticker" because the AU chip already says Auto;
+    // their aria-label still names the row ("Value for Autographed: ...").
     expect(autographed.toggleLabels).toEqual([
       "None",
-      "Auto (On Card)",
-      "Auto (Sticker)",
+      "On card",
+      "Sticker",
     ]);
   });
 

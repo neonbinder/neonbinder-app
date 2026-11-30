@@ -29,8 +29,8 @@
  *
  * ## Still locked in from NEO-71-74
  *
- *   - The Autographed control renders as two toggle pills ("Auto (On Card)" /
- *     "Auto (Sticker)"), NOT a <select> or text input, and clicking a pill
+ *   - The Autographed control renders as two toggle pills ("On card" /
+ *     "Sticker"), NOT a <select> or text input, and clicking a pill
  *     calls `setCardFeature` — never `updateCard`.
  *   - The Players picker renders with the card's playerIds.
  *   - The Variation field's label reads "Variation" (not "Variation /
@@ -331,14 +331,14 @@ describe("CardDetailPanel", () => {
 
     // No <select> anymore — the base "Value for Autographed" aria-label is
     // no longer unique on its own (it's now a prefix shared by both pills:
-    // "Value for Autographed: Auto (On Card)" / "Value for Autographed: Auto (Sticker)").
+    // "Value for Autographed: On card" / "Value for Autographed: Sticker").
     expect(screen.queryByRole("combobox")).toBeNull();
 
     const onCardPill = screen.getByLabelText(
-      "Value for Autographed: Auto (On Card)",
+      "Value for Autographed: On card",
     );
     const stickerPill = screen.getByLabelText(
-      "Value for Autographed: Auto (Sticker)",
+      "Value for Autographed: Sticker",
     );
     expect(onCardPill.tagName).toBe("BUTTON");
     expect(stickerPill.tagName).toBe("BUTTON");
@@ -346,11 +346,11 @@ describe("CardDetailPanel", () => {
     expect(stickerPill.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("clicking the 'Auto (On Card)' pill calls setCardFeature (not updateCard) with the card id, key, and new value", async () => {
+  it("clicking the 'On card' pill calls setCardFeature (not updateCard) with the card id, key, and new value", async () => {
     renderPanel({ card: makeCard({ attributes: ["AU"], features: { autographed: "None" } }) });
 
     const onCardPill = screen.getByLabelText(
-      "Value for Autographed: Auto (On Card)",
+      "Value for Autographed: On card",
     );
     await act(async () => {
       fireEvent.click(onCardPill);
@@ -366,11 +366,11 @@ describe("CardDetailPanel", () => {
     expect(mockUpdateCard).not.toHaveBeenCalled();
   });
 
-  it("clicking the 'Auto (Sticker)' pill calls setCardFeature with the stored value 'Sticker/Label' (the display label differs, the stored value doesn't)", async () => {
+  it("clicking the 'Sticker' pill calls setCardFeature with the stored value 'Sticker/Label' (the display label differs, the stored value doesn't)", async () => {
     renderPanel({ card: makeCard({ attributes: ["AU"], features: { autographed: "None" } }) });
 
     const stickerPill = screen.getByLabelText(
-      "Value for Autographed: Auto (Sticker)",
+      "Value for Autographed: Sticker",
     );
     await act(async () => {
       fireEvent.click(stickerPill);
@@ -392,7 +392,7 @@ describe("CardDetailPanel", () => {
     });
 
     const onCardPill = screen.getByLabelText(
-      "Value for Autographed: Auto (On Card)",
+      "Value for Autographed: On card",
     );
     await act(async () => {
       fireEvent.click(onCardPill);
@@ -948,7 +948,7 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
       "Toggle RELIC",
       "Toggle SP",
       "Toggle SSP",
-      "Toggle NUM",
+      "Toggle #'d",
       "Toggle Reprint",
       "Toggle Case Hit",
       "Toggle Prospect",
@@ -959,6 +959,15 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
     ]) {
       expect(screen.getByLabelText(name)).toBeTruthy();
     }
+  });
+
+  it("puts the chip row above the title, so a title that grows or wraps never moves it (NEO-693)", () => {
+    renderPanel({ card: makeCard({ attributes: [] }) });
+
+    const chips = screen.getByRole("group", { name: "Card attributes" });
+    const title = screen.getByLabelText("Card title");
+    // DOCUMENT_POSITION_FOLLOWING: the title comes after the chips.
+    expect(chips.compareDocumentPosition(title) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("toggling Case Hit on writes the CASEHIT token", async () => {
@@ -995,19 +1004,19 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
   it("shows the Autographed format control only while AU is on", () => {
     const { unmount } = renderPanel({ card: makeCard({ attributes: [] }) });
     expect(
-      screen.queryByLabelText("Value for Autographed: Auto (On Card)"),
+      screen.queryByLabelText("Value for Autographed: On card"),
     ).toBeNull();
     expect(
-      screen.queryByLabelText("Value for Autographed: Auto (Sticker)"),
+      screen.queryByLabelText("Value for Autographed: Sticker"),
     ).toBeNull();
     unmount();
 
     renderPanel({ card: makeCard({ attributes: ["AU"] }) });
     expect(
-      screen.getByLabelText("Value for Autographed: Auto (On Card)"),
+      screen.getByLabelText("Value for Autographed: On card"),
     ).toBeTruthy();
     expect(
-      screen.getByLabelText("Value for Autographed: Auto (Sticker)"),
+      screen.getByLabelText("Value for Autographed: Sticker"),
     ).toBeTruthy();
   });
 
@@ -1016,14 +1025,14 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
       card: makeCard({ attributes: ["RC"], features: { autographed: "On Card" } }),
     });
     expect(
-      screen.queryByLabelText("Value for Autographed: Auto (On Card)"),
+      screen.queryByLabelText("Value for Autographed: On card"),
     ).toBeNull();
   });
 
   it("the format control appears as soon as the AU chip arrives on the live row", () => {
     const { rerender } = renderPanel({ card: makeCard({ attributes: [] }) });
     expect(
-      screen.queryByLabelText("Value for Autographed: Auto (On Card)"),
+      screen.queryByLabelText("Value for Autographed: On card"),
     ).toBeNull();
 
     rerender(
@@ -1038,7 +1047,7 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
       />,
     );
     expect(
-      screen.getByLabelText("Value for Autographed: Auto (On Card)"),
+      screen.getByLabelText("Value for Autographed: On card"),
     ).toBeTruthy();
   });
 

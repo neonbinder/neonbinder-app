@@ -32,8 +32,8 @@ test(
     await expect(drawer.getByRole("textbox", { name: "Card name" })).toBeVisible();
 
     const au = drawer.getByRole("group", { name: "Card attributes" }).getByRole("button", { name: "Toggle AU", exact: true });
-    const onCard = drawer.getByRole("button", { name: "Value for Autographed: Auto (On Card)" });
-    const sticker = drawer.getByRole("button", { name: "Value for Autographed: Auto (Sticker)" });
+    const onCard = drawer.getByRole("button", { name: "Value for Autographed: On card" });
+    const sticker = drawer.getByRole("button", { name: "Value for Autographed: Sticker" });
     const saved = (text: string) => drawer.getByRole("status").getByText(text, { exact: true });
     const title = drawer.getByRole("textbox", { name: "Card title" });
 

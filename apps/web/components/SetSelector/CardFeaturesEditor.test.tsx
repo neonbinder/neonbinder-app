@@ -17,7 +17,7 @@
  *   4. Editing a text/select feature calls `setCardFeature({
  *      cardChecklistId, key, value })`.
  *   5. (NEO-693) A card's traits are chips, so no trait row renders here:
- *      no Rookie Card checkbox, no Memorabilia Relic, Short Print, Reprint,
+ *      no Rookie Card checkbox, no Relic, Short Print, Reprint,
  *      Case Hit or Prospect row, and nothing writes `updateCard`.
  *   6. `applicableSports` filtering still works from the `ancestorSport` prop.
  *   7. There is no "missing"/required warning treatment anywhere — none of
@@ -175,11 +175,11 @@ describe("CardFeaturesEditor — write-once feature snapshot reads (NEO-71-74)",
 
     for (const label of [
       "Rookie Card",
-      "Memorabilia Relic",
+      "Relic",
       "Short Print",
       "Reprint",
       "Case Hit",
-      "Prospect Card",
+      "Prospect",
     ]) {
       expect(screen.queryByLabelText(`Feature ${label}`)).toBeNull();
       expect(screen.queryByLabelText(`Value for ${label}`)).toBeNull();

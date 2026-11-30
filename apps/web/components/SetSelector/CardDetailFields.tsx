@@ -121,8 +121,9 @@ const AUTOGRAPHED_FEATURE = EXPECTED_FEATURES.find(
 // full-replacement patch, so we must not silently drop tokens we don't render.
 //
 // NEO-693: every trait chip NB reads. The text on a chip and in its aria-label
-// is `attributeShownText` ("Toggle RC", "Toggle Case Hit"); only NUM keeps its
-// older on-screen "#'d" while its aria-label still reads "Toggle NUM". Any
+// is `attributeShownText` ("Toggle RC", "Toggle Case Hit"); only NUM is shown
+// as "#'d", and its aria-label says the same ("Toggle #'d") so the visible
+// text is in the accessible name (WCAG 2.5.3). Any
 // other raw token (FY, IA, ...) stays read-only below, as in production.
 const EDITABLE_ATTRIBUTES = [
   "RC",
@@ -1302,6 +1303,115 @@ export function CardDetailFields({
         </div>
       )}
 
+      {/* NEO-693 — Attributes sit ABOVE the title on purpose. A chip toggle
+          changes the title block under it (the "Left out to fit" line comes
+          and goes, the "Title built from" chips re-wrap), so anything below
+          the title moved under the cursor and the next click missed. Nothing
+          above this row changes when a chip is toggled, so it stays put. */}
+      {has("attributes") && (
+        <div>
+          <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wide text-ink-3 mb-1">
+            <span>Attributes</span>
+            {/* The busy state in words as well as the dimmed chips: a
+                disabled-looking pill is a colour-only signal, and this row is
+                the one control here with no text field to carry a note. */}
+            {attributesBusy && <span className="normal-case">Saving…</span>}
+          </div>
+          <div
+            className="flex flex-wrap gap-1.5"
+            role="group"
+            aria-label="Card attributes"
+            aria-busy={attributesBusy || undefined}
+            aria-describedby={
+              attributesError ? attributesErrorId : undefined
+            }
+          >
+            {EDITABLE_ATTRIBUTES.map((token) => {
+              const active = hasAttribute(attributes, token);
+              const shown = attributeShownText(token);
+              return (
+                <button
+                  key={token}
+                  type="button"
+                  aria-label={`Toggle ${CHIP_TEXT_OVERRIDE[token] ?? shown}`}
+                  aria-pressed={active}
+                  // a11y (audit fix, NEO-216/217): NOT native `disabled`.
+                  // The busy flag is shared by the whole row (see
+                  // `toggleAttribute`'s comment), so setting it disables
+                  // EVERY chip on the very next render — including the one
+                  // just clicked. A native `disabled` attribute forces a
+                  // browser blur on the instant it applies, dropping focus
+                  // to `<body>` mid-toggle with zero warning to a keyboard
+                  // user. `aria-disabled` keeps the button focusable and
+                  // reachable while still announcing the state; the
+                  // existing `if (attributesBusy) return` guard in
+                  // `toggleAttribute` already makes a second click while
+                  // busy a no-op, so nothing depends on the native
+                  // click-blocking behaviour `disabled` would have added.
+                  aria-disabled={attributesBusy || undefined}
+                  onClick={() => void toggleAttribute(token)}
+                  className={`text-xs px-2 py-0.5 rounded border transition-colors aria-disabled:cursor-progress aria-disabled:opacity-60 ${
+                    active
+                      ? "bg-neon-green text-on-neon-green border-neon-green-text font-semibold"
+                      : "bg-transparent text-ink-3 border-control hover:border-neon-green-text hover:text-neon-green-text"
+                  }`}
+                >
+                  {CHIP_TEXT_OVERRIDE[token] ?? shown}
+                </button>
+              );
+            })}
+            {readOnlyTokens.map((token) => (
+              <span
+                key={token}
+                title="Set during marketplace reconciliation — not editable here"
+                className="text-xs px-2 py-0.5 rounded border bg-neon-orange/15 text-neon-orange-text border-neon-orange-text/50"
+              >
+                {token === "unmatched-bsc"
+                  ? "SL only"
+                  : token === "unmatched-sl"
+                    ? "BSC only"
+                    : token}
+              </span>
+            ))}
+          </div>
+          <FieldFeedback
+            busy={false}
+            error={attributesError}
+            errorId={attributesErrorId}
+          />
+          {/* NEO-693 — what the error is. Present only while ERR or UER is
+              on; the text lives in `cardError`, never in the chip. */}
+          {traits.error && (
+            <div className="mt-2">
+              <label className="block text-[10px] uppercase tracking-wide text-ink-3 mb-1">
+                Error on the card
+              </label>
+              <Input
+                bare
+                {...errorField.inputProps}
+                ref={(el: HTMLInputElement | null) => {
+                  errorFieldMountedRef.current = el !== null;
+                  errorField.inputProps.ref(el);
+                }}
+                type="text"
+                readOnly={errorField.busy}
+                aria-busy={errorField.busy || undefined}
+                aria-invalid={errorField.error ? true : undefined}
+                aria-describedby={errorField.error ? errorErrorId : undefined}
+                className={`${fieldClass("cardError")} w-full p-1.5 text-sm`}
+                placeholder="e.g. Wrong birth year"
+                aria-label="Card error"
+              />
+              <FieldFeedback
+                busy={errorField.busy}
+                error={errorField.error}
+                errorId={errorErrorId}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Listing title + description (marketplace-agnostic).
 
           NEO-101: the header row is a <div>, not the <label> it used to be,
@@ -1539,111 +1649,6 @@ export function CardDetailFields({
             error={notesField.error}
             errorId={notesErrorId}
           />
-        </div>
-      )}
-
-      {/* Attributes */}
-      {has("attributes") && (
-        <div>
-          <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wide text-ink-3 mb-1">
-            <span>Attributes</span>
-            {/* The busy state in words as well as the dimmed chips: a
-                disabled-looking pill is a colour-only signal, and this row is
-                the one control here with no text field to carry a note. */}
-            {attributesBusy && <span className="normal-case">Saving…</span>}
-          </div>
-          <div
-            className="flex flex-wrap gap-1.5"
-            role="group"
-            aria-label="Card attributes"
-            aria-busy={attributesBusy || undefined}
-            aria-describedby={
-              attributesError ? attributesErrorId : undefined
-            }
-          >
-            {EDITABLE_ATTRIBUTES.map((token) => {
-              const active = hasAttribute(attributes, token);
-              const shown = attributeShownText(token);
-              return (
-                <button
-                  key={token}
-                  type="button"
-                  aria-label={`Toggle ${shown}`}
-                  aria-pressed={active}
-                  // a11y (audit fix, NEO-216/217): NOT native `disabled`.
-                  // The busy flag is shared by the whole row (see
-                  // `toggleAttribute`'s comment), so setting it disables
-                  // EVERY chip on the very next render — including the one
-                  // just clicked. A native `disabled` attribute forces a
-                  // browser blur on the instant it applies, dropping focus
-                  // to `<body>` mid-toggle with zero warning to a keyboard
-                  // user. `aria-disabled` keeps the button focusable and
-                  // reachable while still announcing the state; the
-                  // existing `if (attributesBusy) return` guard in
-                  // `toggleAttribute` already makes a second click while
-                  // busy a no-op, so nothing depends on the native
-                  // click-blocking behaviour `disabled` would have added.
-                  aria-disabled={attributesBusy || undefined}
-                  onClick={() => void toggleAttribute(token)}
-                  className={`text-xs px-2 py-0.5 rounded border transition-colors aria-disabled:cursor-progress aria-disabled:opacity-60 ${
-                    active
-                      ? "bg-neon-green text-on-neon-green border-neon-green-text font-semibold"
-                      : "bg-transparent text-ink-3 border-control hover:border-neon-green-text hover:text-neon-green-text"
-                  }`}
-                >
-                  {CHIP_TEXT_OVERRIDE[token] ?? shown}
-                </button>
-              );
-            })}
-            {readOnlyTokens.map((token) => (
-              <span
-                key={token}
-                title="Set during marketplace reconciliation — not editable here"
-                className="text-xs px-2 py-0.5 rounded border bg-neon-orange/15 text-neon-orange-text border-neon-orange-text/50"
-              >
-                {token === "unmatched-bsc"
-                  ? "SL only"
-                  : token === "unmatched-sl"
-                    ? "BSC only"
-                    : token}
-              </span>
-            ))}
-          </div>
-          <FieldFeedback
-            busy={false}
-            error={attributesError}
-            errorId={attributesErrorId}
-          />
-          {/* NEO-693 — what the error is. Present only while ERR or UER is
-              on; the text lives in `cardError`, never in the chip. */}
-          {traits.error && (
-            <div className="mt-2">
-              <label className="block text-[10px] uppercase tracking-wide text-ink-3 mb-1">
-                Error
-              </label>
-              <Input
-                bare
-                {...errorField.inputProps}
-                ref={(el: HTMLInputElement | null) => {
-                  errorFieldMountedRef.current = el !== null;
-                  errorField.inputProps.ref(el);
-                }}
-                type="text"
-                readOnly={errorField.busy}
-                aria-busy={errorField.busy || undefined}
-                aria-invalid={errorField.error ? true : undefined}
-                aria-describedby={errorField.error ? errorErrorId : undefined}
-                className={`${fieldClass("cardError")} w-full p-1.5 text-sm`}
-                placeholder="e.g. Wrong birth year"
-                aria-label="Card error"
-              />
-              <FieldFeedback
-                busy={errorField.busy}
-                error={errorField.error}
-                errorId={errorErrorId}
-              />
-            </div>
-          )}
         </div>
       )}
 

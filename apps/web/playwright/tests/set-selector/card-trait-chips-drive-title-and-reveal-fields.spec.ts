@@ -17,7 +17,7 @@ import { columnSelection, drillToCustom, selectOrCreate, setBuilderReady, type C
 import { addCardViaForm, confirmDeleteCardButton, deleteCardButton, editCardButton, escapeRe } from "../../support/cards";
 
 /** Every chip the drawer offers, by the name after "Toggle " (NEO-693 contract). */
-const CHIPS = ["RC", "AU", "RELIC", "SP", "SSP", "NUM", "Reprint", "Case Hit", "Prospect", "VAR", "ERR", "UER", "EXCH"];
+const CHIPS = ["RC", "AU", "RELIC", "SP", "SSP", "#'d", "Reprint", "Case Hit", "Prospect", "VAR", "ERR", "UER", "EXCH"];
 
 /** The trait rows the features editor carried before NEO-693, by their row labels. */
 const RETIRED_FEATURE_ROWS = ["Rookie Card", "Short Print", "Memorabilia Relic", "Relic", "Reprint", "Case Hit", "Prospect Card", "Prospect"];
@@ -80,8 +80,8 @@ test(
     const saved = (text: string) => drawer.getByRole("status").getByText(savedLine(text));
     const title = drawer.getByRole("textbox", { name: "Card title" });
     const regenerate = drawer.getByRole("button", { name: "Regenerate card title", exact: true });
-    const onCard = drawer.getByRole("button", { name: "Value for Autographed: Auto (On Card)" });
-    const sticker = drawer.getByRole("button", { name: "Value for Autographed: Auto (Sticker)" });
+    const onCard = drawer.getByRole("button", { name: "Value for Autographed: On card" });
+    const sticker = drawer.getByRole("button", { name: "Value for Autographed: Sticker" });
     const cardError = drawer.getByRole("textbox", { name: "Card error" });
 
     // A new card carries no trait: every chip is offered, none pressed.

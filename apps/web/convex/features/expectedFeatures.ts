@@ -128,7 +128,7 @@ export const EXPECTED_FEATURES: ReadonlyArray<ExpectedFeature> = [
     label: "Autographed",
     inputType: "toggleOptions",
     options: ["None", "On Card", "Sticker/Label"],
-    toggleLabels: ["None", "Auto (On Card)", "Auto (Sticker)"],
+    toggleLabels: ["None", "On card", "Sticker"],
   },
   // NEO-345: HOW this node's autographed cards are signed — the operator's
   // answer, once per synced leaf (insert / parallel / base variant), because
@@ -153,8 +153,8 @@ export const EXPECTED_FEATURES: ReadonlyArray<ExpectedFeature> = [
   // `isRookie` column. RC is a chip on the card.
   // MySlabs distinguishes Prospect explicitly from Rookie; no existing BSC
   // signal reliably means "prospect", so this is a genuine manual-entry gap.
-  { key: "isProspect", label: "Prospect Card", inputType: "checkbox", hiddenAtLevels: ["card"] },
-  { key: "isRelic", label: "Memorabilia Relic", inputType: "checkbox", hiddenAtLevels: ["card"] },
+  { key: "isProspect", label: "Prospect", inputType: "checkbox", hiddenAtLevels: ["card"] },
+  { key: "isRelic", label: "Relic", inputType: "checkbox", hiddenAtLevels: ["card"] },
 
   // ---- Physical/production details (eBay item specifics; typically
   // constant per manufacturer/set, so usually entered once and copied down
