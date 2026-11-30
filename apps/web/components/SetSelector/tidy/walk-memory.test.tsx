@@ -49,6 +49,7 @@ import {
   RESOLVE_HOLD_MAX_MS,
   runOpenPass,
   SETTLE_GRACE_MS,
+  enqueueParts,
   useLeafFacts,
   useLinkOnOpen,
   useNameLookup,
@@ -195,6 +196,33 @@ describe("WalkMemory lookup rows (NEO-694)", () => {
     // Back to once per row.
     await m.ensureRun("c1", ITEM, calls);
     expect(calls.runNow).toHaveBeenCalledTimes(2);
+  });
+
+  it("a name the server holds back has no row (a null id): it is not run, and Add anyway queues it without the card's facts", async () => {
+    const m = new WalkMemory();
+    m.setLeaf("leaf-1" as never);
+    const held = io({ enqueue: vi.fn(async (args: Parameters<LookupIo["enqueue"]>[0]) => args.items.map(() => null)) });
+    await m.ensureRun("c1", ITEM, held);
+    expect(held.enqueue).toHaveBeenCalledTimes(1);
+    expect(held.runNow).not.toHaveBeenCalled();
+    expect(m.hasRow("leaf-1", ITEM)).toBe(false);
+    // The operator asks for the real lookup: no card, no facts, so nothing holds it.
+    const real = io();
+    await m.retryLookup("c1", ITEM, real, undefined, true);
+    expect(real.enqueue).toHaveBeenCalledWith({ leafId: "leaf-1", items: [ITEM] });
+    expect(real.retry).toHaveBeenCalledWith({ rowId: "row-0" });
+    expect(real.runNow).toHaveBeenCalledWith({ rowId: "row-0" });
+  });
+
+  it("chunks the open pass's names for enqueue: at most 200 a call, at most 50 of them with a card", () => {
+    const withCard = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `c${i}`, cardId: "c" }));
+    const plain = (n: number) => Array.from({ length: n }, (_, i) => ({ name: `p${i}` }));
+    expect(enqueueParts([...withCard(120)]).map((p) => p.length)).toEqual([50, 50, 20]);
+    const mixed = enqueueParts([...withCard(60), ...plain(300)]);
+    expect(mixed.every((p) => p.length <= 200)).toBe(true);
+    expect(mixed.every((p) => p.filter((i) => "cardId" in i).length <= 50)).toBe(true);
+    expect(mixed.flat()).toHaveLength(360);
+    expect(enqueueParts([])).toEqual([]);
   });
 
   it("forgetting the rows (the walk closed) makes a later need queue them afresh", async () => {

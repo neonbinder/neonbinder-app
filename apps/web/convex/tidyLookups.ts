@@ -16,13 +16,16 @@
  *   - `enqueue`      queue a leaf's names. Deduped on (leaf, kind, name key,
  *                    sport); an existing row only has its expiry refreshed. New
  *                    rows go to the 5-wide `wikidataPool` 25 per mutation
- *                    (`wikidataPool.enqueueTidyLookups`).
+ *                    (`wikidataPool.enqueueTidyLookups`). A name the hold rule
+ *                    holds for the caller gets NO row (its id is null): the
+ *                    hold is the caller's own facts, so a row would answer
+ *                    another reader's question with this caller's facts.
  *   - `retry`        bump the row's generation, queue it again.
  *   - `runNow`       run one row's lookup right now, without waiting for the
  *                    pool (claimed first: once a minute per row). An unavailable
  *                    Wikidata settles the row `error` at once.
  *   - `nameLookup`   the walk's subscription: the card's live same-name players,
- *                    the hold rule, then the row. Same shape as
+ *                    the hold rule (from the caller's own facts), then the row. Same shape as
  *                    `adapters/wikidata.lookupTidyName` plus `pending`.
  *   - `forgetLeaf`   delete the leaf's rows (the walk calls it when it closes).
  *   - `reap`         internal: delete expired rows, rescheduling itself only
@@ -56,9 +59,11 @@ import {
   mergeLookupEnrichment,
   nameAndKey,
   pickEnrichment,
+  readCardLookupFacts,
   readLookupContext,
   tidyNameEnrichmentValidator,
   tidyNameKindValidator,
+  type CardLookupFacts,
   type Enrichment,
 } from "./tidyNames";
 import { tidyLookupEnrichmentValidator } from "./lib/tidyLookupEnrichment";
@@ -69,14 +74,22 @@ export const TIDY_LOOKUP_TTL_MS = 2 * 60 * 60 * 1000;
 /** Rows deleted per `reap` / `forgetLeaf` mutation. */
 export const TIDY_LOOKUP_DELETE_PAGE = 200;
 
-/**
- * The most names one `enqueue` takes. A player name that comes with its card is
- * read against the hold rule first (the same-name players, the card's year and
- * teams), several reads each, so the bound keeps the mutation well inside
- * Convex's per-mutation read limits; a bigger leaf calls `enqueue` again with
- * the rest.
- */
+/** The most names one `enqueue` takes. */
 export const TIDY_LOOKUP_ENQUEUE_MAX = 200;
+
+/**
+ * The most names one `enqueue` takes that carry a `cardId` (a player name read
+ * against the hold rule). The card's own reads (card, year ancestry, team rows)
+ * are made once per card per call. Each such name then reads the sport row and
+ * its same-name players, and the players its history ids name. Measured per
+ * item, at its worst (its own card with a team, three namesakes, the 32 history
+ * ids a lookup takes, 16 of which are rendered): 28 db calls and 27 documents,
+ * so 1,403 calls and 1,352 documents for a full 50. A walk-shaped item (three
+ * history ids) is 15 calls and 14 documents, 753 calls for 50. Convex allows
+ * 4,096 calls and 32,000 documents a transaction. A bigger leaf calls `enqueue`
+ * again with the rest.
+ */
+export const TIDY_LOOKUP_ENQUEUE_CARD_ITEMS_MAX = 50;
 
 /** Rule E's obvious candidate (`tidyLeafFacts`), as `nameLookup` takes it. */
 const preselectValidator = v.object({
@@ -122,24 +135,41 @@ export function pickStoredEnrichment(
  * already has a same-name choice or a preselect is answered from those alone and
  * waits for the operator's "Add anyway" before any Wikidata call
  * (`awaitsOperatorBeforeLookup`, NEO-332/424), so queueing it would spend a
- * Wikidata call main never made. Teams are never held. A read that fails holds
- * nothing back.
+ * Wikidata call main never made. Teams are never held. A card or sport that is
+ * gone (a `ConvexError` from the reads) holds nothing back.
  */
 async function heldBeforeLookup(
   ctx: QueryCtx,
   item: Infer<typeof itemValidator>,
+  cardFacts: Map<Id<"cardChecklist">, CardLookupFacts | null>,
 ): Promise<boolean> {
   if (item.kind !== "player" || item.cardId === undefined) return false;
   try {
     const { name } = nameAndKey(item.name);
-    const history = (item.historyPlayerIds ?? []).slice(0, LOOKUP_HISTORY_IDS_MAX);
-    const known = await readLookupContext(ctx, {
-      cardId: item.cardId,
-      kind: "player",
-      name,
-      sportId: item.sportId,
-      ...(history.length > 0 ? { historyPlayerIds: history } : {}),
-    });
+    let facts = cardFacts.get(item.cardId);
+    if (facts === undefined) {
+      try {
+        facts = await readCardLookupFacts(ctx, item.cardId);
+      } catch (e) {
+        // A card that is gone holds nothing back; every name on it reads the same.
+        cardFacts.set(item.cardId, null);
+        throw e;
+      }
+      cardFacts.set(item.cardId, facts);
+    }
+    if (facts === null) return false;
+    const history = item.historyPlayerIds ?? [];
+    const known = await readLookupContext(
+      ctx,
+      {
+        cardId: item.cardId,
+        kind: "player",
+        name,
+        sportId: item.sportId,
+        ...(history.length > 0 ? { historyPlayerIds: history } : {}),
+      },
+      facts,
+    );
     const held = mergeLookupEnrichment({
       incoming: undefined,
       history: known.history,
@@ -147,8 +177,11 @@ async function heldBeforeLookup(
       preselect: item.preselect ? { ...item.preselect, name } : undefined,
     });
     return awaitsOperatorBeforeLookup(held);
-  } catch {
-    return false;
+  } catch (e) {
+    // Only the refusals the reads raise on purpose (a card or sport that is gone)
+    // hold nothing back; anything else is a real failure.
+    if (e instanceof ConvexError) return false;
+    throw e;
   }
 }
 
@@ -157,13 +190,28 @@ export const enqueue = mutation({
     leafId: v.id("selectorOptions"),
     items: v.array(itemValidator),
   },
-  returns: v.array(v.id("tidyLookups")),
-  handler: async (ctx, args): Promise<Array<Id<"tidyLookups">>> => {
+  returns: v.array(v.union(v.id("tidyLookups"), v.null())),
+  handler: async (ctx, args): Promise<Array<Id<"tidyLookups"> | null>> => {
     await requireAdmin(ctx);
     if (args.items.length > TIDY_LOOKUP_ENQUEUE_MAX) {
       throw new ConvexError(
         `At most ${TIDY_LOOKUP_ENQUEUE_MAX} names can be queued at once.`,
       );
+    }
+    if (
+      args.items.filter((item) => item.cardId !== undefined).length >
+      TIDY_LOOKUP_ENQUEUE_CARD_ITEMS_MAX
+    ) {
+      throw new ConvexError(
+        `At most ${TIDY_LOOKUP_ENQUEUE_CARD_ITEMS_MAX} names with a card can be queued at once.`,
+      );
+    }
+    for (const item of args.items) {
+      if ((item.historyPlayerIds?.length ?? 0) > LOOKUP_HISTORY_IDS_MAX) {
+        throw new ConvexError(
+          `At most ${LOOKUP_HISTORY_IDS_MAX} history players can come with a lookup.`,
+        );
+      }
     }
     if (!(await ctx.db.get(args.leafId))) {
       throw new ConvexError("That set is gone. Refresh and try again.");
@@ -176,7 +224,8 @@ export const enqueue = mutation({
         .first()) !== null;
     const sportsChecked = new Set<string>();
     const expiresAt = Date.now() + TIDY_LOOKUP_TTL_MS;
-    const ids: Array<Id<"tidyLookups">> = [];
+    const ids: Array<Id<"tidyLookups"> | null> = [];
+    const cardFacts = new Map<Id<"cardChecklist">, CardLookupFacts | null>();
     const fresh: Array<{ rowId: Id<"tidyLookups">; gen: number }> = [];
     let inserted = 0;
 
@@ -202,22 +251,27 @@ export const enqueue = mutation({
         ids.push(existing._id);
         continue;
       }
-      // A held name is not queued: its row reads `ready` with nothing found, which is
-      // all `nameLookup` ever shows for it until "Add anyway" (`retry`) queues it.
-      const held = await heldBeforeLookup(ctx, item);
+      // A held name leaves no row: the hold is this caller's own facts, so a row
+      // (shared by everyone reading the leaf) would answer another reader's question
+      // with them. `nameLookup` applies the hold from each reader's facts; "Add
+      // anyway" enqueues the name without them.
+      if (await heldBeforeLookup(ctx, item, cardFacts)) {
+        ids.push(null);
+        continue;
+      }
       const rowId = await ctx.db.insert("tidyLookups", {
         leafId: args.leafId,
         kind: item.kind,
         nameKey: key,
         name,
         sportId: item.sportId,
-        status: held ? "ready" : "queued",
+        status: "queued",
         gen: 0,
         expiresAt,
       });
       ids.push(rowId);
       inserted += 1;
-      if (!held) fresh.push({ rowId, gen: 0 });
+      fresh.push({ rowId, gen: 0 });
     }
 
     if (fresh.length > 0) {
@@ -394,9 +448,10 @@ export type NameLookupAnswer = {
  *
  *  1. the live reads: the card and sport are proved, then the same-name players,
  *     the set's history candidates first (`historyPlayerIds`);
- *  2. the card's row, keyed by its own leaf;
- *  3. the hold rule: a player name that already has a same-name choice or a
- *     preselect is answered from those alone, until `full: true`;
+ *  2. the hold rule, from the caller's own facts: a player name that already has
+ *     a same-name choice or a preselect is answered from those alone (no row is
+ *     read, and none need exist), until `full: true`;
+ *  3. the card's row, keyed by its own leaf;
  *  4. the row's answer merged with the live players and the preselect.
  *
  * `error` keeps the candidates; the tile offers Try again.
@@ -434,7 +489,6 @@ export const nameLookup = query({
       sportId: args.sportId,
       ...(args.historyPlayerIds ? { historyPlayerIds: args.historyPlayerIds } : {}),
     });
-    const row = await rowFor(ctx, known.card.selectorOptionId, args.kind, key, args.sportId);
 
     const preselect =
       args.kind === "player" && args.preselect ? { ...args.preselect, name } : undefined;
@@ -450,6 +504,8 @@ export const nameLookup = query({
       }
     }
 
+    // Only a name this caller's facts do not hold reads a row.
+    const row = await rowFor(ctx, known.card.selectorOptionId, args.kind, key, args.sportId);
     if (!row) return { status: "pending" as const, missing: true as const };
     if (row.status === "queued") return { status: "pending" as const };
     const incoming: Enrichment | undefined =

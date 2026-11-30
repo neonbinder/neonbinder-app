@@ -18,10 +18,13 @@ import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import {
   backstopTidyLookupImpl,
+  enqueue,
   TIDY_LOOKUP_DELETE_PAGE,
+  TIDY_LOOKUP_ENQUEUE_CARD_ITEMS_MAX,
   TIDY_LOOKUP_ENQUEUE_MAX,
   TIDY_LOOKUP_TTL_MS,
 } from "./tidyLookups";
+import { LOOKUP_HISTORY_IDS_MAX } from "./tidyNames";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import { addPlayer, printCard, seedTidyWorld } from "../lib/testing/tidy-world";
@@ -33,6 +36,50 @@ const modules = (import.meta as unknown as {
 const ADMIN = { subject: "user_tidy_lookups_admin", role: "admin" };
 const MEMBER = { subject: "user_tidy_lookups_member" };
 type T = ReturnType<typeof convexTest>;
+/** The db calls a walk-shaped 50-name `enqueue` stays under (~900 a transaction is comfortable). */
+const MEASURED_BAND = 900;
+
+/**
+ * `ctx.db` with every database call counted: `calls` is one per get / insert /
+ * patch / delete / query terminal, `reads` adds the documents a terminal returned.
+ */
+function counting(ctx: { db: unknown }, tally: { calls: number; reads: number; writes: number }) {
+  const TERMINAL = new Set(["first", "unique", "take", "collect", "paginate"]);
+  const wrap = (target: object): object =>
+    new Proxy(target, {
+      get(obj, prop) {
+        const value = Reflect.get(obj, prop);
+        if (typeof value !== "function") return value;
+        return (...args: unknown[]) => {
+          const name = String(prop);
+          const out = value.apply(obj, args);
+          if (name === "get") {
+            tally.calls += 1;
+            tally.reads += 1;
+            return out;
+          }
+          if (name === "insert" || name === "patch" || name === "replace" || name === "delete") {
+            tally.calls += 1;
+            tally.writes += 1;
+            return out;
+          }
+          if (TERMINAL.has(name)) {
+            tally.calls += 1;
+            return Promise.resolve(out).then((rows) => {
+              if (Array.isArray(rows)) tally.reads += rows.length;
+              else if (rows && typeof rows === "object" && "page" in rows) {
+                tally.reads += (rows as { page: unknown[] }).page.length;
+              } else if (rows) tally.reads += 1;
+              return rows;
+            });
+          }
+          if (out && typeof out === "object" && !("then" in (out as object))) return wrap(out as object);
+          return out;
+        };
+      },
+    });
+  return wrap(ctx.db as object);
+}
 
 const live: T[] = [];
 beforeEach(() => {
@@ -66,6 +113,17 @@ const item = (s: S, name: string, kind: "player" | "team" = "player") => ({
   name,
   sportId: s.w.sport,
 });
+/** `enqueue` for names nothing holds back (no card): every id is a row. */
+const enq = async (
+  s: S,
+  args: Parameters<S["admin"]["mutation"]>[1] & { leafId: Id<"selectorOptions"> },
+): Promise<Array<Id<"tidyLookups">>> => {
+  const ids = await s.admin.mutation(api.tidyLookups.enqueue, args as never);
+  return ids.map((id) => {
+    if (id === null) throw new Error("expected a row");
+    return id;
+  });
+};
 const row = (s: S, id: Id<"tidyLookups">) => s.t.run((ctx) => ctx.db.get(id));
 const allRows = (s: S) => s.t.run((ctx) => ctx.db.query("tidyLookups").collect());
 const scheduled = async (s: S, fn: string) => {
@@ -100,7 +158,7 @@ const plant = (
 describe("enqueue", () => {
   test("inserts a queued row per name, returns the ids in item order, and hands them to the pool lane", async () => {
     const s = await setup();
-    const ids = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const ids = await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo"), item(s, "Padres", "team")],
     });
@@ -121,13 +179,13 @@ describe("enqueue", () => {
 
   test("a name asked twice (same call, or again later) is one row", async () => {
     const s = await setup();
-    const [a, b] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const [a, b] = await enq(s, {
       leafId: s.w.base,
       // The same name key: case and punctuation do not make a second row.
       items: [item(s, "Luis Castillo"), item(s, "luis  castillo.")],
     });
     expect(a).toBe(b);
-    const [c] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const [c] = await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
@@ -146,11 +204,11 @@ describe("enqueue", () => {
         lastUpdated: 1,
       }),
     );
-    await s.admin.mutation(api.tidyLookups.enqueue, {
+    await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Rangers"), item(s, "Rangers", "team"), { ...item(s, "Rangers"), sportId: otherSport }],
     });
-    await s.admin.mutation(api.tidyLookups.enqueue, {
+    await enq(s, {
       leafId: s.w.insert,
       items: [item(s, "Rangers")],
     });
@@ -159,7 +217,7 @@ describe("enqueue", () => {
 
   test("an existing row only gets its expiry refreshed: same row, status, gen and answer, and no new pool item", async () => {
     const s = await setup();
-    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const [id] = await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
@@ -167,7 +225,7 @@ describe("enqueue", () => {
       ctx.db.patch(id, { status: "ready", gen: 3, enrichment: { wikidataId: "Q9" }, expiresAt: 5 }),
     );
     const before = Date.now();
-    const again = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const again = await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
@@ -184,7 +242,7 @@ describe("enqueue", () => {
   test("a call that inserted rows schedules reap for the leaf at the TTL; a call that inserted none does not", async () => {
     const s = await setup();
     const t0 = Date.now();
-    await s.admin.mutation(api.tidyLookups.enqueue, {
+    await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
@@ -193,8 +251,8 @@ describe("enqueue", () => {
     expect(reaps[0].args[0]).toEqual({ leafId: s.w.base });
     expect(reaps[0].scheduledTime).toBeGreaterThanOrEqual(t0 + TIDY_LOOKUP_TTL_MS);
     expect(reaps[0].scheduledTime).toBeLessThanOrEqual(Date.now() + TIDY_LOOKUP_TTL_MS);
-    await s.admin.mutation(api.tidyLookups.enqueue, { leafId: s.w.base, items: [] });
-    await s.admin.mutation(api.tidyLookups.enqueue, {
+    await enq(s, { leafId: s.w.base, items: [] });
+    await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
@@ -203,11 +261,11 @@ describe("enqueue", () => {
 
   test("one reap chain per leaf: more names on a leaf that has rows start no second chain; another leaf starts its own", async () => {
     const s = await setup();
-    await s.admin.mutation(api.tidyLookups.enqueue, {
+    await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
-    await s.admin.mutation(api.tidyLookups.enqueue, {
+    await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Juan Soto"), item(s, "Padres", "team")],
     });
@@ -215,7 +273,7 @@ describe("enqueue", () => {
     expect(await allRows(s)).toHaveLength(3);
     expect(await scheduled(s, "enqueueTidyLookups")).toHaveLength(2);
     expect(await scheduled(s, "tidyLookups:reap")).toHaveLength(1);
-    await s.admin.mutation(api.tidyLookups.enqueue, {
+    await enq(s, {
       leafId: s.w.insert,
       items: [item(s, "Luis Castillo")],
     });
@@ -227,12 +285,12 @@ describe("enqueue", () => {
 
   test("a leaf whose rows are all gone starts a new reap chain", async () => {
     const s = await setup();
-    await s.admin.mutation(api.tidyLookups.enqueue, {
+    await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
     await s.admin.mutation(api.tidyLookups.forgetLeaf, { leafId: s.w.base });
-    await s.admin.mutation(api.tidyLookups.enqueue, {
+    await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
@@ -242,7 +300,7 @@ describe("enqueue", () => {
   test("the whole list goes to the pool lane in ONE scheduled hand-off (the lane itself chunks by 25)", async () => {
     const s = await setup();
     const items = Array.from({ length: 60 }, (_, i) => item(s, `Name Number${"x".repeat(i)}`));
-    await s.admin.mutation(api.tidyLookups.enqueue, { leafId: s.w.base, items });
+    await enq(s, { leafId: s.w.base, items });
     const lane = await scheduled(s, "enqueueTidyLookups");
     expect(lane).toHaveLength(1);
     expect((lane[0].args[0] as { items: unknown[] }).items).toHaveLength(60);
@@ -251,27 +309,27 @@ describe("enqueue", () => {
   test("refuses a blank name, a non-sport, a missing leaf and an oversized list", async () => {
     const s = await setup();
     await expect(
-      s.admin.mutation(api.tidyLookups.enqueue, { leafId: s.w.base, items: [item(s, "   ")] }),
+      enq(s, { leafId: s.w.base, items: [item(s, "   ")] }),
     ).rejects.toThrow(/A name is required/);
     await expect(
-      s.admin.mutation(api.tidyLookups.enqueue, {
+      enq(s, {
         leafId: s.w.base,
         items: [{ ...item(s, "A Name"), sportId: s.w.base }],
       }),
     ).rejects.toThrow(/Pick a sport/);
     await s.t.run((ctx) => ctx.db.delete(s.w.parallel));
     await expect(
-      s.admin.mutation(api.tidyLookups.enqueue, { leafId: s.w.parallel, items: [] }),
+      enq(s, { leafId: s.w.parallel, items: [] }),
     ).rejects.toThrow(/That set is gone/);
     const many = Array.from({ length: TIDY_LOOKUP_ENQUEUE_MAX + 1 }, () => item(s, "A Name"));
     await expect(
-      s.admin.mutation(api.tidyLookups.enqueue, { leafId: s.w.base, items: many }),
+      enq(s, { leafId: s.w.base, items: many }),
     ).rejects.toThrow(/At most/);
     expect(await allRows(s)).toEqual([]);
   });
 });
 
-describe("enqueue reads the hold rule first (a held name makes no Wikidata call)", () => {
+describe("enqueue reads the hold rule first (a held name leaves no row and makes no Wikidata call)", () => {
   /** A name asked about with the card it is on, as the walk's open pass asks. */
   const withCard = (s: S, name: string, extra: Record<string, unknown> = {}) => ({
     ...item(s, name),
@@ -286,38 +344,41 @@ describe("enqueue reads the hold rule first (a held name makes no Wikidata call)
   afterEach(() => {
     vi.unstubAllGlobals();
   });
+  const ask = (s: S, name = "Luis Castillo", extra: Record<string, unknown> = {}) =>
+    s.admin.query(api.tidyLookups.nameLookup, {
+      cardId: s.cardId,
+      kind: "player",
+      name,
+      sportId: s.w.sport,
+      ...extra,
+    });
 
-  test("a name with a same-name choice is a ready row with nothing found, handed to no one; Add anyway queues it", async () => {
+  test("a name with a same-name choice gets no row (id null), is handed to no one, and reads held; Add anyway queues it", async () => {
     const s = await setup(["Luis Castillo", "Luis Castillo"]);
     const net = fetchSpy();
-    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const ids = await s.admin.mutation(api.tidyLookups.enqueue, {
       leafId: s.w.base,
       items: [withCard(s, "Luis Castillo")],
     });
-    const held = await row(s, id);
-    expect(held!.status).toBe("ready");
-    expect(held!.enrichment).toBeUndefined();
-    // Not handed to the pool, and runNow finds nothing queued to run.
+    expect(ids).toEqual([null]);
+    expect(await allRows(s)).toEqual([]);
     expect(await scheduled(s, "enqueueTidyLookups")).toHaveLength(0);
-    await s.admin.action(api.tidyLookups.runNow, { rowId: id });
-    expect(net).not.toHaveBeenCalled();
-    // The walk reads the held answer (same-name players), as main does.
-    const read = await s.admin.query(api.tidyLookups.nameLookup, {
-      cardId: s.cardId,
-      kind: "player",
-      name: "Luis Castillo",
-      sportId: s.w.sport,
-    });
+    expect(await scheduled(s, "reap")).toHaveLength(0);
+    // The walk reads the held answer (same-name players) with no row, as main does.
+    const read = await ask(s);
     expect(read.status).toBe("ready");
+    expect(read.missing).toBeUndefined();
     expect(read.enrichment?.existingCandidates?.map((c) => c.playerId)).toEqual(s.same);
-    // The chain that deletes the row at its TTL still starts.
-    expect(await scheduled(s, "reap")).toHaveLength(1);
-    // Add anyway: retry queues the real lookup and hands it to the pool.
-    await s.admin.mutation(api.tidyLookups.retry, { rowId: id });
-    expect((await row(s, id))!.status).toBe("queued");
+    expect(net).not.toHaveBeenCalled();
+    // Add anyway: the same name enqueued without the card's facts is the real lookup.
+    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+      leafId: s.w.base,
+      items: [item(s, "Luis Castillo")],
+    });
+    expect((await row(s, id!))!.status).toBe("queued");
     const lane = await scheduled(s, "enqueueTidyLookups");
-    expect(lane).toHaveLength(1);
-    expect(lane[0].args[0]).toEqual({ items: [{ rowId: id, gen: 1 }] });
+    expect(lane[0].args[0]).toEqual({ items: [{ rowId: id, gen: 0 }] });
+    expect(await ask(s, "Luis Castillo", { full: true })).toEqual({ status: "pending" });
   });
 
   test("a preselect holds the name too", async () => {
@@ -329,12 +390,50 @@ describe("enqueue reads the hold rule first (a held name makes no Wikidata call)
       sportValue: "Baseball",
       reason: "onlyNamesake" as const,
     };
-    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const ids = await s.admin.mutation(api.tidyLookups.enqueue, {
       leafId: s.w.base,
       items: [withCard(s, "Luis Castillo", { preselect })],
     });
-    expect((await row(s, id))!.status).toBe("ready");
+    expect(ids).toEqual([null]);
+    expect(await allRows(s)).toEqual([]);
     expect(await scheduled(s, "enqueueTidyLookups")).toHaveLength(0);
+  });
+
+  test("held for one caller, not another: the second reads missing, queues the name and gets a lookup", async () => {
+    const s = await setup([]);
+    const other = await s.t.run((ctx) => addPlayer(ctx, s.w, "Someone Else"));
+    const preselect = {
+      playerId: other,
+      sportId: s.w.sport,
+      sportValue: "Baseball",
+      reason: "onlyNamesake" as const,
+    };
+    // Caller A has a preselect: held, no row.
+    expect(
+      await s.admin.mutation(api.tidyLookups.enqueue, {
+        leafId: s.w.base,
+        items: [withCard(s, "Luis Castillo", { preselect })],
+      }),
+    ).toEqual([null]);
+    expect(await ask(s, "Luis Castillo", { preselect })).toMatchObject({ status: "ready" });
+    // Caller B has none: nothing holds the name, so it is missing, not A's held answer.
+    expect(await ask(s)).toEqual({ status: "pending", missing: true });
+    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+      leafId: s.w.base,
+      items: [withCard(s, "Luis Castillo")],
+    });
+    expect(id).not.toBeNull();
+    expect((await row(s, id!))!.status).toBe("queued");
+    const lane = await scheduled(s, "enqueueTidyLookups");
+    expect(lane[0].args[0]).toEqual({ items: [{ rowId: id, gen: 0 }] });
+    // And its lookup runs (the Wikidata call A's held name never made).
+    await s.admin.action(api.tidyLookups.runNow, { rowId: id! });
+    expect((await row(s, id!))!.status).toBe("ready");
+    // A still reads its own held answer, whatever B's row says.
+    expect(await ask(s, "Luis Castillo", { preselect })).toMatchObject({
+      status: "ready",
+      enrichment: { preselect: { playerId: other } },
+    });
   });
 
   test("a name nothing holds is queued as before: a lone namesake, no card, and any team", async () => {
@@ -348,7 +447,7 @@ describe("enqueue reads the hold rule first (a held name makes no Wikidata call)
         { ...item(s, "Padres", "team"), cardId: s.cardId },
       ],
     });
-    const rows = await Promise.all(ids.map((id) => row(s, id)));
+    const rows = await Promise.all(ids.map((id) => row(s, id!)));
     expect(rows.map((r) => r!.status)).toEqual(["queued", "queued", "queued"]);
     const lane = await scheduled(s, "enqueueTidyLookups");
     expect((lane[0].args[0] as { items: unknown[] }).items).toHaveLength(3);
@@ -360,11 +459,9 @@ describe("enqueue reads the hold rule first (a held name makes no Wikidata call)
       leafId: s.w.base,
       items: [withCard(s, "Luis Castillo"), withCard(s, "Fresh Rookie")],
     });
-    const rows = await Promise.all(ids.map((id) => row(s, id)));
-    expect(rows.map((r) => [r!.name, r!.status])).toEqual([
-      ["Luis Castillo", "ready"],
-      ["Fresh Rookie", "queued"],
-    ]);
+    expect(ids[0]).toBeNull();
+    expect((await row(s, ids[1]!))!.name).toBe("Fresh Rookie");
+    expect(await allRows(s)).toHaveLength(1);
     const lane = await scheduled(s, "enqueueTidyLookups");
     expect(lane[0].args[0]).toEqual({ items: [{ rowId: ids[1], gen: 0 }] });
   });
@@ -374,16 +471,99 @@ describe("enqueue reads the hold rule first (a held name makes no Wikidata call)
     await s.t.run((ctx) => ctx.db.delete(s.cardId));
     const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
       leafId: s.w.base,
-      items: [withCard(s, "Luis Castillo")],
+      items: [withCard(s, "Luis Castillo"), withCard(s, "Luis Castillo")],
     });
-    expect((await row(s, id))!.status).toBe("queued");
+    expect((await row(s, id!))!.status).toBe("queued");
+  });
+
+  test("a call is bounded: more than 50 names with a card, or more history ids than a lookup takes, is refused", async () => {
+    const s = await setup();
+    const tooMany = Array.from({ length: TIDY_LOOKUP_ENQUEUE_CARD_ITEMS_MAX + 1 }, (_, i) =>
+      withCard(s, `Player ${i}`),
+    );
+    await expect(
+      s.admin.mutation(api.tidyLookups.enqueue, { leafId: s.w.base, items: tooMany }),
+    ).rejects.toThrow(/names with a card/);
+    // The same count without a card is within the call's other cap.
+    const plain = Array.from({ length: TIDY_LOOKUP_ENQUEUE_CARD_ITEMS_MAX + 1 }, (_, i) =>
+      item(s, `Player ${i}`),
+    );
+    await s.admin.mutation(api.tidyLookups.enqueue, { leafId: s.w.base, items: plain });
+
+    const hist = await s.t.run(async (ctx) => {
+      const ids: Array<Id<"players">> = [];
+      for (let i = 0; i <= LOOKUP_HISTORY_IDS_MAX; i++) ids.push(await addPlayer(ctx, s.w, `Hist ${i}`));
+      return ids;
+    });
+    await expect(
+      s.admin.mutation(api.tidyLookups.enqueue, {
+        leafId: s.w.base,
+        items: [withCard(s, "Brand New", { historyPlayerIds: hist })],
+      }),
+    ).rejects.toThrow(/history players/);
+  });
+
+  describe("what one enqueue call costs (sizes TIDY_LOOKUP_ENQUEUE_CARD_ITEMS_MAX)", () => {
+    /** 50 names, each on its own card (with a team on it) and with three namesakes, so every one is held and reads in full. */
+    const measure = async (historyCount: number) => {
+      const s = await setup();
+      const N = TIDY_LOOKUP_ENQUEUE_CARD_ITEMS_MAX;
+      const { cards, history } = await s.t.run(async (ctx) => {
+        const history: Array<Id<"players">> = [];
+        for (let i = 0; i < historyCount; i++) history.push(await addPlayer(ctx, s.w, `Hist ${i}`));
+        const cards: Array<Id<"cardChecklist">> = [];
+        for (let i = 0; i < N; i++) {
+          for (let k = 0; k < 3; k++) await addPlayer(ctx, s.w, `Rookie ${i}`);
+          cards.push(
+            await printCard(ctx, s.w, {
+              number: String(i + 10),
+              printed: [{ kind: "player", name: `Rookie ${i}` }],
+              extra: { teamOnCardIds: [s.w.padres] },
+            }),
+          );
+        }
+        return { cards, history };
+      });
+      const items = cards.map((cardId, i) => ({
+        ...item(s, `Rookie ${i}`),
+        cardId,
+        ...(history.length > 0 ? { historyPlayerIds: history } : {}),
+      }));
+      const tally = { calls: 0, reads: 0, writes: 0 };
+      const ids = await s.t.withIdentity(ADMIN).run(async (ctx) => {
+        const probe = counting(ctx, tally);
+        const handler = (enqueue as unknown as {
+          _handler: (c: unknown, a: unknown) => Promise<unknown>;
+        })._handler;
+        return (await handler({ ...ctx, db: probe }, { leafId: s.w.base, items })) as Array<unknown>;
+      });
+      // Every name is held by its namesakes: no row, nothing for the pool.
+      expect(ids).toEqual(Array.from({ length: N }, () => null));
+      expect(tally.writes).toBe(0);
+      return tally;
+    };
+
+    test("a call shaped like the walk's (a few history players a name) stays under the band", async () => {
+      const t = await measure(3);
+      // Measured: 15 calls and 14 documents read an item (753 calls a call).
+      expect(t.calls).toBeLessThan(MEASURED_BAND);
+    });
+
+    test("the worst item (the most history ids a lookup takes) is the number in the cap's comment", async () => {
+      const t = await measure(LOOKUP_HISTORY_IDS_MAX);
+      // Measured: 28 calls and 27 documents read an item, 1403 calls a call. Far under
+      // Convex's 4096 calls and 32,000 documents; a change that moves it must update the comment.
+      expect(t.calls / TIDY_LOOKUP_ENQUEUE_CARD_ITEMS_MAX).toBeLessThan(32);
+      expect(t.calls).toBeLessThan(1800);
+      expect(t.reads).toBeLessThan(1800);
+    });
   });
 });
 
 describe("retry", () => {
   test("bumps gen, sets queued, refreshes the expiry and hands the new generation to the pool lane", async () => {
     const s = await setup();
-    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const [id] = await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
@@ -402,7 +582,7 @@ describe("retry", () => {
 
   test("a retry clears the runNow claim, so its own runNow is not refused", async () => {
     const s = await setup();
-    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const [id] = await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
@@ -414,7 +594,7 @@ describe("retry", () => {
 
   test("two retries ask under two generations", async () => {
     const s = await setup();
-    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const [id] = await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
@@ -425,7 +605,7 @@ describe("retry", () => {
 
   test("a row that is gone is refused by name", async () => {
     const s = await setup();
-    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const [id] = await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
@@ -439,7 +619,7 @@ describe("retry", () => {
 describe("applyResult (what a lookup writes)", () => {
   test("lands the answer, keeping only the Wikidata/ESPN keys", async () => {
     const s = await setup();
-    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const [id] = await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
@@ -462,7 +642,7 @@ describe("applyResult (what a lookup writes)", () => {
 
   test("an older generation's result is dropped", async () => {
     const s = await setup();
-    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const [id] = await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
@@ -484,7 +664,7 @@ describe("the completion backstop", () => {
 
   test("a row still queued at the item's generation becomes error", async () => {
     const s = await setup();
-    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const [id] = await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
@@ -495,7 +675,7 @@ describe("the completion backstop", () => {
 
   test("leaves an answered row, a newer generation and a missing row alone", async () => {
     const s = await setup();
-    const [ready, newer, gone] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const [ready, newer, gone] = await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Ready One"), item(s, "Newer One"), item(s, "Gone One")],
     });
@@ -608,7 +788,7 @@ describe("nameLookup", () => {
   test("with no row it is pending AND missing; with a queued row it is pending only", async () => {
     const s = await setup();
     expect(await ask(s)).toEqual({ status: "pending", missing: true });
-    await s.admin.mutation(api.tidyLookups.enqueue, {
+    await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
@@ -618,7 +798,7 @@ describe("nameLookup", () => {
   test("then ready: the stored answer, merged with the LIVE same-name players", async () => {
     // Two namesakes: a same-name CHOICE (a lone namesake offers no candidates).
     const s = await setup(["Luis Castillo", "Luis Castillo"]);
-    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const [id] = await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
@@ -646,7 +826,7 @@ describe("nameLookup", () => {
 
   test("a ready name with no match and no namesake is ready with no enrichment", async () => {
     const s = await setup();
-    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const [id] = await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
@@ -656,7 +836,7 @@ describe("nameLookup", () => {
 
   test("error keeps the live candidates and reads the row, not a stored answer", async () => {
     const s = await setup(["Luis Castillo", "Luis Castillo"]);
-    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const [id] = await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });
@@ -691,7 +871,7 @@ describe("nameLookup", () => {
 
   test("a team name has no hold rule: pending until its row is ready", async () => {
     const s = await setup();
-    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const [id] = await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Padres", "team")],
     });
@@ -717,7 +897,7 @@ describe("nameLookup", () => {
 
   test("the row is the card's own leaf: a name queued on another leaf is not this card's answer", async () => {
     const s = await setup();
-    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const [id] = await enq(s, {
       leafId: s.w.insert,
       items: [item(s, "Luis Castillo")],
     });
@@ -727,7 +907,7 @@ describe("nameLookup", () => {
 
   test("a row that expired and was reaped reads missing again (the walk queues it afresh)", async () => {
     const s = await setup();
-    const [id] = await s.admin.mutation(api.tidyLookups.enqueue, {
+    const [id] = await enq(s, {
       leafId: s.w.base,
       items: [item(s, "Luis Castillo")],
     });

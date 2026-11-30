@@ -44,7 +44,7 @@ import TitleTile from "./tiles/TitleTile";
 import { useTidyKeys } from "./useTidyKeys";
 import { TIDY_DONE, useTidyWalkUrl } from "./useTidyWalkUrl";
 import {
-  RESOLVE_HOLD_MAX_MS,
+  SKELETON_MAX_MS,
   useLeafFacts,
   useLinkOnOpen,
   useOpenPass,
@@ -521,7 +521,7 @@ function WalkDialog({
   // Nothing waits forever: a skeleton that has stood this long gives way to the card.
   useEffect(() => {
     if (!probe) return;
-    const timer = setTimeout(() => setProbe(null), RESOLVE_HOLD_MAX_MS);
+    const timer = setTimeout(() => setProbe(null), SKELETON_MAX_MS);
     return () => clearTimeout(timer);
   }, [probe]);
 
@@ -829,9 +829,11 @@ function WalkDialog({
   // Read by the callbacks below at the moment they run, never closed over.
   const pinkCountRef = useRef(pinkCount);
   const isDoneRef = useRef(isDone);
+  const skeletonRef = useRef(skeleton);
   useEffect(() => {
     pinkCountRef.current = pinkCount;
     isDoneRef.current = isDone;
+    skeletonRef.current = skeleton;
   });
   const focusOwed = useRef(false);
   // The pending delete line, readable from a frame callback (never closed over).
@@ -853,10 +855,12 @@ function WalkDialog({
     if (first) {
       focusOwed.current = false;
       focusWithoutOpening(first);
-    } else if (pinkCountRef.current === 0 && saveRef.current) {
+    } else if (pinkCountRef.current === 0 && !skeletonRef.current && saveRef.current) {
       focusOwed.current = false;
       saveRef.current.focus();
     } else {
+      // Under the skeleton the card is not there yet: the header holds focus and
+      // the debt stays owed until the card is shown.
       headerRef.current?.focus({ preventScroll: true });
     }
   }, []);
@@ -888,7 +892,7 @@ function WalkDialog({
       }
     });
     return () => cancelAnimationFrame(id);
-  }, [currentId, isDone, reviewing, placeFocus]);
+  }, [currentId, isDone, reviewing, skeleton, placeFocus]);
 
   // An ANSWER on a tile (`useAnswered`): focus goes on by the same rule, never
   // back to the control that was pressed (an answered row's Change, a reopened
@@ -1144,7 +1148,7 @@ function WalkDialog({
                   ref={headerRef}
                   tabIndex={-1}
                   aria-busy="true"
-                  className="focus-outline grid gap-3.5"
+                  className="grid gap-3.5 focus:outline-none"
                 >
                   <div className="grid justify-items-center gap-3 sm:grid-cols-[9rem_minmax(0,1fr)] sm:justify-items-start">
                     <div
@@ -1252,7 +1256,7 @@ function WalkDialog({
                       setArmed(false);
                       setAnnouncement(TIDY_DELETE_CANCELLED_LINE);
                     }}
-                    aria-disabled={saving || deleting !== null || undefined}
+                    aria-disabled={saving || deleting !== null || skeleton || undefined}
                   >
                     {armed ? TIDY_DELETE_CONFIRM_LABEL : TIDY_DELETE_LABEL}
                   </NeonButton>

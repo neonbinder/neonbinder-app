@@ -355,22 +355,19 @@ export async function readLookupContext(
     sportId: Id<"selectorOptions">;
     historyPlayerIds?: ReadonlyArray<Id<"players">>;
   },
+  /** The card-level reads, when the caller has already made them for this card (`readCardLookupFacts`). */
+  cardFacts?: CardLookupFacts,
 ): Promise<{
   card: Doc<"cardChecklist">;
   history: ExistingCandidate[];
   live: ExistingCandidate[];
 }> {
-  const card = await ctx.db.get(args.cardId);
-  if (!card) throw new ConvexError("That card is gone. Refresh and try again.");
+  const card = cardFacts?.card ?? (await readCardOrRefuse(ctx, args.cardId));
   const sport = await ctx.db.get(args.sportId);
   if (!sport || sport.level !== "sport") throw new ConvexError("Pick a sport.");
   if (args.kind !== "player") return { card, history: [], live: [] };
   const name = cleanName(args.name);
-  const cardYear = await findSetYearForSelectorOption(ctx, card.selectorOptionId);
-  // NEO-681: the NB teams on the card (its own linked rows), for "on the
-  // card's team that year". A card with none, or a team row that is gone,
-  // contributes nothing.
-  const cardTeamNames = await cardTeamNamesOf(ctx, card);
+  const { cardYear, cardTeamNames } = cardFacts ?? (await readCardLookupFacts(ctx, card));
   const history =
     (args.historyPlayerIds?.length ?? 0) > 0
       ? await buildExistingPlayerCandidatesForIds(ctx, [...args.historyPlayerIds!], {
@@ -384,6 +381,34 @@ export async function readLookupContext(
     cardTeamNames,
   });
   return { card, history, live };
+}
+
+/** The card-level reads a player's lookup context makes, once per card (NEO-694 `enqueue` shares them across a call's names). */
+export type CardLookupFacts = {
+  card: Doc<"cardChecklist">;
+  cardYear: number | undefined;
+  cardTeamNames: string[];
+};
+
+async function readCardOrRefuse(ctx: QueryCtx, cardId: Id<"cardChecklist">) {
+  const card = await ctx.db.get(cardId);
+  if (!card) throw new ConvexError("That card is gone. Refresh and try again.");
+  return card;
+}
+
+/**
+ * The card, its set's year (the ancestor walk) and the NB teams on it
+ * (NEO-681: its own linked rows, for "on the card's team that year"; a card
+ * with none, or a team row that is gone, contributes nothing).
+ */
+export async function readCardLookupFacts(
+  ctx: QueryCtx,
+  cardOrId: Id<"cardChecklist"> | Doc<"cardChecklist">,
+): Promise<CardLookupFacts> {
+  const card = typeof cardOrId === "string" ? await readCardOrRefuse(ctx, cardOrId) : cardOrId;
+  const cardYear = await findSetYearForSelectorOption(ctx, card.selectorOptionId);
+  const cardTeamNames = await cardTeamNamesOf(ctx, card);
+  return { card, cardYear, cardTeamNames };
 }
 
 export const lookupContext = internalQuery({

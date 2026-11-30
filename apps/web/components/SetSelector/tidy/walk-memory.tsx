@@ -50,7 +50,7 @@ export type LookupIo = {
   enqueue: (args: {
     leafId: Id<"selectorOptions">;
     items: NameItem[];
-  }) => Promise<ReadonlyArray<Id<"tidyLookups">> | undefined | null>;
+  }) => Promise<ReadonlyArray<Id<"tidyLookups"> | null> | undefined | null>;
   retry: (args: { rowId: Id<"tidyLookups"> }) => Promise<unknown>;
   runNow: (args: { rowId: Id<"tidyLookups"> }) => Promise<unknown>;
 };
@@ -65,6 +65,27 @@ const ENQUEUE_NAME_MAX = 120;
 const LINK_CHUNK = 50;
 /** Names one `enqueue` call takes (`tidyLookups.TIDY_LOOKUP_ENQUEUE_MAX`). */
 const ENQUEUE_CHUNK = 200;
+/** Of those, the ones carrying a card (`tidyLookups.TIDY_LOOKUP_ENQUEUE_CARD_ITEMS_MAX`). */
+const ENQUEUE_CARD_ITEMS_CHUNK = 50;
+
+/** `items` in the calls `enqueue` takes: at most 200 names, at most 50 of them with a card. */
+export function enqueueParts<T extends object>(items: readonly T[]): T[][] {
+  const parts: T[][] = [];
+  let part: T[] = [];
+  let withCard = 0;
+  for (const item of items) {
+    const carries = "cardId" in item && item.cardId !== undefined;
+    if (part.length >= ENQUEUE_CHUNK || (carries && withCard >= ENQUEUE_CARD_ITEMS_CHUNK)) {
+      parts.push(part);
+      part = [];
+      withCard = 0;
+    }
+    part.push(item);
+    if (carries) withCard += 1;
+  }
+  if (part.length > 0) parts.push(part);
+  return parts;
+}
 
 /** What a name's lookup said. `pending` is "asked, not back yet" (and "held for the facts"). */
 export type NameLookup = {
@@ -123,6 +144,9 @@ export type CardHold = "linking" | "resolving" | "check";
  * The call itself is held no longer than `RESOLVE_HOLD_MAX_MS`.
  */
 export const RESOLVE_HOLD_MAX_MS = 20000;
+
+/** A skeleton that has stood this long gives way to the card (an Apply to all keeps its own, longer cap). */
+export const SKELETON_MAX_MS = 5000;
 
 type ResolveHold = {
   /** Card id -> what its row looked like when the call started. */
@@ -421,7 +445,7 @@ export class WalkMemory {
   noteRowIds(
     leafId: Id<"selectorOptions">,
     items: readonly NameItem[],
-    ids: ReadonlyArray<Id<"tidyLookups">> | undefined | null,
+    ids: ReadonlyArray<Id<"tidyLookups"> | null> | undefined | null,
   ): void {
     if (!ids) return;
     items.forEach((item, at) => {
@@ -443,18 +467,23 @@ export class WalkMemory {
   hasRow(leafId: string, item: NameItem): boolean {
     return this.rowIds.has(this.rowKey(leafId, item.kind, item.name, item.sportId));
   }
-  /** The row for a name, queueing it when the open pass has not (a Sport chip, a card that joined late). */
+  /**
+   * The row for a name, queueing it when the open pass has not (a Sport chip, a card that joined late).
+   * `held` (the default) sends the card's facts, so the server may hold the name back: it makes no
+   * row for a name the hold rule holds (`undefined` here). "Add anyway" and "Try again" send none.
+   */
   private async rowFor(
     cardId: string,
     item: NameItem,
     io: Pick<LookupIo, "enqueue">,
+    held = true,
   ): Promise<Id<"tidyLookups"> | undefined> {
     const leafId = this.leafFor(cardId);
     if (!leafId) return undefined;
     const key = this.rowKey(leafId, item.kind, item.name, item.sportId);
     const known = this.rowIds.get(key);
     if (known) return known;
-    const queued = this.withHoldFacts(cardId, item);
+    const queued = held ? this.withHoldFacts(cardId, item) : item;
     const ids = await io.enqueue({ leafId, items: [queued] });
     this.noteRowIds(leafId, [queued], ids);
     return this.rowIds.get(key);
@@ -489,8 +518,15 @@ export class WalkMemory {
    * "Try again" and "Add anyway": the row goes back to queued and runs now.
    * `queued` is called once the row is queued again (or could not be), before the
    * lookup runs, so a caller can start reading the row's real answer.
+   * `anyway` ("Add anyway"): the name is queued without the card's facts, so nothing holds it back.
    */
-  async retryLookup(cardId: string, item: NameItem, io: LookupIo, queued?: () => void): Promise<void> {
+  async retryLookup(
+    cardId: string,
+    item: NameItem,
+    io: LookupIo,
+    queued?: () => void,
+    anyway = false,
+  ): Promise<void> {
     let told = false;
     const tell = () => {
       if (told) return;
@@ -500,7 +536,7 @@ export class WalkMemory {
     try {
       const leafId = this.leafFor(cardId);
       if (!leafId) return;
-      const rowId = await this.rowFor(cardId, item, io);
+      const rowId = await this.rowFor(cardId, item, io, !anyway);
       if (!rowId) return;
       this.ran.add(this.rowKey(leafId, item.kind, item.name, item.sportId));
       await io.retry({ rowId });
@@ -952,9 +988,8 @@ export async function runOpenPass(
       leaves.set(leafId, list);
     }
     for (const [leafId, items] of leaves) {
-      for (let i = 0; i < items.length; i += ENQUEUE_CHUNK) {
+      for (const part of enqueueParts(items)) {
         if (!memory.isOpen()) return;
-        const part = items.slice(i, i + ENQUEUE_CHUNK);
         try {
           memory.noteRowIds(leafId as Id<"selectorOptions">, part, await pass.io.enqueue({ leafId: leafId as Id<"selectorOptions">, items: part }));
         } catch {
@@ -1115,7 +1150,7 @@ export function useNameLookup({
       // A name held for the operator was never looked up: Add anyway queues the real lookup
       // and runs it now, and the query reads the full answer once it is queued.
       if (heldBack && sportId) {
-        void memory.retryLookup(cardId, { kind, name, sportId }, io.current, () => setFullFor(key));
+        void memory.retryLookup(cardId, { kind, name, sportId }, io.current, () => setFullFor(key), true);
       } else setFullFor(key);
     },
   };

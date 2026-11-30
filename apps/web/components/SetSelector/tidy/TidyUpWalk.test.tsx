@@ -206,7 +206,7 @@ vi.mock("./tiles/TitleTile", async () => {
 });
 
 import TidyUpWalk, { checkStillToCheckLabel, mustFixLine, reviewButtonLabel, reviewSkippedLabel } from "./TidyUpWalk";
-import { RESOLVE_HOLD_MAX_MS } from "./walk-memory";
+import { SKELETON_MAX_MS } from "./walk-memory";
 import { useDrillUrlState } from "../useDrillUrlState";
 import { useTidyWalkUrl } from "./useTidyWalkUrl";
 import { useTidyAll } from "../../SetUp/useTidyAll";
@@ -1564,6 +1564,35 @@ describe("NEO-694: a card the walk is still looking at is a skeleton, then shown
     expect(url()).toBe("?tidy=b");
   });
 
+  it("a held card that clears into a card with a fix item puts focus on the first fix field, never Save & next", async () => {
+    playerLevel = "fix";
+    const a = blue("a", "1");
+    // While it is held the card has nothing to fix (Save is where focus would land);
+    // when the hold lifts its row says it needs the operator.
+    const view = mount([a, blue("b", "2")], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    fireEvent.click(button("Apply to card b"));
+    save();
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(skeletonUp()).toBe(true);
+    // Under the skeleton nothing is acted on, and nothing marks where focus is.
+    await nextFrame();
+    const wrapper = document.querySelector('[aria-busy="true"]') as HTMLElement;
+    expect(document.activeElement).toBe(wrapper);
+    expect(wrapper.className).toContain("focus:outline-none");
+    expect(button("Delete card").getAttribute("aria-disabled")).toBe("true");
+    act(() => view.rerenderCards([a, pink("b", "2")]));
+    act(() => endApply?.());
+    await screen.findByTestId("tile-player", {}, { timeout: 4000 });
+    await nextFrame();
+    expect(skeletonUp()).toBe(false);
+    expect(document.activeElement).not.toBe(button("Save & next (Enter)"));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Player control" })),
+    );
+  });
+
   it("a hold that times out shows the card, so the skeleton is never stuck", async () => {
     mount([blue("a", "1"), pink("b", "2")], { sportId: "sport-1" });
     await screen.findByTestId("tile-player");
@@ -1576,7 +1605,7 @@ describe("NEO-694: a card the walk is still looking at is a skeleton, then shown
       expect(url()).toBe("?tidy=b");
       expect(skeletonUp()).toBe(true);
       await act(async () => {
-        vi.advanceTimersByTime(RESOLVE_HOLD_MAX_MS - 1);
+        vi.advanceTimersByTime(SKELETON_MAX_MS - 1);
       });
       expect(skeletonUp()).toBe(true);
       await act(async () => {
