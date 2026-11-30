@@ -204,14 +204,33 @@ run off-queue.
    require the `E2E / e2e` gate check run on the head SHA (not `Playwright E2E`,
    which is only the report), no exceptions.
 6. **Keep following it in the same session** with one background Bash command
-   (`run_in_background`), which wakes the session once, when the PR leaves the
-   queue:
+   (`run_in_background`), started right after `gh pr merge --squash`. A PR
+   waits for its quick checks before it enters the queue, so the command
+   follows both waits and wakes the session once (NEO-703: #569 sat overnight
+   when its quick checks failed and the older command, which watched only the
+   queue, never woke):
 
    ```bash
-   until s=$(gh api graphql -F n=<PR> -f query='query($n:Int!){repository(owner:"neonbinder",name:"neonbinder-app"){pullRequest(number:$n){state isInMergeQueue}}}' -q '.data.repository.pullRequest|"\(.state) \(.isInMergeQueue)"') && [ "$s" != "OPEN true" ]; do sleep 120; done; echo "$s"
+   n=<PR>; q='query($n:Int!){repository(owner:"neonbinder",name:"neonbinder-app"){pullRequest(number:$n){state isInMergeQueue autoMergeRequest{enabledAt} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}'
+   st(){ gh api graphql -F n=$n -f query="$q" -q '.data.repository.pullRequest|"\(.state) \(.isInMergeQueue) \(.autoMergeRequest!=null) \(.commits.nodes[0].commit.statusCheckRollup.state)"'; }
+   while :; do
+     s=$(st) || { sleep 60; continue; }
+     case "$s" in
+       "OPEN true "*) sleep 120;;
+       "OPEN false true FAILURE"|"OPEN false true ERROR") echo "CHECKS FAILED: $s"; break;;
+       "OPEN false true "*) sleep 60;;
+       MERGED*) echo "MERGED: $s"; break;;
+       *) echo "LEFT THE QUEUE: $s"; break;;
+     esac
+   done
    ```
 
-   `MERGED false` is **MERGED**. `OPEN false` means it left the queue: if the
+   **`CHECKS FAILED`**: the quick checks on the PR failed, so it never entered
+   the queue (auto-merge stays on). Treat it as a red on the PR: read the
+   failing job, fix it (a failing unit test is a bug to fix, never a rerun),
+   push, and start the command again; the push
+   reruns the checks and auto-merge enqueues it once they pass.
+   **`MERGED`** is MERGED. **`LEFT THE QUEUE`** means it left the queue: if the
    latest `merge_group` run for it (`gh run list --event merge_group --limit 20
    --json headBranch,conclusion,url`, head branch
    `gh-readonly-queue/main/pr-<PR>-*`) failed, it is **EJECTED**; anything else
