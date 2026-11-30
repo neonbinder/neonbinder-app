@@ -203,3 +203,38 @@ describe("titleSourceChips — the insert and Set name in titles (NEO-335, NEO-5
     });
   });
 });
+
+describe("titleSourceChips — chips are the card's traits (NEO-693)", () => {
+  it("AU with no format still draws an AUTO chip", () => {
+    const inputs = fullInputs({ isAutograph: true, autographed: "None" });
+    expect(pairs(inputs)).toContain("Auto:AUTO");
+  });
+
+  it("AU with a format says the format", () => {
+    const inputs = fullInputs({ isAutograph: true, autographed: "On Card" });
+    expect(pairs(inputs)).toContain("Auto:On Card");
+  });
+
+  it("Reprint follows the number; Case Hit follows the short print", () => {
+    const order = labels(fullInputs({ isReprint: true, isCaseHit: true }));
+    expect(order.indexOf("Reprint")).toBe(order.indexOf("Number") + 1);
+    expect(order.indexOf("Case hit")).toBe(order.indexOf("Short print") + 1);
+  });
+
+  it("a variation with no name still draws a Variation chip", () => {
+    const inputs = fullInputs({ cardVariation: undefined, isVariation: true });
+    expect(pairs(inputs)).toContain("Variation:Variation");
+    expect(pairs(fullInputs({ isVariation: true }))).toContain(
+      "Variation:Wearing sunglasses",
+    );
+  });
+
+  it("every other chip closes the row, one each, as stored", () => {
+    const chips = pairs(fullInputs({ otherAttributes: ["UER", "EXCH"] }));
+    expect(chips.slice(-2)).toEqual(["Attribute:UER", "Attribute:EXCH"]);
+  });
+
+  it("Prospect is never a title chip", () => {
+    expect(labels(fullInputs({ isProspect: true }))).not.toContain("Prospect");
+  });
+});

@@ -79,6 +79,7 @@ import PlayerPicker, { type PlayerPickerLabels } from "./PlayerPicker";
 import { attachedSidesOf } from "../../convex/marketplaceResolvability";
 import { pausedSyncMessage } from "../../convex/selectorSyncStore";
 import { isKnownSite, sidesOfSites } from "../../convex/lib/marketplacePause";
+import { cardTraits } from "../../convex/lib/cardAttributes";
 import { usePausedPlatforms } from "@/src/hooks/usePausedPlatforms";
 import { useDebouncedValue } from "@/src/hooks/useDebouncedValue";
 import { useThrottledValue } from "@/src/hooks/useThrottledValue";
@@ -214,6 +215,8 @@ type FetchPreview = {
     printRun?: number;
     autographType?: string;
     cardVariation?: string;
+    /** NEO-693 — BSC's note behind an UER / ERR chip; stored on a new card only. */
+    cardError?: string;
     /**
      * NEO-335 — BSC's fetch-time team lookup outcome, carried from the pairing
      * so the commit can tell "BSC answered: no team" from "never asked".
@@ -650,7 +653,8 @@ export default function CardChecklist({
       (cards ?? []).filter(
         (row) =>
           carriesAutograph(row.attributes) &&
-          (row.features?.autographed ?? "None") === "None",
+          cardTraits({ attributes: row.attributes, features: row.features })
+            .autographFormat === undefined,
       ).length,
     [cards],
   );

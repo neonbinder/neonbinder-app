@@ -78,8 +78,16 @@ export interface PreviewCardForTitles {
    */
   newPlayerByName?: ReadonlyArray<{ name: string; ref: string }>;
   attributes?: string[];
+  /**
+   * The typed flags a card NOT YET SAVED may arrive with. The server folds each
+   * into the chip the card is born with (`bornCardAttributes`: RC, RELIC,
+   * PROSPECT, VAR), so the title shown here is the one written at insert
+   * (NEO-693).
+   */
   isRookie?: boolean;
   isRelic?: boolean;
+  isProspect?: boolean;
+  isVariation?: boolean;
   printRun?: number;
   autographType?: string;
   cardVariation?: string;
@@ -437,6 +445,8 @@ function assessAll(
       cardNumber: card.cardNumber,
       isRookie: card.isRookie,
       isRelic: card.isRelic,
+      isProspect: card.isProspect,
+      isVariation: card.isVariation,
       autographType: card.autographType,
       attributes: card.attributes,
       printRun: card.printRun,

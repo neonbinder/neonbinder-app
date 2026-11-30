@@ -121,8 +121,6 @@ const FIELD_LABEL: Record<string, string> = {
   playerIds: "Players",
   teamOnCardIds: "Team",
   attributes: "Attributes",
-  isRookie: "Rookie",
-  isRelic: "Relic",
   printRun: "Print run",
   // NEO-217 (E): `autographType` was retired from NB_CONTENT_FIELDS and the
   // diff, so the server can no longer emit a field entry for it — a label here

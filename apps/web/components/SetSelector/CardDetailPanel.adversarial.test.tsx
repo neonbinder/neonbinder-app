@@ -303,8 +303,6 @@ describe("CardDetailPanel — attribute chip write rejection", () => {
     expect(mockUpdateCard).toHaveBeenLastCalledWith({
       id: CARD_ID,
       attributes: ["RC"],
-      isRookie: true,
-      isRelic: false,
     });
   });
 });

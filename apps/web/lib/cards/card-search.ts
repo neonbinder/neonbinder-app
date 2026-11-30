@@ -68,6 +68,7 @@ import {
   type AttentionCardRow,
   type LiveAttention,
 } from "../../convex/features/cardAttention";
+import { attributeShownText, cardTraits } from "../../convex/lib/cardAttributes";
 import { foldNameForCompare } from "../entities/normalize-name";
 
 /**
@@ -88,8 +89,6 @@ export type SearchableCard = Omit<AttentionCardRow, "platformData"> & {
   /** Typed team names no `teams` row exists for yet; the row prints them. */
   pendingTeamNames?: readonly string[];
   attributes?: readonly string[];
-  isRookie?: boolean;
-  isRelic?: boolean;
   printRun?: number;
   cardVariation?: string;
   features?: Record<string, string>;
@@ -165,7 +164,7 @@ function badgeTerms(token: string): string[] {
     case "unmatched-sl":
       return ["BSC only"];
     default:
-      return [token];
+      return [attributeShownText(token)];
   }
 }
 
@@ -199,18 +198,16 @@ export function cardSearchFields(
 
   const features: string[] = [];
   for (const token of card.attributes ?? []) features.push(...badgeTerms(token));
-  // The flags can be set without the matching badge token; a rookie is
-  // findable as one either way.
-  if (card.isRookie) features.push(...badgeTerms("RC"));
-  if (card.isRelic) features.push(...badgeTerms("RELIC"));
   if (card.printRun) features.push(`/${card.printRun}`);
   if (card.cardVariation) features.push(card.cardVariation);
-  // NEO-217: `features.autographed` is the one autograph truth the row prints
-  // ("On-Card auto"); "None" is a stored "not an autograph" and prints nothing.
-  const autographed = card.features?.autographed;
-  if (autographed && autographed !== "None") {
-    features.push(`${autographed} auto`, "autograph");
-  }
+  // NEO-693: the AU chip (above) answers "auto"/"autograph"; the format the
+  // row prints ("On Card auto") is searchable only while AU is on, as the row
+  // prints it. `cardTraits` is the one reading.
+  const { autographFormat } = cardTraits({
+    attributes: card.attributes,
+    features: card.features,
+  });
+  if (autographFormat) features.push(`${autographFormat} auto`);
   if (card.isCrossListed) {
     features.push("cross-release");
     if (card.homeSetLabel) features.push(card.homeSetLabel);
