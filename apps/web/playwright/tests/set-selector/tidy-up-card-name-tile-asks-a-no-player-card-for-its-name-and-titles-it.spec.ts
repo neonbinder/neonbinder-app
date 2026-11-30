@@ -101,7 +101,9 @@ test(
     await expect(needsYouPill(page), "only #3 needs you: #4's subject is its name").toHaveAccessibleName("1 needs you, 1 to fix");
     await expect(pinkTile(page, "Card name")).toHaveCount(1);
     await expect(cardName.getByText("No player on this card. What is it? Checklist, Team Card, a stadium…", { exact: true })).toBeVisible();
-    await expect(tidyTile(page, "Player"), "no player on the card, so no Player tile").toHaveCount(0);
+    // NEO-706: the Player tile is on every card (its text and "Edit names"); this card has no player row in it.
+    await expect(tidyTile(page, "Player").getByRole("button", { name: "Edit names", exact: true })).toBeVisible();
+    await expect(tidyTile(page, "Player").getByRole("group", { name: /^Player / }), "no player on the card, so no Player row").toHaveCount(0);
     await expect(pinkTile(page, "Team"), "the checklist's No Team answered the team").toHaveCount(0);
     await expect(walk.getByText(/^1 to fix before this card can save\./)).toBeVisible();
     await expect(tidyFooterButton(page, "saveAndNext"), "pink holds Save & next").toBeDisabled();

@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { MAX_CARD_PLAYERS } from "../../../../convex/features/cardAttention";
 import { normalizeEntityName } from "@/lib/entities/normalize-name";
+import InlineTextEdit, { type InlineTextEditHandle } from "../../../forms/InlineTextEdit";
 import NeonButton from "../../../modules/NeonButton";
 import EntityLinkSearch from "../../EntityLinkSearch";
+import { linkedNameNote } from "../../edit-names-note";
 import { ALREADY_A_PLAYER_MESSAGE } from "../../player-picker-labels";
 import { useAnswered } from "../answered";
 import { useInlinePart } from "../inline-stack";
@@ -15,10 +17,81 @@ import PlayerNameRow, {
   RuledOutPlayerRow,
   type ContextPlayer,
 } from "../parts/PlayerNameRow";
-import { useTidyWrite } from "../parts/tidy-write";
+import { errorMessage, useTidyWrite } from "../parts/tidy-write";
 import TidyTile from "../TidyTile";
-import type { TidyTileProps } from "../tile-types";
+import type { TidyRow, TidyTileProps } from "../tile-types";
 import { useWalkMemory } from "../walk-memory";
+
+/**
+ * NEO-706 — the card's own text at the top of the tile, with the app's inline
+ * edit after it ("Edit names"). Shown on every card, whether or not it has names.
+ *
+ * Saving writes the text as the card's names (`tidyEditNames.editCardNames`: the
+ * server stores it as the card's name, splits it, writes the names as waiting and
+ * links the ones a single player answers to, and rebuilds the title and
+ * description). The names the operator took back this sitting go along as `skip`.
+ * What was answered on the card's old names answers nothing now, so the walk
+ * forgets it. The card stays open: the save is an answer (`useAnswered`), which
+ * says what happened and lets the walk place focus.
+ *
+ * While the field is open it is an inline part, so Enter and Esc in it never mean
+ * "Save & next" / "Save for later". The pencil reads as disabled while the card's
+ * own link-on-open call is in flight.
+ */
+function CardNamesEdit({ row }: { row: TidyRow }) {
+  const memory = useWalkMemory();
+  const answered = useAnswered();
+  const editCardNames = useMutation(api.tidyEditNames.editCardNames);
+  const [open, setOpen] = useState(false);
+  const scopeRef = useRef<HTMLDivElement | null>(null);
+  const editRef = useRef<InlineTextEditHandle | null>(null);
+  const noteRef = useRef("");
+  const lookingId = useId();
+  const looking = memory.isLinkingOnOpen(row._id);
+  useInlinePart(open, () => editRef.current?.cancel(), scopeRef);
+
+  const save = async (text: string) => {
+    const skip = memory.heldBackNames(row._id, "player").slice(-MAX_CARD_PLAYERS);
+    const { linked } = await memory.reopenNames("player", () =>
+      editCardNames({ cardId: row._id, text, ...(skip.length > 0 ? { skip } : {}) }),
+    );
+    memory.forgetAnswersOn(row._id, "player");
+    noteRef.current = ["Saved the names.", ...linked.map(linkedNameNote)].join(" ");
+  };
+
+  return (
+    <div ref={scopeRef} className="flex flex-wrap items-start gap-x-2 gap-y-1">
+      {!open && row.cardName ? (
+        <p className="min-w-0 text-sm font-medium text-ink wrap-anywhere">{row.cardName}</p>
+      ) : null}
+      <InlineTextEdit
+        ref={editRef}
+        currentValue={row.cardName ?? ""}
+        editLabel="Edit names"
+        fieldLabel="Names on this card"
+        ariaDisabled={looking}
+        describedBy={looking ? lookingId : undefined}
+        describeError={(e) => errorMessage(e, "Couldn't save the names. Try again.")}
+        onBusyChange={setOpen}
+        onSave={save}
+        onSaved={() => {
+          // A save that came from a blur (the operator went to another control)
+          // is announced but never moves focus. Enter leaves focus in the field
+          // (or on <body> once it closes), so the walk still places it then.
+          const active = document.activeElement;
+          const elsewhere =
+            active !== null && active !== document.body && !scopeRef.current?.contains(active);
+          answered(noteRef.current, elsewhere ? { keepFocus: true } : undefined);
+        }}
+      />
+      {looking ? (
+        <span id={lookingId} className="sr-only">
+          Looking at this card
+        </span>
+      ) : null}
+    </div>
+  );
+}
 
 /**
  * NEO-645 — tile 3, Player.
@@ -120,11 +193,17 @@ export default function PlayerTile({ row, context, attention, sportId, leafCards
     (row.playerIds?.length ?? 0) > 0 ||
     (row.pendingPlayerNames?.length ?? 0) > 0 ||
     (row.secondaryPlayerIds?.length ?? 0) > 0;
+  // NEO-706: the card's text and its edit are on every card, names or not.
+  const namesEdit = <CardNamesEdit row={row} />;
   if (context === null) return null;
   if (context === undefined) {
     return hasPeople ? (
       <TidyTile heading="Player" level="waiting" waitingText="Looking at this card" />
-    ) : null;
+    ) : (
+      <TidyTile heading="Player" level="plain">
+        {namesEdit}
+      </TidyTile>
+    );
   }
 
   const playerNames = context.names.filter((n) => n.kind === "player");
@@ -150,7 +229,13 @@ export default function PlayerTile({ row, context, attention, sportId, leafCards
   // gone is not written back (the server would refuse the whole list).
   const cameoIds = cameos.map((c) => c.playerId);
   const rowCount = playerNames.length + unrowed.length + ruledOut.length;
-  if (rowCount === 0 && !hasPeople) return null;
+  if (rowCount === 0 && !hasPeople) {
+    return (
+      <TidyTile heading="Player" level="plain">
+        {namesEdit}
+      </TidyTile>
+    );
+  }
 
   const open = attention.items.some((i) => i.kind === "playerName");
   // The tile's one filled button belongs to its first unanswered name.
@@ -219,6 +304,7 @@ export default function PlayerTile({ row, context, attention, sportId, leafCards
 
   return (
     <TidyTile heading="Player" level={open ? "fix" : "plain"}>
+      {namesEdit}
       {write.error && (
         <p role="alert" className="text-xs text-neon-pink-text">
           {write.error}

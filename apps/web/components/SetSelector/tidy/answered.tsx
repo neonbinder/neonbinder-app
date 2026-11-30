@@ -16,7 +16,10 @@ import { createContext, useContext } from "react";
  *
  * Outside a walk (a tile rendered alone) this is a no-op.
  */
-const AnsweredContext = createContext<(announcement?: string) => void>(() => {});
+const AnsweredContext = createContext<(announcement?: string, options?: AnsweredOptions) => void>(() => {});
+
+/** `keepFocus`: say it and note the write, but leave focus where the operator put it. */
+export type AnsweredOptions = { keepFocus?: boolean };
 
 export const AnsweredProvider = AnsweredContext.Provider;
 
@@ -25,6 +28,6 @@ export const AnsweredProvider = AnsweredContext.Provider;
  * a moment later, so a sentence for a screen reader ("Saved Padres.") goes to
  * the walk, whose live region stays mounted.
  */
-export function useAnswered(): (announcement?: string) => void {
+export function useAnswered(): (announcement?: string, options?: AnsweredOptions) => void {
   return useContext(AnsweredContext);
 }

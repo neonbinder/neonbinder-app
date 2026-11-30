@@ -501,7 +501,7 @@ const LINK_ON_OPEN_MAX_SKIP = MAX_CARD_PLAYERS;
 export const LINK_ON_OPEN_CARDS_MAX = 50;
 
 /** The held-back names as keys; the same bounds for `linkOnOpen` and `linkOnOpenCards`. */
-function skipKeysOf(skip: ReadonlyArray<string> | undefined): Set<string> {
+export function skipKeysOf(skip: ReadonlyArray<string> | undefined): Set<string> {
   const names = skip ?? [];
   if (names.length > LINK_ON_OPEN_MAX_SKIP) {
     throw new ConvexError(`At most ${LINK_ON_OPEN_MAX_SKIP} names can be held back.`);
