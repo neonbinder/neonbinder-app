@@ -123,15 +123,6 @@ describe("NEO-693: a card's chips are what the description follows", () => {
     );
     expect(kept ?? undefined).toBeUndefined();
   });
-
-  test("the isRookie / isRelic columns are no longer a fact the description reads", async () => {
-    const { t, fx } = await setup();
-    const before = await cardOf(t, fx.strawberry2);
-    const next = await t.run(async (ctx) =>
-      refreshedListingDescription(ctx, before, { isRookie: true, isRelic: true }),
-    );
-    expect(next ?? undefined).toBeUndefined();
-  });
 });
 
 describe("updateCard: a fact change rebuilds an unedited description", () => {
@@ -312,7 +303,7 @@ describe("the other fact writers", () => {
   test("the BSC attribute fill: RC and a print run reach the description", async () => {
     const { t, fx } = await setup();
     await t.run(async (ctx) => {
-      await ctx.db.patch(fx.strawberry2, { attributes: [], isRookie: undefined });
+      await ctx.db.patch(fx.strawberry2, { attributes: [] });
     });
     await setDescription(t, fx.strawberry2, await builderDescription(t, fx.strawberry2));
     await t.run(async (ctx) => {

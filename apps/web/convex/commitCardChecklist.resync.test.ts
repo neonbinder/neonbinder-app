@@ -509,8 +509,6 @@ describe("commitCardChecklist — re-sync with no applyFields", () => {
     expect(after.playerIds).toEqual(edited.playerIds);
     expect(after.teamOnCardIds).toEqual(edited.teamOnCardIds);
     expect(after.attributes).toEqual(edited.attributes);
-    expect(after.isRookie).toBe(edited.isRookie);
-    expect(after.isRelic).toBe(edited.isRelic);
     expect(after.autographType).toBe(edited.autographType);
     expect(after.cardVariation).toBe(edited.cardVariation);
     // But linkage WAS refreshed — the slot moved from b0 to b1.

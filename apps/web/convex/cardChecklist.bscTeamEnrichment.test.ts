@@ -1127,8 +1127,6 @@ describe("applyBscAttributeFill (NEO-345)", () => {
     const card = (await getCard(t, id))!;
     expect(card.attributes).toEqual(["AU", "RELIC", "RC", "SSP", "NUM"]);
     expect(card.printRun).toBe(49);
-    expect(card.isRelic).toBeUndefined();
-    expect(card.isRookie).toBeUndefined();
     // AU without a leaf format: the card has no features written at all.
     expect(card.features).toBeUndefined();
     expect(card.lastUpdated).toBeGreaterThan(1000);
@@ -1188,18 +1186,16 @@ describe("applyBscAttributeFill (NEO-345)", () => {
     });
     // The traits land as chips, and only as chips.
     expect(card.attributes).toEqual(expect.arrayContaining(["AU", "SP", "RELIC"]));
-    expect(card.isRelic).toBeUndefined();
   });
 
-  test("RC lands as a chip and never as the isRookie column, even over an explicit false (NEO-693)", async () => {
+  test("RC lands as a chip on a card that holds no attributes (NEO-693)", async () => {
     const t = harness();
-    const id = await seedCard(t, { isRookie: false });
+    const id = await seedCard(t, {});
 
     await fill(t, id, { tokens: ["RC"] });
 
     const card = (await getCard(t, id))!;
     expect(card.attributes).toEqual(["RC"]);
-    expect(card.isRookie).toBe(false);
   });
 
   test("a sync never writes cardError (NEO-693: BSC's note is a birth-only fill)", async () => {

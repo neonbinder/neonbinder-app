@@ -1159,7 +1159,6 @@ describe("buildParallelChecklist — traits are chips, the copy keeps its source
       cardNumber: "1",
       cardName: "Ken Griffey Jr.",
       attributes: ["RC", "SP", "UER"],
-      isRookie: true,
       cardError: "Wrong birth year",
       // An older source that still carries trait keys does not hand them on.
       features: { cardType: "Insert", autographed: "None", shortPrint: "SP", isRookie: "true" },
@@ -1173,8 +1172,6 @@ describe("buildParallelChecklist — traits are chips, the copy keeps its source
     const [copy] = await cardsOn(t, parallelId);
     expect(copy.attributes).toEqual(["RC", "SP", "UER"]);
     expect(copy.cardError).toBe("Wrong birth year");
-    expect(copy.isRookie).toBeUndefined();
-    expect(copy.isRelic).toBeUndefined();
     for (const key of ["shortPrint", "isRookie", "isRelic", "isReprint", "isCaseHit", "isProspect"]) {
       expect(copy.features ?? {}).not.toHaveProperty(key);
     }
@@ -1233,27 +1230,6 @@ describe("buildParallelChecklist — traits are chips, the copy keeps its source
 
     const [copy] = await cardsOn(t, parallelId);
     expect(copy.attributes).toEqual(["RC", "REPRINT"]);
-  });
-
-  test("a source that holds RC only in the legacy column still gives its copy the RC chip", async () => {
-    const t = convexTest(schema, modules);
-    const { insert } = await seedTree(t);
-    const parallelId = await seedParallel(t, insert, { value: "Silver" });
-    await insertCard(t, insert, {
-      cardNumber: "1",
-      cardName: "Ken Griffey Jr.",
-      attributes: [],
-      isRookie: true,
-    });
-    bscState.cards = [{ cardNumber: "1", cardName: "Ken Griffey Jr.", platformRef: "bsc-1" }];
-
-    await t
-      .withIdentity(ADMIN)
-      .action(api.parallelChecklistBuild.buildParallelChecklist, { parallelId });
-
-    const [copy] = await cardsOn(t, parallelId);
-    expect(copy.attributes).toEqual(["RC"]);
-    expect(copy.isRookie).toBeUndefined();
   });
 });
 
