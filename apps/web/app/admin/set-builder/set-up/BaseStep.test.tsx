@@ -49,8 +49,14 @@ describe("Base step Close", () => {
 
   it("goes on from a re-map that is closed, because the Base is already mapped", () => {
     render(<BaseStep setId={setId} facts={facts(true)} go={go} driver={driver} />);
-    fireEvent.click(screen.getByRole("button", { name: "Re-map Base" }));
     fireEvent.click(screen.getByRole("button", { name: "Form close" }));
     expect(go.next).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows the mapping form for an already-mapped Base, not a summary", () => {
+    render(<BaseStep setId={setId} facts={facts(true)} go={go} driver={driver} />);
+    expect(screen.getByRole("button", { name: "Form close" })).toBeTruthy();
+    expect(screen.queryByText("Base is mapped.")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Re-map Base" })).toBeNull();
   });
 });

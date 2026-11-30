@@ -1,6 +1,5 @@
 import { useState } from "react";
 import BaseMappingForm from "@/components/SetSelector/BaseMappingForm";
-import NeonButton from "@/components/modules/NeonButton";
 import { StepFooter } from "@/components/SetUp/footer-host";
 import type { SetUpFetchDriver } from "@/components/SetUp/useSetUpFetchDriver";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -12,8 +11,9 @@ import type { SetUpStepProps } from "./step-types";
  * (its fetch, its picker, its checklist sections, its refusals) shown inline;
  * the wizard footer draws the Back and Next. Next saves the pick, asks the wizard's
  * fetch driver again in the background (the Base's request is known only now) and goes
- * on. A Base that is already mapped shows that, with Re-map Base as the
- * production button.
+ * on. A Base that is already mapped opens the same form in re-map mode (each
+ * marketplace's current pick preselected, "Currently mapped" notice), so the admin
+ * sees what is mapped instead of a bare summary.
  */
 export default function BaseStep(props: SetUpStepProps & { driver: SetUpFetchDriver }) {
   const { facts, go } = props;
@@ -31,25 +31,9 @@ function BaseStepBody({
   driver,
   baseId,
 }: SetUpStepProps & { driver: SetUpFetchDriver; baseId: Id<"selectorOptions"> }) {
-  const [formOpen, setFormOpen] = useState(!facts.baseMapped);
-  const mode = facts.baseMapped ? "remap" : "initial";
-
-  if (!formOpen) {
-    return (
-      <div className="space-y-4">
-        <h2 tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus-outline">
-          Map Base
-        </h2>
-        <p className="text-sm text-ink-2">Base is mapped.</p>
-        <div>
-          <NeonButton variant="secondary" onClick={() => setFormOpen(true)}>
-            Re-map Base
-          </NeonButton>
-        </div>
-        <StepFooter nextLabel="Next" onNext={go.next} />
-      </div>
-    );
-  }
+  // Latched when the step opens: an initial map flips `baseMapped` mid-confirm,
+  // and the form key includes the mode.
+  const [mode] = useState<"remap" | "initial">(() => (facts.baseMapped ? "remap" : "initial"));
 
   return (
     <div className="flex h-full min-h-[30rem] flex-col">
