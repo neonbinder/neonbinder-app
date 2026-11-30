@@ -731,7 +731,7 @@ describe("PlayerTile", () => {
     });
 
     it("a pick is an answer: the walk is told, and focus is not sent back to the opener", async () => {
-      const onAnswered = vi.fn();
+      const onAnswered = vi.fn((_note?: string) => {});
       renderTile({ row: linkedRow(), items: [], ctx: linkedCtx(), onAnswered });
       const change = screen.getByRole("button", { name: "Edit Jackson Merrill" });
       change.focus();
@@ -745,7 +745,7 @@ describe("PlayerTile", () => {
     });
 
     it("Cancel gives focus back to the Edit that opened the search", async () => {
-      const onAnswered = vi.fn();
+      const onAnswered = vi.fn((_note?: string) => {});
       renderTile({ row: linkedRow(), items: [], ctx: linkedCtx(), onAnswered });
       const change = screen.getByRole("button", { name: "Edit Jackson Merrill" });
       change.focus();
@@ -775,7 +775,7 @@ describe("PlayerTile", () => {
 
   it("a name answered inline (Add as new player) tells the walk once the write lands", async () => {
       queryResults["players.nearMatches"] = [];
-      const onAnswered = vi.fn();
+      const onAnswered = vi.fn((_note?: string) => {});
       renderTile({ onAnswered });
       await act(async () => fireEvent.click(screen.getByRole("button", { name: "Add as new player" })));
       expect(onAnswered).toHaveBeenCalledTimes(1);
@@ -783,7 +783,7 @@ describe("PlayerTile", () => {
 
     it("'Not a player' tells the walk; a refused write does not", async () => {
       queryResults["players.nearMatches"] = [];
-      const onAnswered = vi.fn();
+      const onAnswered = vi.fn((_note?: string) => {});
       renderTile({ onAnswered });
       mutation("tidyNames.answerName").mockRejectedValueOnce(new Error("Server Error"));
       const no = screen.getByRole("button", { name: "Not a player (checklist, team card, stadium)" });
@@ -1746,5 +1746,169 @@ describe("PlayerTile: a held row is inert as a whole (NEO-680)", () => {
     expect(seen.length).toBeGreaterThan(0);
     expect(seen[0]).toContain("Checking for players by that name…");
     expect(seen[0]).not.toContain("is new to NeonBinder");
+  });
+});
+
+describe("PlayerTile: Edit names (NEO-706)", () => {
+  const editNames = () => mutation("tidyEditNames.editCardNames");
+  const openEdit = () => {
+    fireEvent.click(screen.getByRole("button", { name: "Edit names" }));
+    return screen.getByRole("textbox", { name: "Names on this card" }) as HTMLTextAreaElement;
+  };
+
+  it("shows the pencil on a card with names still waiting", () => {
+    renderTile();
+    expect(screen.getByRole("button", { name: "Edit names" })).toBeTruthy();
+  });
+
+  it("shows the pencil on a card whose names are all linked", () => {
+    const linked = printedName({ row: nameRow({ answer: { kind: "linkPlayer", playerId: "player-1" } }) });
+    renderTile({
+      row: card({ playerIds: ["player-1"] }),
+      ctx: context({ names: [linked] }),
+      items: [],
+    });
+    expect(screen.getByRole("button", { name: "Edit names" })).toBeTruthy();
+  });
+
+  it("shows the pencil on a card with no names", () => {
+    renderTile({ row: card(), ctx: context(), items: [] });
+    expect(screen.getByRole("button", { name: "Edit names" })).toBeTruthy();
+  });
+
+  it("shows the pencil while the card's context is still loading and it has no names", () => {
+    renderTile({ row: card(), ctx: undefined, items: [] });
+    expect(screen.getByRole("button", { name: "Edit names" })).toBeTruthy();
+  });
+
+  it("holds the card's text back while the field is open, and opens holding it", () => {
+    renderTile();
+    expect(screen.getAllByText("Jackson Merrill").length).toBeGreaterThan(0);
+    const field = openEdit();
+    expect(field.value).toBe("Jackson Merrill");
+  });
+
+  it("saves with the names taken back this sitting as skip, forgets the card's answers, then announces the links", async () => {
+    const onAnswered = vi.fn((_note?: string) => {});
+    editNames().mockResolvedValue({ linked: [{ printed: "Jackson Merrill", player: "Jackson Merrill Jr" }] });
+    memory.holdBackFromLink(CARD, "player", "Kendry Morales");
+    memory.rememberAnswer(CARD, "player", "Kendry Morales", { kind: "notEntity", printed: "Kendry Morales" });
+    renderTile({ onAnswered });
+    const field = openEdit();
+    fireEvent.change(field, { target: { value: "Jackson Merrill / Kendry Morales" } });
+    await act(async () => {
+      fireEvent.keyDown(field, { key: "Enter" });
+    });
+    expect(editNames()).toHaveBeenCalledExactlyOnceWith({
+      cardId: CARD,
+      text: "Jackson Merrill / Kendry Morales",
+      skip: ["Kendry Morales"],
+    });
+    expect(memory.answersOn(CARD, "player")).toEqual([]);
+    expect(onAnswered).toHaveBeenCalledTimes(1);
+    expect(onAnswered.mock.calls[0][0]).toBe("Saved the names. Linked Jackson Merrill to Jackson Merrill Jr.");
+  });
+
+  it("omits skip when nothing was taken back, and announces just the save when nothing linked", async () => {
+    const onAnswered = vi.fn((_note?: string) => {});
+    editNames().mockResolvedValue({ linked: [] });
+    renderTile({ onAnswered });
+    const field = openEdit();
+    fireEvent.change(field, { target: { value: "Someone Else" } });
+    await act(async () => {
+      fireEvent.keyDown(field, { key: "Enter" });
+    });
+    expect(editNames()).toHaveBeenCalledWith({ cardId: CARD, text: "Someone Else" });
+    expect(onAnswered.mock.calls[0][0]).toBe("Saved the names.");
+  });
+
+  it("shows a refusal, keeps the field and does not announce or forget answers", async () => {
+    const onAnswered = vi.fn((_note?: string) => {});
+    editNames().mockRejectedValue(new Error("That card is gone"));
+    memory.rememberAnswer(CARD, "player", "Kendry Morales", { kind: "notEntity", printed: "Kendry Morales" });
+    renderTile({ onAnswered });
+    const field = openEdit();
+    fireEvent.change(field, { target: { value: "New" } });
+    await act(async () => {
+      fireEvent.keyDown(field, { key: "Enter" });
+    });
+    expect(screen.getByRole("alert").textContent).toContain("That card is gone");
+    expect((screen.getByRole("textbox", { name: "Names on this card" }) as HTMLTextAreaElement).value).toBe("New");
+    expect(onAnswered).not.toHaveBeenCalled();
+    expect(memory.answersOn(CARD, "player")).toHaveLength(1);
+  });
+
+  it("keeps Enter and Escape inside the field from reaching the walk's Save & next / Save for later", async () => {
+    editNames().mockResolvedValue({ linked: [] });
+    const walkKey = vi.fn();
+    renderTile();
+    // Above React's root, as the walk's own key handler is.
+    document.body.addEventListener("keydown", walkKey);
+    const field = openEdit();
+    fireEvent.change(field, { target: { value: "New" } });
+    await act(async () => {
+      fireEvent.keyDown(field, { key: "Enter" });
+    });
+    expect(walkKey).not.toHaveBeenCalled();
+    const again = openEdit();
+    fireEvent.keyDown(again, { key: "Escape" });
+    document.body.removeEventListener("keydown", walkKey);
+    expect(walkKey).not.toHaveBeenCalled();
+  });
+
+  it("tells the walk to keep focus when the save came from a blur to another control", async () => {
+    const onAnswered = vi.fn((_note?: string, _options?: { keepFocus?: boolean }) => {});
+    editNames().mockResolvedValue({ linked: [] });
+    renderTile({ onAnswered });
+    const elsewhere = document.createElement("button");
+    document.body.appendChild(elsewhere);
+    const field = openEdit();
+    fireEvent.change(field, { target: { value: "Blur saved" } });
+    // Moving focus is the blur: the browser (here happy-dom) fires it once.
+    await act(async () => {
+      elsewhere.focus();
+    });
+    elsewhere.remove();
+    expect(editNames()).toHaveBeenCalledTimes(1);
+    expect(onAnswered).toHaveBeenCalledTimes(1);
+    expect(onAnswered.mock.calls[0][0]).toBe("Saved the names.");
+    expect(onAnswered.mock.calls[0][1]).toEqual({ keepFocus: true });
+  });
+
+  it("leaves focus placement to the walk when the save came from Enter", async () => {
+    const onAnswered = vi.fn((_note?: string, _options?: { keepFocus?: boolean }) => {});
+    editNames().mockResolvedValue({ linked: [] });
+    renderTile({ onAnswered });
+    const field = openEdit();
+    fireEvent.change(field, { target: { value: "Enter saved" } });
+    await act(async () => {
+      fireEvent.keyDown(field, { key: "Enter" });
+    });
+    expect(onAnswered).toHaveBeenCalledTimes(1);
+    expect(onAnswered.mock.calls[0][1]).toBeUndefined();
+  });
+
+  it("describes the disabled pencil with a screen-reader 'Looking at this card' while linking on open", () => {
+    vi.spyOn(memory, "isLinkingOnOpen").mockReturnValue(true);
+    renderTile();
+    const pencil = screen.getByRole("button", { name: "Edit names" });
+    const id = pencil.getAttribute("aria-describedby");
+    expect(id).toBeTruthy();
+    expect(document.getElementById(id as string)?.textContent).toBe("Looking at this card");
+  });
+
+  it("has no description on the pencil when the card is not being linked", () => {
+    renderTile();
+    expect(screen.getByRole("button", { name: "Edit names" }).getAttribute("aria-describedby")).toBeNull();
+    expect(screen.queryByText("Looking at this card")).toBeNull();
+  });
+
+  it("reads the pencil as disabled while the card's link-on-open call is in flight", () => {
+    vi.spyOn(memory, "isLinkingOnOpen").mockReturnValue(true);
+    renderTile();
+    const pencil = screen.getByRole("button", { name: "Edit names" });
+    fireEvent.click(pencil);
+    expect(pencil.getAttribute("aria-disabled")).toBe("true");
+    expect(screen.queryByRole("textbox", { name: "Names on this card" })).toBeNull();
   });
 });

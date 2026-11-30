@@ -1091,3 +1091,111 @@ describe("useLinkOnOpen (NEO-680)", () => {
     expect(onLinked).not.toHaveBeenCalled();
   });
 });
+
+describe("WalkMemory Edit names (NEO-706)", () => {
+  const facts = (over: Partial<LeafFacts["gateItems"][number]> = {}) =>
+    ({
+      gateItems: [{ kind: "player", name: "Jackson Merrill", sportId: "sport-home", ...over }],
+    }) as unknown as LeafFacts;
+  const empty = () => ({ gateItems: [] }) as unknown as LeafFacts;
+
+  describe("reopenNames", () => {
+    it("asks the facts again once the write has landed, holds lookups meanwhile, and returns the write's result", async () => {
+      const m = new WalkMemory();
+      const run = vi.fn<() => Promise<LeafFacts>>().mockResolvedValueOnce(empty());
+      m.loadFacts(run);
+      await flush();
+
+      const write = deferred<{ linked: string[] }>();
+      const second = deferred<LeafFacts>();
+      run.mockReturnValueOnce(second.promise);
+      let result: Promise<{ linked: string[] }> | undefined;
+      await act(async () => {
+        result = m.reopenNames("player", () => write.promise);
+      });
+      expect(m.factsLoading()).toBe(true);
+      expect(run).toHaveBeenCalledTimes(1);
+
+      await act(async () => write.resolve({ linked: ["x"] }));
+      expect(run).toHaveBeenCalledTimes(2);
+      expect(m.factsLoading()).toBe(true);
+      await act(async () => second.resolve(facts({ name: "Kendry Morales", sportId: "sport-football" as never })));
+      expect(await result).toEqual({ linked: ["x"] });
+      expect(m.factsLoading()).toBe(false);
+      expect(m.defaultSportFor("player", "Kendry Morales", "sport-set" as never)).toBe("sport-football");
+    });
+
+    it("re-asks even for a name the facts already hold", async () => {
+      const m = new WalkMemory();
+      const run = vi.fn<() => Promise<LeafFacts>>().mockResolvedValue(facts());
+      m.loadFacts(run);
+      await flush();
+      await m.reopenNames("player", async () => "ok");
+      expect(run).toHaveBeenCalledTimes(2);
+    });
+
+    it("passes the write's throw through untouched, asks nothing and releases the lookups", async () => {
+      const m = new WalkMemory();
+      const run = vi.fn<() => Promise<LeafFacts>>().mockResolvedValue(empty());
+      m.loadFacts(run);
+      await flush();
+      const boom = new Error("refused");
+      await expect(
+        m.reopenNames("player", async () => {
+          throw boom;
+        }),
+      ).rejects.toBe(boom);
+      expect(run).toHaveBeenCalledTimes(1);
+      expect(m.factsLoading()).toBe(false);
+    });
+
+    it("a facts call that fails is not a claim: the write's result still comes back and lookups are released", async () => {
+      const m = new WalkMemory();
+      const run = vi.fn<() => Promise<LeafFacts>>().mockResolvedValueOnce(empty());
+      m.loadFacts(run);
+      await flush();
+      run.mockRejectedValueOnce(new Error("down"));
+      expect(await m.reopenNames("player", async () => "ok")).toBe("ok");
+      expect(m.factsLoading()).toBe(false);
+      expect(m.defaultSportFor("player", "Kendry Morales", "sport-set" as never)).toBe("sport-set");
+    });
+
+    it("with no walk facts (a tile alone) it is just the write", async () => {
+      const m = new WalkMemory();
+      const write = vi.fn().mockResolvedValue("ok");
+      expect(await m.reopenNames("player", write)).toBe("ok");
+      expect(write).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  describe("forgetAnswersOn", () => {
+    it("removes every answer on that card and kind, and only those", () => {
+      const m = new WalkMemory();
+      m.rememberAnswer("c1", "player", "A One", { kind: "notEntity", printed: "A One" });
+      m.rememberAnswer("c1", "player", "B Two", { kind: "notEntity", printed: "B Two" });
+      m.rememberAnswer("c1", "team", "Padres", { kind: "linkTeam", printed: "Padres", teamId: "t1" as never });
+      m.rememberAnswer("c2", "player", "C Three", { kind: "notEntity", printed: "C Three" });
+      m.forgetAnswersOn("c1", "player");
+      expect(m.answersOn("c1", "player")).toEqual([]);
+      expect(m.answersOn("c1", "team")).toHaveLength(1);
+      expect(m.answersOn("c2", "player")).toHaveLength(1);
+    });
+
+    it("does not touch a card whose id merely starts with the same text", () => {
+      const m = new WalkMemory();
+      m.rememberAnswer("c1", "player", "A One", { kind: "notEntity", printed: "A One" });
+      m.rememberAnswer("c10", "player", "B Two", { kind: "notEntity", printed: "B Two" });
+      m.forgetAnswersOn("c1", "player");
+      expect(m.answersOn("c10", "player")).toHaveLength(1);
+    });
+
+    it("is a no-op that does not re-render when the card has no answers", () => {
+      const m = new WalkMemory();
+      const seen = vi.fn();
+      const unsub = m.subscribe(seen);
+      m.forgetAnswersOn("c1", "player");
+      expect(seen).not.toHaveBeenCalled();
+      unsub();
+    });
+  });
+});

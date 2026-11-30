@@ -141,6 +141,8 @@ describe("editCardNames", () => {
     const before = await card(t, id);
     await expect(edit(t, id, "  ​ ")).rejects.toThrow(EDIT_NAMES_EMPTY);
     await expect(edit(t, id, "x".repeat(121))).rejects.toThrow(CARD_NAME_TOO_LONG);
+    // Refused on the raw text, before cleansing (MAX_PLAYER_NAME_LENGTH * 4).
+    await expect(edit(t, id, "x".repeat(481))).rejects.toThrow(CARD_NAME_TOO_LONG);
     const many = Array.from({ length: 21 }, (_, i) => `N${String.fromCharCode(97 + i)}`).join(" / ");
     await expect(edit(t, id, many)).rejects.toThrow(EDIT_NAMES_TOO_MANY);
     expect(await card(t, id)).toEqual(before);
