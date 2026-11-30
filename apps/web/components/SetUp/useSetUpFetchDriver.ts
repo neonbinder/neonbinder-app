@@ -103,7 +103,8 @@ export function useSetUpFetchDriver({
 
   const checklistLines = (status?.lines ?? []).filter((line) => line.kind === "checklist");
   useEffect(() => {
-    if (listsState !== "done" || inFlight.current) return;
+    // Once the lists call has settled, `done` or `failed`: the lines it declared before a side did not answer are fetched now.
+    if (listsState === "running" || inFlight.current) return;
     const next = checklistLines.find((line) => line.status === "waiting" && !asked.current.has(line.cacheId));
     if (next) void runLine(next.cacheId);
     // `turn` re-runs this after each request ends.

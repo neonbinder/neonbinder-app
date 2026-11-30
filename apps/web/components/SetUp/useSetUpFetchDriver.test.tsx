@@ -70,6 +70,24 @@ describe("useSetUpFetchDriver", () => {
     expect(hoisted.fetchLine.mock.calls.map(([id]) => id)).toEqual(["a", "b"]);
   });
 
+  it("fetches the lines the lists declared even when a side's list did not answer", async () => {
+    hoisted.fetchOptions.mockImplementationOnce(() => Promise.reject(new Error("OPTIONS_DID_NOT_ANSWER")));
+    let finish: () => void = () => {};
+    hoisted.fetchLine.mockImplementationOnce(() => new Promise<void>((resolve) => (finish = resolve)));
+    const status = statusOf(line("a", "waiting"), line("b", "waiting"));
+    const { result } = renderHook(() => useSetUpFetchDriver({ setId, status, enabled: true }));
+    await waitFor(() => expect(result.current.listsState).toBe("failed"));
+    await waitFor(() => expect(hoisted.fetchLine).toHaveBeenCalledTimes(1));
+    expect(hoisted.fetchLine).toHaveBeenLastCalledWith("a");
+    // One at a time: "b" waits for "a", and the lists stay failed for the Fetch step's Try again.
+    await act(async () => {});
+    expect(hoisted.fetchLine).toHaveBeenCalledTimes(1);
+    await act(async () => finish());
+    await waitFor(() => expect(hoisted.fetchLine).toHaveBeenCalledTimes(2));
+    expect(hoisted.fetchLine.mock.calls.map(([id]) => id)).toEqual(["a", "b"]);
+    expect(result.current.listsState).toBe("failed");
+  });
+
   it("shows a request that threw as not answered, and does not ask it again by itself", async () => {
     hoisted.fetchLine.mockImplementation(() => Promise.reject(new Error("no answer")));
     const status = statusOf(line("a", "waiting"));
