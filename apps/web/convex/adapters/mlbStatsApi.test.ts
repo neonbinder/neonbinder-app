@@ -15,7 +15,9 @@ import {
   MAX_RESPONSE_BYTES,
   MAX_PEOPLE_CHANGES_PAGES,
   MAX_PEOPLE_IDS_PER_CALL,
+  MAX_CAREER_TEAM_IDS,
   PEOPLE_CHANGES_PAGE_SIZE,
+  getCareerTeams,
   getPeople,
   getPeopleChanges,
   getRoster,
@@ -284,6 +286,92 @@ describe("getPeople", () => {
     const f = fakeFetch((_c, n) => (n === 1 ? json(people) : json({}, 400)));
     const r = await getPeople(Array.from({ length: 600 }, (_, i) => 950000 + i), { fetch: f.impl, ...noWait });
     expect(r.ok).toBe(false);
+  });
+});
+
+describe("getCareerTeams", () => {
+  const entries = (...teamIds: unknown[]) => teamIds.map((id) => ({ team: { id } }));
+
+  test("parses each person's roster-entry team ids, asking for the hydrate and narrowing fields", async () => {
+    const f = fakeFetch(() =>
+      json({
+        people: [
+          { id: 900101, rosterEntries: entries(119, 147) },
+          { id: 900104, rosterEntries: [] },
+          { id: 900113 },
+        ],
+      }),
+    );
+    const r = await getCareerTeams([900101, 900104, 900113], { fetch: f.impl });
+    expect(r).toEqual({
+      ok: true,
+      data: [
+        { id: 900101, teamIds: [119, 147] },
+        { id: 900104, teamIds: [] },
+        { id: 900113, teamIds: [] },
+      ],
+    });
+    expect(f.calls).toHaveLength(1);
+    expect(f.calls[0].url).toContain("/people?");
+    expect(f.calls[0].url).toContain("personIds=900101,900104,900113");
+    expect(queryOf(f.calls[0].url).get("hydrate")).toBe("rosterEntries");
+    expect(queryOf(f.calls[0].url).get("fields")).toBe("people,id,rosterEntries,team");
+  });
+
+  test("splits ids into chunks of at most 500 and joins the answers; no ids is no call", async () => {
+    const ids = Array.from({ length: 1001 }, (_, i) => 940000 + i);
+    const f = fakeFetch((c) => {
+      const asked = (queryOf(c.url).get("personIds") ?? "").split(",").map(Number);
+      return json({ people: asked.map((id) => ({ id, rosterEntries: entries(119) })) });
+    });
+    const r = await getCareerTeams(ids, { fetch: f.impl });
+    expect(f.calls.map((c) => (queryOf(c.url).get("personIds") ?? "").split(",").length)).toEqual([500, 500, 1]);
+    expect(r.ok && r.data).toHaveLength(1001);
+    const none = fakeFetch(() => json({ people: [] }));
+    expect(await getCareerTeams([], { fetch: none.impl })).toEqual({ ok: true, data: [] });
+    expect(none.calls).toHaveLength(0);
+  });
+
+  test("dedupes, drops values that are not MLBAM ids, and caps at 128", async () => {
+    const many = Array.from({ length: 200 }, (_, i) => 1000 + i);
+    const f = fakeFetch(() =>
+      json({
+        people: [
+          { id: 1, rosterEntries: entries(119, 147, 119, 0, -3, 1.5, "121", null, 147, 121) },
+          { id: 2, rosterEntries: [...entries(...many), ...entries(...many)] },
+          { id: 3, rosterEntries: [{}, { team: null }, { team: {} }, "x", null, ...entries(110)] },
+        ],
+      }),
+    );
+    const r = await getCareerTeams([1, 2, 3], { fetch: f.impl });
+    expect(r.ok && r.data[0].teamIds).toEqual([119, 147, 121]);
+    expect(r.ok && r.data[1].teamIds).toHaveLength(MAX_CAREER_TEAM_IDS);
+    expect(r.ok && r.data[1].teamIds).toEqual(many.slice(0, MAX_CAREER_TEAM_IDS));
+    expect(r.ok && r.data[2].teamIds).toEqual([110]);
+  });
+
+  test("a person MLB leaves out is absent, not an empty row", async () => {
+    const f = fakeFetch(() => json({ people: [{ id: 900101, rosterEntries: entries(119) }] }));
+    const r = await getCareerTeams([900101, 1], { fetch: f.impl });
+    expect(r.ok && r.data.map((p) => p.id)).toEqual([900101]);
+  });
+
+  test("a malformed body is a failure result, not a throw", async () => {
+    for (const body of [[], "text", null]) {
+      const f = fakeFetch(() => json(body));
+      const r = await getCareerTeams([900101], { fetch: f.impl });
+      expect(r).toEqual({ ok: false, error: expect.stringContaining("not the expected shape") });
+    }
+  });
+
+  test("an HTTP error is a failure result, one failed chunk fails the whole read", async () => {
+    const bad = fakeFetch(() => json({}, 404));
+    const r = await getCareerTeams([900101], { fetch: bad.impl, ...noWait });
+    expect(r).toEqual({ ok: false, error: expect.stringContaining("HTTP 404") });
+    const f = fakeFetch((_c, n) => (n === 1 ? json({ people: [] }) : json({}, 400)));
+    const r2 = await getCareerTeams(Array.from({ length: 600 }, (_, i) => 950000 + i), { fetch: f.impl, ...noWait });
+    expect(r2.ok).toBe(false);
+    expect(f.calls).toHaveLength(2);
   });
 });
 

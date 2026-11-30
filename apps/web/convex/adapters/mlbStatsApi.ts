@@ -22,11 +22,13 @@
 
 import type {
   MlbApiTeam,
+  MlbCareerTeams,
   MlbPerson,
   MlbRosterEntry,
   MlbSeason,
   MlbTransaction,
 } from "../lib/mlbSync/apiTypes";
+import { isMlbamId } from "../lib/mlbamId";
 
 export const MLB_STATS_API_BASE = "https://statsapi.mlb.com/api/v1";
 
@@ -77,6 +79,9 @@ const ROSTER_FIELDS = "roster,person,id,fullName,birthDate,status,code";
 const TRANSACTION_FIELDS =
   "transactions,id,person,fromTeam,toTeam,date,typeCode,description";
 const PEOPLE_FIELDS = "people,id,fullName,birthDate";
+const CAREER_TEAMS_FIELDS = "people,id,rosterEntries,team";
+/** The most team ids kept for one person. A career is a few dozen clubs at most. */
+export const MAX_CAREER_TEAM_IDS = 128;
 
 type Params = Record<string, string | number | undefined>;
 
@@ -442,6 +447,51 @@ export async function getPeople(
     const rows = isRecord(res.data) ? asArray(res.data.people) ?? [] : undefined;
     if (!rows) return malformed("people");
     all.push(...parsePeople(rows));
+  }
+  return { ok: true, data: all };
+}
+
+function parseCareerTeams(rows: unknown[]): MlbCareerTeams[] {
+  const out: MlbCareerTeams[] = [];
+  for (const row of rows) {
+    if (!isRecord(row)) continue;
+    const id = asNumber(row.id);
+    if (id === undefined) continue;
+    const seen = new Set<number>();
+    for (const entry of asArray(row.rosterEntries) ?? []) {
+      if (seen.size >= MAX_CAREER_TEAM_IDS) break;
+      if (!isRecord(entry) || !isRecord(entry.team)) continue;
+      const teamId = entry.team.id;
+      if (isMlbamId(teamId)) seen.add(teamId);
+    }
+    out.push({ id, teamIds: [...seen] });
+  }
+  return out;
+}
+
+/**
+ * The clubs each of these people has a roster entry with
+ * (`hydrate=rosterEntries`), in chunks of at most `MAX_PEOPLE_IDS_PER_CALL`.
+ * Per person the ids are deduped, kept only when they are MLBAM ids, and capped
+ * at `MAX_CAREER_TEAM_IDS`. An id MLB does not know is absent from the answer.
+ */
+export async function getCareerTeams(
+  ids: readonly number[],
+  opts: MlbApiOptions = {},
+): Promise<MlbResult<MlbCareerTeams[]>> {
+  const all: MlbCareerTeams[] = [];
+  for (let i = 0; i < ids.length; i += MAX_PEOPLE_IDS_PER_CALL) {
+    const chunk = ids.slice(i, i + MAX_PEOPLE_IDS_PER_CALL);
+    const res = await getJson(
+      "/people",
+      { personIds: chunk.join(","), hydrate: "rosterEntries", fields: CAREER_TEAMS_FIELDS },
+      DEFAULT_TIMEOUT_MS,
+      opts,
+    );
+    if (!res.ok) return res;
+    const rows = isRecord(res.data) ? asArray(res.data.people) ?? [] : undefined;
+    if (!rows) return malformed("people");
+    all.push(...parseCareerTeams(rows));
   }
   return { ok: true, data: all };
 }
