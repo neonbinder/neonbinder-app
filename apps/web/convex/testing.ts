@@ -3598,7 +3598,7 @@ export const seedMyTestMlbSuggestion = mutation({
  * a player's name, a team's or parent's full name (a name the spec minted), a
  * league's name. All checks run before the first write, so a refusal leaves
  * nothing half-planted. A repeat replaces a birth date, birth year or fixture
- * MLB id, but never a real MLB id (below 900000) and never a parent-club or
+ * MLB id (a player's or a team's), but never a real MLB id (below 900000) and never a parent-club or
  * class list that already holds entries: a spec sets those once, on rows it
  * made itself.
  *
@@ -3621,14 +3621,19 @@ export const seedMyTestMlbFields = mutation({
     team: v.optional(
       v.object({
         name: v.string(),
-        parentClubs: v.array(
-          v.object({
-            /** The parent's full name. */
-            parentTeamName: v.string(),
-            fromYear: v.number(),
-            toYear: v.optional(v.number()),
-          }),
+        /** Only written when given (a spec may plant just the MLB id). */
+        parentClubs: v.optional(
+          v.array(
+            v.object({
+              /** The parent's full name. */
+              parentTeamName: v.string(),
+              fromYear: v.number(),
+              toYear: v.optional(v.number()),
+            }),
+          ),
         ),
+        /** 900000 or higher only, so it can never be a real MLB club's (NEO-701). */
+        mlbamId: v.optional(v.number()),
       }),
     ),
     league: v.optional(
@@ -3706,16 +3711,28 @@ export const seedMyTestMlbFields = mutation({
       }
     }
     let teamRow: Doc<"teams"> | null = null;
+    let teamMlbamId: Doc<"teams">["externalIds"] | undefined;
     const parentClubs: { parentTeamId: Id<"teams">; fromYear: number; toYear?: number }[] = [];
     if (team) {
-      if (team.parentClubs.length > MAX_PARENT_CLUBS) {
+      const entries = team.parentClubs ?? [];
+      if (entries.length > MAX_PARENT_CLUBS) {
         throw new Error(`The MLB fields fixture takes at most ${MAX_PARENT_CLUBS} parent clubs`);
       }
       teamRow = await teamNamed(team.name);
-      if ((teamRow.parentClubs?.length ?? 0) > 0) {
+      if (team.parentClubs !== undefined && (teamRow.parentClubs?.length ?? 0) > 0) {
         throw new Error("The MLB fields fixture never replaces a parent-club list that already has entries");
       }
-      for (const entry of team.parentClubs) {
+      if (team.mlbamId !== undefined) {
+        const heldTeamMlbamId = teamRow.externalIds?.mlbamId;
+        if (heldTeamMlbamId !== undefined && heldTeamMlbamId < 900000) {
+          throw new Error("The MLB fields fixture never replaces a real MLB id");
+        }
+        if (!Number.isSafeInteger(team.mlbamId) || team.mlbamId < 900000) {
+          throw new Error("The MLB fields fixture's MLB id must be 900000 or higher");
+        }
+        teamMlbamId = { ...teamRow.externalIds, mlbamId: team.mlbamId };
+      }
+      for (const entry of entries) {
         if (
           !Number.isSafeInteger(entry.fromYear) ||
           (entry.toYear !== undefined &&
@@ -3753,7 +3770,13 @@ export const seedMyTestMlbFields = mutation({
 
     const now = Date.now();
     if (playerPatch) await ctx.db.patch(playerPatch._id, { ...playerFields, lastUpdated: now });
-    if (teamRow) await ctx.db.patch(teamRow._id, { parentClubs, lastUpdated: now });
+    if (teamRow) {
+      await ctx.db.patch(teamRow._id, {
+        ...(team?.parentClubs !== undefined ? { parentClubs } : {}),
+        ...(teamMlbamId !== undefined ? { externalIds: teamMlbamId } : {}),
+        lastUpdated: now,
+      });
+    }
     if (leagueRow && league) {
       await ctx.db.patch(leagueRow._id, { minorLeagueClasses: league.minorLeagueClasses, lastUpdated: now });
     }

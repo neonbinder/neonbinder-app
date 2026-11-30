@@ -42,7 +42,16 @@ import {
   type MutationCtx,
   type QueryCtx,
 } from "./_generated/server";
-import { loadLeagues, loadRosterPlayers, loadTeams } from "./bulkLoad";
+import {
+  BULK_LOAD_PLAYER_OP_BUDGET,
+  loadLeagues,
+  loadRosterPlayers,
+  loadTeams,
+  readStintTeamFacts,
+  rowPlayerName,
+  type StintFactCaches,
+} from "./bulkLoad";
+import { isMlbWorldTeam } from "./lib/mlbSync/adoptTeams";
 import { findTeamsByExactName } from "./lib/teamRow";
 import { erasOverlap } from "../lib/teams/team-era";
 import { isBirthDate } from "./lib/birthDate";
@@ -81,7 +90,7 @@ import { MAX_PLAYER_NAME_LENGTH } from "../lib/players/name-limits";
 import { MIN_BIRTH_YEAR } from "../lib/players/career-years";
 import { sortTeamYears } from "../lib/players/team-tenure";
 import { teamFullName } from "../lib/teams/team-name";
-import { playerBelongsToSport } from "./players";
+import { playerBelongsToSport, sameNamePlayers } from "./players";
 import { baseballSportId, MLB_SYNC_SPORT } from "./lib/mlbSync/sportRow";
 
 /** How long a run holds the lease; each step renews it. */
@@ -358,6 +367,89 @@ export const rosterNewCandidates = internalQuery({
   },
 });
 
+/**
+ * NEO-701 — the people on a roster whose career MLB must be read before the
+ * roster loader can decide who they are. Read only, and a gate on a network
+ * call: a person is listed only when ALL of these hold,
+ *  - no NB player holds his MLB id (an id match never reads teams);
+ *  - no identity question about him is open (he is left alone);
+ *  - a candidate the loader could adopt (it answers to his name or an alias, holds no
+ *    other MLB id, and its birth year does not contradict his) has a stint on a
+ *    team in MLB's world. With none, every candidate fits whatever his career
+ *    is, so the read would change nothing.
+ *
+ * The gate reads a few documents per person, so it keeps its own op count and,
+ * once it reaches the loader's budget (`BULK_LOAD_PLAYER_OP_BUDGET`, checked
+ * between rows), stops reading and lists every remaining row's person: the
+ * answer stays a superset of who needs a read.
+ */
+export const careerReadsNeeded = internalQuery({
+  args: {
+    rows: v.array(
+      v.object({
+        personId: v.number(),
+        fullName: v.string(),
+        birthDate: v.optional(v.string()),
+      }),
+    ),
+  },
+  returns: v.array(v.number()),
+  handler: async (ctx, args) => {
+    const sportId = await baseballSportId(ctx);
+    const askedOpen = await openIdentityIds(
+      ctx,
+      args.rows.map((r) => r.personId),
+    );
+    const caches: StintFactCaches = { teams: new Map(), leagueLevels: new Map() };
+    const out: number[] = [];
+    // The open-question lookup cost one read per row; the loop adds the rest.
+    let ops = args.rows.length;
+    for (let rowIndex = 0; rowIndex < args.rows.length; rowIndex++) {
+      if (rowIndex > 0 && ops >= BULK_LOAD_PLAYER_OP_BUDGET) {
+        // Out of budget: whoever is left might need a read, so all of them do.
+        for (const rest of args.rows.slice(rowIndex)) out.push(rest.personId);
+        break;
+      }
+      const row = args.rows[rowIndex];
+      if (askedOpen.has(row.personId)) continue;
+      ops += 1;
+      const holder = await ctx.db
+        .query("players")
+        .withIndex("by_mlbam_id", (q) =>
+          q.eq("externalIds.mlbamId", row.personId),
+        )
+        .take(1);
+      if (holder.length > 0) continue;
+      let nameNormalized: string;
+      try {
+        nameNormalized = rowPlayerName(row.fullName, String(row.personId)).nameNormalized;
+      } catch {
+        // The loader would refuse this name; there is nothing to read for it.
+        continue;
+      }
+      const year = datableBirthYear(row.birthDate);
+      const candidates = await sameNamePlayers(ctx, nameNormalized, sportId);
+      ops += 3 + candidates.length;
+      let needed = false;
+      for (const c of candidates) {
+        const other = c.externalIds?.mlbamId;
+        if (other !== undefined && other !== row.personId) continue;
+        if (c.birthYear !== undefined && year !== undefined && c.birthYear !== year)
+          continue;
+        const facts = await readStintTeamFacts(ctx, c, sportId, caches, () => {
+          ops += 1;
+        });
+        if (facts.some((f) => isMlbWorldTeam(f))) {
+          needed = true;
+          break;
+        }
+      }
+      if (needed) out.push(row.personId);
+    }
+    return out;
+  },
+});
+
 // ---------------------------------------------------------------------------
 // Leagues
 // ---------------------------------------------------------------------------
@@ -568,6 +660,8 @@ const rosterRowValidator = v.object({
   personId: v.number(),
   fullName: v.string(),
   birthDate: v.optional(v.string()),
+  /** NEO-701 — the MLB clubs this person is known by: his career and the roster read. */
+  mlbTeamIds: v.optional(v.array(v.number())),
   /** The action's verdict for D3': skip a NEW stint for this person. */
   rehab: v.boolean(),
 });
@@ -580,6 +674,13 @@ const releaseValidator = v.object({
 /** True when the roster loader would refuse to bound this name (the action drops such a row). */
 export const rosterNameIsUsable = (name: string): boolean =>
   name.trim().length > 0 && name.length <= MAX_PLAYER_NAME_LENGTH;
+
+/** The birth year a roster row's date gives the loader: a well-formed date in a believable year. */
+function datableBirthYear(birthDate: string | undefined): number | undefined {
+  if (birthDate === undefined || !isBirthDate(birthDate)) return undefined;
+  const year = Number(birthDate.slice(0, 4));
+  return year >= MIN_BIRTH_YEAR ? year : undefined;
+}
 
 /**
  * What the live rows say about each held group's incoming MLB id, for
@@ -697,6 +798,7 @@ export const applyRoster = internalMutation({
           birthYear?: number;
           birthDate?: string;
           mlbamId: number;
+          mlbTeamIds?: number[];
           stints: Array<{
             teamId: Id<"teams">;
             fromYear: number;
@@ -772,11 +874,8 @@ export const applyRoster = internalMutation({
           bump(counts, "rehabSkipped");
         }
         const rehabNoHolder = holder === null && row.rehab;
-        const year =
-          row.birthDate !== undefined && isBirthDate(row.birthDate)
-            ? Number(row.birthDate.slice(0, 4))
-            : undefined;
-        const datable = year !== undefined && year >= MIN_BIRTH_YEAR;
+        const year = datableBirthYear(row.birthDate);
+        const datable = year !== undefined;
         plans.push({
           index,
           row,
@@ -789,6 +888,7 @@ export const applyRoster = internalMutation({
             name: row.fullName,
             ...(datable ? { birthYear: year, birthDate: row.birthDate } : {}),
             mlbamId: row.personId,
+            ...(row.mlbTeamIds !== undefined ? { mlbTeamIds: row.mlbTeamIds } : {}),
             stints,
           },
         });

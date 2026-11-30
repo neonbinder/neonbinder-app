@@ -25,6 +25,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import {
+  capIdentityCandidates,
   isStorableSuggestion,
   PLAYER_SUGGESTION_KINDS,
   suggestionStillHolds,
@@ -36,6 +37,7 @@ import { assertBirthDate, isBirthDate } from "./lib/birthDate";
 import { isMlbamId } from "./lib/mlbamId";
 import { planBirthDate } from "./lib/mlbSync/people";
 import { classifyStint } from "./lib/mlbSync/stints";
+import { isLinkSeasonStint, planUndoLink } from "./lib/mlbSync/undoLink";
 import { baseballSportId, findBaseballSportId } from "./lib/mlbSync/sportRow";
 import { MIN_BIRTH_YEAR } from "../lib/players/career-years";
 import { MAX_PARENT_CLUBS } from "./lib/parentClubs";
@@ -50,6 +52,7 @@ import {
   normalizePlayerAliasList,
   normalizePlayerName,
   playerBelongsToSport,
+  sameNamePlayers,
   syncPlayerAliases,
   syncPlayerSports,
 } from "./players";
@@ -80,12 +83,21 @@ type Screen = "teams" | "players";
  * Past it the answer is a floor, shown as "N+".
  */
 const PENDING_CAP = 100;
+/**
+ * NEO-695 — the badge read's own bounds. `pendingTargets` counts DISTINCT
+ * targets, so it stops at `PENDING_CAP` live targets and examines at most
+ * `TARGET_ROW_SCAN` rows in all (a target with several rows costs a row each
+ * and one target read). Reaching either bound with more to see is a floor.
+ */
+const TARGET_ROW_SCAN = 250;
 /** The most rows the "Needs review" list carries (each reads its target). */
 const LIST_CAP = 200;
 /** Rows one sweep page re-verifies (a target read, and for identity an index read, each). */
 const SWEEP_PAGE_SIZE = 100;
 /** The most identity rows one target is read with. */
 const IDENTITY_ROWS_PER_TARGET = 50;
+/** NEO-697: the most stints one candidate shows in a "Who is this?" question. */
+const CANDIDATE_STINTS_MAX = 20;
 
 const screenValidator = v.union(v.literal("teams"), v.literal("players"));
 
@@ -119,6 +131,14 @@ const teamLabelValidator = v.object({
   colors: v.optional(colorsValidator),
 });
 
+/** NEO-697: one stint of a candidate, its team as a label. */
+const stintViewValidator = v.object({
+  team: teamLabelValidator,
+  fromYear: v.optional(v.number()),
+  toYear: v.optional(v.number()),
+  role: v.optional(v.literal("manager")),
+});
+
 /** One suggestion as a screen reads it. No MLB id, no external ids. */
 const suggestionViewValidator = v.object({
   _id: v.id("mlbSyncSuggestions"),
@@ -143,11 +163,31 @@ const suggestionViewValidator = v.object({
         _id: v.id("players"),
         name: v.string(),
         birthYear: v.optional(v.number()),
+        /** NEO-697: the candidate's birth date, when it has one. */
+        birthDate: v.optional(v.string()),
+        /** NEO-697 (`forTarget` only): the candidate's career, in career order, at most 20. */
+        stints: v.optional(v.array(stintViewValidator)),
+        /** NEO-697: how many more stints the candidate has past `stints`. */
+        moreStints: v.optional(v.number()),
       }),
     ),
   ),
   /** `playerIdentity`: the team the roster entry is on (the stint approving adds). */
   rosterTeam: v.optional(teamLabelValidator),
+  /** NEO-697 (`forTarget` only, `playerIdentity`): the target's own career, at most 20 stints. */
+  targetStints: v.optional(v.array(stintViewValidator)),
+  /** NEO-697: how many more stints the target has past `targetStints`. */
+  targetMoreStints: v.optional(v.number()),
+  /**
+   * NEO-700: what the Needs review search and filters read, so the screens
+   * filter the review list without a read per row. The target's normalized
+   * name (every kind), a player's sport ids (home sport first, then the
+   * additional sports), a team's league and its aliases.
+   */
+  targetNameNormalized: v.string(),
+  targetSportIds: v.optional(v.array(v.id("selectorOptions"))),
+  targetLeagueId: v.optional(v.id("leagues")),
+  targetAliases: v.optional(v.array(v.string())),
 });
 
 type SuggestionView = typeof suggestionViewValidator.type;
@@ -240,6 +280,48 @@ async function livePending(
   return { rows: rows.slice(0, cap), capped };
 }
 
+/**
+ * NEO-695 — the distinct targets with a row that still holds, for the badge
+ * read. Walks each kind's rows in turn under one shared row budget
+ * (`TARGET_ROW_SCAN`): a row whose target is already counted costs no target
+ * read, any other reads its target once (a target is cached, dead or alive) and
+ * counts when the row still holds. Stops at `PENDING_CAP` live targets. `capped`
+ * means the count is a floor: that many targets, or rows left unexamined.
+ */
+async function pendingTargetIds(
+  ctx: QueryCtx,
+  screen: Screen,
+): Promise<{ targetIds: Array<Id<"teams"> | Id<"players">>; capped: boolean }> {
+  const live: Array<Id<"teams"> | Id<"players">> = [];
+  const counted = new Set<string>();
+  const targets = new Map<string, Doc<"teams"> | Doc<"players"> | null>();
+  let budget = TARGET_ROW_SCAN;
+  let capped = false;
+  for (const kind of kindsOf(screen)) {
+    const found = await ctx.db
+      .query("mlbSyncSuggestions")
+      .withIndex("by_kind", (q) => q.eq("kind", kind))
+      .take(budget + 1);
+    if (found.length > budget) capped = true;
+    const examined = found.slice(0, budget);
+    budget -= examined.length;
+    for (const row of examined) {
+      if (counted.has(row.targetId)) continue;
+      let target = targets.get(row.targetId);
+      if (target === undefined) {
+        target = await readTarget(ctx, row);
+        targets.set(row.targetId, target);
+      }
+      if (target !== null && (await holdsLive(ctx, row, target))) {
+        counted.add(row.targetId);
+        live.push(row.targetId);
+        if (live.length >= PENDING_CAP) return { targetIds: live, capped: true };
+      }
+    }
+  }
+  return { targetIds: live, capped };
+}
+
 // ---------------------------------------------------------------------------
 // Projection
 // ---------------------------------------------------------------------------
@@ -274,20 +356,61 @@ async function teamLabel(
   return label;
 }
 
-/** One row as a screen reads it, field by field. Never the MLB id. */
+/**
+ * A candidate's career as a screen reads it (NEO-697): career order, at most
+ * `CANDIDATE_STINTS_MAX`, each team a label, and how many stints are left out.
+ * A stint whose team is gone is not shown.
+ */
+async function candidateStints(
+  ctx: QueryCtx,
+  player: Doc<"players">,
+  cache: TeamLabelCache,
+): Promise<{ stints: Array<typeof stintViewValidator.type>; moreStints?: number }> {
+  const career = sortTeamYears(player.teamYears ?? []);
+  const stints: Array<typeof stintViewValidator.type> = [];
+  for (const stint of career.slice(0, CANDIDATE_STINTS_MAX)) {
+    const team = await teamLabel(ctx, stint.teamId, cache);
+    if (!team) continue;
+    stints.push({
+      team,
+      ...(stint.fromYear !== undefined ? { fromYear: stint.fromYear } : {}),
+      ...(stint.toYear !== undefined ? { toYear: stint.toYear } : {}),
+      ...(stint.role !== undefined ? { role: stint.role } : {}),
+    });
+  }
+  const more = career.length - CANDIDATE_STINTS_MAX;
+  return { stints, ...(more > 0 ? { moreStints: more } : {}) };
+}
+
+/**
+ * One row as a screen reads it, field by field. Never the MLB id.
+ * `candidateStints` (NEO-697): a `playerIdentity` view also carries the
+ * target's and every candidate's career. Only `forTarget` asks for it.
+ */
 async function project(
   ctx: QueryCtx,
   row: SuggestionRow,
   target: Doc<"teams"> | Doc<"players">,
   cache: TeamLabelCache,
+  opts: { candidateStints: boolean },
 ): Promise<SuggestionView> {
   const base = {
     _id: row._id,
     kind: row.kind,
     targetId: row.targetId,
     targetName: target.name,
+    targetNameNormalized: target.nameNormalized,
     season: row.season,
   };
+  const teamFilterFields = (team: Doc<"teams">) => ({
+    ...(team.leagueId !== undefined ? { targetLeagueId: team.leagueId } : {}),
+    ...(team.aliases !== undefined ? { targetAliases: team.aliases } : {}),
+  });
+  // The additional sports come from `playerSports` through its one reader
+  // (`players.sportsIndexPin.test.ts` keeps the derived copy's readers few).
+  const playerFilterFields = async (player: Doc<"players">) => ({
+    targetSportIds: [player.sportId, ...(await additionalSportIds(ctx, player._id))],
+  });
   switch (row.kind) {
     case "teamName": {
       const team = target as Doc<"teams">;
@@ -295,6 +418,7 @@ async function project(
         ...base,
         ...(team.location !== undefined ? { targetLocation: team.location } : {}),
         ...(team.colors !== undefined ? { targetColors: team.colors } : {}),
+        ...teamFilterFields(team),
         ...(row.mlbLocation !== undefined ? { mlbLocation: row.mlbLocation } : {}),
         mlbName: row.mlbName,
       };
@@ -309,14 +433,20 @@ async function project(
         ...base,
         ...(team.location !== undefined ? { targetLocation: team.location } : {}),
         ...(team.colors !== undefined ? { targetColors: team.colors } : {}),
+        ...teamFilterFields(team),
         ...(parent ? { mlbParentTeam: parent } : {}),
       };
     }
     case "playerName":
-      return { ...base, mlbName: row.mlbName };
+      return {
+        ...base,
+        ...(await playerFilterFields(target as Doc<"players">)),
+        mlbName: row.mlbName,
+      };
     case "playerBirthDate":
       return {
         ...base,
+        ...(await playerFilterFields(target as Doc<"players">)),
         ...(row.mlbBirthDate !== undefined ? { mlbBirthDate: row.mlbBirthDate } : {}),
       };
     case "playerIdentity": {
@@ -324,21 +454,31 @@ async function project(
       for (const id of row.otherPlayerIds) {
         const other = await ctx.db.get(id);
         if (!other) continue;
+        const career = opts.candidateStints ? await candidateStints(ctx, other, cache) : null;
         others.push({
           _id: other._id,
           name: other.name,
           ...(other.birthYear !== undefined ? { birthYear: other.birthYear } : {}),
+          ...(other.birthDate !== undefined ? { birthDate: other.birthDate } : {}),
+          ...(career ? { stints: career.stints } : {}),
+          ...(career?.moreStints !== undefined ? { moreStints: career.moreStints } : {}),
         });
       }
       const rosterTeam =
         row.rosterTeamId !== undefined ? await teamLabel(ctx, row.rosterTeamId, cache) : null;
+      const own = opts.candidateStints
+        ? await candidateStints(ctx, target as Doc<"players">, cache)
+        : null;
       return {
         ...base,
+        ...(await playerFilterFields(target as Doc<"players">)),
         mlbName: row.mlbName,
         ...(row.mlbBirthDate !== undefined ? { mlbBirthDate: row.mlbBirthDate } : {}),
         reason: row.reason,
         otherPlayers: others,
         ...(rosterTeam ? { rosterTeam } : {}),
+        ...(own ? { targetStints: own.stints } : {}),
+        ...(own?.moreStints !== undefined ? { targetMoreStints: own.moreStints } : {}),
       };
     }
   }
@@ -569,8 +709,7 @@ export const pendingTargets = query({
   }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const { rows, capped } = await livePending(ctx, args.screen, PENDING_CAP, "total");
-    return { targetIds: [...new Set(rows.map(({ row }) => row.targetId))], capped };
+    return await pendingTargetIds(ctx, args.screen);
   },
 });
 
@@ -583,7 +722,9 @@ export const listPending = query({
     const { rows, capped } = await livePending(ctx, args.screen, LIST_CAP);
     const cache: TeamLabelCache = new Map();
     const out: SuggestionView[] = [];
-    for (const { row, target } of rows) out.push(await project(ctx, row, target, cache));
+    for (const { row, target } of rows) {
+      out.push(await project(ctx, row, target, cache, { candidateStints: false }));
+    }
     return { rows: out, capped };
   },
 });
@@ -606,7 +747,7 @@ export const forTarget = query({
       for (const row of rows) {
         const target = await readTarget(ctx, row);
         if (target !== null && (await holdsLive(ctx, row, target))) {
-          out.push(await project(ctx, row, target, cache));
+          out.push(await project(ctx, row, target, cache, { candidateStints: true }));
         }
       }
     }
@@ -1096,3 +1237,194 @@ async function approvePlayerIdentity(
   await deleteIdentityRows(ctx, row, [chosen._id]);
   return chosen._id;
 }
+
+// ---------------------------------------------------------------------------
+// Undo link (NEO-699)
+// ---------------------------------------------------------------------------
+
+/**
+ * Of a player's one-season stints in `season`, the teams that carry an MLB club
+ * id (the planner's `mlbTeamIds`). A player holds at most `MAX_PLAYER_TEAM_YEARS`
+ * stints, so this reads at most that many teams.
+ */
+async function mlbTeamIdsOf(
+  ctx: QueryCtx | MutationCtx,
+  player: Doc<"players">,
+  season: number,
+): Promise<Set<Id<"teams">>> {
+  const candidates = new Set<Id<"teams">>();
+  for (const stint of player.teamYears ?? []) {
+    if (isLinkSeasonStint(stint, season)) candidates.add(stint.teamId);
+  }
+  const mlbTeamIds = new Set<Id<"teams">>();
+  for (const teamId of candidates) {
+    const team = await ctx.db.get(teamId);
+    if (team?.externalIds?.mlbamId !== undefined) mlbTeamIds.add(teamId);
+  }
+  return mlbTeamIds;
+}
+
+/**
+ * What undoing the link takes from this player, for the confirm dialog; `null`
+ * when he holds no MLB id (nothing to undo). Nothing here carries the MLB id.
+ */
+export const undoMlbLinkPreview = query({
+  args: { playerId: v.id("players") },
+  returns: v.union(
+    v.null(),
+    v.object({
+      birthDate: v.optional(v.string()),
+      birthYear: v.optional(v.number()),
+      stints: v.array(
+        v.object({
+          team: teamLabelValidator,
+          fromYear: v.number(),
+          toYear: v.number(),
+        }),
+      ),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const player = await ctx.db.get(args.playerId);
+    if (!player || player.externalIds?.mlbamId === undefined) return null;
+    const season = new Date().getUTCFullYear();
+    const plan = planUndoLink({
+      player,
+      season,
+      mlbTeamIds: await mlbTeamIdsOf(ctx, player, season),
+    });
+    const cache: TeamLabelCache = new Map();
+    const stints: Array<{
+      team: typeof teamLabelValidator.type;
+      fromYear: number;
+      toYear: number;
+    }> = [];
+    for (const stint of plan.removedStints) {
+      const team = await teamLabel(ctx, stint.teamId, cache);
+      if (team && stint.fromYear !== undefined && stint.toYear !== undefined) {
+        stints.push({ team, fromYear: stint.fromYear, toYear: stint.toYear });
+      }
+    }
+    return {
+      ...(plan.clearBirthDate && player.birthDate !== undefined
+        ? { birthDate: player.birthDate }
+        : {}),
+      ...(plan.clearBirthYear && player.birthYear !== undefined
+        ? { birthYear: player.birthYear }
+        : {}),
+      stints,
+    };
+  },
+});
+
+/**
+ * Take back what an MLB link added, and ask "Who is this?" again at once.
+ * Nothing is stored about the link, so this is the rule in `planUndoLink` (the
+ * same one the preview shows), in one transaction:
+ *  - the MLB id goes (the Wikidata id stays), then the birth date, the birth
+ *    year when it is the date's, and the link season's one-season stints on
+ *    MLB clubs; aliases are left as they are;
+ *  - the player's `playerName` questions and the `playerBirthDate` questions
+ *    that carry an MLB date go, and the birth-year question is re-read;
+ *  - a `playerIdentity` `nameTie` question is raised for the person who was
+ *    linked, on this player, with the other same-name players of his sport as
+ *    choices. An open question marks him asked, so the nightly leaves him alone
+ *    until an operator answers it.
+ * `asked` says whether that question now stands (false when it could not be
+ * stored, or another player still holds the id).
+ */
+export const undoMlbLink = mutation({
+  args: {
+    playerId: v.id("players"),
+    /**
+     * What the preview the operator confirmed showed: the birth date that goes
+     * (absent when none does) and which stints go. A player who changed since
+     * is refused with no write.
+     */
+    expect: v.object({
+      birthDate: v.optional(v.string()),
+      stints: v.array(
+        v.object({ teamId: v.id("teams"), fromYear: v.number(), toYear: v.number() }),
+      ),
+    }),
+  },
+  returns: v.object({
+    status: v.union(v.literal("undone"), v.literal("notLinked")),
+    asked: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const player = await ctx.db.get(args.playerId);
+    const mlbamId = player?.externalIds?.mlbamId;
+    if (!player || mlbamId === undefined) return { status: "notLinked" as const, asked: false };
+
+    const season = new Date().getUTCFullYear();
+    const plan = planUndoLink({
+      player,
+      season,
+      mlbTeamIds: await mlbTeamIdsOf(ctx, player, season),
+    });
+
+    const plannedBirthDate = plan.clearBirthDate ? player.birthDate : undefined;
+    // The stints compare as a set: the same team and years, in any order.
+    const stintKey = (stint: { teamId: Id<"teams">; fromYear?: number; toYear?: number }) =>
+      `${stint.teamId}:${stint.fromYear}:${stint.toYear}`;
+    const plannedStints = plan.removedStints.map(stintKey).sort();
+    const expectedStints = args.expect.stints.map(stintKey).sort();
+    if (
+      plannedBirthDate !== args.expect.birthDate ||
+      plannedStints.length !== expectedStints.length ||
+      plannedStints.some((key, index) => key !== expectedStints[index])
+    ) {
+      throw new ConvexError("The player changed since you opened this. Close and try again.");
+    }
+
+    const removed = new Set(plan.removeStintIndexes);
+    const kept = (player.teamYears ?? []).filter((_, index) => !removed.has(index));
+    const { mlbamId: _drop, ...restIds } = player.externalIds ?? {};
+    await ctx.db.patch(player._id, {
+      externalIds: Object.keys(restIds).length > 0 ? restIds : undefined,
+      ...(plan.clearBirthDate ? { birthDate: undefined } : {}),
+      ...(plan.clearBirthYear ? { birthYear: undefined } : {}),
+      ...(removed.size > 0 ? { teamYears: kept.length > 0 ? kept : undefined } : {}),
+      lastUpdated: Date.now(),
+    });
+
+    // The questions the link's data answered: MLB's name, MLB's birth date.
+    for (const kind of ["playerName", "playerBirthDate"] as const) {
+      const rows = await ctx.db
+        .query("mlbSyncSuggestions")
+        .withIndex("by_target_and_kind", (q) => q.eq("targetId", player._id).eq("kind", kind))
+        .take(IDENTITY_ROWS_PER_TARGET);
+      for (const row of rows) {
+        if (row.kind === "playerBirthDate" && row.mlbBirthDate === undefined) continue;
+        await ctx.db.delete(row._id);
+      }
+    }
+    await raiseBirthYearEdit(ctx, player._id);
+
+    // The candidates come from the baseball sport, as the nightly's do.
+    const candidateSportId = (await findBaseballSportId(ctx)) ?? player.sportId;
+    const others = (await sameNamePlayers(ctx, player.nameNormalized, candidateSportId))
+      .filter((p) => p._id !== player._id)
+      .map((p) => p._id);
+    const clearedDate =
+      plan.clearBirthDate && player.birthDate !== undefined && isBirthDate(player.birthDate)
+        ? player.birthDate
+        : undefined;
+    const outcome = await upsertSuggestion(ctx, {
+      kind: "playerIdentity",
+      targetId: player._id,
+      season,
+      reason: "nameTie",
+      mlbamId,
+      mlbName: player.name,
+      ...(clearedDate !== undefined ? { mlbBirthDate: clearedDate } : {}),
+      otherPlayerIds: capIdentityCandidates(others),
+      ...(plan.removedStints.length === 1 ? { rosterTeamId: plan.removedStints[0].teamId } : {}),
+    });
+    const asked = outcome !== "invalid" && (await mlbamHolders(ctx, mlbamId)).length === 0;
+    return { status: "undone" as const, asked };
+  },
+});

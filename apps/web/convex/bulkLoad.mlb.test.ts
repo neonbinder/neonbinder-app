@@ -196,6 +196,7 @@ type PlayerIn = {
   birthYear?: number;
   birthDate?: string;
   mlbamId?: number;
+  mlbTeamIds?: number[];
   decision?: { adopt: Id<"players"> } | { create: true };
 };
 const players = (t: T, loadStartedAt: number, rows: PlayerIn[]) =>
@@ -1396,5 +1397,269 @@ describe("stintAlreadyPresent keys on the role", () => {
       }),
     ).toBe(true);
     expect(stintAlreadyPresent([{ teamId, fromYear: 2000 }], { teamId, fromYear: 2001 })).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-701 — the team test on a link by name
+// ---------------------------------------------------------------------------
+
+describe("the team test on a link by name (NEO-701)", () => {
+  const YEAR = 1990;
+
+  async function world() {
+    const t = convexTest(schema, modules);
+    armed();
+    const sportId = await seedSport(t);
+    const major = await seedLeague(t, sportId, "Major League Baseball", { level: "major" });
+    const minor = await seedLeague(t, sportId, "International League", { level: "minor" });
+    const college = await seedLeague(t, sportId, "Big Ten", { level: "college" });
+    const indie = await seedLeague(t, sportId, "Atlantic League", { level: "independent" });
+    const club = (name: string, extra: Parameters<typeof seedTeam>[2] = { name }) =>
+      seedTeam(t, sportId, { ...extra, name });
+    return { t, sportId, major, minor, college, indie, club };
+  }
+
+  /** An NB player with stints at these teams (years are arbitrary: they are never read). */
+  async function stinted(
+    t: T,
+    sportId: Id<"selectorOptions">,
+    name: string,
+    extra: { birthYear?: number; mlbamId?: number; teams?: Id<"teams">[] } = {},
+  ) {
+    return t.run(async (ctx) =>
+      ctx.db.insert("players", {
+        name,
+        nameNormalized: normalizePlayerName(name),
+        sportId,
+        ...(extra.birthYear !== undefined ? { birthYear: extra.birthYear } : {}),
+        ...(extra.mlbamId !== undefined ? { externalIds: { mlbamId: extra.mlbamId } } : {}),
+        ...(extra.teams
+          ? { teamYears: extra.teams.map((teamId) => ({ teamId, fromYear: 1999, toYear: 2000 })) }
+          : {}),
+        lastUpdated: 1_700_000_000_000,
+      }),
+    );
+  }
+
+  test("Luis Garcia: one same-year candidate with a stint on a club MLB never had for this person is ambiguous, nothing written", async () => {
+    const { t, sportId, major, club } = await world();
+    const rockies = await club("Rockies", { name: "Rockies", leagueId: major, mlbamId: 111 });
+    const other = await stinted(t, sportId, "Luis Garcia", { birthYear: YEAR, teams: [rockies] });
+    const out = await players(t, await epoch(), [
+      { key: "a", name: "Luis Garcia", birthYear: YEAR, mlbamId: 472610, mlbTeamIds: [222] },
+    ]);
+    expect(out.results[0]).toMatchObject({ playerId: null, status: "ambiguous" });
+    expect(out.results[0].candidates?.map((c) => c.id)).toEqual([other]);
+    expect(out.summary).toMatchObject({ adopted: 0, created: 0, ambiguous: 1 });
+    expect(await allPlayers(t)).toHaveLength(1);
+    expect((await player(t, other))?.externalIds).toBeUndefined();
+  });
+
+  test("the same row with a matching career is adopted and linked", async () => {
+    const { t, sportId, major, club } = await world();
+    const rockies = await club("Rockies", { name: "Rockies", leagueId: major, mlbamId: 111 });
+    const id = await stinted(t, sportId, "Luis Garcia", { birthYear: YEAR, teams: [rockies] });
+    const out = await players(t, await epoch(), [
+      { key: "a", name: "Luis Garcia", birthYear: YEAR, mlbamId: 472610, mlbTeamIds: [111, 222] },
+    ]);
+    expect(out.results[0]).toMatchObject({ playerId: id, status: "adopted", matchedBy: "name" });
+    expect((await player(t, id))?.externalIds?.mlbamId).toBe(472610);
+  });
+
+  test("an undated lone candidate whose teams fit still links via held; a misfit is ambiguous", async () => {
+    const { t, sportId, major, club } = await world();
+    const rockies = await club("Rockies", { name: "Rockies", leagueId: major, mlbamId: 111 });
+    const fits = await stinted(t, sportId, "Ada Fits", { teams: [rockies] });
+    const misfit = await stinted(t, sportId, "Bo Misfit", { teams: [rockies] });
+    const out = await previewPlayers(t, await epoch(), [
+      { key: "a", name: "Ada Fits", birthYear: YEAR, mlbamId: 1, mlbTeamIds: [111] },
+      { key: "b", name: "Bo Misfit", birthYear: YEAR, mlbamId: 2, mlbTeamIds: [222] },
+    ]);
+    expect(out.results[0]).toMatchObject({
+      status: "held",
+      birthYearCheck: "candidate-undated",
+      candidates: [{ id: fits }],
+    });
+    expect(out.results[1]).toMatchObject({ status: "ambiguous", playerId: null });
+    expect(out.results[1].candidates?.map((c) => c.id)).toEqual([misfit]);
+  });
+
+  test("a same-year tie is settled by the one candidate whose teams fit; two that fit stay a tie", async () => {
+    const { t, sportId, major, club } = await world();
+    const a = await club("Rockies", { name: "Rockies", leagueId: major, mlbamId: 111 });
+    const b = await club("Padres", { name: "Padres", leagueId: major, mlbamId: 333 });
+    const mine = await stinted(t, sportId, "Jose Alvarez", { birthYear: YEAR, teams: [a] });
+    await stinted(t, sportId, "Jose Alvarez", { birthYear: YEAR, teams: [b] });
+    const settled = await previewPlayers(t, await epoch(), [
+      { key: "a", name: "Jose Alvarez", birthYear: YEAR, mlbamId: 5, mlbTeamIds: [111] },
+    ]);
+    expect(settled.results[0]).toMatchObject({ status: "would-adopt", playerId: mine, matchedBy: "name" });
+
+    const tie = await previewPlayers(t, await epoch(), [
+      { key: "a", name: "Jose Alvarez", birthYear: YEAR, mlbamId: 5, mlbTeamIds: [111, 333] },
+    ]);
+    expect(tie.results[0]).toMatchObject({ status: "ambiguous", playerId: null });
+    expect(tie.results[0].candidates).toHaveLength(2);
+
+    const none = await previewPlayers(t, await epoch(), [
+      { key: "a", name: "Jose Alvarez", birthYear: YEAR, mlbamId: 5, mlbTeamIds: [999] },
+    ]);
+    expect(none.results[0]).toMatchObject({ status: "ambiguous", playerId: null });
+  });
+
+  test("a candidate holding another MLB id is excluded", async () => {
+    const { t, sportId } = await world();
+    await stinted(t, sportId, "Cy Namesake", { birthYear: YEAR, mlbamId: 55 });
+    const free = await stinted(t, sportId, "Cy Namesake", { birthYear: YEAR });
+    const out = await previewPlayers(t, await epoch(), [
+      { key: "a", name: "Cy Namesake", birthYear: YEAR, mlbamId: 9, mlbTeamIds: [] },
+    ]);
+    expect(out.results[0]).toMatchObject({ status: "would-adopt", playerId: free });
+
+    const { t: t2, sportId: s2 } = await world();
+    const only = await stinted(t2, s2, "Di Alone", { birthYear: YEAR, mlbamId: 55 });
+    const lone = await previewPlayers(t2, await epoch(), [
+      { key: "a", name: "Di Alone", birthYear: YEAR, mlbamId: 9, mlbTeamIds: [] },
+    ]);
+    expect(lone.results[0]).toMatchObject({ status: "ambiguous", playerId: null });
+    expect(lone.results[0].candidates?.map((c) => c.id)).toEqual([only]);
+  });
+
+  test("a lone birth-year match holding another MLB id is held with the id disagreement, as without mlbTeamIds; alone or beside undated rivals", async () => {
+    // Alone.
+    const { t, sportId } = await world();
+    const holder = await stinted(t, sportId, "Di Alone", { birthYear: YEAR, mlbamId: 55 });
+    const e = await epoch();
+    const row = { key: "a", name: "Di Alone", birthYear: YEAR, mlbamId: 9 };
+    const plain = await players(t, e, [row]);
+    const withTeams = await players(t, e, [{ ...row, mlbTeamIds: [111] }]);
+    for (const out of [plain, withTeams]) {
+      expect(out.results[0]).toMatchObject({ status: "ambiguous", playerId: null });
+      expect(out.results[0].disagreements).toEqual([
+        { field: "mlbamId", nb: "55", mlb: "9" },
+      ]);
+      expect(out.results[0].candidates?.map((c) => c.id)).toEqual([holder]);
+    }
+    expect((await player(t, holder))?.externalIds?.mlbamId).toBe(55);
+    expect(await allPlayers(t)).toHaveLength(1);
+
+    // The only candidate of his year, with undated rivals beside it.
+    const { t: t2, sportId: s2 } = await world();
+    const dated = await stinted(t2, s2, "Eve Rivals", { birthYear: YEAR, mlbamId: 55 });
+    await stinted(t2, s2, "Eve Rivals");
+    await stinted(t2, s2, "Eve Rivals");
+    const rival = await players(t2, await epoch(), [
+      { key: "a", name: "Eve Rivals", birthYear: YEAR, mlbamId: 9, mlbTeamIds: [111] },
+    ]);
+    expect(rival.results[0]).toMatchObject({ status: "ambiguous", playerId: null });
+    expect(rival.results[0].disagreements).toEqual([
+      { field: "mlbamId", nb: "55", mlb: "9" },
+    ]);
+    expect(rival.results[0].candidates?.map((c) => c.id)).toEqual([dated]);
+    expect((await player(t2, dated))?.externalIds?.mlbamId).toBe(55);
+  });
+
+  test("a lone simulated candidate (a row this preview would create) is created-this-run, not a bare tie", async () => {
+    const { t } = await world();
+    const out = await previewPlayers(t, await epoch(), [
+      { key: "a", name: "Kit Twin", birthYear: YEAR, mlbamId: 1, mlbTeamIds: [111] },
+      { key: "b", name: "Kit Twin", birthYear: YEAR, mlbamId: 2, mlbTeamIds: [111] },
+    ]);
+    expect(out.results[0]).toMatchObject({ status: "would-create" });
+    expect(out.results[1]).toMatchObject({
+      status: "ambiguous",
+      reason: "created-this-run",
+      twinOfKey: "a",
+    });
+  });
+
+  test("a simulated candidate beside another eligible one is a tie, whichever fits", async () => {
+    const { t, sportId } = await world();
+    const real = await stinted(t, sportId, "Mo Twin", { birthYear: YEAR });
+    const out = await previewPlayers(t, await epoch(), [
+      // Creates (no NB player answers to this name) and answers to "Mo Twin" by alias.
+      { key: "a", name: "Ned Alias", birthYear: YEAR, mlbamId: 1, mlbTeamIds: [111], aliases: ["Mo Twin"] },
+      { key: "b", name: "Mo Twin", birthYear: YEAR, mlbamId: 2, mlbTeamIds: [111] },
+    ]);
+    expect(out.results[0]).toMatchObject({ status: "would-create" });
+    expect(out.results[1]).toMatchObject({ status: "ambiguous", playerId: null });
+    // The simulated twin cannot be listed (no row yet); the real one is.
+    expect(out.results[1].candidates?.map((c) => c.id)).toEqual([real]);
+  });
+
+  test("teams outside MLB's world neither block nor confirm; an unlinked MLB-world team blocks", async () => {
+    const { t, sportId, minor, college, indie, club } = await world();
+    const school = await club("Wolverines", { name: "Wolverines", leagueId: college });
+    const indy = await club("Blue Crabs", { name: "Blue Crabs", leagueId: indie, mlbamId: 777 });
+    const unlinked = await club("Bulls", { name: "Bulls", leagueId: minor });
+    const farm = await club("Mud Hens", { name: "Mud Hens", leagueId: minor, mlbamId: 444 });
+    const outside = await stinted(t, sportId, "Ed Outside", { birthYear: YEAR, teams: [school, indy] });
+    await stinted(t, sportId, "Flo Unlinked", { birthYear: YEAR, teams: [unlinked] });
+    await stinted(t, sportId, "Gus Farm", { birthYear: YEAR, teams: [farm, school] });
+    const out = await previewPlayers(t, await epoch(), [
+      { key: "a", name: "Ed Outside", birthYear: YEAR, mlbamId: 1, mlbTeamIds: [] },
+      { key: "b", name: "Flo Unlinked", birthYear: YEAR, mlbamId: 2, mlbTeamIds: [444] },
+      { key: "c", name: "Gus Farm", birthYear: YEAR, mlbamId: 3, mlbTeamIds: [444] },
+    ]);
+    expect(out.results[0]).toMatchObject({ status: "would-adopt", playerId: outside });
+    expect(out.results[1]).toMatchObject({ status: "ambiguous" });
+    expect(out.results[2]).toMatchObject({ status: "would-adopt" });
+  });
+
+  test("a parent club with no league is in MLB's world", async () => {
+    const { t, sportId, major, club } = await world();
+    const parent = await club("Rockies", { name: "Rockies", leagueId: major, mlbamId: 111 });
+    const child = await seedTeam(t, sportId, {
+      name: "Isotopes",
+      mlbamId: 555,
+      parentClubs: [{ parentTeamId: parent, fromYear: 2000 }],
+    });
+    await stinted(t, sportId, "Hal Parent", { birthYear: YEAR, teams: [child] });
+    const out = await previewPlayers(t, await epoch(), [
+      { key: "a", name: "Hal Parent", birthYear: YEAR, mlbamId: 1, mlbTeamIds: [111] },
+    ]);
+    expect(out.results[0]).toMatchObject({ status: "ambiguous" });
+  });
+
+  test("without mlbTeamIds the result is exactly today's, and no team is read", async () => {
+    const { t, sportId, major, club } = await world();
+    const rockies = await club("Rockies", { name: "Rockies", leagueId: major, mlbamId: 111 });
+    const id = await stinted(t, sportId, "Luis Garcia", { birthYear: YEAR, teams: [rockies] });
+    const e = await epoch();
+    const plain = await previewPlayers(t, e, [
+      { key: "a", name: "Luis Garcia", birthYear: YEAR, mlbamId: 472610 },
+    ]);
+    expect(plain.results[0]).toMatchObject({ status: "would-adopt", playerId: id, matchedBy: "name" });
+    const withTeams = await previewPlayers(t, e, [
+      { key: "a", name: "Luis Garcia", birthYear: YEAR, mlbamId: 472610, mlbTeamIds: [111] },
+    ]);
+    expect(withTeams.results[0]).toMatchObject({ status: "would-adopt", playerId: id });
+    // The team and its league: two reads, counted.
+    expect(withTeams.opsSpent - plain.opsSpent).toBe(2);
+  });
+
+  test("a team shared by two candidates is read once", async () => {
+    const { t, sportId, major, club } = await world();
+    const rockies = await club("Rockies", { name: "Rockies", leagueId: major, mlbamId: 111 });
+    await stinted(t, sportId, "Jo Twin", { birthYear: YEAR, teams: [rockies] });
+    await stinted(t, sportId, "Jo Twin", { birthYear: YEAR, teams: [rockies] });
+    const e = await epoch();
+    const plain = await previewPlayers(t, e, [
+      { key: "a", name: "Jo Twin", birthYear: YEAR, mlbamId: 1 },
+    ]);
+    const withTeams = await previewPlayers(t, e, [
+      { key: "a", name: "Jo Twin", birthYear: YEAR, mlbamId: 1, mlbTeamIds: [111] },
+    ]);
+    expect(withTeams.opsSpent - plain.opsSpent).toBe(2);
+  });
+
+  test("an MLB club id that is not a whole number is refused naming the row", async () => {
+    const { t } = await world();
+    await expect(
+      previewPlayers(t, await epoch(), [
+        { key: "bad", name: "Ki Bad", mlbamId: 1, mlbTeamIds: [0] },
+      ]),
+    ).rejects.toThrow(/"bad"/);
   });
 });

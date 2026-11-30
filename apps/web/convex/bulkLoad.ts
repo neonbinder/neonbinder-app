@@ -257,6 +257,11 @@ import {
 // NEO-676 — the MLB link pass: the id guard, the birth date guard and the
 // league class / parent club shapes the pass's new inputs go through.
 import { isMlbamId } from "./lib/mlbamId";
+import {
+  pickByTeams,
+  stintsFitCareer,
+  type StintTeamFacts,
+} from "./lib/mlbSync/adoptTeams";
 import { isBirthDate } from "./lib/birthDate";
 import {
   MAX_MINOR_LEAGUE_CLASSES,
@@ -720,6 +725,24 @@ function boundedMlbamId(raw: number, key: string): number {
     throw new ConvexError(`The MLB id for "${key}" is not a positive whole number.`);
   }
   return raw;
+}
+
+/** The most MLB club ids one roster row may carry (a career is a few dozen clubs). */
+const MAX_ROSTER_MLB_TEAM_IDS = 256;
+
+/** The row's MLB club ids, or the call is refused naming the row, not the values. */
+function boundedMlbTeamIds(raw: ReadonlyArray<number>, key: string): number[] {
+  if (raw.length > MAX_ROSTER_MLB_TEAM_IDS) {
+    throw new ConvexError(
+      `"${key}" has ${raw.length} MLB club ids; the limit is ${MAX_ROSTER_MLB_TEAM_IDS}.`,
+    );
+  }
+  for (const id of raw) {
+    if (!isMlbamId(id)) {
+      throw new ConvexError(`An MLB club id for "${key}" is not a positive whole number.`);
+    }
+  }
+  return [...raw];
 }
 
 /**
@@ -2765,7 +2788,7 @@ function assertRowBirthYear(
 }
 
 /** The row's player name, bounded, and the dedup key it answers to. */
-function rowPlayerName(
+export function rowPlayerName(
   raw: string,
   key: string,
 ): { name: string; nameNormalized: string } {
@@ -2903,6 +2926,58 @@ function cachedTeamReader(
     }
     return cache.get(id) ?? null;
   };
+}
+
+/** The reads `readStintTeamFacts` shares across one call: teams, and their leagues' levels. */
+export type StintFactCaches = {
+  teams: Map<string, Doc<"teams"> | null>;
+  leagueLevels: Map<string, StintTeamFacts["leagueLevel"] | null>;
+};
+
+/**
+ * NEO-701 — what the MLB link rule needs of each distinct team in a player's
+ * stints: whether it is in the sport, its league's level, whether it lists a
+ * parent club, and its MLB club id. `null` for a team row that is gone. One
+ * read per team and per league across the call (`caches`); `onRead` counts each.
+ */
+export async function readStintTeamFacts(
+  ctx: QueryCtx | MutationCtx,
+  player: Doc<"players">,
+  sportId: Id<"selectorOptions">,
+  caches: StintFactCaches,
+  onRead: () => void,
+): Promise<Array<StintTeamFacts | null>> {
+  const readTeam = cachedTeamReader(ctx, caches.teams, onRead);
+  const out: Array<StintTeamFacts | null> = [];
+  const seen = new Set<string>();
+  for (const stint of player.teamYears ?? []) {
+    if (seen.has(stint.teamId)) continue;
+    seen.add(stint.teamId);
+    const team = await readTeam(stint.teamId);
+    if (!team) {
+      out.push(null);
+      continue;
+    }
+    let leagueLevel: StintTeamFacts["leagueLevel"] | null | undefined;
+    if (team.leagueId) {
+      const key = team.leagueId as string;
+      if (!caches.leagueLevels.has(key)) {
+        const league = await ctx.db.get(team.leagueId);
+        onRead();
+        caches.leagueLevels.set(key, league?.level ?? null);
+      }
+      leagueLevel = caches.leagueLevels.get(key);
+    }
+    out.push({
+      inSport: team.sportId === sportId,
+      ...(leagueLevel ? { leagueLevel } : {}),
+      hasParentClub: (team.parentClubs?.length ?? 0) > 0,
+      ...(team.externalIds?.mlbamId !== undefined
+        ? { mlbamId: team.externalIds.mlbamId }
+        : {}),
+    });
+  }
+  return out;
 }
 
 /** A player as an `ambiguous` result lists it for the operator. */
@@ -3367,6 +3442,12 @@ const rosterPlayerRowValidator = v.object({
   birthDate: v.optional(v.string()),
   /** NEO-676 — MLB's person id: matched first, and filled onto an adopted row. */
   mlbamId: v.optional(v.number()),
+  /**
+   * NEO-701 — the MLB club ids MLB lists for this person (his career, plus the
+   * roster he was read from). When present, a name match is also tested
+   * against the teams NB holds for the candidate (`lib/mlbSync/adoptTeams.ts`).
+   */
+  mlbTeamIds: v.optional(v.array(v.number())),
   aliases: v.optional(v.array(v.string())),
   stints: v.array(rosterStintValidator),
   decision: v.optional(rosterDecisionValidator),
@@ -3509,6 +3590,17 @@ type RosterCandidate = {
   birthYear?: number;
   createdThisRun: boolean;
   viaAlias: boolean;
+  /**
+   * NEO-701 — set only when the row carries `mlbTeamIds`: every MLB-world team
+   * in this candidate's stints is one MLB lists for the person. Absent on a
+   * simulated candidate (nothing to read) and on one that `holdsOtherId`.
+   */
+  fits?: boolean;
+  /**
+   * NEO-701 — set only when the row carries `mlbTeamIds`: this candidate holds
+   * another MLB person's id. Not a team misfit: main's hold path raises it.
+   */
+  holdsOtherId?: boolean;
 };
 
 type RosterIdentity =
@@ -3516,15 +3608,46 @@ type RosterIdentity =
   | { kind: "adopt"; candidate: RosterCandidate }
   | { kind: "ambiguous" };
 
-/** The identity table in the section note, as a pure function. */
+/**
+ * The identity table in the section note, as a pure function.
+ *
+ * NEO-701 — `useTeams` (the row carries `mlbTeamIds`) adds one filter over the
+ * candidates the birth year left:
+ *  - a simulated candidate among them is main's rule: one eligible is an
+ *    `adopt` (the caller answers `created-this-run`), more than one is
+ *    `ambiguous`;
+ *  - one eligible candidate holding another MLB id is an `adopt`, so main's
+ *    hold path raises it; otherwise it is adopted only when its teams fit,
+ *    else `ambiguous`;
+ *  - two or more are settled by the one that fits, candidates holding another
+ *    MLB id left out of the pick.
+ * The create, forked and scan-full outcomes do not change.
+ */
 function decideRosterIdentity(
   candidates: ReadonlyArray<RosterCandidate>,
   birthYear: number | undefined,
   scanFull: boolean,
+  useTeams = false,
 ): RosterIdentity {
   if (candidates.length === 0) return { kind: "create", forked: false };
   // A full scan may be hiding the man; only a human can rule on that.
   if (scanFull) return { kind: "ambiguous" };
+  const adoptEligible = (eligible: ReadonlyArray<RosterCandidate>): RosterIdentity => {
+    if (!useTeams) return { kind: "adopt", candidate: eligible[0] };
+    if (eligible.some((c) => c.player === null)) {
+      return eligible.length === 1
+        ? { kind: "adopt", candidate: eligible[0] }
+        : { kind: "ambiguous" };
+    }
+    if (eligible.length === 1 && eligible[0].holdsOtherId === true) {
+      return { kind: "adopt", candidate: eligible[0] };
+    }
+    const pick = pickByTeams(
+      eligible,
+      (c) => c.holdsOtherId !== true && c.fits === true,
+    );
+    return pick ? { kind: "adopt", candidate: pick } : { kind: "ambiguous" };
+  };
   if (candidates.length === 1) {
     const only = candidates[0];
     if (
@@ -3535,11 +3658,12 @@ function decideRosterIdentity(
       // Positive evidence of two people.
       return { kind: "create", forked: false };
     }
-    return { kind: "adopt", candidate: only };
+    return adoptEligible([only]);
   }
   if (birthYear !== undefined) {
     const hits = candidates.filter((c) => c.birthYear === birthYear);
-    if (hits.length === 1) return { kind: "adopt", candidate: hits[0] };
+    if (hits.length === 1) return adoptEligible(hits);
+    if (hits.length > 1 && useTeams) return adoptEligible(hits);
     // Every rival is dated and none is this year, so none of them is this man.
     // Anything undated could be, and is not ours to rule out.
     if (hits.length === 0 && candidates.every((c) => c.birthYear !== undefined)) {
@@ -3668,6 +3792,7 @@ export async function loadRosterPlayers(
   const readTeam = cachedTeamReader(ctx, teamCache, () => {
     ops += 1;
   });
+  const stintFactCaches: StintFactCaches = { teams: teamCache, leagueLevels: new Map() };
   const tally: StintTally = { added: 0, present: 0, wrongSport: 0 };
   // Preview only: the players this call WOULD have created so far.
   const wouldCreate: Array<RosterCandidate & { answersTo: Set<string> }> = [];
@@ -3696,6 +3821,9 @@ export async function loadRosterPlayers(
       row.birthDate === undefined
         ? undefined
         : boundedBirthDate(row.birthDate, row.birthYear, key);
+    // NEO-701 — the clubs MLB lists for this person: present only on the MLB link pass.
+    const mlbTeamIds =
+      row.mlbTeamIds === undefined ? undefined : boundedMlbTeamIds(row.mlbTeamIds, key);
     const dis: Disagreement[] = [];
     /** Hold the row: nothing is written, the operator gets the candidates and `dis`. */
     const hold = (candidates: ReadonlyArray<Doc<"players">>) =>
@@ -3853,10 +3981,35 @@ export async function loadRosterPlayers(
       for (const sim of wouldCreate) {
         if (sim.answersTo.has(nameNormalized)) candidates.push(sim);
       }
+      // NEO-701 — the team test: a candidate fits when every MLB-world team in
+      // its stints is a club MLB lists for him. One holding another MLB id is
+      // flagged instead (main's hold path raises it).
+      if (mlbTeamIds !== undefined) {
+        const career = new Set(mlbTeamIds);
+        for (const c of candidates) {
+          if (!c.player) continue;
+          const otherId = c.player.externalIds?.mlbamId;
+          if (mlbamId !== undefined && otherId !== undefined && otherId !== mlbamId) {
+            c.holdsOtherId = true;
+            continue;
+          }
+          const facts = await readStintTeamFacts(
+            ctx,
+            c.player,
+            sportId,
+            stintFactCaches,
+            () => {
+              ops += 1;
+            },
+          );
+          c.fits = stintsFitCareer(facts, career);
+        }
+      }
       const verdict = decideRosterIdentity(
         candidates,
         row.birthYear,
         found.length >= PLAYER_AMBIGUITY_SCAN_LIMIT,
+        mlbTeamIds !== undefined,
       );
 
       if (verdict.kind === "ambiguous") {

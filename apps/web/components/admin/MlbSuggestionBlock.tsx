@@ -10,6 +10,7 @@ import NeonButton from "@/components/modules/NeonButton";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { reviewCountOf } from "@/lib/mlb-sync/review-count";
 import { formatBirthDate } from "@/lib/players/birth-date";
+import { stintRange } from "@/lib/players/stint-range";
 import { teamFullName } from "@/lib/teams/team-name";
 import { teamTextColor } from "@/lib/teams/team-text-color";
 import { useTheme } from "@/src/theme/ThemeProvider";
@@ -198,12 +199,15 @@ export function MlbReviewList({
   selectedId,
   onOpen,
   variant,
+  filteredOut = false,
 }: {
   rows: View[] | undefined;
   capped: boolean;
   selectedId: string | null;
   onOpen: (id: TargetId) => void;
   variant: "team" | "player";
+  /** The queue has rows but the screen's search or filter hid them all. */
+  filteredOut?: boolean;
 }) {
   const prefix = useId();
   const targets = useMemo(() => {
@@ -223,7 +227,11 @@ export function MlbReviewList({
     return <p className="p-3 text-sm text-ink-3">Loading suggestions…</p>;
   }
   if (targets.length === 0) {
-    return <p className="p-3 text-sm text-ink-3">Nothing to review.</p>;
+    return (
+      <p className="p-3 text-sm text-ink-3">
+        {filteredOut ? "Nothing here matches that filter." : "Nothing to review."}
+      </p>
+    );
   }
   return (
     <>
@@ -467,6 +475,17 @@ export type MlbOurs = {
    */
   yearsActive?: { from: number; to?: number };
 };
+
+/**
+ * Is MLB's "Who is this?" question open on this player? `undefined` while the
+ * read loads. Same query and args as the block's own read.
+ */
+export function useMlbIdentityOpen(targetId: TargetId): boolean | undefined {
+  const found = useQuery(api.mlbSyncSuggestions.forTarget, { targetId });
+  return found === undefined
+    ? undefined
+    : found.some((r) => r.kind === "playerIdentity" && isActionable(r));
+}
 
 /**
  * Is a birth-date question with an MLB date open on this player? The panel
@@ -866,38 +885,79 @@ function Suggestion({
               . Who is this?
             </p>
           )}
-          <div role="radiogroup" aria-label={`Who is ${row.mlbName}`} className="space-y-1.5">
-            <Option
-              group={row._id}
-              value={row.targetId}
-              checked={choice === row.targetId}
-              busy={busy}
-              onChoose={onChoice}
-              text={`${row.targetName}${
-                ours?.birthYear !== undefined ? `, born ${ours.birthYear}` : ""
-              } (this player)`}
-            />
-            {(row.otherPlayers ?? []).map((other) => (
+          <div className="grid gap-3 md:grid-cols-[minmax(0,1fr)_minmax(0,15rem)]">
+            {/* MLB's side of the question: first in the source so a screen
+                reader hears what is being matched before the choices, and
+                beside them from md up. */}
+            <dl
+              aria-hidden={outsideSport ? undefined : true}
+              className="space-y-1 rounded-md border border-rule px-3 py-2 text-sm md:col-start-2 md:row-start-1 md:self-start"
+            >
+              <div>
+                <dt className="text-xs text-ink-3">MLB name</dt>
+                <dd className="text-ink wrap-anywhere">{row.mlbName}</dd>
+              </div>
+              {born && (
+                <div>
+                  <dt className="text-xs text-ink-3">Born</dt>
+                  <dd className="text-ink">{born}</dd>
+                </div>
+              )}
+              <div>
+                <dt className="text-xs text-ink-3">{row.rosterTeam ? "Roster" : "Season"}</dt>
+                <dd className="text-ink">
+                  {row.rosterTeam && (
+                    <>
+                      <Chip team={row.rosterTeam} />{" "}
+                    </>
+                  )}
+                  {row.season}
+                </dd>
+              </div>
+            </dl>
+            <div
+              role="radiogroup"
+              aria-label={`Who is ${row.mlbName}`}
+              className="space-y-2 md:col-start-1 md:row-start-1"
+            >
               <Option
-                key={other._id}
                 group={row._id}
-                value={other._id}
-                checked={choice === other._id}
+                value={row.targetId}
+                checked={choice === row.targetId}
                 busy={busy}
                 onChoose={onChoice}
-                text={`${other.name}${other.birthYear !== undefined ? `, born ${other.birthYear}` : ""}`}
+                text={`${row.targetName}${
+                  ours?.birthYear !== undefined ? `, born ${ours.birthYear}` : ""
+                } (this player)`}
+                birthDate={ours?.birthDate}
+                stints={row.targetStints}
+                moreStints={row.targetMoreStints}
               />
-            ))}
-            {!outsideSport && (
-              <Option
-                group={row._id}
-                value="new"
-                checked={choice === "new"}
-                busy={busy}
-                onChoose={onChoice}
-                text="A new player"
-              />
-            )}
+              {(row.otherPlayers ?? []).map((other) => (
+                <Option
+                  key={other._id}
+                  group={row._id}
+                  value={other._id}
+                  checked={choice === other._id}
+                  busy={busy}
+                  onChoose={onChoice}
+                  text={`${other.name}${other.birthYear !== undefined ? `, born ${other.birthYear}` : ""}`}
+                  birthDate={other.birthDate}
+                  stints={other.stints}
+                  moreStints={other.moreStints}
+                />
+              ))}
+              {!outsideSport && (
+                <Option
+                  group={row._id}
+                  value="new"
+                  checked={choice === "new"}
+                  busy={busy}
+                  onChoose={onChoice}
+                  text="A new player"
+                />
+              )}
+            </div>
           </div>
           <Actions
             approveLabel="Link"
@@ -917,6 +977,8 @@ function Suggestion({
   }
 }
 
+type StintView = NonNullable<View["targetStints"]>[number];
+
 function Option({
   group,
   value,
@@ -924,6 +986,9 @@ function Option({
   busy,
   onChoose,
   text,
+  birthDate,
+  stints,
+  moreStints,
 }: {
   group: string;
   value: string;
@@ -931,20 +996,44 @@ function Option({
   busy: boolean;
   onChoose: (value: string) => void;
   text: string;
+  /** The option's stored birth date, shown beside its career. */
+  birthDate?: string;
+  stints?: StintView[];
+  moreStints?: number;
 }) {
+  // What the option adds to its name (`aria-describedby`): the full birth date
+  // and the career. The label stays the name alone, so the radio's accessible
+  // name is what it always was.
+  const born = birthDate ? (formatBirthDate(birthDate) ?? birthDate) : null;
+  const hasDetail = born !== null || (stints?.length ?? 0) > 0;
+  const detailId = `${group}-${value}-career`;
   // The label wraps the input, so the name is the text and a click on it picks.
   return (
-    <label className="flex min-h-6 cursor-pointer items-center gap-2 text-sm text-ink">
-      <RadioButton
-        name={group}
-        value={value}
-        checked={checked}
-        aria-disabled={busy ? true : undefined}
-        onChange={() => {
-          if (!busy) onChoose(value);
-        }}
-      />
-      <span>{text}</span>
-    </label>
+    <div className="space-y-1">
+      <label className="flex min-h-6 cursor-pointer items-center gap-2 text-sm text-ink">
+        <RadioButton
+          name={group}
+          value={value}
+          checked={checked}
+          aria-disabled={busy ? true : undefined}
+          aria-describedby={hasDetail ? detailId : undefined}
+          onChange={() => {
+            if (!busy) onChoose(value);
+          }}
+        />
+        <span>{text}</span>
+      </label>
+      {hasDetail && (
+        <ul id={detailId} className="ml-6 space-y-1 text-xs text-ink-2">
+          {born && <li>Born {born}</li>}
+          {(stints ?? []).map((stint, i) => (
+            <li key={i}>
+              <Chip team={stint.team} /> {stintRange(stint)}
+            </li>
+          ))}
+          {moreStints !== undefined && moreStints > 0 && <li>+{moreStints} more</li>}
+        </ul>
+      )}
+    </div>
   );
 }
