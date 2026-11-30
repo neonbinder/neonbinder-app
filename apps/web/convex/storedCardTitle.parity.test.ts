@@ -108,7 +108,8 @@ async function seed(t: T) {
       resolved: await card(base, "16", {
         playerIds: [gooden, strawberry, gooden],
         teamOnCardIds: [mets],
-        isRookie: true,
+        // NEO-693: the chips are the one record of a card's traits.
+        attributes: ["RC"],
         printRun: 99,
         features: { season: "2024" },
       }),
@@ -118,6 +119,7 @@ async function seed(t: T) {
       }),
       underInsert: await card(insert, "FS-1", {
         playerIds: [gooden],
+        attributes: ["AU"],
         features: { season: "2024", cardType: "Insert", autographed: "On Card" },
       }),
       underParallel: await card(parallel, "FS-2", {
@@ -191,7 +193,7 @@ describe("previewListingTitle and titleForStoredCard", () => {
         "resolved": "2024 Topps Chrome Dwight Gooden & Darryl Strawberry #16 /99 RC New York Mets",
         "underInsert": "2024 Topps Chrome Future Stars Insert Dwight Gooden #FS-1 AUTO Baseball",
         "underParallel": "2024 Topps Chrome Future Stars Gold Refractor Darryl Strawberry #FS-2 Baseball",
-        "variation": "Topps Chrome Base Dwight Gooden #16 Image Variation Baseball",
+        "variation": "Topps Chrome Dwight Gooden #16 Variation: Image Variation Baseball",
       }
     `);
   });

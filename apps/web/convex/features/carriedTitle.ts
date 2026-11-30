@@ -43,6 +43,7 @@
 import {
   assessListingTitle,
   leftOutOfTitle,
+  preNeo693Inputs,
   titleDescription,
   titleDescriptionForms,
   type ListingCardInputs,
@@ -111,8 +112,11 @@ export function carriedTitleRest({
 }: CarriedTitleSource): string | undefined {
   const title = sourceTitle.trim();
   if (!title || sourceFlagged || title.length > LISTING_TITLE_MAX) return undefined;
-  // Not a hand edit: the builder would write exactly this today.
+  // Not a hand edit: the builder would write exactly this today, or wrote it
+  // before NEO-693 (D15: existing text is never rewritten, so a stored title
+  // is still the builder's own when it equals the pre-NEO-693 build).
   if (assessListingTitle(sourceInputs).title === title) return undefined;
+  if (assessListingTitle(preNeo693Inputs(sourceInputs)).title === title) return undefined;
 
   const words = tokensOf(title);
   const box = sourceInputs.setShortName?.trim();

@@ -280,7 +280,7 @@ describe("diffChecklistAgainstExisting — bucketing", () => {
         cardNumber: "1",
         cardName: "Carl Yastrzemski",
         bscRef: "bsc-1",
-        isRookie: true,
+        attributes: ["RC"],
         printRun: 99,
       }),
     ]);
@@ -290,12 +290,16 @@ describe("diffChecklistAgainstExisting — bucketing", () => {
     const byName = new Map(entry.fields.map((f) => [f.name, f]));
     expect(byName.get("cardName")).toMatchObject({ tier: 2, foldEqual: false });
     // Trust-critical: the review must not pre-check these.
-    expect(byName.get("isRookie")).toMatchObject({
-      tier: 1,
+    // NEO-693: a rookie is the RC chip, so it is the `attributes` diff — the
+    // `isRookie` column is no longer an NB content field.
+    expect(byName.get("attributes")).toMatchObject({
+      tier: 2,
       oldValue: "",
-      newValue: "yes",
+      newValue: "RC",
       foldEqual: false,
     });
+    expect(byName.has("isRookie")).toBe(false);
+    expect(byName.has("isRelic")).toBe(false);
     expect(byName.get("printRun")).toMatchObject({
       tier: 1,
       oldValue: "",
@@ -514,7 +518,7 @@ describe("diffChecklistAgainstExisting — explicitly-empty stored values", () =
             cardNumber: "1",
             cardName: "Was a rookie",
             bscRef: "bsc-1",
-            isRookie: true,
+            attributes: ["RC"],
           }),
         ],
       });
@@ -524,8 +528,8 @@ describe("diffChecklistAgainstExisting — explicitly-empty stored values", () =
       card({ cardNumber: "1", cardName: "Was a rookie", bscRef: "bsc-1" }),
     ]);
     const entry = result.cards[0];
-    expect(entry.fields.map((f) => f.name)).toEqual(["isRookie"]);
-    expect(entry.fields[0]).toMatchObject({ oldValue: "yes", newValue: "" });
+    expect(entry.fields.map((f) => f.name)).toEqual(["attributes"]);
+    expect(entry.fields[0]).toMatchObject({ oldValue: "RC", newValue: "" });
 
     await t
       .withIdentity(ADMIN_IDENTITY)
@@ -535,13 +539,13 @@ describe("diffChecklistAgainstExisting — explicitly-empty stored values", () =
         cards: [
           {
             ...card({ cardNumber: "1", cardName: "Was a rookie", bscRef: "bsc-1" }),
-            applyFields: ["isRookie"],
+            applyFields: ["attributes"],
             baseVersion: entry.baseVersion,
           },
         ],
       });
-    expect((await storedRows(t, leafId))[0].isRookie).toBeUndefined();
-    expect(row.isRookie).toBe(true);
+    expect((await storedRows(t, leafId))[0].attributes ?? []).toEqual([]);
+    expect(row.attributes).toEqual(["RC"]);
     await drainScheduled(t);
     await cancelScheduled(t);
   });

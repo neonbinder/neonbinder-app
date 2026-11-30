@@ -3532,6 +3532,9 @@ export default defineSchema({
     printRun: v.optional(v.number()),
     autographType: v.optional(v.string()),
     cardVariation: v.optional(v.string()),
+    // NEO-693 (Q6): BSC's note behind an UER / ERR chip, offered once when the
+    // card is created. Never written to an existing card.
+    cardError: v.optional(v.string()),
     isVariation: v.optional(v.boolean()),
     platformData: cardPlatformWireDataValidator,
     // NEO-199 — BSC and SportLots name this card differently. Written only on a

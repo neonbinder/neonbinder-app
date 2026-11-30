@@ -179,6 +179,8 @@ const candidateInputValidator = v.object({
   printRun: v.optional(v.number()),
   autographType: v.optional(v.string()),
   cardVariation: v.optional(v.string()),
+  // NEO-693 (Q6) — BSC's note behind an UER / ERR chip; offered at creation.
+  cardError: v.optional(v.string()),
   isVariation: v.optional(v.boolean()),
   platformData: cardPlatformWireDataValidator,
   // NEO-199 — set only when BSC and SportLots name this card differently, which
@@ -1338,6 +1340,7 @@ export const getReadyCandidates = query({
         printRun: v.optional(v.number()),
         autographType: v.optional(v.string()),
         cardVariation: v.optional(v.string()),
+        cardError: v.optional(v.string()),
         isVariation: v.optional(v.boolean()),
         platformData: cardPlatformWireDataValidator,
         nameConflict: v.optional(
@@ -1405,6 +1408,7 @@ export const getReadyCandidates = query({
         printRun: r.printRun,
         autographType: r.autographType,
         cardVariation: r.cardVariation,
+        cardError: r.cardError,
         isVariation: r.isVariation,
         platformData: r.platformData,
         // NEO-199: the wrong-player guard fires on the STREAMED view too. The

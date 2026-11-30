@@ -78,3 +78,18 @@ describe("checklistCandidates — Prospect", () => {
     });
   });
 });
+
+describe("checklistCandidates — BSC's error note (NEO-693, Q6)", () => {
+  test("the note rides the candidate table to the modal's read, and is absent where there is none", async () => {
+    const t = convexTest(schema, modules);
+    const id = await seedRow(t);
+    await start(t, id, [
+      cand("1", { attributes: ["UER"], cardError: "wrong birth year" }),
+      cand("2"),
+    ]);
+
+    const res = await t.withIdentity(ADMIN).query(api.checklistCandidates.getReadyCandidates, { selectorOptionId: id });
+    expect(res.cards.find((c) => c.cardNumber === "1")!.cardError).toBe("wrong birth year");
+    expect(res.cards.find((c) => c.cardNumber === "2")!.cardError).toBeUndefined();
+  });
+});

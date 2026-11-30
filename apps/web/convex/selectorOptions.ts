@@ -31,6 +31,7 @@ import {
 } from "./adapters/selectorBudgets";
 import {
   AUTOGRAPH_FORMAT_LEVELS,
+  bornCardAttributes,
   deriveCardObservedFeatures,
   deriveOwnLevelFeatures,
   inheritableFeatures,
@@ -45,6 +46,7 @@ import {
   type ListingTeamSplit,
 } from "./features/generateListing";
 import { LISTING_DESCRIPTION_MAX, LISTING_TITLE_MAX } from "./features/listingLimits";
+import { CARD_TRAIT_FEATURE_KEYS, hasAttribute } from "./lib/cardAttributes";
 import {
   checkTitleAnswer,
   generatedTitleTruncatedFlag,
@@ -318,7 +320,7 @@ import {
 // writer and every card delete in this file goes through these two; see
 // convex/cardPlayerLinks.ts and `cardPlayerLinks.pin.test.ts`.
 import { syncCardPlayerLinks } from "./cardPlayerLinks";
-import { normalizeCardNotes } from "./cardNotes";
+import { CARD_NOTES_MAX, normalizeCardNotes } from "./cardNotes";
 // NEO-358 — the team → cards index (every `teamOnCardIds` writer syncs it),
 // the one card delete (`removeCardRow`, with its collector guard), the
 // per-mutation card counts, and the stored-card title the backfill shares.
@@ -337,7 +339,7 @@ import {
 import { collectedCardIds, countCollectors, removeCardRow } from "./cardRowDelete";
 import { mergeCollectorCounts, type CollectorCount } from "../lib/collection/collectors";
 import { newRowSubtreeCounts, createCardCountLedger, recountCards, RECOUNT_MAX } from "./cardCounts";
-import { titleForStoredCard } from "./storedCardTitle";
+import { generatedTextForms, titleForStoredCard } from "./storedCardTitle";
 import {
   patchNamesDescriptionFacts,
   refreshedListingDescription,
@@ -728,8 +730,6 @@ const NB_CONTENT_FIELDS = [
   "playerIds",
   "teamOnCardIds",
   "attributes",
-  "isRookie",
-  "isRelic",
   "printRun",
   "cardVariation",
 ] as const;
@@ -860,8 +860,6 @@ const NB_CONTENT_FIELD_TIER: Record<NbContentField, 1 | 2> = {
   attributes: 2,
   playerIds: 1,
   teamOnCardIds: 1,
-  isRookie: 1,
-  isRelic: 1,
   printRun: 1,
   cardVariation: 1,
 };
@@ -7081,8 +7079,19 @@ export const addCustomCard = mutation({
     // goes through: the leaf's node-only `autographFormat` is stripped from
     // the card, and an AU card under a leaf that has one is born
     // `autographed` with it (fill-empty).
+    //
+    // NEO-693 — the card's traits are its chips: what the form sent plus the
+    // trait defaults its leaf holds (a short-print insert, a Reprint set), by
+    // the one reading every creation path shares. The features never carry a
+    // trait key (`mergeCardFeatures` strips them), and the title below is built
+    // from the same chips that are stored.
+    const bornAttributes = bornCardAttributes({
+      attributes: args.attributes,
+      inheritedFeatures,
+    });
+    const storedAttributes = bornAttributes.length > 0 ? bornAttributes : args.attributes;
     const mergedFeatures: Record<string, string> = mergeCardFeatures(
-      { cardNumber: args.cardNumber, attributes: args.attributes },
+      { cardNumber: args.cardNumber, attributes: storedAttributes },
       { sportValue: "", inheritedFeatures, parallelLeafValue: chainFacts.parallelLeafValue },
     );
     // NEO-345 — and Signed By seeded, by the rule `buildCardRowForInsert` and
@@ -7140,8 +7149,7 @@ export const addCustomCard = mutation({
     const listingInputs: ListingCardInputs = listingInputsForCard(
       {
         cardNumber: args.cardNumber,
-        isRookie: (args.attributes ?? []).includes("RC"),
-        isRelic: (args.attributes ?? []).includes("RELIC"),
+        attributes: storedAttributes,
         printRun: undefined,
         cardVariation: undefined,
       },
@@ -7206,7 +7214,7 @@ export const addCustomCard = mutation({
       // that become `pendingTeamNames` and are resolved by the next sync. The
       // two are mutually exclusive by construction (see `pendingTeamNames`
       // above).
-      attributes: args.attributes,
+      attributes: storedAttributes,
       // NEO-239 — no `isCustom: true`. `platformData: {}` already says
       // everything the flag said: no marketplace claims this card, so it
       // survives every re-sync and is never reported as dropped upstream (see
@@ -7338,7 +7346,9 @@ async function regeneratedTextWithoutTeams(
   } = {};
   if (sent.title === undefined || sent.title === stored.listingTitle) {
     const before = await titleForStoredCard(ctx, stored, cache);
-    if (stored.listingTitle === before.title) {
+    // NEO-693 (Q4) — equal to today's build OR the one written before the
+    // chips were the record: still the builder's own, so it is rebuilt.
+    if (generatedTextForms(before.inputs).titles.includes(stored.listingTitle)) {
       const after = await titleForStoredCard(ctx, next, cache);
       out.listingTitle = after.title;
       // As the commit writes it: flagged only when the core was cut;
@@ -7351,6 +7361,22 @@ async function regeneratedTextWithoutTeams(
     if (description !== undefined) out.listingDescription = description;
   }
   return out;
+}
+
+/**
+ * NEO-693 — an ERR / UER chip's detail, held to the same cap and refusal as a
+ * card's other free-text note (`normalizeCardNotes`). Blank is `undefined`,
+ * which is how a patch deletes the field.
+ */
+function normalizeCardError(raw: string): string | undefined {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) return undefined;
+  if (trimmed.length > CARD_NOTES_MAX) {
+    throw new ConvexError(
+      `The error note is ${trimmed.length} characters; the limit is ${CARD_NOTES_MAX}.`,
+    );
+  }
+  return trimmed;
 }
 
 export const updateCard = mutation({
@@ -7384,10 +7410,9 @@ export const updateCard = mutation({
     leagueId: v.optional(v.union(v.id("leagues"), v.null())),
     attributes: v.optional(v.array(v.string())),
     // NEO-25: structured per-card fields now editable from the card detail
-    // panel. All are full-replacement (omit to leave untouched). `isRookie`/
-    // `isRelic` are derived by the caller from `attributes` (RC / RELIC) so
-    // the boolean columns can't drift from the token array. Clearing a string
-    // field is done by sending "" (sending undefined leaves it untouched).
+    // panel. All are full-replacement (omit to leave untouched). Clearing a
+    // string field is done by sending "" (sending undefined leaves it
+    // untouched).
     //
     // NEO-217: `printRun` is the one NUMBER an operator can clear, and a
     // number has no "" to send. It therefore accepts an explicit `null`,
@@ -7397,6 +7422,17 @@ export const updateCard = mutation({
     printRun: v.optional(v.union(v.number(), v.null())),
     autographType: v.optional(v.string()),
     cardVariation: v.optional(v.string()),
+    /**
+     * NEO-693 — the detail behind an ERR / UER chip (what the error is). NB's
+     * own text: "" clears it, over the notes cap is refused. BSC's note is
+     * offered at creation only; no sync writes this.
+     */
+    cardError: v.optional(v.string()),
+    /**
+     * NEO-693 (D8) — LEGACY: an old tab still derives these from `attributes`
+     * and sends them. They are not columns any more: they become adding or
+     * removing the RC / RELIC chip, and nothing else.
+     */
     isRookie: v.optional(v.boolean()),
     isRelic: v.optional(v.boolean()),
     playerIds: v.optional(v.array(v.id("players"))),
@@ -7496,6 +7532,9 @@ export const updateCard = mutation({
       regenerateListing,
       titleReviewed,
       leagueId: requestedLeagueId,
+      // NEO-693 (D8) — translated into the RC / RELIC chip below, never spread.
+      isRookie: legacyRookie,
+      isRelic: legacyRelic,
       ...updates
     } = args;
     const teamNone = teamNoneArg === true;
@@ -7582,6 +7621,39 @@ export const updateCard = mutation({
       if (!storedCard) throw new ConvexError("updateCard: no such card");
       return storedCard;
     };
+
+    // NEO-693 (D8) — an old tab's `isRookie` / `isRelic` is the RC / RELIC chip
+    // going on (true) or off (false); no column is written. Applied to the
+    // chips this call sends, else the stored ones, and written only when the
+    // list actually changes (or the call already sends one).
+    if (legacyRookie !== undefined || legacyRelic !== undefined) {
+      const base: string[] = Array.isArray(filtered.attributes)
+        ? [...(filtered.attributes as string[])]
+        : [...((await loadStoredCard()).attributes ?? [])];
+      let next = base;
+      let changed = false;
+      for (const [token, wanted] of [
+        ["RC", legacyRookie],
+        ["RELIC", legacyRelic],
+      ] as const) {
+        if (wanted === undefined) continue;
+        if (wanted && !hasAttribute(next, token)) {
+          next = [...next, token];
+          changed = true;
+        }
+        if (!wanted && hasAttribute(next, token)) {
+          next = next.filter((a) => a.trim().toUpperCase() !== token);
+          changed = true;
+        }
+      }
+      if (changed || "attributes" in filtered) filtered.attributes = next;
+    }
+
+    // NEO-693 — the error note: trimmed, "" clears it (`undefined` in a patch
+    // deletes the field), over the notes cap refused rather than cut.
+    if (typeof filtered.cardError === "string") {
+      filtered.cardError = normalizeCardError(filtered.cardError);
+    }
 
     // NEO-535 — set when the stored title actually changes; queues the card
     // for eBay after the patch (`listingTitleRequeue`).
@@ -8059,8 +8131,19 @@ export const previewListingTitle = query({
       parallelIsRole: v.optional(v.boolean()),
       isRookie: v.optional(v.boolean()),
       isRelic: v.optional(v.boolean()),
+      // NEO-693 — the card's chips as the title reads them (mirrors
+      // `parallelCopyTitles.listingInputsValidator`): AU gives AUTO whether or
+      // not a format is known, plus Reprint, Case Hit, Prospect, a variation,
+      // every other chip, and an ERR / UER's detail.
+      isAutograph: v.optional(v.boolean()),
       autographed: v.optional(v.string()),
       shortPrint: v.optional(v.string()),
+      isReprint: v.optional(v.boolean()),
+      isCaseHit: v.optional(v.boolean()),
+      isProspect: v.optional(v.boolean()),
+      isVariation: v.optional(v.boolean()),
+      otherAttributes: v.optional(v.array(v.string())),
+      cardError: v.optional(v.string()),
       printRun: v.optional(v.number()),
       cardVariation: v.optional(v.string()),
       // NEO-101: always present, possibly empty — same contract as
@@ -8639,6 +8722,16 @@ const FEATURE_KEYS_WITH_THEIR_OWN_DOOR: Record<string, string> = {
   league:
     "League has its own control: use selectorOptions.setSelectorOptionLeagues for a set, or updateCard's leagueId for a card.",
 };
+
+/**
+ * NEO-693 (D8) — what `setCardFeature` says to a card-level write of a trait
+ * key (`CARD_TRAIT_FEATURE_KEYS`): a card's traits are its chips, never a
+ * feature. Set-level writes (`setSelectorOptionFeature`) are unchanged: a set,
+ * insert or parallel still holds the toggle as its default. DRAFT copy,
+ * pending sign-off.
+ */
+export const CARD_TRAIT_FEATURE_REFUSAL =
+  "A card's traits are its attributes now. Add or remove the attribute on the card instead.";
 
 function refuseKeyWithItsOwnDoor(key: string): void {
   const message = FEATURE_KEYS_WITH_THEIR_OWN_DOOR[key];
@@ -9500,6 +9593,10 @@ export const setCardFeature = mutation({
     await requireAdmin(ctx);
     // NEO-345 — a card has no autograph format of its own.
     refuseKeyWithItsOwnDoor(args.key);
+    // NEO-693 (D8) — and no trait key: the chips are the one record.
+    if (CARD_TRAIT_FEATURE_KEYS.includes(args.key)) {
+      throw new ConvexError(CARD_TRAIT_FEATURE_REFUSAL);
+    }
     const card = await ctx.db.get(args.cardChecklistId);
     if (!card) {
       throw new Error(`cardChecklist ${args.cardChecklistId} not found`);
@@ -16211,6 +16308,8 @@ interface ReconciledCard {
   printRun?: number;
   autographType?: string;
   cardVariation?: string;
+  /** NEO-693 (Q6): BSC's note behind an UER / ERR chip; creation only. */
+  cardError?: string;
   /** NEO-189: this row is a second version of another card in the same set.
    *  Which one is resolved at commit, not here. */
   isVariation?: boolean;
@@ -16708,6 +16807,9 @@ const previewCardFields = {
   printRun: v.optional(v.number()),
   autographType: v.optional(v.string()),
   cardVariation: v.optional(v.string()),
+  // NEO-693 (Q6): BSC's note behind an UER / ERR chip, offered once at creation.
+  // A re-synced row ignores it (it is not an `NB_CONTENT_FIELDS` field).
+  cardError: v.optional(v.string()),
   // NEO-189: the adapter's answer to a DOMAIN question — "is this row a second
   // version of another card in this set?" Each adapter derives it from its own
   // signals (BSC from its `VAR` token / `cardNo` suffix, SportLots from its
@@ -17632,6 +17734,8 @@ export const fetchCardChecklist = action({
         printRun?: number;
         autographType?: string;
         cardVariation?: string;
+        /** NEO-693 (Q6) — BSC's note behind a UER / ERR marker. */
+        cardError?: string;
         /** NEO-189 — BSC marks a variation with a VAR token and/or a `VAR:`
          *  description, and suffixes the card number. */
         isVariation?: boolean;
@@ -18046,6 +18150,8 @@ export const fetchCardChecklist = action({
           printRun,
           autographType: bsc.autographType ?? sl?.autographType,
           cardVariation: bsc.cardVariation ?? sl?.cardVariation,
+          // NEO-693 (Q6): BSC's own error note, taken at creation only.
+          ...(bsc.cardError ? { cardError: bsc.cardError } : {}),
           // NEO-189: EITHER source recognising a variation makes it one. They
           // mark it differently (BSC suffixes the number, SL tags the
           // description) and one may carry a variation the other has not
@@ -18697,6 +18803,7 @@ export const fetchCardChecklist = action({
         printRun: card.printRun,
         autographType: card.autographType,
         cardVariation: card.cardVariation,
+        ...(card.cardError ? { cardError: card.cardError } : {}),
         isVariation: card.isVariation,
         platformData: card.platformData,
         // NEO-199: the streamed path is the only path. A conflict missing here
@@ -22766,6 +22873,12 @@ const commitChunkCardValidator = v.object({
   printRun: v.optional(v.number()),
   autographType: v.optional(v.string()),
   cardVariation: v.optional(v.string()),
+  // NEO-693 — BSC's note behind an UER / ERR chip, born on an INSERT only; a
+  // re-synced row never reads it (it is not an NB content field).
+  cardError: v.optional(v.string()),
+  // NEO-693 — a variation row (checklist or marketplace flagged): born with the
+  // VAR chip. Never read on a re-synced row.
+  isVariation: v.optional(v.boolean()),
   // NEO-137: still the WIRE shape (marketplace set ids); the chunk resolves it
   // to slots on the parent row, which is a per-chunk read of a single doc.
   platformData: cardPlatformWireDataValidator,
@@ -23267,8 +23380,6 @@ export const commitCardChecklistChunk = internalMutation({
           playerIds: card.playerIds,
           teamOnCardIds: card.teamOnCardIds,
           attributes: card.attributes,
-          isRookie: card.isRookie,
-          isRelic: card.isRelic,
           printRun: card.printRun,
           cardVariation: card.cardVariation,
         };
@@ -23784,6 +23895,10 @@ export const commitCardChecklistChunk = internalMutation({
             isProspect: card.isProspect,
             printRun: card.printRun,
             cardVariation: card.cardVariation,
+            // NEO-693 — a variation row is born with the VAR chip; BSC's note
+            // behind an UER / ERR chip is born as `cardError`. Insert only.
+            ...(card.isVariation ? { isVariation: true } : {}),
+            ...(card.cardError ? { cardError: card.cardError } : {}),
             autographType: card.autographType,
             platformData: toStoredPlatformData(card.platformData),
             pendingPlayerNames: insertPendingPlayerNames,
@@ -25376,8 +25491,6 @@ export const diffChecklistAgainstExisting = query({
           stored: row.attributes,
           incoming: incomingAttributes,
         },
-        { name: "isRookie", stored: row.isRookie, incoming: c.isRookie },
-        { name: "isRelic", stored: row.isRelic, incoming: c.isRelic },
         { name: "printRun", stored: row.printRun, incoming: c.printRun },
         {
           name: "cardVariation",
@@ -26716,6 +26829,18 @@ export const commitCardChecklist = action({
         );
       }
     }
+    // NEO-693 — BSC's error note rides each card from the fetch; a client's
+    // is held to the same cap as every other free-text note on a card, before
+    // ANY phase writes.
+    for (const [index, card] of args.cards.entries()) {
+      if (card.cardError !== undefined && card.cardError.trim().length > CARD_NOTES_MAX) {
+        throw new ConvexError(
+          `commitCardChecklist: ${
+            card.cardNumber ? `card #${card.cardNumber}` : `card at index ${index}`
+          } carries an error note over ${CARD_NOTES_MAX} characters.`,
+        );
+      }
+    }
     // NEO-335 — the Card titles step's short name, held to its rule (trim,
     // no control or invisible characters, `MAX_LISTING_SHORT_NAME_LENGTH`)
     // before ANY phase writes, so a refusal costs the operator nothing. The
@@ -27686,6 +27811,9 @@ export const commitCardChecklist = action({
             c.cardVariationAnswered === true && c.cardVariation?.trim()
               ? c.cardVariation.trim()
               : c.cardVariation,
+          // NEO-693 — see `commitChunkCardValidator`.
+          ...(c.isVariation === true ? { isVariation: true } : {}),
+          ...(c.cardError?.trim() ? { cardError: c.cardError.trim() } : {}),
           // NEO-137: WIRE shape here (marketplace set ids); the chunk resolves
           // it to slots so a stored card's `src` always names a slot on its own
           // parent row.

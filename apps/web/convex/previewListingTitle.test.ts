@@ -136,7 +136,8 @@ describe("previewListingTitle (NEO-101)", () => {
     const cardId = await insertCard(t, variantTypeId, {
       cardNumber: "50",
       playerIds: [playerId],
-      isRookie: true,
+      // NEO-693: a rookie is the RC chip; the column is no longer read.
+      attributes: ["RC"],
       features: { season: "2024", manufacturer: "Topps", parallelName: "Base" },
     });
 
@@ -445,13 +446,14 @@ describe("previewListingTitle (NEO-101)", () => {
       cardNumber: "300b",
       printRun: 25,
       cardVariation: "Image Variation",
-      isRelic: true,
+      // NEO-693: the chips are the one record of the traits; `autographed`
+      // keeps only the autograph's FORMAT.
+      attributes: ["AU", "RELIC", "SP"],
       features: {
         season: "2024",
         manufacturer: "Topps",
         parallelName: "Gold",
         autographed: "On Card",
-        shortPrint: "SP",
       },
     });
 
@@ -459,10 +461,18 @@ describe("previewListingTitle (NEO-101)", () => {
       cardId,
     });
     // NEO-535: the parallel ("Gold") is part of the description, before the
-    // number; the tail keeps its order.
+    // number; the tail keeps its order. NEO-693: a card with a variation name
+    // is a variation, so the title has no Base word and says "VAR: <name>"
+    // (the full "Variation:" does not fit 80 here).
     expect(preview.title).toBe(
-      "2024 Topps Chrome Base Gold #300b AUTO RELIC /25 Image Variation SP Baseball",
+      "2024 Topps Chrome Gold #300b AUTO RELIC /25 VAR: Image Variation SP Baseball",
     );
+    expect(preview.inputs).toMatchObject({
+      isAutograph: true,
+      isRelic: true,
+      shortPrint: "SP",
+      isVariation: true,
+    });
     expect(preview.inputs.printRun).toBe(25);
     expect(preview.inputs.cardVariation).toBe("Image Variation");
   });
@@ -485,7 +495,7 @@ describe("previewListingTitle (NEO-101)", () => {
     const cardId = await insertCard(t, variantTypeId, {
       cardNumber: "99999",
       playerIds: [playerId],
-      isRookie: true,
+      attributes: ["RC", "AU"],
       features: { season: "2024", manufacturer: "Topps", autographed: "On Card" },
     });
 

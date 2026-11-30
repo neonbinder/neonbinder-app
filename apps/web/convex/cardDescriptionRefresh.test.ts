@@ -303,8 +303,8 @@ describe("the other fact writers", () => {
     await setDescription(t, fx.strawberry2, HAND_WRITTEN);
     await asAdmin.mutation(api.selectorOptions.setCardFeature, {
       cardChecklistId: fx.strawberry2,
-      key: "shortPrint",
-      value: "SP",
+      key: "signedBy",
+      value: "Someone Else",
     });
     expect(await storedDescription(t, fx.strawberry2)).toBe(HAND_WRITTEN);
   });
