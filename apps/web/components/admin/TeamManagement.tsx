@@ -17,6 +17,7 @@ import {
 } from "@/lib/entities/normalize-name";
 import NeonButton from "@/components/modules/NeonButton";
 import { parseAliases } from "@/components/SetSelector/NewLeagueForm";
+import NewTeamDialog from "@/components/SetSelector/NewTeamDialog";
 import { AddLeagueDialog } from "./AddLeagueDialog";
 import { contrastRatio, normalizeHexColor } from "@/lib/print/contrast";
 import { teamTextColor } from "@/lib/teams/team-text-color";
@@ -1438,6 +1439,9 @@ export default function TeamManagement() {
   const [debouncedFilter, setDebouncedFilter] = useState("");
   const [leagueFilter, setLeagueFilter] = useState<string>(ALL_LEAGUES);
   const [selectedId, setSelectedId] = useState<Id<"teams"> | null>(null);
+  // NEO-709 — the Add team dialog. Held only as open/closed: the league it
+  // files the team under is read from the filter at the moment it opens.
+  const [addingTeam, setAddingTeam] = useState(false);
 
   /**
    * NEO-495 — the master list, read FOR the league the dropdown names.
@@ -1724,6 +1728,9 @@ export default function TeamManagement() {
     () => new Map(leagueList.map((l) => [l._id as string, l])),
     [leagueList],
   );
+  // NEO-709 — the league the filter names, or undefined for "All leagues",
+  // "No league" and a league row that has not loaded.
+  const addTeamLeague = leagueById.get(leagueFilter);
 
   /**
    * NEO-236 — ORDERED BY WHAT THE ROW PRINTS, which is the nickname.
@@ -1895,12 +1902,10 @@ export default function TeamManagement() {
 
   return (
     <div className="space-y-4">
-      {/* NEO-260 removed the screen-level status line that used to sit here.
-          This screen has no add form — every message it can produce comes from
-          the detail panel, and NEO-236 (the refusal), NEO-254 (`Saved <name>`)
-          and now NEO-260 (Discover, the colour-source picker and the inline
-          franchise box) have moved all of them into the panel, beside the
-          controls that produce them. Nothing was left to render. */}
+      {/* NEO-260 removed the screen-level status line that used to sit here:
+          every message this screen produces comes from the detail panel,
+          beside the controls that produce it. NEO-709 added the one add form
+          it has, "Add team", which opens a dialog under the League filter. */}
 
       <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
         <Input
@@ -1967,6 +1972,13 @@ export default function TeamManagement() {
           onToggle={() => review.setOn(!review.on)}
           parkFocusRef={leagueFilterRef}
         />
+        {/* NEO-709 — "Add team", only while the League filter holds a specific
+            league: that league (and its sport) is where the new team is filed. */}
+        {addTeamLeague ? (
+          <NeonButton type="button" onClick={() => setAddingTeam(true)}>
+            Add team
+          </NeonButton>
+        ) : null}
         {/* NEO-330 — the counter always takes a line of its own, under the
             fields and directly over the list it counts (`basis-full` in a
             wrapping row forces the break).
@@ -2246,6 +2258,19 @@ export default function TeamManagement() {
           )}
         </div>
       </div>
+
+      {addingTeam && addTeamLeague ? (
+        <NewTeamDialog
+          sportId={addTeamLeague.sportId}
+          initialName=""
+          initialLeagueId={addTeamLeague._id}
+          onCreated={(id) => {
+            setAddingTeam(false);
+            selectTeam(id);
+          }}
+          onClose={() => setAddingTeam(false)}
+        />
+      ) : null}
     </div>
   );
 }

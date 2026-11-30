@@ -1168,3 +1168,55 @@ describe("NewTeamDialog — after Add league, Create team records THAT league", 
     expect(screen.getByRole("listbox")).toBeTruthy();
   });
 });
+
+// ---------------------------------------------------------------------------
+// NEO-709 — a host that already knows the league
+// ---------------------------------------------------------------------------
+
+describe("NewTeamDialog — initialLeagueId (NEO-709)", () => {
+  it("shows the league as the current answer and sends it as leagueId", async () => {
+    currentLeagues = [
+      { _id: lid("l1"), name: "MLB" },
+      { _id: lid("l2"), name: "Holiday" },
+    ];
+    renderDialog({ initialName: "Padres", initialLeagueId: lid("l2") });
+
+    expect(leagueField().value).toBe("Holiday");
+
+    fireEvent.click(screen.getByRole("button", { name: "Create team Padres" }));
+
+    await waitFor(() => {
+      expect(mockFindOrCreate).toHaveBeenCalledWith({
+        name: "Padres",
+        sportId: SPORT_ID,
+        leagueId: lid("l2"),
+      });
+    });
+  });
+
+  it("opens with an empty name as a bare 'New team' and blocks Create until one is typed", () => {
+    currentLeagues = [{ _id: lid("l2"), name: "Holiday" }];
+    const { onCreated } = renderDialog({ initialName: "", initialLeagueId: lid("l2") });
+
+    expect(screen.getByText("New team")).toBeTruthy();
+    expect(nameField().value).toBe("");
+
+    const button = screen.getByRole("button", { name: "Create team" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+
+    expect(screen.getByRole("alert").textContent).toBe("Enter a team name.");
+    expect(mockFindOrCreate).not.toHaveBeenCalled();
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it("leaves the league unanswered when the host passes none", async () => {
+    currentLeagues = [{ _id: lid("l2"), name: "Holiday" }];
+    renderDialog({ initialName: "Padres" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Create team Padres" }));
+
+    await waitFor(() => expect(mockFindOrCreate).toHaveBeenCalledTimes(1));
+    expect(Object.keys(mockFindOrCreate.mock.calls[0][0])).not.toContain("leagueId");
+  });
+});

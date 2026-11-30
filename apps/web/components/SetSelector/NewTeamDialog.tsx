@@ -147,6 +147,7 @@ export default function NewTeamDialog({
   espnLocation,
   /** A league name a lookup proposed, for the form's extra pill. */
   leagueSuggestion,
+  initialLeagueId,
   onCreated,
   onClose,
 }: {
@@ -154,6 +155,10 @@ export default function NewTeamDialog({
   initialName: string;
   espnLocation?: string;
   leagueSuggestion?: string;
+  /** A league the HOST already knows the team belongs to (NEO-709: the Add team
+   *  button on Team Management sits under a League filter). Seeds the draft's
+   *  league as the current answer; the operator can still change it. */
+  initialLeagueId?: Id<"leagues">;
   /** The team that now exists. The host attaches it; this dialog does not know
    *  what "attach" means for its caller. */
   onCreated: (teamId: Id<"teams">) => void;
@@ -167,9 +172,10 @@ export default function NewTeamDialog({
    * two produce identical rows and share one set of bounds.
    */
   const createLeague = useMutation(api.leagues.createByAdmin);
-  const [draft, setDraft] = useState<NewTeamDraft>(() =>
-    newTeamPrefill({ name: initialName, location: espnLocation }),
-  );
+  const [draft, setDraft] = useState<NewTeamDraft>(() => ({
+    ...newTeamPrefill({ name: initialName, location: espnLocation }),
+    ...(initialLeagueId ? { leagueId: initialLeagueId } : {}),
+  }));
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
