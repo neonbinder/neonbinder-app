@@ -13,5 +13,8 @@ Checks that surfaced in the NEO-335 built review (2026-10-11) and apply to any c
 - Pre-fill rules that drop a year-blind one-team-career answer (to protect college draft cards) cost a click on every one-team legend; gating that answer on the team ranking in the set's league is the cheap middle ground. See [[team-prefill-set-year-traps]].
 - Playerless cards (checklists, leaders, team cards) each get their own line when grouping is by player set; a vintage set has dozens. Ask whether they can share one line.
 
+- Trait chips (NEO-693 pass, 2026-11-29): a chip that a field also implies (VAR from a variation name, #'d from a print run) must show pressed when the field is set, or the drawer shows two truths. A buyer-protection code (EXCH redemption) must never be a quiet first cut. A chip turned off leaves its token in a stored title until Regenerate: look for a cue. Set-level and card-level chip rows must use one vocabulary. An accessible name must contain the visible label ("#'d" vs "NUM").
+- Drive drawers by element ref, not pixel: toggling a chip inserts "Left out to fit" or wraps the source-chip row above, so the chip row moves under the cursor (that shift is itself a finding).
+
 **Why:** each of these looked fine in the code review but costs a collector clicks or a wrong listing on every set.
 **How to apply:** run these on any team/parallel chip picker and any title-generation or trim UI.

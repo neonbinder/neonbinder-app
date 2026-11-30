@@ -11,7 +11,7 @@
 - [Rebuild/copy features checklist](rebuild-and-copy-features-checklist.md) — SKU churn, hand-edit loss, parallel vs card facts, printing plates, unlinked parallels, counts without names
 - [Twin-names copy review](twin-names-copy-review.md) — fix verbs = control labels; a bare #id is not a tell; series as hint, never prefill
 - [Team pre-fill set-year traps](team-prefill-set-year-traps.md) — season≠set year, one-team-career vs college draft cards, org not affiliate, legends, split groups, multi-team, team cards
-- [Wizard chip and title review checks](wizard-chip-and-title-review-checks.md) — livery dot reads as radio; title cut eats player names; clip meter noise; one-team legend pre-fill; playerless lines
+- [Wizard chip and title review checks](wizard-chip-and-title-review-checks.md) — livery dot as radio; title cut eats names; implied chips unlit; quiet EXCH cut; chip row shifts
 - [Retro cards: set year is not card year](retro-cards-set-year-is-not-card-year.md) — legends in modern sets; "same player in this set" fill is a guess; never "this set says"
 - [Pasted checklist format traps](pasted-checklist-format-traps.md) — paste/CSV shapes that break checklist parsers; a teamless row is not a 'no team' claim
 - [Pull sheet dealer checks](pull-sheet-dealer-checks.md) — sale must record which copy/box/slot it took; merge then split; server check-off; no buyer PII; colour collisions
