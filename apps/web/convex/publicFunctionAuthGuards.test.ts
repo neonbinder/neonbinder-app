@@ -1551,6 +1551,10 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
       (w, t) => t.mutation(api.mlbSyncSuggestions.dismiss, { suggestionId: w.teamNameId }),
     ],
     [
+      "undoMlbLink (NEO-701)",
+      (w, t) => t.mutation(api.mlbSyncSuggestions.undoMlbLink, { playerId: w.targetPlayerId }),
+    ],
+    [
       "seedMyTestMlbSuggestion",
       (_w, t) =>
         t.mutation(api.testing.seedMyTestMlbSuggestion, {
@@ -1616,6 +1620,30 @@ describe("NEO-677 — a refused MLB suggestion write persists nothing; the admin
     // Not vacuous: every answer holds something the carrying rows could leak.
     expect(answers.every((a) => (Array.isArray(a) ? a.length > 0 : a.rows.length > 0))).toBe(true);
     const everything = JSON.stringify(answers);
+    expect(everything).not.toContain("mlbamId");
+    expect(everything).not.toContain("externalIds");
+    for (const value of Object.values(SEEDED)) expect(everything).not.toContain(String(value));
+  });
+
+  test("NEO-701: the undo preview and the candidate careers carry no MLB id either, and the preview is not vacuous", async () => {
+    const w = await world();
+    const season = new Date().getUTCFullYear();
+    await w.t.run(async (ctx) => {
+      // The link's own additions, so the preview has something to list.
+      await ctx.db.patch(w.targetPlayerId, {
+        birthDate: "1991-03-04",
+        teamYears: [{ teamId: w.rosterTeamId, fromYear: season, toYear: season }],
+      });
+      await ctx.db.patch(w.candidateId, { teamYears: [{ teamId: w.rosterTeamId, fromYear: 2020, toYear: 2021 }] });
+    });
+    const admin = w.t.withIdentity(ADMIN);
+    const preview = await admin.query(api.mlbSyncSuggestions.undoMlbLinkPreview, { playerId: w.targetPlayerId });
+    expect(preview).toMatchObject({ birthDate: "1991-03-04", stints: [{ team: { name: "Hounds" } }] });
+    const careers = await admin.query(api.mlbSyncSuggestions.forTarget, { targetId: w.targetPlayerId });
+    // Not vacuous: the identity view carries the stints the pin must cover.
+    expect(JSON.stringify(careers)).toContain("Hounds");
+    expect(JSON.stringify(careers)).toContain("targetStints");
+    const everything = JSON.stringify([preview, careers]);
     expect(everything).not.toContain("mlbamId");
     expect(everything).not.toContain("externalIds");
     for (const value of Object.values(SEEDED)) expect(everything).not.toContain(String(value));

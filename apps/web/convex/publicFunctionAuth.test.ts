@@ -408,6 +408,38 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
         return t.mutation(api.mlbSyncSuggestions.dismiss, { suggestionId });
       },
     ],
+    // NEO-701 (Undo link): the preview and the undo, both admin-only. A player
+    // row is seeded because the id validator runs before the handler.
+    [
+      "mlbSyncSuggestions.undoMlbLinkPreview",
+      async (t, sportId) => {
+        const playerId = await t.run(async (ctx) =>
+          ctx.db.insert("players", {
+            name: "Quill Ferrent",
+            nameNormalized: "ferrent quill",
+            sportId,
+            externalIds: { mlbamId: 900901 },
+            lastUpdated: 1,
+          }),
+        );
+        return t.query(api.mlbSyncSuggestions.undoMlbLinkPreview, { playerId });
+      },
+    ],
+    [
+      "mlbSyncSuggestions.undoMlbLink",
+      async (t, sportId) => {
+        const playerId = await t.run(async (ctx) =>
+          ctx.db.insert("players", {
+            name: "Quill Ferrent",
+            nameNormalized: "ferrent quill",
+            sportId,
+            externalIds: { mlbamId: 900901 },
+            lastUpdated: 1,
+          }),
+        );
+        return t.mutation(api.mlbSyncSuggestions.undoMlbLink, { playerId });
+      },
+    ],
   ];
 
   test.each(ADMIN_GATED)("%s rejects an anonymous caller", async (_name, call) => {
