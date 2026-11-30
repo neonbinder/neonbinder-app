@@ -54,6 +54,8 @@ export type ReadyCandidate = {
   printRun?: number;
   autographType?: string;
   cardVariation?: string;
+  /** NEO-693 — BSC's note behind an UER / ERR chip; see `PairingCard.cardError`. */
+  cardError?: string;
   isVariation?: boolean;
   platformData: {
     bsc?: { ref: string; setId?: string };
@@ -120,6 +122,9 @@ export function candidateToPairingCard(
     printRun: c.printRun,
     autographType: c.autographType,
     cardVariation: c.cardVariation,
+    // NEO-693: BSC's error note, spread only when present so every other card
+    // is byte-identical to what it was.
+    ...(c.cardError ? { cardError: c.cardError } : {}),
     // NEO-189: without this the modal commits every variation as a standalone
     // card — the flag has to survive the whole path.
     isVariation: c.isVariation,

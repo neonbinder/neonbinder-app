@@ -1,6 +1,6 @@
 ---
 name: patterns-compute-titles-with-tsx-before-a-title-spec-runs
-description: Derive an expected listing title offline with npx tsx over convex/features/generateListing.ts before spending a fresh-only run; variation is never cut
+description: Derive an expected listing title offline with npx tsx over convex/features/generateListing.ts before spending a run; since NEO-693 the variation name can be cut, level names never
 metadata:
   type: feedback
 ---
@@ -9,8 +9,8 @@ Before running (or rewriting) a title spec, compute the exact title the generato
 gives for the fixture with a scratch script: `npx tsx <scratch>.ts` importing
 `assessListingTitle` from `apps/web/convex/features/generateListing.ts` by absolute
 path, inputs `{ cardNumber, year, manufacturer, setName, titleLevels: [{ name, typeName }],
-cardVariation, teamNames, sport }`. Try the shortest and the longest ATTEMPT_TOKEN (1 and
-12 chars): the quiet cuts (type name, sport) differ by token length, so assert with
+cardVariation, teamNames, sport }`. Try the shortest and the longest ATTEMPT_TOKEN (6 and
+12 chars: `pw<w><d|m>a<n>` + an UNPADDED rand(100000), so one attempt in ten is 10 chars or less): the quiet cuts (type name, sport) differ by token length, so assert with
 optional groups, e.g. `Base (Insert )?#101`.
 
 **Why:** fresh-only specs get one run per seed; a wrong title expectation spends it.
@@ -31,3 +31,19 @@ Football" vs new `/New England Patriots #6a?/`). Quote both titles in the report
 proof the assertion discriminates. Stored titles take `subjectName` only via
 `cardSubjectName` (placeholder "Card #N" and names made of the linked players' words
 are dropped), so pass what the card really stores.
+
+**Since NEO-693 the variation NAME is cut** ("Variation: X" -> "VAR: X" quiet, then
+"Variation"/"VAR" from the Tidy Up line), so a long variation no longer makes an over-80
+rebuild. For a Regenerate that must stay over 80, use words no cut takes: a level's own
+name (an insert named with ~55 characters under a per-attempt set) plus the card's name;
+`assessListingTitle` then reports `fits: false` with team and number dropped. A tile that
+arrives over the cap opens in its editor already: type a fitting title, Regenerate twice
+(the dirty-draft confirm), and assert the rebuilt value with aria-invalid, "N over" and
+Save title disabled. Plant: `setDraft(title.slice(0, 80))` in TitleTile's applyGenerated.
+
+**A title that must be over (or under) 80 on a knife edge: pad the token.** Every minted
+name repeats the token, so a title with it four times moves 4 characters per token
+character. NEO-693 CI red (Team tile spec): a 4-digit random made the token 10 chars and #2's
+two-team title landed on exactly 80, so it never turned blue; both attempts drew one (1%).
+Fix: `const token = env.ATTEMPT_TOKEN.padEnd(12, "x")` at the top, then check every card's
+state offline at that one length. Reproduce the red with a plant `token = env.ATTEMPT_TOKEN.slice(0, 10)`.

@@ -20,6 +20,7 @@ import { tableNumberOf } from "./convexIdCodec";
 import { bscListedText } from "./bscOrders";
 import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
 import { hasListingCondition, listingFloorCents } from "./listingReadiness";
+import { attributeLongForm, attributeShownText, cardTraits, type CardTraits } from "./cardAttributes";
 
 // ── Constants ───────────────────────────────────────────────────────────────
 
@@ -291,12 +292,51 @@ export interface EbayAspectFacts {
   league?: string;
   cardNumber: string;
   parallelName?: string;
-  isRookie?: boolean;
-  /** `features.autographed`: "None" / "On Card" / "Sticker/Label". */
+  /** NEO-693: the card's chips (`cardChecklist.attributes`), the one record of its traits. */
+  attributes?: readonly string[];
+  /** `features.autographed`: the autograph FORMAT ("On Card" / "Sticker/Label"); read only while AU is on. */
   autographed?: string;
-  /** `features.shortPrint`: "None" / "SP" / "SSP". */
-  shortPrint?: string;
+  /** `cardChecklist.cardVariation`: a variation's name. */
+  cardVariation?: string;
+  /** `cardChecklist.variationOfCardId`: the card this one varies. */
+  variationOfCardId?: string;
+  /** `cardChecklist.cardError`: the detail of an ERR / UER chip. */
+  cardError?: string;
   printRun?: number;
+}
+
+/**
+ * NEO-693 (Jason, 2026-11-29): "Ebay has preset values but it also accepts
+ * free form values so we should be filling in all attributes". The word eBay
+ * Features gets for the chips whose shown text is not the word (everything
+ * else goes as `attributeLongForm` / `attributeShownText` say, or as stored).
+ */
+const EBAY_FEATURE_WORDS: Readonly<Record<string, string>> = {
+  ERR: "Error",
+  UER: "Uncorrected Error",
+  EXCH: "Exchange",
+  FY: "First Year",
+};
+
+/**
+ * Every attribute the card has, as its word: Rookie and Short Print first
+ * (production's order), then Relic, Reprint, Case Hit, Prospect, Variation,
+ * then every other chip in stored order. Never `unmatched-*`, a raw print-run
+ * token or NUM (`cardTraits` leaves those out). Deduped.
+ */
+export function ebayFeatureWords(traits: CardTraits): string[] {
+  const words: string[] = [];
+  if (traits.rookie) words.push("Rookie");
+  if (traits.shortPrint) words.push("Short Print");
+  if (traits.relic) words.push("Relic");
+  if (traits.reprint) words.push(attributeShownText("REPRINT"));
+  if (traits.caseHit) words.push(attributeShownText("CASEHIT"));
+  if (traits.prospect) words.push(attributeShownText("PROSPECT"));
+  if (traits.variation.isVariation) words.push(attributeLongForm("VAR") ?? "Variation");
+  for (const token of traits.other) {
+    words.push(EBAY_FEATURE_WORDS[token.toUpperCase()] ?? attributeLongForm(token) ?? attributeShownText(token));
+  }
+  return [...new Set(words)];
 }
 
 function clean(value: string | undefined | null): string | null {
@@ -342,14 +382,18 @@ export function buildEbayAspects(
   const parallel = clean(facts.parallelName);
   if (parallel && parallel.toLowerCase() !== "base") put("Parallel/Variety", [parallel]);
   put("Insert Set", [facts.insertName]);
-  const features: string[] = [];
-  if (facts.isRookie) features.push("Rookie");
-  if (facts.shortPrint === "SP" || facts.shortPrint === "SSP") features.push("Short Print");
-  if (features.length > 0) put("Features", features);
-  const autographed = clean(facts.autographed);
-  const signed = autographed !== null && autographed !== "None";
-  put("Autographed", [signed ? "Yes" : "No"]);
-  if (signed) put("Autograph Format", [autographed === "On Card" ? "On Card" : "Sticker"]);
+  const traits = cardTraits({
+    attributes: facts.attributes,
+    features: facts.autographed !== undefined ? { autographed: facts.autographed } : null,
+    cardVariation: facts.cardVariation,
+    variationOfCardId: facts.variationOfCardId,
+    cardError: facts.cardError,
+  });
+  put("Features", ebayFeatureWords(traits));
+  // NEO-693 D7: the AU chip is the record of a signature; the format is a
+  // detail sent only when it is a real one.
+  put("Autographed", [traits.autograph ? "Yes" : "No"]);
+  if (traits.autographFormat) put("Autograph Format", [traits.autographFormat === "On Card" ? "On Card" : "Sticker"]);
   if (typeof facts.printRun === "number" && Number.isInteger(facts.printRun) && facts.printRun > 0) {
     put("Print Run", [String(facts.printRun)]);
   }

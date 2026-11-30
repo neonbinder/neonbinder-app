@@ -9,6 +9,7 @@ import { titleChainFacts, type TitleChainRow } from "../listingShortName";
 import {
   assessListingTitle,
   leftOutOfTitle,
+  preNeo693Inputs,
   titleDescription,
   titleDescriptionForms,
   type ListingCardInputs,
@@ -72,6 +73,19 @@ describe("carriedTitleRest", () => {
     const unedited = assessListingTitle(SOURCE).title;
     expect(unedited).toBe("2024 Topps Chrome Anime Insert Mike Trout #BA-1 Los Angeles Angels Baseball");
     expect(rest(unedited)).toBeUndefined();
+  });
+
+  test("NEO-693: the title the builder wrote before the chips were the record is not a hand edit either", () => {
+    // A variation names itself differently now (no Base word, "Variation:"),
+    // so the stored title is NOT today's build, only the pre-NEO-693 one.
+    const variation: ListingCardInputs = { ...SOURCE, cardVariation: "Sliding", isVariation: true };
+    const today = assessListingTitle(variation).title;
+    const before = assessListingTitle(preNeo693Inputs(variation)).title;
+    expect(before).not.toBe(today);
+    // The builder's old title: nothing to carry.
+    expect(rest(before, variation)).toBeUndefined();
+    // Control: the same title with one word swapped is a hand edit.
+    expect(rest(before.replace(" Baseball", " Halos"), variation)).toBeDefined();
   });
 
   test("the description found once: the rest is everything around it", () => {

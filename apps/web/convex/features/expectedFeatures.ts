@@ -34,10 +34,10 @@ export type ExpectedFeature = {
    * "checkbox" — true/false checkbox stored as the strings "true"/"false" in
    *   the `features` map (like text/select — NOT a typed schema column).
    *   Unchecked/missing is a complete, valid answer, not a "missing" state.
-   * "boolean" — checkbox bound to a typed schema column (`boundColumn`),
-   *   NOT the `features` map. Reserved for card-level facets that need a
-   *   real queryable column (e.g. `isRookie`); use "checkbox" instead for
-   *   any new true/false facet that doesn't need one.
+   * "boolean" — RETIRED (NEO-693). It bound a checkbox to a typed column
+   *   (`isRookie`); a card's traits are chips now and no row uses it. Kept in
+   *   the union only until the editors that still branch on it drop the
+   *   branch. Use "checkbox" for any true/false facet.
    * "toggleOptions" — mutually-exclusive toggle-pill group over `options`,
    *   stored as a single string in the `features` map (like "select"). By
    *   convention `options[0]` is the implicit "off" value (e.g. "None") and
@@ -56,11 +56,6 @@ export type ExpectedFeature = {
    * pill). Omit to use `options` values verbatim as button labels.
    */
   toggleLabels?: ReadonlyArray<string>;
-  /**
-   * Required when inputType === "boolean". Names the typed schema column
-   * this checkbox reads/writes directly, bypassing the `features` map.
-   */
-  boundColumn?: "isRookie";
   /** Hints the UI to use a numeric input mode. Value is still stored/edited as a string. */
   numeric?: boolean;
   /** Optional tooltip explaining what belongs in this field (shown on hover over the label). */
@@ -93,17 +88,20 @@ export const EXPECTED_FEATURES: ReadonlyArray<ExpectedFeature> = [
   // than hidden: nothing else reads these three as UI-editable.
   // MyCardPost + MySlabs both track short-print status as a discrete facet
   // (eBay folds it into its generic multi-select Features tag instead).
-  // Auto-derived from the existing `attributes[]` harvest in
-  // `deriveCardObservedFeatures` (attrs.includes("SP")/"SSP"), the same way
-  // `isRookie`/`isRelic` already are — no new harvest work needed.
+  //
+  // NEO-693 — the trait rows below (Short Print, Reprint, Case Hit, Prospect,
+  // Relic) are SET-level defaults only: a new card under the node is born with
+  // the matching chip (`attributesFromNodeDefaults`). A card's own traits are
+  // its chips, so the rows are hidden at "card".
   {
     key: "shortPrint",
     label: "Short Print",
     inputType: "toggleOptions",
     options: ["None", "SP", "SSP"],
+    hiddenAtLevels: ["card"],
   },
-  { key: "isReprint", label: "Reprint", inputType: "checkbox" },
-  { key: "isCaseHit", label: "Case Hit", inputType: "checkbox" },
+  { key: "isReprint", label: "Reprint", inputType: "checkbox", hiddenAtLevels: ["card"] },
+  { key: "isCaseHit", label: "Case Hit", inputType: "checkbox", hiddenAtLevels: ["card"] },
 
   // ---- Release metadata (formerly the separate `setMetadata` object,
   // editable ONLY at the setName level). Folded into the same feature
@@ -130,7 +128,7 @@ export const EXPECTED_FEATURES: ReadonlyArray<ExpectedFeature> = [
     label: "Autographed",
     inputType: "toggleOptions",
     options: ["None", "On Card", "Sticker/Label"],
-    toggleLabels: ["None", "Auto (On Card)", "Auto (Sticker)"],
+    toggleLabels: ["None", "On card", "Sticker"],
   },
   // NEO-345: HOW this node's autographed cards are signed — the operator's
   // answer, once per synced leaf (insert / parallel / base variant), because
@@ -151,17 +149,12 @@ export const EXPECTED_FEATURES: ReadonlyArray<ExpectedFeature> = [
   // single person is vanishingly rare (this describes an individual card's
   // autograph, not a set-wide fact).
   { key: "signedBy", label: "Signed By", hiddenAtLevels: ["set"] },
-  {
-    key: "isRookie",
-    label: "Rookie Card",
-    inputType: "boolean",
-    boundColumn: "isRookie",
-    hiddenAtLevels: ["set"],
-  },
+  // NEO-693 — no "Rookie Card" row: it was the one `boolean` row bound to the
+  // `isRookie` column. RC is a chip on the card.
   // MySlabs distinguishes Prospect explicitly from Rookie; no existing BSC
   // signal reliably means "prospect", so this is a genuine manual-entry gap.
-  { key: "isProspect", label: "Prospect Card", inputType: "checkbox" },
-  { key: "isRelic", label: "Memorabilia Relic", inputType: "checkbox" },
+  { key: "isProspect", label: "Prospect", inputType: "checkbox", hiddenAtLevels: ["card"] },
+  { key: "isRelic", label: "Relic", inputType: "checkbox", hiddenAtLevels: ["card"] },
 
   // ---- Physical/production details (eBay item specifics; typically
   // constant per manufacturer/set, so usually entered once and copied down

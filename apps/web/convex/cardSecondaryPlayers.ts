@@ -44,6 +44,7 @@ import { regenerateListingNow } from "./tidyListingText";
 import { MAX_CARD_PLAYERS } from "./features/cardAttention";
 import { generateListingDescription } from "./features/generateListing";
 import {
+  generatedTextForms,
   playerNameFor,
   titleForStoredCard,
   type StoredCardReadCache,
@@ -158,7 +159,9 @@ export async function cameoNamesFor(
  * Does `stored` read exactly as the generator built it for this card with
  * these cameos? Also true for the description the generator built with NO
  * cameo line: every card described before NEO-528 taught the generator about
- * cameos, including one whose cameos were set before then.
+ * cameos, including one whose cameos were set before then. And true for the
+ * description it built before NEO-693 (`generatedTextForms`): existing text is
+ * never rewritten, but it is still the builder's, so it keeps refreshing.
  */
 export function descriptionIsGenerated(
   stored: string | undefined,
@@ -166,10 +169,7 @@ export function descriptionIsGenerated(
   cameoNames: ReadonlyArray<string>,
 ): boolean {
   if (stored === undefined) return false;
-  return (
-    stored === generateListingDescription(inputs, { cameoNames }) ||
-    stored === generateListingDescription(inputs, { cameoNames: [] })
-  );
+  return generatedTextForms(inputs, { cameoNames }).descriptions.includes(stored);
 }
 
 /**

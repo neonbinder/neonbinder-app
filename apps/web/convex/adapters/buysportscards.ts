@@ -59,6 +59,7 @@ import {
 // backslash it uses for an accent, soft hyphens, zero-width characters). Ids,
 // slugs and `platformRef` are never passed through it.
 import { cleanseExternalName } from "../../lib/entities/cleanse-name";
+import { CARD_NOTES_MAX } from "../cardNotes";
 // NEO-321 follow-up — a structured reason beside `success: false`, and the
 // self-imposed-limiter log line.
 // NEO-325 — the Base match probe's bounds and wire shapes, shared with the
@@ -977,6 +978,10 @@ const checklistCardValidator = v.object({
   printRun: v.optional(v.number()),
   autographType: v.optional(v.string()),
   cardVariation: v.optional(v.string()),
+  // NEO-693 (Q6): BSC's own error note ("UER: wrong birth year" -> "wrong
+  // birth year"), offered once at creation as the card's `cardError`. NB's
+  // afterwards; no sync or update path writes it.
+  cardError: v.optional(v.string()),
   // NEO-189: does this source consider the row a variation of another
   // card? A domain answer, not a marketplace field.
   isVariation: v.optional(v.boolean()),
@@ -1085,6 +1090,49 @@ export function isBscVariationRow(row: {
   if (row.attributes?.some((t) => t.trim().toUpperCase() === "VAR")) return true;
   const parsed = parseVariationDescription(row.playerAttributeDesc);
   return parsed?.marker === "VAR";
+}
+
+/**
+ * NEO-693 (Q6, Jason: "Take BSC's note") — the markers whose text is BSC's note
+ * about an ERROR on the card: `UER: wrong birth year`, `ERR: ...`. The text
+ * after the marker is offered as the card's `cardError` at creation (the chip
+ * itself comes from the attribute token). Never a variety name.
+ */
+const BSC_ERROR_MARKERS = new Set(["UER", "ERR"]);
+
+/**
+ * BSC's error note and the chip it belongs to, when `playerAttributeDesc`
+ * carries one: a UER / ERR marker with text after it. A bare marker ("UER:")
+ * has no note to take.
+ */
+export function parseBscErrorNote(
+  raw: unknown,
+): { token: string; note: string } | undefined {
+  const parsed = parseVariationDescription(raw);
+  if (!parsed?.marker || !BSC_ERROR_MARKERS.has(parsed.marker)) return undefined;
+  if (parsed.text === parsed.marker) return undefined;
+  return { token: parsed.marker, note: parsed.text };
+}
+
+/**
+ * NEO-693 (Q6) — a row's chips and its error note, read together. The chip
+ * normally comes from BSC's attribute token; when a UER / ERR note arrives
+ * without it the chip is added beside the note, so the note has its chip to be
+ * read by (`cardChecklist.cardError` is read only while ERR / UER is on). The
+ * note is bounded like every free-text note on a card: a third party's payload
+ * never carries more than the cap onto a row. Creation input only.
+ */
+export function withBscErrorNote(
+  attributes: string[],
+  playerAttributeDesc: unknown,
+): { attributes: string[]; cardError?: string } {
+  const found = parseBscErrorNote(playerAttributeDesc);
+  if (!found) return { attributes };
+  const hasChip = attributes.some((t) => t.trim().toUpperCase() === found.token);
+  return {
+    attributes: hasChip ? attributes : [...attributes, found.token],
+    ...(found.note.length <= CARD_NOTES_MAX ? { cardError: found.note } : {}),
+  };
 }
 
 export interface ParsedVariationDescription {
@@ -1288,6 +1336,8 @@ export type BscChecklistCard = {
   printRun?: number;
   autographType?: string;
   cardVariation?: string;
+  /** NEO-693 (Q6) — BSC's error note behind a UER / ERR marker; creation only. */
+  cardError?: string;
   isVariation?: boolean;
   platformRef?: string;
   sportlotsRef?: string;
@@ -2027,6 +2077,11 @@ async function bscChecklistWithSession(
       const cardVariation = parsedVariation?.isVariety
         ? parsedVariation.text
         : undefined;
+      // NEO-693 (Q6): BSC's error note behind a UER / ERR marker, and its chip.
+      const { attributes: cardAttributes, cardError } = withBscErrorNote(
+        attributes,
+        r.playerAttributeDesc,
+      );
 
       // The parenthetical form only makes sense with names to put in it —
       // a refused roster must not leave "League Leaders ()" behind.
@@ -2062,10 +2117,11 @@ async function bscChecklistWithSession(
         team: undefined,
         teams: teams.length ? teams : undefined,
         players: players.length ? players : undefined,
-        attributes: attributes.length ? attributes : undefined,
+        attributes: cardAttributes.length ? cardAttributes : undefined,
         printRun,
         autographType: undefined,
         cardVariation,
+        ...(cardError !== undefined ? { cardError } : {}),
         // NEO-189: BSC's answer to the domain question. Reads both signals
         // because they disagree in both directions — see isBscVariationRow.
         isVariation: isBscVariationRow({

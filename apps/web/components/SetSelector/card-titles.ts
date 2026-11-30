@@ -78,8 +78,16 @@ export interface PreviewCardForTitles {
    */
   newPlayerByName?: ReadonlyArray<{ name: string; ref: string }>;
   attributes?: string[];
+  /**
+   * The typed flags a card NOT YET SAVED may arrive with. The server folds each
+   * into the chip the card is born with (`bornCardAttributes`: RC, RELIC,
+   * PROSPECT, VAR), so the title shown here is the one written at insert
+   * (NEO-693).
+   */
   isRookie?: boolean;
   isRelic?: boolean;
+  isProspect?: boolean;
+  isVariation?: boolean;
   printRun?: number;
   autographType?: string;
   cardVariation?: string;
@@ -437,6 +445,8 @@ function assessAll(
       cardNumber: card.cardNumber,
       isRookie: card.isRookie,
       isRelic: card.isRelic,
+      isProspect: card.isProspect,
+      isVariation: card.isVariation,
       autographType: card.autographType,
       attributes: card.attributes,
       printRun: card.printRun,
@@ -489,6 +499,17 @@ function isOwnEntry(entry: string, ownWords: ReadonlySet<string>): boolean {
  * note. Never from the generator's own assessment.
  */
 export function leftOutOfCardTitle(card: CardTitleAssessment, text: string): string[] {
+  return withoutVariation(leftOutOfTitle(card.inputs, text.trim(), { codes: false }), card.overCapVariation);
+}
+
+/**
+ * NEO-693 (Jason, 2026-11-29: "List them") — the same list as
+ * `leftOutOfCardTitle`, with the other chips (ERR, UER, EXCH ...) a cut left
+ * out as well. Display only: a decision (the grouping, `linesNow`, the
+ * set-name retitle) reads the list without codes, because cutting a code is
+ * quiet.
+ */
+export function shownLeftOutOfCardTitle(card: CardTitleAssessment, text: string): string[] {
   return withoutVariation(leftOutOfTitle(card.inputs, text.trim()), card.overCapVariation);
 }
 
@@ -522,6 +543,8 @@ export interface TitleRowView extends CardTitleAssessment {
   text: string;
   /** "Left out to fit" under this row: what it lacks that its group line does not say. */
   leftOut: string[];
+  /** The same under-row list for display: `leftOut` plus the codes a cut left out. */
+  shownLeftOut: string[];
 }
 
 /**
@@ -537,6 +560,8 @@ export interface TitleGroup {
    * current text. Empty for a one-card group: that card's row says it all.
    */
   leftOut: string[];
+  /** The shared line as displayed: `leftOut` plus the codes a cut left out. */
+  shownLeftOut: string[];
   cards: TitleRowView[];
 }
 
@@ -577,13 +602,18 @@ export function groupTitleAssessments(
   assessments: readonly CardTitleAssessment[],
   answers?: ReadonlyArray<TitleAnswer | undefined>,
 ): TitleGroup[] {
-  const byKey = new Map<string, Array<{ card: CardTitleAssessment; text: string; missing: string[] }>>();
+  const byKey = new Map<string, Array<{ card: CardTitleAssessment; text: string; missing: string[]; shown: string[] }>>();
   for (const a of assessments) {
     if (!isTitleCard(a)) continue;
     const draft = answers?.[a.index]?.listingTitle;
     const text = draft !== undefined && draft.trim() ? draft : a.title;
     const list = byKey.get(a.groupKey) ?? [];
-    list.push({ card: a, text, missing: leftOutOfCardTitle(a, text) });
+    list.push({
+      card: a,
+      text,
+      missing: leftOutOfCardTitle(a, text),
+      shown: shownLeftOutOfCardTitle(a, text),
+    });
     byKey.set(a.groupKey, list);
   }
   const titleGroups: TitleGroup[] = [];
@@ -593,13 +623,19 @@ export function groupTitleAssessments(
       members.length > 1
         ? members[0].missing.filter((entry) => members.every((m) => m.missing.includes(entry)))
         : [];
+    const sharedShown =
+      members.length > 1
+        ? members[0].shown.filter((entry) => members.every((m) => m.shown.includes(entry)))
+        : [];
     titleGroups.push({
       key,
       leftOut: shared,
-      cards: members.map(({ card, text, missing }) => ({
+      shownLeftOut: sharedShown,
+      cards: members.map(({ card, text, missing, shown }) => ({
         ...card,
         text,
         leftOut: missing.filter((entry) => !shared.includes(entry)),
+        shownLeftOut: shown.filter((entry) => !sharedShown.includes(entry)),
       })),
     });
   }
@@ -641,7 +677,7 @@ export function titleGroupKey(
   ownWords: ReadonlySet<string>,
   overCapVariation?: string,
 ): string {
-  const baseline = withoutVariation(leftOutOfTitle(inputs, title), overCapVariation);
+  const baseline = withoutVariation(leftOutOfTitle(inputs, title, { codes: false }), overCapVariation);
   return `left:${baseline.filter((e) => !isOwnEntry(e, ownWords)).join("\u0000")}`;
 }
 

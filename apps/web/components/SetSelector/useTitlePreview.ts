@@ -95,8 +95,23 @@ type PreviewResult = {
     parallelIsRole?: boolean;
     isRookie?: boolean;
     isRelic?: boolean;
+    /** NEO-693 — the AU chip: AUTO is in the title whether or not a format is known. */
+    isAutograph?: boolean;
+    /** The autograph's format ("On Card" / "Sticker/Label"); "None" or absent when unknown. */
     autographed?: string;
     shortPrint?: string;
+    /** NEO-693 — the REPRINT / CASEHIT / PROSPECT chips. */
+    isReprint?: boolean;
+    isCaseHit?: boolean;
+    isProspect?: boolean;
+    /** NEO-693 — a variation: VAR chip, a variation name or a parent link. */
+    isVariation?: boolean;
+    /** NEO-693 — every chip with no field of its own (ERR, UER, EXCH, FY ...). */
+    otherAttributes?: string[];
+    /** NEO-693 — the detail of an ERR / UER chip. */
+    cardError?: string;
+    /** NEO-693 — set only server-side, to recognise text built before NEO-693. */
+    preNeo693?: true;
     printRun?: number;
     cardVariation?: string;
     /**
@@ -140,11 +155,23 @@ const noValue = (value: string | undefined): boolean =>
   !value?.trim() || value.trim() === "None";
 
 /**
+ * Does a chip print its label before its value? Not when the value says the
+ * same word ("Variation Variation", "Auto AUTO", "Relic RELIC"): the value
+ * stands alone then. Case-insensitive.
+ */
+export function chipShowsLabel(chip: TitleSourceChip): boolean {
+  return (
+    chip.label !== "" &&
+    chip.label.trim().toLowerCase() !== chip.value.trim().toLowerCase()
+  );
+}
+
+/**
  * The chips for a preview, in the order the generator itself lays a title
  * down (NEO-535): the set description (year, maker, set, insert, parallel —
  * or the "Set name in titles" box that stood in for all of it), players,
- * number, then AUTO, RELIC, the print run, the variation, RC, SP/SSP, teams
- * and sport.
+ * number, Reprint, then AUTO, RELIC, the print run, the variation, RC, SP/SSP,
+ * Case Hit, teams, sport and any other attribute chips (ERR, UER ...).
  *
  * Reading the row left to right therefore reads the title left to right.
  */
@@ -171,22 +198,34 @@ export function titleSourceChips(inputs: PreviewResult["inputs"]): TitleSourceCh
     if (name) chips.push({ label: "Player", value: name });
   }
   if (inputs.cardNumber) chips.push({ label: "Number", value: `#${inputs.cardNumber}` });
+  push("Reprint", inputs.isReprint);
 
   // Then the card's own tokens, in the order the title says them.
   // NEO-535 — "None" is the features' word for "not an autograph" / "not a
   // short print": no chip, as for any other absent fact.
-  if (!noValue(inputs.autographed)) push("Auto", inputs.autographed, "AUTO");
+  // NEO-693 — AU puts AUTO in the title with or without a format; the format,
+  // when there is one, is what the chip then says.
+  if (inputs.isAutograph || !noValue(inputs.autographed)) {
+    push("Auto", noValue(inputs.autographed) ? true : inputs.autographed, "AUTO");
+  }
   push("Relic", inputs.isRelic, "RELIC");
   if (inputs.printRun != null) chips.push({ label: "Print run", value: `/${inputs.printRun}` });
-  push("Variation", inputs.cardVariation);
+  // NEO-693 — a variation says "Variation: <name>", or "Variation" with no name.
+  if (inputs.isVariation || inputs.cardVariation?.trim()) {
+    push("Variation", inputs.cardVariation?.trim() || true, "Variation");
+  }
   push("Rookie", inputs.isRookie, "RC");
   if (!noValue(inputs.shortPrint)) push("Short print", inputs.shortPrint, "SP");
+  push("Case hit", inputs.isCaseHit, "Case Hit");
   // One chip per team, matching the per-player treatment: a card can carry
   // two, and "which of these is worth the characters" is the same judgement.
   for (const name of inputs.teamNames ?? []) {
     if (name) chips.push({ label: "Team", value: name });
   }
   push("Sport", inputs.sport);
+  for (const token of inputs.otherAttributes ?? []) {
+    if (token.trim()) chips.push({ label: "Attribute", value: token.trim() });
+  }
 
   return chips;
 }
@@ -247,9 +286,14 @@ export type TitlePreview = {
    * "Left out to fit" for `text`. `notYetNamed`: names the card prints that are
    * still waiting for an answer (a player or team not made yet). They are not
    * in the stored title because they are not answered, not because they did
-   * not fit, so they are never listed (NEO-645).
+   * not fit, so they are never listed (NEO-645). `options.codes: false` reads
+   * the list as a decision does (a cut code is quiet, so it is not counted).
    */
-  leftOutOf: (text: string, notYetNamed?: ReadonlyArray<string>) => string[];
+  leftOutOf: (
+    text: string,
+    notYetNamed?: ReadonlyArray<string>,
+    options?: { codes?: boolean },
+  ) => string[];
   /** A regenerate is in flight (or its query has not resolved yet). */
   loading: boolean;
   /**
@@ -320,8 +364,10 @@ export function useTitlePreview(
 
   const inputs = preview?.inputs;
   const leftOutOf = useCallback(
-    (text: string, notYetNamed?: ReadonlyArray<string>) =>
-      inputs ? leftOutOfTitle(withoutWaitingNames(inputs, notYetNamed), text.trim()) : [],
+    (text: string, notYetNamed?: ReadonlyArray<string>, options?: { codes?: boolean }) =>
+      inputs
+        ? leftOutOfTitle(withoutWaitingNames(inputs, notYetNamed), text.trim(), options)
+        : [],
     [inputs],
   );
 

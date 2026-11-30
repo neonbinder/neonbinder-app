@@ -195,6 +195,26 @@ describe("NEO-335 — BSC's raw team value rides to the commit", () => {
   });
 });
 
+describe("NEO-693 — BSC's error note rides to the commit", () => {
+  const NOTE = "Wrong birth year";
+
+  test("carried onto the card when the candidate has one", () => {
+    expect(candidateToPairingCard({ ...FULL, cardError: NOTE }).cardError).toBe(NOTE);
+  });
+
+  test("absent leaves no key at all, so the card is byte-identical to before", () => {
+    expect("cardError" in candidateToPairingCard(FULL)).toBe(false);
+  });
+
+  test("the committable form (the no-dialog auto-keep path) keeps it, and isVariation with it", () => {
+    const [card] = candidatesToPairingCards([
+      { ...FULL, bucket: "bscOnly", cardError: NOTE },
+    ]);
+    expect(card.cardError).toBe(NOTE);
+    expect(card.isVariation).toBe(true);
+  });
+});
+
 describe("NEO-591 — the numbers each source printed ride to the dialog and on to the commit (NEO-645)", () => {
   const PRINTED = { bsc: "OV-ANFI", checklist: "NNO" };
 

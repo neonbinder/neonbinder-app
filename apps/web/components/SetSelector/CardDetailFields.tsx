@@ -29,10 +29,15 @@ import {
   TitleLengthMeter,
   titleLengthState,
 } from "./TitleLengthMeter";
-import { useTitlePreview } from "./useTitlePreview";
+import { chipShowsLabel, useTitlePreview } from "./useTitlePreview";
 import { LISTING_DESCRIPTION_MAX } from "../../convex/features/listingLimits";
 import { useFieldTestClass } from "@/src/hooks/useFieldTestClass";
 import NeonButton from "@/components/modules/NeonButton";
+import {
+  attributeShownText,
+  cardTraits,
+  hasAttribute,
+} from "../../convex/lib/cardAttributes";
 
 const AUTOGRAPHED_FEATURE = EXPECTED_FEATURES.find(
   (f) => f.key === "autographed",
@@ -72,8 +77,8 @@ const AUTOGRAPHED_FEATURE = EXPECTED_FEATURES.find(
  *     is on blur or Enter (Cmd/Ctrl+Enter in the description, where a bare
  *     Enter is a newline). Never per keystroke: the title generator and the
  *     NEO-101 length rules must not fire mid-word.
- *   - the attribute chips write `attributes` plus the two booleans derived
- *     from it on every toggle (see the RC note at the write site);
+ *   - the attribute chips write `attributes` and nothing else on every
+ *     toggle (NEO-693: the chips are the card's only record of its traits);
  *   - TeamPicker / PlayerPicker write their own array on change, and now READ
  *     the live row, so a team the BSC queue fills in appears while the drawer
  *     is open instead of being overwritten by it.
@@ -103,29 +108,53 @@ const AUTOGRAPHED_FEATURE = EXPECTED_FEATURES.find(
  *
  * Per-card feature overrides live in the embedded CardFeaturesEditor, which
  * has always persisted immediately via `setCardFeature` — the pattern this
- * whole drawer has now been brought in line with. That editor includes a
- * Rookie checkbox (NEO-71) writing `cardChecklist.isRookie` directly and
- * independently of the RC chip above. The Autographed dropdown is the same
- * `features.autographed` control, promoted out of that collapsed editor to
- * always-visible here (previously a redundant free-text `autographType`
- * input lived here instead — removed so there's one source of truth for
- * "is this card autographed", not two disagreeing controls).
+ * whole drawer has now been brought in line with. That editor carries no
+ * trait row (NEO-693: a card's traits are the chips above). The Autographed
+ * control is the `features.autographed` FORMAT (On Card / Sticker), promoted
+ * out of that collapsed editor and shown only while the AU chip is on: the
+ * chip says the card is autographed, the control says how it was signed.
  */
 
 // Attribute tokens the panel exposes as toggle chips. Any other token already
 // on the card (e.g. the reconciliation tags "unmatched-bsc"/"unmatched-sl") is
 // preserved untouched on save and shown read-only — `attributes` is a
 // full-replacement patch, so we must not silently drop tokens we don't render.
-const EDITABLE_ATTRIBUTES = ["RC", "AU", "RELIC", "SP", "SSP", "NUM"] as const;
+//
+// NEO-693: every trait chip NB reads. The text on a chip and in its aria-label
+// is `attributeShownText` ("Toggle RC", "Toggle Case Hit"); only NUM is shown
+// as "#'d", and its aria-label says the same ("Toggle #'d") so the visible
+// text is in the accessible name (WCAG 2.5.3). Any
+// other raw token (FY, IA, ...) stays read-only below, as in production.
+const EDITABLE_ATTRIBUTES = [
+  "RC",
+  "AU",
+  "RELIC",
+  "SP",
+  "SSP",
+  "NUM",
+  "REPRINT",
+  "CASEHIT",
+  "PROSPECT",
+  "VAR",
+  "ERR",
+  "UER",
+  "EXCH",
+] as const;
 
-const ATTRIBUTE_LABEL: Record<string, string> = {
-  RC: "RC",
-  AU: "AU",
-  RELIC: "RELIC",
-  SP: "SP",
-  SSP: "SSP",
-  NUM: "#'d",
-};
+const CHIP_TEXT_OVERRIDE: Record<string, string> = { NUM: "#'d" };
+
+/**
+ * NEO-693 (Jason, 2026-11-29: "Show it on, read-only") — a chip a field already
+ * implies shows pressed and cannot be pressed: VAR while the card has a
+ * variation name or a "Variation of" link, #'d while it has a print run. The
+ * explanation is the chip's accessible description. Clearing the field turns
+ * the chip off; a chip that is itself stored on stays a normal toggle.
+ */
+const IMPLIED_CHIP_NOTE = {
+  variationName: "Set by the variation name",
+  variationOf: "Set by Variation of",
+  printRun: "Set by the print run",
+} as const;
 
 /**
  * NEO-217 — what a print run may be, said once, in the server's own words.
@@ -243,10 +272,10 @@ type CardDetailCard = {
    */
   teamNoneConfirmedAt?: number;
   attributes?: string[];
-  isRookie?: boolean;
-  isRelic?: boolean;
   printRun?: number;
   cardVariation?: string;
+  /** NEO-693 — the detail behind an ERR / UER chip; read only while one is on. */
+  cardError?: string;
   // NEO-189: the card this one varies, when it is a variation.
   variationOfCardId?: Id<"cardChecklist">;
   listingTitle?: string;
@@ -721,6 +750,36 @@ export function CardDetailFields({
       commitField({ cardVariation: trimmed }, "Saved Variation"),
   });
 
+  // NEO-693 — what the error is (BSC's own note on creation, the operator's
+  // afterwards). Saved like Variation; blank is a real answer ("no detail"),
+  // sent as "" — the string-field clear every `updateCard` text arg uses.
+  //
+  // The field goes away the moment ERR / UER is toggled off, and a blur
+  // commit started by that very click may still be in flight. The hook can
+  // settle after the field unmounts (its state setters are no-ops by then),
+  // but a refusal would show nowhere. So a refusal that lands with the field
+  // gone is routed to the chips' own error line.
+  const [attributesBusy, setAttributesBusy] = useState(false);
+  const [attributesError, setAttributesError] = useState<string | null>(null);
+  const attributesErrorId = `${uid}-attributes-error`;
+  const impliedChipNoteId = `${uid}-implied-chip-note`;
+  const errorFieldMountedRef = useRef(false);
+  const saveCardError = async (value: string, done: string) => {
+    try {
+      await commitField({ cardError: value }, done);
+    } catch (e) {
+      if (!errorFieldMountedRef.current) {
+        setAttributesError(e instanceof Error ? e.message : String(e));
+      }
+      throw e;
+    }
+  };
+  const errorField = useReactiveField({
+    value: card.cardError ?? "",
+    onSave: (trimmed) => saveCardError(trimmed, "Saved Error"),
+    onEmptyCommit: () => saveCardError("", "Cleared Error"),
+  });
+
   // ----- live length readouts (NEO-101) --------------------------------
   //
   // The two capped fields are uncontrolled, so their length cannot come from
@@ -772,6 +831,7 @@ export function CardDetailFields({
   const notesId = `${uid}-notes`;
   const printRunErrorId = `${uid}-print-run-error`;
   const variationErrorId = `${uid}-variation-error`;
+  const errorErrorId = `${uid}-card-error-error`;
 
   // Regenerate. Lazy: no preview is fetched until the operator asks for one,
   // because the drawer opens for every card they arrow through.
@@ -843,42 +903,72 @@ export function CardDetailFields({
 
   // ----- attributes: one mutation per toggle ---------------------------
   const attributes = useMemo(() => card.attributes ?? [], [card.attributes]);
-  const [attributesBusy, setAttributesBusy] = useState(false);
-  const [attributesError, setAttributesError] = useState<string | null>(null);
-  const attributesErrorId = `${uid}-attributes-error`;
+  // The one reading of the chips: the format control shows only while AU is
+  // on, the Error field only while ERR or UER is.
+  const traits = useMemo(
+    () =>
+      cardTraits({
+        attributes: card.attributes,
+        features: card.features,
+        cardVariation: card.cardVariation,
+        variationOfCardId: card.variationOfCardId,
+        cardError: card.cardError,
+      }),
+    [
+      card.attributes,
+      card.features,
+      card.cardVariation,
+      card.variationOfCardId,
+      card.cardError,
+    ],
+  );
 
   const toggleAttribute = async (token: string) => {
     // Busy-guard: two toggles in flight would both derive `attributes` from
     // the same pre-toggle array, and the second would undo the first.
     if (attributesBusy) return;
-    const next = attributes.includes(token)
-      ? attributes.filter((t) => t !== token)
+    const on = hasAttribute(attributes, token);
+    const next = on
+      ? attributes.filter((t) => t.trim().toUpperCase() !== token)
       : [...attributes, token];
+    // A chip can add or remove a control (the Card error field with ERR / UER,
+    // the autograph format choices with AU). A screen-reader user is told, in
+    // the same announcement as the save. Compared as `cardTraits` reads them,
+    // so UER going off while ERR is still on claims nothing.
+    const traitsOf = (list: string[]) =>
+      cardTraits({
+        attributes: list,
+        features: card.features,
+        cardVariation: card.cardVariation,
+        variationOfCardId: card.variationOfCardId,
+        cardError: card.cardError,
+      });
+    const before = traitsOf(attributes);
+    const after = traitsOf(next);
+    const controlNotes: string[] = [];
+    if (!before.error && after.error) controlNotes.push("Card error field added");
+    if (before.error && !after.error) controlNotes.push("Card error field removed");
+    if (!before.autograph && after.autograph) {
+      controlNotes.push("Autograph format choices added");
+    }
+    if (before.autograph && !after.autograph) {
+      controlNotes.push("Autograph format choices removed");
+    }
+    // Cleared as the toggle starts, not when it settles: a refusal of the
+    // Card error field's own save can land in between (see `saveCardError`)
+    // and must not be wiped by this toggle's success.
+    setAttributesError(null);
     setAttributesBusy(true);
     try {
       await commitField(
         {
-          // Full-replacement: send the entire desired token array, and derive
-          // the denormalized booleans from it so they cannot drift (matches
-          // fetchCardChecklist / commitCardChecklist semantics).
-          //
-          // NEO-217 (C): `isRookie` is `attributes.includes("RC")`, with no OR
-          // against the current value. The old OR existed because a full-panel
-          // Save could otherwise revert a `true` that CardFeaturesEditor's
-          // Rookie checkbox had just written — but it also made the RC chip a
-          // one-way switch, so unticking RC left `isRookie: true` and the
-          // generated title kept its "RC" token. Per-field writes remove the
-          // reason for the OR: this mutation fires only when the operator
-          // toggles a chip, so it can no longer trample an unrelated edit, and
-          // RC now drives isRookie in both directions. The checkbox remains a
-          // second, independent writer on purpose (NEO-71).
+          // Full-replacement: send the entire desired token array. The chips
+          // are the card's only record of its traits (NEO-693), so nothing
+          // else is written with them: no `isRookie`/`isRelic` columns.
           attributes: next,
-          isRookie: next.includes("RC"),
-          isRelic: next.includes("RELIC"),
         },
-        "Saved Attributes",
+        ["Saved Attributes", ...controlNotes].join(". "),
       );
-      setAttributesError(null);
     } catch (e) {
       setAttributesError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -1067,7 +1157,10 @@ export function CardDetailFields({
   const readOnlyTokens = useMemo(
     () =>
       attributes.filter(
-        (t) => !(EDITABLE_ATTRIBUTES as readonly string[]).includes(t),
+        (t) =>
+          !(EDITABLE_ATTRIBUTES as readonly string[]).includes(
+            t.trim().toUpperCase(),
+          ),
       ),
     [attributes],
   );
@@ -1216,12 +1309,152 @@ export function CardDetailFields({
             cardChecklistId={card._id}
             cardFeatures={card.features}
             ancestorSport={ancestorSport}
-            cardIsRookie={card.isRookie}
             // a11y (audit fix, NEO-216/217): route into this drawer's own
             // single toast region rather than adding a second one — see
             // CardFeaturesEditor's `onFieldSaved` doc comment.
             onFieldSaved={announce}
           />
+        </div>
+      )}
+
+      {/* NEO-693 — Attributes sit ABOVE the title on purpose. A chip toggle
+          changes the title block under it (the "Left out to fit" line comes
+          and goes, the "Title built from" chips re-wrap), so anything below
+          the title moved under the cursor and the next click missed. Nothing
+          above this row changes when a chip is toggled, so it stays put. */}
+      {has("attributes") && (
+        <div>
+          <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wide text-ink-3 mb-1">
+            <span>Attributes</span>
+            {/* The busy state in words as well as the dimmed chips: a
+                disabled-looking pill is a colour-only signal, and this row is
+                the one control here with no text field to carry a note. */}
+            {attributesBusy && <span className="normal-case">Saving…</span>}
+          </div>
+          <div
+            className="flex flex-wrap gap-1.5"
+            role="group"
+            aria-label="Card attributes"
+            aria-busy={attributesBusy || undefined}
+            aria-describedby={
+              attributesError ? attributesErrorId : undefined
+            }
+          >
+            {EDITABLE_ATTRIBUTES.map((token) => {
+              const stored = hasAttribute(attributes, token);
+              // On because a field says so (and the chip itself is not stored).
+              const impliedNote = stored
+                ? undefined
+                : token === "VAR" && traits.variation.isVariation
+                  ? traits.variation.name !== undefined
+                    ? IMPLIED_CHIP_NOTE.variationName
+                    : IMPLIED_CHIP_NOTE.variationOf
+                  : token === "NUM" && card.printRun != null
+                    ? IMPLIED_CHIP_NOTE.printRun
+                    : undefined;
+              const implied = impliedNote !== undefined;
+              const active = stored || implied;
+              const shown = attributeShownText(token);
+              return (
+                <button
+                  key={token}
+                  type="button"
+                  aria-label={`Toggle ${CHIP_TEXT_OVERRIDE[token] ?? shown}`}
+                  aria-pressed={active}
+                  // A read-only chip stays focusable (aria-disabled, never
+                  // native `disabled`) so a keyboard user can reach its note.
+                  aria-describedby={implied ? `${impliedChipNoteId}-${token}` : undefined}
+                  title={impliedNote}
+                  // a11y (audit fix, NEO-216/217): NOT native `disabled`.
+                  // The busy flag is shared by the whole row (see
+                  // `toggleAttribute`'s comment), so setting it disables
+                  // EVERY chip on the very next render — including the one
+                  // just clicked. A native `disabled` attribute forces a
+                  // browser blur on the instant it applies, dropping focus
+                  // to `<body>` mid-toggle with zero warning to a keyboard
+                  // user. `aria-disabled` keeps the button focusable and
+                  // reachable while still announcing the state; the
+                  // existing `if (attributesBusy) return` guard in
+                  // `toggleAttribute` already makes a second click while
+                  // busy a no-op, so nothing depends on the native
+                  // click-blocking behaviour `disabled` would have added.
+                  aria-disabled={attributesBusy || implied || undefined}
+                  onClick={() => {
+                    if (implied) return;
+                    void toggleAttribute(token);
+                  }}
+                  className={`text-xs px-2 py-0.5 rounded border transition-colors ${
+                    implied
+                      ? "bg-neon-green text-on-neon-green border-dashed border-neon-green-text font-semibold cursor-default"
+                      : `aria-disabled:cursor-progress aria-disabled:opacity-60 ${
+                          active
+                            ? "bg-neon-green text-on-neon-green border-neon-green-text font-semibold"
+                            : "bg-transparent text-ink-3 border-control hover:border-neon-green-text hover:text-neon-green-text"
+                        }`
+                  }`}
+                >
+                  {CHIP_TEXT_OVERRIDE[token] ?? shown}
+                  {implied && (
+                    <span id={`${impliedChipNoteId}-${token}`} className="sr-only">
+                      {impliedNote}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+            {readOnlyTokens.map((token) => (
+              <span
+                key={token}
+                title="Set during marketplace reconciliation — not editable here"
+                className="text-xs px-2 py-0.5 rounded border bg-neon-orange/15 text-neon-orange-text border-neon-orange-text/50"
+              >
+                {token === "unmatched-bsc"
+                  ? "SL only"
+                  : token === "unmatched-sl"
+                    ? "BSC only"
+                    : token}
+              </span>
+            ))}
+          </div>
+          <FieldFeedback
+            busy={false}
+            error={attributesError}
+            errorId={attributesErrorId}
+          />
+          {/* NEO-693 — what the error is. Present only while ERR or UER is
+              on; the text lives in `cardError`, never in the chip. a11y
+              (WCAG 2.5.3): the caption is a visual label with no `htmlFor`
+              (the Input primitive never emits an id, same as the Variation
+              of field below), so the input's `aria-label` repeats the
+              caption word for word. */}
+          {traits.error && (
+            <div className="mt-2">
+              <label className="block text-[10px] uppercase tracking-wide text-ink-3 mb-1">
+                Error on the card
+              </label>
+              <Input
+                bare
+                {...errorField.inputProps}
+                ref={(el: HTMLInputElement | null) => {
+                  errorFieldMountedRef.current = el !== null;
+                  errorField.inputProps.ref(el);
+                }}
+                type="text"
+                readOnly={errorField.busy}
+                aria-busy={errorField.busy || undefined}
+                aria-invalid={errorField.error ? true : undefined}
+                aria-describedby={errorField.error ? errorErrorId : undefined}
+                className={`${fieldClass("cardError")} w-full p-1.5 text-sm`}
+                placeholder="e.g. Wrong birth year"
+                aria-label="Error on the card"
+              />
+              <FieldFeedback
+                busy={errorField.busy}
+                error={errorField.error}
+                errorId={errorErrorId}
+              />
+            </div>
+          )}
         </div>
       )}
 
@@ -1354,7 +1587,7 @@ export function CardDetailFields({
                   // on this panel in both modes (NEO-356 roles).
                   className="rounded-full border border-rule-strong bg-raised/60 px-2 py-0.5 text-[10px] text-ink-2"
                 >
-                  {chip.label && (
+                  {chipShowsLabel(chip) && (
                     <>
                       <span className="uppercase tracking-wide text-ink-3">
                         {chip.label}
@@ -1465,80 +1698,6 @@ export function CardDetailFields({
         </div>
       )}
 
-      {/* Attributes */}
-      {has("attributes") && (
-        <div>
-          <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wide text-ink-3 mb-1">
-            <span>Attributes</span>
-            {/* The busy state in words as well as the dimmed chips: a
-                disabled-looking pill is a colour-only signal, and this row is
-                the one control here with no text field to carry a note. */}
-            {attributesBusy && <span className="normal-case">Saving…</span>}
-          </div>
-          <div
-            className="flex flex-wrap gap-1.5"
-            role="group"
-            aria-label="Card attributes"
-            aria-busy={attributesBusy || undefined}
-            aria-describedby={
-              attributesError ? attributesErrorId : undefined
-            }
-          >
-            {EDITABLE_ATTRIBUTES.map((token) => {
-              const active = attributes.includes(token);
-              return (
-                <button
-                  key={token}
-                  type="button"
-                  aria-label={`Toggle ${token}`}
-                  aria-pressed={active}
-                  // a11y (audit fix, NEO-216/217): NOT native `disabled`.
-                  // The busy flag is shared by the whole row (see
-                  // `toggleAttribute`'s comment), so setting it disables
-                  // EVERY chip on the very next render — including the one
-                  // just clicked. A native `disabled` attribute forces a
-                  // browser blur on the instant it applies, dropping focus
-                  // to `<body>` mid-toggle with zero warning to a keyboard
-                  // user. `aria-disabled` keeps the button focusable and
-                  // reachable while still announcing the state; the
-                  // existing `if (attributesBusy) return` guard in
-                  // `toggleAttribute` already makes a second click while
-                  // busy a no-op, so nothing depends on the native
-                  // click-blocking behaviour `disabled` would have added.
-                  aria-disabled={attributesBusy || undefined}
-                  onClick={() => void toggleAttribute(token)}
-                  className={`text-xs px-2 py-0.5 rounded border transition-colors aria-disabled:cursor-progress aria-disabled:opacity-60 ${
-                    active
-                      ? "bg-neon-green text-on-neon-green border-neon-green-text font-semibold"
-                      : "bg-transparent text-ink-3 border-control hover:border-neon-green-text hover:text-neon-green-text"
-                  }`}
-                >
-                  {ATTRIBUTE_LABEL[token]}
-                </button>
-              );
-            })}
-            {readOnlyTokens.map((token) => (
-              <span
-                key={token}
-                title="Set during marketplace reconciliation — not editable here"
-                className="text-xs px-2 py-0.5 rounded border bg-neon-orange/15 text-neon-orange-text border-neon-orange-text/50"
-              >
-                {token === "unmatched-bsc"
-                  ? "SL only"
-                  : token === "unmatched-sl"
-                    ? "BSC only"
-                    : token}
-              </span>
-            ))}
-          </div>
-          <FieldFeedback
-            busy={false}
-            error={attributesError}
-            errorId={attributesErrorId}
-          />
-        </div>
-      )}
-
       {/* Print run / autograph. Autographed is the same features.autographed
           control CardFeaturesEditor uses elsewhere (via the shared
           CardFeatureRow), promoted to always-visible here instead of
@@ -1579,33 +1738,33 @@ export function CardDetailFields({
               errorId={printRunErrorId}
             />
           </div>
-          <CardFeatureRow
-            feat={AUTOGRAPHED_FEATURE}
-            cardValue={card.features?.autographed}
-            cardIsRookie={undefined}
-            onSave={async (value) => {
-              await setCardFeature({
-                cardChecklistId: card._id,
-                key: "autographed",
-                value,
-              });
-              // a11y (audit fix, NEO-216/217): this row was silent — see
-              // CardFeaturesEditor's `onFieldSaved` doc comment for why
-              // that matters now that "None" is a real, clearable outcome.
-              // This is a `toggleOptions` field (see AUTOGRAPHED_FEATURE):
-              // its off-value is `options[0]` ("None"), never "" — unlike
-              // the text/select rows, which spell "cleared" as "". Reads
-              // `options[0]` rather than hardcoding "None" to match
-              // ToggleOptionsValueControl's own `offValue` derivation
-              // exactly (see CardFeaturesEditor's identical check).
-              announce(
-                value === (AUTOGRAPHED_FEATURE.options?.[0] ?? "")
-                  ? "Cleared Autographed"
-                  : "Saved Autographed",
-              );
-            }}
-            onSaveBoolean={async () => {}}
-          />
+          {traits.autograph && (
+            <CardFeatureRow
+              feat={AUTOGRAPHED_FEATURE}
+              cardValue={card.features?.autographed}
+              onSave={async (value) => {
+                await setCardFeature({
+                  cardChecklistId: card._id,
+                  key: "autographed",
+                  value,
+                });
+                // a11y (audit fix, NEO-216/217): this row was silent — see
+                // CardFeaturesEditor's `onFieldSaved` doc comment for why
+                // that matters now that "None" is a real, clearable outcome.
+                // This is a `toggleOptions` field (see AUTOGRAPHED_FEATURE):
+                // its off-value is `options[0]` ("None"), never "" — unlike
+                // the text/select rows, which spell "cleared" as "". Reads
+                // `options[0]` rather than hardcoding "None" to match
+                // ToggleOptionsValueControl's own `offValue` derivation
+                // exactly (see CardFeaturesEditor's identical check).
+                announce(
+                  value === (AUTOGRAPHED_FEATURE.options?.[0] ?? "")
+                    ? "Cleared Autographed"
+                    : "Saved Autographed",
+                );
+              }}
+            />
+          )}
         </div>
       )}
 

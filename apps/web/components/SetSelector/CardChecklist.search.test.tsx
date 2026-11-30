@@ -514,7 +514,8 @@ describe("what the row shows is what search finds (NEO-343)", () => {
       pendingTeamNames: ["Wisconsin Badgers"],
       printRun: 99,
       cardVariation: "Gold Refractor",
-      features: { autographed: "On-Card" },
+      attributes: ["AU"],
+      features: { autographed: "On Card" },
       platformData: { bsc: { ref: "b1" }, sportlots: { ref: "s1" } },
     });
     const { container } = render(<CardChecklistItem card={asRow(c)} onEdit={() => {}} onDeleteFailed={() => {}} />);
@@ -526,7 +527,7 @@ describe("what the row shows is what search finds (NEO-343)", () => {
       "Wisconsin Badgers (unconfirmed)",
       "/99",
       "Gold Refractor",
-      "On-Card auto",
+      "On Card auto",
     ]);
     const lookups = {
       teamNames: new Map([["team-ne", "New England Patriots"]]),

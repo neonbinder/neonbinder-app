@@ -65,14 +65,21 @@ test(
   "Tidy Up Team tile — Other team… links existing teams to a teamless card; a pick is saved at once",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
-    const token = env.ATTEMPT_TOKEN;
+    // Every minted name carries the token, so the titles' lengths follow it, and ATTEMPT_TOKEN's
+    // length is not fixed: `pw<worker><d|m>a<attempt><0-99999>` is 6 to 12 characters (the random
+    // part is not zero-padded, so one attempt in ten has a 4-digit one). At 10 characters #2's two
+    // teams fit in exactly 80 and the card never turns blue (CI's mobile red). Padded to 12, the
+    // titles are the same length on every worker and attempt (assessListingTitle: #1 78 with one
+    // team; #2 80 with one team, over the cap with two, so the second team is left out; #3 and #4
+    // 80 after the quiet cuts). Trailing "x"s keep the names single tokens and distinct per attempt.
+    const token = env.ATTEMPT_TOKEN.padEnd(12, "x");
     const set = `cnw${token}`;
     // A trailing letter: Convex search reads the last term as a prefix, so a bare token could be the
     // prefix of a longer attempt's team and turn the create's "No matches." into a match.
     const TEAM_A = `Cnwa${token}t`;
     const TEAM_B = `Cnwb${token}t`;
     // Short on purpose: #1's title carries its name and TEAM_A and must leave nothing out
-    // (assessListingTitle: 78 characters at a 12-character token).
+    // (assessListingTitle: 78 characters at the 12-character token).
     const holder = { number: "1", name: `Cnw1${token}` };
     const both = { number: "2", name: `CnwTwo${token}` };
     const one = { number: "3", name: `CnwThree${token}` };

@@ -514,7 +514,7 @@ describe("CardChecklistItem — NEO-217 autograph suffix", () => {
 
   it("renders the auto suffix from features.autographed", () => {
     const { container } = renderItem({
-      card: makeCard({ features: { autographed: "On Card" } }),
+      card: makeCard({ attributes: ["AU"], features: { autographed: "On Card" } }),
     });
     const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
     expect(subtitle?.textContent).toBe("On Card auto");
@@ -522,7 +522,7 @@ describe("CardChecklistItem — NEO-217 autograph suffix", () => {
 
   it("renders the Sticker/Label wording verbatim", () => {
     const { container } = renderItem({
-      card: makeCard({ features: { autographed: "Sticker/Label" } }),
+      card: makeCard({ attributes: ["AU"], features: { autographed: "Sticker/Label" } }),
     });
     const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
     expect(subtitle?.textContent).toBe("Sticker/Label auto");
@@ -552,7 +552,7 @@ describe("CardChecklistItem — NEO-217 autograph suffix", () => {
     const { container } = renderItem({
       card: makeCard({
         autographType: "Unknown",
-        features: { autographed: "On Card" },
+        attributes: ["AU"], features: { autographed: "On Card" },
       }),
     });
     const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
@@ -570,9 +570,27 @@ describe("CardChecklistItem — NEO-217 autograph suffix", () => {
     expect(subtitle?.textContent).toBe("");
   });
 
+  it("renders no auto suffix for a format on a card without the AU chip (NEO-693)", () => {
+    // The chip is the record that a card is autographed; the format is only
+    // HOW it was signed, and means nothing while AU is off.
+    const { container } = renderItem({
+      card: makeCard({ attributes: ["RC"], features: { autographed: "On Card" } }),
+    });
+    const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
+    expect(subtitle?.textContent).toBe("");
+  });
+
+  it("renders no auto suffix for AU with no format yet", () => {
+    const { container } = renderItem({
+      card: makeCard({ attributes: ["AU"], features: { autographed: "None" } }),
+    });
+    const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
+    expect(subtitle?.textContent).toBe("");
+  });
+
   it("keeps the auto suffix in the same single sub-line as the other parts", () => {
     const { container } = renderItem({
-      card: makeCard({ printRun: 99, features: { autographed: "On Card" } }),
+      card: makeCard({ printRun: 99, attributes: ["AU"], features: { autographed: "On Card" } }),
     });
     const subtitle = container.querySelector(".truncate.min-h-\\[1rem\\]");
     expect(subtitle?.textContent).toBe("/99 · On Card auto");

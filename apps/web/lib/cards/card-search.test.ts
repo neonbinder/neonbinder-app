@@ -151,27 +151,44 @@ describe("teams", () => {
 });
 
 describe("features", () => {
-  test("RC finds by badge text and by 'rookie'; the flag alone counts too", () => {
+  test("RC finds by badge text and by 'rookie'; the chip is the only record (NEO-693)", () => {
     expect(cardMatchesSearch(card({ attributes: ["RC"] }), "rc")).toBe(true);
     expect(cardMatchesSearch(card({ attributes: ["RC"] }), "rookie")).toBe(true);
-    expect(cardMatchesSearch(card({ isRookie: true }), "rookie")).toBe(true);
   });
 
   test("autograph: the AU badge and the row's '<type> auto' line", () => {
     expect(cardMatchesSearch(card({ attributes: ["AU"] }), "auto")).toBe(true);
-    const onCard = card({ features: { autographed: "On-Card" } });
-    expect(cardMatchesSearch(onCard, "on-card auto")).toBe(true);
+    const onCard = card({
+      attributes: ["AU"],
+      features: { autographed: "On Card" },
+    });
+    expect(cardMatchesSearch(onCard, "on card auto")).toBe(true);
     expect(cardMatchesSearch(onCard, "autograph")).toBe(true);
+  });
+
+  test("a format with no AU chip finds nothing (NEO-693)", () => {
+    const noChip = card({ features: { autographed: "On Card" } });
+    expect(cardMatchesSearch(noChip, "on card auto")).toBe(false);
+    expect(cardMatchesSearch(noChip, "autograph")).toBe(false);
+  });
+
+  test("the new chips answer to their shown text", () => {
+    expect(cardMatchesSearch(card({ attributes: ["CASEHIT"] }), "case hit")).toBe(true);
+    expect(cardMatchesSearch(card({ attributes: ["REPRINT"] }), "reprint")).toBe(true);
+    expect(cardMatchesSearch(card({ attributes: ["PROSPECT"] }), "prospect")).toBe(true);
   });
 
   test("'None' is a stored not-an-autograph and finds nothing", () => {
     expect(
-      cardMatchesSearch(card({ features: { autographed: "None" } }), "auto"),
+      cardMatchesSearch(
+        card({ attributes: ["AU"], features: { autographed: "None" } }),
+        "on card",
+      ),
     ).toBe(false);
   });
 
   test("relic, short prints and the numbered badge", () => {
-    expect(cardMatchesSearch(card({ isRelic: true }), "relic")).toBe(true);
+    expect(cardMatchesSearch(card({ attributes: ["RELIC"] }), "relic")).toBe(true);
     expect(cardMatchesSearch(card({ attributes: ["SP"] }), "short print")).toBe(
       true,
     );

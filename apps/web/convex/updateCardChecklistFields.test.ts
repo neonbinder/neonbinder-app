@@ -158,8 +158,9 @@ describe("updateCard structured fields (NEO-25)", () => {
 
     expect(card.cardName).toBe("Shohei Ohtani");
     expect(card.attributes).toEqual(["RC", "AU", "RELIC", "SP", "unmatched-bsc"]);
-    expect(card.isRookie).toBe(true);
-    expect(card.isRelic).toBe(true);
+    // NEO-693: the legacy flags an old tab sends are chips, never columns.
+    expect(card.isRookie).toBeUndefined();
+    expect(card.isRelic).toBeUndefined();
     expect(card.printRun).toBe(99);
     expect(card.autographType).toBe("On-Card");
     expect(card.cardVariation).toBe("Gold Refractor");
@@ -200,8 +201,8 @@ describe("updateCard structured fields (NEO-25)", () => {
     const card = cards.find((c) => c._id === cardId)!;
 
     expect(card.attributes).toEqual([]);
-    expect(card.isRookie).toBe(false);
-    expect(card.isRelic).toBe(false);
+    expect(card.isRookie).toBeUndefined();
+    expect(card.isRelic).toBeUndefined();
     expect(card.listingTitle).toBe("Some title");
     expect(card.listingDescription).toBe("Some description");
   });
@@ -419,7 +420,8 @@ describe("updateCard listingTitle length cap (NEO-101)", () => {
       selectorOptionId: variantTypeId,
     });
     const card = cards.find((c) => c._id === cardId)!;
-    expect(card.isRookie).toBe(true);
+    // NEO-693 (D8): the old tab's `isRookie` is the RC chip going on.
+    expect(card.attributes).toEqual(["RC"]);
     expect(card.listingTitleTruncated).toBe(true);
   });
 
@@ -741,8 +743,8 @@ describe("updateCard single-field autosave payloads (NEO-216)", () => {
     const card = cards.find((c) => c._id === cardId)!;
     expect(card.cardName).toBe("Just The Name");
     expect(card.attributes).toEqual(["RC"]);
-    expect(card.isRookie).toBe(true);
-    expect(card.isRelic).toBe(false);
+    expect(card.isRookie).toBeUndefined();
+    expect(card.isRelic).toBeUndefined();
     expect(card.printRun).toBe(99);
     expect(card.cardVariation).toBe("Gold");
     expect(card.playerIds).toEqual([playerA]);
@@ -777,9 +779,8 @@ describe("updateCard single-field autosave payloads (NEO-216)", () => {
     });
     const card = cards.find((c) => c._id === cardId)!;
     expect(card.attributes).toEqual([]);
-    // NEO-217 (C): RC off really turns the flag off. The old panel's
-    // "never AND-downgrade" OR is gone, and nothing else may resurrect it.
-    expect(card.isRookie).toBe(false);
+    // NEO-217 (C): RC off really turns it off, and nothing may resurrect it.
+    expect(card.isRookie).toBeUndefined();
     expect(card.cardName).toBe("Shohei Ohtani");
     expect(card.printRun).toBe(99);
     expect(card.playerIds).toEqual([playerA]);

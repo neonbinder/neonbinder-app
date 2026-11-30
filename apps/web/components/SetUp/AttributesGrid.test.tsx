@@ -312,8 +312,8 @@ describe("Attributes grid", () => {
   it("names a checkbox chip by its constant visible word and lets aria-pressed carry the state", () => {
     state.tree = [{ insert: { ...INSERT, features: { isProspect: "true" } }, parallels: [] }];
     renderGrid();
-    const on = screen.getByRole("button", { name: "Prospect Card Yes for Rookies" });
-    const off = screen.getByRole("button", { name: "Prospect Card Yes for Base" });
+    const on = screen.getByRole("button", { name: "Prospect Yes for Rookies" });
+    const off = screen.getByRole("button", { name: "Prospect Yes for Base" });
     expect(on.textContent).toBe("Yes");
     expect(off.textContent).toBe("Yes");
     expect(on.getAttribute("aria-pressed")).toBe("true");

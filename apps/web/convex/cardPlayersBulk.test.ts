@@ -27,7 +27,16 @@ import {
   type BulkPage,
 } from "./cardPlayersBulk";
 import { setCardSecondaryPlayers } from "./cardSecondaryPlayers";
-import { descriptionForStoredCard, titleForStoredCard } from "./storedCardTitle";
+import {
+  descriptionForStoredCard,
+  listingInputsForStoredCard,
+  titleForStoredCard,
+} from "./storedCardTitle";
+import {
+  assessListingTitle,
+  generateListingDescription,
+  preNeo693Inputs,
+} from "./features/generateListing";
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS } from "./features/cardAttention";
 
 const modules = (import.meta as unknown as {
@@ -286,6 +295,37 @@ describe("addPlayerToVariant: makes them the card's player, only where no one is
     expect(after.listingDescription).toBe(now.description);
     expect(after.listingDescription).toMatch(/card of Patrick Mahomes, #TP-1\./);
     expect("listingTitleTruncated" in after).toBe(false);
+  });
+
+  test("NEO-693: text the builder wrote before the chips were the record is still its own, so it is refreshed", async () => {
+    const t = convexTest(schema, modules);
+    const fx = await seedBlank(t);
+    const id = await t.run(async (ctx) => {
+      const id = await blankCard(ctx, fx.baseId, "TP-9", {
+        sortOrder: 9,
+        cardVariation: "Sliding",
+        attributes: ["VAR", "FY"],
+      });
+      const card = (await ctx.db.get(id))!;
+      const { inputs } = await listingInputsForStoredCard(ctx, card);
+      // As the builder wrote them before NEO-693: the variation verbatim, no
+      // line for the card's other chips.
+      await ctx.db.patch(id, {
+        listingTitle: assessListingTitle(preNeo693Inputs(inputs)).title,
+        listingDescription: generateListingDescription(preNeo693Inputs(inputs)),
+      });
+      return id;
+    });
+    const before = await cardOf(t, id);
+    expect(before.listingTitle).not.toBe((await generatedNow(t, id)).title.title);
+    const result = await runAll(t.withIdentity(ADMIN), "player", fx.baseId, fx.mahomes);
+    expect(result.titlesKept).toBe(0);
+    const after = await cardOf(t, id);
+    const now = await generatedNow(t, id);
+    expect(after.listingTitle).toBe(now.title.title);
+    expect(after.listingTitle).toContain("Variation: Sliding");
+    expect(after.listingDescription).toBe(now.description);
+    expect(after.listingDescription).toContain("First Year (FY).");
   });
 
   test("a typed title and description are kept as typed", async () => {

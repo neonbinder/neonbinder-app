@@ -43,6 +43,7 @@
 import {
   assessListingTitle,
   leftOutOfTitle,
+  preNeo693Inputs,
   titleDescription,
   titleDescriptionForms,
   type ListingCardInputs,
@@ -111,8 +112,11 @@ export function carriedTitleRest({
 }: CarriedTitleSource): string | undefined {
   const title = sourceTitle.trim();
   if (!title || sourceFlagged || title.length > LISTING_TITLE_MAX) return undefined;
-  // Not a hand edit: the builder would write exactly this today.
+  // Not a hand edit: the builder would write exactly this today, or wrote it
+  // before NEO-693 (D15: existing text is never rewritten, so a stored title
+  // is still the builder's own when it equals the pre-NEO-693 build).
   if (assessListingTitle(sourceInputs).title === title) return undefined;
+  if (assessListingTitle(preNeo693Inputs(sourceInputs)).title === title) return undefined;
 
   const words = tokensOf(title);
   const box = sourceInputs.setShortName?.trim();
@@ -192,7 +196,7 @@ export function assessParallelCopyTitle(
     const headed = (description: string) => [description, rest].filter(Boolean).join(" ");
     let title = headed(titleDescription(inputs));
     const box = inputs.setShortName?.trim();
-    if (box && (title.length > LISTING_TITLE_MAX || leftOutOfTitle(inputs, title).length > 0)) {
+    if (box && (title.length > LISTING_TITLE_MAX || leftOutOfTitle(inputs, title, { codes: false }).length > 0)) {
       title = headed(box);
     }
     if (title && title.length <= LISTING_TITLE_MAX) {
@@ -201,7 +205,7 @@ export function assessParallelCopyTitle(
         fits: true,
         // The operator's own words: whatever they left out was their call.
         firstNameLost: false,
-        dropped: leftOutOfTitle(inputs, title),
+        dropped: leftOutOfTitle(inputs, title, { codes: false }),
         tidyUp: false,
         coreFits: true,
         carried: true,

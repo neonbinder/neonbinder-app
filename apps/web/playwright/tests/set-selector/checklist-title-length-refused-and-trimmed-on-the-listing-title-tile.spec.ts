@@ -2,8 +2,9 @@
 //
 // R1: listing length limits. The card drawer refuses a title over 80 and warns
 // on a variation over 65; the card then waits in the Tidy Up walk (NEO-645),
-// where its "Listing title" tile shows the 80 meter, keeps a regenerated title
-// that cannot fit in an editor that refuses it, and trims the variation, then
+// where its "Listing title" tile shows the 80 meter, keeps a typed title that
+// cannot fit in an editor that refuses it, regenerates a variation's title by
+// the NEO-693 cut ("Variation: <name>" down to "Variation"), and trims the variation, then
 // offers the trim to the other cards with the same variation ("Apply to the 2
 // cards with the same variation" -> "Applied to 2 cards."). Every walk write
 // rebuilds the title from the card's facts (NEO-645 T4), so the saved trim
@@ -11,19 +12,27 @@
 // cards, the one whose title was typed by hand included (only the variation is
 // compared; a typed title is overwritten).
 //
-// The trim goes below 65 on purpose: the variation is never cut from a title
-// (NEO-609), so with 64 characters of it the rebuilt title is still over 80
-// (`assessListingTitle`). Trimmed to "Gold Refractor" the rebuilt title fits
-// with nothing left out on every worker (ATTEMPT_TOKEN is 12 characters at
-// most: 78 at the longest, where the quiet cuts take "Insert" and the sport).
+// The trim goes below 65 on purpose. NEO-693 (Jason, 2026-11-29): a variation
+// card's title says "Variation: <name>"; the quiet cut shortens it to "VAR:
+// <name>" (row 1.5), and only from the Tidy Up line may the name go ("Variation"
+// at 11.5 when that alone fits, "VAR" at 17.5). With 64 characters of name the
+// rebuilt title still has to leave the name out (`assessListingTitle`).
+// Trimmed to "Gold" the rebuilt title keeps "VAR: Gold" (or "Variation: Gold")
+// and leaves nothing out on every worker (ATTEMPT_TOKEN is 7 to 12 characters).
+// Before NEO-693 the name was never cut, so Regenerate on the tile rebuilt an
+// over-80 title; now it rebuilds one that fits, so on #101 the refusing editor
+// is proved with a typed title. A REGENERATED title over 80 is proved last, on
+// a second checklist under the same set: an insert whose long name (a level's
+// name is part of the description, never cut) keeps the rebuilt title over 80
+// with every cut taken, and Regenerate keeps it in the editor that refuses it.
 //
 // NEO-645: a card's own name is always in its title, after the levels and
 // before the number, and is never cut. These cards have no player, so each
 // card's name is its title's subject. The names are short fixed words, not
 // minted: the set is this attempt's alone, so nothing needs them unique, and a
 // token-length name would push the team out of the trimmed title on the
-// longest token. Every title below was computed with `assessListingTitle` for a
-// 1-, 10- and 12-character token.
+// longest token. Every title below was computed with `assessListingTitle` for
+// every token length from 7 to 12 characters.
 //
 // Fixture: a per-worker hand-made set (R7a, `tlf-` in SET-REGISTRY.md) with
 // three cards: #101 (the one the drawer checks are made on), #102 (generated
@@ -41,6 +50,7 @@ import {
   needsYouPill,
   openTidyWalk,
   saveAndNext,
+  saveForLater,
   tidyCardHeader,
   tidyFooterButton,
   tidyTile,
@@ -79,13 +89,18 @@ test(
     // Born with nothing left out, the card's name after the level and before the number.
     const generated = new RegExp(`^2024 Topps ${set} Base Insert ${name} #${num} ${team} Baseball$`);
     const variationText = "Gold Refractor Image Variation Wearing Sunglasses Holding Bat In Dugout";
-    // What the trim saves: short enough that the rebuilt title (variation never cut) fits 80.
-    const trimmed = "Gold Refractor";
+    // What the trim saves: short enough that the rebuilt title says "VAR: Gold" (or, with room,
+    // "Variation: Gold") and leaves nothing out on every token length (NEO-693). "Gold Refractor"
+    // no longer does: on a 12-character token it is cut to "Variation", and on an 11-character
+    // one #102's title loses its "#".
+    const trimmed = "Gold";
     expect(variationText.startsWith(`${trimmed} `)).toBe(true);
-    // The title every walk write rebuilds once the trim lands: nothing left out.
-    // On the longest tokens the quiet cuts take "Insert" and the sport; the name, the number and the team stay.
+    // The title every walk write rebuilds once the trim lands: nothing left out. NEO-693: a
+    // variation reads "Variation: <name>", shortened first to "VAR: <name>" (row 1.5, quiet).
+    // Depending on the token's length the quiet cuts take "Insert" or the sport, or none is
+    // needed and the long form stays; the name, the number and the team stay.
     const retitled = (n: string, subject: string) =>
-      new RegExp(`^2024 Topps ${set} Base (Insert )?${subject} #${n} ${trimmed} ${team}( Baseball)?$`);
+      new RegExp(`^2024 Topps ${set} Base (Insert )?${subject} #${n} (Variation|VAR): ${trimmed} ${team}( Baseball)?$`);
     const generatedSibling = { num: "102", name: `${name}B` };
     const typedSibling = { num: "103", name: `${name}C` };
     const typedTitle = `Typed by hand ${env.ATTEMPT_TOKEN} 103`;
@@ -332,22 +347,23 @@ test(
     await expect(mustFixLine(page)).toHaveCount(0);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, Listing title tile with an over-long variation" });
 
-    // ── Regenerate: the variation is never cut (NEO-609), so the rebuilt title is
-    // over 80. It is kept in an editor that refuses it, pink, with its meter
-    // saying how far over; nothing is saved. The card's name is never cut
-    // either (NEO-645), so it stays between the level and the variation. ──
+    // ── A title over 80 typed in the tile is kept in an editor that refuses it: pink, with its
+    // meter saying how far over; nothing is saved. A line break typed or pasted reads as a
+    // space (one line, NEO-535). ──
     const regenerateOnTile = titleTile.getByRole("button", { name: "Regenerate card title", exact: true });
-    const regeneratedOver = `2024 Topps ${set} Base ${name} ${variationText}`;
-    expect(regeneratedOver.length, "the fixture's rebuilt title is over the cap").toBeGreaterThan(80);
+    const typedOver = `${stored} ${variationText}`;
+    expect(typedOver.length, "the typed title is over the cap").toBeGreaterThan(80);
     const overLine = titleTile.getByText("Over the limit, so it opens ready to edit.", { exact: true });
-    await regenerateOnTile.click();
-    await expect(titleBox).toHaveValue(regeneratedOver);
+    await titleTile.getByRole("button", { name: "Edit title", exact: true }).click();
+    await expect(titleBox).toHaveValue(stored);
+    await titleBox.fill(`${stored}\n${variationText}`);
+    await expect(titleBox).toHaveValue(typedOver);
     await expect(titleBox).toHaveAttribute("aria-invalid", "true");
     await expect(overLine).toBeVisible();
-    await expect(titleTile.getByText(`${regeneratedOver.length}/80`, { exact: true })).toBeVisible();
-    await expect(titleTile.getByText(`${regeneratedOver.length - 80} over`, { exact: true })).toBeVisible();
+    await expect(titleTile.getByText(`${typedOver.length}/80`, { exact: true })).toBeVisible();
+    await expect(titleTile.getByText(`${typedOver.length - 80} over`, { exact: true })).toBeVisible();
     await expect(titleTile.getByRole("button", { name: "Save title", exact: true })).toBeDisabled();
-    await expectAccessible(page, { within: walk, label: "Tidy Up walk, regenerated title kept over 80 by its variation" });
+    await expectAccessible(page, { within: walk, label: "Tidy Up walk, a typed title kept over 80 in the editor" });
 
     // Typed back to the stored title, it fits and says so; the note names what was left out.
     await titleBox.fill(stored);
@@ -355,22 +371,28 @@ test(
     await expect(titleTile.getByText("Fits now. Enter saves it.", { exact: true })).toBeVisible();
     await expect(overLine).toHaveCount(0);
     await expect(leftOutPills).toHaveText([pill(variationText)]);
-    // A line break typed or pasted reads as a space (one line, NEO-535), and puts it back over.
-    await titleBox.fill(`${stored}\n${variationText}`);
-    await expect(titleBox).toHaveValue(`${stored} ${variationText}`);
+    // Over again, and Regenerate over typed text asks once more first.
+    await titleBox.fill(typedOver);
     await expect(overLine).toBeVisible();
-    // Regenerate over typed text asks once more first.
     await regenerateOnTile.click();
     await expect(titleTile.getByText("Regenerate again to replace the title you have typed.", { exact: true })).toBeVisible();
-    await expect(titleBox).toHaveValue(`${stored} ${variationText}`);
+    await expect(titleBox).toHaveValue(typedOver);
+
+    // ── Regenerate (NEO-693, Jason 2026-11-29): the card is a variation, so its title says
+    // "Variation: <name>". This name never fits, so the cut takes "VAR: <name>" down to
+    // "Variation" (row 11.5: that cut alone brings the title to 80), the name is what was left
+    // out, and the rebuilt title fits: Regenerate saves it and the editor closes. The card's
+    // name is never cut (NEO-645), so it stays between the level and the number. On the longest
+    // tokens the quiet cuts take "Insert" or the sport; the "#" and the team stay. ──
     await regenerateOnTile.click();
-    await expect(titleBox).toHaveValue(regeneratedOver);
-    // The stored title back in, Enter saves it and the editor closes.
-    await titleBox.fill(stored);
-    await titleBox.press("Enter");
     await expect(titleBox).toHaveCount(0);
     await expect(titleTile.getByRole("button", { name: "Edit title", exact: true })).toBeVisible();
-    await expect(shownTitle).toHaveText(stored);
+    const regenerated = titleTile.getByText(
+      new RegExp(`^2024 Topps ${set} Base (Insert )?${name} #${num} Variation ${team}( Baseball)?$`),
+    );
+    await expect(regenerated).toBeVisible();
+    await expect(shownTitle).toHaveCount(0);
+    await expect(leftOutPills).toHaveText([pill(variationText)]);
 
     // ── The variation trimmed: at 65 the note and the pink go ──
     await trim.fill(variationText.slice(0, 65));
@@ -435,5 +457,73 @@ test(
       await page.getByRole("button", { name: "Done editing card" }).click();
       await expect(cardName).toBeHidden();
     }
+
+    // ── A REGENERATED title over 80 is kept in the editor that refuses it ──
+    // NEO-693 lets the variation name go, so #101's rebuilt title fits. This one is over 80 from
+    // words no cut takes: the year, the maker, the set and the level's own name (the description).
+    // A second checklist under the same set, an insert with a long name, one card with the team:
+    // with every cut taken (Insert and the sport quietly, then the team and the number) the title
+    // is still `2024 Topps <set> <insert> Capper`, 87 to 92 characters for tokens of 7 to 12
+    // (computed with `assessListingTitle`). Its only pink is the title.
+    const longInsert = "Midnight Thunder Galaxy Explosion Spectacular Showcase";
+    const overNum = "201";
+    const regeneratedOver = `2024 Topps ${set} ${longInsert} ${name}`;
+    expect(regeneratedOver.length, "the rebuilt title is over the cap with every cut taken").toBeGreaterThan(80);
+    await drillToCustom(page, {
+      sport: "Baseball",
+      year: "2024",
+      manufacturer: "Topps",
+      set,
+      variantType: "Insert",
+      variant: longInsert,
+    });
+    await page.getByRole("button", { name: "Open add card form" }).click();
+    await page.getByRole("textbox", { name: "Card number" }).fill(overNum);
+    await cardName.fill(name);
+    await page.getByRole("button", { name: "Add team" }).click();
+    await page.getByRole("textbox", { name: "Search teams" }).fill(team);
+    await page.getByRole("option", { name: new RegExp(`^Add ${team}( · .*)?$`) }).click();
+    await expect(page.getByRole("button", { name: `Remove team ${team}` })).toBeVisible();
+    await cardName.click();
+    await expect(page.getByRole("textbox", { name: "Search teams" })).toBeHidden();
+    await page.getByRole("button", { name: "Submit new card" }).click();
+    // Born over the cap: the one card needs a fix.
+    await expect(needsYouPill(page)).toHaveAccessibleName("1 needs you, 1 to fix");
+
+    await openTidyWalk(page, { title: tidyUpName({ year: "2024", set, variant: longInsert }) });
+    await expect(tidyCardHeader(page, `#${overNum} · ${name}`)).toBeVisible();
+    const overTile = tidyTile(page, "Listing title");
+    const overBox = overTile.getByRole("textbox", { name: `Card title for #${overNum}`, exact: true });
+    const overTileLine = overTile.getByText("Over the limit, so it opens ready to edit.", { exact: true });
+    await expect(overTile).toHaveAccessibleDescription("To fix");
+    // Over the cap, the stored title opens ready to edit.
+    await expect(overBox).toHaveValue(regeneratedOver);
+    await expect(overTileLine).toBeVisible();
+    // Typed to a title that fits, the editor lets go of the refusal.
+    await overBox.fill(`${name} ${env.ATTEMPT_TOKEN}`);
+    await expect(overBox).not.toHaveAttribute("aria-invalid", "true");
+    await expect(overTile.getByText("Fits now. Enter saves it.", { exact: true })).toBeVisible();
+    await expect(overTileLine).toHaveCount(0);
+    // Regenerate over the typed text asks once more, then rebuilds: the rebuilt title is over 80,
+    // so it is kept in the editor that refuses it, pink, with its meter saying how far over, and
+    // nothing is saved.
+    const overRegenerate = overTile.getByRole("button", { name: "Regenerate card title", exact: true });
+    await overRegenerate.click();
+    await expect(overTile.getByText("Regenerate again to replace the title you have typed.", { exact: true })).toBeVisible();
+    await overRegenerate.click();
+    await expect(overBox).toHaveValue(regeneratedOver);
+    await expect(overBox).toHaveAttribute("aria-invalid", "true");
+    await expect(overTileLine).toBeVisible();
+    await expect(overTile.getByText(`${regeneratedOver.length}/80`, { exact: true })).toBeVisible();
+    await expect(overTile.getByText(`${regeneratedOver.length - 80} over`, { exact: true })).toBeVisible();
+    await expect(overTile.getByRole("button", { name: "Save title", exact: true })).toBeDisabled();
+    await expect(overTile).toHaveAccessibleDescription("To fix");
+    await expectAccessible(page, { within: walk, label: "Tidy Up walk, a regenerated title kept over 80 by its insert name" });
+    await saveForLater(page);
+    // Read back from the card: neither the typed title nor anything shorter was saved.
+    await page.getByRole("button", { name: new RegExp(`^Edit card ${overNum}(, .*)?$`) }).click();
+    await expect(cardTitle).toHaveValue(regeneratedOver);
+    await page.getByRole("button", { name: "Done editing card" }).click();
+    await expect(cardName).toBeHidden();
   },
 );

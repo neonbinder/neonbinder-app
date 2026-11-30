@@ -265,6 +265,12 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName }: TidyTileP
     () => preview.leftOutOf(text, waitingNames),
     [preview, text, waitingNames],
   );
+  // The shortened-set-name note is a decision: a cut code is quiet, so it does
+  // not stop the note (the pills above keep the full list).
+  const leftOutWithoutCodes = useMemo(
+    () => preview.leftOutOf(text, waitingNames, { codes: false }),
+    [preview, text, waitingNames],
+  );
 
   const changeTitle = (next: string) => {
     const wasOver = titleLengthState(shown.length, LISTING_TITLE_MAX).over;
@@ -349,7 +355,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName }: TidyTileP
         livePreviewTitle === null &&
         !state.over &&
         !cut &&
-        leftOut.length === 0 &&
+        leftOutWithoutCodes.length === 0 &&
         previewData !== undefined &&
         stored !== "" &&
         stored === previewData.title &&

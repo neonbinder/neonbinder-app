@@ -132,6 +132,7 @@
 - [Team-era on the walk](patterns_team_era_specs_on_the_walk.md) — NEO-602 auto link vs keep
 - [Team Apply to all](patterns_team_apply_to_all_fixture.md) — line rule, no career check; claimed/two-name not offered; tail UI-unreachable
 - [J3 base tidy](patterns_parallel_build_specs_must_tidy_the_base_j3.md) — any pink holds a build (NEO-661); tidyForTheParallelBuild, zero skips
+- [Shared Base writer, never pink](patterns_shared_base_writer_must_never_pass_through_pink.md) — even seconds of pink race a parallel build; move to a per-attempt set
 - [Held insert build](patterns_held_insert_parallel_build_on_a_hand_made_insert.md) — NEO-661 hand-made insert + grouped parallel; run lines by text behind the walk
 - [Lookup hold, real insert](patterns_lookup_hold_on_a_real_insert_via_blank_team_cell_429.md) — blank team cell + 429; non-catalogue card; operator release
 - [Need-you pill](patterns_need_you_pill_is_not_a_team_lookup_proof.md) + [suffix](patterns_count_pill_suffix_and_anchored_negatives.md) — counts unlinked players; use needsYouPill
@@ -149,7 +150,7 @@
 - [Name-fold specs on a discard-only fixtu…](patterns_name_fold_specs_on_a_discard_only_fixture.md) — NEO-643: full-row CSV, toggle conflict cl…
 - [Key-chain change vs the reference seed](patterns_key_chain_change_vs_reference_seed.md) — seed imports old nameNormalized; known na…
 - [Match Cards skip is a per-fixture fact](patterns_match_cards_skip_is_a_per_fixture_fact.md) — NEO-640: matchCards fact, progress group + Cancel card fetch, skip copy, absence by role
-- [Compute titles with tsx first](patterns_compute_titles_with_tsx_before_a_title_spec_runs.md) — assessListingTitle offline before a fresh-only title run; variation never cut, walk writes retitle
+- [Compute titles with tsx first](patterns_compute_titles_with_tsx_before_a_title_spec_runs.md) — token is 6-12 chars: padEnd(12) for knife-edge titles; NEO-693 cuts variation name
 - [Typed-title overwrite proof needs every word](typed-title-overwrite-proof-needs-every-word.md) — NEO-637 rebuilds a typed title missing words anyway; shorten twice on one card
 - [Checklist total, lib plants](patterns_checklist_total_and_lib_plants_reaching_convex.md) — "N of M cards" total; lib/ plant needs a convex/ touch
 - [Plant first, one-shot fixture](patterns_plant_first_on_a_one_shot_fresh_fixture.md) — consumed control: plant run, then pill probe; pill stale after a write
@@ -193,6 +194,7 @@
 - [Walk open pass, 2nd-tab data](patterns_tidy_walk_open_pass_and_second_tab_data.md) — NEO-694 links pink cards at open; re-check only after a walk write; pill proves it
 - [Next-card hold proofs](patterns_tidy_walk_next_card_hold_proofs.md) — NEO-694 "check" hold provable by answer-then-Enter; Apply-to-all hold not; resync fold not via paste
 - [Re-sync unresolved name](patterns_resync_unresolved_name_needs_set_history_split.md) — set history settles it; split two cards across same-name players; re-paste needs Remove
+- [Trait chip specs](patterns_trait_chip_specs_neo693.md) — Base-kind fixture, 80-char budget, toast suffix, save before reload, plants
 - [NEO-692 add state](patterns_neo692_team_tile_add_state_on_a_two_player_card.md) — 2-player card, teams < players: chips stay, on-chip name, hidden buttons
 - [Review-mode search](patterns_review_mode_search_specs.md) — NEO-700 shared-token fixtures, status counter, filtered-empty copy, OR player search
 - [Aria-hidden visual duplicates](aria-hidden-visual-duplicates-match-by-text.md) — summary that repeats a sentence may be aria-hidden: exact getByText in the group, not term/definition roles

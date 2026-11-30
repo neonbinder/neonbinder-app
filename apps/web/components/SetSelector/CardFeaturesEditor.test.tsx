@@ -16,8 +16,9 @@
  *      rendered output.
  *   4. Editing a text/select feature calls `setCardFeature({
  *      cardChecklistId, key, value })`.
- *   5. The boolean "Rookie Card" row is bound to the typed `cardIsRookie`
- *      column (not the features map) and calls `updateCard({ id, isRookie })`.
+ *   5. (NEO-693) A card's traits are chips, so no trait row renders here:
+ *      no Rookie Card checkbox, no Relic, Short Print, Reprint,
+ *      Case Hit or Prospect row, and nothing writes `updateCard`.
  *   6. `applicableSports` filtering still works from the `ancestorSport` prop.
  *   7. There is no "missing"/required warning treatment anywhere — none of
  *      these fields are actually required (the old amber border/⚠ icon
@@ -79,7 +80,6 @@ function renderEditor(
       cardChecklistId={CARD_CHECKLIST_ID}
       cardFeatures={{}}
       ancestorSport="Baseball"
-      cardIsRookie={false}
       {...props}
     />,
   );
@@ -105,20 +105,12 @@ describe("CardFeaturesEditor — write-once feature snapshot reads (NEO-71-74)",
 
   it("renders the card's own features[key] directly", () => {
     renderEditor({
-      cardFeatures: { signedBy: "Mike Trout", isRelic: "true" },
+      cardFeatures: { signedBy: "Mike Trout" },
     });
 
     expect(
       (screen.getByLabelText("Value for Signed By") as HTMLInputElement).value,
     ).toBe("Mike Trout");
-    // Memorabilia Relic is a "checkbox" feature (true/false string in the
-    // features map), rendered as a toggle-pill button — assert
-    // aria-pressed, not a checkbox's .checked (it's not an <input> anymore).
-    expect(
-      screen.getByLabelText("Value for Memorabilia Relic").getAttribute(
-        "aria-pressed",
-      ),
-    ).toBe("true");
   });
 
   it("renders blank when a key is absent from cardFeatures — no inherited fallback, no missing warning", () => {
@@ -176,26 +168,25 @@ describe("CardFeaturesEditor — write-once feature snapshot reads (NEO-71-74)",
     });
   });
 
-  it("Rookie Card checkbox reflects cardIsRookie and calls updateCard({ id, isRookie }) on toggle, bypassing the features map", async () => {
-    renderEditor({ cardFeatures: { isRookie: "ignored-value" }, cardIsRookie: false });
-
-    const checkbox = screen.getByLabelText(
-      "Value for Rookie Card",
-    ) as HTMLInputElement;
-    expect(checkbox.checked).toBe(false);
-
-    await act(async () => {
-      fireEvent.click(checkbox);
+  it("NEO-693: offers no trait row — traits are the card's chips, not features", () => {
+    renderEditor({
+      cardFeatures: { isRookie: "true", isRelic: "true", shortPrint: "SP" },
     });
 
-    await waitFor(() => {
-      expect(mockUpdateCard).toHaveBeenCalledWith({
-        id: CARD_CHECKLIST_ID,
-        isRookie: true,
-      });
-    });
-    // The boolean row never touches setCardFeature.
-    expect(mockSetCardFeature).not.toHaveBeenCalled();
+    for (const label of [
+      "Rookie Card",
+      "Relic",
+      "Short Print",
+      "Reprint",
+      "Case Hit",
+      "Prospect",
+    ]) {
+      expect(screen.queryByLabelText(`Feature ${label}`)).toBeNull();
+      expect(screen.queryByLabelText(`Value for ${label}`)).toBeNull();
+    }
+    expect(screen.queryByRole("checkbox")).toBeNull();
+    // Editing a feature never reaches the card's own columns.
+    expect(mockUpdateCard).not.toHaveBeenCalled();
   });
 
   it("NEO-569: never offers the retired free-text League, whatever the sport or a stray legacy value", () => {
@@ -298,75 +289,5 @@ describe("CardFeaturesEditor — clearing a per-card feature (NEO-217)", () => {
     });
 
     expect(mockSetCardFeature).not.toHaveBeenCalled();
-  });
-});
-
-describe("CardFeaturesEditor — boolean feature error state (NEO-682)", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    mockSetCardFeature.mockResolvedValue(undefined);
-    mockUpdateCard.mockRejectedValue(new Error("Could not save"));
-  });
-
-  afterEach(() => {
-    vi.restoreAllMocks();
-  });
-
-  async function renderWithError() {
-    renderEditor({ cardIsRookie: false });
-    const checkbox = screen.getByRole("checkbox", {
-      name: "Value for Rookie Card",
-    }) as HTMLInputElement;
-    await act(async () => {
-      fireEvent.click(checkbox);
-    });
-    const alert = await screen.findByRole("alert");
-    return { checkbox, alert };
-  }
-
-  it("shows the error in a role=alert outside the checkbox's label", async () => {
-    const { checkbox, alert } = await renderWithError();
-    expect(alert.textContent).toBe("Could not save");
-    expect(checkbox.closest("label")).not.toBeNull();
-    expect(checkbox.closest("label")!.contains(alert)).toBe(false);
-  });
-
-  it("points the checkbox's aria-describedby at the alert without adding it to the name", async () => {
-    const { checkbox, alert } = await renderWithError();
-    expect(alert.id).not.toBe("");
-    expect(checkbox.getAttribute("aria-describedby")).toBe(alert.id);
-    expect(
-      screen.getByRole("checkbox", { name: "Value for Rookie Card" }),
-    ).toBe(checkbox);
-    expect(screen.queryByRole("checkbox", { name: /Could not save/ })).toBeNull();
-  });
-
-  it("does not toggle when the error text is clicked", async () => {
-    const { alert } = await renderWithError();
-    expect(mockUpdateCard).toHaveBeenCalledTimes(1);
-    await act(async () => {
-      fireEvent.click(alert);
-    });
-    expect(mockUpdateCard).toHaveBeenCalledTimes(1);
-  });
-
-  it("toggles when the label text is clicked", async () => {
-    renderEditor({ cardIsRookie: false });
-    await act(async () => {
-      fireEvent.click(screen.getByText("Rookie Card"));
-    });
-    await waitFor(() => {
-      expect(mockUpdateCard).toHaveBeenCalledWith({
-        id: CARD_CHECKLIST_ID,
-        isRookie: true,
-      });
-    });
-  });
-
-  it("wraps the checkbox and error in a group named for the feature", async () => {
-    const { checkbox, alert } = await renderWithError();
-    const group = screen.getByRole("group", { name: "Feature Rookie Card" });
-    expect(group.contains(checkbox)).toBe(true);
-    expect(group.contains(alert)).toBe(true);
   });
 });

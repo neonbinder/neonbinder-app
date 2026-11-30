@@ -9,6 +9,8 @@ import {
   deriveSetLevelFeatures,
   deriveCardObservedFeatures,
   deriveBackfillFeatures,
+  bornCardAttributes,
+  stripCardTraitFeatures,
   eraForYear,
   inheritableFeatures,
   validateFeatureValue,
@@ -164,18 +166,16 @@ describe("validateFeatureValue (NEO-72/73 server-side guard)", () => {
 });
 
 describe("deriveCardObservedFeatures", () => {
-  test("typed booleans and strings", () => {
+  // NEO-693: a trait is a chip. The observed features carry the parallel name
+  // and the autograph format and never a trait key, whatever the card holds.
+  test("a variation names the parallel; typed trait flags emit no feature", () => {
     expect(
       deriveCardObservedFeatures({
         isRookie: true,
         isRelic: true,
         cardVariation: "Gold Refractor",
       }),
-    ).toEqual({
-      isRookie: "true",
-      isRelic: "true",
-      parallelName: "Gold Refractor",
-    });
+    ).toEqual({ parallelName: "Gold Refractor" });
   });
 
   // NEO-345: an autograph's FORMAT is NB data on the leaf, never a
@@ -220,7 +220,7 @@ describe("deriveCardObservedFeatures", () => {
     test("a format on a card WITHOUT AU marks nothing", () => {
       expect(
         deriveCardObservedFeatures({ attributes: ["RC"], autographFormat: "On Card" }),
-      ).toEqual({ isRookie: "true" });
+      ).toEqual({});
     });
 
     test("an AU token is read case-folded", () => {
@@ -239,30 +239,20 @@ describe("deriveCardObservedFeatures", () => {
     });
   });
 
-  test("falls back to attributes array (custom cards)", () => {
+  test("chips emit no trait feature key (NEO-693)", () => {
     expect(
-      deriveCardObservedFeatures({ attributes: ["RC", "RELIC"] }),
-    ).toEqual({ isRookie: "true", isRelic: "true" });
+      deriveCardObservedFeatures({ attributes: ["RC", "RELIC", "SP", "SSP", "PROSPECT"] }),
+    ).toEqual({});
   });
 
   test("empty card yields no observed features", () => {
     expect(deriveCardObservedFeatures({})).toEqual({});
   });
 
-  test("shortPrint derives SP/SSP from the attributes array, preferring SSP", () => {
-    expect(deriveCardObservedFeatures({ attributes: ["SP"] })).toEqual({
-      shortPrint: "SP",
-    });
-    expect(deriveCardObservedFeatures({ attributes: ["SSP"] })).toEqual({
-      shortPrint: "SSP",
-    });
-    // Both tokens present (data-quality edge case) — SSP is the stronger claim.
-    expect(deriveCardObservedFeatures({ attributes: ["SP", "SSP"] })).toEqual({
-      shortPrint: "SSP",
-    });
-    expect(deriveCardObservedFeatures({ attributes: ["RC"] })).toEqual({
-      isRookie: "true",
-    });
+  test("short print chips emit no shortPrint feature (NEO-693)", () => {
+    for (const attributes of [["SP"], ["SSP"], ["SP", "SSP"], ["RC"]]) {
+      expect(deriveCardObservedFeatures({ attributes })).toEqual({});
+    }
   });
 });
 
@@ -271,13 +261,15 @@ describe("deriveBackfillFeatures (gap-fill, existing wins)", () => {
     const result = deriveBackfillFeatures(
       { sport: "Baseball", year: "2024", manufacturer: "Topps", leafLevel: "variantType" },
       { attributes: ["RC"] },
-      // Operator previously overrode cardType and already has isRookie.
+      // Operator previously overrode cardType; a stale trait key rides along.
       { cardType: "Short Print", isRookie: "true" },
     );
     expect(result).not.toHaveProperty("league"); // NEO-569: retired, never filled
     expect(result.era).toBe("Modern (1980-Now)"); // gap-filled
     expect(result.cardType).toBe("Short Print"); // override preserved, NOT "Base"
-    expect(result.isRookie).toBe("true");
+    // NEO-693: a card's features never carry a trait key, not even a stale one.
+    expect(result).not.toHaveProperty("isRookie");
+    expect(result).not.toHaveProperty("isReprint");
   });
 
   test("idempotent — re-running over the result is a no-op", () => {
@@ -305,28 +297,82 @@ describe("inheritableFeatures (NEO-345)", () => {
   });
 });
 
-// NEO-591: the publisher checklist's "Prospect" / "Prospect (X)" is born as
-// the existing Prospect Card attribute, by isRookie's route, with no typed
-// column and no marketplace token behind it.
-describe("deriveCardObservedFeatures — isProspect (NEO-591)", () => {
-  test("a prospect card is observed as the Prospect Card attribute", () => {
-    expect(deriveCardObservedFeatures({ isProspect: true })).toEqual({ isProspect: "true" });
-  });
-
-  test("sits beside the other observed facts without disturbing them", () => {
-    expect(
-      deriveCardObservedFeatures({ isProspect: true, isRookie: true, cardVariation: "Gold" }),
-    ).toEqual({ isProspect: "true", isRookie: "true", parallelName: "Gold" });
-  });
-
-  test("false or absent observes nothing (never writes \"false\")", () => {
-    expect(deriveCardObservedFeatures({ isProspect: false })).toEqual({});
-    expect(deriveCardObservedFeatures({})).toEqual({});
-  });
-
-  test("no attribute token or marketplace wording makes a card a prospect", () => {
-    expect(deriveCardObservedFeatures({ attributes: ["PROSPECT", "Prospect", "RC"] })).toEqual({
+// NEO-693: a trait is a chip; features never carry it, and a new card records
+// the traits it is born with (typed flags, a checklist variation, its leaf's
+// defaults) as chips.
+describe("stripCardTraitFeatures (NEO-693)", () => {
+  test("drops every trait key, keeps the rest, never mutates the input", () => {
+    const input = {
+      shortPrint: "SP",
       isRookie: "true",
+      isRelic: "true",
+      isReprint: "false",
+      isCaseHit: "true",
+      isProspect: "true",
+      autographed: "On Card",
+      signedBy: "A. Player",
+      season: "2026",
+    };
+    expect(stripCardTraitFeatures(input)).toEqual({
+      autographed: "On Card",
+      signedBy: "A. Player",
+      season: "2026",
     });
+    expect(input.shortPrint).toBe("SP");
+    expect(stripCardTraitFeatures(undefined)).toEqual({});
+  });
+});
+
+describe("bornCardAttributes (NEO-693)", () => {
+  test("typed flags become chips after the card's own, de-duped case-insensitively", () => {
+    expect(
+      bornCardAttributes({
+        attributes: ["au", "RC"],
+        isRookie: true,
+        isRelic: true,
+        isProspect: true,
+      }),
+    ).toEqual(["au", "RC", "RELIC", "PROSPECT"]);
+  });
+
+  test("false or absent flags add nothing", () => {
+    expect(bornCardAttributes({ isRookie: false, isProspect: false })).toEqual([]);
+    expect(bornCardAttributes({})).toEqual([]);
+  });
+
+  test("a checklist variation row is born with VAR, named or not; a BSC VAR is not doubled", () => {
+    expect(bornCardAttributes({ isVariation: true })).toEqual(["VAR"]);
+    expect(bornCardAttributes({ attributes: ["VAR", "SP"], isVariation: true })).toEqual([
+      "VAR",
+      "SP",
+    ]);
+  });
+
+  test("the leaf's trait defaults become chips; a 'false' default adds none", () => {
+    expect(
+      bornCardAttributes({
+        attributes: ["RC"],
+        inheritedFeatures: {
+          shortPrint: "SSP",
+          isReprint: "true",
+          isCaseHit: "false",
+          isProspect: "true",
+          isRookie: "true",
+          isRelic: "true",
+        },
+      }),
+    ).toEqual(["RC", "SSP", "REPRINT", "PROSPECT", "RELIC"]);
+    expect(bornCardAttributes({ inheritedFeatures: { isReprint: "false" } })).toEqual([]);
+  });
+
+  test("a parallel copy keeps its source's chips only, never the leaf's defaults", () => {
+    expect(
+      bornCardAttributes({
+        attributes: ["AU"],
+        isRookie: true,
+        inheritedFeatures: { shortPrint: "SP", isReprint: "true" },
+        copy: true,
+      }),
+    ).toEqual(["AU", "RC"]);
   });
 });

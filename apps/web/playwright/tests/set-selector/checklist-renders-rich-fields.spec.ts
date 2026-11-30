@@ -1,6 +1,7 @@
 // Origin: .maestro/flows/set-selector/checklist-renders-rich-fields.yaml (Maestro suite retired in NEO-341; see git history)
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { drillToBaseVariant, setBuilderReady } from "../../support/set-builder";
+import { editCardButton } from "../../support/cards";
 
 test(
   "Checklist — card rows render card number, sub-line, attribute badges, and platform badges",
@@ -39,5 +40,24 @@ test(
     await expect(drawer.getByRole("button", { name: "Toggle RC" })).toHaveAttribute("aria-pressed", "true");
     await drawer.getByRole("button", { name: "Done editing card" }).click();
     await expect(drawer.getByRole("textbox", { name: "Card name" })).toBeHidden();
+
+    // NEO-693: a card BSC marks as a variation (its VAR token, with the variation's name) is born
+    // a variation: the seed's real fetch-and-build gave #300b (BSC's own "#300b", "Image
+    // Variation; Wearing sunglasses"; the publisher's checklist names no variation) the VAR chip,
+    // pressed, and the name in Card variation. Read-only, like the RC check above.
+    await page.getByRole("searchbox", { name: "Search cards" }).fill("300b");
+    await editCardButton(page, "300b").click();
+    const variationDrawer = page.getByRole("dialog", { name: "Card #300b", exact: true });
+    await expect(variationDrawer.getByRole("textbox", { name: "Card name" })).toBeVisible();
+    await expect(
+      variationDrawer
+        .getByRole("group", { name: "Card attributes", exact: true })
+        .getByRole("button", { name: "Toggle VAR", exact: true }),
+    ).toHaveAttribute("aria-pressed", "true");
+    await expect(variationDrawer.getByRole("textbox", { name: "Card variation", exact: true })).toHaveValue(
+      "Image Variation; Wearing sunglasses",
+    );
+    await variationDrawer.getByRole("button", { name: "Done editing card" }).click();
+    await expect(variationDrawer).toBeHidden();
   },
 );

@@ -1113,7 +1113,7 @@ describe("applyBscAttributeFill (NEO-345)", () => {
       return applyBscAttributeFill(ctx as any, row, opts);
     });
 
-  test("raw tokens become NB's: NUM + print run, RELIC + isRelic, RC + isRookie, shortPrint", async () => {
+  test("raw tokens become NB's chips: NUM + print run, RELIC, RC, SSP; no column, no trait feature (NEO-693)", async () => {
     const t = harness();
     const id = await seedCard(t);
 
@@ -1127,13 +1127,10 @@ describe("applyBscAttributeFill (NEO-345)", () => {
     const card = (await getCard(t, id))!;
     expect(card.attributes).toEqual(["AU", "RELIC", "RC", "SSP", "NUM"]);
     expect(card.printRun).toBe(49);
-    expect(card.isRelic).toBe(true);
-    expect(card.isRookie).toBe(true);
-    expect(card.features).toEqual({
-      isRookie: "true",
-      isRelic: "true",
-      shortPrint: "SSP",
-    });
+    expect(card.isRelic).toBeUndefined();
+    expect(card.isRookie).toBeUndefined();
+    // AU without a leaf format: the card has no features written at all.
+    expect(card.features).toBeUndefined();
     expect(card.lastUpdated).toBeGreaterThan(1000);
   });
 
@@ -1172,10 +1169,9 @@ describe("applyBscAttributeFill (NEO-345)", () => {
     expect(card.attributes).toEqual(["NUM", "SN25"]);
   });
 
-  test("operator values are never overwritten: features set, flags already true", async () => {
+  test("operator values are never overwritten: the autograph format stands; stored trait keys are left for the backfill", async () => {
     const t = harness();
     const id = await seedCard(t, {
-      isRookie: true,
       features: { shortPrint: "SSP", isRelic: "false", autographed: "On Card" },
     });
 
@@ -1190,16 +1186,29 @@ describe("applyBscAttributeFill (NEO-345)", () => {
       isRelic: "false",
       autographed: "On Card",
     });
-    expect(card.isRelic).toBe(true);
+    // The traits land as chips, and only as chips.
+    expect(card.attributes).toEqual(expect.arrayContaining(["AU", "SP", "RELIC"]));
+    expect(card.isRelic).toBeUndefined();
   });
 
-  test("an explicit false flag counts as empty", async () => {
+  test("RC lands as a chip and never as the isRookie column, even over an explicit false (NEO-693)", async () => {
     const t = harness();
     const id = await seedCard(t, { isRookie: false });
 
     await fill(t, id, { tokens: ["RC"] });
 
-    expect((await getCard(t, id))!.isRookie).toBe(true);
+    const card = (await getCard(t, id))!;
+    expect(card.attributes).toEqual(["RC"]);
+    expect(card.isRookie).toBe(false);
+  });
+
+  test("a sync never writes cardError (NEO-693: BSC's note is a birth-only fill)", async () => {
+    const t = harness();
+    const id = await seedCard(t, { attributes: ["UER"] });
+
+    await fill(t, id, { tokens: ["UER", "ERR"] });
+
+    expect((await getCard(t, id))!.cardError).toBeUndefined();
   });
 
   test("AU without a format leaves the card unformatted", async () => {

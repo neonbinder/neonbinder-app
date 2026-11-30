@@ -831,14 +831,15 @@ describe("resolveBscCardTeam — attributes and outcome (NEO-345)", () => {
     const card = (await getCard(t, cardId))!;
     expect(card.teamCheckOutcome).toBe("answered");
     expect(card.printRun).toBe(25);
-    expect(card.isRookie).toBe(true);
+    // NEO-693: RC and SP are chips; no column, no trait feature key.
+    expect(card.isRookie).toBeUndefined();
     expect(card.attributes).toEqual(["AU", "RC", "SP", "NUM"]);
     expect(card.features).toMatchObject({
       autographed: "Sticker/Label",
       signedBy: "Barry Bonds",
-      shortPrint: "SP",
-      isRookie: "true",
     });
+    expect(card.features).not.toHaveProperty("isRookie");
+    expect(card.features?.shortPrint).not.toBe("SP");
   });
 
   test("a card that already has a team still gains its print run, and keeps its team", async () => {

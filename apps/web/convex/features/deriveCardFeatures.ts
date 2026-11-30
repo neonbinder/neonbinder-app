@@ -14,7 +14,18 @@
  * (setCardFeature) continue to win over everything, unchanged.
  *
  * Feature keys mirror `EXPECTED_FEATURES` in ./expectedFeatures.ts.
+ *
+ * NEO-693: a card's TRAITS (RC, RELIC, SP/SSP, Reprint, Case Hit, Prospect, AU)
+ * are its chips (`cardChecklist.attributes`) and nothing else. A card's
+ * `features` never carries a trait key (`CARD_TRAIT_FEATURE_KEYS`); a set,
+ * insert or parallel may still hold the toggle as its DEFAULT, and a new card
+ * records it as a chip (`bornCardAttributes`).
  */
+
+import {
+  CARD_TRAIT_FEATURE_KEYS,
+  attributesFromNodeDefaults,
+} from "../lib/cardAttributes";
 
 /**
  * NEO-569 — feature keys that are RETIRED: moved to a typed field and never
@@ -60,13 +71,14 @@ export type SetLevelFeatureInputs = {
 };
 
 export type CardObservedInputs = {
+  /**
+   * NEO-693: IGNORED here. A trait is a chip; `bornCardAttributes` folds
+   * `isRookie` / `isRelic` / `isProspect` into one when a card is born.
+   * Kept on the type only so callers that still pass them compile.
+   */
   isRookie?: boolean;
   isRelic?: boolean;
-  /**
-   * NEO-591: the publisher checklist's team cell said "Prospect" /
-   * "Prospect (X)". Born as `features.isProspect` ("Prospect Card"); there is
-   * no typed column, and no marketplace token says it.
-   */
+  /** NEO-591 — see `isRookie`: ignored here; born as a PROSPECT chip. */
   isProspect?: boolean;
   /**
    * NEO-345: IGNORED. A marketplace's autograph wording (BSC's, or SportLots'
@@ -323,19 +335,16 @@ export function deriveOwnLevelFeatures(
 
 /**
  * Features observed on the specific card. These reflect what the BSC/SL
- * adapter actually saw (or the typed columns on a custom card) and win over
- * inherited set-level values.
+ * adapter actually saw and win over inherited set-level values. NEO-693: never
+ * a trait key (`CARD_TRAIT_FEATURE_KEYS`); those are chips.
  */
 export function deriveCardObservedFeatures(
   card: CardObservedInputs,
 ): Record<string, string> {
   const f: Record<string, string> = {};
   const attrs = card.attributes ?? [];
-  if (card.isRookie || attrs.includes("RC")) f.isRookie = "true";
-  if (card.isRelic || attrs.includes("RELIC")) f.isRelic = "true";
-  if (card.isProspect) f.isProspect = "true";
-  if (attrs.includes("SSP")) f.shortPrint = "SSP";
-  else if (attrs.includes("SP")) f.shortPrint = "SP";
+  // NEO-693: no trait key (RC, RELIC, SP/SSP, Prospect) is emitted: the chips
+  // are the record. Only the autograph FORMAT and the parallel name remain.
   // NEO-345: an autograph's FORMAT is NB data, never a marketplace's guess.
   // The card's AU token says it IS signed; the leaf's `autographFormat` (the
   // operator's answer) says how. `card.autographType` is deliberately not
@@ -361,11 +370,69 @@ export function deriveBackfillFeatures(
   cardInputs: CardObservedInputs,
   existing: Record<string, string> | undefined,
 ): Record<string, string> {
-  return {
+  return stripCardTraitFeatures({
     ...deriveSetLevelFeatures(setInputs),
     ...deriveCardObservedFeatures(cardInputs),
     ...(existing ?? {}),
+  });
+}
+
+/**
+ * NEO-693 — a card's `features` without the keys that used to carry its
+ * traits (`CARD_TRAIT_FEATURE_KEYS`). A card inherits its leaf's feature
+ * snapshot, and a leaf may hold a trait as a default; the card records that as
+ * a chip instead, so the key never rides onto the card. A fresh object; never
+ * the input.
+ */
+export function stripCardTraitFeatures(
+  features: Readonly<Record<string, string>> | undefined,
+): Record<string, string> {
+  const out: Record<string, string> = { ...(features ?? {}) };
+  for (const key of CARD_TRAIT_FEATURE_KEYS) delete out[key];
+  return out;
+}
+
+/**
+ * NEO-693 — the chips a NEW card is born with: what it arrives with, the
+ * traits its typed flags state (`isRookie` -> RC, `isRelic` -> RELIC,
+ * `isProspect` -> PROSPECT), VAR for a checklist variation row, and the trait
+ * defaults its leaf holds (`attributesFromNodeDefaults`: a short-print insert,
+ * a Reprint set). One reading, shared by every creation path, so the title
+ * built beside it and the chips stored agree.
+ *
+ * A parallel COPY (`copy: true`) keeps its source card's chips only; the leaf's
+ * defaults were already applied to the source. Case-insensitive de-dupe, the
+ * card's own order first.
+ */
+export function bornCardAttributes(args: {
+  attributes?: ReadonlyArray<string> | null;
+  isRookie?: boolean;
+  isRelic?: boolean;
+  isProspect?: boolean;
+  /** A checklist variation row: born with the VAR chip (name may be empty). */
+  isVariation?: boolean;
+  inheritedFeatures?: Readonly<Record<string, string>> | null;
+  copy?: boolean;
+}): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (raw: string) => {
+    const token = raw.trim();
+    if (!token) return;
+    const key = token.toUpperCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push(token);
   };
+  for (const token of args.attributes ?? []) add(token);
+  if (args.isRookie) add("RC");
+  if (args.isRelic) add("RELIC");
+  if (args.isProspect) add("PROSPECT");
+  if (args.isVariation) add("VAR");
+  if (!args.copy) {
+    for (const token of attributesFromNodeDefaults(args.inheritedFeatures)) add(token);
+  }
+  return out;
 }
 
 /**
