@@ -9,6 +9,7 @@ import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import { api } from "./_generated/api";
 import schema from "./schema";
+import { NODE_ONLY_FEATURE_KEYS } from "./features/deriveCardFeatures";
 import type { Doc, Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
 import { drainScheduled } from "../lib/testing/drain-scheduled";
@@ -136,6 +137,31 @@ describe("setCardFeature — defaultPrintRun", () => {
     ).rejects.toThrow(/Print run is its own/);
     const card = await t.run((ctx) => ctx.db.get(cardChecklistId));
     expect(card?.features ?? {}).not.toHaveProperty("defaultPrintRun");
+  });
+
+  test("every node-only key is refused on a card, a clear included", async () => {
+    const t = convexTest(schema, modules);
+    const { base } = await seed(t);
+    const cardChecklistId = await t.run((ctx) =>
+      insertTestCard(ctx, {
+        selectorOptionId: base,
+        cardNumber: "1",
+        cardName: "Card 1",
+        listingTitle: "Card 1",
+        platformData: {},
+        sortOrder: 1,
+        lastUpdated: NOW,
+      }),
+    );
+    for (const key of NODE_ONLY_FEATURE_KEYS) {
+      await expect(
+        asAdmin(t).mutation(api.selectorOptions.setCardFeature, {
+          cardChecklistId,
+          key,
+          value: "",
+        }),
+      ).rejects.toThrow();
+    }
   });
 });
 

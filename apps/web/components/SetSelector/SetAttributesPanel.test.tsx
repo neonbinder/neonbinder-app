@@ -458,6 +458,7 @@ vi.mock("./SetLeagueRow", () => ({
 import SetAttributesPanel, {
   CLOSED_SETS_CAP,
   noTeamAppliedToast,
+  parallelSampleTitleFor,
   NO_TEAM_CLEARED_TOAST,
   NO_TEAM_SAVED_TOAST,
   SET_TEAM_PICKER_LABELS,
@@ -3149,6 +3150,37 @@ describe("SetAttributesPanel — Parallels name themselves (NEO-619)", () => {
       expect(toggle().className).not.toContain("mb-field-");
       expect(within(screen.getByLabelText(CELL)).getByText("Titles")).toBeTruthy();
     });
+  });
+});
+
+describe("parallelSampleTitleFor — node-only keys (NEO-710)", () => {
+  const chain = () => [
+    ...makeChain("Baseball"),
+    { _id: "type-id", value: "Inserts", level: "variantType" },
+  ];
+  const insert = makeRow({
+    level: "insert",
+    value: "Zorbo Special Purple",
+    metadata: { parallelsNameThemselves: true },
+  });
+  const gold = { _id: "par-1", level: "parallel", value: "Gold" };
+
+  it("leaves the insert's default Print run out of the sample, as a real parallel copy does", () => {
+    const without = parallelSampleTitleFor(insert, chain(), {}, gold);
+    const withRun = parallelSampleTitleFor(insert, chain(), { defaultPrintRun: "99" }, gold);
+    expect(withRun).toBe(without);
+    expect(withRun).not.toContain("/99");
+  });
+
+  it("keeps the parallel's own default Print run", () => {
+    const title = parallelSampleTitleFor(
+      insert,
+      chain(),
+      { defaultPrintRun: "99" },
+      { ...gold, features: { defaultPrintRun: "25" } },
+    );
+    expect(title).toContain("/25");
+    expect(title).not.toContain("/99");
   });
 });
 

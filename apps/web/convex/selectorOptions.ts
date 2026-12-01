@@ -9627,8 +9627,9 @@ export const setCardFeature = mutation({
     if (CARD_TRAIT_FEATURE_KEYS.includes(args.key)) {
       throw new ConvexError(CARD_TRAIT_FEATURE_REFUSAL);
     }
-    // NEO-710 — a card's run is `printRun`, never a feature.
-    if (args.key === "defaultPrintRun") {
+    // NEO-710 — a node-only key (the default Print run) never lives on a
+    // card: its run is `printRun`, never a feature.
+    if (NODE_ONLY_FEATURE_KEYS.has(args.key)) {
       throw new ConvexError(DEFAULT_PRINT_RUN_CARD_REFUSAL);
     }
     const card = await ctx.db.get(args.cardChecklistId);

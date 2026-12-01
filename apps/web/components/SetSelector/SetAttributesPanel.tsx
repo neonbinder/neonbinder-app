@@ -34,6 +34,7 @@ import RenameEntityControl, { type RenameEntityHandle } from "./RenameEntityCont
 import { derivedVariantFlags, variantTypeKind } from "../../convex/variantRole";
 import { isTeamlessSport } from "../../convex/lib/teamlessSport";
 import { titleChainFacts } from "../../convex/listingShortName";
+import { NODE_ONLY_FEATURE_KEYS } from "../../convex/features/deriveCardFeatures";
 import {
   assessNewCardListing,
   setDescriptionForTitles,
@@ -1565,7 +1566,12 @@ export function parallelSampleTitleFor(
     asChainRow(row),
     ...above.map(asChainRow),
   ]);
-  const set = titleSetContextFor(chain, { ...features, ...(parallel.features ?? {}) }, facts);
+  // The insert's node-only keys (its default Print run) are its own: a real
+  // parallel copy never takes them, so the sample must not either.
+  const inherited = Object.fromEntries(
+    Object.entries(features).filter(([key]) => !NODE_ONLY_FEATURE_KEYS.has(key)),
+  );
+  const set = titleSetContextFor(chain, { ...inherited, ...(parallel.features ?? {}) }, facts);
   return assessNewCardListing({ cardNumber: "" }, set, {
     playerNames: [SAMPLE_TITLE_PLAYER],
   }).assessment.title;
