@@ -1671,7 +1671,7 @@ function cutToFit(
   const { state, repeats } = fullTitleState(inputs, parts);
   const length = () => renderTitle(state).length;
   const fitsNow = () => length() <= LISTING_TITLE_MAX;
-  // Step 2's small trims (NEO-711): one at a time, each on top of the ones
+  // The small trims (NEO-711): one at a time, each on top of the ones
   // before it; the first that fits stays and stops the loop. None fits: all
   // of them are put back.
   const trimToFit = (): boolean => {
@@ -1705,7 +1705,7 @@ function cutToFit(
   // cut was the last step (25), after which nothing is tried.
   const last = done[done.length - 1];
   if (last && last.row < ROW.auto && !fitsNow()) trimToFit();
-  // Step 4 — the refill, most valuable first (the reverse of the cut order).
+  // The refill (put-back), most valuable first (the reverse of the cut order).
   // Latent tokens join it in their own places: a team that sat out because
   // the variation said it comes back once the variation is cut.
   const refill = [...done, ...latentCuts(state)].sort((a, b) => a.rank - b.rank);

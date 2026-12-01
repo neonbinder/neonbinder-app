@@ -24,10 +24,8 @@ import { requireAdmin } from "./auth";
 import { assessListingTitle, type AssessListingTitleOptions } from "./features/generateListing";
 import { generatedTitleTruncatedFlag } from "./features/listingInputs";
 import { LISTING_TITLE_MAX } from "./features/listingLimits";
+import { MAX_TITLE_CUT_REASON_CARDS } from "./lib/titleCutReasonCap";
 import { newStoredCardReadCache, titleForStoredCard } from "./storedCardTitle";
-
-/** Card ids one call may ask about: the walk asks in chunks of this size. */
-export const MAX_TITLE_CUT_REASON_CARDS = 100;
 
 type Quiet = NonNullable<AssessListingTitleOptions["quiet"]>;
 

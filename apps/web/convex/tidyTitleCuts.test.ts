@@ -25,7 +25,7 @@ import { titleForStoredCard } from "./storedCardTitle";
 import { generatedTitleTruncatedFlag } from "./features/listingInputs";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import { insertTestCard } from "../lib/testing/card-row";
-import { MAX_TITLE_CUT_REASON_CARDS } from "./tidyTitleCuts";
+import { MAX_TITLE_CUT_REASON_CARDS } from "./lib/titleCutReasonCap";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -150,6 +150,108 @@ describe("titleCutReasons (NEO-711)", () => {
       cardIds: Array.from({ length: MAX_TITLE_CUT_REASON_CARDS }, () => cards.fits),
     });
     expect(full).toEqual([]);
+  });
+
+  test("answers a full chunk of 100 distinct cut-short cards over several leaves", async () => {
+    // The default Convex limits are enforced (one query reads at most 16,384 documents and
+    // 8 MiB). Each card is seeded in its own transaction, as a sync writes them.
+    const t = convexTest({ schema, modules, transactionLimits: true });
+    const world = await t.run(async (ctx) => {
+      const row = (
+        level: Doc<"selectorOptions">["level"],
+        value: string,
+        parentId?: Id<"selectorOptions">,
+        features?: Record<string, string>,
+      ) =>
+        ctx.db.insert("selectorOptions", {
+          level,
+          value,
+          ...(parentId ? { parentId } : {}),
+          ...(features ? { features } : {}),
+          platformData: {},
+          children: [],
+          lastUpdated: NOW,
+        });
+      const sport = await row("sport", "Baseball");
+      const leagueId = await ctx.db.insert("leagues", {
+        level: "major",
+        name: "Major League Baseball",
+        nameNormalized: "baseball league major",
+        sportId: sport,
+        lastUpdated: NOW,
+      });
+      const teams: Array<Id<"teams">> = [];
+      for (const [location, name] of [
+        ["New York", "Mets"],
+        ["Chicago", "Cubs"],
+        ["Cincinnati", "Reds"],
+        ["Tampa Bay", "Rays"],
+      ]) {
+        teams.push(
+          await ctx.db.insert("teams", {
+            name,
+            location,
+            nameNormalized: normalizeEntityName(`${location} ${name}`),
+            sportId: sport,
+            leagueId,
+            lastUpdated: NOW,
+          }),
+        );
+      }
+      // Five years, each its own Topps Chrome Base leaf: 20 cards a leaf.
+      const leaves: Array<Id<"selectorOptions">> = [];
+      for (const season of ["2020", "2021", "2022", "2023", "2024"]) {
+        const year = await row("year", season, sport);
+        const brand = await row("manufacturer", "Topps", year);
+        const set = await row("setName", "Topps Chrome", brand);
+        leaves.push(
+          await row("variantType", "Base", set, { season, cardType: "Base" }),
+        );
+      }
+      return { sport, leaves, teams };
+    });
+    const letters = "ABCDEFGHIJKLMNOPQRST";
+    const ids: Array<Id<"cardChecklist">> = [];
+    for (let n = 0; n < MAX_TITLE_CUT_REASON_CARDS; n++) {
+      // 62 characters, every one different from the next card's, like "Team only".
+      const name = `${"T".repeat(60)}${letters[Math.floor(n / 20)]}${letters[n % 20]}`;
+      const id = await t.run(async (ctx) => {
+        const id = await insertTestCard(ctx, {
+          selectorOptionId: world.leaves[n % world.leaves.length],
+          cardNumber: "21",
+          cardName: "Card #21",
+          platformData: {},
+          sortOrder: n,
+          lastUpdated: NOW,
+          playerIds: [
+            await ctx.db.insert("players", {
+              name,
+              nameNormalized: normalizeEntityName(name),
+              sportId: world.sport,
+              lastUpdated: NOW,
+            }),
+          ],
+          teamOnCardIds: [world.teams[n % world.teams.length]],
+        });
+        const stored = await titleForStoredCard(ctx, (await ctx.db.get(id))!);
+        await ctx.db.patch(id, {
+          listingTitle: stored.title,
+          listingTitleTruncated: generatedTitleTruncatedFlag(stored),
+        });
+        return id;
+      });
+      ids.push(id);
+    }
+    expect(new Set(ids).size).toBe(MAX_TITLE_CUT_REASON_CARDS);
+    const reasons = await t
+      .withIdentity(ADMIN)
+      .query(api.tidyTitleCuts.titleCutReasons, {
+        cardIds: ids,
+      });
+    expect(reasons.map((r) => r.cardId).sort()).toEqual([...ids].sort());
+    expect(reasons.every((r) => r.steps.length > 0 && r.releasedBy.team)).toBe(
+      true,
+    );
   });
 
   describe("releases by step (needs C1)", () => {

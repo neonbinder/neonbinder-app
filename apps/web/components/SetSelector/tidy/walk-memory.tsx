@@ -3,6 +3,7 @@ import { useAction, useConvex, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
+import { MAX_TITLE_CUT_REASON_CARDS } from "../../../convex/lib/titleCutReasonCap";
 import { normalizeEntityName } from "@/lib/entities/normalize-name";
 import {
   QUIET_OFF,
@@ -1254,7 +1255,7 @@ export function useNameLookup({
 }
 
 /** Cards one `tidyTitleCuts.titleCutReasons` call takes (the server's bound). */
-export const TITLE_CUT_REASONS_CHUNK = 100;
+export const TITLE_CUT_REASONS_CHUNK = MAX_TITLE_CUT_REASON_CARDS;
 
 /**
  * NEO-711: `api.tidyTitleCuts.titleCutReasons`, read on demand (never
