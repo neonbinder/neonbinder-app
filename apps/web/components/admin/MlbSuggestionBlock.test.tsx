@@ -400,23 +400,32 @@ describe("MlbSuggestionBlock", () => {
       expect(group.lastElementChild).toBe(alert);
     });
 
-    it("says a manager is the manager of the club, and a draft pick is a draft pick (NEO-678)", () => {
+    it("says a manager is that season's manager of the club, and a draft pick is a draft pick (NEO-678)", () => {
       rowsForTarget = [{ ...identity, source: "manager" }];
       const { unmount } = render(<MlbSuggestionBlock targetId={TARGET} ours={{}} />);
       expect(
         screen.getByRole("group", { name: "MLB suggestion: which player for Will Smith" })
           .textContent,
       ).toContain(
-        "MLB lists Will Smith (born March 28, 1995) as the manager of the Los Angeles Dodgers. Who is this?",
+        "MLB lists Will Smith (born March 28, 1995) as the 2026 manager of the Los Angeles Dodgers. Who is this?",
       );
       expect(screen.getByText("Manager", { selector: "dt" })).toBeTruthy();
       unmount();
+      rowsForTarget = [{ ...identity, source: "manager", rosterTeam: undefined }];
+      const noTeam = render(<MlbSuggestionBlock targetId={TARGET} ours={{}} />);
+      expect(
+        screen.getByRole("group", { name: "MLB suggestion: which player for Will Smith" })
+          .textContent,
+      ).toContain("MLB lists Will Smith (born March 28, 1995) as a 2026 manager. Who is this?");
+      expect(screen.getByText("Manager", { selector: "dt" })).toBeTruthy();
+      noTeam.unmount();
       rowsForTarget = [{ ...identity, source: "draft", rosterTeam: undefined }];
       render(<MlbSuggestionBlock targetId={TARGET} ours={{}} />);
       expect(
         screen.getByRole("group", { name: "MLB suggestion: which player for Will Smith" })
           .textContent,
       ).toContain("MLB lists Will Smith (born March 28, 1995) as a 2026 draft pick. Who is this?");
+      expect(screen.getByText("Draft", { selector: "dt" })).toBeTruthy();
     });
 
     it("says Manager on a candidate's manager stint", () => {

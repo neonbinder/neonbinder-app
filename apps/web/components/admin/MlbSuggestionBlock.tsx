@@ -876,8 +876,15 @@ function Suggestion({
             // NEO-678: a coach roster's manager. The club is the one he manages.
             <p className={line}>
               MLB lists {row.mlbName}
-              {born ? ` (born ${born})` : ""} as the manager of the{" "}
-              {row.rosterTeam ? <Chip team={row.rosterTeam} /> : "club"}. Who is this?
+              {born ? ` (born ${born})` : ""}{" "}
+              {row.rosterTeam ? (
+                <>
+                  as the {row.season} manager of the <Chip team={row.rosterTeam} />
+                </>
+              ) : (
+                <>as a {row.season} manager</>
+              )}
+              . Who is this?
             </p>
           ) : row.source === "draft" ? (
             // NEO-678: a draft pick has no club yet.
@@ -918,7 +925,13 @@ function Suggestion({
               )}
               <div>
                 <dt className="text-xs text-ink-3">
-                  {row.source === "manager" ? "Manager" : row.rosterTeam ? "Roster" : "Season"}
+                  {row.source === "manager"
+                    ? "Manager"
+                    : row.source === "draft"
+                      ? "Draft"
+                      : row.rosterTeam
+                        ? "Roster"
+                        : "Season"}
                 </dt>
                 <dd className="text-ink">
                   {row.rosterTeam && (

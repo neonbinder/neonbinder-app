@@ -81,3 +81,7 @@ Adding a feed to the sync (NEO-678, coach roster + draft) — the checklist that
   only); a filter code read only to pick rows (a job code) is never stored.
 - A new enum on a suggestion view (where a person came from) is NB data, not an
   external id; check the view gained nothing else.
+- An optional array on a write row validator can be a switch: `[]` (known
+  empty) turns the NEO-701 career gate on, absent turns it off. When a feed
+  widens a validator with such a field, check the action sends `[]`
+  explicitly and a test pins the same-name-veteran case going to the operator.
