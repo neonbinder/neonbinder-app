@@ -235,6 +235,40 @@ describe("NEO-711 adversarial: who a toggle releases", () => {
     expect(waits(read)).toBe(true);
   });
 
+  it("a released row keeps selectorOptionId, printRun and attributes; only the cut flag goes", () => {
+    type Full = QuietRow & { selectorOptionId: string; printRun: number; attributes: string[] };
+    const full: Full = {
+      ...cut("a"),
+      selectorOptionId: "opt-1",
+      printRun: 99,
+      attributes: ["Refractor", "/99"],
+    };
+    const read = releasedRow(full, teamOnly("a"), { team: true, number: false });
+    expect(read).not.toBe(full);
+    expect(read).toEqual({
+      _id: "a",
+      listingTitle: TITLE,
+      selectorOptionId: "opt-1",
+      printRun: 99,
+      attributes: ["Refractor", "/99"],
+    });
+    expect("listingTitleTruncated" in read).toBe(false);
+  });
+
+  it("a card cut at step 14 that still carries a print-run mismatch counts 0 for Drop Team", () => {
+    // NEO-710: the print-run item keeps the card in Tidy Up after its cut is released.
+    type Run = QuietRow & { printRun: number };
+    const SET_RUN = 99;
+    const waitsRun = (row: Run) => row.listingTitleTruncated === true || row.printRun !== SET_RUN;
+    const mismatch: Run = { ...cut("m"), printRun: 25 };
+    const matching: Run = { ...cut("ok"), printRun: SET_RUN };
+    const reasons = mapOf(teamOnly("m"), teamOnly("ok"));
+    // The released mismatch card still waits, so it does not move; the matching one does.
+    expect(waitsRun(releasedRow(mismatch, teamOnly("m"), { team: true, number: false }))).toBe(true);
+    expect(dropCount([mismatch], reasons, QUIET_OFF, "team", waitsRun)).toBe(0);
+    expect(dropCount([mismatch, matching], reasons, QUIET_OFF, "team", waitsRun)).toBe(1);
+  });
+
   it("Drop Number alone never counts a team-only card, nor Drop Team a number-only one", () => {
     expect(dropCount([cut("t1")], mapOf(teamOnly("t1")), QUIET_OFF, "number", waits)).toBe(0);
     expect(dropCount([cut("n1")], mapOf(numberOnly("n1")), QUIET_OFF, "team", waits)).toBe(0);
