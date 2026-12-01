@@ -1888,14 +1888,14 @@ function quietSteps(options: AssessListingTitleOptions): ReadonlySet<number> {
  * Steps 1-4 of the loop over one description.
  *
  * The refill (put-back) keeps the trims honest (NEO-713; Jason, NEO-711: "more
- * minor cleanups rather than word drops"): with trims in force, a piece put
- * back that makes the title longer than 80 is kept if the fewest trims for THAT
- * title (`chooseForNow`) bring it to 80, and those trims replace the ones in
- * force; if none do, the trims in force stay and the piece is cut again. The
+ * minor cleanups rather than word drops"): a piece put back that makes the
+ * title longer than 80 is kept if the fewest trims for THAT title
+ * (`chooseForNow`) bring it to 80, and those trims replace the ones in force
+ * (if any); if none do, the trims in force stay and the piece is cut again. The
  * trims in force were the fewest for the title without the piece, so without
- * this they leave it no room. With no trims in force the refill is as it was:
- * it never goes looking for one. The trims are then picked once more for the
- * final title.
+ * this they leave it no room. This holds whether or not trims were in force
+ * (Jason, 2026-12-01: "lets remove the guard"). The trims are then picked once
+ * more for the final title.
  */
 function cutToFit(
   inputs: ListingCardInputs,
@@ -1954,7 +1954,8 @@ function cutToFit(
   const last = done[done.length - 1];
   if (last && last.row < ROW.auto && !fitsNow()) trimToFit();
   // The refill (put-back), most valuable first (the reverse of the cut order).
-  // With trims in force, a piece that only fits with other trims re-picks them.
+  // A piece that only fits with some trims re-picks them, whether or not trims
+  // were in force.
   // Latent tokens join it in their own places: a team that sat out because
   // the variation said it comes back once the variation is cut.
   const refill = [...done, ...latentCuts(state)].sort((a, b) => a.rank - b.rank);
@@ -1965,9 +1966,9 @@ function cutToFit(
     if (cut.repeat && refill.some((d) => d.real && stillOut(d))) continue;
     for (const restore of cut.restores) {
       if (restore() === false) continue;
-      if (!fitsNow() && hasTrims(state.trims)) {
-        // NEO-713: the trims in force were the fewest for the title WITHOUT
-        // this piece, so they leave no slack for it. Choose again for the
+      if (!fitsNow()) {
+        // NEO-713: the trims in force (if any) were the fewest for the title
+        // WITHOUT this piece, so they leave no slack for it. Choose again for the
         // title with it back; keep it if some trims make it fit, else the
         // trims in force stay and the piece is cut again.
         const inForce = state.trims;

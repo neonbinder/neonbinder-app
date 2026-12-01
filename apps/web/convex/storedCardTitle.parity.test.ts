@@ -769,7 +769,8 @@ describe("a Proof chain: type names from the rows, one title everywhere (NEO-609
     });
   }
 
-  const WORKED = "2026 Leaf Vivid Animated Autographs Pre-Production Proofs Lazer Red Carlon /1";
+  // "Autographs" trims to "Autograph" and the bare "NNO" stays (NEO-713: the refill re-picks the fewest trims).
+  const WORKED = "2026 Leaf Vivid Animated Autograph Pre-Production Proofs Lazer Red Carlon NNO /1";
 
   test("the stored card, Regenerate and the chunk-born card all say the worked example", async () => {
     const t = convexTest(schema, modules);
@@ -791,7 +792,7 @@ describe("a Proof chain: type names from the rows, one title everywhere (NEO-609
     const viaStored = await t.run(async (ctx) => titleForStoredCard(ctx, (await ctx.db.get(stored))!));
     expect(viaStored.title).toBe(WORKED);
     expect(viaStored.inputs.titleLevels).toEqual([{ name: LEVEL, typeName: "Proof" }]);
-    expect(viaStored.dropped).toEqual(["Arizona State Sun Devils baseball", "#NNO", "Cole"]);
+    expect(viaStored.dropped).toEqual(["Arizona State Sun Devils baseball", "Cole"]);
     const preview = await t
       .withIdentity(ADMIN)
       .query(api.selectorOptions.previewListingTitle, { cardId: stored });
@@ -823,9 +824,11 @@ describe("a Proof chain: type names from the rows, one title everywhere (NEO-609
     const regenerated = await t
       .withIdentity(ADMIN)
       .query(api.selectorOptions.previewListingTitle, { cardId: born._id });
-    // Same chain, so the same words; only the number differs ("NNO2" is cut too).
+    // Same chain, so the same words; only the number differs. "NNO2" is one
+    // character longer than "NNO", so it does not come back even with
+    // "Autographs" trimmed, and the plural stays: no trim set brings it to 80.
     expect(born.listingTitle).toBe(regenerated.title);
-    expect(born.listingTitle).toBe(WORKED);
+    expect(born.listingTitle).toBe("2026 Leaf Vivid Animated Autographs Pre-Production Proofs Lazer Red Carlon /1");
     expect(born.listingTitleTruncated).toBe(true);
     expect(born.listingDescription).toContain(`Proof: ${LEVEL}.`);
   });

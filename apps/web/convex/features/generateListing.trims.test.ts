@@ -1242,16 +1242,15 @@ describe("NEO-713 the refill keeps a word back with the fewest trims that fit", 
     });
   });
 
-  // What the loop guarantees (NEO-713): once trims are in force, every piece
-  // put back is tried with the fewest trims for the title that has it, and the
-  // pieces restored after it only add length. So on a title that carries a
-  // trim, no piece left out fits when EVERY trim is applied to the title with
-  // it back in. (A title that needed no trim at the cut stays as production
-  // builds it: its refill does not go looking for trims.) A trim shows here as
+  // What the loop guarantees (NEO-713; Jason, 2026-12-01: "lets remove the
+  // guard"): every piece put back is tried with the fewest trims for the title
+  // that has it, whether or not trims were in force, and the pieces restored
+  // after it only add length. So on any title, no piece left out fits when
+  // EVERY trim is applied to the title with it back in. A trim shows here as
   // the number's "#" gone: the card's "12" stands bare. Cards have a "#",
   // periods, cameos' joins, a team, RC and the sport (no plurals: every saving
   // is a character the check below can see).
-  describe("with a trim in force, nothing left out would have fit with every trim on", () => {
+  describe("nothing left out would have fit with every trim on", () => {
     const rng = (seed: number) => () => {
       seed = (seed * 1664525 + 1013904223) % 4294967296;
       return seed / 4294967296;
@@ -1284,7 +1283,6 @@ describe("NEO-713 the refill keeps a word back with the fewest trims that fit", 
         };
         const a = assessListingTitle(card);
         expect(a.title.length, `seed ${seed}`).toBeLessThanOrEqual(80);
-        if (!/\s12(\s|$)/.test(a.title)) continue;
         for (const item of leftOutOfTitle(card, a.title, { codes: false })) {
           exercised += 1;
           const back = titleWithPieceBack(card, a.title, item);
