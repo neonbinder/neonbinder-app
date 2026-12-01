@@ -45,3 +45,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Announce after navigation keys on the arriving id](reference_announce_after_navigation_keys_on_the_arriving_id.md) — pending {forId,line} said in the render that reaches the card; delayed-commit Router test; opaque pressed chip
 - [Tidy walk skeleton and silent skip](pattern_tidy_walk_skeleton_and_silent_skip.md) — held next card = derived skeleton + replace-step in startTransition; trail/lint/noteRows-bump traps
 - [Shared inline text edit](inline-text-edit-shared-editor.md) — forms/InlineTextEdit: host owns labels, error wording, focus after save
+- [Session-only release is a row-view seam](pattern_session_only_release_is_a_row_view_seam.md) — viewCards copy without the flag; holds/asks read live rows; count = membership flips; ChoiceChip toggles

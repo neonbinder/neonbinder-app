@@ -387,7 +387,8 @@ import { cardSubjectName, placeholderCardName } from "../lib/cards/unnamed-card"
 // NEO-236: the team name split. `teamFullName` composes location + nickname
 // for every name that leaves this file; `teamRowFields`/`findTeamByFullName`
 // are the ONE place a team row's identity fields are derived and looked up.
-import { teamFullName, teamSplitOf } from "../lib/teams/team-name";
+import { teamFullName } from "../lib/teams/team-name";
+import { newLeagueCollegeCache, titleSplitOfTeam } from "./lib/teamTitleSplit";
 import {
   findCollidingTeams,
   resolveCardTeamName,
@@ -6652,6 +6653,8 @@ async function resolveTeamOnCardIdsForWrite(
   const teamRows = await Promise.all(ids.map((teamId) => ctx.db.get(teamId)));
   const names: string[] = [];
   const splits: ListingTeamSplit[] = [];
+  // NEO-711 — each distinct league read once, for `college`.
+  const leagueCollege = newLeagueCollegeCache();
   for (let i = 0; i < ids.length; i++) {
     const team = teamRows[i];
     if (!team) {
@@ -6687,8 +6690,8 @@ async function resolveTeamOnCardIdsForWrite(
     // city.
     names.push(teamFullName(team));
     // NEO-606 — and its Location / Name, for the title to give up the
-    // location before the team.
-    const split = teamSplitOf(team);
+    // location before the team (NEO-711: a college team its mascot).
+    const split = await titleSplitOfTeam(ctx, team, leagueCollege);
     if (split) splits.push(split);
   }
   return { ids, names, splits };
@@ -8151,7 +8154,12 @@ export const previewListingTitle = query({
       teamNames: v.array(v.string()),
       // NEO-606 — the teams' Location / Name splits (see `ListingCardInputs`),
       // so the client re-assesses with the same cuts the server makes.
-      teamSplits: v.optional(v.array(v.object({ location: v.string(), name: v.string() }))),
+      // NEO-711 — `college` keeps the school and gives up the mascot.
+      teamSplits: v.optional(
+        v.array(
+          v.object({ location: v.string(), name: v.string(), college: v.optional(v.boolean()) }),
+        ),
+      ),
       sport: v.optional(v.string()),
     }),
   }),
@@ -23159,12 +23167,14 @@ export const commitCardChecklistChunk = internalMutation({
     const leafTeamNames: string[] = [];
     // NEO-606 — the same rows' Location / Name splits, from the same reads.
     const leafTeamSplits: ListingTeamSplit[] = [];
+    // NEO-711 — a team's league read once per chunk, for `college`.
+    const chunkLeagueCollege = newLeagueCollegeCache();
     if (leafTeamIds) {
       for (const teamId of leafTeamIds) {
         const team = await ctx.db.get(teamId);
         if (team) {
           leafTeamNames.push(teamFullName(team));
-          const split = teamSplitOf(team);
+          const split = await titleSplitOfTeam(ctx, team, chunkLeagueCollege);
           if (split) leafTeamSplits.push(split);
         }
       }
@@ -23181,7 +23191,8 @@ export const commitCardChecklistChunk = internalMutation({
       for (const id of new Set(ids ?? [])) {
         if (!cardTeamSplitCache.has(id as string)) {
           const team = await ctx.db.get(id);
-          cardTeamSplitCache.set(id as string, (team && teamSplitOf(team)) ?? null);
+          const split = team ? await titleSplitOfTeam(ctx, team, chunkLeagueCollege) : undefined;
+          cardTeamSplitCache.set(id as string, split ?? null);
         }
         const split = cardTeamSplitCache.get(id as string);
         if (split) out.push(split);
@@ -23777,9 +23788,13 @@ export const commitCardChecklistChunk = internalMutation({
             if (rows.length === filled.teamIds.length && rows.length > 0) {
               insertTeamOnCardIds = filled.teamIds;
               insertTeamNames = rows.map((row) => teamFullName(row));
-              insertTeamSplits = rows
-                .map((row) => teamSplitOf(row))
-                .filter((split): split is ListingTeamSplit => split !== undefined && split !== null);
+              // NEO-711 — with `college` off each row's league.
+              const filledSplits: ListingTeamSplit[] = [];
+              for (const row of rows) {
+                const split = await titleSplitOfTeam(ctx, row, chunkLeagueCollege);
+                if (split) filledSplits.push(split);
+              }
+              insertTeamSplits = filledSplits;
             }
           }
         }

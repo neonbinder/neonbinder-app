@@ -22,8 +22,11 @@ import {
 } from "../../TitleLengthMeter";
 import { useTitlePreview } from "../../useTitlePreview";
 import { SOURCES_WITH_CHECKLIST, SOURCE_KEYS } from "../../reconciliation-sources";
+import { ChoiceChip } from "../../../SetUp/ui";
 import { useAnswered } from "../answered";
 import { useInlinePart } from "../inline-stack";
+import { dropLabel, dropCountText, reasonFor, showsDrop, type QuietWhich } from "../quiet-steps";
+import { useDropCounts, useWalkMemory } from "../walk-memory";
 import TidyTile, { ApplyToAllButton, TidyNote, WRAP_LABEL_CLASS, type TidyTileLevel } from "../TidyTile";
 import type { TidyTileProps } from "../tile-types";
 
@@ -48,6 +51,12 @@ import type { TidyTileProps } from "../tile-types";
  *   over the item-specific cap, the one case the old Card titles step offered
  *   the trim. After a save, "Apply to the N cards with the same variation"
  *   offers the trim to the rest.
+ * - NEO-711: "Drop Team when necessary (N cards)" and "Drop Number when
+ *   necessary (N cards)", two toggles for the walk's sitting. Each shows when
+ *   this card's title was cut past the team (step 14) or the number (step 15),
+ *   on or off, and only once the walk knows why the card was cut. On, the
+ *   walk stops waiting on cards for that cut alone (`quiet-steps.ts`); no title
+ *   changes and nothing is stored. N is the cards the toggle moves.
  *
  * Everything saves as it is answered (J1) and opens inline, never in a dialog.
  */
@@ -362,6 +371,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName }: TidyTileP
         titleFitsOnShortName(previewData) && <TidyNote>{SET_NAME_SHORTENED_TEXT}</TidyNote>}
       {/* One form, cut or not: a purple pill for each thing left out. */}
       {!state.over && <LeftOutPills items={leftOut} />}
+      <DropToggles row={row} />
       {mismatched && <TidyNote>Numbers didn't match: {mismatched}</TidyNote>}
 
       <div className="flex flex-wrap items-center gap-2">
@@ -566,5 +576,32 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName }: TidyTileP
         </div>
       )}
     </TidyTile>
+  );
+}
+
+/**
+ * NEO-711: the two toggles, in one wrapping row. A tile rendered alone (no
+ * walk) has no counts, and a card the walk has no answer for shows neither.
+ */
+function DropToggles({ row }: { row: TidyTileProps["row"] }) {
+  const memory = useWalkMemory();
+  const counts = useDropCounts();
+  const reason = reasonFor(row, memory.titleCutReasons());
+  if (!counts || !reason) return null;
+  const toggles = memory.quietToggles();
+  const shown = (["team", "number"] as const).filter((which) => showsDrop(reason, which));
+  if (shown.length === 0) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {shown.map((which: QuietWhich) => (
+        <ChoiceChip
+          key={which}
+          pressed={toggles[which]}
+          onClick={() => memory.setQuiet(which, !toggles[which])}
+        >
+          {dropLabel(which)} <span className="whitespace-nowrap">{dropCountText(counts[which])}</span>
+        </ChoiceChip>
+      ))}
+    </div>
   );
 }

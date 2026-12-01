@@ -258,20 +258,29 @@ describe("Base is in the full title and is the first thing cut", () => {
     expect(a.dropped).toEqual([]);
   });
 
-  test("at exactly 80 Base stays; at 81 it alone goes, then nothing else is touched", () => {
+  test("at exactly 80 Base stays; at 81 the '#' (trim 1) goes; at 82 Base alone goes", () => {
     const at80 = assessListingTitle(
       atFullLength({ ...ichiro, titleLevels: [{ name: "Base", base: true }], sport: "Baseball" }, 80),
     );
     expect(at80.title).toMatch(/ Base Ichiro #7 Baseball$/);
     expect(at80.title.length).toBe(80);
+    // NEO-711: the "#" is trim 1, tried before step 1. At 81 it was Base cut
+    // (76, " Ichiro #7 Baseball"); that is now the 82 case.
     const at81 = assessListingTitle(
       atFullLength({ ...ichiro, titleLevels: [{ name: "Base", base: true }], sport: "Baseball" }, 81),
     );
-    expect(at81.title).not.toMatch(/\bBase\b/);
-    expect(at81.title).toMatch(/ Ichiro #7 Baseball$/);
-    expect(at81.title.length).toBe(76);
+    expect(at81.title).toMatch(/ Base Ichiro 7 Baseball$/);
+    expect(at81.title.length).toBe(80);
     expect(at81.dropped).toEqual([]);
     expect(at81.tidyUp).toBe(false);
+    const at82 = assessListingTitle(
+      atFullLength({ ...ichiro, titleLevels: [{ name: "Base", base: true }], sport: "Baseball" }, 82),
+    );
+    expect(at82.title).not.toMatch(/\bBase\b/);
+    expect(at82.title).toMatch(/ Ichiro #7 Baseball$/);
+    expect(at82.title.length).toBe(77);
+    expect(at82.dropped).toEqual([]);
+    expect(at82.tidyUp).toBe(false);
   });
 
   test("Base is never listed as left out, and the description does not name it", () => {
@@ -312,7 +321,7 @@ describe("Base is in the full title and is the first thing cut", () => {
       `2001 Topps Chrome ${name} card of Ichiro, #7.`,
       `Insert: ${name}.`,
     ]);
-    // Row 1 does not take it: at 81 the type name goes (row 5), the name stays.
+    // Step 2 does not take it: at 84 the type name goes (step 7), the name stays.
     const over = assessListingTitle(atFullLength({ ...ichiro, titleLevels: levels }, 84));
     expect(over.title).toMatch(new RegExp(`${name} Ichiro #7$`));
     expect(over.title).not.toContain("Insert");
@@ -360,9 +369,9 @@ describe("Base is in the full title and is the first thing cut", () => {
 /**
  * NEO-693 (Jason, 2026-11-29): "we don't need VAR itself in the title. We need
  * Variation: Sliding or just Variation if we don't know anymore." The words
- * come down in steps: row 1.5 (quiet) "Variation: X" -> "VAR: X" and
- * "Variation" -> "VAR"; row 11.5 (Tidy Up) "VAR: X" -> "Variation", only when
- * that cut alone brings the title to the cap; row 17.5 (Tidy Up) "VAR: X" ->
+ * come down in steps: step 3 (quiet) "Variation: X" -> "VAR: X" and
+ * "Variation" -> "VAR"; step 16 (Tidy Up) "VAR: X" -> "Variation", only when
+ * that cut alone brings the title to the cap; step 22 (Tidy Up) "VAR: X" ->
  * "VAR". "VAR" itself never goes.
  */
 describe("a variation comes down in steps; VAR is never cut", () => {
@@ -379,7 +388,7 @@ describe("a variation comes down in steps; VAR is never cut", () => {
     expect(titleAt(nameless, 78).title).toMatch(/Ichiro #7 Variation$/);
   });
 
-  test("row 1.5, quiet: over the cap it reads \"VAR: <name>\" / \"VAR\", nothing else goes, no Tidy Up", () => {
+  test("step 3, quiet: over the cap it reads \"VAR: <name>\" / \"VAR\", nothing else goes, no Tidy Up", () => {
     const named = titleAt(sliding, 85);
     expect(named.title).toMatch(/Ichiro #7 VAR: Sliding$/);
     expect(named.dropped).toEqual([]);
@@ -390,19 +399,25 @@ describe("a variation comes down in steps; VAR is never cut", () => {
     expect(bare.tidyUp).toBe(false);
   });
 
-  test("row 11.5, Tidy Up: \"VAR: <name>\" -> \"Variation\" when that cut alone fits; the name is left out", () => {
-    const a = titleAt(sliding, 88);
-    expect(a.title).toMatch(/Ichiro #7 Variation$/);
+  test("step 16, Tidy Up: \"VAR: <name>\" -> \"Variation\" when that cut alone fits; the name is left out", () => {
+    // NEO-711: step 16 moved after the number (15). At 88 the number alone
+    // now fits, so the card is 90: the number goes, step 16 fits, and the
+    // refill brings the number back bare. It was 88, "Ichiro #7 Variation".
+    const a = titleAt(sliding, 90);
+    expect(a.title).toMatch(/Ichiro 7 Variation$/);
     expect(a.title.length).toBeLessThanOrEqual(LISTING_TITLE_MAX);
     expect(a.dropped).toEqual(["Sliding"]);
     expect(a.tidyUp).toBe(true);
     expect(a.coreFits).toBe(false);
-    // A title that took row 11.5 keeps "Variation": row 17.5 never reaches it.
+    // A title that took step 16 keeps "Variation": step 22 never reaches it.
     expect(a.title).not.toMatch(/VAR\b/);
   });
 
-  test("row 11.5 is skipped when it would not alone fit; row 17.5 then takes \"VAR: <name>\" to \"VAR\"", () => {
-    const a = titleAt(sliding, 92);
+  test("step 16 is skipped when it would not alone fit; step 22 then takes \"VAR: <name>\" to \"VAR\"", () => {
+    // NEO-711: at 92 step 16 now fits once the number (15) is out, so the
+    // card is 93: 16 does not fit, 22 does, and the number comes back. It
+    // was 92.
+    const a = titleAt(sliding, 93);
     expect(a.title).toMatch(/Ichiro #7 VAR$/);
     expect(a.title).not.toContain("Variation");
     expect(a.dropped).toEqual(["Sliding"]);
@@ -445,15 +460,15 @@ describe("a variation comes down in steps; VAR is never cut", () => {
     ).toBe("2001 Chrome Gold Ichiro #7 Variation");
   });
 
-  test("a variation's words are not a repeat of anything else: a name that says Auto lets AUTO go (row 2) after row 1.5", () => {
+  test("a variation's words are not a repeat of anything else: a name that says Auto lets AUTO go (step 4) after step 3", () => {
     const a = assessListingTitle(
       atFullLength(
         { ...ichiro, cardVariation: "Auto Sliding", autographed: "On Card", isRelic: true },
-        // 6 characters come off at row 1.5, 5 at row 2: exactly 80 after both.
+        // 6 characters come off at step 3, 5 at step 4: exactly 80 after both.
         80 + "Variation: ".length - "VAR: ".length + "AUTO ".length,
       ),
     );
-    // Row 1.5 first ("VAR: ..."), then AUTO is a repeat (the name says it) and
+    // Step 3 first ("VAR: ..."), then AUTO is a repeat (the name says it) and
     // goes, the variation stays.
     expect(a.title).toMatch(/Ichiro #7 RELIC VAR: Auto Sliding$/);
     expect(a.title).not.toMatch(/\bAUTO\b/);
@@ -462,7 +477,7 @@ describe("a variation comes down in steps; VAR is never cut", () => {
 });
 
 describe("repeat detection ignores the cuttable type names", () => {
-  test("an 'Autographs' TYPE does not make AUTO a repeat: the type goes (row 5), AUTO stays", () => {
+  test("an 'Autographs' TYPE does not make AUTO a repeat: the type goes (step 7), AUTO stays", () => {
     const a = assessListingTitle(
       atFullLength(
         {
@@ -483,17 +498,19 @@ describe("repeat detection ignores the cuttable type names", () => {
     const rookie = assessListingTitle(
       atFullLength(
         { ...ichiro, titleLevels: [{ name: "Gold", typeName: "Rookies" }], isRookie: true },
-        81,
+        // NEO-711: at 81 the "#" (trim 1) alone fits now, so the card is 82.
+        82,
       ),
     );
-    // Row 3 (RC because the title says Rookie) does not fire for the TYPE's word:
-    // the type goes at row 5 and RC stays.
+    // Step 5 (RC because the title says Rookie) does not fire for the TYPE's
+    // word: the type goes at step 7 and RC stays.
     expect(rookie.title).toMatch(/Gold Ichiro #7 RC$/);
     expect(rookie.title).not.toContain("Rookie");
     const relic = assessListingTitle(
       atFullLength(
         { ...ichiro, titleLevels: [{ name: "Gold", typeName: "Relics" }], isRelic: true },
-        81,
+        // NEO-711: at 81 the "#" (trim 1) alone fits now, so the card is 82.
+        82,
       ),
     );
     expect(relic.title).toMatch(/Gold Ichiro #7 RELIC$/);
@@ -524,7 +541,7 @@ describe("repeat detection ignores the cuttable type names", () => {
     const over = assessListingTitle(
       atFullLength({ ...ichiro, titleLevels: [{ name: "Rookie Gold", typeName: "Inserts" }], isRookie: true }, 83),
     );
-    // Row 3: the name says Rookie, so RC goes ahead of the type name (row 5).
+    // Step 5: the name says Rookie, so RC goes ahead of the type name (step 7).
     expect(over.title).toMatch(/Rookie Gold Insert Ichiro #7$/);
     expect(over.title).not.toContain("RC");
   });
@@ -610,17 +627,23 @@ describe("type names sit after their level and never repeat it", () => {
     );
   });
 
-  test("at exactly 80 the type names stay; at 81 the top level's goes first (row 5)", () => {
+  test("at exactly 80 the type names stay; at 81 the '#' goes (trim 1); at 82 the top level's goes first (step 7)", () => {
     const levels = [
       { name: "Future Stars", typeName: "Inserts" },
       { name: "Gold", typeName: "Parallels" },
     ];
     const at80 = assessListingTitle(atFullLength({ ...ichiro, titleLevels: levels }, 80));
     expect(at80.title).toMatch(/Future Stars Insert Gold Parallel Ichiro #7$/);
+    // NEO-711: the "#" is trim 1. At 81 it was "Insert" cut (74); that is
+    // now the 82 case.
     const at81 = assessListingTitle(atFullLength({ ...ichiro, titleLevels: levels }, 81));
-    expect(at81.title).toMatch(/Future Stars Gold Parallel Ichiro #7$/);
-    expect(at81.title.length).toBe(74);
+    expect(at81.title).toMatch(/Future Stars Insert Gold Parallel Ichiro 7$/);
+    expect(at81.title.length).toBe(80);
     expect(at81.dropped).toEqual([]);
+    const at82 = assessListingTitle(atFullLength({ ...ichiro, titleLevels: levels }, 82));
+    expect(at82.title).toMatch(/Future Stars Gold Parallel Ichiro #7$/);
+    expect(at82.title.length).toBe(75);
+    expect(at82.dropped).toEqual([]);
   });
 
   test("a level name is never cut, however far over the title runs", () => {
@@ -689,17 +712,20 @@ describe("the exact 80 / 81 boundary with levels and cameos", () => {
     ...extra,
   });
 
-  test("the full title at 80 changes nothing; at 81 a type name (row 5) goes before the cameo (row 7)", () => {
+  test("the full title at 80 changes nothing; at 81 and 82 the trims go before a type name or the cameo", () => {
     const full = assessListingTitle(card(1, { cameoNames: ["Ken Griffey Jr."] })).title;
     const grow = 80 - full.length;
     const at80 = assessListingTitle(card(1 + grow, { cameoNames: ["Ken Griffey Jr."] }));
     expect(at80.title.length).toBe(80);
     expect(at80.title).toContain("Insert");
     expect(at80.title).toContain("Parallel");
+    // NEO-711: the trims are tried before step 1. At 81 the "#" alone goes;
+    // at 82 the period after "Jr" goes too. It was "Insert" cut (old row 5)
+    // with the cameo and "#7" kept.
     const at81 = assessListingTitle(card(2 + grow, { cameoNames: ["Ken Griffey Jr."] }));
-    expect(at81.title).toContain("Ken Griffey Jr.");
-    expect(at81.title).not.toContain("Insert");
-    expect(at81.title).toContain("Parallel");
+    expect(at81.title).toBe("2001 Topps SSSSSSSSS Gold Rush Insert Silver Parallel Ichiro & Ken Griffey Jr. 7");
+    const at82 = assessListingTitle(card(3 + grow, { cameoNames: ["Ken Griffey Jr."] }));
+    expect(at82.title).toBe("2001 Topps SSSSSSSSSS Gold Rush Insert Silver Parallel Ichiro & Ken Griffey Jr 7");
   });
 });
 

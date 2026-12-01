@@ -1,0 +1,54 @@
+/**
+ * NEO-711 — a team's Location / Name split as a listing title reads it.
+ *
+ * `teamSplitOf` (lib/teams/team-name.ts) is the row's own split, pure and
+ * shared with the client. A title also needs to know whether the team is a
+ * college side: a college team keeps its school (the Location) and gives up
+ * its mascot at the team-part step, where every other team gives up its
+ * location. "College" is NB's own data, read off the team's league row:
+ * `teams.leagueId` → `leagues.level === "college"`. The deprecated free-text
+ * `teams.league` and the card's own `leagueId` are never read.
+ *
+ * A team with no split has nothing to cut at the team-part step, so its
+ * league is not read at all. Every other team costs one `db.get` per DISTINCT
+ * league per cache: a page of cards from one college conference reads that
+ * league once.
+ */
+
+import type { QueryCtx } from "../_generated/server";
+import type { Doc } from "../_generated/dataModel";
+import type { ListingTeamSplit } from "../features/generateListing";
+import { teamSplitOf } from "../../lib/teams/team-name";
+
+/** Whether a league is college, by league id. Shared across one call's reads. */
+export type LeagueCollegeCache = Map<string, boolean>;
+
+export function newLeagueCollegeCache(): LeagueCollegeCache {
+  return new Map();
+}
+
+type ReadCtx = { db: Pick<QueryCtx["db"], "get"> };
+
+/**
+ * `teamSplitOf(team)`, plus `college: true` when the team's league is a
+ * college league. `undefined` when the team has no location to give up.
+ * A league id that no longer resolves reads as not college.
+ */
+export async function titleSplitOfTeam(
+  ctx: ReadCtx,
+  team: Pick<Doc<"teams">, "location" | "name" | "leagueId">,
+  cache?: LeagueCollegeCache,
+): Promise<ListingTeamSplit | undefined> {
+  const split = teamSplitOf(team);
+  if (!split) return undefined;
+  const leagueId = team.leagueId;
+  if (!leagueId) return split;
+  const key = leagueId as string;
+  let college = cache?.get(key);
+  if (college === undefined) {
+    const league = await ctx.db.get(leagueId);
+    college = league?.level === "college";
+    cache?.set(key, college);
+  }
+  return college ? { ...split, college: true } : split;
+}

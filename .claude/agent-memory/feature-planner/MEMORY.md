@@ -103,3 +103,4 @@
 - [Live attention facts: bucket by player](live-attention-facts-bucket-by-player-not-by-card-reads.md) — careerGap live = fixed client buckets of no-card queries; a stored note can be a rule guard (teamFillOf) (NEO-656)
 - [Removing stored rows hides implicit guards](removing-stored-rows-hides-implicit-guards.md) — on-card refusal, lookup deferral, origin whitelist rode on row existence; port or label each (NEO-656)
 - [Clearing an MLB id does not re-ask](clearing-an-mlb-id-does-not-re-ask.md) — nightly auto-adopts a lone name candidate (D8); an undo must raise the identity question itself
+- [Title transforms fold in leftOutOfTitle](title-text-transforms-must-fold-in-left-out-of-title.md) — left-out list drives box + flag; Tidy Up title reasons need a server read keyed by (card, title)

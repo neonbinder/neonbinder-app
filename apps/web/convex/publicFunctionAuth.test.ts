@@ -4405,6 +4405,11 @@ describe("NEO-645: the Tidy Up surface is admin-gated", () => {
       (t, s) => t.action(api.selectorOptions.tidyLeafFacts, { selectorOptionId: s.leafId }),
     ],
     ["tidyCards.cardContext", (t, s) => t.query(api.tidyCards.cardContext, { cardId: s.cardId })],
+    // NEO-711: why a cut-short card waits (read once by the walk).
+    [
+      "tidyTitleCuts.titleCutReasons",
+      (t, s) => t.query(api.tidyTitleCuts.titleCutReasons, { cardIds: [s.cardId] }),
+    ],
     // NEO-694: Tidy Up's lookup queue.
     [
       "tidyLookups.enqueue",

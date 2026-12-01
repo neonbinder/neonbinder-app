@@ -88,7 +88,7 @@ describe("generateListingTitle", () => {
 
   test("a description too long for the cap: every cut is made, then STOP — description, surname and /N stay whole", () => {
     // NEO-535 replaced "the card number is never dropped, the prefix is cut to
-    // fit" with the opposite: the number is cut row 10, and description words
+    // fit" with the opposite: the number is cut (step 15), and description words
     // are never cut, so an over-long description leaves the title over the cap
     // for the operator to fix in the Card titles dialog.
     const a = assessListingTitle({
@@ -189,6 +189,8 @@ describe("assessListingTitle (NEO-101)", () => {
       fits: true,
       firstNameLost: false,
       tidyUp: false,
+      // NEO-711: the assessment also lists the Tidy Up steps still out.
+      tidyUpSteps: [],
       coreFits: true,
       dropped: [],
     });
@@ -207,7 +209,7 @@ describe("assessListingTitle (NEO-101)", () => {
       ...BASE,
       cardVariation: "Image Variation; Wearing sunglasses",
     });
-    // NEO-693: the whole line is 82 characters, so the quiet row 1.5 reads it
+    // NEO-693: the whole line is 82 characters, so the quiet step 3 reads it
     // "VAR: <name>"; the name itself is kept as typed.
     expect(title).toBe(
       "2024 Topps Chrome Elly De La Cruz #50 VAR: Image Variation; Wearing sunglasses",
@@ -237,7 +239,7 @@ describe("assessListingTitle (NEO-101)", () => {
       sport: "Baseball",
     });
     // NEO-693: "Variation: Action" would make this 82 characters, so the quiet
-    // row 1.5 reads it "VAR: Action"; nothing is left out.
+    // step 3 reads it "VAR: Action"; nothing is left out.
     expect(title).toBe(
       "2024 Gold A Player #1 AUTO RELIC /25 VAR: Action RC SSP Reds Rookie Baseball",
     );
@@ -318,8 +320,10 @@ describe("assessListingTitle (NEO-101)", () => {
       isRookie: true,
       shortPrint: "SP",
     });
-    // 1.5 makes it "VAR: ..." (still over), 11.5 makes it "Variation" and that
-    // alone fits, so the title keeps everything else.
+    // Step 3 makes it "VAR: ..." (still over); NEO-711: the number goes
+    // (step 15), step 16 makes it "Variation" and that alone fits, and the
+    // refill brings the number and "Rookie" back, so the title keeps
+    // everything else.
     expect(a.title).toBe("2024 Topps Chrome Elly De La Cruz #50 Variation RC SP Rookie");
     expect(a.fits).toBe(true);
     expect(a.firstNameLost).toBe(false);
@@ -394,7 +398,7 @@ describe("assessListingTitle (NEO-101)", () => {
     expect(a.dropped).toEqual([]);
     const long = "9".repeat(80);
     const b = assessListingTitle({ cardNumber: long, playerNames: ["&", "&"] });
-    // Over the cap with it: the number is the cut (row 10), never the title.
+    // Over the cap with it: the number is the cut (step 15), never the title.
     expect(b.title).toBe("&");
     expect(b.dropped).toEqual([`#${long}`]);
   });
@@ -512,6 +516,8 @@ describe("assessListingTitle (NEO-101)", () => {
       fits: true,
       firstNameLost: false,
       tidyUp: false,
+      // NEO-711: the assessment also lists the Tidy Up steps still out.
+      tidyUpSteps: [],
       coreFits: true,
       dropped: [],
     });
@@ -615,7 +621,7 @@ describe("generateListingTitle invariants — fuzz (NEO-101)", () => {
       if (a.shortNameUsed) {
         expect(title.startsWith(inputs.setShortName!.trim()), context).toBe(true);
       } else {
-        // The fuzz vocabulary has no "Rookie", so row 8 never rewrites a word.
+        // The fuzz vocabulary has no "Rookie", so step 11 never rewrites a word.
         for (const word of titleDescription(inputs).split(" ").filter(Boolean)) {
           expect(titleWords.has(word), `${context} :: description word ${word}`).toBe(true);
         }
@@ -644,7 +650,7 @@ describe("generateListingTitle invariants — fuzz (NEO-101)", () => {
         }
       }
       expect(a.coreFits, context).toBe(!a.tidyUp && !a.shortNameUsed);
-      // A first name lost is a Tidy Up cut (row 18), never the other way round.
+      // A first name lost is a Tidy Up cut (step 20), never the other way round.
       if (a.firstNameLost) expect(a.tidyUp, context).toBe(true);
     }
   });
@@ -776,7 +782,7 @@ describe("generateListingDescription", () => {
     const desc = generateListingDescription({ cardNumber: "1", cardVariation: variation });
     expect(desc).toContain(variation);
     // The 129-character variation alone is over the cap. NEO-693: it reads
-    // "VAR: ..." (row 1.5, still over), then "Variation" (row 11.5: that alone
+    // "VAR: ..." (step 3, still over), then "Variation" (step 16: that alone
     // fits), and the name is what the title left out.
     const a = assessListingTitle({ cardNumber: "1", cardVariation: variation });
     expect(a.title).toBe("#1 Variation");
@@ -905,11 +911,11 @@ describe("a set whose brand NB has not identified (NEO-272)", () => {
 
   test("the freed characters are genuinely available to the title", () => {
     // "All Brands" plus its separator is 11 characters. With it, the title is
-    // 84 characters and loses the card number (cut row 10); without it the
+    // 84 characters and loses the card number (step 15); without it the
     // same card fits whole, number included. The characters it reclaimed were
     // spent on a word that told a buyer nothing.
     // NEO-693: a parallel's name stands in for the 29 characters, because a
-    // variation's name is now cut (rows 1.5, 11.5, 17.5) ahead of the number.
+    // variation's name is cut (steps 3, 16, 22) and would change the title.
     const parallelName = "Image Variation Sunglasses On";
     expect(parallelName).toHaveLength(29);
 
@@ -1079,18 +1085,21 @@ describe("NEO-535 — the box (\"Set name in titles\") replaces the whole descri
     isRelic: true,
     isRookie: true,
     printRun: 99,
-    // NEO-693: a variation's name is now cut (row 17.5) before a first name, so
+    // NEO-693: a variation's name is cut (step 22) before a first name, so
     // the 15 characters this fixture spends are a parallel level's, never cut.
     parallelName: "Image Variation",
     setShortName: "Topps Debut",
   };
   // Fits with full names, but a real token (the team) is still left out.
+  // NEO-711: with "Rookie Debut Patch Autographs" trims 1 and 6 ("#",
+  // "Autographs" -> "Autograph") now make the builder's title fit with the
+  // team in, so the insert carries an "II" the trims cannot take back.
   const dropsTeamOnly: ListingCardInputs = {
     cardNumber: "RD-12",
     year: "2024",
     manufacturer: "Topps",
     setName: "Topps Chrome",
-    insertName: "Rookie Debut Patch Autographs",
+    insertName: "Rookie Debut Patch Autographs II",
     playerNames: ["Elly De La Cruz"],
     autographed: "On Card",
     isRookie: true,
@@ -1116,6 +1125,8 @@ describe("NEO-535 — the box (\"Set name in titles\") replaces the whole descri
       dropped: [],
       shortNameUsed: true,
       tidyUp: false,
+      // NEO-711: the assessment also lists the Tidy Up steps still out.
+      tidyUpSteps: [],
       coreFits: false,
     });
   });
@@ -1131,7 +1142,7 @@ describe("NEO-535 — the box (\"Set name in titles\") replaces the whole descri
 
   test("NEO-618: a title that fits but left a real token out (the team) is built from the box when the box fits", () => {
     const a = assessListingTitle(dropsTeamOnly);
-    // NEO-609: a whole team cut (row 12) is a Tidy Up cut; NEO-618: so the
+    // NEO-609: a whole team cut (step 14) is a Tidy Up cut; NEO-618: so the
     // box applies, here with room for the team the builder had to drop.
     expect(a.shortNameUsed).toBe(true);
     expect(a.title).toBe("Topps RDPA Elly De La Cruz #RD-12 AUTO RC Cincinnati Reds Rookie");
@@ -1179,7 +1190,7 @@ describe("NEO-535 — the box (\"Set name in titles\") replaces the whole descri
   });
 });
 
-describe("NEO-335 — the \"Insert\" and \"Parallel\" labels (cut rows 4 and 5)", () => {
+describe("NEO-335 — the \"Insert\" and \"Parallel\" labels (steps 7 and 8)", () => {
   const score: ListingCardInputs = {
     cardNumber: "5",
     year: "1996",
@@ -1200,6 +1211,8 @@ describe("NEO-335 — the \"Insert\" and \"Parallel\" labels (cut rows 4 and 5)"
       fits: true,
       firstNameLost: false,
       tidyUp: false,
+      // NEO-711: the assessment also lists the Tidy Up steps still out.
+      tidyUpSteps: [],
       coreFits: true,
       dropped: [],
     });
@@ -1254,17 +1267,24 @@ describe("NEO-335 — the \"Insert\" and \"Parallel\" labels (cut rows 4 and 5)"
     ).toBe("1996 Score Ken Griffey Jr. #5 Variation: Image Variation");
   });
 
-  test("\"Insert\" goes first: the team and the parallel label keep their room, and no label is ever reported", () => {
+  test("the trims come before \"Insert\": the team and both labels keep their room, and no label is ever reported", () => {
     const a = assessListingTitle({ ...both, teamNames: ["Seattle Mariners"] });
+    // NEO-711: before step 7 ("Insert") the trims are tried, and "#" (1),
+    // the periods (2) and "Jr" (5) together bring the title to 80, so no
+    // label goes. It was "... Dugout Collection Gold Parallel Ken Griffey
+    // Jr. #5 Seattle Mariners".
     expect(a.title).toBe(
-      "1996 Score Dugout Collection Gold Parallel Ken Griffey Jr. #5 Seattle Mariners",
+      "1996 Score Dugout Collection Insert Gold Parallel Ken Griffey 5 Seattle Mariners",
     );
     expect(a.dropped).toEqual([]);
   });
 
   test("\"Parallel\" is the second: both labels go before a team does", () => {
     const a = assessListingTitle({ ...both, teamNames: ["Seattle Mariners Club"] });
-    expect(a.title).toBe("1996 Score Dugout Collection Gold Ken Griffey Jr. #5 Seattle Mariners Club");
+    // NEO-711: the trims ("#", periods, "Jr") free 5; "Insert" (step 7) goes
+    // and the trims then fit before step 8, so "Parallel" stays. It was
+    // "... Dugout Collection Gold Ken Griffey Jr. #5 Seattle Mariners Club".
+    expect(a.title).toBe("1996 Score Dugout Collection Gold Parallel Ken Griffey 5 Seattle Mariners Club");
     expect(a.dropped).toEqual([]);
   });
 
@@ -1321,7 +1341,7 @@ describe("NEO-335 — the \"Insert\" and \"Parallel\" labels (cut rows 4 and 5)"
   });
 });
 
-describe("NEO-535 — \"Rookie\" → \"RC\" in an insert's name is cut row 8", () => {
+describe("NEO-535 — \"Rookie\" → \"RC\" in an insert's name is step 11", () => {
   const debut: ListingCardInputs = {
     cardNumber: "RD-12",
     year: "2024",
@@ -1342,8 +1362,8 @@ describe("NEO-535 — \"Rookie\" → \"RC\" in an insert's name is cut row 8", (
   });
 
   test("a title that fits once the repeats and labels go keeps the printed name", () => {
-    // AUTO is a repeat of "Autographs" (row 1) and goes first; RC repeats
-    // "Rookie" and is not needed out. Row 8 is never reached.
+    // AUTO is a repeat of "Autographs" (step 4) and goes first; RC repeats
+    // "Rookie" and is not needed out. Step 11 is never reached.
     expect(assessListingTitle(debut).title).toBe(
       "2024 Topps Chrome Rookie Debut Patch Autographs Insert Elly De La Cruz #RD-12 RC",
     );
@@ -1352,14 +1372,16 @@ describe("NEO-535 — \"Rookie\" → \"RC\" in an insert's name is cut row 8", (
     ).toBe("2024 Topps Chrome Rookie Debut Patch Autographs Elly De La Cruz #RD-12 RELIC /99");
   });
 
-  test("tried before a team is cut, and undone by the refill when the team still does not fit", () => {
-    // Rows 1-8 all go, the team still does not fit, so the team goes (row 9)
-    // and the refill restores "Rookie" and the "Insert" label.
+  test("tried before a team is cut, and kept when the trims then fit the team in", () => {
+    // NEO-711: steps 1-11 go ("Rookie" -> "RC" at 11), and before step 12
+    // the trims "#" (1) and "Autographs" -> "Autograph" (6) bring the title
+    // to 80 with the team in. It was "... Rookie Debut Patch Autographs
+    // Insert Elly De La Cruz #RD-12" with the team left out (old row 12).
     const a = assessListingTitle({ ...debut, teamNames: ["Cincinnati Reds"] });
     expect(a.title).toBe(
-      "2024 Topps Chrome Rookie Debut Patch Autographs Insert Elly De La Cruz #RD-12",
+      "2024 Topps Chrome RC Debut Patch Autograph Elly De La Cruz RD-12 Cincinnati Reds",
     );
-    expect(a.dropped).toEqual(["Cincinnati Reds"]);
+    expect(a.dropped).toEqual([]);
   });
 
   test("kept on a title still over the cap: four characters back, and never reported", () => {
@@ -1374,19 +1396,22 @@ describe("NEO-535 — \"Rookie\" → \"RC\" in an insert's name is cut row 8", (
     expect(a.dropped).toEqual(["#RD-12", "Elly"]);
   });
 
-  test("kept when it is what lets the variation stay", () => {
+  test("kept when the variation still has to come down", () => {
     const a = assessListingTitle({
       ...debut,
       isRelic: true,
       printRun: 99,
       cardVariation: "Gold Glove",
     });
-    // NEO-693: the variation reads "VAR: Gold Glove" (row 1.5) and RELIC goes
-    // (row 17) with the number; the name is not cut (row 17.5 is after RELIC).
+    // NEO-693: the variation reads "VAR: Gold Glove" (step 3). NEO-711: after
+    // the number (step 15), "VAR: Gold Glove" -> "Variation" (step 16) alone
+    // fits, and it now comes before RELIC (step 21), so RELIC stays and the
+    // name goes. It was "... Elly De La Cruz /99 VAR: Gold Glove" with RELIC
+    // left out.
     expect(a.title).toBe(
-      "2024 Topps Chrome RC Debut Patch Autographs Elly De La Cruz /99 VAR: Gold Glove",
+      "2024 Topps Chrome RC Debut Patch Autographs Elly De La Cruz RELIC /99 Variation",
     );
-    expect(a.dropped).toEqual(["#RD-12", "RELIC"]);
+    expect(a.dropped).toEqual(["#RD-12", "Gold Glove"]);
   });
 
   test("never touches a name without \"Rookie\", nor the description", () => {
@@ -1831,10 +1856,10 @@ describe("NEO-528 — the description names the card's cameos", () => {
   });
 });
 
-describe("NEO-528 + NEO-535 — cameos in the title: named while there is room, dropped first", () => {
-  // Jason: "secondary names should be dropped before we drop anything else
-  // with meaning". Only the no-loss cuts (a repeated AUTO/RC/RELIC, the
-  // "Insert" / "Parallel" labels) and the "#" at exactly 81 go before them.
+describe("NEO-528 + NEO-535 — cameos in the title: named while there is room, dropped at step 13", () => {
+  // NEO-711 (Jason, 2026-11-30): cameos move from before the sport to just
+  // above the Tidy Up line (step 13): the quiet steps 1-12 and the small
+  // trims all go before them.
   const base: ListingCardInputs = {
     cardNumber: "17",
     year: "2024",
@@ -1864,36 +1889,43 @@ describe("NEO-528 + NEO-535 — cameos in the title: named while there is room, 
     expect(a.coreFits).toBe(true);
   });
 
-  test("over the limit with a cameo: the cameo goes first and everything else stays", () => {
+  test("over the limit by 3 with a cameo: the trims make room and the cameo stays", () => {
     const cameo = nameOf(80 - plain.title.length);
     const a = assessListingTitle({ ...base, cameoNames: [cameo] });
     // Over the cap with it: plain + " & " + the name is 83 characters.
     expect(plain.title.length + 3 + cameo.length).toBeGreaterThan(81);
-    expect(a.title).toBe(plain.title);
+    // NEO-711: before step 1 the trims "#" (1) and " & " -> ", " -> " "
+    // (3, 4) bring it to 80, so nothing is cut. It was the plain title with
+    // the cameo left out.
+    expect(a.title).toBe("2024 Topps Chrome Shohei Ohtani Ken GG 17 RC Los Angeles Dodgers Rookie Baseball");
     expect(a.fits).toBe(true);
-    expect(a.dropped).toEqual([cameo]);
-    // Losing a cameo is not a first-name loss: the card is not flagged.
+    expect(a.dropped).toEqual([]);
     expect(a.firstNameLost).toBe(false);
     expect(a.coreFits).toBe(true);
   });
 
-  test("the cameo goes before the sport, a team, the number and a first name", () => {
-    // A cameo long enough that the sport alone would have made room for it.
+  test("the sport goes before the cameo (step 9 before step 13)", () => {
+    // A cameo long enough that the sport alone makes room for it.
     const cameo = nameOf("Baseball".length - 3 + 80 - plain.title.length);
     const a = assessListingTitle({ ...base, cameoNames: [cameo] });
-    expect(a.title).toContain("Baseball");
+    // NEO-711: the sport (step 9) now goes before the cameo (step 13). It
+    // was the plain title with the cameo left out and the sport kept.
+    expect(a.title).toBe("2024 Topps Chrome Shohei Ohtani & Ken GGGGGGG #17 RC Los Angeles Dodgers Rookie");
+    expect(a.title).not.toContain("Baseball");
     expect(a.title).toContain("Los Angeles Dodgers");
-    expect(a.title).toContain("Shohei Ohtani #17");
-    expect(a.title).not.toContain(cameo);
+    expect(a.dropped).toEqual([]);
   });
 
-  test("several cameos: the last goes first, and one that still fits stays", () => {
+  test("several cameos: the trims and the second Rookie make room for both", () => {
     const first = "Ken Griffey Jr.";
     const last = nameOf(30, "Zed");
     const a = assessListingTitle({ ...base, sport: undefined, teamNames: [], cameoNames: [first, last] });
-    expect(a.title).toContain(`Shohei Ohtani & ${first} #17`);
-    expect(a.title).not.toContain(last);
-    expect(a.dropped).toEqual([last]);
+    // NEO-711: the second Rookie (step 10) goes, then the trims "#" (1),
+    // periods (2), " & " (3, 4) and "Jr" (5) fit both cameos. It was
+    // "... Shohei Ohtani & Ken Griffey Jr. #17 ..." with the last cameo left
+    // out. "Jr" is a trim, so nothing is listed as left out.
+    expect(a.title).toBe(`2024 Topps Chrome Shohei Ohtani Ken Griffey ${last} 17 RC`);
+    expect(a.dropped).toEqual([]);
   });
 
   test("the no-loss cuts go before a cameo: the Parallel label, then the cameo keeps its place", () => {
@@ -1914,15 +1946,17 @@ describe("NEO-528 + NEO-535 — cameos in the title: named while there is room, 
     expect(a.fits).toBe(true);
   });
 
-  test("at exactly 81 with a cameo the cameo goes (row 7), not the \"#\": the \"#\" rule starts at the Tidy Up line (NEO-609)", () => {
+  test("at exactly 81 with a cameo the \"#\" (trim 1) goes before any step, and the cameo stays", () => {
     const card = { ...base, teamNames: [] };
     const short = assessListingTitle(card).title;
     const cameo = nameOf(81 - short.length - 3);
     expect(cameo.length).toBeGreaterThan(10);
     const a = assessListingTitle({ ...card, cameoNames: [cameo] });
-    expect(a.title).toBe(short);
-    expect(a.title).toContain("#17");
-    expect(a.dropped).toEqual([cameo]);
+    // NEO-711: the "#" is trim 1, tried before step 1; 81 -> 80. It was the
+    // title without the cameo (then step 7) and with "#17".
+    expect(a.title).toBe(`2024 Topps Chrome Shohei Ohtani & ${cameo} 17 RC Rookie Baseball`);
+    expect(a.title.length).toBe(80);
+    expect(a.dropped).toEqual([]);
     expect(a.tidyUp).toBe(false);
   });
 
@@ -1933,7 +1967,9 @@ describe("NEO-528 + NEO-535 — cameos in the title: named while there is room, 
   });
 
   test("the description still names a cameo the title had to drop", () => {
-    const cameo = nameOf(80 - plain.title.length);
+    // NEO-711: a cameo 3 over is now kept by the trims, so this one is long
+    // enough that step 13 has to drop it.
+    const cameo = nameOf(40);
     const inputs = { ...base, cameoNames: [cameo] };
     expect(assessListingTitle(inputs).title).not.toContain(cameo);
     expect(generateListingDescription(inputs).split("\n")).toContain(`Cameo: ${cameo}.`);
@@ -2001,20 +2037,20 @@ describe("NEO-606 a team gives up its location before it goes", () => {
     expect(a.dropped).toEqual(["New York Yankees"]);
   });
 
-  test("the '#' rule still comes before any cut and after the city cut", () => {
-    // Cutting the city lands on 81: the '#' goes and the nickname stays.
+  test("the '#' (trim 1) is tried before every cut, the city cut included", () => {
+    // Cutting the city lands on 81: the '#' goes (trim 1) and the nickname stays.
     const a = assessListingTitle(card(73, { teamNames: ["New York Yankees"], teamSplits: [NY] }));
     expect(a.title.endsWith("Ohtani 17 Yankees")).toBe(true);
     expect(a.title.length).toBe(80);
   });
 
-  test("at 81 the city goes (row 11) before the '#' rule, which starts at the Tidy Up line; at 82 it goes too", () => {
-    // NEO-609: the city is a quiet cut. The "#"-alone rule is checked before
-    // each cut from the Tidy Up line (whole teams) on, so at exactly 81 the
-    // city still goes first and the number keeps its "#".
+  test("at 81 the '#' (trim 1) goes before the city (step 12); at 82 the city goes", () => {
+    // NEO-711: the "#" is the first small trim, tried before every step, so
+    // at exactly 81 it alone goes and the city stays. It was the city cut
+    // (old row 11), 72 characters, "#17 Yankees".
     const at81 = assessListingTitle(card(64, { teamNames: ["New York Yankees"], teamSplits: [NY] }));
-    expect(at81.title.length).toBe(72);
-    expect(at81.title.endsWith("Ohtani #17 Yankees")).toBe(true);
+    expect(at81.title.length).toBe(80);
+    expect(at81.title.endsWith("Ohtani 17 New York Yankees")).toBe(true);
     expect(at81.dropped).toEqual([]);
     expect(at81.tidyUp).toBe(false);
     const at82 = assessListingTitle(card(65, { teamNames: ["New York Yankees"], teamSplits: [NY] }));
@@ -2141,7 +2177,9 @@ describe("NEO-606 a team gives up its location before it goes", () => {
     const a = assessListingTitle(card(82, { teamNames: ["New York Yankees"], teamSplits: [NY] }));
     expect(a.dropped).toEqual(["New York Yankees", "#17"]);
     expect(a.title.length).toBe(78);
-    // A cameo and the sport still go before any team gives up its city.
+    // NEO-711: the sport (step 9) and then the city (step 12) go before the
+    // cameo (step 13), and the trims ("#", periods, " & ", "Jr") then keep
+    // the cameo. It was the cameo and the sport cut, "#17 New York Yankees".
     const cameo = assessListingTitle(
       card(60, {
         cameoNames: ["Ken Griffey Jr."],
@@ -2150,8 +2188,9 @@ describe("NEO-606 a team gives up its location before it goes", () => {
         teamSplits: [NY],
       }),
     );
-    expect(cameo.title).not.toContain("Griffey");
-    expect(cameo.title.endsWith("#17 New York Yankees")).toBe(true);
+    expect(cameo.title).toContain("Shohei Ohtani Ken Griffey 17 Yankees");
+    expect(cameo.title.endsWith("Ohtani Ken Griffey 17 Yankees")).toBe(true);
+    expect(cameo.dropped).toEqual([]);
   });
 
   describe("a team the variation already says (latent)", () => {
@@ -2166,7 +2205,7 @@ describe("NEO-606 a team gives up its location before it goes", () => {
 
     test("stays out while the variation says it, whole or as \"VAR:\"", () => {
       // The variation says the team, so the team is not added after it, whole
-      // or as its nickname (NEO-693: the name reads "VAR: ..." here, row 1.5).
+      // or as its nickname (NEO-693: the name reads "VAR: ..." here, step 3).
       const a = withVariation(50, [NY]);
       expect(a.title.endsWith("#17 VAR: New York Yankees Logo")).toBe(true);
       expect(a.title.split("Yankees")).toHaveLength(2);
@@ -2175,7 +2214,7 @@ describe("NEO-606 a team gives up its location before it goes", () => {
       expect(withVariation(50, []).title).toBe(a.title);
     });
 
-    test("comes back once the variation is cut to \"Variation\" (NEO-693, row 11.5)", () => {
+    test("comes back once the variation is cut to \"Variation\" (NEO-693, step 16)", () => {
       // What the variation said is no longer said: the team returns, as its
       // nickname where its row is split, and the cut name is left out.
       const a = withVariation(60, [NY]);

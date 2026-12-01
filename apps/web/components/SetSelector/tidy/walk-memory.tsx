@@ -1,9 +1,17 @@
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { useAction, useMutation, useQuery } from "convex/react";
+import { useAction, useConvex, useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { api } from "../../../convex/_generated/api";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { normalizeEntityName } from "@/lib/entities/normalize-name";
+import {
+  QUIET_OFF,
+  asksForReason,
+  type QuietRow,
+  type QuietToggles,
+  type QuietWhich,
+  type TitleCutReason,
+} from "./quiet-steps";
 
 /**
  * NEO-656 — what the Tidy Up walk keeps IN MEMORY, for the sitting.
@@ -29,6 +37,10 @@ import { normalizeEntityName } from "@/lib/entities/normalize-name";
  *    copy) and a Sources pick (so "Using", Change and Apply-to-same still
  *    work once the card no longer carries the disagreement). Dropped when the
  *    walk leaves the card.
+ *  - **Drop Team / Drop Number** (NEO-711): the two toggles, and why each cut
+ *    card waits (`tidyTitleCuts.titleCutReasons`, asked once per card and
+ *    title, `useTitleCutReasons`). The toggles change who waits for the sitting,
+ *    never a title; a reopened walk starts with both off.
  */
 
 type LookupResult = FunctionReturnType<typeof api.tidyLookups.nameLookup>;
@@ -225,6 +237,16 @@ export class WalkMemory {
   private runFacts: (() => Promise<LeafFacts>) | null = null;
   /** Re-opened names whose facts are on their way: lookups wait for them like for the first ask. */
   private refreshing = 0;
+  /**
+   * NEO-711: "Drop Team when necessary" / "Drop Number when necessary". Held
+   * only while the walk is open (Jason: "just during tidy up is fine"): a
+   * reopened walk starts with both off.
+   */
+  private quiet: QuietToggles = QUIET_OFF;
+  /** NEO-711: why each cut card waits (`titleCutReasons`), for the title it was judged against. */
+  private reasons: ReadonlyMap<string, TitleCutReason> = new Map();
+  /** NEO-711: `cardId` -> the title the walk last asked about (asked once per card and title). */
+  private reasonsAsked = new Map<string, string>();
   private version = 0;
   private listeners = new Set<() => void>();
 
@@ -763,6 +785,43 @@ export class WalkMemory {
     return true;
   }
 
+  // ── NEO-711: Drop Team / Drop Number ──────────────────────────────────────
+  /** Both toggles; one object until one changes (a stable memo dependency). */
+  quietToggles(): QuietToggles {
+    return this.quiet;
+  }
+  setQuiet(which: QuietWhich, on: boolean): void {
+    if (this.quiet[which] === on) return;
+    this.quiet = { ...this.quiet, [which]: on };
+    this.bump();
+  }
+  /** Every answer so far; a new map whenever one lands. */
+  titleCutReasons(): ReadonlyMap<string, TitleCutReason> {
+    return this.reasons;
+  }
+  /** The cards of `rows` not yet asked about for the title they carry now. */
+  reasonsToAsk(rows: readonly QuietRow[]): string[] {
+    return rows
+      .filter((row) => asksForReason(row) && this.reasonsAsked.get(row._id) !== row.listingTitle)
+      .map((row) => row._id);
+  }
+  /** Asked about these cards for these titles (an answer, or no answer, is not asked for again). */
+  markReasonsAsked(rows: readonly QuietRow[]): void {
+    for (const row of rows) this.reasonsAsked.set(row._id, row.listingTitle ?? "");
+  }
+  /**
+   * The server's answer for `asked`. A card it said nothing about has no reason
+   * the toggles can release (its title is not the builder's, or nothing is cut),
+   * so any older answer for it goes too.
+   */
+  noteReasons(asked: readonly string[], answers: readonly TitleCutReason[]): void {
+    const next = new Map(this.reasons);
+    for (const id of asked) next.delete(id);
+    for (const answer of answers) next.set(answer.cardId, answer);
+    this.reasons = next;
+    this.bump();
+  }
+
   /** The walk has left this card: what it held for it goes. Lookups stay for the sitting. */
   leaveCard(cardId: string): void {
     let changed = false;
@@ -1192,4 +1251,68 @@ export function useNameLookup({
       } else setFullFor(key);
     },
   };
+}
+
+/** Cards one `tidyTitleCuts.titleCutReasons` call takes (the server's bound). */
+export const TITLE_CUT_REASONS_CHUNK = 100;
+
+/**
+ * NEO-711: `api.tidyTitleCuts.titleCutReasons`, read on demand (never
+ * subscribed: NEO-392). Read lazily, inside the call's own try, so a host whose
+ * api has no such function asks nothing and releases nothing.
+ */
+function titleCutReasonsRef() {
+  return api.tidyTitleCuts.titleCutReasons;
+}
+
+/**
+ * NEO-711: asks why each cut card of `rows` waits, in calls of 100, one at a
+ * time, and only for a card not yet asked about for the title it carries now
+ * (a title that changed is asked again). `rows` are the walk's live rows, read
+ * before the toggles touch them. A call that fails releases nothing (missing
+ * data is not a claim) and is not repeated for those titles this sitting.
+ */
+export function useTitleCutReasons(memory: WalkMemory, rows: readonly QuietRow[]): void {
+  const convex = useConvex();
+  const latest = useRef({ convex, rows });
+  useEffect(() => {
+    latest.current = { convex, rows };
+  });
+  // What there is to ask about, as one string: the effect runs when it changes.
+  const wanted = rows
+    .filter(asksForReason)
+    .map((row) => `${row._id}\u0000${row.listingTitle ?? ""}`)
+    .join("\u0001");
+  useEffect(() => {
+    if (wanted === "") return;
+    const ask = memory.reasonsToAsk(latest.current.rows);
+    if (ask.length === 0) return;
+    const byId = new Map(latest.current.rows.map((row) => [row._id, row]));
+    const asked = ask.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : []));
+    memory.markReasonsAsked(asked);
+    void (async () => {
+      for (let at = 0; at < asked.length; at += TITLE_CUT_REASONS_CHUNK) {
+        if (!memory.isOpen()) return;
+        const chunk = asked.slice(at, at + TITLE_CUT_REASONS_CHUNK);
+        const ids = chunk.map((row) => row._id);
+        try {
+          const answers = await latest.current.convex.query(titleCutReasonsRef(), {
+            cardIds: ids as Id<"cardChecklist">[],
+          });
+          if (Array.isArray(answers)) memory.noteReasons(ids, answers);
+        } catch {
+          // Not a claim: nothing is released for these cards.
+        }
+      }
+    })();
+  }, [memory, wanted]);
+}
+
+/** NEO-711: how many cards each toggle moves (`dropCount`), worked out by the walk. */
+export type DropCounts = { readonly team: number; readonly number: number };
+const DropCountsContext = createContext<DropCounts | null>(null);
+export const DropCountsProvider = DropCountsContext.Provider;
+/** The walk's counts; null for a tile rendered alone (it shows no toggles). */
+export function useDropCounts(): DropCounts | null {
+  return useContext(DropCountsContext);
 }

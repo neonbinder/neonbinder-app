@@ -35,7 +35,8 @@ import { internal } from "./_generated/api";
 import { v } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { teamDefaultOf } from "./lib/selectorTeams";
-import { teamFullName, teamSplitOf } from "../lib/teams/team-name";
+import { teamFullName } from "../lib/teams/team-name";
+import { newLeagueCollegeCache, titleSplitOfTeam } from "./lib/teamTitleSplit";
 import type { TitleContext } from "./features/listingInputs";
 import type { ListingTeamSplit } from "./features/generateListing";
 import { normalizePlayerName } from "./players";
@@ -56,7 +57,13 @@ const TITLE_CONTEXT_PAGE_CONCURRENCY = 4;
 /** Depth cap on the ancestor walk, as the prelude's sibling walks have. */
 const MAX_ANCESTOR_DEPTH = 16;
 
-const teamSplitValidator = v.object({ location: v.string(), name: v.string() });
+// NEO-711 — `college`: the team's league is a college league, so the title
+// keeps its school and gives up its mascot (`lib/teamTitleSplit.ts`).
+const teamSplitValidator = v.object({
+  location: v.string(),
+  name: v.string(),
+  college: v.optional(v.boolean()),
+});
 
 const nameMapValidator = v.array(v.object({ printed: v.string(), name: v.string() }));
 
@@ -157,13 +164,15 @@ export const titleSetFacts = internalQuery({
     // team, exactly as a teamless one's does.
     const setTeamNames: string[] = [];
     const setTeamSplits: ListingTeamSplit[] = [];
+    // NEO-711 — each distinct league read once for its level.
+    const leagueCollege = newLeagueCollegeCache();
     const leafDefault = teamDefaultOf(leaf);
     // Not sliced: the chunk reads the whole list, and this must match it.
     for (const teamId of leafDefault.kind === "teams" ? leafDefault.teamIds : []) {
       const team = await ctx.db.get(teamId);
       if (team) {
         setTeamNames.push(teamFullName(team));
-        const split = teamSplitOf(team);
+        const split = await titleSplitOfTeam(ctx, team, leagueCollege);
         if (split) setTeamSplits.push(split);
       }
     }
@@ -174,7 +183,7 @@ export const titleSetFacts = internalQuery({
     const resolvedTeams = await mapBounded(args.resolvedTeamIds ?? [], (id) => ctx.db.get(id));
     const seenSplits = new Set(setTeamSplits.map((split) => teamFullName(split)));
     for (const team of resolvedTeams) {
-      const split = team ? teamSplitOf(team) : undefined;
+      const split = team ? await titleSplitOfTeam(ctx, team, leagueCollege) : undefined;
       if (!split || seenSplits.has(teamFullName(split))) continue;
       seenSplits.add(teamFullName(split));
       setTeamSplits.push(split);

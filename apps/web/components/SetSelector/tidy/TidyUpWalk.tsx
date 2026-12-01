@@ -44,14 +44,17 @@ import TitleTile from "./tiles/TitleTile";
 import { useTidyKeys } from "./useTidyKeys";
 import { TIDY_DONE, useTidyWalkUrl } from "./useTidyWalkUrl";
 import {
+  DropCountsProvider,
   SKELETON_MAX_MS,
   useLeafFacts,
   useLinkOnOpen,
   useOpenPass,
+  useTitleCutReasons,
   useWalkMemory,
   useWalkMemoryStore,
   WalkMemoryProvider,
 } from "./walk-memory";
+import { dropCount, releasedRows } from "./quiet-steps";
 import {
   cardsLeft,
   cardsSkipped,
@@ -107,6 +110,9 @@ import {
  * the URL's; which cards are done is the sitting's `passed` list
  * (`walk-order.ts`). Nothing chases the derived list, so a lookup landing or
  * a write from another tab moves the count and never the card you are on.
+ * NEO-711: "Drop Team / Drop Number when necessary" (the Title tile) acts on
+ * the same seam: a released card is read without its cut flag (`viewCards`),
+ * so it leaves the order and the counts, and the open card stays on screen.
  *
  * ## Keys
  *
@@ -344,19 +350,34 @@ function WalkDialog({
   const memory = useWalkMemory();
   // The set's facts: asked once, held in memory (never stored).
   useLeafFacts(memory, leafId);
-  const order = useMemo(() => walkOrder(cards, careerGaps), [cards, careerGaps]);
-  const rowsById = useMemo(() => new Map(cards.map((c) => [c._id as string, c])), [cards]);
+  // NEO-711: Drop Team / Drop Number. Why each cut card waits is asked once per
+  // card and title (from the live rows, before the toggles touch them); a card
+  // the toggles release is read without its cut flag, for the sitting only.
+  // Every count, the order and the tiles read `viewCards`; nothing is written.
+  useTitleCutReasons(memory, cards);
+  const quiet = memory.quietToggles();
+  const reasons = memory.titleCutReasons();
+  const viewCards = useMemo(() => releasedRows(cards, reasons, quiet), [cards, reasons, quiet]);
+  const dropCounts = useMemo(() => {
+    const waits = (c: CardChecklistRow) => needsTidyUp(c, { careerGaps: careerGaps.get(c._id) });
+    return {
+      team: dropCount(cards, reasons, quiet, "team", waits),
+      number: dropCount(cards, reasons, quiet, "number", waits),
+    };
+  }, [cards, reasons, quiet, careerGaps]);
+  const order = useMemo(() => walkOrder(viewCards, careerGaps), [viewCards, careerGaps]);
+  const rowsById = useMemo(() => new Map(viewCards.map((c) => [c._id as string, c])), [viewCards]);
   // NEO-694: where the lookups are keyed, known before any row of the card asks (set while
   // rendering, never an effect: a row's own effect runs before this component's).
   memory.setLeaf(leafId);
   useMemo(() => {
     for (const c of cards) if (c.isCrossListed) memory.noteCardLeaf(c._id, c.selectorOptionId);
   }, [memory, cards]);
-  const awaitingLookup = useMemo(() => cards.filter(isAwaitingTeamLookup).length, [cards]);
+  const awaitingLookup = useMemo(() => viewCards.filter(isAwaitingTeamLookup).length, [viewCards]);
   // The end screen's lookup line must not say "nothing for you to do" while cards still need a person.
   const needYouCount = useMemo(
-    () => cards.filter((c) => needsTidyUp(c, { careerGaps: careerGaps.get(c._id) })).length,
-    [cards, careerGaps],
+    () => viewCards.filter((c) => needsTidyUp(c, { careerGaps: careerGaps.get(c._id) })).length,
+    [viewCards, careerGaps],
   );
 
   // What the walk counts as done: `passed`, less the skipped cards being
@@ -942,10 +963,12 @@ function WalkDialog({
     rows: rowsById,
     onLinked: sayLinked,
   });
-  // The walk's rows and open card, for the holds on the next-card pick.
+  // The walk's rows and open card, for the holds on the next-card pick. The live
+  // rows, not `viewCards`: a hold waits for the server's write, never a toggle.
+  const liveById = useMemo(() => new Map(cards.map((c) => [c._id as string, c])), [cards]);
   useEffect(() => {
-    memory.noteRows(rowsById);
-  }, [memory, rowsById]);
+    memory.noteRows(liveById);
+  }, [memory, liveById]);
   useEffect(() => {
     memory.setOpenCard(currentId ?? null);
   }, [memory, currentId]);
@@ -1064,7 +1087,7 @@ function WalkDialog({
 
   const tileProps: TidyTileProps | null =
     current && attention
-      ? { row: current, context, attention, leafId, sportId, leafCards: cards, setName, setNoTeam }
+      ? { row: current, context, attention, leafId, sportId, leafCards: viewCards, setName, setNoTeam }
       : null;
 
   // Jason, 2026-11-28: the bar alone says how much is left (no count), and it covers every
@@ -1079,6 +1102,7 @@ function WalkDialog({
 
   return (
     <AnsweredProvider value={onAnswered}>
+      <DropCountsProvider value={dropCounts}>
       <BeforeSaveProvider value={beforeSave.registry}>
         <DialogFrame
           labelledBy={titleId}
@@ -1330,6 +1354,7 @@ function WalkDialog({
             </div>
         </DialogFrame>
       </BeforeSaveProvider>
+      </DropCountsProvider>
     </AnsweredProvider>
   );
 }

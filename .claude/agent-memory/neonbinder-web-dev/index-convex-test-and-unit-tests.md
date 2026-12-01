@@ -61,3 +61,4 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [Scheduler chain drain and plan-by-rollback](reference_scheduler_chain_drain_and_plan_by_rollback.md) — drain returns early on long chains; plan phase = real mutation + thrown ConvexError counts
 - [Fake timers hang settle helpers](reference_fake_timers_hang_settle_helpers_fake_only_the_interval.md) — idle() on setTimeout(0) hangs under useFakeTimers; fake only setInterval/clearInterval
 - [Meter a mutation in convex-test via an exported impl](reference_meter_a_mutation_in_convex_test_via_exported_impl.md) — export the body, counting Proxy over ctx.db inside t.run; 50-card chunk = 672 ops
+- [Uncapped title generator via doMock](reference_uncapped_title_generator_via_domock.md) — raw-vs-cut title tests: second generateListing instance with LISTING_TITLE_MAX lifted; pad fixtures to exact overage

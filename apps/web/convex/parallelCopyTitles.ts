@@ -112,8 +112,13 @@ const listingInputsValidator = v.object({
   printRun: v.optional(v.number()),
   cardVariation: v.optional(v.string()),
   teamNames: v.array(v.string()),
-  // NEO-606 — the teams' Location / Name splits (`ListingCardInputs.teamSplits`).
-  teamSplits: v.optional(v.array(v.object({ location: v.string(), name: v.string() }))),
+  // NEO-606 — the teams' Location / Name splits (`ListingCardInputs.teamSplits`);
+  // NEO-711 — `college` keeps the school and gives up the mascot.
+  teamSplits: v.optional(
+    v.array(
+      v.object({ location: v.string(), name: v.string(), college: v.optional(v.boolean()) }),
+    ),
+  ),
   sport: v.optional(v.string()),
 });
 
