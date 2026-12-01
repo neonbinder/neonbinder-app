@@ -64,8 +64,7 @@ const DESCRIPTION_FACT_FIELDS = [
   "pendingTeamNames",
   "printRun",
   // NEO-693 — the chips are the record of a card's traits; the error note and
-  // the variation link are read beside them. (`isRookie` / `isRelic` columns
-  // are no longer read.)
+  // the variation link are read beside them.
   "attributes",
   "cardError",
   "variationOfCardId",

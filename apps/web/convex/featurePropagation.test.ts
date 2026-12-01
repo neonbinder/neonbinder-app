@@ -818,7 +818,6 @@ describe("commitCardChecklist (ancestor feature inheritance)", () => {
     // NEO-693: a trait is a chip, never a feature key and never a column.
     expect(c1.attributes).toEqual(expect.arrayContaining(["RC", "AU"]));
     expect(c1.features).not.toHaveProperty("isRookie");
-    expect(c1.isRookie).toBeUndefined();
     // NEO-345: card 1 carries AU and the leaf now holds the operator's
     // format, so it is born "On Card"; that's a blank->set transition on
     // insert with a resolved player on the card, so signedBy defaults from
@@ -839,7 +838,6 @@ describe("commitCardChecklist (ancestor feature inheritance)", () => {
     expect(c1.features?.isRelic).toBeUndefined();
 
     expect(c2.attributes).toEqual(["RELIC"]);
-    expect(c2.isRelic).toBeUndefined();
     expect(c2.features?.isRelic).toBeUndefined();
     expect(c2.features?.isRookie).toBeUndefined();
     expect(c2.features?.autographed).toBeUndefined();

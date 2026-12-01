@@ -159,8 +159,6 @@ describe("updateCard structured fields (NEO-25)", () => {
     expect(card.cardName).toBe("Shohei Ohtani");
     expect(card.attributes).toEqual(["RC", "AU", "RELIC", "SP", "unmatched-bsc"]);
     // NEO-693: the legacy flags an old tab sends are chips, never columns.
-    expect(card.isRookie).toBeUndefined();
-    expect(card.isRelic).toBeUndefined();
     expect(card.printRun).toBe(99);
     expect(card.autographType).toBe("On-Card");
     expect(card.cardVariation).toBe("Gold Refractor");
@@ -201,8 +199,6 @@ describe("updateCard structured fields (NEO-25)", () => {
     const card = cards.find((c) => c._id === cardId)!;
 
     expect(card.attributes).toEqual([]);
-    expect(card.isRookie).toBeUndefined();
-    expect(card.isRelic).toBeUndefined();
     expect(card.listingTitle).toBe("Some title");
     expect(card.listingDescription).toBe("Some description");
   });
@@ -743,8 +739,6 @@ describe("updateCard single-field autosave payloads (NEO-216)", () => {
     const card = cards.find((c) => c._id === cardId)!;
     expect(card.cardName).toBe("Just The Name");
     expect(card.attributes).toEqual(["RC"]);
-    expect(card.isRookie).toBeUndefined();
-    expect(card.isRelic).toBeUndefined();
     expect(card.printRun).toBe(99);
     expect(card.cardVariation).toBe("Gold");
     expect(card.playerIds).toEqual([playerA]);
@@ -780,7 +774,6 @@ describe("updateCard single-field autosave payloads (NEO-216)", () => {
     const card = cards.find((c) => c._id === cardId)!;
     expect(card.attributes).toEqual([]);
     // NEO-217 (C): RC off really turns it off, and nothing may resurrect it.
-    expect(card.isRookie).toBeUndefined();
     expect(card.cardName).toBe("Shohei Ohtani");
     expect(card.printRun).toBe(99);
     expect(card.playerIds).toEqual([playerA]);
