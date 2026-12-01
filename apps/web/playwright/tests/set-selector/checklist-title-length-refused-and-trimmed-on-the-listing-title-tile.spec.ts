@@ -18,7 +18,7 @@
 // at 11.5 when that alone fits, "VAR" at 17.5). With 64 characters of name the
 // rebuilt title still has to leave the name out (`assessListingTitle`).
 // Trimmed to "Gold" the rebuilt title keeps "VAR: Gold" (or "Variation: Gold")
-// and leaves nothing out on every worker (ATTEMPT_TOKEN is 7 to 12 characters).
+// and leaves nothing out on every worker.
 // Before NEO-693 the name was never cut, so Regenerate on the tile rebuilt an
 // over-80 title; now it rebuilds one that fits, so on #101 the refusing editor
 // is proved with a typed title. A REGENERATED title over 80 is proved last, on
@@ -30,9 +30,12 @@
 // before the number, and is never cut. These cards have no player, so each
 // card's name is its title's subject. The names are short fixed words, not
 // minted: the set is this attempt's alone, so nothing needs them unique, and a
-// token-length name would push the team out of the trimmed title on the
-// longest token. Every title below was computed with `assessListingTitle` for
-// every token length from 7 to 12 characters.
+// token-length name would push the team out of the trimmed title. The set and
+// team names are the token padded to its longest (12 characters), so every
+// worker builds the same titles and each is asserted exactly: NEO-713 picks the
+// small trims ("#", the sport, "Insert") per title by the fewest characters,
+// so a title at the 80 boundary keeps or loses its "#" by the token's length.
+// Every title below was computed with `assessListingTitle` at that length.
 //
 // Fixture: a per-worker hand-made set (R7a, `tlf-` in SET-REGISTRY.md) with
 // three cards: #101 (the one the drawer checks are made on), #102 (generated
@@ -63,17 +66,18 @@ test(
   { tag: ["@set-selector"] },
   async ({ page, signIn, env, isMobile }) => {
     const id = env.ATTEMPT_ID;
-    // Short single-token names (R7a, `tlf` in SET-REGISTRY.md): the whole generated title,
-    // the card's name, "Insert" and the sport included, fits 80 on every worker (79 at the
-    // longest ATTEMPT_TOKEN), so nothing but the variation below is ever left out. The set
-    // is per attempt, so its cards can carry plain numbers.
+    // Short single-token names (R7a, `tlf` in SET-REGISTRY.md), each padded to the longest
+    // ATTEMPT_TOKEN (12) so every worker builds the same titles (NEO-713, header): the whole
+    // generated title, the card's name, "Insert" and the sport included, fits 80 (78 for #101,
+    // 79 for #102 and #103), so nothing but the variation below is ever left out. The set is
+    // per attempt, so its cards can carry plain numbers.
     const num = "101";
-    const team = `TLF${env.ATTEMPT_TOKEN}`;
+    const team = `TLF${env.ATTEMPT_TOKEN}`.padEnd(15, "x");
     // The cards' own names (NEO-645: in every title, ahead of the number).
     const name = "Capper";
     // `tlfset`, never `tlf` + the token: a set name equal to the team's (TLF + the token,
     // case-folded) is a repeat the generator leaves out of the title.
-    const set = `tlfset${env.ATTEMPT_TOKEN}`;
+    const set = `tlfset${env.ATTEMPT_TOKEN}`.padEnd(18, "x");
     const edit = page.getByRole("button", { name: new RegExp(`^Edit card ${num}(, .*)?$`) });
     const cardName = page.getByRole("textbox", { name: "Card name" });
     const cardTitle = page.getByRole("textbox", { name: "Card title", exact: true });
@@ -89,18 +93,20 @@ test(
     // Born with nothing left out, the card's name after the level and before the number.
     const generated = new RegExp(`^2024 Topps ${set} Base Insert ${name} #${num} ${team} Baseball$`);
     const variationText = "Gold Refractor Image Variation Wearing Sunglasses Holding Bat In Dugout";
-    // What the trim saves: short enough that the rebuilt title says "VAR: Gold" (or, with room,
-    // "Variation: Gold") and leaves nothing out on every token length (NEO-693). "Gold Refractor"
-    // no longer does: on a 12-character token it is cut to "Variation", and on an 11-character
-    // one #102's title loses its "#".
+    // What the trim saves: short enough that the rebuilt title says "VAR: Gold" and leaves
+    // nothing out (NEO-693). "Gold Refractor" no longer does: it is cut to "Variation".
     const trimmed = "Gold";
     expect(variationText.startsWith(`${trimmed} `)).toBe(true);
     // The title every walk write rebuilds once the trim lands: nothing left out. NEO-693: a
     // variation reads "Variation: <name>", shortened first to "VAR: <name>" (row 1.5, quiet).
-    // Depending on the token's length the quiet cuts take "Insert" or the sport, or none is
-    // needed and the long form stays; the name, the number and the team stay.
+    // With " VAR: Gold" the full title is 8 over for #101 and 9 over for the one-letter-longer
+    // #102/#103 names. NEO-713 takes the fewest characters: for #101 "Insert " and the "#"
+    // (exactly 8), for #102/#103 the sport (9; "Insert " and "#" are one short). The name, the
+    // number and the team stay. Exact, so a wrong pick (or a cut piece kept) fails here.
     const retitled = (n: string, subject: string) =>
-      new RegExp(`^2024 Topps ${set} Base (Insert )?${subject} #${n} (Variation|VAR): ${trimmed} ${team}( Baseball)?$`);
+      n === num
+        ? `2024 Topps ${set} Base ${subject} ${n} VAR: ${trimmed} ${team} Baseball`
+        : `2024 Topps ${set} Base Insert ${subject} #${n} VAR: ${trimmed} ${team}`;
     const generatedSibling = { num: "102", name: `${name}B` };
     const typedSibling = { num: "103", name: `${name}C` };
     const typedTitle = `Typed by hand ${env.ATTEMPT_TOKEN} 103`;
@@ -382,14 +388,15 @@ test(
     // "Variation: <name>". This name never fits, so the cut takes "VAR: <name>" down to
     // "Variation" (row 11.5: that cut alone brings the title to 80), the name is what was left
     // out, and the rebuilt title fits: Regenerate saves it and the editor closes. The card's
-    // name is never cut (NEO-645), so it stays between the level and the number. On the longest
-    // tokens the quiet cuts take "Insert" or the sport; the "#" and the team stay. ──
+    // name is never cut (NEO-645), so it stays between the level and the number. " Variation"
+    // leaves the title 8 over, and NEO-713's fewest characters are "Insert " and the "#"
+    // (8, against the sport's 9): the number, the team and the sport stay. ──
     await regenerateOnTile.click();
     await expect(titleBox).toHaveCount(0);
     await expect(titleTile.getByRole("button", { name: "Edit title", exact: true })).toBeVisible();
-    const regenerated = titleTile.getByText(
-      new RegExp(`^2024 Topps ${set} Base (Insert )?${name} #${num} Variation ${team}( Baseball)?$`),
-    );
+    const regenerated = titleTile.getByText(`2024 Topps ${set} Base ${name} ${num} Variation ${team} Baseball`, {
+      exact: true,
+    });
     await expect(regenerated).toBeVisible();
     await expect(shownTitle).toHaveCount(0);
     await expect(leftOutPills).toHaveText([pill(variationText)]);
@@ -406,7 +413,7 @@ test(
     await expect(titleTile.getByRole("status").filter({ hasText: "Variation saved." })).toBeVisible();
     await expect(trim).toHaveValue(trimmed);
     // NEO-645 T4: the walk's write rebuilt the title, the variation in it and nothing left out.
-    await expect(titleTile.getByText(retitled(num, name))).toBeVisible();
+    await expect(titleTile.getByText(retitled(num, name), { exact: true })).toBeVisible();
     // Nothing left out, so no "Left out to fit" list (R2: paired with the retitled line just above).
     await expect(leftOutList(titleTile)).toHaveCount(0);
     // ── Apply to all: the trim offered to the two other cards with the same variation ──
@@ -463,7 +470,7 @@ test(
     // words no cut takes: the year, the maker, the set and the level's own name (the description).
     // A second checklist under the same set, an insert with a long name, one card with the team:
     // with every cut taken (Insert and the sport quietly, then the team and the number) the title
-    // is still `2024 Topps <set> <insert> Capper`, 87 to 92 characters for tokens of 7 to 12
+    // is still `2024 Topps <set> <insert> Capper`, 91 characters with the padded names
     // (computed with `assessListingTitle`). Its only pink is the title.
     const longInsert = "Midnight Thunder Galaxy Explosion Spectacular Showcase";
     const overNum = "201";

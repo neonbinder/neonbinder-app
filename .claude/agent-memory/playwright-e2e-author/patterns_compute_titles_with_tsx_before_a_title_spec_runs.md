@@ -73,3 +73,10 @@ stays if the fewest trims for that longer title reach 80. So a team-location car
 after the cuts gets its type name back (81, "#" trimmed, 80): "<row> Insert … D1 <nick>".
 Any card that lands 1-2 characters under a quiet cut's length after cutting can flip:
 re-run the tsx script over every card (save it as `.mts`; top-level await needs ESM).
+
+**Optional groups stop working after NEO-713:** `(Insert )?… #${n}( Baseball)?` over token
+lengths 7-12 broke because which trims a boundary title takes ("Insert "+"#" = 8 vs the sport
+= 9) flips per length and per card, with no label-xor-"#" pairing. Fix: pad every minted name in
+the title to the longest token (`TLF${token}`.padEnd(15, "x")), compute once, assert exact
+strings (`getByText(s, { exact: true })`, `toHaveValue(s)`). A hand card far under 80 (64-69)
+needs no change: trims only run when over.
