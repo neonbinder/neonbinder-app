@@ -23,10 +23,12 @@ import { ChoiceChip, ChoiceRadioGroup, Drawer, plural } from "./ui";
  * row's name opens the real SetAttributesPanel in a drawer) always agree.
  *
  * The columns are the panel's own rows: its feature list (`EXPECTED_FEATURES`,
- * filtered the way the panel filters it), the card prefix, "Set name in
- * titles" and the insert's "Parallel titles skip" switch (NEO-619). A few
- * rarely-set features (era, material, language…) stay in the drawer so the
- * grid fits.
+ * filtered the way the panel filters it), "Set name in titles" and the
+ * insert's "Parallel titles skip" switch (NEO-619). A few rarely-set features
+ * (era, material, language…) stay in the drawer so the grid fits. NEO-710
+ * (Jason): Release Date, Total Cards and Card prefix are not useful in the main
+ * body, so they live in the drawer (the panel) only, and Print run (the default
+ * for new cards) takes their place.
  *
  * The rows are read live from the set's own tree (`getSelectorOptionById`,
  * `getInsertTreeByVariantType`, `getSelectorOptions`), so the real wizard and
@@ -39,7 +41,6 @@ type Row = Doc<"selectorOptions">;
 type ChainRow = Parameters<typeof parallelSampleTitleFor>[1][number];
 
 type Column =
-  | { kind: "prefix" }
   | { kind: "shortName" }
   | { kind: "parallelTitles" }
   | { kind: "autographFormat" }
@@ -60,6 +61,8 @@ const DRAWER_ONLY = new Set([
   "language",
   "eventTournament",
   "conventionEvent",
+  "releaseDate", // NEO-710: not useful in the grid's body; the drawer keeps it
+  "totalCardCount", // NEO-710: ditto; Build it still fills the empty ones
 ]);
 
 /** The panel's feature rows (`applicable` there), less the drawer-only ones, in the panel's order. */
@@ -75,8 +78,6 @@ function gridColumns(): Column[] {
     { kind: "autographFormat" },
     ...toggles.map((feat) => ({ kind: "feature" as const, feat })),
     ...others.map((feat) => ({ kind: "feature" as const, feat })),
-    // Jason, 2026-11-26: the card prefix is the far-right column.
-    { kind: "prefix" },
   ];
 }
 
@@ -84,8 +85,6 @@ const COLUMNS = gridColumns();
 
 function headerOf(col: Column): string {
   switch (col.kind) {
-    case "prefix":
-      return "Card prefix";
     case "shortName":
       return "Set name in titles";
     case "parallelTitles":
@@ -126,7 +125,6 @@ const NO_ROWS: readonly Row[] = [];
 /** What a cell saves through: the Attributes panel's own mutations. */
 interface GridActions {
   setFeature: ReactMutation<typeof api.selectorOptions.setSelectorOptionFeature>;
-  setPrefix: ReactMutation<typeof api.selectorOptions.setSelectorOptionCardNumberPrefix>;
   setShortName: ReactMutation<typeof api.selectorOptions.setSelectorOptionListingShortName>;
   setParallelTitles: ReactMutation<typeof api.selectorOptions.setSelectorOptionParallelsNameThemselves>;
   setFormat: ReactMutation<typeof api.autographFormat.setAutographFormat>;
@@ -137,6 +135,7 @@ function TextCell({
   label,
   placeholder,
   wide,
+  numeric,
   onSave,
 }: {
   value: string;
@@ -144,6 +143,8 @@ function TextCell({
   placeholder?: string;
   /** Room for a whole title description (the "Set name in titles" cell), not the 6rem of a short value. */
   wide?: boolean;
+  /** A whole-number value (a count, a print run): phones open the numeric keypad. */
+  numeric?: boolean;
   onSave: (next: string) => void;
 }) {
   // `null` while the cell is untouched, so it follows the stored value.
@@ -167,6 +168,7 @@ function TextCell({
       value={draft}
       placeholder={placeholder}
       aria-label={label}
+      inputMode={numeric ? "numeric" : undefined}
       onChange={(event) => setEdit(event.target.value)}
       onFocus={(event) => {
         // Jason, 2026-11-26: clicking into an empty cell fills its placeholder in as real, editable text.
@@ -203,15 +205,16 @@ function TextCell({
 }
 
 /**
- * Whether a column has anything to show for a row: the set row carries no card prefix or
- * autograph format, and "Parallel titles skip" belongs to an insert with a parallel beneath
+ * Whether a column has anything to show for a row: the set row carries no print run (the default
+ * for new cards: a card hangs from the Base, an insert or a parallel) or autograph format, and "Parallel titles skip" belongs to an insert with a parallel beneath
  * it (the panel's own rule, `parallelsSwitchWanted`) or one already on.
  */
 function applies(row: GridRow, col: Column): boolean {
   switch (col.kind) {
-    case "prefix":
     case "autographFormat":
       return !row.isSet;
+    case "feature":
+      return col.feat.key !== "defaultPrintRun" || !row.isSet;
     case "parallelTitles":
       return !!row.insertRole && (row.parallels.length > 0 || row.option.metadata?.parallelsNameThemselves === true);
     default:
@@ -224,18 +227,15 @@ const Cell = memo(function Cell({
   row,
   col,
   actions,
-  suggestedTotal,
 }: {
   row: GridRow;
   col: Column;
   actions: GridActions;
-  /** The row's card count, offered as Total Cards while that is empty. */
-  suggestedTotal?: number;
 }) {
   const o = row.option;
   const name = row.isSet ? "the whole set" : o.value;
   const features: Record<string, string> = o.features ?? {};
-  const cardLevel = !row.isSet; // the set row carries no card prefix or autograph format
+  const cardLevel = !row.isSet; // the set row carries no autograph format
   const [failed, setFailed] = useState<string | null>(null);
   // What a save that reached more than the one row says to a screen reader (the carry-down).
   const [saved, setSaved] = useState("");
@@ -260,14 +260,6 @@ const Cell = memo(function Cell({
   const content = ((): ReactNode => {
     if (!applies(row, col)) return null;
     switch (col.kind) {
-      case "prefix":
-        return cardLevel ? (
-          <TextCell
-            value={o.metadata?.cardNumberPrefix ?? ""}
-            label={`Card prefix for ${name}`}
-            onSave={(v) => run("Card prefix", () => actions.setPrefix({ id: o._id, cardNumberPrefix: v }))}
-          />
-        ) : null;
       case "shortName":
         return (
           <TextCell
@@ -367,7 +359,7 @@ const Cell = memo(function Cell({
           <TextCell
             value={value}
             label={`${feat.label} for ${name}`}
-            placeholder={feat.key === "totalCardCount" && suggestedTotal !== undefined ? String(suggestedTotal) : undefined}
+            numeric={feat.numeric}
             onSave={save}
           />
         );
@@ -484,7 +476,6 @@ export default function AttributesGrid({
   fillTotalsRef,
 }: AttributesGridProps) {
   const setFeature = useMutation(api.selectorOptions.setSelectorOptionFeature);
-  const setPrefix = useMutation(api.selectorOptions.setSelectorOptionCardNumberPrefix);
   const setShortName = useMutation(api.selectorOptions.setSelectorOptionListingShortName);
   const setParallelTitles = useMutation(api.selectorOptions.setSelectorOptionParallelsNameThemselves);
   const setFormat = useMutation(api.autographFormat.setAutographFormat);
@@ -519,8 +510,8 @@ export default function AttributesGrid({
   );
 
   const actions = useMemo<GridActions>(
-    () => ({ setFeature, setPrefix, setShortName, setParallelTitles, setFormat }),
-    [setFeature, setPrefix, setShortName, setParallelTitles, setFormat],
+    () => ({ setFeature, setShortName, setParallelTitles, setFormat }),
+    [setFeature, setShortName, setParallelTitles, setFormat],
   );
 
   const ready =
@@ -686,7 +677,7 @@ export default function AttributesGrid({
                   {COLUMNS.filter((col) => applies(row, col)).map((col) => (
                     <div key={headerOf(col)}>
                       <p className={`mb-1 text-xs wrap-anywhere ${row.isSet ? "text-ink-2" : "text-ink-3"}`}>{headerOf(col)}</p>
-                      <Cell row={row} col={col} actions={actions} suggestedTotal={suggestedTotalOf(row)} />
+                      <Cell row={row} col={col} actions={actions} />
                     </div>
                   ))}
                 </div>
@@ -752,7 +743,7 @@ export default function AttributesGrid({
                       </th>
                       {COLUMNS.map((col) => (
                         <td key={headerOf(col)} className="border-b border-row-rule px-2 py-1.5 align-top text-sm">
-                          <Cell row={row} col={col} actions={actions} suggestedTotal={suggestedTotalOf(row)} />
+                          <Cell row={row} col={col} actions={actions} />
                         </td>
                       ))}
                     </tr>

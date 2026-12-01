@@ -600,8 +600,14 @@ export default function SetAttributesPanel({
   const toggleFeatures = applicable.filter(
     (f) => f.inputType === "checkbox" || f.inputType === "toggleOptions",
   );
+  // NEO-710 — "Print run" is the default for the cards that hang from this row,
+  // so it shows only where cards hang (`showsCardPrefix`), like the card prefix.
+  // (Not `selectorOptions.printRun`, which is derived from the cards.)
   const otherFeatures = applicable.filter(
-    (f) => f.inputType !== "checkbox" && f.inputType !== "toggleOptions",
+    (f) =>
+      f.inputType !== "checkbox" &&
+      f.inputType !== "toggleOptions" &&
+      (f.key !== "defaultPrintRun" || showCardPrefixRow),
   );
 
   // Breadcrumb: "Attributes for {leaf} ({levelLabel}) — a › b › c".
