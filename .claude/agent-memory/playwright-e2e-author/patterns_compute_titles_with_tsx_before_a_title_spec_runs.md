@@ -47,3 +47,14 @@ character. NEO-693 CI red (Team tile spec): a 4-digit random made the token 10 c
 two-team title landed on exactly 80, so it never turned blue; both attempts drew one (1%).
 Fix: `const token = env.ATTEMPT_TOKEN.padEnd(12, "x")` at the top, then check every card's
 state offline at that one length. Reproduce the red with a plant `token = env.ATTEMPT_TOKEN.slice(0, 10)`.
+
+**NEO-711 cut order: trims first, and the drawer's list counts codes.** Six small trims ("#",
+periods, " & " to ", ", that comma, "Jr", plurals) are tried cumulatively before every
+applicable step; the first that fits stays, none fitting puts them ALL back (so a card can
+lose "Insert" yet keep "#", or keep "Insert" and lose "#" and "Jr": compute, never guess).
+The drawer's "Left out to fit" list calls `leftOutOfTitle` WITHOUT `{ codes: false }`, so a
+cut other chip (UER, ERR) is a pill there while `assessListingTitle().dropped` is empty;
+compute the pill with `leftOutOfTitle(inputs, title)`. Plants that red the order: the Jr
+trim (`trims >= TRIM_JR` -> `trims > TITLE_TRIMS`) and the cameo step (`ROW.cameo,` ->
+`ROW.typeName,`), run `plant --fresh --expect '<new title>'` on an adopting sole writer,
+then `e2e-run seed` (the plant stored poisoned titles).

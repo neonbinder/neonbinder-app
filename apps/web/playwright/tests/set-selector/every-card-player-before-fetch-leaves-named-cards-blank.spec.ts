@@ -36,9 +36,10 @@
 // - #10's and #18's drawers: no player, Johnny Bench under "Also on this
 //   card", the description's "Cameo: Johnny Bench" line, and the exact card
 //   title the walk's write regenerated (NEO-645 C7): the levels ("Base" while it
-//   fits), the card's name, then the cameo. #10's runs over 80, so "Base" is
-//   the first word cut and the cameo next, and the drawer's "Left out to
-//   fit" list holds one pill, Johnny Bench (NEO-665). #4's drawer: Pete Rose as its player (its title names
+//   fits), the card's name, then the cameo. #10's runs over 80, so NEO-711's
+//   cut order takes its "UER" chip (step 1), "Base" (step 2) and the sport
+//   (step 9) and keeps the cameo (step 13), and the drawer's "Left out to
+//   fit" list holds one pill, UER (NEO-665). #4's drawer: Pete Rose as its player (its title names
 //   him, then "& Johnny Bench"; its card name only repeats him, so it adds
 //   nothing), and the cameo.
 // - Printing Plates Black is built from Base (or adopted, built): its #10 has
@@ -125,19 +126,21 @@ const CAMEO = "Johnny Bench";
 const RULED_OUT = [
   // NEO-645 C7: every walk write regenerates the title. A card's own name is in it whenever it has
   // one (Jason, 2026-11-23): "<year> <set> Base <card name> <cameo> #N <team> <sport>", the variant
-  // word "Base" kept while it fits and the first word cut; #18's team is "No Team", which a title
-  // omits, so #18 keeps "Base" (74). #10's would run to 94: "Base" goes first (89), then the cameo
-  // (76), and the drawer's "Left out to fit" list has one pill, the cameo (NEO-665; the cut word
-  // "Base" is a label, never a pill).
-  // NEO-693: every chip reaches the title, and BSC tags #10 "UER", a code with no NB meaning, so
-  // it closes the title after the sport (80 with the cameo still cut; it would be the first quiet
-  // cut if the title ran over).
-  // Computed offline with `assessListingTitle` (agent memory: compute titles with tsx first).
+  // word "Base" kept while it fits; #18's team is "No Team", which a title omits, so #18 keeps
+  // "Base" (74). NEO-693: every chip reaches the title, and BSC tags #10 "UER", a code with no NB
+  // meaning, which closes the title after the sport.
+  // NEO-711's cut order, the six small trims tried before every step: #10 runs to 98 in full, and
+  // its only trim ("#", 97) does not fit, so it is put back each time. Step 1 cuts the other chip
+  // "UER" (94), step 2 "Base" (89), step 9 the sport (80): it fits with the cameo (step 13) kept,
+  // and none of the three comes back in the refill. The drawer's "Left out to fit" list has one
+  // pill, UER (NEO-665; the cut word "Base" is a label and the sport is never listed).
+  // Computed offline with `assessListingTitle` and `leftOutOfTitle` (agent memory: compute titles
+  // with tsx first).
   {
     number: "10",
     printed: "1975 World Champions",
-    title: `${SET_TITLE} 1975 World Champions #10 Cincinnati Reds Baseball UER`,
-    leftOut: CAMEO,
+    title: `${SET_TITLE} 1975 World Champions ${CAMEO} #10 Cincinnati Reds`,
+    leftOut: "UER",
   },
   { number: "18", printed: "Former Teammates", title: `${SET_TITLE} Base Former Teammates ${CAMEO} #18 Baseball`, leftOut: undefined },
 ] as const;
@@ -327,8 +330,9 @@ test(
       await expect(drawer.getByRole("button", { name: "Add player", exact: true })).toBeVisible();
       await expect(anyPlayerChip(drawer)).toHaveCount(0);
       // The title the walk regenerated, exact: the card's name, then the cameo
-      // while it has room (cut first when over 80, and the "Left out to fit"
-      // list names it: one pill per item, NEO-665).
+      // (NEO-711: cut only at step 13, so both cards keep it), and whatever a
+      // step cut that the list counts is named in "Left out to fit": one pill
+      // per item, NEO-665.
       await expect(cardTitle(drawer)).toHaveValue(title);
       const leftOutList = drawer.getByRole("list", { name: "Left out to fit", exact: true });
       // R2: nothing left out = no list, paired with the exact title just above.
@@ -347,7 +351,8 @@ test(
     await expect(playerChip(own, PLAYER)).toBeVisible();
     await expect(anyPlayerChip(own)).toHaveCount(1);
     await expect(cameoChip(own, CAMEO)).toBeVisible();
-    // NEO-645 C7: 79 characters once "Base" (84 with it, the first word cut) is out; nothing else cut.
+    // NEO-645 C7 + NEO-711: 84 in full; the trims reach only 81 ("#", " & " to ", ", that comma), so
+    // they are put back, and step 2 cuts "Base": 79, nothing else cut.
     await expect(cardTitle(own)).toHaveValue(
       `${SET_TITLE} ${PLAYER} & ${CAMEO} #${OWN} Cincinnati Reds Baseball`,
     );
