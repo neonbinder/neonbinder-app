@@ -201,3 +201,4 @@
 - [Add new team entry points](patterns_add_new_team_tile_and_team_management_add_team.md) — NEO-709 tile form after No team; TM Add team dialog; custom-sport league
 - [File drop: native locator.drop](patterns_file_drop_with_native_locator_drop.md) — drop on a child inside the drop frame; no evaluateHandle DataTransfer
 - [Edit names pencil (NEO-706)](patterns_edit_names_pencil_and_card_text_paragraph.md) — chip/paragraph text clash; Player tile on every card; status lines
+- [NEO-711 drop toggles, college](patterns_neo711_drop_toggles_and_college_team_fixtures.md) — no-player blue cards, move-based proof, NCAA college team, trims vs steps
