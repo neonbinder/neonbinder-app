@@ -980,10 +980,11 @@ type TitleState = {
  * need." and "this would apply to all of the different trims we can apply not
  * just &s and plural."): every INSTANCE is its own choice, and the loop applies
  * the combination that removes the FEWEST characters and still reaches 80.
- * Among combinations that remove the same number of characters, the one that
- * changes fewest instances; then the one that prefers the later trims in the
- * list below (plural, then the & join, then periods, then "#"). No
- * combination reaching 80 means none is applied. Mixed output ("A, B & C",
+ * Among combinations that remove the same number of characters (Jason,
+ * 2026-12-01): "Fewer changes win", the one that changes fewest instances;
+ * then "Production order", the order NEO-711 tries the trims: "#", periods,
+ * " & " -> ", ", that comma dropped, then the plurals, the earlier preferred
+ * (see `chooseTrims`). No combination reaching 80 means none is applied. Mixed output ("A, B & C",
  * "J.T") is accepted.
  *
  * The old trim 5, "Jr", is step 13 now, widened to every generational suffix
@@ -1242,18 +1243,24 @@ function renderTitle(state: TitleState, found?: TrimInstance[]): string {
  * we need"; ruled the same day: the combination that removes the FEWEST
  * characters that still brings the title to 80, every instance its own
  * choice) — which of `found` to switch on to save at least `need` characters.
- * Among the combinations that save the same number of characters, the one that
- * changes fewest instances, then the one with the most plural trims, then
- * joins, then periods, then the "#". `undefined` when all of them together do
- * not save `need`.
+ * Among the combinations that save the same number of characters (Jason,
+ * 2026-12-01): "Fewer changes win", the one that changes fewest instances; then
+ * "Production order", the order NEO-711 tries the trims: "#", then periods,
+ * then " & " -> ", ", then dropping that comma, then the plurals. The earlier
+ * trim is preferred: more "#" wins, then more periods, then more ", " joins,
+ * then more " " joins (comma dropped), the plurals last. Still tied, the
+ * earliest instance in the title. `undefined` when all of them together do not
+ * save `need`.
  */
 function chooseTrims(found: readonly TrimInstance[], need: number): TrimSelection | undefined {
   type Pick = { index: number; saves: number };
   type Best = { changed: number; kinds: number[]; picks: Pick[] };
-  const KIND_ORDER: TrimKind[] = ["plural", "join", "period", "hash"];
+  // Production order. A join is two trims: ", " saves 1, " " (comma dropped) saves 2.
+  const orderOf = (kind: TrimKind, saves: number): number =>
+    kind === "hash" ? 0 : kind === "period" ? 1 : kind === "join" ? (saves === 2 ? 3 : 2) : 4;
   const more = (a: Best, b: Best): boolean => {
     if (a.changed !== b.changed) return a.changed < b.changed;
-    for (let k = 0; k < KIND_ORDER.length; k += 1) {
+    for (let k = 0; k < a.kinds.length; k += 1) {
       if (a.kinds[k] !== b.kinds[k]) return a.kinds[k] > b.kinds[k];
     }
     return false;
@@ -1262,7 +1269,7 @@ function chooseTrims(found: readonly TrimInstance[], need: number): TrimSelectio
   if (need > most) return undefined;
   // best[s]: the best way to save exactly s characters with the instances so far.
   let best: Array<Best | undefined> = new Array(most + 1).fill(undefined);
-  best[0] = { changed: 0, kinds: [0, 0, 0, 0], picks: [] };
+  best[0] = { changed: 0, kinds: [0, 0, 0, 0, 0], picks: [] };
   found.forEach((item, index) => {
     const next = [...best];
     for (let s = 0; s <= most; s += 1) {
@@ -1271,7 +1278,7 @@ function chooseTrims(found: readonly TrimInstance[], need: number): TrimSelectio
       for (const saves of item.savings) {
         if (s + saves > most) continue;
         const kinds = [...from.kinds];
-        kinds[KIND_ORDER.indexOf(item.kind)] += 1;
+        kinds[orderOf(item.kind, saves)] += 1;
         const candidate: Best = {
           changed: from.changed + 1,
           kinds,
@@ -2158,14 +2165,10 @@ export function leftOutOfTitle(
     const numberWords = wordsOf(cardNumber);
     const withHash = [`#${numberWords[0]}`, ...numberWords.slice(1)];
     const foldedNumber = wordsOf(foldTrims(cardNumber));
-    // NEO-713 — a trim is per instance now, so a number's period may go while
-    // its "#" stays ("#1." -> "#1").
-    const foldedWithHash = [`#${foldedNumber[0]}`, ...foldedNumber.slice(1)];
     if (
       !hasPhrase(words, numberWords) &&
       !hasPhrase(words, withHash) &&
-      !hasPhrase(foldedWords, foldedNumber) &&
-      !hasPhrase(foldedWords, foldedWithHash)
+      !hasPhrase(foldedWords, foldedNumber)
     ) {
       add(`#${cardNumber}`);
     }

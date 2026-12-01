@@ -486,10 +486,9 @@ describe("NEO-609 cut rows, as NEO-711 steps", () => {
     );
     // NEO-711: cameos moved below the sport (14 vs 9). The sport goes, then
     // the trims fit. It was "... Ichiro & Ken Griffey Jr. #7 Baseball" with
-    // "Zed Smith" left out. NEO-713: three over, so the fewest characters that
-    // do it are the two joins (", " saves 1, " " saves 2); the "#" and the
-    // period stay.
-    expect(a.title).toMatch(/Ichiro, Ken Griffey Jr\. Zed Smith #7$/);
+    // "Zed Smith" left out. NEO-713: three over, two instances do it: the "#"
+    // and the first join as " " (saves 2); the period stays.
+    expect(a.title).toMatch(/Ichiro Ken Griffey Jr\. & Zed Smith 7$/);
     expect(a.dropped).toEqual([]);
     expect(a.tidyUp).toBe(false);
     expect(a.coreFits).toBe(true);

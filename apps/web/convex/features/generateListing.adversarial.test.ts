@@ -107,9 +107,9 @@ describe("NEO-711 adversarial: periods beside digits (trim 2)", () => {
     trimmedOnly(card, a);
   });
 
-  // NEO-713 — two over: the two periods of "J.T." save 2 and change as many
-  // instances as the "#" and one period would, and the list prefers periods.
-  it("\"2.0\" in the set keeps its period while \"J.T.\" loses both of its own", () => {
+  // NEO-713 — two over: the "#" and one period of "J.T." (the earlier one)
+  // change as many instances as its two periods, and the list prefers the "#".
+  it("\"2.0\" in the set keeps its period while \"J.T.\" loses one of its own", () => {
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome 2.0 Update Series Sapphire Edition Gold Velvet",
@@ -119,13 +119,14 @@ describe("NEO-711 adversarial: periods beside digits (trim 2)", () => {
     const a = shortens(
       card,
       "2024 Topps Chrome 2.0 Update Series Sapphire Edition Gold Velvet J.T. Realmuto #27",
-      "2024 Topps Chrome 2.0 Update Series Sapphire Edition Gold Velvet JT Realmuto #27",
+      "2024 Topps Chrome 2.0 Update Series Sapphire Edition Gold Velvet JT. Realmuto 27",
     );
     trimmedOnly(card, a);
   });
 
-  // NEO-713 — three over: the three periods go (the number's too), the "#" stays.
-  it("a card number ending in a period (\"#1.\") loses its period, and the periods of \"J.T.\" with it", () => {
+  // NEO-713 — three over: the "#" and the two periods of "J.T." go; the
+  // number's own period stays (the "#" comes first in the list).
+  it("a card number ending in a period (\"#1.\") loses the \"#\" and the periods of \"J.T.\", and keeps its own", () => {
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Update Series Sapphire Edition Gold Wave Refrac",
@@ -135,7 +136,7 @@ describe("NEO-711 adversarial: periods beside digits (trim 2)", () => {
     const a = shortens(
       card,
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Refrac J.T. Realmuto #1.",
-      "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Refrac JT Realmuto #1",
+      "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Refrac JT Realmuto 1.",
     );
     trimmedOnly(card, a);
   });
@@ -168,15 +169,15 @@ describe("NEO-711 adversarial: \"&\" (trims 3 and 4)", () => {
   it("\"R&B\" is never touched while the players' \" & \" becomes \", \"", () => {
     const card: ListingCardInputs = {
       ...topps,
-      setName: "R&B Chrome Update Series Opal Edition Green",
-      cardNumber: "5",
+      setName: "R&B Chrome Update Series Opal Edition Green Ex",
+      cardNumber: "",
       playerNames: ["Juan Soto"],
       cameoNames: ["Aaron Judge"],
     };
     const a = shortens(
       card,
-      "2024 Topps R&B Chrome Update Series Opal Edition Green Juan Soto & Aaron Judge #5",
-      "2024 Topps R&B Chrome Update Series Opal Edition Green Juan Soto, Aaron Judge #5",
+      "2024 Topps R&B Chrome Update Series Opal Edition Green Ex Juan Soto & Aaron Judge",
+      "2024 Topps R&B Chrome Update Series Opal Edition Green Ex Juan Soto, Aaron Judge",
     );
     trimmedOnly(card, a);
   });
@@ -350,7 +351,7 @@ describe("NEO-711 adversarial: a college team with no location", () => {
     const a = shortens(
       card,
       "2024 Topps Chrome Update Series Sapphire Edition Gold J.T. Realmuto #15 Wolverines",
-      "2024 Topps Chrome Update Series Sapphire Edition Gold JT Realmuto #15 Wolverines",
+      "2024 Topps Chrome Update Series Sapphire Edition Gold JT. Realmuto 15 Wolverines",
     );
     trimmedOnly(card, a);
   });

@@ -12,8 +12,10 @@
  * type we have and then apply the minimal number of them to get to what we
  * need."): every instance is its own choice, and the combination that removes
  * the FEWEST characters and still brings the title to 80 is applied. Among
- * equal savings, the fewest instances changed, then the later trims in the
- * list above. None reaching 80 means none applied.
+ * equal savings, "Fewer changes win" (the fewest instances changed), then
+ * "Production order": the order of the list above, "#" first, then periods,
+ * then ", " joins, then " " joins, plurals last, and the earliest instance.
+ * None reaching 80 means none applied.
  *
  * The old trim 5, "Jr", is cut step 13 now, for every generational suffix
  * (Jason, 2026-12-01: "lets take trim 5 (the Jr) and move it to be the new
@@ -109,16 +111,16 @@ describe("NEO-711 each trim, on a card that needs exactly that many", () => {
   test("trim 3: \" & \" becomes \", \"", () => {
     const card: ListingCardInputs = {
       ...topps,
-      setName: "Chrome Update Series Sapphire Edition Black",
-      cardNumber: "9",
+      setName: "Chrome Update Series Sapphire Edition Black Ex",
+      cardNumber: "",
       playerNames: ["Aaron Judge"],
       cameoNames: ["Juan Soto"],
     };
-    // One over: the join and the "#" both save 1, and the list prefers the join.
+    // NEO-713 — one over, and no "#" or period to take first: the join's ", ".
     const a = shortens(
       card,
-      "2024 Topps Chrome Update Series Sapphire Edition Black Aaron Judge & Juan Soto #9",
-      "2024 Topps Chrome Update Series Sapphire Edition Black Aaron Judge, Juan Soto #9",
+      "2024 Topps Chrome Update Series Sapphire Edition Black Ex Aaron Judge & Juan Soto",
+      "2024 Topps Chrome Update Series Sapphire Edition Black Ex Aaron Judge, Juan Soto",
     );
     trimmedOnly(card, a);
   });
@@ -191,9 +193,7 @@ describe("NEO-711 each trim, on a card that needs exactly that many", () => {
 });
 
 describe("NEO-711 trims stop at the first fit, and go back when none fits", () => {
-  // NEO-713 — one over: the "#" and each period save 1, and the list prefers
-  // the later trim, so a period goes and the "#" stays.
-  test("one character over: one instance goes, a period rather than the \"#\"", () => {
+  test("one character over: only the \"#\" goes, the periods stay", () => {
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Update Series Sapphire Edition Gold Wave Red",
@@ -203,7 +203,7 @@ describe("NEO-711 trims stop at the first fit, and go back when none fits", () =
     const a = shortens(
       card,
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Red J.T. Realmuto #251",
-      "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Red JT. Realmuto #251",
+      "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Red J.T. Realmuto 251",
     );
     trimmedOnly(card, a);
   });
@@ -227,7 +227,7 @@ describe("NEO-711 trims stop at the first fit, and go back when none fits", () =
   });
 
   // NEO-711 — team 14 -> 15, number 15 -> 16.
-  // NEO-713 — after the team, two over: two instances, the periods before the "#".
+  // NEO-713 — after the team, two over: the "#" and one period (the earlier).
   test("twelve over: the team goes (15), then two trims finish it before the number (16) is needed", () => {
     const card: ListingCardInputs = {
       ...topps,
@@ -239,7 +239,7 @@ describe("NEO-711 trims stop at the first fit, and go back when none fits", () =
     const a = shortens(
       card,
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Green J.T. Realmuto #27 Blue Jays",
-      "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Green JT Realmuto #27",
+      "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Green JT. Realmuto 27",
     );
     // The number is still there, so only the team is left out.
     expect(a.dropped).toEqual(["Blue Jays"]);
@@ -360,13 +360,13 @@ describe("NEO-711 trims 3 and 4 touch only the join between the card's people", 
     const card: ListingCardInputs = {
       ...topps,
       ...people,
-      setName: "Allen & Ginter Chrome Gold Wave Refractors",
-      cardNumber: "19",
+      setName: "Allen & Ginter Chrome Gold Wave Refractors Exo",
+      cardNumber: "",
     };
     const a = shortens(
       card,
-      "2024 Topps Allen & Ginter Chrome Gold Wave Refractors Aaron Judge & Juan Soto #19",
-      "2024 Topps Allen & Ginter Chrome Gold Wave Refractors Aaron Judge, Juan Soto #19",
+      "2024 Topps Allen & Ginter Chrome Gold Wave Refractors Exo Aaron Judge & Juan Soto",
+      "2024 Topps Allen & Ginter Chrome Gold Wave Refractors Exo Aaron Judge, Juan Soto",
     );
     trimmedOnly(card, a);
   });
@@ -376,14 +376,14 @@ describe("NEO-711 trims 3 and 4 touch only the join between the card's people", 
     const card: ListingCardInputs = {
       year: "2024",
       manufacturer: "Rock & Roll",
-      setName: "Chrome Update Series Gold Refractor",
+      setName: "Chrome Update Series Gold Refractor Exot",
       ...people,
-      cardNumber: "199",
+      cardNumber: "",
     };
     const a = shortens(
       card,
-      "2024 Rock & Roll Chrome Update Series Gold Refractor Aaron Judge & Juan Soto #199",
-      "2024 Rock & Roll Chrome Update Series Gold Refractor Aaron Judge, Juan Soto #199",
+      "2024 Rock & Roll Chrome Update Series Gold Refractor Exot Aaron Judge & Juan Soto",
+      "2024 Rock & Roll Chrome Update Series Gold Refractor Exot Aaron Judge, Juan Soto",
     );
     trimmedOnly(card, a);
   });
@@ -422,15 +422,15 @@ describe("NEO-711 trims 3 and 4 touch only the join between the card's people", 
   test("an \" & \" in the card's own name stays while its cameos' join becomes \", \" (trim 3)", () => {
     const card: ListingCardInputs = {
       ...topps,
-      setName: "Chrome Update Series Gold",
+      setName: "Chrome Update Series Gold Exo",
       subjectName: "Fenway & Wrigley",
-      cardNumber: "19",
+      cardNumber: "",
       cameoNames: ["Aaron Judge", "Juan Soto"],
     };
     const a = shortens(
       card,
-      "2024 Topps Chrome Update Series Gold Fenway & Wrigley Aaron Judge & Juan Soto #19",
-      "2024 Topps Chrome Update Series Gold Fenway & Wrigley Aaron Judge, Juan Soto #19",
+      "2024 Topps Chrome Update Series Gold Exo Fenway & Wrigley Aaron Judge & Juan Soto",
+      "2024 Topps Chrome Update Series Gold Exo Fenway & Wrigley Aaron Judge, Juan Soto",
     );
     trimmedOnly(card, a);
   });
@@ -593,6 +593,10 @@ describe("NEO-711 a trim is never Tidy Up and never left out", () => {
  * NEO-713 — Jason, 2026-12-01: "81 characters we'd remove just the "s"; 82 the
  * "es"; 83 both the "s" and "es"" ... and his museum card, where shortening one
  * plural fits, so only that one is shortened.
+ *
+ * Ties, ruled the same day: "Fewer changes win", then "Production order" ("#",
+ * periods, ", " joins, " " joins, plurals last). So the crowd card at 81 turns
+ * one "&" into "," and keeps both plurals.
  */
 describe("NEO-713 the fewest characters that fit", () => {
   const museum = (parallel: string): ListingCardInputs => ({
@@ -666,7 +670,10 @@ describe("NEO-713 the fewest characters that fit", () => {
     };
   };
 
-  /** The brute-force answer: fewest characters, then fewest changed, then the later trims. */
+  /**
+   * The brute-force answer: fewest characters, then fewest changed, then
+   * production order (more ", " joins, then more " " joins, the plurals last).
+   */
   const oracle = (over: number) => {
     let best: { saved: number; changed: number; s: boolean; es: boolean; comma: number; space: number } | undefined;
     const better = (
@@ -675,9 +682,9 @@ describe("NEO-713 the fewest characters that fit", () => {
     ): boolean => {
       if (a.saved !== b.saved) return a.saved < b.saved;
       if (a.changed !== b.changed) return a.changed < b.changed;
-      const plurals = (x: typeof a) => Number(x.s) + Number(x.es);
-      if (plurals(a) !== plurals(b)) return plurals(a) > plurals(b);
-      return a.comma + a.space > b.comma + b.space;
+      if (a.comma !== b.comma) return a.comma > b.comma;
+      if (a.space !== b.space) return a.space > b.space;
+      return false;
     };
     for (const s of [false, true]) {
       for (const es of [false, true]) {
@@ -694,11 +701,13 @@ describe("NEO-713 the fewest characters that fit", () => {
     return best;
   };
 
-  test("81: just the \"s\"; 82: just the \"es\"; 83: both (Jason's table)", () => {
+  // Jason, 2026-12-01 (the crowd card at 81): one "&" becomes "," and both
+  // plurals stay. The joins come before the plurals in the production order.
+  test("81: one \"&\" becomes \",\" and both plurals stay; 82: one join goes to \" \"; 83: a \", \" and a \" \"", () => {
     const at = (length: number) => assessListingTitle(crowdAt(length)).title;
-    expect(did(at(81))).toEqual({ s: true, es: false, comma: 0, space: 0 });
-    expect(did(at(82))).toEqual({ s: false, es: true, comma: 0, space: 0 });
-    expect(did(at(83))).toEqual({ s: true, es: true, comma: 0, space: 0 });
+    expect(did(at(81))).toEqual({ s: false, es: false, comma: 1, space: 0 });
+    expect(did(at(82))).toEqual({ s: false, es: false, comma: 0, space: 1 });
+    expect(did(at(83))).toEqual({ s: false, es: false, comma: 1, space: 1 });
   });
 
   test.each(Array.from({ length: 13 }, (_, i) => 81 + i))(
@@ -731,9 +740,9 @@ describe("NEO-713 the fewest characters that fit", () => {
     expect(a.title.length).toBe(80);
   });
 
-  test("a mix is accepted: four over takes \"es\" and one join (as \" \"), and leaves the other joins and the \"s\"", () => {
+  test("a mix is accepted: four over takes two joins (as \" \"), and leaves the other joins and both plurals", () => {
     const a = assessListingTitle(crowdAt(84));
-    expect(did(a.title)).toEqual({ s: false, es: true, comma: 0, space: 1 });
+    expect(did(a.title)).toEqual({ s: false, es: false, comma: 0, space: 2 });
     expect(a.title).toContain(" & ");
     expect(a.title.length).toBe(80);
   });
