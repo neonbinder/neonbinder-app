@@ -129,7 +129,37 @@ export const AUTOGRAPH_FORMAT_LEVELS: ReadonlySet<string> = new Set([
  */
 export const NODE_ONLY_FEATURE_KEYS: ReadonlySet<string> = new Set([
   "autographFormat",
+  // NEO-710: the Print run a new card under this row takes when it brings none
+  // (`bornCardPrintRun`). Never the derived `selectorOptions.printRun`.
+  "defaultPrintRun",
 ]);
+
+/** The largest Print run an operator can type: the bound `updateCard` puts on a card's run. */
+export const MAX_DEFAULT_PRINT_RUN = 1_000_000;
+
+/** `n` when `value` is a whole number from 1 to `MAX_DEFAULT_PRINT_RUN` written in plain digits. */
+function parseDefaultPrintRun(value: string | undefined): number | undefined {
+  if (value === undefined || !/^\d+$/.test(value)) return undefined;
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 && n <= MAX_DEFAULT_PRINT_RUN ? n : undefined;
+}
+
+/**
+ * NEO-710 — the Print run a NEW card is born with. "Default for new cards"
+ * (Jason): the card keeps its own run when it brings one (a marketplace, a
+ * checklist, a parallel copy's SportLots/checklist run); only a card that
+ * brings none takes its row's `features.defaultPrintRun`. The one reading,
+ * called by every birth path and by the pre-save title preview so the stored
+ * run, the title, the description and the eBay aspect agree. A malformed
+ * stored default reads as none.
+ */
+export function bornCardPrintRun(
+  cardRun: number | undefined,
+  inherited: Readonly<Record<string, string>> | undefined,
+): number | undefined {
+  if (cardRun !== undefined) return cardRun;
+  return parseDefaultPrintRun(inherited?.defaultPrintRun);
+}
 
 /**
  * A parent's `features` as a new child (node or card) inherits them: every
@@ -449,6 +479,12 @@ export function validateFeatureValue(key: string, value: string): void {
   }
   if (key === "totalCardCount" && value !== "" && !/^\d+$/.test(value)) {
     throw new Error(`Invalid totalCardCount value: ${value}`);
+  }
+  // NEO-710: a row's default Print run is a whole number, 1 to 1,000,000 (the
+  // bound `updateCard` puts on a card's run). (A clear, "", never reaches this
+  // guard; see `applyFeatureEdit` in selectorOptions.ts.)
+  if (key === "defaultPrintRun" && parseDefaultPrintRun(value) === undefined) {
+    throw new Error(`Invalid defaultPrintRun value: ${value}`);
   }
   // NEO-345: a leaf's autograph format is a closed vocabulary — the cascade
   // writes it into `features.autographed`, whose own options are exactly

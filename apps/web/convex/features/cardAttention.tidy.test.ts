@@ -13,6 +13,7 @@ import { describe, expect, test } from "vitest";
 import {
   blocksParallelBuild,
   deriveCardAttention,
+  parallelBuildHold,
   type AttentionCardRow,
 } from "./cardAttention";
 import { assessListingTitle } from "./generateListing";
@@ -452,5 +453,77 @@ describe("deriveCardAttention — pink beats blue, and the order is the tiles'",
     expect(
       deriveCardAttention(row, { careerGaps: [{ playerId: "p1", teamId: "t1" }] }).items.map((i) => i.kind),
     ).toEqual(["sourcesDisagree", "playerName", "careerGap", "autograph", "titleOverLimit"]);
+  });
+});
+
+describe("deriveCardAttention — blue: print run off its row's (NEO-710)", () => {
+  const printRunItems = (row: AttentionCardRow, rowPrintRun?: number) =>
+    deriveCardAttention(row, { rowPrintRun }).items.filter((i) => i.kind === "printRun");
+
+  test("raises nothing when the row has no default", () => {
+    expect(deriveCardAttention({ ...CLEAN, printRun: 50 }).items).toEqual([]);
+    expect(deriveCardAttention({ ...CLEAN, printRun: 50 }, {}).items).toEqual([]);
+  });
+
+  test("raises nothing when the runs agree", () => {
+    expect(printRunItems({ ...CLEAN, printRun: 99 }, 99)).toEqual([]);
+  });
+
+  test("raises nothing for a card with no run", () => {
+    expect(printRunItems({ ...CLEAN }, 99)).toEqual([]);
+    expect(printRunItems({ ...CLEAN, attributes: ["RC"] }, 99)).toEqual([]);
+  });
+
+  test("raises a blue item when the card's run is not the row's", () => {
+    const attention = deriveCardAttention({ ...CLEAN, printRun: 50 }, { rowPrintRun: 99 });
+    expect(attention.items).toEqual([
+      { level: "check", kind: "printRun", set: 99, card: [50] },
+    ]);
+    expect(attention.level).toBe("check");
+  });
+
+  test("a raw SN token that is not the row's run raises it, though printRun is the row's", () => {
+    expect(printRunItems({ ...CLEAN, printRun: 99, attributes: ["NUM", "SN25"] }, 99)).toEqual([
+      { level: "check", kind: "printRun", set: 99, card: [25] },
+    ]);
+  });
+
+  test("a raw SN token alone (no stored run) raises it, and an agreeing token does not", () => {
+    expect(printRunItems({ ...CLEAN, attributes: ["SN25"] }, 99)).toHaveLength(1);
+    expect(printRunItems({ ...CLEAN, attributes: ["SN99"] }, 99)).toEqual([]);
+  });
+
+  test("lists each differing run once", () => {
+    expect(
+      printRunItems({ ...CLEAN, printRun: 50, attributes: ["SN50", "SN25"] }, 99),
+    ).toEqual([{ level: "check", kind: "printRun", set: 99, card: [50, 25] }]);
+  });
+
+  test("a guest (no rowPrintRun) raises nothing whatever its run", () => {
+    expect(deriveCardAttention({ ...CLEAN, printRun: 50, attributes: ["SN25"] }, { careerGaps: [] }).items).toEqual([]);
+  });
+
+  test("a pink item on the same card keeps the level fix", () => {
+    const attention = deriveCardAttention(
+      { ...CLEAN, printRun: 50, pendingPlayerNames: ["Mike Trout"] },
+      { rowPrintRun: 99 },
+    );
+    expect(attention.level).toBe("fix");
+    expect(attention.items.map((i) => i.kind)).toEqual(["playerName", "printRun"]);
+  });
+
+  test("sits between autograph and the title items", () => {
+    const attention = deriveCardAttention(
+      { ...CLEAN, attributes: ["AU"], printRun: 50, listingTitleTruncated: true },
+      { rowPrintRun: 99 },
+    );
+    expect(attention.items.map((i) => i.kind)).toEqual(["autograph", "printRun", "titleCut"]);
+  });
+
+  test("never holds the parallel build", () => {
+    const row = { ...CLEAN, printRun: 50 };
+    expect(deriveCardAttention(row, { rowPrintRun: 99 }).level).toBe("check");
+    expect(parallelBuildHold(row)).toBeNull();
+    expect(blocksParallelBuild(row)).toBe(false);
   });
 });
