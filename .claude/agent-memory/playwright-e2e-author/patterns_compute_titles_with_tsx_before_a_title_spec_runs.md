@@ -58,3 +58,12 @@ compute the pill with `leftOutOfTitle(inputs, title)`. Plants that red the order
 trim (`trims >= TRIM_JR` -> `trims > TITLE_TRIMS`) and the cameo step (`ROW.cameo,` ->
 `ROW.typeName,`), run `plant --fresh --expect '<new title>'` on an adopting sole writer,
 then `e2e-run seed` (the plant stored poisoned titles).
+
+**NEO-713 trims are per instance now:** the combination saving the FEWEST characters that
+fits, then fewer changes, then "#", periods, ", ", " ", plurals. A discriminating fixture vs
+the old cumulative rule: need 2 with a "#", two periods (they may sit in the card NUMBER,
+"P.P.9-…", so the catalogue player stays) and a level named "Patches" (drops 2): new = the
+plural alone, old = "#" + every period. Red against production without hand edits:
+`git diff HEAD origin/main -- <generator> > scratchpad/x.diff`, then
+`e2e-run plant --patch ../../scratchpad/x.diff --expect '<old title fragment>'` (pushes,
+runs, restores, re-pushes); follow with a plain `run --push` to show green on the branch.

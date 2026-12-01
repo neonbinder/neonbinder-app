@@ -150,7 +150,7 @@
 - [Name-fold specs on a discard-only fixtu…](patterns_name_fold_specs_on_a_discard_only_fixture.md) — NEO-643: full-row CSV, toggle conflict cl…
 - [Key-chain change vs the reference seed](patterns_key_chain_change_vs_reference_seed.md) — seed imports old nameNormalized; known na…
 - [Match Cards skip is a per-fixture fact](patterns_match_cards_skip_is_a_per_fixture_fact.md) — NEO-640: matchCards fact, progress group + Cancel card fetch, skip copy, absence by role
-- [Compute titles with tsx first](patterns_compute_titles_with_tsx_before_a_title_spec_runs.md) — token is 6-12 chars: padEnd(12) for knife-edge titles; NEO-693 cuts variation name
+- [Compute titles with tsx first](patterns_compute_titles_with_tsx_before_a_title_spec_runs.md) — pad token to 12; NEO-713 per-instance trims; red vs origin/main via plant --patch
 - [Typed-title overwrite proof needs every word](typed-title-overwrite-proof-needs-every-word.md) — NEO-637 rebuilds a typed title missing words anyway; shorten twice on one card
 - [Checklist total, lib plants](patterns_checklist_total_and_lib_plants_reaching_convex.md) — "N of M cards" total; lib/ plant needs a convex/ touch
 - [Plant first, one-shot fixture](patterns_plant_first_on_a_one_shot_fresh_fixture.md) — consumed control: plant run, then pill probe; pill stale after a write
