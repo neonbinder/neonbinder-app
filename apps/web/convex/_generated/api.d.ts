@@ -164,6 +164,7 @@ import type * as lib_mlbSync_adoptTeams from "../lib/mlbSync/adoptTeams.js";
 import type * as lib_mlbSync_apiTypes from "../lib/mlbSync/apiTypes.js";
 import type * as lib_mlbSync_carryCaps from "../lib/mlbSync/carryCaps.js";
 import type * as lib_mlbSync_identity from "../lib/mlbSync/identity.js";
+import type * as lib_mlbSync_managers from "../lib/mlbSync/managers.js";
 import type * as lib_mlbSync_parents from "../lib/mlbSync/parents.js";
 import type * as lib_mlbSync_people from "../lib/mlbSync/people.js";
 import type * as lib_mlbSync_runCounts from "../lib/mlbSync/runCounts.js";
@@ -472,6 +473,7 @@ declare const fullApi: ApiFromModules<{
   "lib/mlbSync/apiTypes": typeof lib_mlbSync_apiTypes;
   "lib/mlbSync/carryCaps": typeof lib_mlbSync_carryCaps;
   "lib/mlbSync/identity": typeof lib_mlbSync_identity;
+  "lib/mlbSync/managers": typeof lib_mlbSync_managers;
   "lib/mlbSync/parents": typeof lib_mlbSync_parents;
   "lib/mlbSync/people": typeof lib_mlbSync_people;
   "lib/mlbSync/runCounts": typeof lib_mlbSync_runCounts;
