@@ -1162,7 +1162,7 @@ export default function BaseSetPicker({
           <div
             ref={setSlScroller}
             role="group"
-            aria-label={slOverflows ? "SportLots sets" : undefined}
+            aria-labelledby={slOverflows ? slListLabelId : undefined}
             tabIndex={slOverflows ? 0 : undefined}
             className={`flex-1 overflow-y-auto ${edge}py-3 space-y-1.5 focus-outline focus-visible:-outline-offset-2`}
           >

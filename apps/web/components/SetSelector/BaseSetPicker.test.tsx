@@ -677,16 +677,16 @@ describe("BaseSetPicker — the SportLots pane is a Tab stop only while it overf
     expect(pane.className).toContain("overflow-y-auto");
     // Nothing overflows yet: no stop, no name.
     expect(pane.hasAttribute("tabindex")).toBe(false);
-    expect(pane.hasAttribute("aria-label")).toBe(false);
+    expect(pane.hasAttribute("aria-labelledby")).toBe(false);
 
     setHeights(pane, 76, 24);
     fire();
     expect(pane.getAttribute("tabindex")).toBe("0");
-    expect(screen.getByRole("group", { name: "SportLots sets" })).toBe(pane);
+    expect(screen.getByRole("group", { name: "SportLots base" })).toBe(pane);
 
     setHeights(pane, 24, 24);
     fire();
     expect(pane.hasAttribute("tabindex")).toBe(false);
-    expect(pane.hasAttribute("aria-label")).toBe(false);
+    expect(pane.hasAttribute("aria-labelledby")).toBe(false);
   });
 });
