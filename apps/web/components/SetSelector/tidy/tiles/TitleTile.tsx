@@ -65,8 +65,9 @@ import type { TidyTileProps } from "../tile-types";
  *
  * - NEO-712: each "Left out to fit" pill is a button that puts its piece back
  *   into the title being edited, where the generator places it
- *   (`titleWithPieceBack`). The pills read the text in the box, and stay while
- *   it is over 80, so an operator can cut more by hand and add others back.
+ *   (`titleWithPieceBack`). The pills read what the box shows (the live
+ *   set-name preview too), and stay while it is over 80, so an operator can
+ *   cut more by hand and add others back.
  *
  * Everything saves as it is answered (J1) and opens inline, never in a dialog.
  */
@@ -286,7 +287,16 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   // While the set name is being shortened, the title (the box too, when it is
   // open) shows this card with the new set name as it is typed, until the
   // operator types a title of their own.
-  const shown = livePreviewTitle !== null && !typedOwn ? livePreviewTitle : text;
+  const previewing = livePreviewTitle !== null && !typedOwn;
+  const shown = previewing ? livePreviewTitle : text;
+  // While the set name is being shortened, pills and put-backs read the card
+  // with the set name typed so far, as it will be once saved (the preview, and
+  // a put-back into it): the name stands in for the description, so the
+  // description's words are not "left out".
+  const typedSetName = useMemo(
+    () => (livePreviewTitle !== null ? { setShortName: setNameDraft } : undefined),
+    [livePreviewTitle, setNameDraft],
+  );
   const state = titleLengthState(shown.length, LISTING_TITLE_MAX);
   // A name still waiting for its answer (a player or team not made yet) is not
   // in the title because it is unanswered, not because it did not fit.
@@ -294,9 +304,12 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
     () => [...(row.pendingPlayerNames ?? []), ...(row.pendingTeamNames ?? [])],
     [row.pendingPlayerNames, row.pendingTeamNames],
   );
+  // The pills read what the box shows, the live set-name preview included: a
+  // put-back acts on `shown`, so a pill read off the stored title could name a
+  // piece the preview already has (NEO-712).
   const leftOut = useMemo(
-    () => preview.leftOutOf(text, waitingNames),
-    [preview, text, waitingNames],
+    () => preview.leftOutOf(shown, waitingNames, typedSetName),
+    [preview, shown, waitingNames, typedSetName],
   );
   // The shortened-set-name note is a decision: a cut code is quiet, so it does
   // not stop the note (the pills above keep the full list).
@@ -320,7 +333,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   // when the title says it, so focus goes to the field.
   const putBack = (item: string) => {
     if (busy) return;
-    changeTitle(oneLine(preview.putBack(shown, item, waitingNames)));
+    changeTitle(oneLine(preview.putBack(shown, item, waitingNames, typedSetName)));
     preview.cancelConfirm();
     requestAnimationFrame(() => {
       const field = titleRef.current;

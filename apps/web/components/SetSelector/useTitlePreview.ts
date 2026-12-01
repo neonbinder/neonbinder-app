@@ -8,6 +8,7 @@ import {
   leftOutOfTitle,
   singularTypeName,
   titleWithPieceBack,
+  type ListingCardInputs,
 } from "../../convex/features/generateListing";
 import { withoutWaitingNames } from "../../convex/features/setNameInTitles";
 import { variantTypeKindFromTitle } from "../../convex/variantRole";
@@ -290,18 +291,26 @@ export type TitlePreview = {
    * in the stored title because they are not answered, not because they did
    * not fit, so they are never listed (NEO-645). `options.codes: false` reads
    * the list as a decision does (a cut code is quiet, so it is not counted).
+   * `options.setShortName` (NEO-712): the set name being typed in "Shorten the
+   * set name", when `text` is the live preview built with it; the card is read
+   * as it will be once saved ("" is a cleared name).
    */
   leftOutOf: (
     text: string,
     notYetNamed?: ReadonlyArray<string>,
-    options?: { codes?: boolean },
+    options?: { codes?: boolean; setShortName?: string },
   ) => string[];
   /**
    * NEO-712 — `text` with one "Left out to fit" piece (`item`, as listed) put
-   * back where the generator places it. `notYetNamed` as for `leftOutOf`.
-   * `text` itself until a preview is fetched.
+   * back where the generator places it. `notYetNamed` and `options.setShortName`
+   * as for `leftOutOf`. `text` itself until a preview is fetched.
    */
-  putBack: (text: string, item: string, notYetNamed?: ReadonlyArray<string>) => string;
+  putBack: (
+    text: string,
+    item: string,
+    notYetNamed?: ReadonlyArray<string>,
+    options?: { setShortName?: string },
+  ) => string;
   /** A regenerate is in flight (or its query has not resolved yet). */
   loading: boolean;
   /**
@@ -315,6 +324,11 @@ export type TitlePreview = {
   /** Drop a pending confirm — call it when the operator edits the draft again. */
   cancelConfirm: () => void;
 };
+
+/** NEO-712 — the set name typed in the live preview stands in for the stored one. */
+function withTypedSetName(base: ListingCardInputs, typed: string | undefined): ListingCardInputs {
+  return typed === undefined ? base : { ...base, setShortName: typed.trim() || undefined };
+}
 
 /**
  * @param cardId the card to preview a title for
@@ -372,16 +386,35 @@ export function useTitlePreview(
 
   const inputs = preview?.inputs;
   const leftOutOf = useCallback(
-    (text: string, notYetNamed?: ReadonlyArray<string>, options?: { codes?: boolean }) =>
+    (
+      text: string,
+      notYetNamed?: ReadonlyArray<string>,
+      options?: { codes?: boolean; setShortName?: string },
+    ) =>
       inputs
-        ? leftOutOfTitle(withoutWaitingNames(inputs, notYetNamed), text.trim(), options)
+        ? leftOutOfTitle(
+            withTypedSetName(withoutWaitingNames(inputs, notYetNamed), options?.setShortName),
+            text.trim(),
+            { codes: options?.codes },
+          )
         : [],
     [inputs],
   );
 
   const putBack = useCallback(
-    (text: string, item: string, notYetNamed?: ReadonlyArray<string>) =>
-      inputs ? titleWithPieceBack(withoutWaitingNames(inputs, notYetNamed), text, item) : text,
+    (
+      text: string,
+      item: string,
+      notYetNamed?: ReadonlyArray<string>,
+      options?: { setShortName?: string },
+    ) =>
+      inputs
+        ? titleWithPieceBack(
+            withTypedSetName(withoutWaitingNames(inputs, notYetNamed), options?.setShortName),
+            text,
+            item,
+          )
+        : text,
     [inputs],
   );
 

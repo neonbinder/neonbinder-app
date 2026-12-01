@@ -936,4 +936,44 @@ describe("TitleTile over 80: only the extra characters are pink, and the pills s
     expect(titleField().value).toBe(before);
     await act(async () => finish());
   });
+
+  describe("while the set name is being shortened, the pills read what the box shows", () => {
+    const open = () => fireEvent.click(screen.getByRole("button", { name: "Shorten the set name for every card" }));
+    const typeSetName = (v: string) =>
+      fireEvent.change(screen.getByLabelText("Set name in titles"), { target: { value: v } });
+    const BOX = "TC Update";
+
+    it("a piece the preview already has is not offered back (the stored title lacks it)", () => {
+      // Stored title leaves the team out; the preview with the typed name says it.
+      expect(assessListingTitle({ ...withTeam, setShortName: BOX }).title).toContain("Seattle Mariners");
+      renderTile(cardOf("c1", { listingTitle: SHORT }));
+      expect(leftOutPills()).toEqual(["Seattle Mariners"]);
+      open();
+      typeSetName(BOX);
+      expect(screen.queryByRole("list", { name: "Left out to fit" })).toBeNull();
+    });
+
+    it("a piece only the preview leaves out is offered, though the stored title has it, and the put-back lands in the preview", () => {
+      // The team is too long to ride with this card's title, so the preview built with
+      // the typed name leaves it out; the stored title (typed by hand once) has it.
+      const longTeam = "Seattle Mariners Of The Pacific Northwest Baseball Club";
+      const longTeamInputs = { ...inputs, teamNames: [longTeam] };
+      previewResult = { title: SHORT, coreFits: true, dropped: [], inputs: longTeamInputs };
+      const previewTitle = assessListingTitle({ ...longTeamInputs, setShortName: BOX }).title;
+      expect(previewTitle).not.toContain("Seattle");
+      renderTile(cardOf("c1", { listingTitle: `${SHORT} ${longTeam}` }));
+      expect(screen.queryByRole("list", { name: "Left out to fit" })).toBeNull();
+      open();
+      typeSetName(BOX);
+      // Only the team: the set name stands in for the description, so the year and
+      // set words it replaced are not "left out" of the preview.
+      expect(leftOutPills()).toEqual([longTeam]);
+      fireEvent.click(pillButton(longTeam));
+      // The put-back acted on the preview, not the stored title: the team once, the box text kept.
+      expect(titleField().value).toBe(`TC Update Aaron Judge #USC118 RC ${longTeam} Rookie`);
+      expect(titleField().value.match(/Seattle/g)).toHaveLength(1);
+      expect(titleField().value.startsWith(BOX)).toBe(true);
+      expect(screen.queryByRole("list", { name: "Left out to fit" })).toBeNull();
+    });
+  });
 });

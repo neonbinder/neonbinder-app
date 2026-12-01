@@ -77,4 +77,89 @@ describe("titleWithPieceBack", () => {
   test("whitespace in the text collapses to single spaces", () => {
     expect(titleWithPieceBack(card, "  Mike   Trout  ", "RC")).toBe("Mike Trout RC");
   });
+
+  // NEO-712 — every kind of pill, put back as the FULL title writes it. The
+  // card's title is generated whole (it fits), the piece is cut out of it by
+  // hand, and the pill the list then shows must put exactly that piece back:
+  // the result is the generated title, character for character.
+  describe("each pill kind restores what the full title prints", () => {
+    const base = {
+      year: "1996",
+      manufacturer: "Score",
+      setName: "Score Dugout Collection",
+      cardNumber: "DD-11",
+      playerNames: ["Mike Trout"],
+    } satisfies ListingCardInputs;
+
+    // [name, card, the piece as the full title prints it, the pill's label]
+    const kinds: Array<[string, ListingCardInputs, string, string]> = [
+      ["variation (a name)", { ...base, cardVariation: "Gold" }, "Variation: Gold", "Gold"],
+      ["variation (no name)", { ...base, isVariation: true }, "Variation", "Variation"],
+      ["team", { ...base, teamNames: ["Cincinnati Reds"] }, "Cincinnati Reds", "Cincinnati Reds"],
+      ["card number", base, "#DD-11", "#DD-11"],
+      ["print run", { ...base, printRun: 99 }, "/99", "/99"],
+      ["RELIC", { ...base, isRelic: true }, "RELIC", "RELIC"],
+      ["AUTO", { ...base, isAutograph: true }, "AUTO", "AUTO"],
+      ["SP", { ...base, shortPrint: "SSP" }, "SSP", "SSP"],
+      ["Reprint", { ...base, isReprint: true }, "Reprint", "Reprint"],
+      ["Case Hit", { ...base, isCaseHit: true }, "Case Hit", "Case Hit"],
+      ["a code", { ...base, otherAttributes: ["ERR"] }, "ERR", "ERR"],
+      ["a cameo", { ...base, cameoNames: ["Shohei Ohtani"] }, "Shohei Ohtani", "Shohei Ohtani"],
+      [
+        "a second player, whole name (with the & the title prints)",
+        { ...base, playerNames: ["Mike Trout", "Mookie Betts"] },
+        "& Mookie Betts",
+        "Mookie Betts",
+      ],
+      [
+        "a first name",
+        { ...base, playerNames: ["Mike Trout", "Mookie Betts"] },
+        "Mike",
+        "Mike",
+      ],
+      ["a year and set word", base, "Collection", "Collection"],
+    ];
+
+    test.each(kinds)("%s", (_name, inputs, printed, label) => {
+      const fullTitle = assessListingTitle(inputs).title;
+      expect(fullTitle).toContain(printed);
+      // The first-name pill is the one piece cut from inside a name: cut it
+      // from "Mike Trout" and the second player's whole name stays.
+      const cut = fullTitle.replace(printed, "").replace(/\s+/g, " ").trim();
+      expect(leftOutOfTitle(inputs, cut)).toContain(label);
+      const back = titleWithPieceBack(inputs, cut, label);
+      expect(back).toBe(fullTitle);
+      expect(leftOutOfTitle(inputs, back)).toEqual([]);
+    });
+
+    test("RC is put back as RC alone: the title's second spelling, Rookie, is never listed", () => {
+      const inputs = { ...base, isRookie: true };
+      expect(assessListingTitle(inputs).title).toBe("1996 Score Dugout Collection Mike Trout #DD-11 RC Rookie");
+      expect(leftOutOfTitle(inputs, "1996 Score Dugout Collection Mike Trout #DD-11")).toEqual(["RC"]);
+      expect(titleWithPieceBack(inputs, "1996 Score Dugout Collection Mike Trout #DD-11", "RC")).toBe(
+        "1996 Score Dugout Collection Mike Trout #DD-11 RC",
+      );
+    });
+
+    test("a variation's pill restores 'Variation: <name>' between the number and the rest, not the bare name", () => {
+      const inputs = { ...base, cardVariation: "Gold", isRookie: true };
+      expect(titleWithPieceBack(inputs, "1996 Score Dugout Collection Mike Trout #DD-11 RC", "Gold")).toBe(
+        "1996 Score Dugout Collection Mike Trout #DD-11 Variation: Gold RC",
+      );
+    });
+
+    test("a second player's name is not given a second & when the text already has one", () => {
+      const inputs = { ...base, playerNames: ["Mike Trout", "Mookie Betts"] };
+      expect(titleWithPieceBack(inputs, "1996 Score Dugout Collection Mike Trout & Betts #DD-11", "Mookie")).toBe(
+        "1996 Score Dugout Collection Mike Trout & Mookie Betts #DD-11",
+      );
+    });
+
+    test("a team the full title does not print on its own (the variation says it) goes in as listed, at the end", () => {
+      const inputs = { ...base, cardVariation: "Cincinnati Reds Red", teamNames: ["Cincinnati Reds"] };
+      expect(titleWithPieceBack(inputs, "1996 Score Dugout Collection Mike Trout #DD-11", "Cincinnati Reds")).toBe(
+        "1996 Score Dugout Collection Mike Trout #DD-11 Cincinnati Reds",
+      );
+    });
+  });
 });

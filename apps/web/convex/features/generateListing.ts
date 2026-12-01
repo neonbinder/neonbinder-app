@@ -2093,9 +2093,14 @@ export function leftOutOfTitle(
  * the full title is matched by its place among its repeats. Words are compared
  * as `leftOutOfTitle` compares them (case and edge punctuation folded).
  *
- * The piece is written as the list shows it ("Cincinnati Reds", "#DD-11",
- * "/99", "RC"). Pure: nothing is stored, and the result is the caller's draft
- * to edit and save as any typed title.
+ * The piece is written as the full title writes it, not as the list labels
+ * it: a variation's pill "Gold" puts back "Variation: Gold", and a second
+ * player's whole name comes with the " & " the full title prints before it.
+ * Every other pill ("Cincinnati Reds", "#DD-11", "/99", "RC", a first name)
+ * is written the same either way. A piece the full title does not print
+ * (a team it already says inside the variation) goes in as listed, at the
+ * end. Pure: nothing is stored, and the result is the caller's draft to edit
+ * and save as any typed title.
  */
 export function titleWithPieceBack(inputs: ListingCardInputs, text: string, item: string): string {
   const piece = item.trim();
@@ -2109,23 +2114,62 @@ export function titleWithPieceBack(inputs: ListingCardInputs, text: string, item
     (hasPhrase(wordsOf(text), wordsOf(box)) ||
       hasPhrase(wordsOf(foldTrims(text)), wordsOf(foldTrims(box))));
   const parts = box && carriesBox ? boxDescriptionParts(box) : builderDescriptionParts(inputs);
-  const full = renderTitle(fullTitleState(inputs, parts).state)
-    .split(/\s+/)
-    .filter(Boolean);
+  const fullState = fullTitleState(inputs, parts).state;
+  const full = renderTitle(fullState).split(/\s+/).filter(Boolean);
   const fullBare = full.map(bareWord);
   const textBare = tokens.map(bareWord);
+  // A word with nothing in it but punctuation ("&") is glue: it joins two
+  // things the title says, and is no word to place a piece by.
+  const isGlue = (word: string | undefined) => word !== undefined && bareWord(word) === "";
 
   const pieceBare = piece.split(/\s+/).map(bareWord).filter(Boolean);
+  // The run of the full title that says the piece, glue between its words
+  // included ("Allen & Ginter"): [first word, last word].
   let start = -1;
-  for (let i = 0; i + pieceBare.length <= fullBare.length && pieceBare.length > 0; i += 1) {
-    if (pieceBare.every((w, j) => fullBare[i + j] === w)) {
+  let end = -1;
+  for (let i = 0; i < fullBare.length && pieceBare.length > 0 && start === -1; i += 1) {
+    let at = i;
+    let matched = true;
+    for (const [n, word] of pieceBare.entries()) {
+      while (n > 0 && isGlue(full[at])) at += 1;
+      if (fullBare[at] !== word) {
+        matched = false;
+        break;
+      }
+      at += 1;
+    }
+    if (matched) {
       start = i;
-      break;
+      end = at - 1;
     }
   }
   // Words of one segment that the title kept apart ("Score Collection"): the
-  // first of them places the piece.
-  if (start === -1 && pieceBare.length > 0) start = fullBare.indexOf(pieceBare[0]);
+  // first of them places the piece, and the piece is written as listed.
+  let written = piece.split(/\s+/);
+  if (start === -1 && pieceBare.length > 0) {
+    start = fullBare.indexOf(pieceBare[0]);
+    end = start + pieceBare.length - 1;
+  } else if (start !== -1) {
+    written = full.slice(start, end + 1);
+    // A variation's pill names the variation ("Gold"); the full title says
+    // "Variation: Gold". Written as the title writes it, the whole token.
+    const token = fullState.tail.find((t) => t.kind === "variation" && t.in && t.stage);
+    if (
+      token?.stage &&
+      token.variationName &&
+      pieceBare.join(" ") === bareWordsOf(token.variationName).join(" ")
+    ) {
+      const words = variationTokenText(token.variationName, token.stage).split(/\s+/);
+      for (let i = Math.max(0, end - words.length + 1); i <= start; i += 1) {
+        if (words.every((w, j) => full[i + j] === w)) {
+          start = i;
+          end = i + words.length - 1;
+          written = words;
+          break;
+        }
+      }
+    }
+  }
   if (start === -1) return [...tokens, piece].join(" ");
 
   // Where `fullBare[at]` sits in `text`: its n-th copy there, n being its place
@@ -2138,15 +2182,34 @@ export function titleWithPieceBack(inputs: ListingCardInputs, text: string, item
     const nth = fullBare.slice(0, at).filter((w) => w === word).length;
     return copies[Math.min(nth, copies.length - 1)];
   };
+  // The glue the full title prints between the anchor word and the piece
+  // (" & " between two players) goes with the piece, unless `text` already
+  // has it there. Only when nothing but glue lies between them.
   for (let j = start - 1; j >= 0; j -= 1) {
     const at = placeInText(j);
-    if (at !== -1) return [...tokens.slice(0, at + 1), piece, ...tokens.slice(at + 1)].join(" ");
+    if (at === -1) continue;
+    const glue = full.slice(j + 1, start);
+    if (!glue.every((w) => isGlue(w))) glue.length = 0;
+    let cut = at + 1;
+    while (glue.length > 0 && tokens[cut] === glue[0]) {
+      glue.shift();
+      cut += 1;
+    }
+    return [...tokens.slice(0, cut), ...glue, ...written, ...tokens.slice(cut)].join(" ");
   }
-  for (let j = start + pieceBare.length; j < full.length; j += 1) {
+  for (let j = end + 1; j < full.length; j += 1) {
     const at = placeInText(j);
-    if (at !== -1) return [...tokens.slice(0, at), piece, ...tokens.slice(at)].join(" ");
+    if (at === -1) continue;
+    const glue = full.slice(end + 1, j);
+    if (!glue.every((w) => isGlue(w))) glue.length = 0;
+    let cut = at;
+    while (glue.length > 0 && tokens[cut - 1] === glue[glue.length - 1]) {
+      glue.pop();
+      cut -= 1;
+    }
+    return [...tokens.slice(0, cut), ...written, ...glue, ...tokens.slice(cut)].join(" ");
   }
-  return [...tokens, piece].join(" ");
+  return [...tokens, ...written].join(" ");
 }
 
 /**
