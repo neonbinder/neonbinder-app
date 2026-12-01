@@ -720,13 +720,14 @@ describe("the exact 80 / 81 boundary with levels and cameos", () => {
     expect(at80.title.length).toBe(80);
     expect(at80.title).toContain("Insert");
     expect(at80.title).toContain("Parallel");
-    // NEO-711: the trims are tried before step 1. At 81 the "#" alone goes;
-    // at 82 the period after "Jr" goes too. It was "Insert" cut (old row 5)
-    // with the cameo and "#7" kept.
+    // NEO-711: the trims are tried before step 1. It was "Insert" cut (old
+    // row 5) with the cameo and "#7" kept. NEO-713: the fewest characters; at
+    // 81 the join's ", " (it ties the "#" and the period, and the list
+    // prefers the join); at 82 the join's " " (saves 2, one instance).
     const at81 = assessListingTitle(card(2 + grow, { cameoNames: ["Ken Griffey Jr."] }));
-    expect(at81.title).toBe("2001 Topps SSSSSSSSS Gold Rush Insert Silver Parallel Ichiro & Ken Griffey Jr. 7");
+    expect(at81.title).toBe("2001 Topps SSSSSSSSS Gold Rush Insert Silver Parallel Ichiro, Ken Griffey Jr. #7");
     const at82 = assessListingTitle(card(3 + grow, { cameoNames: ["Ken Griffey Jr."] }));
-    expect(at82.title).toBe("2001 Topps SSSSSSSSSS Gold Rush Insert Silver Parallel Ichiro & Ken Griffey Jr 7");
+    expect(at82.title).toBe("2001 Topps SSSSSSSSSS Gold Rush Insert Silver Parallel Ichiro Ken Griffey Jr. #7");
   });
 });
 

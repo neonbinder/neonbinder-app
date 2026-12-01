@@ -324,10 +324,12 @@ describe("pickSourceAsCameo", () => {
     // list now makes step 2 (Base) first, and the cameo is step 14 (13 until
     // NEO-711 put the generational suffixes there, 2026-12-01), after the
     // sport (9). With the team the title is 86: step 2 brings it to 81, and
-    // trim 1 (the "#") brings it to 80 before step 3, so the cameo stays.
-    test("NEO-711: with the team, Base (step 2) and the '#' trim fit first and the cameo stays", async () => {
+    // one trim instance brings it to 80 before step 3, so the cameo stays
+    // (NEO-713: the "#" and the period each save 1, and the list prefers the
+    // period).
+    test("NEO-711: with the team, Base (step 2) and one trim fit first and the cameo stays", async () => {
       const c = await run(true);
-      expect(c.listingTitle).toBe("2026 Topps Chrome Hopping to It CPC Ronald Acuña Jr. 118 Atlanta Braves Baseball");
+      expect(c.listingTitle).toBe("2026 Topps Chrome Hopping to It CPC Ronald Acuña Jr #118 Atlanta Braves Baseball");
       expect(c.listingTitle!.length).toBeLessThanOrEqual(80);
       expect(c.secondaryPlayerIds).toHaveLength(1);
     });

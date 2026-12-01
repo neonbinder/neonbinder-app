@@ -441,11 +441,12 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
       teamNames: ["Royals"],
     };
     expect(assessListingTitle(fits).title).toBe("2024 Topps Chrome Bobby Witt Jr. #7 Royals");
-    // 81: trim 1 (the "#") fits it, so the loop stops before step 13.
+    // 81: one trim instance fits it (NEO-713: the "#" or the period saves 1 and
+    // the list prefers the period), so the loop stops before step 13.
     const a = shortens(
       { ...fits, setName: "Chrome Update Series Sapphire Edition Magenta" },
       "2024 Topps Chrome Update Series Sapphire Edition Magenta Bobby Witt Jr. #7 Royals",
-      "2024 Topps Chrome Update Series Sapphire Edition Magenta Bobby Witt Jr. 7 Royals",
+      "2024 Topps Chrome Update Series Sapphire Edition Magenta Bobby Witt Jr #7 Royals",
     );
     quiet(a);
   });

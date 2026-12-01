@@ -1952,15 +1952,16 @@ describe("NEO-528 + NEO-535 — cameos in the title: named while there is room, 
     expect(a.fits).toBe(true);
   });
 
-  test("at exactly 81 with a cameo the \"#\" (trim 1) goes before any step, and the cameo stays", () => {
+  test("at exactly 81 with a cameo the join (one trim) goes before any step, and the cameo stays", () => {
     const card = { ...base, teamNames: [] };
     const short = assessListingTitle(card).title;
     const cameo = nameOf(81 - short.length - 3);
     expect(cameo.length).toBeGreaterThan(10);
     const a = assessListingTitle({ ...card, cameoNames: [cameo] });
-    // NEO-711: the "#" is trim 1, tried before step 1; 81 -> 80. It was the
-    // title without the cameo (then step 7) and with "#17".
-    expect(a.title).toBe(`2024 Topps Chrome Shohei Ohtani & ${cameo} 17 RC Rookie Baseball`);
+    // NEO-711: the trims are tried before step 1; 81 -> 80. It was the title
+    // without the cameo (then step 7) and with "#17". NEO-713: the join's ", "
+    // and the "#" each save 1, and the list prefers the join.
+    expect(a.title).toBe(`2024 Topps Chrome Shohei Ohtani, ${cameo} #17 RC Rookie Baseball`);
     expect(a.title.length).toBe(80);
     expect(a.dropped).toEqual([]);
     expect(a.tidyUp).toBe(false);
@@ -2184,9 +2185,9 @@ describe("NEO-606 a team gives up its location before it goes", () => {
     expect(a.dropped).toEqual(["New York Yankees", "#17"]);
     expect(a.title.length).toBe(78);
     // NEO-711: the sport (step 9), the city (step 12) and "Jr." (step 13) go
-    // before the cameo (step 14), and the trims ("#", periods, " & " -> ", ")
-    // then keep the cameo. It was the cameo and the sport cut, "#17 New York
-    // Yankees".
+    // before the cameo (step 14), and the trims (NEO-713: here the join, " & "
+    // -> " ", which saves 2) then keep the cameo. It was the cameo and the
+    // sport cut, "#17 New York Yankees".
     const cameo = assessListingTitle(
       card(60, {
         cameoNames: ["Ken Griffey Jr."],
@@ -2195,8 +2196,8 @@ describe("NEO-606 a team gives up its location before it goes", () => {
         teamSplits: [NY],
       }),
     );
-    expect(cameo.title).toContain("Shohei Ohtani, Ken Griffey 17 Yankees");
-    expect(cameo.title.endsWith("Ohtani, Ken Griffey 17 Yankees")).toBe(true);
+    expect(cameo.title).toContain("Shohei Ohtani Ken Griffey #17 Yankees");
+    expect(cameo.title.endsWith("Ohtani Ken Griffey #17 Yankees")).toBe(true);
     expect(cameo.dropped).toEqual([]);
   });
 
