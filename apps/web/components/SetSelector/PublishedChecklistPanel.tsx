@@ -18,6 +18,7 @@ import PublisherChecklistLinks from "./PublisherChecklistLinks";
 import { ConfirmDialog } from "../modules/confirm-dialog";
 import { Input } from "../primitives/Input";
 import { Textarea } from "../primitives/Textarea";
+import { useFileDrop } from "@/src/hooks/useFileDrop";
 import { inertBackground } from "@/lib/dom/inert-background";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import {
@@ -319,103 +320,120 @@ export default function PublishedChecklistPanel({
   );
 
   const ready = stored ?? null;
-  const fileHint = ".xlsx, .pdf, .csv, .tsv or .txt. One file covers the whole set.";
+  // No checklist yet: the whole panel takes a dropped file (NEO-707), by the
+  // same door as Upload checklist, so the same types, checks and messages.
+  // One file at a time, as the picker does: the first of several is read.
+  const { dragging, dropProps } = useFileDrop({
+    onFiles: (files) => void onFile(files[0], uploadInputRef.current),
+  });
+  const fileHint = ready
+    ? ".xlsx, .pdf, .csv, .tsv or .txt. One file covers the whole set."
+    : "Drop or upload .xlsx, .pdf, .csv, .tsv or .txt. One file covers the whole set.";
   // The picker reads the refusal out with its hint while one stands (A-N6).
   const pickDescribedBy = readError ? `${hintId} ${readErrorId}` : hintId;
 
   return (
-    <section
-      aria-labelledby={headingId}
-      aria-busy={reading !== null || undefined}
-      className="space-y-2 rounded-md border border-rule p-3"
-    >
-      <h4 id={headingId} className="text-sm font-semibold text-ink">
-        Official checklist
-      </h4>
+    <section aria-labelledby={headingId} aria-busy={reading !== null || undefined}>
+      {/* The drop target is this inner frame, not the section: the dialogs below
+          portal to the body but React events still bubble to their React parent,
+          so a drop inside an open dialog must not reach the panel's drop. */}
+      <div
+        // A drag over the empty panel lights it the way the photo drop zone does:
+        // a dashed neon-purple frame and a wash, so the cue is shape as well as colour.
+        {...(ready ? {} : dropProps)}
+        className={[
+          "space-y-2 rounded-md border p-3 transition-colors",
+          !ready && dragging ? "border-dashed border-neon-purple bg-neon-purple/10" : "border-rule",
+        ].join(" ")}
+      >
+        <h4 id={headingId} className="text-sm font-semibold text-ink">
+          Official checklist
+        </h4>
 
-      {ready ? (
-        <div className="space-y-1">
-          <p className="max-w-full break-words text-sm font-medium text-ink">{ready.fileName}</p>
-          <p className="text-xs text-ink-3">
-            {checklistSizeText(ready.sectionCount, ready.rowCount)}. Saved{" "}
-            {new Date(ready.finishedAt).toLocaleDateString("en-US", {
-              month: "short",
-              day: "numeric",
-              year: "numeric",
-            })}
-            . Syncs in this set read its sections.
-          </p>
-        </div>
-      ) : (
-        <p className="text-xs text-ink-3">
-          {embedded
-            ? "Got the official checklist? Upload it once. Every insert and parallel in this set reads it."
-            : "Got the official checklist? Upload it once and every insert and parallel sync in this set reads it. Nothing changes until you sync."}
-        </p>
-      )}
-
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         {ready ? (
-          <>
-            <FilePickButton
-              label="Replace checklist"
-              describedBy={pickDescribedBy}
-              inputRef={replaceInputRef}
-              onFile={(file) => void onFile(file, replaceInputRef.current)}
-            />
-            <button
-              type="button"
-              className={QUIET_BUTTON}
-              onClick={(e) => openPaste(e.currentTarget)}
-              aria-haspopup="dialog"
-            >
-              Paste a replacement
-            </button>
-            {/* The size of Replace beside it (32px, 44px on a phone). */}
-            <NeonButton
-              variant="negative"
-              outline
-              size="2"
-              className="max-sm:min-h-11"
-              onClick={() => {
-                setRemoveError(null);
-                setConfirmRemove(true);
-              }}
-              aria-haspopup="dialog"
-            >
-              Remove checklist
-            </NeonButton>
-          </>
+          <div className="space-y-1">
+            <p className="max-w-full break-words text-sm font-medium text-ink">{ready.fileName}</p>
+            <p className="text-xs text-ink-3">
+              {checklistSizeText(ready.sectionCount, ready.rowCount)}. Saved{" "}
+              {new Date(ready.finishedAt).toLocaleDateString("en-US", {
+                month: "short",
+                day: "numeric",
+                year: "numeric",
+              })}
+              . Syncs in this set read its sections.
+            </p>
+          </div>
         ) : (
-          <>
-            <FilePickButton
-              label="Upload checklist"
-              describedBy={pickDescribedBy}
-              inputRef={uploadInputRef}
-              onFile={(file) => void onFile(file, uploadInputRef.current)}
-            />
-            <button
-              type="button"
-              className={QUIET_BUTTON}
-              onClick={(e) => openPaste(e.currentTarget)}
-              aria-haspopup="dialog"
-            >
-              Paste one instead
-            </button>
-          </>
+          <p className="text-xs text-ink-3">
+            {embedded
+              ? "Got the official checklist? Upload it once. Every insert and parallel in this set reads it."
+              : "Got the official checklist? Upload it once and every insert and parallel sync in this set reads it. Nothing changes until you sync."}
+          </p>
+        )}
+
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+          {ready ? (
+            <>
+              <FilePickButton
+                label="Replace checklist"
+                describedBy={pickDescribedBy}
+                inputRef={replaceInputRef}
+                onFile={(file) => void onFile(file, replaceInputRef.current)}
+              />
+              <button
+                type="button"
+                className={QUIET_BUTTON}
+                onClick={(e) => openPaste(e.currentTarget)}
+                aria-haspopup="dialog"
+              >
+                Paste a replacement
+              </button>
+              {/* The size of Replace beside it (32px, 44px on a phone). */}
+              <NeonButton
+                variant="negative"
+                outline
+                size="2"
+                className="max-sm:min-h-11"
+                onClick={() => {
+                  setRemoveError(null);
+                  setConfirmRemove(true);
+                }}
+                aria-haspopup="dialog"
+              >
+                Remove checklist
+              </NeonButton>
+            </>
+          ) : (
+            <>
+              <FilePickButton
+                label="Upload checklist"
+                describedBy={pickDescribedBy}
+                inputRef={uploadInputRef}
+                onFile={(file) => void onFile(file, uploadInputRef.current)}
+              />
+              <button
+                type="button"
+                className={QUIET_BUTTON}
+                onClick={(e) => openPaste(e.currentTarget)}
+                aria-haspopup="dialog"
+              >
+                Paste one instead
+              </button>
+            </>
+          )}
+        </div>
+        <p id={hintId} className="text-xs text-ink-3">
+          {fileHint}
+        </p>
+        <PublisherChecklistLinks />
+
+        {reading && <p className="text-xs text-ink-2">Reading {reading}…</p>}
+        {readError && (
+          <p id={readErrorId} role="alert" className="text-xs text-neon-pink-text">
+            {readError}
+          </p>
         )}
       </div>
-      <p id={hintId} className="text-xs text-ink-3">
-        {fileHint}
-      </p>
-      <PublisherChecklistLinks />
-
-      {reading && <p className="text-xs text-ink-2">Reading {reading}…</p>}
-      {readError && (
-        <p id={readErrorId} role="alert" className="text-xs text-neon-pink-text">
-          {readError}
-        </p>
-      )}
 
       {preview && (
         <SetChecklistPreviewDialog
