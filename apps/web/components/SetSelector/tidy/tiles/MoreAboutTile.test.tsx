@@ -8,6 +8,7 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../../convex/_generated/api", () => ({
   api: {
+    tidyEditNames: { editCardNames: "tidyEditNames.editCardNames" },
     players: { getManyByIds: "players.getManyByIds" },
     selectorOptions: {
       updateCard: "updateCard",

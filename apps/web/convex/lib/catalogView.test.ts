@@ -21,12 +21,10 @@ describe("cardFeatures reads the chips (NEO-693)", () => {
     expect(cardFeatures(card({ attributes: ["sp"] }))).toEqual(["SP"]);
   });
 
-  test("a column or a trait feature key says nothing any more", () => {
+  test("a trait feature key says nothing any more", () => {
     expect(
       cardFeatures(
         card({
-          isRookie: true,
-          isRelic: true,
           features: { isRookie: "true", isRelic: "true", shortPrint: "SP", autographed: "On Card" },
         }),
       ),

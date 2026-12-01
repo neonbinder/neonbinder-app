@@ -20,6 +20,7 @@ import CardFeaturesEditor, { CardFeatureRow } from "./CardFeaturesEditor";
 import CardLeagueRow from "./CardLeagueRow";
 import { EXPECTED_FEATURES } from "../../convex/features/expectedFeatures";
 import { useReactiveField } from "../forms/useReactiveField";
+import InlineTextEdit from "../forms/InlineTextEdit";
 import {
   ASPECT_VALUE_MAX,
   LISTING_TITLE_MAX,
@@ -30,6 +31,7 @@ import {
   titleLengthState,
 } from "./TitleLengthMeter";
 import { chipShowsLabel, useTitlePreview } from "./useTitlePreview";
+import { linkedNameNote } from "./edit-names-note";
 import { LISTING_DESCRIPTION_MAX } from "../../convex/features/listingLimits";
 import { useFieldTestClass } from "@/src/hooks/useFieldTestClass";
 import NeonButton from "@/components/modules/NeonButton";
@@ -505,6 +507,9 @@ export function CardDetailFields({
   const has = (id: CardDetailSection) => sections.includes(id);
   const updateCard = useMutation(api.selectorOptions.updateCard);
   const setCardFeature = useMutation(api.selectorOptions.setCardFeature);
+  const editCardNames = useMutation(api.tidyEditNames.editCardNames);
+  // The card's text beside its pencil is hidden while the edit field stands in its place.
+  const [namesEditing, setNamesEditing] = useState(false);
   const setVariationParent = useMutation(
     api.selectorOptions.setCardVariationParent,
   );
@@ -1927,6 +1932,39 @@ export function CardDetailFields({
             onChange={(next) => void savePlayers(next)}
             sportId={ancestorSportId}
           />
+          {/*
+            NEO-706 — the card's own text, edited in place. Saving writes it as
+            the card's names, links the ones a single player answers to, and
+            rebuilds the title and description.
+          */}
+          <div className="mt-1 flex flex-wrap items-start gap-x-2 gap-y-1">
+            {!namesEditing && card.cardName ? (
+              <p className="min-w-0 text-sm text-ink wrap-anywhere">
+                {card.cardName}
+              </p>
+            ) : null}
+            <InlineTextEdit
+              currentValue={card.cardName ?? ""}
+              editLabel="Edit names"
+              fieldLabel="Names on this card"
+              describeError={(e) =>
+                userFacingMessage(e, "Couldn't save the names. Try again.")
+              }
+              onBusyChange={setNamesEditing}
+              onSave={async (text) => {
+                const { linked } = await editCardNames({
+                  cardId: card._id,
+                  text,
+                });
+                const notes = linked.map(linkedNameNote);
+                announce(
+                  notes.length > 0
+                    ? `Saved names. ${notes.join(" ")}`
+                    : "Saved names",
+                );
+              }}
+            />
+          </div>
           {/*
             NEO-254 — what the card actually says, when that is not what the
             player is filed under.

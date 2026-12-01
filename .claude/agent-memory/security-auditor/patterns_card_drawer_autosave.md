@@ -13,8 +13,8 @@ through one helper, `commitField(patch, doneMessage)` (~`:407`), which calls
 `updateCard({ id, ...patch })`. Text rows are `useReactiveField`
 (`components/forms/useReactiveField.ts`) committing on blur / Enter
 (`enterCommit: "modEnter"` for the textarea); the attribute chips send
-`{ attributes, isRookie: next.includes("RC"), isRelic: next.includes("RELIC") }`
-behind a busy guard; the team/player pickers send only their own array.
+`{ attributes }` alone (NEO-693/NEO-705: RC and RELIC are chips; the
+`isRookie` / `isRelic` columns are gone from `cardChecklist`) behind a busy guard; the team/player pickers send only their own array.
 
 **Why this matters for audits:** the old hazard — "an unrelated drawer save
 silently retires a review flag because the client sends every field every

@@ -199,3 +199,4 @@
 - [Review-mode search](patterns_review_mode_search_specs.md) — NEO-700 shared-token fixtures, status counter, filtered-empty copy, OR player search
 - [Aria-hidden visual duplicates](aria-hidden-visual-duplicates-match-by-text.md) — summary that repeats a sentence may be aria-hidden: exact getByText in the group, not term/definition roles
 - [Add new team entry points](patterns_add_new_team_tile_and_team_management_add_team.md) — NEO-709 tile form after No team; TM Add team dialog; custom-sport league
+- [Edit names pencil (NEO-706)](patterns_edit_names_pencil_and_card_text_paragraph.md) — chip/paragraph text clash; Player tile on every card; status lines

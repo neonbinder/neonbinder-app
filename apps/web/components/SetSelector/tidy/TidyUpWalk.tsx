@@ -27,7 +27,7 @@ import {
   teamLookupStatusLine,
 } from "../card-attention";
 import type { CardChecklistRow } from "../card-checklist-row";
-import { AnsweredProvider } from "./answered";
+import { AnsweredProvider, type AnsweredOptions } from "./answered";
 import { BeforeSaveProvider, createBeforeSaveRegistry } from "./before-save";
 import { InlineStackProvider, useCloseTopInlinePart, useInlineStackOpen } from "./inline-stack";
 import type { VariantKind } from "../../../app/collection/final/data/types";
@@ -899,10 +899,10 @@ function WalkDialog({
   // search: one more Enter there would undo the answer). Decided a frame later,
   // from the page, so it sees the card as the answer left it.
   const [answerTick, setAnswerTick] = useState(0);
-  const onAnswered = useCallback((message?: string) => {
+  const onAnswered = useCallback((message?: string, options?: AnsweredOptions) => {
     // An answer is a write: the cards after this one are looked at again before they are shown.
     memory.noteWrite();
-    setAnswerTick((t) => t + 1);
+    if (!options?.keepFocus) setAnswerTick((t) => t + 1);
     if (message) setAnnouncement(message);
   }, [memory]);
   // Names linked on open ADD to what is being said (a delete's line may be

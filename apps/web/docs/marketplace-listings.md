@@ -267,7 +267,7 @@ When `commitCardChecklist` persists BSC-fetched cards into `cardChecklist` rows:
 - Write `printRun` to `cardChecklist.printRun`
 - Write `autographType` to `cardChecklist.autographType`
 - Write `attributes[]` to `cardChecklist.attributes[]`
-- Derive and write boolean `isRookie` and `isRelic` from attributes (if "RC" or "RELIC" present)
+- Nothing else is derived or written for rookie and relic: the `RC` and `RELIC` chips in `attributes[]` are the card's record of those traits
 
 The adapter is already extracting these from the raw BSC response; we just need to persist them.
 

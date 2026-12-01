@@ -265,8 +265,7 @@ export async function listingInputsForStoredCard(
     {
       cardNumber: card.cardNumber,
       // NEO-693 — the chips are the one record of the card's traits (RC, RELIC,
-      // SP/SSP, AU ...). The `isRookie` / `isRelic` columns are no longer read:
-      // a card with only an SP or AU chip titles with SP / AUTO.
+      // SP/SSP, AU ...): a card with only an SP or AU chip titles with SP / AUTO.
       attributes: card.attributes,
       printRun: card.printRun,
       cardVariation: card.cardVariation,

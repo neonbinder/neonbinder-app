@@ -60,6 +60,7 @@ import {
 
 vi.mock("../../convex/_generated/api", () => ({
   api: {
+    tidyEditNames: { editCardNames: "tidyEditNames.editCardNames" },
     // NEO-681: the leaf settles its waiting names on first read (`useSettleLeafOnRead`).
     tidySettleTeamNames: { settleTeamNames: "tidySettleTeamNames.settleTeamNames" },
     careerCoverage: { careerGaps: "careerCoverage.careerGaps" },
