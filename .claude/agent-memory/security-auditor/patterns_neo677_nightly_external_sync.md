@@ -69,3 +69,15 @@ Round 3 (carry caps, field seed, outside-sport holder):
 
 Related: [[patterns-public-surface-prs-skip-the-guards-file-pins]],
 [[patterns-testing-endpoint-gate]], [[patterns-neo676-id-first-link-pass]].
+
+Adding a feed to the sync (NEO-678, coach roster + draft) — the checklist that held:
+
+- The new write mutation goes through the same plan-or-apply wrapper (so the
+  per-write flag assert covers it) and the same chunk writer (carry caps plus the
+  per-chunk apply-overrun stop, which runs inside `tally`, not per step).
+- Ids deduped before the chunk (a person can repeat on a staff list); a person
+  on two feeds the same night is caught by the plan's planned-ids carry.
+- Adapter tests pin the exact `fields=` value per endpoint (licence: facts
+  only); a filter code read only to pick rows (a job code) is never stored.
+- A new enum on a suggestion view (where a person came from) is NB data, not an
+  external id; check the view gained nothing else.
