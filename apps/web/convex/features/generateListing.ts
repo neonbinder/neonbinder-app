@@ -1929,10 +1929,39 @@ export function leftOutOfTitle(
   }
 
   const players = distinctNames(inputs.playerNames);
+  // NEO-711 — a father and son fold to one name ("Vladimir Guerrero Jr." reads
+  // as "Vladimir Guerrero"), so a phrase matched only through the trims is
+  // said only as many times as the title says it: every card name whose folded
+  // form holds it needs its own. Short of that, the names left out are the ones
+  // the title does not carry as they stand (then the shorter folded forms, then
+  // the later name). A phrase the title carries as it stands is said, as before.
+  const foldedOf = (value: string) => wordsOf(foldTrims(value));
+  const countFolded = (phrase: readonly string[]) => {
+    let n = 0;
+    for (let i = 0; i + phrase.length <= foldedWords.length; i += 1) {
+      if (phrase.every((w, j) => foldedWords[i + j] === w)) n += 1;
+    }
+    return n;
+  };
+  const literallyIn = (value: string) => hasPhrase(words, wordsOf(value));
+  const shortOfHolders = (name: string, phrase: string) => {
+    const form = foldedOf(phrase);
+    const holders = players.filter((p) => hasPhrase(foldedOf(p), form));
+    if (holders.length < 2) return false;
+    const shortfall = holders.length - countFolded(form);
+    if (shortfall <= 0) return false;
+    const saidFirst = holders
+      .map((p, index) => ({ p, index, literal: literallyIn(p), size: foldedOf(p).length }))
+      .sort((a, b) => Number(b.literal) - Number(a.literal) || b.size - a.size || a.index - b.index)
+      .map((h) => h.p);
+    return saidFirst.slice(saidFirst.length - shortfall).includes(name);
+  };
+  const playerSays = (name: string, phrase: string) =>
+    literallyIn(phrase) || (phraseIn(phrase) && !shortOfHolders(name, phrase));
   for (const name of [...players].reverse()) {
-    if (phraseIn(name)) continue;
+    if (playerSays(name, name)) continue;
     const short = withoutFirstName(name);
-    if (short && phraseIn(short)) add(name.split(/\s+/)[0]);
+    if (short && playerSays(name, short)) add(name.split(/\s+/)[0]);
     else add(name);
   }
 

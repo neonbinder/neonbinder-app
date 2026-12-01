@@ -334,10 +334,44 @@ describe("NEO-711 adversarial: a college team with no location", () => {
 });
 
 describe("NEO-711 adversarial: the left-out line reads through trims, never past a real loss", () => {
-  it.todo(
-    "father and son: players \"Vladimir Guerrero\" and \"Vladimir Guerrero Jr.\", text \"1991 Upper Deck Father Son Vladimir Guerrero #1\" should list \"Vladimir Guerrero Jr.\" as left out (today: [] because the \"Jr\" fold reads the son as the father)",
-  );
-  it.todo(
-    "father and son: players \"Ken Griffey Sr.\" and \"Ken Griffey Jr.\", text \"1991 Upper Deck Father Son Ken Griffey Sr. #1\" should list \"Ken Griffey Jr.\" as left out (today: [])",
-  );
+  const fatherSon = (playerNames: string[]): ListingCardInputs => ({
+    year: "1991",
+    manufacturer: "Upper Deck",
+    setName: "Father Son",
+    cardNumber: "1",
+    playerNames,
+  });
+
+  it("father and son: the title names the father once, so the son is left out", () => {
+    const card = fatherSon(["Vladimir Guerrero", "Vladimir Guerrero Jr."]);
+    expect(leftOutOfTitle(card, "1991 Upper Deck Father Son Vladimir Guerrero #1")).toEqual([
+      "Vladimir Guerrero Jr.",
+    ]);
+  });
+
+  it("father and son: \"Ken Griffey Sr.\" alone leaves out \"Ken Griffey Jr.\"", () => {
+    const card = fatherSon(["Ken Griffey Sr.", "Ken Griffey Jr."]);
+    expect(leftOutOfTitle(card, "1991 Upper Deck Father Son Ken Griffey Sr. #1")).toEqual([
+      "Ken Griffey Jr.",
+    ]);
+  });
+
+  it("father and son: the generator's trimmed run still says both", () => {
+    const card = fatherSon(["Ken Griffey Jr.", "Ken Griffey Sr."]);
+    expect(leftOutOfTitle(card, "1991 Upper Deck Father Son Ken Griffey Ken Griffey Sr 1")).toEqual(
+      [],
+    );
+  });
+
+  it("father and son: both said, the son's \"Jr\" trimmed, nothing left out", () => {
+    const card = fatherSon(["Vladimir Guerrero", "Vladimir Guerrero Jr."]);
+    expect(
+      leftOutOfTitle(card, "1991 Upper Deck Father Son Vladimir Guerrero Vladimir Guerrero 1"),
+    ).toEqual([]);
+  });
+
+  it("a lone Jr player with the Jr trimmed is still said", () => {
+    const card = fatherSon(["Ken Griffey Jr."]);
+    expect(leftOutOfTitle(card, "1991 Upper Deck Father Son Ken Griffey 1")).toEqual([]);
+  });
 });
