@@ -445,7 +445,7 @@ export default function NewTeamDialog({
 
           <div
             data-testid="new-team-dialog-body"
-            className="min-h-0 flex-1 overflow-y-auto px-5"
+            className="min-h-0 flex-1 overflow-y-auto px-5 pb-4"
           >
             <NewTeamForm
               sportId={sportId}
