@@ -33,3 +33,18 @@ match fails Convex's typecheck and the plant push).
 **Trims are not steps.** Trim 1 (the "#") is tried before step 1, so a title at exactly 81
 keeps its type name now; a number like `H.9-…` exercises trim 2 (period) at 82. Neither is
 ever in "Left out to fit". See [[patterns-compute-titles-with-tsx-before-a-title-spec-runs]].
+
+**Since the stored settings (NEO-711 late): chips have no count.** Names are exactly "Drop Team
+when necessary" / "Drop Number when necessary"; pressing writes the checklist row, so the pill
+moves live with the walk open (assert `needsYouPill` by whole name; at 0 it unmounts). The tile's
+role=status says "Saved …"/"Cleared …" (scope to the tile: unscoped text matches chip + status).
+Panel: `getByLabel("Set feature <name>", { exact: true }).getByRole("button", { name, exact })`.
+Reload proof: finish the walk, reload, reopen, skip to a card that shows the stored-on chip.
+Client plant: `liveAttentionFor`'s `titleDrops: home ? leafTitleDrops : undefined` -> `undefined`.
+
+**Cameo is a Tidy Up cut (step 14) now:** a parallel build whose copies cut a cameo opens the
+"Card titles" dialog after the Built line, over whatever drawer is opening next. Its pills sit
+in unnamed lists: `titles.getByRole("listitem").filter({ hasText: /^Name,?\s*$/ }).first()`.
+Convex plant: `TIDY_UP_ROW = ROW.cameo` -> `ROW.team` (titlesToFix keys on `tidyUp`).
+`run --fresh` right after a spec that built/synced a real set fails the seed's verify
+(selectorOptions over the expected count): run `seed` standalone, retry once.

@@ -11,11 +11,12 @@
 // description, which keeps everything.
 //   * NEO-609: each level names itself and then its variant type's name, in the
 //     singular ("<row> Insert"); the type name is a quiet cut (step 7).
-//   * NEO-711: before every step (the first included) the six small trims are
+//   * NEO-711: before every step (the first included) the five small trims are
 //     tried one at a time, each on top of the ones before: the number's "#",
-//     then periods, " & ", that comma, "Jr", plurals. A trim is never reported
-//     left out. Card Q's full title is EXACTLY 81 characters: trim 1 alone
-//     (its "#") makes it fit, so the type name stays. Card H is 82: trim 1
+//     then periods, " & " between players, that comma, plurals (a name's "Jr"
+//     is step 13 now, not a trim). A trim is never reported left out. Card
+//     Q's full title is EXACTLY 81 characters: trim 1 alone (its "#") makes
+//     it fit, so the type name stays. Card H is 82: trim 1
 //     leaves it at 81 and trim 2 (the period in its number) at 80; the drawer
 //     lists nothing left out, though the title's number now reads differently.
 //   * Card A is 81 once the quiet cuts before it are made (the type name, step
@@ -43,7 +44,7 @@
 //     dropping the location is the cut that makes the title fit, so its STORED
 //     title (written at creation, no Regenerate) names the team by its
 //     nickname and nothing is reported left out. Card E's team has the same
-//     length and no location: it can only go whole (step 14), and the "Left out
+//     length and no location: it can only go whole (step 15), and the "Left out
 //     to fit" list names it in full, one pill.
 //   * NEO-711, college: card K's team is card D's shape, filed in the
 //     catalogue's NCAA league (level College, read only). At the same step 12 a
@@ -122,7 +123,7 @@
 // padded to SET_LEN / ROW_LEN characters, and every length below is fixed:
 //   description  "2024 Topps <set> <row>" = 11 + 15 + 1 + 14 = 41; the row
 //                sits under the "Insert" type, so the title says "<row>
-//                Insert" (the type name, cut row 5).
+//                Insert" (the type name, cut step 7).
 //   card Q       41 + " Insert" 7 + " George Brett" 13 + " #<Q>" 11 +
 //                " Baseball" 9 = 81. Before step 1, trim 1 (the "#"): 80.
 //   card H       the same with a 10-character number holding a period
