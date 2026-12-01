@@ -423,21 +423,19 @@ describe("diffChecklistAgainstExisting — bucketing", () => {
 // ---------------------------------------------------------------------------
 
 describe("diffChecklistAgainstExisting — explicitly-empty stored values", () => {
-  /** What saving a card in the edit drawer leaves on the row. */
+  /** What saving a card in the edit drawer leaves on the row (an explicit empty variation). */
   async function simulateOperatorSave(
     t: ReturnType<typeof convexTest>,
     id: Id<"cardChecklist">,
   ) {
     await t.run(async (ctx) => {
       await ctx.db.patch(id, {
-        isRookie: false,
-        isRelic: false,
         cardVariation: "",
       });
     });
   }
 
-  test("an explicit false/empty-string on the row is NOT a change against an absent incoming value", async () => {
+  test("an explicit empty-string on the row is NOT a change against an absent incoming value", async () => {
     const t = convexTest(schema, modules);
     const { sportId, leafId } = await seedTree(t);
     await t
@@ -582,8 +580,6 @@ describe("diffChecklistAgainstExisting — explicitly-empty stored values", () =
       });
 
     const after = (await storedRows(t, leafId))[0];
-    expect(after.isRookie).toBe(false);
-    expect(after.isRelic).toBe(false);
     expect(after.cardVariation).toBe("");
     await drainScheduled(t);
     await cancelScheduled(t);

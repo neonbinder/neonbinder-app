@@ -30,3 +30,4 @@
 - [Exploratory pass driver quirks](exploratory-pass-driver-quirks.md) — resize lag, live lists shift, seeds that show nothing, making hand-made teams
 - [Demo walk quirks](demo-walk-quirks.md) — /demo wizards lose state on URL/refresh; walk via in-page links; shared Chrome window resizes
 - [Wizard embedding of production dialogs](wizard-embedding-of-production-dialogs-checks.md) — dead Close, stale Syncing header, revisit dead-end, root exit, Continue after built
+- [Inline edit click-away checks](inline-edit-click-away-checks.md) — try Tab, other tile, blank chrome; ingest may pre-mangle names; mixed-card titles

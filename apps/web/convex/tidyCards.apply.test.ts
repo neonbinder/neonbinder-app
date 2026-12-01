@@ -604,7 +604,7 @@ describe("applySetNameToTitles — the three title cases", () => {
       const mk = (n: string, extra: Record<string, unknown> = {}) =>
         printCard(ctx, w, {
           number: n,
-          extra: { playerIds: [bo], playerLinks: [{ playerId: bo, nameOnCard: "Bo Jackson" }], isRookie: true, ...extra },
+          extra: { playerIds: [bo], playerLinks: [{ playerId: bo, nameOnCard: "Bo Jackson" }], ...extra },
         });
       const open = await mk("1");
       const generated = await mk("2");

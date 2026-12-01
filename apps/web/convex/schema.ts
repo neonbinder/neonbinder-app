@@ -2355,11 +2355,9 @@ export default defineSchema({
     teamNoneConfirmedByUserId: v.optional(v.string()),
     // De-duped union of BSC playerAttribute[] + BSC features[] + variant
     // metadata. Tokens: ["RC","AU","RELIC","SP","SSP","NUM",...]. Drives
-    // both the eBay Features aspect and the boolean derivations below.
+    // the eBay Features aspect; the RC / RELIC chips here are the card's one
+    // record of those traits (there are no separate boolean columns).
     attributes: v.optional(v.array(v.string())),
-    // Boolean derivations from attributes — denormalized for query speed.
-    isRookie: v.optional(v.boolean()),
-    isRelic: v.optional(v.boolean()),
     // Numbered card print run (e.g. /99). Derived from BSC printRun or
     // set-level metadata; absent on unnumbered cards.
     printRun: v.optional(v.number()),

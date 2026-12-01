@@ -125,7 +125,7 @@ import { safeMarketplaceText } from "../lib/marketplace/safe-text";
 // each entry point rather than trusted from the adapter. (`MAX_CARD_PLAYERS` /
 // `MAX_CARD_TEAMS` are already imported below.)
 import { MAX_PLAYER_NAME_LENGTH } from "../lib/players/name-limits";
-import { cleanseExternalName } from "../lib/entities/cleanse-name";
+import { cleanCardNameForWrite } from "./lib/cardNameWrite";
 import { assertCareerStintYears, maxCareerYear } from "../lib/players/career-years";
 import {
   CROSS_LISTING_LINKS_PER_CALL,
@@ -756,8 +756,9 @@ const NB_CONTENT_FIELD_SET: ReadonlySet<string> = new Set(NB_CONTENT_FIELDS);
  * resolution `undefined`, while an adapter may send `[]`.
  *
  * `false` and `""` were added after CI round 2 caught the real cost of leaving
- * them out. Saving a card in the edit drawer writes EXPLICIT `isRookie: false`,
- * `isRelic: false`, `cardVariation: ""`, while the adapters simply omit those
+ * them out. Saving a card in the edit drawer once wrote EXPLICIT
+ * `isRookie: false`, `isRelic: false` (those columns are retired) and
+ * `cardVariation: ""`, while the adapters simply omit those
  * keys on a card that is none of those things. So every card an operator had
  * curated came back on the next re-sync carrying spurious tier-1 "needs review"
  * diffs — `Rookie: − no / + —`, `Variation: − — / + —` — i.e. the review screen
@@ -3114,8 +3115,6 @@ export const getCardChecklist = query({
       // `requireAdmin`, and the value is an admin's own Clerk subject.
       teamNoneConfirmedByUserId: v.optional(v.string()),
       attributes: v.optional(v.array(v.string())),
-      isRookie: v.optional(v.boolean()),
-      isRelic: v.optional(v.boolean()),
       printRun: v.optional(v.number()),
       autographType: v.optional(v.string()),
       cardVariation: v.optional(v.string()),
@@ -16248,19 +16247,6 @@ function rowVariationName(row: object): string | undefined {
   if (typeof name !== "string") return undefined;
   const trimmed = name.trim();
   return trimmed ? trimmed.slice(0, MAX_LABEL_LENGTH) : undefined;
-}
-
-/**
- * NEO-645 — a card's name as a write stores it: cleansed like every external
- * name (junk and control characters out, composed, whitespace collapsed) and
- * held to a player name's length. A fixed message, so the refusal never echoes
- * what was typed.
- */
-const CARD_NAME_TOO_LONG = `A card name can be at most ${MAX_PLAYER_NAME_LENGTH} characters.`;
-function cleanCardNameForWrite(raw: string): string {
-  const name = cleanseExternalName(raw);
-  if (name.length > MAX_PLAYER_NAME_LENGTH) throw new ConvexError(CARD_NAME_TOO_LONG);
-  return name;
 }
 
 /**

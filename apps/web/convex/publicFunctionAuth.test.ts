@@ -2163,7 +2163,6 @@ describe("NEO-345: the autograph format door is admin-gated", () => {
     ["autographFormat.ts", "cascadeAutographFormat", "internalAction"],
     ["autographFormat.ts", "cascadeAutographFormatPage", "internalMutation"],
     ["backfillBscAttributeFeatures.ts", "run", "internalMutation"],
-    ["backfillTraitAttributes.ts", "run", "internalMutation"],
   ])("%s :: %s is declared %s", (file, fn, kind) => {
     const src = readFileSync(join(__dirname, file), "utf8");
     expect(src).toContain(`export const ${fn} = ${kind}({`);
@@ -4444,6 +4443,10 @@ describe("NEO-645: the Tidy Up surface is admin-gated", () => {
     [
       "tidyCards.linkOnOpenCards",
       (t, s) => t.mutation(api.tidyCards.linkOnOpenCards, { cards: [{ cardId: s.cardId }] }),
+    ],
+    [
+      "tidyEditNames.editCardNames",
+      (t, s) => t.mutation(api.tidyEditNames.editCardNames, { cardId: s.cardId, text: "Doc Gooden" }),
     ],
     [
       "tidyCameo.pickSourceAsCameo",
