@@ -16,7 +16,7 @@ import {
   type StoredCardReadCache,
 } from "./storedCardTitle";
 import { assessListingTitle, generateListingDescription } from "./features/generateListing";
-import { generatedTitleTruncatedFlag } from "./features/listingInputs";
+import { sameTitleCutReason, titleCutFields } from "./features/listingInputs";
 import { queueRetitledCardNow } from "./listingTitleRequeue";
 
 type Card = Doc<"cardChecklist">;
@@ -46,9 +46,10 @@ type Card = Doc<"cardChecklist">;
  *
  * "Left out to fit" is not stored. The tile reads it from the stored title and
  * the card's facts (`leftOutOfTitle`), so a rebuilt title is the whole of
- * recomputing it: it clears when nothing was cut. The one stored cut fact,
- * `listingTitleTruncated`, is set to the new assessment's every time (absent
- * when the core fits), so a title that fits now stops asking for a check.
+ * recomputing it: it clears when nothing was cut. The stored cut facts,
+ * `listingTitleTruncated` and (NEO-711) its `listingTitleCutReason`, are set to
+ * the new assessment's every time (absent when the core fits), so a title that
+ * fits now stops asking for a check.
  *
  * The caller patches, then calls `queueRetitledCardNow` when `titleChanged`.
  */
@@ -61,13 +62,19 @@ export async function rebuildListingText(
   const next: Card = { ...card, ...patch } as Card;
   const { inputs, unresolved } = await listingInputsForStoredCard(ctx, next, titles);
   const built = assessListingTitle(inputs);
-  const truncated = generatedTitleTruncatedFlag(built);
+  // NEO-711 — the flag and its reason, both from this assessment.
+  const cut = titleCutFields(inputs, built, built.title);
   let titleChanged = false;
   if (built.title !== card.listingTitle) {
     patch.listingTitle = built.title;
     titleChanged = true;
   }
-  if (truncated !== card.listingTitleTruncated) patch.listingTitleTruncated = truncated;
+  if (cut.listingTitleTruncated !== card.listingTitleTruncated) {
+    patch.listingTitleTruncated = cut.listingTitleTruncated;
+  }
+  if (!sameTitleCutReason(cut.listingTitleCutReason, card.listingTitleCutReason)) {
+    patch.listingTitleCutReason = cut.listingTitleCutReason;
+  }
   if (
     unresolved.players === 0 &&
     unresolved.teams === 0 &&

@@ -37,6 +37,8 @@ import { AUTOGRAPH_FORMATS, carriesAutographToken } from "./deriveCardFeatures";
 // NEO-710: a raw print-run token ("SN25", "1/1") on the card's chips. The module
 // has no imports, so it is as browser-safe as this one.
 import { printRunFromToken } from "../lib/bscAttributeTokens";
+// NEO-711: the title cap, for `titleCutReasonOf` (numbers only, no imports).
+import { LISTING_TITLE_MAX } from "./listingLimits";
 
 /**
  * One thing a card still needs from a human.
@@ -195,7 +197,86 @@ export type AttentionCardRow = {
    * against `LiveAttention.rowPrintRun`; absent raises nothing.
    */
   printRun?: number;
+  /**
+   * NEO-711 — why the card's generated title waits (see schema.ts). Read only
+   * through `titleCutReasonOf`, against `LiveAttention.titleDrops`.
+   */
+  listingTitleCutReason?: ListingTitleCutReason;
 };
+
+/**
+ * NEO-711 — structural twin of `listingTitleCutReasonValidator` (schema.ts):
+ * why a card's CURRENT generated title waits in Tidy Up. Named facts only.
+ */
+export type ListingTitleCutReason = {
+  /** The title this reason describes; it counts only while === the card's title. */
+  title: string;
+  /** Which Drop chips apply: the whole team / the card number is out of the title. */
+  cut: { team: boolean; number: boolean };
+  /** Whether the card stops waiting with team / number / both quiet. */
+  releasedBy: { team: boolean; number: boolean; both: boolean };
+};
+
+/** NEO-711 — the two "… when necessary" settings: "team" or "number". */
+export type TitleDropWhich = "team" | "number";
+
+/**
+ * NEO-711 — a checklist row's two settings as attention reads them: `true`
+ * when the row's `metadata.dropTeamWhenNecessary` /
+ * `metadata.dropNumberWhenNecessary` is `true`.
+ */
+export type TitleDrops = { team: boolean; number: boolean };
+
+/**
+ * NEO-711 — a checklist row's metadata read as `TitleDrops`. Anything but
+ * `true` is off (absent is the stored "off").
+ */
+export function titleDropsOf(
+  metadata: { dropTeamWhenNecessary?: boolean; dropNumberWhenNecessary?: boolean } | undefined,
+): TitleDrops {
+  return {
+    team: metadata?.dropTeamWhenNecessary === true,
+    number: metadata?.dropNumberWhenNecessary === true,
+  };
+}
+
+/**
+ * NEO-711 — the card's stored cut reason, only while it describes the title the
+ * card carries now (`reason.title === row.listingTitle`) and that title is the
+ * flagged, within-the-cap one a reason is written for. Otherwise undefined: a
+ * stale reason releases nothing and shows no chip, so a missed writer fails
+ * safe (the warning shows).
+ */
+export function titleCutReasonOf(row: {
+  listingTitle?: string;
+  listingTitleTruncated?: boolean;
+  listingTitleCutReason?: ListingTitleCutReason;
+}): ListingTitleCutReason | undefined {
+  const reason = row.listingTitleCutReason;
+  const title = row.listingTitle ?? "";
+  if (!reason || reason.title !== title) return undefined;
+  if (row.listingTitleTruncated !== true || title.length === 0 || title.length > LISTING_TITLE_MAX) {
+    return undefined;
+  }
+  return reason;
+}
+
+/**
+ * NEO-711 — the row's settings stop this card waiting for its cut title: the
+ * team setting covers a card released by dropping the team, the number setting
+ * one released by dropping the number, and both together a card that needs
+ * both. A card with no current reason is never released.
+ */
+export function titleDropsRelease(
+  row: Parameters<typeof titleCutReasonOf>[0],
+  drops: TitleDrops | undefined,
+): boolean {
+  if (!drops || (!drops.team && !drops.number)) return false;
+  const reason = titleCutReasonOf(row);
+  if (!reason) return false;
+  const { team, number, both } = reason.releasedBy;
+  return (team && drops.team) || (number && drops.number) || (both && drops.team && drops.number);
+}
 
 /**
  * Structural twin of `sourceDisagreementValidator` (schema.ts). A pick removes
@@ -223,6 +304,13 @@ export type LiveAttention = {
    * not the leaf), and then the card raises no `printRun` item.
    */
   rowPrintRun?: number;
+  /**
+   * NEO-711 — the card's home row's "Drop Team / Drop Number when necessary"
+   * settings (`titleDropsOf(row.metadata)`), read live by the caller from the
+   * leaf the card hangs from. Absent for a cross-listed guest; then nothing is
+   * released.
+   */
+  titleDrops?: TitleDrops;
 };
 
 /**
@@ -579,7 +667,10 @@ function allTidyItems(row: AttentionCardRow, live?: LiveAttention): TidyAttentio
     if (t.kind === "titleOverLimit") {
       items.push({ level: "fix", kind: "titleOverLimit", length: t.length });
     } else if (t.kind === "titleTruncated") {
-      items.push({ level: "check", kind: "titleCut" });
+      // NEO-711: the card's own checklist row says a cut team / number is fine.
+      if (!titleDropsRelease(row, live?.titleDrops)) {
+        items.push({ level: "check", kind: "titleCut" });
+      }
     } else {
       items.push({ level: "check", kind: "variationOverLimit", length: t.length });
     }

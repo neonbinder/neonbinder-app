@@ -53,8 +53,12 @@ import {
   generatedTitleTruncatedFlag,
   listingInputsForCard,
   mergeCardFeatures,
+  NO_TITLE_CUT,
+  titleCutFields,
+  titleCutReasonFor,
   type TitleContext,
 } from "./features/listingInputs";
+import type { ListingTitleCutReason } from "./features/cardAttention";
 import {
   buildCareerContext,
   buildTitleContext,
@@ -470,6 +474,7 @@ import {
   selectorOptionLevelValidator,
   sourceDisagreementValidator,
   sourceNumbersValidator,
+  listingTitleCutReasonValidator,
   tidyTeamFillReasonValidator,
 } from "./schema";
 import {
@@ -3147,6 +3152,10 @@ export const getCardChecklist = query({
       // `features/cardAttention.ts`, and unlike `titleOverLimit` this one
       // cannot be measured off the title string.
       listingTitleTruncated: v.optional(v.boolean()),
+      // NEO-711 — why the generated title waits (see schema.ts). Listed
+      // because this validator is STRICT: a row carrying it would otherwise
+      // fail the whole checklist with `Object contains extra field`.
+      listingTitleCutReason: v.optional(listingTitleCutReasonValidator),
       imageUrls: v.optional(v.object({
         front: v.optional(v.string()),
         back: v.optional(v.string()),
@@ -7194,6 +7203,8 @@ export const addCustomCard = mutation({
     });
     if (subjectName) listingInputs.subjectName = subjectName;
     const listingTitle = assessListingTitle(listingInputs);
+    // NEO-711 — why the generated title waits, written beside its flag.
+    const cutReason = titleCutReasonFor(listingInputs, listingTitle, listingTitle.title);
 
     // NEO-358 — the card's sport, stamped once at insert for the collector's
     // search. Already walked when the card carries players; the SKU below
@@ -7261,6 +7272,8 @@ export const addCustomCard = mutation({
       // field is absent, not `false`, on the overwhelming majority of rows
       // that fit fine (mean real title length is 34 characters).
       ...(generatedTitleTruncatedFlag(listingTitle) ? { listingTitleTruncated: true } : {}),
+      // NEO-711 — why it waits, beside the flag; absent otherwise.
+      ...(cutReason ? { listingTitleCutReason: cutReason } : {}),
       sportId: insertSportId,
       sortOrder: 0,
       lastUpdated: Date.now(),
@@ -7342,6 +7355,7 @@ async function regeneratedTextWithoutTeams(
 ): Promise<{
   listingTitle?: string;
   listingTitleTruncated?: true | undefined;
+  listingTitleCutReason?: ListingTitleCutReason | undefined;
   listingDescription?: string;
 }> {
   const hadTeam =
@@ -7357,6 +7371,7 @@ async function regeneratedTextWithoutTeams(
   const out: {
     listingTitle?: string;
     listingTitleTruncated?: true | undefined;
+    listingTitleCutReason?: ListingTitleCutReason | undefined;
     listingDescription?: string;
   } = {};
   if (sent.title === undefined || sent.title === stored.listingTitle) {
@@ -7367,8 +7382,11 @@ async function regeneratedTextWithoutTeams(
       const after = await titleForStoredCard(ctx, next, cache);
       out.listingTitle = after.title;
       // As the commit writes it: flagged only when the core was cut;
-      // `undefined` in a patch clears a flag the old title carried.
-      out.listingTitleTruncated = generatedTitleTruncatedFlag(after);
+      // `undefined` in a patch clears a flag the old title carried. NEO-711:
+      // its reason beside it, in the same patch.
+      const cut = titleCutFields(after.inputs, after, after.title);
+      out.listingTitleTruncated = cut.listingTitleTruncated;
+      out.listingTitleCutReason = cut.listingTitleCutReason;
     }
   }
   if (sent.description === undefined || sent.description === stored.listingDescription) {
@@ -7708,14 +7726,16 @@ export const updateCard = mutation({
         // Tidy Up cut still out keeps the card in Tidy Up. Only a title
         // somebody typed clears it.
         const generated = await titleForStoredCard(ctx, storedCard);
-        filtered.listingTitleTruncated =
-          trimmedTitle === generated.title ? generatedTitleTruncatedFlag(generated) : undefined;
+        // NEO-711 — the flag and its reason together: a typed title clears both.
+        const cut = titleCutFields(generated.inputs, generated, trimmedTitle);
+        filtered.listingTitleTruncated = cut.listingTitleTruncated;
+        filtered.listingTitleCutReason = cut.listingTitleCutReason;
         titleChanged = true;
       }
     }
     // NEO-609 — the walker's save is the operator's answer: the flag clears
     // even when the title is Regenerated and still carries a cut, or unchanged.
-    if (titleReviewed) filtered.listingTitleTruncated = undefined;
+    if (titleReviewed) Object.assign(filtered, NO_TITLE_CUT);
 
     // NEO-535 — the description is what a collector's card search reads
     // (`search_listing_description`), so, like the title, it is never stored
@@ -7925,6 +7945,7 @@ export const updateCard = mutation({
       const {
         listingTitle: _title,
         listingTitleTruncated: _truncated,
+        listingTitleCutReason: _reason,
         listingDescription: _description,
         ...facts
       } = filtered as Partial<Doc<"cardChecklist">>;
@@ -7950,6 +7971,11 @@ export const updateCard = mutation({
             "listingTitleTruncated" in rebuilt
               ? rebuilt.listingTitleTruncated
               : stored.listingTitleTruncated;
+          // NEO-711 — the reason follows the flag, the same way.
+          filtered.listingTitleCutReason =
+            "listingTitleCutReason" in rebuilt
+              ? rebuilt.listingTitleCutReason
+              : stored.listingTitleCutReason;
         }
         if (moved) walkRetitled = true;
       }

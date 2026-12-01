@@ -14,7 +14,11 @@ import {
   blocksParallelBuild,
   deriveCardAttention,
   parallelBuildHold,
+  titleCutReasonOf,
+  titleDropsOf,
+  titleDropsRelease,
   type AttentionCardRow,
+  type ListingTitleCutReason,
 } from "./cardAttention";
 import { assessListingTitle } from "./generateListing";
 import { generatedTitleTruncatedFlag } from "./listingInputs";
@@ -525,5 +529,101 @@ describe("deriveCardAttention — blue: print run off its row's (NEO-710)", () =
     expect(deriveCardAttention(row, { rowPrintRun: 99 }).level).toBe("check");
     expect(parallelBuildHold(row)).toBeNull();
     expect(blocksParallelBuild(row)).toBe(false);
+  });
+});
+
+describe("deriveCardAttention — blue: the checklist row's Drop Team / Drop Number (NEO-711)", () => {
+  const TITLE = "2024 Topps Chrome Somebody Very Long #21";
+  const reason = (releasedBy: Partial<ListingTitleCutReason["releasedBy"]>): ListingTitleCutReason => ({
+    title: TITLE,
+    cut: { team: true, number: true },
+    releasedBy: { team: false, number: false, both: false, ...releasedBy },
+  });
+  const cut = (r: ListingTitleCutReason | undefined, extra: Partial<AttentionCardRow> = {}): AttentionCardRow => ({
+    ...CLEAN,
+    listingTitle: TITLE,
+    listingTitleTruncated: true,
+    ...(r ? { listingTitleCutReason: r } : {}),
+    ...extra,
+  });
+  const waits = (row: AttentionCardRow, team: boolean, number: boolean) =>
+    deriveCardAttention(row, { titleDrops: { team, number } }).items.some((i) => i.kind === "titleCut");
+
+  test("team: released by the team setting only", () => {
+    const row = cut(reason({ team: true }));
+    expect(waits(row, false, false)).toBe(true);
+    expect(waits(row, true, false)).toBe(false);
+    expect(waits(row, false, true)).toBe(true);
+    expect(deriveCardAttention(row, { titleDrops: { team: true, number: false } }).level).toBe("none");
+  });
+
+  test("number: released by the number setting only", () => {
+    const row = cut(reason({ number: true }));
+    expect(waits(row, true, false)).toBe(true);
+    expect(waits(row, false, true)).toBe(false);
+  });
+
+  test("both: released only with both settings on", () => {
+    const row = cut(reason({ both: true }));
+    expect(waits(row, true, false)).toBe(true);
+    expect(waits(row, false, true)).toBe(true);
+    expect(waits(row, true, true)).toBe(false);
+  });
+
+  test("switching the setting off brings the card back at once", () => {
+    const row = cut(reason({ team: true }));
+    expect(waits(row, true, false)).toBe(false);
+    expect(waits(row, false, false)).toBe(true);
+    expect(deriveCardAttention(row).items.map((i) => i.kind)).toEqual(["titleCut"]);
+  });
+
+  test("a stale reason (its title is not the card's) releases nothing", () => {
+    const row = cut(reason({ team: true, number: true, both: true }), {
+      listingTitle: "A title somebody typed #21",
+    });
+    expect(titleCutReasonOf(row)).toBeUndefined();
+    expect(waits(row, true, true)).toBe(true);
+  });
+
+  test("no reason releases nothing", () => {
+    const row = cut(undefined);
+    expect(waits(row, true, true)).toBe(true);
+  });
+
+  test("a guest (no titleDrops handed over) stays blue", () => {
+    const row = cut(reason({ team: true, number: true, both: true }));
+    expect(deriveCardAttention(row).items.map((i) => i.kind)).toEqual(["titleCut"]);
+    expect(deriveCardAttention(row, { rowPrintRun: 99 }).level).toBe("check");
+  });
+
+  test("an over-cap title stays pink whatever the settings", () => {
+    const long = `Topps Chrome ${"O".repeat(70)} #21`;
+    const row = cut({ ...reason({ team: true, number: true, both: true }), title: long }, { listingTitle: long });
+    expect(titleCutReasonOf(row)).toBeUndefined();
+    expect(deriveCardAttention(row, { titleDrops: { team: true, number: true } }).items[0]).toMatchObject({
+      kind: "titleOverLimit",
+    });
+  });
+
+  test("a reason without the flag is not read (the flag is the warning)", () => {
+    const row = cut(reason({ team: true }), { listingTitleTruncated: undefined });
+    expect(titleCutReasonOf(row)).toBeUndefined();
+    expect(titleDropsRelease(row, { team: true, number: true })).toBe(false);
+  });
+
+  test("other items stay: only the cut title is released", () => {
+    const row = cut(reason({ team: true }), { pendingPlayerNames: ["Somebody"] });
+    const attention = deriveCardAttention(row, { titleDrops: { team: true, number: false } });
+    expect(attention.items.map((i) => i.kind)).toEqual(["playerName"]);
+    expect(attention.level).toBe("fix");
+  });
+
+  test("titleDropsOf reads only a stored true", () => {
+    expect(titleDropsOf(undefined)).toEqual({ team: false, number: false });
+    expect(titleDropsOf({ dropTeamWhenNecessary: true })).toEqual({ team: true, number: false });
+    expect(titleDropsOf({ dropTeamWhenNecessary: false, dropNumberWhenNecessary: true })).toEqual({
+      team: false,
+      number: true,
+    });
   });
 });

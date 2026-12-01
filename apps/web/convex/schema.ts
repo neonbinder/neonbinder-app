@@ -370,6 +370,17 @@ export const selectorOptionMetadataFields = {
    * flips (write-once titles); Regenerate reads the new value.
    */
   parallelsNameThemselves: v.optional(v.boolean()),
+  /**
+   * NEO-711 — on a card-bearing row (Base variantType, insert, parallel): a card
+   * in THIS checklist whose title waits in Tidy Up only because its whole team
+   * (resp. its card number) was cut is not a Tidy Up warning. Operator choice;
+   * one writer, `titleDrops.setTitleDrop`; never derived, never written by a
+   * sync, never copied down (node-only, read live by attention against the
+   * card's `listingTitleCutReason`). `true` or absent; off deletes the key.
+   * Titles are never rewritten by it.
+   */
+  dropTeamWhenNecessary: v.optional(v.literal(true)),
+  dropNumberWhenNecessary: v.optional(v.literal(true)),
 };
 
 export const selectorOptionFields = {
@@ -1583,6 +1594,27 @@ export const sourceNumbersValidator = v.object({
   checklist: v.optional(v.string()),
 });
 
+/**
+ * NEO-711 — why a card's CURRENT generated title waits in Tidy Up, stored in
+ * the same patch as the title by every title writer (`titleCutFields`,
+ * features/listingInputs.ts). Named facts, never the cut list's step numbers
+ * (those renumber when a step is inserted). Present only when the written title
+ * is the generator's own, flagged `listingTitleTruncated`, within eBay's cap,
+ * and a whole team or the card number is out of it; otherwise absent. A reason
+ * implies the flag. It counts only while `title === card.listingTitle`
+ * (`titleCutReasonOf`), so a writer that changed only the title releases
+ * nothing. Read by attention against the card's own checklist row's
+ * `metadata.dropTeamWhenNecessary` / `dropNumberWhenNecessary`.
+ */
+export const listingTitleCutReasonValidator = v.object({
+  /** The title this reason describes; it counts only while === card.listingTitle. */
+  title: v.string(),
+  /** Which Drop chips apply: the whole team / the card number is out of the title. */
+  cut: v.object({ team: v.boolean(), number: v.boolean() }),
+  /** Whether the card stops waiting with team / number / both quiet. */
+  releasedBy: v.object({ team: v.boolean(), number: v.boolean(), both: v.boolean() }),
+});
+
 // ── NEO-645: One-card Tidy Up ───────────────────────────────────────────────
 //
 // The shared validators below are exported and imported by `getCardChecklist`
@@ -2499,6 +2531,11 @@ export default defineSchema({
     // the way `titleOverLimit` (just measure the string) can. Recomputing it
     // would mean re-resolving names for every row on every render.
     listingTitleTruncated: v.optional(v.boolean()),
+    // NEO-711 — why the generated title waits (see `listingTitleCutReasonValidator`).
+    // Written and cleared beside `listingTitle` by every title writer; never
+    // copied by a parallel copy (it computes its own) and carried untouched by
+    // a card move (the title does not change, so it still describes it).
+    listingTitleCutReason: v.optional(listingTitleCutReasonValidator),
     // User-uploaded scans only — we do NOT mirror BSC image URLs into our
     // schema (their CDN, their quotas). Empty at fetch time.
     imageUrls: v.optional(v.object({

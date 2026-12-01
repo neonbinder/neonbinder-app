@@ -436,11 +436,27 @@ describe("failingTitles", () => {
   });
 });
 
+/** NEO-711 — give every card on the row a reason, so a writer's clear shows. */
+async function withReasons(t: T, parallel: Id<"selectorOptions">) {
+  await t.run(async (ctx) => {
+    const rows = await ctx.db
+      .query("cardChecklist")
+      .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", parallel))
+      .collect();
+    for (const row of rows) {
+      await ctx.db.patch(row._id, {
+        listingTitleCutReason: { ...{ title: "stale", cut: { team: true, number: true }, releasedBy: { team: true, number: true, both: true } }, title: row.listingTitle },
+      });
+    }
+  });
+}
+
 describe("saveTitleFixes", () => {
   test("an own title is written trimmed, unflagged, and queued for eBay", async () => {
     const t = convexTest(schema, modules);
     const { parallel, cards } = await standardParallel(t);
     const three = cards.get("3")!;
+    await withReasons(t, parallel);
 
     const out = await save(t, {
       parallelId: parallel,
@@ -451,6 +467,8 @@ describe("saveTitleFixes", () => {
     const after = (await byNumber(t, parallel)).get("3")!;
     expect(after.listingTitle).toBe("2024 Topps Chrome Anime Kanji XYZW Mike Trout #3");
     expect(after.listingTitleTruncated).toBeUndefined();
+    // NEO-711 — an operator's own title carries no reason.
+    expect(after.listingTitleCutReason).toBeUndefined();
     expect(requeued).toEqual([three._id]);
   });
 
@@ -501,6 +519,7 @@ describe("saveTitleFixes", () => {
     const three = cards.get("3")!;
     const four = cards.get("4")!;
     expect(three.listingTitleTruncated).toBe(true);
+    await withReasons(t, parallel);
 
     const out = await save(t, {
       parallelId: parallel,
@@ -514,6 +533,9 @@ describe("saveTitleFixes", () => {
     const after = await byNumber(t, parallel);
     expect(after.get("3")!.listingTitle).toBe(three.listingTitle);
     expect(after.get("3")!.listingTitleTruncated).toBeUndefined();
+    // NEO-711 — Keep is the operator's answer: the reason goes with the flag.
+    expect(after.get("3")!.listingTitleCutReason).toBeUndefined();
+    expect(after.get("4")!.listingTitleCutReason).toBeDefined();
     expect(storedTitleFails(after.get("4")!)).toBe(true);
     // Nothing's title changed, so nothing is queued.
     expect(requeued).toEqual([]);
@@ -541,6 +563,7 @@ describe("saveTitleFixes", () => {
     const t = convexTest(schema, modules);
     const { parallel, anime, cards } = await standardParallel(t);
     const one = cards.get("1")!;
+    await withReasons(t, parallel);
     const page = await failingTitles(t, parallel);
     const three = page.cards.find((c) => c.cardNumber === "3")!;
     // What the dialog shows for #3 with the box draft: the same rule.
@@ -567,6 +590,9 @@ describe("saveTitleFixes", () => {
     // #4 was not answered; the continuation retitled it with the box.
     expect(storedTitleFails(after.get("4")!)).toBe(false);
     expect(after.get("4")!.listingTitle).toContain(BOX);
+    // NEO-711 — neither rewritten title waits, so neither keeps a reason.
+    expect(after.get("3")!.listingTitleCutReason).toBeUndefined();
+    expect(after.get("4")!.listingTitleCutReason).toBeUndefined();
     // A card that fit is never touched.
     expect(after.get("1")!.listingTitle).toBe(one.listingTitle);
     expect(after.get("1")!.lastUpdated).toBe(one.lastUpdated);

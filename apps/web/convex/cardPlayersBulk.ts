@@ -60,9 +60,9 @@ import { mutation, query } from "./_generated/server";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
-import { MAX_CARD_PLAYERS } from "./features/cardAttention";
+import { MAX_CARD_PLAYERS, type ListingTitleCutReason } from "./features/cardAttention";
 import { generateListingDescription } from "./features/generateListing";
-import { generatedTitleTruncatedFlag } from "./features/listingInputs";
+import { titleCutFields } from "./features/listingInputs";
 import { variantTypeKind } from "./variantRole";
 import { syncCardPlayerLinks } from "./cardPlayerLinks";
 import { playerBelongsToSport } from "./players";
@@ -870,14 +870,22 @@ async function putPlayerOnCard(
 
   const playerLinks = [{ playerId: player._id, nameOnCard: player.name }];
   const next: CardRow = { ...card, playerIds: [player._id], playerLinks, secondaryPlayerIds: nextCameos };
-  const text: { listingTitle?: string; listingTitleTruncated?: true | undefined; listingDescription?: string } = {};
+  const text: {
+    listingTitle?: string;
+    listingTitleTruncated?: true | undefined;
+    listingTitleCutReason?: ListingTitleCutReason | undefined;
+    listingDescription?: string;
+  } = {};
   if (titleUntouched || descriptionUntouched) {
     const after = await titleForStoredCard(ctx, next, cache);
     if (titleUntouched) {
       text.listingTitle = after.title;
       // As the commit writes it: flagged only when the generator had to cut
       // the core; undefined in a patch clears a flag the old title carried.
-      text.listingTitleTruncated = generatedTitleTruncatedFlag(after);
+      // NEO-711: its reason beside it, in the same patch.
+      const cut = titleCutFields(after.inputs, after, after.title);
+      text.listingTitleTruncated = cut.listingTitleTruncated;
+      text.listingTitleCutReason = cut.listingTitleCutReason;
     }
     if (descriptionUntouched) {
       text.listingDescription = generateListingDescription(after.inputs, {

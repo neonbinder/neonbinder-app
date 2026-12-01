@@ -1108,8 +1108,10 @@ async function retitleCardForSetName(
       ? {
           listingTitle: decision.title,
           listingTitleTruncated: decision.truncated,
+          listingTitleCutReason: decision.reason,
         }
-      : { listingTitle: decision.title };
+      : // NEO-711 — a swapped hand edit is not the generator's title: no reason.
+        { listingTitle: decision.title, listingTitleCutReason: undefined };
   await ctx.db.patch(card._id, { ...patch, lastUpdated: Date.now() });
   await queueRetitledCardNow(ctx, card._id);
   return true;

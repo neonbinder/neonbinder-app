@@ -38,6 +38,7 @@ import {
   preNeo693Inputs,
 } from "./features/generateListing";
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS } from "./features/cardAttention";
+import { titleCutFields } from "./features/listingInputs";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -386,16 +387,28 @@ describe("addPlayerToVariant: makes them the card's player, only where no one is
     expect("listingTitleTruncated" in (await cardOf(t, id))).toBe(false);
     await runAll(t.withIdentity(ADMIN), "player", fx.goldId, long);
     const after = await cardOf(t, id);
-    expect(after.listingTitle).toBe((await generatedNow(t, id)).title.title);
+    const now = (await generatedNow(t, id)).title;
+    expect(after.listingTitle).toBe(now.title);
     expect(after.listingTitleTruncated).toBe(true);
+    // NEO-711 — its reason is written in the same patch, from the same assessment.
+    expect(after.listingTitleCutReason).toEqual(
+      titleCutFields(now.inputs, now, now.title).listingTitleCutReason,
+    );
   });
 
   test("the cut-short flag follows the regenerated title: cleared when it fits", async () => {
     const t = convexTest(schema, modules);
     const fx = await seedBlank(t);
-    const id = await t.run(async (ctx) => blankCard(ctx, fx.goldId, "G-1", { listingTitleTruncated: true }));
+    const id = await t.run(async (ctx) =>
+      blankCard(ctx, fx.goldId, "G-1", {
+        listingTitleTruncated: true,
+        // NEO-711 — a reason goes with the flag.
+        listingTitleCutReason: { title: "stale", cut: { team: true, number: true }, releasedBy: { team: true, number: true, both: true } },
+      }),
+    );
     await runAll(t.withIdentity(ADMIN), "player", fx.goldId, fx.mahomes);
     expect("listingTitleTruncated" in (await cardOf(t, id))).toBe(false);
+    expect("listingTitleCutReason" in (await cardOf(t, id))).toBe(false);
   });
 });
 
