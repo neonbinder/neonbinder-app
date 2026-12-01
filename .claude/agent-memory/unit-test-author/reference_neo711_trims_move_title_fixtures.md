@@ -40,3 +40,12 @@ Planted-break proof (coverage-audit round):
 - trimToFit no-op reddens the trims/cutLoop/adversarial/generateListing/titleLevels/subject
   files but none of the college or parallel-copy tests (their fixtures are sized past trims);
   the college flip reddens only steps.test.ts, listingTitleCollege and the parallel-copy test.
+
+Set-name retitle cut reason (tidyCards.apply.test.ts):
+- To get a card cut past its team UNDER the new short name: set the leaf's
+  `metadata.listingShortName` first, search player-name length with
+  `titleForStoredCard` + `titleCutFields`, then unset metadata and `stampGeneratedTitle`
+  (writes only the title, so truncated/reason start absent and a deleted write line bites).
+- The open card and the scheduled pages both go through `retitleCardForSetName`; pin both.
+- The NEO-645 refused-write list in publicFunctionAuthGuards snapshots the base leaf's
+  metadata, so leaf-metadata setters (setTitleDrop) fit; add a not-vacuous admin row.

@@ -409,6 +409,28 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
     quiet(a);
   });
 
+  test("step 13: a cameo whose only cut is its suffix is kept, and nothing is left out or sent to Tidy Up", () => {
+    const card: ListingCardInputs = {
+      year: "2024",
+      manufacturer: "Topps",
+      setName: "Chrome Update Series Edition Gold",
+      cardNumber: "",
+      playerNames: ["Shohei Ohtani"],
+      cameoNames: ["Ken Griffey Jr."],
+      teamNames: ["Dodgers"],
+    };
+    const a = assessListingTitle(card);
+    expect(a.title).toBe("2024 Topps Chrome Update Series Edition Gold Shohei Ohtani & Ken Griffey Dodgers");
+    // The cameo stays (step 14 not reached); only its suffix went.
+    expect(a.title).toContain("Ken Griffey");
+    expect(a.title).not.toMatch(/\bJr\b/);
+    expect(a.tidyUpSteps).not.toContain(14);
+    // A suffix that went at step 13 is never a loss: not on "Left out", no Tidy Up.
+    expect(leftOutOfTitle(card, a.title)).toEqual([]);
+    expect(a.dropped).toEqual([]);
+    expect(a.tidyUp).toBe(false);
+  });
+
   test("step 13 is not reached when the title fits, or the trims alone fit it: the suffix stays", () => {
     const fits: ListingCardInputs = {
       year: "2024",
