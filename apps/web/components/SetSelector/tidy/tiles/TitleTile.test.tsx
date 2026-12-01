@@ -24,6 +24,21 @@ vi.mock("convex/react", () => ({
   useQuery: (ref: string) => (ref === "previewListingTitle" ? previewResult : undefined),
 }));
 
+// NEO-712: one test needs a put-back that changes nothing (the real generator
+// always adds the piece it lists), so the hook's `putBack` can be made to hand
+// the text back as it came. Everything else is the real hook.
+let putBackChangesNothing = false;
+vi.mock("../../useTitlePreview", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../useTitlePreview")>();
+  return {
+    ...actual,
+    useTitlePreview: (...args: Parameters<typeof actual.useTitlePreview>) => {
+      const preview = actual.useTitlePreview(...args);
+      return putBackChangesNothing ? { ...preview, putBack: (text: string) => text } : preview;
+    },
+  };
+});
+
 import { AnsweredProvider } from "../answered";
 import type { ListingTitleCutReason, TitleDrops } from "../../card-attention";
 import TitleTile from "./TitleTile";
@@ -74,6 +89,7 @@ function renderTile(
 }
 
 beforeEach(() => {
+  putBackChangesNothing = false;
   vi.clearAllMocks();
   mockUpdateCard.mockResolvedValue(null);
   mockApplySetName.mockResolvedValue({ openCardRetitled: true, scheduled: true });
@@ -903,9 +919,36 @@ describe("TitleTile over 80: only the extra characters are pink, and the pills s
   it("opens the editor when it was closed, and puts focus in the field", async () => {
     renderTile(cardOf("c1"));
     expect(screen.queryByLabelText("Card title for #USC118")).toBeNull();
+    // Focus is on the pill when it is pressed, and the pill goes with the put-back:
+    // focus must be moved into the field, not left to fall to the page.
+    pillButton("Seattle Mariners").focus();
+    expect(document.activeElement).toBe(pillButton("Seattle Mariners"));
     fireEvent.click(pillButton("Seattle Mariners"));
     expect(titleField().value).toBe("2024 Topps Chrome Update Aaron Judge #USC118 RC Seattle Mariners Rookie");
     await waitFor(() => expect(document.activeElement).toBe(titleField()));
+    expect(titleField().selectionStart).toBe(titleField().value.length);
+  });
+
+  it("a put-back that changes nothing leaves the title, the editor and focus where they were", async () => {
+    putBackChangesNothing = true;
+    renderTile(cardOf("c1"));
+    const nextFrame = () =>
+      act(async () => {
+        await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+      });
+    fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    // Opening the editor moves focus into it on its own; let that settle first.
+    await nextFrame();
+    const before = titleField().value;
+    const pill = pillButton("Seattle Mariners");
+    pill.focus();
+    fireEvent.click(pill);
+    // Past the animation frame the put-back would have moved focus on.
+    await nextFrame();
+    expect(titleField().value).toBe(before);
+    expect(document.activeElement).toBe(pill);
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+    expect(leftOutPills()).toEqual(["Seattle Mariners"]);
   });
 
   it("a put-back that goes over 80 keeps the pills, paints the extra, and says it is over", () => {
@@ -934,6 +977,8 @@ describe("TitleTile over 80: only the extra characters are pink, and the pills s
     const before = titleField().value;
     fireEvent.click(pillButton("Seattle Mariners"));
     expect(titleField().value).toBe(before);
+    // The save is the only write: the press added no second one.
+    expect(mockUpdateCard).toHaveBeenCalledTimes(1);
     await act(async () => finish());
   });
 

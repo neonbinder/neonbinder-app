@@ -39,6 +39,26 @@ describe("OverflowTextarea", () => {
     expect(mirror.className).toContain("text-transparent");
   });
 
+  it("the mirror is hidden in forced-colors mode, where the real text would otherwise show twice", () => {
+    const { container } = render(<OverflowTextarea aria-label="t" value="abcdefghij" limit={8} onChange={() => {}} />);
+    expect(mirrorOf(container).className).toContain("forced-colors:hidden");
+  });
+
+  it("the mark is a lighter pink when the field is held (disabled or aria-disabled), over the neutral well", () => {
+    const markOf = (extra: Record<string, unknown>) => {
+      const { container, unmount } = render(
+        <OverflowTextarea aria-label="t" value="abcdefghij" limit={8} onChange={() => {}} {...extra} />,
+      );
+      const cls = container.querySelector("mark")!.className;
+      unmount();
+      return cls;
+    };
+    expect(markOf({})).toContain("bg-neon-pink/50");
+    expect(markOf({ disabled: true })).toContain("bg-neon-pink/40");
+    expect(markOf({ "aria-disabled": true })).toContain("bg-neon-pink/40");
+    expect(markOf({ "aria-disabled": true })).not.toContain("bg-neon-pink/50");
+  });
+
   it("the mirror copies what moves text: border, padding, size, wrapping", () => {
     const { container } = render(<OverflowTextarea aria-label="t" value="x" limit={8} onChange={() => {}} />);
     const mirror = mirrorOf(container).className.split(/\s+/);

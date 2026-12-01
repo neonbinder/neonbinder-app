@@ -333,7 +333,11 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   // when the title says it, so focus goes to the field.
   const putBack = (item: string) => {
     if (busy) return;
-    changeTitle(oneLine(preview.putBack(shown, item, waitingNames, typedSetName)));
+    const next = oneLine(preview.putBack(shown, item, waitingNames, typedSetName));
+    // Nothing to put back (the box already says it): leave the title, the
+    // editor and focus exactly as they are.
+    if (next === shown) return;
+    changeTitle(next);
     preview.cancelConfirm();
     requestAnimationFrame(() => {
       const field = titleRef.current;

@@ -54,6 +54,9 @@ export const OverflowTextarea = React.forwardRef<HTMLTextAreaElement, OverflowTe
     const mirrorRef = useRef<HTMLDivElement | null>(null);
     const head = value.slice(0, limit);
     const tail = value.slice(limit);
+    // Held (disabled, or aria-disabled on a read-only field): the well is
+    // `bg-button-neutral`, so the mark is a little lighter to read over it.
+    const held = props.disabled === true || props["aria-disabled"] === true || props["aria-disabled"] === "true";
     return (
       <div className="relative rounded-md bg-field has-[textarea:disabled]:bg-button-neutral has-[textarea[aria-disabled=true]]:bg-button-neutral">
         <div
@@ -61,9 +64,9 @@ export const OverflowTextarea = React.forwardRef<HTMLTextAreaElement, OverflowTe
           aria-hidden="true"
           data-overflow-mirror=""
           data-head={head}
-          className={`pointer-events-none absolute inset-0 select-none overflow-y-auto whitespace-pre-wrap break-words border border-transparent text-transparent [scrollbar-color:transparent_transparent] before:content-[attr(data-head)] ${GEOMETRY}`}
+          className={`pointer-events-none absolute inset-0 select-none overflow-y-auto whitespace-pre-wrap break-words border border-transparent text-transparent [scrollbar-color:transparent_transparent] before:content-[attr(data-head)] forced-colors:hidden ${GEOMETRY}`}
         >
-          {tail && <mark className="bg-neon-pink/50 text-transparent">{tail}</mark>}
+          {tail && <mark className={`${held ? "bg-neon-pink/40" : "bg-neon-pink/50"} text-transparent`}>{tail}</mark>}
         </div>
         <Textarea
           {...props}

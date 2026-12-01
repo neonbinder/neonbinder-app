@@ -71,7 +71,7 @@ export default function LeftOutPills({
                 title={`Put back ${item}`}
                 aria-label={`Put back ${item}`}
                 onClick={() => onRestore(item)}
-                className="focus-outline max-w-full cursor-pointer rounded-full px-2 py-0.5 text-left wrap-anywhere hover:bg-neon-purple/20"
+                className="focus-outline max-w-full cursor-pointer rounded-full px-2 py-1 text-left wrap-anywhere hover:bg-neon-purple/20"
               >
                 {item}
               </button>

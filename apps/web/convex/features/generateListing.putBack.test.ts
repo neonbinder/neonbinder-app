@@ -67,6 +67,56 @@ describe("titleWithPieceBack", () => {
     expect(titleWithPieceBack(boxed, "Dugout Trout #DD-11", "Mike")).toBe("Dugout Mike Trout #DD-11");
   });
 
+  test("a text with more copies of a word than the full title has still places the piece by the word's place in the full title", () => {
+    // "Trout" is printed once in the full title, so its one place is its first copy in the text.
+    expect(titleWithPieceBack(card, "Mike Trout Trout Trout RC", "#DD-11")).toBe("Mike Trout #DD-11 Trout Trout RC");
+    expect(titleWithPieceBack(card, "1996 1996 Score Mike Trout 1996 RC", "Collection")).toBe(
+      "1996 1996 Score Collection Mike Trout 1996 RC",
+    );
+  });
+
+  describe("box text only partly in the title", () => {
+    const boxed = { ...card, setShortName: "Dugout Collection" };
+
+    test("the box is read as the description only when the title carries all of it", () => {
+      // Only "Dugout" of "Dugout Collection": the description is the builder's own, so the
+      // year and set words come before it, and "Collection" follows the word the text has.
+      expect(titleWithPieceBack(boxed, "Dugout Mike Trout #DD-11", "1996 Score")).toBe(
+        "1996 Score Dugout Mike Trout #DD-11",
+      );
+      expect(titleWithPieceBack(boxed, "Dugout Mike Trout #DD-11", "Collection")).toBe(
+        "Dugout Collection Mike Trout #DD-11",
+      );
+      expect(titleWithPieceBack(boxed, "Dugout Trout #DD-11", "Mike")).toBe("Dugout Mike Trout #DD-11");
+    });
+
+    test("the whole box in the title: the year and set words it stands in for are not the full title's, so they go at the end as listed", () => {
+      expect(titleWithPieceBack(boxed, "Dugout Collection Trout #DD-11", "Mike")).toBe(
+        "Dugout Collection Mike Trout #DD-11",
+      );
+      expect(titleWithPieceBack(boxed, "Dugout Collection Mike Trout #DD-11", "RC")).toBe(
+        "Dugout Collection Mike Trout #DD-11 RC",
+      );
+      expect(titleWithPieceBack(boxed, "Dugout Collection Mike Trout #DD-11", "1996 Score")).toBe(
+        "Dugout Collection Mike Trout #DD-11 1996 Score",
+      );
+    });
+  });
+
+  describe("a piece with no word in it (only punctuation)", () => {
+    test("there is no word to place it by, so it goes on the end as given", () => {
+      expect(titleWithPieceBack(card, "1996 Score Dugout Collection Mike Trout #DD-11", "&")).toBe(
+        "1996 Score Dugout Collection Mike Trout #DD-11 &",
+      );
+      expect(titleWithPieceBack(card, "", "&")).toBe("&");
+    });
+
+    test("an & in the text is glue, never the word a piece is placed by", () => {
+      const two = { ...card, playerNames: ["Mike Trout", "Mookie Betts"] };
+      expect(titleWithPieceBack(two, "Mike Trout & & Betts", "Mookie")).toBe("Mike Trout & Mookie & Betts");
+    });
+  });
+
   test("every listed piece put back, one after another, leaves nothing out and reads in the generator's order", () => {
     let text = "1996 Score Dugout Collection Trout";
     for (const item of leftOutOfTitle(card, text)) text = titleWithPieceBack(card, text, item);
