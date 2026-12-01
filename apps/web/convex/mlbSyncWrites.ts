@@ -1152,6 +1152,8 @@ const draftRowValidator = v.object({
   personId: v.number(),
   fullName: v.string(),
   birthDate: v.optional(v.string()),
+  /** NEO-701 — a draft pick's MLB career is empty (`[]`), so the career gate runs. */
+  mlbTeamIds: v.optional(v.array(v.number())),
 });
 
 /**

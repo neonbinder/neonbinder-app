@@ -993,6 +993,10 @@ async function draftStep(
       personId: p.personId,
       fullName: p.fullName,
       ...(p.birthDate ? { birthDate: p.birthDate } : {}),
+      // A draft pick has no MLB career yet: an empty list (not an absent one)
+      // turns the NEO-701 career gate on, so a same-name veteran with MLB-club
+      // stints goes to the operator instead of being adopted.
+      mlbTeamIds: [] as number[],
     }));
   const seenPairs = new Set(
     (carry.targets ?? []).map(([playerId, personId]) => `${playerId}:${personId}`),

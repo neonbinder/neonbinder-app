@@ -1463,3 +1463,80 @@ describe("playerIdentity source (NEO-678)", () => {
     expect((await get(t, "players", b))?.teamYears).toEqual([{ teamId, fromYear: S, toYear: S }]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// NEO-678 adversarial pass: approving with a source that no longer matches the career
+// ---------------------------------------------------------------------------
+
+describe("playerIdentity source: stale rows (NEO-678 adversarial)", () => {
+  async function ask(t: T, source?: "manager" | "draft") {
+    const sportId = await seedSport(t);
+    const teamId = await seedTeam(t, sportId, { name: "Hounds" });
+    const a = await seedPlayer(t, sportId, "Quill Ferrant");
+    const b = await seedPlayer(t, sportId, "Quill Ferrante");
+    // The row carries a team even for a draft pick: a stale or hand-seeded row must still write no stint.
+    await upsert(
+      t,
+      identityDraft(a, {
+        otherPlayerIds: [b],
+        mlbBirthDate: "1991-04-05",
+        rosterTeamId: teamId,
+        ...(source !== undefined ? { source } : {}),
+      }),
+    );
+    return { teamId, a, b };
+  }
+  const approve = (t: T, suggestionId: Id<"mlbSyncSuggestions">, choice: Id<"players"> | "new") =>
+    t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId, choice });
+
+  test("a manager question whose target already holds that manager stint adds nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await ask(t, "manager");
+    const held = [{ teamId, fromYear: S, toYear: S, role: "manager" as const }];
+    await t.run(async (ctx) => ctx.db.patch(b, { teamYears: held }));
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect((await get(t, "players", b))?.teamYears).toEqual(held);
+  });
+
+  test("a manager question beside a playing stint of the same team and season adds a second, manager stint", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await ask(t, "manager");
+    await t.run(async (ctx) => ctx.db.patch(b, { teamYears: [{ teamId, fromYear: S, toYear: S }] }));
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect((await get(t, "players", b))?.teamYears).toEqual(
+      expect.arrayContaining([
+        { teamId, fromYear: S, toYear: S },
+        { teamId, fromYear: S, toYear: S, role: "manager" },
+      ]),
+    );
+    expect((await get(t, "players", b))?.teamYears).toHaveLength(2);
+  });
+
+  test("a roster question beside a manager stint of the same team and season adds the playing stint and keeps the manager one", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await ask(t);
+    await t.run(async (ctx) =>
+      ctx.db.patch(b, { teamYears: [{ teamId, fromYear: S, toYear: S, role: "manager" }] }),
+    );
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect((await get(t, "players", b))?.teamYears).toEqual(
+      expect.arrayContaining([
+        { teamId, fromYear: S, toYear: S, role: "manager" },
+        { teamId, fromYear: S, toYear: S },
+      ]),
+    );
+    expect((await get(t, "players", b))?.teamYears).toHaveLength(2);
+  });
+
+  test("a draft row that still names a team writes no stint on 'same' or on 'new'", async () => {
+    const t = convexTest(schema, modules);
+    const { a, b } = await ask(t, "draft");
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect((await get(t, "players", b))?.teamYears).toBeUndefined();
+
+    const t2 = convexTest(schema, modules);
+    const second = await ask(t2, "draft");
+    const res = await approve(t2, await suggestionIdFor(t2, second.a, "playerIdentity"), "new");
+    expect((await get(t2, "players", res.playerId!))?.teamYears).toBeUndefined();
+  });
+});

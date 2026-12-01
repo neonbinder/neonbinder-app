@@ -1495,3 +1495,192 @@ describe("the draft", () => {
     expect(await playerBy(t, 910301)).toBeUndefined();
   });
 });
+
+// ---------------------------------------------------------------------------
+// NEO-678 adversarial pass: shapes the builders' describes do not reach.
+// ---------------------------------------------------------------------------
+
+describe("managers and the draft: adversarial shapes", () => {
+  const sportOf = async (t: T) =>
+    (await t.run((ctx) => ctx.db.query("selectorOptions").first()))!._id;
+  const coachOf = (id: number, name: string, jobId = "MNGR", birthDate = "1971-05-09") => ({
+    roster: [{ person: { id, fullName: name, birthDate }, job: "Manager", jobId, title: "Manager" }],
+  });
+  const stintsOf = async (t: T, id: number) => (await playerBy(t, id))?.teamYears;
+
+  test("a player-manager keeps his playing stint and gets a manager stint beside it, and a rerun writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    // 900101 is on the Lanterns' player roster; the staff list names him manager of the same club.
+    installMlb({ coaches: { "900001": coachOf(900101, "Alden Quillfeather", "MNGR", "1994-03-22") } });
+    await night(t);
+    expect(await failedScheduled(t)).toBe(0);
+    const stints = await stintsOf(t, 900101);
+    expect(stints).toHaveLength(2);
+    expect(stints).toEqual(
+      expect.arrayContaining([
+        { teamId: lanterns._id, fromYear: S, toYear: S },
+        { teamId: lanterns._id, fromYear: S, toYear: S, role: "manager" },
+      ]),
+    );
+    expect((await players(t)).filter((p) => p.externalIds?.mlbamId === 900101)).toHaveLength(1);
+    const before = await snapshot(t);
+    await night(t);
+    expect(await snapshot(t)).toEqual(before);
+    expect(await failedScheduled(t)).toBe(0);
+  });
+
+  test("a manager who moves clubs mid-season gets one stint per club, on one row, and a dry run counts him once", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns, sparks } = await worldThenManagers(t);
+    const coaches = {
+      "900001": coachOf(MANAGER.id, MANAGER.name),
+      "900011": coachOf(MANAGER.id, MANAGER.name),
+    };
+    installMlb({ coaches });
+    await night(t, { dryRun: true });
+    expect((await state(t)).rosters.lastRun?.counts.created).toBe(1);
+    expect(await playerBy(t, MANAGER.id)).toBeUndefined();
+
+    await night(t);
+    expect(await failedScheduled(t)).toBe(0);
+    expect((await players(t)).filter((p) => p.externalIds?.mlbamId === MANAGER.id)).toHaveLength(1);
+    const stints = await stintsOf(t, MANAGER.id);
+    expect(stints).toHaveLength(2);
+    expect(stints).toEqual(
+      expect.arrayContaining([
+        { teamId: lanterns._id, fromYear: S, toYear: S, role: "manager" },
+        { teamId: sparks._id, fromYear: S, toYear: S, role: "manager" },
+      ]),
+    );
+  });
+
+  test("a manager who is also this year's draft pick is one row with his manager stint and no playing stint", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    const drafts = {
+      "2026": {
+        drafts: {
+          draftYear: 2026,
+          rounds: [
+            {
+              round: "1",
+              picks: [
+                { pickNumber: 1, person: { id: MANAGER.id, fullName: MANAGER.name, birthDate: "1971-05-09" } },
+              ],
+            },
+          ],
+        },
+      },
+    };
+    installMlb({ coaches: { "900001": coachOf(MANAGER.id, MANAGER.name) }, drafts });
+    await night(t);
+    expect(await failedScheduled(t)).toBe(0);
+    expect((await players(t)).filter((p) => p.externalIds?.mlbamId === MANAGER.id)).toHaveLength(1);
+    expect(await stintsOf(t, MANAGER.id)).toEqual([
+      { teamId: lanterns._id, fromYear: S, toYear: S, role: "manager" },
+    ]);
+  });
+
+  test("a manager stint from last season is not extended by this season's playing stint, nor the reverse", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    const sportId = await sportOf(t);
+    // Alden (900101) is on the Lanterns' roster this season; his only stint there is a MANAGER one ending last season.
+    const id = await seedPlayer(t, sportId, "Alden Quillfeather", {
+      mlbamId: 900101,
+      birthYear: 1994,
+      birthDate: "1994-03-22",
+      teamYears: [{ teamId: lanterns._id, fromYear: S - 1, toYear: S - 1, role: "manager" }],
+    });
+    // The first night already made a playing row for 900101: drop it so the seeded one is his only row.
+    await t.run(async (ctx) => {
+      for (const p of await ctx.db.query("players").collect())
+        if (p.externalIds?.mlbamId === 900101 && p._id !== id) await ctx.db.delete(p._id);
+    });
+    installMlb();
+    await night(t);
+    const row = await t.run((ctx) => ctx.db.get(id));
+    expect(row?.teamYears).toEqual(
+      expect.arrayContaining([
+        { teamId: lanterns._id, fromYear: S - 1, toYear: S - 1, role: "manager" },
+        { teamId: lanterns._id, fromYear: S, toYear: S },
+      ]),
+    );
+    expect(row?.teamYears).toHaveLength(2);
+  });
+
+  test("a draft pick who later appears on a roster gets a PLAYING stint as his first", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    installMlb({ drafts: { "2026": draftFixture["2026"] } });
+    await night(t);
+    expect((await playerBy(t, 910301))?.teamYears).toBeUndefined();
+
+    installMlb({
+      drafts: { "2026": draftFixture["2026"] },
+      rosters: {
+        "900001": {
+          roster: [
+            { person: { id: 910301, fullName: "Ferris Lakemont", birthDate: "2005-04-07" }, jerseyNumber: "1" },
+          ],
+        },
+      },
+    });
+    await night(t);
+    expect(await failedScheduled(t)).toBe(0);
+    expect((await players(t)).filter((p) => p.externalIds?.mlbamId === 910301)).toHaveLength(1);
+    expect(await stintsOf(t, 910301)).toEqual([{ teamId: lanterns._id, fromYear: S, toYear: S }]);
+  });
+
+  test("a coach read that fails on one night and succeeds on the next adds the manager once, then a rerun writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    const coaches = { "900001": coachOf(MANAGER.id, MANAGER.name) };
+    installMlb({ coaches, fail: coachRequest(900001) });
+    await night(t);
+    expect(await playerBy(t, MANAGER.id)).toBeUndefined();
+    expect((await state(t)).rosters.lastRun?.outcome).toBe("partial");
+
+    // Night 1's failed read leaves one failed scheduled step behind; night 2 adds none.
+    const failedAfterNight1 = await failedScheduled(t);
+    installMlb({ coaches });
+    await night(t);
+    expect(await failedScheduled(t)).toBe(failedAfterNight1);
+    expect((await state(t)).rosters.lastRun?.outcome).toBe("ok");
+    expect(await stintsOf(t, MANAGER.id)).toEqual([
+      { teamId: lanterns._id, fromYear: S, toYear: S, role: "manager" },
+    ]);
+    const before = await snapshot(t);
+    await night(t);
+    expect(await snapshot(t)).toEqual(before);
+  });
+
+  // NEO-678: undated pick vs dated same-name candidate adopts under the production loader rule; rule change pending Jason
+  test.todo("an undated draft pick is not linked to a lone same-name player born decades earlier");
+  // Body kept for when the rule lands:
+  // test("an undated draft pick is not linked to a lone same-name player born decades earlier", async () => {
+  //   const t = convexTest(schema, modules);
+  //   await seedWorld(t);
+  //   installMlb();
+  //   await night(t);
+  //   const sportId = await sportOf(t);
+  //   const old = await seedPlayer(t, sportId, "Dorian Pellmoor", { birthYear: 1951, birthDate: "1951-02-03" });
+  //   installMlb({ drafts: { "2026": draftFixture["2026"] } });
+  //   await night(t);
+  //   expect((await t.run((ctx) => ctx.db.get(old)))?.externalIds).toBeUndefined();
+  // });
+
+  test("a dated draft pick is not linked to a lone same-name player with an old MLB-club stint", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    const sportId = await sportOf(t);
+    // A retired man of the same name: no birth data, a 1990s stint with an MLB club.
+    const veteran = await seedPlayer(t, sportId, "Ferris Lakemont", {
+      teamYears: [{ teamId: lanterns._id, fromYear: 1995, toYear: 1999 }],
+    });
+    installMlb({ drafts: { "2026": draftFixture["2026"] } });
+    await night(t);
+    expect((await t.run((ctx) => ctx.db.get(veteran)))?.externalIds).toBeUndefined();
+  });
+});
