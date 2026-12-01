@@ -103,8 +103,10 @@ describe("Reprint and Case Hit (Jason, Q1)", () => {
     expect(noNumber.dropped).not.toContain("Reprint");
   });
 
-  test("Case Hit goes first (step 19), then RELIC (21), and SP (23) after them", () => {
-    // No number on this card, so the number (step 15) is not what goes first.
+  // NEO-711 (2026-12-01) — steps renumbered +1 from the cameo on (step 13 is
+  // the names' generational suffixes now).
+  test("Case Hit goes first (step 20), then RELIC (22), and SP (24) after them", () => {
+    // No number on this card, so the number (step 16) is not what goes first.
     const inputs = {
       year: "2001",
       cardNumber: "",
@@ -113,7 +115,7 @@ describe("Reprint and Case Hit (Jason, Q1)", () => {
       shortPrint: "SP",
       isRelic: true,
     };
-    // Over by a little: only Case Hit goes (step 19).
+    // Over by a little: only Case Hit goes (step 20).
     const a = assessListingTitle(atFullLength(inputs, 80 + " Case Hit".length));
     expect(a.title).not.toContain("Case Hit");
     expect(a.title).toContain(" SP");
@@ -246,7 +248,7 @@ describe("EXCH sticks with AUTO (Jason, 2026-11-29)", () => {
     const short = assessListingTitle(inputs);
     expect(short.title).toBe("2001 Chrome Ichiro #7 AUTO EXCH");
     expect(short.tidyUp).toBe(false);
-    // 90: the number goes first (step 15), then AUTO with EXCH (step 25).
+    // 90: the number goes first (step 16), then AUTO with EXCH (step 26).
     const mid = assessListingTitle(atFullLength(inputs, 90));
     expect(mid.title).not.toMatch(/AUTO|EXCH/);
     expect(mid.tidyUp).toBe(true);
@@ -278,7 +280,7 @@ describe("EXCH sticks with AUTO (Jason, 2026-11-29)", () => {
     expect(a.tidyUp).toBe(false);
   });
 
-  test("a title that says Signature cuts the pair at step 18, before RC (step 24)", () => {
+  test("a title that says Signature cuts the pair at step 19, before RC (step 25)", () => {
     const inputs = atFullLengthSaying(
       "Signature",
       { ...ichiro, isAutograph: true, isRookie: true, otherAttributes: ["EXCH"] },
@@ -301,7 +303,7 @@ describe("EXCH sticks with AUTO (Jason, 2026-11-29)", () => {
     expect(a.dropped).toEqual([]);
     expect(leftOutOfTitle(inputs, a.title)).toEqual(["EXCH"]);
     expect(leftOutOfTitle(inputs, a.title, { codes: false })).toEqual([]);
-    // Far over: it is never the last thing to go (step 25 is AUTO's).
+    // Far over: it is never the last thing to go (step 26 is AUTO's).
     const long = assessListingTitle(atFullLength(solo, 97));
     expect(long.title).not.toContain("EXCH");
   });
@@ -361,9 +363,9 @@ describe("Left out to fit lists what was cut quietly (Jason, 2026-11-29: \"List 
     expect(a.shortNameUsed).toBe(true);
   });
 
-  test("the variation's name, lost at step 16, is listed (and the card goes to Tidy Up)", () => {
-    // NEO-711: step 16 now comes after the number (15). At 89 the number
-    // alone now fits, so the card is 90: the number goes, step 16 fits, and
+  test("the variation's name, lost at step 17, is listed (and the card goes to Tidy Up)", () => {
+    // NEO-711: step 17 now comes after the number (16). At 89 the number
+    // alone now fits, so the card is 90: the number goes, step 17 fits, and
     // the number comes back without its "#". It was 89, "Ichiro #7 Variation".
     const inputs = atFullLength({ ...ichiro, setName: "Chrome", cardVariation: "Sliding", isVariation: true }, 90);
     const a = assessListingTitle(inputs);
@@ -372,7 +374,7 @@ describe("Left out to fit lists what was cut quietly (Jason, 2026-11-29: \"List 
     expect(leftOutOfTitle(inputs, a.title)).toEqual(["Sliding"]);
   });
 
-  test("the name lost at step 22 (\"VAR\" left) is listed", () => {
+  test("the name lost at step 23 (\"VAR\" left) is listed", () => {
     const inputs = atFullLength({ ...ichiro, setName: "Chrome", cardVariation: "Sliding", isVariation: true }, 100);
     const a = assessListingTitle(inputs);
     expect(a.title).toMatch(/VAR$/);

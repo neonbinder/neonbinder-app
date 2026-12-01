@@ -63,3 +63,4 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [Meter a mutation in convex-test via an exported impl](reference_meter_a_mutation_in_convex_test_via_exported_impl.md) — export the body, counting Proxy over ctx.db inside t.run; 50-card chunk = 672 ops
 - [Uncapped title generator via doMock](reference_uncapped_title_generator_via_domock.md) — raw-vs-cut title tests: second generateListing instance with LISTING_TITLE_MAX lifted; pad fixtures to exact overage
 - [Cut fixtures: search the length](reference_cut_fixtures_search_by_length.md) — team/number-cut fixtures loop a name length against TIDY_UP_STEP_* steps; never hard-code lengths or 14/15
+- [vitest related misses source pin tests](reference_vitest_related_misses_source_pin_tests.md) — readFileSync pins have no import edge; grep the file name; probe titles with npx tsx

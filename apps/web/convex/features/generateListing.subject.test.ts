@@ -49,10 +49,10 @@ describe("a non-player card with a cameo", () => {
       ...hopping,
       titleLevels: [{ name: "Gold", typeName: "Base" }],
     });
-    // NEO-711: the trims come before step 2 (Base): "#" (1), periods (2) and
-    // "Jr" (5) fit, so the type word "Base" stays. It was "2026 Topps Gold
-    // Hopping to It CPC Ronald Acuña Jr. #118 Atlanta Braves Baseball".
-    expect(a.title).toBe("2026 Topps Gold Base Hopping to It CPC Ronald Acuña 118 Atlanta Braves Baseball");
+    // NEO-711 (2026-12-01): the trims come before step 2 (Base), but "#" (1)
+    // and periods (2) alone do not fit, so the type word "Base" goes. ("Jr"
+    // was trim 5 and kept "Base"; it is step 13 now, after Base.)
+    expect(a.title).toBe("2026 Topps Gold Hopping to It CPC Ronald Acuña Jr. #118 Atlanta Braves Baseball");
   });
 
   test("just over the cap the trims go before Base, and the cameo stays", () => {

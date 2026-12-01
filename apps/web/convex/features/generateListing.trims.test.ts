@@ -1,13 +1,18 @@
 /**
- * NEO-711 (Jason, 2026-11-30) — the six small trims. They are not steps:
+ * NEO-711 (Jason, 2026-11-30) — the five small trims. They are not steps:
  *
  *   1  "#" off the card number
  *   2  periods, except a period between two digits ("1.5" stays)
  *   3  the " & " between the card's people (players and cameos) becomes ", "
  *   4  ...and that comma goes too (that " & " becomes " ")
- *   5  "Jr"
- *   6  the listed plural words, singular, and "Autographed" -> "Autograph",
+ *   5  the listed plural words, singular, and "Autographed" -> "Autograph",
  *      in the levels' own names only
+ *
+ * The old trim 5, "Jr", is cut step 13 now, for every generational suffix
+ * (Jason, 2026-12-01: "lets take trim 5 (the Jr) and move it to be the new
+ * step 13. And lets make it trim all postfixes (jr, sr, III)"); the old trim
+ * 6 is trim 5. Step 13's own tests are in generateListing.steps.test.ts; the
+ * ones here check it against the trims around it.
  *
  * Trims 3 and 4 act on that join only (Jason, 2026-12-01: "The & rule should
  * only apply to players/teams when there are multiples put together it should
@@ -127,7 +132,9 @@ describe("NEO-711 each trim, on a card that needs exactly that many", () => {
     trimmedOnly(card, a);
   });
 
-  test("trim 5: \"Jr\" goes", () => {
+  // NEO-711 — was "trim 5: Jr goes"; "Jr" is step 13 now, so the trims all
+  // fail first (they free 2), step 13 frees 4, and trim 1 finishes it.
+  test("step 13 (was trim 5): \"Jr\" goes, then the \"#\"", () => {
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Update Series Sapphire Edition Gold Wave Purple",
@@ -142,7 +149,9 @@ describe("NEO-711 each trim, on a card that needs exactly that many", () => {
     trimmedOnly(card, a);
   });
 
-  test("trim 5: \"Jr\" goes with the comma before it", () => {
+  // NEO-711 — was trim 5; step 13 takes the comma before the suffix, as the
+  // trim did, and the "#" is not needed.
+  test("step 13 (was trim 5): \"Jr\" goes with the comma before it", () => {
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Update Series Sapphire Edition Gold Wave Pink",
@@ -152,12 +161,12 @@ describe("NEO-711 each trim, on a card that needs exactly that many", () => {
     const a = shortens(
       card,
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Pink Ken Griffey, Jr. #24",
-      "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Pink Ken Griffey 24",
+      "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Pink Ken Griffey #24",
     );
     trimmedOnly(card, a);
   });
 
-  test("trim 6: a listed plural in a level's name goes singular (\"Jersey Patches\" -> \"Jersey Patch\")", () => {
+  test("trim 5 (was 6): a listed plural in a level's name goes singular (\"Jersey Patches\" -> \"Jersey Patch\")", () => {
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Update Series Gold Wave Platinum",
@@ -190,7 +199,8 @@ describe("NEO-711 trims stop at the first fit, and go back when none fits", () =
     trimmedOnly(card, a);
   });
 
-  test("ten over: no trim is enough, so they all go back and step 14 takes the team", () => {
+  // NEO-711 — the whole team was step 14, now 15 (step 13 and the cameo, 14, went in above it).
+  test("ten over: no trim is enough, so they all go back and step 15 takes the team", () => {
     const a = shortens(
       {
         ...topps,
@@ -204,10 +214,11 @@ describe("NEO-711 trims stop at the first fit, and go back when none fits", () =
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Red J.T. Realmuto #27",
     );
     expect(a.dropped).toEqual(["Blue Jays"]);
-    expect(a.tidyUpSteps).toEqual([14]);
+    expect(a.tidyUpSteps).toEqual([15]);
   });
 
-  test("twelve over: the team goes (14), then two trims finish it before the number (15) is needed", () => {
+  // NEO-711 — team 14 -> 15, number 15 -> 16.
+  test("twelve over: the team goes (15), then two trims finish it before the number (16) is needed", () => {
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Update Series Sapphire Edition Gold Wave Green",
@@ -222,7 +233,7 @@ describe("NEO-711 trims stop at the first fit, and go back when none fits", () =
     );
     // The number is still there, so only the team is left out.
     expect(a.dropped).toEqual(["Blue Jays"]);
-    expect(a.tidyUpSteps).toEqual([14]);
+    expect(a.tidyUpSteps).toEqual([15]);
   });
 });
 
@@ -429,7 +440,9 @@ describe("NEO-711 trims 3 and 4 touch only the join between the card's people", 
     trimmedOnly(card, a);
   });
 
-  test("one player, no join: trims 3 and 4 change nothing, so trim 5 is the one that fits", () => {
+  // NEO-711 — was "so trim 5 is the one that fits"; "Jr" is step 13 now, so
+  // no trim fits and step 13 does, with the "#" kept.
+  test("one player, no join: trims 3 and 4 change nothing, so no trim fits and step 13 takes the \"Jr\"", () => {
     // Read across the whole title, trim 4 alone would have fit ("Allen Ginter").
     const card: ListingCardInputs = {
       ...topps,
@@ -440,13 +453,13 @@ describe("NEO-711 trims 3 and 4 touch only the join between the card's people", 
     const a = shortens(
       card,
       "2024 Topps Allen & Ginter Chrome Update Series Sapphire Gold Ice Ken Griffey Jr. #24",
-      "2024 Topps Allen & Ginter Chrome Update Series Sapphire Gold Ice Ken Griffey 24",
+      "2024 Topps Allen & Ginter Chrome Update Series Sapphire Gold Ice Ken Griffey #24",
     );
     trimmedOnly(card, a);
   });
 });
 
-describe("NEO-711 trim 6: \"Autographed\" -> \"Autograph\" in the levels' own names", () => {
+describe("NEO-711 trim 5 (was 6): \"Autographed\" -> \"Autograph\" in the levels' own names", () => {
   const card: ListingCardInputs = {
     ...topps,
     setName: "Chrome Update Series Gold Wave",
@@ -455,7 +468,7 @@ describe("NEO-711 trim 6: \"Autographed\" -> \"Autograph\" in the levels' own na
     playerNames: ["Paul Skenes"],
   };
 
-  test("applied when the title is over 80 and trims 1-5 are not enough", () => {
+  test("applied when the title is over 80 and trims 1-4 are not enough", () => {
     const a = shortens(
       card,
       "2024 Topps Chrome Update Series Gold Wave Autographed Memorabilia Paul Skenes #AM-7",
@@ -474,7 +487,8 @@ describe("NEO-711 trim 6: \"Autographed\" -> \"Autograph\" in the levels' own na
     trimmedOnly(tight, a);
   });
 
-  test("put back with the others when all six do not fit: step 14 takes the team", () => {
+  // NEO-711 — five trims now; the whole team is step 15 (was 14).
+  test("put back with the others when all five do not fit: step 15 takes the team", () => {
     const over: ListingCardInputs = {
       ...card,
       setName: "Chrome Update Series Gold",
@@ -486,7 +500,7 @@ describe("NEO-711 trim 6: \"Autographed\" -> \"Autograph\" in the levels' own na
       "2024 Topps Chrome Update Series Gold Autographed Memorabilia Paul Skenes #AM-7",
     );
     expect(a.dropped).toEqual(["Pirates"]);
-    expect(a.tidyUpSteps).toEqual([14]);
+    expect(a.tidyUpSteps).toEqual([15]);
   });
 
   test("never in the set name: the set's \"Autographed\" stays while the level's plural goes singular", () => {
@@ -537,8 +551,9 @@ describe("NEO-711 a trim is never Tidy Up and never left out", () => {
     ["2: no periods", "2024 Topps Chrome Rookie Autographs Vol 1.5 JT Realmuto Jr & Juan Soto RA-1"],
     ["3: a comma for \" & \"", "2024 Topps Chrome Rookie Autographs Vol 1.5 JT Realmuto Jr, Juan Soto RA-1"],
     ["4: a space for \" & \"", "2024 Topps Chrome Rookie Autographs Vol 1.5 JT Realmuto Jr Juan Soto RA-1"],
-    ["5: no \"Jr\"", "2024 Topps Chrome Rookie Autographs Vol 1.5 JT Realmuto Juan Soto RA-1"],
-    ["6: singular plurals", "2024 Topps Chrome Rookie Autograph Vol 1.5 JT Realmuto Juan Soto RA-1"],
+    ["5: singular plurals", "2024 Topps Chrome Rookie Autograph Vol 1.5 JT Realmuto Jr Juan Soto RA-1"],
+    // NEO-711 — "Jr" is step 13 now (was trim 5); a dropped suffix is still never left out.
+    ["5, and step 13's no \"Jr\"", "2024 Topps Chrome Rookie Autograph Vol 1.5 JT Realmuto Juan Soto RA-1"],
   ])("trims up to %s: nothing is left out", (_label, title) => {
     expect(leftOutOfTitle(card, title)).toEqual([]);
   });
@@ -550,12 +565,14 @@ describe("NEO-711 a trim is never Tidy Up and never left out", () => {
   });
 
   test("a card that fits by trims alone is never Tidy Up", () => {
-    // Every trim on, nothing else: 80 exactly.
-    const tight: ListingCardInputs = { ...card, setName: "Chrome Update Red" };
+    // Every trim on, nothing else: 80 exactly. NEO-711 — the set is three
+    // shorter than before step 13 took "Jr" out of the trims, and the "Jr"
+    // stays: the trims fit, so step 13 is never reached.
+    const tight: ListingCardInputs = { ...card, setName: "Chrome Red Ice" };
     const a = shortens(
       tight,
-      "2024 Topps Chrome Update Red Rookie Autographs Vol. 1.5 J.T. Realmuto Jr. & Juan Soto #RA-1",
-      "2024 Topps Chrome Update Red Rookie Autograph Vol 1.5 JT Realmuto Juan Soto RA-1",
+      "2024 Topps Chrome Red Ice Rookie Autographs Vol. 1.5 J.T. Realmuto Jr. & Juan Soto #RA-1",
+      "2024 Topps Chrome Red Ice Rookie Autograph Vol 1.5 JT Realmuto Jr Juan Soto RA-1",
     );
     trimmedOnly(tight, a);
   });

@@ -787,12 +787,15 @@ describe("buildCardRowForInsert — a team gives up its location first (NEO-606)
     expect(title).not.toContain("New York");
   });
 
-  test("NEO-711: with a 46-character set name the small trims fit first and the whole team stays", () => {
-    // 83 characters untrimmed; trims 1 ("#"), 2 (periods) and 5 ("Jr") bring
-    // it to 78 before step 12 is ever reached, with or without the split.
-    const expected = `${"Q".repeat(46)} Ken Griffey 10 New York Yankees`;
-    expect(teamed([{ location: "New York", name: "Yankees" }], 46)).toBe(expected);
-    expect(teamed(undefined, 46)).toBe(expected);
+  // NEO-711 (Jason, 2026-12-01) — "Jr" moved from trim 5 to cut step 13, so
+  // the trims no longer fit this card. It was "... Ken Griffey 10 New York
+  // Yankees" both ways.
+  test("NEO-711: with a 46-character set name the trims do not fit; the split team gives up its city (12), the unsplit one keeps it and \"Jr.\" goes (13)", () => {
+    // 83 characters untrimmed; trims 1 ("#") and 2 (periods) free 2.
+    expect(teamed([{ location: "New York", name: "Yankees" }], 46)).toBe(
+      `${"Q".repeat(46)} Ken Griffey Jr. #10 Yankees`,
+    );
+    expect(teamed(undefined, 46)).toBe(`${"Q".repeat(46)} Ken Griffey #10 New York Yankees`);
   });
 });
 

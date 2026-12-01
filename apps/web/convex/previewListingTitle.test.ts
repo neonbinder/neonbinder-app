@@ -568,9 +568,10 @@ describe("previewListingTitle (NEO-101)", () => {
     // NEO-711 rewrote this case. Before it, twenty players lost every first
     // name ("Player") and the title still STOPped over the cap (NEO-535).
     // Now trim 4 (" & " -> " ") joins the surnames with spaces, so before
-    // step 21 the title fits (66), and the refill (most recent cut first)
-    // puts two first names back. The sport (step 9) and the number (step 15)
-    // stay out. Each surname part still stays whole, none is sliced.
+    // step 22 the title fits (66), and the refill (most recent cut first)
+    // puts two first names back. The sport (step 9) and the number (step 16)
+    // stay out. (Steps 21 and 15 until NEO-711 put the generational suffixes
+    // at step 13, 2026-12-01.) Each surname part still stays whole, none is sliced.
     expect(widePreview.fits).toBe(true);
     expect(widePreview.title).toBe(
       "Chrome Player 00 Player 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19",

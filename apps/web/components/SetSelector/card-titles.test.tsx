@@ -227,12 +227,15 @@ describe("recomputed from the team answers", () => {
     expect(nobody[0].cards[0].title).toBe(titled(withDefault, ["Ken Griffey Jr."]));
     // This long set cuts the title. NEO-535's order keeps the player's name
     // (the default player is the card's player): only the first name goes,
-    // after the number, and the surname stays. NEO-711: after step 20 (first
-    // name) trim 2 (periods) fits, so "Jr." reads "Jr".
+    // after the number, and the surname stays. NEO-711 (2026-12-01): "Jr."
+    // goes at step 13 (it was trim 5, read "Jr" after the first name went),
+    // and the refill then has room for the number again.
     expect(nobody[0].cards[0].title).toBe(
-      "2026 Topps Chrome Update Series Sapphire Edition Platinum Anniversary Griffey Jr",
+      "2026 Topps Chrome Update Series Sapphire Edition Platinum Anniversary Griffey #1",
     );
-    expect(nobody[0].cards[0].leftOut).toEqual(["#1", "Ken"]);
+    // NEO-711 (2026-12-01): the number is back, so only the first name is
+    // listed (was ["#1", "Ken"]).
+    expect(nobody[0].cards[0].leftOut).toEqual(["Ken"]);
     // Printed and resolved: their own player, never the default.
     const own = buildTitleGroups([card("1")], withDefault).titleGroups;
     expect(own[0].cards[0].title).toBe(titled(withDefault, ["Shohei Ohtani"]));
@@ -309,13 +312,14 @@ describe("the over-long variation is asked about once", () => {
   });
 });
 
-// NEO-711 rewrote this block's purpose. It pinned "a generational suffix
-// stays on the name" (NEO-335); Jason kept "Jr" on NEO-711's small trims
-// (trim 5), which supersedes that for "Jr" only. Still pinned: "Sr." is never
-// trimmed, so a father-and-son card never titles as two bare "Griffey"s; "Jr"
-// goes only with trims 1-4 on (no "#", period, "&" or comma left); and no
-// suffix is ever reported as left out.
-describe("a generational suffix: only \"Jr\" is trimmed, by NEO-711 trim 5 (shared with the insert)", () => {
+// NEO-711 rewrote this block's purpose twice. It pinned "a generational
+// suffix stays on the name" (NEO-335); NEO-711 first made "Jr" small trim 5,
+// then (Jason, 2026-12-01: "lets take trim 5 (the Jr) and move it to be the
+// new step 13. And lets make it trim all postfixes (jr, sr, III)") cut step
+// 13: every suffix in the names, in one cut. Still pinned: a surname is never
+// lost whole, and no suffix is ever reported as left out. A father-and-son
+// card loses both suffixes together, so it can title as two "Ken Griffey"s.
+describe("a generational suffix: every one goes at NEO-711 step 13 (shared with the insert)", () => {
   const fatherAndSon = (pad: number) =>
     rowsOf(
       buildTitleGroups(
@@ -324,23 +328,23 @@ describe("a generational suffix: only \"Jr\" is trimmed, by NEO-711 trim 5 (shar
       ).titleGroups,
     );
 
-  test("a father-and-son card never titles as two bare 'Griffey's", () => {
+  // NEO-711 (2026-12-01) — was "a father-and-son card never titles as two
+  // bare 'Griffey's" ("Sr." was never trimmed).
+  test("a father-and-son card loses both suffixes together at step 13, and neither is reported", () => {
     for (let pad = 0; pad < 40; pad += 1) {
       for (const c of fatherAndSon(pad)) {
         expect(c.title.split("Griffey")).toHaveLength(3);
-        expect(c.title).toContain("Griffey Sr");
-        if (!c.title.includes("Griffey Jr")) {
-          expect(c.title.length).toBeLessThanOrEqual(80);
-          expect(c.title).not.toMatch(/[#.&,]/);
-        }
+        expect(c.title.includes("Griffey Jr")).toBe(c.title.includes("Griffey Sr"));
         for (const suffix of ["Jr.", "Sr.", "Jr", "Sr"]) expect(c.leftOut).not.toContain(suffix);
       }
     }
-    // NEO-711 trim 5: with 30 characters of filler "Jr" is the trim that fits.
-    const [trimmed] = fatherAndSon(10);
-    expect(trimmed.title).toBe(
-      "2026 Topps Upper Deck xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Ken Griffey Ken Griffey Sr",
+    // With 33 characters of filler both suffixes and the number are out; the
+    // number is listed, neither suffix is.
+    const [cut] = fatherAndSon(13);
+    expect(cut.title).toBe(
+      "2026 Topps Upper Deck xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Ken Griffey, Ken Griffey",
     );
+    expect(cut.leftOut).toEqual(["#1"]);
   });
 });
 

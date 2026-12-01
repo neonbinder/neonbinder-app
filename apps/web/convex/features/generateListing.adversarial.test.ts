@@ -1,8 +1,8 @@
 /**
- * NEO-711 adversarial pass — the six small trims and the cut list on the
+ * NEO-711 adversarial pass — the five small trims and the cut list on the
  * edges the builder's own tests do not reach: periods beside digits, "&"
  * glued to letters, words that merely start with "Jr" or a listed plural, the
- * trims stopping at the first fit, all six put back when they do not fit,
+ * trims stopping at the first fit, all five put back when they do not fit,
  * the trims switched off on an over-cap title, and a college team with no
  * location.
  *
@@ -11,9 +11,12 @@
  *   3  the " & " between the card's people becomes ", " (never an " & "
  *      inside a name: Jason, 2026-12-01)
  *   4  ...and that comma goes too
- *   5  "Jr"
- *   6  the listed plural words, singular, and "Autographed" -> "Autograph",
+ *   5  the listed plural words, singular, and "Autographed" -> "Autograph",
  *      in the levels' own names only
+ *
+ * The old trim 5, "Jr", is cut step 13 now, for every generational suffix
+ * (Jason, 2026-12-01), and every step from the cameo on moved down one (the
+ * cameo 13 -> 14, the whole team 14 -> 15 ... AUTO 25 -> 26).
  *
  * Every test reads as the card's full title (`raw`, the 80-character cap
  * lifted) -> the title it lists with (`shortened`). Every card also checks
@@ -136,11 +139,12 @@ describe("NEO-711 adversarial: periods beside digits (trim 2)", () => {
 });
 
 describe("NEO-711 adversarial: \"&\" (trims 3 and 4)", () => {
-  it("a spaced \"A & G\" in the set is never touched: trims 3 and 4 pass over it to \"Jr\"", () => {
+  it("a spaced \"A & G\" in the set is never touched: trims 3 and 4 pass over it, and step 13 takes the \"Jr\"", () => {
     // Jason, 2026-12-01: "The & rule should only apply to players/teams when
     // there are multiples put together it should not apply to the whole
     // title". Read across the whole title, trim 4 would have fit here as
-    // "A G"; with one player there is no join, so trim 5 is the one that fits.
+    // "A G"; with one player there is no join, so no trim fits. NEO-711 —
+    // "Jr" was trim 5 and is step 13 now, so the "#" stays.
     const card: ListingCardInputs = {
       ...topps,
       setName: "A & G Chrome Update Series Sapphire Edition Gold Wave",
@@ -150,7 +154,7 @@ describe("NEO-711 adversarial: \"&\" (trims 3 and 4)", () => {
     const a = shortens(
       card,
       "2024 Topps A & G Chrome Update Series Sapphire Edition Gold Wave Ken Griffey Jr. #15",
-      "2024 Topps A & G Chrome Update Series Sapphire Edition Gold Wave Ken Griffey 15",
+      "2024 Topps A & G Chrome Update Series Sapphire Edition Gold Wave Ken Griffey #15",
     );
     trimmedOnly(card, a);
     // The set's "A & G" is said as it stands, so it is never listed as left out.
@@ -192,7 +196,9 @@ describe("NEO-711 adversarial: \"&\" (trims 3 and 4)", () => {
 });
 
 describe("NEO-711 adversarial: words that only start like a trim", () => {
-  it("\"Jrue Holiday\" keeps \"Jr\": trim 5 runs and passes over it, trim 6 fits", () => {
+  // NEO-711 — was "trim 5 runs and passes over it, trim 6 fits": "Jr" is step
+  // 13 now, which "Jrue" never triggers, and the plurals are trim 5.
+  it("\"Jrue Holiday\" keeps \"Jr\": it is no suffix, and trim 5 (the plurals) fits", () => {
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Update Series Sapphire Edition",
@@ -242,9 +248,11 @@ describe("NEO-711 adversarial: words that only start like a trim", () => {
 });
 
 describe("NEO-711 adversarial: first fit, all put back, none after the list", () => {
-  it("all six together are not enough: all six go back and step 14 takes the team", () => {
-    // Every trim has something here ("#", "J.T.", "Jr.", " & ", "Jr",
-    // "Autographs"), together 10 characters; the team is 13.
+  // NEO-711 — five trims now, and the whole team is step 15 (was 14). Step 13
+  // drops "Jr." on the way; the refill puts it back once the team is out.
+  it("all five together are not enough: all five go back and step 15 takes the team", () => {
+    // Every trim has something here ("#", "J.T.", "Jr.", " & ",
+    // "Autographs"), together 7 characters; step 13's " Jr." is 4, the team 13.
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Sapphire Edition",
@@ -259,12 +267,14 @@ describe("NEO-711 adversarial: first fit, all put back, none after the list", ()
       "2024 Topps Chrome Sapphire Edition Autographs J.T. Realmuto Jr. & Juan Soto #A-1",
     );
     expect(a.dropped).toEqual(["Diamondbacks"]);
-    expect(a.tidyUpSteps).toEqual([14]);
+    expect(a.tidyUpSteps).toEqual([15]);
   });
 
-  it("after a Tidy Up cut the trims are tried again, and it takes all six to fit", () => {
-    // Over by 19: the trims (10) fail, the number (15) goes, they fail again,
-    // the last player's first name (20) goes, then all six fit.
+  // NEO-711 — number 15 -> 16, first name 20 -> 21; "Jr" goes at step 13.
+  it("after a Tidy Up cut the trims are tried again, and it takes all five to fit", () => {
+    // Over by 19: the trims (7) fail, step 13 takes " Jr." (4), they fail
+    // again, the number (16) goes, they fail again, the last player's first
+    // name (21) goes, then all five fit.
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Update Series Sapphire Edition Gold",
@@ -278,10 +288,12 @@ describe("NEO-711 adversarial: first fit, all put back, none after the list", ()
       "2024 Topps Chrome Update Series Sapphire Edition Gold Autograph JT Realmuto Soto",
     );
     expect(a.dropped).toEqual(["#A-1", "Juan"]);
-    expect(a.tidyUpSteps).toEqual([15, 20]);
+    expect(a.tidyUpSteps).toEqual([16, 21]);
   });
 
-  it("over the cap after step 25: no trim stays, and Reprint, VAR, the surnames and /25 are never cut", () => {
+  // NEO-711 — the last step is 26 (was 25), and step 13 has taken "Jr." (it
+  // was a trim, and so put back, before).
+  it("over the cap after step 26: no trim stays, and Reprint, VAR, the surnames and /25 are never cut", () => {
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Update Series Sapphire Edition Gold Wave Platinum Anniversary",
@@ -296,15 +308,16 @@ describe("NEO-711 adversarial: first fit, all put back, none after the list", ()
     const a = shortens(
       card,
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Platinum Anniversary Jersey Patches J.T. Realmuto Jr. & Juan Soto #JP-1 Reprint AUTO /25 Variation: Throwback",
-      "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Platinum Anniversary Jersey Patches Realmuto Jr. & Soto Reprint /25 VAR",
+      "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Platinum Anniversary Jersey Patches Realmuto & Soto Reprint /25 VAR",
     );
     expect(a.fits).toBe(false);
-    expect(a.tidyUpSteps).toEqual([15, 20, 22, 25]);
+    expect(a.tidyUpSteps).toEqual([16, 21, 23, 26]);
   });
 });
 
 describe("NEO-711 adversarial: a college team with no location", () => {
-  it("has nothing to cut at step 12, so the trims are tried, fail, and the whole team goes at 14", () => {
+  // NEO-711 — the whole team is step 15 (was 14).
+  it("has nothing to cut at step 12, so the trims are tried, fail, and the whole team goes at 15", () => {
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Update Series Sapphire Edition Gold Wave",
@@ -319,7 +332,7 @@ describe("NEO-711 adversarial: a college team with no location", () => {
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave J.T. Realmuto #15",
     );
     expect(a.dropped).toEqual(["Wolverines"]);
-    expect(a.tidyUpSteps).toEqual([14]);
+    expect(a.tidyUpSteps).toEqual([15]);
   });
 
   it("fits by trims: the team stays whole", () => {
@@ -370,14 +383,14 @@ describe("NEO-711 adversarial: the left-out line reads through trims, never past
     );
   });
 
-  it("father and son: both said, the son's \"Jr\" trimmed, nothing left out", () => {
+  it("father and son: both said, the son's \"Jr\" dropped (step 13), nothing left out", () => {
     const card = fatherSon(["Vladimir Guerrero", "Vladimir Guerrero Jr."]);
     expect(
       leftOutOfTitle(card, "1991 Upper Deck Father Son Vladimir Guerrero Vladimir Guerrero 1"),
     ).toEqual([]);
   });
 
-  it("a lone Jr player with the Jr trimmed is still said", () => {
+  it("a lone Jr player with the Jr dropped (step 13) is still said", () => {
     const card = fatherSon(["Ken Griffey Jr."]);
     expect(leftOutOfTitle(card, "1991 Upper Deck Father Son Ken Griffey 1")).toEqual([]);
   });
