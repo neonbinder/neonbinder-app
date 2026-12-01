@@ -4428,6 +4428,10 @@ describe("NEO-645: the Tidy Up surface is admin-gated", () => {
       (t, s) => t.mutation(api.tidyCards.saveCard, { cardId: s.cardId, gaps: [] }),
     ],
     [
+      "tidyCards.usePrintRun",
+      (t, s) => t.mutation(api.tidyCards.usePrintRun, { cardId: s.cardId }),
+    ],
+    [
       "tidyCards.pickSourceValue",
       (t, s) =>
         t.mutation(api.tidyCards.pickSourceValue, {
