@@ -17,7 +17,7 @@ import {
   // NEO-253: `normalizeEntityName` itself now comes from lib/entities (below).
   rankPlayerCandidates,
 } from "./lib/entityNearMatch";
-import { sortTeamYears } from "../lib/players/team-tenure";
+import { playingStints, sortTeamYears } from "../lib/players/team-tenure";
 // NEO-574 — rule 6b's "has a stint on the card's team" is the shared coverage
 // rule: a stint counts only when undated or begun by the card's year, and a
 // team matches by id, franchise or the name keys.
@@ -1803,7 +1803,8 @@ async function candidatesWithACardTeamStint(
   const consulted = new Set<string>();
   const onTeam: Array<Doc<"players">> = [];
   for (const player of candidates) {
-    for (const stint of player.teamYears ?? []) {
+    // NEO-678 — "has a stint on the card's team" is a playing-career test.
+    for (const stint of playingStints(player.teamYears)) {
       // A stint that does not count for the card's year is not even read.
       if (cardYear !== undefined && !stintCountsForYear(stint, cardYear)) continue;
       const key = stint.teamId as string;
@@ -1861,7 +1862,8 @@ async function rivalsNameACardTeam(
 ): Promise<boolean | "blown"> {
   const consulted = new Set<string>();
   for (const player of rivals) {
-    for (const stint of player.teamYears ?? []) {
+    // NEO-678 — a rival "names the card's team" by playing for it.
+    for (const stint of playingStints(player.teamYears)) {
       const key = stint.teamId as string;
       if (!consulted.has(key)) {
         if (consulted.size >= CARD_YEAR_TEAM_READS_PER_NAME) return "blown";
@@ -1964,7 +1966,8 @@ export async function narrowSameNamePlayersByCardYear(
 
   const spans = new Map<string, ReturnType<typeof careerSpan>>();
   for (const player of candidates) {
-    spans.set(player._id as string, careerSpan(player.teamYears ?? [], currentYear));
+    // NEO-678 — a playing span: managing years do not make a man active on a card.
+    spans.set(player._id as string, careerSpan(playingStints(player.teamYears), currentYear));
   }
   const survivors = candidates.filter((player) =>
     spanCoversCardYear(spans.get(player._id as string) ?? null, cardYear, CARD_YEAR_TOLERANCE),
@@ -2030,7 +2033,8 @@ export async function narrowSameNamePlayersByCardYear(
     const consulted = new Set<string>();
     for (const player of survivors) {
       let hit = false;
-      for (const stint of player.teamYears ?? []) {
+      // NEO-678 — the playing career only.
+      for (const stint of playingStints(player.teamYears)) {
         if (!stintCoversYear(stint, cardYear, currentYear)) continue;
         const key = stint.teamId as string;
         if (!consulted.has(key)) {
@@ -2105,7 +2109,7 @@ export async function narrowSameNamePlayersByCardYear(
   if (
     teamKeys.size > 0 &&
     !yearTeamReadBlown &&
-    candidates.every((player) => (player.teamYears ?? []).length > 0)
+    candidates.every((player) => playingStints(player.teamYears).length > 0)
   ) {
     // Same contract as rules 4 and 6: evaluated whole on a fresh allowance,
     // or deferred whole to the next transaction.
@@ -2488,7 +2492,8 @@ export async function playersOnCardTeamInYear(
   const cache = opts.teamCache ?? createCardYearTeamCache();
   const consulted = new Set<string>();
   for (const player of candidates) {
-    for (const stint of player.teamYears ?? []) {
+    // NEO-678 — the playing career only.
+    for (const stint of playingStints(player.teamYears)) {
       if (!stintCoversYear(stint, cardYear, currentYear)) continue;
       const key = stint.teamId as string;
       if (!consulted.has(key)) {
@@ -2650,7 +2655,7 @@ export async function buildExistingPlayerCandidatesForIds(
   const currentYear = opts?.currentYear ?? new Date().getFullYear();
   if (cardYear !== undefined && Number.isInteger(cardYear)) {
     for (const player of players) {
-      const span = careerSpan(player.teamYears ?? [], currentYear);
+      const span = careerSpan(playingStints(player.teamYears), currentYear);
       if (span !== null && spanCoversCardYear(span, cardYear, CARD_YEAR_TOLERANCE)) {
         active.add(player._id as string);
       }
@@ -3009,7 +3014,8 @@ export const search = query({
       // then by start year. What a picker shows is "who is this now".
       // NEO-285 — an undated stint (a college, years unknown) is the least
       // "now" thing a career holds, so it ranks after every dated one.
-      const recent = [...(doc.teamYears ?? [])]
+      // NEO-678 — the picker's "who is this now" chips are the playing career.
+      const recent = playingStints(doc.teamYears)
         .sort((a, b) => {
           if (a.fromYear === undefined || b.fromYear === undefined) {
             if (a.fromYear === b.fromYear) return 0;

@@ -79,6 +79,7 @@ import { defaultGapStint } from "./lib/careerGapStint";
 import { computeCoverage } from "./lib/careerCoverageFacts";
 import { appendCareerStintsImpl, createCardYearTeamCache, matchedAliasFor } from "./players";
 import { assertCareerStintYears, maxCareerYear } from "../lib/players/career-years";
+import { playingStints } from "../lib/players/team-tenure";
 import { queueRetitledCardNow } from "./listingTitleRequeue";
 import { cameoOfferFor, cameoOfferValidator } from "./tidyCameo";
 import { listingInputsForStoredCard } from "./storedCardTitle";
@@ -256,8 +257,10 @@ export const cardContext = query({
       const linkedByAlias = nameOnCard
         ? matchedAliasFor(player, normalizeEntityName(nameOnCard))
         : undefined;
+      // NEO-678 — the card's career context is the playing career.
+      const career = playingStints(player.teamYears);
       const stints = [];
-      for (const s of (player.teamYears ?? []).slice(0, CONTEXT_MAX_STINTS_PER_PLAYER)) {
+      for (const s of career.slice(0, CONTEXT_MAX_STINTS_PER_PLAYER)) {
         const name = await teamName(s.teamId);
         if (name === null) continue;
         stints.push({
@@ -276,7 +279,7 @@ export const cardContext = query({
         ...(player.isHallOfFame !== undefined ? { isHallOfFame: player.isHallOfFame } : {}),
         sportId: player.sportId,
         stints,
-        stintsMore: (player.teamYears?.length ?? 0) > CONTEXT_MAX_STINTS_PER_PLAYER,
+        stintsMore: career.length > CONTEXT_MAX_STINTS_PER_PLAYER,
       });
     }
 
