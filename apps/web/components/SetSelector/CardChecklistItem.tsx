@@ -82,6 +82,11 @@ type CardChecklistItemProps = {
   // NEO-656: the career gaps read live for this card (`useLeafCareerGaps`), so
   // the badge counts the same blue items the pill and the walk do.
   careerGaps?: readonly LiveCareerGap[];
+  /**
+   * NEO-710: the leaf's default Print run, for a card of that leaf only (the
+   * parent leaves it off a cross-listed guest). Feeds the blue "print run" badge.
+   */
+  rowPrintRun?: number;
   // NEO-25: whether this row is the one open in the detail panel.
   isSelected?: boolean;
   // NEO-25: open the card detail panel for this card. State is hoisted into
@@ -171,6 +176,7 @@ export default function CardChecklistItem({
   card,
   sourceLabelMaps,
   careerGaps,
+  rowPrintRun,
   isSelected,
   onEdit,
   variationCount,
@@ -333,7 +339,7 @@ export default function CardChecklistItem({
   // run per row inside the virtualized list (three field reads), and deriving
   // it here rather than accepting it as a prop keeps the rule in exactly one
   // place for the row, the header count, the filter and the walker.
-  const attention = deriveCardAttention(card, { careerGaps });
+  const attention = deriveCardAttention(card, { careerGaps, rowPrintRun });
 
   // NEO-272 — HOW A ROW NAMES ITSELF TO A SCREEN READER, in one place.
   //

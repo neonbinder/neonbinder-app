@@ -80,13 +80,16 @@ vi.mock("./tidy/TidyUpWalk", () => ({
 vi.mock("./TeamPicker", () => ({ default: () => null }));
 vi.mock("./PlayerPicker", () => ({ default: () => null }));
 
-const state: { cards: unknown; refs: Set<string> } = { cards: [], refs: new Set() };
+const state: { cards: unknown; refs: Set<string>; leafFeatures?: Record<string, string> } = {
+  cards: [],
+  refs: new Set(),
+};
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string) => {
     state.refs.add(ref);
     if (ref === "getCardChecklist") return state.cards;
-    if (ref === "getSelectorOptionById") return { value: "Base" };
+    if (ref === "getSelectorOptionById") return { value: "Base", features: state.leafFeatures };
     if (ref === "getAncestorChain") return [];
     if (ref === "getReadyCandidates") return null;
     if (ref === "getPausedPlatforms") return [];
@@ -175,7 +178,15 @@ const announcedStatus = () => attentionStatus()?.textContent ?? null;
 describe("CardChecklist — the one 'N need you' control (NEO-335)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    state.leafFeatures = undefined;
     state.cards = [teamless(1), teamless(2), overLongTitle(3), unlinkedName(4), settled(5)];
+  });
+
+  it("counts a card whose print run differs from the leaf's default as a check, beside one to fix (NEO-710)", () => {
+    state.leafFeatures = { defaultPrintRun: "99" };
+    state.cards = [teamless(1), { ...settled(2), playerIds: ["player-1"], printRun: 50 }, settled(3)];
+    render(ui());
+    expect(pill("2 need you, 1 to fix").textContent).toBe("2 need you, 1 to fix");
   });
 
   it("counts every attention kind, not only missing teams, and wears the pink pill when any card is to fix", () => {

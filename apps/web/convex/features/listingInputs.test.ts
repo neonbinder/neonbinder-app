@@ -1019,3 +1019,71 @@ describe("NEO-345 — the leaf's autograph format, through mergeCardFeatures", (
     expect(built.row.features?.signedBy).toBe("Mike Trout");
   });
 });
+
+describe("NEO-710 — the row's default Print run", () => {
+  const WITH_DEFAULT: ListingSetContext = {
+    ...SET,
+    inheritedFeatures: { ...SET.inheritedFeatures, defaultPrintRun: "99" },
+  };
+  const names = { playerNames: ["Mike Trout"], teamNames: [] as string[] };
+
+  test("mergeCardFeatures strips it from the leaf's features and from a copy's base", () => {
+    expect(mergeCardFeatures({ cardNumber: "1" }, WITH_DEFAULT)).not.toHaveProperty(
+      "defaultPrintRun",
+    );
+    const copy = mergeCardFeatures(
+      { cardNumber: "1", baseFeatures: { defaultPrintRun: "50", season: "2026" } },
+      SET,
+    );
+    expect(copy).not.toHaveProperty("defaultPrintRun");
+    expect(copy.season).toBe("2026");
+  });
+
+  test("the pre-save title says /Y for a card with no run", () => {
+    const { assessment, inputs } = assessNewCardListing({ cardNumber: "1" }, WITH_DEFAULT, names);
+    expect(inputs.printRun).toBe(99);
+    expect(assessment.title).toContain("/99");
+  });
+
+  test("the pre-save title says the card's own /X when it brings one", () => {
+    const { assessment } = assessNewCardListing(
+      { cardNumber: "1", printRun: 50 },
+      WITH_DEFAULT,
+      names,
+    );
+    expect(assessment.title).toContain("/50");
+    expect(assessment.title).not.toContain("/99");
+  });
+
+  test("a row with no default leaves a run-less card without one", () => {
+    const { assessment, inputs } = assessNewCardListing({ cardNumber: "1" }, SET, names);
+    expect(inputs.printRun).toBeUndefined();
+    expect(assessment.title).not.toMatch(/\/\d/);
+  });
+
+  test("the pre-save title and the born row agree", () => {
+    const before = assessNewCardListing({ cardNumber: "1" }, WITH_DEFAULT, names).assessment.title;
+    const built = buildCardRowForInsert(
+      {
+        selectorOptionId: SELECTOR_ID,
+        cardNumber: "1",
+        cardName: "Mike Trout",
+        playerIds: [],
+        playerLinks: [],
+        teamOnCardIds: [],
+        attributes: [],
+        platformData: {},
+        pendingPlayerNames: [],
+        pendingTeamNames: [],
+        sortOrder: 0,
+        playerNames: ["Mike Trout"],
+        printedNames: [],
+      } as NewCardRow,
+      { sportValue: "Baseball", setNameValue: "Chrome", inheritedFeatures: WITH_DEFAULT.inheritedFeatures },
+      NOW,
+    );
+    expect(built.row.printRun).toBe(99);
+    expect(built.row.listingTitle).toContain("/99");
+    expect(before).toContain("/99");
+  });
+});

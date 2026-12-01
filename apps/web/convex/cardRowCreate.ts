@@ -44,7 +44,11 @@ import {
   type ListingSetContext,
 } from "./features/listingInputs";
 import { cardSubjectName } from "../lib/cards/unnamed-card";
-import { bornCardAttributes, stripCardTraitFeatures } from "./features/deriveCardFeatures";
+import {
+  bornCardAttributes,
+  bornCardPrintRun,
+  stripCardTraitFeatures,
+} from "./features/deriveCardFeatures";
 import { generateSku } from "./sku";
 import { syncCardPlayerLinks } from "./cardPlayerLinks";
 import { syncCardTeamLinks } from "./cardTeamLinks";
@@ -372,8 +376,12 @@ export function buildCardRowForInsert(
     inheritedFeatures: set.inheritedFeatures,
     copy: card.baseFeatures !== undefined,
   });
+  // NEO-710 — the Print run it is born with: its own when it brings one, else
+  // the row's default (`bornCardPrintRun`). The title below and the stored
+  // `printRun` read this one answer.
   const born: NewCardRow = {
     ...card,
+    printRun: bornCardPrintRun(card.printRun, set.inheritedFeatures),
     attributes: bornAttributes.length > 0 ? bornAttributes : card.attributes,
   };
   const mergedFeatures = stripCardTraitFeatures(mergeCardFeatures(born, set));
@@ -454,7 +462,7 @@ export function buildCardRowForInsert(
     // NEO-693 — the chips are the one record of the card's traits; the
     // `isRookie` / `isRelic` columns are never written.
     attributes: born.attributes,
-    printRun: card.printRun,
+    printRun: born.printRun,
     // NEO-217: `autographType` is NOT written; `features.autographed` is the
     // one truth for "this card is an autograph".
     // NEO-335 — stored trimmed (blank is none), the value the pre-save

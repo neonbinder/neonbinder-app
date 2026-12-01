@@ -2,10 +2,10 @@
  * NEO-681 — the Attributes grid on real queries: the rows come from the set's
  * own tree, a cell saves through the Attributes panel's own mutations the
  * moment it changes, a row's name opens the real panel in a drawer, and an
- * insert with parallels carries the NEO-619 "Parallel titles skip" switch with
+ * insert with parallels carries the NEO-619 "Self Titled Parallels" switch with
  * its sample title.
  */
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { getFunctionName } from "convex/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { api } from "@/convex/_generated/api";
@@ -143,14 +143,28 @@ describe("Attributes grid", () => {
     ]);
   });
 
-  it("saves a prefix through the panel's own mutation when the cell is left", () => {
+  it("saves a Print run through the panel's own feature mutation when the cell is left", () => {
     renderGrid();
-    const input = screen.getByRole("textbox", { name: "Card prefix for Rookies" });
-    fireEvent.change(input, { target: { value: "RK" } });
+    const input = screen.getByRole("textbox", { name: "Print run for Rookies" });
+    fireEvent.change(input, { target: { value: "99" } });
     fireEvent.blur(input);
     expect(state.mutations).toEqual([
-      { name: getFunctionName(apiRef("setSelectorOptionCardNumberPrefix")), args: { id: "i1", cardNumberPrefix: "RK" } },
+      { name: getFunctionName(apiRef("setSelectorOptionFeature")), args: { selectorOptionId: "i1", key: "defaultPrintRun", value: "99" } },
     ]);
+  });
+
+  it("opens a phone's numeric keypad on the Print run cell", () => {
+    renderGrid();
+    expect(screen.getByRole("textbox", { name: "Print run for Rookies" }).getAttribute("inputmode")).toBe("numeric");
+    expect(screen.getByRole("textbox", { name: "Set name in titles for Rookies" }).getAttribute("inputmode")).toBeNull();
+  });
+
+  it("has no Print run cell on the whole-set row, and one on the Base, a base parallel, an insert and its parallel", () => {
+    renderGrid();
+    expect(screen.queryByRole("textbox", { name: "Print run for the whole set" })).toBeNull();
+    for (const name of ["Base", "Gold Foil", "Rookies", "Refractor"]) {
+      expect(screen.getByRole("textbox", { name: `Print run for ${name}` }), name).toBeTruthy();
+    }
   });
 
   it("saves 'Set name in titles' on Enter, and nothing when the value did not change", () => {
@@ -172,12 +186,14 @@ describe("Attributes grid", () => {
     expect(input.placeholder).toContain("Chrome");
   });
 
-  it("puts the card prefix in the last column", () => {
+  it("leaves Release Date, Total Cards and Card prefix to the drawer, and puts Print run in their place", () => {
     renderGrid();
     const headers = screen.getAllByRole("columnheader").map((th) => th.textContent);
     expect(headers[0]).toBe("Name");
-    expect(headers.at(-1)).toBe("Card prefix");
-    expect(headers.indexOf("Set name in titles")).toBeLessThan(headers.indexOf("Card prefix"));
+    for (const gone of ["Release Date", "Total Cards", "Card prefix"]) expect(headers).not.toContain(gone);
+    expect(headers).toContain("Print run");
+    expect(headers.indexOf("Set name in titles")).toBeLessThan(headers.indexOf("Print run"));
+    expect(screen.queryByRole("textbox", { name: /^(Release Date|Total Cards|Card prefix) for / })).toBeNull();
   });
 
   it("fills the placeholder in as real, editable text when an empty 'Set name in titles' is focused", () => {
@@ -212,38 +228,6 @@ describe("Attributes grid", () => {
     expect(input.value).toBe("RK");
   });
 
-  it("offers each row's card count as its Total Cards: the checklist's, else the marketplace's, the whole set the Base's", async () => {
-    state.checklist = { checklistId: "cl1" };
-    state.checklistRows = { i1: 24 };
-    state.fetchLines = [
-      { cacheId: "c1", side: "bsc", kind: "checklist", status: "ok", platformValue: "b-base", rowCount: 330 },
-      { cacheId: "c2", side: "sportlots", kind: "checklist", status: "ok", platformValue: "s-base", rowCount: 301 },
-      { cacheId: "c3", side: "bsc", kind: "checklist", status: "ok", platformValue: "b-ins", rowCount: 99 },
-      { cacheId: "c4", side: "bsc", kind: "checklist", status: "failed", platformValue: "b-gold" },
-    ];
-    state.tree = [{ insert: { ...INSERT, platformData: { bsc: { a: "b-ins" } } }, parallels: [REFRACTOR] }];
-    renderGrid();
-    const placeholderOf = (name: string) =>
-      (screen.getByRole("textbox", { name: `Total Cards for ${name}` }) as HTMLInputElement).placeholder;
-    // The checklist's 24 beats the marketplace's 99 on the insert.
-    await screen.findByPlaceholderText("24");
-    expect(placeholderOf("Rookies")).toBe("24");
-    // A row with no count has no suggestion.
-    expect(placeholderOf("Refractor")).toBe("");
-    expect(placeholderOf("Gold Foil")).toBe("");
-  });
-
-  it("fills the offered Total Cards in as text on focus, and does not save it by leaving", async () => {
-    state.checklist = { checklistId: "cl1" };
-    state.checklistRows = { i1: 24 };
-    renderGrid();
-    const input = (await screen.findByPlaceholderText("24")) as HTMLInputElement;
-    fireEvent.focus(input);
-    expect(input.value).toBe("24");
-    fireEvent.blur(input);
-    expect(state.mutations).toEqual([]);
-  });
-
   it("writes every offered Total Cards that is still empty when the step asks, and never over a value", async () => {
     state.checklist = { checklistId: "cl1" };
     state.checklistRows = { i1: 24, p1: 24 };
@@ -251,50 +235,57 @@ describe("Attributes grid", () => {
     state.tree = [{ insert: INSERT, parallels: [REF10] }];
     const fillTotalsRef = { current: null as (() => void) | null };
     renderGrid({ fillTotalsRef });
-    await screen.findAllByPlaceholderText("24");
-    // The placeholder is in the DOM at commit, a beat before the effect that hands the step its fill has run
-    // (under load the wait can resolve in that gap): flush effects so the fill is the one that sees the counts.
-    await act(async () => {});
-    await act(async () => {
+    // The counts load asynchronously; the fill is a no-op until the Rookies' 24 has landed.
+    await waitFor(() => {
+      state.mutations = [];
       fillTotalsRef.current?.();
+      expect(state.mutations).toHaveLength(1);
     });
     expect(state.mutations).toEqual([
       { name: getFunctionName(apiRef("setSelectorOptionFeature")), args: { selectorOptionId: "i1", key: "totalCardCount", value: "24", onlyIfEmpty: true } },
     ]);
   });
 
-  it("offers nothing unless the step asks for it", () => {
+  it("writes nothing unless the step asks for it", async () => {
     state.checklist = { checklistId: "cl1" };
     state.checklistRows = { i1: 24 };
-    renderGrid({ suggestTotals: false });
-    expect((screen.getByRole("textbox", { name: "Total Cards for Rookies" }) as HTMLInputElement).placeholder).toBe("");
+    const fillTotalsRef = { current: null as (() => void) | null };
+    renderGrid({ suggestTotals: false, fillTotalsRef });
+    await act(async () => {
+      fillTotalsRef.current?.();
+    });
+    expect(state.mutations).toEqual([]);
   });
 
-  it("offers the Parallel titles switch on an insert with a parallel, and saves it", () => {
+  it("offers the Self Titled Parallels switch on an insert with a parallel, and saves it", () => {
     renderGrid();
-    const toggle = screen.getByRole("button", { name: "Parallel titles skip Rookies" });
+    const toggle = screen.getByRole("button", { name: "Self Titled Parallels for Rookies" });
+    // Visible text on two lines, whole words.
+    expect(toggle.textContent).toBe("Self TitledParallels");
+    expect(within(toggle).getByText("Self Titled")).toBeTruthy();
+    expect(within(toggle).getByText("Parallels")).toBeTruthy();
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
     // No switch on the Base, a base parallel or a parallel.
-    expect(screen.getAllByRole("button", { name: /^Parallel titles skip / })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^Self Titled Parallels for / })).toHaveLength(1);
     fireEvent.click(toggle);
     expect(state.mutations).toEqual([
       { name: getFunctionName(apiRef("setSelectorOptionParallelsNameThemselves")), args: { id: "i1", on: true } },
     ]);
   });
 
-  it("shows a sample title under the switch while it is on", () => {
+  it("shows the switch pressed while it is on, with no sample line under it", () => {
     state.tree = [
       { insert: { ...INSERT, metadata: { parallelsNameThemselves: true } }, parallels: [REFRACTOR] },
     ];
     renderGrid();
-    expect(screen.getByRole("button", { name: "Parallel titles skip Rookies" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByText(/^Refractor cards read: /)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Self Titled Parallels for Rookies" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByText(/cards read: /)).toBeNull();
   });
 
   it("leaves the switch off an insert with no parallels", () => {
     state.tree = [{ insert: INSERT, parallels: [] }];
     renderGrid();
-    expect(screen.queryByRole("button", { name: "Parallel titles skip Rookies" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Self Titled Parallels for Rookies" })).toBeNull();
   });
 
   it("opens the real panel for a row in a drawer, and says so to the footer", () => {
@@ -312,17 +303,73 @@ describe("Attributes grid", () => {
     expect(onEditingChange).toHaveBeenLastCalledWith(false);
   });
 
-  it("names a checkbox chip by its constant visible word and lets aria-pressed carry the state", () => {
-    state.tree = [{ insert: { ...INSERT, features: { isProspect: "true" } }, parallels: [] }];
+  it("puts SP, SSP, Case Hit, Prospect and Relic in one Traits column right after Autograph format", () => {
     renderGrid();
-    const on = screen.getByRole("button", { name: "Prospect Yes for Rookies" });
-    const off = screen.getByRole("button", { name: "Prospect Yes for Base" });
-    expect(on.textContent).toBe("Yes");
-    expect(off.textContent).toBe("Yes");
+    const headers = screen.getAllByRole("columnheader").map((th) => th.textContent);
+    expect(headers.indexOf("Traits")).toBe(headers.indexOf("Autograph format") + 1);
+    // One column holds them all: no header of their own for the old per-trait cells.
+    for (const gone of ["Short Print", "Prospect", "Relic", "Case Hit", "Vintage", "Reprint"]) expect(headers).not.toContain(gone);
+    const group = screen.getByRole("group", { name: "Traits for Rookies" });
+    const chips = within(group).getAllByRole("button");
+    expect(chips.map((c) => c.textContent)).toEqual(["SP", "SSP", "Case Hit", "Prospect", "Relic"]);
+    expect(chips.map((c) => c.getAttribute("aria-label"))).toEqual([
+      "Short Print SP for Rookies",
+      "Short Print SSP for Rookies",
+      "Case Hit for Rookies",
+      "Prospect for Rookies",
+      "Relic for Rookies",
+    ]);
+  });
+
+  it("leaves Vintage and Reprint to the drawer, with no Traits chips on the cell for them", () => {
+    renderGrid();
+    expect(screen.queryByRole("button", { name: /Vintage|Reprint/ })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /Vintage|Reprint/ })).toBeNull();
+  });
+
+  it("names a trait chip by its constant visible word and lets aria-pressed carry the state", () => {
+    state.tree = [{ insert: { ...INSERT, features: { isProspect: "true", isCaseHit: "true" } }, parallels: [] }];
+    renderGrid();
+    const on = screen.getByRole("button", { name: "Prospect for Rookies" });
+    const off = screen.getByRole("button", { name: "Prospect for Base" });
+    expect(on.textContent).toBe("Prospect");
+    expect(off.textContent).toBe("Prospect");
     expect(on.getAttribute("aria-pressed")).toBe("true");
     expect(off.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: "Case Hit for Rookies" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(off);
     expect(state.mutations.at(-1)?.args).toEqual({ selectorOptionId: "base1", key: "isProspect", value: "true" });
+  });
+
+  it("saves Case Hit and Relic through the feature mutation, and a pressed chip clears its feature", () => {
+    state.tree = [{ insert: { ...INSERT, features: { isRelic: "true" } }, parallels: [] }];
+    renderGrid();
+    fireEvent.click(screen.getByRole("button", { name: "Case Hit for Base" }));
+    expect(state.mutations.at(-1)?.args).toEqual({ selectorOptionId: "base1", key: "isCaseHit", value: "true" });
+    fireEvent.click(screen.getByRole("button", { name: "Relic for Rookies" }));
+    expect(state.mutations.at(-1)?.args).toEqual({ selectorOptionId: "i1", key: "isRelic", value: "" });
+  });
+
+  it("makes SP and SSP the two options of Short Print: one value, and pressing the pressed one clears it", () => {
+    state.tree = [{ insert: { ...INSERT, features: { shortPrint: "SSP" } }, parallels: [] }];
+    renderGrid();
+    const sp = screen.getByRole("button", { name: "Short Print SP for Rookies" });
+    const ssp = screen.getByRole("button", { name: "Short Print SSP for Rookies" });
+    expect(sp.getAttribute("aria-pressed")).toBe("false");
+    expect(ssp.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(sp);
+    expect(state.mutations.at(-1)?.args).toEqual({ selectorOptionId: "i1", key: "shortPrint", value: "SP" });
+    fireEvent.click(ssp);
+    expect(state.mutations.at(-1)?.args).toEqual({ selectorOptionId: "i1", key: "shortPrint", value: "" });
+  });
+
+  it("says which trait did not save", async () => {
+    state.fail = true;
+    renderGrid();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Short Print SP for Rookies" }));
+    });
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't save Short Print for Rookies.");
   });
 
   it("makes the autograph format a roving radiogroup: arrows move the choice with focus, one tab stop", () => {
@@ -452,17 +499,17 @@ describe("Attributes grid", () => {
   it("says which cell did not save, and puts the draft back to what is stored", async () => {
     state.fail = true;
     renderGrid();
-    const input = screen.getByRole("textbox", { name: "Card prefix for Rookies" }) as HTMLInputElement;
-    fireEvent.change(input, { target: { value: "RK" } });
+    const input = screen.getByRole("textbox", { name: "Print run for Rookies" }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "99" } });
     await act(async () => {
       fireEvent.blur(input);
     });
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("Couldn't save Card prefix for Rookies.");
+    expect(alert.textContent).toBe("Couldn't save Print run for Rookies.");
     expect(input.value).toBe("");
     // The next attempt clears the line.
     state.fail = false;
-    fireEvent.change(input, { target: { value: "RK" } });
+    fireEvent.change(input, { target: { value: "99" } });
     await act(async () => {
       fireEvent.blur(input);
     });
@@ -528,21 +575,24 @@ describe("Attributes grid on a phone", () => {
     expect(cards).toHaveLength(5);
     const rookies = cards[3];
     expect(within(rookies).getByRole("button", { name: "Edit attributes for Rookies" })).toBeTruthy();
-    expect(within(rookies).getByText("Card prefix")).toBeTruthy();
-    expect(within(rookies).getByRole("textbox", { name: "Card prefix for Rookies" })).toBeTruthy();
-    // The set row carries no card prefix, and a parallel no "Parallel titles" switch.
-    expect(within(cards[0]).queryByRole("textbox", { name: /^Card prefix/ })).toBeNull();
-    expect(within(cards[4]).queryByRole("button", { name: /^Parallel titles skip/ })).toBeNull();
-    expect(within(rookies).getByRole("button", { name: "Parallel titles skip Rookies" })).toBeTruthy();
+    expect(within(rookies).getByText("Print run")).toBeTruthy();
+    expect(within(rookies).getByRole("textbox", { name: "Print run for Rookies" })).toBeTruthy();
+    // The traits are the same chip row under one heading.
+    expect(within(rookies).getByText("Traits")).toBeTruthy();
+    expect(within(within(rookies).getByRole("group", { name: "Traits for Rookies" })).getAllByRole("button")).toHaveLength(5);
+    // The set row carries no Print run, and a parallel no "Parallel titles" switch.
+    expect(within(cards[0]).queryByRole("textbox", { name: /^Print run/ })).toBeNull();
+    expect(within(cards[4]).queryByRole("button", { name: /^Self Titled Parallels for/ })).toBeNull();
+    expect(within(rookies).getByRole("button", { name: "Self Titled Parallels for Rookies" })).toBeTruthy();
   });
 
   it("saves from a card as it does from the table", () => {
     renderGrid();
-    const input = screen.getByRole("textbox", { name: "Card prefix for Rookies" });
-    fireEvent.change(input, { target: { value: "RK" } });
+    const input = screen.getByRole("textbox", { name: "Print run for Rookies" });
+    fireEvent.change(input, { target: { value: "99" } });
     fireEvent.blur(input);
     expect(state.mutations).toEqual([
-      { name: getFunctionName(apiRef("setSelectorOptionCardNumberPrefix")), args: { id: "i1", cardNumberPrefix: "RK" } },
+      { name: getFunctionName(apiRef("setSelectorOptionFeature")), args: { selectorOptionId: "i1", key: "defaultPrintRun", value: "99" } },
     ]);
   });
 });
@@ -617,7 +667,7 @@ describe("Attributes grid colours and folding", () => {
     // The Base's own parallels are untouched.
     expect(screen.getByRole("button", { name: "Hide 1 parallel of Base" }).getAttribute("aria-expanded")).toBe("true");
     // The parent row stays editable.
-    expect(screen.getByRole("textbox", { name: "Card prefix for Rookies" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Print run for Rookies" })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: "Hide 1 parallel of Base" }));
     expect(names()).toEqual(["Edit attributes for the whole set", "Edit attributes for Base", "Edit attributes for Rookies"]);

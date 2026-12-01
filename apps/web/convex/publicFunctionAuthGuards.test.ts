@@ -1341,6 +1341,10 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
       (c, as) => as().mutation(api.tidyCards.saveCard, { cardId: c.cardId, gaps: [] }),
     ],
     [
+      "tidyCards.usePrintRun",
+      (c, as) => as().mutation(api.tidyCards.usePrintRun, { cardId: c.cardId }),
+    ],
+    [
       "tidyCards.linkOnOpen",
       (c, as) => as().mutation(api.tidyCards.linkOnOpen, { cardId: c.cardId }),
     ],
