@@ -15,7 +15,14 @@
 //   - an MLB id held by one player outside baseball: the only choice is "this
 //     player" (no "A new player"), and Link puts him in baseball;
 //   - a birth date: "Approve" writes MLB's date (and its year); "Dismiss"
-//     leaves the stored date as it was.
+//     leaves the stored date as it was;
+//   - (NEO-678) a club's manager ("MLB lists {name} (born {date}) as the
+//     {season} manager of the {club}. Who is this?"): Link on "this player"
+//     adds a one-season MANAGER stint, its own Career history row
+//     ("{club} · S–S · Manager", "Remove {club} S manager stint") beside a
+//     playing stint on the same club and year, never merged into it;
+//   - (NEO-678) a draft pick ("MLB lists {name} (born {date}) as a {season}
+//     draft pick. Who is this?"): Link adds no stint at all.
 // A settled player leaves the review list, and review mode is in the URL
 // (`?review=1`). The admin's Dashboard carries the same count as a "Players"
 // tile ("N to review", under "MLB sync: to review") that opens this screen in
@@ -34,7 +41,9 @@
 // the worker's custom sport (`customSport(env)`: no `sportConfig.wikidata`, so
 // no create reaches a lookup, and the spec re-runs on the same seed; every name
 // carries the attempt token), and the roster team in the career editor
-// (`createTeamInCareerEditor`, no stint). The suggestions themselves have no UI
+// (`createTeamInCareerEditor`, no stint); the manager's club the same way, with
+// his playing stint and the draft pick's earlier stint added by hand
+// (`addCareerStint` + Save). The suggestions themselves have no UI
 // writer (the nightly sync needs MLB's API), so `seedMlbSuggestion` plants them
 // through the NEO-677 testing hop, by each player's exact name, and the NEO-676
 // fields they disagree with (a stored birth date, an MLB id) have no UI writer
@@ -55,13 +64,14 @@
 import type { Locator, Page } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
+  addCareerStint,
   addPlayerByHand,
   createTeamInCareerEditor,
   emptyListAndPickSport,
   expectPlayersLoaded,
 } from "../../support/players";
 import { customSport, drillToCustom, setBuilderReady } from "../../support/set-builder";
-import { seedMlbFields, seedMlbSuggestion } from "../../support/mlb-suggestions";
+import { seedMlbFields, seedMlbSuggestion, syntheticMlbamId } from "../../support/mlb-suggestions";
 
 /** A synthetic MLB person id (>= 900000) for this attempt: FNV-1a of the token. */
 function mlbamIdFor(token: string): number {
@@ -114,7 +124,7 @@ async function sitsUnder(above: Locator, below: Locator): Promise<boolean> {
 }
 
 test(
-  "Player Management — MLB's suggestions are reviewed from Needs review: a name is taken or kept as an alias, an MLB person is linked once the operator picks who he is or dismissed, and a birth date is approved or dismissed",
+  "Player Management — MLB's suggestions are reviewed from Needs review: a name is taken or kept as an alias, an MLB person is linked once the operator picks who he is or dismissed, a manager is linked with a manager stint and a draft pick with none, and a birth date is approved or dismissed",
   { tag: ["@admin"] },
   async ({ page, signIn, env, isMobile }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -145,6 +155,14 @@ test(
     // Linked to another MLB person already; MLB's person is someone new.
     const linked = `Ot Hld${T}`;
     const linkedMlb = `Otto Hld${T}`;
+    // NEO-678: a club's manager, already on file with a playing stint on that club in the same
+    // season (a player-manager), and a draft pick with an earlier stint of his own.
+    const manager = `Mo Mgr${T}`;
+    const managerMlb = `Morris Mgr${T}`;
+    const clubLocation = `Mgl${T}`;
+    const club = `${clubLocation} Clb${T}`;
+    const drafted = `Dee Drf${T}`;
+    const draftedMlb = `Dexter Drf${T}`;
 
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
@@ -171,6 +189,17 @@ test(
     await addPlayerByHand(page, twice, sport);
     await addPlayerByHand(page, twiceOther, sport);
     await addPlayerByHand(page, linked, sport);
+    // The manager's club, made on his career editor, and his playing stint on it this season.
+    await addPlayerByHand(page, manager, sport);
+    await createTeamInCareerEditor(page, { search: `Clb${T}`, location: clubLocation });
+    await addCareerStint(page, { search: `Clb${T}`, full: club, from: String(season), to: String(season) });
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText(`Saved ${manager}.`)).toBeVisible();
+    // The draft pick holds one earlier stint, so his Career history is a list to count.
+    await addPlayerByHand(page, drafted, sport);
+    await addCareerStint(page, { search: `Clb${T}`, full: club, from: String(season - 1), to: String(season - 1) });
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText(`Saved ${drafted}.`)).toBeVisible();
     const holderId = mlbamIdFor(`${T}Out`);
     const twiceId = mlbamIdFor(`${T}Twc`);
     await seedMlbFields(page, { player: { name: born, birthDate: "1994-05-04", birthYear: 1993 } });
@@ -224,6 +253,26 @@ test(
       mlbName: linkedMlb,
       mlbamId: mlbamIdFor(`${T}New`),
       reason: "holdsOtherId",
+    });
+    // NEO-678: the club's manager (the club by its full name), and a draft pick (no club).
+    await seedMlbSuggestion(page, {
+      kind: "playerIdentity",
+      targetName: manager,
+      season,
+      mlbName: managerMlb,
+      mlbamId: syntheticMlbamId(`${T}Mgr`),
+      mlbBirthDate: "1995-03-28",
+      rosterTeamName: club,
+      source: "manager",
+    });
+    await seedMlbSuggestion(page, {
+      kind: "playerIdentity",
+      targetName: drafted,
+      season,
+      mlbName: draftedMlb,
+      mlbamId: syntheticMlbamId(`${T}Drf`),
+      mlbBirthDate: "2004-08-15",
+      source: "draft",
     });
 
     // ── The Dashboard's tile: the count, and the way into review mode ──
@@ -481,6 +530,78 @@ test(
     await expect(page.getByRole("status").filter({ hasText: `Added ${linkedMlb} as a new player.` })).toBeVisible();
     await expect(otherId).toHaveCount(0);
     await expect(reviewRow(page, linked)).toHaveCount(0);
+
+    // ── NEO-678: a club's manager, linked to this player, gets a manager stint of its own ──
+    const career = page.getByRole("list", { name: "Career history", exact: true });
+    const playingRow = career.getByRole("link", { name: `${club} · ${season}–${season}`, exact: true });
+    const removePlaying = career.getByRole("button", { name: `Remove ${club} ${season} stint`, exact: true });
+    const managerRow = career.getByRole("link", { name: `${club} · ${season}–${season} · Manager`, exact: true });
+    const removeManager = career.getByRole("button", { name: `Remove ${club} ${season} manager stint`, exact: true });
+    await expect(reviewRow(page, manager)).toHaveAccessibleDescription(/Which player/);
+    await reviewRow(page, manager).click();
+    await expect(page.getByRole("heading", { name: manager, exact: true })).toBeVisible();
+    // Before the link: his playing stint alone.
+    await expect(career.getByRole("listitem")).toHaveCount(1);
+    await expect(playingRow).toBeVisible();
+    await expect(managerRow).toHaveCount(0);
+    const managed = page.getByRole("group", { name: `MLB suggestion: which player for ${managerMlb}` });
+    await expect(
+      managed.getByText(
+        `MLB lists ${managerMlb} (born March 28, 1995) as the ${season} manager of the ${club}. Who is this?`,
+        { exact: true },
+      ),
+    ).toBeVisible();
+    const managedChoices = managed.getByRole("radiogroup", { name: `Who is ${managerMlb}` });
+    const managerHimself = managedChoices.getByRole("radio", { name: `${manager} (this player)`, exact: true });
+    await expect(managerHimself).not.toBeChecked();
+    // His career line is the choice's description: the playing stint, no Manager mark yet.
+    await expect(managerHimself).toHaveAccessibleDescription(`${club} ${season}–${season}`);
+    const linkManager = managed.getByRole("button", { name: `Link ${managerMlb}` });
+    await expect(linkManager).toBeDisabled();
+    await expectAccessible(page, { label: "Player Management, MLB manager question" });
+    await managedChoices.getByText(`${manager} (this player)`, { exact: true }).click();
+    await expect(managerHimself).toBeChecked();
+    await expect(linkManager).toBeEnabled();
+    await linkManager.click();
+    await expect(page.getByText(`Linked ${managerMlb}.`, { exact: true })).toBeFocused();
+    await expect(page.getByRole("heading", { name: manager, exact: true })).toBeVisible();
+    await expect(managed).toHaveCount(0);
+    // A player-manager: the manager stint is its own row beside the playing one, each with its own Remove.
+    await expect(career.getByRole("listitem")).toHaveCount(2);
+    await expect(managerRow).toBeVisible();
+    await expect(managerRow).toHaveAttribute("href", /^\/admin\/teams\?team=/);
+    await expect(removeManager).toBeVisible();
+    await expect(playingRow).toBeVisible();
+    await expect(removePlaying).toBeVisible();
+    await expect(reviewRow(page, manager)).toHaveCount(0);
+
+    // ── NEO-678: a draft pick, linked to this player, adds no stint ──
+    await reviewRow(page, drafted).click();
+    await expect(page.getByRole("heading", { name: drafted, exact: true })).toBeVisible();
+    const draftRow = career.getByRole("link", { name: `${club} · ${season - 1}–${season - 1}`, exact: true });
+    await expect(career.getByRole("listitem")).toHaveCount(1);
+    await expect(draftRow).toBeVisible();
+    const picked = page.getByRole("group", { name: `MLB suggestion: which player for ${draftedMlb}` });
+    await expect(
+      picked.getByText(`MLB lists ${draftedMlb} (born August 15, 2004) as a ${season} draft pick. Who is this?`, {
+        exact: true,
+      }),
+    ).toBeVisible();
+    const pickedChoices = picked.getByRole("radiogroup", { name: `Who is ${draftedMlb}` });
+    const draftedHimself = pickedChoices.getByRole("radio", { name: `${drafted} (this player)`, exact: true });
+    await expect(draftedHimself).not.toBeChecked();
+    await pickedChoices.getByText(`${drafted} (this player)`, { exact: true }).click();
+    await expect(draftedHimself).toBeChecked();
+    await picked.getByRole("button", { name: `Link ${draftedMlb}` }).click();
+    await expect(page.getByText(`Linked ${draftedMlb}.`, { exact: true })).toBeFocused();
+    await expect(page.getByRole("heading", { name: drafted, exact: true })).toBeVisible();
+    await expect(picked).toHaveCount(0);
+    // The link landed (MLB's name is now his alias), and his career is the one stint it was.
+    await expect(page.getByRole("textbox", { name: "Aliases", exact: true })).toHaveValue(draftedMlb);
+    await expect(draftRow).toBeVisible();
+    await expect(career.getByRole("listitem")).toHaveCount(1);
+    await expect(career.getByRole("listitem").filter({ hasText: `· ${season}–` })).toHaveCount(0);
+    await expect(reviewRow(page, drafted)).toHaveCount(0);
 
     // Back leaves Player Management for the Dashboard (selection replaces the URL).
     await page.goBack();

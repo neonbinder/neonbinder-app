@@ -61,7 +61,13 @@ export type MlbSuggestionSeed =
       mlbBirthDate?: string;
       reason?: "nameTie" | "idHeldTwice" | "holdsOtherId" | "holderOutsideSport";
       otherPlayerNames?: string[];
+      /** The club's full name; a `manager` question needs it, a `draft` question has none. */
       rosterTeamName?: string;
+      /**
+       * NEO-678: where MLB's person came from. `manager` = he manages `rosterTeamName` (Link
+       * writes a manager stint); `draft` = a draft pick (Link writes no stint). Absent = a roster.
+       */
+      source?: "manager" | "draft";
     };
 
 const STATUS = /^\[testing-seed-mlb-suggestion\] /;
