@@ -162,3 +162,4 @@
 - [Neo694 TTL lookup rows](patterns_neo694_ttl_lookup_rows.md) — absent row reads pending forever; TTL not refreshed on read; ownerless forget; runNow skips pool
 - [Neo677 nightly external sync](patterns_neo677_nightly_external_sync.md) — plan-by-rollback; window growth; carry caps + scheduleNext; holder add-sport approve; seed id overwrite
 - [Neo701 undo link + split](patterns_neo701_undo_link_and_split.md) — expect-arg binding; repair env arm; career gate: held-single auto-adopt door
+- [Neo711 read-once capped id query](patterns_neo711_read_once_capped_id_query.md) — dedupe makes a repeated-id cap test vacuous for read budget; client chunk literal

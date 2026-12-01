@@ -227,8 +227,11 @@ describe("recomputed from the team answers", () => {
     expect(nobody[0].cards[0].title).toBe(titled(withDefault, ["Ken Griffey Jr."]));
     // This long set cuts the title. NEO-535's order keeps the player's name
     // (the default player is the card's player): only the first name goes,
-    // after the number, and the surname stays.
-    expect(nobody[0].cards[0].title).toContain("Griffey Jr.");
+    // after the number, and the surname stays. NEO-711: after step 20 (first
+    // name) trim 2 (periods) fits, so "Jr." reads "Jr".
+    expect(nobody[0].cards[0].title).toBe(
+      "2026 Topps Chrome Update Series Sapphire Edition Platinum Anniversary Griffey Jr",
+    );
     expect(nobody[0].cards[0].leftOut).toEqual(["#1", "Ken"]);
     // Printed and resolved: their own player, never the default.
     const own = buildTitleGroups([card("1")], withDefault).titleGroups;
@@ -306,20 +309,38 @@ describe("the over-long variation is asked about once", () => {
   });
 });
 
-describe("a generational suffix stays on the name (shared with the insert)", () => {
+// NEO-711 rewrote this block's purpose. It pinned "a generational suffix
+// stays on the name" (NEO-335); Jason kept "Jr" on NEO-711's small trims
+// (trim 5), which supersedes that for "Jr" only. Still pinned: "Sr." is never
+// trimmed, so a father-and-son card never titles as two bare "Griffey"s; "Jr"
+// goes only with trims 1-4 on (no "#", period, "&" or comma left); and no
+// suffix is ever reported as left out.
+describe("a generational suffix: only \"Jr\" is trimmed, by NEO-711 trim 5 (shared with the insert)", () => {
+  const fatherAndSon = (pad: number) =>
+    rowsOf(
+      buildTitleGroups(
+        [card("1", { players: ["Ken Griffey Jr.", "Ken Griffey Sr."] })],
+        context({ setNameValue: `Upper Deck ${"x".repeat(20 + pad)}` }),
+      ).titleGroups,
+    );
+
   test("a father-and-son card never titles as two bare 'Griffey's", () => {
     for (let pad = 0; pad < 40; pad += 1) {
-      const ctx = context({ setNameValue: `Upper Deck ${"x".repeat(20 + pad)}` });
-      const groups = buildTitleGroups(
-        [card("1", { players: ["Ken Griffey Jr.", "Ken Griffey Sr."] })],
-        ctx,
-      ).titleGroups;
-      for (const c of rowsOf(groups)) {
-        expect(c.title).not.toMatch(/Griffey(?! (Jr|Sr)\.)/);
-        expect(c.leftOut).not.toContain("Jr.");
-        expect(c.leftOut).not.toContain("Sr.");
+      for (const c of fatherAndSon(pad)) {
+        expect(c.title.split("Griffey")).toHaveLength(3);
+        expect(c.title).toContain("Griffey Sr");
+        if (!c.title.includes("Griffey Jr")) {
+          expect(c.title.length).toBeLessThanOrEqual(80);
+          expect(c.title).not.toMatch(/[#.&,]/);
+        }
+        for (const suffix of ["Jr.", "Sr.", "Jr", "Sr"]) expect(c.leftOut).not.toContain(suffix);
       }
     }
+    // NEO-711 trim 5: with 30 characters of filler "Jr" is the trim that fits.
+    const [trimmed] = fatherAndSon(10);
+    expect(trimmed.title).toBe(
+      "2026 Topps Upper Deck xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Ken Griffey Ken Griffey Sr",
+    );
   });
 });
 

@@ -45,7 +45,7 @@ const LONG_SET: ListingSetContext = {
     "Chrome Update Series Sapphire Edition Platinum Anniversary Collectors Box",
 };
 
-/** A set name that fits only once the player's first name is cut (NEO-535 row 11). */
+/** A set name that fits only once the player's first name is cut (NEO-535; NEO-711 step 20). */
 const FIRST_NAME_SET: ListingSetContext = {
   ...SET,
   setNameValue: "Chrome Update Series Sapphire Edition Platinum Anniversary",
@@ -560,10 +560,16 @@ describe("buildCardRowForInsert — the operator's pre-save answer", () => {
   });
 });
 
-describe("a generational suffix is never trimmed off a name (NEO-335 visual pass)", () => {
+// NEO-711 rewrote this block's purpose. NEO-335's visual pass said "a
+// generational suffix is never trimmed off a name"; Jason kept "Jr" on
+// NEO-711's small trims (trim 5), which supersedes it for "Jr" only. "Sr."
+// and "III" are still never trimmed, a surname is never lost whole, and the
+// trimmed "Jr" is never reported as left out (`leftOutOfTitle` folds the
+// trims). "Jr" goes only with trims 1-4 already on: no "#", period or "&".
+describe("a generational suffix: only \"Jr\" is trimmed, by NEO-711 trim 5 (was NEO-335: never trimmed)", () => {
   /**
    * Every description length from "everything fits" to "over the cap after
-   * every cut", so the first-name cut (NEO-535 row 11) is reached for every
+   * every cut", so the first-name cut (NEO-711 step 20) is reached for every
    * name shape below.
    */
   function sweep(playerNames: string[]) {
@@ -585,42 +591,77 @@ describe("a generational suffix is never trimmed off a name (NEO-335 visual pass
     return out;
   }
 
-  test("Jr. and Sr. on one card: each surname keeps its suffix; only a first name goes", () => {
+  /** A title "Jr" is missing from was read with trims 1-5 on (NEO-711). */
+  const trimmedThroughJr = (title: string) => {
+    expect(title.length).toBeLessThanOrEqual(80);
+    expect(title).not.toMatch(/[#.&,]/);
+  };
+
+  test("Jr. and Sr. on one card: Sr. always stays, Jr. goes only as trim 5; only a first name is cut", () => {
     const results = sweep(["Ken Griffey Jr.", "Ken Griffey Sr."]);
     for (const { title, coreFits, firstNameLost, left } of results) {
-      // "Griffey" never ends up without its suffix right after it…
-      expect(title).not.toMatch(/Griffey(?! (Jr|Sr)\.)/);
-      // …neither name is ever lost whole…
-      expect(title).toContain("Griffey Jr.");
-      expect(title).toContain("Griffey Sr.");
-      // …a bare suffix is never reported as what was left out…
-      expect(left).not.toContain("Jr.");
-      expect(left).not.toContain("Sr.");
-      // …and a title that lost a first name is flagged.
+      // Neither name is ever lost whole, and "Sr." is never trimmed off...
+      expect(title.split("Griffey")).toHaveLength(3);
+      expect(title).toContain("Griffey Sr");
+      // ..."Jr" is missing only with every trim through 5 on...
+      if (!title.includes("Griffey Jr")) trimmedThroughJr(title);
+      // ...a bare or trimmed suffix is never reported as what was left out...
+      for (const suffix of ["Jr.", "Sr.", "Jr", "Sr"]) expect(left).not.toContain(suffix);
+      // ...and a title that lost a first name is flagged.
       if (left.includes("Ken")) {
         expect(firstNameLost).toBe(true);
         expect(coreFits).toBe(false);
       }
     }
-    // The sweep did reach the first-name cut.
+    // NEO-711: trim 4 (" & " -> " ") fits at 28 characters of filler; at 29
+    // trim 5 drops "Jr", and the sport and number stay.
+    expect(results[28].title).toBe(
+      "Upper Deck xxxxxxxxxxxxxxxxxxxxxxxxxxxx Ken Griffey Jr Ken Griffey Sr 1 Baseball",
+    );
+    expect(results[29].title).toBe(
+      "Upper Deck xxxxxxxxxxxxxxxxxxxxxxxxxxxxx Ken Griffey Ken Griffey Sr 1 Baseball",
+    );
+    expect(results[29].left).toEqual([]);
+    // The sweep did reach the Jr trim and the first-name cut.
+    expect(results.some((r) => !r.title.includes("Griffey Jr"))).toBe(true);
     expect(results.some((r) => r.left.includes("Ken"))).toBe(true);
   });
 
-  test("a single Jr. stays attached", () => {
+  test("a single Jr.: trimmed only by trim 5, never reported, and Witt always stays", () => {
     const results = sweep(["Bobby Witt Jr."]);
-    for (const { title } of results) {
-      expect(title).not.toMatch(/Witt(?! Jr\.)/);
-      expect(title).toContain("Witt Jr.");
+    for (const { title, left } of results) {
+      expect(title).toContain("Witt");
+      if (!title.includes("Witt Jr")) trimmedThroughJr(title);
+      expect(left).not.toContain("Jr.");
+      expect(left).not.toContain("Jr");
     }
+    // NEO-711: trims 1 and 2 ("#", the period) fit at 44 characters of
+    // filler; at 45 trim 5 drops "Jr".
+    expect(results[44].title).toBe(
+      "Upper Deck xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Bobby Witt Jr 1 Baseball",
+    );
+    expect(results[45].title).toBe(
+      "Upper Deck xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Bobby Witt 1 Baseball",
+    );
     expect(results.some((r) => r.left.includes("Bobby"))).toBe(true);
   });
 
-  test("a suffix without a period (Jr, III) stays attached too", () => {
-    for (const { title } of sweep(["Ken Griffey Jr"])) {
-      expect(title).not.toMatch(/Griffey(?! Jr\b)/);
+  test("a Jr without a period is trimmed the same way; III is never trimmed", () => {
+    const griffey = sweep(["Ken Griffey Jr"]);
+    for (const { title } of griffey) {
+      expect(title).toContain("Griffey");
+      if (!title.includes("Griffey Jr")) trimmedThroughJr(title);
     }
+    // NEO-711 trim 5: "Jr" goes at 44 characters of filler, after trim 1.
+    expect(griffey[43].title).toBe(
+      "Upper Deck xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Ken Griffey Jr 1 Baseball",
+    );
+    expect(griffey[44].title).toBe(
+      "Upper Deck xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Ken Griffey 1 Baseball",
+    );
     for (const { title } of sweep(["Cal Ripken III"])) {
       expect(title).not.toMatch(/Ripken(?! III\b)/);
+      expect(title).toContain("Ripken III");
     }
   });
 
@@ -678,8 +719,10 @@ describe("filler is never listed as a loss (collector review)", () => {
       { playerNames: ["Ken Griffey Jr."], teamNames: ["Seattle Mariners"] },
     );
     const a = assessListingTitle(inputs);
-    // Both labels and the sport went (rows 4-6) so the team fits.
-    expect(a.title).toBe("2026 Topps Chrome Dugout Collection Gold Ken Griffey Jr. #5 Seattle Mariners");
+    // Both labels went (NEO-711 steps 7-8). Before step 9 the sport used to go
+    // too; now trims 1 ("#"), 2 (periods) and 5 ("Jr") fit first (85 -> 80),
+    // so the team and the sport both stay.
+    expect(a.title).toBe("2026 Topps Chrome Dugout Collection Gold Ken Griffey 5 Seattle Mariners Baseball");
     expect(a.dropped).toEqual([]);
     expect(leftOutOfTitle(inputs, a.title)).toEqual([]);
   });
