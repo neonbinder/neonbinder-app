@@ -76,6 +76,7 @@ test(
     await rowRun.fill("99");
     await rowRun.press("Enter");
     await expect(page.getByText(/Saved Print run/)).toBeVisible();
+    await expectAccessible(page, { label: "Insert's Attributes panel with the new Print run field saved" });
 
     // ── 2. A CARD ADDED BY HAND IS BORN /99, and agrees, so no mark ──
     const noTeamToggle = (pressed: boolean) =>
@@ -104,6 +105,7 @@ test(
     await expect(printRunMark, "one blue mark, for the print run alone").toBeVisible();
     await expect(cardAttentionMark(page, NUMBER)).toHaveCount(1);
     await expect(needsYouPill(page)).toHaveText("1 needs you");
+    await expectAccessible(page, { label: "Checklist with the blue print-run mark and the 1 needs you pill" });
 
     // ── 4. THE WALK'S PRINT RUN TILE ──
     await openTidyWalk(page, { title: walkName });
