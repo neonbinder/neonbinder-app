@@ -20,7 +20,7 @@
 
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import React from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import BaseSetPicker, {
   EXACT_MANUFACTURER_SCORE,
@@ -633,5 +633,60 @@ describe("BaseSetPicker — SportLots candidates that share a name (NEO-325)", (
       screen.getByLabelText("BSC base candidate: Twin Set (#twin-b)"),
     ).toBeTruthy();
     expect(screen.getByLabelText("BSC base candidate: Lone Set")).toBeTruthy();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-708 — the SportLots pane is a Tab stop exactly while it scrolls
+// ---------------------------------------------------------------------------
+
+describe("BaseSetPicker — the SportLots pane is a Tab stop only while it overflows (NEO-708)", () => {
+  type Entry = { cb: (entries: unknown[]) => void };
+  let observers: Entry[] = [];
+  let original: typeof ResizeObserver | undefined;
+
+  beforeEach(() => {
+    observers = [];
+    original = globalThis.ResizeObserver;
+    globalThis.ResizeObserver = class {
+      constructor(cb: (entries: unknown[]) => void) {
+        observers.push({ cb });
+      }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    } as unknown as typeof ResizeObserver;
+  });
+  afterEach(() => {
+    if (original) globalThis.ResizeObserver = original;
+  });
+
+  const fire = () =>
+    act(() => {
+      for (const o of observers) o.cb([]);
+    });
+  const setHeights = (el: HTMLElement, scroll: number, client: number) => {
+    Object.defineProperty(el, "scrollHeight", { configurable: true, value: scroll });
+    Object.defineProperty(el, "clientHeight", { configurable: true, value: client });
+  };
+
+  it("a pane holding only a notice takes a name and a tabIndex when it overflows, and drops both when it fits", () => {
+    renderPicker({ pausedSides: ["sportlots"] });
+    const notice = screen.getByText(/SportLots is on pause/);
+    const pane = notice.parentElement as HTMLElement;
+    expect(pane.className).toContain("overflow-y-auto");
+    // Nothing overflows yet: no stop, no name.
+    expect(pane.hasAttribute("tabindex")).toBe(false);
+    expect(pane.hasAttribute("aria-label")).toBe(false);
+
+    setHeights(pane, 76, 24);
+    fire();
+    expect(pane.getAttribute("tabindex")).toBe("0");
+    expect(screen.getByRole("group", { name: "SportLots sets" })).toBe(pane);
+
+    setHeights(pane, 24, 24);
+    fire();
+    expect(pane.hasAttribute("tabindex")).toBe(false);
+    expect(pane.hasAttribute("aria-label")).toBe(false);
   });
 });

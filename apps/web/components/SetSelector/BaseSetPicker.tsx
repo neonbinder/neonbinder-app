@@ -9,6 +9,7 @@ import DialogFrame, {
 import type { PlatformItem } from "./ReconciliationModal";
 import { Input } from "../primitives/Input";
 import { Checkbox } from "../primitives/Checkbox";
+import { useOverflowing } from "../../src/hooks/useOverflowing";
 import { PAUSE_NOTICE_COPY, sideLabel } from "@/lib/marketplace/pause-notice";
 import { unaskedSideCopy } from "@/lib/marketplace/unasked-side";
 import {
@@ -450,6 +451,7 @@ export default function BaseSetPicker({
   // ticked sections come from `preselectedChecklistKeys`.
   const [showAllSections, setShowAllSections] = useState(true);
   const checklistRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [setSlScroller, slOverflows] = useOverflowing();
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -1150,7 +1152,20 @@ export default function BaseSetPicker({
           </div>
 
           {/* SL List */}
-          <div className={`flex-1 overflow-y-auto ${edge}py-3 space-y-1.5`}>
+          {/* NEO-708 — a scroller the keyboard can reach only while it has
+              something to scroll (axe scrollable-region-focusable). With every
+              checklist section listed the panel runs out of height, this pane
+              shrinks under its own content, and while it holds a notice or a
+              skeleton there is no option to Tab to and scroll by. The house
+              pattern (ParallelGroupingModal): a named group, a stop only while
+              it overflows. */}
+          <div
+            ref={setSlScroller}
+            role="group"
+            aria-label={slOverflows ? "SportLots sets" : undefined}
+            tabIndex={slOverflows ? 0 : undefined}
+            className={`flex-1 overflow-y-auto ${edge}py-3 space-y-1.5 focus-outline focus-visible:-outline-offset-2`}
+          >
             {slPaused ? (
               // NEO-287: see the BSC pane above. The confirm still works off a
               // BSC pick alone — the one-marketplace flows rely on it.
