@@ -1292,9 +1292,9 @@ describe("NEO-335 — the \"Insert\" and \"Parallel\" labels (steps 7 and 8)", (
     expect(a.dropped).toEqual([]);
   });
 
-  test("a label that fits again with the fewest trims comes back before a team goes (NEO-713)", () => {
+  test("a label that fits again with the fewest trims comes back (NEO-713)", () => {
     // One word shorter than the case above: the refill puts "Insert" back and
-    // takes the "#" and the period off "Jr." to make room; "Parallel" stays out.
+    // takes only the "#" off to make room ("Jr." stays); "Parallel" stays out.
     const a = assessListingTitle({ ...both, teamNames: ["Seattle Mariners Club"] });
     expect(a.title).toBe("1996 Score Dugout Collection Insert Gold Ken Griffey Jr. 5 Seattle Mariners Club");
     expect(a.dropped).toEqual([]);

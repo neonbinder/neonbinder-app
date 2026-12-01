@@ -103,7 +103,7 @@ describe("the worked example, end to end (a non-Insert type)", () => {
     expect(inputs().insertName).toBeUndefined();
   });
 
-  test("the title is cut to the example's: type name, then team, number and first name go", () => {
+  test("the title is cut to the example's: type name, team and first name go; the number comes back bare", () => {
     const a = assessListingTitle(inputs());
     // NEO-713: the refill re-picks the fewest trims, so "Autographs" trims to
     // "Autograph" and the number comes back bare ("NNO", no "#").
