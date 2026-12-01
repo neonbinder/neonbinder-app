@@ -67,3 +67,9 @@ plural alone, old = "#" + every period. Red against production without hand edit
 `git diff HEAD origin/main -- <generator> > scratchpad/x.diff`, then
 `e2e-run plant --patch ../../scratchpad/x.diff --expect '<old title fragment>'` (pushes,
 runs, restores, re-pushes); follow with a plain `run --push` to show green on the branch.
+
+**NEO-713 refill re-picks trims too:** a cut piece put back that makes the title over 80
+stays if the fewest trims for that longer title reach 80. So a team-location card at 74
+after the cuts gets its type name back (81, "#" trimmed, 80): "<row> Insert … D1 <nick>".
+Any card that lands 1-2 characters under a quiet cut's length after cutting can flip:
+re-run the tsx script over every card (save it as `.mts`; top-level await needs ESM).

@@ -26,6 +26,9 @@
 //     the plural: "Patches" -> "Patch" alone saves the 2 in one change, so
 //     the "#" and both periods stay. (The cumulative NEO-711 rule took the
 //     "#", then every period, and kept "Patches".)
+//   * NEO-713, the refill: a cut piece put back that makes the title over 80
+//     stays when the fewest trims for that longer title bring it to 80. Cards
+//     D and K get their type name back at the cost of the number's "#".
 //   * Card A is 81 once the quiet cuts before it are made (the type name, step
 //     7; the sport, step 9): trim 1, its "#", then fits, and nothing is
 //     reported left out.
@@ -57,7 +60,8 @@
 //   * NEO-606, teams (cut step 12): card D's team has a Location and a Name, and
 //     dropping the location is the cut that makes the title fit, so its STORED
 //     title (written at creation, no Regenerate) names the team by its
-//     nickname and nothing is reported left out. Card E's team has the same
+//     nickname and nothing is reported left out (its type name comes back on
+//     trim 1, the refill above). Card E's team has the same
 //     length and no location: it can only go whole (step 15), and the "Left out
 //     to fit" list names it in full, one pill.
 //   * NEO-711, college: card K's team is card D's shape, filed in the
@@ -96,7 +100,9 @@
 //     holds no team at all: a team dropped whole where its location would do
 //     (or a location dropped where the team has none) fails on the value.
 //     Card K's holds the location and not the mascot: a college team cut like
-//     any other (the nickname kept) fails on the value.
+//     any other (the nickname kept) fails on the value. Both hold "Insert" and
+//     a bare number: a refill that does not re-pick the trims for the longer
+//     title (the type name left out, the "#" kept) fails on the value.
 //   * Card F's value opens with the description, not the box (a box applied to a
 //     title that left nothing out fails there), and card G's opens with the box
 //     and holds the number (a box held back from a title with pills fails).
@@ -174,12 +180,14 @@
 //   card D       41 + " Insert" 7 + 13 + " #D1" 4 + " <15-character location>
 //                <15-character nickname>" 32 + " Baseball" 9 = 106. Cuts: the
 //                type name (99), the sport (90), the team's location (74): it
-//                fits. Neither the sport (83) nor the type name (81) fits back.
+//                fits. The refill: the sport (83) does not come back, the
+//                fewest trims leave it at 82; the type name (81) does, with
+//                trim 1 (its "#"): 80, "Insert" kept, "D1" bare (NEO-713).
 //   card E       the same, with ONE 31-character team name and no location:
 //                the type name, the sport, then the team whole (58); the
 //                refill puts the sport and the type name back: 74.
-//   card K       card D's shape, its team a college one: the same cuts, the
-//                mascot dropped instead of the location: 74.
+//   card K       card D's shape, its team a college one: the same cuts and
+//                refill, the mascot dropped instead of the location: 80.
 //   card F       card Q's shape (a 9-character number), added once the row's
 //                box is "2024 Topps <set>" (26): 80 by trim 1, nothing left
 //                out, so the box is not used.
@@ -319,7 +327,8 @@ test(
     const teamE: NewTeam = { name: `Wh${env.ATTEMPT_TOKEN}`.padEnd(31, "x") };
     const teamDFull = `${teamD.location} ${teamD.name}`;
     expect([teamDFull.length, teamE.name.length], "both teams are 31 characters on every runner").toEqual([31, 31]);
-    const titleD = `${description} ${PLAYER} #${NUM_D} ${teamD.name}`;
+    // NEO-713: the refill brings "Insert" back for the number's "#".
+    const titleD = `${head} ${NUM_D} ${teamD.name}`;
     const titleE = `${head} #${NUM_E} Baseball`;
     // NEO-711: card K's team is card D's shape, in a college league.
     const teamK: NewTeam = {
@@ -327,8 +336,8 @@ test(
       name: `Ms${env.ATTEMPT_TOKEN}`.padEnd(15, "x"),
       league: COLLEGE_LEAGUE,
     };
-    const titleK = `${description} ${PLAYER} #${NUM_K} ${teamK.location}`;
-    expect([titleD.length, titleE.length, titleK.length]).toEqual([74, 74, 74]);
+    const titleK = `${head} ${NUM_K} ${teamK.location}`;
+    expect([titleD.length, titleE.length, titleK.length]).toEqual([80, 74, 80]);
     // NEO-713: card P, 82 in full; only the plural goes.
     const titleP = `2024 Topps ${set} Patch Insert ${PLAYER} #${NUM_P} Baseball`;
     expect(`2024 Topps ${set} ${PLURAL_INSERT} Insert ${PLAYER} #${NUM_P} Baseball`).toHaveLength(82);
@@ -459,7 +468,8 @@ test(
     // Card D: the location is the cut that makes it fit, so the title it was
     // stored with at creation (no Regenerate here) names the team by its
     // nickname, and nothing is reported left out: a location is not a team,
-    // and the type name and the sport are quiet cuts.
+    // the sport is a quiet cut and the "#" a trim (NEO-713: the type name
+    // comes back on that trim).
     // The chips are drawn from the preview, so they prove the list has loaded.
     await addBrettCard(page, NUM_D, teamD);
     await editCardButton(page, NUM_D).click();
