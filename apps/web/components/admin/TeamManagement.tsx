@@ -17,6 +17,7 @@ import {
 } from "@/lib/entities/normalize-name";
 import NeonButton from "@/components/modules/NeonButton";
 import { parseAliases } from "@/components/SetSelector/NewLeagueForm";
+import NewTeamDialog from "@/components/SetSelector/NewTeamDialog";
 import { AddLeagueDialog } from "./AddLeagueDialog";
 import { contrastRatio, normalizeHexColor } from "@/lib/print/contrast";
 import { teamTextColor } from "@/lib/teams/team-text-color";
@@ -299,10 +300,17 @@ function TeamDetail({
   leagues,
   franchises,
   onSelect,
+  autoFocusName,
 }: {
   team: Team;
   leagues: League[];
   franchises: Franchise[];
+  /**
+   * NEO-709 — set when this panel opened because the operator just created the
+   * team from "Add team". That button unmounts with the dialog, so focus would
+   * land on the body; the Name field takes it instead, once, on mount.
+   */
+  autoFocusName?: boolean;
   /**
    * NEO-253 — open another team from this panel. Today's only caller is the
    * `NAME_TAKEN` alert below, which has the OTHER row's id and would otherwise
@@ -336,6 +344,13 @@ function TeamDetail({
     { id: Id<"leagues">; name: string }[]
   >([]);
   const leagueSelectRef = useRef<HTMLSelectElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (autoFocusName) nameInputRef.current?.focus();
+    // Once, on mount: the panel is keyed by team, so a later prop change
+    // must not pull focus back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   /**
    * NEO-254 — the franchise thread. NEO-307 — picked from a type-ahead.
    *
@@ -943,6 +958,7 @@ function TeamDetail({
         />
 
         <Input
+          ref={nameInputRef}
           label="Name"
           value={name}
           placeholder="Padres"
@@ -1438,6 +1454,9 @@ export default function TeamManagement() {
   const [debouncedFilter, setDebouncedFilter] = useState("");
   const [leagueFilter, setLeagueFilter] = useState<string>(ALL_LEAGUES);
   const [selectedId, setSelectedId] = useState<Id<"teams"> | null>(null);
+  // NEO-709 — the Add team dialog. Held only as open/closed: the league it
+  // files the team under is read from the filter at the moment it opens.
+  const [addingTeam, setAddingTeam] = useState(false);
 
   /**
    * NEO-495 — the master list, read FOR the league the dropdown names.
@@ -1662,6 +1681,9 @@ export default function TeamManagement() {
     setSearchParams(next, { replace: true });
   };
 
+  /** NEO-709 — the team "Add team" just made, so its panel can take focus once. */
+  const [justCreatedId, setJustCreatedId] = useState<Id<"teams"> | null>(null);
+
   /**
    * NEO-253 — open a team this screen was handed the id of.
    *
@@ -1724,6 +1746,9 @@ export default function TeamManagement() {
     () => new Map(leagueList.map((l) => [l._id as string, l])),
     [leagueList],
   );
+  // NEO-709 — the league the filter names, or undefined for "All leagues",
+  // "No league" and a league row that has not loaded.
+  const addTeamLeague = leagueById.get(leagueFilter);
 
   /**
    * NEO-236 — ORDERED BY WHAT THE ROW PRINTS, which is the nickname.
@@ -1895,12 +1920,10 @@ export default function TeamManagement() {
 
   return (
     <div className="space-y-4">
-      {/* NEO-260 removed the screen-level status line that used to sit here.
-          This screen has no add form — every message it can produce comes from
-          the detail panel, and NEO-236 (the refusal), NEO-254 (`Saved <name>`)
-          and now NEO-260 (Discover, the colour-source picker and the inline
-          franchise box) have moved all of them into the panel, beside the
-          controls that produce them. Nothing was left to render. */}
+      {/* NEO-260 removed the screen-level status line that used to sit here:
+          every message this screen produces comes from the detail panel,
+          beside the controls that produce it. NEO-709 added the one add form
+          it has, "Add team", which opens a dialog under the League filter. */}
 
       <div className="flex flex-wrap items-end gap-x-3 gap-y-2">
         <Input
@@ -1967,6 +1990,13 @@ export default function TeamManagement() {
           onToggle={() => review.setOn(!review.on)}
           parkFocusRef={leagueFilterRef}
         />
+        {/* NEO-709 — "Add team", only while the League filter holds a specific
+            league: that league (and its sport) is where the new team is filed. */}
+        {addTeamLeague ? (
+          <NeonButton type="button" onClick={() => setAddingTeam(true)}>
+            Add team
+          </NeonButton>
+        ) : null}
         {/* NEO-330 — the counter always takes a line of its own, under the
             fields and directly over the list it counts (`basis-full` in a
             wrapping row forces the break).
@@ -2011,6 +2041,7 @@ export default function TeamManagement() {
               onOpen={(id) => {
                 // The same selection a master row makes.
                 const teamId = id as Id<"teams">;
+                setJustCreatedId(null);
                 setSelectedId(teamId);
                 followedTeam.follow(teamId);
                 syncUrl(teamId, leagueFilter);
@@ -2056,6 +2087,7 @@ export default function TeamManagement() {
                       type="button"
                       ref={isSelected ? selectedRowRef : null}
                       onClick={() => {
+                        setJustCreatedId(null);
                         setSelectedId(team._id);
                         // Keep the URL in step with the selection so this
                         // team can be linked, shared or reloaded. Marking the
@@ -2238,6 +2270,7 @@ export default function TeamManagement() {
               leagues={leagueList.filter((l) => l.sportId === selected.sportId)}
               franchises={franchises?.franchises ?? []}
               onSelect={selectTeam}
+              autoFocusName={justCreatedId === selected._id}
             />
           ) : (
             <p className="text-sm text-ink-3">
@@ -2246,6 +2279,20 @@ export default function TeamManagement() {
           )}
         </div>
       </div>
+
+      {addingTeam && addTeamLeague ? (
+        <NewTeamDialog
+          sportId={addTeamLeague.sportId}
+          initialName=""
+          initialLeagueId={addTeamLeague._id}
+          onCreated={(id) => {
+            setAddingTeam(false);
+            setJustCreatedId(id);
+            selectTeam(id);
+          }}
+          onClose={() => setAddingTeam(false)}
+        />
+      ) : null}
     </div>
   );
 }

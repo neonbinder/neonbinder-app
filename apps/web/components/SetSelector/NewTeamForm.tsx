@@ -247,8 +247,9 @@ export default function NewTeamForm({
   locationFieldId,
   nameFieldId,
   leagueGroupId,
-  /** Focus target for a host that opens on this field — the dialog does. */
-  nameInputRef,
+  /** Focus target for a host that opens on the first field in the form —
+   *  Location, which sits before the name — the dialog and the wizard do. */
+  locationInputRef,
   disabled,
   /** Enter inside a field. The dialog submits; the wizard step does nothing,
    *  because its primary action is a walker button rather than a submit. */
@@ -303,7 +304,7 @@ export default function NewTeamForm({
   locationFieldId?: string;
   nameFieldId?: string;
   leagueGroupId?: string;
-  nameInputRef?: Ref<HTMLInputElement>;
+  locationInputRef?: Ref<HTMLInputElement>;
   disabled?: boolean;
   onSubmit?: () => void;
 }) {
@@ -787,6 +788,7 @@ export default function NewTeamForm({
           <Input
             bare
             {...(locationFieldId ? { id: locationFieldId } : {})}
+            ref={locationInputRef}
             type="text"
             value={draft.location}
             placeholder="San Diego"
@@ -805,7 +807,6 @@ export default function NewTeamForm({
           <Input
             bare
             {...(nameFieldId ? { id: nameFieldId } : {})}
-            ref={nameInputRef}
             type="text"
             value={draft.name}
             placeholder="Padres"
