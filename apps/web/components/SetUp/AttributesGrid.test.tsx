@@ -252,6 +252,9 @@ describe("Attributes grid", () => {
     const fillTotalsRef = { current: null as (() => void) | null };
     renderGrid({ fillTotalsRef });
     await screen.findAllByPlaceholderText("24");
+    // The placeholder is in the DOM at commit, a beat before the effect that hands the step its fill has run
+    // (under load the wait can resolve in that gap): flush effects so the fill is the one that sees the counts.
+    await act(async () => {});
     await act(async () => {
       fillTotalsRef.current?.();
     });

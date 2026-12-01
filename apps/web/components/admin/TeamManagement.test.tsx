@@ -41,7 +41,7 @@
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { ConvexError } from "convex/values";
-import { MemoryRouter, useLocation, useNavigate } from "react-router";
+import { MemoryRouter, useLocation, useNavigate, useNavigationType } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // ---------------------------------------------------------------------------
@@ -63,6 +63,8 @@ vi.mock("../../convex/_generated/api", () => ({
       aliasesInUse: "teams.aliasesInUse",
       // NEO-677 — the labels the "Parent club" lines are written with.
       parentClubLabels: "teams.parentClubLabels",
+      // NEO-709 — what the Add team dialog creates through.
+      findOrCreate: "teams.findOrCreate",
     },
     leagues: {
       list: "leagues.list",
@@ -323,6 +325,8 @@ const LEAGUES = [
 
 const mockCreateByAdmin = vi.fn();
 const mockSaveTeamFields = vi.fn();
+/** NEO-709 — the Add team dialog's create. */
+const mockFindOrCreateTeam = vi.fn();
 const mockFindOrCreateFranchise = vi.fn();
 
 /** Near matches the dialog's form should offer. Set per test. */
@@ -372,6 +376,7 @@ vi.mock("convex/react", () => ({
   useMutation: (ref: string) => {
     if (ref === "leagues.createByAdmin") return mockCreateByAdmin;
     if (ref === "teams.saveTeamFields") return mockSaveTeamFields;
+    if (ref === "teams.findOrCreate") return mockFindOrCreateTeam;
     if (ref === "franchises.findOrCreate") return mockFindOrCreateFranchise;
     if (ref === "mlbSyncSuggestions.approve") return mockMlbApprove;
     if (ref === "mlbSyncSuggestions.dismiss") return mockMlbDismiss;
@@ -441,6 +446,7 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ id: "l-new", created: true });
   mockSaveTeamFields.mockReset().mockResolvedValue(null);
+  mockFindOrCreateTeam.mockReset().mockResolvedValue("t-yankees");
   mockFindOrCreateFranchise
     .mockReset()
     .mockResolvedValue({ id: "f-new", created: true });
@@ -2846,5 +2852,133 @@ describe("NEO-677: Back after a Parent club link", () => {
     fireEvent.click(row("Mariners"));
     await waitFor(() => expect(nameBox().value).toBe("Mariners"));
     expect(screen.getByTestId("search").textContent).toBe("?team=t-mariners");
+  });
+});
+
+/**
+ * NEO-709 — "Add team" under a specific League filter.
+ *
+ * Jason, 2026-11-30: "we need to create an add team button there" — and, on
+ * which sport the team belongs to: "Require a league". So the button exists
+ * only while the League filter holds one league, and that league (and its
+ * sport) is what the dialog files the new team under.
+ */
+describe("TeamManagement — Add team (NEO-709)", () => {
+  const addTeam = () => screen.queryByRole("button", { name: "Add team" });
+
+  it("is absent under All leagues", () => {
+    renderAt("/admin/teams");
+    expect(addTeam()).toBeNull();
+  });
+
+  it("is absent under No league", () => {
+    renderAt("/admin/teams");
+    fireEvent.change(select("league-filter")!, { target: { value: "none" } });
+    expect(addTeam()).toBeNull();
+  });
+
+  it("is present once a league is picked, and gone again on All leagues", () => {
+    renderAt("/admin/teams");
+
+    fireEvent.change(select("league-filter")!, { target: { value: "l-mlb" } });
+    expect(addTeam()).not.toBeNull();
+
+    fireEvent.change(select("league-filter")!, { target: { value: "all" } });
+    expect(addTeam()).toBeNull();
+  });
+
+  it("is present when the league arrives in the ?league link", () => {
+    renderAt("/admin/teams?league=l-npb");
+    expect(addTeam()).not.toBeNull();
+  });
+
+  it("opens the New team dialog blank, on that league and that league's sport", async () => {
+    renderAt("/admin/teams?league=l-npb");
+
+    fireEvent.click(addTeam()!);
+
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("New team")).toBeTruthy();
+    expect((screen.getByLabelText("New team name") as HTMLInputElement).value).toBe("");
+    expect(
+      (within(dialog).getByRole("combobox", { name: "League" }) as HTMLInputElement).value,
+    ).toBe("Nippon Professional Baseball");
+
+    fireEvent.change(screen.getByLabelText("New team name"), {
+      target: { value: "Hanshin Tigers" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create team Hanshin Tigers" }));
+
+    await waitFor(() => expect(mockFindOrCreateTeam).toHaveBeenCalledTimes(1));
+    expect(mockFindOrCreateTeam).toHaveBeenCalledWith({
+      name: "Hanshin Tigers",
+      sportId: "sport-baseball",
+      leagueId: "l-npb",
+    });
+  });
+
+  it("closes without creating anything on Cancel", () => {
+    renderAt("/admin/teams?league=l-npb");
+    fireEvent.click(addTeam()!);
+
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(mockFindOrCreateTeam).not.toHaveBeenCalled();
+  });
+
+  it("selects the created team: the panel shows it and ?team= is written with replace", async () => {
+    mockFindOrCreateTeam.mockResolvedValue("t-mariners");
+    const navTypes: string[] = [];
+    function NavProbe() {
+      const type = useNavigationType();
+      const { search } = useLocation();
+      navTypes.push(`${type}${search}`);
+      return null;
+    }
+    render(
+      <MemoryRouter initialEntries={["/admin/teams?league=l-mlb"]}>
+        <TeamManagement />
+        <NavProbe />
+        <LocationProbe />
+      </MemoryRouter>,
+    );
+
+    fireEvent.click(addTeam()!);
+    fireEvent.change(screen.getByLabelText("New team name"), {
+      target: { value: "Mariners" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create team Mariners" }));
+
+    await waitFor(() =>
+      expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Mariners"),
+    );
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // The router applies the URL write in its own (transition) update, so the
+    // panel can render a tick before `?team=` lands: wait for it, never read it
+    // synchronously.
+    await waitFor(() =>
+      expect(screen.getByTestId("search").textContent).toBe("?team=t-mariners"),
+    );
+    // Written with `replace`, so Back is still an exit from the screen.
+    await waitFor(() =>
+      expect(navTypes[navTypes.length - 1]).toBe("REPLACE?team=t-mariners"),
+    );
+  });
+
+  it("moves focus to the new team's Name field after a create", async () => {
+    mockFindOrCreateTeam.mockResolvedValue("t-mariners");
+    renderAt("/admin/teams?league=l-mlb");
+
+    fireEvent.click(addTeam()!);
+    fireEvent.change(screen.getByLabelText("New team name"), {
+      target: { value: "Mariners" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Create team Mariners" }));
+
+    await waitFor(() =>
+      expect((screen.getByLabelText("Name") as HTMLInputElement).value).toBe("Mariners"),
+    );
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByLabelText("Name")));
   });
 });
