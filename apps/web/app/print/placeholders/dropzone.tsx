@@ -1,5 +1,6 @@
-import { useCallback, useId, useRef, useState, type ReactNode, type Ref } from "react";
+import { useId, type ReactNode, type Ref } from "react";
 import { classifyIntake } from "@/lib/placeholders/intake-kind";
+import { useFileDrop } from "@/src/hooks/useFileDrop";
 
 /**
  * The one control that takes everything (NEO-152).
@@ -71,44 +72,19 @@ export function Dropzone({
   const inputId = useId();
   const headlineId = useId();
   const hintId = useId();
-  const [dragging, setDragging] = useState(false);
-  // Drag events fire for every child element, so a boolean flips off the moment
-  // the pointer crosses an inner node. Counting enter/leave is what keeps the
-  // highlight steady while moving across the zone.
-  const depth = useRef(0);
-
-  const setDropped = useCallback(
-    (list: FileList | null) => {
-      if (!list || list.length === 0) return;
-      onFiles(Array.from(list));
-    },
-    [onFiles],
-  );
+  // The enter/leave depth counter and the drop handling live in useFileDrop.
+  const { dragging, dropProps } = useFileDrop({ onFiles, disabled, onFilesWhileDisabled });
+  const setDropped = (list: FileList | null) => {
+    if (!list || list.length === 0) return;
+    onFiles(Array.from(list));
+  };
 
   const intake = files.length > 0 ? classifyIntake(files) : null;
   const problem = intake?.kind === "invalid" ? intake.reason : null;
 
   return (
     <div className="space-y-2">
-      <div
-        onDragEnter={(e) => {
-          e.preventDefault();
-          depth.current += 1;
-          if (!disabled) setDragging(true);
-        }}
-        onDragOver={(e) => e.preventDefault()}
-        onDragLeave={() => {
-          depth.current -= 1;
-          if (depth.current <= 0) setDragging(false);
-        }}
-        onDrop={(e) => {
-          e.preventDefault();
-          depth.current = 0;
-          setDragging(false);
-          if (!disabled) setDropped(e.dataTransfer.files);
-          else if (e.dataTransfer.files.length > 0) onFilesWhileDisabled?.();
-        }}
-      >
+      <div {...dropProps}>
         <label
           htmlFor={inputId}
           className={[

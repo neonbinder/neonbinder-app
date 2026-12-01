@@ -199,4 +199,5 @@
 - [Review-mode search](patterns_review_mode_search_specs.md) — NEO-700 shared-token fixtures, status counter, filtered-empty copy, OR player search
 - [Aria-hidden visual duplicates](aria-hidden-visual-duplicates-match-by-text.md) — summary that repeats a sentence may be aria-hidden: exact getByText in the group, not term/definition roles
 - [Map Base re-map mode](patterns_set_up_wizard_map_base_remap_needs_marketplace_ids.md) — hand-made Base stays first-map; re-map via Topps Chrome 2026 spec
+- [File drop: native locator.drop](patterns_file_drop_with_native_locator_drop.md) — drop on a child inside the drop frame; no evaluateHandle DataTransfer
 - [Edit names pencil (NEO-706)](patterns_edit_names_pencil_and_card_text_paragraph.md) — chip/paragraph text clash; Player tile on every card; status lines

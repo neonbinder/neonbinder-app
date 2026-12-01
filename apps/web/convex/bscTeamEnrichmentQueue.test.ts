@@ -832,7 +832,6 @@ describe("resolveBscCardTeam — attributes and outcome (NEO-345)", () => {
     expect(card.teamCheckOutcome).toBe("answered");
     expect(card.printRun).toBe(25);
     // NEO-693: RC and SP are chips; no column, no trait feature key.
-    expect(card.isRookie).toBeUndefined();
     expect(card.attributes).toEqual(["AU", "RC", "SP", "NUM"]);
     expect(card.features).toMatchObject({
       autographed: "Sticker/Label",

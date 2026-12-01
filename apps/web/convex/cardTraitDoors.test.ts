@@ -87,8 +87,6 @@ describe("addCustomCard is born with chips (NEO-693)", () => {
     const card = await get(t, id);
 
     expect(card.attributes).toEqual(["RC", "AU", "SP", "REPRINT"]);
-    expect(card.isRookie).toBeUndefined();
-    expect(card.isRelic).toBeUndefined();
     for (const key of ["shortPrint", "isRookie", "isRelic", "isReprint", "isCaseHit", "isProspect"]) {
       expect(card.features ?? {}).not.toHaveProperty(key);
     }
@@ -132,7 +130,6 @@ describe("updateCard: legacy flags from an old tab are chips (NEO-693, D8)", () 
     await update(t, { id, isRookie: true });
     const card = await get(t, id);
     expect(card.attributes).toEqual(["RC"]);
-    expect(card.isRookie).toBeUndefined();
   });
 
   test("isRookie false removes the RC chip; other chips stay", async () => {
@@ -147,7 +144,6 @@ describe("updateCard: legacy flags from an old tab are chips (NEO-693, D8)", () 
     await update(t, { id, isRelic: true });
     const card = await get(t, id);
     expect(card.attributes).toEqual(["RELIC"]);
-    expect(card.isRelic).toBeUndefined();
   });
 
   test("a call that sends attributes and the flag it derives writes the chips once", async () => {
@@ -162,7 +158,6 @@ describe("updateCard: legacy flags from an old tab are chips (NEO-693, D8)", () 
     await update(t, { id, isRookie: false });
     const after = await get(t, id);
     expect(after.attributes).toEqual(["AU"]);
-    expect(after.isRookie).toBeUndefined();
     expect(after).toEqual(before);
   });
 
@@ -171,7 +166,6 @@ describe("updateCard: legacy flags from an old tab are chips (NEO-693, D8)", () 
     await update(t, { id, attributes: ["SP"], isRookie: true });
     const card = await get(t, id);
     expect(card.attributes).toEqual(["SP", "RC"]);
-    expect(card.isRookie).toBeUndefined();
   });
 
   test("isRookie and isRelic in one call add both chips", async () => {
@@ -179,8 +173,6 @@ describe("updateCard: legacy flags from an old tab are chips (NEO-693, D8)", () 
     await update(t, { id, isRookie: true, isRelic: true });
     const card = await get(t, id);
     expect(card.attributes).toEqual(["AU", "RC", "RELIC"]);
-    expect(card.isRookie).toBeUndefined();
-    expect(card.isRelic).toBeUndefined();
   });
 
   test("a flag that already agrees with the chips writes nothing to attributes", async () => {

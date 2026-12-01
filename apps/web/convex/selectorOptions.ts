@@ -756,8 +756,9 @@ const NB_CONTENT_FIELD_SET: ReadonlySet<string> = new Set(NB_CONTENT_FIELDS);
  * resolution `undefined`, while an adapter may send `[]`.
  *
  * `false` and `""` were added after CI round 2 caught the real cost of leaving
- * them out. Saving a card in the edit drawer writes EXPLICIT `isRookie: false`,
- * `isRelic: false`, `cardVariation: ""`, while the adapters simply omit those
+ * them out. Saving a card in the edit drawer once wrote EXPLICIT
+ * `isRookie: false`, `isRelic: false` (those columns are retired) and
+ * `cardVariation: ""`, while the adapters simply omit those
  * keys on a card that is none of those things. So every card an operator had
  * curated came back on the next re-sync carrying spurious tier-1 "needs review"
  * diffs — `Rookie: − no / + —`, `Variation: − — / + —` — i.e. the review screen
@@ -3114,8 +3115,6 @@ export const getCardChecklist = query({
       // `requireAdmin`, and the value is an admin's own Clerk subject.
       teamNoneConfirmedByUserId: v.optional(v.string()),
       attributes: v.optional(v.array(v.string())),
-      isRookie: v.optional(v.boolean()),
-      isRelic: v.optional(v.boolean()),
       printRun: v.optional(v.number()),
       autographType: v.optional(v.string()),
       cardVariation: v.optional(v.string()),

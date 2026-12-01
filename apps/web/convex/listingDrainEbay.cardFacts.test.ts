@@ -102,7 +102,7 @@ describe("ebayCardFacts — insertName under Parallels name themselves (NEO-619)
 });
 
 describe("ebayCardFacts — the card's traits come from its chips (NEO-693)", () => {
-  test("chips, autograph format, variation fields and error note reach the aspects; the old columns do not", async () => {
+  test("chips, autograph format, variation fields and error note reach the aspects", async () => {
     const t = convexTest(schema, modules);
     const s = await seed(t, { on: false });
     await t.run(async (ctx) => {
@@ -111,7 +111,6 @@ describe("ebayCardFacts — the card's traits come from its chips (NEO-693)", ()
         cardVariation: "Sliding",
         cardError: "wrong birth year",
         features: { autographed: "On Card", isRookie: "true", shortPrint: "SP" },
-        isRookie: true,
       });
     });
     const facts = await factsOf(t, s.onInsert);

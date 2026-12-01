@@ -2146,9 +2146,8 @@ export const insertParallelCardsPage = internalMutation({
         // NEO-693 — the source card's chips, plus the trait defaults the
         // PARALLEL node itself carries (production's `copyFeaturesForParallel`
         // started from `parallelSnapshot`, so a parallel's own Short Print or
-        // Reprint reached its copies). A trait a not-yet-backfilled source
-        // holds only in a column is folded into a chip here, so the copy's
-        // title and stored chips agree; no column is written.
+        // Reprint reached its copies). A chip is the card's only record of a
+        // trait, so the copy's title and stored chips agree.
         //
         // Production's `parallelOwns` test (`copyFeaturesForParallel`): a
         // trait whose value the parallel sets differently from the insert's
@@ -2158,8 +2157,6 @@ export const insertParallelCardsPage = internalMutation({
           attributes: withoutParallelOwnedTraitChips(
             bornCardAttributes({
               attributes: source.attributes,
-              isRookie: source.isRookie,
-              isRelic: source.isRelic,
               copy: true,
             }),
             sourceRow.features,

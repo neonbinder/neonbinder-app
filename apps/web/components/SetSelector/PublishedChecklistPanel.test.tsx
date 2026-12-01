@@ -204,6 +204,129 @@ describe("PublishedChecklistPanel — no checklist yet", () => {
   });
 });
 
+describe("PublishedChecklistPanel — drop a file (NEO-707)", () => {
+  const region = () => screen.getByRole("region", { name: "Official checklist" });
+  // The drop target is the panel's inner frame, not the section, so the dialogs
+  // rendered beside it stay outside it.
+  const frame = () => region().firstElementChild as HTMLElement;
+  const dropOn = async (el: Element, files: File[]) => {
+    await act(async () => {
+      fireEvent.drop(el, { dataTransfer: { files } });
+    });
+  };
+
+  it("a dropped file takes the upload path: Reading status, then the preview", async () => {
+    const { onStatus } = renderPanel();
+    await dropOn(frame(), [fileOf("topps.txt", TOPPS)]);
+    expect(onStatus).toHaveBeenCalledWith("Reading topps.txt…");
+    const dialog = await waitFor(preview);
+    expect(within(dialog).getByText("3 sections")).toBeTruthy();
+    expect(mockStart).not.toHaveBeenCalled();
+  });
+
+  it("a drop on a child of the panel counts, and the browser is told not to open the file", async () => {
+    renderPanel();
+    const target = screen.getByRole("button", { name: "Paste one instead" });
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    Object.assign(event, { dataTransfer: { files: [fileOf("topps.txt", TOPPS)] } });
+    await act(async () => {
+      target.dispatchEvent(event);
+    });
+    expect(event.defaultPrevented).toBe(true);
+    await waitFor(preview);
+  });
+
+  it("a dragover lights the panel, and leaving or dropping puts it back", () => {
+    renderPanel();
+    const lit = () => frame().className.includes("border-neon-purple");
+    expect(lit()).toBe(false);
+    fireEvent.dragEnter(frame());
+    expect(lit()).toBe(true);
+    // Crossing into a child fires leave on the panel and enter on the child.
+    const child = screen.getByRole("button", { name: "Paste one instead" });
+    fireEvent.dragEnter(child);
+    fireEvent.dragLeave(frame());
+    expect(lit()).toBe(true);
+    fireEvent.dragLeave(child);
+    expect(lit()).toBe(false);
+    fireEvent.dragEnter(frame());
+    fireEvent.drop(frame(), { dataTransfer: { files: [] } });
+    expect(lit()).toBe(false);
+  });
+
+  it("a wrong type shows the same refusal as choosing it, and opens no preview", async () => {
+    renderPanel();
+    const xls = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
+    await dropOn(frame(), [fileOf("old.xls", xls)]);
+    const dropped = await waitFor(() => screen.getByRole("alert").textContent);
+    expect(dropped).toMatch(/old \.xls workbook/);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Same words as the picker.
+    await choose("Upload checklist", fileOf("old.xls", xls));
+    expect(screen.getByRole("alert").textContent).toBe(dropped);
+  });
+
+  it("a hidden-character name is refused before anything is read", async () => {
+    const { onStatus } = renderPanel();
+    await dropOn(frame(), [fileOf("topps\u202egnp.txt", TOPPS)]);
+    expect(screen.getByRole("alert").textContent).toBe(HIDDEN_FILE_NAME);
+    expect(onStatus).not.toHaveBeenCalled();
+  });
+
+  it("several files: the first is read, as the picker does", async () => {
+    const { onStatus } = renderPanel();
+    await dropOn(frame(), [fileOf("topps.txt", TOPPS), fileOf("other.txt", TOPPS)]);
+    expect(onStatus).toHaveBeenCalledWith("Reading topps.txt…");
+    expect(onStatus).not.toHaveBeenCalledWith("Reading other.txt…");
+  });
+
+  it("a drop inside the open preview dialog does not reach the panel: no second read, no remount", async () => {
+    const { onStatus } = renderPanel();
+    await dropOn(frame(), [fileOf("topps.txt", TOPPS)]);
+    const dialog = await waitFor(preview);
+    const calls = onStatus.mock.calls.length;
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    Object.assign(event, { dataTransfer: { files: [fileOf("other.txt", TOPPS)] } });
+    await act(async () => {
+      dialog.dispatchEvent(event);
+    });
+    fireEvent.dragEnter(dialog);
+    expect(frame().className).not.toContain("border-neon-purple");
+    expect(onStatus).not.toHaveBeenCalledWith("Reading other.txt…");
+    expect(onStatus.mock.calls.length).toBe(calls);
+    expect(preview()).toBe(dialog);
+    expect(within(dialog).getByText("3 sections")).toBeTruthy();
+  });
+
+  it("keeps Upload checklist a real file input and the hint says drop", () => {
+    renderPanel();
+    expect((screen.getByLabelText("Upload checklist") as HTMLInputElement).type).toBe("file");
+    expect(
+      screen.getByText("Drop or upload .xlsx, .pdf, .csv, .tsv or .txt. One file covers the whole set."),
+    ).toBeTruthy();
+  });
+
+  it("with a checklist on the set, the panel is not a drop zone and says nothing of dropping", () => {
+    stored = {
+      checklistId: CHECKLIST_ID,
+      fileName: "topps.txt",
+      format: "txt",
+      sectionCount: 3,
+      rowCount: 7,
+      byteSize: 100,
+      finishedAt: Date.UTC(2026, 10, 11),
+    };
+    renderPanel();
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    Object.assign(event, { dataTransfer: { files: [fileOf("topps.txt", TOPPS)] } });
+    frame().dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(false);
+    fireEvent.dragEnter(frame());
+    expect(frame().className).not.toContain("border-neon-purple");
+    expect(screen.queryByText(/^Drop or upload/)).toBeNull();
+  });
+});
+
 describe("PublishedChecklistPanel — the preview", () => {
   it("lists every section with its cards and numbers, under its group, NNO said out loud", async () => {
     const { onStatus } = renderPanel();

@@ -220,10 +220,8 @@ describe("backfillBscAttributeFeatures — what an armed run writes", () => {
     const relic = await get(ids.relic);
     // Union, nothing removed: BSC's own MEM stays beside NB's RELIC.
     expect(relic!.attributes).toEqual(["MEM", "RELIC"]);
-    expect(relic!.isRelic).toBeUndefined();
 
     const rookie = await get(ids.rookie);
-    expect(rookie!.isRookie).toBeUndefined();
     expect(rookie!.features?.isRookie).toBeUndefined();
     expect(rookie!.lastUpdated).toBe(SEEDED_AT);
 
