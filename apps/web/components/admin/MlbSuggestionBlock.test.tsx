@@ -400,6 +400,48 @@ describe("MlbSuggestionBlock", () => {
       expect(group.lastElementChild).toBe(alert);
     });
 
+    it("says a manager is the manager of the club, and a draft pick is a draft pick (NEO-678)", () => {
+      rowsForTarget = [{ ...identity, source: "manager" }];
+      const { unmount } = render(<MlbSuggestionBlock targetId={TARGET} ours={{}} />);
+      expect(
+        screen.getByRole("group", { name: "MLB suggestion: which player for Will Smith" })
+          .textContent,
+      ).toContain(
+        "MLB lists Will Smith (born March 28, 1995) as the manager of the Los Angeles Dodgers. Who is this?",
+      );
+      expect(screen.getByText("Manager", { selector: "dt" })).toBeTruthy();
+      unmount();
+      rowsForTarget = [{ ...identity, source: "draft", rosterTeam: undefined }];
+      render(<MlbSuggestionBlock targetId={TARGET} ours={{}} />);
+      expect(
+        screen.getByRole("group", { name: "MLB suggestion: which player for Will Smith" })
+          .textContent,
+      ).toContain("MLB lists Will Smith (born March 28, 1995) as a 2026 draft pick. Who is this?");
+    });
+
+    it("says Manager on a candidate's manager stint", () => {
+      rowsForTarget = [
+        {
+          ...identity,
+          otherPlayers: [
+            {
+              _id: "p-other",
+              name: "Will Smith",
+              birthYear: 1989,
+              stints: [
+                { team: { _id: "t2", name: "Dodgers", location: "Los Angeles" }, fromYear: 2020, toYear: 2022 },
+                { team: { _id: "t2", name: "Dodgers", location: "Los Angeles" }, fromYear: 2025, toYear: 2025, role: "manager" },
+              ],
+            },
+          ],
+        },
+      ];
+      render(<MlbSuggestionBlock targetId={TARGET} ours={{}} />);
+      const lines = Array.from(document.querySelectorAll("ul li")).map((li) => li.textContent);
+      expect(lines).toContain("Los Angeles Dodgers 2020–2022");
+      expect(lines).toContain("Los Angeles Dodgers 2025–2025 · Manager");
+    });
+
     it("shows the player's own birth year on its option, and leaves the team out when MLB names none", () => {
       rowsForTarget = [{ ...identity, rosterTeam: undefined, mlbBirthDate: undefined }];
       render(<MlbSuggestionBlock targetId={TARGET} ours={{ birthYear: 1995 }} />);

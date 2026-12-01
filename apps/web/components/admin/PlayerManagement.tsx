@@ -2265,14 +2265,15 @@ function PlayerDetail({
                   className="inline-flex min-h-6 min-w-0 items-center justify-self-start rounded-sm text-neon-blue-text underline underline-offset-2 transition-colors wrap-anywhere hover:decoration-2 focus-outline"
                 >
                   {teamName(stint.teamId)} · {stintRange(stint)}
+                  {stint.role === "manager" ? " · Manager" : ""}
                 </Link>
                 <button
                   type="button"
                   onClick={() => removeStint(index)}
                   aria-label={
                     stint.fromYear === undefined
-                      ? `Remove ${teamName(stint.teamId)} undated stint`
-                      : `Remove ${teamName(stint.teamId)} ${stint.fromYear} stint`
+                      ? `Remove ${teamName(stint.teamId)} undated ${stint.role === "manager" ? "manager " : ""}stint`
+                      : `Remove ${teamName(stint.teamId)} ${stint.fromYear} ${stint.role === "manager" ? "manager " : ""}stint`
                   }
                   className="min-h-6 shrink-0 rounded px-2 py-1 text-xs text-neon-pink-text transition-colors hover:bg-neon-pink/10 focus-outline"
                 >

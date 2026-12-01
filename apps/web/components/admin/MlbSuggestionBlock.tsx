@@ -872,6 +872,19 @@ function Suggestion({
               MLB lists {row.mlbName} in baseball; {row.targetName} isn&apos;t in baseball
               here yet.
             </p>
+          ) : row.source === "manager" ? (
+            // NEO-678: a coach roster's manager. The club is the one he manages.
+            <p className={line}>
+              MLB lists {row.mlbName}
+              {born ? ` (born ${born})` : ""} as the manager of the{" "}
+              {row.rosterTeam ? <Chip team={row.rosterTeam} /> : "club"}. Who is this?
+            </p>
+          ) : row.source === "draft" ? (
+            // NEO-678: a draft pick has no club yet.
+            <p className={line}>
+              MLB lists {row.mlbName}
+              {born ? ` (born ${born})` : ""} as a {row.season} draft pick. Who is this?
+            </p>
           ) : (
             <p className={line}>
               MLB&apos;s {row.season} roster has {row.mlbName}
@@ -904,7 +917,9 @@ function Suggestion({
                 </div>
               )}
               <div>
-                <dt className="text-xs text-ink-3">{row.rosterTeam ? "Roster" : "Season"}</dt>
+                <dt className="text-xs text-ink-3">
+                  {row.source === "manager" ? "Manager" : row.rosterTeam ? "Roster" : "Season"}
+                </dt>
                 <dd className="text-ink">
                   {row.rosterTeam && (
                     <>
@@ -1029,6 +1044,7 @@ function Option({
           {(stints ?? []).map((stint, i) => (
             <li key={i}>
               <Chip team={stint.team} /> {stintRange(stint)}
+              {stint.role === "manager" ? " · Manager" : ""}
             </li>
           ))}
           {moreStints !== undefined && moreStints > 0 && <li>+{moreStints} more</li>}
