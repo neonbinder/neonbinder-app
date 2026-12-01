@@ -34,6 +34,7 @@ import RenameEntityControl, { type RenameEntityHandle } from "./RenameEntityCont
 import { derivedVariantFlags, variantTypeKind } from "../../convex/variantRole";
 import { isTeamlessSport } from "../../convex/lib/teamlessSport";
 import { titleChainFacts } from "../../convex/listingShortName";
+import { NODE_ONLY_FEATURE_KEYS } from "../../convex/features/deriveCardFeatures";
 import {
   assessNewCardListing,
   setDescriptionForTitles,
@@ -600,8 +601,14 @@ export default function SetAttributesPanel({
   const toggleFeatures = applicable.filter(
     (f) => f.inputType === "checkbox" || f.inputType === "toggleOptions",
   );
+  // NEO-710 — "Print run" is the default for the cards that hang from this row,
+  // so it shows only where cards hang (`showsCardPrefix`), like the card prefix.
+  // (Not `selectorOptions.printRun`, which is derived from the cards.)
   const otherFeatures = applicable.filter(
-    (f) => f.inputType !== "checkbox" && f.inputType !== "toggleOptions",
+    (f) =>
+      f.inputType !== "checkbox" &&
+      f.inputType !== "toggleOptions" &&
+      (f.key !== "defaultPrintRun" || showCardPrefixRow),
   );
 
   // Breadcrumb: "Attributes for {leaf} ({levelLabel}) — a › b › c".
@@ -1559,7 +1566,12 @@ export function parallelSampleTitleFor(
     asChainRow(row),
     ...above.map(asChainRow),
   ]);
-  const set = titleSetContextFor(chain, { ...features, ...(parallel.features ?? {}) }, facts);
+  // The insert's node-only keys (its default Print run) are its own: a real
+  // parallel copy never takes them, so the sample must not either.
+  const inherited = Object.fromEntries(
+    Object.entries(features).filter(([key]) => !NODE_ONLY_FEATURE_KEYS.has(key)),
+  );
+  const set = titleSetContextFor(chain, { ...inherited, ...(parallel.features ?? {}) }, facts);
   return assessNewCardListing({ cardNumber: "" }, set, {
     playerNames: [SAMPLE_TITLE_PLAYER],
   }).assessment.title;

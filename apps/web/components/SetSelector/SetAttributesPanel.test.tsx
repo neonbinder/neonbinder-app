@@ -458,6 +458,7 @@ vi.mock("./SetLeagueRow", () => ({
 import SetAttributesPanel, {
   CLOSED_SETS_CAP,
   noTeamAppliedToast,
+  parallelSampleTitleFor,
   NO_TEAM_CLEARED_TOAST,
   NO_TEAM_SAVED_TOAST,
   SET_TEAM_PICKER_LABELS,
@@ -1531,6 +1532,63 @@ describe("SetAttributesPanel — the base variant type (NEO-239, NEO-334)", () =
       within(dialog).getByText("Nothing is below it. This cannot be undone."),
     ).toBeTruthy();
     expect(within(dialog).queryByText(/rename a type to Base/)).toBeNull();
+  });
+});
+
+/**
+ * NEO-710 — the "Print run" feature row (`features.defaultPrintRun`, the
+ * default for new cards) shows only where cards hang, like the Card prefix.
+ * Release Date and Total Cards stay in the panel at every level.
+ */
+describe("SetAttributesPanel — Print run row (NEO-710)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const printRun = () => screen.queryByLabelText("Set feature Print run");
+
+  it.each(["insert", "parallel"])("renders at level %s", (level) => {
+    currentRow = makeRow({ level, value: "Refractor" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    expect(printRun()).toBeTruthy();
+    expect(screen.getByLabelText("Value for Print run")).toBeTruthy();
+  });
+
+  it("renders at the Base variant type", () => {
+    currentRow = makeRow({ level: "variantType", value: "Base" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    expect(printRun()).toBeTruthy();
+  });
+
+  it("is absent at a variant type that is not the Base", () => {
+    for (const value of ["Insert", "Gold"]) {
+      currentRow = makeRow({ level: "variantType", value });
+      currentChain = makeChain("Baseball");
+      const { unmount } = renderPanel();
+      expect(printRun(), value).toBeNull();
+      unmount();
+    }
+  });
+
+  it.each(["sport", "year", "manufacturer", "setName"])("is absent at level %s", (level) => {
+    currentRow = makeRow({ level, value: "Topps" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    expect(printRun()).toBeNull();
+  });
+
+  it("keeps Release Date and Total Cards at a set", () => {
+    currentRow = makeRow({ level: "setName", value: "Topps" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    expect(screen.getByLabelText("Set feature Release Date")).toBeTruthy();
+    expect(screen.getByLabelText("Set feature Total Cards")).toBeTruthy();
   });
 });
 
@@ -3092,6 +3150,37 @@ describe("SetAttributesPanel — Parallels name themselves (NEO-619)", () => {
       expect(toggle().className).not.toContain("mb-field-");
       expect(within(screen.getByLabelText(CELL)).getByText("Titles")).toBeTruthy();
     });
+  });
+});
+
+describe("parallelSampleTitleFor — node-only keys (NEO-710)", () => {
+  const chain = () => [
+    ...makeChain("Baseball"),
+    { _id: "type-id", value: "Inserts", level: "variantType" },
+  ];
+  const insert = makeRow({
+    level: "insert",
+    value: "Zorbo Special Purple",
+    metadata: { parallelsNameThemselves: true },
+  });
+  const gold = { _id: "par-1", level: "parallel", value: "Gold" };
+
+  it("leaves the insert's default Print run out of the sample, as a real parallel copy does", () => {
+    const without = parallelSampleTitleFor(insert, chain(), {}, gold);
+    const withRun = parallelSampleTitleFor(insert, chain(), { defaultPrintRun: "99" }, gold);
+    expect(withRun).toBe(without);
+    expect(withRun).not.toContain("/99");
+  });
+
+  it("keeps the parallel's own default Print run", () => {
+    const title = parallelSampleTitleFor(
+      insert,
+      chain(),
+      { defaultPrintRun: "99" },
+      { ...gold, features: { defaultPrintRun: "25" } },
+    );
+    expect(title).toContain("/25");
+    expect(title).not.toContain("/99");
   });
 });
 

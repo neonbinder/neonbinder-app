@@ -16,6 +16,9 @@
 // re-reads every row from the server. The carry-down's status line (sr-only, role=status) is read
 // on zebra's own row, never as a page-wide status. A neighbouring insert, the
 // Base and the Base's parallel keep no format throughout: only the insert's own parallels follow it.
+// NEO-710: each row's Traits group holds SP, SSP, Case Hit, Prospect and Relic chips (aria-pressed),
+// never Vintage or Reprint; SP and SSP are two chips over one value, so pressing SSP unpresses SP,
+// and the pressed chips read the same after a reload.
 // Back steps through the URL: the Attributes step was opened from the step list, so Back reopens
 // the Checklist step.
 //
@@ -206,6 +209,33 @@ test(
     await expect(rowNames).toHaveText(ALL_ROWS);
     await expectZebraFamilyOnCard(false);
     await expectOthersUnset();
+
+    // ══ 4. TRAITS (NEO-710): one group of chips per row; SP and SSP share one value ══
+    const traits = grid.getByRole("group", { name: `Traits for ${APPLE}`, exact: true });
+    const trait = (chip: string) => traits.getByRole("button", { name: `${chip} for ${APPLE}`, exact: true });
+    await expect(traits.getByRole("button")).toHaveText(["SP", "SSP", "Case Hit", "Prospect", "Relic"]);
+    // Vintage is worked out from the year and Reprint stays in the drawer (R2: paired with the list above).
+    await expect(traits.getByRole("button", { name: /Vintage|Reprint/ })).toHaveCount(0);
+    for (const chip of ["Short Print SP", "Short Print SSP", "Case Hit", "Prospect", "Relic"]) {
+      await expect(trait(chip)).toHaveAttribute("aria-pressed", "false");
+    }
+    await trait("Short Print SP").click();
+    await expect(trait("Short Print SP")).toHaveAttribute("aria-pressed", "true");
+    await trait("Short Print SSP").click();
+    await expect(trait("Short Print SSP")).toHaveAttribute("aria-pressed", "true");
+    await expect(trait("Short Print SP")).toHaveAttribute("aria-pressed", "false");
+    await trait("Case Hit").click();
+    await expect(trait("Case Hit")).toHaveAttribute("aria-pressed", "true");
+    await expectAccessible(page, { label: "Set Up wizard: Attributes, an insert's traits pressed" });
+    // Read back: the reload re-reads the row from the server.
+    await page.reload();
+    await expect(stepHeading("Attributes")).toBeVisible();
+    await expect(rowNames).toHaveText(ALL_ROWS);
+    await expect(trait("Short Print SSP")).toHaveAttribute("aria-pressed", "true");
+    await expect(trait("Short Print SP")).toHaveAttribute("aria-pressed", "false");
+    await expect(trait("Case Hit")).toHaveAttribute("aria-pressed", "true");
+    await expect(trait("Prospect")).toHaveAttribute("aria-pressed", "false");
+    await expect(trait("Relic")).toHaveAttribute("aria-pressed", "false");
 
     // The step is in the URL: Back reopens the Checklist step the step list was used from.
     await page.goBack();

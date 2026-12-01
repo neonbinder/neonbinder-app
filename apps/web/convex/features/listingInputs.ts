@@ -38,7 +38,9 @@ import type { Id } from "../_generated/dataModel";
 import {
   autographedFromFormat,
   bornCardAttributes,
+  bornCardPrintRun,
   deriveCardObservedFeatures,
+  NODE_ONLY_FEATURE_KEYS,
   RETIRED_FEATURE_KEYS,
   stripCardTraitFeatures,
 } from "./deriveCardFeatures";
@@ -234,8 +236,10 @@ export function mergeCardFeatures(
   if (formatted && (merged.autographed ?? "None") === "None") {
     merged.autographed = formatted;
   }
-  // The format is a fact about the LEAF, not about any one card.
-  delete merged.autographFormat;
+  // The format is a fact about the LEAF, not about any one card — and so is
+  // every other node-only key (NEO-710: the default Print run), whichever map
+  // (`baseFeatures` of a copy, or the leaf's) it arrived in.
+  for (const key of NODE_ONLY_FEATURE_KEYS) delete merged[key];
   // NEO-569 — a retired key (the free-text League) is never born on a card,
   // whatever an un-stripped snapshot or a copy's base still carries.
   for (const key of RETIRED_FEATURE_KEYS) delete merged[key];
@@ -491,8 +495,10 @@ export function assessNewCardListing(
   // NEO-693 — a card that is not a row yet is titled with the chips it WILL be
   // born with, its leaf's trait defaults included (`bornCardAttributes`), so
   // the title shown before save is the one written at insert.
+  // NEO-710 — and with the Print run it WILL be born with (`bornCardPrintRun`).
   const born: ListingCardFacts = {
     ...card,
+    printRun: bornCardPrintRun(card.printRun, set.inheritedFeatures),
     attributes: bornCardAttributes({
       attributes: card.attributes,
       isRookie: card.isRookie,

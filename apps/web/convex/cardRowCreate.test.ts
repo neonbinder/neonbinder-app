@@ -795,3 +795,70 @@ describe("buildCardRowForInsert — a team gives up its location first (NEO-606)
     expect(teamed(undefined, 46)).toBe(expected);
   });
 });
+
+describe("buildCardRowForInsert — the row's default Print run (NEO-710)", () => {
+  const NOW = 1_700_000_000_000;
+  const withDefault = (run: string) =>
+    baseSet({ inheritedFeatures: { manufacturer: "Topps", season: "2026", defaultPrintRun: run } });
+
+  test("a card with no run is born with the row's: stored, titled and described", () => {
+    const built = buildCardRowForInsert(baseCard(), withDefault("99"), NOW);
+    expect(built.row.printRun).toBe(99);
+    expect(built.row.listingTitle).toContain("/99");
+    expect(built.row.listingDescription).toContain("99");
+  });
+
+  test("a card that brings its own run keeps it", () => {
+    const built = buildCardRowForInsert(baseCard({ printRun: 50 }), withDefault("99"), NOW);
+    expect(built.row.printRun).toBe(50);
+    expect(built.row.listingTitle).toContain("/50");
+    expect(built.row.listingTitle).not.toContain("/99");
+  });
+
+  test("a row with no default leaves the card without a run", () => {
+    const built = buildCardRowForInsert(baseCard(), baseSet(), NOW);
+    expect(built.row.printRun).toBeUndefined();
+  });
+
+  test("the key is never written to the card's features", () => {
+    const built = buildCardRowForInsert(baseCard(), withDefault("99"), NOW);
+    expect(built.row.features ?? {}).not.toHaveProperty("defaultPrintRun");
+  });
+
+  test("a parallel copy with no run of its own gets the PARALLEL row's default, never the insert's", () => {
+    // The copy carries the source insert's features (`baseFeatures`), the set
+    // context is the parallel's own leaf.
+    const built = buildCardRowForInsert(
+      baseCard({
+        baseFeatures: { cardType: "Parallel", season: "2026", defaultPrintRun: "25" },
+        parallelName: "Gold",
+      }),
+      withDefault("10"),
+      NOW,
+    );
+    expect(built.row.printRun).toBe(10);
+    expect(built.row.listingTitle).toContain("/10");
+    expect(built.row.features ?? {}).not.toHaveProperty("defaultPrintRun");
+  });
+
+  test("a parallel copy keeps the run it brought (SportLots / checklist)", () => {
+    const built = buildCardRowForInsert(
+      baseCard({ baseFeatures: { cardType: "Parallel" }, parallelName: "Gold", printRun: 5 }),
+      withDefault("10"),
+      NOW,
+    );
+    expect(built.row.printRun).toBe(5);
+  });
+
+  test("a parallel row with no default gives the copy no run, whatever the insert's", () => {
+    const built = buildCardRowForInsert(
+      baseCard({
+        baseFeatures: { cardType: "Parallel", defaultPrintRun: "25" },
+        parallelName: "Gold",
+      }),
+      baseSet(),
+      NOW,
+    );
+    expect(built.row.printRun).toBeUndefined();
+  });
+});

@@ -199,12 +199,18 @@ describe("commitCardChecklistChunk", () => {
     teamNames: [],
     ...extra,
   });
-  const chunk = (t: T, base: Id<"selectorOptions">, cards: Array<Record<string, unknown>>) =>
+  const chunk = (
+    t: T,
+    base: Id<"selectorOptions">,
+    cards: Array<Record<string, unknown>>,
+    inheritedFeatures?: Record<string, string>,
+  ) =>
     t.mutation(internal.selectorOptions.commitCardChecklistChunk, {
       selectorOptionId: base,
       sportValue: "Baseball",
       setNameValue: "Chrome",
       cards: cards as never,
+      ...(inheritedFeatures ? { inheritedFeatures } : {}),
     });
 
   test("new cards carrying a run schedule ONE refresh for the chunk", async () => {
@@ -223,6 +229,20 @@ describe("commitCardChecklistChunk", () => {
     await chunk(t, base, [wire("1"), wire("2")]);
     expect(await pendingRefreshes(t)).toEqual([]);
     await drainScheduled(t);
+  });
+
+  test("NEO-710: new cards with no run of their own, on a leaf with a default, schedule ONE refresh", async () => {
+    const t = convexTest(schema, modules);
+    const { base } = await seed(t);
+    await chunk(t, base, [wire("1"), wire("2")], { defaultPrintRun: "99" });
+    expect(await pendingRefreshes(t)).toEqual([base]);
+    await drainScheduled(t);
+    // Both cards were born /99, so the row shows it.
+    expect(await rowRun(t, base)).toBe(99);
+    const runs = await t.run(async (ctx) =>
+      (await ctx.db.query("cardChecklist").collect()).map((c) => c.printRun),
+    );
+    expect(runs).toEqual([99, 99]);
   });
 
   test("an accepted printRun field on a matched card schedules one refresh", async () => {

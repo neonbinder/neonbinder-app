@@ -23,6 +23,7 @@ import WizardChrome from "../WizardChrome";
 import {
   deriveCardAttention,
   isAwaitingTeamLookup,
+  liveAttentionFor,
   needsTidyUp,
   teamLookupStatusLine,
 } from "../card-attention";
@@ -34,6 +35,7 @@ import type { VariantKind } from "../../../app/collection/final/data/types";
 import TidyCardFace from "./TidyCardFace";
 import type { TidyTileProps } from "./tile-types";
 import AutographTile from "./tiles/AutographTile";
+import PrintRunTile from "./tiles/PrintRunTile";
 import CardNameTile from "./tiles/CardNameTile";
 import CareerTile from "./tiles/CareerTile";
 import MoreAboutTile from "./tiles/MoreAboutTile";
@@ -211,6 +213,12 @@ type WalkProps = {
   /** The gaps' first answer has arrived. The walk holds its first card until then. */
   careerGapsReady?: boolean;
   /**
+   * NEO-710: the checklist's default Print run (`features.defaultPrintRun`, read
+   * live from its leaf row), for the blue "print run" tile on its own cards.
+   * Omitted: no card raises that item.
+   */
+  rowPrintRun?: number;
+  /**
    * A durable control to give focus back to. The pill that opens the walk
    * leaves the page when the count reaches zero, so the opener cannot be
    * trusted to survive the sitting.
@@ -310,6 +318,7 @@ function WalkDialog({
   cards,
   careerGaps = NO_CAREER_GAPS,
   careerGapsReady = true,
+  rowPrintRun,
   restoreFocusRef,
   onClose,
   skipSummary = false,
@@ -359,13 +368,15 @@ function WalkDialog({
   const reasons = memory.titleCutReasons();
   const viewCards = useMemo(() => releasedRows(cards, reasons, quiet), [cards, reasons, quiet]);
   const dropCounts = useMemo(() => {
-    const waits = (c: CardChecklistRow) => needsTidyUp(c, { careerGaps: careerGaps.get(c._id) });
+    const waits = (c: CardChecklistRow) =>
+      needsTidyUp(c, liveAttentionFor(c, leafId, careerGaps.get(c._id), rowPrintRun));
     return {
       team: dropCount(cards, reasons, quiet, "team", waits),
       number: dropCount(cards, reasons, quiet, "number", waits),
     };
-  }, [cards, reasons, quiet, careerGaps]);
-  const order = useMemo(() => walkOrder(viewCards, careerGaps), [viewCards, careerGaps]);
+  }, [cards, reasons, quiet, careerGaps, leafId, rowPrintRun]);
+  const leafRun = useMemo(() => ({ leafId: leafId as string, printRun: rowPrintRun }), [leafId, rowPrintRun]);
+  const order = useMemo(() => walkOrder(viewCards, careerGaps, undefined, leafRun), [viewCards, careerGaps, leafRun]);
   const rowsById = useMemo(() => new Map(viewCards.map((c) => [c._id as string, c])), [viewCards]);
   // NEO-694: where the lookups are keyed, known before any row of the card asks (set while
   // rendering, never an effect: a row's own effect runs before this component's).
@@ -376,8 +387,10 @@ function WalkDialog({
   const awaitingLookup = useMemo(() => viewCards.filter(isAwaitingTeamLookup).length, [viewCards]);
   // The end screen's lookup line must not say "nothing for you to do" while cards still need a person.
   const needYouCount = useMemo(
-    () => viewCards.filter((c) => needsTidyUp(c, { careerGaps: careerGaps.get(c._id) })).length,
-    [viewCards, careerGaps],
+    () =>
+      viewCards.filter((c) => needsTidyUp(c, liveAttentionFor(c, leafId, careerGaps.get(c._id), rowPrintRun)))
+        .length,
+    [viewCards, careerGaps, leafId, rowPrintRun],
   );
 
   // What the walk counts as done: `passed`, less the skipped cards being
@@ -392,7 +405,7 @@ function WalkDialog({
     location.kind === "card" ? rowsById.get(location.cardId) : undefined;
   const currentId = current?._id as string | undefined;
   const attention = current
-    ? deriveCardAttention(current, { careerGaps: careerGaps.get(current._id) })
+    ? deriveCardAttention(current, liveAttentionFor(current, leafId, careerGaps.get(current._id), rowPrintRun))
     : undefined;
 
   // NEO-694: the cards the pick landed on while the walk was still looking at them (the open
@@ -1225,6 +1238,7 @@ function WalkDialog({
                   </div>
                   <TeamTile {...tileProps} />
                   <AutographTile {...tileProps} />
+                  <PrintRunTile {...tileProps} />
                   <TitleTile {...tileProps} />
                   <MoreAboutTile {...tileProps} />
                 </div>

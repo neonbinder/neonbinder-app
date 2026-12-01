@@ -34,6 +34,9 @@ import { hasCardName } from "../../lib/cards/unnamed-card";
 // NEO-645: the autograph rule reads NB's own vocabulary (attribute token and
 // format list). Both live in a module that is as browser-safe as this one.
 import { AUTOGRAPH_FORMATS, carriesAutographToken } from "./deriveCardFeatures";
+// NEO-710: a raw print-run token ("SN25", "1/1") on the card's chips. The module
+// has no imports, so it is as browser-safe as this one.
+import { printRunFromToken } from "../lib/bscAttributeTokens";
 
 /**
  * One thing a card still needs from a human.
@@ -187,6 +190,11 @@ export type AttentionCardRow = {
   cardName?: string;
   /** NEO-645 — fields on which the sources still disagree. See the schema. */
   sourceDisagreements?: readonly TidyDisagreement[];
+  /**
+   * NEO-710 — the card's own stored Print run. Read only by the `printRun` rule,
+   * against `LiveAttention.rowPrintRun`; absent raises nothing.
+   */
+  printRun?: number;
 };
 
 /**
@@ -206,7 +214,16 @@ export type TidyDisagreement = {
  * Without it `deriveCardAttention` raises no careerGap (it stays pure).
  */
 export type LiveCareerGap = { playerId: string; teamId: string };
-export type LiveAttention = { careerGaps?: ReadonlyArray<LiveCareerGap> };
+export type LiveAttention = {
+  careerGaps?: ReadonlyArray<LiveCareerGap>;
+  /**
+   * NEO-710 — the card's home row's default Print run (`features.defaultPrintRun`,
+   * read live by the caller from the leaf the card hangs from). Absent when the
+   * row has none, or for a cross-listed guest (a row whose `selectorOptionId` is
+   * not the leaf), and then the card raises no `printRun` item.
+   */
+  rowPrintRun?: number;
+};
 
 /**
  * NEO-102 — what this card still needs from a human.
@@ -448,7 +465,11 @@ export type TidyAttentionItem =
   // The generated title's core was cut to fit ("Left out where today's wizard asks").
   | { level: "check"; kind: "titleCut" }
   // The variation is over the item-specific value cap.
-  | { level: "check"; kind: "variationOverLimit"; length: number };
+  | { level: "check"; kind: "variationOverLimit"; length: number }
+  // NEO-710: the card carries a Print run other than its row's default. `set` is the
+  // row's run, `card` the differing run(s) the card holds (its stored one, and any
+  // raw `SN<n>` token on its chips). Read live; a card with no run raises nothing.
+  | { level: "check"; kind: "printRun"; set: number; card: number[] };
 
 export type TidyAttentionKind = TidyAttentionItem["kind"];
 
@@ -458,7 +479,7 @@ export type CardAttention = { level: AttentionLevel; items: TidyAttentionItem[] 
 /**
  * NEO-645 — everything this card has to say. Order is the tiles' order:
  * sources (2), players (3), name (3b), career (4), team (5), autograph (6),
- * title (7).
+ * print run (6b, NEO-710), title (7).
  *
  * NEO-656 — the career gap is read LIVE (`live.careerGaps`), never from the row.
  */
@@ -532,6 +553,24 @@ function allTidyItems(row: AttentionCardRow, live?: LiveAttention): TidyAttentio
     !(AUTOGRAPH_FORMATS as readonly string[]).includes(row.features?.autographed ?? "")
   ) {
     items.push({ level: "fix", kind: "autograph" });
+  }
+
+  // 6b — Print run (NEO-710). Blue, never pink: a card that truly differs from
+  // its row (a 1/1 in a /99 parallel) must be able to stay. Source-agnostic: a
+  // stored card cannot say where its run came from.
+  const rowRun = live?.rowPrintRun;
+  if (rowRun !== undefined) {
+    const differing: number[] = [];
+    const runs: Array<number | undefined> = [
+      row.printRun,
+      ...(row.attributes ?? []).map((t) => printRunFromToken(t)),
+    ];
+    for (const run of runs) {
+      if (run !== undefined && run !== rowRun && !differing.includes(run)) differing.push(run);
+    }
+    if (differing.length > 0) {
+      items.push({ level: "check", kind: "printRun", set: rowRun, card: differing });
+    }
   }
 
   // 7 — Title. The over-limit title blocks; a cut title and a long variation
