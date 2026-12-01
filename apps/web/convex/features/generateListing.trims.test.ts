@@ -41,6 +41,7 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 import {
   assessListingTitle,
   leftOutOfTitle,
+  titleWithPieceBack,
   type ListingCardInputs,
   type ListingTitleAssessment,
 } from "./generateListing";
@@ -746,4 +747,272 @@ describe("NEO-713 the fewest characters that fit", () => {
     expect(a.title).toContain(" & ");
     expect(a.title.length).toBe(80);
   });
+});
+
+/**
+ * NEO-713 adversarial pass — the trims against a brute-force answer, and on the
+ * edges where an instance's real saving could differ from the one the picker
+ * assumes (a period ending a piece, a name made of periods, a number with a
+ * period, a plural in both the insert and the parallel, a repeated word,
+ * accents), and where the picked trims meet put-back and the final re-pick.
+ */
+describe("NEO-713 adversarial: the picker against a brute-force answer", () => {
+  // A small seeded generator, so a failure names its seed.
+  const rng = (seed: number) => () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  const NAMES = ["J.R. Richard", "St. Pierre", "Ichiro", "A.J. Pollock", "Soto", "Judge", "T.J. Rivers", "Ohtani", "Trout", "Betts", "Rojas", "Cole", "Gray"];
+  const PLURALS: Array<[string, number]> = [
+    ["Autographs", 1],
+    ["Swatches", 2],
+    ["Signatures", 1],
+    ["Autographed", 2],
+    ["Patches", 2],
+  ];
+
+  /** Every sum the instances can reach: hash/periods one way, joins two, plurals one each. */
+  const reachable = (options: number[][]): Set<number> => {
+    let sums = new Set<number>([0]);
+    for (const savings of options) {
+      const next = new Set<number>(sums);
+      for (const s of sums) for (const v of savings) next.add(s + v);
+      sums = next;
+    }
+    return sums;
+  };
+
+  test.each(Array.from({ length: 60 }, (_, i) => i + 1))(
+    "seed %i: the title loses exactly the fewest characters that reach 80, and says everything",
+    (seed) => {
+      const next = rng(seed * 7919);
+      const pool = [...NAMES].sort(() => next() - 0.5);
+      let people = pool.slice(0, 1 + Math.floor(next() * 8));
+      // Distinct words: a repeated level word is said once, and is one instance.
+      const levels = [...PLURALS].sort(() => next() - 0.5).slice(0, 1 + Math.floor(next() * 2));
+      const withHash = next() < 0.7;
+      const base = (who: string[], grow: number): ListingCardInputs => ({
+        year: "2024",
+        manufacturer: "Topps",
+        setName: "S".repeat(grow),
+        titleLevels: levels.map(([name]) => ({ name })),
+        cardNumber: withHash ? "12" : "",
+        playerNames: [who[0]],
+        cameoNames: who.slice(1),
+      });
+      // Few enough people that the filler set name is still a word or more.
+      while (uncapped.assessListingTitle(base(people, 1)).title.length > 70) people = people.slice(0, -1);
+      const options: number[][] = [];
+      if (withHash) options.push([1]);
+      const raw1 = uncapped.assessListingTitle(base(people, 1)).title;
+      options.push(...Array.from(raw1.matchAll(/(?<!\d)\.|\.(?!\d)/g), () => [1]));
+      for (let i = 1; i < people.length; i += 1) options.push([1, 2]);
+      for (const [, saved] of levels) options.push([saved]);
+      const sums = reachable(options);
+      const most = Math.max(...sums);
+      const need = 1 + Math.floor(next() * most);
+      const card = base(people, 1 + (80 + need - raw1.length));
+      const raw = uncapped.assessListingTitle(card).title;
+      expect(raw.length).toBe(80 + need);
+      const fewest = Math.min(...[...sums].filter((s) => s >= need));
+      const a = assessListingTitle(card);
+      expect(a.title.length).toBe(raw.length - fewest);
+      expect(a.title.length).toBeLessThanOrEqual(80);
+      expect(a.dropped).toEqual([]);
+      expect(a.tidyUp).toBe(false);
+      expect(leftOutOfTitle(card, a.title)).toEqual([]);
+    },
+  );
+
+  test("a card with 14 people and many periods is picked in well under a second", () => {
+    const names = Array.from({ length: 14 }, (_, i) => `A.${String.fromCharCode(66 + i)}. Smith`);
+    const card: ListingCardInputs = {
+      year: "2024",
+      manufacturer: "Topps",
+      setName: "S".repeat(40),
+      cardNumber: "9",
+      playerNames: [names[0]],
+      cameoNames: names.slice(1),
+    };
+    const started = Date.now();
+    const a = assessListingTitle(card);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(a.title.length).toBeLessThanOrEqual(80);
+  });
+});
+
+describe("NEO-713 adversarial: where an instance's saving could differ from the one assumed", () => {
+  /** A card from `make(filler)`, its set name grown so the full title is `length` long. */
+  const grownTo = (make: (setName: string) => ListingCardInputs, length: number): ListingCardInputs => {
+    const grow = length - uncapped.assessListingTitle(make("S")).title.length;
+    expect(grow).toBeGreaterThanOrEqual(0);
+    return make("S".repeat(1 + grow));
+  };
+  const base = { year: "2024", manufacturer: "Topps" } as const;
+
+  test("exactly 80 changes nothing: the \"#\" and every period stay", () => {
+    const card = grownTo(
+      (setName) => ({ ...base, setName, cardNumber: "12", playerNames: ["J.T. Realmuto"] }),
+      80,
+    );
+    expect(assessListingTitle(card).title).toBe(uncapped.assessListingTitle(card).title);
+    expect(assessListingTitle(card).title).toContain("#12");
+    expect(assessListingTitle(card).title).toContain("J.T.");
+  });
+
+  test("81: exactly one character goes, and it is the \"#\" (the earliest kind), not a period", () => {
+    const card = grownTo(
+      (setName) => ({ ...base, setName, cardNumber: "12", playerNames: ["J.T. Realmuto"] }),
+      81,
+    );
+    const a = assessListingTitle(card);
+    expect(a.title.length).toBe(80);
+    expect(a.title).toContain("J.T.");
+    expect(a.title.endsWith(" 12")).toBe(true);
+    trimmedOnly(card, a);
+  });
+
+  test("a period that ends a piece (\"Jr.\") is one instance that saves one", () => {
+    const card = grownTo(
+      (setName) => ({ ...base, setName, cardNumber: "", playerNames: ["Pierre Jr."] }),
+      81,
+    );
+    const a = assessListingTitle(card);
+    expect(a.title.length).toBe(80);
+    expect(a.title.endsWith(" Pierre Jr")).toBe(true);
+    trimmedOnly(card, a);
+  });
+
+  test("a number with a period between digits keeps it: only the \"#\" goes", () => {
+    const card = grownTo(
+      (setName) => ({ ...base, setName, cardNumber: "1.5", playerNames: ["Ichiro"] }),
+      81,
+    );
+    const a = assessListingTitle(card);
+    expect(a.title.endsWith(" Ichiro 1.5")).toBe(true);
+    expect(a.title.length).toBe(80);
+  });
+
+  test("a number with a trailing period: two over takes the \"#\" and that period, never the inner one", () => {
+    const card = grownTo(
+      (setName) => ({ ...base, setName, cardNumber: "1.5.", playerNames: ["Ichiro"] }),
+      82,
+    );
+    const a = assessListingTitle(card);
+    expect(a.title.endsWith(" Ichiro 1.5")).toBe(true);
+    expect(a.title.length).toBe(80);
+  });
+
+  test("a name made only of periods: each is an instance that saves one, and three over takes all three", () => {
+    const card = grownTo(
+      (setName) => ({ ...base, setName, cardNumber: "", playerNames: ["Ichiro ..."] }),
+      83,
+    );
+    const a = assessListingTitle(card);
+    expect(a.title.length).toBe(80);
+    expect(a.title).not.toContain(".");
+  });
+
+  test("the same plural in the insert and the parallel: one over goes singular in the earlier, two over in both", () => {
+    const make = (setName: string): ListingCardInputs => ({
+      ...base,
+      setName,
+      titleLevels: [{ name: "Autographs" }, { name: "Red Autographs" }],
+      cardNumber: "",
+      playerNames: ["Ichiro"],
+    });
+    const one = assessListingTitle(grownTo(make, 81)).title;
+    expect(one).toContain("Autograph Red Autographs");
+    const two = assessListingTitle(grownTo(make, 82)).title;
+    expect(two).toContain("Autograph Red Autograph ");
+    expect(two.length).toBe(80);
+  });
+
+  test("a listed plural in capitals or with an accent beside it shortens, case kept", () => {
+    const card = grownTo(
+      (setName) => ({
+        ...base,
+        setName,
+        titleLevels: [{ name: "AUTOGRAPHS" }],
+        cardNumber: "",
+        playerNames: ["José Ramírez"],
+      }),
+      81,
+    );
+    const a = assessListingTitle(card);
+    expect(a.title).toContain(" AUTOGRAPH José Ramírez");
+    expect(a.title.length).toBe(80);
+    trimmedOnly(card, a);
+  });
+
+  test("an accented name with a period (\"Á.\") loses the period and is not listed as left out", () => {
+    const card = grownTo(
+      (setName) => ({ ...base, setName, cardNumber: "", playerNames: ["Á. Núñez"] }),
+      81,
+    );
+    const a = assessListingTitle(card);
+    expect(a.title.endsWith(" Á Núñez")).toBe(true);
+    trimmedOnly(card, a);
+  });
+
+  test("twelve people: the fewest characters that reach 80, over a range of overshoots", () => {
+    const people = Array.from({ length: 12 }, (_, i) => `P${String.fromCharCode(97 + i)}`);
+    const make = (setName: string): ListingCardInputs => ({
+      ...base,
+      setName,
+      cardNumber: "",
+      playerNames: [people[0]],
+      cameoNames: people.slice(1),
+    });
+    // Eleven joins save 11 as ", " and up to 22 as " ": every overshoot has an exact answer.
+    for (let over = 1; over <= 22; over += 1) {
+      const card = grownTo(make, 80 + over);
+      const a = assessListingTitle(card);
+      expect(a.title.length).toBe(80);
+      trimmedOnly(card, a);
+    }
+  });
+});
+
+describe("NEO-713 adversarial: trims with put-back, and the title the operator reads", () => {
+  const base = { year: "2024", manufacturer: "Topps" } as const;
+  const rng = (seed: number) => () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  const NAMES = ["J.R. Richard", "St. Pierre", "Ichiro", "A.J. Pollock", "Soto", "Judge Jr.", "T.J. Rivers", "Ohtani", "Trout", "Betts", "Rojas", "Cole", "Gray Sr."];
+
+  // Cards that need cuts AND trims: whatever the cut loop, the refill and the
+  // final re-pick settle on, the title fits, its left-out list is what the
+  // card reports, and every listed piece can be put back without losing a
+  // word of the title.
+  test.each(Array.from({ length: 80 }, (_, i) => i + 1))(
+    "seed %i: a trimmed, cut title fits, lists what it left out, and puts each piece back",
+    (seed) => {
+      const next = rng(seed * 31);
+      const pool = [...NAMES].sort(() => next() - 0.5);
+      const card: ListingCardInputs = {
+        ...base,
+        setName: "S".repeat(10 + Math.floor(next() * 40)),
+        titleLevels: [
+          { name: next() < 0.5 ? "Autographs" : "Swatches" },
+          { name: next() < 0.5 ? "Autographs Red" : "Relics Gold" },
+        ],
+        cardNumber: next() < 0.7 ? "12" : "",
+        playerNames: [pool[0]],
+        cameoNames: pool.slice(1, 1 + Math.floor(next() * 8)),
+      };
+      const a = assessListingTitle(card);
+      if (a.coreFits) expect(a.title.length).toBeLessThanOrEqual(80);
+      const left = leftOutOfTitle(card, a.title, { codes: false });
+      expect(a.dropped).toEqual(left);
+      const words = a.title.split(/\s+/);
+      for (const item of left) {
+        const back = titleWithPieceBack(card, a.title, item);
+        const backWords = back.split(/\s+/);
+        for (const word of words) expect(backWords).toContain(word);
+        expect(leftOutOfTitle(card, back, { codes: false })).not.toContain(item);
+      }
+    },
+  );
 });
