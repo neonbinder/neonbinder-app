@@ -723,6 +723,73 @@ describe("TitleTile Drop Team / Drop Number when necessary (NEO-711)", () => {
     expect((await screen.findByRole("alert")).textContent).toBe("Didn't save, try again.");
   });
 
+  /** The tile's success line: the one "Set name saved." also uses. */
+  const savedLine = () =>
+    screen.getAllByRole("status").find((el) => el.className.includes("text-neon-green-text") && !el.id)!;
+  const alertLine = () => screen.getByRole("alert");
+
+  it("a saved write says so on the tile's status line, in the Attributes panel's words", async () => {
+    const view = renderWithDrops(cutCard(reasonOf(true, false)), OFF);
+    fireEvent.click(team());
+    await waitFor(() => expect(savedLine().textContent).toBe("Saved Drop Team when necessary"));
+    view.unmount();
+    renderWithDrops(cutCard(reasonOf(false, true)), { team: false, number: true });
+    fireEvent.click(number());
+    await waitFor(() => expect(savedLine().textContent).toBe("Cleared Drop Number when necessary"));
+  });
+
+  it("the next press clears the saved line", async () => {
+    renderWithDrops(cutCard(reasonOf(true, true)), OFF);
+    fireEvent.click(team());
+    await waitFor(() => expect(savedLine().textContent).toBe("Saved Drop Team when necessary"));
+    mockSetTitleDrop.mockImplementation(() => new Promise<null>(() => {}));
+    fireEvent.click(number());
+    await waitFor(() => expect(savedLine().textContent).toBe(""));
+  });
+
+  it("a press leaves an error another tile action owns alone", async () => {
+    mockUpdateCard.mockRejectedValueOnce(new Error("title boom"));
+    renderWithDrops(cutCard(reasonOf(true, false)), OFF);
+    fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    fireEvent.change(titleField(), { target: { value: "Judge RC" } });
+    await act(async () => {
+      fireEvent.keyDown(titleField(), { key: "Enter" });
+    });
+    await waitFor(() => expect(alertLine().textContent).toBe("Didn't save, try again."));
+    fireEvent.click(team());
+    await waitFor(() => expect(savedLine().textContent).toBe("Saved Drop Team when necessary"));
+    expect(alertLine().textContent).toBe("Didn't save, try again.");
+  });
+
+  it("a press clears the toggle's own error", async () => {
+    mockSetTitleDrop.mockRejectedValueOnce(new Error("boom"));
+    renderWithDrops(cutCard(reasonOf(true, false)), OFF);
+    fireEvent.click(team());
+    await waitFor(() => expect(alertLine().textContent).toBe("Didn't save, try again."));
+    mockSetTitleDrop.mockImplementationOnce(() => new Promise<null>(() => {}));
+    fireEvent.click(team());
+    await waitFor(() => expect(alertLine().textContent).toBe(""));
+  });
+
+  it("a failure over the same words empties the alert for a frame, so it is announced again", async () => {
+    mockUpdateCard.mockRejectedValueOnce(new Error("title boom"));
+    mockSetTitleDrop.mockRejectedValueOnce(new Error("boom"));
+    renderWithDrops(cutCard(reasonOf(true, false)), OFF);
+    fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    fireEvent.change(titleField(), { target: { value: "Judge RC" } });
+    await act(async () => {
+      fireEvent.keyDown(titleField(), { key: "Enter" });
+    });
+    await waitFor(() => expect(alertLine().textContent).toBe("Didn't save, try again."));
+    const seen: string[] = [];
+    const observer = new MutationObserver(() => seen.push(alertLine().textContent ?? ""));
+    observer.observe(alertLine(), { childList: true, characterData: true, subtree: true });
+    fireEvent.click(team());
+    await waitFor(() => expect(seen).toEqual(["", "Didn't save, try again."]));
+    observer.disconnect();
+    expect(savedLine().textContent).toBe("");
+  });
+
   it("stays, pressed, on a card the setting has released (the tile turns plain)", () => {
     renderWithDrops(cutCard(reasonOf(true, false)), { team: true, number: false }, none);
     expect(team().getAttribute("aria-pressed")).toBe("true");

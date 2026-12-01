@@ -17,6 +17,7 @@ import { ConvexError, v } from "convex/values";
 import { mutation } from "./_generated/server";
 import { requireAdmin } from "./auth";
 import { CARD_BEARING_LEVELS } from "./cardCounts";
+import { variantTypeKind } from "./variantRole";
 
 const METADATA_KEY = {
   team: "dropTeamWhenNecessary",
@@ -26,7 +27,10 @@ const METADATA_KEY = {
 /**
  * Turn one of a checklist row's two settings on (`true`) or off (the key is
  * deleted). Admin only, like every set attribute setter. Refuses a row that
- * holds no cards of its own (a sport, year, brand or set row).
+ * holds no cards of its own (a sport, year, brand or set row), and a variant
+ * type that is not the Base type: an Inserts or Parallels type's cards hang
+ * from its inserts, which is where the Attributes panel shows these settings
+ * (`showsCardPrefix` in `SetAttributesPanel.tsx`).
  */
 export const setTitleDrop = mutation({
   args: {
@@ -41,7 +45,10 @@ export const setTitleDrop = mutation({
     if (!row) {
       throw new ConvexError("That row is gone. Refresh and try again.");
     }
-    if (!(CARD_BEARING_LEVELS as readonly string[]).includes(row.level)) {
+    if (
+      !(CARD_BEARING_LEVELS as readonly string[]).includes(row.level) ||
+      (row.level === "variantType" && variantTypeKind(row) !== "base")
+    ) {
       throw new ConvexError("Only a checklist with its own cards can drop a team or number.");
     }
     const key = METADATA_KEY[args.which];

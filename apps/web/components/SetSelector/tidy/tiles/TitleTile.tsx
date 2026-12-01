@@ -1,4 +1,5 @@
-import { useCallback, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { flushSync } from "react-dom";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { assessListingTitle, titleDescription } from "../../../../convex/features/generateListing";
@@ -71,6 +72,20 @@ const FITS_NOW = "Fits now. Enter saves it.";
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /**
+ * The tile's alert line, and which control put it there. The Drop toggles clear
+ * only an error of their own, so pressing one never wipes a failed title save.
+ */
+type TileError = { text: string; from: "title" | "drop" };
+
+/** The status line's words after a Drop toggle saves: the Attributes panel's toast, word for word. */
+function dropSavedText(which: TitleDropWhich, on: boolean): string {
+  return `${on ? "Saved" : "Cleared"} ${TITLE_DROP_TEXT[which]}`;
+}
+const DROP_SAVED_LINES: ReadonlySet<string> = new Set(
+  (["team", "number"] as const).flatMap((which) => [dropSavedText(which, true), dropSavedText(which, false)]),
+);
+
+/**
  * One frame after a save closed the part the operator was in: if focus fell to
  * the page (the focused field or button unmounted), the save was an ANSWER and
  * `answered` moves focus on; if it is on a live control (Regenerate, which also
@@ -108,7 +123,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
   const [draft, setDraft] = useState<string | null>(over ? stored : null);
   const [openedByOperator, setOpenedByOperator] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<TileError | null>(null);
   const [overByKeystroke, setOverByKeystroke] = useState(false);
   const [fitsNow, setFitsNow] = useState(false);
   // The operator has typed in the title box themselves: their words stay, and a
@@ -151,7 +166,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
         answeredIfLost(answered);
         return true;
       } catch (e) {
-        setError(userFacingMessage(e, "Didn't save, try again."));
+        setError({ text: userFacingMessage(e, "Didn't save, try again."), from: "title" });
         return false;
       } finally {
         setBusy(false);
@@ -372,7 +387,13 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
         titleFitsOnShortName(previewData) && <TidyNote>{SET_NAME_SHORTENED_TEXT}</TidyNote>}
       {/* One form, cut or not: a purple pill for each thing left out. */}
       {!state.over && <LeftOutPills items={leftOut} />}
-      <DropToggles row={row} leafId={leafId} titleDrops={titleDrops} onError={setError} />
+      <DropToggles
+        row={row}
+        leafId={leafId}
+        titleDrops={titleDrops}
+        setError={setError}
+        setSaved={setSetNameSaved}
+      />
       {mismatched && <TidyNote>Numbers didn't match: {mismatched}</TidyNote>}
 
       <div className="flex flex-wrap items-center gap-2">
@@ -445,7 +466,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
         </NeonButton>
       </div>
       <p role="alert" className="text-xs text-neon-pink-text empty:hidden">
-        {error}
+        {error?.text}
       </p>
       <p role="status" className="text-xs text-neon-green-text empty:hidden">
         {setNameSaved}
@@ -584,19 +605,24 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
  * NEO-711: the checklist's two settings, in one wrapping row. A chip shows when
  * this card's current title left that part out, whether the setting is on or
  * off; pressed is the stored setting. A guest card (from another checklist) and
- * a tile rendered alone (no settings handed in) show neither. A failed write
- * says so on the tile's alert line.
+ * a tile rendered alone (no settings handed in) show neither. A saved write
+ * says so on the tile's status line ("Saved Drop Team when necessary", the
+ * Attributes panel's toast); a failed one on its alert line. A press clears
+ * only what a Drop toggle put there, and a repeat failure empties the alert
+ * for a frame first, so it is announced again.
  */
 function DropToggles({
   row,
   leafId,
   titleDrops,
-  onError,
+  setError,
+  setSaved,
 }: {
   row: TidyTileProps["row"];
   leafId: TidyTileProps["leafId"];
   titleDrops: TitleDrops | undefined;
-  onError: (message: string | null) => void;
+  setError: Dispatch<SetStateAction<TileError | null>>;
+  setSaved: Dispatch<SetStateAction<string | null>>;
 }) {
   const setTitleDrop = useMutation(api.titleDrops.setTitleDrop);
   const [saving, setSaving] = useState<TitleDropWhich | null>(null);
@@ -606,12 +632,21 @@ function DropToggles({
   const shown = (["team", "number"] as const).filter((which) => cut[which]);
   if (shown.length === 0) return null;
   const toggle = async (which: TitleDropWhich) => {
+    const on = !titleDrops[which];
+    const clearOwnError = (current: TileError | null) => (current?.from === "drop" ? null : current);
     setSaving(which);
-    onError(null);
+    setError(clearOwnError);
+    setSaved((current) => (current !== null && DROP_SAVED_LINES.has(current) ? null : current));
     try {
-      await setTitleDrop({ id: leafId, which, on: !titleDrops[which] });
+      await setTitleDrop({ id: leafId, which, on });
+      setSaved(dropSavedText(which, on));
     } catch (e) {
-      onError(userFacingMessage(e, "Didn't save, try again."));
+      // The line may already hold these very words (a title save's, or this
+      // toggle's from a moment ago): commit it empty, then fill it a frame
+      // later, so it changes and is announced again.
+      const text = userFacingMessage(e, "Didn't save, try again.");
+      flushSync(() => setError(null));
+      requestAnimationFrame(() => setError({ text, from: "drop" }));
     } finally {
       setSaving(null);
     }

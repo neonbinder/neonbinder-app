@@ -232,6 +232,35 @@ describe("setTitleDrop (NEO-711)", () => {
     expect((await rowOf(t, s.set)).metadata).toBeUndefined();
   });
 
+  test("the Base type takes it; an Inserts or Parallels type is refused and its metadata untouched", async () => {
+    const t = newT();
+    const s = await seed(t);
+    const { inserts, parallels } = await t.run(async (ctx) => {
+      const typeRow = (value: string) =>
+        ctx.db.insert("selectorOptions", {
+          level: "variantType",
+          value,
+          parentId: s.set,
+          platformData: {},
+          children: [],
+          lastUpdated: NOW,
+          metadata: { cardNumberPrefix: "X-" },
+        });
+      return { inserts: await typeRow("Inserts"), parallels: await typeRow("Parallels") };
+    });
+    const admin = t.withIdentity(ADMIN);
+    for (const id of [inserts, parallels]) {
+      await expect(
+        admin.mutation(api.titleDrops.setTitleDrop, { id, which: "team", on: true }),
+      ).rejects.toThrow(/Only a checklist with its own cards can drop a team or number/);
+      expect((await rowOf(t, id)).metadata).toEqual({ cardNumberPrefix: "X-" });
+      expect((await rowOf(t, id)).lastUpdated).toBe(NOW);
+    }
+    expect((await rowOf(t, s.base)).value).toBe("Base");
+    await admin.mutation(api.titleDrops.setTitleDrop, { id: s.base, which: "number", on: true });
+    expect((await rowOf(t, s.base)).metadata).toEqual({ dropNumberWhenNecessary: true });
+  });
+
   test("a row that is gone is refused", async () => {
     const t = newT();
     const s = await seed(t);
