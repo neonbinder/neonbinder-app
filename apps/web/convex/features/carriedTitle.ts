@@ -207,6 +207,8 @@ export function assessParallelCopyTitle(
         firstNameLost: false,
         dropped: leftOutOfTitle(inputs, title, { codes: false }),
         tidyUp: false,
+        // NEO-711: a carried title is the operator's own words; no step cut it.
+        tidyUpSteps: [],
         coreFits: true,
         carried: true,
         failing: false,

@@ -762,13 +762,16 @@ describe("buildCardRowForInsert — a card committed on a parallel leaf names th
 });
 
 describe("buildCardRowForInsert — a team gives up its location first (NEO-606)", () => {
-  // "<filler> Ken Griffey Jr. #10" is 66 characters with a 46-character set
-  // name: no room for "New York Yankees" (83), room for "Yankees" (74).
-  const set = (): CardRowSetContext => baseSet({ setNameValue: "Q".repeat(46) });
-  const teamed = (teamSplits?: { location: string; name: string }[]) =>
+  // "<filler> Ken Griffey Jr. #10" is 70 characters with a 50-character set
+  // name: no room for "New York Yankees" (87), not even with all six NEO-711
+  // small trims ("#", the periods, "Jr": 82), room for "Yankees" (78) at step
+  // 12. NEO-711 moved the set name from 46 to 50 characters: at 46 the trims
+  // alone fit (pinned below).
+  const set = (length = 50): CardRowSetContext => baseSet({ setNameValue: "Q".repeat(length) });
+  const teamed = (teamSplits?: { location: string; name: string }[], length?: number) =>
     buildCardRowForInsert(
       baseCard({ teamNames: ["New York Yankees"], teamSplits }),
-      set(),
+      set(length),
       1_700_000_000_000,
     ).row.listingTitle;
 
@@ -782,6 +785,17 @@ describe("buildCardRowForInsert — a team gives up its location first (NEO-606)
     const title = teamed(undefined);
     expect(title).not.toContain("Yankees");
     expect(title).not.toContain("New York");
+  });
+
+  // NEO-711 (Jason, 2026-12-01) — "Jr" moved from trim 5 to cut step 13, so
+  // the trims no longer fit this card. It was "... Ken Griffey 10 New York
+  // Yankees" both ways.
+  test("NEO-711: with a 46-character set name the trims do not fit; the split team gives up its city (12), the unsplit one keeps it and \"Jr.\" goes (13)", () => {
+    // 83 characters untrimmed; trims 1 ("#") and 2 (periods) free 2.
+    expect(teamed([{ location: "New York", name: "Yankees" }], 46)).toBe(
+      `${"Q".repeat(46)} Ken Griffey Jr. #10 Yankees`,
+    );
+    expect(teamed(undefined, 46)).toBe(`${"Q".repeat(46)} Ken Griffey #10 New York Yankees`);
   });
 });
 

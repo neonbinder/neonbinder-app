@@ -38,6 +38,7 @@ import {
 } from "./features/generateListing";
 import {
   generatedTitleTruncatedFlag,
+  titleCutReasonFor,
   listingInputsForCard,
   mergeCardFeatures,
   storedCardVariation,
@@ -446,6 +447,10 @@ export function buildCardRowForInsert(
     generatedTitleTruncatedFlag(listingTitle) === true &&
     !operatorTitle &&
     card.listingTitleKept !== listingTitle.title;
+  // NEO-711 — why it waits, only beside the flag (a reason implies the flag).
+  const cutReason = flagTruncated
+    ? titleCutReasonFor(listingInputs, listingTitle, listingTitle.title)
+    : undefined;
 
   const carried = card.carried ?? {};
   const pendingPlayerNames = withoutLinkedNames(card.pendingPlayerNames, card.playerLinks);
@@ -486,6 +491,8 @@ export function buildCardRowForInsert(
     // NEO-535 / NEO-609: only in Tidy Up, or when the box text was used
     // (see schema.ts), and NEO-335: never over an operator's pre-save answer.
     ...(flagTruncated ? { listingTitleTruncated: true } : {}),
+    // NEO-711 — absent on every card whose title waits for nothing it can drop.
+    ...(cutReason ? { listingTitleCutReason: cutReason } : {}),
     // NEO-221 / NEO-246 — omitted entirely when empty, so a fully-reviewed
     // commit writes exactly the row it wrote before these fields existed.
     // NEO-694 — never a pending name the card's own links already cover.

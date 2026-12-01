@@ -19,7 +19,7 @@ import {
   titleDescription,
   type ListingCardInputs,
 } from "./generateListing";
-import { generatedTitleTruncatedFlag, titleFitsOnShortName } from "./listingInputs";
+import { generatedTitleTruncatedFlag, titleCutFields, titleFitsOnShortName } from "./listingInputs";
 import {
   oneLine,
   retitleForSetName,
@@ -68,6 +68,26 @@ describe("retitleForSetName — a generated title", () => {
       newShortName: undefined,
     });
     expect(out).toMatchObject({ kind: "generated", title: assessListingTitle(LONG).title });
+  });
+
+  test("NEO-711: a rebuilt title carries its cut reason, from the same assessment as its flag", () => {
+    for (const [storedInputs, after, oldShortName, newShortName] of [
+      [withShort(SHORT), LONG, SHORT, undefined],
+      [LONG, withShort(SHORT), undefined, SHORT],
+    ] as const) {
+      const out = retitleForSetName({
+        storedTitle: assessListingTitle(storedInputs).title,
+        inputsAfter: after,
+        oldShortName,
+        newShortName,
+      });
+      if (out.kind !== "generated") throw new Error(`expected a rebuild, got ${out.kind}`);
+      const assessment = assessListingTitle(after);
+      const cut = titleCutFields(after, assessment, assessment.title);
+      expect(out.truncated).toBe(cut.listingTitleTruncated);
+      expect(out.reason).toEqual(cut.listingTitleCutReason);
+      if (out.reason) expect(out.reason.title).toBe(out.title);
+    }
   });
 
   test("a card with no title yet gets the generated one", () => {

@@ -319,9 +319,15 @@ describe("pickSourceAsCameo", () => {
       expect(c.listingTitle).toBe("2026 Topps Chrome Base Hopping to It CPC Ronald Acuña Jr. #118 Baseball");
     });
 
-    test("the cameo is the first thing left out when it does not, and the name stays", async () => {
+    // NEO-711 rewrote this case's purpose. It used to pin "the cameo is the
+    // first thing left out when it does not fit, and the name stays". The cut
+    // list now makes step 2 (Base) first, and the cameo is step 14 (13 until
+    // NEO-711 put the generational suffixes there, 2026-12-01), after the
+    // sport (9). With the team the title is 86: step 2 brings it to 81, and
+    // trim 1 (the "#") brings it to 80 before step 3, so the cameo stays.
+    test("NEO-711: with the team, Base (step 2) and the '#' trim fit first and the cameo stays", async () => {
       const c = await run(true);
-      expect(c.listingTitle).toBe("2026 Topps Chrome Base Hopping to It CPC #118 Atlanta Braves Baseball");
+      expect(c.listingTitle).toBe("2026 Topps Chrome Hopping to It CPC Ronald Acuña Jr. 118 Atlanta Braves Baseball");
       expect(c.listingTitle!.length).toBeLessThanOrEqual(80);
       expect(c.secondaryPlayerIds).toHaveLength(1);
     });

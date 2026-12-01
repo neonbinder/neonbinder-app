@@ -98,7 +98,10 @@ describe("regenerateListingNow", () => {
     expect(title.indexOf("Checklist")).toBeLessThan(title.indexOf("Francisco Lindor"));
   });
 
-  test("over 80 characters the cameo is cut before the core and the cut flag stays unset", async () => {
+  // NEO-711 (Jason, 2026-12-01: "Cameo goes into Tidy Up now") — the cameo
+  // is cut step 14, below the Tidy Up line, so the cut flag is set. It was
+  // "... and the cut flag stays unset" while the cameo was above the line.
+  test("over 80 characters the cameo is cut before the core and the cut flag is set", async () => {
     const t = newT();
     const id = await t.run(async (ctx) => {
       const w = await seedTidyWorld(ctx);
@@ -119,7 +122,7 @@ describe("regenerateListingNow", () => {
     expect(after.listingTitle!.length).toBeLessThanOrEqual(80);
     expect(after.listingTitle).toContain("Juan Soto");
     expect(after.listingTitle).not.toContain("Wolfeschlegelstein");
-    expect(after.listingTitleTruncated).toBeUndefined();
+    expect(after.listingTitleTruncated).toBe(true);
   });
 
   test("a dangling player id leaves the stored description alone", async () => {

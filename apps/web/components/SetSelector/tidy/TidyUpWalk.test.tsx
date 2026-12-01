@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { createElement, useEffect, useRef, useState } from "react";
 import { MemoryRouter, Router, parsePath, useLocation, useNavigationType, useSearchParams, type Location, type To } from "react-router";
 import { ConvexError } from "convex/values";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../convex/_generated/api", () => ({
   api: {
@@ -219,11 +219,24 @@ vi.mock("./tiles/MoreAboutTile", () => ({ default: () => <div data-testid="tile-
 vi.mock("./tiles/TitleTile", async () => {
   const { useInlinePart } = await import("./inline-stack");
   return {
-    default: function TitleTile() {
+    // NEO-711: the real tile's chips are pinned in TitleTile.test.tsx; this stub
+    // shows whether the open card's title is still a stop, and the checklist
+    // settings the walk hands the tile.
+    default: function TitleTile({
+      attention,
+      titleDrops,
+    }: {
+      attention: { items: Array<{ kind: string }> };
+      titleDrops?: { team: boolean; number: boolean };
+    }) {
       const [open, setOpen] = useState(false);
       useInlinePart(open, () => setOpen(false));
       return (
-        <div data-testid="tile-title">
+        <div
+          data-testid="tile-title"
+          data-cut={attention.items.some((i) => i.kind === "titleCut") ? "yes" : "no"}
+          data-drops={titleDrops ? `team=${titleDrops.team} number=${titleDrops.number}` : "none"}
+        >
           <button type="button" onClick={() => setOpen(true)}>
             Open the editor
           </button>
@@ -305,6 +318,7 @@ function mount(
     careerGaps?: ReadonlyMap<string, readonly { playerId: string; teamId: string }[]>;
     careerGapsReady?: boolean;
     rowPrintRun?: number;
+    titleDrops?: { team: boolean; number: boolean };
     sportId?: string;
     skipSummary?: boolean;
     onFinished?: (cleared: number) => void;
@@ -325,6 +339,7 @@ function mount(
         {...(o.careerGaps ? { careerGaps: o.careerGaps } : {})}
         {...(o.careerGapsReady !== undefined ? { careerGapsReady: o.careerGapsReady } : {})}
         {...(opts.rowPrintRun !== undefined ? { rowPrintRun: opts.rowPrintRun } : {})}
+        {...(o.titleDrops ? { titleDrops: o.titleDrops } : {})}
         {...(opts.setNoTeam !== undefined ? { setNoTeam: opts.setNoTeam } : {})}
         {...(opts.skipSummary ? { skipSummary: true } : {})}
         {...(opts.onFinished ? { onFinished: opts.onFinished } : {})}
@@ -401,6 +416,21 @@ const nextFrame = () =>
     await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
     await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
   });
+
+/**
+ * Unmounts the walk and lets the frame its close schedules run now, inside the
+ * test that closed it. The walk gives focus back to its opener one frame after
+ * it goes (`document.body` here); left pending, that frame lands in whatever is
+ * mounted next and blurs the field it is typing in (an open inline edit then
+ * saves nothing: the NEO-706 header test's CI red). `requestAnimationFrame` is a
+ * `setImmediate` in happy-dom, so one more frame queued now runs after it.
+ */
+const unmountAndSettle = async () => {
+  cleanup();
+  await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+};
+
+afterEach(unmountAndSettle);
 
 const url = () => screen.getByTestId("url").textContent;
 const button = (name: string) => screen.getByRole("button", { name });
@@ -519,7 +549,7 @@ describe("a card whose Print run differs from its row's (NEO-710)", () => {
   it("does not join when the runs agree, or when the row has no Print run", async () => {
     mount([tidyCard("a", "1", { printRun: 99 } as Partial<CardChecklistRow>)], { rowPrintRun: 99 });
     expect(await screen.findByText(/All tidy/)).toBeTruthy();
-    cleanup();
+    await unmountAndSettle();
     mount([tidyCard("a", "1", { printRun: 50 } as Partial<CardChecklistRow>)]);
     expect(await screen.findByText(/All tidy/)).toBeTruthy();
   });
@@ -1345,7 +1375,7 @@ describe("the end screen: Review the skipped (NEO-645 audit)", () => {
     fireEvent.click(button("Review the 2 skipped"));
     await waitFor(() => expect(url()).toBe("?tidy=a"));
     expect(barPercent()).toBe("0");
-    cleanup();
+    await unmountAndSettle();
     mount(cards, { search: "?tidy=a" });
     await waitFor(() => expect(url()).toBe("?tidy=a"));
     expect(barPercent()).toBe("0");
@@ -2651,5 +2681,109 @@ describe("the bar and the title (NEO-681, Jason 2026-11-28)", () => {
       expect(blueTitleNow()).toBe(false);
       expect(screen.queryByText(/cards? left/)).toBeNull();
     });
+  });
+});
+
+describe("Drop Team / Drop Number when necessary (NEO-711)", () => {
+  // Every card is the leaf's own. a and b lost only their team, n only its
+  // number, x both; p is pink. Each carries why its title was cut, written with it.
+  const TITLE = "2024 Topps Chrome #1 Mike Trout";
+  const cut = (id: string, number: string, team: boolean, num: boolean, extra: Partial<CardChecklistRow> = {}) =>
+    ({
+      ...blue(id, number),
+      selectorOptionId: LEAF,
+      listingTitleCutReason: {
+        title: TITLE,
+        cut: { team, number: num },
+        releasedBy: { team: team && !num, number: num && !team, both: true },
+      },
+      ...extra,
+    }) as unknown as CardChecklistRow;
+  const cards = () => [
+    cut("a", "1", true, false),
+    cut("b", "2", true, false),
+    cut("n", "3", false, true),
+    cut("x", "4", true, true),
+    pink("p", "5", { selectorOptionId: LEAF } as Partial<CardChecklistRow>),
+  ];
+  const OFF = { team: false, number: false };
+  const TEAM = { team: true, number: false };
+  const NUMBER = { team: false, number: true };
+  const BOTH = { team: true, number: true };
+  const tile = () => screen.getByTestId("tile-title");
+
+  it("with the settings off, every cut card waits; the tile is handed the settings", async () => {
+    mount(cards(), { titleDrops: OFF });
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    expect(tile().getAttribute("data-cut")).toBe("yes");
+    expect(tile().getAttribute("data-drops")).toBe("team=false number=false");
+    fireEvent.click(button("Save & next (Enter)"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+  });
+
+  it("Drop Team on: the cards waiting only for their team are not in the walk", async () => {
+    mount(cards(), { titleDrops: TEAM, search: "?tidy=n" });
+    await waitFor(() => expect(url()).toBe("?tidy=n"));
+    expect(tile().getAttribute("data-drops")).toBe("team=true number=false");
+    fireEvent.click(button("Save & next (Enter)"));
+    // a and b are released; x lost its number too, so it still waits.
+    await waitFor(() => expect(url()).toBe("?tidy=x"));
+    expect(tile().getAttribute("data-cut")).toBe("yes");
+  });
+
+  it("the open card released by the setting stays on screen, plain; Save & next skips the released", async () => {
+    const view = mount(cards(), { titleDrops: OFF, search: "?tidy=a" });
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    expect(tile().getAttribute("data-cut")).toBe("yes");
+    // The chip's write lands: the leaf row now says Drop Team.
+    act(() => view.rerenderWith({ titleDrops: TEAM }));
+    await waitFor(() => expect(tile().getAttribute("data-cut")).toBe("no"));
+    expect(url()).toBe("?tidy=a");
+    fireEvent.click(button("Save & next (Enter)"));
+    // b left the walk with a: the next card is n.
+    await waitFor(() => expect(url()).toBe("?tidy=n"));
+  });
+
+  it("a card that lost both leaves only when both are on, and comes back when one goes off", async () => {
+    const view = mount(cards(), { titleDrops: NUMBER, search: "?tidy=x" });
+    await waitFor(() => expect(url()).toBe("?tidy=x"));
+    expect(tile().getAttribute("data-cut")).toBe("yes");
+    act(() => view.rerenderWith({ titleDrops: BOTH }));
+    await waitFor(() => expect(tile().getAttribute("data-cut")).toBe("no"));
+    act(() => view.rerenderWith({ titleDrops: TEAM }));
+    await waitFor(() => expect(tile().getAttribute("data-cut")).toBe("yes"));
+  });
+
+  it("switching a setting off brings its cards back", async () => {
+    const view = mount(cards(), { titleDrops: TEAM, search: "?tidy=a" });
+    await waitFor(() => expect(tile().getAttribute("data-cut")).toBe("no"));
+    act(() => view.rerenderWith({ titleDrops: OFF }));
+    await waitFor(() => expect(tile().getAttribute("data-cut")).toBe("yes"));
+    fireEvent.click(button("Save & next (Enter)"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+  });
+
+  it("a guest card, a stale reason and a card with no reason are never released", async () => {
+    const rows = [
+      cut("g", "1", true, false, { selectorOptionId: "home2" as never, isCrossListed: true } as Partial<CardChecklistRow>),
+      cut("s", "2", true, false, { listingTitle: "2024 Topps Chrome #2 Mike Trout" }),
+      { ...blue("r", "3"), selectorOptionId: LEAF } as unknown as CardChecklistRow,
+    ];
+    mount(rows, { titleDrops: BOTH });
+    await waitFor(() => expect(url()).toBe("?tidy=g"));
+    expect(tile().getAttribute("data-cut")).toBe("yes");
+    fireEvent.click(button("Save & next (Enter)"));
+    await waitFor(() => expect(url()).toBe("?tidy=s"));
+    expect(tile().getAttribute("data-cut")).toBe("yes");
+    fireEvent.click(button("Save & next (Enter)"));
+    await waitFor(() => expect(url()).toBe("?tidy=r"));
+    expect(tile().getAttribute("data-cut")).toBe("yes");
+  });
+
+  it("a host that hands no settings releases nothing and gives the tile none", async () => {
+    mount(cards(), { search: "?tidy=a" });
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    expect(tile().getAttribute("data-cut")).toBe("yes");
+    expect(tile().getAttribute("data-drops")).toBe("none");
   });
 });

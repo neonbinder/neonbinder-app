@@ -57,7 +57,13 @@ import {
   storedTitleFails,
   type ParallelCopyTitle,
 } from "./features/carriedTitle";
-import { LISTING_TITLE_KEPT_MAX, setDescriptionForTitles } from "./features/listingInputs";
+import {
+  LISTING_TITLE_KEPT_MAX,
+  NO_TITLE_CUT,
+  setDescriptionForTitles,
+  titleCutReasonFor,
+  type TitleCutFields,
+} from "./features/listingInputs";
 import { LISTING_TITLE_MAX } from "./features/listingLimits";
 import { normalizeListingShortName, titleLevelValidator } from "./listingShortName";
 import { queueRetitledCardNow } from "./listingTitleRequeue";
@@ -112,8 +118,13 @@ const listingInputsValidator = v.object({
   printRun: v.optional(v.number()),
   cardVariation: v.optional(v.string()),
   teamNames: v.array(v.string()),
-  // NEO-606 — the teams' Location / Name splits (`ListingCardInputs.teamSplits`).
-  teamSplits: v.optional(v.array(v.object({ location: v.string(), name: v.string() }))),
+  // NEO-606 — the teams' Location / Name splits (`ListingCardInputs.teamSplits`);
+  // NEO-711 — `college` keeps the school and gives up the mascot.
+  teamSplits: v.optional(
+    v.array(
+      v.object({ location: v.string(), name: v.string(), college: v.optional(v.boolean()) }),
+    ),
+  ),
   sport: v.optional(v.string()),
 });
 
@@ -170,15 +181,18 @@ async function copyTitleInputs(
   return carriedRest === undefined ? { inputs } : { inputs, carriedRest };
 }
 
-/** What a stored copy's title comes to today, in the three-step order. */
+/**
+ * What a stored copy's title comes to today, in the three-step order, with the
+ * inputs it was built from (NEO-711: the cut reason re-assesses them).
+ */
 async function copyTitleNow(
   ctx: { db: QueryCtx["db"] },
   sourceRowId: Id<"selectorOptions">,
   card: Doc<"cardChecklist">,
   cache: StoredCardReadCache,
-): Promise<ParallelCopyTitle> {
+): Promise<ParallelCopyTitle & { inputs: ListingCardInputs }> {
   const { inputs, carriedRest } = await copyTitleInputs(ctx, sourceRowId, card, cache);
-  return assessParallelCopyTitle(inputs, carriedRest);
+  return { ...assessParallelCopyTitle(inputs, carriedRest), inputs };
 }
 
 /**
@@ -190,6 +204,21 @@ async function copyTitleNow(
  */
 function truncatedFlagFor(outcome: ParallelCopyTitle): true | undefined {
   return outcome.failing && !outcome.coreFits ? true : undefined;
+}
+
+/**
+ * NEO-711 — the flag a rewritten copy is stored with (`truncatedFlagFor`) and,
+ * beside it only, why it waits (`titleCutReasonFor`). A carried title never
+ * gets a reason: it is not the generator's own and is never flagged.
+ */
+function cutFieldsFor(outcome: ParallelCopyTitle & { inputs: ListingCardInputs }): TitleCutFields {
+  const truncated = truncatedFlagFor(outcome);
+  return {
+    listingTitleTruncated: truncated,
+    listingTitleCutReason: truncated
+      ? titleCutReasonFor(outcome.inputs, outcome, outcome.title)
+      : undefined,
+  };
 }
 
 export const failingTitles = query({
@@ -301,12 +330,14 @@ async function writeTitle(
   ctx: MutationCtx,
   card: Doc<"cardChecklist">,
   title: string,
-  truncated: true | undefined,
+  cut: TitleCutFields,
   requeue: "inline" | "scheduled",
 ): Promise<void> {
   await ctx.db.patch(card._id, {
     listingTitle: title,
-    listingTitleTruncated: truncated,
+    // NEO-711 — the flag and its reason, always together.
+    listingTitleTruncated: cut.listingTitleTruncated,
+    listingTitleCutReason: cut.listingTitleCutReason,
     lastUpdated: Date.now(),
   });
   if (title === card.listingTitle) return;
@@ -410,7 +441,7 @@ export const saveTitleFixes = mutation({
         continue;
       }
       if ("own" in answer) {
-        await writeTitle(ctx, card, answer.own, undefined, "inline");
+        await writeTitle(ctx, card, answer.own, NO_TITLE_CUT, "inline");
         saved++;
         continue;
       }
@@ -422,7 +453,7 @@ export const saveTitleFixes = mutation({
         // Kept as it stands: the first-name question is answered. A title
         // over the cap stays flagged by its length.
         if (card.listingTitleTruncated) {
-          await ctx.db.patch(card._id, { listingTitleTruncated: undefined, lastUpdated: Date.now() });
+          await ctx.db.patch(card._id, { ...NO_TITLE_CUT, lastUpdated: Date.now() });
         }
         if (answer.kept.length > LISTING_TITLE_MAX) stillFailing++;
         else kept++;
@@ -434,7 +465,7 @@ export const saveTitleFixes = mutation({
       if (boxChanged) {
         const now = await copyTitleNow(ctx, source._id, card, cache);
         if (now.title === answer.kept) {
-          await writeTitle(ctx, card, now.title, undefined, "inline");
+          await writeTitle(ctx, card, now.title, NO_TITLE_CUT, "inline");
           rewritten++;
           if (now.title.length > LISTING_TITLE_MAX) stillFailing++;
           continue;
@@ -510,7 +541,7 @@ export const rewriteFailingTitlesPage = internalMutation({
       if (!storedTitleFails(card)) continue;
       const now = await copyTitleNow(ctx, resolved.source._id, card, cache);
       if (now.title === card.listingTitle) continue;
-      await writeTitle(ctx, card, now.title, truncatedFlagFor(now), "scheduled");
+      await writeTitle(ctx, card, now.title, cutFieldsFor(now), "scheduled");
       rewritten++;
     }
     if (!page.isDone) {

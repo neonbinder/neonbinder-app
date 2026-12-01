@@ -37,6 +37,14 @@ describe("liveAttentionFor", () => {
     expect(liveAttentionFor({}, "leaf", undefined, 99).rowPrintRun).toBeUndefined();
   });
 
+  it("hands a home card the row's Drop Team / Drop Number settings and a guest none (NEO-711)", () => {
+    const drops = { team: true, number: false };
+    expect(liveAttentionFor({ selectorOptionId: "leaf" }, "leaf", undefined, undefined, drops).titleDrops).toBe(drops);
+    expect(liveAttentionFor({ selectorOptionId: "other" }, "leaf", undefined, undefined, drops).titleDrops).toBeUndefined();
+    expect(liveAttentionFor({}, "leaf", undefined, undefined, drops).titleDrops).toBeUndefined();
+    expect(liveAttentionFor({ selectorOptionId: "leaf" }, "leaf", undefined, 99).titleDrops).toBeUndefined();
+  });
+
   it("carries the career gaps through", () => {
     const gaps = [{ playerId: "p", teamId: "t" }];
     expect(liveAttentionFor({ selectorOptionId: "leaf" }, "leaf", gaps, undefined).careerGaps).toBe(gaps);

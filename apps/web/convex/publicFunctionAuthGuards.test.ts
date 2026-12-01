@@ -1333,6 +1333,11 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
         }),
     ],
     [
+      // NEO-711 — the Title tile's Drop Team / Drop Number, on the leaf's metadata.
+      "titleDrops.setTitleDrop",
+      (c, as) => as().mutation(api.titleDrops.setTitleDrop, { id: c.w.base, which: "team", on: true }),
+    ],
+    [
       "tidyCameo.pickSourceAsCameo",
       (c, as) => as().mutation(api.tidyCameo.pickSourceAsCameo, { cardId: c.cardId }),
     ],
@@ -1456,6 +1461,15 @@ describe("NEO-645 — a refused Tidy Up write persists nothing", () => {
     const card = await c.t.run((ctx) => ctx.db.get(c.teamCardId));
     expect(card?.playerIds).toEqual([c.muncyOnPadres]);
     expect(card?.pendingPlayerNames).toBeUndefined();
+  });
+
+  test("the setTitleDrop row is not vacuous: an admin call writes the leaf's metadata", async () => {
+    const c = await world();
+    const before = await snapshot(c.t, c.w.base);
+    await c.t
+      .withIdentity(ADMIN)
+      .mutation(api.titleDrops.setTitleDrop, { id: c.w.base, which: "team", on: true });
+    expect(await snapshot(c.t, c.w.base)).not.toEqual(before);
   });
 
   test.each(calls)("%s refuses a non-admin and writes nothing", async (_name, call) => {

@@ -19,6 +19,7 @@ import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import { normalizePlayerName } from "./players";
+import { normalizeEntityName } from "../lib/entities/normalize-name";
 import { assessParallelCopyTitle, storedTitleFails } from "./features/carriedTitle";
 import { LISTING_TITLE_MAX } from "./features/listingLimits";
 import {
@@ -435,11 +436,27 @@ describe("failingTitles", () => {
   });
 });
 
+/** NEO-711 — give every card on the row a reason, so a writer's clear shows. */
+async function withReasons(t: T, parallel: Id<"selectorOptions">) {
+  await t.run(async (ctx) => {
+    const rows = await ctx.db
+      .query("cardChecklist")
+      .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", parallel))
+      .collect();
+    for (const row of rows) {
+      await ctx.db.patch(row._id, {
+        listingTitleCutReason: { ...{ title: "stale", cut: { team: true, number: true }, releasedBy: { team: true, number: true, both: true } }, title: row.listingTitle },
+      });
+    }
+  });
+}
+
 describe("saveTitleFixes", () => {
   test("an own title is written trimmed, unflagged, and queued for eBay", async () => {
     const t = convexTest(schema, modules);
     const { parallel, cards } = await standardParallel(t);
     const three = cards.get("3")!;
+    await withReasons(t, parallel);
 
     const out = await save(t, {
       parallelId: parallel,
@@ -450,6 +467,8 @@ describe("saveTitleFixes", () => {
     const after = (await byNumber(t, parallel)).get("3")!;
     expect(after.listingTitle).toBe("2024 Topps Chrome Anime Kanji XYZW Mike Trout #3");
     expect(after.listingTitleTruncated).toBeUndefined();
+    // NEO-711 — an operator's own title carries no reason.
+    expect(after.listingTitleCutReason).toBeUndefined();
     expect(requeued).toEqual([three._id]);
   });
 
@@ -500,6 +519,7 @@ describe("saveTitleFixes", () => {
     const three = cards.get("3")!;
     const four = cards.get("4")!;
     expect(three.listingTitleTruncated).toBe(true);
+    await withReasons(t, parallel);
 
     const out = await save(t, {
       parallelId: parallel,
@@ -513,6 +533,9 @@ describe("saveTitleFixes", () => {
     const after = await byNumber(t, parallel);
     expect(after.get("3")!.listingTitle).toBe(three.listingTitle);
     expect(after.get("3")!.listingTitleTruncated).toBeUndefined();
+    // NEO-711 — Keep is the operator's answer: the reason goes with the flag.
+    expect(after.get("3")!.listingTitleCutReason).toBeUndefined();
+    expect(after.get("4")!.listingTitleCutReason).toBeDefined();
     expect(storedTitleFails(after.get("4")!)).toBe(true);
     // Nothing's title changed, so nothing is queued.
     expect(requeued).toEqual([]);
@@ -540,6 +563,7 @@ describe("saveTitleFixes", () => {
     const t = convexTest(schema, modules);
     const { parallel, anime, cards } = await standardParallel(t);
     const one = cards.get("1")!;
+    await withReasons(t, parallel);
     const page = await failingTitles(t, parallel);
     const three = page.cards.find((c) => c.cardNumber === "3")!;
     // What the dialog shows for #3 with the box draft: the same rule.
@@ -566,6 +590,9 @@ describe("saveTitleFixes", () => {
     // #4 was not answered; the continuation retitled it with the box.
     expect(storedTitleFails(after.get("4")!)).toBe(false);
     expect(after.get("4")!.listingTitle).toContain(BOX);
+    // NEO-711 — neither rewritten title waits, so neither keeps a reason.
+    expect(after.get("3")!.listingTitleCutReason).toBeUndefined();
+    expect(after.get("4")!.listingTitleCutReason).toBeUndefined();
     // A card that fit is never touched.
     expect(after.get("1")!.listingTitle).toBe(one.listingTitle);
     expect(after.get("1")!.lastUpdated).toBe(one.lastUpdated);
@@ -586,6 +613,67 @@ describe("saveTitleFixes", () => {
     expect(out.skipped).toBe(1);
     expect(out.rewritten).toBe(0);
     await drainScheduled(t);
+  });
+});
+
+describe("NEO-711 — a college team on a parallel copy", () => {
+  // "Anime Kanji XYZW <45 Qs> #5 Michigan Wolverines" is 85: over the cap
+  // with the "#" trimmed, so the team part has to give. A college team keeps
+  // its school (as listingTitleCollege.test.ts).
+  const LONG_NAME = "Q".repeat(45);
+  const COLLEGE_SPLIT = { location: "Michigan", name: "Wolverines", college: true };
+
+  test("failingTitles hands back the college split, and the box rewrite keeps the school", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seed(t);
+    const { michigan, long } = await t.run(async (ctx) => {
+      const sport = (await ctx.db.get(ids.trout))!.sportId;
+      const ncaa = await ctx.db.insert("leagues", {
+        level: "college",
+        name: "NCAA Division I",
+        nameNormalized: normalizeEntityName("NCAA Division I"),
+        sportId: sport,
+        lastUpdated: SENTINEL,
+      });
+      const michigan = await ctx.db.insert("teams", {
+        location: "Michigan",
+        name: "Wolverines",
+        nameNormalized: normalizeEntityName("Michigan Wolverines"),
+        sportId: sport,
+        leagueId: ncaa,
+        lastUpdated: SENTINEL,
+      });
+      const long = await ctx.db.insert("players", {
+        name: LONG_NAME,
+        nameNormalized: normalizePlayerName(LONG_NAME),
+        sportId: sport,
+        lastUpdated: SENTINEL,
+      });
+      return { michigan, long };
+    });
+    await addSourceCard(t, ids.anime, {
+      cardNumber: "5",
+      cardName: LONG_NAME,
+      playerIds: [long],
+      teamNoneConfirmedAt: undefined,
+      teamOnCardIds: [michigan],
+    });
+    expect((await build(t, ids.parallel)).copied).toBe(1);
+
+    // The returns validator accepts `college` (it throws on an undeclared field).
+    const page = await failingTitles(t, ids.parallel);
+    expect(page.cards.map((c) => c.cardNumber)).toEqual(["5"]);
+    const [five] = page.cards;
+    expect(five.inputs.teamSplits).toEqual([COLLEGE_SPLIT]);
+
+    const shown = assessParallelCopyTitle({ ...five.inputs, setShortName: BOX }, five.carriedRest).title;
+    expect(shown).toBe(`${BOX} ${LONG_NAME} #5 Michigan`);
+
+    await save(t, { parallelId: ids.parallel, listingShortName: BOX, cards: [] });
+    await drainScheduled(t);
+    const copy = (await byNumber(t, ids.parallel)).get("5")!;
+    expect(copy.listingTitle).toBe(`${BOX} ${LONG_NAME} #5 Michigan`);
+    expect(storedTitleFails(copy)).toBe(false);
   });
 });
 

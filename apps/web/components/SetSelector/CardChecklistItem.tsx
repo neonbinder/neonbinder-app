@@ -6,7 +6,7 @@ import { userFacingMessage } from "../../lib/errors/user-facing-message";
 import { teamFullName } from "../../lib/teams/team-name";
 import type { Id } from "../../convex/_generated/dataModel";
 import CardAttentionBadge from "./CardAttentionBadge";
-import { deriveCardAttention, type LiveCareerGap } from "./card-attention";
+import { deriveCardAttention, type LiveCareerGap, type TitleDrops } from "./card-attention";
 import type { CardChecklistRow } from "./card-checklist-row";
 import { NO_TEAM_TEXT } from "./team-picker-labels";
 import { attributeShownText, cardTraits } from "../../convex/lib/cardAttributes";
@@ -87,6 +87,12 @@ type CardChecklistItemProps = {
    * parent leaves it off a cross-listed guest). Feeds the blue "print run" badge.
    */
   rowPrintRun?: number;
+  /**
+   * NEO-711: the leaf's "Drop Team / Drop Number when necessary" settings, for
+   * a card of that leaf only (the parent leaves them off a guest). A cut title
+   * they release raises no blue "title cut" badge.
+   */
+  rowTitleDrops?: TitleDrops;
   // NEO-25: whether this row is the one open in the detail panel.
   isSelected?: boolean;
   // NEO-25: open the card detail panel for this card. State is hoisted into
@@ -177,6 +183,7 @@ export default function CardChecklistItem({
   sourceLabelMaps,
   careerGaps,
   rowPrintRun,
+  rowTitleDrops,
   isSelected,
   onEdit,
   variationCount,
@@ -339,7 +346,7 @@ export default function CardChecklistItem({
   // run per row inside the virtualized list (three field reads), and deriving
   // it here rather than accepting it as a prop keeps the rule in exactly one
   // place for the row, the header count, the filter and the walker.
-  const attention = deriveCardAttention(card, { careerGaps, rowPrintRun });
+  const attention = deriveCardAttention(card, { careerGaps, rowPrintRun, titleDrops: rowTitleDrops });
 
   // NEO-272 — HOW A ROW NAMES ITSELF TO A SCREEN READER, in one place.
   //

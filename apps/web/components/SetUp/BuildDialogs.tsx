@@ -3,7 +3,12 @@ import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import CardPairingModal from "@/components/SetSelector/CardPairingModal";
-import { blocksParallelBuild, deriveCardAttention, leafDefaultPrintRun } from "@/components/SetSelector/card-attention";
+import {
+  blocksParallelBuild,
+  deriveCardAttention,
+  leafDefaultPrintRun,
+  titleDropsOf,
+} from "@/components/SetSelector/card-attention";
 import TidyUpWalk, { type TidyRunProgress } from "@/components/SetSelector/tidy/TidyUpWalk";
 import { useSettleLeafOnRead } from "@/components/SetSelector/tidy/parts/use-settle-team-names";
 import { faceHeaderFromChain } from "@/components/SetSelector/tidy/face-header";
@@ -265,6 +270,8 @@ export function TidyWalkHost({
       careerGapsReady={careerGaps.ready}
       // NEO-710: the row's default Print run, for the blue "print run" tile on its own cards.
       rowPrintRun={leafDefaultPrintRun(row?.features)}
+      // NEO-711: the row's Drop Team / Drop Number settings, for its own cards' cut titles.
+      titleDrops={row ? titleDropsOf(row.metadata) : undefined}
       restoreFocusRef={restoreFocusRef}
       onClose={onClose}
       onFinished={onFinished}

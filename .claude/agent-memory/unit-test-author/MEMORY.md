@@ -68,3 +68,5 @@
 - [NEO-673 chosen parallel source tests](reference_neo673_chosen_parallel_source_tests.md) — long-box title fixture, wire-level R1 chain check, mutation checks
 - [NEO-681 queue/cache adversarial](reference_neo681_set_up_queue_cache_adversarial.md) — index-order fixture trap, two fake users, mid-read purge, test.fails for known bugs
 - [NEO-701 undo link test patterns](reference_neo701_undo_link_test_patterns.md) — _handler+Proxy read counting, undo season, nightly-after-undo harness, split fixture
+- [NEO-711 trims move title fixtures](reference_neo711_trims_move_title_fixtures.md) — trims make 81-85 fixtures fit; trim budgets, log-to-file probe, Jr fold hides father/son
+- [Unmount rAF focus leak](reference_unmount_raf_focus_leaks_into_next_test.md) — restore-focus frame from cleanup runs in the next test (happy-dom rAF=setImmediate); afterEach drain

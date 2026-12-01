@@ -19,8 +19,10 @@
  *  - ANY OTHER hand edit is left exactly as typed.
  *
  * A rebuilt title carries the same `listingTitleTruncated` flag every generated
- * title does (`generatedTitleTruncatedFlag`: the core did not fit), so the set
- * name box rebuilds a card exactly as insert and Regenerate do.
+ * title does (`generatedTitleTruncatedFlag`: the core did not fit), and its
+ * NEO-711 cut reason (`titleCutFields`), so the set name box rebuilds a card
+ * exactly as insert and Regenerate do. A swapped hand edit is not the
+ * generator's title, so its writer clears the reason.
  *
  * Pure and browser-safe: no Convex imports beyond types.
  */
@@ -32,7 +34,8 @@ import {
   titleDescription,
   type ListingCardInputs,
 } from "./generateListing";
-import { generatedTitleTruncatedFlag } from "./listingInputs";
+import { titleCutFields } from "./listingInputs";
+import type { ListingTitleCutReason } from "./cardAttention";
 import { ASPECT_VALUE_MAX } from "./listingLimits";
 
 /** A title (or the box) is one line: each run of line breaks reads as one space. */
@@ -116,7 +119,13 @@ export function titleShowsLeftOut(inputs: ListingCardInputs, title: string): boo
 
 export type SetNameRetitle =
   | { kind: "leave" }
-  | { kind: "generated"; title: string; truncated: true | undefined }
+  | {
+      kind: "generated";
+      title: string;
+      truncated: true | undefined;
+      /** NEO-711 — why the rebuilt title waits (`titleCutFields`), written beside it. */
+      reason: ListingTitleCutReason | undefined;
+    }
   | { kind: "swapped"; title: string };
 
 /**
@@ -142,6 +151,15 @@ export function retitleForSetName(args: {
   };
   const before = assessListingTitle(inputsBefore);
   const after = assessListingTitle(inputsAfter);
+  const generated = (): SetNameRetitle => {
+    const cut = titleCutFields(inputsAfter, after, after.title);
+    return {
+      kind: "generated",
+      title: after.title,
+      truncated: cut.listingTitleTruncated,
+      reason: cut.listingTitleCutReason,
+    };
+  };
   const stored = storedTitle?.trim() ?? "";
   // No title yet, or the one the generator built under the old name: today's
   // build, or the one it wrote before NEO-693 (existing text is never
@@ -151,9 +169,7 @@ export function retitleForSetName(args: {
     stored === before.title ||
     stored === assessListingTitle(preNeo693Inputs(inputsBefore)).title
   ) {
-    return stored === after.title
-      ? { kind: "leave" }
-      : { kind: "generated", title: after.title, truncated: generatedTitleTruncatedFlag(after) };
+    return stored === after.title ? { kind: "leave" } : generated();
   }
   // A hand edit: only one that shows the line is touched.
   if (!titleShowsLeftOut(inputsBefore, stored)) return { kind: "leave" };
@@ -161,8 +177,6 @@ export function retitleForSetName(args: {
   const swapped =
     (args.oldShortName ? swapSetNameInTitle(stored, args.oldShortName, newName) : undefined) ??
     swapSetNameInTitle(stored, titleDescription(inputsBefore), newName);
-  if (swapped === undefined) {
-    return { kind: "generated", title: after.title, truncated: generatedTitleTruncatedFlag(after) };
-  }
+  if (swapped === undefined) return generated();
   return swapped === stored ? { kind: "leave" } : { kind: "swapped", title: swapped };
 }

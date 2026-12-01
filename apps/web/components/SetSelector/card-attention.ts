@@ -6,6 +6,7 @@ import {
   type LiveAttention,
   type LiveCareerGap,
   type TidyAttentionKind,
+  type TitleDrops,
 } from "../../convex/features/cardAttention";
 import { bornCardPrintRun } from "../../convex/features/deriveCardFeatures";
 
@@ -79,16 +80,23 @@ export function leafDefaultPrintRun(
  * the leaf's default Print run for a HOME card only. A guest (cross-listed in
  * from another set) has a `selectorOptionId` that is not this leaf, so the row
  * says nothing about it and it raises no `printRun` item.
+ *
+ * NEO-711 — the leaf's "Drop Team / Drop Number when necessary" settings
+ * (`titleDropsOf(leaf.metadata)`) go the same way: a home card only, so a
+ * guest's cut title is never released by the checklist it is visiting.
  */
 export function liveAttentionFor(
   card: { selectorOptionId?: string },
   leafId: string,
   careerGaps: readonly LiveCareerGap[] | undefined,
   leafPrintRun: number | undefined,
+  leafTitleDrops?: TitleDrops,
 ): LiveAttention {
+  const home = card.selectorOptionId === leafId;
   return {
     careerGaps,
-    rowPrintRun: card.selectorOptionId === leafId ? leafPrintRun : undefined,
+    rowPrintRun: home ? leafPrintRun : undefined,
+    titleDrops: home ? leafTitleDrops : undefined,
   };
 }
 

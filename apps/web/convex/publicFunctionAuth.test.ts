@@ -4405,6 +4405,11 @@ describe("NEO-645: the Tidy Up surface is admin-gated", () => {
       (t, s) => t.action(api.selectorOptions.tidyLeafFacts, { selectorOptionId: s.leafId }),
     ],
     ["tidyCards.cardContext", (t, s) => t.query(api.tidyCards.cardContext, { cardId: s.cardId })],
+    // NEO-711: a checklist row's "Drop Team / Drop Number when necessary".
+    [
+      "titleDrops.setTitleDrop",
+      (t, s) => t.mutation(api.titleDrops.setTitleDrop, { id: s.leafId, which: "team", on: true }),
+    ],
     // NEO-694: Tidy Up's lookup queue.
     [
       "tidyLookups.enqueue",

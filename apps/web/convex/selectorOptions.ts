@@ -53,8 +53,12 @@ import {
   generatedTitleTruncatedFlag,
   listingInputsForCard,
   mergeCardFeatures,
+  NO_TITLE_CUT,
+  titleCutFields,
+  titleCutReasonFor,
   type TitleContext,
 } from "./features/listingInputs";
+import type { ListingTitleCutReason } from "./features/cardAttention";
 import {
   buildCareerContext,
   buildTitleContext,
@@ -394,7 +398,8 @@ import { cardSubjectName, placeholderCardName } from "../lib/cards/unnamed-card"
 // NEO-236: the team name split. `teamFullName` composes location + nickname
 // for every name that leaves this file; `teamRowFields`/`findTeamByFullName`
 // are the ONE place a team row's identity fields are derived and looked up.
-import { teamFullName, teamSplitOf } from "../lib/teams/team-name";
+import { teamFullName } from "../lib/teams/team-name";
+import { newLeagueCollegeCache, titleSplitOfTeam } from "./lib/teamTitleSplit";
 import {
   findCollidingTeams,
   resolveCardTeamName,
@@ -469,6 +474,7 @@ import {
   selectorOptionLevelValidator,
   sourceDisagreementValidator,
   sourceNumbersValidator,
+  listingTitleCutReasonValidator,
   tidyTeamFillReasonValidator,
 } from "./schema";
 import {
@@ -3146,6 +3152,10 @@ export const getCardChecklist = query({
       // `features/cardAttention.ts`, and unlike `titleOverLimit` this one
       // cannot be measured off the title string.
       listingTitleTruncated: v.optional(v.boolean()),
+      // NEO-711 — why the generated title waits (see schema.ts). Listed
+      // because this validator is STRICT: a row carrying it would otherwise
+      // fail the whole checklist with `Object contains extra field`.
+      listingTitleCutReason: v.optional(listingTitleCutReasonValidator),
       imageUrls: v.optional(v.object({
         front: v.optional(v.string()),
         back: v.optional(v.string()),
@@ -6659,6 +6669,8 @@ async function resolveTeamOnCardIdsForWrite(
   const teamRows = await Promise.all(ids.map((teamId) => ctx.db.get(teamId)));
   const names: string[] = [];
   const splits: ListingTeamSplit[] = [];
+  // NEO-711 — each distinct league read once, for `college`.
+  const leagueCollege = newLeagueCollegeCache();
   for (let i = 0; i < ids.length; i++) {
     const team = teamRows[i];
     if (!team) {
@@ -6694,8 +6706,8 @@ async function resolveTeamOnCardIdsForWrite(
     // city.
     names.push(teamFullName(team));
     // NEO-606 — and its Location / Name, for the title to give up the
-    // location before the team.
-    const split = teamSplitOf(team);
+    // location before the team (NEO-711: a college team its mascot).
+    const split = await titleSplitOfTeam(ctx, team, leagueCollege);
     if (split) splits.push(split);
   }
   return { ids, names, splits };
@@ -7191,6 +7203,8 @@ export const addCustomCard = mutation({
     });
     if (subjectName) listingInputs.subjectName = subjectName;
     const listingTitle = assessListingTitle(listingInputs);
+    // NEO-711 — why the generated title waits, written beside its flag.
+    const cutReason = titleCutReasonFor(listingInputs, listingTitle, listingTitle.title);
 
     // NEO-358 — the card's sport, stamped once at insert for the collector's
     // search. Already walked when the card carries players; the SKU below
@@ -7258,6 +7272,8 @@ export const addCustomCard = mutation({
       // field is absent, not `false`, on the overwhelming majority of rows
       // that fit fine (mean real title length is 34 characters).
       ...(generatedTitleTruncatedFlag(listingTitle) ? { listingTitleTruncated: true } : {}),
+      // NEO-711 — why it waits, beside the flag; absent otherwise.
+      ...(cutReason ? { listingTitleCutReason: cutReason } : {}),
       sportId: insertSportId,
       sortOrder: 0,
       lastUpdated: Date.now(),
@@ -7339,6 +7355,7 @@ async function regeneratedTextWithoutTeams(
 ): Promise<{
   listingTitle?: string;
   listingTitleTruncated?: true | undefined;
+  listingTitleCutReason?: ListingTitleCutReason | undefined;
   listingDescription?: string;
 }> {
   const hadTeam =
@@ -7354,6 +7371,7 @@ async function regeneratedTextWithoutTeams(
   const out: {
     listingTitle?: string;
     listingTitleTruncated?: true | undefined;
+    listingTitleCutReason?: ListingTitleCutReason | undefined;
     listingDescription?: string;
   } = {};
   if (sent.title === undefined || sent.title === stored.listingTitle) {
@@ -7364,8 +7382,11 @@ async function regeneratedTextWithoutTeams(
       const after = await titleForStoredCard(ctx, next, cache);
       out.listingTitle = after.title;
       // As the commit writes it: flagged only when the core was cut;
-      // `undefined` in a patch clears a flag the old title carried.
-      out.listingTitleTruncated = generatedTitleTruncatedFlag(after);
+      // `undefined` in a patch clears a flag the old title carried. NEO-711:
+      // its reason beside it, in the same patch.
+      const cut = titleCutFields(after.inputs, after, after.title);
+      out.listingTitleTruncated = cut.listingTitleTruncated;
+      out.listingTitleCutReason = cut.listingTitleCutReason;
     }
   }
   if (sent.description === undefined || sent.description === stored.listingDescription) {
@@ -7705,14 +7726,16 @@ export const updateCard = mutation({
         // Tidy Up cut still out keeps the card in Tidy Up. Only a title
         // somebody typed clears it.
         const generated = await titleForStoredCard(ctx, storedCard);
-        filtered.listingTitleTruncated =
-          trimmedTitle === generated.title ? generatedTitleTruncatedFlag(generated) : undefined;
+        // NEO-711 — the flag and its reason together: a typed title clears both.
+        const cut = titleCutFields(generated.inputs, generated, trimmedTitle);
+        filtered.listingTitleTruncated = cut.listingTitleTruncated;
+        filtered.listingTitleCutReason = cut.listingTitleCutReason;
         titleChanged = true;
       }
     }
     // NEO-609 — the walker's save is the operator's answer: the flag clears
     // even when the title is Regenerated and still carries a cut, or unchanged.
-    if (titleReviewed) filtered.listingTitleTruncated = undefined;
+    if (titleReviewed) Object.assign(filtered, NO_TITLE_CUT);
 
     // NEO-535 — the description is what a collector's card search reads
     // (`search_listing_description`), so, like the title, it is never stored
@@ -7922,6 +7945,7 @@ export const updateCard = mutation({
       const {
         listingTitle: _title,
         listingTitleTruncated: _truncated,
+        listingTitleCutReason: _reason,
         listingDescription: _description,
         ...facts
       } = filtered as Partial<Doc<"cardChecklist">>;
@@ -7947,6 +7971,11 @@ export const updateCard = mutation({
             "listingTitleTruncated" in rebuilt
               ? rebuilt.listingTitleTruncated
               : stored.listingTitleTruncated;
+          // NEO-711 — the reason follows the flag, the same way.
+          filtered.listingTitleCutReason =
+            "listingTitleCutReason" in rebuilt
+              ? rebuilt.listingTitleCutReason
+              : stored.listingTitleCutReason;
         }
         if (moved) walkRetitled = true;
       }
@@ -8163,7 +8192,12 @@ export const previewListingTitle = query({
       teamNames: v.array(v.string()),
       // NEO-606 — the teams' Location / Name splits (see `ListingCardInputs`),
       // so the client re-assesses with the same cuts the server makes.
-      teamSplits: v.optional(v.array(v.object({ location: v.string(), name: v.string() }))),
+      // NEO-711 — `college` keeps the school and gives up the mascot.
+      teamSplits: v.optional(
+        v.array(
+          v.object({ location: v.string(), name: v.string(), college: v.optional(v.boolean()) }),
+        ),
+      ),
       sport: v.optional(v.string()),
     }),
   }),
@@ -23194,12 +23228,14 @@ export const commitCardChecklistChunk = internalMutation({
     const leafTeamNames: string[] = [];
     // NEO-606 — the same rows' Location / Name splits, from the same reads.
     const leafTeamSplits: ListingTeamSplit[] = [];
+    // NEO-711 — a team's league read once per chunk, for `college`.
+    const chunkLeagueCollege = newLeagueCollegeCache();
     if (leafTeamIds) {
       for (const teamId of leafTeamIds) {
         const team = await ctx.db.get(teamId);
         if (team) {
           leafTeamNames.push(teamFullName(team));
-          const split = teamSplitOf(team);
+          const split = await titleSplitOfTeam(ctx, team, chunkLeagueCollege);
           if (split) leafTeamSplits.push(split);
         }
       }
@@ -23216,7 +23252,8 @@ export const commitCardChecklistChunk = internalMutation({
       for (const id of new Set(ids ?? [])) {
         if (!cardTeamSplitCache.has(id as string)) {
           const team = await ctx.db.get(id);
-          cardTeamSplitCache.set(id as string, (team && teamSplitOf(team)) ?? null);
+          const split = team ? await titleSplitOfTeam(ctx, team, chunkLeagueCollege) : undefined;
+          cardTeamSplitCache.set(id as string, split ?? null);
         }
         const split = cardTeamSplitCache.get(id as string);
         if (split) out.push(split);
@@ -23812,9 +23849,13 @@ export const commitCardChecklistChunk = internalMutation({
             if (rows.length === filled.teamIds.length && rows.length > 0) {
               insertTeamOnCardIds = filled.teamIds;
               insertTeamNames = rows.map((row) => teamFullName(row));
-              insertTeamSplits = rows
-                .map((row) => teamSplitOf(row))
-                .filter((split): split is ListingTeamSplit => split !== undefined && split !== null);
+              // NEO-711 — with `college` off each row's league.
+              const filledSplits: ListingTeamSplit[] = [];
+              for (const row of rows) {
+                const split = await titleSplitOfTeam(ctx, row, chunkLeagueCollege);
+                if (split) filledSplits.push(split);
+              }
+              insertTeamSplits = filledSplits;
             }
           }
         }

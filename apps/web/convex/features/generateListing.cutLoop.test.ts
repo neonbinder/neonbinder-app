@@ -1,7 +1,7 @@
 /**
  * NEO-535 — the title cut loop, golden. Every worked example in the approved
- * spec, one test per cut row, the 81-character "#" rule (first step and mid
- * loop), the refill, the first-name rule, the box (cases a and b) and the
+ * spec, one test per cut step, the small trims (NEO-711; they replace the
+ * 81-character "#" rule), the refill, the first-name rule, the box (cases a and b) and the
  * STOP. Strings are exact: a change here is a change to what goes on eBay.
  */
 import { describe, expect, test } from "vitest";
@@ -96,7 +96,7 @@ describe("NEO-535 worked examples", () => {
     expect(a.fits).toBe(true);
     expect(a.firstNameLost).toBe(false);
     expect(a.dropped).toEqual(["#91A-AA1"]);
-    // NEO-609: the card number is a Tidy Up cut (row 13).
+    // NEO-609: the card number is a Tidy Up cut (step 16 since NEO-711's step 13).
     expect(a.tidyUp).toBe(true);
     expect(a.coreFits).toBe(false);
   });
@@ -131,25 +131,28 @@ describe("NEO-535 worked examples", () => {
     expect(a.dropped).toEqual(["#91A-AR1"]);
   });
 
-  test("3. the sport and the second Rookie go; the '#' rule waits for the Tidy Up line (NEO-609)", () => {
-    // Cutting the sport leaves 81, but the "#"-alone rule is only checked from
-    // the Tidy Up line on, so the quiet second Rookie goes next and the "#"
-    // stays. (Rookie does not fit back: 73 + 7 is 81.)
+  test("3. the sport goes, then the '#' alone (trim 1) and the second Rookie stays", () => {
+    // NEO-711: cutting the sport (step 9) leaves 81, and the "#" is the first
+    // small trim, tried before every step, so it goes and "Rookie" stays. It
+    // was "... Colton Cowser #USC150 RC Baltimore Orioles" (74), the second
+    // Rookie cut under the old "'#' waits for the Tidy Up line" rule.
     const a = golden(
       { ...chromeUpdateSeries, playerNames: ["Colton Cowser"] },
-      "2024 Topps Chrome Update Series Colton Cowser #USC150 RC Baltimore Orioles",
-      74,
+      "2024 Topps Chrome Update Series Colton Cowser USC150 RC Baltimore Orioles Rookie",
+      80,
     );
     expect(a.dropped).toEqual([]);
     expect(a.tidyUp).toBe(false);
   });
 
-  test("3. the same card with no sport: the second Rookie is the quiet cut", () => {
+  test("3. the same card with no sport: 81 in full, so the '#' alone goes (trim 1)", () => {
     const { sport: _sport, ...noSport } = chromeUpdateSeries;
+    // NEO-711: trim 1 is tried before step 1. It was the second Rookie cut
+    // (old row 9), "... #USC150 RC Baltimore Orioles" (74).
     golden(
       { ...noSport, playerNames: ["Colton Cowser"] },
-      "2024 Topps Chrome Update Series Colton Cowser #USC150 RC Baltimore Orioles",
-      74,
+      "2024 Topps Chrome Update Series Colton Cowser USC150 RC Baltimore Orioles Rookie",
+      80,
     );
   });
 
@@ -187,13 +190,17 @@ describe("NEO-535 worked examples", () => {
     );
   });
 
-  test("7. Padparadscha /1: the number is cut, then refilled once his first name frees room", () => {
+  test("7. Padparadscha /1: the team and the number go, then the trims keep his first name", () => {
+    // NEO-711: "Jr." goes at step 13 (it was trim 5 until 2026-12-01), the
+    // team (step 15) and the number (step 16) go, and his first name (step
+    // 21) is never reached. It was "... Padparadscha Guerrero Jr. #85 /1 RC"
+    // with "Vladimir" left out.
     const a = golden(
       { ...vladUpdate, parallelName: "Sapphire Edition Padparadscha", printRun: 1 },
-      "2019 Topps Chrome Update Sapphire Edition Padparadscha Guerrero Jr. #85 /1 RC",
-      77,
+      "2019 Topps Chrome Update Sapphire Edition Padparadscha Vladimir Guerrero /1 RC",
+      78,
     );
-    expect(a.dropped).toEqual(["Toronto Blue Jays", "Vladimir"]);
+    expect(a.dropped).toEqual(["Toronto Blue Jays", "#85"]);
   });
 
   test("8. Jackson Holliday Update Series: the sport and second Rookie go", () => {
@@ -205,7 +212,7 @@ describe("NEO-535 worked examples", () => {
   });
 
   test("9. Rookie Relics: RC→ swap happens before the team, and the refill puts 'Rookie' back", () => {
-    // Recomputed with row 8 ahead of the teams (spec note): the swap is made
+    // Recomputed with the swap (step 11) ahead of the teams: the swap is made
     // (94 → 90) and the team still has to go (→ 72); the refill then restores
     // "Rookie" (→ 76). Same string the planner computed.
     const a = golden(
@@ -253,30 +260,40 @@ describe("NEO-535 worked examples", () => {
   });
 
   // NEO-693 (Jason, 2026-11-29): a variation reads "Variation: <name>" and is
-  // cut down by rows 1.5, 11.5 and 17.5, so 11 and 12 read differently.
-  test("11. Heritage Action Image Variation: the number and SSP go, the variation stays as VAR: (NEO-189 copy)", () => {
-    golden(
+  // cut down by steps 3, 17 and 23 (16 and 22 before NEO-711's step 13), so
+  // 11 and 12 read differently.
+  test("11. Heritage Action Image Variation: the team goes, then 'VAR: <name>' -> 'Variation' (step 17), and the number comes back", () => {
+    // NEO-711: "VAR: X" -> "Variation" moved from just above the team to
+    // after the number (step 17). The team (15) and the number (16) go, step
+    // 17 alone fits, and the refill puts the number and the second Rookie
+    // back. It was "... Elly De La Cruz VAR: Action Image Variation RC" (78),
+    // the number and SSP cut.
+    const a = golden(
       {
         ...ellyHeritage,
         parallelName: "Action Image Variation",
         cardVariation: "Action Image Variation",
       },
-      "2024 Topps Heritage High Number Elly De La Cruz VAR: Action Image Variation RC",
-      78,
+      "2024 Topps Heritage High Number Elly De La Cruz #713 Variation RC SSP Rookie",
+      76,
     );
+    expect(a.dropped).toEqual(["Cincinnati Reds", "Action Image Variation"]);
   });
 
-  test("12. a longer variation: it gives way to VAR (row 17.5) before a first name, RC or the number go", () => {
+  test("12. a longer variation: the same steps, so the same title", () => {
+    // NEO-711: as 11 — team (15), number (16), then "Variation" (17) fits,
+    // and the refill brings the number and Rookie back. It was "... #713 VAR
+    // RC SSP Cincinnati Reds" (79), the name cut to VAR (old row 17.5).
     const a = golden(
       {
         ...ellyHeritage,
         parallelName: "Action Image Variation Batting Helmet",
         cardVariation: "Action Image Variation Batting Helmet",
       },
-      "2024 Topps Heritage High Number Elly De La Cruz #713 VAR RC SSP Cincinnati Reds",
-      79,
+      "2024 Topps Heritage High Number Elly De La Cruz #713 Variation RC SSP Rookie",
+      76,
     );
-    expect(a.dropped).toEqual(["Action Image Variation Batting Helmet"]);
+    expect(a.dropped).toEqual(["Cincinnati Reds", "Action Image Variation Batting Helmet"]);
   });
 
   test("13. 1996 Score Dugout Collection: fits whole, Insert label and sport included", () => {
@@ -342,21 +359,25 @@ function atFullLength(
 const ichiro = { year: "2001", cardNumber: "7", playerNames: ["Ichiro"] };
 
 /**
- * NEO-609 (Jason, 2026-11-18) — the twenty cut rows, one focused test each.
- * Each card carries the token of the row under test AND of the row after it
- * (or, where two rows cannot share a card, a token further down), and its full
- * title is over the cap by exactly the room the row under test frees. So the
- * row fires, the one after stays, and nothing earlier is needed. The Tidy Up
- * line sits between rows 11 and 12.
+ * NEO-609 (Jason, 2026-11-18) — the cut rows, one focused test each, renumbered
+ * to NEO-711's whole steps 1-26 (`generateListing.steps.test.ts` has one test
+ * per step with the full titles). Each card carries the token of the step
+ * under test AND of a later step, and its full title is over the cap by
+ * exactly the room the step under test frees. So the step fires, the later
+ * one stays, and nothing earlier is needed. The Tidy Up line sits between
+ * steps 13 (the generational suffixes) and 14 (the cameos). NEO-711 (Jason,
+ * 2026-12-01) put the suffixes at 13 and moved the cameo and every later step
+ * down one; the test names below use the new numbers. Where NEO-711's new order or its trims moved a case, the
+ * test says so.
  */
-describe("NEO-609 cut rows 1-20, one each", () => {
+describe("NEO-609 cut rows, as NEO-711 steps", () => {
   const NY = { location: "New York", name: "Yankees" };
   const room = (...words: string[]) => words.reduce((sum, w) => sum + w.length + 1, 0);
   const cut = (inputs: Parameters<typeof atFullLength>[0], tokens: number) =>
     assessListingTitle(atFullLength(inputs, 80 + tokens));
   const noNumber = { ...ichiro, cardNumber: "" };
 
-  test("row 1: Base goes first, before a repeated AUTO", () => {
+  test("step 2: Base goes, before a repeated AUTO", () => {
     const a = cut(
       {
         ...ichiro,
@@ -374,7 +395,7 @@ describe("NEO-609 cut rows 1-20, one each", () => {
     expect(a.tidyUp).toBe(false);
   });
 
-  test("row 1: a type named Base goes first too, before the next level's type name", () => {
+  test("step 2: a type named Base goes too, before the next level's type name", () => {
     const a = cut(
       {
         ...ichiro,
@@ -387,7 +408,7 @@ describe("NEO-609 cut rows 1-20, one each", () => {
     expect(a.title).toMatch(/ Gold Ichiro #7$/);
   });
 
-  test("row 2: AUTO goes when the title says Autographs, before a repeated RC", () => {
+  test("step 4: AUTO goes when the title says Autographs, before a repeated RC", () => {
     const a = cut(
       { ...ichiro, setTail: "Autographs Rookies", autographed: "On Card", isRookie: true },
       room("AUTO"),
@@ -397,7 +418,7 @@ describe("NEO-609 cut rows 1-20, one each", () => {
     expect(a.tidyUp).toBe(false);
   });
 
-  test("row 3: RC goes when the title says Rookies, before a repeated RELIC", () => {
+  test("step 5: RC goes when the title says Rookies, before a repeated RELIC", () => {
     const a = cut(
       { ...ichiro, setTail: "Rookies Relic", isRookie: true, isRelic: true },
       room("RC"),
@@ -407,7 +428,7 @@ describe("NEO-609 cut rows 1-20, one each", () => {
     expect(a.tidyUp).toBe(false);
   });
 
-  test("row 4: RELIC goes when the title says Relic, before the top level's type name", () => {
+  test("step 6: RELIC goes when the title says Relic, before the top level's type name", () => {
     const a = cut(
       {
         ...ichiro,
@@ -422,7 +443,7 @@ describe("NEO-609 cut rows 1-20, one each", () => {
     expect(a.tidyUp).toBe(false);
   });
 
-  test("row 5: the top level's type name goes, the next level's stays", () => {
+  test("step 7: the top level's type name goes, the next level's stays", () => {
     const a = cut(
       {
         ...ichiro,
@@ -437,7 +458,7 @@ describe("NEO-609 cut rows 1-20, one each", () => {
     expect(a.dropped).toEqual([]);
   });
 
-  test("row 6: the next type names go, top level first, before a cameo", () => {
+  test("step 8: the next type names go, top level first, before a cameo", () => {
     const levels = [
       { name: "Gold Rush", typeName: "Inserts" },
       { name: "Silver", typeName: "Parallels" },
@@ -449,28 +470,36 @@ describe("NEO-609 cut rows 1-20, one each", () => {
       { ...ichiro, titleLevels: levels, cameoNames: ["Ken Griffey Jr."] },
       room("Insert", "Parallel", "Proof"),
     );
+    // NEO-711 (2026-12-01): "Jr" is step 13 now, not a trim, so the trims
+    // ("#", the period, " & ") free only 4 of the last 6 and "Proof" goes at
+    // step 8, before step 13 is reached. (With "Jr" a trim this read "...
+    // Proof Ichiro Ken Griffey 7".)
     expect(all.title).toMatch(/Gold Rush Silver Wave Ichiro & Ken Griffey Jr\. #7$/);
     expect(all.dropped).toEqual([]);
   });
 
-  test("row 7: cameos go last first, before the sport; a loss, but not Tidy Up", () => {
+  // NEO-711 — the cameos are step 14 now (were 13).
+  test("step 14: the sport goes before the cameos now, and the trims then keep both", () => {
     const a = cut(
       { ...ichiro, cameoNames: ["Ken Griffey Jr.", "Zed Smith"], sport: "Baseball" },
       3 + "Zed Smith".length,
     );
-    expect(a.title).toMatch(/Ichiro & Ken Griffey Jr\. #7 Baseball$/);
-    expect(a.dropped).toEqual(["Zed Smith"]);
+    // NEO-711: cameos moved below the sport (14 vs 9). The sport goes, then
+    // trims 1-3 ("#", periods, " & " -> ", ") fit. It was "... Ichiro & Ken
+    // Griffey Jr. #7 Baseball" with "Zed Smith" left out.
+    expect(a.title).toMatch(/Ichiro, Ken Griffey Jr, Zed Smith 7$/);
+    expect(a.dropped).toEqual([]);
     expect(a.tidyUp).toBe(false);
     expect(a.coreFits).toBe(true);
   });
 
-  test("row 8: the sport goes, the second Rookie stays", () => {
+  test("step 9: the sport goes, the second Rookie stays", () => {
     const a = cut({ ...ichiro, isRookie: true, sport: "Baseball" }, room("Baseball"));
     expect(a.title).toMatch(/Ichiro #7 RC Rookie$/);
     expect(a.dropped).toEqual([]);
   });
 
-  test("row 9: the second Rookie goes, before a team gives up its city", () => {
+  test("step 10: the second Rookie goes, before a team gives up its city", () => {
     const a = cut(
       { ...ichiro, isRookie: true, teamNames: ["New York Yankees"], teamSplits: [NY] },
       room("Rookie"),
@@ -479,7 +508,7 @@ describe("NEO-609 cut rows 1-20, one each", () => {
     expect(a.dropped).toEqual([]);
   });
 
-  test("row 10: Rookie becomes RC in a level's name, before a team gives up its city", () => {
+  test("step 11: Rookie becomes RC in a level's name, before a team gives up its city", () => {
     const a = cut(
       {
         ...ichiro,
@@ -495,7 +524,7 @@ describe("NEO-609 cut rows 1-20, one each", () => {
     expect(a.dropped).toEqual([]);
   });
 
-  test("row 11: a team gives up its city, last team first, and that alone is not Tidy Up", () => {
+  test("step 12: a team gives up its city, last team first, and that alone is not Tidy Up", () => {
     const a = cut(
       {
         ...ichiro,
@@ -510,7 +539,7 @@ describe("NEO-609 cut rows 1-20, one each", () => {
     expect(a.coreFits).toBe(true);
   });
 
-  test("row 12: a whole team goes once its city is out, and that is Tidy Up", () => {
+  test("step 15: a whole team goes once its city is out, and that is Tidy Up", () => {
     const a = cut(
       { ...ichiro, teamNames: ["New York Yankees"], teamSplits: [NY] },
       room("New", "York", "Yankees"),
@@ -521,7 +550,7 @@ describe("NEO-609 cut rows 1-20, one each", () => {
     expect(a.coreFits).toBe(false);
   });
 
-  test("row 12: teams go last first, nicknames included, before the card number", () => {
+  test("step 15: teams go last first, nicknames included, before the card number", () => {
     const a = cut(
       { ...ichiro, teamNames: ["Seattle Mariners", "Orix BlueWave"] },
       room("Orix", "BlueWave"),
@@ -531,14 +560,14 @@ describe("NEO-609 cut rows 1-20, one each", () => {
     expect(a.tidyUp).toBe(true);
   });
 
-  test("row 13: the card number goes before a first name, and is Tidy Up", () => {
+  test("step 16: the card number goes before a first name, and is Tidy Up", () => {
     const a = cut({ ...ichiro, playerNames: ["Ichiro Suzuki"], cardNumber: "123" }, room("#123"));
     expect(a.title).toMatch(/ Ichiro Suzuki$/);
     expect(a.dropped).toEqual(["#123"]);
     expect(a.tidyUp).toBe(true);
   });
 
-  test("row 14: RELIC goes when the title says Memorabilia, before SP", () => {
+  test("step 18: RELIC goes when the title says Memorabilia, before SP", () => {
     const a = cut(
       { ...noNumber, setTail: "Memorabilia", isRelic: true, shortPrint: "SP" },
       room("RELIC"),
@@ -548,7 +577,7 @@ describe("NEO-609 cut rows 1-20, one each", () => {
     expect(a.tidyUp).toBe(true);
   });
 
-  test("row 15: AUTO goes when the title says Signatures, before SP", () => {
+  test("step 19: AUTO goes when the title says Signatures, before SP", () => {
     const a = cut(
       { ...noNumber, setTail: "Signatures", autographed: "On Card", shortPrint: "SSP" },
       room("AUTO"),
@@ -558,35 +587,44 @@ describe("NEO-609 cut rows 1-20, one each", () => {
     expect(a.tidyUp).toBe(true);
   });
 
-  test("row 16: SP goes before RELIC", () => {
+  test("step 22: RELIC now goes before SP (step 24)", () => {
     const a = cut({ ...noNumber, shortPrint: "SSP", isRelic: true }, room("SSP"));
-    expect(a.title).toMatch(/Ichiro RELIC$/);
-    expect(a.dropped).toEqual(["SSP"]);
-  });
-
-  test("row 17: RELIC goes before a first name", () => {
-    const a = cut({ ...noNumber, playerNames: ["Ichiro Suzuki"], isRelic: true }, room("RELIC"));
-    expect(a.title).toMatch(/ Ichiro Suzuki$/);
+    // NEO-711: SP/SSP moved from before RELIC to after it. It was
+    // "... Ichiro RELIC" with "SSP" left out.
+    expect(a.title).toMatch(/Ichiro SSP$/);
     expect(a.dropped).toEqual(["RELIC"]);
   });
 
-  test("row 18: first names go last player first, one per step, before RC", () => {
+  test("step 21: a first name now goes before RELIC (step 22)", () => {
+    const a = cut({ ...noNumber, playerNames: ["Ichiro Suzuki"], isRelic: true }, room("RELIC"));
+    // NEO-711: first names (21) come before RELIC (22). It was "... Ichiro
+    // Suzuki" with "RELIC" left out.
+    expect(a.title).toMatch(/ Suzuki RELIC$/);
+    expect(a.dropped).toEqual(["Ichiro"]);
+  });
+
+  test("step 21: first names go last player first, one per step, before RC", () => {
     const a = cut(
       { ...noNumber, playerNames: ["Ichiro Suzuki", "Ken Griffey Jr."], printRun: 10 },
       room("Ken"),
     );
-    expect(a.title).toMatch(/ Ichiro Suzuki & Griffey Jr\. \/10$/);
-    expect(a.firstNameLost).toBe(true);
-    expect(a.dropped).toEqual(["Ken"]);
+    // NEO-711: 4 over is what step 13 frees here (" Jr."; the trims, the
+    // period and " & ", free 3), so no first name goes. It was "... Ichiro
+    // Suzuki & Griffey Jr. /10" with "Ken" left out, and then (with "Jr" a
+    // trim) "... Ichiro Suzuki Ken Griffey /10".
+    expect(a.title).toMatch(/ Ichiro Suzuki & Ken Griffey \/10$/);
+    expect(a.firstNameLost).toBe(false);
+    expect(a.dropped).toEqual([]);
     const both = cut(
       { ...noNumber, playerNames: ["Ichiro Suzuki", "Ken Griffey Jr."], printRun: 10 },
-      room("Ken", "Ichiro"),
+      // NEO-711: plus the room of " Jr.", which step 13 frees first.
+      room("Ken", "Ichiro", "Jr."),
     );
-    expect(both.title).toMatch(/ Suzuki & Griffey Jr\. \/10$/);
+    expect(both.title).toMatch(/ Suzuki & Griffey \/10$/);
     expect(both.dropped).toEqual(["Ken", "Ichiro"]);
   });
 
-  test("row 19: RC goes (after its second Rookie) before AUTO", () => {
+  test("step 25: RC goes (after its second Rookie) before AUTO", () => {
     const a = cut(
       { ...noNumber, isRookie: true, autographed: "On Card" },
       room("Rookie", "RC"),
@@ -595,7 +633,7 @@ describe("NEO-609 cut rows 1-20, one each", () => {
     expect(a.dropped).toEqual(["RC"]);
   });
 
-  test("row 20: AUTO is the last cut; /N is never cut", () => {
+  test("step 26: AUTO is the last cut; /N is never cut", () => {
     const a = cut({ ...noNumber, autographed: "On Card", printRun: 99 }, room("AUTO"));
     expect(a.title).toMatch(/ Ichiro \/99$/);
     expect(a.dropped).toEqual(["AUTO"]);
@@ -610,7 +648,10 @@ describe("NEO-609 cut rows 1-20, one each", () => {
       titleLevels: [{ name: "Animated Autographs Pre-Production Proofs Lazer Red", typeName: "Proof" }],
       cardNumber: "NNO",
       playerNames: ["Cole Carlon"],
-      printRun: 1,
+      // NEO-711: with /1 the title reaches 81 after RC (step 25), and trim 5
+      // ("Autographs" -> "Autograph") tried before step 26 then fits it. /10
+      // keeps it over, which is what this case is about.
+      printRun: 10,
       cardVariation: "Wearing an extraordinarily long throwback uniform",
       isRookie: true,
       autographed: "On Card",
@@ -625,8 +666,8 @@ describe("NEO-609 cut rows 1-20, one each", () => {
       "2026 Leaf Vivid",
       "Animated Autographs Pre-Production Proofs Lazer Red",
       "Carlon",
-      "/1",
-      // NEO-693: the name goes (row 17.5), the word VAR never does.
+      "/10",
+      // NEO-693: the name goes (step 23), the word VAR never does.
       "VAR",
     ]) {
       expect(a.title).toContain(kept);
@@ -641,14 +682,14 @@ describe("NEO-609 the Tidy Up line", () => {
   const fit = (inputs: Parameters<typeof atFullLength>[0], over: number) =>
     assessListingTitle(atFullLength(inputs, 80 + over));
 
-  test("cutting only a team's city (row 11) is not Tidy Up", () => {
+  test("cutting only a team's city (step 12) is not Tidy Up", () => {
     const a = fit({ ...ichiro, teamNames: ["New York Yankees"], teamSplits: [NY] }, 9);
     expect(a.title).toMatch(/#7 Yankees$/);
     expect(a.tidyUp).toBe(false);
     expect(a.coreFits).toBe(true);
   });
 
-  test("one more character over: the city cut lands on 81 and the '#' alone goes, not the team", () => {
+  test("one more character over: the city cut lands on 81 and the '#' alone (trim 1) goes, not the team", () => {
     const a = fit({ ...ichiro, teamNames: ["New York Yankees"], teamSplits: [NY] }, 10);
     expect(a.title).toMatch(/Ichiro 7 Yankees$/);
     expect(a.title.length).toBe(80);
@@ -656,14 +697,14 @@ describe("NEO-609 the Tidy Up line", () => {
     expect(a.tidyUp).toBe(false);
   });
 
-  test("a character beyond that the whole team goes (row 12): Tidy Up", () => {
+  test("a character beyond that the whole team goes (step 15): Tidy Up", () => {
     const a = fit({ ...ichiro, teamNames: ["New York Yankees"], teamSplits: [NY] }, 11);
     expect(a.title).toMatch(/Ichiro #7$/);
     expect(a.tidyUp).toBe(true);
     expect(a.coreFits).toBe(false);
   });
 
-  test("a '#' dropped on its own at exactly 81 is not Tidy Up", () => {
+  test("a '#' dropped on its own (trim 1) at exactly 81 is not Tidy Up", () => {
     const a = fit(ichiro, 1);
     expect(a.title).toMatch(/Ichiro 7$/);
     expect(a.title.length).toBe(80);
@@ -688,19 +729,20 @@ describe("NEO-609 the Tidy Up line", () => {
     expect(a.dropped).toEqual(["Alexander"]);
   });
 
-  test("a quiet cut is made before the '#' rule at 81, even with a Tidy Up cut waiting", () => {
-    // 81 in full with a sport and a team on: the sport (row 8) goes, nothing
-    // from the Tidy Up line is touched, the '#' is kept.
+  test("at 81 the '#' (trim 1) goes before any quiet cut, even with a Tidy Up cut waiting", () => {
+    // 81 in full with a sport and a team on. NEO-711: the "#" is tried before
+    // step 1, so it alone goes and the sport stays. It was the sport cut (old
+    // row 8), "#7 Seattle Mariners".
     const a = fit(
       { ...ichiro, sport: "Baseball", teamNames: ["Seattle Mariners"] },
       "Baseball".length + 1 - 8,
     );
-    expect(a.title).toMatch(/#7 Seattle Mariners$/);
+    expect(a.title).toMatch(/ Ichiro 7 Seattle Mariners Baseball$/);
     expect(a.tidyUp).toBe(false);
   });
 });
 
-describe("NEO-535 the '#' rule, the refill and the stop", () => {
+describe("NEO-535 the refill and the stop", () => {
   test("the number comes back without its '#' when that is the only way it fits", () => {
     const a = assessListingTitle(
       atFullLength({ ...ichiro, cardNumber: "12345", playerNames: ["Alexander Ichiro"] }, 91),
@@ -968,7 +1010,7 @@ describe("NEO-535 leftOutOfTitle reads any text", () => {
   });
 });
 
-describe("NEO-535 the builder's description (row 0) and the prefill", () => {
+describe("NEO-535 the builder's description and the prefill", () => {
   test("year and maker words come out of the insert's and parallel's names", () => {
     expect(
       titleDescription({ ...leafMetal, cardNumber: "1", parallelName: "2026 Leaf Prismatic Silver" }),
@@ -1113,7 +1155,7 @@ describe("NEO-535 checkTitleAnswer", () => {
 });
 
 describe("NEO-535 a token the title already said comes back when what said it is cut", () => {
-  test("a team said by the variation comes back once the variation is cut to \"Variation\" (NEO-693, row 11.5)", () => {
+  test("a team said by the variation comes back once the variation is cut to \"Variation\" (NEO-693, step 17)", () => {
     const a = assessListingTitle({
       cardNumber: "T-12",
       year: "1999",
@@ -1124,7 +1166,7 @@ describe("NEO-535 a token the title already said comes back when what said it is
       teamNames: ["Seattle Mariners"],
       sport: "Baseball",
     });
-    // The name goes to "Variation" (row 11.5: that cut alone brings the title
+    // The name goes to "Variation" (step 17: that cut alone brings the title
     // to the cap), the team it said is no longer said and returns, and the
     // number and first name come back with the room.
     expect(a.title).toBe("1999 Topps Stadium Club Chrome Ken Griffey Jr. #T-12 Variation Seattle Mariners");
@@ -1161,7 +1203,7 @@ describe("NEO-535 a token the title already said comes back when what said it is
 
   test("a latent team comes back once the team that said it is cut", () => {
     // "Mariners" is said by "Seattle Mariners", so it starts latent. The first
-    // team is cut whole (row 12); the refill then offers the latent one back,
+    // team is cut whole (step 15); the refill then offers the latent one back,
     // and its nickname alone fits where the full name did not.
     const a = assessListingTitle(
       atFullLength({ ...ichiro, teamNames: ["Seattle Mariners", "Mariners"] }, 88),
@@ -1219,10 +1261,11 @@ describe("NEO-535 an insert's name enters the title on its ROLE, never on its na
     const facts = titleChainFacts([row("Base"), type("Insert"), setRow]);
     expect(facts).toMatchObject({ insertNameValue: "Base", insertIsRole: true });
     const a = assessListingTitle({ ...card, insertName: facts.insertNameValue });
-    // 81 in full; the "Insert" label is the first quiet cut (row 5, NEO-609)
-    // and frees the room, so the "#" stays.
-    expect(a.title).toBe(`2024 Topps ${set} Base George Brett #91A-AA1234567 Baseball`);
-    expect(a.title.length).toBe(74);
+    // 81 in full. NEO-711: the "#" is trim 1, tried before step 7 ("Insert"),
+    // so it alone goes and the label stays. It was "... Base George Brett
+    // #91A-AA1234567 Baseball" (74), the label cut.
+    expect(a.title).toBe(`2024 Topps ${set} Base Insert George Brett 91A-AA1234567 Baseball`);
+    expect(a.title.length).toBe(80);
   });
 
   test("the same row under the Base type confers no insert role: no name, no label", () => {
@@ -1269,7 +1312,7 @@ describe("NEO-535 + NEO-528 cameos in the cut loop", () => {
     expect(a.dropped).toEqual([cameo, "#91A-AR1", "Alejandro"]);
   });
 
-  test("refill: the sport is tried back before the cameo, so a title with room for one gets the sport", () => {
+  test("refill: the cameo is tried back before the sport, so a title with room for one gets the cameo", () => {
     const a = assessListingTitle(
       atFullLength(
         {
@@ -1283,11 +1326,14 @@ describe("NEO-535 + NEO-528 cameos in the cut loop", () => {
         105,
       ),
     );
-    expect(a.title).toContain("Baseball");
-    expect(a.title).not.toContain("Al Bo");
+    // NEO-711: the cameo (step 14) now ranks below the sport (step 9), so
+    // the refill offers it back first. It was the sport back and "Al Bo"
+    // left out.
+    expect(a.title).toMatch(/ Ichiro & Al Bo #7$/);
+    expect(a.title).not.toContain("Baseball");
     expect(a.title).not.toContain("Dodgers");
     expect(a.title.length).toBeLessThanOrEqual(80);
-    expect(a.dropped).toEqual(["Al Bo", "Los Angeles Dodgers"]);
+    expect(a.dropped).toEqual(["Los Angeles Dodgers"]);
   });
 
   test("refill: a repeat stays out while a cameo is still out", () => {
@@ -1408,13 +1454,16 @@ describe("NEO-618 the box gate", () => {
     expect(a.shortNameUsed).toBeUndefined();
   });
 
-  // Each Tidy Up cut (rows 12-20) alone sends a fitting box to the title.
+  // Each Tidy Up cut (steps 14-26) alone sends a fitting box to the title.
+  // NEO-711: SP, RELIC and the first name are each set beside a token of a
+  // LATER step (RELIC now goes before SP, a first name before RELIC), and the
+  // first-name card has no "Jr." (the trims would make the room).
   const tidyCuts: Array<[string, Parameters<typeof atFullLength>[0], string[], string]> = [
     ["team", { ...ichiro, teamNames: ["New York Yankees"], teamSplits: [NY] }, ["New", "York", "Yankees"], "New York Yankees"],
     ["number", { ...ichiro, playerNames: ["Ichiro Suzuki"], cardNumber: "123" }, ["#123"], "#123"],
-    ["SP", { ...noNumber, shortPrint: "SSP", isRelic: true }, ["SSP"], "SSP"],
-    ["RELIC", { ...noNumber, playerNames: ["Ichiro Suzuki"], isRelic: true }, ["RELIC"], "RELIC"],
-    ["first name", { ...noNumber, playerNames: ["Ichiro Suzuki", "Ken Griffey Jr."], printRun: 10 }, ["Ken"], "Ken"],
+    ["SP", { ...noNumber, shortPrint: "SSP", autographed: "On Card" }, ["SSP"], "SSP"],
+    ["RELIC", { ...noNumber, isRelic: true, shortPrint: "SSP" }, ["RELIC"], "RELIC"],
+    ["first name", { ...noNumber, playerNames: ["Ichiro Suzuki", "Ken Griffey"], printRun: 10 }, ["Ken"], "Ken"],
     ["RC", { ...noNumber, isRookie: true, autographed: "On Card" }, ["Rookie", "RC"], "RC"],
     ["AUTO", { ...noNumber, autographed: "On Card", printRun: 99 }, ["AUTO"], "AUTO"],
   ];
@@ -1480,20 +1529,30 @@ describe("NEO-618 the box gate", () => {
  */
 describe("NEO-637 the box follows the Left out to fit line", () => {
   const ichiro = { year: "2001", cardNumber: "7", playerNames: ["Ichiro"] };
-  /** Over the cap by exactly the room a cameo takes: only the cameo goes (row 7, not Tidy Up). */
+  /**
+   * Over the cap by exactly the room a cameo takes: only the cameo goes
+   * (step 14). NEO-711 (Jason, 2026-12-01: "Cameo goes into Tidy Up now"):
+   * that is a Tidy Up step now, so the line and Tidy Up agree on this card.
+   */
+  // NEO-711: no sport any more: the sport (step 9) now goes before a cameo,
+  // and its room plus the trims would keep the cameo in.
   const cameoOnly = atFullLength(
-    { ...ichiro, cameoNames: ["Ken Griffey Jr.", "Zed Smith"], sport: "Baseball" },
+    { ...ichiro, cameoNames: ["Ken Griffey Jr.", "Zed Smith"] },
     80 + 3 + "Zed Smith".length,
   );
 
-  test("the fixture is what it claims: a cameo is left out, and that is not Tidy Up", () => {
+  test("the fixture is what it claims: a cameo is left out, and that is Tidy Up (step 14)", () => {
     const a = assessListingTitle(cameoOnly);
     expect(a.dropped).toEqual(["Zed Smith"]);
-    expect(a.tidyUp).toBe(false);
+    // NEO-711 — was `false` while the cameo was step 13, above the line.
+    expect(a.tidyUp).toBe(true);
+    expect(a.tidyUpSteps).toEqual([14]);
     expect(a.shortNameUsed).toBeUndefined();
   });
 
-  test("a loss that is not Tidy Up still takes the box, since the line shows", () => {
+  // NEO-711 — was "a loss that is not Tidy Up": the cameo is Tidy Up now
+  // (step 14). The box still follows the line, as it did.
+  test("a cameo loss takes the box, since the line shows", () => {
     const a = assessListingTitle({ ...cameoOnly, setShortName: "Box Set" });
     expect(a.shortNameUsed).toBe(true);
     expect(a.title.startsWith("Box Set ")).toBe(true);

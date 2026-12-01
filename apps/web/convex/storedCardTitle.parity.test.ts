@@ -185,12 +185,16 @@ describe("previewListingTitle and titleForStoredCard", () => {
       titles[key] = preview.title;
     }
     // The literal titles, so drift on either side shows up here.
+    // NEO-711: "resolved" (92 characters whole) used to lose the sport and then
+    // the second "Rookie". Now step 9 (sport) is made, and before step 10
+    // (second Rookie) trims 1 ("#16" -> "16") and 4 (" & " -> " ") fit, so
+    // "Rookie" stays.
     expect(titles).toMatchInlineSnapshot(`
       {
         "dangling": "Topps Chrome Base #18 Baseball",
         "longCore": "Topps Chrome Base Bartholomew Maximilian Fitzgerald-Worthington #19 Baseball",
         "pending": "Topps Chrome Base Doc Gooden #17 New York Mets Baseball",
-        "resolved": "2024 Topps Chrome Dwight Gooden & Darryl Strawberry #16 /99 RC New York Mets",
+        "resolved": "2024 Topps Chrome Dwight Gooden Darryl Strawberry 16 /99 RC New York Mets Rookie",
         "underInsert": "2024 Topps Chrome Future Stars Insert Dwight Gooden #FS-1 AUTO Baseball",
         "underParallel": "2024 Topps Chrome Future Stars Gold Refractor Darryl Strawberry #FS-2 Baseball",
         "variation": "Topps Chrome Dwight Gooden #16 Variation: Image Variation Baseball",
