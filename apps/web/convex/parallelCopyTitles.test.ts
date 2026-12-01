@@ -19,6 +19,7 @@ import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import { normalizePlayerName } from "./players";
+import { normalizeEntityName } from "../lib/entities/normalize-name";
 import { assessParallelCopyTitle, storedTitleFails } from "./features/carriedTitle";
 import { LISTING_TITLE_MAX } from "./features/listingLimits";
 import {
@@ -586,6 +587,67 @@ describe("saveTitleFixes", () => {
     expect(out.skipped).toBe(1);
     expect(out.rewritten).toBe(0);
     await drainScheduled(t);
+  });
+});
+
+describe("NEO-711 — a college team on a parallel copy", () => {
+  // "Anime Kanji XYZW <45 Qs> #5 Michigan Wolverines" is 85: over the cap
+  // with the "#" trimmed, so the team part has to give. A college team keeps
+  // its school (as listingTitleCollege.test.ts).
+  const LONG_NAME = "Q".repeat(45);
+  const COLLEGE_SPLIT = { location: "Michigan", name: "Wolverines", college: true };
+
+  test("failingTitles hands back the college split, and the box rewrite keeps the school", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seed(t);
+    const { michigan, long } = await t.run(async (ctx) => {
+      const sport = (await ctx.db.get(ids.trout))!.sportId;
+      const ncaa = await ctx.db.insert("leagues", {
+        level: "college",
+        name: "NCAA Division I",
+        nameNormalized: normalizeEntityName("NCAA Division I"),
+        sportId: sport,
+        lastUpdated: SENTINEL,
+      });
+      const michigan = await ctx.db.insert("teams", {
+        location: "Michigan",
+        name: "Wolverines",
+        nameNormalized: normalizeEntityName("Michigan Wolverines"),
+        sportId: sport,
+        leagueId: ncaa,
+        lastUpdated: SENTINEL,
+      });
+      const long = await ctx.db.insert("players", {
+        name: LONG_NAME,
+        nameNormalized: normalizePlayerName(LONG_NAME),
+        sportId: sport,
+        lastUpdated: SENTINEL,
+      });
+      return { michigan, long };
+    });
+    await addSourceCard(t, ids.anime, {
+      cardNumber: "5",
+      cardName: LONG_NAME,
+      playerIds: [long],
+      teamNoneConfirmedAt: undefined,
+      teamOnCardIds: [michigan],
+    });
+    expect((await build(t, ids.parallel)).copied).toBe(1);
+
+    // The returns validator accepts `college` (it throws on an undeclared field).
+    const page = await failingTitles(t, ids.parallel);
+    expect(page.cards.map((c) => c.cardNumber)).toEqual(["5"]);
+    const [five] = page.cards;
+    expect(five.inputs.teamSplits).toEqual([COLLEGE_SPLIT]);
+
+    const shown = assessParallelCopyTitle({ ...five.inputs, setShortName: BOX }, five.carriedRest).title;
+    expect(shown).toBe(`${BOX} ${LONG_NAME} #5 Michigan`);
+
+    await save(t, { parallelId: ids.parallel, listingShortName: BOX, cards: [] });
+    await drainScheduled(t);
+    const copy = (await byNumber(t, ids.parallel)).get("5")!;
+    expect(copy.listingTitle).toBe(`${BOX} ${LONG_NAME} #5 Michigan`);
+    expect(storedTitleFails(copy)).toBe(false);
   });
 });
 

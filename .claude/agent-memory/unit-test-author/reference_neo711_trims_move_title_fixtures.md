@@ -30,3 +30,13 @@ Adversarial pass (generateListing.adversarial.test.ts):
 - `foldTrims` in leftOutOfTitle strips "Jr" from both sides, so father/son cards
   ("Vladimir Guerrero" + "Vladimir Guerrero Jr.", or "Ken Griffey Sr." + "Ken Griffey Jr.")
   never list the missing son: a fold that hides a real loss. Left as it.todo.
+
+Planted-break proof (coverage-audit round):
+- Plant in one bash call: cp original to scratchpad, python exact-string replace (assert
+  count==1), run vitest to a log, cp back, then shasum + `git diff --exit-code`. Keeps the
+  plant live only for the run when an E2E agent shares the worktree.
+- `if (Math.random() < 2) return false;` / `&& Math.random() > 2` disables a branch without
+  unreachable-code complaints from esbuild.
+- trimToFit no-op reddens the trims/cutLoop/adversarial/generateListing/titleLevels/subject
+  files but none of the college or parallel-copy tests (their fixtures are sized past trims);
+  the college flip reddens only steps.test.ts, listingTitleCollege and the parallel-copy test.
