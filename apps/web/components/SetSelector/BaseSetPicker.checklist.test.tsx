@@ -121,16 +121,25 @@ describe("BaseSetPicker — checklist list", () => {
     ).toBeTruthy();
   });
 
-  it("pre-selects the base and its subsets; its parallels and the rest wait behind Show all", () => {
+  it("Show all starts checked: every section is listed, only the base and its subsets are ticked", () => {
     renderPicker({ checklist: { sections: [BASE, BASE_RP, BASE_RED, BOMB], linkedKeys: [] } });
     expect(screen.getByRole("listbox", { name: "Checklist base" }).getAttribute("aria-multiselectable")).toBe("true");
+    const showAll = screen.getByLabelText("Show all checklist sections (2 more)") as HTMLInputElement;
+    expect(showAll.checked).toBe(true);
+    expect(screen.getAllByRole("option")).toHaveLength(4);
     expect(option("Base").getAttribute("aria-selected")).toBe("true");
     expect(option("Base Rated Prospects").getAttribute("aria-selected")).toBe("true");
+    expect(option("Base Red").getAttribute("aria-selected")).toBe("false");
+    expect(option("Bomb Squad").getAttribute("aria-selected")).toBe("false");
+  });
+
+  it("unchecking Show all hides the parallels and the rest, and keeps what is ticked", () => {
+    renderPicker({ checklist: { sections: [BASE, BASE_RP, BASE_RED, BOMB], linkedKeys: [] } });
+    fireEvent.click(screen.getByLabelText("Show all checklist sections (2 more)"));
     expect(screen.queryByRole("option", { name: "Checklist base section: Base Red" })).toBeNull();
     expect(screen.queryByRole("option", { name: "Checklist base section: Bomb Squad" })).toBeNull();
-    fireEvent.click(screen.getByLabelText("Show all checklist sections (2 more)"));
-    expect(option("Base Red").getAttribute("aria-selected")).toBe("false");
-    expect(option("Bomb Squad")).toBeTruthy();
+    expect(option("Base").getAttribute("aria-selected")).toBe("true");
+    expect(option("Base Rated Prospects").getAttribute("aria-selected")).toBe("true");
   });
 
   it("every section shows its card count, ticked or not", () => {

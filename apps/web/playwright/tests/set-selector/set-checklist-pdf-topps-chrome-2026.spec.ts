@@ -44,12 +44,17 @@
 //      N pairings?", and Discard saves nothing. The walk's side of Skenns vs
 //      Skenes (its "Sources disagree" tile) is proved by the specs that commit
 //      a published checklist, not on this set.
-//   6. Clean up: Back through the picks to the set, then Remove checklist.
+//   6. Back through the picks to the set. NEO-708: the set is still brand new (one Base, no
+//      card), so its row opens the Set Up wizard, whose Map Base step meets the Base mapped in 2
+//      and opens in re-map mode: "Currently mapped: BSC — …", BASE CARDS ticked, the footer "Next"
+//      while the picks are the mapping and "Re-map Base Set" once one differs; Next moves on and
+//      Back returns. Then clean up: Remove checklist.
 //
 // FIXTURE (SET-REGISTRY.md -> "Baseball -> 2026 -> Topps Chrome"): Baseball >
 // 2026 > All Brands > Topps Chrome (brand "Unknown"). SOLE WRITER of that set's
 // checklist and of its token rows, and of the Exposé Insert row it saves (NEO-625;
-// left in place, the run-start reset is its cleanup); FRESH-ONLY (R7a): the Inserts column is
+// left in place, the run-start reset is its cleanup), and of the Set Up run its wizard visit
+// begins (NEO-708; left in place too); FRESH-ONLY (R7a): the Inserts column is
 // synced and Future Stars linked by the first run, so a re-run fails at the
 // "Upload checklist" precondition by name: re-seed first. Never commits a card
 // of Future Stars (its commit would build the grouped parallels too): its
@@ -115,7 +120,7 @@ const SKENES_PERCENT = `${Math.round(SKENES.confidence * 100)}%`;
 test(
   "Set checklist — a Topps PDF on the set maps the base, reconciles the inserts and pairs an insert's cards",
   { tag: ["@set-selector"] },
-  async ({ page, signIn, env }) => {
+  async ({ page, signIn, env, isMobile }) => {
     const token = env.ATTEMPT_TOKEN;
     // A heading is ALL CAPS and two words: one word with a digit in it reads as a card number.
     const tokenHeading = `E2E ${token.toUpperCase()}`;
@@ -226,9 +231,10 @@ test(
       });
       const checklistBase = picker.getByRole("listbox", { name: "Checklist base" });
       await expect(checklistBase.getByRole("option", { name: "Checklist base section: BASE CARDS" })).toHaveAttribute("aria-selected", "true");
-      // Only base-like sections are listed; the other two wait behind the toggle.
-      await expect(checklistBase.getByRole("option")).toHaveCount(1);
-      await expect(picker.getByRole("checkbox", { name: "Show all checklist sections" })).toBeVisible();
+      // Show all starts checked: all three sections are listed, and only BASE CARDS is ticked.
+      await expect(checklistBase.getByRole("option")).toHaveCount(3);
+      await expect(checklistBase.getByRole("option", { selected: true })).toHaveCount(1);
+      await expect(picker.getByRole("checkbox", { name: "Show all checklist sections" })).toBeChecked();
       await expect(picker.getByText("Show all checklist sections (2 more)")).toBeVisible();
       await expectAccessible(page, { within: picker, label: "Select Base Set with a checklist base section" });
       await picker.getByRole("button", { name: "Confirm Base Set" }).click();
@@ -409,6 +415,90 @@ test(
       await expect(columnSelection(page, "Variant Types", "Base")).toBeVisible();
       await page.goBack();
       await expect(columnOption(page, "Variant Types", "Insert")).toBeVisible();
+
+      // ══ 6a. THE SET UP WIZARD'S MAP BASE, ON THIS MAPPED BASE (NEO-708) ══
+      // The set is still brand new (its one Base, and no card since the token set's went), so its own
+      // row offers the Set Up wizard. The Base holds a BSC id and, SportLots paused, BSC is the one side
+      // that counts, so the wizard reads it as mapped (the step list says "done") and its Map Base step
+      // opens the mapping form itself in re-map mode: never the old bare "Base is mapped." summary or
+      // its "Re-map Base" button. The form says what the Base is mapped to now, ticks the checklist
+      // section the Base links, and its footer reads "Next" while the picks are that mapping; a changed
+      // pick turns it into "Re-map Base Set" (a status says so for a screen reader, and the impact
+      // sentence appears), putting the pick back turns it into "Next" again, and Next moves on with the
+      // mapping as it was. Opening the wizard begins the set's run (NEO-691), so the row then reads
+      // "Continue set up" (a write this spec owns; the run-start reset is its cleanup, SET-REGISTRY.md).
+      // Live SportLots is unmeasured on this set (the registry's row): the Base would need an SL id too.
+      const setUpDoor = page.getByRole("link", { name: "Set up this set", exact: true });
+      await expect(setUpDoor).toBeVisible();
+      await setUpDoor.click();
+      const wizardStep = (name: string) => page.getByRole("heading", { name, exact: true, level: 2 });
+      await expect(wizardStep("Checklist")).toBeVisible();
+      if (isMobile) {
+        const steps = page.getByRole("button", { name: /^Checklist · 1 of \d+$/ });
+        await steps.click();
+        await expect(steps).toHaveAttribute("aria-expanded", "true");
+      }
+      await page
+        .getByRole("navigation", { name: "Set up steps" })
+        .getByRole("link", { name: /^Map Base\s*, done$/ })
+        .click();
+      const mapBase = page.getByRole("group", { name: "Map Base", exact: true });
+      const wizardFooter = page.getByRole("group", { name: "Wizard actions" });
+      const footerButton = (name: string) => wizardFooter.getByRole("button", { name, exact: true });
+      const pickStatus = mapBase
+        .getByRole("status")
+        .filter({ hasText: /^(Next will keep the current mapping\.|Re-map Base Set will link these picks\.)$/ });
+      const impact = mapBase.getByText("No cards are linked through the current mapping yet.", { exact: true });
+      const currentlyMapped = mapBase.getByText(/^Currently mapped: BSC — \S.*$/);
+      const baseCards = mapBase.getByRole("option", { name: "Checklist base section: BASE CARDS", exact: true });
+      const expectPicksAsMapped = async () => {
+        await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
+        await expect(page).toHaveURL(/[?&]step=base(&|$)/);
+        await expect(currentlyMapped).toBeVisible();
+        await expect(baseCards).toHaveAttribute("aria-selected", "true");
+        await expect(footerButton("Next")).toBeEnabled();
+        await expect(footerButton("Re-map Base Set")).toHaveCount(0);
+        await expect(footerButton("Confirm Base Set")).toHaveCount(0);
+        await expect(pickStatus).toHaveText("Next will keep the current mapping.");
+        await expect(impact).toHaveCount(0);
+      };
+      await expectPicksAsMapped();
+      await expect(page.getByRole("dialog", { name: "Select Base Set" })).toHaveCount(0);
+      await expect(page.getByText("Base is mapped.", { exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Re-map Base", exact: true })).toHaveCount(0);
+      // BSC's base is picked as mapped (the candidates are the same live BSC read the popup made).
+      await expect(mapBase.getByRole("option", { name: /^BSC base candidate: /, selected: true })).toHaveCount(1);
+      await expectAccessible(page, { label: "Set Up wizard: Map Base on a mapped Base, picks as mapped" });
+
+      // A changed pick: BASE CARDS off (BSC's base stays picked, so the form still has a pick).
+      await baseCards.click();
+      await expect(baseCards).toHaveAttribute("aria-selected", "false");
+      await expect(footerButton("Re-map Base Set")).toBeEnabled();
+      await expect(footerButton("Next")).toHaveCount(0);
+      await expect(pickStatus).toHaveText("Re-map Base Set will link these picks.");
+      await expect(impact).toBeVisible();
+      await expect(currentlyMapped).toBeVisible();
+      await expectAccessible(page, { label: "Set Up wizard: Map Base on a mapped Base, a pick changed" });
+      // Put back: the picks are the mapping again.
+      await baseCards.click();
+      await expectPicksAsMapped();
+
+      // Next advances with the picks as mapped (no-write is pinned by the unit tests) and moves on to the next step the set has, Reconcile inserts.
+      await footerButton("Next").click();
+      await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
+      await expect(page).toHaveTitle(/Set up a set · Reconcile inserts/);
+      await expect(mapBase).toHaveCount(0);
+      // The step is in the URL: Back reopens Map Base, still in re-map mode on the same mapping.
+      await page.goBack();
+      await expectPicksAsMapped();
+
+      // Leave for the set's own row: the run has begun, so the door reads "Continue set up".
+      await page.getByRole("link", { name: "Back to the Set Builder", exact: true }).click();
+      await expect(page).toHaveURL(/\/admin\/set-builder\?.*set=/);
+      await expect(columnOption(page, "Variant Types", "Insert")).toBeVisible();
+      await expect(page.getByRole("link", { name: "Continue set up", exact: true })).toBeVisible();
+      await expect(setUpDoor).toHaveCount(0);
+
       await openAttributesPanel(page);
       await expect(panel).toBeVisible();
       await panel.getByRole("button", { name: "Remove checklist" }).click();

@@ -185,3 +185,194 @@ describe("BaseSetPicker — renderFooter", () => {
     expect(screen.getByRole("dialog", { name: "Select Base Set" }).innerHTML).toContain("px-6");
   });
 });
+
+describe("BaseSetPicker — the wizard's re-map footer (NEO-708)", () => {
+  const TWO_SL = [
+    { value: "Topps Chrome", platformValue: "tc" },
+    { value: "Topps Chrome Update", platformValue: "tcu" },
+  ];
+  const remap = (overrides: Partial<PickerProps> = {}) =>
+    renderPicker({
+      presentation: "embedded",
+      mode: "remap",
+      renderFooter: hostFooter,
+      slOptions: TWO_SL,
+      currentLinks: { slId: "tc" },
+      ...overrides,
+    });
+  const footerBtn = (label: string) =>
+    screen.getByRole("button", { name: `Wizard next: ${label}` });
+
+  it("reads Next while the picks are what the Base holds, Re-map Base Set once one differs, Next again when reverted", () => {
+    remap();
+    expect(footerBtn("Next")).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("option", { name: /Topps Chrome Update/ }));
+    expect(footerBtn("Re-map Base Set")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Wizard next: Next" })).toBeNull();
+
+    fireEvent.click(screen.getByRole("option", { name: /Topps Chrome(?! Update)/ }));
+    expect(footerBtn("Next")).toBeTruthy();
+  });
+
+  it("reads Re-map Base Set when the Base holds a different set than the pick", () => {
+    remap({ currentLinks: { slId: "something-else" } });
+    expect(footerBtn("Re-map Base Set")).toBeTruthy();
+  });
+
+  it("checklist sections count: a changed tick reads Re-map Base Set", () => {
+    remap({
+      slOptions: [],
+      currentLinks: {},
+      checklist: {
+        sections: [
+          { sectionKey: "base", name: "Base" },
+          { sectionKey: "base rated prospects", name: "Base Rated Prospects" },
+        ],
+        linkedKeys: ["base"],
+      },
+    });
+    expect(footerBtn("Next")).toBeTruthy();
+    fireEvent.click(screen.getByRole("option", { name: /Base Rated Prospects/ }));
+    expect(footerBtn("Re-map Base Set")).toBeTruthy();
+  });
+
+  it("the popup keeps Re-map Base Set whatever the picks, and an initial map keeps Confirm Base Set", () => {
+    const { unmount } = renderPicker({
+      mode: "remap",
+      slOptions: TWO_SL,
+      currentLinks: { slId: "tc" },
+    });
+    expect(screen.getByRole("button", { name: "Re-map Base Set" })).toBeTruthy();
+    unmount();
+
+    remap({ mode: "initial" });
+    expect(footerBtn("Confirm Base Set")).toBeTruthy();
+  });
+
+  it("reads Next for a BSC candidate equal to the held BSC id, Re-map Base Set when it is not", () => {
+    const { unmount } = remap({
+      slOptions: [],
+      bscOptions: [{ value: "Topps Chrome", platformValue: "tc-bsc" }],
+      currentLinks: { bscId: "tc-bsc" },
+    });
+    fireEvent.click(screen.getByLabelText("BSC base candidate: Topps Chrome"));
+    expect(footerBtn("Next")).toBeTruthy();
+    unmount();
+
+    remap({
+      slOptions: [],
+      bscOptions: [{ value: "Topps Chrome", platformValue: "tc-bsc" }],
+      currentLinks: { bscId: "some-other-slug" },
+    });
+    fireEvent.click(screen.getByLabelText("BSC base candidate: Topps Chrome"));
+    expect(footerBtn("Re-map Base Set")).toBeTruthy();
+  });
+
+  it("pressing Next hands the unchanged picks to the confirm", async () => {
+    const { onConfirm } = remap();
+    await act(async () => {
+      fireEvent.click(footerBtn("Next"));
+    });
+    expect(onConfirm).toHaveBeenCalledWith({ sl: TWO_SL[0], bsc: undefined });
+  });
+
+  it("describes itself by the re-map notice too, once it has loaded", () => {
+    const notice = {
+      totalCards: 12,
+      slCards: 12,
+      bscCards: 0,
+      currentSlLabel: "Topps Chrome",
+    };
+    const { unmount } = remap({ remapNotice: notice });
+    const group = screen.getByRole("group", { name: "Map Base" });
+    expect(group.getAttribute("aria-describedby")).toBe(
+      "base-set-picker-description base-set-picker-notice",
+    );
+    expect(
+      document.getElementById("base-set-picker-notice")?.textContent,
+    ).toContain("Currently mapped: SportLots — Topps Chrome");
+    expect(screen.queryByRole("alert")).toBeNull();
+    unmount();
+
+    remap({ remapNotice: undefined });
+    expect(
+      screen.getByRole("group", { name: "Map Base" }).getAttribute("aria-describedby"),
+    ).toBe("base-set-picker-description");
+    expect(document.getElementById("base-set-picker-notice")).toBeNull();
+  });
+
+  it("states the impact only while the picks differ; matching picks keep just the Currently mapped line", () => {
+    const notice = {
+      totalCards: 12,
+      slCards: 5,
+      bscCards: 7,
+      currentSlLabel: "Topps Chrome",
+    };
+    remap({ remapNotice: notice });
+    const block = () => document.getElementById("base-set-picker-notice");
+    // The pick equals the current mapping: no impact sentence, no breakdown.
+    expect(block()?.textContent).toBe("Currently mapped: SportLots — Topps Chrome");
+    expect(screen.queryByText(/those cards will move to the new set/)).toBeNull();
+    expect(screen.queryByText(/through SportLots,/)).toBeNull();
+
+    fireEvent.click(screen.getByRole("option", { name: /Topps Chrome Update/ }));
+    expect(
+      screen.getByText(
+        "12 cards are linked through the current mapping; those cards will move to the new set.",
+      ),
+    ).toBeTruthy();
+    expect(screen.getByText("5 through SportLots, 7 through BSC.")).toBeTruthy();
+    expect(block()?.textContent).toContain("Currently mapped: SportLots — Topps Chrome");
+
+    fireEvent.click(screen.getByRole("option", { name: /Topps Chrome(?! Update)/ }));
+    expect(screen.queryByText(/those cards will move to the new set/)).toBeNull();
+  });
+
+  it("the zero-cards sentence follows the same rule", () => {
+    remap({
+      remapNotice: { totalCards: 0, slCards: 0, bscCards: 0, currentSlLabel: "Topps Chrome" },
+    });
+    expect(screen.queryByText("No cards are linked through the current mapping yet.")).toBeNull();
+    fireEvent.click(screen.getByRole("option", { name: /Topps Chrome Update/ }));
+    expect(
+      screen.getByText("No cards are linked through the current mapping yet."),
+    ).toBeTruthy();
+  });
+
+  it("renders no notice block, and no dangling describedby, when matching picks leave it empty", () => {
+    remap({ remapNotice: { totalCards: 12, slCards: 12, bscCards: 0 } });
+    expect(document.getElementById("base-set-picker-notice")).toBeNull();
+    expect(
+      screen.getByRole("group", { name: "Map Base" }).getAttribute("aria-describedby"),
+    ).toBe("base-set-picker-description");
+
+    fireEvent.click(screen.getByRole("option", { name: /Topps Chrome Update/ }));
+    expect(document.getElementById("base-set-picker-notice")).not.toBeNull();
+    expect(
+      screen.getByRole("group", { name: "Map Base" }).getAttribute("aria-describedby"),
+    ).toBe("base-set-picker-description base-set-picker-notice");
+  });
+
+  it("announces the footer label flip in a visually hidden status, and says nothing visible", () => {
+    remap();
+    const status = () => screen.getByRole("status");
+    expect(status().textContent).toBe("Next will keep the current mapping.");
+    expect(status().querySelector(".sr-only")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("option", { name: /Topps Chrome Update/ }));
+    expect(status().textContent).toBe("Re-map Base Set will link these picks.");
+
+    fireEvent.click(screen.getByRole("option", { name: /Topps Chrome(?! Update)/ }));
+    expect(status().textContent).toBe("Next will keep the current mapping.");
+  });
+
+  it("no announcement outside the wizard re-map: initial map and the popup stay empty", () => {
+    const { unmount } = remap({ mode: "initial" });
+    expect(screen.getByRole("status").textContent).toBe("");
+    unmount();
+
+    renderPicker({ mode: "remap", slOptions: TWO_SL, currentLinks: { slId: "tc" } });
+    expect(screen.getByRole("status").textContent).toBe("");
+  });
+});

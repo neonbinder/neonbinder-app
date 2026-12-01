@@ -9,6 +9,7 @@ import DialogFrame, {
 import type { PlatformItem } from "./ReconciliationModal";
 import { Input } from "../primitives/Input";
 import { Checkbox } from "../primitives/Checkbox";
+import { useOverflowing } from "../../src/hooks/useOverflowing";
 import { PAUSE_NOTICE_COPY, sideLabel } from "@/lib/marketplace/pause-notice";
 import { unaskedSideCopy } from "@/lib/marketplace/unasked-side";
 import {
@@ -19,6 +20,43 @@ import {
 
 /** Which job this dialog is doing — see `remapNotice`. */
 export type BaseSetPickerMode = "initial" | "remap";
+
+/** Same members, any order. */
+export function sameKeys(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  const have = new Set(a);
+  return b.every((k) => have.has(k));
+}
+
+/**
+ * The marketplace ids the Base is mapped to now: the SportLots primary, and
+ * the BSC set (the slot a confirm refreshes in place).
+ */
+export type BaseCurrentLinks = { slId?: string; bscId?: string };
+
+/**
+ * NEO-708 — true when a confirm would change nothing: something is picked,
+ * every picked marketplace set is the one the Base already holds, and the
+ * checklist sections (when the picker lists them) are the ones it links. A
+ * side that was not picked is not touched by a confirm, so it cannot differ.
+ * The one comparison behind both the footer's "Next" and the no-write close.
+ */
+export function picksUnchanged(
+  selected: {
+    sl?: PlatformItem;
+    bsc?: PlatformItem;
+    checklistSectionKeys?: readonly string[];
+  },
+  current: BaseCurrentLinks | undefined,
+  linkedKeys: readonly string[] | undefined,
+): boolean {
+  const keys = selected.checklistSectionKeys;
+  if (!selected.sl && !selected.bsc && (keys?.length ?? 0) === 0) return false;
+  if (selected.sl && selected.sl.platformValue !== current?.slId) return false;
+  if (selected.bsc && selected.bsc.platformValue !== current?.bscId) return false;
+  if (linkedKeys && keys !== undefined && !sameKeys(keys, linkedKeys)) return false;
+  return true;
+}
 
 /**
  * What a RE-MAP is about to move (NEO-219).
@@ -122,6 +160,11 @@ type BaseSetPickerProps = {
   mode?: BaseSetPickerMode;
   /** Impact statement for `mode="remap"`. Ignored in `initial` mode. */
   remapNotice?: BaseRemapNotice;
+  /**
+   * NEO-708 — the marketplace ids the Base holds now, so the picker can tell
+   * a confirm that changes nothing (its embedded footer then reads "Next").
+   */
+  currentLinks?: BaseCurrentLinks;
   /**
    * A fixed, caller-composed alert rendered at the top of the dialog (the
    * stale-mapping refusal). Never marketplace text.
@@ -361,6 +404,7 @@ export default function BaseSetPicker({
   loading = false,
   mode = "initial",
   remapNotice,
+  currentLinks,
   notice,
   pausedSides = [],
   skippedSides = [],
@@ -402,8 +446,12 @@ export default function BaseSetPicker({
   const [checklistKeys, setChecklistKeys] = useState<string[]>([]);
   const [userPickedChecklist, setUserPickedChecklist] = useState(false);
   const [checklistFocusIndex, setChecklistFocusIndex] = useState(0);
-  const [showAllSections, setShowAllSections] = useState(false);
+  // NEO-708 — starts checked so the operator sees every section and can spot
+  // variations that belong to the Base. It only changes what is listed; the
+  // ticked sections come from `preselectedChecklistKeys`.
+  const [showAllSections, setShowAllSections] = useState(true);
   const checklistRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const [setSlScroller, slOverflows] = useOverflowing();
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -554,6 +602,15 @@ export default function BaseSetPicker({
     : slOptions.find((o) => o.platformValue === selectedPlatformValue);
   const selectedBsc = bscCandidates.find((c) => c.key === selectedBscKey)?.item;
   const hasPick = !!selectedSl || !!selectedBsc || checklistKeys.length > 0;
+  const picksAreCurrent = picksUnchanged(
+    {
+      sl: selectedSl,
+      bsc: selectedBsc,
+      ...(checklist ? { checklistSectionKeys: checklistKeys } : {}),
+    },
+    currentLinks,
+    checklist?.linkedKeys,
+  );
 
   // `override` exists for Enter-on-an-option: that keystroke both selects and
   // confirms, and the selection setState is not visible to this call.
@@ -747,8 +804,15 @@ export default function BaseSetPicker({
    * common case and the one where a notice would be noise.
    */
   const showImpact = !!remapNotice && (isRemap || remapTotal > 0);
+  // NEO-708 — the impact sentence and its per-side breakdown describe what a
+  // change would move, so they show only while the picks differ from what the
+  // Base holds; while they match, only the "Currently mapped" line remains.
+  const showImpactSentence = showImpact && !picksAreCurrent;
   const showRemapBreakdown =
-    !!remapNotice && remapNotice.slCards > 0 && remapNotice.bscCards > 0;
+    showImpactSentence &&
+    !!remapNotice &&
+    remapNotice.slCards > 0 &&
+    remapNotice.bscCards > 0;
   const currentMapping = remapNotice
     ? [
         remapNotice.currentSlLabel
@@ -760,6 +824,11 @@ export default function BaseSetPicker({
       ].filter((s): s is string => s !== null)
     : [];
 
+  // The notice block renders only when it has a line to show, so the dialog's
+  // aria-describedby never points at an id that is not in the DOM.
+  const showNotice =
+    showImpact && (showImpactSentence || currentMapping.length > 0);
+
   const confirmLabel = confirming
     ? "Saving..."
     : loading
@@ -769,14 +838,22 @@ export default function BaseSetPicker({
         // picker's loaded signal.
         "Loading…"
       : isRemap
-        ? "Re-map Base Set"
+        ? // NEO-708 — in the wizard, a re-map whose picks are what the Base
+          // holds now just moves on: "Next" until a pick changes.
+          embedded && picksAreCurrent
+          ? "Next"
+          : "Re-map Base Set"
         : "Confirm Base Set";
 
   return (
     <DialogFrame
       presentation={presentation}
       labelledBy="base-set-picker-title"
-      describedBy="base-set-picker-description"
+      describedBy={
+        showNotice
+          ? "base-set-picker-description base-set-picker-notice"
+          : "base-set-picker-description"
+      }
       scrimClassName="fixed inset-0 bg-scrim flex items-center justify-center z-50 p-4 outline-none"
       panelClassName="bg-raised-deep border border-rule-strong rounded-xl shadow-offset max-w-lg w-full max-h-[85vh] flex flex-col"
       scrimRef={dialogRef}
@@ -807,13 +884,15 @@ export default function BaseSetPicker({
               <strong className="text-ink-2">{setName}</strong>&rsquo;s base
               cards. Only what you pick is linked; nothing else changes.
             </p>
-            {showImpact && remapNotice && (
-              <div className="mt-2 text-sm text-notice-warn-ink">
-                <p>
-                  {remapTotal > 0
-                    ? `${remapTotal} cards are linked through the current mapping; those cards will move to the new set.`
-                    : "No cards are linked through the current mapping yet."}
-                </p>
+            {showNotice && remapNotice && (
+              <div id="base-set-picker-notice" className="mt-2 text-sm text-notice-warn-ink">
+                {showImpactSentence && (
+                  <p>
+                    {remapTotal > 0
+                      ? `${remapTotal} cards are linked through the current mapping; those cards will move to the new set.`
+                      : "No cards are linked through the current mapping yet."}
+                  </p>
+                )}
                 {showRemapBreakdown && (
                   <p className="text-xs text-notice-warn-ink mt-0.5">
                     {remapNotice.slCards} through SportLots,{" "}
@@ -821,7 +900,9 @@ export default function BaseSetPicker({
                   </p>
                 )}
                 {currentMapping.length > 0 && (
-                  <p className="text-xs text-ink-3 mt-0.5">
+                  <p
+                    className={`text-xs text-ink-3${showImpactSentence ? " mt-0.5" : ""}`}
+                  >
                     Currently mapped: {currentMapping.join(" · ")}
                   </p>
                 )}
@@ -1071,7 +1152,20 @@ export default function BaseSetPicker({
           </div>
 
           {/* SL List */}
-          <div className={`flex-1 overflow-y-auto ${edge}py-3 space-y-1.5`}>
+          {/* NEO-708 — a scroller the keyboard can reach only while it has
+              something to scroll (axe scrollable-region-focusable). With every
+              checklist section listed the panel runs out of height, this pane
+              shrinks under its own content, and while it holds a notice or a
+              skeleton there is no option to Tab to and scroll by. The house
+              pattern (ParallelGroupingModal): a named group, a stop only while
+              it overflows. */}
+          <div
+            ref={setSlScroller}
+            role="group"
+            aria-labelledby={slOverflows ? slListLabelId : undefined}
+            tabIndex={slOverflows ? 0 : undefined}
+            className={`flex-1 overflow-y-auto ${edge}py-3 space-y-1.5 focus-outline focus-visible:-outline-offset-2`}
+          >
             {slPaused ? (
               // NEO-287: see the BSC pane above. The confirm still works off a
               // BSC pick alone — the one-marketplace flows rely on it.
@@ -1183,7 +1277,16 @@ export default function BaseSetPicker({
                 {loading
                   ? "Loading marketplace options…"
                   : hasPick
-                    ? ""
+                    ? embedded && isRemap
+                      ? // NEO-708 — the footer's Next / Re-map Base Set flip is
+                        // a label change a screen reader would not hear.
+                        // Visually hidden: no always-on helper text.
+                        <span className="sr-only">
+                          {picksAreCurrent
+                            ? "Next will keep the current mapping."
+                            : "Re-map Base Set will link these picks."}
+                        </span>
+                      : ""
                     : checklist
                       ? "Pick a SportLots or BSC set, or a checklist section, to continue."
                       : "Pick a SportLots or BSC set to continue."}

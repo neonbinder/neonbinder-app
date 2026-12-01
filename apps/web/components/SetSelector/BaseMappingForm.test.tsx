@@ -615,6 +615,43 @@ describe("BaseMappingForm — cancel-recovery fix (NEO-71-74)", () => {
     expect(screen.queryByText("Confirm Base Set")).toBeNull();
   });
 
+  it("a re-map whose picks are what the Base holds writes nothing and closes mapped, reading Next in the wizard (NEO-708)", async () => {
+    currentRow = {
+      _id: "vt-id",
+      level: "variantType",
+      value: "Base",
+      lastUpdated: 4242,
+      platformData: { sportlots: { s0: "tc2024" } },
+      platformLabels: { sportlots: { s0: "2024 Topps Chrome" } },
+      primaryPlatformId: { sportlots: "s0" },
+    };
+    currentCounts = { bsc: {}, sportlots: { s0: 3 }, total: 3 };
+    mockFetchRawOptions.mockResolvedValue({
+      success: true,
+      bscOptions: [],
+      slOptions: [{ value: "2024 Topps Chrome", platformValue: "tc2024" }],
+    });
+
+    const { onClose } = renderForm({
+      mode: "remap",
+      presentation: "embedded",
+      renderFooter: (a) => (
+        <button type="button" onClick={a.confirm}>
+          {`Wizard next: ${a.confirmLabel}`}
+        </button>
+      ),
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Wizard next: Next" })).toBeTruthy();
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Wizard next: Next" }));
+    });
+    expect(mockSetPlatformData).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledWith("mapped");
+  });
+
   it("sends the row's baseVersion on a re-map, and re-opens on BASE_MAPPING_STALE without writing", async () => {
     currentRow = {
       _id: "vt-id",
@@ -755,4 +792,152 @@ describe("BaseMappingForm — waiting on BuySportsCards (PR 451)", () => {
 
 afterEach(() => {
   vi.useRealTimers();
+});
+
+describe("BaseMappingForm — re-map with unchanged picks (NEO-708)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    currentChain = makeChain();
+    currentRow = undefined;
+    currentCounts = undefined;
+    mockSetPlatformData.mockResolvedValue(undefined);
+  });
+
+  const BSC_OPTION = { value: "2024 Topps Chrome", platformValue: "tc-bsc" };
+  const SL_OPTION = { value: "2024 Topps Chrome", platformValue: "tc2024" };
+
+  const baseRow = (extra: Record<string, unknown>) => ({
+    _id: "vt-id",
+    level: "variantType",
+    value: "Base",
+    lastUpdated: 4242,
+    ...extra,
+  });
+
+  /** Re-map a BSC-only Base: the one BSC candidate is picked, then confirmed. */
+  async function remapBscPick(row: Record<string, unknown>) {
+    currentRow = baseRow(row);
+    currentCounts = { bsc: {}, sportlots: {}, total: 0 };
+    mockFetchRawOptions.mockResolvedValue({
+      success: true,
+      bscOptions: [BSC_OPTION],
+      slOptions: [],
+    });
+    const rendered = renderForm({ mode: "remap" });
+    await waitForPickerLoaded();
+    await act(async () => {
+      fireEvent.click(screen.getByLabelText("BSC base candidate: 2024 Topps Chrome"));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByText("Re-map Base Set"));
+    });
+    return rendered;
+  }
+
+  it("a BSC pick equal to the setName-tagged slot writes nothing, even beside a second slot", async () => {
+    const { onClose } = await remapBscPick({
+      platformData: { bsc: { b0: "tc-bsc", b1: "other-slug" } },
+      platformFacets: { bsc: { b0: "setName", b1: "subset" } },
+    });
+    expect(mockSetPlatformData).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledWith("mapped");
+  });
+
+  it("a BSC pick equal to the untagged legacy slot writes nothing", async () => {
+    const { onClose } = await remapBscPick({
+      platformData: { bsc: { b0: "tc-bsc" } },
+    });
+    expect(mockSetPlatformData).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledWith("mapped");
+  });
+
+  it("a BSC id held only in a non-setName tagged slot is not the Base's BSC set, so the pick writes", async () => {
+    const { onClose } = await remapBscPick({
+      platformData: { bsc: { b0: "tc-bsc" } },
+      platformFacets: { bsc: { b0: "subset" } },
+    });
+    expect(mockSetPlatformData).toHaveBeenCalledTimes(1);
+    expect(mockSetPlatformData).toHaveBeenCalledWith(
+      expect.objectContaining({ platformData: { bsc: "tc-bsc" } }),
+    );
+    expect(onClose).toHaveBeenCalledWith("mapped");
+  });
+
+  it("the popup keeps Re-map Base Set enabled for an unchanged SportLots pick; it closes mapped with no write and no alert", async () => {
+    currentRow = baseRow({
+      platformData: { sportlots: { s0: "tc2024" } },
+      primaryPlatformId: { sportlots: "s0" },
+    });
+    currentCounts = { bsc: {}, sportlots: { s0: 3 }, total: 3 };
+    mockFetchRawOptions.mockResolvedValue({
+      success: true,
+      bscOptions: [],
+      slOptions: [SL_OPTION],
+    });
+    const { onClose } = renderForm({ mode: "remap" });
+    await waitForPickerLoaded();
+
+    const button = screen.getByRole("button", { name: "Re-map Base Set" });
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => {
+      fireEvent.click(button);
+    });
+
+    expect(mockSetPlatformData).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledWith("mapped");
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("the popup writes when the SportLots pick differs from the held id", async () => {
+    currentRow = baseRow({
+      platformData: { sportlots: { s0: "old-sl" } },
+      primaryPlatformId: { sportlots: "s0" },
+    });
+    currentCounts = { bsc: {}, sportlots: { s0: 3 }, total: 3 };
+    mockFetchRawOptions.mockResolvedValue({
+      success: true,
+      bscOptions: [],
+      slOptions: [SL_OPTION],
+    });
+    renderForm({ mode: "remap" });
+    await waitForPickerLoaded();
+    await act(async () => {
+      fireEvent.click(screen.getByText("Re-map Base Set"));
+    });
+    expect(mockSetPlatformData).toHaveBeenCalledTimes(1);
+  });
+
+  it("an unchanged SportLots pick with unchanged linked checklist sections writes nothing", async () => {
+    currentRow = baseRow({
+      platformData: { sportlots: { s0: "tc2024" } },
+      primaryPlatformId: { sportlots: "s0" },
+    });
+    currentCounts = { bsc: {}, sportlots: { s0: 3 }, total: 3 };
+    mockFetchRawOptions.mockResolvedValue({
+      success: true,
+      bscOptions: [],
+      slOptions: [SL_OPTION],
+      checklist: {
+        checklistId: "pc1",
+        baseSectionNames: [],
+        sections: [],
+        rowLinks: [
+          {
+            rowId: String(VARIANT_TYPE_ID),
+            sections: [{ sectionKey: "base", name: "Base" }],
+          },
+        ],
+        matches: [],
+        candidates: [],
+        unmatchedSectionKeys: [],
+      },
+    });
+    const { onClose } = renderForm({ mode: "remap" });
+    await waitForPickerLoaded();
+    await act(async () => {
+      fireEvent.click(screen.getByText("Re-map Base Set"));
+    });
+    expect(mockSetPlatformData).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledWith("mapped");
+  });
 });

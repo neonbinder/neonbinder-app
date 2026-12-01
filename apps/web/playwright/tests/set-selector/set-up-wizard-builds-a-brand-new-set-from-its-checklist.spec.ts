@@ -136,6 +136,38 @@ test(
     const attributes = stepHeading("Attributes");
     await expect(attributes).toBeVisible();
     await expect(attributes).toBeFocused();
+
+    // ══ 3 again. MAP BASE, REVISITED (NEO-708): the footer's Back (past the skipped steps) reopens
+    // the mapping form itself, never a bare "Base is mapped." summary, with the section the Base now
+    // links ticked. A checklist-only Base has no marketplace id on any side, so the wizard counts it
+    // as not yet mapped: the form is in its first-map mode and its button still reads "Confirm Base
+    // Set" (the re-map mode's "Next" / "Re-map Base Set" needs marketplace ids, which a hand-made
+    // set never carries, R7a). The pick is the operator's to work: untick the one section and
+    // Confirm is held, tick it back and it is usable; Confirm with the pick unchanged writes nothing
+    // and goes on to Attributes again. The checklist has one section, all base-like, so there is no
+    // "Show all checklist sections" box to show.
+    await footer.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
+    await expect(page).toHaveURL(/[?&]step=base(&|$)/);
+    await expect(baseSection).toHaveAttribute("aria-selected", "true");
+    await expect(page.getByText("Base is mapped.", { exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Re-map Base", exact: true })).toHaveCount(0);
+    await expect(mapBase.getByRole("checkbox", { name: /^Show all checklist sections/ })).toHaveCount(0);
+    await expect(next("Confirm Base Set")).not.toHaveAttribute("aria-disabled", "true");
+    await expect(next("Next")).toHaveCount(0);
+    await expect(next("Re-map Base Set")).toHaveCount(0);
+    await expectAccessible(page, { label: "Set Up wizard: Map Base, revisited" });
+    await baseSection.click();
+    await expect(baseSection).toHaveAttribute("aria-selected", "false");
+    await expect(next("Confirm Base Set")).toHaveAttribute("aria-disabled", "true");
+    await expect(footer.getByText("Pick a set to go on.", { exact: true })).toBeVisible();
+    await baseSection.click();
+    await expect(baseSection).toHaveAttribute("aria-selected", "true");
+    await expect(next("Confirm Base Set")).not.toHaveAttribute("aria-disabled", "true");
+    await next("Confirm Base Set").click();
+    await expect(attributes).toBeVisible();
+    await expect(attributes).toBeFocused();
+
     // NEO-710 (Jason): Release Date, Total Cards and Card prefix are not useful in the grid's body; they
     // live in the drawer only, and Print run (the default for new cards) takes their place. A cell is
     // named "<column> for <row>" on both layouts (the desktop table and the phone's list), so the
