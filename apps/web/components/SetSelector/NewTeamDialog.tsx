@@ -181,7 +181,7 @@ export default function NewTeamDialog({
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
-  const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const locationInputRef = useRef<HTMLInputElement | null>(null);
   /** Where focus goes for the length of the create — see the effect below. */
   const createButtonRef = useRef<HTMLButtonElement | null>(null);
   const errorId = useId();
@@ -214,11 +214,12 @@ export default function NewTeamDialog({
     const releaseBackground = dialogRef.current
       ? inertBackground(dialogRef.current)
       : () => {};
-    // Opens on the field the operator came to type in, not on Cancel: nothing
-    // here is destructive, so the safe thing and the intended thing coincide.
+    // Opens on the first field in the form (Location, which reads before the
+    // name), not on Cancel: nothing here is destructive, so the safe thing and
+    // the intended thing coincide.
     // Same departure from `ConfirmDialog`, and the same reasoning, as
     // `AddLeagueDialog`.
-    nameInputRef.current?.focus();
+    locationInputRef.current?.focus();
     return () => {
       // Released BEFORE focus goes back: focusing an element that is still
       // inert is a no-op.
@@ -498,7 +499,7 @@ export default function NewTeamDialog({
               describedBy={error ? errorId : undefined}
               // No field ids: see `titleId`. The fields are addressed by their
               // aria-labels, which is what the flows target.
-              nameInputRef={nameInputRef}
+              locationInputRef={locationInputRef}
               disabled={creating}
               onSubmit={() => void create()}
             />

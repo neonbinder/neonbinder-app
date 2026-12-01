@@ -1,12 +1,12 @@
 // R1 - ONE feature (NEO-709): on the Tidy Up walk, a card that reads "No team on this card." offers
 // "+ Add new team" beside "+ Add team" on its Team tile. It opens the inline "New team" form in the
-// tile with focus in "New team name"; "Create team <name>" makes the team AND puts it on the card,
+// tile with focus in "New team location (optional)"; "Create team <name>" makes the team AND puts it on the card,
 // so the tile shows it as the card's team and the stored card holds it.
 //
 // The flow, on one hand-added teamless card: the walk opens on it pink ("To fix"); "No team on this
 // card" answers it (the tile reads "No team on this card.", nothing pink, the card stays on
 // screen), which is the state under test. Both add buttons are there (exact names); "+ Add new team"
-// opens the group "New team: unnamed" with "New team name" focused; a single-token name, then
+// opens the group "New team: unnamed" with "New team location (optional)" focused; a single-token name, then
 // "Create team <name>": the form closes, the tile shows the plain "Team <name>" row and the "No team
 // on this card." line is gone.
 //
@@ -86,11 +86,12 @@ test(
     await expect(addNewTeam).toBeVisible();
     await expect(newTeamForm).toHaveCount(0);
 
-    // ── + Add new team: the inline form, focus in its name field ──
+    // ── + Add new team: the inline form, focus in its location field (first in the form) ──
     await addNewTeam.click();
     await expect(newTeamForm).toBeVisible();
+    const locationField = newTeamForm.getByRole("textbox", { name: "New team location (optional)", exact: true });
+    await expect(locationField).toBeFocused();
     const nameField = newTeamForm.getByRole("textbox", { name: "New team name", exact: true });
-    await expect(nameField).toBeFocused();
     // The form takes the buttons' place while it is open.
     await expect(addNewTeam).toHaveCount(0);
     await nameField.fill(TEAM);

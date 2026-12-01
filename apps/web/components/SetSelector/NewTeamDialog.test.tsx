@@ -613,11 +613,12 @@ describe("NewTeamDialog — dismissal", () => {
 });
 
 describe("NewTeamDialog — focus", () => {
-  it("opens focus on the NAME field, not on Cancel", () => {
+  it("opens focus on the LOCATION field (first in the form), not on Cancel", () => {
     // Nothing here is destructive: creating a team is additive, so the safe
-    // thing and the thing the operator came to do are the same thing.
+    // thing and the thing the operator came to do are the same thing. Location
+    // reads before the name, so focus starts there (Jason, 2026-11-30).
     renderDialog();
-    expect(document.activeElement).toBe(nameField());
+    expect(document.activeElement).toBe(locationField());
   });
 
   it("returns focus to whatever opened it", () => {
@@ -632,7 +633,7 @@ describe("NewTeamDialog — focus", () => {
     rerender(
       <Host open initialName="Padres" onCreated={onCreated} onClose={onClose} />,
     );
-    expect(document.activeElement).toBe(nameField());
+    expect(document.activeElement).toBe(locationField());
 
     rerender(
       <Host open={false} initialName="Padres" onCreated={onCreated} onClose={onClose} />,
