@@ -113,6 +113,26 @@ describe("identityDrafts", () => {
     });
     expect(drafts[1]).toMatchObject({ targetId: "z", mlbamId: 900102, otherPlayerIds: [] });
     expect(drafts[1]).not.toHaveProperty("mlbBirthDate");
+    // A roster person carries no source.
+    expect(drafts[0]).not.toHaveProperty("source");
+  });
+
+  test("a manager or a draft pick carries where he came from; a draft pick has no team (NEO-678)", () => {
+    const plan = planPlayerLinks([
+      r({ key: "1", status: "ambiguous", candidates: [{ id: p("a") }, { id: p("b") }] }),
+      r({ key: "2", status: "ambiguous", candidates: [{ id: p("c") }, { id: p("d") }] }),
+    ]);
+    const drafts = identityDrafts(
+      plan,
+      new Map([
+        ["1", { mlbamId: 900201, mlbName: "Wendell Brightwater", rosterTeamId: "t1" as Id<"teams">, source: "manager" as const }],
+        ["2", { mlbamId: 900202, mlbName: "Ferris Lakemont", source: "draft" as const }],
+      ]),
+      2026,
+    );
+    expect(drafts[0]).toMatchObject({ source: "manager", rosterTeamId: "t1" });
+    expect(drafts[1]).toMatchObject({ source: "draft" });
+    expect(drafts[1]).not.toHaveProperty("rosterTeamId");
   });
 });
 

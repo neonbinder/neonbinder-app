@@ -112,6 +112,8 @@ export type IncomingPerson = {
   mlbName: string;
   mlbBirthDate?: string;
   rosterTeamId?: Id<"teams">;
+  /** NEO-678: a manager or a draft pick; absent = a roster entry. */
+  source?: "manager" | "draft";
 };
 
 export type IdentityDraft = Omit<Extract<MlbSyncSuggestion, { kind: "playerIdentity" }>, "updatedAt">;
@@ -222,6 +224,7 @@ export function identityDrafts(
       ...(person.mlbBirthDate !== undefined ? { mlbBirthDate: person.mlbBirthDate } : {}),
       otherPlayerIds: capIdentityCandidates(others),
       ...(person.rosterTeamId !== undefined ? { rosterTeamId: person.rosterTeamId } : {}),
+      ...(person.source !== undefined ? { source: person.source } : {}),
     });
   }
   return out;

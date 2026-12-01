@@ -3486,6 +3486,12 @@ export const seedMyTestMlbSuggestion = mutation({
     otherPlayerNames: v.optional(v.array(v.string())),
     /** `playerIdentity`: the team the roster entry is on, by full name. */
     rosterTeamName: v.optional(v.string()),
+    /**
+     * NEO-678, `playerIdentity`: where the person came from. `manager` = the
+     * team above is the one he manages (approving writes a manager stint);
+     * `draft` = a draft pick (approving writes no stint). Absent = a roster.
+     */
+    source: v.optional(v.union(v.literal("manager"), v.literal("draft"))),
   },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
@@ -3576,6 +3582,7 @@ export const seedMyTestMlbSuggestion = mutation({
           ...(args.mlbBirthDate !== undefined ? { mlbBirthDate: args.mlbBirthDate } : {}),
           otherPlayerIds: others,
           ...(rosterTeam ? { rosterTeamId: rosterTeam._id } : {}),
+          ...(args.source !== undefined ? { source: args.source } : {}),
         };
         break;
       }

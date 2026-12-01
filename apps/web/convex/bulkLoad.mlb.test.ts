@@ -1400,6 +1400,77 @@ describe("stintAlreadyPresent keys on the role", () => {
   });
 });
 
+describe("a roster stint carries its role (NEO-678)", () => {
+  async function world() {
+    const t = convexTest(schema, modules);
+    armed();
+    const sportId = await seedSport(t);
+    const teamId = await t.run(async (ctx) =>
+      ctx.db.insert("teams", {
+        name: "Hounds",
+        nameNormalized: normalizeTeamName("Hounds"),
+        sportId,
+        lastUpdated: 1_700_000_000_000,
+      }),
+    );
+    return { t, teamId };
+  }
+  const load = (
+    t: T,
+    loadStartedAt: number,
+    stints: Array<{ teamId: Id<"teams">; fromYear: number; toYear: number; role?: "manager" }>,
+  ) =>
+    t.mutation(internal.bulkLoad.upsertPlayers, {
+      confirm: CONFIRM,
+      sport: "Baseball",
+      loadStartedAt,
+      players: [{ key: "k", name: "Wendell Brightwater", mlbamId: 910201, stints }],
+    });
+
+  test("a created player keeps a manager stint's role; a playing stint on the same team and year is a second stint", async () => {
+    const { t, teamId } = await world();
+    const at = await epoch();
+    const res = await load(t, at, [
+      { teamId, fromYear: 2026, toYear: 2026, role: "manager" },
+      { teamId, fromYear: 2026, toYear: 2026 },
+    ]);
+    expect(res.results[0].status).toBe("created");
+    expect(res.summary.stintsAdded).toBe(2);
+    const [row] = await allPlayers(t);
+    expect(row.teamYears).toEqual(
+      expect.arrayContaining([
+        { teamId, fromYear: 2026, toYear: 2026, role: "manager" },
+        { teamId, fromYear: 2026, toYear: 2026 },
+      ]),
+    );
+    expect(row.teamYears).toHaveLength(2);
+  });
+
+  test("a rerun adds nothing, and a playing-only stint has no role key at all", async () => {
+    const { t, teamId } = await world();
+    const at = await epoch();
+    await load(t, at, [{ teamId, fromYear: 2026, toYear: 2026 }]);
+    const [before] = await allPlayers(t);
+    expect(before.teamYears).toEqual([{ teamId, fromYear: 2026, toYear: 2026 }]);
+    expect(Object.keys(before.teamYears![0])).not.toContain("role");
+    const again = await load(t, at, [{ teamId, fromYear: 2026, toYear: 2026 }]);
+    expect(again.summary.stintsAdded).toBe(0);
+    expect(await allPlayers(t)).toEqual([before]);
+  });
+
+  test("an adopted player gains a manager stint beside his playing one, once", async () => {
+    const { t, teamId } = await world();
+    const at = await epoch();
+    await load(t, at, [{ teamId, fromYear: 2020, toYear: 2020 }]);
+    const first = await load(t, at, [{ teamId, fromYear: 2020, toYear: 2020, role: "manager" }]);
+    expect(first.summary.stintsAdded).toBe(1);
+    const second = await load(t, at, [{ teamId, fromYear: 2020, toYear: 2020, role: "manager" }]);
+    expect(second.summary.stintsAdded).toBe(0);
+    const [row] = await allPlayers(t);
+    expect(row.teamYears).toHaveLength(2);
+  });
+});
+
 // ---------------------------------------------------------------------------
 // NEO-701 — the team test on a link by name
 // ---------------------------------------------------------------------------

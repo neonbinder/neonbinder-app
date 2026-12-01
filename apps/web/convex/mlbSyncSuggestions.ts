@@ -174,6 +174,12 @@ const suggestionViewValidator = v.object({
   ),
   /** `playerIdentity`: the team the roster entry is on (the stint approving adds). */
   rosterTeam: v.optional(teamLabelValidator),
+  /**
+   * NEO-678, `playerIdentity`: where the person came from. `manager` = a coach
+   * roster's manager (the team above is the one he manages); `draft` = a draft
+   * pick (no team). Absent = a roster entry.
+   */
+  source: v.optional(v.union(v.literal("manager"), v.literal("draft"))),
   /** NEO-697 (`forTarget` only, `playerIdentity`): the target's own career, at most 20 stints. */
   targetStints: v.optional(v.array(stintViewValidator)),
   /** NEO-697: how many more stints the target has past `targetStints`. */
@@ -477,6 +483,7 @@ async function project(
         reason: row.reason,
         otherPlayers: others,
         ...(rosterTeam ? { rosterTeam } : {}),
+        ...(row.source !== undefined ? { source: row.source } : {}),
         ...(own ? { targetStints: own.stints } : {}),
         ...(own?.moreStints !== undefined ? { targetMoreStints: own.moreStints } : {}),
       };
@@ -1114,9 +1121,17 @@ async function approvePlayerIdentity(
             name: row.mlbName,
             ...(row.mlbBirthDate !== undefined ? { birthDate: row.mlbBirthDate } : {}),
             mlbamId: row.mlbamId,
+            // NEO-678: a draft pick has no stint; a manager's is a manager stint.
             stints:
-              row.rosterTeamId !== undefined
-                ? [{ teamId: row.rosterTeamId, fromYear: row.season, toYear: row.season }]
+              row.rosterTeamId !== undefined && row.source !== "draft"
+                ? [
+                    {
+                      teamId: row.rosterTeamId,
+                      fromYear: row.season,
+                      toYear: row.season,
+                      ...(row.source === "manager" ? { role: "manager" as const } : {}),
+                    },
+                  ]
                 : [],
             decision: { create: true },
           },
@@ -1212,7 +1227,7 @@ async function approvePlayerIdentity(
       ? null
       : unionPlayerAliases(chosen, [row.mlbName]);
   if (merged !== null && merged.added > 0) patch.aliases = merged.next;
-  if (row.rosterTeamId !== undefined) {
+  if (row.rosterTeamId !== undefined && row.source !== "draft") {
     const team = await ctx.db.get(row.rosterTeamId);
     const sports = new Set<Id<"selectorOptions">>([
       chosen.sportId,
@@ -1220,7 +1235,11 @@ async function approvePlayerIdentity(
     ]);
     if (team && sports.has(team.sportId)) {
       const career = (chosen.teamYears ?? []).map((s) => ({ ...s }));
-      const cls = classifyStint(career, { teamId: row.rosterTeamId, season: row.season });
+      const cls = classifyStint(career, {
+        teamId: row.rosterTeamId,
+        season: row.season,
+        ...(row.source === "manager" ? { role: "manager" as const } : {}),
+      });
       if (cls.kind === "extend") {
         career[cls.index] = { ...career[cls.index], toYear: cls.toYear };
         patch.teamYears = sortTeamYears(career);

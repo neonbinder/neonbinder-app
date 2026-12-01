@@ -740,6 +740,286 @@ async function identityFacts(
   return { holders, holdsOtherId, holderOutsideSport, holderBirthYearContradicts };
 }
 
+/** Which feed a person came from: it decides what his stint is (and whether he gets one). */
+type IdentifyKind = "roster" | "manager" | "draft";
+
+type CoreRow = {
+  personId: number;
+  fullName: string;
+  birthDate?: string;
+  mlbTeamIds?: number[];
+  /** A rehab visit (roster rows only; manager and draft rows have no rehab filter). */
+  rehab: boolean;
+};
+
+/** One person after step 1: what he does to a career NB already holds. */
+type CorePlan = {
+  index: number;
+  row: CoreRow;
+  wire: {
+    key: string;
+    name: string;
+    birthYear?: number;
+    birthDate?: string;
+    mlbamId: number;
+    mlbTeamIds?: number[];
+    stints: Array<{
+      teamId: Id<"teams">;
+      fromYear: number;
+      toYear: number;
+      role?: "manager";
+    }>;
+  };
+  holder: Doc<"players"> | null;
+  extend?: { index: number; toYear: number };
+  /** Plan only: counted as created by an earlier chunk, so not sent to the loader again. */
+  planned?: boolean;
+  /** A rehab appearance of a man NB holds no row for: not created (P23), never sent. */
+  rehabNoHolder?: boolean;
+  /** An identity question about this person is open: nothing is done with him (R2). */
+  leftAlone?: boolean;
+};
+
+/**
+ * The one identify-and-load core the roster, manager and draft feeds share
+ * (NEO-678; it was `applyRoster`'s steps 1 and 2).
+ *
+ * Step 1 reads what each person does to a career NB already holds. Step 2 asks
+ * who he is: the loader's own preview, then the link rule (MLB id first, then
+ * the exactly-one name + birth date match, the D8 held adopt, the NEO-701
+ * career gate, a question on a tie, and R2's leave-alone), then the write.
+ *
+ * What differs by `kind` and nothing else:
+ *  - `roster`: a playing stint `{teamId, S, S}`; the rehab verdict applies.
+ *  - `manager`: the same stint with `role: "manager"`; no rehab filter.
+ *  - `draft`: no stint, and nothing to extend (`teamId` is null); no rehab filter.
+ * The identity question carries `source` for the last two.
+ */
+async function identifyAndLoad(
+  ctx: MutationCtx,
+  input: {
+    write: boolean;
+    counts: Counter;
+    sportId: Id<"selectorOptions">;
+    kind: IdentifyKind;
+    plan: boolean;
+    season: number;
+    /** Null only in a plan, for a team the apply phase would create first; always null for a draft. */
+    teamId: Id<"teams"> | null;
+    loadStartedAt: number;
+    rows: ReadonlyArray<CoreRow>;
+    plannedIds?: ReadonlyArray<number>;
+    plannedAdoptedIds?: ReadonlyArray<number>;
+    plannedAskedIds?: ReadonlyArray<number>;
+    nightShared?: ReadonlyArray<Id<"players">>;
+  },
+): Promise<{
+  plans: CorePlan[];
+  consumed: number;
+  createdIds: number[];
+  askedIds: number[];
+  targets: NonNullable<ChunkResult["targets"]>;
+}> {
+  const { write, counts, sportId, kind, season, teamId } = input;
+  const role = kind === "manager" ? ("manager" as const) : undefined;
+  const stintOf = (): CorePlan["wire"]["stints"] =>
+    teamId === null || kind === "draft"
+      ? []
+      : [{ teamId, fromYear: season, toYear: season, ...(role ? { role } : {}) }];
+
+  // 1. What each person does to a career we already hold (read only).
+  const alreadyPlanned = new Set(input.plan ? (input.plannedIds ?? []) : []);
+  const alreadyAdopted = new Set(input.plan ? (input.plannedAdoptedIds ?? []) : []);
+  // R2: an MLB person an admin has not yet answered about is left alone on
+  // every later night: not created, not adopted, no stint, no birth date.
+  const askedOpen = await openIdentityIds(
+    ctx,
+    input.rows.map((r) => r.personId),
+  );
+  if (input.plan) for (const id of input.plannedAskedIds ?? []) askedOpen.add(id);
+  const plans: CorePlan[] = [];
+  for (const [index, row] of input.rows.entries()) {
+    if (askedOpen.has(row.personId)) {
+      plans.push({
+        index,
+        row,
+        holder: null,
+        leftAlone: true,
+        wire: {
+          key: String(row.personId),
+          name: row.fullName,
+          mlbamId: row.personId,
+          stints: [],
+        },
+      });
+      continue;
+    }
+    // Only a playing roster entry has a rehab verdict.
+    const rehab = kind === "roster" && row.rehab;
+    const holders = await ctx.db
+      .query("players")
+      .withIndex("by_mlbam_id", (q) =>
+        q.eq("externalIds.mlbamId", row.personId),
+      )
+      .take(2);
+    const holder = holders.length === 1 ? holders[0] : null;
+    let stints = stintOf();
+    let extend: CorePlan["extend"];
+    const planned = holder === null && alreadyPlanned.has(row.personId);
+    if (kind === "draft") {
+      stints = [];
+    } else if (teamId === null || planned) {
+      // A plan for a team that does not exist yet: nothing can be classified.
+      if (rehab) bump(counts, "rehabSkipped");
+      else bump(counts, "stintsAdded");
+      stints = [];
+    } else if (holder) {
+      const cls = classifyStint(holder.teamYears ?? [], {
+        teamId,
+        season,
+        ...(role ? { role } : {}),
+        rehabOnly: rehab,
+      });
+      if (cls.kind === "present") stints = [];
+      else if (cls.kind === "skipped-rehab") {
+        stints = [];
+        bump(counts, "rehabSkipped");
+      } else if (cls.kind === "extend") {
+        stints = [];
+        extend = { index: cls.index, toYear: cls.toYear };
+      }
+    } else if (rehab) {
+      stints = [];
+      bump(counts, "rehabSkipped");
+    }
+    const rehabNoHolder = holder === null && rehab;
+    const year = datableBirthYear(row.birthDate);
+    const datable = year !== undefined;
+    plans.push({
+      index,
+      row,
+      holder,
+      ...(extend ? { extend } : {}),
+      ...(planned ? { planned } : {}),
+      ...(rehabNoHolder ? { rehabNoHolder } : {}),
+      wire: {
+        key: String(row.personId),
+        name: row.fullName,
+        ...(datable ? { birthYear: year, birthDate: row.birthDate } : {}),
+        mlbamId: row.personId,
+        ...(row.mlbTeamIds !== undefined ? { mlbTeamIds: row.mlbTeamIds } : {}),
+        stints,
+      },
+    });
+  }
+
+  // 2. Who is each person? The loader's own preview, then the link rule.
+  let consumed = plans.length;
+  const createdIds: number[] = [];
+  const askedIds: number[] = [];
+  const planTargets: NonNullable<ChunkResult["targets"]> = [];
+  const toLoad = plans.filter(
+    (p) => !p.planned && !p.rehabNoHolder && !p.leftAlone,
+  );
+  if (toLoad.length > 0) {
+    const preview = await loadRosterPlayers(
+      ctx,
+      {
+        sport: MLB_SYNC_SPORT,
+        loadStartedAt: input.loadStartedAt,
+        players: toLoad.map((p) => p.wire),
+      },
+      false,
+    );
+    if (preview.processed < toLoad.length)
+      consumed = toLoad[preview.processed].index;
+    const link = planPlayerLinks(
+      preview.results,
+      new Set((input.nightShared ?? []).map(String)),
+    );
+    planTargets.push(
+      ...link.targets.map((t) => ({
+        playerId: t.id,
+        personId: Number(t.key),
+      })),
+    );
+    const incoming = new Map(
+      toLoad.map((p) => [
+        p.wire.key,
+        {
+          mlbamId: p.row.personId,
+          mlbName: p.row.fullName,
+          ...(p.row.birthDate !== undefined && isBirthDate(p.row.birthDate)
+            ? { mlbBirthDate: p.row.birthDate }
+            : {}),
+          // A rehab visit is no stint: approving adds none (P18). A draft
+          // pick has no team: approving writes no stint.
+          ...(teamId !== null && kind !== "draft" && !(kind === "roster" && p.row.rehab)
+            ? { rosterTeamId: teamId }
+            : {}),
+          ...(kind !== "roster" ? { source: kind } : {}),
+        },
+      ]),
+    );
+    const facts = await identityFacts(ctx, link, incoming, sportId);
+    for (const draft of identityDrafts(link, incoming, season, facts)) {
+      const outcome = await raise(ctx, counts, draft);
+      if (draft.kind === "playerIdentity" && outcome !== "invalid")
+        askedIds.push(draft.mlbamId);
+    }
+
+    const adoptBy = new Map(link.send.map((s) => [s.key, s] as const));
+    const creates = new Set(
+      preview.results
+        .filter((r) => r.status === "would-create")
+        .map((r) => r.key),
+    );
+    const sendPlans = toLoad
+      .slice(0, preview.processed)
+      .filter((p) => creates.has(p.wire.key) || adoptBy.has(p.wire.key));
+    bump(counts, "held", preview.processed - sendPlans.length);
+
+    if (sendPlans.length > 0) {
+      const written = await loadRosterPlayers(
+        ctx,
+        {
+          sport: MLB_SYNC_SPORT,
+          loadStartedAt: input.loadStartedAt,
+          players: sendPlans.map((p) => {
+            const s = adoptBy.get(p.wire.key);
+            // A `held` single candidate is adopted by the operator's rule
+            // (D8); an id or name match the loader adopts on its own.
+            return s?.how === "held"
+              ? { ...p.wire, decision: { adopt: s.id } }
+              : p.wire;
+          }),
+        },
+        write,
+      );
+      for (const r of written.results) {
+        if (r.status === "created" || r.status === "would-create") {
+          bump(counts, "playersCreated");
+          createdIds.push(Number(r.key));
+        } else if (r.status === "ambiguous" || r.status === "held") {
+          bump(counts, "held");
+        }
+        // A man an earlier plan chunk adopted is found by his MLB id in the
+        // apply after his first club: his birth date is filled once.
+        if (
+          r.filled?.includes("birthDate") &&
+          !alreadyAdopted.has(Number(r.key))
+        )
+          bump(counts, "birthDatesFilled");
+      }
+      bump(counts, "stintsAdded", written.summary.stintsAdded);
+      if (written.processed < sendPlans.length) {
+        consumed = sendPlans[written.processed].index;
+      }
+    }
+  }
+  return { plans, consumed, createdIds, askedIds, targets: planTargets };
+}
+
 export const applyRoster = internalMutation({
   args: {
     plan: v.boolean(),
@@ -749,6 +1029,12 @@ export const applyRoster = internalMutation({
     loadStartedAt: v.number(),
     rows: v.array(rosterRowValidator),
     releases: v.array(releaseValidator),
+    /**
+     * NEO-678: `manager` writes each row a manager stint on the team (a stint
+     * with `role: "manager"`). There are no releases and no rehab filter for it.
+     * Absent = the playing roster, exactly as before.
+     */
+    role: v.optional(v.literal("manager")),
     /**
      * A plan only: people an earlier plan chunk already counted as created.
      * Nothing persists between plan chunks, so without this a man on two
@@ -780,222 +1066,26 @@ export const applyRoster = internalMutation({
     planOrApply(args.plan, async (write) => {
       const counts: Counter = {};
       const { season, teamId } = args;
+      const role = args.role;
       const sportId = await baseballSportId(ctx);
-      const stintOf = (): Array<{
-        teamId: Id<"teams">;
-        fromYear: number;
-        toYear: number;
-      }> =>
-        teamId === null ? [] : [{ teamId, fromYear: season, toYear: season }];
 
-      // 1. What each person does to a career we already hold (read only).
-      type Row = {
-        index: number;
-        row: Infer<typeof rosterRowValidator>;
-        wire: {
-          key: string;
-          name: string;
-          birthYear?: number;
-          birthDate?: string;
-          mlbamId: number;
-          mlbTeamIds?: number[];
-          stints: Array<{
-            teamId: Id<"teams">;
-            fromYear: number;
-            toYear: number;
-          }>;
-        };
-        holder: Doc<"players"> | null;
-        extend?: { index: number; toYear: number };
-        /** Plan only: counted as created by an earlier chunk, so not sent to the loader again. */
-        planned?: boolean;
-        /** A rehab appearance of a man NB holds no row for: not created (P23), never sent. */
-        rehabNoHolder?: boolean;
-        /** An identity question about this person is open: nothing is done with him (R2). */
-        leftAlone?: boolean;
-      };
-      const alreadyPlanned = new Set(args.plan ? (args.plannedIds ?? []) : []);
-      const alreadyAdopted = new Set(args.plan ? (args.plannedAdoptedIds ?? []) : []);
-      // R2: an MLB person an admin has not yet answered about is left alone on
-      // every later night: not created, not adopted, no stint, no birth date.
-      const askedOpen = await openIdentityIds(
-        ctx,
-        args.rows.map((r) => r.personId),
-      );
-      if (args.plan) for (const id of args.plannedAskedIds ?? []) askedOpen.add(id);
-      const plans: Row[] = [];
-      for (const [index, row] of args.rows.entries()) {
-        if (askedOpen.has(row.personId)) {
-          plans.push({
-            index,
-            row,
-            holder: null,
-            leftAlone: true,
-            wire: {
-              key: String(row.personId),
-              name: row.fullName,
-              mlbamId: row.personId,
-              stints: [],
-            },
-          });
-          continue;
-        }
-        const holders = await ctx.db
-          .query("players")
-          .withIndex("by_mlbam_id", (q) =>
-            q.eq("externalIds.mlbamId", row.personId),
-          )
-          .take(2);
-        const holder = holders.length === 1 ? holders[0] : null;
-        let stints = stintOf();
-        let extend: Row["extend"];
-        const planned = holder === null && alreadyPlanned.has(row.personId);
-        if (teamId === null || planned) {
-          // A plan for a team that does not exist yet: nothing can be classified.
-          if (row.rehab) bump(counts, "rehabSkipped");
-          else bump(counts, "stintsAdded");
-          stints = [];
-        } else if (holder) {
-          const cls = classifyStint(holder.teamYears ?? [], {
-            teamId,
-            season,
-            rehabOnly: row.rehab,
-          });
-          if (cls.kind === "present") stints = [];
-          else if (cls.kind === "skipped-rehab") {
-            stints = [];
-            bump(counts, "rehabSkipped");
-          } else if (cls.kind === "extend") {
-            stints = [];
-            extend = { index: cls.index, toYear: cls.toYear };
-          }
-        } else if (row.rehab) {
-          stints = [];
-          bump(counts, "rehabSkipped");
-        }
-        const rehabNoHolder = holder === null && row.rehab;
-        const year = datableBirthYear(row.birthDate);
-        const datable = year !== undefined;
-        plans.push({
-          index,
-          row,
-          holder,
-          ...(extend ? { extend } : {}),
-          ...(planned ? { planned } : {}),
-          ...(rehabNoHolder ? { rehabNoHolder } : {}),
-          wire: {
-            key: String(row.personId),
-            name: row.fullName,
-            ...(datable ? { birthYear: year, birthDate: row.birthDate } : {}),
-            mlbamId: row.personId,
-            ...(row.mlbTeamIds !== undefined ? { mlbTeamIds: row.mlbTeamIds } : {}),
-            stints,
-          },
-        });
-      }
-
-      // 2. Who is each person? The loader's own preview, then the link rule.
-      let consumed = plans.length;
-      const createdIds: number[] = [];
-      const askedIds: number[] = [];
-      const planTargets: NonNullable<ChunkResult["targets"]> = [];
-      const toLoad = plans.filter(
-        (p) => !p.planned && !p.rehabNoHolder && !p.leftAlone,
-      );
-      if (toLoad.length > 0) {
-        const preview = await loadRosterPlayers(
-          ctx,
-          {
-            sport: MLB_SYNC_SPORT,
-            loadStartedAt: args.loadStartedAt,
-            players: toLoad.map((p) => p.wire),
-          },
-          false,
-        );
-        if (preview.processed < toLoad.length)
-          consumed = toLoad[preview.processed].index;
-        const link = planPlayerLinks(
-          preview.results,
-          new Set((args.nightShared ?? []).map(String)),
-        );
-        planTargets.push(
-          ...link.targets.map((t) => ({
-            playerId: t.id,
-            personId: Number(t.key),
-          })),
-        );
-        const incoming = new Map(
-          toLoad.map((p) => [
-            p.wire.key,
-            {
-              mlbamId: p.row.personId,
-              mlbName: p.row.fullName,
-              ...(p.row.birthDate !== undefined && isBirthDate(p.row.birthDate)
-                ? { mlbBirthDate: p.row.birthDate }
-                : {}),
-              // A rehab visit is no stint: approving adds none (P18).
-              ...(teamId !== null && !p.row.rehab
-                ? { rosterTeamId: teamId }
-                : {}),
-            },
-          ]),
-        );
-        const facts = await identityFacts(ctx, link, incoming, sportId);
-        for (const draft of identityDrafts(link, incoming, season, facts)) {
-          const outcome = await raise(ctx, counts, draft);
-          if (draft.kind === "playerIdentity" && outcome !== "invalid")
-            askedIds.push(draft.mlbamId);
-        }
-
-        const adoptBy = new Map(link.send.map((s) => [s.key, s] as const));
-        const creates = new Set(
-          preview.results
-            .filter((r) => r.status === "would-create")
-            .map((r) => r.key),
-        );
-        const sendPlans = toLoad
-          .slice(0, preview.processed)
-          .filter((p) => creates.has(p.wire.key) || adoptBy.has(p.wire.key));
-        bump(counts, "held", preview.processed - sendPlans.length);
-
-        if (sendPlans.length > 0) {
-          const written = await loadRosterPlayers(
-            ctx,
-            {
-              sport: MLB_SYNC_SPORT,
-              loadStartedAt: args.loadStartedAt,
-              players: sendPlans.map((p) => {
-                const s = adoptBy.get(p.wire.key);
-                // A `held` single candidate is adopted by the operator's rule
-                // (D8); an id or name match the loader adopts on its own.
-                return s?.how === "held"
-                  ? { ...p.wire, decision: { adopt: s.id } }
-                  : p.wire;
-              }),
-            },
-            write,
-          );
-          for (const r of written.results) {
-            if (r.status === "created" || r.status === "would-create") {
-              bump(counts, "playersCreated");
-              createdIds.push(Number(r.key));
-            } else if (r.status === "ambiguous" || r.status === "held") {
-              bump(counts, "held");
-            }
-            // A man an earlier plan chunk adopted is found by his MLB id in the
-            // apply after his first club: his birth date is filled once.
-            if (
-              r.filled?.includes("birthDate") &&
-              !alreadyAdopted.has(Number(r.key))
-            )
-              bump(counts, "birthDatesFilled");
-          }
-          bump(counts, "stintsAdded", written.summary.stintsAdded);
-          if (written.processed < sendPlans.length) {
-            consumed = sendPlans[written.processed].index;
-          }
-        }
-      }
+      // 1-2. Who is each person, and what does he do to his career.
+      const core = await identifyAndLoad(ctx, {
+        write,
+        counts,
+        sportId,
+        kind: role === "manager" ? "manager" : "roster",
+        plan: args.plan,
+        season,
+        teamId,
+        loadStartedAt: args.loadStartedAt,
+        rows: args.rows,
+        plannedIds: args.plannedIds,
+        plannedAdoptedIds: args.plannedAdoptedIds,
+        plannedAskedIds: args.plannedAskedIds,
+        nightShared: args.nightShared,
+      });
+      const { plans, consumed } = core;
 
       // 3. A season that continues a stint extends it, for the rows consumed.
       for (const p of plans.slice(0, consumed)) {
@@ -1005,7 +1095,9 @@ export const applyRoster = internalMutation({
           continue;
         const career = (fresh.teamYears ?? []).map((s) => ({ ...s }));
         const at = career[p.extend.index];
-        if (!at || at.teamId !== teamId || at.toYear !== season - 1) continue;
+        // A manager stint extends only from a manager stint, a playing one only from a playing one.
+        if (!at || at.teamId !== teamId || at.toYear !== season - 1 || at.role !== role)
+          continue;
         career[p.extend.index] = { ...at, toYear: p.extend.toYear };
         bump(counts, "stintsExtended");
         if (write) {
@@ -1017,7 +1109,8 @@ export const applyRoster = internalMutation({
       }
 
       // 4. A release ends an OPEN stint, at the last season he was on the roster (BC2).
-      if (teamId !== null) {
+      // A manager has none: a firing leaves his closed season stint as it is.
+      if (teamId !== null && role === undefined) {
         for (const rel of args.releases) {
           const holders = await ctx.db
             .query("players")
@@ -1048,9 +1141,84 @@ export const applyRoster = internalMutation({
       return {
         counts,
         consumed,
-        ...(args.plan ? { createdIds, askedIds, targets: planTargets } : {}),
+        ...(args.plan
+          ? { createdIds: core.createdIds, askedIds: core.askedIds, targets: core.targets }
+          : {}),
       };
     }),
+});
+
+const draftRowValidator = v.object({
+  personId: v.number(),
+  fullName: v.string(),
+  birthDate: v.optional(v.string()),
+});
+
+/**
+ * NEO-678 (L9) — a person MLB's draft lists and NB holds no row for becomes a
+ * player on draft day, with NO stint: his first stint comes from a roster. The
+ * same identify-and-load core as the roster, with nothing to extend and nothing
+ * to release. Nothing from the draft is stored but the player (L1).
+ */
+export const applyDraft = internalMutation({
+  args: {
+    plan: v.boolean(),
+    season: v.number(),
+    loadStartedAt: v.number(),
+    rows: v.array(draftRowValidator),
+    plannedIds: v.optional(v.array(v.number())),
+    plannedAdoptedIds: v.optional(v.array(v.number())),
+    plannedAskedIds: v.optional(v.array(v.number())),
+    nightShared: v.optional(v.array(v.id("players"))),
+  },
+  returns: chunkResultValidator,
+  handler: async (ctx, args) =>
+    planOrApply(args.plan, async (write) => {
+      const counts: Counter = {};
+      const core = await identifyAndLoad(ctx, {
+        write,
+        counts,
+        sportId: await baseballSportId(ctx),
+        kind: "draft",
+        plan: args.plan,
+        season: args.season,
+        teamId: null,
+        loadStartedAt: args.loadStartedAt,
+        rows: args.rows.map((r) => ({ ...r, rehab: false })),
+        plannedIds: args.plannedIds,
+        plannedAdoptedIds: args.plannedAdoptedIds,
+        plannedAskedIds: args.plannedAskedIds,
+        nightShared: args.nightShared,
+      });
+      return {
+        counts,
+        consumed: core.consumed,
+        ...(args.plan
+          ? { createdIds: core.createdIds, askedIds: core.askedIds, targets: core.targets }
+          : {}),
+      };
+    }),
+});
+
+/**
+ * NEO-678 — of these MLB person ids, the ones no NB player holds. The draft step
+ * sends only these to `applyDraft`, so a night after draft day costs one fetch
+ * and these lookups.
+ */
+export const draftUnheldIds = internalQuery({
+  args: { personIds: v.array(v.number()) },
+  returns: v.array(v.number()),
+  handler: async (ctx, args) => {
+    const out: number[] = [];
+    for (const personId of args.personIds) {
+      const held = await ctx.db
+        .query("players")
+        .withIndex("by_mlbam_id", (q) => q.eq("externalIds.mlbamId", personId))
+        .take(1);
+      if (held.length === 0) out.push(personId);
+    }
+    return out;
+  },
 });
 
 // ---------------------------------------------------------------------------

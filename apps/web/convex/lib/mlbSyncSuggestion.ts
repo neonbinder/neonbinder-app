@@ -90,6 +90,10 @@ const playerIdentity = v.object({
   mlbBirthDate: v.optional(v.string()),
   otherPlayerIds: v.array(v.id("players")),
   rosterTeamId: v.optional(v.id("teams")),
+  // NEO-678: where the person came from. Absent = a roster (every row before
+  // NEO-678). `manager` = a coach roster's manager (approving writes a manager
+  // stint); `draft` = a draft pick (approving writes no stint).
+  source: v.optional(v.union(v.literal("manager"), v.literal("draft"))),
 });
 
 export const mlbSyncSuggestionValidator = v.union(

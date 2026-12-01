@@ -16,7 +16,8 @@
  * the night's transactions, the counts and failures) in its arguments:
  *
  *   seasons -> teams (leagues, then MLB clubs, then MiLB) -> transactions
- *   -> rosters, one sport at a time -> people -> (apply only) sweep -> end
+ *   -> rosters, one sport at a time (each club's players, then its managers)
+ *   -> draft -> people -> (apply only) sweep -> end
  *
  * The night runs that chain TWICE. The PLAN phase counts what the night would
  * do and writes nothing (see `mlbSyncWrites.ts`: a plan chunk is rolled back).
@@ -42,6 +43,8 @@ import type { Id } from "./_generated/dataModel";
 import { internalAction, type ActionCtx } from "./_generated/server";
 import {
   getCareerTeams,
+  getCoachRoster,
+  getDraft,
   getPeopleChanges,
   getRoster,
   getSeason,
@@ -70,6 +73,7 @@ import {
   DEFAULT_SAFETY_THRESHOLDS,
 } from "./lib/mlbSync/safetyStop";
 import { CARRY_CAPS } from "./lib/mlbSync/carryCaps";
+import { pickManagers } from "./lib/mlbSync/managers";
 import { MLB_SYNC_SPORT_IDS } from "./lib/mlbSync/sports";
 import {
   rehabIndex,
@@ -104,6 +108,8 @@ const MAX_IN_FLIGHT = 4;
 const TRANSACTION_WINDOWS_IN_FLIGHT = 1;
 /** Teams asked about per `detectTeams` query. */
 const DETECT_CHUNK = 50;
+/** Draft person ids checked against NB per `draftUnheldIds` query. */
+const DRAFT_LOOKUP_CHUNK = 100;
 /** A runaway guard on the sweep's paging loop. */
 const MAX_SWEEP_PAGES = 500;
 /**
@@ -121,7 +127,14 @@ const LOAD_STARTED_SKEW_MS = 0;
 
 type Phase = "plan" | "apply";
 type StepKind =
-  "seasons" | "teams" | "transactions" | "rosters" | "people" | "sweep" | "end";
+  | "seasons"
+  | "teams"
+  | "transactions"
+  | "rosters"
+  | "draft"
+  | "people"
+  | "sweep"
+  | "end";
 type Step = { kind: StepKind; index?: number };
 
 const ORDER: Step[] = [
@@ -132,6 +145,7 @@ const ORDER: Step[] = [
     kind: "rosters" as const,
     index,
   })),
+  { kind: "draft" },
   { kind: "people" },
   { kind: "sweep" },
   { kind: "end" },
@@ -142,6 +156,8 @@ const PASS_OF: Record<StepKind, MlbSyncPass> = {
   teams: "teams",
   transactions: "rosters",
   rosters: "rosters",
+  // NEO-678: the draft's creates are counted in the people pass (no new pass).
+  draft: "people",
   people: "people",
   sweep: "people",
   end: "people",
@@ -558,6 +574,132 @@ async function transactionsStep(
   carry.txn = reduced;
 }
 
+/**
+ * NEO-701: the MLB clubs MLB lists for each person (his career), read only for
+ * the people whose NB candidates hold a stint in MLB's world (the gate). A read
+ * that fails leaves those people `unreadable` for tomorrow. Shared by a team's
+ * players and its managers.
+ */
+async function readCareers(
+  ctx: ActionCtx,
+  carry: Carry,
+  tally: Tally,
+  people: ReadonlyArray<{ personId: number; fullName: string; birthDate?: string }>,
+): Promise<{ careers: Map<number, number[]>; unreadable: Set<number> }> {
+  const careers = new Map<number, number[]>();
+  const unreadable = new Set<number>();
+  if (people.length === 0) return { careers, unreadable };
+  const needed: number[] = [];
+  for (const part of chunk(
+    people.map((p) => ({
+      personId: p.personId,
+      fullName: p.fullName,
+      ...(p.birthDate ? { birthDate: p.birthDate } : {}),
+    })),
+    ROSTER_ROWS_PER_CALL,
+  )) {
+    needed.push(
+      ...(await ctx.runQuery(internal.mlbSyncWrites.careerReadsNeeded, {
+        rows: part,
+      })),
+    );
+  }
+  if (needed.length > 0) {
+    const read = await getCareerTeams(needed);
+    tally("rosters", { fetched: 1 });
+    if (!read.ok) {
+      // Cannot tell whose career this is: leave them for tomorrow.
+      for (const personId of needed) unreadable.add(personId);
+      tally("rosters", { failedFetches: 1 });
+      carry.failures.push({ pass: "rosters", message: read.error });
+    } else {
+      for (const c of read.data) careers.set(c.id, c.teamIds);
+    }
+  }
+  return { careers, unreadable };
+}
+
+/** What a plan chunk carries from the earlier chunks, or what an apply chunk is told about the night. */
+function planCarryArgs(carry: Carry, plan: boolean) {
+  return plan
+    ? {
+        plannedIds: carry.planned,
+        plannedAdoptedIds: (carry.targets ?? []).map((t) => t[1]),
+        plannedAskedIds: carry.asked ?? [],
+      }
+    : carry.nightShared
+      ? { nightShared: carry.nightShared }
+      : {};
+}
+
+/**
+ * Write `rows` in chunks of `ROSTER_ROWS_PER_CALL`, folding each chunk's plan
+ * results into the carry (what it would create, ask about and link) and its
+ * counts into the pass. `leading` says the first call has work even with no
+ * rows (a team's releases). Shared by the rosters, the managers and the draft.
+ */
+async function writeChunks<R>(
+  carry: Carry,
+  tally: Tally,
+  plan: boolean,
+  rows: ReadonlyArray<R>,
+  leading: boolean,
+  seenPairs: Set<string>,
+  call: (part: R[], first: boolean) => Promise<ChunkResult>,
+  pass: MlbSyncPass = "rosters",
+): Promise<void> {
+  let offset = 0;
+  let first = true;
+  while (
+    !carry.halted &&
+    (first ? rows.length > 0 || leading : offset < rows.length)
+  ) {
+    const part = rows.slice(offset, offset + ROSTER_ROWS_PER_CALL);
+    const out = await callChunk(plan, () => call(part, first));
+    first = false;
+    if (plan && out.createdIds) {
+      if (carry.planned.length + out.createdIds.length > CARRY_CAPS.planned) {
+        haltPlan(
+          carry,
+          `The night's plan lists more than ${CARRY_CAPS.planned} new players, more than one step can carry.`,
+        );
+      } else {
+        carry.planned.push(...out.createdIds);
+      }
+    }
+    if (plan && out.askedIds && out.askedIds.length > 0) {
+      const asked = (carry.asked ??= []);
+      if (asked.length + out.askedIds.length > CARRY_CAPS.planned) {
+        haltPlan(
+          carry,
+          `The night's plan asks about more than ${CARRY_CAPS.planned} players, more than one step can carry.`,
+        );
+      } else {
+        asked.push(...out.askedIds);
+      }
+    }
+    if (plan && out.targets) {
+      const pairs = (carry.targets ??= []);
+      for (const t of out.targets) {
+        const key = `${t.playerId}:${t.personId}`;
+        if (seenPairs.has(key)) continue;
+        if (pairs.length >= CARRY_CAPS.targets) {
+          haltPlan(
+            carry,
+            `The night's plan links more than ${CARRY_CAPS.targets} players, more than one step can carry.`,
+          );
+          break;
+        }
+        seenPairs.add(key);
+        pairs.push([t.playerId, t.personId]);
+      }
+    }
+    tally(pass, out.counts);
+    if (out.consumed <= 0) break;
+    offset += out.consumed;
+  }
+}
+
 async function rostersStep(
   ctx: ActionCtx,
   run: Run,
@@ -616,223 +758,266 @@ async function rostersStep(
     (carry.targets ?? []).map(([playerId, personId]) => `${playerId}:${personId}`),
   );
 
+  const playersOfTeam = async (team: { mlbamId: number; teamId: Id<"teams"> | null }) => {
+    const res = await getRoster(team.mlbamId, season.seasonId);
+    tally("rosters", { fetched: 1 });
+    if (!res.ok) {
+      // Nothing is written for this team and no release is read off a
+      // roster we could not see.
+      tally("rosters", { failedFetches: 1 });
+      carry.failures.push({ pass: "rosters", message: res.error });
+      return;
+    }
+    const seen = new Set<number>();
+    const people = res.data.filter((p) => {
+      if (seen.has(p.personId)) return false;
+      seen.add(p.personId);
+      return true;
+    });
+    const usable = people.filter((p) => rosterNameIsUsable(p.fullName));
+    tally("rosters", { held: people.length - usable.length });
+
+    // D3': skip a NEW stint for a rehabber. Only rehab assignments to this
+    // team (the night's window; the first night's window is the whole
+    // season), or, for a person with no stint yet, only rehab assignments
+    // since the season began (read per person). Roster status RA is a reason
+    // to CHECK, not a verdict: a rehabber who also has a non-rehab
+    // transaction into this team this season (an option, a recall) is on
+    // this team too, so RA skips only when the season holds none.
+    const rehab = new Map<number, boolean>();
+    const isRa = new Map<number, boolean>();
+    for (const p of usable) {
+      rehab.set(p.personId, rehabPairs.has(pairKey(p.personId, team.mlbamId)));
+      isRa.set(p.personId, p.statusCode === "RA");
+    }
+    const unreadable = new Set<number>();
+    // Who is read: with a cursor, everyone the window does not already call a
+    // rehabber, and every RA (the window is not the season); on the first
+    // night the season-wide index settles a rehab-only pair, so only an RA
+    // it does not settle is read.
+    const toCheck = usable
+      .filter((p) =>
+        isRa.get(p.personId)
+          ? hasCursor || !rehab.get(p.personId)
+          : hasCursor && !rehab.get(p.personId),
+      )
+      .map((p) => p.personId);
+    if (toCheck.length > 0 && !readStart) {
+      // No season start is known, so the season cannot be read: an RA person
+      // stays skipped (fail closed) rather than getting a stint unchecked.
+      for (const personId of toCheck)
+        if (isRa.get(personId)) rehab.set(personId, true);
+    }
+    if (toCheck.length > 0 && readStart) {
+      // A new club (a plan before its creation) has no stints: all are new.
+      const need =
+        team.teamId === null
+          ? toCheck
+          : await ctx.runQuery(internal.mlbSyncWrites.rosterNewCandidates, {
+              teamId: team.teamId,
+              season: season.seasonId,
+              personIds: toCheck,
+            });
+      await mapLimit(need, MAX_IN_FLIGHT, async (personId) => {
+        const read = await getTransactions(readStart, today(), {
+          playerId: personId,
+        });
+        tally("rosters", { fetched: 1 });
+        if (!read.ok) {
+          // Cannot tell whether this is a rehab visit: leave him for tomorrow.
+          unreadable.add(personId);
+          tally("rosters", { failedFetches: 1 });
+          carry.failures.push({ pass: "rosters", message: read.error });
+          return;
+        }
+        const index = rehabIndex(read.data);
+        if (isRa.get(personId))
+          rehab.set(personId, !index.hasNonRehabInto(personId, team.mlbamId));
+        else if (index.isRehabOnly(personId, team.mlbamId))
+          rehab.set(personId, true);
+      });
+    }
+
+    // NEO-701: the clubs MLB lists for each person, read only for the people
+    // whose NB candidates hold a stint in MLB's world (the gate); everyone
+    // else's rule needs just the roster he was read from.
+    const readable = usable.filter((p) => !unreadable.has(p.personId));
+    const careerRead = await readCareers(ctx, carry, tally, readable);
+    for (const personId of careerRead.unreadable) unreadable.add(personId);
+    const careers = careerRead.careers;
+
+    const rows = readable
+      .filter((p) => !unreadable.has(p.personId))
+      .map((p) => ({
+        personId: p.personId,
+        fullName: p.fullName,
+        ...(p.birthDate ? { birthDate: p.birthDate } : {}),
+        mlbTeamIds: [
+          ...new Set([...(careers.get(p.personId) ?? []), team.mlbamId]),
+        ],
+        rehab: rehab.get(p.personId) === true,
+      }));
+    const releases =
+      team.teamId === null
+        ? []
+        : txn.releases
+            .filter((r) => r.teamMlbId === team.mlbamId)
+            .map((r) => ({
+              personId: r.personId,
+              onRoster: seen.has(r.personId),
+            }));
+
+    // Fetches run four at a time; the writes go one team at a time, so a plan
+    // sees every earlier chunk's creates (`carry.planned`) and counts a man
+    // who is on two rosters once.
+    await serial(() =>
+      writeChunks(carry, tally, plan, rows, releases.length > 0, seenPairs, (part, first) =>
+        ctx.runMutation(internal.mlbSyncWrites.applyRoster, {
+          plan,
+          season: season.seasonId,
+          teamId: team.teamId,
+          loadStartedAt: run.startedAt - LOAD_STARTED_SKEW_MS,
+          rows: part,
+          releases: first ? releases : [],
+          ...planCarryArgs(carry, plan),
+        }),
+      ),
+    );
+  };
+
+  // NEO-678 (L10): the team's managers, from its coach roster. Every other
+  // coach is skipped. A manager is a player row with a manager stint for the
+  // season: no rehab filter, no release. A failed coach read writes nothing for
+  // this team's managers (the player roster above is not touched).
+  const managersOfTeam = async (team: { mlbamId: number; teamId: Id<"teams"> | null }) => {
+    const res = await getCoachRoster(team.mlbamId, season.seasonId);
+    tally("rosters", { fetched: 1 });
+    if (!res.ok) {
+      tally("rosters", { failedFetches: 1 });
+      carry.failures.push({ pass: "rosters", message: res.error });
+      return;
+    }
+    const managers = pickManagers(res.data);
+    const usable = managers.filter((m) => rosterNameIsUsable(m.fullName));
+    tally("rosters", { held: managers.length - usable.length });
+    const read = await readCareers(ctx, carry, tally, usable);
+    const rows = usable
+      .filter((m) => !read.unreadable.has(m.personId))
+      .map((m) => ({
+        personId: m.personId,
+        fullName: m.fullName,
+        ...(m.birthDate ? { birthDate: m.birthDate } : {}),
+        mlbTeamIds: [...new Set([...(read.careers.get(m.personId) ?? []), team.mlbamId])],
+        rehab: false,
+      }));
+    await serial(() =>
+      writeChunks(carry, tally, plan, rows, false, seenPairs, (part) =>
+        ctx.runMutation(internal.mlbSyncWrites.applyRoster, {
+          plan,
+          season: season.seasonId,
+          teamId: team.teamId,
+          loadStartedAt: run.startedAt - LOAD_STARTED_SKEW_MS,
+          rows: part,
+          releases: [],
+          role: "manager" as const,
+          ...planCarryArgs(carry, plan),
+        }),
+      ),
+    );
+  };
+
   await mapLimit(eligible, MAX_IN_FLIGHT, async (team) => {
     if (carry.halted) return;
     try {
-      const res = await getRoster(team.mlbamId, season.seasonId);
-      tally("rosters", { fetched: 1 });
-      if (!res.ok) {
-        // Nothing is written for this team and no release is read off a
-        // roster we could not see.
-        tally("rosters", { failedFetches: 1 });
-        carry.failures.push({ pass: "rosters", message: res.error });
-        return;
-      }
-      const seen = new Set<number>();
-      const people = res.data.filter((p) => {
-        if (seen.has(p.personId)) return false;
-        seen.add(p.personId);
-        return true;
-      });
-      const usable = people.filter((p) => rosterNameIsUsable(p.fullName));
-      tally("rosters", { held: people.length - usable.length });
-
-      // D3': skip a NEW stint for a rehabber. Only rehab assignments to this
-      // team (the night's window; the first night's window is the whole
-      // season), or, for a person with no stint yet, only rehab assignments
-      // since the season began (read per person). Roster status RA is a reason
-      // to CHECK, not a verdict: a rehabber who also has a non-rehab
-      // transaction into this team this season (an option, a recall) is on
-      // this team too, so RA skips only when the season holds none.
-      const rehab = new Map<number, boolean>();
-      const isRa = new Map<number, boolean>();
-      for (const p of usable) {
-        rehab.set(p.personId, rehabPairs.has(pairKey(p.personId, team.mlbamId)));
-        isRa.set(p.personId, p.statusCode === "RA");
-      }
-      const unreadable = new Set<number>();
-      // Who is read: with a cursor, everyone the window does not already call a
-      // rehabber, and every RA (the window is not the season); on the first
-      // night the season-wide index settles a rehab-only pair, so only an RA
-      // it does not settle is read.
-      const toCheck = usable
-        .filter((p) =>
-          isRa.get(p.personId)
-            ? hasCursor || !rehab.get(p.personId)
-            : hasCursor && !rehab.get(p.personId),
-        )
-        .map((p) => p.personId);
-      if (toCheck.length > 0 && !readStart) {
-        // No season start is known, so the season cannot be read: an RA person
-        // stays skipped (fail closed) rather than getting a stint unchecked.
-        for (const personId of toCheck)
-          if (isRa.get(personId)) rehab.set(personId, true);
-      }
-      if (toCheck.length > 0 && readStart) {
-        // A new club (a plan before its creation) has no stints: all are new.
-        const need =
-          team.teamId === null
-            ? toCheck
-            : await ctx.runQuery(internal.mlbSyncWrites.rosterNewCandidates, {
-                teamId: team.teamId,
-                season: season.seasonId,
-                personIds: toCheck,
-              });
-        await mapLimit(need, MAX_IN_FLIGHT, async (personId) => {
-          const read = await getTransactions(readStart, today(), {
-            playerId: personId,
-          });
-          tally("rosters", { fetched: 1 });
-          if (!read.ok) {
-            // Cannot tell whether this is a rehab visit: leave him for tomorrow.
-            unreadable.add(personId);
-            tally("rosters", { failedFetches: 1 });
-            carry.failures.push({ pass: "rosters", message: read.error });
-            return;
-          }
-          const index = rehabIndex(read.data);
-          if (isRa.get(personId))
-            rehab.set(personId, !index.hasNonRehabInto(personId, team.mlbamId));
-          else if (index.isRehabOnly(personId, team.mlbamId))
-            rehab.set(personId, true);
-        });
-      }
-
-      // NEO-701: the clubs MLB lists for each person, read only for the people
-      // whose NB candidates hold a stint in MLB's world (the gate); everyone
-      // else's rule needs just the roster he was read from.
-      const readable = usable.filter((p) => !unreadable.has(p.personId));
-      const careers = new Map<number, number[]>();
-      if (readable.length > 0) {
-        const needed: number[] = [];
-        for (const part of chunk(
-          readable.map((p) => ({
-            personId: p.personId,
-            fullName: p.fullName,
-            ...(p.birthDate ? { birthDate: p.birthDate } : {}),
-          })),
-          ROSTER_ROWS_PER_CALL,
-        )) {
-          needed.push(
-            ...(await ctx.runQuery(internal.mlbSyncWrites.careerReadsNeeded, {
-              rows: part,
-            })),
-          );
-        }
-        if (needed.length > 0) {
-          const read = await getCareerTeams(needed);
-          tally("rosters", { fetched: 1 });
-          if (!read.ok) {
-            // Cannot tell whose career this is: leave them for tomorrow.
-            for (const personId of needed) unreadable.add(personId);
-            tally("rosters", { failedFetches: 1 });
-            carry.failures.push({ pass: "rosters", message: read.error });
-          } else {
-            for (const c of read.data) careers.set(c.id, c.teamIds);
-          }
-        }
-      }
-
-      const rows = readable
-        .filter((p) => !unreadable.has(p.personId))
-        .map((p) => ({
-          personId: p.personId,
-          fullName: p.fullName,
-          ...(p.birthDate ? { birthDate: p.birthDate } : {}),
-          mlbTeamIds: [
-            ...new Set([...(careers.get(p.personId) ?? []), team.mlbamId]),
-          ],
-          rehab: rehab.get(p.personId) === true,
-        }));
-      const releases =
-        team.teamId === null
-          ? []
-          : txn.releases
-              .filter((r) => r.teamMlbId === team.mlbamId)
-              .map((r) => ({
-                personId: r.personId,
-                onRoster: seen.has(r.personId),
-              }));
-
-      // Fetches run four at a time; the writes go one team at a time, so a plan
-      // sees every earlier chunk's creates (`carry.planned`) and counts a man
-      // who is on two rosters once.
-      await serial(async () => {
-        let offset = 0;
-        let first = true;
-        while (
-          !carry.halted &&
-          (first
-            ? rows.length > 0 || releases.length > 0
-            : offset < rows.length)
-        ) {
-          const part = rows.slice(offset, offset + ROSTER_ROWS_PER_CALL);
-          const out = await callChunk(plan, () =>
-            ctx.runMutation(internal.mlbSyncWrites.applyRoster, {
-              plan,
-              season: season.seasonId,
-              teamId: team.teamId,
-              loadStartedAt: run.startedAt - LOAD_STARTED_SKEW_MS,
-              rows: part,
-              releases: first ? releases : [],
-              ...(plan
-                ? {
-                    plannedIds: carry.planned,
-                    plannedAdoptedIds: (carry.targets ?? []).map((t) => t[1]),
-                    plannedAskedIds: carry.asked ?? [],
-                  }
-                : carry.nightShared
-                  ? { nightShared: carry.nightShared }
-                  : {}),
-            }),
-          );
-          first = false;
-          if (plan && out.createdIds) {
-            if (carry.planned.length + out.createdIds.length > CARRY_CAPS.planned) {
-              haltPlan(
-                carry,
-                `The night's plan lists more than ${CARRY_CAPS.planned} new players, more than one step can carry.`,
-              );
-            } else {
-              carry.planned.push(...out.createdIds);
-            }
-          }
-          if (plan && out.askedIds && out.askedIds.length > 0) {
-            const asked = (carry.asked ??= []);
-            if (asked.length + out.askedIds.length > CARRY_CAPS.planned) {
-              haltPlan(
-                carry,
-                `The night's plan asks about more than ${CARRY_CAPS.planned} players, more than one step can carry.`,
-              );
-            } else {
-              asked.push(...out.askedIds);
-            }
-          }
-          if (plan && out.targets) {
-            const pairs = (carry.targets ??= []);
-            for (const t of out.targets) {
-              const key = `${t.playerId}:${t.personId}`;
-              if (seenPairs.has(key)) continue;
-              if (pairs.length >= CARRY_CAPS.targets) {
-                haltPlan(
-                  carry,
-                  `The night's plan links more than ${CARRY_CAPS.targets} players, more than one step can carry.`,
-                );
-                break;
-              }
-              seenPairs.add(key);
-              pairs.push([t.playerId, t.personId]);
-            }
-          }
-          tally("rosters", out.counts);
-          if (out.consumed <= 0) break;
-          offset += out.consumed;
-        }
-      });
+      await playersOfTeam(team);
+    } catch (e) {
+      carry.failures.push({ pass: "rosters", message: messageOf(e) });
+    }
+    if (carry.halted) return;
+    try {
+      await managersOfTeam(team);
     } catch (e) {
       carry.failures.push({ pass: "rosters", message: messageOf(e) });
     }
   });
+}
+
+/**
+ * NEO-678 (L9): everyone MLB's draft of the current year lists becomes an NB
+ * player on draft day, with NO stint (his first stint comes from a roster).
+ * Jason's explicit exception to "players are created only by the roster pass".
+ *
+ * The year is the MLB sport's current season; with none read the step is
+ * skipped. An empty draft (picks appear as they are made) is one fetch and no
+ * write. Only person ids no NB player holds go on, so a night after draft day
+ * costs this fetch and the id lookups. Unsigned picks and picks with no birth
+ * date are still created; a name tie goes to the operator. Nothing but the
+ * player is stored (L1). Counted in the people pass.
+ */
+async function draftStep(
+  ctx: ActionCtx,
+  run: Run,
+  carry: Carry,
+  tally: Tally,
+): Promise<void> {
+  const year = carry.seasons["1"]?.seasonId;
+  if (year === undefined) return;
+  const plan = carry.phase === "plan";
+  const res = await getDraft(year);
+  tally("people", { fetched: 1 });
+  if (!res.ok) {
+    // The people cursor stays where it is: the pass is idempotent, so tomorrow reads the same draft.
+    tally("people", { failedFetches: 1 });
+    carry.failures.push({ pass: "people", message: res.error });
+    return;
+  }
+  const seen = new Set<number>();
+  const picks = res.data.filter((p) => {
+    if (seen.has(p.personId)) return false;
+    seen.add(p.personId);
+    return true;
+  });
+  if (picks.length === 0) return;
+  const usable = picks.filter((p) => rosterNameIsUsable(p.fullName));
+  tally("people", { held: picks.length - usable.length });
+  const unheld = new Set<number>();
+  for (const part of chunk(usable.map((p) => p.personId), DRAFT_LOOKUP_CHUNK)) {
+    for (const id of await ctx.runQuery(internal.mlbSyncWrites.draftUnheldIds, {
+      personIds: part,
+    }))
+      unheld.add(id);
+  }
+  const rows = usable
+    .filter((p) => unheld.has(p.personId))
+    .map((p) => ({
+      personId: p.personId,
+      fullName: p.fullName,
+      ...(p.birthDate ? { birthDate: p.birthDate } : {}),
+    }));
+  const seenPairs = new Set(
+    (carry.targets ?? []).map(([playerId, personId]) => `${playerId}:${personId}`),
+  );
+  try {
+    await writeChunks(
+      carry,
+      tally,
+      plan,
+      rows,
+      false,
+      seenPairs,
+      (part) =>
+        ctx.runMutation(internal.mlbSyncWrites.applyDraft, {
+          plan,
+          season: year,
+          loadStartedAt: run.startedAt - LOAD_STARTED_SKEW_MS,
+          rows: part,
+          ...planCarryArgs(carry, plan),
+        }),
+      "people",
+    );
+  } catch (e) {
+    carry.failures.push({ pass: "people", message: messageOf(e) });
+  }
 }
 
 async function peopleStep(
@@ -1209,6 +1394,9 @@ export const step = internalAction({
             break;
           case "rosters":
             await rostersStep(ctx, run, carry, current.index ?? 0, tally);
+            break;
+          case "draft":
+            await draftStep(ctx, run, carry, tally);
             break;
           case "people":
             await peopleStep(ctx, run, carry, tally);

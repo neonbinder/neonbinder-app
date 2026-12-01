@@ -97,7 +97,7 @@ async function seedPlayer(
     birthDate?: string;
     mlbamId?: number;
     aliases?: string[];
-    teamYears?: Array<{ teamId: Id<"teams">; fromYear?: number; toYear?: number }>;
+    teamYears?: Array<{ teamId: Id<"teams">; fromYear?: number; toYear?: number; role?: "manager" }>;
   } = {},
 ) {
   return t.run(async (ctx) =>
@@ -1347,5 +1347,119 @@ describe("testing.seedMyTestMlbFields", () => {
 
     await admin.mutation(api.testing.seedMyTestMlbFields, { player: { name: "Quill Ferrent", birthYear: 1990 } });
     expect((await t.run(async (ctx) => ctx.db.get(player)))?.birthYear).toBe(1990);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-678: where the person came from (`source`)
+// ---------------------------------------------------------------------------
+
+describe("playerIdentity source (NEO-678)", () => {
+  async function sourced(t: T, source?: "manager" | "draft") {
+    const sportId = await seedSport(t);
+    const teamId = await seedTeam(t, sportId, { name: "Hounds" });
+    const a = await seedPlayer(t, sportId, "Quill Ferrant");
+    const b = await seedPlayer(t, sportId, "Quill Ferrante");
+    await upsert(
+      t,
+      identityDraft(a, {
+        otherPlayerIds: [b],
+        mlbBirthDate: "1991-04-05",
+        // A draft pick has no team.
+        ...(source !== "draft" ? { rosterTeamId: teamId } : {}),
+        ...(source !== undefined ? { source } : {}),
+      }),
+    );
+    return { teamId, a, b };
+  }
+  const approve = (t: T, suggestionId: Id<"mlbSyncSuggestions">, choice: Id<"players"> | "new") =>
+    t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId, choice });
+
+  test("the stored row and its view carry the source; a roster row carries none", async () => {
+    const t = convexTest(schema, modules);
+    const { a } = await sourced(t, "manager");
+    const view = await t.withIdentity(ADMIN).query(api.mlbSyncSuggestions.forTarget, { targetId: a });
+    expect(view[0]).toMatchObject({ kind: "playerIdentity", source: "manager" });
+    const t2 = convexTest(schema, modules);
+    const roster = await sourced(t2);
+    const plain = await t2.withIdentity(ADMIN).query(api.mlbSyncSuggestions.forTarget, { targetId: roster.a });
+    expect(plain[0]).not.toHaveProperty("source");
+  });
+
+  test("a stint view carries the role, so a manager stint can be told from a playing one", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a } = await sourced(t, "manager");
+    await t.run(async (ctx) =>
+      ctx.db.patch(a, {
+        teamYears: [
+          { teamId, fromYear: 2019, toYear: 2019 },
+          { teamId, fromYear: 2020, toYear: 2020, role: "manager" },
+        ],
+      }),
+    );
+    const view = await t.withIdentity(ADMIN).query(api.mlbSyncSuggestions.forTarget, { targetId: a });
+    const stints = view[0].kind === "playerIdentity" ? view[0].targetStints : undefined;
+    expect(stints?.map((x) => x.role)).toEqual([undefined, "manager"]);
+  });
+
+  test("approving 'same' on a manager question writes a manager stint, never a playing one", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await sourced(t, "manager");
+    const id = await suggestionIdFor(t, a, "playerIdentity");
+    await approve(t, id, b);
+    expect((await get(t, "players", b))?.teamYears).toEqual([{ teamId, fromYear: S, toYear: S, role: "manager" }]);
+  });
+
+  test("approving 'same' extends a manager stint only from a manager stint", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await sourced(t, "manager");
+    await t.run(async (ctx) =>
+      ctx.db.patch(b, {
+        teamYears: [
+          { teamId, fromYear: S - 3, toYear: S - 1 },
+          { teamId, fromYear: S - 2, toYear: S - 1, role: "manager" },
+        ],
+      }),
+    );
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect((await get(t, "players", b))?.teamYears).toEqual([
+      { teamId, fromYear: S - 3, toYear: S - 1 },
+      { teamId, fromYear: S - 2, toYear: S, role: "manager" },
+    ]);
+  });
+
+  test("approving 'new' on a manager question creates the player with a manager stint", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a } = await sourced(t, "manager");
+    const res = await approve(t, await suggestionIdFor(t, a, "playerIdentity"), "new");
+    expect(res.status).toBe("approved");
+    const created = await get(t, "players", res.playerId!);
+    expect(created).toMatchObject({
+      externalIds: { mlbamId: 987654 },
+      teamYears: [{ teamId, fromYear: S, toYear: S, role: "manager" }],
+    });
+  });
+
+  test("approving a draft question writes no stint, for 'same' and for 'new'", async () => {
+    const t = convexTest(schema, modules);
+    const { a, b } = await sourced(t, "draft");
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    const same = await get(t, "players", b);
+    expect(same?.externalIds?.mlbamId).toBe(987654);
+    expect(same?.teamYears).toBeUndefined();
+
+    const t2 = convexTest(schema, modules);
+    const second = await sourced(t2, "draft");
+    const res = await approve(t2, await suggestionIdFor(t2, second.a, "playerIdentity"), "new");
+    const created = await get(t2, "players", res.playerId!);
+    expect(created?.externalIds?.mlbamId).toBe(987654);
+    expect(created?.teamYears).toBeUndefined();
+  });
+
+  test("a roster question still writes the playing stint (unchanged)", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await sourced(t);
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect((await get(t, "players", b))?.teamYears).toEqual([{ teamId, fromYear: S, toYear: S }]);
   });
 });
