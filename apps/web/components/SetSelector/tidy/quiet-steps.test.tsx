@@ -199,3 +199,44 @@ describe("the chips' words", () => {
     expect(showsDrop(undefined, "team")).toBe(false);
   });
 });
+
+describe("NEO-711 adversarial: who a toggle releases", () => {
+  it("both toggles on release a team-only card and a number-only card alike", () => {
+    const on = { team: true, number: true };
+    expect(isReleased(cut("a"), teamOnly("a"), on)).toBe(true);
+    expect(isReleased(cut("a"), numberOnly("a"), on)).toBe(true);
+  });
+
+  it("a card whose title changed since it was asked is never released and never counted", () => {
+    const changed = cut("t1", { listingTitle: "2024 Topps Chrome Mike Trout RC Angels" });
+    const reasons = mapOf(teamOnly("t1"));
+    const on = { team: true, number: false };
+    expect(releasedRows([changed], reasons, on)[0]).toBe(changed);
+    expect(dropCount([changed], reasons, QUIET_OFF, "team", waits)).toBe(0);
+  });
+
+  it("a card no longer flagged, or whose title is over 80, is left exactly as it is", () => {
+    const unflagged = cut("a", { listingTitleTruncated: undefined });
+    const long = cut("b", { listingTitle: "x".repeat(81) });
+    const reasons = new Map([
+      ["a", teamOnly("a")],
+      ["b", { ...teamOnly("b"), title: "x".repeat(81) }],
+    ]);
+    const on = { team: true, number: true };
+    expect(releasedRow(unflagged, reasons.get("a"), on)).toBe(unflagged);
+    expect(releasedRow(long, reasons.get("b"), on)).toBe(long);
+    expect(dropCount([unflagged, long], reasons, QUIET_OFF, "team", waits)).toBe(0);
+  });
+
+  it("a pink card released from its cut keeps every other field and still waits", () => {
+    const pink = cut("pink", { other: true });
+    const read = releasedRow(pink, teamOnly("pink"), { team: true, number: false });
+    expect(read).toEqual({ _id: "pink", listingTitle: TITLE, other: true });
+    expect(waits(read)).toBe(true);
+  });
+
+  it("Drop Number alone never counts a team-only card, nor Drop Team a number-only one", () => {
+    expect(dropCount([cut("t1")], mapOf(teamOnly("t1")), QUIET_OFF, "number", waits)).toBe(0);
+    expect(dropCount([cut("n1")], mapOf(numberOnly("n1")), QUIET_OFF, "team", waits)).toBe(0);
+  });
+});

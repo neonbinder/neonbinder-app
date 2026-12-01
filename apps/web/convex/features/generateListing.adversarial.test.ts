@@ -1,0 +1,343 @@
+/**
+ * NEO-711 adversarial pass — the six small trims and the cut list on the
+ * edges the builder's own tests do not reach: periods beside digits, "&"
+ * glued to letters, words that merely start with "Jr" or a listed plural, the
+ * trims stopping at the first fit, all six put back when they do not fit,
+ * the trims switched off on an over-cap title, and a college team with no
+ * location.
+ *
+ *   1  "#" off the card number
+ *   2  periods, except a period between two digits
+ *   3  " & " becomes ", "
+ *   4  ...and that comma goes too
+ *   5  "Jr"
+ *   6  the listed plural words, singular, in the levels' own names only
+ *
+ * Every test reads as the card's full title (`raw`, the 80-character cap
+ * lifted) -> the title it lists with (`shortened`). Every card also checks
+ * that Drop Team / Drop Number (quiet) never changes its title.
+ */
+import { beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  assessListingTitle,
+  leftOutOfTitle,
+  type ListingCardInputs,
+  type ListingTitleAssessment,
+} from "./generateListing";
+
+/** The generator with the cap lifted: what the title says before any cut. */
+let uncapped: typeof import("./generateListing");
+beforeAll(async () => {
+  vi.resetModules();
+  vi.doMock("./listingLimits", async (importOriginal) => ({
+    ...(await importOriginal<typeof import("./listingLimits")>()),
+    LISTING_TITLE_MAX: 100_000,
+  }));
+  uncapped = await import("./generateListing");
+  vi.doUnmock("./listingLimits");
+});
+
+/** Quiet (Drop Team / Drop Number) changes who waits, never the title. */
+function expectQuietKeepsTheTitle(card: ListingCardInputs) {
+  const loud = assessListingTitle(card);
+  for (const quiet of [{ team: true }, { number: true }, { team: true, number: true }]) {
+    const q = assessListingTitle(card, { quiet });
+    expect(q.title).toBe(loud.title);
+    expect(q.tidyUpSteps).toEqual(loud.tidyUpSteps);
+  }
+}
+
+/** `card`'s full title is `raw`; the cut list gives `shortened`. */
+function shortens(card: ListingCardInputs, raw: string, shortened: string): ListingTitleAssessment {
+  expect(uncapped.assessListingTitle(card).title).toBe(raw);
+  const a = assessListingTitle(card);
+  expect(a.title).toBe(shortened);
+  expectQuietKeepsTheTitle(card);
+  return a;
+}
+
+/** Trims alone: nothing left out, no Tidy Up. */
+function trimmedOnly(card: ListingCardInputs, a: ListingTitleAssessment) {
+  expect(a.title.length).toBeLessThanOrEqual(80);
+  expect(a.dropped).toEqual([]);
+  expect(a.tidyUp).toBe(false);
+  expect(a.tidyUpSteps).toEqual([]);
+  expect(leftOutOfTitle(card, a.title)).toEqual([]);
+}
+
+const topps = { year: "2024", manufacturer: "Topps" } as const;
+
+describe("NEO-711 adversarial: a title that already fits is never trimmed", () => {
+  it("80 characters exactly: the \"#\", the periods and the \" & \" all stay", () => {
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "Chrome Update Series Purple Edition",
+      cardNumber: "15",
+      playerNames: ["J.T. Realmuto Jr.", "Juan Soto"],
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Chrome Update Series Purple Edition J.T. Realmuto Jr. & Juan Soto #15",
+      "2024 Topps Chrome Update Series Purple Edition J.T. Realmuto Jr. & Juan Soto #15",
+    );
+    expect(a.title).toHaveLength(80);
+    trimmedOnly(card, a);
+  });
+});
+
+describe("NEO-711 adversarial: periods beside digits (trim 2)", () => {
+  it("\"Vol.2\" loses its period (a letter before it), and the \"#\" goes first", () => {
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "Chrome Update Series Sapphire Edition Purple",
+      titleLevels: [{ name: "Vol.2" }],
+      cardNumber: "15",
+      playerNames: ["Gunnar Henderson"],
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Chrome Update Series Sapphire Edition Purple Vol.2 Gunnar Henderson #15",
+      "2024 Topps Chrome Update Series Sapphire Edition Purple Vol2 Gunnar Henderson 15",
+    );
+    trimmedOnly(card, a);
+  });
+
+  it("\"2.0\" in the set keeps its period while \"J.T.\" loses both of its own", () => {
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "Chrome 2.0 Update Series Sapphire Edition Gold Velvet",
+      cardNumber: "27",
+      playerNames: ["J.T. Realmuto"],
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Chrome 2.0 Update Series Sapphire Edition Gold Velvet J.T. Realmuto #27",
+      "2024 Topps Chrome 2.0 Update Series Sapphire Edition Gold Velvet JT Realmuto 27",
+    );
+    trimmedOnly(card, a);
+  });
+
+  it("a card number ending in a period (\"#1.\") loses the \"#\" and the period", () => {
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "Chrome Update Series Sapphire Edition Gold Wave Refrac",
+      cardNumber: "1.",
+      playerNames: ["J.T. Realmuto"],
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Refrac J.T. Realmuto #1.",
+      "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Refrac JT Realmuto 1",
+    );
+    trimmedOnly(card, a);
+  });
+});
+
+describe("NEO-711 adversarial: \"&\" (trims 3 and 4)", () => {
+  it("a spaced \"A & G\" in the set is a standalone \" & \": it becomes \"A, G\"", () => {
+    // Literal spec: the trims act on the whole title, set words included
+    // (plan section 9, behaviour change 1, not narrowed).
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "A & G Chrome Update Series Sapphire Edition Gold Velvet",
+      cardNumber: "15",
+      playerNames: ["J.T. Realmuto"],
+    };
+    const a = shortens(
+      card,
+      "2024 Topps A & G Chrome Update Series Sapphire Edition Gold Velvet J.T. Realmuto #15",
+      "2024 Topps A, G Chrome Update Series Sapphire Edition Gold Velvet JT Realmuto 15",
+    );
+    trimmedOnly(card, a);
+  });
+
+  it("\"R&B\" is never touched while the players' \" & \" becomes \", \"", () => {
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "R&B Chrome Update Series Opal Edition Green",
+      cardNumber: "15",
+      playerNames: ["Juan Soto"],
+      cameoNames: ["Aaron Judge"],
+    };
+    const a = shortens(
+      card,
+      "2024 Topps R&B Chrome Update Series Opal Edition Green Juan Soto & Aaron Judge #15",
+      "2024 Topps R&B Chrome Update Series Opal Edition Green Juan Soto, Aaron Judge 15",
+    );
+    trimmedOnly(card, a);
+  });
+
+  it("every \" & \" goes at once: three people joined by spaces", () => {
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "Chrome Update Series Sapphire",
+      cardNumber: "15",
+      playerNames: ["Juan Soto", "Aaron Judge"],
+      cameoNames: ["Shohei Ohtani"],
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Chrome Update Series Sapphire Juan Soto & Aaron Judge & Shohei Ohtani #15",
+      "2024 Topps Chrome Update Series Sapphire Juan Soto Aaron Judge Shohei Ohtani 15",
+    );
+    trimmedOnly(card, a);
+  });
+});
+
+describe("NEO-711 adversarial: words that only start like a trim", () => {
+  it("\"Jrue Holiday\" keeps \"Jr\": trim 5 runs and passes over it, trim 6 fits", () => {
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "Chrome Update Series Sapphire Edition",
+      titleLevels: [{ name: "Jersey Patches" }],
+      cardNumber: "JP-1",
+      playerNames: ["Jrue Holiday"],
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Chrome Update Series Sapphire Edition Jersey Patches Jrue Holiday #JP-1",
+      "2024 Topps Chrome Update Series Sapphire Edition Jersey Patch Jrue Holiday JP-1",
+    );
+    trimmedOnly(card, a);
+  });
+
+  it("\"Patchesworth\" is not \"Patches\": only \"Relics\" goes singular", () => {
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "Chrome Update Series Sapphire Green",
+      titleLevels: [{ name: "Patchesworth Relics" }],
+      cardNumber: "PR-1",
+      playerNames: ["Juan Soto"],
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Chrome Update Series Sapphire Green Patchesworth Relics Juan Soto #PR-1",
+      "2024 Topps Chrome Update Series Sapphire Green Patchesworth Relic Juan Soto PR-1",
+    );
+    trimmedOnly(card, a);
+  });
+
+  it("an upper-case \"AUTOGRAPHS\" goes singular and stays upper case", () => {
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "Chrome Update Series Sapphire Edition Silver",
+      titleLevels: [{ name: "AUTOGRAPHS" }],
+      cardNumber: "A-15",
+      playerNames: ["Juan Soto"],
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Chrome Update Series Sapphire Edition Silver AUTOGRAPHS Juan Soto #A-15",
+      "2024 Topps Chrome Update Series Sapphire Edition Silver AUTOGRAPH Juan Soto A-15",
+    );
+    trimmedOnly(card, a);
+  });
+});
+
+describe("NEO-711 adversarial: first fit, all put back, none after the list", () => {
+  it("all six together are not enough: all six go back and step 14 takes the team", () => {
+    // Every trim has something here ("#", "J.T.", "Jr.", " & ", "Jr",
+    // "Autographs"), together 10 characters; the team is 13.
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "Chrome Sapphire Edition",
+      titleLevels: [{ name: "Autographs" }],
+      cardNumber: "A-1",
+      playerNames: ["J.T. Realmuto Jr.", "Juan Soto"],
+      teamNames: ["Diamondbacks"],
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Chrome Sapphire Edition Autographs J.T. Realmuto Jr. & Juan Soto #A-1 Diamondbacks",
+      "2024 Topps Chrome Sapphire Edition Autographs J.T. Realmuto Jr. & Juan Soto #A-1",
+    );
+    expect(a.dropped).toEqual(["Diamondbacks"]);
+    expect(a.tidyUpSteps).toEqual([14]);
+  });
+
+  it("after a Tidy Up cut the trims are tried again, and it takes all six to fit", () => {
+    // Over by 19: the trims (10) fail, the number (15) goes, they fail again,
+    // the last player's first name (20) goes, then all six fit.
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "Chrome Update Series Sapphire Edition Gold",
+      titleLevels: [{ name: "Autographs" }],
+      cardNumber: "A-1",
+      playerNames: ["J.T. Realmuto Jr.", "Juan Soto"],
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Chrome Update Series Sapphire Edition Gold Autographs J.T. Realmuto Jr. & Juan Soto #A-1",
+      "2024 Topps Chrome Update Series Sapphire Edition Gold Autograph JT Realmuto Soto",
+    );
+    expect(a.dropped).toEqual(["#A-1", "Juan"]);
+    expect(a.tidyUpSteps).toEqual([15, 20]);
+  });
+
+  it("over the cap after step 25: no trim stays, and Reprint, VAR, the surnames and /25 are never cut", () => {
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "Chrome Update Series Sapphire Edition Gold Wave Platinum Anniversary",
+      titleLevels: [{ name: "Jersey Patches" }],
+      cardNumber: "JP-1",
+      playerNames: ["J.T. Realmuto Jr.", "Juan Soto"],
+      isReprint: true,
+      printRun: 25,
+      isAutograph: true,
+      cardVariation: "Throwback",
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Platinum Anniversary Jersey Patches J.T. Realmuto Jr. & Juan Soto #JP-1 Reprint AUTO /25 Variation: Throwback",
+      "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Platinum Anniversary Jersey Patches Realmuto Jr. & Soto Reprint /25 VAR",
+    );
+    expect(a.fits).toBe(false);
+    expect(a.tidyUpSteps).toEqual([15, 20, 22, 25]);
+  });
+});
+
+describe("NEO-711 adversarial: a college team with no location", () => {
+  it("has nothing to cut at step 12, so the trims are tried, fail, and the whole team goes at 14", () => {
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "Chrome Update Series Sapphire Edition Gold Wave",
+      cardNumber: "15",
+      playerNames: ["J.T. Realmuto"],
+      teamNames: ["Wolverines"],
+      teamSplits: [{ location: "", name: "Wolverines", college: true }],
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Chrome Update Series Sapphire Edition Gold Wave J.T. Realmuto #15 Wolverines",
+      "2024 Topps Chrome Update Series Sapphire Edition Gold Wave J.T. Realmuto #15",
+    );
+    expect(a.dropped).toEqual(["Wolverines"]);
+    expect(a.tidyUpSteps).toEqual([14]);
+  });
+
+  it("fits by trims: the team stays whole", () => {
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "Chrome Update Series Sapphire Edition Gold",
+      cardNumber: "15",
+      playerNames: ["J.T. Realmuto"],
+      teamNames: ["Wolverines"],
+      teamSplits: [{ location: "", name: "Wolverines", college: true }],
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Chrome Update Series Sapphire Edition Gold J.T. Realmuto #15 Wolverines",
+      "2024 Topps Chrome Update Series Sapphire Edition Gold JT Realmuto 15 Wolverines",
+    );
+    trimmedOnly(card, a);
+  });
+});
+
+describe("NEO-711 adversarial: the left-out line reads through trims, never past a real loss", () => {
+  it.todo(
+    "father and son: players \"Vladimir Guerrero\" and \"Vladimir Guerrero Jr.\", text \"1991 Upper Deck Father Son Vladimir Guerrero #1\" should list \"Vladimir Guerrero Jr.\" as left out (today: [] because the \"Jr\" fold reads the son as the father)",
+  );
+  it.todo(
+    "father and son: players \"Ken Griffey Sr.\" and \"Ken Griffey Jr.\", text \"1991 Upper Deck Father Son Ken Griffey Sr. #1\" should list \"Ken Griffey Jr.\" as left out (today: [])",
+  );
+});

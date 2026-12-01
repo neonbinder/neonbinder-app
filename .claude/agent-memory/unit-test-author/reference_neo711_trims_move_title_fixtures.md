@@ -21,3 +21,12 @@ to pin step N silently stops reaching it.
   `listingInputsForCard` / `assessListingTitle` / `leftOutOfTitle`, then pin literals.
 - Cut order lives in the `ROW` table (step numbers); a source-scan pin must read `ROW`
   values, not the call order inside `planCuts` (see [[reference-neo609-title-levels-test-patterns]]).
+
+Adversarial pass (generateListing.adversarial.test.ts):
+- vitest's setup swallows console.log; to probe many fixtures at once inside a test
+  (needed for the `uncapped` doMock raw title), appendFileSync to scratchpad/ instead.
+- Trim budget for fixture sizing: "#"=1, each non-digit period=1, " & "->", "=1 then
+  " "=1 more, " Jr"=3, plural=1 (2 for -es words). Size raw so the target trim is the first fit.
+- `foldTrims` in leftOutOfTitle strips "Jr" from both sides, so father/son cards
+  ("Vladimir Guerrero" + "Vladimir Guerrero Jr.", or "Ken Griffey Sr." + "Ken Griffey Jr.")
+  never list the missing son: a fold that hides a real loss. Left as it.todo.
