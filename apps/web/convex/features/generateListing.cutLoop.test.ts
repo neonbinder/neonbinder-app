@@ -104,8 +104,9 @@ describe("NEO-535 worked examples", () => {
   test("2. Alejandro Rosario, no box: the number then his first name", () => {
     const a = golden(
       { ...leafMetal, cardNumber: "91A-AR1", playerNames: ["Alejandro Rosario"] },
-      "2026 Leaf Metal 1991 Gold Prospects Autographs Prismatic Silver Rosario /5",
-      74,
+      // NEO-713: "Autographs" trims to "Autograph" and the "Insert" label comes back.
+      "2026 Leaf Metal 1991 Gold Prospects Autograph Insert Prismatic Silver Rosario /5",
+      80,
     );
     expect(a.firstNameLost).toBe(true);
     expect(a.dropped).toEqual(["#91A-AR1", "Alejandro"]);
@@ -485,9 +486,10 @@ describe("NEO-609 cut rows, as NEO-711 steps", () => {
       3 + "Zed Smith".length,
     );
     // NEO-711: cameos moved below the sport (14 vs 9). The sport goes, then
-    // trims 1-3 ("#", periods, " & " -> ", ") fit. It was "... Ichiro & Ken
-    // Griffey Jr. #7 Baseball" with "Zed Smith" left out.
-    expect(a.title).toMatch(/Ichiro, Ken Griffey Jr, Zed Smith 7$/);
+    // the trims fit. It was "... Ichiro & Ken Griffey Jr. #7 Baseball" with
+    // "Zed Smith" left out. NEO-713: three over, two instances do it: the "#"
+    // and the first join as " " (saves 2); the period stays.
+    expect(a.title).toMatch(/Ichiro Ken Griffey Jr\. & Zed Smith 7$/);
     expect(a.dropped).toEqual([]);
     expect(a.tidyUp).toBe(false);
     expect(a.coreFits).toBe(true);
@@ -866,7 +868,8 @@ describe("NEO-535 the box (Set name in titles)", () => {
 
     test("the fixture fits but its team is out: that alone is Tidy Up", () => {
       const a = assessListingTitle(chromamax);
-      expect(a.title).toBe("2026 Pulse Aura Chromamax Special Purple Light Blue Chase Dollander #CM-CD");
+      // NEO-713: the refill re-picks the fewest trims, so "Insert" is back and the "#" is the trim.
+      expect(a.title).toBe("2026 Pulse Aura Chromamax Insert Special Purple Light Blue Chase Dollander CM-CD");
       expect(a.fits).toBe(true);
       expect(a.firstNameLost).toBe(false);
       expect(a.dropped).toEqual(["Colorado Rockies"]);

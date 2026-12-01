@@ -110,7 +110,7 @@ describe("assessStoredTitleCards", () => {
     test("the stored title is the builder's, team out", () => {
       const [shown] = assessStoredTitleCards([teamless()]);
       expect(shown.title).toBe(
-        "2026 Pulse Aura Chromamax Special Purple Light Blue Chase Dollander #CM-CD",
+        "2026 Pulse Aura Chromamax Insert Special Purple Light Blue Chase Dollander CM-CD",
       );
     });
 

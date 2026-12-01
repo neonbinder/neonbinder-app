@@ -35,12 +35,15 @@
  * 1. Start from the full title; walk the cut list (`planCuts` below) from
  *    step 1.
  * 2. Before every cut, the first one included: at 80 or under, stop.
- *    Otherwise try the five small trims (NEO-711, `TITLE_TRIMS`) one at a
- *    time, each on top of the ones before it: the number's "#", periods,
- *    the " & " between the card's people -> ", ", that comma, the plural
- *    words (and "Autographed") of the levels' own names. Stop at the first
- *    that brings the title to 80; when all five together do not, put them
- *    all back. Nothing is tried after the last cut (step 26).
+ *    Otherwise try the small trims (NEO-711, NEO-713): the number's "#",
+ *    periods, the " & " between the card's people (-> ", " or " "), the
+ *    plural words (and "Autographed") of the levels' own names. Each INSTANCE
+ *    is its own choice, and the combination that removes the FEWEST
+ *    characters and still brings the title to 80 is the one applied (Jason,
+ *    2026-12-01: "What if for the trims we count how many of each type we
+ *    have and then apply the minimal number of them to get to what we
+ *    need."). When no combination reaches 80, none is applied. Nothing is
+ *    tried after the last cut (step 26).
  * 3. Otherwise make the next cut.
  * 4. Refill: put cut tokens back, most valuable first, wherever they still
  *    fit, skipping any that do not. A team that lost part of its name comes
@@ -642,7 +645,7 @@ function stripDoubledWords(name: string, inputs: ListingCardInputs): string {
  *   Q3  How a type name is worded: `typeNameAsSaid`. DECIDED (Jason
  *       2026-11-18): singular, "Inserts" reads "Insert" (`singularTypeName`).
  *   Q4  RETIRED (NEO-711): the "#"-at-81 rule is gone. The "#" is the first
- *       of the small trims tried before every step (`TITLE_TRIMS`).
+ *       of the small trims tried before every step (`chooseTrims`).
  *   Q5  "Left out to fit" is unchanged (`leftOutOfTitle`), except that it
  *       reads through the trims (NEO-711).
  */
@@ -959,49 +962,78 @@ type TitleState = {
   number?: { text: string; mode: "hash" | "bare" | "out" };
   tail: TailToken[];
   /**
-   * NEO-711 — how many of the small trims (`TITLE_TRIMS`) are on: 0 for none,
-   * N for the first N, each on top of the ones before it.
+   * NEO-711, NEO-713 — which instances of the small trims are on
+   * (`TrimSelection`); none unless the cut loop chose some (`chooseTrims`).
    */
-  trims: number;
+  trims: TrimSelection;
 };
 
 /**
  * NEO-711 (Jason, 2026-11-30: "more minor cleanups rather than word drops")
- * — the small trims, in the order they are tried. Not numbered steps: before
- * every step, while the title is over 80, they are switched on one at a time,
- * each on top of the ones before it, and the first that brings the title to
- * 80 stops the cut loop. When all five together do not, all five are put back
- * and the step's cut is made. A trim never sends a card to Tidy Up and is
- * never listed as left out (`leftOutOfTitle` reads through them).
+ * — the small trims. Not numbered steps: before every step, while the title
+ * is over 80, the loop picks the instances to apply (`chooseTrims`). A trim
+ * never sends a card to Tidy Up and is never listed as left out
+ * (`leftOutOfTitle` reads through them).
+ *
+ * NEO-713 (Jason, 2026-12-01: "What if for the trims we count how many of each
+ * type we have and then apply the minimal number of them to get to what we
+ * need." and "this would apply to all of the different trims we can apply not
+ * just &s and plural."): every INSTANCE is its own choice, and the loop applies
+ * the combination that removes the FEWEST characters and still reaches 80.
+ * Among combinations that remove the same number of characters (Jason,
+ * 2026-12-01): "Fewer changes win", the one that changes fewest instances;
+ * then "Production order", the order NEO-711 tries the trims: "#", periods,
+ * " & " -> ", ", that comma dropped, then the plurals, the earlier preferred
+ * (see `chooseTrims`). No combination reaching 80 means none is applied. Mixed output ("A, B & C",
+ * "J.T") is accepted.
  *
  * The old trim 5, "Jr", is step 13 now, widened to every generational suffix
  * (Jason, 2026-12-01: "lets take trim 5 (the Jr) and move it to be the new
  * step 13. And lets make it trim all postfixes (jr, sr, III)").
  *
- *   1  the card number's "#"
- *   2  periods, except one between two digits ("J.T." -> "JT", "St." -> "St",
- *      "1.5" stays)
- *   3  the " & " the title puts between the card's people (its players and
- *      cameos) -> ", ". Only that join (Jason, 2026-12-01: "The & rule
- *      should only apply to players/teams when there are multiples put
- *      together it should not apply to the whole title"): an " & " inside a
- *      set, maker, insert, parallel, card or team name ("Allen & Ginter") is
- *      never touched. Teams are never joined with " & " (each is its own
- *      tail token), so no team join is trimmed.
- *   4  that comma dropped (the join becomes " ")
- *   5  the plural words of `PLURAL_TRIMS`, singular, and "Autographed" ->
- *      "Autograph" (Jason, 2026-12-01), in the levels' own names only (the
- *      insert and the parallel), never the set or the maker
+ *   hash    the card number's "#" (saves 1)
+ *   period  one period that does not sit between two digits ("J.T." ->
+ *           "JT", "St." -> "St", "1.5" stays) (saves 1)
+ *   join    one " & " the title puts between the card's people (its players
+ *           and cameos): kept, ", " (saves 1) or " " (saves 2). Only that join
+ *           (Jason, 2026-12-01: "The & rule should only apply to
+ *           players/teams when there are multiples put together it should not
+ *           apply to the whole title"): an " & " inside a set, maker, insert,
+ *           parallel, card or team name ("Allen & Ginter") is never touched.
+ *           Teams are never joined with " & " (each is its own tail token), so
+ *           no team join is trimmed.
+ *   plural  one of the plural words of `PLURAL_TRIMS`, singular, and
+ *           "Autographed" -> "Autograph" (Jason, 2026-12-01), in the levels'
+ *           own names only (the insert and the parallel), never the set or
+ *           the maker (saves the letters it drops)
  */
-const TITLE_TRIMS = 5;
-const TRIM_HASH = 1;
-const TRIM_PERIODS = 2;
-const TRIM_AMPERSAND_COMMA = 3;
-const TRIM_AMPERSAND_SPACE = 4;
-const TRIM_PLURALS = 5;
+type TrimKind = "plural" | "join" | "period" | "hash";
+
+/** The trim instances that are on. Keys are `TrimInstance.key`s. */
+type TrimSelection = {
+  hash: boolean;
+  periods: ReadonlySet<string>;
+  /** person key -> 1 (", ") or 2 (" ") */
+  joins: ReadonlyMap<string, 1 | 2>;
+  plurals: ReadonlySet<string>;
+};
+
+/** One thing a trim could change in the title as it stands, and what each way of changing it saves. */
+type TrimInstance = { kind: TrimKind; key: string; savings: number[] };
+
+const NO_TRIMS: TrimSelection = {
+  hash: false,
+  periods: new Set(),
+  joins: new Map(),
+  plurals: new Set(),
+};
+
+function hasTrims(trims: TrimSelection): boolean {
+  return trims.hash || trims.periods.size > 0 || trims.joins.size > 0 || trims.plurals.size > 0;
+}
 
 /**
- * NEO-711 — trim 5's fixed list (Jason: "if an insert is called Heroes I
+ * NEO-711 — the plural trim's fixed list (Jason: "if an insert is called Heroes I
  * really wouldn't want that shortened"): each plural and how many letters its
  * singular drops. Whole words only, any case. "Autographed" -> "Autograph"
  * rides the same list (Jason, 2026-12-01: "lets add Autographed -> Autograph
@@ -1037,16 +1069,34 @@ const PLURAL_WORD = new RegExp(
   "giu",
 );
 
-/** Trim 5: the listed words in `text` ("Autographs", "Autographed"), shortened, case kept. */
+/** The listed words in `text` ("Autographs", "Autographed"), shortened, case kept. */
 function singularPlurals(text: string): string {
   return text.replace(PLURAL_WORD, (word: string) =>
     word.slice(0, word.length - (PLURAL_TRIMS.get(word.toLowerCase()) ?? 0)),
   );
 }
 
-/** Trim 2: every period that does not sit between two digits. */
+/**
+ * The listed words in `text`, one at a time: `pick(n, saved)` is asked about
+ * the nth one (it would save `saved` letters) and a word it accepts is
+ * shortened.
+ */
+function pickedPlurals(text: string, pick: (n: number, saved: number) => boolean): string {
+  let n = 0;
+  return text.replace(PLURAL_WORD, (word: string) => {
+    const saved = PLURAL_TRIMS.get(word.toLowerCase()) ?? 0;
+    const here = n;
+    n += 1;
+    return pick(here, saved) ? word.slice(0, word.length - saved) : word;
+  });
+}
+
+/** A period that does not sit between two digits. */
+const TRIM_PERIOD = /(?<!\d)\.|\.(?!\d)/g;
+
+/** Every period that does not sit between two digits, gone. */
 function withoutPeriods(text: string): string {
-  return text.replace(/(?<!\d)\.|\.(?!\d)/g, "");
+  return text.replace(TRIM_PERIOD, "");
 }
 
 /**
@@ -1086,21 +1136,6 @@ function hasSuffix(name: string): boolean {
 }
 
 /**
- * Trim 2 over a whole rendered title (1, 3, 4 and 5 act on their own parts:
- * the number, the people's join, the levels' names).
- */
-function trimmedText(text: string, trims: number): string {
-  return trims >= TRIM_PERIODS ? withoutPeriods(text) : text;
-}
-
-/** Trims 3 and 4: what joins the card's people (players, then cameos). */
-function peopleJoin(trims: number): string {
-  if (trims >= TRIM_AMPERSAND_SPACE) return " ";
-  if (trims >= TRIM_AMPERSAND_COMMA) return ", ";
-  return " & ";
-}
-
-/**
  * NEO-711 — `text` read through every trim and step 13, for comparing a fact
  * with a title that may have been trimmed (`leftOutOfTitle`): periods, a
  * comma at a word's end (the people's join, "Trout, Betts"), the generational
@@ -1110,51 +1145,168 @@ function peopleJoin(trims: number): string {
  * fact said.
  */
 function foldTrims(text: string): string {
-  return singularPlurals(dropSuffixWords(trimmedText(text, TITLE_TRIMS))).replace(/,(?=\s|$)/g, "");
+  return singularPlurals(dropSuffixWords(withoutPeriods(text))).replace(/,(?=\s|$)/g, "");
 }
 
-function renderTitle(state: TitleState): string {
-  const out: string[] = [state.parts.head];
+/**
+ * The title as `state` says it, with the trim instances of `state.trims` on.
+ * `found`, when given, is filled with every instance a trim could change in
+ * this title (`chooseTrims` reads them from the title with no trim on). Each
+ * instance is keyed by what it sits in, not by its place in the title, so a
+ * choice stays on its own instance when words are put back.
+ */
+function renderTitle(state: TitleState, found?: TrimInstance[]): string {
+  const trims = state.trims;
+  // [period key (the piece it sits in), text], one per piece; periods are
+  // trimmed piece by piece after the blank pieces are dropped.
+  const pieces: Array<[string, string]> = [["head", state.parts.head]];
   state.parts.levels.forEach((level, index) => {
     const now = state.levels[index];
     const raw = !now.textIn ? undefined : now.abbreviated && level.rc ? level.rc : level.text;
-    // Trim 5 — the listed plurals, in a level's own name only.
-    const name = raw && state.trims >= TRIM_PLURALS ? singularPlurals(raw) : raw;
-    out.push(...levelWords(name, now.typeIn ? level.typeName : undefined));
+    // The listed plurals, in a level's own name only.
+    const name = raw
+      ? pickedPlurals(raw, (n, saved) => {
+          const key = `${index}:${n}`;
+          found?.push({ kind: "plural", key, savings: [saved] });
+          return trims.plurals.has(key);
+        })
+      : raw;
+    for (const word of levelWords(name, now.typeIn ? level.typeName : undefined)) {
+      pieces.push([`level${index}`, word]);
+    }
   });
   // Step 13 (NEO-711) — the names' generational suffixes, once cut.
   const named = (name: string) => (state.suffixesOut ? withoutSuffixes(name) : name);
-  const players = state.players.map((p) => named(p.firstOut && p.short ? p.short : p.full));
+  const people: Array<[string, string]> = state.players.map((p, i) => [
+    `p${i}`,
+    named(p.firstOut && p.short ? p.short : p.full),
+  ]);
   // NEO-528 — the people also pictured follow the card's own, in one run.
-  for (const cameo of state.cameos) if (cameo.in) players.push(named(cameo.name));
+  state.cameos.forEach((cameo, i) => {
+    if (cameo.in) people.push([`c${i}`, named(cameo.name)]);
+  });
   // NEO-645 — a non-player card's own name stands where its player would, and
   // the cameos follow it as a run of their own: no "&" joins a name to a person.
-  if (state.subject) out.push(state.subject);
-  // Trims 3-4 act on this join only, never on an " & " inside a name.
-  if (players.length > 0) out.push(players.join(peopleJoin(state.trims)));
-  if (state.number && state.number.mode !== "out") {
-    // Trim 1 — the number's "#".
-    const hash = state.number.mode === "hash" && state.trims < TRIM_HASH;
-    out.push(hash ? `#${state.number.text}` : state.number.text);
+  if (state.subject) pieces.push(["subject", state.subject]);
+  // The joins act on the " & " between two people only, never on one inside a name.
+  if (people.length > 0) {
+    let said = people[0][1];
+    for (const [key, text] of people.slice(1)) {
+      found?.push({ kind: "join", key, savings: [1, 2] });
+      const join = trims.joins.get(key);
+      said += (join === 2 ? " " : join === 1 ? ", " : " & ") + text;
+    }
+    pieces.push(["people", said]);
   }
-  for (const token of state.tail) {
-    if (!token.in) continue;
+  if (state.number && state.number.mode !== "out") {
+    // The number's "#".
+    if (state.number.mode === "hash") found?.push({ kind: "hash", key: "hash", savings: [1] });
+    const hash = state.number.mode === "hash" && !trims.hash;
+    pieces.push(["number", hash ? `#${state.number.text}` : state.number.text]);
+  }
+  state.tail.forEach((token, index) => {
+    if (!token.in) return;
+    const key = `tail${index}`;
     if (token.shrunk && token.short) {
       // NEO-606 — a nickname the title has already said is a repeat, like a
       // second AUTO: "Giants" after "New York Giants" (or after a variation
       // that says "Yankees") is not said twice. The team has given up its
       // location and has nothing left to add, so it adds nothing.
-      if (alreadySaid(out.filter(Boolean).join(" "), token.short)) continue;
-      out.push(token.short);
+      if (alreadySaid(pieces.map(([, t]) => t).filter(Boolean).join(" "), token.short)) return;
+      pieces.push([key, token.short]);
     } else if (token.kind === "variation" && token.stage) {
-      out.push(variationTokenText(token.variationName, token.stage));
+      pieces.push([key, variationTokenText(token.variationName, token.stage)]);
     } else {
-      out.push(token.text);
+      pieces.push([key, token.text]);
     }
-  }
+  });
+  // Periods that do not sit between two digits, one instance at a time.
+  const seen = new Map<string, number>();
+  const words = pieces
+    .filter(([, text]) => Boolean(text))
+    .map(([piece, text]) =>
+      text.replace(TRIM_PERIOD, (period: string) => {
+        const n = seen.get(piece) ?? 0;
+        seen.set(piece, n + 1);
+        const key = `${piece}:${n}`;
+        found?.push({ kind: "period", key, savings: [1] });
+        return trims.periods.has(key) ? "" : period;
+      }),
+    );
   // NEO-363 — `listingTitle` is required and never blank. A card with nothing
   // else to say still gets "#", as the pre-NEO-535 builder always gave it.
-  return trimmedText(out.filter(Boolean).join(" "), state.trims) || "#";
+  return words.join(" ") || "#";
+}
+
+/**
+ * NEO-713 (Jason, 2026-12-01: "apply the minimal number of them to get to what
+ * we need"; ruled the same day: the combination that removes the FEWEST
+ * characters that still brings the title to 80, every instance its own
+ * choice) — which of `found` to switch on to save at least `need` characters.
+ * Among the combinations that save the same number of characters (Jason,
+ * 2026-12-01): "Fewer changes win", the one that changes fewest instances; then
+ * "Production order", the order NEO-711 tries the trims: "#", then periods,
+ * then " & " -> ", ", then dropping that comma, then the plurals. The earlier
+ * trim is preferred: more "#" wins, then more periods, then more ", " joins,
+ * then more " " joins (comma dropped), the plurals last. Still tied, the
+ * earliest instance in the title. `undefined` when all of them together do not
+ * save `need`.
+ */
+function chooseTrims(found: readonly TrimInstance[], need: number): TrimSelection | undefined {
+  type Pick = { index: number; saves: number };
+  type Best = { changed: number; kinds: number[]; picks: Pick[] };
+  // Production order. A join is two trims: ", " saves 1, " " (comma dropped) saves 2.
+  const orderOf = (kind: TrimKind, saves: number): number =>
+    kind === "hash" ? 0 : kind === "period" ? 1 : kind === "join" ? (saves === 2 ? 3 : 2) : 4;
+  const more = (a: Best, b: Best): boolean => {
+    if (a.changed !== b.changed) return a.changed < b.changed;
+    for (let k = 0; k < a.kinds.length; k += 1) {
+      if (a.kinds[k] !== b.kinds[k]) return a.kinds[k] > b.kinds[k];
+    }
+    return false;
+  };
+  const most = found.reduce((sum, item) => sum + Math.max(...item.savings), 0);
+  if (need > most) return undefined;
+  // best[s]: the best way to save exactly s characters with the instances so far.
+  let best: Array<Best | undefined> = new Array(most + 1).fill(undefined);
+  best[0] = { changed: 0, kinds: [0, 0, 0, 0, 0], picks: [] };
+  found.forEach((item, index) => {
+    const next = [...best];
+    for (let s = 0; s <= most; s += 1) {
+      const from = best[s];
+      if (!from) continue;
+      for (const saves of item.savings) {
+        if (s + saves > most) continue;
+        const kinds = [...from.kinds];
+        kinds[orderOf(item.kind, saves)] += 1;
+        const candidate: Best = {
+          changed: from.changed + 1,
+          kinds,
+          picks: [...from.picks, { index, saves }],
+        };
+        const there = next[s + saves];
+        if (!there || more(candidate, there)) next[s + saves] = candidate;
+      }
+    }
+    best = next;
+  });
+  for (let s = Math.max(need, 0); s <= most; s += 1) {
+    const chosen = best[s];
+    if (!chosen) continue;
+    const hash = new Set<string>();
+    const periods = new Set<string>();
+    const plurals = new Set<string>();
+    const joins = new Map<string, 1 | 2>();
+    for (const { index, saves } of chosen.picks) {
+      const item = found[index];
+      if (item.kind === "hash") hash.add(item.key);
+      else if (item.kind === "period") periods.add(item.key);
+      else if (item.kind === "plural") plurals.add(item.key);
+      else joins.set(item.key, saves === 2 ? 2 : 1);
+    }
+    return { hash: hash.size > 0, periods, joins, plurals };
+  }
+  return undefined;
 }
 
 /**
@@ -1229,7 +1381,7 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
     suffixesOut: false,
     ...(cardNumber ? { number: { text: cardNumber, mode: "hash" as const } } : {}),
     tail: [],
-    trims: 0,
+    trims: NO_TRIMS,
   };
 
   // What the title says that is never cut: the description (the set words and
@@ -1475,7 +1627,7 @@ type Cut = {
  *   26 AUTO (EXCH with it)
  *
  * Before every cut, while the title is over 80, the small trims are tried
- * (`TITLE_TRIMS`); they are not steps.
+ * (`chooseTrims`: the fewest characters that reach 80); they are not steps.
  *
  * Never cut: the year, the maker and set words, every level's own name, /N,
  * the surname, "Reprint" and "VAR". Still over 80 after the list: `fits` is
@@ -1732,7 +1884,19 @@ function quietSteps(options: AssessListingTitleOptions): ReadonlySet<number> {
   return out;
 }
 
-/** Steps 1-4 of the loop over one description. */
+/**
+ * Steps 1-4 of the loop over one description.
+ *
+ * The refill (put-back) keeps the trims honest (NEO-713; Jason, NEO-711: "more
+ * minor cleanups rather than word drops"): a piece put back that makes the
+ * title longer than 80 is kept if the fewest trims for THAT title
+ * (`chooseForNow`) bring it to 80, and those trims replace the ones in force
+ * (if any); if none do, the trims in force stay and the piece is cut again. The
+ * trims in force were the fewest for the title without the piece, so without
+ * this they leave it no room. This holds whether or not trims were in force
+ * (Jason, 2026-12-01: "lets remove the guard"). The trims are then picked once
+ * more for the final title.
+ */
 function cutToFit(
   inputs: ListingCardInputs,
   parts: DescriptionParts,
@@ -1747,16 +1911,24 @@ function cutToFit(
   const { state, repeats } = fullTitleState(inputs, parts);
   const length = () => renderTitle(state).length;
   const fitsNow = () => length() <= LISTING_TITLE_MAX;
-  // The small trims (NEO-711): one at a time, each on top of the ones
-  // before it; the first that fits stays and stops the loop. None fits: all
-  // of them are put back.
+  // The small trims (NEO-711, NEO-713): the combination of instances that
+  // removes the fewest characters and brings the title to 80, or none at all.
+  const chooseForNow = (): TrimSelection | undefined => {
+    state.trims = NO_TRIMS;
+    const found: TrimInstance[] = [];
+    const untrimmed = renderTitle(state, found).length;
+    if (untrimmed <= LISTING_TITLE_MAX) return NO_TRIMS;
+    const chosen = chooseTrims(found, untrimmed - LISTING_TITLE_MAX);
+    if (!chosen) return undefined;
+    state.trims = chosen;
+    const fits = fitsNow();
+    state.trims = NO_TRIMS;
+    return fits ? chosen : undefined;
+  };
   const trimToFit = (): boolean => {
-    for (let trims = 1; trims <= TITLE_TRIMS; trims += 1) {
-      state.trims = trims;
-      if (fitsNow()) return true;
-    }
-    state.trims = 0;
-    return false;
+    const chosen = chooseForNow();
+    state.trims = chosen ?? NO_TRIMS;
+    return chosen !== undefined;
   };
 
   const planned = planCuts(state, repeats);
@@ -1782,6 +1954,8 @@ function cutToFit(
   const last = done[done.length - 1];
   if (last && last.row < ROW.auto && !fitsNow()) trimToFit();
   // The refill (put-back), most valuable first (the reverse of the cut order).
+  // A piece that only fits with some trims re-picks them, whether or not trims
+  // were in force.
   // Latent tokens join it in their own places: a team that sat out because
   // the variation said it comes back once the variation is cut.
   const refill = [...done, ...latentCuts(state)].sort((a, b) => a.rank - b.rank);
@@ -1792,7 +1966,15 @@ function cutToFit(
     if (cut.repeat && refill.some((d) => d.real && stillOut(d))) continue;
     for (const restore of cut.restores) {
       if (restore() === false) continue;
-      if (length() <= LISTING_TITLE_MAX) {
+      if (!fitsNow()) {
+        // NEO-713: the trims in force (if any) were the fewest for the title
+        // WITHOUT this piece, so they leave no slack for it. Choose again for the
+        // title with it back; keep it if some trims make it fit, else the
+        // trims in force stay and the piece is cut again.
+        const inForce = state.trims;
+        state.trims = chooseForNow() ?? inForce;
+      }
+      if (fitsNow()) {
         cut.out = false;
         break;
       }
@@ -1800,6 +1982,12 @@ function cutToFit(
     }
   }
 
+  // The title is final: the trims on are the fewest characters that bring
+  // THIS title to 80 (NEO-713), which words put back may have changed.
+  if (hasTrims(state.trims)) {
+    const inForce = state.trims;
+    state.trims = chooseForNow() ?? inForce;
+  }
   const title = renderTitle(state);
   // Tidy Up: a cut from the line down that the refill could not undo. Only
   // cuts actually made count: a latent token never was one, and a trim (the
