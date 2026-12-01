@@ -33,3 +33,9 @@ the armed shape (dry default + confirm), see [[patterns-neo289-enrichment-fixtur
 Invariant watch: a fill-empty union of stored ∪ marketplace tokens re-adds a
 token the operator removed whenever the marketplace is asked again (re-ask),
 and "explicit false counts as empty" flips typed flags back to true.
+
+NEO-710 added a second node-only key (`defaultPrintRun`): the commit prelude
+hands the chunk the leaf's RAW features (so the default reaches
+`bornCardPrintRun`) and `mergeCardFeatures` now strips every node-only key.
+`setCardFeature` refuses it by literal, not by `NODE_ONLY_FEATURE_KEYS.has` —
+a third node-only key added without its own refusal would slip onto cards.
