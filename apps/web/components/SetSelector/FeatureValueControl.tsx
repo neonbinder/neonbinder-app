@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useReactiveField } from "../forms/useReactiveField";
 import type { ExpectedFeature } from "../../convex/features/expectedFeatures";
 import { Input } from "../primitives/Input";
@@ -184,6 +184,49 @@ function TextValueControl({
 }
 
 /**
+ * The one trait chip: the small outlined pill the Attributes panel draws for
+ * its checkbox and toggleOptions features (Reprint, Case Hit, SP/SSP...). The
+ * Set Up grid's Traits cell (NEO-710) draws the same chip, so the panel and the
+ * grid read alike. State is `aria-pressed`; the visible word never changes.
+ */
+export function TraitChip({
+  pressed,
+  onClick,
+  ariaLabel,
+  disabled,
+  dataFeatKey,
+  className,
+  children,
+}: {
+  pressed: boolean;
+  onClick: () => void;
+  ariaLabel: string;
+  disabled?: boolean;
+  dataFeatKey?: string;
+  /** Extra classes from the host (the grid's phone-sized target). */
+  className?: string;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      data-feat-key={dataFeatKey}
+      disabled={disabled}
+      onClick={onClick}
+      aria-label={ariaLabel}
+      aria-pressed={pressed}
+      className={`text-xs px-2 py-0.5 rounded border transition-colors ${
+        pressed
+          ? "bg-neon-green text-on-neon-green border-neon-green-text font-semibold"
+          : "bg-transparent text-ink-3 border-control hover:border-neon-green-text hover:text-neon-green-text"
+      }${className ? ` ${className}` : ""}`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
  * Toggle-pill for "checkbox"-type features. Stores/reads the strings
  * "true"/"false" in the `features` map — NOT a typed schema column (that's
  * what "boolean"/`boundColumn` is for). Unset/missing renders un-toggled,
@@ -229,21 +272,15 @@ function CheckboxValueControl({
 
   return (
     <>
-      <button
-        type="button"
-        data-feat-key={dataFeatKey}
+      <TraitChip
+        dataFeatKey={dataFeatKey}
         disabled={busy}
         onClick={() => void handleChange(!checked)}
-        aria-label={ariaLabel}
-        aria-pressed={checked}
-        className={`text-xs px-2 py-0.5 rounded border transition-colors ${
-          checked
-            ? "bg-neon-green text-on-neon-green border-neon-green-text font-semibold"
-            : "bg-transparent text-ink-3 border-control hover:border-neon-green-text hover:text-neon-green-text"
-        }`}
+        ariaLabel={ariaLabel}
+        pressed={checked}
       >
         {label}
-      </button>
+      </TraitChip>
       {error && (
         <span className="text-[10px] text-neon-pink-text" role="alert">
           {error}
@@ -299,22 +336,16 @@ function ToggleOptionsValueControl({
           const active = value === opt;
           const pillLabel = toggleLabels?.[i + 1] ?? opt;
           return (
-            <button
+            <TraitChip
               key={opt}
-              type="button"
-              data-feat-key={dataFeatKey ? `${dataFeatKey}-${opt}` : undefined}
+              dataFeatKey={dataFeatKey ? `${dataFeatKey}-${opt}` : undefined}
               disabled={busy}
               onClick={() => void handleChange(opt, active)}
-              aria-label={`${ariaLabel}: ${pillLabel}`}
-              aria-pressed={active}
-              className={`text-xs px-2 py-0.5 rounded border transition-colors ${
-                active
-                  ? "bg-neon-green text-on-neon-green border-neon-green-text font-semibold"
-                  : "bg-transparent text-ink-3 border-control hover:border-neon-green-text hover:text-neon-green-text"
-              }`}
+              ariaLabel={`${ariaLabel}: ${pillLabel}`}
+              pressed={active}
             >
               {pillLabel}
-            </button>
+            </TraitChip>
           );
         })}
       </div>

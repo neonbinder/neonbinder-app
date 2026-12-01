@@ -299,17 +299,73 @@ describe("Attributes grid", () => {
     expect(onEditingChange).toHaveBeenLastCalledWith(false);
   });
 
-  it("names a checkbox chip by its constant visible word and lets aria-pressed carry the state", () => {
-    state.tree = [{ insert: { ...INSERT, features: { isProspect: "true" } }, parallels: [] }];
+  it("puts SP, SSP, Case Hit, Prospect and Relic in one Traits column right after Autograph format", () => {
     renderGrid();
-    const on = screen.getByRole("button", { name: "Prospect Yes for Rookies" });
-    const off = screen.getByRole("button", { name: "Prospect Yes for Base" });
-    expect(on.textContent).toBe("Yes");
-    expect(off.textContent).toBe("Yes");
+    const headers = screen.getAllByRole("columnheader").map((th) => th.textContent);
+    expect(headers.indexOf("Traits")).toBe(headers.indexOf("Autograph format") + 1);
+    // One column holds them all: no header of their own for the old per-trait cells.
+    for (const gone of ["Short Print", "Prospect", "Relic", "Case Hit", "Vintage", "Reprint"]) expect(headers).not.toContain(gone);
+    const group = screen.getByRole("group", { name: "Traits for Rookies" });
+    const chips = within(group).getAllByRole("button");
+    expect(chips.map((c) => c.textContent)).toEqual(["SP", "SSP", "Case Hit", "Prospect", "Relic"]);
+    expect(chips.map((c) => c.getAttribute("aria-label"))).toEqual([
+      "Short Print SP for Rookies",
+      "Short Print SSP for Rookies",
+      "Case Hit for Rookies",
+      "Prospect for Rookies",
+      "Relic for Rookies",
+    ]);
+  });
+
+  it("leaves Vintage and Reprint to the drawer, with no Traits chips on the cell for them", () => {
+    renderGrid();
+    expect(screen.queryByRole("button", { name: /Vintage|Reprint/ })).toBeNull();
+    expect(screen.queryByRole("checkbox", { name: /Vintage|Reprint/ })).toBeNull();
+  });
+
+  it("names a trait chip by its constant visible word and lets aria-pressed carry the state", () => {
+    state.tree = [{ insert: { ...INSERT, features: { isProspect: "true", isCaseHit: "true" } }, parallels: [] }];
+    renderGrid();
+    const on = screen.getByRole("button", { name: "Prospect for Rookies" });
+    const off = screen.getByRole("button", { name: "Prospect for Base" });
+    expect(on.textContent).toBe("Prospect");
+    expect(off.textContent).toBe("Prospect");
     expect(on.getAttribute("aria-pressed")).toBe("true");
     expect(off.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByRole("button", { name: "Case Hit for Rookies" }).getAttribute("aria-pressed")).toBe("true");
     fireEvent.click(off);
     expect(state.mutations.at(-1)?.args).toEqual({ selectorOptionId: "base1", key: "isProspect", value: "true" });
+  });
+
+  it("saves Case Hit and Relic through the feature mutation, and a pressed chip clears its feature", () => {
+    state.tree = [{ insert: { ...INSERT, features: { isRelic: "true" } }, parallels: [] }];
+    renderGrid();
+    fireEvent.click(screen.getByRole("button", { name: "Case Hit for Base" }));
+    expect(state.mutations.at(-1)?.args).toEqual({ selectorOptionId: "base1", key: "isCaseHit", value: "true" });
+    fireEvent.click(screen.getByRole("button", { name: "Relic for Rookies" }));
+    expect(state.mutations.at(-1)?.args).toEqual({ selectorOptionId: "i1", key: "isRelic", value: "" });
+  });
+
+  it("makes SP and SSP the two options of Short Print: one value, and pressing the pressed one clears it", () => {
+    state.tree = [{ insert: { ...INSERT, features: { shortPrint: "SSP" } }, parallels: [] }];
+    renderGrid();
+    const sp = screen.getByRole("button", { name: "Short Print SP for Rookies" });
+    const ssp = screen.getByRole("button", { name: "Short Print SSP for Rookies" });
+    expect(sp.getAttribute("aria-pressed")).toBe("false");
+    expect(ssp.getAttribute("aria-pressed")).toBe("true");
+    fireEvent.click(sp);
+    expect(state.mutations.at(-1)?.args).toEqual({ selectorOptionId: "i1", key: "shortPrint", value: "SP" });
+    fireEvent.click(ssp);
+    expect(state.mutations.at(-1)?.args).toEqual({ selectorOptionId: "i1", key: "shortPrint", value: "" });
+  });
+
+  it("says which trait did not save", async () => {
+    state.fail = true;
+    renderGrid();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Short Print SP for Rookies" }));
+    });
+    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't save Short Print for Rookies.");
   });
 
   it("makes the autograph format a roving radiogroup: arrows move the choice with focus, one tab stop", () => {
@@ -517,6 +573,9 @@ describe("Attributes grid on a phone", () => {
     expect(within(rookies).getByRole("button", { name: "Edit attributes for Rookies" })).toBeTruthy();
     expect(within(rookies).getByText("Print run")).toBeTruthy();
     expect(within(rookies).getByRole("textbox", { name: "Print run for Rookies" })).toBeTruthy();
+    // The traits are the same chip row under one heading.
+    expect(within(rookies).getByText("Traits")).toBeTruthy();
+    expect(within(within(rookies).getByRole("group", { name: "Traits for Rookies" })).getAllByRole("button")).toHaveLength(5);
     // The set row carries no Print run, and a parallel no "Parallel titles" switch.
     expect(within(cards[0]).queryByRole("textbox", { name: /^Print run/ })).toBeNull();
     expect(within(cards[4]).queryByRole("button", { name: /^Parallel titles skip/ })).toBeNull();

@@ -14,6 +14,7 @@ import { AUTOGRAPH_CHOICE_LABEL, AUTOGRAPH_FORMATS, type AutographFormat } from 
 import { VARIANT_STRIPE, type VariantRole } from "@/lib/variants/colours";
 import { useMediaQuery } from "@/src/hooks/useMediaQuery";
 import { useRowCardCounts } from "./useRowCardCounts";
+import { TraitChip } from "@/components/SetSelector/FeatureValueControl";
 import { ChoiceChip, ChoiceRadioGroup, Drawer, plural } from "./ui";
 
 /**
@@ -44,7 +45,15 @@ type Column =
   | { kind: "shortName" }
   | { kind: "parallelTitles" }
   | { kind: "autographFormat" }
+  | { kind: "traits"; feats: ExpectedFeature[] }
   | { kind: "feature"; feat: ExpectedFeature };
+
+/**
+ * NEO-710 (Jason): the traits that share one wrapping row of chips after the autograph format,
+ * in this order: SP and SSP (the two options of Short Print), then Case Hit, Prospect, Relic.
+ * Vintage is worked out from the year and Reprint stays in the drawer.
+ */
+const TRAIT_KEYS = ["shortPrint", "isCaseHit", "isProspect", "isRelic"] as const;
 
 /** In the panel but not in the grid: the less common ones, set from the drawer. */
 const DRAWER_ONLY = new Set([
@@ -53,7 +62,6 @@ const DRAWER_ONLY = new Set([
   "vintage",
   "season",
   "isReprint",
-  "isCaseHit",
   "countryOfOrigin",
   "cardSize",
   "cardMaterial",
@@ -68,14 +76,21 @@ const DRAWER_ONLY = new Set([
 /** The panel's feature rows (`applicable` there), less the drawer-only ones, in the panel's order. */
 function gridColumns(): Column[] {
   const features = EXPECTED_FEATURES.filter(
-    (f) => !f.hiddenAtLevels?.includes("set") && f.key !== "autographFormat" && f.key !== "league" && !DRAWER_ONLY.has(f.key),
+    (f) =>
+      !f.hiddenAtLevels?.includes("set") &&
+      f.key !== "autographFormat" &&
+      f.key !== "league" &&
+      !DRAWER_ONLY.has(f.key) &&
+      !(TRAIT_KEYS as readonly string[]).includes(f.key),
   );
+  const traits = TRAIT_KEYS.flatMap((key) => EXPECTED_FEATURES.filter((f) => f.key === key));
   const toggles = features.filter((f) => f.inputType === "checkbox" || f.inputType === "toggleOptions");
   const others = features.filter((f) => f.inputType !== "checkbox" && f.inputType !== "toggleOptions");
   return [
     { kind: "shortName" },
     { kind: "parallelTitles" },
     { kind: "autographFormat" },
+    { kind: "traits", feats: traits },
     ...toggles.map((feat) => ({ kind: "feature" as const, feat })),
     ...others.map((feat) => ({ kind: "feature" as const, feat })),
   ];
@@ -91,6 +106,8 @@ function headerOf(col: Column): string {
       return "Parallel titles";
     case "autographFormat":
       return "Autograph format";
+    case "traits":
+      return "Traits";
     case "feature":
       return col.feat.label;
   }
@@ -323,6 +340,45 @@ const Cell = memo(function Cell({
             }}
           />
         ) : null;
+      case "traits": {
+        // The panel's own chips (TraitChip) in one wrapping row. The visible word never changes;
+        // aria-pressed carries the state (SC 2.5.3). Short Print is two chips over one value:
+        // pressing the pressed one clears it, as the panel does.
+        const chip = "focus-outline min-h-6 max-sm:min-h-11";
+        return (
+          <div role="group" aria-label={`Traits for ${name}`} className="flex min-w-[13rem] flex-wrap gap-1">
+            {col.feats.flatMap((feat) => {
+              const value = features[feat.key] ?? "";
+              const save = (next: string) =>
+                run(feat.label, () => actions.setFeature({ selectorOptionId: o._id, key: feat.key, value: next }));
+              if (feat.inputType === "toggleOptions") {
+                return (feat.options ?? []).slice(1).map((choice, i) => (
+                  <TraitChip
+                    key={`${feat.key}-${choice}`}
+                    pressed={value === choice}
+                    ariaLabel={`${feat.label} ${choice} for ${name}`}
+                    className={chip}
+                    onClick={() => save(value === choice ? "" : choice)}
+                  >
+                    {feat.toggleLabels?.[i + 1] ?? choice}
+                  </TraitChip>
+                ));
+              }
+              return [
+                <TraitChip
+                  key={feat.key}
+                  pressed={value === "true"}
+                  ariaLabel={`${feat.label} for ${name}`}
+                  className={chip}
+                  onClick={() => save(value === "true" ? "" : "true")}
+                >
+                  {feat.label}
+                </TraitChip>,
+              ];
+            })}
+          </div>
+        );
+      }
       case "feature": {
         const { feat } = col;
         const value = features[feat.key] ?? "";
