@@ -2084,6 +2084,72 @@ export function leftOutOfTitle(
 }
 
 /**
+ * NEO-712 — `text` with one piece `leftOutOfTitle` listed (`item`, as listed)
+ * put back where the generator places it. The generator's own full title
+ * (`fullTitleState` rendered, nothing cut: the order every step of the cut
+ * loop works from) says where: the piece goes just after the nearest word
+ * before it in that title that `text` still has, else just before the nearest
+ * word after it that `text` still has, else at the end. A word that repeats in
+ * the full title is matched by its place among its repeats. Words are compared
+ * as `leftOutOfTitle` compares them (case and edge punctuation folded).
+ *
+ * The piece is written as the list shows it ("Cincinnati Reds", "#DD-11",
+ * "/99", "RC"). Pure: nothing is stored, and the result is the caller's draft
+ * to edit and save as any typed title.
+ */
+export function titleWithPieceBack(inputs: ListingCardInputs, text: string, item: string): string {
+  const piece = item.trim();
+  const tokens = text.trim().split(/\s+/).filter(Boolean);
+  if (!piece) return tokens.join(" ");
+  // The box text stands in for the description exactly when the title carries
+  // it (`leftOutOfTitle` reads it the same way).
+  const box = inputs.setShortName?.trim();
+  const carriesBox =
+    !!box &&
+    (hasPhrase(wordsOf(text), wordsOf(box)) ||
+      hasPhrase(wordsOf(foldTrims(text)), wordsOf(foldTrims(box))));
+  const parts = box && carriesBox ? boxDescriptionParts(box) : builderDescriptionParts(inputs);
+  const full = renderTitle(fullTitleState(inputs, parts).state)
+    .split(/\s+/)
+    .filter(Boolean);
+  const fullBare = full.map(bareWord);
+  const textBare = tokens.map(bareWord);
+
+  const pieceBare = piece.split(/\s+/).map(bareWord).filter(Boolean);
+  let start = -1;
+  for (let i = 0; i + pieceBare.length <= fullBare.length && pieceBare.length > 0; i += 1) {
+    if (pieceBare.every((w, j) => fullBare[i + j] === w)) {
+      start = i;
+      break;
+    }
+  }
+  // Words of one segment that the title kept apart ("Score Collection"): the
+  // first of them places the piece.
+  if (start === -1 && pieceBare.length > 0) start = fullBare.indexOf(pieceBare[0]);
+  if (start === -1) return [...tokens, piece].join(" ");
+
+  // Where `fullBare[at]` sits in `text`: its n-th copy there, n being its place
+  // among the copies in the full title (the last copy when `text` has fewer).
+  const placeInText = (at: number): number => {
+    const word = fullBare[at];
+    if (!word) return -1;
+    const copies = textBare.flatMap((w, i) => (w === word ? [i] : []));
+    if (copies.length === 0) return -1;
+    const nth = fullBare.slice(0, at).filter((w) => w === word).length;
+    return copies[Math.min(nth, copies.length - 1)];
+  };
+  for (let j = start - 1; j >= 0; j -= 1) {
+    const at = placeInText(j);
+    if (at !== -1) return [...tokens.slice(0, at + 1), piece, ...tokens.slice(at + 1)].join(" ");
+  }
+  for (let j = start + pieceBare.length; j < full.length; j += 1) {
+    const at = placeInText(j);
+    if (at !== -1) return [...tokens.slice(0, at), piece, ...tokens.slice(at)].join(" ");
+  }
+  return [...tokens, piece].join(" ");
+}
+
+/**
  * NEO-665 — does `text` carry every word of `name`, exactly? Case and edge
  * punctuation are folded; a plural "s" is not ("Red" does not say "Reds").
  */

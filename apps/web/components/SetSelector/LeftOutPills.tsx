@@ -22,6 +22,10 @@ import { useId, type ReactNode } from "react";
  *
  * Renders nothing for an empty list: a title with nothing to name shows no
  * line at all. Display only; nothing is stored from this.
+ *
+ * NEO-712: pass `onRestore` and each pill becomes a button named "Put back
+ * <item>" (still inside its `<li>`, so the list, the count and the pill text
+ * read as before). Every other caller leaves it off and gets the plain pills.
  */
 export default function LeftOutPills({
   items,
@@ -29,6 +33,7 @@ export default function LeftOutPills({
   className = "",
   trailing,
   listNamed = true,
+  onRestore,
 }: {
   items: readonly string[];
   /** On the wrapper, for an `aria-describedby` that points at the whole line. */
@@ -42,6 +47,8 @@ export default function LeftOutPills({
    * referenced by an `aria-describedby`, so the description keeps the pills.
    */
   listNamed?: boolean;
+  /** Opt in to buttons: called with the item that was pressed. */
+  onRestore?: (item: string) => void;
 }) {
   const labelId = useId();
   if (items.length === 0) return null;
@@ -54,9 +61,23 @@ export default function LeftOutPills({
         {items.map((item, index) => (
           <li
             key={`${item}-${index}`}
-            className="max-w-full rounded-full border border-neon-purple-text/60 bg-neon-purple/10 px-2 py-0.5 text-neon-purple-text wrap-anywhere"
+            className={`max-w-full rounded-full border border-neon-purple-text/60 bg-neon-purple/10 text-neon-purple-text wrap-anywhere ${
+              onRestore ? "" : "px-2 py-0.5"
+            }`}
           >
-            {item}
+            {onRestore ? (
+              <button
+                type="button"
+                title={`Put back ${item}`}
+                aria-label={`Put back ${item}`}
+                onClick={() => onRestore(item)}
+                className="focus-outline max-w-full cursor-pointer rounded-full px-2 py-0.5 text-left wrap-anywhere hover:bg-neon-purple/20"
+              >
+                {item}
+              </button>
+            ) : (
+              item
+            )}
             {index < items.length - 1 && <span className="sr-only">, </span>}
           </li>
         ))}

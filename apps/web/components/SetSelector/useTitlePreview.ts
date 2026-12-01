@@ -7,6 +7,7 @@ import {
   assessListingTitle,
   leftOutOfTitle,
   singularTypeName,
+  titleWithPieceBack,
 } from "../../convex/features/generateListing";
 import { withoutWaitingNames } from "../../convex/features/setNameInTitles";
 import { variantTypeKindFromTitle } from "../../convex/variantRole";
@@ -295,6 +296,12 @@ export type TitlePreview = {
     notYetNamed?: ReadonlyArray<string>,
     options?: { codes?: boolean },
   ) => string[];
+  /**
+   * NEO-712 — `text` with one "Left out to fit" piece (`item`, as listed) put
+   * back where the generator places it. `notYetNamed` as for `leftOutOf`.
+   * `text` itself until a preview is fetched.
+   */
+  putBack: (text: string, item: string, notYetNamed?: ReadonlyArray<string>) => string;
   /** A regenerate is in flight (or its query has not resolved yet). */
   loading: boolean;
   /**
@@ -372,9 +379,16 @@ export function useTitlePreview(
     [inputs],
   );
 
+  const putBack = useCallback(
+    (text: string, item: string, notYetNamed?: ReadonlyArray<string>) =>
+      inputs ? titleWithPieceBack(withoutWaitingNames(inputs, notYetNamed), text, item) : text,
+    [inputs],
+  );
+
   return {
     chips,
     leftOutOf,
+    putBack,
     loading: pending,
     confirming,
     request,

@@ -7,7 +7,7 @@ import { titleFitsOnShortName } from "../../../../convex/features/listingInputs"
 import { MAX_LISTING_SHORT_NAME_LENGTH } from "../../../../convex/listingShortName";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import { Input } from "../../../primitives/Input";
-import { Textarea } from "../../../primitives/Textarea";
+import { OverflowTextarea } from "../../../primitives/OverflowTextarea";
 import NeonButton from "../../../modules/NeonButton";
 import { oneLine } from "../../card-titles";
 import { SET_NAME_SHORTENED_TEXT } from "../../title-copy";
@@ -34,7 +34,10 @@ import type { TidyTileProps } from "../tile-types";
 /**
  * NEO-645 callout 7 — "Listing title".
  *
- * - Pink over 80 characters, and then it opens ready to edit. Blue when the
+ * - Pink over 80 characters, and then it opens ready to edit. The tile stays
+ *   pink while it is over; the box keeps its ordinary outline and only the
+ *   characters past 80 are pink behind the letters (`OverflowTextarea`, NEO-712,
+ *   Jason: "just the characters over 80 should have a pink background"). Blue when the
  *   generated title was cut to fit (`titleCut`) or the variation is over the
  *   item-specific cap (`variationOverLimit`). Plain otherwise, because the
  *   tile also carries the purple notes ("Left out", "Numbers didn't match"),
@@ -59,6 +62,11 @@ import type { TidyTileProps } from "../tile-types";
  *   Pressing one writes the checklist row (`titleDrops.setTitleDrop`); the
  *   walk's attention reads it live, so the cards it releases leave the walk.
  *   No title changes.
+ *
+ * - NEO-712: each "Left out to fit" pill is a button that puts its piece back
+ *   into the title being edited, where the generator places it
+ *   (`titleWithPieceBack`). The pills read the text in the box, and stay while
+ *   it is over 80, so an operator can cut more by hand and add others back.
  *
  * Everything saves as it is answered (J1) and opens inline, never in a dialog.
  */
@@ -306,6 +314,21 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
     setTypedOwn(true);
     setDraft(next);
   };
+  // NEO-712: a pill puts its piece back into the title being edited, where the
+  // generator places it. It opens the editor if it is not open, and the result
+  // is a draft like typing (Save title or Enter keeps it). The pill is gone
+  // when the title says it, so focus goes to the field.
+  const putBack = (item: string) => {
+    if (busy) return;
+    changeTitle(oneLine(preview.putBack(shown, item, waitingNames)));
+    preview.cancelConfirm();
+    requestAnimationFrame(() => {
+      const field = titleRef.current;
+      if (!field) return;
+      field.focus();
+      field.setSelectionRange(field.value.length, field.value.length);
+    });
+  };
   const titleAlertId = `${uid}-title-limit`;
   const variationAlertId = `${uid}-variation-limit`;
   const nbNumbers = row.sourceNumbers;
@@ -328,11 +351,11 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
       aside={<TitleLengthMeter length={shown.length} />}
     >
       {editing ? (
-        <Textarea
-          bare
+        <OverflowTextarea
           ref={titleRef}
           rows={2}
           value={shown}
+          limit={LISTING_TITLE_MAX}
           onChange={(e) => {
             changeTitle(oneLine(e.target.value));
             preview.cancelConfirm();
@@ -350,10 +373,8 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
           }}
           readOnly={busy}
           aria-disabled={busy || undefined}
-          className={`block w-full resize-none p-1.5 text-sm [field-sizing:content] ${OVER_FIELD_CLASS}`}
           aria-label={`Card title for #${row.cardNumber}`}
           aria-invalid={state.over || undefined}
-          {...overFieldProps(state.over)}
           aria-describedby={state.over ? titleAlertId : undefined}
         />
       ) : (
@@ -386,7 +407,8 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops 
         stored === previewData.title &&
         titleFitsOnShortName(previewData) && <TidyNote>{SET_NAME_SHORTENED_TEXT}</TidyNote>}
       {/* One form, cut or not: a purple pill for each thing left out. */}
-      {!state.over && <LeftOutPills items={leftOut} />}
+      {/* Over the cap too: the pills are how a piece comes back (NEO-712). */}
+      <LeftOutPills items={leftOut} onRestore={putBack} />
       <DropToggles
         row={row}
         leafId={leafId}

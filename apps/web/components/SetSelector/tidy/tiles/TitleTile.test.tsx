@@ -822,3 +822,118 @@ describe("TitleTile Drop Team / Drop Number when necessary (NEO-711)", () => {
     expect(team().compareDocumentPosition(regenerate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
+
+describe("TitleTile over 80: only the extra characters are pink, and the pills stay (NEO-712)", () => {
+  const withTeam = { ...inputs, teamNames: ["Seattle Mariners"] };
+  const over = attn({ level: "fix", kind: "titleOverLimit" });
+  const overCard = () => cardOf("c1", { listingTitle: LONG });
+  const mirror = () => document.querySelector("[data-overflow-mirror]") as HTMLElement;
+  const marked = () => mirror().querySelector("mark")?.textContent ?? null;
+  const pillButton = (name: string) => screen.getByRole("button", { name: `Put back ${name}` });
+
+  beforeEach(() => {
+    previewResult = { title: SHORT, coreFits: true, dropped: [], inputs: withTeam };
+  });
+
+  it("keeps the tile pink, but the box wears no pink edge, ring or tint of its own", () => {
+    renderTile(overCard(), over);
+    expect(screen.getByRole("group", { name: "Listing title" }).getAttribute("data-tidy-level")).toBe("fix");
+    const field = titleField();
+    expect(field.hasAttribute("data-over")).toBe(false);
+    expect(field.className).not.toContain("data-[over=true]");
+    expect(field.className).not.toContain("neon-pink");
+    // Still invalid to a screen reader and described by the over-the-limit line.
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    const alertId = field.getAttribute("aria-describedby");
+    expect(document.getElementById(alertId ?? "")?.textContent).toBe("Over the limit, so it opens ready to edit.");
+  });
+
+  it("paints exactly the characters after the 80th, and none of the first 80", () => {
+    renderTile(overCard(), over);
+    expect(LONG.length).toBeGreaterThan(80);
+    expect(marked()).toBe(LONG.slice(80));
+    expect(mirror().getAttribute("data-head")).toBe(LONG.slice(0, 80));
+    expect(mirror().getAttribute("aria-hidden")).toBe("true");
+    // The field's words are in the page once: the mirror's head is CSS content, not text.
+    expect(mirror().textContent).toBe(LONG.slice(80));
+  });
+
+  it("follows the typing live: the mark grows, shrinks and goes at 80", () => {
+    renderTile(overCard(), over);
+    const field = titleField();
+    fireEvent.change(field, { target: { value: `${"a".repeat(80)}bc` } });
+    expect(marked()).toBe("bc");
+    fireEvent.change(field, { target: { value: `${"a".repeat(80)}b` } });
+    expect(marked()).toBe("b");
+    fireEvent.change(field, { target: { value: "a".repeat(80) } });
+    expect(marked()).toBeNull();
+    expect(mirror().querySelector("mark")).toBeNull();
+  });
+
+  it("shows the pills while the title is over 80", () => {
+    renderTile(overCard(), over);
+    expect(leftOutPills()).toEqual(["Seattle Mariners"]);
+  });
+
+  it("a hand-cut shows up as a pill, and the pill is there to put it back", () => {
+    renderTile(cardOf("c1"));
+    fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    // Seattle Mariners is the only thing out; cut the number by hand.
+    expect(leftOutPills()).toEqual(["Seattle Mariners"]);
+    fireEvent.change(titleField(), { target: { value: "2024 Topps Chrome Update Aaron Judge RC Rookie" } });
+    expect(leftOutPills()).toEqual(["Seattle Mariners", "#USC118"]);
+  });
+
+  it("pressing a pill puts the piece back where the generator places it, as a draft", () => {
+    renderTile(cardOf("c1"));
+    fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    fireEvent.click(pillButton("Seattle Mariners"));
+    expect(titleField().value).toBe("2024 Topps Chrome Update Aaron Judge #USC118 RC Seattle Mariners Rookie");
+    // A draft: nothing is saved until Save title or Enter.
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+    // The piece is in the title now, so its pill is gone.
+    expect(screen.queryByRole("list", { name: "Left out to fit" })).toBeNull();
+    fireEvent.keyDown(titleField(), { key: "Enter" });
+    expect(mockUpdateCard).toHaveBeenCalledWith({
+      id: "c1",
+      listingTitle: "2024 Topps Chrome Update Aaron Judge #USC118 RC Seattle Mariners Rookie",
+    });
+  });
+
+  it("opens the editor when it was closed, and puts focus in the field", async () => {
+    renderTile(cardOf("c1"));
+    expect(screen.queryByLabelText("Card title for #USC118")).toBeNull();
+    fireEvent.click(pillButton("Seattle Mariners"));
+    expect(titleField().value).toBe("2024 Topps Chrome Update Aaron Judge #USC118 RC Seattle Mariners Rookie");
+    await waitFor(() => expect(document.activeElement).toBe(titleField()));
+  });
+
+  it("a put-back that goes over 80 keeps the pills, paints the extra, and says it is over", () => {
+    const longTeam = "Seattle Mariners Of The Pacific Northwest Baseball Club";
+    previewResult = { title: SHORT, coreFits: true, dropped: [], inputs: { ...inputs, teamNames: [longTeam] } };
+    renderTile(cardOf("c1", { listingTitle: `${SHORT} #` }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    fireEvent.click(pillButton(longTeam));
+    expect(titleField().value.length).toBeGreaterThan(80);
+    expect(marked()).toBe(titleField().value.slice(80));
+    expect(screen.getByText("Over the limit, so it opens ready to edit.")).toBeTruthy();
+    // The cut-more-and-add-back flow: another pill still reachable while over.
+    fireEvent.change(titleField(), { target: { value: titleField().value.replace(" #USC118", "") } });
+    expect(leftOutPills()).toContain("#USC118");
+    expect(pillButton("#USC118")).toBeTruthy();
+  });
+
+  it("does nothing while a save is in flight", async () => {
+    let finish: () => void = () => {};
+    mockUpdateCard.mockReturnValue(new Promise<null>((resolve) => (finish = () => resolve(null))));
+    renderTile(cardOf("c1"));
+    fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    fireEvent.change(titleField(), { target: { value: SHORT } });
+    fireEvent.keyDown(titleField(), { key: "Enter" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Saving…" })).toBeTruthy());
+    const before = titleField().value;
+    fireEvent.click(pillButton("Seattle Mariners"));
+    expect(titleField().value).toBe(before);
+    await act(async () => finish());
+  });
+});
