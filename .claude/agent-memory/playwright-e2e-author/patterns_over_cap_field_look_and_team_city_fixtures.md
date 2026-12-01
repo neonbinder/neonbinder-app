@@ -22,6 +22,24 @@ metadata:
   `wizard.getByRole("listitem").filter({ has: page.getByRole("textbox", { name }) })`
   (the `has` locator rooted at `page`, not at the wizard).
 
+**NEO-712: the Tidy Up Listing title tile's box is NOT pink as a whole any more.**
+Only the characters past 80 are on pink: an `aria-hidden` mirror behind the
+transparent textarea holds them in a `<mark>` (the head is CSS `content`, so
+the title is in DOM text once). Assert with `expectOverLimitTail(tile, box, note,
+value.slice(80))` in `support/theme.ts`: box edge not pink, note pink ink, the
+tail found by exact `getByText` in the tile (no role: `mark` is not a PW role
+and the mirror is aria-hidden; internal:text returns the innermost match, so
+the mirror div and the textarea never match), compared RAW with
+`toHaveText(/^tail$/)` (a string match folds the leading space, so a one-off
+highlight would pass), painted `oklab(0.667657 0.249618 -0.0184051 / 0.5)`
+(`bg-neon-pink/50` is a color-mix, Chromium reports oklab; measure a colour
+like this with `expect.soft` first and read Received). "No highlight" =
+`overLimitTail(tile, oldTail).toHaveCount(0)` beside "Fits now". The drawer and
+the variation/trim boxes keep `expectOverCapLook`. The left-out pills on the
+tile are buttons "Put back <item>" visible while over; Tab from the box reaches
+the first pill. A plant of product files can be refused by the permission
+layer when the brief limits edits to `playwright/`: report it, don't route round.
+
 **Team city cut (cut row 8.5/9a).** A team row with a Location gives up the
 location first, every split team last-first, then teams go whole. Only teams
 with rows (`teamIds`) have a split; a typed or location-less team goes whole and

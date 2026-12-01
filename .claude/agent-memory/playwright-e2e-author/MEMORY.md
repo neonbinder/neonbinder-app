@@ -91,7 +91,7 @@
 - [Pick List bands](patterns_pick_list_title_bands_and_probing_a_query.md) — NEO-590 band rowheaders
 - [Seed review state](patterns_seeding_a_review_state_for_screenshots.md) — scratchpad script over /testing hops
 - [Out the Door](patterns_dashboard_out_the_door_handles.md) — region "eBay order #<no>"
-- [Over-cap look](patterns_over_cap_field_look_and_team_city_fixtures.md) — aria-invalid titles, city-cut fixtures
+- [Over-cap look](patterns_over_cap_field_look_and_team_city_fixtures.md) — aria-invalid titles, city-cut fixtures; NEO-712 tile tail highlight
 - [Inline refusal alerts](patterns_inline_refusal_alerts_in_match_cards_and_titles_step.md) — where to prove them
 - [Admin group writes](patterns_admin_group_writes_and_the_failure_reset.md) — NEO-592 own set; reset order
 - [Action stall](patterns_action_stall_between_child_calls.md) — group convex-logs by requestId

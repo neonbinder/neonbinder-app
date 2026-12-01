@@ -12,6 +12,7 @@
  * or change the saved theme, and each leaves the OS dark again.
  */
 import { expect, type Locator, type Page } from "@playwright/test";
+import { escapeRe } from "./set-builder";
 
 export type Look = "light" | "dark";
 
@@ -84,4 +85,44 @@ export async function expectOverCapLook(field: Locator, note: Locator): Promise<
 /** `field` no longer wears the over-cap pink edge. Pair it with a positive assert (GUIDE R2). */
 export async function expectNoOverCapLook(field: Locator): Promise<void> {
   await expect(field).not.toHaveCSS("border-top-color", OVER_CAP_PINK);
+}
+
+/**
+ * NEO-712: the `neon-pink` role (#ff2e9a) at half strength (`bg-neon-pink/50`,
+ * a `color-mix` in oklab, so Chromium reports it in oklab), painted behind the
+ * characters past a box's cap. Read as painted, like the pink above; the role
+ * is the same in both modes.
+ */
+const OVER_LIMIT_TAIL_PINK = "oklab(0.667657 0.249618 -0.0184051 / 0.5)";
+
+/**
+ * The characters a user sees highlighted past the cap, inside `scope` (the
+ * tile that holds the box). The box cannot paint part of its own text, so a
+ * mirror behind it carries them, `aria-hidden` paint with no role: what a
+ * sighted user perceives is exactly these characters on pink, so they are
+ * found by their exact visible text (GUIDE hard rule 2, `getByText`). Exact
+ * text matches the innermost element holding it, the highlight itself, never
+ * the box (whose own text is the whole title).
+ */
+export function overLimitTail(scope: Locator, tail: string): Locator {
+  return scope.getByText(tail, { exact: true });
+}
+
+/**
+ * NEO-712 (Jason: "just the characters over 80 should have a pink background
+ * so it is immediately visual how many characters need to be removed"): a
+ * title box over the cap keeps its ordinary edge, the line under it (`note`)
+ * keeps the error pink ink, and exactly `tail` (the value's characters past
+ * the cap, `value.slice(cap)`) is on pink. The text is compared raw (a regex,
+ * not the whitespace-folded string match), so a highlight one character off,
+ * its leading space included, fails.
+ */
+export async function expectOverLimitTail(scope: Locator, field: Locator, note: Locator, tail: string): Promise<void> {
+  expect(tail.trim(), "a title over the cap has characters past it").not.toBe("");
+  await expect(field).not.toHaveCSS("border-top-color", OVER_CAP_PINK);
+  await expect(note).toHaveCSS("color", OVER_CAP_PINK);
+  const highlight = overLimitTail(scope, tail);
+  await expect(highlight).toBeVisible();
+  await expect(highlight).toHaveText(new RegExp(`^${escapeRe(tail)}$`));
+  await expect(highlight).toHaveCSS("background-color", OVER_LIMIT_TAIL_PINK);
 }
