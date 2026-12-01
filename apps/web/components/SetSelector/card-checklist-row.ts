@@ -1,5 +1,5 @@
 import type { Id } from "../../convex/_generated/dataModel";
-import type { TidyDisagreement } from "../../convex/features/cardAttention";
+import type { ListingTitleCutReason, TidyDisagreement } from "../../convex/features/cardAttention";
 
 /**
  * A `getCardChecklist` row, structurally.
@@ -107,6 +107,13 @@ export type CardChecklistRow = {
    * clears this server-side.
    */
   listingTitleTruncated?: boolean;
+  /**
+   * NEO-711: why the generated title was cut (the whole team / the number out),
+   * written with the title. Read only through `titleCutReasonOf`, which ignores
+   * it once the title has changed: the Title tile's Drop chips and the
+   * checklist row's settings (`LiveAttention.titleDrops`) read it.
+   */
+  listingTitleCutReason?: ListingTitleCutReason;
   autographType?: string;
   printRun?: number;
   /** NEO-645: the card's feature map; `autographed` answers the autograph tile. */

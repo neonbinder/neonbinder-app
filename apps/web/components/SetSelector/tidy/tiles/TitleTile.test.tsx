@@ -10,21 +10,22 @@ vi.mock("../../../../convex/_generated/api", () => ({
   api: {
     selectorOptions: { updateCard: "updateCard", previewListingTitle: "previewListingTitle" },
     tidyCards: { applySetNameToTitles: "applySetNameToTitles", applyVariation: "applyVariation" },
+    titleDrops: { setTitleDrop: "setTitleDrop" },
   },
 }));
 const mockUpdateCard = vi.fn();
 const mockApplySetName = vi.fn();
 const mockApplyVariation = vi.fn();
+const mockSetTitleDrop = vi.fn();
 let previewResult: unknown;
 vi.mock("convex/react", () => ({
   useMutation: (ref: string) =>
-    ref === "updateCard" ? mockUpdateCard : ref === "applySetNameToTitles" ? mockApplySetName : ref === "applyVariation" ? mockApplyVariation : vi.fn(),
+    ref === "updateCard" ? mockUpdateCard : ref === "applySetNameToTitles" ? mockApplySetName : ref === "applyVariation" ? mockApplyVariation : ref === "setTitleDrop" ? mockSetTitleDrop : vi.fn(),
   useQuery: (ref: string) => (ref === "previewListingTitle" ? previewResult : undefined),
 }));
 
 import { AnsweredProvider } from "../answered";
-import { DropCountsProvider, WalkMemory, WalkMemoryProvider, type DropCounts } from "../walk-memory";
-import type { TitleCutReason } from "../quiet-steps";
+import type { ListingTitleCutReason, TitleDrops } from "../../card-attention";
 import TitleTile from "./TitleTile";
 import { WRAP_LABEL_CLASS } from "../TidyTile";
 import { assessListingTitle } from "../../../../convex/features/generateListing";
@@ -77,6 +78,7 @@ beforeEach(() => {
   mockUpdateCard.mockResolvedValue(null);
   mockApplySetName.mockResolvedValue({ openCardRetitled: true, scheduled: true });
   mockApplyVariation.mockResolvedValue({ applied: 1, skipped: 0 });
+  mockSetTitleDrop.mockResolvedValue(null);
   previewResult = { title: SHORT, coreFits: true, dropped: [], inputs };
 });
 
@@ -621,130 +623,135 @@ describe("TitleTile words and wrapping (NEO-645 audit)", () => {
 });
 
 describe("TitleTile Drop Team / Drop Number when necessary (NEO-711)", () => {
-  const cutCard = (id: string) => cardOf(id, { listingTitleTruncated: true });
-  const reason = (id: string, steps: number[], title = SHORT): TitleCutReason => ({
-    cardId: id,
+  const LEAF = "leaf-1" as never;
+  const reasonOf = (team: boolean, number: boolean, title = SHORT): ListingTitleCutReason => ({
     title,
-    steps,
-    releasedBy: { team: steps.length === 1 && steps[0] === 14, number: steps.length === 1 && steps[0] === 15, both: true },
+    cut: { team, number },
+    releasedBy: { team: team && !number, number: number && !team, both: true },
   });
+  /** A card of this checklist whose current title was cut, and why. */
+  const cutCard = (reason: ListingTitleCutReason | undefined, extra: Record<string, unknown> = {}) =>
+    cardOf("c1", {
+      selectorOptionId: LEAF,
+      listingTitleTruncated: true,
+      ...(reason ? { listingTitleCutReason: reason } : {}),
+      ...extra,
+    });
   const blueCut = attn({ level: "check", kind: "titleCut" });
+  const OFF: TitleDrops = { team: false, number: false };
 
-  function renderInWalk(
+  function renderWithDrops(
     row: TidyRow,
-    memory: WalkMemory,
-    counts: DropCounts | null = { team: 2, number: 1 },
+    titleDrops: TitleDrops | undefined,
     attention: TidyAttention = blueCut,
   ) {
     const props: TidyTileProps = {
       row,
       context: undefined,
       attention,
-      leafId: "leaf-1" as never,
+      leafId: LEAF,
       sportId: undefined,
       leafCards: [row],
       setName: "Topps Chrome Update",
+      ...(titleDrops ? { titleDrops } : {}),
     };
-    const tile = (
+    return render(
       <AnsweredProvider value={() => {}}>
         <TitleTile {...props} />
-      </AnsweredProvider>
-    );
-    return render(
-      <WalkMemoryProvider value={memory}>
-        {counts ? <DropCountsProvider value={counts}>{tile}</DropCountsProvider> : tile}
-      </WalkMemoryProvider>,
+      </AnsweredProvider>,
     );
   }
+  const team = () => screen.getByRole("button", { name: "Drop Team when necessary" });
+  const number = () => screen.getByRole("button", { name: "Drop Number when necessary" });
+  const anyChip = () => screen.queryByRole("button", { name: /when necessary/ });
 
-  it("a card cut past its team shows Drop Team with its count, off", () => {
-    const m = new WalkMemory();
-    m.noteReasons(["c1"], [reason("c1", [14])]);
-    renderInWalk(cutCard("c1"), m);
-    const chip = screen.getByRole("button", { name: "Drop Team when necessary (2 cards)" });
-    expect(chip.getAttribute("aria-pressed")).toBe("false");
-    expect(chip.textContent).toBe("Drop Team when necessary (2 cards)");
-    expect(screen.queryByRole("button", { name: /^Drop Number when necessary/ })).toBeNull();
+  it("a card that lost its whole team shows Drop Team, not pressed, named by its text alone", () => {
+    renderWithDrops(cutCard(reasonOf(true, false)), OFF);
+    expect(team().getAttribute("aria-pressed")).toBe("false");
+    expect(team().textContent).toBe("Drop Team when necessary");
+    expect(screen.queryByRole("button", { name: "Drop Number when necessary" })).toBeNull();
   });
 
-  it("a card cut past its number shows Drop Number, singular at one card", () => {
-    const m = new WalkMemory();
-    m.noteReasons(["c1"], [reason("c1", [15])]);
-    renderInWalk(cutCard("c1"), m);
-    expect(screen.getByRole("button", { name: "Drop Number when necessary (1 card)" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^Drop Team when necessary/ })).toBeNull();
+  it("a card that lost its number shows Drop Number only", () => {
+    renderWithDrops(cutCard(reasonOf(false, true)), OFF);
+    expect(number().getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Drop Team when necessary" })).toBeNull();
   });
 
   it("a card that lost both shows both, team first", () => {
-    const m = new WalkMemory();
-    m.noteReasons(["c1"], [reason("c1", [14, 15])]);
-    renderInWalk(cutCard("c1"), m, { team: 0, number: 3 });
-    const names = screen
-      .getAllByRole("button", { name: /when necessary/ })
-      .map((b) => b.textContent);
-    expect(names).toEqual(["Drop Team when necessary (0 cards)", "Drop Number when necessary (3 cards)"]);
+    renderWithDrops(cutCard(reasonOf(true, true)), OFF);
+    const names = screen.getAllByRole("button", { name: /when necessary/ }).map((b) => b.textContent);
+    expect(names).toEqual(["Drop Team when necessary", "Drop Number when necessary"]);
   });
 
-  it("pressing a chip turns it on in the walk's memory, and again turns it off", () => {
-    const m = new WalkMemory();
-    m.noteReasons(["c1"], [reason("c1", [14, 15])]);
-    renderInWalk(cutCard("c1"), m);
-    const team = screen.getByRole("button", { name: "Drop Team when necessary (2 cards)" });
-    fireEvent.click(team);
-    expect(m.quietToggles()).toEqual({ team: true, number: false });
-    expect(team.getAttribute("aria-pressed")).toBe("true");
-    // The other chip is its own.
-    expect(screen.getByRole("button", { name: "Drop Number when necessary (1 card)" }).getAttribute("aria-pressed")).toBe("false");
-    fireEvent.click(team);
-    expect(m.quietToggles()).toEqual({ team: false, number: false });
-    expect(team.getAttribute("aria-pressed")).toBe("false");
+  it("pressed is the checklist's stored setting", () => {
+    renderWithDrops(cutCard(reasonOf(true, true)), { team: false, number: true });
+    expect(team().getAttribute("aria-pressed")).toBe("false");
+    expect(number().getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("stays on screen, pressed, once the card is released (the tile turns plain)", () => {
-    const m = new WalkMemory();
-    m.noteReasons(["c1"], [reason("c1", [14])]);
-    m.setQuiet("team", true);
-    // A released card reaches the tile without its cut flag, so no titleCut item.
-    renderInWalk(cardOf("c1"), m, { team: 2, number: 0 }, none);
-    expect(screen.getByRole("button", { name: "Drop Team when necessary (2 cards)" }).getAttribute("aria-pressed")).toBe("true");
+  it("pressing writes the setting on the card's own checklist row; pressing a pressed chip turns it off", async () => {
+    const view = renderWithDrops(cutCard(reasonOf(true, true)), OFF);
+    fireEvent.click(team());
+    await waitFor(() => expect(mockSetTitleDrop).toHaveBeenCalledWith({ id: LEAF, which: "team", on: true }));
+    // Nothing but the setting is written, and the chip waits for the stored value.
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+    expect(team().getAttribute("aria-pressed")).toBe("false");
+    view.unmount();
+    renderWithDrops(cutCard(reasonOf(true, true)), { team: false, number: true });
+    fireEvent.click(number());
+    await waitFor(() => expect(mockSetTitleDrop).toHaveBeenLastCalledWith({ id: LEAF, which: "number", on: false }));
   });
 
-  it("shows nothing until the walk knows why the card was cut", () => {
-    const m = new WalkMemory();
-    renderInWalk(cutCard("c1"), m);
-    expect(screen.queryByRole("button", { name: /when necessary/ })).toBeNull();
-    act(() => m.noteReasons(["c1"], [reason("c1", [14])]));
-    expect(screen.getByRole("button", { name: "Drop Team when necessary (2 cards)" })).toBeTruthy();
+  it("both chips wait while a write is in flight", async () => {
+    let finish: (v: null) => void = () => {};
+    mockSetTitleDrop.mockImplementation(() => new Promise<null>((resolve) => (finish = resolve)));
+    renderWithDrops(cutCard(reasonOf(true, true)), OFF);
+    fireEvent.click(team());
+    await waitFor(() => expect(team().getAttribute("aria-disabled")).toBe("true"));
+    expect(number().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(number());
+    expect(mockSetTitleDrop).toHaveBeenCalledTimes(1);
+    await act(async () => finish(null));
+    await waitFor(() => expect(team().getAttribute("aria-disabled")).toBeNull());
   });
 
-  it("shows nothing for an answer about another title (the title changed since)", () => {
-    const m = new WalkMemory();
-    m.noteReasons(["c1"], [reason("c1", [14], "An older title")]);
-    renderInWalk(cutCard("c1"), m);
-    expect(screen.queryByRole("button", { name: /when necessary/ })).toBeNull();
+  it("a failed write says so on the tile's alert line", async () => {
+    mockSetTitleDrop.mockRejectedValue(new Error("boom"));
+    renderWithDrops(cutCard(reasonOf(true, false)), OFF);
+    fireEvent.click(team());
+    expect((await screen.findByRole("alert")).textContent).toBe("Didn't save, try again.");
   });
 
-  it("shows nothing for a cut past the line the toggles do not reach", () => {
-    const m = new WalkMemory();
-    m.noteReasons(["c1"], [reason("c1", [20])]);
-    renderInWalk(cutCard("c1"), m);
-    expect(screen.queryByRole("button", { name: /when necessary/ })).toBeNull();
+  it("stays, pressed, on a card the setting has released (the tile turns plain)", () => {
+    renderWithDrops(cutCard(reasonOf(true, false)), { team: true, number: false }, none);
+    expect(team().getAttribute("aria-pressed")).toBe("true");
   });
 
-  it("a tile rendered alone (no walk counts) shows no toggles", () => {
-    const m = new WalkMemory();
-    m.noteReasons(["c1"], [reason("c1", [14])]);
-    renderInWalk(cutCard("c1"), m, null);
-    expect(screen.queryByRole("button", { name: /when necessary/ })).toBeNull();
+  it("shows nothing on a card with no reason, or a reason about another title", () => {
+    const view = renderWithDrops(cutCard(undefined), OFF);
+    expect(anyChip()).toBeNull();
+    view.unmount();
+    renderWithDrops(cutCard(reasonOf(true, false, "An older title")), OFF);
+    expect(anyChip()).toBeNull();
   });
 
-  it("sits under the Left out pills and above Regenerate, and keeps the count on one line", () => {
-    const m = new WalkMemory();
-    m.noteReasons(["c1"], [reason("c1", [14])]);
-    renderInWalk(cutCard("c1"), m);
-    const chip = screen.getByRole("button", { name: "Drop Team when necessary (2 cards)" });
+  it("shows nothing on a guest card (from another checklist)", () => {
+    renderWithDrops(cutCard(reasonOf(true, true), { selectorOptionId: "other-leaf", isCrossListed: true }), {
+      team: true,
+      number: true,
+    });
+    expect(anyChip()).toBeNull();
+  });
+
+  it("a tile rendered alone (no settings handed in) shows no chips", () => {
+    renderWithDrops(cutCard(reasonOf(true, false)), undefined);
+    expect(anyChip()).toBeNull();
+  });
+
+  it("sits under the Left out pills and above Regenerate", () => {
+    renderWithDrops(cutCard(reasonOf(true, false)), OFF);
     const regenerate = screen.getByRole("button", { name: "Regenerate card title" });
-    expect(chip.compareDocumentPosition(regenerate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(within(chip).getByText("(2 cards)").className).toContain("whitespace-nowrap");
+    expect(team().compareDocumentPosition(regenerate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

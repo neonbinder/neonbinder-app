@@ -236,3 +236,14 @@ export function careerLineText(name: string, fromYear: number | undefined, toYea
   const years = stintYears({ fromYear, toYear });
   return years ? `${name} · ${years}` : name;
 }
+
+/**
+ * NEO-711 — the checklist's two title settings, word for word (Jason,
+ * 2026-12-01): Tidy Up's Title tile chips (the visible text is the whole name)
+ * and the Attributes panel's cells, buttons and toasts read these, so the walk
+ * and the panel name one setting the same way.
+ */
+export const TITLE_DROP_TEXT: Readonly<Record<"team" | "number", string>> = {
+  team: "Drop Team when necessary",
+  number: "Drop Number when necessary",
+};

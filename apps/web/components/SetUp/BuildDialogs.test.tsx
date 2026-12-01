@@ -74,11 +74,16 @@ vi.mock("@/components/SetSelector/useLeafCareerGaps", () => ({
 }));
 
 // `level` is the card's pink ("fix") / blue ("check") / none; "blocks" holds a parallel back.
-vi.mock("@/components/SetSelector/card-attention", () => ({
-  deriveCardAttention: (card: { level?: "fix" | "check" | "none" }) => ({ level: card.level ?? "none" }),
-  blocksParallelBuild: (card: { blocks?: boolean }) => card.blocks === true,
-  leafDefaultPrintRun: () => undefined,
-}));
+vi.mock("@/components/SetSelector/card-attention", async () => {
+  // NEO-711: the real (pure) reading of the row's Drop Team / Drop Number settings.
+  const { titleDropsOf } = await import("../../convex/features/cardAttention");
+  return {
+    deriveCardAttention: (card: { level?: "fix" | "check" | "none" }) => ({ level: card.level ?? "none" }),
+    blocksParallelBuild: (card: { blocks?: boolean }) => card.blocks === true,
+    leafDefaultPrintRun: () => undefined,
+    titleDropsOf,
+  };
+});
 
 vi.mock("convex/react", async () => {
   const { getFunctionName } = await import("convex/server");
@@ -192,7 +197,11 @@ describe("Tidy Up's walk", () => {
         { _id: "vt1", level: "variantType", value: "Inserts" },
         { _id: "leaf1", level: "insert", value: "Rookies" },
       ],
-      "selectorOptions:getSelectorOptionById": { _id: "leaf1", noTeam: true },
+      "selectorOptions:getSelectorOptionById": {
+        _id: "leaf1",
+        noTeam: true,
+        metadata: { dropNumberWhenNecessary: true },
+      },
     };
     const onClose = vi.fn();
     render(<TidyWalkHost leafId={job.leafId} onClose={onClose} />);
@@ -207,6 +216,8 @@ describe("Tidy Up's walk", () => {
       cards,
       careerGaps: hoisted.gaps,
       careerGapsReady: true,
+      // NEO-711: the row's own Drop Team / Drop Number settings.
+      titleDrops: { team: false, number: true },
       // From the ledger the walk ends back at the ledger, with no summary screen.
       skipSummary: true,
     });

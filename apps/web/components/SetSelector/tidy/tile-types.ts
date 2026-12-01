@@ -1,7 +1,7 @@
 import type { FunctionReturnType } from "convex/server";
 import type { Id } from "../../../convex/_generated/dataModel";
 import { api } from "../../../convex/_generated/api";
-import type { deriveCardAttention } from "../../../convex/features/cardAttention";
+import type { deriveCardAttention, TitleDrops } from "../../../convex/features/cardAttention";
 import type { CardChecklistRow } from "../card-checklist-row";
 
 /** A `getCardChecklist` row. */
@@ -29,4 +29,10 @@ export type TidyTileProps = {
    * a tile rendered alone reads it as the set having no such answer.
    */
   setNoTeam?: boolean;
+  /**
+   * NEO-711: the checklist's own "Drop Team / Drop Number when necessary"
+   * settings, read live from its row (`titleDropsOf(metadata)`). The Title
+   * tile's chips show them pressed. Omitted (a tile rendered alone): no chips.
+   */
+  titleDrops?: TitleDrops;
 };

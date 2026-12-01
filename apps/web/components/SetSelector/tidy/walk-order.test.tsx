@@ -82,6 +82,44 @@ describe("walkOrder", () => {
     });
   });
 
+  describe("a cut title the row's Drop Team / Drop Number settings release (NEO-711)", () => {
+    const TITLE = "2024 Topps Chrome #1 Mike Trout";
+    const cutCard = (id: string, cardNumber: string, extra: Partial<WalkRow> = {}): WalkRow => ({
+      ...tidy(id, cardNumber),
+      selectorOptionId: "leaf",
+      listingTitle: TITLE,
+      listingTitleTruncated: true,
+      listingTitleCutReason: {
+        title: TITLE,
+        cut: { team: true, number: false },
+        releasedBy: { team: true, number: false, both: true },
+      },
+      ...extra,
+    });
+    const leaf = (team: boolean, number: boolean) => ({
+      leafId: "leaf",
+      printRun: undefined,
+      titleDrops: { team, number },
+    });
+
+    it("waits with the setting off, and leaves the walk with it on", () => {
+      expect(walkOrder([cutCard("a", "1")], undefined, undefined, leaf(false, false)).map((e) => e.row._id)).toEqual([
+        "a",
+      ]);
+      expect(walkOrder([cutCard("a", "1")], undefined, undefined, leaf(true, false))).toEqual([]);
+      // The other setting does not reach it.
+      expect(walkOrder([cutCard("a", "1")], undefined, undefined, leaf(false, true))).toHaveLength(1);
+    });
+
+    it("never releases a guest, or a walk handed no settings", () => {
+      expect(
+        walkOrder([cutCard("a", "1", { selectorOptionId: "elsewhere" })], undefined, undefined, leaf(true, true)),
+      ).toHaveLength(1);
+      expect(walkOrder([cutCard("a", "1")], undefined, undefined, { leafId: "leaf", printRun: undefined })).toHaveLength(1);
+      expect(walkOrder([cutCard("a", "1")])).toHaveLength(1);
+    });
+  });
+
   it("sorts card numbers naturally", () => {
     const rows = [pinkName("a", "USC10"), pinkName("b", "USC2"), pinkName("c", "USC1")];
     expect(walkOrder(rows).map((e) => e.row.cardNumber)).toEqual(["USC1", "USC2", "USC10"]);

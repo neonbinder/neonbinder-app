@@ -36,6 +36,8 @@ import { isTeamlessSport } from "../../convex/lib/teamlessSport";
 import { titleChainFacts } from "../../convex/listingShortName";
 import { NODE_ONLY_FEATURE_KEYS } from "../../convex/features/deriveCardFeatures";
 import { titleDropsOf, type TitleDropWhich } from "../../convex/features/cardAttention";
+// NEO-711: the settings' words, shared with Tidy Up's Title tile chips.
+import { TITLE_DROP_TEXT } from "./tidy/parts/copy";
 import {
   assessNewCardListing,
   setDescriptionForTitles,
@@ -1913,16 +1915,6 @@ export function parallelTitlesSkipText(insertName: string): string {
   return `Parallel titles skip “${insertName}”`;
 }
 
-/**
- * NEO-711 — the two title settings' visible words: each button's accessible
- * name, its cell's `Set feature …` label and its toasts. The same words as
- * Tidy Up's chips (Jason, 2026-12-01), so the panel and the walk read as one
- * setting.
- */
-export const TITLE_DROP_TEXT: Readonly<Record<TitleDropWhich, string>> = {
-  team: "Drop Team when necessary",
-  number: "Drop Number when necessary",
-};
 /** NEO-711 — the cells' order: Team, then Number (the title's cut order). */
 const TITLE_DROP_ORDER: readonly TitleDropWhich[] = ["team", "number"];
 

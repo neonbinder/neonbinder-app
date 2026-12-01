@@ -25,8 +25,8 @@ import { SOURCES_WITH_CHECKLIST, SOURCE_KEYS } from "../../reconciliation-source
 import { ChoiceChip } from "../../../SetUp/ui";
 import { useAnswered } from "../answered";
 import { useInlinePart } from "../inline-stack";
-import { dropLabel, dropCountText, reasonFor, showsDrop, type QuietWhich } from "../quiet-steps";
-import { useDropCounts, useWalkMemory } from "../walk-memory";
+import { titleCutReasonOf, type TitleDropWhich, type TitleDrops } from "../../card-attention";
+import { TITLE_DROP_TEXT } from "../parts/copy";
 import TidyTile, { ApplyToAllButton, TidyNote, WRAP_LABEL_CLASS, type TidyTileLevel } from "../TidyTile";
 import type { TidyTileProps } from "../tile-types";
 
@@ -51,12 +51,13 @@ import type { TidyTileProps } from "../tile-types";
  *   over the item-specific cap, the one case the old Card titles step offered
  *   the trim. After a save, "Apply to the N cards with the same variation"
  *   offers the trim to the rest.
- * - NEO-711: "Drop Team when necessary (N cards)" and "Drop Number when
- *   necessary (N cards)", two toggles for the walk's sitting. Each shows when
- *   this card's title was cut past the team (step 14) or the number (step 15),
- *   on or off, and only once the walk knows why the card was cut. On, the
- *   walk stops waiting on cards for that cut alone (`quiet-steps.ts`); no title
- *   changes and nothing is stored. N is the cards the toggle moves.
+ * - NEO-711: "Drop Team when necessary" and "Drop Number when necessary", the
+ *   checklist's two stored settings, as pressed toggles. Each shows when this
+ *   card's current title left its whole team (resp. its number) out
+ *   (`titleCutReasonOf(row).cut`), on or off, and never on a guest card.
+ *   Pressing one writes the checklist row (`titleDrops.setTitleDrop`); the
+ *   walk's attention reads it live, so the cards it releases leave the walk.
+ *   No title changes.
  *
  * Everything saves as it is answered (J1) and opens inline, never in a dialog.
  */
@@ -88,7 +89,7 @@ export default function TitleTile(props: TidyTileProps) {
   return <TitleTileBody key={props.row._id} {...props} />;
 }
 
-function TitleTileBody({ row, attention, leafId, leafCards, setName }: TidyTileProps) {
+function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops }: TidyTileProps) {
   const updateCard = useMutation(api.selectorOptions.updateCard);
   const applySetNameToTitles = useMutation(api.tidyCards.applySetNameToTitles);
   const applyVariation = useMutation(api.tidyCards.applyVariation);
@@ -371,7 +372,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName }: TidyTileP
         titleFitsOnShortName(previewData) && <TidyNote>{SET_NAME_SHORTENED_TEXT}</TidyNote>}
       {/* One form, cut or not: a purple pill for each thing left out. */}
       {!state.over && <LeftOutPills items={leftOut} />}
-      <DropToggles row={row} />
+      <DropToggles row={row} leafId={leafId} titleDrops={titleDrops} onError={setError} />
       {mismatched && <TidyNote>Numbers didn't match: {mismatched}</TidyNote>}
 
       <div className="flex flex-wrap items-center gap-2">
@@ -580,26 +581,51 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName }: TidyTileP
 }
 
 /**
- * NEO-711: the two toggles, in one wrapping row. A tile rendered alone (no
- * walk) has no counts, and a card the walk has no answer for shows neither.
+ * NEO-711: the checklist's two settings, in one wrapping row. A chip shows when
+ * this card's current title left that part out, whether the setting is on or
+ * off; pressed is the stored setting. A guest card (from another checklist) and
+ * a tile rendered alone (no settings handed in) show neither. A failed write
+ * says so on the tile's alert line.
  */
-function DropToggles({ row }: { row: TidyTileProps["row"] }) {
-  const memory = useWalkMemory();
-  const counts = useDropCounts();
-  const reason = reasonFor(row, memory.titleCutReasons());
-  if (!counts || !reason) return null;
-  const toggles = memory.quietToggles();
-  const shown = (["team", "number"] as const).filter((which) => showsDrop(reason, which));
+function DropToggles({
+  row,
+  leafId,
+  titleDrops,
+  onError,
+}: {
+  row: TidyTileProps["row"];
+  leafId: TidyTileProps["leafId"];
+  titleDrops: TitleDrops | undefined;
+  onError: (message: string | null) => void;
+}) {
+  const setTitleDrop = useMutation(api.titleDrops.setTitleDrop);
+  const [saving, setSaving] = useState<TitleDropWhich | null>(null);
+  if (!titleDrops || row.selectorOptionId !== leafId) return null;
+  const cut = titleCutReasonOf(row)?.cut;
+  if (!cut) return null;
+  const shown = (["team", "number"] as const).filter((which) => cut[which]);
   if (shown.length === 0) return null;
+  const toggle = async (which: TitleDropWhich) => {
+    setSaving(which);
+    onError(null);
+    try {
+      await setTitleDrop({ id: leafId, which, on: !titleDrops[which] });
+    } catch (e) {
+      onError(userFacingMessage(e, "Didn't save, try again."));
+    } finally {
+      setSaving(null);
+    }
+  };
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {shown.map((which: QuietWhich) => (
+      {shown.map((which) => (
         <ChoiceChip
           key={which}
-          pressed={toggles[which]}
-          onClick={() => memory.setQuiet(which, !toggles[which])}
+          pressed={titleDrops[which]}
+          disabled={saving !== null}
+          onClick={() => void toggle(which)}
         >
-          {dropLabel(which)} <span className="whitespace-nowrap">{dropCountText(counts[which])}</span>
+          {TITLE_DROP_TEXT[which]}
         </ChoiceChip>
       ))}
     </div>
