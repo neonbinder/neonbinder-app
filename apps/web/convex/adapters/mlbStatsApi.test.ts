@@ -5,6 +5,8 @@
  * is ever called.
  */
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import coachRosters from "../lib/mlbSync/__fixtures__/roster-coach.json";
+import drafts from "../lib/mlbSync/__fixtures__/draft.json";
 import peopleChanges from "../lib/mlbSync/__fixtures__/people-changes.json";
 import people from "../lib/mlbSync/__fixtures__/people.json";
 import rosters from "../lib/mlbSync/__fixtures__/roster-fullSeason.json";
@@ -18,6 +20,8 @@ import {
   MAX_CAREER_TEAM_IDS,
   PEOPLE_CHANGES_PAGE_SIZE,
   getCareerTeams,
+  getCoachRoster,
+  getDraft,
   getPeople,
   getPeopleChanges,
   getRoster,
@@ -67,7 +71,9 @@ describe("every call", () => {
     await getTransactions("2026-06-01", "2026-06-07", opts);
     await getPeopleChanges("2026-11-21T00:00:00Z", opts);
     await getPeople([900101], opts);
-    expect(f.calls).toHaveLength(6);
+    await getCoachRoster(900001, 2026, opts);
+    await getDraft(2026, opts);
+    expect(f.calls).toHaveLength(8);
     for (const c of f.calls) {
       expect(queryOf(c.url).get("fields"), c.url).toBeTruthy();
       expect(c.url.startsWith("https://statsapi.mlb.com/api/v1/")).toBe(true);
@@ -190,6 +196,100 @@ describe("getRoster", () => {
     expect(await getRoster(900051, 2026, { fetch: empty.impl })).toEqual({ ok: true, data: [] });
     const f = fakeFetch(() => json(rosters["900051"]));
     expect(await getRoster(900051, 2026, { fetch: f.impl })).toEqual({ ok: true, data: [] });
+  });
+});
+
+describe("getCoachRoster", () => {
+  const coachFetch = () =>
+    fakeFetch((c) => {
+      const id = c.url.match(/teams\/(\d+)\/roster/)?.[1] as keyof typeof coachRosters;
+      return json(coachRosters[id]);
+    });
+
+  test("asks for the coach roster with a fields= list of facts only", async () => {
+    const f = coachFetch();
+    await getCoachRoster(900001, 2026, { fetch: f.impl });
+    const q = queryOf(f.calls[0].url);
+    expect(f.calls[0].url).toContain("/teams/900001/roster?");
+    expect(q.get("rosterType")).toBe("coach");
+    expect(q.get("season")).toBe("2026");
+    expect(q.get("hydrate")).toBe("person(birthDate,fullName)");
+    expect(q.get("fields")).toBe("roster,person,id,fullName,birthDate,jobId");
+  });
+
+  test("parses every row with a person id, name and job code; a repeated row is kept for the caller to dedupe", async () => {
+    const f = coachFetch();
+    const r = await getCoachRoster(900001, 2026, { fetch: f.impl });
+    expect(r.ok).toBe(true);
+    if (!r.ok) return;
+    expect(r.data.map((c) => [c.personId, c.jobId])).toEqual([
+      [910201, "MNGR"],
+      [910202, "COAB"],
+      [910203, "ASSM"],
+      [910204, "COAP"],
+      [910205, "NTRM"],
+      [910201, "MNGR"],
+    ]);
+    expect(r.data[0]).toEqual({ personId: 910201, fullName: "Wendell Brightwater", jobId: "MNGR", birthDate: "1971-05-09" });
+    expect(r.data.find((c) => c.personId === 910205)?.birthDate).toBeUndefined();
+  });
+
+  test("a row with no person id, or no job code, is dropped", async () => {
+    const f = coachFetch();
+    const r = await getCoachRoster(900011, 2026, { fetch: f.impl });
+    expect(r.ok && r.data.map((c) => c.personId)).toEqual([910206, 910207]);
+  });
+
+  test("an empty roster (no roster key) is [] and ok; a non-object body is a failure", async () => {
+    const f = coachFetch();
+    expect(await getCoachRoster(900051, 2026, { fetch: f.impl })).toEqual({ ok: true, data: [] });
+    const wrong = fakeFetch(() => json([1, 2]));
+    expect((await getCoachRoster(900001, 2026, { fetch: wrong.impl })).ok).toBe(false);
+  });
+
+  test("a failed read is { ok: false }, never an empty roster", async () => {
+    const f = fakeFetch(() => json({}, 503));
+    const r = await getCoachRoster(900001, 2026, { fetch: f.impl, ...noWait });
+    expect(r).toEqual({ ok: false, error: expect.stringContaining("HTTP 503") });
+    expect(f.calls).toHaveLength(2);
+    expect(realFetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("getDraft", () => {
+  test("asks for /draft/{year} with a fields= list of facts only (no school, bonus or blurbs)", async () => {
+    const f = fakeFetch(() => json(drafts["2026"]));
+    await getDraft(2026, { fetch: f.impl });
+    expect(f.calls[0].url).toContain("/draft/2026?");
+    expect(queryOf(f.calls[0].url).get("fields")).toBe(
+      "drafts,draftYear,rounds,picks,person,id,fullName,birthDate",
+    );
+  });
+
+  test("parses the picks in order; a missing birth date stays absent; a pass, an id-less pick and a round with no picks are skipped", async () => {
+    const f = fakeFetch(() => json(drafts["2026"]));
+    const r = await getDraft(2026, { fetch: f.impl });
+    expect(r).toEqual({
+      ok: true,
+      data: [
+        { personId: 910301, fullName: "Ferris Lakemont", birthDate: "2005-04-07" },
+        { personId: 910302, fullName: "Cass Underbrook", birthDate: "2004-12-19" },
+        { personId: 910303, fullName: "Dorian Pellmoor" },
+      ],
+    });
+  });
+
+  test("a year with no picks yet (rounds: []) is [] and ok", async () => {
+    const f = fakeFetch(() => json(drafts["2027"]));
+    expect(await getDraft(2027, { fetch: f.impl })).toEqual({ ok: true, data: [] });
+  });
+
+  test("no drafts object is a failure, not an empty draft; a failed read is { ok: false }", async () => {
+    const wrong = fakeFetch(() => json({ nothing: true }));
+    expect((await getDraft(2026, { fetch: wrong.impl })).ok).toBe(false);
+    const down = fakeFetch(() => json({}, 500));
+    expect((await getDraft(2026, { fetch: down.impl, ...noWait })).ok).toBe(false);
+    expect(realFetch).not.toHaveBeenCalled();
   });
 });
 

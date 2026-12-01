@@ -1,0 +1,31 @@
+{
+  "2026": {
+    "drafts": {
+      "draftYear": 2026,
+      "rounds": [
+        {
+          "round": "1",
+          "picks": [
+            { "pickNumber": 1, "person": { "id": 910301, "fullName": "Ferris Lakemont", "birthDate": "2005-04-07", "draftYear": 2026 }, "isDrafted": true, "isPass": false, "year": "2026" },
+            { "pickNumber": 2, "person": { "id": 910302, "fullName": "Cass Underbrook", "birthDate": "2004-12-19", "draftYear": 2026 }, "isDrafted": true, "isPass": false, "year": "2026" },
+            { "pickNumber": 3, "isDrafted": false, "isPass": true, "year": "2026" }
+          ]
+        },
+        {
+          "round": "2",
+          "picks": [
+            { "pickNumber": 31, "person": { "id": 910303, "fullName": "Dorian Pellmoor", "draftYear": 2026 }, "isDrafted": true, "isPass": false, "year": "2026" },
+            { "pickNumber": 32, "person": { "fullName": "Idless Wren", "birthDate": "2005-01-01" }, "isDrafted": true, "isPass": false, "year": "2026" }
+          ]
+        },
+        { "round": "3" }
+      ]
+    }
+  },
+  "2027": {
+    "drafts": {
+      "draftYear": 2027,
+      "rounds": []
+    }
+  }
+}

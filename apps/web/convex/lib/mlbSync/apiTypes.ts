@@ -42,6 +42,24 @@ export type MlbRosterEntry = {
   statusCode?: string;
 };
 
+/**
+ * One row of a team's coach roster (`rosterType=coach`). `jobId` is MLB's job
+ * code ("MNGR", "NTRM", "COAB", ...); only `managers.ts` reads it.
+ */
+export type MlbCoachEntry = {
+  personId: number;
+  fullName: string;
+  birthDate?: string;
+  jobId: string;
+};
+
+/** One pick of a draft (`/draft/{year}`): facts only, no school, bonus or scouting data. */
+export type MlbDraftPick = {
+  personId: number;
+  fullName: string;
+  birthDate?: string;
+};
+
 /** One transaction row that names a person. */
 export type MlbTransaction = {
   id: number;

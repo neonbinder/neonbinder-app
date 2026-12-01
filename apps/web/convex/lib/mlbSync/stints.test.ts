@@ -45,6 +45,52 @@ describe("classifyStint (D1)", () => {
     expect(classifyStint(career, { teamId: T, season: S }).kind).toBe("new");
   });
 
+  describe("role: a manager stint (NEO-678)", () => {
+    const M = "manager" as const;
+
+    test("new: a manager stint carries its role; a playing one still carries none", () => {
+      expect(classifyStint([], { teamId: T, season: S, role: M })).toEqual({
+        kind: "new",
+        stint: { teamId: T, fromYear: S, toYear: S, role: M },
+      });
+      expect(classifyStint([], { teamId: T, season: S })).toEqual({
+        kind: "new",
+        stint: { teamId: T, fromYear: S, toYear: S },
+      });
+    });
+
+    test("a rerun adds nothing: the manager stint a night wrote is present the next night", () => {
+      const first = classifyStint([], { teamId: T, season: S, role: M });
+      if (first.kind !== "new") throw new Error("expected new");
+      expect(classifyStint([first.stint], { teamId: T, season: S, role: M }).kind).toBe("present");
+    });
+
+    test("a playing and a manager stint on one team-year are distinct, either way round", () => {
+      const playing = { teamId: T, fromYear: S, toYear: S };
+      const manager = { teamId: T, fromYear: S, toYear: S, role: M };
+      expect(classifyStint([playing], { teamId: T, season: S, role: M }).kind).toBe("new");
+      expect(classifyStint([manager], { teamId: T, season: S }).kind).toBe("new");
+      expect(classifyStint([playing, manager], { teamId: T, season: S, role: M }).kind).toBe("present");
+      expect(classifyStint([playing, manager], { teamId: T, season: S }).kind).toBe("present");
+    });
+
+    test("extend: a manager stint ending S-1 extends only for a manager candidate, in place", () => {
+      const career = [{ teamId: T, fromYear: 2025, toYear: 2025 }, { teamId: T, fromYear: 2024, toYear: 2025, role: M }];
+      expect(classifyStint(career, { teamId: T, season: S, role: M })).toEqual({ kind: "extend", index: 1, toYear: S });
+      expect(classifyStint(career, { teamId: T, season: S })).toEqual({ kind: "extend", index: 0, toYear: S });
+    });
+
+    test("a manager candidate never extends a playing stint, and a playing one never extends a manager stint", () => {
+      expect(classifyStint([{ teamId: T, fromYear: 2025, toYear: 2025 }], { teamId: T, season: S, role: M }).kind).toBe("new");
+      expect(classifyStint([{ teamId: T, fromYear: 2025, toYear: 2025, role: M }], { teamId: T, season: S }).kind).toBe("new");
+    });
+
+    test("another team's manager stint, or a gap, adds a new one", () => {
+      expect(classifyStint([{ teamId: OTHER, fromYear: 2025, toYear: 2025, role: M }], { teamId: T, season: S, role: M }).kind).toBe("new");
+      expect(classifyStint([{ teamId: T, fromYear: 2020, toYear: 2024, role: M }], { teamId: T, season: S, role: M }).kind).toBe("new");
+    });
+  });
+
   test("skipped-rehab: a rehab-only visit adds nothing and extends nothing, but never undoes a present stint", () => {
     expect(classifyStint([], { teamId: T, season: S, rehabOnly: true })).toEqual({ kind: "skipped-rehab" });
     expect(classifyStint([{ teamId: T, fromYear: 2025, toYear: 2025 }], { teamId: T, season: S, rehabOnly: true }).kind).toBe("skipped-rehab");

@@ -23,6 +23,8 @@
 import type {
   MlbApiTeam,
   MlbCareerTeams,
+  MlbCoachEntry,
+  MlbDraftPick,
   MlbPerson,
   MlbRosterEntry,
   MlbSeason,
@@ -76,6 +78,8 @@ const SEASON_FIELDS =
 const TEAM_FIELDS =
   "teams,id,name,teamName,locationName,season,league,sport,parentOrgId,active";
 const ROSTER_FIELDS = "roster,person,id,fullName,birthDate,status,code";
+const COACH_ROSTER_FIELDS = "roster,person,id,fullName,birthDate,jobId";
+const DRAFT_FIELDS = "drafts,draftYear,rounds,picks,person,id,fullName,birthDate";
 const TRANSACTION_FIELDS =
   "transactions,id,person,fromTeam,toTeam,date,typeCode,description";
 const PEOPLE_FIELDS = "people,id,fullName,birthDate";
@@ -327,6 +331,75 @@ export async function getRoster(
     });
   }
   return { ok: true, data: roster };
+}
+
+/**
+ * A team's coach roster for `season` (`rosterType=coach`): the manager, interim
+ * manager and every coach, one row per job. A row can repeat for one person (one
+ * 1960 club listed its manager twice), so the caller dedupes. An empty roster
+ * has no `roster` key (an independent club) and is `[]`, not a failure. A row
+ * with no person id, name or job code is dropped.
+ */
+export async function getCoachRoster(
+  teamId: number,
+  season: number,
+  opts: MlbApiOptions = {},
+): Promise<MlbResult<MlbCoachEntry[]>> {
+  const res = await getJson(
+    `/teams/${teamId}/roster`,
+    {
+      rosterType: "coach",
+      season,
+      hydrate: "person(birthDate,fullName)",
+      fields: COACH_ROSTER_FIELDS,
+    },
+    DEFAULT_TIMEOUT_MS,
+    opts,
+  );
+  if (!res.ok) return res;
+  if (!isRecord(res.data)) return malformed("coach roster");
+  const rows = asArray(res.data.roster) ?? [];
+  const coaches: MlbCoachEntry[] = [];
+  for (const row of rows) {
+    if (!isRecord(row) || !isRecord(row.person)) continue;
+    const personId = asNumber(row.person.id);
+    const fullName = asString(row.person.fullName);
+    const jobId = asString(row.jobId);
+    if (personId === undefined || fullName === undefined || jobId === undefined) continue;
+    const birthDate = asString(row.person.birthDate);
+    coaches.push({ personId, fullName, jobId, ...(birthDate !== undefined ? { birthDate } : {}) });
+  }
+  return { ok: true, data: coaches };
+}
+
+/**
+ * Everyone MLB's draft of `year` has picked so far (`/draft/{year}`), in pick
+ * order. Picks appear as they are made, so a year with no draft yet has
+ * `rounds: []` and is `[]`, not a failure. Facts only: the unfiltered answer is
+ * 1.36 MB of scouting blurbs and links, and `fields=` leaves 97 KB. A pick with
+ * no person id or name (a pass) is dropped.
+ */
+export async function getDraft(
+  year: number,
+  opts: MlbApiOptions = {},
+): Promise<MlbResult<MlbDraftPick[]>> {
+  const res = await getJson(`/draft/${year}`, { fields: DRAFT_FIELDS }, DEFAULT_TIMEOUT_MS, opts);
+  if (!res.ok) return res;
+  const drafts = isRecord(res.data) ? res.data.drafts : undefined;
+  if (!isRecord(drafts)) return malformed("drafts");
+  const picks: MlbDraftPick[] = [];
+  for (const round of asArray(drafts.rounds) ?? []) {
+    if (!isRecord(round)) continue;
+    for (const pick of asArray(round.picks) ?? []) {
+      if (!isRecord(pick) || !isRecord(pick.person)) continue;
+      const personId = asNumber(pick.person.id);
+      const fullName = asString(pick.person.fullName);
+      if (personId === undefined || fullName === undefined) continue;
+      const birthDate = asString(pick.person.birthDate);
+      picks.push({ personId, fullName, ...(birthDate !== undefined ? { birthDate } : {}) });
+    }
+  }
+  return { ok: true, data: picks };
 }
 
 /**
