@@ -38,6 +38,13 @@
 //     leaves nothing out, so the tile is plain and says "Set name shortened to
 //     fit." in a purple note, never the blue "cut short" check (NEO-645, Jason
 //     2026-11-23).
+//   * NEO-712, on card C's tile: over 80 the box keeps its ordinary edge and
+//     only the characters past 80 are on pink; the "Left out to fit" pills
+//     stay and are buttons ("Put back <item>"). A pill puts its piece back
+//     where the full generated title has it, as a draft in the open (or
+//     opened) box with the focus in it; only Enter saves. A word cut by hand
+//     and put back gives the generated title exactly; a put-back past 80
+//     moves the highlight to the new tail.
 //   * /collection's "Find a card" finds card B by its number, a word only its
 //     DESCRIPTION holds now that the title dropped it.
 //   * NEO-606, teams (cut step 12): card D's team has a Location and a Name, and
@@ -84,6 +91,13 @@
 //   * Card F's value opens with the description, not the box (a box applied to a
 //     title that left nothing out fails there), and card G's opens with the box
 //     and holds the number (a box held back from a title with pills fails).
+//   * NEO-712: the highlight is matched by its exact characters, compared raw
+//     (`value.slice(80)`, leading space included), so a highlight on the wrong
+//     characters, a pink edge back on the box, pills hidden while over, a
+//     put-back in the wrong place or as the pill's label, one that saves, or
+//     one that leaves the focus elsewhere each fail. "Nothing saved" is read
+//     off the tile after Esc drops the draft: the stored title is still the
+//     one before the put-back.
 //
 // Desktop and mobile - CardDetailPanel and the Attributes panel render the
 // same controls with the same names at phone width; only widths change (the
@@ -137,6 +151,12 @@
 //   card C       "2024 Topps <set> <60-character insert> Brett" is 93 after
 //                every cut (the description, the surname): STOP, kept over
 //                the cap. With the box (42 characters) it is 68.
+//                NEO-712: characters 81-93 are " Series Brett"; the tile's
+//                pills are "#C1" and "George". "Hologram" cut by hand (84)
+//                adds a "Hologram" pill, and putting it back gives the 93
+//                again; "#C1" put back makes 97, " Series Brett #C1" past
+//                80. On the box title, "#C1" cut by hand and put back is
+//                the 68 again.
 //   card D       41 + " Insert" 7 + 13 + " #D1" 4 + " <15-character location>
 //                <15-character nickname>" 32 + " Baseball" 9 = 106. Cuts: the
 //                type name (99), the sport (90), the team's location (74): it
@@ -158,7 +178,7 @@ import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtu
 import { drillToCustom, escapeRe, openAttributesPanel, setBuilderReady } from "../../support/set-builder";
 import { cardAttentionMark, editCardButton } from "../../support/cards";
 import { goViaShell } from "../../support/collection";
-import { expectOverCapLook } from "../../support/theme";
+import { expectOverLimitTail, overLimitTail } from "../../support/theme";
 import {
   answerPinkTeamTiles,
   expectTidyWalkOpen,
@@ -485,14 +505,59 @@ test(
     await expect(titleTile).toHaveAccessibleDescription(/To fix/);
     await expect(walkTitle).toHaveValue(titleCOver);
     await expect(titleTile.getByText(`${titleCOver.length}/80`, { exact: true })).toBeVisible();
-    // NEO-606: the whole box says "too long": invalid to a screen reader, and
-    // the error pink on its edge and on the line.
+    // NEO-606: the box is invalid to a screen reader, described by the line in
+    // the error pink. NEO-712: the box keeps its ordinary edge; only the
+    // characters past 80 are on pink.
     await expect(walkTitle).toHaveAttribute("aria-invalid", "true");
-    await expectOverCapLook(walkTitle, overLine);
+    await expect(walkTitle).toHaveAccessibleDescription("Over the limit, so it opens ready to edit.");
+    await expectOverLimitTail(titleTile, walkTitle, overLine, titleCOver.slice(80));
+    // NEO-712: over 80 the "Left out to fit" pills stay, each a button that
+    // puts its piece back.
+    const tileLeftOut = titleTile.getByRole("list", { name: "Left out to fit", exact: true });
+    const tilePills = tileLeftOut.getByRole("listitem");
+    const putBack = (item: string) => tileLeftOut.getByRole("button", { name: `Put back ${item}`, exact: true });
+    await expect(tilePills).toHaveText([pillText(`#${NUM_C}`), pillText("George")]);
+    await expect(putBack(`#${NUM_C}`)).toBeVisible();
+    await expect(putBack("George")).toBeVisible();
     // Pink holds Save & next, and the footer says why.
     await expect(tidyFooterButton(page, "saveAndNext")).toBeDisabled();
     await expect(mustFixLine(page)).toBeVisible();
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, a title over 80 after every cut" });
+
+    // ── STEP 4a (NEO-712): put back what was cut, still over 80 ──
+    // A description word cut by hand is listed, and its pill puts it back where
+    // the generated title has it: the generated title exactly, the focus in the
+    // box, the highlight on the same characters again.
+    const handCut = titleCOver.replace(" Hologram", "");
+    expect(handCut, "the hand cut leaves the title over 80").toHaveLength(84);
+    await walkTitle.fill(handCut);
+    await expect(tilePills).toHaveText([pillText("Hologram"), pillText(`#${NUM_C}`), pillText("George")]);
+    await putBack("Hologram").click();
+    await expect(walkTitle).toHaveValue(titleCOver);
+    await expect(walkTitle).toBeFocused();
+    await expect(tilePills).toHaveText([pillText(`#${NUM_C}`), pillText("George")]);
+    await expectOverLimitTail(titleTile, walkTitle, overLine, titleCOver.slice(80));
+    // By keyboard: the pills follow the box in the Tab order, and Enter on one
+    // puts its piece back. "#C1" goes after the name, past 80, and the
+    // highlight moves to the new tail.
+    const withNumber = `${titleCOver} #${NUM_C}`;
+    await walkTitle.press("Tab");
+    await expect(putBack(`#${NUM_C}`)).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(walkTitle).toHaveValue(withNumber);
+    await expect(walkTitle).toBeFocused();
+    await expect(titleTile.getByText(`${withNumber.length}/80`, { exact: true })).toBeVisible();
+    await expectOverLimitTail(titleTile, walkTitle, overLine, withNumber.slice(80));
+    await expect(overLimitTail(titleTile, titleCOver.slice(80))).toHaveCount(0);
+    await expect(tilePills).toHaveText([pillText("George")]);
+    await expectAccessible(page, { within: walk, label: "Tidy Up walk, a piece put back past 80" });
+    // Nothing was saved: Esc drops the draft and the tile shows the stored
+    // title, then Edit title opens it again for the set name below.
+    await walkTitle.press("Escape");
+    await expect(walkTitle).toHaveCount(0);
+    await expect(titleTile.getByText(titleCOver, { exact: true })).toBeVisible();
+    await titleTile.getByRole("button", { name: "Edit title", exact: true }).click();
+    await expect(walkTitle).toHaveValue(titleCOver);
 
     // "Shorten the set name for every card": the title box follows the name
     // typed, and the save writes it to this checklist's row.
@@ -519,6 +584,46 @@ test(
     // name means nothing shows).
     await expect(titleTile.getByRole("list", { name: "Left out to fit" })).toHaveCount(0);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, a title that fits on the shortened set name" });
+
+    // ── STEP 4c (NEO-712): a put-back is a draft; only Enter saves it ──
+    // "#C1" cut by hand and kept with Enter: the shown title is the stored one,
+    // and its pill names the number.
+    const editTitle = titleTile.getByRole("button", { name: "Edit title", exact: true });
+    const boxCut = titleCBox.replace(` #${NUM_C}`, "");
+    await editTitle.click();
+    await expect(walkTitle).toBeFocused();
+    await walkTitle.fill(boxCut);
+    await walkTitle.press("Enter");
+    await expect(walkTitle).toHaveCount(0);
+    await expect(titleTile.getByText(boxCut, { exact: true })).toBeVisible();
+    await expect(tilePills).toHaveText([pillText(`#${NUM_C}`)]);
+    // The pill opens the closed editor with the number back where the generated
+    // title has it, the focus in the box, and saves nothing: Esc drops the
+    // draft and the stored title is still the one without the number.
+    await putBack(`#${NUM_C}`).click();
+    await expect(walkTitle).toHaveValue(titleCBox);
+    await expect(walkTitle).toBeFocused();
+    await expect(walkTitle).not.toHaveAttribute("aria-invalid", "true");
+    await expect(tileLeftOut).toHaveCount(0);
+    await walkTitle.press("Escape");
+    await expect(walkTitle).toHaveCount(0);
+    await expect(titleTile.getByText(boxCut, { exact: true })).toBeVisible();
+    await expect(tilePills).toHaveText([pillText(`#${NUM_C}`)]);
+    // By keyboard in the open editor (Tab from the box to the pill, Enter),
+    // then Enter in the box saves the generated title again.
+    await editTitle.click();
+    await expect(walkTitle).toHaveValue(boxCut);
+    await expect(walkTitle).toBeFocused();
+    await walkTitle.press("Tab");
+    await expect(putBack(`#${NUM_C}`)).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(walkTitle).toHaveValue(titleCBox);
+    await expect(walkTitle).toBeFocused();
+    await walkTitle.press("Enter");
+    await expect(walkTitle).toHaveCount(0);
+    await expect(titleTile.getByText(titleCBox, { exact: true })).toBeVisible();
+    await expect(tileLeftOut).toHaveCount(0);
+    await expect(shortenedNote).toBeVisible();
 
     // The card has no team: say so, and the card is done. The answer
     // regenerates the title (NEO-645 C7), which keeps the row's new set name.

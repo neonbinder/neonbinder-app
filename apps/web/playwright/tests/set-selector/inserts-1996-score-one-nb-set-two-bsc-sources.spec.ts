@@ -42,7 +42,7 @@ import {
   tidyUpName,
   tidyWalk,
 } from "../../support/tidy-walk";
-import { expectNoOverCapLook, expectOverCapLook } from "../../support/theme";
+import { expectOverLimitTail, overLimitTail } from "../../support/theme";
 import type { Page } from "@playwright/test";
 
 const SERIES_1 = "Dugout Collection Artist's Proofs Series 1";
@@ -191,8 +191,9 @@ async function cardTitlesWithOnlyBscAttached(page: Page, env: Parameters<typeof 
       await expect(shownTitle(THOME_BUILT)).toBeVisible();
       await expect(leftOutPills).toHaveText([pill("Cleveland Indians")]);
     },
-    // #8: a title typed past 80 is refused in place (invalid, the pink look, Save title held);
-    // then the operator's own, which fits, and Enter keeps it.
+    // #8: a title typed past 80 is refused in place (invalid, Save title held); NEO-712: the box
+    // keeps its ordinary edge and only the characters past 80 are on pink. Then the operator's
+    // own, which fits (no highlight left), and Enter keeps it.
     "8": async () => {
       await editTitle.click();
       const box = titleBox(8);
@@ -200,14 +201,14 @@ async function cardTitlesWithOnlyBscAttached(page: Page, env: Parameters<typeof 
       const over = titleTile.getByText("Over the limit, so it opens ready to edit.", { exact: true });
       await expect(over).toBeVisible();
       await expect(box).toHaveAttribute("aria-invalid", "true");
-      await expectOverCapLook(box, over);
+      await expectOverLimitTail(titleTile, box, over, OVER_TITLE.slice(80));
       await expect(titleTile.getByRole("button", { name: "Save title", exact: true })).toHaveAttribute("aria-disabled", "true");
       await expectAccessible(page, { within: tidyWalk(page), label: "Listing title tile, a title typed past 80 (SportLots paused)" });
       await box.fill(OWN_TITLE);
       await expect(box).not.toHaveAttribute("aria-invalid", "true");
       await expect(over).toHaveCount(0);
       await expect(titleTile.getByText("Fits now. Enter saves it.", { exact: true })).toBeVisible();
-      await expectNoOverCapLook(box);
+      await expect(overLimitTail(titleTile, OVER_TITLE.slice(80))).toHaveCount(0);
       await box.press("Enter");
       await expect(box).toBeHidden();
       await expect(shownTitle(OWN_TITLE)).toBeVisible();
