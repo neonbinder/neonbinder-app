@@ -12,11 +12,13 @@ import { useAnswered } from "../answered";
 import { useInlinePart } from "../inline-stack";
 import { careerSwapOptions } from "../parts/career-swap";
 import EditLine from "../parts/EditLine";
+import InlineNewTeam from "../parts/InlineNewTeam";
 import NameApplyToAll from "../parts/NameApplyToAll";
 import TeamChip from "../parts/TeamChip";
 import TeamFillChips from "../parts/TeamFillChips";
 import TeamNameRow, { RuledOutTeamRow } from "../parts/TeamNameRow";
 import { useTidyWrite } from "../parts/tidy-write";
+import { useSettleTeamNames } from "../parts/use-settle-team-names";
 import { useSetYear } from "../parts/use-set-year";
 import TidyTile, { ApplyToAllButton } from "../TidyTile";
 import type { TidyCardContext, TidyRow, TidyTileProps } from "../tile-types";
@@ -93,13 +95,20 @@ export default function TeamTile({
   const [searchFor, setSearchFor] = useState<
     { kind: "add" } | { kind: "change"; teamId: Id<"teams"> } | null
   >(null);
+  const settleLeaf = useSettleTeamNames(leafId);
+  const [newOpen, setNewOpen] = useState(false);
   const addRef = useRef<HTMLButtonElement | null>(null);
+  const newRef = useRef<HTMLButtonElement | null>(null);
+  // A team made here is an ANSWER: the walk moves focus on (`useAnswered`), so the
+  // form's close must not hand it back to "+ Add new team" (Cancel and Esc do).
+  const createdRef = useRef(false);
   const searchScopeRef = useRef<HTMLDivElement | null>(null);
   // The control that opened the search, so Cancel and Esc hand focus back to it.
   // A pick is an ANSWER and does not: the walk moves focus on (`useAnswered`).
   const openerRef = useRef<HTMLElement | null>(null);
   const openSearch = (next: NonNullable<typeof searchFor>, opener: HTMLElement) => {
     openerRef.current = opener;
+    setNewOpen(false);
     setSearchFor(next);
   };
   const closeSearch = () => {
@@ -345,6 +354,30 @@ export default function TeamTile({
             onCancel={closeSearch}
           />
         </div>
+      ) : newOpen && sportId && !open && !atCap && !addMore ? (
+        <InlineNewTeam
+          formKey={`tile:${row._id}`}
+          sportId={sportId}
+          initialName=""
+          createLabel="Create team"
+          createAriaLabel={(full, creating) =>
+            creating ? `Creating team ${full}` : full ? `Create team ${full}` : "Create team"
+          }
+          disabled={write.busy}
+          onCreated={async (teamId) => {
+            const ok = await saveTeams([...new Set([...teamsOnCard, teamId])]);
+            createdRef.current = ok;
+            if (ok) settleLeaf();
+          }}
+          onClose={() => {
+            setNewOpen(false);
+            if (createdRef.current) {
+              createdRef.current = false;
+              return;
+            }
+            requestAnimationFrame(() => newRef.current?.focus({ preventScroll: true }));
+          }}
+        />
       ) : (
         !open &&
         !atCap && (
@@ -359,6 +392,22 @@ export default function TeamTile({
                 onClick={(e) => openSearch({ kind: "add" }, e.currentTarget)}
               >
                 {teamsOnCard.length === 0 ? "+ Add team" : "+ Another team"}
+              </NeonButton>
+            )}
+            {!addMore && sportId && (
+              <NeonButton
+                ref={newRef}
+                size="1"
+                variant="secondary"
+                outline
+                aria-disabled={write.busy ? true : undefined}
+                onClick={() => {
+                  if (write.busy) return;
+                  createdRef.current = false;
+                  setNewOpen(true);
+                }}
+              >
+                + Add new team
               </NeonButton>
             )}
             {sourceTeamIds.length > 0 && (

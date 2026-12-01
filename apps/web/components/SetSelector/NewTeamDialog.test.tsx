@@ -613,11 +613,12 @@ describe("NewTeamDialog — dismissal", () => {
 });
 
 describe("NewTeamDialog — focus", () => {
-  it("opens focus on the NAME field, not on Cancel", () => {
+  it("opens focus on the LOCATION field (first in the form), not on Cancel", () => {
     // Nothing here is destructive: creating a team is additive, so the safe
-    // thing and the thing the operator came to do are the same thing.
+    // thing and the thing the operator came to do are the same thing. Location
+    // reads before the name, so focus starts there (Jason, 2026-11-30).
     renderDialog();
-    expect(document.activeElement).toBe(nameField());
+    expect(document.activeElement).toBe(locationField());
   });
 
   it("returns focus to whatever opened it", () => {
@@ -632,7 +633,7 @@ describe("NewTeamDialog — focus", () => {
     rerender(
       <Host open initialName="Padres" onCreated={onCreated} onClose={onClose} />,
     );
-    expect(document.activeElement).toBe(nameField());
+    expect(document.activeElement).toBe(locationField());
 
     rerender(
       <Host open={false} initialName="Padres" onCreated={onCreated} onClose={onClose} />,
@@ -1166,5 +1167,57 @@ describe("NewTeamDialog — after Add league, Create team records THAT league", 
 
     fireEvent.click(screen.getByRole("combobox", { name: "League" }));
     expect(screen.getByRole("listbox")).toBeTruthy();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-709 — a host that already knows the league
+// ---------------------------------------------------------------------------
+
+describe("NewTeamDialog — initialLeagueId (NEO-709)", () => {
+  it("shows the league as the current answer and sends it as leagueId", async () => {
+    currentLeagues = [
+      { _id: lid("l1"), name: "MLB" },
+      { _id: lid("l2"), name: "Holiday" },
+    ];
+    renderDialog({ initialName: "Padres", initialLeagueId: lid("l2") });
+
+    expect(leagueField().value).toBe("Holiday");
+
+    fireEvent.click(screen.getByRole("button", { name: "Create team Padres" }));
+
+    await waitFor(() => {
+      expect(mockFindOrCreate).toHaveBeenCalledWith({
+        name: "Padres",
+        sportId: SPORT_ID,
+        leagueId: lid("l2"),
+      });
+    });
+  });
+
+  it("opens with an empty name as a bare 'New team' and blocks Create until one is typed", () => {
+    currentLeagues = [{ _id: lid("l2"), name: "Holiday" }];
+    const { onCreated } = renderDialog({ initialName: "", initialLeagueId: lid("l2") });
+
+    expect(screen.getByText("New team")).toBeTruthy();
+    expect(nameField().value).toBe("");
+
+    const button = screen.getByRole("button", { name: "Create team" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(button);
+
+    expect(screen.getByRole("alert").textContent).toBe("Enter a team name.");
+    expect(mockFindOrCreate).not.toHaveBeenCalled();
+    expect(onCreated).not.toHaveBeenCalled();
+  });
+
+  it("leaves the league unanswered when the host passes none", async () => {
+    currentLeagues = [{ _id: lid("l2"), name: "Holiday" }];
+    renderDialog({ initialName: "Padres" });
+
+    fireEvent.click(screen.getByRole("button", { name: "Create team Padres" }));
+
+    await waitFor(() => expect(mockFindOrCreate).toHaveBeenCalledTimes(1));
+    expect(Object.keys(mockFindOrCreate.mock.calls[0][0])).not.toContain("leagueId");
   });
 });

@@ -90,10 +90,15 @@ vi.mock("../../../entities/TeamMatchSearch", () => ({
 
 vi.mock("../../NewTeamForm", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../NewTeamForm")>()),
-  default: ({ onSubmit }: { onSubmit?: () => void }) => (
-    <button type="button" onClick={() => onSubmit?.()}>
-      Submit new team form
-    </button>
+  default: ({ onSubmit, onChange }: { onSubmit?: () => void; onChange?: (patch: { name: string }) => void }) => (
+    <>
+      <button type="button" onClick={() => onChange?.({ name: "Mariners" })}>
+        Type a team name
+      </button>
+      <button type="button" onClick={() => onSubmit?.()}>
+        Submit new team form
+      </button>
+    </>
   ),
 }));
 
@@ -1632,6 +1637,17 @@ describe("TeamTile", () => {
         expect(swapPill("San Diego Padres", "Pittsburgh Pirates", "2026–").getAttribute("aria-disabled")).toBe("true");
       });
 
+      it("'+ Add new team' does nothing while a save is running (NEO-709)", async () => {
+        mutation("selectorOptions.updateCard").mockReturnValue(new Promise(() => {}));
+        render2026();
+        await click(swapPill("San Diego Padres", "Boston Red Sox", "2025–"));
+        const addNew = screen.getByRole("button", { name: "+ Add new team" });
+        expect(addNew.getAttribute("aria-disabled")).toBe("true");
+        await click(addNew);
+        expect(screen.queryByRole("group", { name: /^New team: / })).toBeNull();
+        expect(screen.getByRole("button", { name: "+ Add new team" })).toBeTruthy();
+      });
+
       it("hides the pills while Edit's team search is open, and brings them back on cancel", async () => {
         render2026();
         await click(screen.getByRole("button", { name: "Edit San Diego Padres" }));
@@ -2072,5 +2088,181 @@ describe("TeamTile", () => {
       await click(screen.getByRole("button", { name: "Not a team" }));
       expect(onAnswered).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+/**
+ * NEO-709 part B: "+ Add new team" beside "+ Add team" and "+ Another team"
+ * (Jason, 2026-11-30: "we also need a '+ Add New Team' button here alongside the
+ * '+ Add Team'"). Shown on every card the add button shows on, never while the
+ * search or the form is open, and it needs a sport (the TeamFillChips rule).
+ */
+describe("TeamTile: + Add new team", () => {
+  const player = { playerId: "player-1", name: "Jackson Merrill", sportId: SPORT, stints: [], stintsMore: false };
+  const player2 = { playerId: "player-2", name: "Freddy Peralta", sportId: SPORT, stints: [], stintsMore: false };
+  const teamRow = (teamId: string, name: string) => ({ teamId, name, onCard: true, candidate: false });
+  const noTeamCard = () => ({
+    row: card({ playerIds: ["player-1"], teamNoneConfirmedAt: 1 }),
+    items: [] as TidyAttention["items"],
+    ctx: context({ players: [player] }),
+  });
+  const teamCard = () => ({
+    row: card({ playerIds: ["player-1"], teamOnCardIds: ["team-7"] }),
+    items: [] as TidyAttention["items"],
+    ctx: context({ players: [player], teams: [teamRow("team-7", "San Diego Padres")] }),
+  });
+  const ADD_NEW = { name: "+ Add new team" };
+
+  /** The tile with its sport left out, which `renderTile` always supplies. */
+  const renderNoSport = (b: ReturnType<typeof teamCard>) =>
+    render(
+      <WalkMemoryProvider value={memory}>
+        <AnsweredProvider value={() => {}}>
+          <TeamTile
+            row={b.row}
+            context={b.ctx}
+            attention={{ level: "fix", items: b.items }}
+            leafId={"leaf-1" as never}
+            sportId={undefined}
+            leafCards={[]}
+            setName="Set"
+          />
+        </AnsweredProvider>
+      </WalkMemoryProvider>,
+    );
+
+  it("sits next to '+ Add team' on a card with no team", () => {
+    renderTile(noTeamCard());
+    const add = screen.getByRole("button", { name: "+ Add team" });
+    const addNew = screen.getByRole("button", ADD_NEW);
+    expect(add.parentElement).toBe(addNew.parentElement);
+  });
+
+  it("sits next to '+ Another team' on a card that has a team", () => {
+    renderTile(teamCard());
+    const another = screen.getByRole("button", { name: "+ Another team" });
+    const addNew = screen.getByRole("button", ADD_NEW);
+    expect(another.parentElement).toBe(addNew.parentElement);
+  });
+
+  it("is absent while the card is asking (open), while chips add (addMore), at the cap and with no sport", () => {
+    // open: the card has no team and asks, so the fill chips carry their own "+ New team"
+    const open = renderTile({ row: card({ playerIds: ["player-1"] }), items: [noTeamItem], ctx: context({ players: [player] }) });
+    expect(screen.queryByRole("button", ADD_NEW)).toBeNull();
+    open.unmount();
+
+    // addMore: two players, one team
+    const more = renderTile({
+      row: card({ playerIds: ["player-1", "player-2"], teamOnCardIds: ["team-7"] }),
+      items: [],
+      ctx: context({ players: [player, player2], teams: [teamRow("team-7", "San Diego Padres")] }),
+    });
+    expect(screen.queryByRole("button", ADD_NEW)).toBeNull();
+    expect(screen.queryByRole("button", { name: "+ Another team" })).toBeNull();
+    more.unmount();
+
+    // atCap
+    const ids = Array.from({ length: 8 }, (_, i) => `team-${i}`);
+    const cap = renderTile({
+      row: card({ playerIds: ["player-1"], teamOnCardIds: ids }),
+      items: [],
+      ctx: context({ players: [player], teams: ids.map((id) => teamRow(id, `Team ${id}`)) }),
+    });
+    expect(screen.queryByRole("button", ADD_NEW)).toBeNull();
+    cap.unmount();
+
+    // no sport
+    renderNoSport(teamCard());
+    expect(screen.getByRole("button", { name: "+ Another team" })).toBeTruthy();
+    expect(screen.queryByRole("button", ADD_NEW)).toBeNull();
+  });
+
+  it("opens the form with no prefill, and hides itself and '+ Add team' while it is open", async () => {
+    renderTile(noTeamCard());
+    await click(screen.getByRole("button", ADD_NEW));
+    const form = screen.getByRole("group", { name: /^New team: / });
+    expect(form).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Cancel new team" })).toBeTruthy();
+    expect(screen.queryByRole("button", ADD_NEW)).toBeNull();
+    expect(screen.queryByRole("button", { name: "+ Add team" })).toBeNull();
+  });
+
+  it("hides itself while the search is open", async () => {
+    renderTile(teamCard());
+    await click(screen.getByRole("button", { name: "+ Another team" }));
+    expect(screen.getByRole("button", { name: "Pick a team" })).toBeTruthy();
+    expect(screen.queryByRole("button", ADD_NEW)).toBeNull();
+  });
+
+  it("creating a team adds it to the card's teams, then settles the leaf", async () => {
+    mutation("teams.findOrCreate").mockResolvedValue("team-new");
+    renderTile(teamCard());
+    await click(screen.getByRole("button", ADD_NEW));
+    await click(screen.getByRole("button", { name: "Type a team name" }));
+    await click(screen.getByRole("button", { name: "Submit new team form" }));
+    const update = mutation("selectorOptions.updateCard");
+    expect(update).toHaveBeenCalledWith({
+      id: CARD,
+      teamOnCardIds: ["team-7", "team-new"],
+      regenerateListing: true,
+    });
+    const settle = action("tidySettleTeamNames.settleTeamNames");
+    expect(settle).toHaveBeenCalledWith({ leafId: "leaf-1" });
+    expect(update.mock.invocationCallOrder[0]).toBeLessThan(settle.mock.invocationCallOrder[0]);
+    expect(screen.queryByRole("group", { name: /^New team: / })).toBeNull();
+  });
+
+  it("creating a team on a card with no team saves just that team, and tells the walk", async () => {
+    mutation("teams.findOrCreate").mockResolvedValue("team-new");
+    const onAnswered = vi.fn();
+    renderTile({ ...noTeamCard(), onAnswered });
+    await click(screen.getByRole("button", ADD_NEW));
+    await click(screen.getByRole("button", { name: "Type a team name" }));
+    await click(screen.getByRole("button", { name: "Submit new team form" }));
+    expect(mutation("selectorOptions.updateCard")).toHaveBeenCalledWith({
+      id: CARD,
+      teamOnCardIds: ["team-new"],
+      regenerateListing: true,
+    });
+    expect(onAnswered).toHaveBeenCalledTimes(1);
+  });
+
+  it("Cancel returns focus to the button and writes nothing", async () => {
+    const onAnswered = vi.fn();
+    renderTile({ ...teamCard(), onAnswered });
+    const addNew = screen.getByRole("button", ADD_NEW);
+    addNew.focus();
+    await click(addNew);
+    await click(screen.getByRole("button", { name: "Cancel new team" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", ADD_NEW)));
+    expect(mutation("selectorOptions.updateCard")).not.toHaveBeenCalled();
+    expect(action("tidySettleTeamNames.settleTeamNames")).not.toHaveBeenCalled();
+    expect(onAnswered).not.toHaveBeenCalled();
+  });
+
+  it("a refused save settles nothing and hands focus back to the button", async () => {
+    mutation("teams.findOrCreate").mockResolvedValue("team-new");
+    mutation("selectorOptions.updateCard").mockRejectedValueOnce(new Error("Server Error"));
+    renderTile(teamCard());
+    const addNew = screen.getByRole("button", ADD_NEW);
+    addNew.focus();
+    await click(addNew);
+    await click(screen.getByRole("button", { name: "Type a team name" }));
+    await click(screen.getByRole("button", { name: "Submit new team form" }));
+    expect(mutation("selectorOptions.updateCard")).toHaveBeenCalledTimes(1);
+    expect(action("tidySettleTeamNames.settleTeamNames")).not.toHaveBeenCalled();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", ADD_NEW)));
+  });
+
+  it("after a create the walk moves focus on: it is not handed back to the button", async () => {
+    mutation("teams.findOrCreate").mockResolvedValue("team-new");
+    renderTile(teamCard());
+    const addNew = screen.getByRole("button", ADD_NEW);
+    addNew.focus();
+    await click(addNew);
+    await click(screen.getByRole("button", { name: "Type a team name" }));
+    await click(screen.getByRole("button", { name: "Submit new team form" }));
+    await new Promise((r) => requestAnimationFrame(() => r(null)));
+    expect(document.activeElement).not.toBe(screen.getByRole("button", ADD_NEW));
   });
 });

@@ -148,7 +148,7 @@ export default function InlineNewTeam({
     if (!touched) setDraft(newTeamPrefill({ name: initialName, location: espnLocation }));
   }
   const errorId = useId();
-  const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const locationInputRef = useRef<HTMLInputElement | null>(null);
   const createButtonRef = useRef<HTMLButtonElement | null>(null);
 
   const formRef = useRef<HTMLDivElement | null>(null);
@@ -159,10 +159,10 @@ export default function InlineNewTeam({
   });
   useEffect(() => claimNewTeamForm(formKey, () => closeRef.current()), [formKey]);
 
-  // Opens on the field the operator came to type in: nothing here is
-  // destructive, so the safe thing and the intended thing coincide.
+  // Opens on the first field in the form (Location, before the name): nothing
+  // here is destructive, so the safe thing and the intended thing coincide.
   useEffect(() => {
-    nameInputRef.current?.focus({ preventScroll: true });
+    locationInputRef.current?.focus({ preventScroll: true });
   }, []);
 
   // Disabling the focused input would drop focus to <body>; the create button
@@ -331,7 +331,7 @@ export default function InlineNewTeam({
         }}
         onLeagueStatus={(status) => setError(status.isError ? status.text : null)}
         describedBy={error ? errorId : undefined}
-        nameInputRef={nameInputRef}
+        locationInputRef={locationInputRef}
         disabled={busy}
         onSubmit={() => void create()}
       />

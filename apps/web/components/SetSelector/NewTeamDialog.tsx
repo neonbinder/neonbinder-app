@@ -147,6 +147,7 @@ export default function NewTeamDialog({
   espnLocation,
   /** A league name a lookup proposed, for the form's extra pill. */
   leagueSuggestion,
+  initialLeagueId,
   onCreated,
   onClose,
 }: {
@@ -154,6 +155,10 @@ export default function NewTeamDialog({
   initialName: string;
   espnLocation?: string;
   leagueSuggestion?: string;
+  /** A league the HOST already knows the team belongs to (NEO-709: the Add team
+   *  button on Team Management sits under a League filter). Seeds the draft's
+   *  league as the current answer; the operator can still change it. */
+  initialLeagueId?: Id<"leagues">;
   /** The team that now exists. The host attaches it; this dialog does not know
    *  what "attach" means for its caller. */
   onCreated: (teamId: Id<"teams">) => void;
@@ -167,15 +172,16 @@ export default function NewTeamDialog({
    * two produce identical rows and share one set of bounds.
    */
   const createLeague = useMutation(api.leagues.createByAdmin);
-  const [draft, setDraft] = useState<NewTeamDraft>(() =>
-    newTeamPrefill({ name: initialName, location: espnLocation }),
-  );
+  const [draft, setDraft] = useState<NewTeamDraft>(() => ({
+    ...newTeamPrefill({ name: initialName, location: espnLocation }),
+    ...(initialLeagueId ? { leagueId: initialLeagueId } : {}),
+  }));
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLElement | null>(null);
-  const nameInputRef = useRef<HTMLInputElement | null>(null);
+  const locationInputRef = useRef<HTMLInputElement | null>(null);
   /** Where focus goes for the length of the create — see the effect below. */
   const createButtonRef = useRef<HTMLButtonElement | null>(null);
   const errorId = useId();
@@ -208,11 +214,12 @@ export default function NewTeamDialog({
     const releaseBackground = dialogRef.current
       ? inertBackground(dialogRef.current)
       : () => {};
-    // Opens on the field the operator came to type in, not on Cancel: nothing
-    // here is destructive, so the safe thing and the intended thing coincide.
+    // Opens on the first field in the form (Location, which reads before the
+    // name), not on Cancel: nothing here is destructive, so the safe thing and
+    // the intended thing coincide.
     // Same departure from `ConfirmDialog`, and the same reasoning, as
     // `AddLeagueDialog`.
-    nameInputRef.current?.focus();
+    locationInputRef.current?.focus();
     return () => {
       // Released BEFORE focus goes back: focusing an element that is still
       // inert is a no-op.
@@ -438,7 +445,7 @@ export default function NewTeamDialog({
 
           <div
             data-testid="new-team-dialog-body"
-            className="min-h-0 flex-1 overflow-y-auto px-5"
+            className="min-h-0 flex-1 overflow-y-auto px-5 pb-4"
           >
             <NewTeamForm
               sportId={sportId}
@@ -492,7 +499,7 @@ export default function NewTeamDialog({
               describedBy={error ? errorId : undefined}
               // No field ids: see `titleId`. The fields are addressed by their
               // aria-labels, which is what the flows target.
-              nameInputRef={nameInputRef}
+              locationInputRef={locationInputRef}
               disabled={creating}
               onSubmit={() => void create()}
             />
