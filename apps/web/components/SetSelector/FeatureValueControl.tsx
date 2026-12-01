@@ -218,7 +218,7 @@ export function TraitChip({
       className={`text-xs px-2 py-0.5 rounded border transition-colors ${
         pressed
           ? "bg-neon-green text-on-neon-green border-neon-green-text font-semibold"
-          : "bg-transparent text-ink-3 border-control hover:border-neon-green-text hover:text-neon-green-text"
+          : "bg-transparent text-ink-2 border-control hover:border-neon-green-text hover:text-neon-green-text"
       }${className ? ` ${className}` : ""}`}
     >
       {children}
