@@ -187,9 +187,9 @@ Bombers ECHL entry (Jason: not that set).
 
 `tests/set-selector/every-card-cameo-before-fetch-reaches-committed-cards.spec.ts` stores Ken Griffey Jr. as a
 cameo on `Profiles` before its 25 cards are fetched, commits them from `2026-topps-insert-profiles.csv`, and
-checks `TP-1` (Shohei Ohtani) and `TP-3` (Hank Aaron) keep their own player and carry Griffey under "Also on
-this card" and as `Cameo: Ken Griffey Jr.` in the description. The collector then holds `TP-1` in Main, makes a
-smart binder "Ken Griffey Jr. · Baseball, and 2026 Topps" with Include cameos, adds `TP-1` from Find cards
+checks `TP-4` (Gunnar Henderson) and `TP-3` (Hank Aaron) keep their own player and carry Griffey under "Also on
+this card" and as `Cameo: Ken Griffey Jr.` in the description. The collector then holds `TP-4` in Main, makes a
+smart binder "Ken Griffey Jr. · Baseball, and 2026 Topps" with Include cameos, adds `TP-4` from Find cards
 (tagged as his cameo), and the cover reads `Cameos: 1 have, 24 need`: all 25 cards carry him.
 
 * **The 2026 brand.** BSC gives no brand, and with SportLots paused no SportLots brand list supplies one;
