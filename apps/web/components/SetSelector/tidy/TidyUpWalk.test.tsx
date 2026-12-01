@@ -9,7 +9,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { createElement, useEffect, useRef, useState } from "react";
 import { MemoryRouter, Router, parsePath, useLocation, useNavigationType, useSearchParams, type Location, type To } from "react-router";
 import { ConvexError } from "convex/values";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../convex/_generated/api", () => ({
   api: {
@@ -418,6 +418,21 @@ const nextFrame = () =>
     await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
   });
 
+/**
+ * Unmounts the walk and lets the frame its close schedules run now, inside the
+ * test that closed it. The walk gives focus back to its opener one frame after
+ * it goes (`document.body` here); left pending, that frame lands in whatever is
+ * mounted next and blurs the field it is typing in (an open inline edit then
+ * saves nothing: the NEO-706 header test's CI red). `requestAnimationFrame` is a
+ * `setImmediate` in happy-dom, so one more frame queued now runs after it.
+ */
+const unmountAndSettle = async () => {
+  cleanup();
+  await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+};
+
+afterEach(unmountAndSettle);
+
 const url = () => screen.getByTestId("url").textContent;
 const button = (name: string) => screen.getByRole("button", { name });
 
@@ -535,7 +550,7 @@ describe("a card whose Print run differs from its row's (NEO-710)", () => {
   it("does not join when the runs agree, or when the row has no Print run", async () => {
     mount([tidyCard("a", "1", { printRun: 99 } as Partial<CardChecklistRow>)], { rowPrintRun: 99 });
     expect(await screen.findByText(/All tidy/)).toBeTruthy();
-    cleanup();
+    await unmountAndSettle();
     mount([tidyCard("a", "1", { printRun: 50 } as Partial<CardChecklistRow>)]);
     expect(await screen.findByText(/All tidy/)).toBeTruthy();
   });
@@ -1361,7 +1376,7 @@ describe("the end screen: Review the skipped (NEO-645 audit)", () => {
     fireEvent.click(button("Review the 2 skipped"));
     await waitFor(() => expect(url()).toBe("?tidy=a"));
     expect(barPercent()).toBe("0");
-    cleanup();
+    await unmountAndSettle();
     mount(cards, { search: "?tidy=a" });
     await waitFor(() => expect(url()).toBe("?tidy=a"));
     expect(barPercent()).toBe("0");

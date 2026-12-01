@@ -69,3 +69,4 @@
 - [NEO-681 queue/cache adversarial](reference_neo681_set_up_queue_cache_adversarial.md) — index-order fixture trap, two fake users, mid-read purge, test.fails for known bugs
 - [NEO-701 undo link test patterns](reference_neo701_undo_link_test_patterns.md) — _handler+Proxy read counting, undo season, nightly-after-undo harness, split fixture
 - [NEO-711 trims move title fixtures](reference_neo711_trims_move_title_fixtures.md) — trims make 81-85 fixtures fit; trim budgets, log-to-file probe, Jr fold hides father/son
+- [Unmount rAF focus leak](reference_unmount_raf_focus_leaks_into_next_test.md) — restore-focus frame from cleanup runs in the next test (happy-dom rAF=setImmediate); afterEach drain
