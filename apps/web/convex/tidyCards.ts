@@ -12,6 +12,7 @@
  *   - `applyTeamToPlayerCards` "Apply to all" on the Team tile: the answer goes to its line.
  *   - `applyVariation`         Apply a corrected variation to the cards that share it.
  *   - `applySetNameToTitles`   "Shorten the set name for every card".
+ *   - `usePrintRun`            NEO-710: set the card's Print run to its row's default.
  *
  * NEO-656 (Jason: "it should read real data and display pink/blue as
  * appropriate depending on the current state of the data"): nothing is stored
@@ -50,6 +51,9 @@ import {
   MAX_CARD_TEAMS,
   deriveCardAttention,
 } from "./features/cardAttention";
+import { bornCardPrintRun } from "./features/deriveCardFeatures";
+import { printRunFromToken } from "./lib/bscAttributeTokens";
+import { refreshedListingDescription } from "./cardDescriptionRefresh";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import { teamFullName } from "../lib/teams/team-name";
 import {
@@ -389,6 +393,57 @@ function careerStintYearsHoldable(fromYear: number, toYear: number | undefined):
     return false;
   }
 }
+
+// ─── usePrintRun ────────────────────────────────────────────────────────────
+
+/**
+ * NEO-710 — the Print run tile's one action, "Use /N": set the card's run to
+ * its row's default Print run. REAL.
+ *
+ * ## Contract
+ *
+ * - Takes no value from the client: the server reads the card's HOME row's
+ *   `features.defaultPrintRun` (`bornCardPrintRun`, the one reading) and
+ *   refuses when the row has none. A cross-listed guest is read at its own
+ *   `selectorOptionId`, which is the row the card hangs from.
+ * - Writes `printRun`, drops any raw print-run token (`SN<n>`, `1/1`) that is
+ *   not that run from `attributes` (every other chip is kept), and refreshes an
+ *   unedited description the way `applyBscAttributeFill` does.
+ * - Leaves the title alone (as `updateCard` does for a run edit) and schedules
+ *   the row's derived-run refresh. Bumps `lastUpdated`: the content changed.
+ * - Writes nothing when the card already reads as the row's run.
+ * - Keeping the card's run is not a write: there is nothing to answer.
+ */
+export const usePrintRun = mutation({
+  args: { cardId: v.id("cardChecklist") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const card = await ctx.db.get(args.cardId);
+    if (!card) throw new Error("Card not found");
+    const row = await ctx.db.get(card.selectorOptionId);
+    const rowRun = bornCardPrintRun(undefined, row?.features);
+    if (rowRun === undefined) {
+      throw new ConvexError("This row has no Print run to use.");
+    }
+    const patch: Partial<Doc<"cardChecklist">> = {};
+    if (card.printRun !== rowRun) patch.printRun = rowRun;
+    const attributes = card.attributes ?? [];
+    const kept = attributes.filter((t) => {
+      const n = printRunFromToken(t);
+      return n === undefined || n === rowRun;
+    });
+    if (kept.length !== attributes.length) patch.attributes = kept;
+    if (Object.keys(patch).length === 0) return null;
+    const listingDescription = await refreshedListingDescription(ctx, card, patch);
+    if (listingDescription !== undefined) patch.listingDescription = listingDescription;
+    await ctx.db.patch(card._id, { ...patch, lastUpdated: Date.now() });
+    await ctx.scheduler.runAfter(0, internal.variantPrintRun.refreshVariantPrintRun, {
+      selectorOptionId: card.selectorOptionId,
+    });
+    return null;
+  },
+});
 
 // ─── write mutations ────────────────────────────────────────────────────────
 
@@ -1053,8 +1108,10 @@ async function retitleCardForSetName(
       ? {
           listingTitle: decision.title,
           listingTitleTruncated: decision.truncated,
+          listingTitleCutReason: decision.reason,
         }
-      : { listingTitle: decision.title };
+      : // NEO-711 — a swapped hand edit is not the generator's title: no reason.
+        { listingTitle: decision.title, listingTitleCutReason: undefined };
   await ctx.db.patch(card._id, { ...patch, lastUpdated: Date.now() });
   await queueRetitledCardNow(ctx, card._id);
   return true;

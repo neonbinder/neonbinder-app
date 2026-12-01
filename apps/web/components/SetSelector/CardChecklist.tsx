@@ -50,8 +50,12 @@ import {
   blocksParallelBuild,
   deriveCardAttention,
   isAwaitingTeamLookup,
+  leafDefaultPrintRun,
+  liveAttentionFor,
   needsTidyUp,
   teamLookupStatusLine,
+  titleDropsOf,
+  type TitleDrops,
 } from "./card-attention";
 import {
   FETCHING_LABEL,
@@ -644,6 +648,25 @@ export default function CardChecklist({
    * NB data on the leaf (`features.autographFormat`); no marketplace knows.
    */
   const leafAutographFormat = asAutographFormat(variantRow?.features?.autographFormat);
+  /** NEO-710 — the leaf's default Print run, for the Tidy Up "print run" check on its own cards. */
+  const leafPrintRun = leafDefaultPrintRun(variantRow?.features);
+  /**
+   * NEO-711 — the leaf's "Drop Team / Drop Number when necessary" settings: a
+   * home card whose cut title they release is no Tidy Up warning (badge, pill,
+   * walk, the "attention" search word). One object per pair of values;
+   * undefined until the row has loaded, so the walk shows no chips before it
+   * knows the stored values.
+   */
+  const leafDropsRead = variantRow ? titleDropsOf(variantRow.metadata) : undefined;
+  const leafDropTeam = leafDropsRead?.team;
+  const leafDropNumber = leafDropsRead?.number;
+  const leafTitleDrops = useMemo<TitleDrops | undefined>(
+    () =>
+      leafDropTeam === undefined || leafDropNumber === undefined
+        ? undefined
+        : { team: leafDropTeam, number: leafDropNumber },
+    [leafDropTeam, leafDropNumber],
+  );
   /**
    * NEO-345 — stored cards carrying "AU" still marked not autographed: what
    * the header's one-line prompt counts while the leaf has no format.
@@ -2474,9 +2497,9 @@ export default function CardChecklist({
    */
   const attentionCount = useMemo(
     () =>
-      (cards ?? []).filter((c) => needsTidyUp(c, { careerGaps: careerGaps.gapsByCard.get(c._id) }))
+      (cards ?? []).filter((c) => needsTidyUp(c, liveAttentionFor(c, variantId, careerGaps.gapsByCard.get(c._id), leafPrintRun, leafTitleDrops)))
         .length,
-    [cards, careerGaps.gapsByCard],
+    [cards, careerGaps.gapsByCard, variantId, leafPrintRun, leafTitleDrops],
   );
   // Of those, the cards with something pink on them (cannot be listed yet):
   // the pill says how many, so a checklist of mere checks reads differently.
@@ -2484,9 +2507,12 @@ export default function CardChecklist({
     () =>
       (cards ?? []).filter(
         (c) =>
-          deriveCardAttention(c, { careerGaps: careerGaps.gapsByCard.get(c._id) }).level === "fix",
+          deriveCardAttention(
+            c,
+            liveAttentionFor(c, variantId, careerGaps.gapsByCard.get(c._id), leafPrintRun, leafTitleDrops),
+          ).level === "fix",
       ).length,
-    [cards, careerGaps.gapsByCard],
+    [cards, careerGaps.gapsByCard, variantId, leafPrintRun, leafTitleDrops],
   );
   /**
    * NEO-535 — a parallel's cards whose stored title still fails (over 80, or
@@ -2662,7 +2688,11 @@ export default function CardChecklist({
     // gap still opens the walk. The ref stays set until they have arrived.
     if (openTidyAfterCommitRef.current && careerGaps.ready) {
       openTidyAfterCommitRef.current = false;
-      if (cards.some((c) => needsTidyUp(c, { careerGaps: careerGaps.gapsByCard.get(c._id) }))) {
+      if (
+        cards.some((c) =>
+          needsTidyUp(c, liveAttentionFor(c, variantId, careerGaps.gapsByCard.get(c._id), leafPrintRun, leafTitleDrops)),
+        )
+      ) {
         openTidyWalk();
       }
     }
@@ -2682,7 +2712,7 @@ export default function CardChecklist({
     // `openTidyWalk` changes with the router's params; the ticks and the live
     // rows are what this reacts to.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [postCommitTick, cards, variantId, careerGaps.ready, careerGaps.gapsByCard]);
+  }, [postCommitTick, cards, variantId, careerGaps.ready, careerGaps.gapsByCard, leafPrintRun, leafTitleDrops]);
 
   /**
    * a11y (NEO-335) — the "N need you" pill leaves the page the moment the
@@ -2831,13 +2861,15 @@ export default function CardChecklist({
     for (const card of cards ?? []) {
       map.set(
         card._id as string,
-        cardSearchHaystack(card, searchLookups, {
-          careerGaps: careerGaps.gapsByCard.get(card._id),
-        }),
+        cardSearchHaystack(
+          card,
+          searchLookups,
+          liveAttentionFor(card, variantId, careerGaps.gapsByCard.get(card._id), leafPrintRun, leafTitleDrops),
+        ),
       );
     }
     return map;
-  }, [cards, searchLookups, searching, careerGaps.gapsByCard]);
+  }, [cards, searchLookups, searching, careerGaps.gapsByCard, variantId, leafPrintRun, leafTitleDrops]);
   const searchedCards = useMemo(() => {
     if (!searchHaystacks) return sortedCards;
     return sortedCards.filter((c) =>
@@ -3951,6 +3983,8 @@ export default function CardChecklist({
                   card={row.card}
                   sourceLabelMaps={sourceLabelMaps}
                   careerGaps={careerGaps.gapsByCard.get(row.card._id)}
+                  rowPrintRun={liveAttentionFor(row.card, variantId, undefined, leafPrintRun).rowPrintRun}
+                  rowTitleDrops={liveAttentionFor(row.card, variantId, undefined, undefined, leafTitleDrops).titleDrops}
                   isSelected={row.card._id === selectedCardId}
                   onEdit={(id) => setSelectedCardId(id)}
                   variationCount={row.variationCount}
@@ -4043,6 +4077,10 @@ export default function CardChecklist({
           // NEO-656: the career gaps, read live for these cards.
           careerGaps={careerGaps.gapsByCard}
           careerGapsReady={careerGaps.ready}
+          // NEO-710: the leaf's default Print run, for the "print run" check on its own cards.
+          rowPrintRun={leafPrintRun}
+          // NEO-711: the leaf's Drop Team / Drop Number settings, for its own cards' cut titles.
+          titleDrops={leafTitleDrops}
           // a11y: the durable restore target, because the control that opened
           // this may not survive the sitting: the pill unmounts when the count
           // reaches zero, which is the state the walk is in when it ends. The

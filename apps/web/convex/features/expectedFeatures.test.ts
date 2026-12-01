@@ -35,6 +35,15 @@ describe("EXPECTED_FEATURES typed entries", () => {
     expect(feature("autographed").options!.slice(1)).toEqual([...AUTOGRAPH_FORMATS]);
   });
 
+  test("NEO-710: defaultPrintRun is a numeric row hidden at card level, right after Total Cards", () => {
+    const f = feature("defaultPrintRun");
+    expect(f.label).toBe("Print run");
+    expect(f.numeric).toBe(true);
+    expect(f.hiddenAtLevels).toEqual(["card"]);
+    const keys = EXPECTED_FEATURES.map((e) => e.key);
+    expect(keys.indexOf("defaultPrintRun")).toBe(keys.indexOf("totalCardCount") + 1);
+  });
+
   test("NEO-693: RC is a chip, so no feature row binds the isRookie column", () => {
     expect(EXPECTED_FEATURES.some((f) => f.key === "isRookie")).toBe(false);
     expect(EXPECTED_FEATURES.some((f) => f.inputType === "boolean")).toBe(false);

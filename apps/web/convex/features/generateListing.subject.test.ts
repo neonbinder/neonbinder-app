@@ -44,19 +44,25 @@ describe("a non-player card with a cameo", () => {
     expect(a.dropped).toEqual([]);
   });
 
-  test("a Base type name is treated as for any card: the level shows, the type word stays out", () => {
+  test("a Base type name is treated as for any card: the level shows, and the type word is cut like Base", () => {
     const a = assessListingTitle({
       ...hopping,
       titleLevels: [{ name: "Gold", typeName: "Base" }],
     });
+    // NEO-711 (2026-12-01): the trims come before step 2 (Base), but "#" (1)
+    // and periods (2) alone do not fit, so the type word "Base" goes. ("Jr"
+    // was trim 5 and kept "Base"; it is step 13 now, after Base.)
     expect(a.title).toBe("2026 Topps Gold Hopping to It CPC Ronald Acuña Jr. #118 Atlanta Braves Baseball");
   });
 
-  test("Base is the first word the cut drops: just over the cap, Base goes and the cameo stays", () => {
+  test("just over the cap the trims go before Base, and the cameo stays", () => {
     const fits = assessListingTitle({ ...hopping, teamNames: ["Atlanta Braves Sq"] });
     const withBase = "2026 Topps Base Hopping to It CPC Ronald Acuña Jr. #118 Atlanta Braves Sq Baseball";
     expect(withBase.length).toBeGreaterThan(80);
-    expect(fits.title).toBe("2026 Topps Hopping to It CPC Ronald Acuña Jr. #118 Atlanta Braves Sq Baseball");
+    // NEO-711: trims 1 ("#") and 2 (periods) are tried before step 2 (Base)
+    // and fit. It was "2026 Topps Hopping to It CPC Ronald Acuña Jr. #118
+    // Atlanta Braves Sq Baseball", Base cut.
+    expect(fits.title).toBe("2026 Topps Base Hopping to It CPC Ronald Acuña Jr 118 Atlanta Braves Sq Baseball");
     expect(fits.dropped).toEqual([]);
   });
 

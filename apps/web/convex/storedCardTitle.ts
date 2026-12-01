@@ -39,7 +39,8 @@ import {
 import { listingInputsForCard } from "./features/listingInputs";
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS } from "./features/cardAttention";
 import { cardSubjectName } from "../lib/cards/unnamed-card";
-import { teamFullName, teamSplitOf } from "../lib/teams/team-name";
+import { teamFullName } from "../lib/teams/team-name";
+import { titleSplitOfTeam } from "./lib/teamTitleSplit";
 // From listingShortName.ts, not selectorOptions.ts: the cameo writer
 // (cardSecondaryPlayers.ts) imports this module, players.ts imports the
 // writer, and a static path back into selectorOptions.ts would close an
@@ -90,10 +91,22 @@ export type StoredCardReadCache = {
    * this beside it, from the same read.
    */
   teamSplits: Map<string, ListingTeamSplit | null>;
+  /**
+   * NEO-711 — whether a league is college, by league id: a team's split says
+   * `college` (keep the school, drop the mascot) off its league row, read
+   * once per league per cache.
+   */
+  leagueCollege: Map<string, boolean>;
 };
 
 export function newStoredCardReadCache(): StoredCardReadCache {
-  return { chain: new Map(), players: new Map(), teams: new Map(), teamSplits: new Map() };
+  return {
+    chain: new Map(),
+    players: new Map(),
+    teams: new Map(),
+    teamSplits: new Map(),
+    leagueCollege: new Map(),
+  };
 }
 
 /** A player's NB name, or null for an id that no longer resolves. */
@@ -121,7 +134,11 @@ export async function teamNameFor(
   // NEO-236: full name, matching what the commit path stores on the card.
   const name = team ? teamFullName(team) : null;
   cache?.teams.set(key, name);
-  cache?.teamSplits.set(key, (team && teamSplitOf(team)) ?? null);
+  // NEO-711 — with `college` off the team's league (`titleSplitOfTeam`).
+  if (cache) {
+    const split = team ? await titleSplitOfTeam(ctx, team, cache.leagueCollege) : undefined;
+    cache.teamSplits.set(key, split ?? null);
+  }
   return name;
 }
 

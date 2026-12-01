@@ -214,12 +214,12 @@ describe("NEO-528: the cameo list stays out of everything that reads a card's ow
     );
   });
 
-  test("the listing title names cameos only through its own input, and drops them first", () => {
+  test("the listing title names cameos only through its own input, and drops them at step 14 (NEO-711)", () => {
     // Jason (NEO-528 + NEO-535 merge): "secondary names should be dropped
     // before we drop anything else with meaning". The title reads cameos from
-    // one input (`cameoNames`), never the card's field, and cuts them right
-    // after the no-loss cuts (Base, repeats and the variant type names), before
-    // the sport.
+    // one input (`cameoNames`), never the card's field. NEO-711's cut list
+    // (below) supersedes "right after the variant type names, before the
+    // sport": the cameo is now the first cut below the Tidy Up line.
     for (const name of ["features/generateListing.ts", "features/listingInputs.ts"]) {
       expect(read(name), name).not.toMatch(/secondaryPlayerIds/);
     }
@@ -227,13 +227,22 @@ describe("NEO-528: the cameo list stays out of everything that reads a card's ow
     const inputsType = gen.slice(gen.indexOf("export type ListingCardInputs"), gen.indexOf("\n};", gen.indexOf("export type ListingCardInputs")));
     expect(inputsType).toMatch(/cameoNames\?: string\[\];/);
     const plan = gen.slice(gen.indexOf("function planCuts("), gen.indexOf("const LAST_FIRST"));
-    // NEO-609: the no-loss cuts end with the variant type names (rows 5-6).
-    const typeNameCut = plan.indexOf("add(ROW.typeName");
-    const cameoCut = plan.indexOf("cameo.in = false");
-    const sportCut = plan.indexOf('tokens("sport")');
-    expect(typeNameCut).toBeGreaterThan(0);
-    expect(cameoCut).toBeGreaterThan(typeNameCut);
-    expect(sportCut).toBeGreaterThan(cameoCut);
+    // NEO-711 moved this pin. NEO-528/NEO-609 cut the cameo right after the
+    // variant type names and before the sport; NEO-711's 26-step list makes
+    // the type names steps 7-8, the sport 9, and the cameo 14, the first step
+    // below the Tidy Up line, before the whole team (15). (NEO-711, Jason
+    // 2026-12-01: the generational suffixes are step 13 and "Cameo goes into
+    // Tidy Up now"; the cameo was 13 and the team 14.) The cut order is the
+    // step number, not the source order, so the pin reads the `ROW` table.
+    const rows = gen.slice(gen.indexOf("const ROW = {"), gen.indexOf("} as const;", gen.indexOf("const ROW = {")));
+    const step = (key: string) => Number(new RegExp(`\\n  ${key}: (\\d+),`).exec(rows)?.[1]);
+    expect(step("topTypeName")).toBe(7);
+    expect(step("typeName")).toBe(8);
+    expect(step("sport")).toBe(9);
+    expect(step("suffix")).toBe(13);
+    expect(step("cameo")).toBe(14);
+    expect(step("team")).toBe(15);
+    expect(plan).toMatch(/ROW\.cameo,\s*\(\) => \{ cameo\.in = false; \}/);
     expect(gen).toMatch(/export function generateListingDescription\(\s*inputs: ListingCardInputs,\s*extras: \{ cameoNames\?/);
   });
 

@@ -38,13 +38,18 @@ import {
 } from "./features/generateListing";
 import {
   generatedTitleTruncatedFlag,
+  titleCutReasonFor,
   listingInputsForCard,
   mergeCardFeatures,
   storedCardVariation,
   type ListingSetContext,
 } from "./features/listingInputs";
 import { cardSubjectName } from "../lib/cards/unnamed-card";
-import { bornCardAttributes, stripCardTraitFeatures } from "./features/deriveCardFeatures";
+import {
+  bornCardAttributes,
+  bornCardPrintRun,
+  stripCardTraitFeatures,
+} from "./features/deriveCardFeatures";
 import { generateSku } from "./sku";
 import { syncCardPlayerLinks } from "./cardPlayerLinks";
 import { syncCardTeamLinks } from "./cardTeamLinks";
@@ -372,8 +377,12 @@ export function buildCardRowForInsert(
     inheritedFeatures: set.inheritedFeatures,
     copy: card.baseFeatures !== undefined,
   });
+  // NEO-710 — the Print run it is born with: its own when it brings one, else
+  // the row's default (`bornCardPrintRun`). The title below and the stored
+  // `printRun` read this one answer.
   const born: NewCardRow = {
     ...card,
+    printRun: bornCardPrintRun(card.printRun, set.inheritedFeatures),
     attributes: bornAttributes.length > 0 ? bornAttributes : card.attributes,
   };
   const mergedFeatures = stripCardTraitFeatures(mergeCardFeatures(born, set));
@@ -438,6 +447,10 @@ export function buildCardRowForInsert(
     generatedTitleTruncatedFlag(listingTitle) === true &&
     !operatorTitle &&
     card.listingTitleKept !== listingTitle.title;
+  // NEO-711 — why it waits, only beside the flag (a reason implies the flag).
+  const cutReason = flagTruncated
+    ? titleCutReasonFor(listingInputs, listingTitle, listingTitle.title)
+    : undefined;
 
   const carried = card.carried ?? {};
   const pendingPlayerNames = withoutLinkedNames(card.pendingPlayerNames, card.playerLinks);
@@ -454,7 +467,7 @@ export function buildCardRowForInsert(
     // NEO-693 — the chips are the one record of the card's traits; the
     // `isRookie` / `isRelic` columns are never written.
     attributes: born.attributes,
-    printRun: card.printRun,
+    printRun: born.printRun,
     // NEO-217: `autographType` is NOT written; `features.autographed` is the
     // one truth for "this card is an autograph".
     // NEO-335 — stored trimmed (blank is none), the value the pre-save
@@ -478,6 +491,8 @@ export function buildCardRowForInsert(
     // NEO-535 / NEO-609: only in Tidy Up, or when the box text was used
     // (see schema.ts), and NEO-335: never over an operator's pre-save answer.
     ...(flagTruncated ? { listingTitleTruncated: true } : {}),
+    // NEO-711 — absent on every card whose title waits for nothing it can drop.
+    ...(cutReason ? { listingTitleCutReason: cutReason } : {}),
     // NEO-221 / NEO-246 — omitted entirely when empty, so a fully-reviewed
     // commit writes exactly the row it wrote before these fields existed.
     // NEO-694 — never a pending name the card's own links already cover.

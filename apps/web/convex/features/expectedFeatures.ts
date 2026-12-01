@@ -117,6 +117,17 @@ export const EXPECTED_FEATURES: ReadonlyArray<ExpectedFeature> = [
     numeric: true,
     hiddenAtLevels: ["card"],
   },
+  // NEO-710 — the Print run a NEW card under this row takes when it brings none
+  // of its own (a node-only key, `NODE_ONLY_FEATURE_KEYS`: never copied to a child
+  // row or a card). Named `defaultPrintRun`, never `printRun`: `selectorOptions
+  // .printRun` is DERIVED from the cards (NEO-616) and is a different thing; the
+  // two are never read for each other. Shown only on the rows cards hang from.
+  {
+    key: "defaultPrintRun",
+    label: "Print run",
+    numeric: true,
+    hiddenAtLevels: ["card"],
+  },
   // NOTE: no "Block" row — a manufacturer sub-release like "Series 1"/
   // "Series 2" isn't its own set (e.g. Topps Series 1 and Series 2 are both
   // just "Topps", not two separate sets), so it doesn't belong as a facet

@@ -126,8 +126,9 @@ type PreviewResult = {
      * gives a team's location up before the team, and `leftOutOfTitle` reads
      * the same split, so the note and the title agree. Optional: an older
      * deploy predates it, and without it a team is only ever dropped whole.
+     * NEO-711 — `college`: a college team keeps its school, gives up its mascot.
      */
-    teamSplits?: Array<{ location: string; name: string }>;
+    teamSplits?: Array<{ location: string; name: string; college?: boolean }>;
     /** e.g. "Baseball". Optional for the same reason, and genuinely absent for
      * a set whose sport was never resolved. */
     sport?: string;

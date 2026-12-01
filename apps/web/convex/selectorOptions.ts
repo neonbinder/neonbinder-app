@@ -32,6 +32,7 @@ import {
 import {
   AUTOGRAPH_FORMAT_LEVELS,
   bornCardAttributes,
+  bornCardPrintRun,
   deriveCardObservedFeatures,
   deriveOwnLevelFeatures,
   inheritableFeatures,
@@ -52,8 +53,12 @@ import {
   generatedTitleTruncatedFlag,
   listingInputsForCard,
   mergeCardFeatures,
+  NO_TITLE_CUT,
+  titleCutFields,
+  titleCutReasonFor,
   type TitleContext,
 } from "./features/listingInputs";
+import type { ListingTitleCutReason } from "./features/cardAttention";
 import {
   buildCareerContext,
   buildTitleContext,
@@ -338,7 +343,13 @@ import {
 } from "./cardLeague";
 import { collectedCardIds, countCollectors, removeCardRow } from "./cardRowDelete";
 import { mergeCollectorCounts, type CollectorCount } from "../lib/collection/collectors";
-import { newRowSubtreeCounts, createCardCountLedger, recountCards, RECOUNT_MAX } from "./cardCounts";
+import {
+  CARD_BEARING_LEVELS,
+  newRowSubtreeCounts,
+  createCardCountLedger,
+  recountCards,
+  RECOUNT_MAX,
+} from "./cardCounts";
 import { generatedTextForms, titleForStoredCard } from "./storedCardTitle";
 import {
   patchNamesDescriptionFacts,
@@ -387,7 +398,8 @@ import { cardSubjectName, placeholderCardName } from "../lib/cards/unnamed-card"
 // NEO-236: the team name split. `teamFullName` composes location + nickname
 // for every name that leaves this file; `teamRowFields`/`findTeamByFullName`
 // are the ONE place a team row's identity fields are derived and looked up.
-import { teamFullName, teamSplitOf } from "../lib/teams/team-name";
+import { teamFullName } from "../lib/teams/team-name";
+import { newLeagueCollegeCache, titleSplitOfTeam } from "./lib/teamTitleSplit";
 import {
   findCollidingTeams,
   resolveCardTeamName,
@@ -462,6 +474,7 @@ import {
   selectorOptionLevelValidator,
   sourceDisagreementValidator,
   sourceNumbersValidator,
+  listingTitleCutReasonValidator,
   tidyTeamFillReasonValidator,
 } from "./schema";
 import {
@@ -3139,6 +3152,10 @@ export const getCardChecklist = query({
       // `features/cardAttention.ts`, and unlike `titleOverLimit` this one
       // cannot be measured off the title string.
       listingTitleTruncated: v.optional(v.boolean()),
+      // NEO-711 — why the generated title waits (see schema.ts). Listed
+      // because this validator is STRICT: a row carrying it would otherwise
+      // fail the whole checklist with `Object contains extra field`.
+      listingTitleCutReason: v.optional(listingTitleCutReasonValidator),
       imageUrls: v.optional(v.object({
         front: v.optional(v.string()),
         back: v.optional(v.string()),
@@ -6652,6 +6669,8 @@ async function resolveTeamOnCardIdsForWrite(
   const teamRows = await Promise.all(ids.map((teamId) => ctx.db.get(teamId)));
   const names: string[] = [];
   const splits: ListingTeamSplit[] = [];
+  // NEO-711 — each distinct league read once, for `college`.
+  const leagueCollege = newLeagueCollegeCache();
   for (let i = 0; i < ids.length; i++) {
     const team = teamRows[i];
     if (!team) {
@@ -6687,8 +6706,8 @@ async function resolveTeamOnCardIdsForWrite(
     // city.
     names.push(teamFullName(team));
     // NEO-606 — and its Location / Name, for the title to give up the
-    // location before the team.
-    const split = teamSplitOf(team);
+    // location before the team (NEO-711: a college team its mascot).
+    const split = await titleSplitOfTeam(ctx, team, leagueCollege);
     if (split) splits.push(split);
   }
   return { ids, names, splits };
@@ -7090,6 +7109,9 @@ export const addCustomCard = mutation({
       inheritedFeatures,
     });
     const storedAttributes = bornAttributes.length > 0 ? bornAttributes : args.attributes;
+    // NEO-710 — the form has no run field, so the card is born with its row's
+    // default Print run when the row has one (`bornCardPrintRun`).
+    const bornPrintRun = bornCardPrintRun(undefined, inheritedFeatures);
     const mergedFeatures: Record<string, string> = mergeCardFeatures(
       { cardNumber: args.cardNumber, attributes: storedAttributes },
       { sportValue: "", inheritedFeatures, parallelLeafValue: chainFacts.parallelLeafValue },
@@ -7137,9 +7159,10 @@ export const addCustomCard = mutation({
      * NEO-272 — `manufacturerBrandUnknown` is the ancestor manufacturer row's
      * ROLE; the generator drops a brand NB has not identified.
      *
-     * NEO-101 — no print run and no variation: the add-custom-card form has
-     * neither field, and both arrive later through `updateCard`, which never
-     * regenerates the title (write-once).
+     * NEO-101 — no variation: the add-custom-card form has no such field and
+     * it arrives later through `updateCard`, which never regenerates the title
+     * (write-once). NEO-710 — the print run is the row's default when it has
+     * one (`bornPrintRun`), and none otherwise.
      *
      * NEO-208 — a hand-added card CAN be born linked (the quick-add
      * TeamPicker sends ids), so the title says the linked teams' names; an old
@@ -7150,7 +7173,7 @@ export const addCustomCard = mutation({
       {
         cardNumber: args.cardNumber,
         attributes: storedAttributes,
-        printRun: undefined,
+        printRun: bornPrintRun,
         cardVariation: undefined,
       },
       {
@@ -7180,6 +7203,8 @@ export const addCustomCard = mutation({
     });
     if (subjectName) listingInputs.subjectName = subjectName;
     const listingTitle = assessListingTitle(listingInputs);
+    // NEO-711 — why the generated title waits, written beside its flag.
+    const cutReason = titleCutReasonFor(listingInputs, listingTitle, listingTitle.title);
 
     // NEO-358 — the card's sport, stamped once at insert for the collector's
     // search. Already walked when the card carries players; the SKU below
@@ -7215,6 +7240,7 @@ export const addCustomCard = mutation({
       // two are mutually exclusive by construction (see `pendingTeamNames`
       // above).
       attributes: storedAttributes,
+      ...(bornPrintRun !== undefined ? { printRun: bornPrintRun } : {}),
       // NEO-239 — no `isCustom: true`. `platformData: {}` already says
       // everything the flag said: no marketplace claims this card, so it
       // survives every re-sync and is never reported as dropped upstream (see
@@ -7246,6 +7272,8 @@ export const addCustomCard = mutation({
       // field is absent, not `false`, on the overwhelming majority of rows
       // that fit fine (mean real title length is 34 characters).
       ...(generatedTitleTruncatedFlag(listingTitle) ? { listingTitleTruncated: true } : {}),
+      // NEO-711 — why it waits, beside the flag; absent otherwise.
+      ...(cutReason ? { listingTitleCutReason: cutReason } : {}),
       sportId: insertSportId,
       sortOrder: 0,
       lastUpdated: Date.now(),
@@ -7327,6 +7355,7 @@ async function regeneratedTextWithoutTeams(
 ): Promise<{
   listingTitle?: string;
   listingTitleTruncated?: true | undefined;
+  listingTitleCutReason?: ListingTitleCutReason | undefined;
   listingDescription?: string;
 }> {
   const hadTeam =
@@ -7342,6 +7371,7 @@ async function regeneratedTextWithoutTeams(
   const out: {
     listingTitle?: string;
     listingTitleTruncated?: true | undefined;
+    listingTitleCutReason?: ListingTitleCutReason | undefined;
     listingDescription?: string;
   } = {};
   if (sent.title === undefined || sent.title === stored.listingTitle) {
@@ -7352,8 +7382,11 @@ async function regeneratedTextWithoutTeams(
       const after = await titleForStoredCard(ctx, next, cache);
       out.listingTitle = after.title;
       // As the commit writes it: flagged only when the core was cut;
-      // `undefined` in a patch clears a flag the old title carried.
-      out.listingTitleTruncated = generatedTitleTruncatedFlag(after);
+      // `undefined` in a patch clears a flag the old title carried. NEO-711:
+      // its reason beside it, in the same patch.
+      const cut = titleCutFields(after.inputs, after, after.title);
+      out.listingTitleTruncated = cut.listingTitleTruncated;
+      out.listingTitleCutReason = cut.listingTitleCutReason;
     }
   }
   if (sent.description === undefined || sent.description === stored.listingDescription) {
@@ -7693,14 +7726,16 @@ export const updateCard = mutation({
         // Tidy Up cut still out keeps the card in Tidy Up. Only a title
         // somebody typed clears it.
         const generated = await titleForStoredCard(ctx, storedCard);
-        filtered.listingTitleTruncated =
-          trimmedTitle === generated.title ? generatedTitleTruncatedFlag(generated) : undefined;
+        // NEO-711 — the flag and its reason together: a typed title clears both.
+        const cut = titleCutFields(generated.inputs, generated, trimmedTitle);
+        filtered.listingTitleTruncated = cut.listingTitleTruncated;
+        filtered.listingTitleCutReason = cut.listingTitleCutReason;
         titleChanged = true;
       }
     }
     // NEO-609 — the walker's save is the operator's answer: the flag clears
     // even when the title is Regenerated and still carries a cut, or unchanged.
-    if (titleReviewed) filtered.listingTitleTruncated = undefined;
+    if (titleReviewed) Object.assign(filtered, NO_TITLE_CUT);
 
     // NEO-535 — the description is what a collector's card search reads
     // (`search_listing_description`), so, like the title, it is never stored
@@ -7910,6 +7945,7 @@ export const updateCard = mutation({
       const {
         listingTitle: _title,
         listingTitleTruncated: _truncated,
+        listingTitleCutReason: _reason,
         listingDescription: _description,
         ...facts
       } = filtered as Partial<Doc<"cardChecklist">>;
@@ -7935,6 +7971,11 @@ export const updateCard = mutation({
             "listingTitleTruncated" in rebuilt
               ? rebuilt.listingTitleTruncated
               : stored.listingTitleTruncated;
+          // NEO-711 — the reason follows the flag, the same way.
+          filtered.listingTitleCutReason =
+            "listingTitleCutReason" in rebuilt
+              ? rebuilt.listingTitleCutReason
+              : stored.listingTitleCutReason;
         }
         if (moved) walkRetitled = true;
       }
@@ -8151,7 +8192,12 @@ export const previewListingTitle = query({
       teamNames: v.array(v.string()),
       // NEO-606 — the teams' Location / Name splits (see `ListingCardInputs`),
       // so the client re-assesses with the same cuts the server makes.
-      teamSplits: v.optional(v.array(v.object({ location: v.string(), name: v.string() }))),
+      // NEO-711 — `college` keeps the school and gives up the mascot.
+      teamSplits: v.optional(
+        v.array(
+          v.object({ location: v.string(), name: v.string(), college: v.optional(v.boolean()) }),
+        ),
+      ),
       sport: v.optional(v.string()),
     }),
   }),
@@ -8733,6 +8779,17 @@ const FEATURE_KEYS_WITH_THEIR_OWN_DOOR: Record<string, string> = {
 export const CARD_TRAIT_FEATURE_REFUSAL =
   "A card's traits are its attributes now. Add or remove the attribute on the card instead.";
 
+/**
+ * NEO-710 — what the feature doors say about a row's default Print run
+ * (`features.defaultPrintRun`): it lives on the rows cards hang from, and a
+ * card's own run is `cardChecklist.printRun`, edited through `updateCard`.
+ * DRAFT copy, pending sign-off.
+ */
+const DEFAULT_PRINT_RUN_ROW_REFUSAL =
+  "A default Print run belongs on a base, insert or parallel row.";
+const DEFAULT_PRINT_RUN_CARD_REFUSAL =
+  "A card's Print run is its own: edit it on the card.";
+
 function refuseKeyWithItsOwnDoor(key: string): void {
   const message = FEATURE_KEYS_WITH_THEIR_OWN_DOOR[key];
   if (message) throw new ConvexError(message);
@@ -8770,6 +8827,13 @@ export const setSelectorOptionFeature = mutation({
     const row = await ctx.db.get(args.selectorOptionId);
     if (!row) {
       throw new Error(`selectorOption ${args.selectorOptionId} not found`);
+    }
+    // NEO-710 — a default Print run is for the rows cards hang from.
+    if (
+      args.key === "defaultPrintRun" &&
+      !(CARD_BEARING_LEVELS as readonly string[]).includes(row.level)
+    ) {
+      throw new ConvexError(DEFAULT_PRINT_RUN_ROW_REFUSAL);
     }
     if (args.onlyIfEmpty && (row.features?.[args.key] ?? "") !== "") return null;
     await ctx.db.patch(args.selectorOptionId, {
@@ -9596,6 +9660,11 @@ export const setCardFeature = mutation({
     // NEO-693 (D8) — and no trait key: the chips are the one record.
     if (CARD_TRAIT_FEATURE_KEYS.includes(args.key)) {
       throw new ConvexError(CARD_TRAIT_FEATURE_REFUSAL);
+    }
+    // NEO-710 — a node-only key (the default Print run) never lives on a
+    // card: its run is `printRun`, never a feature.
+    if (NODE_ONLY_FEATURE_KEYS.has(args.key)) {
+      throw new ConvexError(DEFAULT_PRINT_RUN_CARD_REFUSAL);
     }
     const card = await ctx.db.get(args.cardChecklistId);
     if (!card) {
@@ -23159,12 +23228,14 @@ export const commitCardChecklistChunk = internalMutation({
     const leafTeamNames: string[] = [];
     // NEO-606 — the same rows' Location / Name splits, from the same reads.
     const leafTeamSplits: ListingTeamSplit[] = [];
+    // NEO-711 — a team's league read once per chunk, for `college`.
+    const chunkLeagueCollege = newLeagueCollegeCache();
     if (leafTeamIds) {
       for (const teamId of leafTeamIds) {
         const team = await ctx.db.get(teamId);
         if (team) {
           leafTeamNames.push(teamFullName(team));
-          const split = teamSplitOf(team);
+          const split = await titleSplitOfTeam(ctx, team, chunkLeagueCollege);
           if (split) leafTeamSplits.push(split);
         }
       }
@@ -23181,7 +23252,8 @@ export const commitCardChecklistChunk = internalMutation({
       for (const id of new Set(ids ?? [])) {
         if (!cardTeamSplitCache.has(id as string)) {
           const team = await ctx.db.get(id);
-          cardTeamSplitCache.set(id as string, (team && teamSplitOf(team)) ?? null);
+          const split = team ? await titleSplitOfTeam(ctx, team, chunkLeagueCollege) : undefined;
+          cardTeamSplitCache.set(id as string, split ?? null);
         }
         const split = cardTeamSplitCache.get(id as string);
         if (split) out.push(split);
@@ -23777,9 +23849,13 @@ export const commitCardChecklistChunk = internalMutation({
             if (rows.length === filled.teamIds.length && rows.length > 0) {
               insertTeamOnCardIds = filled.teamIds;
               insertTeamNames = rows.map((row) => teamFullName(row));
-              insertTeamSplits = rows
-                .map((row) => teamSplitOf(row))
-                .filter((split): split is ListingTeamSplit => split !== undefined && split !== null);
+              // NEO-711 — with `college` off each row's league.
+              const filledSplits: ListingTeamSplit[] = [];
+              for (const row of rows) {
+                const split = await titleSplitOfTeam(ctx, row, chunkLeagueCollege);
+                if (split) filledSplits.push(split);
+              }
+              insertTeamSplits = filledSplits;
             }
           }
         }
@@ -23953,7 +24029,11 @@ export const commitCardChecklistChunk = internalMutation({
         if (insertTeamAnswer.enqueue) bscTeamEnrichmentIds.push(newCardId);
         // NEO-616 — a newly inserted card that carries a run moves the row's
         // plurality too. The same flag the accepted-field write sets.
-        if (card.printRun !== undefined) printRunChanged = true;
+        // NEO-710 — the run the row was BORN with: its own, else the leaf's
+        // default (`bornCardPrintRun`, the answer `buildCardRowForInsert` stored).
+        if (bornCardPrintRun(card.printRun, args.inheritedFeatures) !== undefined) {
+          printRunChanged = true;
+        }
       }
     }
 

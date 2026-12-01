@@ -34,6 +34,10 @@ import RenameEntityControl, { type RenameEntityHandle } from "./RenameEntityCont
 import { derivedVariantFlags, variantTypeKind } from "../../convex/variantRole";
 import { isTeamlessSport } from "../../convex/lib/teamlessSport";
 import { titleChainFacts } from "../../convex/listingShortName";
+import { NODE_ONLY_FEATURE_KEYS } from "../../convex/features/deriveCardFeatures";
+import { titleDropsOf, type TitleDropWhich } from "../../convex/features/cardAttention";
+// NEO-711: the settings' words, shared with Tidy Up's Title tile chips.
+import { TITLE_DROP_TEXT } from "./tidy/parts/copy";
 import {
   assessNewCardListing,
   setDescriptionForTitles,
@@ -370,6 +374,8 @@ export default function SetAttributesPanel({
     useState<Id<"selectorOptions"> | null>(null);
   // NEO-426 — the sport row's "No teams in this sport" toggle.
   const setTeamlessSport = useMutation(api.sportTeamless.setTeamlessSport);
+  // NEO-711 — the checklist's "Drop Team / Drop Number when necessary".
+  const setTitleDrop = useMutation(api.titleDrops.setTitleDrop);
 
   // The row's level decides the default (NEO-496: open at the set level). The
   // row may still be loading on the first render; the effect below settles
@@ -535,6 +541,8 @@ export default function SetAttributesPanel({
   const showTeamRow = TEAM_LEVELS.has(leafLevel);
   const showCardPrefixRow = showsCardPrefix(leafLevel, row.value);
   const cardNumberPrefix = row.metadata?.cardNumberPrefix;
+  // NEO-711 — this checklist's two title settings, as Tidy Up reads them.
+  const titleDrops = titleDropsOf(row.metadata);
   // NEO-335/535 — this row's own "Set name in titles", and the description
   // this row's cards get without one, for the field's placeholder.
   const showShortNameRow = showsShortNameRow(leafLevel, row.value);
@@ -600,8 +608,14 @@ export default function SetAttributesPanel({
   const toggleFeatures = applicable.filter(
     (f) => f.inputType === "checkbox" || f.inputType === "toggleOptions",
   );
+  // NEO-710 — "Print run" is the default for the cards that hang from this row,
+  // so it shows only where cards hang (`showsCardPrefix`), like the card prefix.
+  // (Not `selectorOptions.printRun`, which is derived from the cards.)
   const otherFeatures = applicable.filter(
-    (f) => f.inputType !== "checkbox" && f.inputType !== "toggleOptions",
+    (f) =>
+      f.inputType !== "checkbox" &&
+      f.inputType !== "toggleOptions" &&
+      (f.key !== "defaultPrintRun" || showCardPrefixRow),
   );
 
   // Breadcrumb: "Attributes for {leaf} ({levelLabel}) — a › b › c".
@@ -910,6 +924,21 @@ export default function SetAttributesPanel({
       showFailedToast(
         userFacingMessage(e, "Could not change how parallels are titled"),
       );
+    }
+  };
+
+  /**
+   * NEO-711 — one of the checklist's two title settings. One row is written,
+   * never a card; Tidy Up reads the setting live, so the warnings it holds back
+   * come back as soon as it is off. The toast waits for the server (NEO-412).
+   */
+  const handleToggleTitleDrop = async (which: TitleDropWhich, on: boolean) => {
+    const label = TITLE_DROP_TEXT[which];
+    try {
+      await setTitleDrop({ id: selectorOptionId, which, on });
+      showToast(on ? `Saved ${label}` : `Cleared ${label}`);
+    } catch (e) {
+      showFailedToast(userFacingMessage(e, `Could not save ${label}`));
     }
   };
 
@@ -1433,6 +1462,22 @@ export default function SetAttributesPanel({
                 onToggle={handleToggleParallelsNameThemselves}
               />
             )}
+            {/* NEO-711: the checklist's two title settings, where cards hang
+                (like Print run). On, Tidy Up stops warning about a title cut
+                only by dropping the team (or the number); off brings the
+                warnings back. */}
+            {showCardPrefixRow &&
+              TITLE_DROP_ORDER.map((which) => (
+                <PressedToggleCell
+                  key={`title-drop-${which}-${selectorOptionId}`}
+                  eyebrow="Titles"
+                  cellLabel={`Set feature ${TITLE_DROP_TEXT[which]}`}
+                  text={TITLE_DROP_TEXT[which]}
+                  on={titleDrops[which]}
+                  disabledReason={null}
+                  onToggle={(next) => handleToggleTitleDrop(which, next)}
+                />
+              ))}
             {/* NEO-345: at the levels cards hang from — how this leaf's
                 autographs are signed. Its AU cards take it. */}
             {showCardPrefixRow && (
@@ -1559,7 +1604,12 @@ export function parallelSampleTitleFor(
     asChainRow(row),
     ...above.map(asChainRow),
   ]);
-  const set = titleSetContextFor(chain, { ...features, ...(parallel.features ?? {}) }, facts);
+  // The insert's node-only keys (its default Print run) are its own: a real
+  // parallel copy never takes them, so the sample must not either.
+  const inherited = Object.fromEntries(
+    Object.entries(features).filter(([key]) => !NODE_ONLY_FEATURE_KEYS.has(key)),
+  );
+  const set = titleSetContextFor(chain, { ...inherited, ...(parallel.features ?? {}) }, facts);
   return assessNewCardListing({ cardNumber: "" }, set, {
     playerNames: [SAMPLE_TITLE_PLAYER],
   }).assessment.title;
@@ -1864,6 +1914,9 @@ function SlViaAllBrandsToggle({
 export function parallelTitlesSkipText(insertName: string): string {
   return `Parallel titles skip “${insertName}”`;
 }
+
+/** NEO-711 — the cells' order: Team, then Number (the title's cut order). */
+const TITLE_DROP_ORDER: readonly TitleDropWhich[] = ["team", "number"];
 
 /**
  * The Attributes grid's pressed-toggle cell: an eyebrow over one pressed

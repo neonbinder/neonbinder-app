@@ -57,6 +57,69 @@ describe("walkOrder", () => {
     }
   });
 
+  describe("a card whose Print run differs from its row's (NEO-710)", () => {
+    const runCard = (id: string, cardNumber: string, extra: Partial<WalkRow> = {}): WalkRow => ({
+      ...tidy(id, cardNumber),
+      selectorOptionId: "leaf",
+      printRun: 50,
+      ...extra,
+    });
+
+    it("joins the walk, blue, when it is a home card", () => {
+      const walked = walkOrder([runCard("a", "1")], undefined, undefined, { leafId: "leaf", printRun: 99 });
+      expect(walked.map((e) => e.row._id)).toEqual(["a"]);
+      expect(walked[0].attention.level).toBe("check");
+    });
+
+    it("leaves out a guest, a card at the row's run, and every card when the row has no default", () => {
+      const leaf = { leafId: "leaf", printRun: 99 };
+      expect(walkOrder([runCard("a", "1", { selectorOptionId: "elsewhere" })], undefined, undefined, leaf)).toEqual([]);
+      expect(walkOrder([runCard("a", "1", { printRun: 99 })], undefined, undefined, leaf)).toEqual([]);
+      expect(
+        walkOrder([runCard("a", "1")], undefined, undefined, { leafId: "leaf", printRun: undefined }),
+      ).toEqual([]);
+      expect(walkOrder([runCard("a", "1")])).toEqual([]);
+    });
+  });
+
+  describe("a cut title the row's Drop Team / Drop Number settings release (NEO-711)", () => {
+    const TITLE = "2024 Topps Chrome #1 Mike Trout";
+    const cutCard = (id: string, cardNumber: string, extra: Partial<WalkRow> = {}): WalkRow => ({
+      ...tidy(id, cardNumber),
+      selectorOptionId: "leaf",
+      listingTitle: TITLE,
+      listingTitleTruncated: true,
+      listingTitleCutReason: {
+        title: TITLE,
+        cut: { team: true, number: false },
+        releasedBy: { team: true, number: false, both: true },
+      },
+      ...extra,
+    });
+    const leaf = (team: boolean, number: boolean) => ({
+      leafId: "leaf",
+      printRun: undefined,
+      titleDrops: { team, number },
+    });
+
+    it("waits with the setting off, and leaves the walk with it on", () => {
+      expect(walkOrder([cutCard("a", "1")], undefined, undefined, leaf(false, false)).map((e) => e.row._id)).toEqual([
+        "a",
+      ]);
+      expect(walkOrder([cutCard("a", "1")], undefined, undefined, leaf(true, false))).toEqual([]);
+      // The other setting does not reach it.
+      expect(walkOrder([cutCard("a", "1")], undefined, undefined, leaf(false, true))).toHaveLength(1);
+    });
+
+    it("never releases a guest, or a walk handed no settings", () => {
+      expect(
+        walkOrder([cutCard("a", "1", { selectorOptionId: "elsewhere" })], undefined, undefined, leaf(true, true)),
+      ).toHaveLength(1);
+      expect(walkOrder([cutCard("a", "1")], undefined, undefined, { leafId: "leaf", printRun: undefined })).toHaveLength(1);
+      expect(walkOrder([cutCard("a", "1")])).toHaveLength(1);
+    });
+  });
+
   it("sorts card numbers naturally", () => {
     const rows = [pinkName("a", "USC10"), pinkName("b", "USC2"), pinkName("c", "USC1")];
     expect(walkOrder(rows).map((e) => e.row.cardNumber)).toEqual(["USC1", "USC2", "USC10"]);

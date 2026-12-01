@@ -100,6 +100,11 @@ Things that look like failures during the apps/web fast gates but are not.
    `app/**/convexStore*.test.tsx`, and a frontend sibling mid-edit there
    reds a backend-only run (NEO-370). `eslint convex` exits 2 ("all files
    ignored"): convex/ is outside the lint config, typecheck is its gate.
+   zsh also reads `$MB:a…` as a history modifier: `git show $MB:apps/web/x
+   > x` becomes `<abs path><sha>pps/web/x`, fails, and the redirect has
+   ALREADY truncated x to empty. Always brace: `git show "${MB}:apps/…"`.
+   Same trap for a backup path: the worktree scratchpad is `../../scratchpad`
+   from apps/web, so check `cp` succeeded before planting a break.
 
 9. **To run a PROPOSED test without putting a file in the shared tree**
    (a sibling's `test:unit` would collect it), write it in the scratchpad

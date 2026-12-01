@@ -21,7 +21,8 @@ import {
   MAX_APPLY_CARDS,
   MAX_VARIATION_LENGTH,
 } from "./tidyCards";
-import { newStoredCardReadCache, listingInputsForStoredCard } from "./storedCardTitle";
+import { newStoredCardReadCache, listingInputsForStoredCard, titleForStoredCard } from "./storedCardTitle";
+import { titleCutFields } from "./features/listingInputs";
 import { assessListingTitle, titleDescription } from "./features/generateListing";
 import { cancelScheduled, drainScheduled } from "../lib/testing/drain-scheduled";
 import {
@@ -858,5 +859,121 @@ describe("applySetNameToTitles — the three title cases", () => {
     await expect(t.withIdentity(MEMBER).mutation(api.tidyCards.applySetNameToTitles, args)).rejects.toThrow(
       /Admin access required/,
     );
+  });
+});
+
+// NEO-711 — the set name box writes the cut reason beside every title it
+// rebuilds (`retitleCardForSetName`), and clears it on a swapped hand edit.
+describe("applySetNameToTitles — the NEO-711 cut reason beside the title", () => {
+  /**
+   * A card whose generated title, under the leaf's NEW short name, is cut past
+   * its team. Searched by player-name length; stored with the title generated
+   * under NO short name, and no truncated flag or reason, so every field the
+   * retitle writes starts absent.
+   */
+  async function cutPastTeam(t: T) {
+    return t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      await ctx.db.patch(w.base, { metadata: { listingShortName: SHORT } });
+      for (let n = 30; n <= 90; n++) {
+        const name = "Q".repeat(n);
+        const player = await addPlayer(ctx, w, name);
+        const id = await printCard(ctx, w, {
+          number: "21",
+          extra: {
+            playerIds: [player],
+            playerLinks: [{ playerId: player, nameOnCard: name }],
+            teamOnCardIds: [w.padres],
+          },
+        });
+        const after = await titleForStoredCard(ctx as never, (await ctx.db.get(id))!, newStoredCardReadCache());
+        const cut = titleCutFields(after.inputs, after, after.title);
+        if (cut.listingTitleCutReason?.cut.team === true) {
+          await ctx.db.patch(w.base, { metadata: undefined });
+          const before = await stampGeneratedTitle(ctx, id);
+          expect(before).not.toBe(after.title);
+          const stored = (await ctx.db.get(id))!;
+          expect(stored.listingTitleTruncated).toBeUndefined();
+          expect(stored.listingTitleCutReason).toBeUndefined();
+          return { w, id, title: after.title, reason: cut.listingTitleCutReason };
+        }
+        await ctx.db.delete(id);
+        await ctx.db.delete(player);
+      }
+      throw new Error("no player-name length cuts the team under the short name");
+    });
+  }
+
+  test("a generated title rebuilt cut past its team is flagged cut short and carries its reason (cut.team)", async () => {
+    const t = newT();
+    const s = await cutPastTeam(t);
+    const out = await t.withIdentity(ADMIN).mutation(api.tidyCards.applySetNameToTitles, {
+      leafId: s.w.base,
+      cardId: s.id,
+      listingShortName: SHORT,
+    });
+    expect(out.openCardRetitled).toBe(true);
+    const after = (await card(t, s.id))!;
+    expect(after.listingTitle).toBe(s.title);
+    expect(after.listingTitleTruncated).toBe(true);
+    expect(after.listingTitleCutReason).toEqual(s.reason);
+    expect(after.listingTitleCutReason?.title).toBe(after.listingTitle);
+    expect(after.listingTitleCutReason?.cut.team).toBe(true);
+  });
+
+  test("a hand edit that gets the set name swapped in loses any cut reason it carried", async () => {
+    const t = newT();
+    const s = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      await ctx.db.patch(w.set, { value: LONG_SET });
+      const bo = await addPlayer(ctx, w, "Bo Jackson");
+      const id = await printCard(ctx, w, {
+        number: "3",
+        extra: { playerIds: [bo], playerLinks: [{ playerId: bo, nameOnCard: "Bo Jackson" }] },
+      });
+      const { inputs } = await listingInputsForStoredCard(ctx as never, (await ctx.db.get(id))!, newStoredCardReadCache());
+      const typed = `${titleDescription(inputs)} Jackson #3`;
+      // A reason left from an earlier generated title: it no longer describes this card.
+      await ctx.db.patch(id, {
+        listingTitle: typed,
+        listingTitleCutReason: {
+          title: typed,
+          cut: { team: true, number: false },
+          releasedBy: { team: true, number: false, both: true },
+        },
+      });
+      return { w, id };
+    });
+    await t.withIdentity(ADMIN).mutation(api.tidyCards.applySetNameToTitles, {
+      leafId: s.w.base,
+      cardId: s.id,
+      listingShortName: SHORT,
+    });
+    const after = (await card(t, s.id))!;
+    expect(after.listingTitle).toBe(`${SHORT} Jackson #3`);
+    expect(after.listingTitleCutReason).toBeUndefined();
+  });
+
+  test("the scheduled pages write the same reason as the open card's call", async () => {
+    const t = newT();
+    const s = await cutPastTeam(t);
+    const open = await t.run(async (ctx) => {
+      const bo = await addPlayer(ctx, s.w, "Bo Jackson");
+      return printCard(ctx, s.w, {
+        number: "1",
+        extra: { playerIds: [bo], playerLinks: [{ playerId: bo, nameOnCard: "Bo Jackson" }] },
+      });
+    });
+    await t.withIdentity(ADMIN).mutation(api.tidyCards.applySetNameToTitles, {
+      leafId: s.w.base,
+      cardId: open,
+      listingShortName: SHORT,
+    });
+    expect((await card(t, s.id))!.listingTitleCutReason).toBeUndefined();
+    await drainScheduled(t);
+    const after = (await card(t, s.id))!;
+    expect(after.listingTitle).toBe(s.title);
+    expect(after.listingTitleTruncated).toBe(true);
+    expect(after.listingTitleCutReason).toEqual(s.reason);
   });
 });

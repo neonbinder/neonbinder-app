@@ -10,19 +10,22 @@ vi.mock("../../../../convex/_generated/api", () => ({
   api: {
     selectorOptions: { updateCard: "updateCard", previewListingTitle: "previewListingTitle" },
     tidyCards: { applySetNameToTitles: "applySetNameToTitles", applyVariation: "applyVariation" },
+    titleDrops: { setTitleDrop: "setTitleDrop" },
   },
 }));
 const mockUpdateCard = vi.fn();
 const mockApplySetName = vi.fn();
 const mockApplyVariation = vi.fn();
+const mockSetTitleDrop = vi.fn();
 let previewResult: unknown;
 vi.mock("convex/react", () => ({
   useMutation: (ref: string) =>
-    ref === "updateCard" ? mockUpdateCard : ref === "applySetNameToTitles" ? mockApplySetName : ref === "applyVariation" ? mockApplyVariation : vi.fn(),
+    ref === "updateCard" ? mockUpdateCard : ref === "applySetNameToTitles" ? mockApplySetName : ref === "applyVariation" ? mockApplyVariation : ref === "setTitleDrop" ? mockSetTitleDrop : vi.fn(),
   useQuery: (ref: string) => (ref === "previewListingTitle" ? previewResult : undefined),
 }));
 
 import { AnsweredProvider } from "../answered";
+import type { ListingTitleCutReason, TitleDrops } from "../../card-attention";
 import TitleTile from "./TitleTile";
 import { WRAP_LABEL_CLASS } from "../TidyTile";
 import { assessListingTitle } from "../../../../convex/features/generateListing";
@@ -75,6 +78,7 @@ beforeEach(() => {
   mockUpdateCard.mockResolvedValue(null);
   mockApplySetName.mockResolvedValue({ openCardRetitled: true, scheduled: true });
   mockApplyVariation.mockResolvedValue({ applied: 1, skipped: 0 });
+  mockSetTitleDrop.mockResolvedValue(null);
   previewResult = { title: SHORT, coreFits: true, dropped: [], inputs };
 });
 
@@ -615,5 +619,206 @@ describe("TitleTile words and wrapping (NEO-645 audit)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Shorten the set name for every card" }));
     const panel = screen.getByLabelText("Set name in titles").closest("div")!;
     expect(panel.className).toContain("border-rule-strong");
+  });
+});
+
+describe("TitleTile Drop Team / Drop Number when necessary (NEO-711)", () => {
+  const LEAF = "leaf-1" as never;
+  const reasonOf = (team: boolean, number: boolean, title = SHORT): ListingTitleCutReason => ({
+    title,
+    cut: { team, number },
+    releasedBy: { team: team && !number, number: number && !team, both: true },
+  });
+  /** A card of this checklist whose current title was cut, and why. */
+  const cutCard = (reason: ListingTitleCutReason | undefined, extra: Record<string, unknown> = {}) =>
+    cardOf("c1", {
+      selectorOptionId: LEAF,
+      listingTitleTruncated: true,
+      ...(reason ? { listingTitleCutReason: reason } : {}),
+      ...extra,
+    });
+  const blueCut = attn({ level: "check", kind: "titleCut" });
+  const OFF: TitleDrops = { team: false, number: false };
+
+  function renderWithDrops(
+    row: TidyRow,
+    titleDrops: TitleDrops | undefined,
+    attention: TidyAttention = blueCut,
+  ) {
+    const props: TidyTileProps = {
+      row,
+      context: undefined,
+      attention,
+      leafId: LEAF,
+      sportId: undefined,
+      leafCards: [row],
+      setName: "Topps Chrome Update",
+      ...(titleDrops ? { titleDrops } : {}),
+    };
+    return render(
+      <AnsweredProvider value={() => {}}>
+        <TitleTile {...props} />
+      </AnsweredProvider>,
+    );
+  }
+  const team = () => screen.getByRole("button", { name: "Drop Team when necessary" });
+  const number = () => screen.getByRole("button", { name: "Drop Number when necessary" });
+  const anyChip = () => screen.queryByRole("button", { name: /when necessary/ });
+
+  it("a card that lost its whole team shows Drop Team, not pressed, named by its text alone", () => {
+    renderWithDrops(cutCard(reasonOf(true, false)), OFF);
+    expect(team().getAttribute("aria-pressed")).toBe("false");
+    expect(team().textContent).toBe("Drop Team when necessary");
+    expect(screen.queryByRole("button", { name: "Drop Number when necessary" })).toBeNull();
+  });
+
+  it("a card that lost its number shows Drop Number only", () => {
+    renderWithDrops(cutCard(reasonOf(false, true)), OFF);
+    expect(number().getAttribute("aria-pressed")).toBe("false");
+    expect(screen.queryByRole("button", { name: "Drop Team when necessary" })).toBeNull();
+  });
+
+  it("a card that lost both shows both, team first", () => {
+    renderWithDrops(cutCard(reasonOf(true, true)), OFF);
+    const names = screen.getAllByRole("button", { name: /when necessary/ }).map((b) => b.textContent);
+    expect(names).toEqual(["Drop Team when necessary", "Drop Number when necessary"]);
+  });
+
+  it("pressed is the checklist's stored setting", () => {
+    renderWithDrops(cutCard(reasonOf(true, true)), { team: false, number: true });
+    expect(team().getAttribute("aria-pressed")).toBe("false");
+    expect(number().getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("pressing writes the setting on the card's own checklist row; pressing a pressed chip turns it off", async () => {
+    const view = renderWithDrops(cutCard(reasonOf(true, true)), OFF);
+    fireEvent.click(team());
+    await waitFor(() => expect(mockSetTitleDrop).toHaveBeenCalledWith({ id: LEAF, which: "team", on: true }));
+    // Nothing but the setting is written, and the chip waits for the stored value.
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+    expect(team().getAttribute("aria-pressed")).toBe("false");
+    view.unmount();
+    renderWithDrops(cutCard(reasonOf(true, true)), { team: false, number: true });
+    fireEvent.click(number());
+    await waitFor(() => expect(mockSetTitleDrop).toHaveBeenLastCalledWith({ id: LEAF, which: "number", on: false }));
+  });
+
+  it("both chips wait while a write is in flight", async () => {
+    let finish: (v: null) => void = () => {};
+    mockSetTitleDrop.mockImplementation(() => new Promise<null>((resolve) => (finish = resolve)));
+    renderWithDrops(cutCard(reasonOf(true, true)), OFF);
+    fireEvent.click(team());
+    await waitFor(() => expect(team().getAttribute("aria-disabled")).toBe("true"));
+    expect(number().getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(number());
+    expect(mockSetTitleDrop).toHaveBeenCalledTimes(1);
+    await act(async () => finish(null));
+    await waitFor(() => expect(team().getAttribute("aria-disabled")).toBeNull());
+  });
+
+  it("a failed write says so on the tile's alert line", async () => {
+    mockSetTitleDrop.mockRejectedValue(new Error("boom"));
+    renderWithDrops(cutCard(reasonOf(true, false)), OFF);
+    fireEvent.click(team());
+    expect((await screen.findByRole("alert")).textContent).toBe("Didn't save, try again.");
+  });
+
+  /** The tile's success line: the one "Set name saved." also uses. */
+  const savedLine = () =>
+    screen.getAllByRole("status").find((el) => el.className.includes("text-neon-green-text") && !el.id)!;
+  const alertLine = () => screen.getByRole("alert");
+
+  it("a saved write says so on the tile's status line, in the Attributes panel's words", async () => {
+    const view = renderWithDrops(cutCard(reasonOf(true, false)), OFF);
+    fireEvent.click(team());
+    await waitFor(() => expect(savedLine().textContent).toBe("Saved Drop Team when necessary"));
+    view.unmount();
+    renderWithDrops(cutCard(reasonOf(false, true)), { team: false, number: true });
+    fireEvent.click(number());
+    await waitFor(() => expect(savedLine().textContent).toBe("Cleared Drop Number when necessary"));
+  });
+
+  it("the next press clears the saved line", async () => {
+    renderWithDrops(cutCard(reasonOf(true, true)), OFF);
+    fireEvent.click(team());
+    await waitFor(() => expect(savedLine().textContent).toBe("Saved Drop Team when necessary"));
+    mockSetTitleDrop.mockImplementation(() => new Promise<null>(() => {}));
+    fireEvent.click(number());
+    await waitFor(() => expect(savedLine().textContent).toBe(""));
+  });
+
+  it("a press leaves an error another tile action owns alone", async () => {
+    mockUpdateCard.mockRejectedValueOnce(new Error("title boom"));
+    renderWithDrops(cutCard(reasonOf(true, false)), OFF);
+    fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    fireEvent.change(titleField(), { target: { value: "Judge RC" } });
+    await act(async () => {
+      fireEvent.keyDown(titleField(), { key: "Enter" });
+    });
+    await waitFor(() => expect(alertLine().textContent).toBe("Didn't save, try again."));
+    fireEvent.click(team());
+    await waitFor(() => expect(savedLine().textContent).toBe("Saved Drop Team when necessary"));
+    expect(alertLine().textContent).toBe("Didn't save, try again.");
+  });
+
+  it("a press clears the toggle's own error", async () => {
+    mockSetTitleDrop.mockRejectedValueOnce(new Error("boom"));
+    renderWithDrops(cutCard(reasonOf(true, false)), OFF);
+    fireEvent.click(team());
+    await waitFor(() => expect(alertLine().textContent).toBe("Didn't save, try again."));
+    mockSetTitleDrop.mockImplementationOnce(() => new Promise<null>(() => {}));
+    fireEvent.click(team());
+    await waitFor(() => expect(alertLine().textContent).toBe(""));
+  });
+
+  it("a failure over the same words empties the alert for a frame, so it is announced again", async () => {
+    mockUpdateCard.mockRejectedValueOnce(new Error("title boom"));
+    mockSetTitleDrop.mockRejectedValueOnce(new Error("boom"));
+    renderWithDrops(cutCard(reasonOf(true, false)), OFF);
+    fireEvent.click(screen.getByRole("button", { name: "Edit title" }));
+    fireEvent.change(titleField(), { target: { value: "Judge RC" } });
+    await act(async () => {
+      fireEvent.keyDown(titleField(), { key: "Enter" });
+    });
+    await waitFor(() => expect(alertLine().textContent).toBe("Didn't save, try again."));
+    const seen: string[] = [];
+    const observer = new MutationObserver(() => seen.push(alertLine().textContent ?? ""));
+    observer.observe(alertLine(), { childList: true, characterData: true, subtree: true });
+    fireEvent.click(team());
+    await waitFor(() => expect(seen).toEqual(["", "Didn't save, try again."]));
+    observer.disconnect();
+    expect(savedLine().textContent).toBe("");
+  });
+
+  it("stays, pressed, on a card the setting has released (the tile turns plain)", () => {
+    renderWithDrops(cutCard(reasonOf(true, false)), { team: true, number: false }, none);
+    expect(team().getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("shows nothing on a card with no reason, or a reason about another title", () => {
+    const view = renderWithDrops(cutCard(undefined), OFF);
+    expect(anyChip()).toBeNull();
+    view.unmount();
+    renderWithDrops(cutCard(reasonOf(true, false, "An older title")), OFF);
+    expect(anyChip()).toBeNull();
+  });
+
+  it("shows nothing on a guest card (from another checklist)", () => {
+    renderWithDrops(cutCard(reasonOf(true, true), { selectorOptionId: "other-leaf", isCrossListed: true }), {
+      team: true,
+      number: true,
+    });
+    expect(anyChip()).toBeNull();
+  });
+
+  it("a tile rendered alone (no settings handed in) shows no chips", () => {
+    renderWithDrops(cutCard(reasonOf(true, false)), undefined);
+    expect(anyChip()).toBeNull();
+  });
+
+  it("sits under the Left out pills and above Regenerate", () => {
+    renderWithDrops(cutCard(reasonOf(true, false)), OFF);
+    const regenerate = screen.getByRole("button", { name: "Regenerate card title" });
+    expect(team().compareDocumentPosition(regenerate) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

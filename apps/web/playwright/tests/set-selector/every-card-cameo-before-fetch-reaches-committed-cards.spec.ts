@@ -22,11 +22,13 @@
 // - TP-1's and TP-3's drawers: their own player (Shohei Ohtani, Hank Aaron),
 //   Griffey under "Also on this card", "Cameo: Ken Griffey Jr." in the
 //   description, and the exact card title (NEO-535: a title names a cameo after
-//   the card's players while it fits in 80 characters, and the cameo is the
-//   first meaningful thing cut when it does not). TP-3's title is short enough
-//   to keep "& Ken Griffey Jr."; TP-1's, with his name, would be 93 characters,
-//   so its title is the one it would have without him (sport, team, number and
-//   the "Insert" label all kept) while his chip and description line stay.
+//   the card's players; NEO-711: a name's "Jr" goes only at step 13 and a
+//   cameo only at step 14, the first Tidy Up step, after the labels, the
+//   sport and part of the team, and the five small trims are tried before
+//   every step). Both titles keep "Ken Griffey Jr." whole, joined by " & ":
+//   TP-3's (85 in full) does not fit on the trims, which go back, and fits
+//   once step 7 takes its "Insert" label (78); TP-1's (93) needs step 7 and
+//   step 9, the sport, too (77). Nothing is left out of either.
 //   Back steps the drill out of Profiles.
 // - The collector holds TP-1 in Main. A new smart binder "Player = Griffey,
 //   and Set = 2026 Topps" with "Include cameos" on: Find cards offers TP-1
@@ -80,13 +82,18 @@ const CAMEO = "Ken Griffey Jr.";
 /**
  * Two cards and their own players, checked in the set builder. NEO-645 (Jason, 2026-11-23): a
  * card's own name is in its title whenever it adds something, but each Profiles card is named for
- * its player, so its name says nothing the title does not and these titles stand as they were
- * (computed offline with `assessListingTitle`; a card named for its player keeps its title).
+ * its player, so its name says nothing the title does not. NEO-711's cut order: the five small
+ * trims ("#", periods, " & " to ", " between players, that comma, plurals) are tried one on top of
+ * the next before every step, the first that fits stays, and none fitting puts them all back; a
+ * name's "Jr" goes only at step 13 and the cameo at step 14 (the first Tidy Up step), after the
+ * "Insert" label (step 7) and the sport (step 9). Computed offline with `assessListingTitle`
+ * (agent memory: compute titles with tsx first).
  */
 const OWN_CARDS = [
-  // Over 80 with the cameo (93): he is cut first, the rest of the title stays.
-  { number: "TP-1", player: "Shohei Ohtani", title: "2026 Topps Profiles Insert Shohei Ohtani #TP-1 Los Angeles Dodgers Baseball" },
-  // 78 with him once the "Insert" label (a no-loss cut) is gone: he stays.
+  // 93 in full; the five trims reach only 89, so they are put back and step 7 cuts "Insert" (86);
+  // the trims still do not fit (82), so step 9 cuts the sport: 77. Nothing is left out.
+  { number: "TP-1", player: "Shohei Ohtani", title: "2026 Topps Profiles Shohei Ohtani & Ken Griffey Jr. #TP-1 Los Angeles Dodgers" },
+  // 85 in full; the trims reach only 81, so they are put back and step 7 cuts "Insert": 78.
   { number: "TP-3", player: "Hank Aaron", title: "2026 Topps Profiles Hank Aaron & Ken Griffey Jr. #TP-3 Atlanta Braves Baseball" },
 ] as const;
 const CARDS = 25;

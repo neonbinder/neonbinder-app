@@ -45,7 +45,7 @@ const LONG_SET: ListingSetContext = {
     "Chrome Update Series Sapphire Edition Platinum Anniversary Collectors Box",
 };
 
-/** A set name that fits only once the player's first name is cut (NEO-535 row 11). */
+/** A set name that fits only once the player's first name is cut (NEO-535; NEO-711 step 20). */
 const FIRST_NAME_SET: ListingSetContext = {
   ...SET,
   setNameValue: "Chrome Update Series Sapphire Edition Platinum Anniversary",
@@ -560,10 +560,18 @@ describe("buildCardRowForInsert — the operator's pre-save answer", () => {
   });
 });
 
-describe("a generational suffix is never trimmed off a name (NEO-335 visual pass)", () => {
+// NEO-711 rewrote this block's purpose twice. NEO-335's visual pass said "a
+// generational suffix is never trimmed off a name"; NEO-711 first made "Jr"
+// small trim 5, then (Jason, 2026-12-01: "lets take trim 5 (the Jr) and move
+// it to be the new step 13. And lets make it trim all postfixes (jr, sr,
+// III)") cut step 13: every generational suffix in the names (Jr, Sr, II,
+// III, IV, as `isGenerationalSuffix` reads them), in one cut, the last step
+// above the Tidy Up line. A surname is never lost whole, and a dropped
+// suffix is never reported as left out (`leftOutOfTitle` folds it away).
+describe("a generational suffix: every one goes at NEO-711 step 13 (was trim 5, \"Jr\" only; NEO-335: never trimmed)", () => {
   /**
    * Every description length from "everything fits" to "over the cap after
-   * every cut", so the first-name cut (NEO-535 row 11) is reached for every
+   * every cut", so the first-name cut (NEO-711 step 21) is reached for every
    * name shape below.
    */
   function sweep(playerNames: string[]) {
@@ -585,43 +593,83 @@ describe("a generational suffix is never trimmed off a name (NEO-335 visual pass
     return out;
   }
 
-  test("Jr. and Sr. on one card: each surname keeps its suffix; only a first name goes", () => {
+  /** A dropped suffix is never what the title reports as left out. */
+  const neverReported = (left: string[]) => {
+    for (const suffix of ["Jr.", "Sr.", "Jr", "Sr", "III"]) expect(left).not.toContain(suffix);
+  };
+
+  // NEO-711 (2026-12-01) — was "Sr. always stays, Jr. goes only as trim 5".
+  test("Jr. and Sr. on one card: both go together at step 13, never reported; only a first name is cut", () => {
     const results = sweep(["Ken Griffey Jr.", "Ken Griffey Sr."]);
     for (const { title, coreFits, firstNameLost, left } of results) {
-      // "Griffey" never ends up without its suffix right after it…
-      expect(title).not.toMatch(/Griffey(?! (Jr|Sr)\.)/);
-      // …neither name is ever lost whole…
-      expect(title).toContain("Griffey Jr.");
-      expect(title).toContain("Griffey Sr.");
-      // …a bare suffix is never reported as what was left out…
-      expect(left).not.toContain("Jr.");
-      expect(left).not.toContain("Sr.");
-      // …and a title that lost a first name is flagged.
+      // Neither name is ever lost whole...
+      expect(title.split("Griffey")).toHaveLength(3);
+      // ...both suffixes go in the one step, or neither does...
+      expect(title.includes("Griffey Jr")).toBe(title.includes("Griffey Sr"));
+      // ...a dropped suffix is never reported as what was left out...
+      neverReported(left);
+      // ...and a title that lost a first name is flagged.
       if (left.includes("Ken")) {
         expect(firstNameLost).toBe(true);
         expect(coreFits).toBe(false);
       }
     }
-    // The sweep did reach the first-name cut.
+    // The sport (step 9) goes first; at 37 characters of filler the trims
+    // still fit, at 38 they do not and step 13 drops both suffixes.
+    expect(results[37].title).toBe(
+      "Upper Deck xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Ken Griffey Jr Ken Griffey Sr 1",
+    );
+    expect(results[38].title).toBe(
+      "Upper Deck xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Ken Griffey & Ken Griffey #1",
+    );
+    expect(results[38].left).toEqual([]);
+    // The sweep did reach step 13 and the first-name cut.
+    expect(results.some((r) => !r.title.includes("Griffey Jr"))).toBe(true);
     expect(results.some((r) => r.left.includes("Ken"))).toBe(true);
   });
 
-  test("a single Jr. stays attached", () => {
+  // NEO-711 (2026-12-01) — was "trimmed only by trim 5".
+  test("a single Jr.: dropped only by step 13, never reported, and Witt always stays", () => {
     const results = sweep(["Bobby Witt Jr."]);
-    for (const { title } of results) {
-      expect(title).not.toMatch(/Witt(?! Jr\.)/);
-      expect(title).toContain("Witt Jr.");
+    for (const { title, left } of results) {
+      expect(title).toContain("Witt");
+      neverReported(left);
     }
+    // The sport (step 9) goes first; trims 1 and 2 ("#", the period) fit at
+    // 53 characters of filler; at 54 step 13 drops "Jr." and the "#" stays.
+    expect(results[53].title).toBe(
+      "Upper Deck xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Bobby Witt Jr 1",
+    );
+    expect(results[54].title).toBe(
+      "Upper Deck xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Bobby Witt #1",
+    );
     expect(results.some((r) => r.left.includes("Bobby"))).toBe(true);
   });
 
-  test("a suffix without a period (Jr, III) stays attached too", () => {
-    for (const { title } of sweep(["Ken Griffey Jr"])) {
-      expect(title).not.toMatch(/Griffey(?! Jr\b)/);
+  // NEO-711 (2026-12-01) — was "III is never trimmed".
+  test("a Jr without a period, and III, go at step 13 the same way", () => {
+    const griffey = sweep(["Ken Griffey Jr"]);
+    for (const { title, left } of griffey) {
+      expect(title).toContain("Griffey");
+      neverReported(left);
     }
-    for (const { title } of sweep(["Cal Ripken III"])) {
-      expect(title).not.toMatch(/Ripken(?! III\b)/);
+    expect(griffey[52].title).toBe(
+      "Upper Deck xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Ken Griffey Jr 1",
+    );
+    expect(griffey[53].title).toBe(
+      "Upper Deck xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Ken Griffey #1",
+    );
+    const ripken = sweep(["Cal Ripken III"]);
+    for (const { title, left } of ripken) {
+      expect(title).toContain("Ripken");
+      neverReported(left);
     }
+    expect(ripken[52].title).toBe(
+      "Upper Deck xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Cal Ripken III 1",
+    );
+    expect(ripken[53].title).toBe(
+      "Upper Deck xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx Cal Ripken #1",
+    );
   });
 
   test("a name with no suffix loses only its first word, and that word is what is reported", () => {
@@ -678,7 +726,9 @@ describe("filler is never listed as a loss (collector review)", () => {
       { playerNames: ["Ken Griffey Jr."], teamNames: ["Seattle Mariners"] },
     );
     const a = assessListingTitle(inputs);
-    // Both labels and the sport went (rows 4-6) so the team fits.
+    // Both labels went (NEO-711 steps 7-8), and the sport (step 9) goes too:
+    // the trims ("#", periods) free only 2, and "Jr" is step 13 now (it was
+    // trim 5, which kept the sport, until 2026-12-01).
     expect(a.title).toBe("2026 Topps Chrome Dugout Collection Gold Ken Griffey Jr. #5 Seattle Mariners");
     expect(a.dropped).toEqual([]);
     expect(leftOutOfTitle(inputs, a.title)).toEqual([]);
@@ -1017,5 +1067,73 @@ describe("NEO-345 — the leaf's autograph format, through mergeCardFeatures", (
     expect(built.row.listingTitle).toBe(preview.assessment.title);
     expect(built.row.features?.autographed).toBe("On Card");
     expect(built.row.features?.signedBy).toBe("Mike Trout");
+  });
+});
+
+describe("NEO-710 — the row's default Print run", () => {
+  const WITH_DEFAULT: ListingSetContext = {
+    ...SET,
+    inheritedFeatures: { ...SET.inheritedFeatures, defaultPrintRun: "99" },
+  };
+  const names = { playerNames: ["Mike Trout"], teamNames: [] as string[] };
+
+  test("mergeCardFeatures strips it from the leaf's features and from a copy's base", () => {
+    expect(mergeCardFeatures({ cardNumber: "1" }, WITH_DEFAULT)).not.toHaveProperty(
+      "defaultPrintRun",
+    );
+    const copy = mergeCardFeatures(
+      { cardNumber: "1", baseFeatures: { defaultPrintRun: "50", season: "2026" } },
+      SET,
+    );
+    expect(copy).not.toHaveProperty("defaultPrintRun");
+    expect(copy.season).toBe("2026");
+  });
+
+  test("the pre-save title says /Y for a card with no run", () => {
+    const { assessment, inputs } = assessNewCardListing({ cardNumber: "1" }, WITH_DEFAULT, names);
+    expect(inputs.printRun).toBe(99);
+    expect(assessment.title).toContain("/99");
+  });
+
+  test("the pre-save title says the card's own /X when it brings one", () => {
+    const { assessment } = assessNewCardListing(
+      { cardNumber: "1", printRun: 50 },
+      WITH_DEFAULT,
+      names,
+    );
+    expect(assessment.title).toContain("/50");
+    expect(assessment.title).not.toContain("/99");
+  });
+
+  test("a row with no default leaves a run-less card without one", () => {
+    const { assessment, inputs } = assessNewCardListing({ cardNumber: "1" }, SET, names);
+    expect(inputs.printRun).toBeUndefined();
+    expect(assessment.title).not.toMatch(/\/\d/);
+  });
+
+  test("the pre-save title and the born row agree", () => {
+    const before = assessNewCardListing({ cardNumber: "1" }, WITH_DEFAULT, names).assessment.title;
+    const built = buildCardRowForInsert(
+      {
+        selectorOptionId: SELECTOR_ID,
+        cardNumber: "1",
+        cardName: "Mike Trout",
+        playerIds: [],
+        playerLinks: [],
+        teamOnCardIds: [],
+        attributes: [],
+        platformData: {},
+        pendingPlayerNames: [],
+        pendingTeamNames: [],
+        sortOrder: 0,
+        playerNames: ["Mike Trout"],
+        printedNames: [],
+      } as NewCardRow,
+      { sportValue: "Baseball", setNameValue: "Chrome", inheritedFeatures: WITH_DEFAULT.inheritedFeatures },
+      NOW,
+    );
+    expect(built.row.printRun).toBe(99);
+    expect(built.row.listingTitle).toContain("/99");
+    expect(before).toContain("/99");
   });
 });

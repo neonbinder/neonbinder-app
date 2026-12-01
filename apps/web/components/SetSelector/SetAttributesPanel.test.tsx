@@ -122,6 +122,10 @@ vi.mock("../../convex/_generated/api", () => ({
     autographFormat: {
       setAutographFormat: "autographFormat.setAutographFormat",
     },
+    // NEO-711 — the checklist's two title settings, bound at render on every level.
+    titleDrops: {
+      setTitleDrop: "titleDrops.setTitleDrop",
+    },
     // NEO-496 — the set's checklist panel, mounted at the set level.
     publishedChecklists: {
       getForSet: "publishedChecklists.getForSet",
@@ -166,6 +170,8 @@ const mockMoveSetToBrand = vi.fn();
 const mockSetSelectorOptionTeams = vi.fn();
 /** NEO-345 */
 const mockSetAutographFormat = vi.fn();
+/** NEO-711 */
+const mockSetTitleDrop = vi.fn();
 /**
  * NEO-277 — the Team row's two one-shot reads go through `useConvex().query`,
  * not `useQuery`; routed by the same string refs.
@@ -234,6 +240,7 @@ vi.mock("convex/react", () => ({
     if (mutation === "brandView.moveSetToBrand") return mockMoveSetToBrand;
     if (mutation === "sportTeamless.setTeamlessSport") return mockSetTeamlessSport;
     if (mutation === "autographFormat.setAutographFormat") return mockSetAutographFormat;
+    if (mutation === "titleDrops.setTitleDrop") return mockSetTitleDrop;
     return vi.fn();
   },
   useConvex: () => ({
@@ -458,6 +465,7 @@ vi.mock("./SetLeagueRow", () => ({
 import SetAttributesPanel, {
   CLOSED_SETS_CAP,
   noTeamAppliedToast,
+  parallelSampleTitleFor,
   NO_TEAM_CLEARED_TOAST,
   NO_TEAM_SAVED_TOAST,
   SET_TEAM_PICKER_LABELS,
@@ -1531,6 +1539,63 @@ describe("SetAttributesPanel — the base variant type (NEO-239, NEO-334)", () =
       within(dialog).getByText("Nothing is below it. This cannot be undone."),
     ).toBeTruthy();
     expect(within(dialog).queryByText(/rename a type to Base/)).toBeNull();
+  });
+});
+
+/**
+ * NEO-710 — the "Print run" feature row (`features.defaultPrintRun`, the
+ * default for new cards) shows only where cards hang, like the Card prefix.
+ * Release Date and Total Cards stay in the panel at every level.
+ */
+describe("SetAttributesPanel — Print run row (NEO-710)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const printRun = () => screen.queryByLabelText("Set feature Print run");
+
+  it.each(["insert", "parallel"])("renders at level %s", (level) => {
+    currentRow = makeRow({ level, value: "Refractor" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    expect(printRun()).toBeTruthy();
+    expect(screen.getByLabelText("Value for Print run")).toBeTruthy();
+  });
+
+  it("renders at the Base variant type", () => {
+    currentRow = makeRow({ level: "variantType", value: "Base" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    expect(printRun()).toBeTruthy();
+  });
+
+  it("is absent at a variant type that is not the Base", () => {
+    for (const value of ["Insert", "Gold"]) {
+      currentRow = makeRow({ level: "variantType", value });
+      currentChain = makeChain("Baseball");
+      const { unmount } = renderPanel();
+      expect(printRun(), value).toBeNull();
+      unmount();
+    }
+  });
+
+  it.each(["sport", "year", "manufacturer", "setName"])("is absent at level %s", (level) => {
+    currentRow = makeRow({ level, value: "Topps" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    expect(printRun()).toBeNull();
+  });
+
+  it("keeps Release Date and Total Cards at a set", () => {
+    currentRow = makeRow({ level: "setName", value: "Topps" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    expect(screen.getByLabelText("Set feature Release Date")).toBeTruthy();
+    expect(screen.getByLabelText("Set feature Total Cards")).toBeTruthy();
   });
 });
 
@@ -3092,6 +3157,208 @@ describe("SetAttributesPanel — Parallels name themselves (NEO-619)", () => {
       expect(toggle().className).not.toContain("mb-field-");
       expect(within(screen.getByLabelText(CELL)).getByText("Titles")).toBeTruthy();
     });
+  });
+});
+
+/**
+ * NEO-711 — the checklist's "Drop Team when necessary" / "Drop Number when
+ * necessary" settings (`metadata.dropTeamWhenNecessary` /
+ * `dropNumberWhenNecessary`). Shown where cards hang, like Print run (NEO-710);
+ * pressed from the stored setting; each press writes the row through
+ * `titleDrops.setTitleDrop` and says Saved / Cleared once the server has it.
+ */
+describe("SetAttributesPanel — Drop Team / Drop Number when necessary (NEO-711)", () => {
+  const TEAM = "Drop Team when necessary";
+  const NUMBER = "Drop Number when necessary";
+  const cell = (text: string) => screen.queryByLabelText(`Set feature ${text}`);
+  const button = (text: string) => screen.getByRole("button", { name: text });
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockSetTitleDrop.mockResolvedValue(null);
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it.each(["insert", "parallel"])("both cells render at level %s, off when nothing is stored", (level) => {
+    currentRow = makeRow({ level, value: "Refractor" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    for (const text of [TEAM, NUMBER]) {
+      expect(cell(text), text).toBeTruthy();
+      expect(button(text).getAttribute("aria-pressed")).toBe("false");
+    }
+  });
+
+  it("both cells render at the Base variant type", () => {
+    currentRow = makeRow({ level: "variantType", value: "Base" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    expect(cell(TEAM)).toBeTruthy();
+    expect(cell(NUMBER)).toBeTruthy();
+  });
+
+  it("is absent at a variant type that is not the Base, even with the settings stored", () => {
+    for (const value of ["Insert", "Gold"]) {
+      currentRow = makeRow({
+        level: "variantType",
+        value,
+        metadata: { dropTeamWhenNecessary: true, dropNumberWhenNecessary: true },
+      });
+      currentChain = makeChain("Baseball");
+      const { unmount } = renderPanel();
+      expect(cell(TEAM), value).toBeNull();
+      expect(cell(NUMBER), value).toBeNull();
+      unmount();
+    }
+  });
+
+  it.each(["sport", "year", "manufacturer", "setName"])("is absent at level %s", (level) => {
+    currentRow = makeRow({ level, value: "Topps" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    expect(cell(TEAM)).toBeNull();
+    expect(cell(NUMBER)).toBeNull();
+  });
+
+  it("each is pressed from the row's own stored setting", () => {
+    currentRow = makeRow({
+      level: "insert",
+      value: "Refractor",
+      metadata: { dropNumberWhenNecessary: true },
+    });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    expect(button(TEAM).getAttribute("aria-pressed")).toBe("false");
+    expect(button(NUMBER).getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("each cell is the eyebrow over one button, with no helper text", () => {
+    currentRow = makeRow({ level: "insert", value: "Refractor" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    for (const text of [TEAM, NUMBER]) {
+      const box = cell(text)!;
+      expect(box.textContent).toBe(`Titles${text}`);
+      expect(within(box).getAllByRole("button")).toHaveLength(1);
+      expect(button(text).getAttribute("aria-describedby")).toBeNull();
+      expect(button(text).className).not.toContain("mb-field-");
+    }
+  });
+
+  it("pressing Team off → on writes the row and says Saved", async () => {
+    currentRow = makeRow({ level: "parallel", value: "Refractor" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    await act(async () => {
+      fireEvent.click(button(TEAM));
+    });
+    expect(mockSetTitleDrop).toHaveBeenCalledTimes(1);
+    expect(mockSetTitleDrop).toHaveBeenCalledWith({
+      id: SELECTOR_OPTION_ID,
+      which: "team",
+      on: true,
+    });
+    await waitFor(() => expect(screen.getByText(`Saved ${TEAM}`)).toBeTruthy());
+  });
+
+  it("pressing Number on → off writes the row and says Cleared", async () => {
+    currentRow = makeRow({
+      level: "variantType",
+      value: "Base",
+      metadata: { dropNumberWhenNecessary: true },
+    });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    await act(async () => {
+      fireEvent.click(button(NUMBER));
+    });
+    expect(mockSetTitleDrop).toHaveBeenCalledWith({
+      id: SELECTOR_OPTION_ID,
+      which: "number",
+      on: false,
+    });
+    await waitFor(() => expect(screen.getByText(`Cleared ${NUMBER}`)).toBeTruthy());
+  });
+
+  it("Enter on the focused button toggles it", async () => {
+    currentRow = makeRow({ level: "insert", value: "Refractor" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    button(NUMBER).focus();
+    await act(async () => {
+      fireEvent.keyDown(button(NUMBER), { key: "Enter" });
+    });
+    expect(mockSetTitleDrop).toHaveBeenCalledWith({
+      id: SELECTOR_OPTION_ID,
+      which: "number",
+      on: true,
+    });
+  });
+
+  it("a plain failure says which setting failed, never the error's text", async () => {
+    mockSetTitleDrop.mockRejectedValue(new Error("[CONVEX M(titleDrops:setTitleDrop)] boom"));
+    currentRow = makeRow({ level: "insert", value: "Refractor" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    await act(async () => {
+      fireEvent.click(button(TEAM));
+    });
+    await waitFor(() =>
+      expect(alertTexts()).toEqual([`Failed: Could not save ${TEAM}`]),
+    );
+    expect(screen.queryByText(/boom/)).toBeNull();
+    expect(screen.queryByText(`Saved ${TEAM}`)).toBeNull();
+  });
+
+  it("a ConvexError's text is shown verbatim", async () => {
+    mockSetTitleDrop.mockRejectedValue(
+      new ConvexError("Only a checklist with its own cards can drop a team or number."),
+    );
+    currentRow = makeRow({ level: "insert", value: "Refractor" });
+    currentChain = makeChain("Baseball");
+    renderPanel();
+    await act(async () => {
+      fireEvent.click(button(NUMBER));
+    });
+    await waitFor(() =>
+      expect(alertTexts()).toEqual([
+        "Failed: Only a checklist with its own cards can drop a team or number.",
+      ]),
+    );
+  });
+});
+
+describe("parallelSampleTitleFor — node-only keys (NEO-710)", () => {
+  const chain = () => [
+    ...makeChain("Baseball"),
+    { _id: "type-id", value: "Inserts", level: "variantType" },
+  ];
+  const insert = makeRow({
+    level: "insert",
+    value: "Zorbo Special Purple",
+    metadata: { parallelsNameThemselves: true },
+  });
+  const gold = { _id: "par-1", level: "parallel", value: "Gold" };
+
+  it("leaves the insert's default Print run out of the sample, as a real parallel copy does", () => {
+    const without = parallelSampleTitleFor(insert, chain(), {}, gold);
+    const withRun = parallelSampleTitleFor(insert, chain(), { defaultPrintRun: "99" }, gold);
+    expect(withRun).toBe(without);
+    expect(withRun).not.toContain("/99");
+  });
+
+  it("keeps the parallel's own default Print run", () => {
+    const title = parallelSampleTitleFor(
+      insert,
+      chain(),
+      { defaultPrintRun: "99" },
+      { ...gold, features: { defaultPrintRun: "25" } },
+    );
+    expect(title).toContain("/25");
+    expect(title).not.toContain("/99");
   });
 });
 

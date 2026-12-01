@@ -762,13 +762,16 @@ describe("buildCardRowForInsert — a card committed on a parallel leaf names th
 });
 
 describe("buildCardRowForInsert — a team gives up its location first (NEO-606)", () => {
-  // "<filler> Ken Griffey Jr. #10" is 66 characters with a 46-character set
-  // name: no room for "New York Yankees" (83), room for "Yankees" (74).
-  const set = (): CardRowSetContext => baseSet({ setNameValue: "Q".repeat(46) });
-  const teamed = (teamSplits?: { location: string; name: string }[]) =>
+  // "<filler> Ken Griffey Jr. #10" is 70 characters with a 50-character set
+  // name: no room for "New York Yankees" (87), not even with all six NEO-711
+  // small trims ("#", the periods, "Jr": 82), room for "Yankees" (78) at step
+  // 12. NEO-711 moved the set name from 46 to 50 characters: at 46 the trims
+  // alone fit (pinned below).
+  const set = (length = 50): CardRowSetContext => baseSet({ setNameValue: "Q".repeat(length) });
+  const teamed = (teamSplits?: { location: string; name: string }[], length?: number) =>
     buildCardRowForInsert(
       baseCard({ teamNames: ["New York Yankees"], teamSplits }),
-      set(),
+      set(length),
       1_700_000_000_000,
     ).row.listingTitle;
 
@@ -782,5 +785,83 @@ describe("buildCardRowForInsert — a team gives up its location first (NEO-606)
     const title = teamed(undefined);
     expect(title).not.toContain("Yankees");
     expect(title).not.toContain("New York");
+  });
+
+  // NEO-711 (Jason, 2026-12-01) — "Jr" moved from trim 5 to cut step 13, so
+  // the trims no longer fit this card. It was "... Ken Griffey 10 New York
+  // Yankees" both ways.
+  test("NEO-711: with a 46-character set name the trims do not fit; the split team gives up its city (12), the unsplit one keeps it and \"Jr.\" goes (13)", () => {
+    // 83 characters untrimmed; trims 1 ("#") and 2 (periods) free 2.
+    expect(teamed([{ location: "New York", name: "Yankees" }], 46)).toBe(
+      `${"Q".repeat(46)} Ken Griffey Jr. #10 Yankees`,
+    );
+    expect(teamed(undefined, 46)).toBe(`${"Q".repeat(46)} Ken Griffey #10 New York Yankees`);
+  });
+});
+
+describe("buildCardRowForInsert — the row's default Print run (NEO-710)", () => {
+  const NOW = 1_700_000_000_000;
+  const withDefault = (run: string) =>
+    baseSet({ inheritedFeatures: { manufacturer: "Topps", season: "2026", defaultPrintRun: run } });
+
+  test("a card with no run is born with the row's: stored, titled and described", () => {
+    const built = buildCardRowForInsert(baseCard(), withDefault("99"), NOW);
+    expect(built.row.printRun).toBe(99);
+    expect(built.row.listingTitle).toContain("/99");
+    expect(built.row.listingDescription).toContain("99");
+  });
+
+  test("a card that brings its own run keeps it", () => {
+    const built = buildCardRowForInsert(baseCard({ printRun: 50 }), withDefault("99"), NOW);
+    expect(built.row.printRun).toBe(50);
+    expect(built.row.listingTitle).toContain("/50");
+    expect(built.row.listingTitle).not.toContain("/99");
+  });
+
+  test("a row with no default leaves the card without a run", () => {
+    const built = buildCardRowForInsert(baseCard(), baseSet(), NOW);
+    expect(built.row.printRun).toBeUndefined();
+  });
+
+  test("the key is never written to the card's features", () => {
+    const built = buildCardRowForInsert(baseCard(), withDefault("99"), NOW);
+    expect(built.row.features ?? {}).not.toHaveProperty("defaultPrintRun");
+  });
+
+  test("a parallel copy with no run of its own gets the PARALLEL row's default, never the insert's", () => {
+    // The copy carries the source insert's features (`baseFeatures`), the set
+    // context is the parallel's own leaf.
+    const built = buildCardRowForInsert(
+      baseCard({
+        baseFeatures: { cardType: "Parallel", season: "2026", defaultPrintRun: "25" },
+        parallelName: "Gold",
+      }),
+      withDefault("10"),
+      NOW,
+    );
+    expect(built.row.printRun).toBe(10);
+    expect(built.row.listingTitle).toContain("/10");
+    expect(built.row.features ?? {}).not.toHaveProperty("defaultPrintRun");
+  });
+
+  test("a parallel copy keeps the run it brought (SportLots / checklist)", () => {
+    const built = buildCardRowForInsert(
+      baseCard({ baseFeatures: { cardType: "Parallel" }, parallelName: "Gold", printRun: 5 }),
+      withDefault("10"),
+      NOW,
+    );
+    expect(built.row.printRun).toBe(5);
+  });
+
+  test("a parallel row with no default gives the copy no run, whatever the insert's", () => {
+    const built = buildCardRowForInsert(
+      baseCard({
+        baseFeatures: { cardType: "Parallel", defaultPrintRun: "25" },
+        parallelName: "Gold",
+      }),
+      baseSet(),
+      NOW,
+    );
+    expect(built.row.printRun).toBeUndefined();
   });
 });

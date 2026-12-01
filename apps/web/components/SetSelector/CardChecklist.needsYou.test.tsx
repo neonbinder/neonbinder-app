@@ -80,13 +80,23 @@ vi.mock("./tidy/TidyUpWalk", () => ({
 vi.mock("./TeamPicker", () => ({ default: () => null }));
 vi.mock("./PlayerPicker", () => ({ default: () => null }));
 
-const state: { cards: unknown; refs: Set<string> } = { cards: [], refs: new Set() };
+const state: {
+  cards: unknown;
+  refs: Set<string>;
+  leafFeatures?: Record<string, string>;
+  leafMetadata?: Record<string, unknown>;
+} = {
+  cards: [],
+  refs: new Set(),
+};
 
 vi.mock("convex/react", () => ({
   useQuery: (ref: string) => {
     state.refs.add(ref);
     if (ref === "getCardChecklist") return state.cards;
-    if (ref === "getSelectorOptionById") return { value: "Base" };
+    if (ref === "getSelectorOptionById") {
+      return { value: "Base", features: state.leafFeatures, metadata: state.leafMetadata };
+    }
     if (ref === "getAncestorChain") return [];
     if (ref === "getReadyCandidates") return null;
     if (ref === "getPausedPlatforms") return [];
@@ -175,7 +185,38 @@ const announcedStatus = () => attentionStatus()?.textContent ?? null;
 describe("CardChecklist — the one 'N need you' control (NEO-335)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    state.leafFeatures = undefined;
+    state.leafMetadata = undefined;
     state.cards = [teamless(1), teamless(2), overLongTitle(3), unlinkedName(4), settled(5)];
+  });
+
+  it("leaves out a card whose cut title the leaf's Drop Team setting releases; a guest still counts (NEO-711)", () => {
+    const TITLE = "2024 Topps Chrome #2 Mike Trout";
+    const cut = (n: number, overrides: Record<string, unknown> = {}) => ({
+      ...settled(n),
+      playerIds: ["player-1"],
+      listingTitle: TITLE,
+      listingTitleTruncated: true,
+      listingTitleCutReason: {
+        title: TITLE,
+        cut: { team: true, number: false },
+        releasedBy: { team: true, number: false, both: true },
+      },
+      ...overrides,
+    });
+    state.cards = [teamless(1), cut(2), cut(3, { selectorOptionId: "home-2", isCrossListed: true })];
+    const view = render(ui());
+    expect(pill("3 need you, 1 to fix")).toBeTruthy();
+    state.leafMetadata = { dropTeamWhenNecessary: true };
+    view.rerender(ui());
+    expect(pill("2 need you, 1 to fix")).toBeTruthy();
+  });
+
+  it("counts a card whose print run differs from the leaf's default as a check, beside one to fix (NEO-710)", () => {
+    state.leafFeatures = { defaultPrintRun: "99" };
+    state.cards = [teamless(1), { ...settled(2), playerIds: ["player-1"], printRun: 50 }, settled(3)];
+    render(ui());
+    expect(pill("2 need you, 1 to fix").textContent).toBe("2 need you, 1 to fix");
   });
 
   it("counts every attention kind, not only missing teams, and wears the pink pill when any card is to fix", () => {

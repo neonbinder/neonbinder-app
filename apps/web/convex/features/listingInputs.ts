@@ -33,12 +33,14 @@
  */
 
 import { cardSubjectName } from "../../lib/cards/unnamed-card";
-import type { AttentionItem } from "./cardAttention";
+import type { AttentionItem, ListingTitleCutReason } from "./cardAttention";
 import type { Id } from "../_generated/dataModel";
 import {
   autographedFromFormat,
   bornCardAttributes,
+  bornCardPrintRun,
   deriveCardObservedFeatures,
+  NODE_ONLY_FEATURE_KEYS,
   RETIRED_FEATURE_KEYS,
   stripCardTraitFeatures,
 } from "./deriveCardFeatures";
@@ -46,7 +48,10 @@ import { cardTraits } from "../lib/cardAttributes";
 import {
   assessListingTitle,
   leftOutOfTitle,
+  TIDY_UP_STEP_NUMBER,
+  TIDY_UP_STEP_TEAM,
   titleDescription,
+  type AssessListingTitleOptions,
   type ListingCardInputs,
   type ListingTeamSplit,
   type ListingTitleAssessment,
@@ -234,8 +239,10 @@ export function mergeCardFeatures(
   if (formatted && (merged.autographed ?? "None") === "None") {
     merged.autographed = formatted;
   }
-  // The format is a fact about the LEAF, not about any one card.
-  delete merged.autographFormat;
+  // The format is a fact about the LEAF, not about any one card — and so is
+  // every other node-only key (NEO-710: the default Print run), whichever map
+  // (`baseFeatures` of a copy, or the leaf's) it arrived in.
+  for (const key of NODE_ONLY_FEATURE_KEYS) delete merged[key];
   // NEO-569 — a retired key (the free-text League) is never born on a card,
   // whatever an un-stripped snapshot or a copy's base still carries.
   for (const key of RETIRED_FEATURE_KEYS) delete merged[key];
@@ -445,6 +452,95 @@ export function generatedTitleTruncatedFlag(assessment: TitleCutFacts): true | u
 }
 
 /**
+ * NEO-711 — why a GENERATED title waits in Tidy Up, stored beside it
+ * (`cardChecklist.listingTitleCutReason`). `assessment` is
+ * `assessListingTitle(inputs)` (nothing quiet); `writtenTitle` is the title the
+ * caller stores. Undefined unless ALL hold:
+ *
+ *  - the written title is the assessment's own title;
+ *  - the assessment flags it (`generatedTitleTruncatedFlag`);
+ *  - it is within eBay's cap (an over-cap title is a pink stop, never released);
+ *  - a whole team (`TIDY_UP_STEP_TEAM`) or the card number
+ *    (`TIDY_UP_STEP_NUMBER`) is still out of it.
+ *
+ * `releasedBy` re-assesses the same inputs with the team, the number and both
+ * made quiet (`AssessListingTitleOptions.quiet`): the title is the same either
+ * way, only whether the card still waits changes.
+ */
+export function titleCutReasonFor(
+  inputs: ListingCardInputs,
+  assessment: ListingTitleAssessment,
+  writtenTitle: string,
+): ListingTitleCutReason | undefined {
+  if (writtenTitle !== assessment.title) return undefined;
+  if (generatedTitleTruncatedFlag(assessment) !== true) return undefined;
+  if (writtenTitle.length > LISTING_TITLE_MAX) return undefined;
+  const cut = {
+    team: assessment.tidyUpSteps.includes(TIDY_UP_STEP_TEAM),
+    number: assessment.tidyUpSteps.includes(TIDY_UP_STEP_NUMBER),
+  };
+  if (!cut.team && !cut.number) return undefined;
+  const releasedWith = (quiet: NonNullable<AssessListingTitleOptions["quiet"]>) =>
+    generatedTitleTruncatedFlag(assessListingTitle(inputs, { quiet })) === undefined;
+  return {
+    title: writtenTitle,
+    cut,
+    releasedBy: {
+      team: releasedWith({ team: true }),
+      number: releasedWith({ number: true }),
+      both: releasedWith({ team: true, number: true }),
+    },
+  };
+}
+
+/** The two stored cut fields of a title, as one patch-ready pair. */
+export type TitleCutFields = {
+  listingTitleTruncated: true | undefined;
+  listingTitleCutReason: ListingTitleCutReason | undefined;
+};
+
+/** A title nobody's generator wrote (or one an operator answered): both cleared. */
+export const NO_TITLE_CUT: TitleCutFields = {
+  listingTitleTruncated: undefined,
+  listingTitleCutReason: undefined,
+};
+
+/**
+ * NEO-711 — the one reading every writer of a title uses for the two stored
+ * cut fields: the flag (`generatedTitleTruncatedFlag`) and its reason
+ * (`titleCutReasonFor`) when `writtenTitle` is the assessment's own title,
+ * both cleared otherwise (a typed title). `undefined` in a patch deletes the
+ * field, so the pair goes into the same patch as the title.
+ */
+export function titleCutFields(
+  inputs: ListingCardInputs,
+  assessment: ListingTitleAssessment,
+  writtenTitle: string,
+): TitleCutFields {
+  if (writtenTitle !== assessment.title) return NO_TITLE_CUT;
+  return {
+    listingTitleTruncated: generatedTitleTruncatedFlag(assessment),
+    listingTitleCutReason: titleCutReasonFor(inputs, assessment, writtenTitle),
+  };
+}
+
+/** NEO-711 — two stored reasons say the same thing (absent equals absent). */
+export function sameTitleCutReason(
+  a: ListingTitleCutReason | undefined,
+  b: ListingTitleCutReason | undefined,
+): boolean {
+  if (a === undefined || b === undefined) return a === b;
+  return (
+    a.title === b.title &&
+    a.cut.team === b.cut.team &&
+    a.cut.number === b.cut.number &&
+    a.releasedBy.team === b.releasedBy.team &&
+    a.releasedBy.number === b.releasedBy.number &&
+    a.releasedBy.both === b.releasedBy.both
+  );
+}
+
+/**
  * The row fields a NEW card is born with that `titleAttentionItems` reads,
  * from its assessment — exactly what `buildCardRowForInsert` writes when no
  * operator answer rides on the card.
@@ -491,8 +587,10 @@ export function assessNewCardListing(
   // NEO-693 — a card that is not a row yet is titled with the chips it WILL be
   // born with, its leaf's trait defaults included (`bornCardAttributes`), so
   // the title shown before save is the one written at insert.
+  // NEO-710 — and with the Print run it WILL be born with (`bornCardPrintRun`).
   const born: ListingCardFacts = {
     ...card,
+    printRun: bornCardPrintRun(card.printRun, set.inheritedFeatures),
     attributes: bornCardAttributes({
       attributes: card.attributes,
       isRookie: card.isRookie,

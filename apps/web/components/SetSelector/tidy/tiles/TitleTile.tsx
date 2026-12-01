@@ -1,4 +1,5 @@
-import { useCallback, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useId, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
+import { flushSync } from "react-dom";
 import { useMutation, useQuery } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { assessListingTitle, titleDescription } from "../../../../convex/features/generateListing";
@@ -22,8 +23,11 @@ import {
 } from "../../TitleLengthMeter";
 import { useTitlePreview } from "../../useTitlePreview";
 import { SOURCES_WITH_CHECKLIST, SOURCE_KEYS } from "../../reconciliation-sources";
+import { ChoiceChip } from "../../../SetUp/ui";
 import { useAnswered } from "../answered";
 import { useInlinePart } from "../inline-stack";
+import { titleCutReasonOf, type TitleDropWhich, type TitleDrops } from "../../card-attention";
+import { TITLE_DROP_TEXT } from "../parts/copy";
 import TidyTile, { ApplyToAllButton, TidyNote, WRAP_LABEL_CLASS, type TidyTileLevel } from "../TidyTile";
 import type { TidyTileProps } from "../tile-types";
 
@@ -48,6 +52,13 @@ import type { TidyTileProps } from "../tile-types";
  *   over the item-specific cap, the one case the old Card titles step offered
  *   the trim. After a save, "Apply to the N cards with the same variation"
  *   offers the trim to the rest.
+ * - NEO-711: "Drop Team when necessary" and "Drop Number when necessary", the
+ *   checklist's two stored settings, as pressed toggles. Each shows when this
+ *   card's current title left its whole team (resp. its number) out
+ *   (`titleCutReasonOf(row).cut`), on or off, and never on a guest card.
+ *   Pressing one writes the checklist row (`titleDrops.setTitleDrop`); the
+ *   walk's attention reads it live, so the cards it releases leave the walk.
+ *   No title changes.
  *
  * Everything saves as it is answered (J1) and opens inline, never in a dialog.
  */
@@ -59,6 +70,20 @@ const OVER_TEXT = "Over the limit, so it opens ready to edit.";
 const FITS_NOW = "Fits now. Enter saves it.";
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
+/**
+ * The tile's alert line, and which control put it there. The Drop toggles clear
+ * only an error of their own, so pressing one never wipes a failed title save.
+ */
+type TileError = { text: string; from: "title" | "drop" };
+
+/** The status line's words after a Drop toggle saves: the Attributes panel's toast, word for word. */
+function dropSavedText(which: TitleDropWhich, on: boolean): string {
+  return `${on ? "Saved" : "Cleared"} ${TITLE_DROP_TEXT[which]}`;
+}
+const DROP_SAVED_LINES: ReadonlySet<string> = new Set(
+  (["team", "number"] as const).flatMap((which) => [dropSavedText(which, true), dropSavedText(which, false)]),
+);
 
 /**
  * One frame after a save closed the part the operator was in: if focus fell to
@@ -79,7 +104,7 @@ export default function TitleTile(props: TidyTileProps) {
   return <TitleTileBody key={props.row._id} {...props} />;
 }
 
-function TitleTileBody({ row, attention, leafId, leafCards, setName }: TidyTileProps) {
+function TitleTileBody({ row, attention, leafId, leafCards, setName, titleDrops }: TidyTileProps) {
   const updateCard = useMutation(api.selectorOptions.updateCard);
   const applySetNameToTitles = useMutation(api.tidyCards.applySetNameToTitles);
   const applyVariation = useMutation(api.tidyCards.applyVariation);
@@ -98,7 +123,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName }: TidyTileP
   const [draft, setDraft] = useState<string | null>(over ? stored : null);
   const [openedByOperator, setOpenedByOperator] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<TileError | null>(null);
   const [overByKeystroke, setOverByKeystroke] = useState(false);
   const [fitsNow, setFitsNow] = useState(false);
   // The operator has typed in the title box themselves: their words stay, and a
@@ -141,7 +166,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName }: TidyTileP
         answeredIfLost(answered);
         return true;
       } catch (e) {
-        setError(userFacingMessage(e, "Didn't save, try again."));
+        setError({ text: userFacingMessage(e, "Didn't save, try again."), from: "title" });
         return false;
       } finally {
         setBusy(false);
@@ -362,6 +387,13 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName }: TidyTileP
         titleFitsOnShortName(previewData) && <TidyNote>{SET_NAME_SHORTENED_TEXT}</TidyNote>}
       {/* One form, cut or not: a purple pill for each thing left out. */}
       {!state.over && <LeftOutPills items={leftOut} />}
+      <DropToggles
+        row={row}
+        leafId={leafId}
+        titleDrops={titleDrops}
+        setError={setError}
+        setSaved={setSetNameSaved}
+      />
       {mismatched && <TidyNote>Numbers didn't match: {mismatched}</TidyNote>}
 
       <div className="flex flex-wrap items-center gap-2">
@@ -434,7 +466,7 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName }: TidyTileP
         </NeonButton>
       </div>
       <p role="alert" className="text-xs text-neon-pink-text empty:hidden">
-        {error}
+        {error?.text}
       </p>
       <p role="status" className="text-xs text-neon-green-text empty:hidden">
         {setNameSaved}
@@ -566,5 +598,71 @@ function TitleTileBody({ row, attention, leafId, leafCards, setName }: TidyTileP
         </div>
       )}
     </TidyTile>
+  );
+}
+
+/**
+ * NEO-711: the checklist's two settings, in one wrapping row. A chip shows when
+ * this card's current title left that part out, whether the setting is on or
+ * off; pressed is the stored setting. A guest card (from another checklist) and
+ * a tile rendered alone (no settings handed in) show neither. A saved write
+ * says so on the tile's status line ("Saved Drop Team when necessary", the
+ * Attributes panel's toast); a failed one on its alert line. A press clears
+ * only what a Drop toggle put there, and a repeat failure empties the alert
+ * for a frame first, so it is announced again.
+ */
+function DropToggles({
+  row,
+  leafId,
+  titleDrops,
+  setError,
+  setSaved,
+}: {
+  row: TidyTileProps["row"];
+  leafId: TidyTileProps["leafId"];
+  titleDrops: TitleDrops | undefined;
+  setError: Dispatch<SetStateAction<TileError | null>>;
+  setSaved: Dispatch<SetStateAction<string | null>>;
+}) {
+  const setTitleDrop = useMutation(api.titleDrops.setTitleDrop);
+  const [saving, setSaving] = useState<TitleDropWhich | null>(null);
+  if (!titleDrops || row.selectorOptionId !== leafId) return null;
+  const cut = titleCutReasonOf(row)?.cut;
+  if (!cut) return null;
+  const shown = (["team", "number"] as const).filter((which) => cut[which]);
+  if (shown.length === 0) return null;
+  const toggle = async (which: TitleDropWhich) => {
+    const on = !titleDrops[which];
+    const clearOwnError = (current: TileError | null) => (current?.from === "drop" ? null : current);
+    setSaving(which);
+    setError(clearOwnError);
+    setSaved((current) => (current !== null && DROP_SAVED_LINES.has(current) ? null : current));
+    try {
+      await setTitleDrop({ id: leafId, which, on });
+      setSaved(dropSavedText(which, on));
+    } catch (e) {
+      // The line may already hold these very words (a title save's, or this
+      // toggle's from a moment ago): commit it empty, then fill it a frame
+      // later, so it changes and is announced again.
+      const text = userFacingMessage(e, "Didn't save, try again.");
+      flushSync(() => setError(null));
+      requestAnimationFrame(() => setError({ text, from: "drop" }));
+    } finally {
+      setSaving(null);
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {shown.map((which) => (
+        <ChoiceChip
+          key={which}
+          pressed={titleDrops[which]}
+          disabled={saving !== null}
+          onClick={() => void toggle(which)}
+        >
+          {TITLE_DROP_TEXT[which]}
+        </ChoiceChip>
+      ))}
+    </div>
   );
 }

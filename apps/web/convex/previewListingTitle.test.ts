@@ -565,14 +565,18 @@ describe("previewListingTitle (NEO-101)", () => {
     );
     expect(widePreview.inputs.playerNames).toHaveLength(MAX_CARD_PLAYERS);
     expect(widePreview.inputs.playerNames[0]).toBe("Player 00");
-    // Twenty players lose every first name ("Player") and the title still
-    // STOPs over the cap (NEO-535): each surname part stays, none is sliced.
-    expect(widePreview.fits).toBe(false);
-    expect(widePreview.title.length).toBeGreaterThan(80);
-    for (let i = 0; i < MAX_CARD_PLAYERS; i++) {
-      expect(widePreview.title).toContain(String(i).padStart(2, "0"));
-    }
-    expect(widePreview.title).not.toContain("Player");
+    // NEO-711 rewrote this case. Before it, twenty players lost every first
+    // name ("Player") and the title still STOPped over the cap (NEO-535).
+    // Now trim 4 (" & " -> " ") joins the surnames with spaces, so before
+    // step 22 the title fits (66), and the refill (most recent cut first)
+    // puts two first names back. The sport (step 9) and the number (step 16)
+    // stay out. (Steps 21 and 15 until NEO-711 put the generational suffixes
+    // at step 13, 2026-12-01.) Each surname part still stays whole, none is sliced.
+    expect(widePreview.fits).toBe(true);
+    expect(widePreview.title).toBe(
+      "Chrome Player 00 Player 01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19",
+    );
+    expect(widePreview.title.length).toBe(80);
   });
 
   test("resolves team names from teamOnCardIds, deduped and bounded", async () => {

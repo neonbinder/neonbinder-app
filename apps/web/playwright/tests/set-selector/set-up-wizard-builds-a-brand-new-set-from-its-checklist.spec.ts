@@ -4,12 +4,15 @@
 // every step: Checklist (the set's official checklist, pasted here), Fetch from marketplaces (a set
 // with no marketplace id has nothing to ask), Map Base (the checklist's BASE CARDS section
 // preselected as the Base), the two Reconcile steps and Group Parallels skipped (the set has no
-// Insert or Parallel type), Attributes (Total Cards offered from the checklist's count; an empty
-// "Set name in titles" fills its placeholder in as text on focus, and leaving it untouched saves
-// nothing), then "Build it", which opens the Build step at once. The Build step's ledger runs the
-// Base's build in this tab and reaches "Built 1 of 1 · Base: Built 2 cards"; Done returns to the Set Builder opened on the
-// set's own row (its drill path), where the two cards are on the Base and the row has no door any
-// more (a run whose every job is built has nothing to continue, and the set is no longer new).
+// Insert or Parallel type), Attributes (NEO-710: no Release Date, Total Cards or Card prefix column
+// any more, those live in the drawer only; the Base's "Print run" set to 25, the default for its new
+// cards, with no Print run cell on the whole set; an empty "Set name in titles" fills its
+// placeholder in as text on focus, and leaving it untouched saves nothing), then "Build it", which
+// opens the Build step at once. The Build step's ledger runs the Base's build in this tab and
+// reaches "Built 1 of 1 · Base: Built 2 cards"; Done returns to the Set Builder opened on the set's
+// own row (its drill path), where the two cards are on the Base, each born /25 (the checklist
+// brings no run, so the Base's default reached the built cards), and the row has no door any more
+// (a run whose every job is built has nothing to continue, and the set is no longer new).
 //
 // R2: each step is proved by its own heading as it opens (the shell focuses it, so Enter from there
 // is the keyboard path), each held Next by its accessible state before the press, the skipped steps
@@ -165,15 +168,24 @@ test(
     await expect(attributes).toBeVisible();
     await expect(attributes).toBeFocused();
 
-    // Total Cards is offered from the checklist's count: the Base's two cards, and the whole set reads the Base's.
-    await expect(page.getByRole("textbox", { name: "Total Cards for Base", exact: true })).toHaveAttribute(
-      "placeholder",
-      String(CARDS.length),
-    );
-    await expect(page.getByRole("textbox", { name: "Total Cards for the whole set", exact: true })).toHaveAttribute(
-      "placeholder",
-      String(CARDS.length),
-    );
+    // NEO-710 (Jason): Release Date, Total Cards and Card prefix are not useful in the grid's body; they
+    // live in the drawer only, and Print run (the default for new cards) takes their place. A cell is
+    // named "<column> for <row>" on both layouts (the desktop table and the phone's list), so the
+    // cells' names are the columns' proof. Print run hangs on the rows cards hang from: the Base has
+    // one, the whole set has none.
+    const printRun = page.getByRole("textbox", { name: "Print run for Base", exact: true });
+    await expect(printRun).toBeVisible();
+    await expect(page.getByLabel("Print run for the whole set", { exact: true })).toHaveCount(0);
+    for (const gone of ["Release Date", "Total Cards", "Card prefix"]) {
+      for (const row of ["Base", "the whole set"]) {
+        await expect(page.getByLabel(`${gone} for ${row}`, { exact: true }), `no ${gone} cell on ${row}`).toHaveCount(0);
+      }
+    }
+    // Typed and left (the step's heading takes focus), the cell saves. It then reads the STORED value
+    // again (the draft is dropped on commit), so 25 here is the server's read-back.
+    await printRun.fill("25");
+    await attributes.click();
+    await expect(printRun).toHaveValue("25");
     // An empty "Set name in titles" fills its suggestion in as editable text on focus; left untouched it
     // is a suggestion, not a save, so leaving the cell empties it again.
     const titlesName = page.getByRole("textbox", { name: "Set name in titles for the whole set", exact: true });
@@ -216,7 +228,16 @@ test(
     await expect(picker).toBeHidden();
     for (const card of CARDS) {
       await expect(editCardButton(page, card.number)).toBeVisible();
+      // NEO-710: the checklist brought no print run, so each built card took the Base's default. A
+      // row is one run of text ("#<n> <name> · No Team · /25"), matched up to the next row's "#".
+      await expect(page.getByText(new RegExp(`#${card.number}[^#]*/25`))).toBeVisible();
     }
+    // Read back from one card's drawer: the stored run is 25.
+    await editCardButton(page, CARDS[0].number).click();
+    const drawer = page.getByRole("dialog", { name: /^Card #/ });
+    await expect(drawer.getByRole("spinbutton", { name: "Print run", exact: true })).toHaveValue("25");
+    await drawer.getByRole("button", { name: "Done editing card" }).click();
+    await expect(drawer).toBeHidden();
 
     // Tidy: the cards name catalogue players, so they go (the set and its run stand).
     for (const card of CARDS) {

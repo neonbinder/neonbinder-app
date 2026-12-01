@@ -4,8 +4,11 @@ import {
   deriveCardAttention,
   type AttentionCardRow,
   type LiveAttention,
+  type LiveCareerGap,
   type TidyAttentionKind,
+  type TitleDrops,
 } from "../../convex/features/cardAttention";
+import { bornCardPrintRun } from "../../convex/features/deriveCardFeatures";
 
 /**
  * NEO-102 — the SPA's view of the derived "needs attention" rule.
@@ -62,6 +65,42 @@ export function needsTidyUp(row: AttentionCardRow, live?: LiveAttention): boolea
 }
 
 /**
+ * NEO-710 — the Print run a checklist's leaf row carries as its default
+ * (`features.defaultPrintRun`), or undefined. The one reading is
+ * `bornCardPrintRun`'s, so a malformed stored value reads as none here too.
+ */
+export function leafDefaultPrintRun(
+  features: Readonly<Record<string, string>> | undefined,
+): number | undefined {
+  return bornCardPrintRun(undefined, features);
+}
+
+/**
+ * NEO-710 — the live read for one card of a checklist: its career gaps, and
+ * the leaf's default Print run for a HOME card only. A guest (cross-listed in
+ * from another set) has a `selectorOptionId` that is not this leaf, so the row
+ * says nothing about it and it raises no `printRun` item.
+ *
+ * NEO-711 — the leaf's "Drop Team / Drop Number when necessary" settings
+ * (`titleDropsOf(leaf.metadata)`) go the same way: a home card only, so a
+ * guest's cut title is never released by the checklist it is visiting.
+ */
+export function liveAttentionFor(
+  card: { selectorOptionId?: string },
+  leafId: string,
+  careerGaps: readonly LiveCareerGap[] | undefined,
+  leafPrintRun: number | undefined,
+  leafTitleDrops?: TitleDrops,
+): LiveAttention {
+  const home = card.selectorOptionId === leafId;
+  return {
+    careerGaps,
+    rowPrintRun: home ? leafPrintRun : undefined,
+    titleDrops: home ? leafTitleDrops : undefined,
+  };
+}
+
+/**
  * NEO-645 — the badge's reason text for each kind `deriveCardAttention`
  * raises. Wording only; the derivation carries no message strings. A `Record`
  * over every kind, so a new kind must say what it is.
@@ -77,6 +116,7 @@ export const TIDY_ATTENTION_LABELS: Record<TidyAttentionKind, string> = {
   careerGap: "team is missing from the player's career",
   titleCut: "listing title was cut short",
   variationOverLimit: "variation text is over the 65-character limit",
+  printRun: "print run differs from the set's",
 };
 
 /** The reason text for one item. Falls back for a kind a newer deploy added. */
