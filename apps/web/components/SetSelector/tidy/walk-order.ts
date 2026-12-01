@@ -40,6 +40,7 @@ import { compareCardNumbers } from "@/lib/cards/card-number";
 import {
   deriveCardAttention,
   isAwaitingTeamLookup,
+  liveAttentionFor,
   type AttentionCardRow,
   type LiveCareerGap,
 } from "../card-attention";
@@ -53,6 +54,8 @@ const NO_GAPS: CareerGapsByCard = new Map();
 export type WalkRow = AttentionCardRow & {
   _id: string;
   cardNumber: string;
+  /** The checklist the card was printed in; on a guest it is the home set (NEO-710 reads it). */
+  selectorOptionId?: string;
 };
 
 /**
@@ -75,10 +78,20 @@ export function walkOrder<Row extends WalkRow>(
   rows: readonly Row[],
   careerGaps: CareerGapsByCard = NO_GAPS,
   leafRank: (row: Row) => number = () => 0,
+  /**
+   * NEO-710: the checklist's own leaf and its default Print run, so a home card
+   * whose run differs joins the walk (blue). Omitted: no card raises that item.
+   */
+  leaf?: { leafId: string; printRun: number | undefined },
 ): WalkEntry<Row>[] {
   const entries: WalkEntry<Row>[] = [];
   for (const row of rows) {
-    const attention = deriveCardAttention(row, { careerGaps: careerGaps.get(row._id) });
+    const attention = deriveCardAttention(
+      row,
+      leaf
+        ? liveAttentionFor(row, leaf.leafId, careerGaps.get(row._id), leaf.printRun)
+        : { careerGaps: careerGaps.get(row._id) },
+    );
     if (attention.level === "none") continue;
     entries.push({ row, attention, ready: lookupsFinished(row) });
   }

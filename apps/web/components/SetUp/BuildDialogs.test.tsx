@@ -77,6 +77,7 @@ vi.mock("@/components/SetSelector/useLeafCareerGaps", () => ({
 vi.mock("@/components/SetSelector/card-attention", () => ({
   deriveCardAttention: (card: { level?: "fix" | "check" | "none" }) => ({ level: card.level ?? "none" }),
   blocksParallelBuild: (card: { blocks?: boolean }) => card.blocks === true,
+  leafDefaultPrintRun: () => undefined,
 }));
 
 vi.mock("convex/react", async () => {

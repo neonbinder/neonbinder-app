@@ -214,6 +214,7 @@ vi.mock("./tiles/TeamTile", async () => {
   };
 });
 vi.mock("./tiles/AutographTile", () => ({ default: () => <div data-testid="tile-autograph" /> }));
+vi.mock("./tiles/PrintRunTile", () => ({ default: () => <div data-testid="tile-print-run" /> }));
 vi.mock("./tiles/MoreAboutTile", () => ({ default: () => <div data-testid="tile-more" /> }));
 vi.mock("./tiles/TitleTile", async () => {
   const { useInlinePart } = await import("./inline-stack");
@@ -303,6 +304,7 @@ function mount(
     setNoTeam?: boolean;
     careerGaps?: ReadonlyMap<string, readonly { playerId: string; teamId: string }[]>;
     careerGapsReady?: boolean;
+    rowPrintRun?: number;
     sportId?: string;
     skipSummary?: boolean;
     onFinished?: (cleared: number) => void;
@@ -322,6 +324,7 @@ function mount(
         onClose={onClose}
         {...(o.careerGaps ? { careerGaps: o.careerGaps } : {})}
         {...(o.careerGapsReady !== undefined ? { careerGapsReady: o.careerGapsReady } : {})}
+        {...(opts.rowPrintRun !== undefined ? { rowPrintRun: opts.rowPrintRun } : {})}
         {...(opts.setNoTeam !== undefined ? { setNoTeam: opts.setNoTeam } : {})}
         {...(opts.skipSummary ? { skipSummary: true } : {})}
         {...(opts.onFinished ? { onFinished: opts.onFinished } : {})}
@@ -487,9 +490,52 @@ describe("opening", () => {
       "tile-career",
       "tile-team",
       "tile-autograph",
+      "tile-print-run",
       "tile-title",
       "tile-more",
     ]);
+  });
+});
+
+describe("a card whose Print run differs from its row's (NEO-710)", () => {
+  /** A card that would otherwise need nobody: a team, a player, no flags. */
+  const tidyCard = (id: string, number: string, extra: Partial<CardChecklistRow> = {}) =>
+    ({
+      _id: id,
+      cardNumber: number,
+      cardName: "Mike Trout",
+      playerIds: ["p1"],
+      teamOnCardIds: ["t1"],
+      selectorOptionId: LEAF,
+      ...extra,
+    }) as unknown as CardChecklistRow;
+
+  it("joins the walk, blue, when its run is not the row's", async () => {
+    mount([tidyCard("a", "1", { printRun: 50 } as Partial<CardChecklistRow>)], { rowPrintRun: 99 });
+    expect(await screen.findByTestId("tile-print-run")).toBeTruthy();
+    expect(screen.getByRole("group", { name: "#1 · Mike Trout" })).toBeTruthy();
+  });
+
+  it("does not join when the runs agree, or when the row has no Print run", async () => {
+    mount([tidyCard("a", "1", { printRun: 99 } as Partial<CardChecklistRow>)], { rowPrintRun: 99 });
+    expect(await screen.findByText(/All tidy/)).toBeTruthy();
+    cleanup();
+    mount([tidyCard("a", "1", { printRun: 50 } as Partial<CardChecklistRow>)]);
+    expect(await screen.findByText(/All tidy/)).toBeTruthy();
+  });
+
+  it("leaves a cross-listed guest out: its home row is not this one", async () => {
+    mount(
+      [
+        tidyCard("a", "1", {
+          printRun: 50,
+          selectorOptionId: "elsewhere" as never,
+          isCrossListed: true,
+        } as Partial<CardChecklistRow>),
+      ],
+      { rowPrintRun: 99 },
+    );
+    expect(await screen.findByText(/All tidy/)).toBeTruthy();
   });
 });
 

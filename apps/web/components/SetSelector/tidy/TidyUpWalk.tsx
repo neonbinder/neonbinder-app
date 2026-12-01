@@ -23,6 +23,7 @@ import WizardChrome from "../WizardChrome";
 import {
   deriveCardAttention,
   isAwaitingTeamLookup,
+  liveAttentionFor,
   needsTidyUp,
   teamLookupStatusLine,
 } from "../card-attention";
@@ -34,6 +35,7 @@ import type { VariantKind } from "../../../app/collection/final/data/types";
 import TidyCardFace from "./TidyCardFace";
 import type { TidyTileProps } from "./tile-types";
 import AutographTile from "./tiles/AutographTile";
+import PrintRunTile from "./tiles/PrintRunTile";
 import CardNameTile from "./tiles/CardNameTile";
 import CareerTile from "./tiles/CareerTile";
 import MoreAboutTile from "./tiles/MoreAboutTile";
@@ -205,6 +207,12 @@ type WalkProps = {
   /** The gaps' first answer has arrived. The walk holds its first card until then. */
   careerGapsReady?: boolean;
   /**
+   * NEO-710: the checklist's default Print run (`features.defaultPrintRun`, read
+   * live from its leaf row), for the blue "print run" tile on its own cards.
+   * Omitted: no card raises that item.
+   */
+  rowPrintRun?: number;
+  /**
    * A durable control to give focus back to. The pill that opens the walk
    * leaves the page when the count reaches zero, so the opener cannot be
    * trusted to survive the sitting.
@@ -304,6 +312,7 @@ function WalkDialog({
   cards,
   careerGaps = NO_CAREER_GAPS,
   careerGapsReady = true,
+  rowPrintRun,
   restoreFocusRef,
   onClose,
   skipSummary = false,
@@ -344,7 +353,8 @@ function WalkDialog({
   const memory = useWalkMemory();
   // The set's facts: asked once, held in memory (never stored).
   useLeafFacts(memory, leafId);
-  const order = useMemo(() => walkOrder(cards, careerGaps), [cards, careerGaps]);
+  const leafRun = useMemo(() => ({ leafId: leafId as string, printRun: rowPrintRun }), [leafId, rowPrintRun]);
+  const order = useMemo(() => walkOrder(cards, careerGaps, undefined, leafRun), [cards, careerGaps, leafRun]);
   const rowsById = useMemo(() => new Map(cards.map((c) => [c._id as string, c])), [cards]);
   // NEO-694: where the lookups are keyed, known before any row of the card asks (set while
   // rendering, never an effect: a row's own effect runs before this component's).
@@ -355,8 +365,10 @@ function WalkDialog({
   const awaitingLookup = useMemo(() => cards.filter(isAwaitingTeamLookup).length, [cards]);
   // The end screen's lookup line must not say "nothing for you to do" while cards still need a person.
   const needYouCount = useMemo(
-    () => cards.filter((c) => needsTidyUp(c, { careerGaps: careerGaps.get(c._id) })).length,
-    [cards, careerGaps],
+    () =>
+      cards.filter((c) => needsTidyUp(c, liveAttentionFor(c, leafId, careerGaps.get(c._id), rowPrintRun)))
+        .length,
+    [cards, careerGaps, leafId, rowPrintRun],
   );
 
   // What the walk counts as done: `passed`, less the skipped cards being
@@ -371,7 +383,7 @@ function WalkDialog({
     location.kind === "card" ? rowsById.get(location.cardId) : undefined;
   const currentId = current?._id as string | undefined;
   const attention = current
-    ? deriveCardAttention(current, { careerGaps: careerGaps.get(current._id) })
+    ? deriveCardAttention(current, liveAttentionFor(current, leafId, careerGaps.get(current._id), rowPrintRun))
     : undefined;
 
   // NEO-694: the cards the pick landed on while the walk was still looking at them (the open
@@ -1201,6 +1213,7 @@ function WalkDialog({
                   </div>
                   <TeamTile {...tileProps} />
                   <AutographTile {...tileProps} />
+                  <PrintRunTile {...tileProps} />
                   <TitleTile {...tileProps} />
                   <MoreAboutTile {...tileProps} />
                 </div>
