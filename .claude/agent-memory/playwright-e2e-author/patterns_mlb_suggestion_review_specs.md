@@ -68,3 +68,12 @@ metadata:
   draft side's "no stint" is only provable by count against a pre-existing stint; plant the seed's
   `source` passthrough (drop draft) to prove the draft asserts bite. Don't plant a component a sibling
   builder is editing (the plant's byte-exact restore would fight their edit).
+- **NEO-678 follow-ups (candidate "· Manager", playing-rule consumer):** an identity question stops
+  holding once its target holds the MLB id (`holdsLive`), so a second Link to the same MLB person is
+  impossible: a manager Link always writes exactly one `{S,S}` stint (tenure 0) and can never outlast a
+  longer playing stint. The spine-label consumer proof is therefore the career CHIPS (managed club =
+  no chip), not the default colour; plant `playingStints` -> `[...(stints ?? [])]` turns the chip
+  `toHaveCount(0)` red. To see a candidate's "· Manager" line, seed one more question on the linked
+  manager with a NEW id + `reason: "holdsOtherId"` and Dismiss it; after a link that carried
+  `mlbBirthDate`, his radio is named `<name>, born YYYY (this player)` and its description starts
+  "Born <date>". The aria-hidden `dt` ("Manager"/"Draft"/"Season") is `group.getByText(x, {exact})`.

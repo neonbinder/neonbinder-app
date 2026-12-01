@@ -20,7 +20,8 @@
 //     {season} manager of the {club}. Who is this?"): Link on "this player"
 //     adds a one-season MANAGER stint, its own Career history row
 //     ("{club} · S–S · Manager", "Remove {club} S manager stint") beside a
-//     playing stint on the same club and year, never merged into it;
+//     playing stint on the same club and year, never merged into it; where
+//     he is a candidate afterwards, his career line marks it ("· Manager");
 //   - (NEO-678) a draft pick ("MLB lists {name} (born {date}) as a {season}
 //     draft pick. Who is this?"): Link adds no stint at all.
 // A settled player leaves the review list, and review mode is in the URL
@@ -551,6 +552,8 @@ test(
         { exact: true },
       ),
     ).toBeVisible();
+    // MLB's side (an aria-hidden details list, so by text alone): the club is the one he manages.
+    await expect(managed.getByText("Manager", { exact: true })).toBeVisible();
     const managedChoices = managed.getByRole("radiogroup", { name: `Who is ${managerMlb}` });
     const managerHimself = managedChoices.getByRole("radio", { name: `${manager} (this player)`, exact: true });
     await expect(managerHimself).not.toBeChecked();
@@ -574,6 +577,37 @@ test(
     await expect(playingRow).toBeVisible();
     await expect(removePlaying).toBeVisible();
     await expect(reviewRow(page, manager)).toHaveCount(0);
+    await expectAccessible(page, { label: "Player Management, a player-manager's two Career history rows" });
+
+    // His manager stint is labelled where he is a candidate too: one more question names him
+    // (he holds the manager's MLB id now, MLB asks about another), and his radio's career line
+    // carries the manager stint after the playing one. Dismissed here, so nothing is written (R7).
+    const reasked = `Morgan Mgr${T}`;
+    await seedMlbSuggestion(page, {
+      kind: "playerIdentity",
+      targetName: manager,
+      season,
+      mlbName: reasked,
+      mlbamId: syntheticMlbamId(`${T}Mga`),
+      reason: "holdsOtherId",
+    });
+    const again = page.getByRole("group", { name: `MLB suggestion: which player for ${reasked}` });
+    await expect(again.getByText(`MLB's ${season} roster has ${reasked}. Who is this?`, { exact: true })).toBeVisible();
+    // No club and no source: MLB's side reads the season.
+    await expect(again.getByText("Season", { exact: true })).toBeVisible();
+    await expect(
+      again
+        .getByRole("radiogroup", { name: `Who is ${reasked}` })
+        // The link wrote MLB's birth date, so the choice now carries his year and the date.
+        .getByRole("radio", { name: `${manager}, born 1995 (this player)`, exact: true }),
+    ).toHaveAccessibleDescription(
+      new RegExp(`^Born March 28, 1995\\s*${club} ${season}–${season}\\s*${club} ${season}–${season} · Manager$`),
+    );
+    await again.getByRole("button", { name: `Dismiss ${reasked}` }).click();
+    await expect(page.getByText(`Dismissed ${reasked}.`, { exact: true })).toBeFocused();
+    await expect(again).toHaveCount(0);
+    await expect(career.getByRole("listitem")).toHaveCount(2);
+    await expect(reviewRow(page, manager)).toHaveCount(0);
 
     // ── NEO-678: a draft pick, linked to this player, adds no stint ──
     await reviewRow(page, drafted).click();
@@ -587,6 +621,9 @@ test(
         exact: true,
       }),
     ).toBeVisible();
+    // MLB's side (aria-hidden, by text alone): a draft, no club.
+    await expect(picked.getByText("Draft", { exact: true })).toBeVisible();
+    await expectAccessible(page, { label: "Player Management, MLB draft-pick question" });
     const pickedChoices = picked.getByRole("radiogroup", { name: `Who is ${draftedMlb}` });
     const draftedHimself = pickedChoices.getByRole("radio", { name: `${drafted} (this player)`, exact: true });
     await expect(draftedHimself).not.toBeChecked();

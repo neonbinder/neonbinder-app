@@ -3,12 +3,23 @@
 // a 10-year stint at team A and a 2-year stint at team B, the two teams given
 // deliberately different colours. The asymmetry is the whole point: a designer
 // that defaulted to the wrong team (or none) fails on the hex.
+//
+// NEO-678: "whose colours" are the teams he PLAYED for. The player also managed
+// team C in 2026, written the only way a manager stint is written: MLB's manager
+// question, linked to him ("this player"). Counted, C would join the career
+// chips (and could be the default), so the chips are A and B alone and the
+// colours stay A's. A manager Link writes one season (C 2026–2026, a tenure of
+// 0), and a second Link to the same MLB person is not offered (the question
+// stops holding once he holds the id), so no manager stint reachable here can
+// outlast A's ten years: the chips are where counting it shows. The question
+// is settled (linked) here (R7).
 // The player is a REAL person whose Baseball lookup the enrichment recording
 // holds as a no-match (support/recorded-names.ts): the add makes no live
 // Wikidata call, so no Wikidata career lands beside the two stints typed here.
 // Fresh-only: re-seed before re-running.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { expectPlayersLoaded, expectTeamsLoaded, teamsCounter } from "../../support/players";
+import { createTeamInCareerEditor, expectPlayersLoaded, expectTeamsLoaded, teamsCounter } from "../../support/players";
+import { seedMlbSuggestion, syntheticMlbamId } from "../../support/mlb-suggestions";
 import { recordedNoMatchPlayer } from "../../support/recorded-names";
 
 test(
@@ -21,6 +32,8 @@ test(
     const player = recordedNoMatchPlayer(env, "player-team-colors-default-to-longest-tenure");
     const teamA = `SLA${token}`;
     const teamB = `SLB${token}`;
+    // NEO-678: the club he managed (Baseball, like him, so a manager Link writes on it).
+    const teamC = `SLC${token}`;
 
     await signIn("/admin/players");
     await expectPlayersLoaded(page, LAUNCH_GATE);
@@ -57,9 +70,37 @@ test(
     };
     await addTeamWithStint(teamA, "2000", "2010");
     await addTeamWithStint(teamB, "2012", "2014");
+    // The managed club exists, with no playing stint on it.
+    await createTeamInCareerEditor(page, { search: teamC });
 
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText(new RegExp(`Saved ${player}`))).toBeVisible({ timeout: 15_000 });
+
+    // NEO-678: his manager stint on C, through MLB's manager question. The open panel
+    // picks the question up live.
+    await seedMlbSuggestion(page, {
+      kind: "playerIdentity",
+      targetName: player,
+      season: 2026,
+      mlbName: player,
+      mlbamId: syntheticMlbamId(`${token}SLM`),
+      rosterTeamName: teamC,
+      source: "manager",
+    });
+    const question = page.getByRole("group", { name: `MLB suggestion: which player for ${player}` });
+    await expect(
+      question.getByText(`MLB lists ${player} as the 2026 manager of the ${teamC}. Who is this?`, { exact: true }),
+    ).toBeVisible();
+    const choices = question.getByRole("radiogroup", { name: `Who is ${player}` });
+    await choices.getByText(`${player} (this player)`, { exact: true }).click();
+    await expect(choices.getByRole("radio", { name: `${player} (this player)`, exact: true })).toBeChecked();
+    await question.getByRole("button", { name: `Link ${player}` }).click();
+    await expect(page.getByText(`Linked ${player}.`, { exact: true })).toBeFocused();
+    await expect(question).toHaveCount(0);
+    // Two playing stints and the manager stint.
+    const career = page.getByRole("list", { name: "Career history", exact: true });
+    await expect(career.getByRole("link", { name: `${teamC} · 2026–2026 · Manager`, exact: true })).toBeVisible();
+    await expect(career.getByRole("listitem")).toHaveCount(3);
 
     // A team born from a typeahead has no colour; the spine designer reads
     // teams.colors, so give each team its own primary.
@@ -75,6 +116,7 @@ test(
     };
     await colourTeam(teamA, "#132448");
     await colourTeam(teamB, "#002d72");
+    await colourTeam(teamC, "#7a1f6b");
 
     // The feature: pick the player and the colours default to the longest tenure.
     await page.goto("/print/spine-label");
@@ -87,18 +129,21 @@ test(
       page.getByText(new RegExp(`Defaults to the team ${player} spent longest with`)),
     ).toBeVisible({ timeout: 15_000 });
 
-    // Both career teams surface as chips; the team search is gone.
+    // Both career teams surface as chips; the team search is gone. The club he only
+    // managed is not a team he played for, so it is no chip (NEO-678).
     const chipA = page.getByRole("button", { name: new RegExp(teamA) });
     const chipB = page.getByRole("button", { name: new RegExp(teamB) });
     await expect(chipA).toBeVisible();
     await expect(chipB).toBeVisible();
+    await expect(page.getByRole("button", { name: new RegExp(teamC) })).toHaveCount(0);
     await expect(page.getByText("Find a team")).toBeHidden();
     await expectAccessible(page, { label: "Spine Labels, player's career teams" });
 
-    // Team A's colour is the default; team B's is not on screen.
+    // Team A's colour is the default; neither team B's nor the managed club's (NEO-678) is.
     const background = page.getByRole("textbox", { name: "Background" });
     await expect(background).toHaveValue("#132448");
     await expect(background).not.toHaveValue("#002d72");
+    await expect(background).not.toHaveValue("#7a1f6b");
 
     // Choosing team B's chip switches to its colour.
     await chipB.click();
