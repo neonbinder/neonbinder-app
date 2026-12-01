@@ -2,7 +2,7 @@
  * NEO-681 — the Attributes grid on real queries: the rows come from the set's
  * own tree, a cell saves through the Attributes panel's own mutations the
  * moment it changes, a row's name opens the real panel in a drawer, and an
- * insert with parallels carries the NEO-619 "Parallel titles skip" switch with
+ * insert with parallels carries the NEO-619 "Self Titled Parallels" switch with
  * its sample title.
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -257,31 +257,35 @@ describe("Attributes grid", () => {
     expect(state.mutations).toEqual([]);
   });
 
-  it("offers the Parallel titles switch on an insert with a parallel, and saves it", () => {
+  it("offers the Self Titled Parallels switch on an insert with a parallel, and saves it", () => {
     renderGrid();
-    const toggle = screen.getByRole("button", { name: "Parallel titles skip Rookies" });
+    const toggle = screen.getByRole("button", { name: "Self Titled Parallels for Rookies" });
+    // Visible text on two lines, whole words.
+    expect(toggle.textContent).toBe("Self TitledParallels");
+    expect(within(toggle).getByText("Self Titled")).toBeTruthy();
+    expect(within(toggle).getByText("Parallels")).toBeTruthy();
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
     // No switch on the Base, a base parallel or a parallel.
-    expect(screen.getAllByRole("button", { name: /^Parallel titles skip / })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: /^Self Titled Parallels for / })).toHaveLength(1);
     fireEvent.click(toggle);
     expect(state.mutations).toEqual([
       { name: getFunctionName(apiRef("setSelectorOptionParallelsNameThemselves")), args: { id: "i1", on: true } },
     ]);
   });
 
-  it("shows a sample title under the switch while it is on", () => {
+  it("shows the switch pressed while it is on, with no sample line under it", () => {
     state.tree = [
       { insert: { ...INSERT, metadata: { parallelsNameThemselves: true } }, parallels: [REFRACTOR] },
     ];
     renderGrid();
-    expect(screen.getByRole("button", { name: "Parallel titles skip Rookies" }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByText(/^Refractor cards read: /)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Self Titled Parallels for Rookies" }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByText(/cards read: /)).toBeNull();
   });
 
   it("leaves the switch off an insert with no parallels", () => {
     state.tree = [{ insert: INSERT, parallels: [] }];
     renderGrid();
-    expect(screen.queryByRole("button", { name: "Parallel titles skip Rookies" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Self Titled Parallels for Rookies" })).toBeNull();
   });
 
   it("opens the real panel for a row in a drawer, and says so to the footer", () => {
@@ -578,8 +582,8 @@ describe("Attributes grid on a phone", () => {
     expect(within(within(rookies).getByRole("group", { name: "Traits for Rookies" })).getAllByRole("button")).toHaveLength(5);
     // The set row carries no Print run, and a parallel no "Parallel titles" switch.
     expect(within(cards[0]).queryByRole("textbox", { name: /^Print run/ })).toBeNull();
-    expect(within(cards[4]).queryByRole("button", { name: /^Parallel titles skip/ })).toBeNull();
-    expect(within(rookies).getByRole("button", { name: "Parallel titles skip Rookies" })).toBeTruthy();
+    expect(within(cards[4]).queryByRole("button", { name: /^Self Titled Parallels for/ })).toBeNull();
+    expect(within(rookies).getByRole("button", { name: "Self Titled Parallels for Rookies" })).toBeTruthy();
   });
 
   it("saves from a card as it does from the table", () => {

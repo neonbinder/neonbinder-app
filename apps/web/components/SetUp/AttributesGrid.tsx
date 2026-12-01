@@ -5,9 +5,8 @@ import { api } from "@/convex/_generated/api";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 import { Input } from "@/components/primitives/Input";
 import SetAttributesPanel, {
-  parallelSampleTitleFor,
-  parallelTitlesSkipText,
   setNameInTitlesFor,
+  type parallelSampleTitleFor,
 } from "@/components/SetSelector/SetAttributesPanel";
 import { EXPECTED_FEATURES, type ExpectedFeature } from "@/convex/features/expectedFeatures";
 import { AUTOGRAPH_CHOICE_LABEL, AUTOGRAPH_FORMATS, type AutographFormat } from "@/components/SetSelector/autograph-format";
@@ -25,7 +24,7 @@ import { ChoiceChip, ChoiceRadioGroup, Drawer, plural } from "./ui";
  *
  * The columns are the panel's own rows: its feature list (`EXPECTED_FEATURES`,
  * filtered the way the panel filters it), "Set name in titles" and the
- * insert's "Parallel titles skip" switch (NEO-619). A few rarely-set features
+ * insert's "Self Titled Parallels" switch (NEO-619). A few rarely-set features
  * (era, material, language…) stay in the drawer so the grid fits. NEO-710
  * (Jason): Release Date, Total Cards and Card prefix are not useful in the main
  * body, so they live in the drawer (the panel) only, and Print run (the default
@@ -38,7 +37,7 @@ import { ChoiceChip, ChoiceRadioGroup, Drawer, plural } from "./ui";
  */
 
 type Row = Doc<"selectorOptions">;
-/** A row of a title chain, as the panel's sample-title helper reads it. */
+/** A row of a title chain, as the panel's title helpers read it. */
 type ChainRow = Parameters<typeof parallelSampleTitleFor>[1][number];
 
 type Column =
@@ -117,7 +116,7 @@ interface GridRow {
   option: Row;
   depth: 0 | 1;
   isSet?: boolean;
-  /** An insert under the Insert variant type: the row the "Parallel titles skip" switch belongs to. */
+  /** An insert under the Insert variant type: the row the "Self Titled Parallels" switch belongs to. */
   insertRole?: boolean;
   /** An insert's parallels, in their own order. */
   parallels: readonly Row[];
@@ -223,7 +222,7 @@ function TextCell({
 
 /**
  * Whether a column has anything to show for a row: the set row carries no print run (the default
- * for new cards: a card hangs from the Base, an insert or a parallel) or autograph format, and "Parallel titles skip" belongs to an insert with a parallel beneath
+ * for new cards: a card hangs from the Base, an insert or a parallel) or autograph format, and "Self Titled Parallels" belongs to an insert with a parallel beneath
  * it (the panel's own rule, `parallelsSwitchWanted`) or one already on.
  */
 function applies(row: GridRow, col: Column): boolean {
@@ -290,22 +289,15 @@ const Cell = memo(function Cell({
         );
       case "parallelTitles": {
         const on = o.metadata?.parallelsNameThemselves === true;
-        const first = row.parallels[0];
         return (
-          <div className="space-y-1">
-            <ChoiceChip
-              pressed={on}
-              label={`Parallel titles skip ${o.value}`}
-              onClick={() => run("Parallel titles", () => actions.setParallelTitles({ id: o._id, on: !on }))}
-            >
-              {parallelTitlesSkipText(o.value)}
-            </ChoiceChip>
-            {on && first && row.chain && (
-              <p className="text-xs text-ink-3 wrap-anywhere">
-                {`${first.value} cards read: ${parallelSampleTitleFor(o, row.chain, features, first)}`}
-              </p>
-            )}
-          </div>
+          <ChoiceChip
+            pressed={on}
+            label={`Self Titled Parallels for ${o.value}`}
+            onClick={() => run("Parallel titles", () => actions.setParallelTitles({ id: o._id, on: !on }))}
+          >
+            <span className="block whitespace-nowrap">Self Titled</span>
+            <span className="block whitespace-nowrap">Parallels</span>
+          </ChoiceChip>
         );
       }
       case "autographFormat":
