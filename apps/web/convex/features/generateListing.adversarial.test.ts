@@ -8,10 +8,12 @@
  *
  *   1  "#" off the card number
  *   2  periods, except a period between two digits
- *   3  " & " becomes ", "
+ *   3  the " & " between the card's people becomes ", " (never an " & "
+ *      inside a name: Jason, 2026-12-01)
  *   4  ...and that comma goes too
  *   5  "Jr"
- *   6  the listed plural words, singular, in the levels' own names only
+ *   6  the listed plural words, singular, and "Autographed" -> "Autograph",
+ *      in the levels' own names only
  *
  * Every test reads as the card's full title (`raw`, the 80-character cap
  * lifted) -> the title it lists with (`shortened`). Every card also checks
@@ -134,21 +136,26 @@ describe("NEO-711 adversarial: periods beside digits (trim 2)", () => {
 });
 
 describe("NEO-711 adversarial: \"&\" (trims 3 and 4)", () => {
-  it("a spaced \"A & G\" in the set is a standalone \" & \": it becomes \"A, G\"", () => {
-    // Literal spec: the trims act on the whole title, set words included
-    // (plan section 9, behaviour change 1, not narrowed).
+  it("a spaced \"A & G\" in the set is never touched: trims 3 and 4 pass over it to \"Jr\"", () => {
+    // Jason, 2026-12-01: "The & rule should only apply to players/teams when
+    // there are multiples put together it should not apply to the whole
+    // title". Read across the whole title, trim 4 would have fit here as
+    // "A G"; with one player there is no join, so trim 5 is the one that fits.
     const card: ListingCardInputs = {
       ...topps,
-      setName: "A & G Chrome Update Series Sapphire Edition Gold Velvet",
+      setName: "A & G Chrome Update Series Sapphire Edition Gold Wave",
       cardNumber: "15",
-      playerNames: ["J.T. Realmuto"],
+      playerNames: ["Ken Griffey Jr."],
     };
     const a = shortens(
       card,
-      "2024 Topps A & G Chrome Update Series Sapphire Edition Gold Velvet J.T. Realmuto #15",
-      "2024 Topps A, G Chrome Update Series Sapphire Edition Gold Velvet JT Realmuto 15",
+      "2024 Topps A & G Chrome Update Series Sapphire Edition Gold Wave Ken Griffey Jr. #15",
+      "2024 Topps A & G Chrome Update Series Sapphire Edition Gold Wave Ken Griffey 15",
     );
     trimmedOnly(card, a);
+    // The set's "A & G" is said as it stands, so it is never listed as left out.
+    expect(leftOutOfTitle(card, a.title)).not.toContain("A & G");
+    expect(leftOutOfTitle(card, a.title)).toEqual([]);
   });
 
   it("\"R&B\" is never touched while the players' \" & \" becomes \", \"", () => {

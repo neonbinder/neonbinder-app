@@ -37,8 +37,9 @@
  * 2. Before every cut, the first one included: at 80 or under, stop.
  *    Otherwise try the six small trims (NEO-711, `TITLE_TRIMS`) one at a
  *    time, each on top of the ones before it: the number's "#", periods,
- *    " & " -> ", ", that comma, "Jr", the plural words of the levels' own
- *    names. Stop at the first that brings the title to 80; when all six
+ *    the " & " between the card's people -> ", ", that comma, "Jr", the
+ *    plural words (and "Autographed") of the levels' own names. Stop at the
+ *    first that brings the title to 80; when all six
  *    together do not, put them all back. Nothing is tried after the last
  *    cut (step 25).
  * 3. Otherwise make the next cut.
@@ -970,11 +971,18 @@ type TitleState = {
  *   1  the card number's "#"
  *   2  periods, except one between two digits ("J.T." -> "JT", "St." -> "St",
  *      "1.5" stays)
- *   3  a standalone " & " -> ", " ("A&G" is never touched)
- *   4  that comma dropped (" & " -> " ")
+ *   3  the " & " the title puts between the card's people (its players and
+ *      cameos) -> ", ". Only that join (Jason, 2026-12-01: "The & rule
+ *      should only apply to players/teams when there are multiples put
+ *      together it should not apply to the whole title"): an " & " inside a
+ *      set, maker, insert, parallel, card or team name ("Allen & Ginter") is
+ *      never touched. Teams are never joined with " & " (each is its own
+ *      tail token), so no team join is trimmed.
+ *   4  that comma dropped (the join becomes " ")
  *   5  the word "Jr" (with its "." and a comma just before it)
- *   6  the plural words of `TRIM_PLURALS`, singular, in the levels' own names
- *      only (the insert and the parallel), never the set or the maker
+ *   6  the plural words of `PLURAL_TRIMS`, singular, and "Autographed" ->
+ *      "Autograph" (Jason, 2026-12-01), in the levels' own names only (the
+ *      insert and the parallel), never the set or the maker
  */
 const TITLE_TRIMS = 6;
 const TRIM_HASH = 1;
@@ -987,9 +995,13 @@ const TRIM_PLURALS = 6;
 /**
  * NEO-711 — trim 6's fixed list (Jason: "if an insert is called Heroes I
  * really wouldn't want that shortened"): each plural and how many letters its
- * singular drops. Whole words only, any case.
+ * singular drops. Whole words only, any case. "Autographed" -> "Autograph"
+ * rides the same list (Jason, 2026-12-01: "lets add Autographed -> Autograph
+ * to our trim list. I know that's different than the original drop the S rule
+ * but I think it applies the same logic").
  */
 const PLURAL_TRIMS: ReadonlyMap<string, number> = new Map([
+  ["autographed", 2],
   ["autographs", 1],
   ["signatures", 1],
   ["rookies", 1],
@@ -1017,7 +1029,7 @@ const PLURAL_WORD = new RegExp(
   "giu",
 );
 
-/** Trim 6: the listed plurals in `text`, singular, case kept. */
+/** Trim 6: the listed words in `text` ("Autographs", "Autographed"), shortened, case kept. */
 function singularPlurals(text: string): string {
   return text.replace(PLURAL_WORD, (word: string) =>
     word.slice(0, word.length - (PLURAL_TRIMS.get(word.toLowerCase()) ?? 0)),
@@ -1037,21 +1049,31 @@ function withoutJr(text: string): string {
     .trim();
 }
 
-/** Trims 2-5 over a whole rendered title (1 and 6 act on their own parts). */
+/**
+ * Trims 2 and 5 over a whole rendered title (1, 3, 4 and 6 act on their own
+ * parts: the number, the people's join, the levels' names).
+ */
 function trimmedText(text: string, trims: number): string {
   let out = text;
   if (trims >= TRIM_PERIODS) out = withoutPeriods(out);
-  if (trims >= TRIM_AMPERSAND_SPACE) out = out.replace(/ & /g, " ");
-  else if (trims >= TRIM_AMPERSAND_COMMA) out = out.replace(/ & /g, ", ");
   if (trims >= TRIM_JR) out = withoutJr(out);
   return out;
 }
 
+/** Trims 3 and 4: what joins the card's people (players, then cameos). */
+function peopleJoin(trims: number): string {
+  if (trims >= TRIM_AMPERSAND_SPACE) return " ";
+  if (trims >= TRIM_AMPERSAND_COMMA) return ", ";
+  return " & ";
+}
+
 /**
  * NEO-711 — `text` read through every trim, for comparing a fact with a title
- * that may have been trimmed (`leftOutOfTitle`): periods, " & ", a comma at a
- * word's end, "Jr" and the listed plurals all folded away. Applied to both
- * sides, so it only ever finds MORE of a fact said.
+ * that may have been trimmed (`leftOutOfTitle`): periods, a comma at a word's
+ * end (the people's join, "Trout, Betts"), "Jr" and the listed plurals all
+ * folded away. An " & " is not folded: the only one a trim touches is the
+ * people's join, which no fact holds. Applied to both sides, so it only ever
+ * finds MORE of a fact said.
  */
 function foldTrims(text: string): string {
   return singularPlurals(trimmedText(text, TITLE_TRIMS)).replace(/,(?=\s|$)/g, "");
@@ -1072,7 +1094,8 @@ function renderTitle(state: TitleState): string {
   // NEO-645 — a non-player card's own name stands where its player would, and
   // the cameos follow it as a run of their own: no "&" joins a name to a person.
   if (state.subject) out.push(state.subject);
-  if (players.length > 0) out.push(players.join(" & "));
+  // Trims 3-4 act on this join only, never on an " & " inside a name.
+  if (players.length > 0) out.push(players.join(peopleJoin(state.trims)));
   if (state.number && state.number.mode !== "out") {
     // Trim 1 — the number's "#".
     const hash = state.number.mode === "hash" && state.trims < TRIM_HASH;
@@ -1855,9 +1878,10 @@ export function leftOutOfTitle(
   const present = new Set(words);
   const bare = new Set(bareWordsOf(text));
   // NEO-711 — the title may have been trimmed ("J.T." -> "JT", "Trout,",
-  // "Griffey" for "Griffey Jr.", "Autograph" for "Autographs"). A fact is said
-  // when it is said as it stands OR when both sides, read through every trim
-  // (`foldTrims`), agree: a trim is never a loss.
+  // "Griffey" for "Griffey Jr.", "Autograph" for "Autographs" or
+  // "Autographed"). A fact is said when it is said as it stands OR when both
+  // sides, read through every trim (`foldTrims`), agree: a trim is never a
+  // loss.
   const folded = foldTrims(text);
   const foldedWords = wordsOf(folded);
   const foldedPresent = new Set(foldedWords);

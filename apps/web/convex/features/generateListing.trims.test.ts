@@ -3,10 +3,16 @@
  *
  *   1  "#" off the card number
  *   2  periods, except a period between two digits ("1.5" stays)
- *   3  " & " becomes ", "
- *   4  ...and that comma goes too (" & " becomes " ")
+ *   3  the " & " between the card's people (players and cameos) becomes ", "
+ *   4  ...and that comma goes too (that " & " becomes " ")
  *   5  "Jr"
- *   6  the listed plural words, singular, in the levels' own names only
+ *   6  the listed plural words, singular, and "Autographed" -> "Autograph",
+ *      in the levels' own names only
+ *
+ * Trims 3 and 4 act on that join only (Jason, 2026-12-01: "The & rule should
+ * only apply to players/teams when there are multiples put together it should
+ * not apply to the whole title"): an " & " inside a set, brand, insert,
+ * parallel, card or team name is never touched.
  *
  * They are tried cumulatively (1, then 1-2, then 1-3 ...) before step 1 and
  * again before every numbered step while the title is over 80; the first one
@@ -323,6 +329,190 @@ describe("NEO-711 what the trims leave alone", () => {
       "2024 Pucks Autographs Chrome Update Series Orange Jersey Swatch Paul Skenes A-1",
     );
     trimmedOnly(card, a);
+  });
+});
+
+describe("NEO-711 trims 3 and 4 touch only the join between the card's people", () => {
+  const people = { cardNumber: "99", playerNames: ["Aaron Judge", "Juan Soto"] } as const;
+
+  test("an \" & \" in the set name stays while the players' join becomes \", \" (trim 3)", () => {
+    const card: ListingCardInputs = {
+      ...topps,
+      ...people,
+      setName: "Allen & Ginter Chrome Gold Wave Refractors",
+      cardNumber: "199",
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Allen & Ginter Chrome Gold Wave Refractors Aaron Judge & Juan Soto #199",
+      "2024 Topps Allen & Ginter Chrome Gold Wave Refractors Aaron Judge, Juan Soto 199",
+    );
+    trimmedOnly(card, a);
+  });
+
+  test("an \" & \" in the brand stays while the players' join becomes \", \" (trim 3)", () => {
+    // "Rock & Roll" is a made-up brand, to prove the brand is never touched.
+    const card: ListingCardInputs = {
+      year: "2024",
+      manufacturer: "Rock & Roll",
+      setName: "Chrome Update Series Gold Refractor",
+      ...people,
+      cardNumber: "1999",
+    };
+    const a = shortens(
+      card,
+      "2024 Rock & Roll Chrome Update Series Gold Refractor Aaron Judge & Juan Soto #1999",
+      "2024 Rock & Roll Chrome Update Series Gold Refractor Aaron Judge, Juan Soto 1999",
+    );
+    trimmedOnly(card, a);
+  });
+
+  test("an \" & \" in an insert's name stays while the players' join becomes \" \" (trim 4)", () => {
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "Chrome Update Series Gold Wave",
+      titleLevels: [{ name: "Rock & Roll" }],
+      ...people,
+      cardNumber: "1999",
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Chrome Update Series Gold Wave Rock & Roll Aaron Judge & Juan Soto #1999",
+      "2024 Topps Chrome Update Series Gold Wave Rock & Roll Aaron Judge Juan Soto 1999",
+    );
+    trimmedOnly(card, a);
+  });
+
+  test("an \" & \" in an insert's and a parallel's name stays (trim 4)", () => {
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "Chrome Update Gold",
+      titleLevels: [{ name: "Rock & Roll" }, { name: "Black & White" }],
+      ...people,
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Chrome Update Gold Rock & Roll Black & White Aaron Judge & Juan Soto #99",
+      "2024 Topps Chrome Update Gold Rock & Roll Black & White Aaron Judge Juan Soto 99",
+    );
+    trimmedOnly(card, a);
+  });
+
+  test("an \" & \" in the card's own name stays while its cameos' join becomes \", \" (trim 3)", () => {
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "Chrome Update Series Gold",
+      subjectName: "Fenway & Wrigley",
+      cardNumber: "199",
+      cameoNames: ["Aaron Judge", "Juan Soto"],
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Chrome Update Series Gold Fenway & Wrigley Aaron Judge & Juan Soto #199",
+      "2024 Topps Chrome Update Series Gold Fenway & Wrigley Aaron Judge, Juan Soto 199",
+    );
+    trimmedOnly(card, a);
+  });
+
+  test("an \" & \" in a team's name stays while the players' join becomes \" \" (trim 4)", () => {
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "Chrome Update Red Ice",
+      ...people,
+      teamNames: ["Brighton & Hove Albion"],
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Chrome Update Red Ice Aaron Judge & Juan Soto #99 Brighton & Hove Albion",
+      "2024 Topps Chrome Update Red Ice Aaron Judge Juan Soto 99 Brighton & Hove Albion",
+    );
+    trimmedOnly(card, a);
+  });
+
+  test("one player, no join: trims 3 and 4 change nothing, so trim 5 is the one that fits", () => {
+    // Read across the whole title, trim 4 alone would have fit ("Allen Ginter").
+    const card: ListingCardInputs = {
+      ...topps,
+      setName: "Allen & Ginter Chrome Update Series Sapphire Gold Ice",
+      cardNumber: "24",
+      playerNames: ["Ken Griffey Jr."],
+    };
+    const a = shortens(
+      card,
+      "2024 Topps Allen & Ginter Chrome Update Series Sapphire Gold Ice Ken Griffey Jr. #24",
+      "2024 Topps Allen & Ginter Chrome Update Series Sapphire Gold Ice Ken Griffey 24",
+    );
+    trimmedOnly(card, a);
+  });
+});
+
+describe("NEO-711 trim 6: \"Autographed\" -> \"Autograph\" in the levels' own names", () => {
+  const card: ListingCardInputs = {
+    ...topps,
+    setName: "Chrome Update Series Gold Wave",
+    titleLevels: [{ name: "Autographed Memorabilia" }],
+    cardNumber: "AM-7",
+    playerNames: ["Paul Skenes"],
+  };
+
+  test("applied when the title is over 80 and trims 1-5 are not enough", () => {
+    const a = shortens(
+      card,
+      "2024 Topps Chrome Update Series Gold Wave Autographed Memorabilia Paul Skenes #AM-7",
+      "2024 Topps Chrome Update Series Gold Wave Autograph Memorabilia Paul Skenes AM-7",
+    );
+    trimmedOnly(card, a);
+  });
+
+  test("not applied when an earlier trim fits: only the \"#\" goes", () => {
+    const tight: ListingCardInputs = { ...card, setName: "Chrome Update Series Red Ice" };
+    const a = shortens(
+      tight,
+      "2024 Topps Chrome Update Series Red Ice Autographed Memorabilia Paul Skenes #AM-7",
+      "2024 Topps Chrome Update Series Red Ice Autographed Memorabilia Paul Skenes AM-7",
+    );
+    trimmedOnly(tight, a);
+  });
+
+  test("put back with the others when all six do not fit: step 14 takes the team", () => {
+    const over: ListingCardInputs = {
+      ...card,
+      setName: "Chrome Update Series Gold",
+      teamNames: ["Pirates"],
+    };
+    const a = shortens(
+      over,
+      "2024 Topps Chrome Update Series Gold Autographed Memorabilia Paul Skenes #AM-7 Pirates",
+      "2024 Topps Chrome Update Series Gold Autographed Memorabilia Paul Skenes #AM-7",
+    );
+    expect(a.dropped).toEqual(["Pirates"]);
+    expect(a.tidyUpSteps).toEqual([14]);
+  });
+
+  test("never in the set name: the set's \"Autographed\" stays while the level's plural goes singular", () => {
+    const inSet: ListingCardInputs = {
+      ...topps,
+      setName: "Autographed Chrome Update Series Orange",
+      titleLevels: [{ name: "Jersey Swatches" }],
+      cardNumber: "A-1",
+      playerNames: ["Paul Skenes"],
+    };
+    const a = shortens(
+      inSet,
+      "2024 Topps Autographed Chrome Update Series Orange Jersey Swatches Paul Skenes #A-1",
+      "2024 Topps Autographed Chrome Update Series Orange Jersey Swatch Paul Skenes A-1",
+    );
+    trimmedOnly(inSet, a);
+  });
+
+  test("leftOutOfTitle reads through it: \"Autograph\" says \"Autographed\"", () => {
+    expect(
+      leftOutOfTitle(card, "2024 Topps Chrome Update Series Gold Wave Autograph Memorabilia Paul Skenes AM-7"),
+    ).toEqual([]);
+    // A title with no autograph word at all still lists it.
+    expect(
+      leftOutOfTitle(card, "2024 Topps Chrome Update Series Gold Wave Memorabilia Paul Skenes AM-7"),
+    ).toEqual(["Autographed"]);
   });
 });
 
