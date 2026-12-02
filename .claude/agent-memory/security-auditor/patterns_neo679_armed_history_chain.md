@@ -32,5 +32,14 @@ Gaps worth grepping for:
   25 are ever used: grows across the whole run; fails closed at the 8192
   array cap (run ends). Cap where pushed.
 
+Fix shape that held (delta round): floor = min(firstSeason) over the walked
+sport list, checked in `start` beside the other range checks; failures capped
+by a single push helper used at every push site (grep `failures.push` to
+confirm none bypasses it). Residual: each carried line is truncated only when
+the record is written, not when pushed (bounded by count, not bytes).
+A second "shared" set passed beside an existing one (standing vs night) is an
+internal-arg widening only; check both reach plan AND apply, or plan and apply
+disagree on who is adopted.
+
 Related: [[patterns-neo677-nightly-external-sync]], [[patterns-mlb-sync-suggestion-review-table]],
 [[patterns-neo304-armed-subtree-wipe]].
