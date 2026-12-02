@@ -6,7 +6,16 @@ import { suggestionStillHolds } from "../mlbSyncSuggestion";
 import teamsFixture from "./__fixtures__/teams.json";
 import type { MlbApiTeam } from "./apiTypes";
 import type { ParentEra } from "./parents";
-import { MAJOR_LEAGUE_IDS, MLB_SYNC_SPORT_IDS, MLB_SPORTS } from "./sports";
+import {
+  MAJOR_LEAGUE_IDS,
+  MLB_HISTORY_LAST_SEASON,
+  MLB_HISTORY_SPORTS,
+  MLB_SYNC_SPORT_IDS,
+  MLB_SPORTS,
+  WBC_LEAGUE_IDS,
+  WBC_LEAGUE_NAME,
+  nbLeagueName,
+} from "./sports";
 import {
   detectTeam,
   mapApiTeams,
@@ -43,6 +52,35 @@ describe("sports (ported from build.mjs)", () => {
     expect([...MLB_SYNC_SPORT_IDS]).toEqual([1, 11, 12, 13, 14, 16, 17, 23]);
     for (const id of MLB_SYNC_SPORT_IDS) expect(MLB_SPORTS[id]).toBeDefined();
     expect(MAJOR_LEAGUE_IDS.has(103)).toBe(true);
+  });
+
+  test("NEO-679: the history sports skip MLB, each with its first season; the nightly list is untouched", () => {
+    expect(MLB_HISTORY_SPORTS).toEqual([
+      { sportId: 11, firstSeason: 1988 },
+      { sportId: 12, firstSeason: 1988 },
+      { sportId: 13, firstSeason: 1988 },
+      { sportId: 14, firstSeason: 1988 },
+      { sportId: 15, firstSeason: 1988 },
+      { sportId: 5442, firstSeason: 2019 },
+      { sportId: 16, firstSeason: 1988 },
+      { sportId: 17, firstSeason: 1994 },
+      { sportId: 23, firstSeason: 1994 },
+      { sportId: 51, firstSeason: 2006 },
+    ]);
+    expect(MLB_HISTORY_SPORTS.some((s) => s.sportId === 1)).toBe(false);
+    for (const s of MLB_HISTORY_SPORTS) expect(MLB_SPORTS[s.sportId]).toBeDefined();
+    expect(MLB_HISTORY_LAST_SEASON).toBe(2025);
+    expect([...MLB_SYNC_SPORT_IDS]).toEqual([1, 11, 12, 13, 14, 16, 17, 23]);
+  });
+
+  test("NEO-679: sportId 51 is an international level; the WBC and its qualifiers fold into one league name", () => {
+    expect(MLB_SPORTS[51]).toEqual({ level: "international" });
+    expect([...WBC_LEAGUE_IDS].sort()).toEqual([159, 160]);
+    expect(nbLeagueName({ id: 160, name: "World Baseball Classic" })).toBe(WBC_LEAGUE_NAME);
+    expect(nbLeagueName({ id: 159, name: "World Baseball Classic Qualifiers" })).toBe("World Baseball Classic");
+    expect(nbLeagueName({ id: 475, name: "International Exhibition" })).toBe("International Exhibition");
+    expect(nbLeagueName({ id: 103, name: "American League" })).toBe("Major League Baseball");
+    expect(nbLeagueName(undefined)).toBeUndefined();
   });
 });
 
@@ -118,6 +156,62 @@ describe("mapApiTeams over the fixture", () => {
     );
     expect(r.excluded.sort()).toEqual([900070, 900071, 900072]);
     expect(r.teams.some((t) => [900070, 900071, 900072].includes(t.mlbamId))).toBe(false);
+  });
+});
+
+describe("mapApiTeams: sportId 51 (NEO-679)", () => {
+  const intl = (id: number, name: string, leagueId?: number, leagueName?: string): MlbApiTeam => ({
+    id,
+    name,
+    teamName: name,
+    sportId: 51,
+    ...(leagueId !== undefined ? { leagueId, leagueName } : {}),
+  });
+
+  test("only WBC and qualifier teams are kept; exhibition, collegiate, other and league-less sides are excluded", () => {
+    const r = mapApiTeams(
+      [
+        intl(760, "Australia", 160, "World Baseball Classic"),
+        intl(776, "Brazil", 159, "World Baseball Classic Qualifiers"),
+        intl(798, "Cuba", 475, "International Exhibition"),
+        intl(2491, "Collegiate National Team", 508, "International Baseball (Collegiate)"),
+        intl(2494, "USA Baseball 18U National Team", 580, "International Competition"),
+        intl(2878, "Beijing Tigers", 551, "China Baseball Association"),
+        intl(3000, "League-less Side"),
+      ],
+      2012,
+    );
+    expect(r.teams.map((t) => t.mlbamId)).toEqual([760, 776]);
+    expect(r.excluded.sort((a, b) => a - b)).toEqual([798, 2491, 2494, 2878, 3000]);
+  });
+
+  test("both leagues carry NB's one WBC league name, and no league is created for either", () => {
+    const r = mapApiTeams(
+      [
+        intl(760, "Australia", 160, "World Baseball Classic"),
+        intl(776, "Brazil", 159, "World Baseball Classic Qualifiers"),
+      ],
+      2012,
+    );
+    expect(r.teams.map((t) => t.leagueName)).toEqual(["World Baseball Classic", "World Baseball Classic"]);
+    expect(r.teams.every((t) => t.sportId === 51)).toBe(true);
+    expect(r.leagues).toEqual([]);
+  });
+
+  test("a national side keeps one key (its API id) across WBC and qualifier seasons", () => {
+    const a = mapApiTeams([intl(776, "Brazil", 159, "World Baseball Classic Qualifiers")], 2012);
+    const b = mapApiTeams([intl(776, "Brazil", 160, "World Baseball Classic")], 2013);
+    expect(a.teams[0].mlbamId).toBe(b.teams[0].mlbamId);
+    expect(a.teams[0].name).toBe("Brazil");
+  });
+
+  test("other sports are filtered exactly as before", () => {
+    const r = mapApiTeams(
+      [{ id: 1, name: "Triple Club", teamName: "Club", sportId: 11, leagueId: 117, leagueName: "Pacific Coast League" }],
+      2012,
+    );
+    expect(r.teams).toHaveLength(1);
+    expect(r.leagues.map((l) => l.mlbamId)).toEqual([117]);
   });
 });
 

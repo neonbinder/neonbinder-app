@@ -35,6 +35,7 @@ export type StoredStint = {
 export type StintClass =
   | { kind: "present" }
   | { kind: "extend"; index: number; toYear: number }
+  | { kind: "extend-back"; index: number; fromYear: number }
   | {
       kind: "new";
       stint: { teamId: Id<"teams">; fromYear: number; toYear: number; role?: "manager" };
@@ -45,7 +46,9 @@ export type StintClass =
  * What a roster entry for `teamId` in `season` does to `career`. Order matters:
  * an existing stint is never undone, so `present` is asked first; then the
  * rehab skip, so a rehab visit neither extends nor adds a stint; then a stint
- * of the same team that ended the season before is extended; else a new one.
+ * of the same team that ended the season before is extended; then one that
+ * starts the season after is extended back (NEO-679: a history season read
+ * after the nightly wrote a later one); else a new one.
  *
  * `rehabOnly` is `isRehabOnly(...)` for this person and the team's MLB id.
  *
@@ -83,6 +86,10 @@ export function classifyStint(
       s.toYear === season - 1,
   );
   if (index >= 0) return { kind: "extend", index, toYear: season };
+  const back = career.findIndex(
+    (s) => s.teamId === teamId && s.role === role && s.fromYear === season + 1,
+  );
+  if (back >= 0) return { kind: "extend-back", index: back, fromYear: season };
   return {
     kind: "new",
     stint: { teamId, fromYear: season, toYear: season, ...(role !== undefined ? { role } : {}) },

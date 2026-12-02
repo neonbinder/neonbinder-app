@@ -35,6 +35,60 @@ describe("classifyStint (D1)", () => {
     expect(classifyStint(career, { teamId: T, season: S })).toEqual({ kind: "extend", index: 1, toYear: S });
   });
 
+  describe("extend-back (NEO-679)", () => {
+    const M = "manager" as const;
+
+    test("a stint of the same team starting S+1 extends back to S, in place", () => {
+      const career = [{ teamId: OTHER, fromYear: 2018, toYear: 2018 }, { teamId: T, fromYear: 2019, toYear: 2026 }];
+      expect(classifyStint(career, { teamId: T, season: 2018 })).toEqual({ kind: "extend-back", index: 1, fromYear: 2018 });
+    });
+
+    test("an open stint starting S+1 extends back too", () => {
+      expect(classifyStint([{ teamId: T, fromYear: 2020 }], { teamId: T, season: 2019 })).toEqual({
+        kind: "extend-back",
+        index: 0,
+        fromYear: 2019,
+      });
+    });
+
+    test("history seasons ascending walk into one stint with the nightly's 2026: 2019..2025 then 2026 = 2019-2026", () => {
+      let career: Array<{ teamId: Id<"teams">; fromYear: number; toYear: number }> = [
+        { teamId: T, fromYear: 2026, toYear: 2026 },
+      ];
+      // Descending read (history after the nightly): each earlier season extends back.
+      for (let season = 2025; season >= 2019; season--) {
+        const cls = classifyStint(career, { teamId: T, season });
+        if (cls.kind !== "extend-back") throw new Error(`season ${season}: ${cls.kind}`);
+        career = career.map((s, i) => (i === cls.index ? { ...s, fromYear: cls.fromYear } : s));
+      }
+      expect(career).toEqual([{ teamId: T, fromYear: 2019, toYear: 2026 }]);
+    });
+
+    test("a gap (S+2), another team, or a different role adds a new stint", () => {
+      expect(classifyStint([{ teamId: T, fromYear: 2021, toYear: 2026 }], { teamId: T, season: 2019 }).kind).toBe("new");
+      expect(classifyStint([{ teamId: OTHER, fromYear: 2020, toYear: 2026 }], { teamId: T, season: 2019 }).kind).toBe("new");
+      expect(classifyStint([{ teamId: T, fromYear: 2020, toYear: 2026, role: M }], { teamId: T, season: 2019 }).kind).toBe("new");
+      expect(classifyStint([{ teamId: T, fromYear: 2020, toYear: 2026 }], { teamId: T, season: 2019, role: M }).kind).toBe("new");
+    });
+
+    test("a manager candidate extends a manager stint back, never a playing one", () => {
+      const career = [{ teamId: T, fromYear: 2020, toYear: 2026 }, { teamId: T, fromYear: 2020, toYear: 2026, role: M }];
+      expect(classifyStint(career, { teamId: T, season: 2019, role: M })).toEqual({ kind: "extend-back", index: 1, fromYear: 2019 });
+      expect(classifyStint(career, { teamId: T, season: 2019 })).toEqual({ kind: "extend-back", index: 0, fromYear: 2019 });
+    });
+
+    test("order: present, then rehab skip, then forward extend, then extend-back", () => {
+      expect(classifyStint([{ teamId: T, fromYear: 2019, toYear: 2026 }], { teamId: T, season: 2019 }).kind).toBe("present");
+      expect(classifyStint([{ teamId: T, fromYear: 2020, toYear: 2026 }], { teamId: T, season: 2019, rehabOnly: true }).kind).toBe("skipped-rehab");
+      const both = [{ teamId: T, fromYear: 2016, toYear: 2018 }, { teamId: T, fromYear: 2020, toYear: 2026 }];
+      expect(classifyStint(both, { teamId: T, season: 2019 })).toEqual({ kind: "extend", index: 0, toYear: 2019 });
+    });
+
+    test("the nightly's forward extend is unchanged by it", () => {
+      expect(classifyStint([{ teamId: T, fromYear: 2020, toYear: 2025 }], { teamId: T, season: S })).toEqual({ kind: "extend", index: 0, toYear: S });
+    });
+  });
+
   test("a gap (ended S-2) or another team's S-1 stint adds a new stint", () => {
     expect(classifyStint([{ teamId: T, fromYear: 2020, toYear: 2024 }], { teamId: T, season: S }).kind).toBe("new");
     expect(classifyStint([{ teamId: OTHER, fromYear: 2025, toYear: 2025 }], { teamId: T, season: S }).kind).toBe("new");
