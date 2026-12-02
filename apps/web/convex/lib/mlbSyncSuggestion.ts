@@ -142,6 +142,68 @@ export const mlbSyncPassValidator = v.union(
 
 export type MlbSyncPass = Infer<typeof mlbSyncPassValidator>;
 
+/**
+ * NEO-679 — what `mlbSyncState.pass` may hold: the nightly's three passes and
+ * the one-time history run's own row. Kept apart from `mlbSyncPassValidator`
+ * so the nightly's `Record<MlbSyncPass, ...>` shapes stay three keys.
+ */
+export const mlbSyncStatePassValidator = v.union(
+  v.literal("teams"),
+  v.literal("rosters"),
+  v.literal("people"),
+  v.literal("history"),
+);
+
+export type MlbSyncStatePass = Infer<typeof mlbSyncStatePassValidator>;
+
+/** The most skipped team-seasons the history run record lists (the total is kept beside it). */
+export const MLB_HISTORY_SKIPPED_MAX = 300;
+/** The most failure messages the history run record keeps per season. */
+export const MLB_HISTORY_SEASON_FAILURES_MAX = 3;
+
+/**
+ * NEO-679 — the history run's record, on its own `mlbSyncState` row
+ * (`pass: "history"`) beside `lastRun`. `cursor` is the last season the run
+ * finished; a stopped run resumes at `cursor + 1`. `skipped` lists the
+ * team-seasons whose rosters were not read (a club whose NB row is missing,
+ * renamed, ambiguous or still extending), capped at `MLB_HISTORY_SKIPPED_MAX`;
+ * `skippedTotal` is the uncapped count.
+ */
+export const mlbSyncHistoryValidator = v.object({
+  runId: v.string(),
+  fromSeason: v.number(),
+  toSeason: v.number(),
+  sports: v.array(v.number()),
+  dryRun: v.boolean(),
+  loadStartedAt: v.number(),
+  cursor: v.optional(v.number()),
+  /** The run reached its last season (or stopped; `lastRun.outcome` says which). */
+  done: v.boolean(),
+  seasons: v.array(
+    v.object({
+      season: v.number(),
+      outcome: v.union(v.literal("ok"), v.literal("partial"), v.literal("failed")),
+      teamsRead: v.number(),
+      teamsSkipped: v.number(),
+      /** What the season's rosters pass counted (a dry run: planned; a real run: applied). */
+      counts: v.record(v.string(), v.number()),
+      failures: v.array(v.string()),
+    }),
+  ),
+  skipped: v.array(
+    v.object({
+      season: v.number(),
+      sportId: v.number(),
+      mlbamId: v.number(),
+      name: v.string(),
+      reason: v.string(),
+    }),
+  ),
+  skippedTotal: v.number(),
+});
+
+export type MlbSyncHistory = Infer<typeof mlbSyncHistoryValidator>;
+
 /** The most failure messages `lastRun.detail` keeps per pass. */
 export const MLB_SYNC_DETAIL_FAILURES_MAX = 25;
 

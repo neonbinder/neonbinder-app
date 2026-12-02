@@ -99,7 +99,7 @@ import {
 import { deploymentName } from "./observability";
 
 /** Fetches in flight at once (the contract: at most four). */
-const MAX_IN_FLIGHT = 4;
+export const MAX_IN_FLIGHT = 4;
 /**
  * Transaction windows read at once. One: a window is up to `MAX_RESPONSE_BYTES`
  * of text and its parse is several times that, and this action runs in the V8
@@ -107,7 +107,7 @@ const MAX_IN_FLIGHT = 4;
  */
 const TRANSACTION_WINDOWS_IN_FLIGHT = 1;
 /** Teams asked about per `detectTeams` query. */
-const DETECT_CHUNK = 50;
+export const DETECT_CHUNK = 50;
 /** Draft person ids checked against NB per `draftUnheldIds` query. */
 const DRAFT_LOOKUP_CHUNK = 100;
 /** A runaway guard on the sweep's paging loop. */
@@ -197,6 +197,12 @@ export type Carry = {
   asked?: number[];
   /** Apply phase only: the NB players the plan found targeted by two or more people. */
   nightShared?: Id<"players">[];
+  /**
+   * NEO-679, history run only: NB players that count as shared in every phase
+   * of every season (the people aiming at them are asked about, none adopted).
+   * The nightly never sets it.
+   */
+  standingShared?: Id<"players">[];
   /** Set by the plan phase once it has run (the apply phase reports beside it). */
   planCounts?: RunCounts;
   /**
@@ -208,7 +214,7 @@ export type Carry = {
   halted?: string;
 };
 
-const freshCarry = (
+export const freshCarry = (
   phase: Phase,
   planCounts?: RunCounts,
   nightShared?: Id<"players">[],
@@ -229,7 +235,7 @@ const freshCarry = (
  * the whole night, and how many people stand on them (the apply phase asks each
  * of those people about it, so the count is what the night would raise).
  */
-const sharedTargetsOf = (
+export const sharedTargetsOf = (
   targets: ReadonlyArray<readonly [string, number]> | undefined,
 ): { ids: Id<"players">[]; people: number } => {
   const byPlayer = new Map<string, Set<number>>();
@@ -298,7 +304,7 @@ const stepValidator = v.object({
 // ---------------------------------------------------------------------------
 
 /** `fn` over `items`, at most `limit` at a time; results in input order. */
-async function mapLimit<T, R>(
+export async function mapLimit<T, R>(
   items: readonly T[],
   limit: number,
   fn: (item: T, index: number) => Promise<R>,
@@ -317,14 +323,14 @@ async function mapLimit<T, R>(
   return out;
 }
 
-function chunk<T>(items: readonly T[], size: number): T[][] {
+export function chunk<T>(items: readonly T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size)
     out.push(items.slice(i, i + size));
   return out;
 }
 
-const messageOf = (e: unknown): string =>
+export const messageOf = (e: unknown): string =>
   e instanceof ConvexError
     ? typeof e.data === "string"
       ? e.data
@@ -365,6 +371,26 @@ async function callChunk(
 }
 
 const today = (): string => new Date().toISOString().slice(0, 10);
+
+/**
+ * The pass counter for one chunk-writing step: folds each chunk's counts into
+ * the carry. The apply phase keeps running totals: past what the plan counted,
+ * no further write chunk is scheduled (N1).
+ */
+export function makeTally(carry: Carry, override: boolean): Tally {
+  return (pass, counts) => {
+    carry.counts = addToPass(carry.counts, pass, counts);
+    if (carry.phase === "apply" && carry.planCounts && !carry.halted) {
+      const verdict = checkApplyOverrun(
+        safetyCountsOf(sumRun(carry.counts)),
+        safetyCountsOf(sumRun(carry.planCounts)),
+        DEFAULT_SAFETY_THRESHOLDS,
+        override,
+      );
+      if (!verdict.ok) carry.halted = verdict.reason;
+    }
+  };
+}
 
 /** The MLB sport's season, for stamping a suggestion; the calendar year when it was not read. */
 const stampSeason = (carry: Carry): number =>
@@ -626,6 +652,7 @@ function planCarryArgs(carry: Carry, plan: boolean) {
         plannedIds: carry.planned,
         plannedAdoptedIds: (carry.targets ?? []).map((t) => t[1]),
         plannedAskedIds: carry.asked ?? [],
+        ...(carry.standingShared ? { nightShared: carry.standingShared } : {}),
       }
     : carry.nightShared
       ? { nightShared: carry.nightShared }
@@ -1436,20 +1463,7 @@ export const step = internalAction({
       return null;
     }
 
-    const tally: Tally = (pass, counts) => {
-      carry.counts = addToPass(carry.counts, pass, counts);
-      // The apply phase keeps running totals: past what the plan counted, no
-      // further write chunk is scheduled (N1).
-      if (carry.phase === "apply" && carry.planCounts && !carry.halted) {
-        const verdict = checkApplyOverrun(
-          safetyCountsOf(sumRun(carry.counts)),
-          safetyCountsOf(sumRun(carry.planCounts)),
-          DEFAULT_SAFETY_THRESHOLDS,
-          run.override,
-        );
-        if (!verdict.ok) carry.halted = verdict.reason;
-      }
-    };
+    const tally = makeTally(carry, run.override);
     try {
       // A halted apply writes nothing more; the chain still walks on to report it.
       if (!carry.halted)

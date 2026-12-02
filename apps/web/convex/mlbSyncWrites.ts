@@ -58,10 +58,12 @@ import { isBirthDate } from "./lib/birthDate";
 import { minorLeagueClassesValidator } from "./lib/leagueClass";
 import {
   mlbSyncLastRunValidator,
+  mlbSyncHistoryValidator,
   mlbSyncPassValidator,
   overlappingPlayingStints,
   truncateSyncError,
   type MlbSyncPass,
+  type MlbSyncStatePass,
 } from "./lib/mlbSyncSuggestion";
 import {
   identityDrafts,
@@ -1396,7 +1398,7 @@ const LEASE_PASS: MlbSyncPass = "teams";
 
 async function passRow(
   ctx: MutationCtx,
-  pass: MlbSyncPass,
+  pass: MlbSyncStatePass,
 ): Promise<Doc<"mlbSyncState">> {
   const row = await ctx.db
     .query("mlbSyncState")
@@ -1557,5 +1559,62 @@ export const readState = internalQuery({
       });
     }
     return out;
+  },
+});
+
+/**
+ * NEO-679 — the history run's record. Written on the `history` row after every
+ * season and when the run ends; it never touches the nightly's rows, cursors or
+ * `lastRun`. `release` also frees the run lease (the nightly's `finishRun` is
+ * not used: it would stamp the nightly's own passes). Returns false, writing
+ * nothing, when this run no longer holds the lease.
+ */
+export const recordHistory = internalMutation({
+  args: {
+    runId: v.string(),
+    history: mlbSyncHistoryValidator,
+    lastRun: v.optional(mlbSyncLastRunValidator),
+    release: v.boolean(),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const anchor = await passRow(ctx, LEASE_PASS);
+    if (anchor.lease?.runId !== args.runId) return false;
+    const row = await passRow(ctx, "history");
+    await ctx.db.patch(row._id, {
+      history: args.history,
+      ...(args.lastRun ? { lastRun: args.lastRun } : {}),
+    });
+    if (args.release) await ctx.db.patch(anchor._id, { lease: undefined });
+    return true;
+  },
+});
+
+/** Ops: the history run's record, for the runbook. Internal only. */
+export const readHistory = internalQuery({
+  args: {},
+  returns: v.union(
+    v.null(),
+    v.object({
+      lastRun: v.optional(mlbSyncLastRunValidator),
+      history: v.optional(mlbSyncHistoryValidator),
+      leaseHeldUntil: v.optional(v.number()),
+    }),
+  ),
+  handler: async (ctx) => {
+    const row = await ctx.db
+      .query("mlbSyncState")
+      .withIndex("by_pass", (q) => q.eq("pass", "history"))
+      .first();
+    const anchor = await ctx.db
+      .query("mlbSyncState")
+      .withIndex("by_pass", (q) => q.eq("pass", LEASE_PASS))
+      .first();
+    if (!row) return null;
+    return {
+      ...(row.lastRun ? { lastRun: row.lastRun } : {}),
+      ...(row.history ? { history: row.history } : {}),
+      ...(anchor?.lease ? { leaseHeldUntil: anchor.lease.expiresAt } : {}),
+    };
   },
 });

@@ -230,6 +230,7 @@ import type * as marketplacePause from "../marketplacePause.js";
 import type * as marketplaceResolvability from "../marketplaceResolvability.js";
 import type * as marketplaceWaits from "../marketplaceWaits.js";
 import type * as mlbPlayerSplit from "../mlbPlayerSplit.js";
+import type * as mlbHistory from "../mlbHistory.js";
 import type * as mlbSync from "../mlbSync.js";
 import type * as mlbSyncSuggestions from "../mlbSyncSuggestions.js";
 import type * as mlbSyncWrites from "../mlbSyncWrites.js";
@@ -539,6 +540,7 @@ declare const fullApi: ApiFromModules<{
   marketplaceResolvability: typeof marketplaceResolvability;
   marketplaceWaits: typeof marketplaceWaits;
   mlbPlayerSplit: typeof mlbPlayerSplit;
+  mlbHistory: typeof mlbHistory;
   mlbSync: typeof mlbSync;
   mlbSyncSuggestions: typeof mlbSyncSuggestions;
   mlbSyncWrites: typeof mlbSyncWrites;
