@@ -420,7 +420,7 @@ const NEAR_EXISTING_LIMIT = 5;
  * The `confirm` literal is re-checked even though the validator already
  * enforces it. Belt and braces on a write path this wide costs one comparison.
  */
-function assertBulkLoadArmed(confirm: string): void {
+export function assertBulkLoadArmed(confirm: string): void {
   if (confirm !== "BULK_LOAD") {
     throw new ConvexError("Bulk load requires confirm: \"BULK_LOAD\".");
   }

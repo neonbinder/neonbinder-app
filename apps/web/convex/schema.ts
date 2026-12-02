@@ -5,7 +5,8 @@ import { fetchFailureKindValidator } from "./lib/marketplaceFetchFailure";
 import { minorLeagueClassesValidator } from "./lib/leagueClass";
 import {
   mlbSyncLastRunValidator,
-  mlbSyncPassValidator,
+  mlbSyncHistoryValidator,
+  mlbSyncStatePassValidator,
   mlbSyncSuggestionValidator,
 } from "./lib/mlbSyncSuggestion";
 import { parentClubsValidator } from "./lib/parentClubs";
@@ -3507,9 +3508,11 @@ export default defineSchema({
    * taken at start, released at finish, and an expired lease is takeable.
    */
   mlbSyncState: defineTable({
-    pass: mlbSyncPassValidator,
+    pass: mlbSyncStatePassValidator,
     lastSuccessStartedAt: v.optional(v.number()),
     lastRun: v.optional(mlbSyncLastRunValidator),
+    // NEO-679: the one-time history run's record (only the "history" row has it).
+    history: v.optional(mlbSyncHistoryValidator),
     lease: v.optional(
       v.object({ runId: v.string(), expiresAt: v.number() }),
     ),

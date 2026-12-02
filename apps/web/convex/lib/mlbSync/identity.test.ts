@@ -68,6 +68,19 @@ describe("planPlayerLinks (D8)", () => {
     expect(plan.send).toEqual([{ key: "900102", id: "y", how: "adopt" }]);
   });
 
+  test("an id-linked key is still blocked by the night's shared ids, not by the standing tie list (NEO-679)", () => {
+    const results = [
+      r({ key: "900101", status: "adopted", playerId: p("x"), matchedBy: "mlbamId" }),
+      r({ key: "900102", status: "would-adopt", playerId: p("y") }),
+    ];
+    const night = planPlayerLinks(results, new Set(["x"]));
+    expect(night.shared).toEqual([["x", ["900101"]]]);
+    expect(night.send).toEqual([{ key: "900102", id: "y", how: "adopt" }]);
+    const standing = planPlayerLinks(results, new Set(), new Set(["x", "y"]));
+    expect(standing.shared).toEqual([["y", ["900102"]]]);
+    expect(standing.send).toEqual([{ key: "900101", id: "x", how: "adopt" }]);
+  });
+
   test("targets list every newly linked player, not a person already linked by his MLB id (A2)", () => {
     const plan = planPlayerLinks([
       r({ key: "1", status: "would-adopt", playerId: p("a"), matchedBy: "name" }),

@@ -58,10 +58,12 @@ import { isBirthDate } from "./lib/birthDate";
 import { minorLeagueClassesValidator } from "./lib/leagueClass";
 import {
   mlbSyncLastRunValidator,
+  mlbSyncHistoryValidator,
   mlbSyncPassValidator,
   overlappingPlayingStints,
   truncateSyncError,
   type MlbSyncPass,
+  type MlbSyncStatePass,
 } from "./lib/mlbSyncSuggestion";
 import {
   identityDrafts,
@@ -73,7 +75,12 @@ import {
 import { planPerson } from "./lib/mlbSync/people";
 import { resolveParents, type ParentEra } from "./lib/mlbSync/parents";
 import { lastRunCounts, type SyncCounts } from "./lib/mlbSync/runCounts";
-import { classifyStint, planRelease } from "./lib/mlbSync/stints";
+import {
+  applyBackOrBridge,
+  classifyStint,
+  planRelease,
+  type StintClass,
+} from "./lib/mlbSync/stints";
 import {
   detectTeam,
   eraInLeague,
@@ -801,6 +808,12 @@ type CorePlan = {
   };
   holder: Doc<"players"> | null;
   extend?: { index: number; toYear: number };
+  /**
+   * NEO-679: the season joins a stint that starts the season after (`extend-back`)
+   * or two stints of one team and role that it joins into one (`bridge`).
+   * Applied by `applyBackOrBridge`, which re-checks the career.
+   */
+  join?: Extract<StintClass, { kind: "extend-back" | "bridge" }>;
   /** Plan only: counted as created by an earlier chunk, so not sent to the loader again. */
   planned?: boolean;
   /** A rehab appearance of a man NB holds no row for: not created (P23), never sent. */
@@ -841,6 +854,7 @@ async function identifyAndLoad(
     plannedAdoptedIds?: ReadonlyArray<number>;
     plannedAskedIds?: ReadonlyArray<number>;
     nightShared?: ReadonlyArray<Id<"players">>;
+    standingShared?: ReadonlyArray<Id<"players">>;
   },
 ): Promise<{
   plans: CorePlan[];
@@ -894,6 +908,7 @@ async function identifyAndLoad(
     const holder = holders.length === 1 ? holders[0] : null;
     let stints = stintOf();
     let extend: CorePlan["extend"];
+    let join: CorePlan["join"];
     const planned = holder === null && alreadyPlanned.has(row.personId);
     if (kind === "draft") {
       stints = [];
@@ -916,6 +931,9 @@ async function identifyAndLoad(
       } else if (cls.kind === "extend") {
         stints = [];
         extend = { index: cls.index, toYear: cls.toYear };
+      } else if (cls.kind === "extend-back" || cls.kind === "bridge") {
+        stints = [];
+        join = cls;
       }
     } else if (rehab) {
       stints = [];
@@ -929,6 +947,7 @@ async function identifyAndLoad(
       row,
       holder,
       ...(extend ? { extend } : {}),
+      ...(join ? { join } : {}),
       ...(planned ? { planned } : {}),
       ...(rehabNoHolder ? { rehabNoHolder } : {}),
       wire: {
@@ -965,6 +984,7 @@ async function identifyAndLoad(
     const link = planPlayerLinks(
       preview.results,
       new Set((input.nightShared ?? []).map(String)),
+      new Set((input.standingShared ?? []).map(String)),
     );
     planTargets.push(
       ...link.targets.map((t) => ({
@@ -1104,6 +1124,8 @@ export const applyRoster = internalMutation({
      * taken. None of them is adopted; each person is asked about.
      */
     nightShared: v.optional(v.array(v.id("players"))),
+    /** NEO-679, history run only: the run's standing tie list (see `planPlayerLinks`). */
+    standingShared: v.optional(v.array(v.id("players"))),
   },
   returns: chunkResultValidator,
   handler: async (ctx, args) =>
@@ -1128,11 +1150,35 @@ export const applyRoster = internalMutation({
         plannedAdoptedIds: args.plannedAdoptedIds,
         plannedAskedIds: args.plannedAskedIds,
         nightShared: args.nightShared,
+        standingShared: args.standingShared,
       });
       const { plans, consumed } = core;
 
       // 3. A season that continues a stint extends it, for the rows consumed.
       for (const p of plans.slice(0, consumed)) {
+        if (p.join && p.holder) {
+          // NEO-679: a season before a stint of this team joins it, or two
+          // stints either side of it become one.
+          const fresh = await ctx.db.get(p.holder._id);
+          if (!fresh || !(await playerBelongsToSport(ctx, fresh, sportId)) || teamId === null)
+            continue;
+          const joined = applyBackOrBridge(fresh.teamYears ?? [], p.join, {
+            teamId,
+            season,
+            ...(role ? { role } : {}),
+          });
+          if (!joined) continue;
+          bump(counts, "stintsExtended");
+          if (role === "manager")
+            await raiseManagerOverlap(ctx, counts, fresh, teamId, season);
+          if (write) {
+            await ctx.db.patch(fresh._id, {
+              teamYears: sortTeamYears(joined),
+              lastUpdated: Date.now(),
+            });
+          }
+          continue;
+        }
         if (!p.extend || !p.holder) continue;
         const fresh = await ctx.db.get(p.holder._id);
         if (!fresh || !(await playerBelongsToSport(ctx, fresh, sportId)))
@@ -1219,6 +1265,8 @@ export const applyDraft = internalMutation({
     plannedAdoptedIds: v.optional(v.array(v.number())),
     plannedAskedIds: v.optional(v.array(v.number())),
     nightShared: v.optional(v.array(v.id("players"))),
+    /** NEO-679, history run only: the run's standing tie list (see `planPlayerLinks`). */
+    standingShared: v.optional(v.array(v.id("players"))),
   },
   returns: chunkResultValidator,
   handler: async (ctx, args) =>
@@ -1238,6 +1286,7 @@ export const applyDraft = internalMutation({
         plannedAdoptedIds: args.plannedAdoptedIds,
         plannedAskedIds: args.plannedAskedIds,
         nightShared: args.nightShared,
+        standingShared: args.standingShared,
       });
       return {
         counts,
@@ -1357,7 +1406,7 @@ const LEASE_PASS: MlbSyncPass = "teams";
 
 async function passRow(
   ctx: MutationCtx,
-  pass: MlbSyncPass,
+  pass: MlbSyncStatePass,
 ): Promise<Doc<"mlbSyncState">> {
   const row = await ctx.db
     .query("mlbSyncState")
@@ -1518,5 +1567,62 @@ export const readState = internalQuery({
       });
     }
     return out;
+  },
+});
+
+/**
+ * NEO-679 — the history run's record. Written on the `history` row after every
+ * season and when the run ends; it never touches the nightly's rows, cursors or
+ * `lastRun`. `release` also frees the run lease (the nightly's `finishRun` is
+ * not used: it would stamp the nightly's own passes). Returns false, writing
+ * nothing, when this run no longer holds the lease.
+ */
+export const recordHistory = internalMutation({
+  args: {
+    runId: v.string(),
+    history: mlbSyncHistoryValidator,
+    lastRun: v.optional(mlbSyncLastRunValidator),
+    release: v.boolean(),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    const anchor = await passRow(ctx, LEASE_PASS);
+    if (anchor.lease?.runId !== args.runId) return false;
+    const row = await passRow(ctx, "history");
+    await ctx.db.patch(row._id, {
+      history: args.history,
+      ...(args.lastRun ? { lastRun: args.lastRun } : {}),
+    });
+    if (args.release) await ctx.db.patch(anchor._id, { lease: undefined });
+    return true;
+  },
+});
+
+/** Ops: the history run's record, for the runbook. Internal only. */
+export const readHistory = internalQuery({
+  args: {},
+  returns: v.union(
+    v.null(),
+    v.object({
+      lastRun: v.optional(mlbSyncLastRunValidator),
+      history: v.optional(mlbSyncHistoryValidator),
+      leaseHeldUntil: v.optional(v.number()),
+    }),
+  ),
+  handler: async (ctx) => {
+    const row = await ctx.db
+      .query("mlbSyncState")
+      .withIndex("by_pass", (q) => q.eq("pass", "history"))
+      .first();
+    const anchor = await ctx.db
+      .query("mlbSyncState")
+      .withIndex("by_pass", (q) => q.eq("pass", LEASE_PASS))
+      .first();
+    if (!row) return null;
+    return {
+      ...(row.lastRun ? { lastRun: row.lastRun } : {}),
+      ...(row.history ? { history: row.history } : {}),
+      ...(anchor?.lease ? { leaseHeldUntil: anchor.lease.expiresAt } : {}),
+    };
   },
 });

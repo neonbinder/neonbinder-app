@@ -99,7 +99,7 @@ import {
 import { deploymentName } from "./observability";
 
 /** Fetches in flight at once (the contract: at most four). */
-const MAX_IN_FLIGHT = 4;
+export const MAX_IN_FLIGHT = 4;
 /**
  * Transaction windows read at once. One: a window is up to `MAX_RESPONSE_BYTES`
  * of text and its parse is several times that, and this action runs in the V8
@@ -107,7 +107,7 @@ const MAX_IN_FLIGHT = 4;
  */
 const TRANSACTION_WINDOWS_IN_FLIGHT = 1;
 /** Teams asked about per `detectTeams` query. */
-const DETECT_CHUNK = 50;
+export const DETECT_CHUNK = 50;
 /** Draft person ids checked against NB per `draftUnheldIds` query. */
 const DRAFT_LOOKUP_CHUNK = 100;
 /** A runaway guard on the sweep's paging loop. */
@@ -197,6 +197,12 @@ export type Carry = {
   asked?: number[];
   /** Apply phase only: the NB players the plan found targeted by two or more people. */
   nightShared?: Id<"players">[];
+  /**
+   * NEO-679, history run only: NB players that count as shared in every phase
+   * of every season (the people aiming at them are asked about, none adopted).
+   * The nightly never sets it.
+   */
+  standingShared?: Id<"players">[];
   /** Set by the plan phase once it has run (the apply phase reports beside it). */
   planCounts?: RunCounts;
   /**
@@ -208,7 +214,7 @@ export type Carry = {
   halted?: string;
 };
 
-const freshCarry = (
+export const freshCarry = (
   phase: Phase,
   planCounts?: RunCounts,
   nightShared?: Id<"players">[],
@@ -229,7 +235,7 @@ const freshCarry = (
  * the whole night, and how many people stand on them (the apply phase asks each
  * of those people about it, so the count is what the night would raise).
  */
-const sharedTargetsOf = (
+export const sharedTargetsOf = (
   targets: ReadonlyArray<readonly [string, number]> | undefined,
 ): { ids: Id<"players">[]; people: number } => {
   const byPlayer = new Map<string, Set<number>>();
@@ -298,7 +304,7 @@ const stepValidator = v.object({
 // ---------------------------------------------------------------------------
 
 /** `fn` over `items`, at most `limit` at a time; results in input order. */
-async function mapLimit<T, R>(
+export async function mapLimit<T, R>(
   items: readonly T[],
   limit: number,
   fn: (item: T, index: number) => Promise<R>,
@@ -317,14 +323,14 @@ async function mapLimit<T, R>(
   return out;
 }
 
-function chunk<T>(items: readonly T[], size: number): T[][] {
+export function chunk<T>(items: readonly T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size)
     out.push(items.slice(i, i + size));
   return out;
 }
 
-const messageOf = (e: unknown): string =>
+export const messageOf = (e: unknown): string =>
   e instanceof ConvexError
     ? typeof e.data === "string"
       ? e.data
@@ -366,11 +372,31 @@ async function callChunk(
 
 const today = (): string => new Date().toISOString().slice(0, 10);
 
+/**
+ * The pass counter for one chunk-writing step: folds each chunk's counts into
+ * the carry. The apply phase keeps running totals: past what the plan counted,
+ * no further write chunk is scheduled (N1).
+ */
+export function makeTally(carry: Carry, override: boolean): Tally {
+  return (pass, counts) => {
+    carry.counts = addToPass(carry.counts, pass, counts);
+    if (carry.phase === "apply" && carry.planCounts && !carry.halted) {
+      const verdict = checkApplyOverrun(
+        safetyCountsOf(sumRun(carry.counts)),
+        safetyCountsOf(sumRun(carry.planCounts)),
+        DEFAULT_SAFETY_THRESHOLDS,
+        override,
+      );
+      if (!verdict.ok) carry.halted = verdict.reason;
+    }
+  };
+}
+
 /** The MLB sport's season, for stamping a suggestion; the calendar year when it was not read. */
 const stampSeason = (carry: Carry): number =>
   carry.seasons["1"]?.seasonId ?? new Date().getUTCFullYear();
 
-type Tally = (
+export type Tally = (
   pass: MlbSyncPass,
   counts: Partial<Record<string, number>>,
 ) => void;
@@ -626,10 +652,12 @@ function planCarryArgs(carry: Carry, plan: boolean) {
         plannedIds: carry.planned,
         plannedAdoptedIds: (carry.targets ?? []).map((t) => t[1]),
         plannedAskedIds: carry.asked ?? [],
+        ...(carry.standingShared ? { standingShared: carry.standingShared } : {}),
       }
-    : carry.nightShared
-      ? { nightShared: carry.nightShared }
-      : {};
+    : {
+        ...(carry.nightShared ? { nightShared: carry.nightShared } : {}),
+        ...(carry.standingShared ? { standingShared: carry.standingShared } : {}),
+      };
 }
 
 /**
@@ -700,6 +728,227 @@ async function writeChunks<R>(
   }
 }
 
+/** A club the roster pass reads: its MLB id, and the NB era row it writes to (null in a plan for a club the apply would create first). */
+export type RosterTeam = { mlbamId: number; teamId: Id<"teams"> | null };
+
+/**
+ * Everything one club's roster and manager reads need, so the nightly and the
+ * NEO-679 history run call the same per-club code (`playersOfTeam`,
+ * `managersOfTeam`). Differences between the two are inputs, never branches:
+ * the history run passes no releases, a season-end `readEnd`, and its own
+ * season, rehab pairs and load start.
+ */
+export type TeamPassEnv = {
+  ctx: ActionCtx;
+  carry: Carry;
+  tally: Tally;
+  plan: boolean;
+  seasonId: number;
+  loadStartedAt: number;
+  /** `person:team` pairs every transaction of the window sent to that team as rehab. */
+  rehabPairs: ReadonlySet<string>;
+  /** The window's releases; the history run sends none. */
+  releases: ReadonlyArray<Release>;
+  /** The earliest season start the per-person rehab read begins at (none: an RA person stays skipped). */
+  readStart: string | undefined;
+  /** Where that read ends; the nightly's is today. */
+  readEnd?: string;
+  /** Whether the rosters pass has a cursor (a later night: the window is not the season). */
+  hasCursor: boolean;
+  seenPairs: Set<string>;
+  /** Runs writes one at a time, so a plan sees every earlier chunk's creates. */
+  serial: <R>(fn: () => Promise<R>) => Promise<R>;
+};
+
+/** One gate per pass: the returned function runs its callbacks one after another. */
+export function serialRunner(): <R>(fn: () => Promise<R>) => Promise<R> {
+  let gate: Promise<unknown> = Promise.resolve();
+  return <R>(fn: () => Promise<R>): Promise<R> => {
+    const next = gate.then(fn, fn);
+    gate = next.catch(() => undefined);
+    return next;
+  };
+}
+
+/** A club's players (D3' rehab skip, careers, releases), written one club at a time. */
+export async function playersOfTeam(
+  env: TeamPassEnv,
+  team: RosterTeam,
+): Promise<void> {
+  const { ctx, carry, tally, plan, readStart } = env;
+  const res = await getRoster(team.mlbamId, env.seasonId);
+  tally("rosters", { fetched: 1 });
+  if (!res.ok) {
+    // Nothing is written for this team and no release is read off a
+    // roster we could not see.
+    tally("rosters", { failedFetches: 1 });
+    carry.failures.push({ pass: "rosters", message: res.error });
+    return;
+  }
+  const seen = new Set<number>();
+  const people = res.data.filter((p) => {
+    if (seen.has(p.personId)) return false;
+    seen.add(p.personId);
+    return true;
+  });
+  const usable = people.filter((p) => rosterNameIsUsable(p.fullName));
+  tally("rosters", { held: people.length - usable.length });
+
+  // D3': skip a NEW stint for a rehabber. Only rehab assignments to this
+  // team (the night's window; the first night's window is the whole
+  // season), or, for a person with no stint yet, only rehab assignments
+  // since the season began (read per person). Roster status RA is a reason
+  // to CHECK, not a verdict: a rehabber who also has a non-rehab
+  // transaction into this team this season (an option, a recall) is on
+  // this team too, so RA skips only when the season holds none.
+  const rehab = new Map<number, boolean>();
+  const isRa = new Map<number, boolean>();
+  for (const p of usable) {
+    rehab.set(p.personId, env.rehabPairs.has(pairKey(p.personId, team.mlbamId)));
+    isRa.set(p.personId, p.statusCode === "RA");
+  }
+  const unreadable = new Set<number>();
+  // Who is read: with a cursor, everyone the window does not already call a
+  // rehabber, and every RA (the window is not the season); on the first
+  // night the season-wide index settles a rehab-only pair, so only an RA
+  // it does not settle is read.
+  const toCheck = usable
+    .filter((p) =>
+      isRa.get(p.personId)
+        ? env.hasCursor || !rehab.get(p.personId)
+        : env.hasCursor && !rehab.get(p.personId),
+    )
+    .map((p) => p.personId);
+  if (toCheck.length > 0 && !readStart) {
+    // No season start is known, so the season cannot be read: an RA person
+    // stays skipped (fail closed) rather than getting a stint unchecked.
+    for (const personId of toCheck)
+      if (isRa.get(personId)) rehab.set(personId, true);
+  }
+  if (toCheck.length > 0 && readStart) {
+    // A new club (a plan before its creation) has no stints: all are new.
+    const need =
+      team.teamId === null
+        ? toCheck
+        : await ctx.runQuery(internal.mlbSyncWrites.rosterNewCandidates, {
+            teamId: team.teamId,
+            season: env.seasonId,
+            personIds: toCheck,
+          });
+    await mapLimit(need, MAX_IN_FLIGHT, async (personId) => {
+      const read = await getTransactions(readStart, env.readEnd ?? today(), {
+        playerId: personId,
+      });
+      tally("rosters", { fetched: 1 });
+      if (!read.ok) {
+        // Cannot tell whether this is a rehab visit: leave him for tomorrow.
+        unreadable.add(personId);
+        tally("rosters", { failedFetches: 1 });
+        carry.failures.push({ pass: "rosters", message: read.error });
+        return;
+      }
+      const index = rehabIndex(read.data);
+      if (isRa.get(personId))
+        rehab.set(personId, !index.hasNonRehabInto(personId, team.mlbamId));
+      else if (index.isRehabOnly(personId, team.mlbamId))
+        rehab.set(personId, true);
+    });
+  }
+
+  // NEO-701: the clubs MLB lists for each person, read only for the people
+  // whose NB candidates hold a stint in MLB's world (the gate); everyone
+  // else's rule needs just the roster he was read from.
+  const readable = usable.filter((p) => !unreadable.has(p.personId));
+  const careerRead = await readCareers(ctx, carry, tally, readable);
+  for (const personId of careerRead.unreadable) unreadable.add(personId);
+  const careers = careerRead.careers;
+
+  const rows = readable
+    .filter((p) => !unreadable.has(p.personId))
+    .map((p) => ({
+      personId: p.personId,
+      fullName: p.fullName,
+      ...(p.birthDate ? { birthDate: p.birthDate } : {}),
+      mlbTeamIds: [
+        ...new Set([...(careers.get(p.personId) ?? []), team.mlbamId]),
+      ],
+      rehab: rehab.get(p.personId) === true,
+    }));
+  const releases =
+    team.teamId === null
+      ? []
+      : env.releases
+          .filter((r) => r.teamMlbId === team.mlbamId)
+          .map((r) => ({
+            personId: r.personId,
+            onRoster: seen.has(r.personId),
+          }));
+
+  // Fetches run four at a time; the writes go one team at a time, so a plan
+  // sees every earlier chunk's creates (`carry.planned`) and counts a man
+  // who is on two rosters once.
+  await env.serial(() =>
+    writeChunks(carry, tally, plan, rows, releases.length > 0, env.seenPairs, (part, first) =>
+      ctx.runMutation(internal.mlbSyncWrites.applyRoster, {
+        plan,
+        season: env.seasonId,
+        teamId: team.teamId,
+        loadStartedAt: env.loadStartedAt,
+        rows: part,
+        releases: first ? releases : [],
+        ...planCarryArgs(carry, plan),
+      }),
+    ),
+  );
+}
+
+/**
+ * NEO-678 (L10): the team's managers, from its coach roster. Every other
+ * coach is skipped. A manager is a player row with a manager stint for the
+ * season: no rehab filter, no release. A failed coach read writes nothing for
+ * this team's managers (the player roster above is not touched).
+ */
+export async function managersOfTeam(
+  env: TeamPassEnv,
+  team: RosterTeam,
+): Promise<void> {
+  const { ctx, carry, tally, plan } = env;
+  const res = await getCoachRoster(team.mlbamId, env.seasonId);
+  tally("rosters", { fetched: 1 });
+  if (!res.ok) {
+    tally("rosters", { failedFetches: 1 });
+    carry.failures.push({ pass: "rosters", message: res.error });
+    return;
+  }
+  const managers = pickManagers(res.data);
+  const usable = managers.filter((m) => rosterNameIsUsable(m.fullName));
+  tally("rosters", { held: managers.length - usable.length });
+  const read = await readCareers(ctx, carry, tally, usable);
+  const rows = usable
+    .filter((m) => !read.unreadable.has(m.personId))
+    .map((m) => ({
+      personId: m.personId,
+      fullName: m.fullName,
+      ...(m.birthDate ? { birthDate: m.birthDate } : {}),
+      mlbTeamIds: [...new Set([...(read.careers.get(m.personId) ?? []), team.mlbamId])],
+      rehab: false,
+    }));
+  await env.serial(() =>
+    writeChunks(carry, tally, plan, rows, false, env.seenPairs, (part) =>
+      ctx.runMutation(internal.mlbSyncWrites.applyRoster, {
+        plan,
+        season: env.seasonId,
+        teamId: team.teamId,
+        loadStartedAt: env.loadStartedAt,
+        rows: part,
+        releases: [],
+        role: "manager" as const,
+        ...planCarryArgs(carry, plan),
+      }),
+    ),
+  );
+}
+
 async function rostersStep(
   ctx: ActionCtx,
   run: Run,
@@ -741,12 +990,7 @@ async function rostersStep(
       eligible.push({ mlbamId: d.mlbamId, teamId: null });
   }
 
-  let gate: Promise<unknown> = Promise.resolve();
-  const serial = <R>(fn: () => Promise<R>): Promise<R> => {
-    const next = gate.then(fn, fn);
-    gate = next.catch(() => undefined);
-    return next;
-  };
+  const serial = serialRunner();
 
   const txn = carry.txn;
   const rehabPairs = new Set(txn.rehabPairs);
@@ -758,184 +1002,31 @@ async function rostersStep(
     (carry.targets ?? []).map(([playerId, personId]) => `${playerId}:${personId}`),
   );
 
-  const playersOfTeam = async (team: { mlbamId: number; teamId: Id<"teams"> | null }) => {
-    const res = await getRoster(team.mlbamId, season.seasonId);
-    tally("rosters", { fetched: 1 });
-    if (!res.ok) {
-      // Nothing is written for this team and no release is read off a
-      // roster we could not see.
-      tally("rosters", { failedFetches: 1 });
-      carry.failures.push({ pass: "rosters", message: res.error });
-      return;
-    }
-    const seen = new Set<number>();
-    const people = res.data.filter((p) => {
-      if (seen.has(p.personId)) return false;
-      seen.add(p.personId);
-      return true;
-    });
-    const usable = people.filter((p) => rosterNameIsUsable(p.fullName));
-    tally("rosters", { held: people.length - usable.length });
-
-    // D3': skip a NEW stint for a rehabber. Only rehab assignments to this
-    // team (the night's window; the first night's window is the whole
-    // season), or, for a person with no stint yet, only rehab assignments
-    // since the season began (read per person). Roster status RA is a reason
-    // to CHECK, not a verdict: a rehabber who also has a non-rehab
-    // transaction into this team this season (an option, a recall) is on
-    // this team too, so RA skips only when the season holds none.
-    const rehab = new Map<number, boolean>();
-    const isRa = new Map<number, boolean>();
-    for (const p of usable) {
-      rehab.set(p.personId, rehabPairs.has(pairKey(p.personId, team.mlbamId)));
-      isRa.set(p.personId, p.statusCode === "RA");
-    }
-    const unreadable = new Set<number>();
-    // Who is read: with a cursor, everyone the window does not already call a
-    // rehabber, and every RA (the window is not the season); on the first
-    // night the season-wide index settles a rehab-only pair, so only an RA
-    // it does not settle is read.
-    const toCheck = usable
-      .filter((p) =>
-        isRa.get(p.personId)
-          ? hasCursor || !rehab.get(p.personId)
-          : hasCursor && !rehab.get(p.personId),
-      )
-      .map((p) => p.personId);
-    if (toCheck.length > 0 && !readStart) {
-      // No season start is known, so the season cannot be read: an RA person
-      // stays skipped (fail closed) rather than getting a stint unchecked.
-      for (const personId of toCheck)
-        if (isRa.get(personId)) rehab.set(personId, true);
-    }
-    if (toCheck.length > 0 && readStart) {
-      // A new club (a plan before its creation) has no stints: all are new.
-      const need =
-        team.teamId === null
-          ? toCheck
-          : await ctx.runQuery(internal.mlbSyncWrites.rosterNewCandidates, {
-              teamId: team.teamId,
-              season: season.seasonId,
-              personIds: toCheck,
-            });
-      await mapLimit(need, MAX_IN_FLIGHT, async (personId) => {
-        const read = await getTransactions(readStart, today(), {
-          playerId: personId,
-        });
-        tally("rosters", { fetched: 1 });
-        if (!read.ok) {
-          // Cannot tell whether this is a rehab visit: leave him for tomorrow.
-          unreadable.add(personId);
-          tally("rosters", { failedFetches: 1 });
-          carry.failures.push({ pass: "rosters", message: read.error });
-          return;
-        }
-        const index = rehabIndex(read.data);
-        if (isRa.get(personId))
-          rehab.set(personId, !index.hasNonRehabInto(personId, team.mlbamId));
-        else if (index.isRehabOnly(personId, team.mlbamId))
-          rehab.set(personId, true);
-      });
-    }
-
-    // NEO-701: the clubs MLB lists for each person, read only for the people
-    // whose NB candidates hold a stint in MLB's world (the gate); everyone
-    // else's rule needs just the roster he was read from.
-    const readable = usable.filter((p) => !unreadable.has(p.personId));
-    const careerRead = await readCareers(ctx, carry, tally, readable);
-    for (const personId of careerRead.unreadable) unreadable.add(personId);
-    const careers = careerRead.careers;
-
-    const rows = readable
-      .filter((p) => !unreadable.has(p.personId))
-      .map((p) => ({
-        personId: p.personId,
-        fullName: p.fullName,
-        ...(p.birthDate ? { birthDate: p.birthDate } : {}),
-        mlbTeamIds: [
-          ...new Set([...(careers.get(p.personId) ?? []), team.mlbamId]),
-        ],
-        rehab: rehab.get(p.personId) === true,
-      }));
-    const releases =
-      team.teamId === null
-        ? []
-        : txn.releases
-            .filter((r) => r.teamMlbId === team.mlbamId)
-            .map((r) => ({
-              personId: r.personId,
-              onRoster: seen.has(r.personId),
-            }));
-
-    // Fetches run four at a time; the writes go one team at a time, so a plan
-    // sees every earlier chunk's creates (`carry.planned`) and counts a man
-    // who is on two rosters once.
-    await serial(() =>
-      writeChunks(carry, tally, plan, rows, releases.length > 0, seenPairs, (part, first) =>
-        ctx.runMutation(internal.mlbSyncWrites.applyRoster, {
-          plan,
-          season: season.seasonId,
-          teamId: team.teamId,
-          loadStartedAt: run.startedAt - LOAD_STARTED_SKEW_MS,
-          rows: part,
-          releases: first ? releases : [],
-          ...planCarryArgs(carry, plan),
-        }),
-      ),
-    );
-  };
-
-  // NEO-678 (L10): the team's managers, from its coach roster. Every other
-  // coach is skipped. A manager is a player row with a manager stint for the
-  // season: no rehab filter, no release. A failed coach read writes nothing for
-  // this team's managers (the player roster above is not touched).
-  const managersOfTeam = async (team: { mlbamId: number; teamId: Id<"teams"> | null }) => {
-    const res = await getCoachRoster(team.mlbamId, season.seasonId);
-    tally("rosters", { fetched: 1 });
-    if (!res.ok) {
-      tally("rosters", { failedFetches: 1 });
-      carry.failures.push({ pass: "rosters", message: res.error });
-      return;
-    }
-    const managers = pickManagers(res.data);
-    const usable = managers.filter((m) => rosterNameIsUsable(m.fullName));
-    tally("rosters", { held: managers.length - usable.length });
-    const read = await readCareers(ctx, carry, tally, usable);
-    const rows = usable
-      .filter((m) => !read.unreadable.has(m.personId))
-      .map((m) => ({
-        personId: m.personId,
-        fullName: m.fullName,
-        ...(m.birthDate ? { birthDate: m.birthDate } : {}),
-        mlbTeamIds: [...new Set([...(read.careers.get(m.personId) ?? []), team.mlbamId])],
-        rehab: false,
-      }));
-    await serial(() =>
-      writeChunks(carry, tally, plan, rows, false, seenPairs, (part) =>
-        ctx.runMutation(internal.mlbSyncWrites.applyRoster, {
-          plan,
-          season: season.seasonId,
-          teamId: team.teamId,
-          loadStartedAt: run.startedAt - LOAD_STARTED_SKEW_MS,
-          rows: part,
-          releases: [],
-          role: "manager" as const,
-          ...planCarryArgs(carry, plan),
-        }),
-      ),
-    );
+  const env: TeamPassEnv = {
+    ctx,
+    carry,
+    tally,
+    plan,
+    seasonId: season.seasonId,
+    loadStartedAt: run.startedAt - LOAD_STARTED_SKEW_MS,
+    rehabPairs,
+    releases: txn.releases,
+    readStart,
+    hasCursor,
+    seenPairs,
+    serial,
   };
 
   await mapLimit(eligible, MAX_IN_FLIGHT, async (team) => {
     if (carry.halted) return;
     try {
-      await playersOfTeam(team);
+      await playersOfTeam(env, team);
     } catch (e) {
       carry.failures.push({ pass: "rosters", message: messageOf(e) });
     }
     if (carry.halted) return;
     try {
-      await managersOfTeam(team);
+      await managersOfTeam(env, team);
     } catch (e) {
       carry.failures.push({ pass: "rosters", message: messageOf(e) });
     }
@@ -1369,20 +1460,7 @@ export const step = internalAction({
       return null;
     }
 
-    const tally: Tally = (pass, counts) => {
-      carry.counts = addToPass(carry.counts, pass, counts);
-      // The apply phase keeps running totals: past what the plan counted, no
-      // further write chunk is scheduled (N1).
-      if (carry.phase === "apply" && carry.planCounts && !carry.halted) {
-        const verdict = checkApplyOverrun(
-          safetyCountsOf(sumRun(carry.counts)),
-          safetyCountsOf(sumRun(carry.planCounts)),
-          DEFAULT_SAFETY_THRESHOLDS,
-          run.override,
-        );
-        if (!verdict.ok) carry.halted = verdict.reason;
-      }
-    };
+    const tally = makeTally(carry, run.override);
     try {
       // A halted apply writes nothing more; the chain still walks on to report it.
       if (!carry.halted)

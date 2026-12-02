@@ -35,6 +35,14 @@ export type StoredStint = {
 export type StintClass =
   | { kind: "present" }
   | { kind: "extend"; index: number; toYear: number }
+  | { kind: "extend-back"; index: number; fromYear: number }
+  /**
+   * NEO-679: a stint ends S-1 AND another of the same team and role starts S+1.
+   * The two become one, `index` (the earlier) taking the later's `toYear`
+   * (`toYear` absent when the later is open), and the later one (`laterIndex`)
+   * going: what the nightly would have built had the history loaded first.
+   */
+  | { kind: "bridge"; index: number; laterIndex: number; toYear?: number }
   | {
       kind: "new";
       stint: { teamId: Id<"teams">; fromYear: number; toYear: number; role?: "manager" };
@@ -45,7 +53,10 @@ export type StintClass =
  * What a roster entry for `teamId` in `season` does to `career`. Order matters:
  * an existing stint is never undone, so `present` is asked first; then the
  * rehab skip, so a rehab visit neither extends nor adds a stint; then a stint
- * of the same team that ended the season before is extended; else a new one.
+ * of the same team that ended the season before is extended, unless another of
+ * that team starts the season after, when the two merge into one (NEO-679
+ * bridge); then one that starts the season after is extended back (NEO-679: a
+ * history season read after the nightly wrote a later one); else a new one.
  *
  * `rehabOnly` is `isRehabOnly(...)` for this person and the team's MLB id.
  *
@@ -82,11 +93,67 @@ export function classifyStint(
       s.fromYear !== undefined &&
       s.toYear === season - 1,
   );
+  const back = career.findIndex(
+    (s) => s.teamId === teamId && s.role === role && s.fromYear === season + 1,
+  );
+  if (index >= 0 && back >= 0 && back !== index) {
+    const later = career[back];
+    return {
+      kind: "bridge",
+      index,
+      laterIndex: back,
+      ...(later.toYear !== undefined ? { toYear: later.toYear } : {}),
+    };
+  }
   if (index >= 0) return { kind: "extend", index, toYear: season };
+  if (back >= 0) return { kind: "extend-back", index: back, fromYear: season };
   return {
     kind: "new",
     stint: { teamId, fromYear: season, toYear: season, ...(role !== undefined ? { role } : {}) },
   };
+}
+
+/**
+ * The career after an `extend-back` or a `bridge` (NEO-679), never a mutation of
+ * `career`. `null` when the class is neither, or no longer holds against
+ * `career` (a stale index): the caller then writes nothing. A bridge drops the
+ * later stint's entry; its years are inside the earlier one, so nothing is lost.
+ */
+export function applyBackOrBridge(
+  career: ReadonlyArray<StoredStint>,
+  cls: StintClass,
+  where: { teamId: Id<"teams">; season: number; role?: "manager" },
+): StoredStint[] | null {
+  const { teamId, season, role } = where;
+  if (cls.kind === "extend-back") {
+    const at = career[cls.index];
+    if (!at || at.teamId !== teamId || at.role !== role || at.fromYear !== season + 1) return null;
+    const next = career.map((s) => ({ ...s }));
+    next[cls.index] = { ...at, fromYear: cls.fromYear };
+    return next;
+  }
+  if (cls.kind === "bridge") {
+    const at = career[cls.index];
+    const later = career[cls.laterIndex];
+    if (
+      !at ||
+      !later ||
+      at.teamId !== teamId ||
+      at.role !== role ||
+      at.toYear !== season - 1 ||
+      later.teamId !== teamId ||
+      later.role !== role ||
+      later.fromYear !== season + 1
+    )
+      return null;
+    const merged: StoredStint = { ...at };
+    if (later.toYear !== undefined) merged.toYear = later.toYear;
+    else delete merged.toYear;
+    const next = career.map((s) => ({ ...s }));
+    next[cls.index] = merged;
+    return next.filter((_, i) => i !== cls.laterIndex);
+  }
+  return null;
 }
 
 /** A rehab assignment: `ASG` whose description says "rehab assignment". */

@@ -37,7 +37,7 @@ import {
 import { assertBirthDate, isBirthDate } from "./lib/birthDate";
 import { isMlbamId } from "./lib/mlbamId";
 import { planBirthDate } from "./lib/mlbSync/people";
-import { classifyStint } from "./lib/mlbSync/stints";
+import { applyBackOrBridge, classifyStint } from "./lib/mlbSync/stints";
 import { isLinkSeasonStint, planUndoLink } from "./lib/mlbSync/undoLink";
 import { baseballSportId, findBaseballSportId } from "./lib/mlbSync/sportRow";
 import { MIN_BIRTH_YEAR } from "../lib/players/career-years";
@@ -1308,6 +1308,14 @@ async function approvePlayerIdentity(
       if (cls.kind === "extend") {
         career[cls.index] = { ...career[cls.index], toYear: cls.toYear };
         patch.teamYears = sortTeamYears(career);
+      } else if (cls.kind === "extend-back" || cls.kind === "bridge") {
+        const joined = applyBackOrBridge(career, cls, {
+          teamId: row.rosterTeamId,
+          season: row.season,
+          ...(row.source === "manager" ? { role: "manager" as const } : {}),
+        });
+        // `joined` is never null here: the class was read from this same `career` and `where` a few lines up, so the guards in `applyBackOrBridge` hold; the check only narrows the type.
+        if (joined) patch.teamYears = sortTeamYears(joined);
       } else if (cls.kind === "new" && career.length < MAX_PLAYER_TEAM_YEARS) {
         career.push(cls.stint);
         patch.teamYears = sortTeamYears(career);

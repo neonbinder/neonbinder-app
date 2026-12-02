@@ -41,7 +41,9 @@ import {
   MLB_LEAGUE_IDS,
   MLB_SPORTS,
   NEGRO_LEAGUE_RE,
+  WBC_LEAGUE_IDS,
   nbLeagueName,
+  type MlbSportInfo,
 } from "./sports";
 
 // ---------------------------------------------------------------------------
@@ -143,7 +145,7 @@ export type MlbTeamInput = {
 export type MlbLeagueInput = {
   mlbamId: number;
   name: string;
-  level: "major" | "minor" | "independent";
+  level: Exclude<MlbSportInfo["level"], "international">;
   yearsActive: { from: number };
   minorLeagueClasses?: Array<{ class: MinorLeagueClass; fromYear: number }>;
 };
@@ -166,12 +168,17 @@ const sportRank = (sportId: number): number => {
   return i < 0 ? SPORT_ORDER.length : i;
 };
 
-/** The pass's usable-team filter: Negro Leagues out (licence), unknown sports out. */
+/** The pass's usable-team filter: Negro Leagues out (licence), unknown sports out, sportId 51 only in the WBC leagues. */
 function isUsableTeam(t: MlbApiTeam): boolean {
   if (t.sportId === undefined || !MLB_SPORTS[t.sportId]) return false;
   const notMajor =
     t.sportId === 1 && t.leagueId !== undefined && !MAJOR_LEAGUE_IDS.has(t.leagueId);
   if (notMajor) return false;
+  // NEO-679: sportId 51 lists exhibition, collegiate and league-less sides too;
+  // only the WBC and its qualifiers are read.
+  if (t.sportId === 51 && !(t.leagueId !== undefined && WBC_LEAGUE_IDS.has(t.leagueId))) {
+    return false;
+  }
   if (NEGRO_LEAGUE_RE.test(t.leagueName ?? "") || NEGRO_LEAGUE_RE.test(t.name)) return false;
   return true;
 }
@@ -229,14 +236,20 @@ export function mapApiTeams(teams: readonly MlbApiTeam[], season: number): MapTe
     });
   }
 
-  // Leagues: one per API league id, none for AL/NL (NB's MLB row), its level
+  // Leagues: one per API league id, none for AL/NL (NB's MLB row) or the WBC (NB's WBC row), its level
   // from the first sport (in the pass's order) it appears under, and, for a
   // minor league, EVERY class it was seen in this season (build.mjs
   // `mergeClasses`: one range per class; a league in two classes in one season
   // is the pass's `league-in-two-classes-same-season`, both ranges emitted).
   const byLeague = new Map<number, { name: string; sportIds: Set<number> }>();
   for (const t of usable) {
-    if (!t.leagueId || MLB_LEAGUE_IDS.has(t.leagueId) || t.sportId === undefined) continue;
+    if (
+      !t.leagueId ||
+      MLB_LEAGUE_IDS.has(t.leagueId) ||
+      WBC_LEAGUE_IDS.has(t.leagueId) ||
+      t.sportId === undefined
+    )
+      continue;
     const seen = byLeague.get(t.leagueId) ?? { name: "", sportIds: new Set<number>() };
     const first = [...seen.sportIds].sort((a, b) => sportRank(a) - sportRank(b))[0];
     if (first === undefined || sportRank(t.sportId) < sportRank(first)) {
@@ -259,7 +272,9 @@ export function mapApiTeams(teams: readonly MlbApiTeam[], season: number): MapTe
     leagues.push({
       mlbamId,
       name: l.name.trim(),
-      level: sport.level,
+      // sportId 51 ("international") leagues are never listed here: the WBC ones
+      // fold into NB's own league and `isUsableTeam` drops the rest.
+      level: sport.level as MlbLeagueInput["level"],
       yearsActive: { from: season },
       ...(classes.length > 0
         ? { minorLeagueClasses: classes.map((cls) => ({ class: cls, fromYear: season })) }
@@ -371,7 +386,9 @@ function eraIsNamed(era: NbTeamEra, input: MlbTeamInput): boolean {
 export function eraInLeague(era: NbTeamEra, input: MlbTeamInput): boolean {
   if (!era.league) return false;
   if (era.league.mlbamId !== undefined && input.leagueMlbamId !== undefined) {
-    return era.league.mlbamId === input.leagueMlbamId;
+    // NEO-679: the WBC qualifiers (159) fold into the WBC (160), the one NB league row.
+    const fold = (id: number): number => (WBC_LEAGUE_IDS.has(id) ? 160 : id);
+    return fold(era.league.mlbamId) === fold(input.leagueMlbamId);
   }
   return input.leagueName !== undefined && normName(era.league.name) === normName(input.leagueName);
 }
