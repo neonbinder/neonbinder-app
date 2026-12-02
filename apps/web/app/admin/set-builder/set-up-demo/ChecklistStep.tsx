@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import PublishedChecklistPanel from "@/components/SetSelector/PublishedChecklistPanel";
+import NeonButton from "@/components/modules/NeonButton";
 import { StepFooter } from "./footer-host";
 import { IDS } from "./demo-store";
 import { SET_NAME, YEAR } from "./fixture";
@@ -30,7 +31,13 @@ export default function ChecklistStep({ go }: StepProps) {
         onNext={go.next}
         held={!stored}
         reason="Add your checklist to go on."
-      />
+      >
+        {stored === null && (
+          <NeonButton variant="secondary" outline onClick={go.next} className="max-sm:min-h-11">
+            Skip
+          </NeonButton>
+        )}
+      </StepFooter>
     </div>
   );
 }
