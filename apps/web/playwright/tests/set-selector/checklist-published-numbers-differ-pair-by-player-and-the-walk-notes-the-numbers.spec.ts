@@ -674,10 +674,10 @@ test(
         await expect(reconcileParallels.getByRole("textbox", { name: "Search SportLots items" })).toHaveCount(0);
         await expect(reconcileParallels.getByText("Nothing pending on SportLots")).toHaveCount(0);
       }
-      // The subtitle's "N pending" jumps to the pending work: the Pending heading side by side, and on
-      // a phone, where the columns stack, the first column holding anything. BSC's other parallels
-      // are pending here, and BSC is the first column, so its label is where the jump lands.
-      await reconcileParallels.getByRole("button", { name: /^[1-9][0-9]* pending, go to Pending$/ }).click();
+      // The Pending heading (and, on a phone where the columns stack, the first column holding
+      // anything) is brought into view. BSC's other parallels are pending here, and BSC is the
+      // first column, so its label is the first thing under the heading.
+      await reconcileParallels.getByRole("heading", { name: /^Pending \([1-9][0-9]*\)$/ }).scrollIntoViewIfNeeded();
       await expect(reconcileParallels.getByRole("heading", { name: /^Pending \([1-9][0-9]*\)$/ })).toBeInViewport();
       await expect(reconcileParallels.getByText(/^BSC \([1-9][0-9]*\)$/)).toBeInViewport();
       await expectAccessible(page, { within: reconcileParallels, label: "Reconcile Parallels with the Base's checklist runs" });

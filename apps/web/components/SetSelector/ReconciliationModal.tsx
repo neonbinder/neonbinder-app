@@ -2460,9 +2460,17 @@ function ReconciliationDialog({
   // nor a tab stop.
   const mdUp = useMediaQuery("(min-width: 48rem)");
   const scrollingPanes = presentation === "embedded" && mdUp;
+  // NEO-716: from md up (embedded) the Ready header folds its body away. Local state only.
+  const [readyOpen, setReadyOpen] = useState(true);
+  const readyBodyId = useId();
+  const readyCollapsible = scrollingPanes;
+  const readyCollapsed = readyCollapsible && !readyOpen;
 
   if (!isOpen) return null;
 
+  const readyHeadingText = `Ready (${filteredReady.length}${
+    filteredReady.length !== state.ready.length ? ` of ${state.ready.length}` : ""
+  })`;
   const levelLabel =
     levelLabelProp ??
     (level === "insert"
@@ -3022,24 +3030,28 @@ function ReconciliationDialog({
           >
             Reconcile {levelLabel}
           </h2>
-          <p className="text-sm text-ink-3 mt-1">
-            {saveCount} ready
-            {pendingCount > 0 && (
-              <>
-                {", "}
-                {/* A jump down to Pending, below Ready. Solid underline: the
-                    dotted one is an editable name's. */}
-                <button
-                  type="button"
-                  onClick={jumpToPending}
-                  aria-label={`${pendingCount} pending, go to Pending`}
-                  className="hit-area-24 rounded-sm text-ink-2 underline underline-offset-2 hover:text-ink focus-outline"
-                >
-                  {pendingCount} pending
-                </button>
-              </>
-            )}
-          </p>
+          {/* NEO-716: inline in the wizard the Ready (N) and Pending (N) headings below already
+              show these counts, so the line is the popup's alone. */}
+          {!embedded && (
+            <p className="text-sm text-ink-3 mt-1">
+              {saveCount} ready
+              {pendingCount > 0 && (
+                <>
+                  {", "}
+                  {/* A jump down to Pending, below Ready. Solid underline: the
+                      dotted one is an editable name's. */}
+                  <button
+                    type="button"
+                    onClick={jumpToPending}
+                    aria-label={`${pendingCount} pending, go to Pending`}
+                    className="hit-area-24 rounded-sm text-ink-2 underline underline-offset-2 hover:text-ink focus-outline"
+                  >
+                    {pendingCount} pending
+                  </button>
+                </>
+              )}
+            </p>
+          )}
           {twinNotice && (
             // NEO-325 — why this opened instead of saving on its own. Amber,
             // the builder's "a person should look at this" tone; not live:
@@ -3087,8 +3099,9 @@ function ReconciliationDialog({
           {/* NEO-681 / NEO-716: inline in the wizard (from md up) Ready sits on top, full
               width, and the Pending source columns lie side by side below it. Ready's list
               and each column's list scroll on their own (the step gives this body a
-              height), so a pair made below is seen landing above. Ready takes 2 parts
-              of the height and Pending 3. Below md it is the one stacked column it always was. */}
+              height), so a pair made below is seen landing above. Ready is as tall as its
+              sets, up to half the body, and folds away from its header; Pending takes the rest.
+              Below md it is the one stacked column it always was. */}
           <div
             className={`flex-1 min-h-0 overflow-y-auto py-4 space-y-6 ${
               embedded
@@ -3097,14 +3110,41 @@ function ReconciliationDialog({
             }`}
           >
             {/* ── READY ─────────────────────────────────────────────── */}
-            <div className={embedded ? "md:flex md:min-h-0 md:flex-[2_1_0%] md:flex-col" : undefined}>
+            <div
+              className={
+                embedded
+                  ? "md:flex md:min-h-0 md:flex-none md:flex-col md:max-h-[50%]"
+                  : undefined
+              }
+            >
               <h3 className="text-sm font-medium text-ink-2 mb-1">
-                Ready ({filteredReady.length}
-                {filteredReady.length !== state.ready.length
-                  ? ` of ${state.ready.length}`
-                  : ""}
-                )
+                {readyCollapsible ? (
+                  /* NEO-716: from md up the header folds the section away, so Pending
+                     gets the room. The heading stays an h3; its text is the button's name. */
+                  <button
+                    type="button"
+                    aria-expanded={readyOpen}
+                    aria-controls={readyBodyId}
+                    onClick={() => setReadyOpen((open) => !open)}
+                    className="hit-area-24 inline-flex items-center gap-1 rounded-sm hover:text-ink focus-outline"
+                  >
+                    <ChevronRightIcon
+                      aria-hidden="true"
+                      className={`h-3.5 w-3.5 shrink-0 motion-safe:transition-transform ${
+                        readyOpen ? "rotate-90" : ""
+                      }`}
+                    />
+                    {readyHeadingText}
+                  </button>
+                ) : (
+                  readyHeadingText
+                )}
               </h3>
+              <div
+                id={readyBodyId}
+                hidden={readyCollapsed}
+                className={embedded ? "md:flex md:min-h-0 md:flex-1 md:flex-col" : undefined}
+              >
               <p className="text-xs text-ink-3 mb-2">
                 These become NeonBinder sets. The title is ours — edit it freely.
                 {hasChecklist
@@ -3175,6 +3215,7 @@ function ReconciliationDialog({
                 ))
               )}
               </div>
+              </div>
             </div>
 
             {/* ── PENDING ───────────────────────────────────────────── */}
@@ -3182,7 +3223,7 @@ function ReconciliationDialog({
                 explainer and live lines stay at the top; each source column below scrolls
                 its own list, so it is neither a region nor a tab stop. */}
             <div
-              className={embedded ? "md:flex md:min-h-0 md:flex-[3_1_0%] md:flex-col md:overflow-hidden" : undefined}
+              className={embedded ? "md:flex md:min-h-0 md:flex-1 md:flex-col md:overflow-hidden" : undefined}
             >
               <h3
                 ref={pendingHeadingRef}

@@ -116,25 +116,116 @@ describe("ReconciliationModal — heading and layout", () => {
     expect(dialog.innerHTML).toContain("border-t border-rule-strong");
   });
 
-  test("embedded, Ready stacks over the Pending columns, each list scrolling on its own from md up", () => {
+  test("embedded, Ready stacks over the Pending columns, sized to its sets, each list scrolling on its own from md up", () => {
     renderEmbedded(hostFooter);
     const ready = screen.getByRole("heading", { name: /^Ready/ }).parentElement!;
     const pending = screen.getByRole("heading", { name: /^Pending/ }).parentElement!;
-    // NEO-716: stacked, Ready on top (2 parts of the height), Pending below (3 parts).
+    // NEO-716: stacked, Ready on top, Pending below.
     expect(ready.parentElement).toBe(pending.parentElement);
     expect(ready.nextElementSibling).toBe(pending);
     const body = ready.parentElement!;
     expect(body.className).toContain("md:flex-col");
     expect(body.className).not.toContain("md:grid-cols-");
     expect(body.className).toContain("md:overflow-hidden");
+    // Ready is as tall as its content, capped at half the body; Pending takes all the rest.
+    expect(ready.className).toContain("md:flex-none");
+    expect(ready.className).toContain("md:max-h-[50%]");
     expect(ready.className).toContain("md:min-h-0");
-    expect(ready.className).toContain("md:flex-[2_1_0%]");
+    expect(ready.className).not.toContain("md:flex-[2_1_0%]");
     expect(pending.className).toContain("md:min-h-0");
-    expect(pending.className).toContain("md:flex-[3_1_0%]");
+    expect(pending.className).toContain("md:flex-1");
+    expect(pending.className).not.toContain("md:flex-[3_1_0%]");
+    // The chain lets Ready's list shrink and scroll once the cap is hit.
+    const readyBody = ready.querySelector("[id]") as HTMLElement;
+    expect(readyBody.className).toContain("md:min-h-0");
+    expect(readyBody.className).toContain("md:flex-1");
     // Neither section scrolls as a whole: Ready's list does, and each source column's list.
     expect(ready.className).not.toContain("md:overflow-y-auto");
     expect(pending.className).toContain("md:overflow-hidden");
     expect(pending.className).not.toContain("md:overflow-y-auto");
+  });
+
+  test("embedded, the title stands alone: the counts are in the Ready and Pending headings, not repeated under it", () => {
+    renderEmbedded(hostFooter);
+    const title = screen.getByRole("heading", { name: "Reconcile Variants", level: 2 });
+    expect(title.nextElementSibling).toBeNull();
+    expect(screen.queryByText(/\d+ ready/)).toBeNull();
+    expect(screen.queryByRole("button", { name: /pending, go to Pending/ })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Ready (0)" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: /^Pending \(\d+\)$/ })).toBeTruthy();
+  });
+
+  test("as a popup the ready / pending line stays under the title, with its jump link", () => {
+    render(
+      <Theme>
+        <ReconciliationModal
+          isOpen
+          onClose={vi.fn()}
+          onConfirm={vi.fn()}
+          level="insert"
+          initialData={{ autoMatched: [], unmatchedBsc: [BSC_S1], unmatchedSl: [SL_COMBINED], slCandidates: [] }}
+        />
+      </Theme>,
+    );
+    const title = screen.getByRole("heading", { name: "Reconcile Variants", level: 2 });
+    expect(title.nextElementSibling!.textContent).toMatch(/0 ready, 2 pending/);
+    expect(screen.getByRole("button", { name: "2 pending, go to Pending" })).toBeTruthy();
+  });
+
+  test("from md up the Ready header is a disclosure that folds the section away without moving focus", () => {
+    const stub = (matches: boolean) =>
+      vi.stubGlobal("matchMedia", (query: string) => ({
+        matches,
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      }));
+    try {
+      stub(false);
+      const narrow = render(
+        <Theme>
+          <ReconciliationModal
+            isOpen
+            onClose={vi.fn()}
+            onConfirm={vi.fn()}
+            level="insert"
+            initialData={{ autoMatched: [], unmatchedBsc: [BSC_S1], unmatchedSl: [SL_COMBINED], slCandidates: [] }}
+            presentation="embedded"
+          />
+        </Theme>,
+      );
+      // Below md Ready is as it was: a plain heading, no toggle.
+      expect(screen.queryByRole("button", { name: /^Ready \(/ })).toBeNull();
+      narrow.unmount();
+
+      stub(true);
+      renderEmbedded(hostFooter);
+      promotePair();
+      const heading = screen.getByRole("heading", { name: /^Ready/ });
+      const toggle = within(heading).getByRole("button", { name: "Ready (1)" });
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      const body = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+      expect(body.hasAttribute("hidden")).toBe(false);
+      expect(within(body).getByRole("textbox", { name: "Filter NeonBinder sets" })).toBeTruthy();
+      expect(within(body).getByRole("region", { name: "Ready cards" })).toBeTruthy();
+
+      toggle.focus();
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(body.hasAttribute("hidden")).toBe(true);
+      expect(screen.queryByRole("textbox", { name: "Filter NeonBinder sets" })).toBeNull();
+      expect(screen.queryByRole("region", { name: "Ready cards" })).toBeNull();
+      // Only the header line stays, with its count; focus stays on the toggle.
+      expect(screen.getByRole("heading", { name: "Ready (1)" })).toBeTruthy();
+      expect(document.activeElement).toBe(toggle);
+
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("true");
+      expect(body.hasAttribute("hidden")).toBe(false);
+      expect(document.activeElement).toBe(toggle);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   test("a pending row wraps its name; the button can drop under it, never squeezing the name", () => {

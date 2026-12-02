@@ -226,13 +226,13 @@ test(
       await filterBsc.clear();
       const bscCount = reconcile.getByText(/BSC \([1-9][0-9]*\)/);
       await expect(bscCount).toBeVisible();
-      const summary = reconcile.getByText(/[0-9]+ ready, [0-9]+ pending/);
-      const readyBefore = Number(((await summary.textContent()) ?? "").split(" ")[0]);
+      const readyHeading = reconcile.getByRole("heading", { name: /^Ready \([0-9]+\)$/ });
+      const readyBefore = Number((((await readyHeading.textContent()) ?? "").match(/\((\d+)\)/) ?? [])[1]);
       const keepAllN = Number((((await bscCount.textContent()) ?? "").match(/\((\d+)\)/) ?? [])[1]);
       expect(readyBefore).toBeGreaterThan(0);
       expect(keepAllN).toBeGreaterThan(0);
       await reconcile.getByRole("button", { name: /^Keep all(?: [1-9][0-9]*)?, BSC sets?$/ }).click();
-      await expect(reconcile.getByText(new RegExp(`^${readyBefore + keepAllN} ready, [0-9]+ pending`))).toBeVisible();
+      await expect(reconcile.getByRole("heading", { name: `Ready (${readyBefore + keepAllN})` })).toBeVisible();
 
       await expect(
         reconcile.getByRole("textbox", { name: "NeonBinder set name for Anime Kanji", exact: true }),
