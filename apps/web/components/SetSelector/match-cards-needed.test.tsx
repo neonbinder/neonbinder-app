@@ -440,6 +440,32 @@ describe("cardNeedsOperator — the per-card form Match Cards' filter reads (NEO
     "a one-marketplace card linked to a row": bscLinked(),
     "a one-marketplace card": bscLinked({ checklistLink: undefined }),
     "a checklist-only row": pair({ bucket: "checklistOnly" }),
+    "a pair with a minted number": pair({ numberMinted: true }),
+    "a pair whose checklist names other players": pair({
+      checklistConflict: { players: { checklist: ["Someone Else"], marketplace: ["Solo One"] } },
+    }),
+    "a pair with a team-only checklist disagreement": pair({
+      checklistConflict: { teams: { marketplace: [], checklist: ["Reds"] } },
+    }),
+    "a pair with a roster conflict": pair({
+      playersConflict: { bsc: ["Solo One"], sportlots: ["Solo One", "Other Person"] },
+    }),
+    "a linked pair whose checklist number differs": linkedPair({
+      checklistLink: { via: "number", checklistNumber: "1a" },
+    }),
+    "a linked pair on a stem link": linkedPair({
+      checklistLink: { via: "stem", checklistNumber: "1", rowKey: 0 },
+    }),
+    "a linked pair below full link confidence": linkedPair({
+      checklistLink: { via: "number", confidence: 0.8 },
+    }),
+    "a variation paired by its label": pair({
+      pairedBy: "variation",
+      confidence: VARIATION_LABEL_CONFIDENCE,
+      cardVariation: "Action",
+      isVariation: true,
+    }),
+    "a variation paired by an id link": pair({ pairedBy: "stored", cardVariation: "Action", isVariation: true }),
   };
   const sourceSets: FetchSource[][] = [[], ["bsc"], BOTH, BSC_CHECKLIST, ALL_THREE];
 

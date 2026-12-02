@@ -9,9 +9,11 @@
  */
 
 import { describe, expect, test, vi } from "vitest";
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import CardPairingModal, { type PairingCard } from "./CardPairingModal";
-import type { FetchSource } from "./match-cards-needed";
+import type { FetchSource, MatchCandidate } from "./match-cards-needed";
+import { streamedPairing } from "../SetUp/pairing-inputs";
+import type { CandidateBatch } from "../SetUp/leaf-build";
 
 type Pair = {
   card: PairingCard;
@@ -47,29 +49,41 @@ const CLEAN = [pair("1", "Elly De La Cruz"), pair("2", "Hunter Greene"), pair("3
 
 function mount(
   autoMatched: Pair[],
-  extra: { sources?: FetchSource[]; unmatchedBsc?: PairingCard[]; unmatchedSl?: PairingCard[] } = {},
+  extra: {
+    sources?: FetchSource[];
+    unmatchedBsc?: PairingCard[];
+    unmatchedSl?: PairingCard[];
+    checklistOnly?: PairingCard[];
+  } = {},
 ) {
   const onConfirm = vi.fn().mockResolvedValue(undefined);
-  const ui = (matched: Pair[]) => (
+  const ui = (matched: Pair[], sources: FetchSource[] = extra.sources ?? BOTH) => (
     <CardPairingModal
       isOpen
       onClose={vi.fn()}
       onConfirm={onConfirm}
-      sources={extra.sources ?? BOTH}
+      sources={sources}
       initialData={{
         autoMatched: matched,
         unmatchedBsc: extra.unmatchedBsc ?? [],
         unmatchedSl: extra.unmatchedSl ?? [],
+        ...(extra.checklistOnly ? { checklistOnly: extra.checklistOnly } : {}),
       }}
     />
   );
   const view = render(ui(autoMatched));
-  return { onConfirm, update: (matched: Pair[]) => view.rerender(ui(matched)) };
+  return {
+    onConfirm,
+    update: (matched: Pair[]) => view.rerender(ui(matched)),
+    // A fresh element each time: the same one would bail out of the render.
+    setSources: (sources: FetchSource[]) => view.rerender(ui(autoMatched, sources)),
+  };
 }
 
 const filter = () => screen.getByRole("checkbox", { name: "Only cards that need you" });
 const rowTitle = (n: string, name: string) =>
   screen.queryByRole("button", { name: `Edit name for #${n} ${name}` });
+const announcer = () => screen.getAllByRole("status").find((el) => !el.id) as HTMLElement;
 const confirm = () =>
   act(async () => {
     fireEvent.click(screen.getByLabelText("Confirm card matches"));
@@ -136,7 +150,7 @@ describe("Match Cards — Only cards that need you (NEO-717)", () => {
 
   test("when every match is clean it says so and keeps the toggle reachable", () => {
     mount(CLEAN);
-    expect(screen.getByText("All 3 matched cleanly. Nothing here needs you.")).toBeTruthy();
+    expect(screen.getByText("All 3 matched cleanly. Nothing in Matched needs you.")).toBeTruthy();
     expect(screen.queryByText(/tucked away/)).toBeNull();
     expect(rowTitle("1", "Elly De La Cruz")).toBeNull();
     fireEvent.click(filter());
@@ -216,5 +230,238 @@ describe("Match Cards — Only cards that need you (NEO-717)", () => {
     fireEvent.click(screen.queryByLabelText(/^Expand matched cards/) ?? document.body);
     expect(rowTitle("70", "Hand Linked")).toBeTruthy();
     expect(rowTitle("1", "Elly De La Cruz")).toBeNull();
+  });
+});
+
+
+describe("the checklist's links through the dialog (NEO-717)", () => {
+  const WITH_CHECKLIST: FetchSource[] = ["bsc", "checklist"];
+  /** A BSC card the server paired with a checklist row, as the dialog seeds it into Matched. */
+  const linked = (
+    n: string,
+    name: string,
+    link: PairingCard["checklistLink"],
+    over: Partial<Pair> = {},
+  ): Pair => ({
+    card: {
+      cardNumber: n,
+      cardName: name,
+      players: [name],
+      platformData: { bsc: { ref: `bsc-${n}`, setId: "b" } },
+      ...(link ? { checklistLink: link } : {}),
+    },
+    confidence: 1,
+    ...over,
+  });
+
+  test("a stem link is Matched at 100% and tucked away; every other reading of a link stays", () => {
+    mount(
+      [
+        linked("1", "Stem Linked", { via: "stem", checklistNumber: "1", rowKey: 0 }),
+        linked("2", "Player Name Linked", { via: "playerName", confidence: 1 }),
+        linked("3", "Player Fuzzy Linked", { via: "playerFuzzy", confidence: 1 }),
+        linked("4", "Below Full", { via: "number", confidence: 0.82 }),
+        linked("5", "Number Differs", { via: "number", checklistNumber: "5a" }),
+        linked("6", "No Link", undefined),
+      ],
+      { sources: WITH_CHECKLIST },
+    );
+    expect(rowTitle("1", "Stem Linked")).toBeNull();
+    for (const [n, name] of [
+      ["2", "Player Name Linked"],
+      ["3", "Player Fuzzy Linked"],
+      ["4", "Below Full"],
+      ["5", "Number Differs"],
+      ["6", "No Link"],
+    ]) {
+      expect(rowTitle(n, name), name).toBeTruthy();
+    }
+    expect(screen.getByText("1 clean match tucked away")).toBeTruthy();
+  });
+
+  test("a number-linked card at full confidence with no differing number is clean", () => {
+    mount([linked("1", "Clean Link", { via: "number" }), linked("2", "No Link", undefined)], {
+      sources: WITH_CHECKLIST,
+    });
+    expect(rowTitle("1", "Clean Link")).toBeNull();
+    expect(rowTitle("2", "No Link")).toBeTruthy();
+  });
+
+  test("one source has nothing to line up: every matched row is shown", () => {
+    mount([pair("1", "Solo One"), pair("2", "Solo Two")], { sources: ["bsc"] });
+    expect(rowTitle("1", "Solo One")).toBeTruthy();
+    expect(rowTitle("2", "Solo Two")).toBeTruthy();
+    expect(screen.queryByText(/tucked away/)).toBeNull();
+    expect(screen.queryByText(/matched cleanly/)).toBeNull();
+  });
+});
+
+describe("a row the operator is working on does not vanish (NEO-717)", () => {
+  const row = (n: string, name: string) =>
+    screen.getByRole("button", { name: `Edit name for #${n} ${name}` });
+
+  test("a name pick on a visible row keeps it visible, through unticking and re-ticking", () => {
+    mount([...CLEAN, pair("9", "Needs Percent", {}, { nameConflict: { bsc: "Needs Percent", sportlots: "Wants Percent" } })]);
+    fireEvent.click(screen.getByRole("radio", { name: "Wants Percent — use this name for #9" }));
+    expect(rowTitle("9", "Wants Percent")).toBeTruthy();
+    fireEvent.click(filter());
+    fireEvent.click(filter());
+    expect((filter() as HTMLInputElement).checked).toBe(true);
+    expect(rowTitle("9", "Wants Percent")).toBeTruthy();
+    expect(rowTitle("1", "Elly De La Cruz")).toBeNull();
+  });
+
+  test("a number pick on a visible row keeps it visible, through unticking and re-ticking", () => {
+    mount([...CLEAN, pair("9", "Needs Number", {}, { sourceNumbers: { bsc: "BC-9", sportlots: "9a" } })]);
+    const radios = screen.getAllByRole("radio").filter((r) => /use this number for/.test(r.getAttribute("aria-label") ?? ""));
+    expect(radios.length).toBeGreaterThan(1);
+    fireEvent.click(radios.find((r) => r.getAttribute("aria-checked") !== "true") as HTMLElement);
+    fireEvent.click(filter());
+    fireEvent.click(filter());
+    expect(screen.getByText(/Needs Number/)).toBeTruthy();
+    expect(rowTitle("1", "Elly De La Cruz")).toBeNull();
+  });
+
+  test("a hand link onto a Matched pair keeps its row, and focus lands on its title, not the Matched toggle", async () => {
+    mount(CLEAN, {
+      checklistOnly: [
+        { cardNumber: "1", cardName: "Elly De La Cruz", players: ["Elly De La Cruz"], platformData: {}, checklistRowId: "row-1" },
+      ],
+    });
+    expect(rowTitle("1", "Elly De La Cruz")).toBeNull();
+    // Show every card to make the link, then tuck the clean ones away again.
+    fireEvent.click(filter());
+    fireEvent.click(screen.getByLabelText(/^Select .*Elly De La Cruz/));
+    fireEvent.click(screen.getByLabelText("Link selected checklist row to #1 Elly De La Cruz"));
+    fireEvent.click(filter());
+    expect((filter() as HTMLInputElement).checked).toBe(true);
+    expect(rowTitle("1", "Elly De La Cruz")).toBeTruthy();
+    expect(rowTitle("2", "Hunter Greene")).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(document.querySelector("[data-card-title]")),
+    );
+  });
+
+  test("the row under focus stays mounted, focus intact, when it turns clean; blur releases it", () => {
+    // With a checklist among the sources, a pair with no link needs the operator.
+    const { setSources } = mount([...CLEAN], { sources: ["bsc", "sportlots", "checklist"] });
+    expect(rowTitle("1", "Elly De La Cruz")).toBeTruthy();
+    const edit = row("1", "Elly De La Cruz");
+    act(() => edit.focus());
+    // The checklist leaves the sources: all three are now clean.
+    setSources(BOTH);
+    expect(rowTitle("2", "Hunter Greene")).toBeNull();
+    expect(rowTitle("1", "Elly De La Cruz")).toBe(edit);
+    expect(document.activeElement).toBe(edit);
+    // Focus leaves the row: it goes.
+    act(() => edit.blur());
+    expect(rowTitle("1", "Elly De La Cruz")).toBeNull();
+  });
+
+  test("moving focus inside the row keeps it pinned; the checkbox releases it", () => {
+    const { setSources } = mount([...CLEAN], { sources: ["bsc", "sportlots", "checklist"] });
+    const edit = row("1", "Elly De La Cruz");
+    act(() => edit.focus());
+    setSources(BOTH);
+    const another = edit.closest("li")?.querySelector<HTMLElement>("button:not([aria-label^='Edit name'])");
+    if (another) act(() => another.focus());
+    expect(rowTitle("1", "Elly De La Cruz")).toBeTruthy();
+    // Toggling twice: the pin was cleared by the first, so the row is tucked away after the second.
+    fireEvent.click(filter());
+    fireEvent.click(filter());
+    expect(rowTitle("1", "Elly De La Cruz")).toBeNull();
+  });
+});
+
+describe("the toggle is announced (NEO-717)", () => {
+  test("off, then on, in words that say how many; never on its own", () => {
+    mount([...CLEAN, pair("4", "Tyler Stephenson", { confidence: 0.9 }), pair("5", "Mike Lowell", { confidence: 0.9 })]);
+    // Opening says nothing.
+    expect(announcer().textContent).toBe("");
+    fireEvent.click(filter());
+    expect(announcer().textContent).toBe("Showing all 5 matched cards.");
+    fireEvent.click(filter());
+    expect(announcer().textContent).toBe("Showing the 2 cards that need you. 3 clean matches tucked away.");
+  });
+
+  test("singular and plural, and the shapes with nothing to tuck away or nothing needing you", () => {
+    const one = mount([pair("1", "Only Clean"), pair("2", "Only Needy", { confidence: 0.9 })]);
+    fireEvent.click(filter());
+    fireEvent.click(filter());
+    expect(announcer().textContent).toBe("Showing the 1 card that needs you. 1 clean match tucked away.");
+    one.update([pair("1", "Only Needy", { confidence: 0.9 })]);
+  });
+
+  test("a count that drifts as cards stream in is not announced", () => {
+    const needy = pair("4", "Tyler Stephenson", { confidence: 0.9 });
+    const { update } = mount([...CLEAN, needy]);
+    update([...CLEAN, needy, pair("5", "Late Clean")]);
+    expect(screen.getByText("4 clean matches tucked away")).toBeTruthy();
+    expect(announcer().textContent).toBe("");
+  });
+
+  test("the count is a plain description, not a live region", () => {
+    mount([...CLEAN, pair("4", "Tyler Stephenson", { confidence: 0.9 })]);
+    const count = screen.getByText("3 clean matches tucked away");
+    expect(count.getAttribute("role")).toBeNull();
+    expect(count.getAttribute("aria-live")).toBeNull();
+  });
+});
+
+describe("the empty paragraph waits for the stream (NEO-717)", () => {
+  test("is not drawn while cards still stream, and is once they settle", () => {
+    const onConfirm = vi.fn();
+    const ui = (isStreaming: boolean) => (
+      <CardPairingModal
+        isOpen
+        onClose={vi.fn()}
+        onConfirm={onConfirm}
+        sources={BOTH}
+        isStreaming={isStreaming}
+        initialData={{ autoMatched: CLEAN, unmatchedBsc: [], unmatchedSl: [] }}
+      />
+    );
+    const view = render(ui(true));
+    expect(screen.queryByText(/matched cleanly/)).toBeNull();
+    view.rerender(ui(false));
+    expect(screen.getByText("All 3 matched cleanly. Nothing in Matched needs you.")).toBeTruthy();
+  });
+});
+
+describe("pairedBy reaches the dialog from the streamed batch (NEO-717)", () => {
+  const candidate = (n: string, name: string, over: Partial<MatchCandidate> = {}) => ({
+    _id: `c${n}`,
+    cardNumber: n,
+    cardName: name,
+    players: [name],
+    bucket: "matched" as const,
+    confidence: 1,
+    pairedBy: "name" as const,
+    platformData: {
+      bsc: { ref: `bsc-${n}`, setId: "b" },
+      sportlots: { ref: `#${n} ${name}`, setId: "s" },
+    },
+    ...over,
+  });
+  const batchOf = (cards: unknown[]) =>
+    ({ batchId: "b", total: cards.length, ready: cards.length, cards }) as unknown as CandidateBatch;
+
+  test("streamedPairing carries pairedBy onto the pair, and omits it when the row had none", () => {
+    const out = streamedPairing(
+      batchOf([candidate("1", "Named Pair"), candidate("2", "Old Pair", { pairedBy: undefined })]),
+    );
+    expect(out?.autoMatched[0]).toMatchObject({ confidence: 1, pairedBy: "name" });
+    expect(out?.autoMatched[1]).not.toHaveProperty("pairedBy");
+  });
+
+  test("a name-paired 100% candidate is hidden by default; one with no pairedBy is not", () => {
+    const initialData = streamedPairing(
+      batchOf([candidate("1", "Named Pair"), candidate("2", "Old Pair", { pairedBy: undefined })]),
+    );
+    render(
+      <CardPairingModal isOpen onClose={vi.fn()} onConfirm={vi.fn()} sources={BOTH} initialData={initialData!} />,
+    );
+    expect(rowTitle("1", "Named Pair")).toBeNull();
+    expect(rowTitle("2", "Old Pair")).toBeTruthy();
   });
 });

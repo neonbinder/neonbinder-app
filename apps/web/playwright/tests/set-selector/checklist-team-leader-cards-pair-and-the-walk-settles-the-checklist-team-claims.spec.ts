@@ -252,6 +252,7 @@ test(
       });
       const cleanRows = pairing.getByRole("button", { name: new RegExp(`^Edit name for #9[ab] ${escapeRe(STEM.player)}`) });
       await expect(onlyNeedsYou).toBeChecked();
+      await expect(onlyNeedsYou).toBeInViewport();
       await expect(needsYouRow).toBeVisible();
       await expect(cleanRows).toHaveCount(0);
       await expect(pairing.getByText(tuckedAway)).toBeVisible();
