@@ -28,3 +28,17 @@ Handles:
 
 Pre-fix iteration trick: a temp copy of the spec minus the not-yet-landed asserts (grep -v), run,
 then `rm` it, validates the rest while another builder's fix is pending.
+
+## Axe in both modes on the demo (no banner)
+
+`expectAccessible` cannot flip a page with no `banner` (it runs once, "as it stood", and
+annotates `axe-single-mode`). Flip with the demo's own `radiogroup "Demo theme"` radios and prove
+each mode by the h1 `Set up 2026 Bowman Chrome` ink (`toHaveCSS("color", …)`, light
+`rgb(24, 18, 43)`, dark `rgb(255, 255, 255)`), then call `expectAccessible` per mode, ending Dark.
+The helper still labels the pass "(dark)" and annotates single-mode; the label string carries the
+real mode. Picks survive the switch.
+
+Axe results depend on scroll position: `radio.check()` scrolls the switch (page top) into view, and
+at that position desktop's column checkboxes ("Show all SportLots items" and siblings) are on
+screen and fail `target-size`, which the old mid-page check never saw. To tell a mode violation
+from a viewport one, skip the light pass (temp edit) and see whether dark reds at the same spot.
