@@ -45,8 +45,10 @@ is the public MLB Stats API host, `statsapi.mlb.com`.
   year range that covers the season. A club that is new, renamed, ambiguous or
   whose years still need extending is skipped and listed in the record (section
   3). Build the missing clubs first (section 2), then rerun.
-- **Rehab.** The production rule, on the calendar year's transactions. Before
-  2009 MLB has no rehab rows, so every stint is kept; nothing is guessed.
+- **Rehab.** The production rule, on the calendar year's transactions: a roster
+  entry with status RA (present from about 2005) and no non-rehab move into that
+  club is skipped as rehab, and counted as `rehabSkipped`. Before 2009 there are
+  no rehab transactions, so every other entry is kept; nothing is guessed.
 - **Standing shared players.** The NEO-689 tie list (NB players two or more MLB
   people aim at equally) goes in as `sharedPlayerIds`. In every season each MLB
   person who aims at one of them gets a `playerIdentity` question and is left
@@ -80,7 +82,7 @@ npx convex run mlbSyncWrites:readHistory '{}'
 |---|---|
 | `confirm` | Always `"BULK_LOAD"`. |
 | `confirmProd` | A real run on production also needs `"MLB_HISTORY_PROD"`. Production is a deployment without `TESTING_RESET_SECRET`, the repo's marker for it. |
-| `fromSeason`, `toSeason` | Whole years, in order, at most 2025. |
+| `fromSeason`, `toSeason` | Whole years, in order, from 1988 (the first season any history sport played) to 2025. |
 | `sports` | Optional subset of 11, 12, 13, 14, 15, 5442, 16, 17, 23, 51. Default all. |
 | `loadStartedAt` | Resume only: the original run's value (`readHistory` shows it), so players the first part created still count as made by this run. |
 | `sharedPlayerIds` | The NEO-689 tie list: NB player ids, as above. |
@@ -102,6 +104,10 @@ its env, and the flag arms the nightly cron on each of them.
 A season takes several steps: each step works for about five minutes, then
 schedules itself with a club offset. The run is checked after every step and
 stops itself if `ALLOW_BULK_LOAD` is removed.
+
+Removing `MLB_SYNC_ENABLED` mid-run makes each apply refuse, but it does not stop
+the chain: the steps keep scheduling themselves. To stop a run, set
+`ALLOW_BULK_LOAD` off (`env remove ALLOW_BULK_LOAD`).
 
 ## 2. Before any run: the clubs
 
@@ -178,6 +184,8 @@ After the merge, and after a nightly has finished:
 3. `dryRun` for 1988 and 2025: the numbers must match the rehearsal's.
 4. Arm (`ALLOW_BULK_LOAD true`; `MLB_SYNC_ENABLED` is already set), run with
    `confirmProd`, watch `readHistory`, then **disarm** (`env remove ALLOW_BULK_LOAD`).
+   Arming production arms every bulk loader for the whole run window, not only
+   this one, so disarm as soon as the run finishes.
 5. Rerun: 0 writes.
 6. After the operator answers the questions (the tie list's people, the skipped
    clubs), a catch-up rerun of those seasons.

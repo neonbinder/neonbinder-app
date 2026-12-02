@@ -62,12 +62,15 @@ export function planPlayerLinks(
   nightShared: ReadonlySet<string> = new Set(),
 ): LinkPlan {
   const targetOf = new Map<string, { id: Id<"players">; how: "adopt" | "held" }>();
+  /** Keys whose person NB already links by MLB id: the standing list never blocks these. */
+  const linkedById = new Set<string>();
   const ambiguous: LinkPlan["ambiguous"] = [];
   const targets: LinkPlan["targets"] = [];
   for (const r of results) {
     if (r.status === "would-adopt" || r.status === "adopted") {
       if (r.playerId) {
         targetOf.set(r.key, { id: r.playerId, how: "adopt" });
+        if (r.matchedBy === "mlbamId") linkedById.add(r.key);
         if (r.matchedBy !== "mlbamId") targets.push({ key: r.key, id: r.playerId });
       }
     } else if (r.status === "held" && r.candidates?.length === 1) {
@@ -88,7 +91,7 @@ export function planPlayerLinks(
   const shared: LinkPlan["shared"] = [];
   const sharedKeys = new Set<string>();
   for (const [id, keys] of byId) {
-    if (keys.length < 2 && !nightShared.has(String(id))) continue;
+    if (keys.length < 2 && !(nightShared.has(String(id)) && !linkedById.has(keys[0]))) continue;
     shared.push([id, keys]);
     for (const k of keys) sharedKeys.add(k);
   }

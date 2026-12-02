@@ -907,10 +907,6 @@ export async function playersOfTeam(
  * season: no rehab filter, no release. A failed coach read writes nothing for
  * this team's managers (the player roster above is not touched).
  */
-// NEO-678 (L10): the team's managers, from its coach roster. Every other
-// coach is skipped. A manager is a player row with a manager stint for the
-// season: no rehab filter, no release. A failed coach read writes nothing for
-// this team's managers (the player roster above is not touched).
 export async function managersOfTeam(
   env: TeamPassEnv,
   team: RosterTeam,

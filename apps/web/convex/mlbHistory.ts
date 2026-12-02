@@ -50,6 +50,7 @@ import { assertBulkLoadArmed } from "./bulkLoad";
 import {
   MLB_HISTORY_SEASON_FAILURES_MAX,
   MLB_HISTORY_SKIPPED_MAX,
+  MLB_SYNC_DETAIL_FAILURES_MAX,
   MLB_SYNC_ERROR_MAX,
   truncateSyncError,
   type MlbSyncHistory,
@@ -168,6 +169,11 @@ const emptyState = (): HistoryState => ({
   failures: [],
 });
 
+/** A failure line for the run's state; nothing past `MLB_SYNC_DETAIL_FAILURES_MAX` is kept, so a long run's state cannot grow without bound. */
+function pushFailure(state: HistoryState, line: string): void {
+  if (state.failures.length < MLB_SYNC_DETAIL_FAILURES_MAX) state.failures.push(line);
+}
+
 const historyOf = (
   run: HistoryRun,
   state: HistoryState,
@@ -270,14 +276,16 @@ export const start = internalAction({
       }
     }
     const { fromSeason, toSeason } = args;
+    const firstSeason = Math.min(...MLB_HISTORY_SPORTS.map((s) => s.firstSeason));
     if (
       !Number.isInteger(fromSeason) ||
+      fromSeason < firstSeason ||
       !Number.isInteger(toSeason) ||
       fromSeason > toSeason ||
       toSeason > MLB_HISTORY_LAST_SEASON
     ) {
       throw new ConvexError(
-        `fromSeason and toSeason must be whole years, in order, and at most ${MLB_HISTORY_LAST_SEASON}.`,
+        `fromSeason and toSeason must be whole years, in order, at least ${firstSeason} and at most ${MLB_HISTORY_LAST_SEASON}.`,
       );
     }
     const known = new Set(MLB_HISTORY_SPORTS.map((s) => s.sportId));
@@ -365,7 +373,7 @@ export const step = internalAction({
       if (e instanceof HistoryRunFailed) throw e;
       // A step that fails whole fails its season, not the run: the season is
       // listed as failed and the walk goes on (a rerun of it is id-keyed).
-      state.failures.push(`${pos.season}: ${messageOf(e)}`);
+      pushFailure(state, `${pos.season}: ${messageOf(e)}`);
       await endSeason(ctx, run, pos.season, state, [messageOf(e)], undefined);
     }
     return null;
@@ -463,7 +471,7 @@ async function work(
   if (carry.halted) {
     // A carry cap, or an apply past what its plan counted: the run stops here.
     // What was written stays; the season is read again from its start.
-    state.failures.push(`${pos.season}: ${carry.halted}`);
+    pushFailure(state, `${pos.season}: ${carry.halted}`);
     await endSeason(ctx, run, pos.season, state, [carry.halted], eligible.length, true);
     return;
   }
@@ -615,7 +623,7 @@ async function endSeason(
   for (const [k, n] of Object.entries(counts)) state.totals[k] = (state.totals[k] ?? 0) + n;
   for (const m of failures) {
     const line = `${season}: ${m}`;
-    if (!state.failures.includes(line)) state.failures.push(line);
+    if (!state.failures.includes(line)) pushFailure(state, line);
   }
   state.cursor = season;
   state.current = undefined;

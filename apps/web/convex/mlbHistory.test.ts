@@ -454,6 +454,15 @@ describe("start refuses", () => {
     expect(await syncState(t)).toEqual([]);
   });
 
+  test("a fromSeason before the first season any history sport played is refused", async () => {
+    const { t, mlb } = await standard();
+    const base = { confirm: "BULK_LOAD", fromSeason: 2024, toSeason: 2025, sports: [11] };
+    await expect(t.action(internal.mlbHistory.start, { ...base, fromSeason: 1987 })).rejects.toThrow(/at least 1988/);
+    await expect(t.action(internal.mlbHistory.start, { ...base, fromSeason: -5 })).rejects.toThrow(/whole years/);
+    expect(mlb.calls).toEqual([]);
+    expect(await syncState(t)).toEqual([]);
+  });
+
   test("a held lease answers not started with the reason, and the holder's run still completes", async () => {
     const { t } = await standard();
     await t.mutation(internal.mlbSyncWrites.takeLease, { runId: "someone-else", now: Date.now() });
@@ -594,13 +603,16 @@ describe("a real two-season run", () => {
     }
   });
 
-  test("a pre-2009 roster entry flagged RA, with no transaction anywhere to say rehab, still keeps its stint (Jason: keep every stint)", async () => {
+  test("a pre-2009 roster entry flagged RA with no move into the club is skipped as rehab (production's rule); a status-A entry in the same roster keeps its stint", async () => {
     const { t, sparks } = await standard({
       rosters: { [`${SPARKS}:2007`]: [ALDEN, person(900105, "Emmett Brookhollow", "RA")] },
       coaches: {},
     });
     await history(t, { fromSeason: 2007, toSeason: 2007 });
-    expect(await stintsOf(t, 900105)).toEqual([{ teamId: sparks, fromYear: 2007, toYear: 2007 }]);
+    expect(await playerBy(t, 900105)).toBeUndefined();
+    expect(await stintsOf(t, ALDEN.id)).toEqual([{ teamId: sparks, fromYear: 2007, toYear: 2007 }]);
+    const rec = await record(t);
+    expect(rec?.history?.seasons[0].counts.rehabSkipped).toBe(1);
   });
 
   test("a release in the season never closes a stint: the open stint stays open and its start moves back", async () => {
@@ -1083,6 +1095,20 @@ describe("step", () => {
     expect(await scheduled(t)).toEqual([]);
     expect(await record(t)).toBeNull();
     expect(await players(t)).toEqual([]);
+  });
+
+  test("the run's failure list stops growing at the detail cap", async () => {
+    const { t } = await standard({
+      fail: (path, url) => path === "/teams" && url.searchParams.get("season") === "2024",
+    });
+    const full = Array.from({ length: 25 }, (_, i) => `2000: earlier failure ${i}`);
+    await t.mutation(internal.mlbSyncWrites.takeLease, { runId: "h-manual", now: Date.now() });
+    await t.action(internal.mlbHistory.step, { run: manualRun(), pos, state: { ...emptyState(), failures: full } });
+    const next = (await scheduled(t)).filter((s) => s.name.includes("mlbHistory"));
+    expect(next.length).toBeGreaterThan(0);
+    const carried = (next[0].args[0] as { state: { failures: string[]; seasons: unknown[] } }).state;
+    expect(carried.seasons).toHaveLength(1);
+    expect(carried.failures).toEqual(full);
   });
 
   test("a real run disarmed mid-chain fails: the record is written and the lease freed, then the step rethrows", async () => {
