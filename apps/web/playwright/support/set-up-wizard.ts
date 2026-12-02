@@ -45,16 +45,16 @@ async function pressNext(page: Page, name = "Next"): Promise<void> {
 }
 
 /**
- * Open the embedded Reconcile step's Ready section (NEO-716). From md up it starts folded, behind a
- * button named "Ready (N)" whose `aria-expanded` is false; its filter, set-name boxes and attach
- * buttons sit inside. Below md there is no toggle and the section is always open, so this is a
- * no-op there. Safe to call twice.
+ * Open the embedded Reconcile step's Ready section (NEO-716). At every width it starts folded,
+ * behind a button inside the "Ready (N)" heading, named the same, whose `aria-expanded` is false;
+ * its filter, set-name boxes and attach buttons sit inside. The toggle is required: a wizard Ready
+ * with no toggle is a regression, never a no-op. Safe to call twice.
  */
 export async function expandReady(scope: Page | Locator): Promise<void> {
   const heading = scope.getByRole("heading", { name: /^Ready \(/ });
   await expect(heading, "the Ready section").toBeVisible();
   const toggle = heading.getByRole("button", { name: /^Ready \(/ });
-  if ((await toggle.count()) === 0) return;
+  await expect(toggle, "the Ready section's fold toggle").toHaveCount(1);
   if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
   await expect(toggle).toHaveAttribute("aria-expanded", "true");
 }
