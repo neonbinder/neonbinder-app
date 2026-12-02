@@ -171,9 +171,52 @@ describe("Match Cards — Only cards that need you (NEO-717)", () => {
     });
     expect(screen.getByRole("heading", { name: /BSC only \(1\)/ })).toBeTruthy();
     expect(screen.getByRole("button", { name: /Keeping \(0\)/ })).toBeTruthy();
-    // Matched opens collapsed while there is unmatched work; the filter is still there.
+    // Every Matched row is clean and there is unmatched work: Matched opens collapsed; the filter is still there.
     expect(screen.getByLabelText(/^Expand matched cards/)).toBeTruthy();
     expect(filter()).toBeTruthy();
+  });
+
+  const lone = (n: string, name: string): PairingCard => ({
+    cardNumber: n,
+    cardName: name,
+    platformData: { bsc: { ref: `bsc-${n}` } },
+    unmatched: "sl",
+  });
+
+  test("Matched opens expanded while the filter is on and a card needs you, even with unmatched cards", () => {
+    mount([...CLEAN, pair("9", "Needs Percent", { confidence: 0.82 })], {
+      unmatchedBsc: [lone("50", "Only On Bsc")],
+    });
+    expect(screen.getByLabelText(/^Collapse matched cards/)).toBeTruthy();
+    expect(screen.queryByLabelText(/^Expand matched cards/)).toBeNull();
+    expect(rowTitle("9", "Needs Percent")).toBeTruthy();
+    expect(rowTitle("1", "Elly De La Cruz")).toBeNull();
+    expect(screen.getByRole("heading", { name: /BSC only \(1\)/ })).toBeTruthy();
+  });
+
+  test("unticking or ticking the box opens a folded Matched; the Collapse button still folds it", () => {
+    // Every row is clean, so Matched opens folded (the exception below).
+    mount(CLEAN, { unmatchedBsc: [lone("50", "Only On Bsc")] });
+    expect(screen.getByLabelText(/^Expand matched cards/)).toBeTruthy();
+    fireEvent.click(filter());
+    expect((filter() as HTMLInputElement).checked).toBe(false);
+    expect(screen.getByLabelText(/^Collapse matched cards/)).toBeTruthy();
+    expect(rowTitle("1", "Elly De La Cruz")).toBeTruthy();
+    // Folding again keeps working, and ticking the box opens it once more.
+    fireEvent.click(screen.getByLabelText(/^Collapse matched cards/));
+    expect(screen.getByLabelText(/^Expand matched cards/)).toBeTruthy();
+    expect(rowTitle("1", "Elly De La Cruz")).toBeNull();
+    fireEvent.click(filter());
+    expect((filter() as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByLabelText(/^Collapse matched cards/)).toBeTruthy();
+    expect(screen.getByText("All 3 matched cleanly. Nothing in Matched needs you.")).toBeTruthy();
+  });
+
+  test("with every Matched row clean and unmatched cards, Matched still opens folded", () => {
+    mount(CLEAN, { unmatchedBsc: [lone("50", "Only On Bsc")] });
+    expect(screen.getByLabelText(/^Expand matched cards/)).toBeTruthy();
+    expect(screen.queryByText(/matched cleanly/)).toBeNull();
+    expect(rowTitle("1", "Elly De La Cruz")).toBeNull();
   });
 
   test("Confirm saves the hidden rows too, and the footer count does not change", async () => {

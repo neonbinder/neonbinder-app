@@ -234,7 +234,7 @@ test(
         what: "Match Cards after the paused 2014 Topps Football fetch",
       });
       // NEO-591: the mixed cell reads as printed on the row's line and in its Unlink control. Matched opens
-      // collapsed whenever a column holds a card, expanded otherwise (STEP 5 below).
+      // expanded while a row needs the operator, collapsed otherwise (STEP 5 below).
       const pausedExpand = pairing.getByRole("button", { name: /^Expand matched cards/ });
       const pausedCollapse = pairing.getByRole("button", { name: /^Collapse matched cards/ });
       await expect(pausedExpand.or(pausedCollapse)).toBeVisible();
@@ -581,8 +581,8 @@ test(
     await expectAccessible(page, { within: dialog, label: "Match Cards dialog, 2014 Topps Football Base" });
 
     // ── STEP 5 (a): #6a, a team-leader card, is matched under the bare team
-    // name with no decision on it. Matched opens collapsed whenever a column
-    // holds a card and expanded otherwise (which, live, is to re-derive: names
+    // name with no decision on it. NEO-717: Matched opens expanded while a row
+    // needs the operator and collapsed otherwise (which, live, is to re-derive: names
     // first may now pair what used to wait in a column): wait for one state,
     // then open it.
     const expandMatched = dialog.getByRole("button", { name: /^Expand matched cards/ });

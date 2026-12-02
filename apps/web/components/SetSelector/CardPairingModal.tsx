@@ -3742,11 +3742,19 @@ export default function CardPairingModal({
   // With nothing unmatched there are no columns, and a collapsed dialog shows
   // three empty sections and a "▶ Matched (220)" the operator has to expand to
   // see anything at all.
+  // NEO-717: "Only cards that need you" is on at open and hides the clean rows,
+  // so the long Matched list no longer pushes the columns off screen and
+  // Matched opens expanded: the checkbox filters that list, and a folded list
+  // would leave it visibly doing nothing. The one exception is a list with
+  // nothing to show (every Matched row clean, or no Matched row at all): there
+  // the columns are the work, so the collapse rule above still applies.
   // NEO-496: read from the seeded state, not `initialData` — a card the
   // checklist paired is in Matched, not a leftover. Leftover checklist rows
   // do not collapse it: the matched pairs are the rows' link targets.
   const [matchedCollapsed, setMatchedCollapsed] = useState(
-    () => state.unmatchedBsc.length > 0 || state.unmatchedSl.length > 0,
+    () =>
+      (state.unmatchedBsc.length > 0 || state.unmatchedSl.length > 0) &&
+      state.matched.every((m) => !matchedRowNeedsYou(state, m, sources ?? [])),
   );
   const [confirming, setConfirming] = useState(false);
   // NEO-591: Keeping folds away like Matched. Open by default: what the
@@ -4157,7 +4165,7 @@ export default function CardPairingModal({
         nameConflictOf(bscSide, slSide)
       );
       // NEO-251: a roster disagreement is as much a reason to open the section
-      // as a title one. Manual pairing always happens with Matched collapsed,
+      // as a title one. Manual pairing often happens with Matched collapsed,
       // so the auto-expand is what makes the warning a warning — a path that
       // raised only one of the two would silently reintroduce the defect for
       // the other.
@@ -5757,6 +5765,10 @@ export default function CardPairingModal({
                     const on = e.target.checked;
                     setOnlyNeedsYou(on);
                     setPinnedKey(null);
+                    // NEO-717: the box filters the Matched list, so a folded
+                    // list would show nothing happening. Open it; the
+                    // Collapse button still folds it afterwards.
+                    setMatchedCollapsed(false);
                     // Said on the operator's own toggle only, never on a
                     // count that drifted as cards streamed in.
                     announceChecklist(needsYouToggleAnnouncement(on, confirmBlocked));

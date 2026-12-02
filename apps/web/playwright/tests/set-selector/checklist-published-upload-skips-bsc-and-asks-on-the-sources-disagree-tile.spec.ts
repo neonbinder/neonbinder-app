@@ -129,6 +129,7 @@ import {
   publishersChecklistButton,
   publishersChecklistChip,
   publishersChecklistDialog,
+  openMatchedCards,
 } from "../../support/published-checklist";
 import { openOneMarketplaceSetBase, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import {
@@ -376,11 +377,13 @@ test(
     await expect(matchCards.getByRole("radiogroup", { name: "Number for #6", exact: true })).toHaveCount(0);
     // NEO-591: #2 and #4 pair by number while the names differ, so each Matched row offers ONE name
     // picker: BSC's spelling bare and preselected, the checklist's marked as the operator's own. The
-    // Matched toggle (collapsed: #6 waits in a column) counts the two. Left untouched: a preselect
+    // Matched toggle (#6 waits in a column) counts the two. Left untouched: a preselect
     // answers nothing, so the wizard still asks about both (step 3).
-    const expandMatched = matchCards.getByRole("button", { name: "Expand matched cards, 2 with a name conflict", exact: true });
-    await expect(expandMatched).toBeVisible();
-    await expandMatched.click();
+    // NEO-717: the two conflict rows need the operator, so Matched opens expanded: open it only if shut.
+    await expect(
+      matchCards.getByRole("button", { name: /^(Expand|Collapse) matched cards, 2 with a name conflict$/ }),
+    ).toBeVisible();
+    await openMatchedCards(matchCards);
     await expect(
       matchCards.getByRole("button", { name: "Collapse matched cards, 2 with a name conflict", exact: true }),
     ).toBeVisible();

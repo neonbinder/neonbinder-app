@@ -599,6 +599,22 @@ export async function showEveryMatchedCard(dialog: Locator): Promise<void> {
 }
 
 /**
+ * NEO-717: open the Matched list, whichever way it opened. Matched opens
+ * expanded while the "Only cards that need you" filter has a row to show, and
+ * collapsed only when every Matched row is clean and a column holds a card;
+ * ticking or unticking the box (`showEveryMatchedCard`) also opens it. The
+ * toggle's button is a plain click that FOLDS an open list, so a spec waits for
+ * either name, clicks only the "Expand" one, and ends with "Collapse" showing.
+ */
+export async function openMatchedCards(dialog: Locator): Promise<void> {
+  const expand = dialog.getByRole("button", { name: /^Expand matched cards/ });
+  const collapse = dialog.getByRole("button", { name: /^Collapse matched cards/ });
+  await expect(expand.or(collapse)).toBeVisible();
+  if (await expand.isVisible()) await expand.click();
+  await expect(collapse).toBeVisible();
+}
+
+/**
  * NEO-496 (D10, NQ1): a fetch with a publisher's checklist in play draws on two
  * sources even when the leaf carries one marketplace, so it opens Match Cards,
  * exactly as two marketplaces always did. The cards the checklist paired are in

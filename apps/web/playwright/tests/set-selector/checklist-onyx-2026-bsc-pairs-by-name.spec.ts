@@ -49,6 +49,7 @@ import {
   publishersChecklistButton,
   publishersChecklistChip,
   publishersChecklistDialog,
+  openMatchedCards,
 } from "../../support/published-checklist";
 import { openOneMarketplaceSetBase, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 
@@ -112,9 +113,12 @@ test(
     await expect(matchCards.getByRole("heading", { name: "Checklist only (1)", exact: true })).toBeVisible();
     await expect(matchCards.getByRole("radio", { name: new RegExp(`^Select NNO ${KILBY.checklist} · `) })).toHaveCount(1);
     // One more pair is matched by a near name whose spellings differ: the toggle says so.
-    const matchedToggle = matchCards.getByRole("button", { name: `Expand matched cards, 1 with a name conflict`, exact: true });
+    // NEO-717: a conflict row needs the operator, so Matched opens expanded; open it only if it is shut.
+    const matchedToggle = matchCards.getByRole("button", {
+      name: /^(Expand|Collapse) matched cards, 1 with a name conflict$/,
+    });
     await expect(matchedToggle).toContainText(`Matched (${BASE_ROWS - 1})`);
-    await matchedToggle.click();
+    await openMatchedCards(matchCards);
     await expect(matchCards.getByRole("button", { name: "Collapse matched cards, 1 with a name conflict", exact: true })).toBeVisible();
     await expect(matchCards.getByRole("group", { name: /^Name conflict on / })).toHaveCount(1);
 
