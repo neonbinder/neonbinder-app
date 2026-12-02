@@ -171,7 +171,7 @@ const emptyState = (): HistoryState => ({
 
 /** A failure line for the run's state; nothing past `MLB_SYNC_DETAIL_FAILURES_MAX` is kept, so a long run's state cannot grow without bound. */
 function pushFailure(state: HistoryState, line: string): void {
-  if (state.failures.length < MLB_SYNC_DETAIL_FAILURES_MAX) state.failures.push(line);
+  if (state.failures.length < MLB_SYNC_DETAIL_FAILURES_MAX) state.failures.push(truncateSyncError(line));
 }
 
 const historyOf = (

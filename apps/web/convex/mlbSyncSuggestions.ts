@@ -1314,6 +1314,7 @@ async function approvePlayerIdentity(
           season: row.season,
           ...(row.source === "manager" ? { role: "manager" as const } : {}),
         });
+        // `joined` is never null here: the class was read from this same `career` and `where` a few lines up, so the guards in `applyBackOrBridge` hold; the check only narrows the type.
         if (joined) patch.teamYears = sortTeamYears(joined);
       } else if (cls.kind === "new" && career.length < MAX_PLAYER_TEAM_YEARS) {
         career.push(cls.stint);

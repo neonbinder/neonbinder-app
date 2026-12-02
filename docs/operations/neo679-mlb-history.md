@@ -48,7 +48,9 @@ is the public MLB Stats API host, `statsapi.mlb.com`.
 - **Rehab.** The production rule, on the calendar year's transactions: a roster
   entry with status RA (present from about 2005) and no non-rehab move into that
   club is skipped as rehab, and counted as `rehabSkipped`. Before 2009 there are
-  no rehab transactions, so every other entry is kept; nothing is guessed.
+  no rehab transactions, so every other entry is kept; nothing is guessed. From
+  2009 on, an entry that is not RA is also skipped when the season's
+  transactions show only a rehab move into that club.
 - **Standing shared players.** The NEO-689 tie list (NB players two or more MLB
   people aim at equally) goes in as `sharedPlayerIds`. In every season each MLB
   person who aims at one of them gets a `playerIdentity` question and is left

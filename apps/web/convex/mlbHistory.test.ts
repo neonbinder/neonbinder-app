@@ -63,6 +63,8 @@ type World = {
   txns: Tx[];
   /** Fail a request (HTTP 404). */
   fail?: (path: string, url: URL) => boolean;
+  /** Make the fetch itself throw this message (a network error), for a request. */
+  throws?: (path: string, url: URL) => string | undefined;
   /** A roster that depends on how many times that club-season was asked (1 = the plan, 2 = the apply). */
   rosterAt?: (teamId: number, season: number, nth: number) => Person[] | undefined;
 };
@@ -98,6 +100,8 @@ function installMlb(world: World) {
     const path = url.pathname.replace("/api/v1", "");
     calls.push(`${path}?${url.searchParams.toString()}`);
     if (world.fail?.(path, url)) return new Response("nope", { status: 404 });
+    const thrown = world.throws?.(path, url);
+    if (thrown !== undefined) throw new Error(thrown);
     if (path === "/teams") {
       const wanted = new Set((url.searchParams.get("sportIds") ?? "").split(","));
       return json({
@@ -1109,6 +1113,21 @@ describe("step", () => {
     const carried = (next[0].args[0] as { state: { failures: string[]; seasons: unknown[] } }).state;
     expect(carried.seasons).toHaveLength(1);
     expect(carried.failures).toEqual(full);
+  });
+
+  test("a failure line is cut to the error cap where it is pushed", async () => {
+    const { t } = await standard({
+      throws: (path, url) =>
+        path === "/teams" && url.searchParams.get("season") === "2024" ? "x".repeat(2000) : undefined,
+    });
+    await t.mutation(internal.mlbSyncWrites.takeLease, { runId: "h-manual", now: Date.now() });
+    await t.action(internal.mlbHistory.step, { run: manualRun(), pos, state: emptyState() });
+    const next = (await scheduled(t)).filter((s) => s.name.includes("mlbHistory"));
+    expect(next.length).toBeGreaterThan(0);
+    const carried = (next[0].args[0] as { state: { failures: string[] } }).state;
+    expect(carried.failures).toHaveLength(1);
+    expect(carried.failures[0]).toMatch(/^2024: /);
+    expect(carried.failures[0]).toHaveLength(500);
   });
 
   test("a real run disarmed mid-chain fails: the record is written and the lease freed, then the step rethrows", async () => {
