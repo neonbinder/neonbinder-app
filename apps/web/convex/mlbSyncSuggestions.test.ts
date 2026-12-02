@@ -1784,3 +1784,169 @@ describe("managerPlayingOverlap", () => {
     expect(await rowsOf(t)).toHaveLength(1);
   });
 });
+
+// ---------------------------------------------------------------------------
+// NEO-679 — approving 'same' merges a neighbouring stint (extend-back / bridge)
+// ---------------------------------------------------------------------------
+
+describe("playerIdentity approve: stint merges (NEO-679)", () => {
+  async function ask(t: T, source?: "manager") {
+    const sportId = await seedSport(t);
+    const teamId = await seedTeam(t, sportId, { name: "Hounds" });
+    const otherTeam = await seedTeam(t, sportId, { name: "Lanterns" });
+    const a = await seedPlayer(t, sportId, "Quill Ferrant");
+    const b = await seedPlayer(t, sportId, "Quill Ferrante");
+    await upsert(
+      t,
+      identityDraft(a, {
+        otherPlayerIds: [b],
+        mlbBirthDate: "1991-04-05",
+        rosterTeamId: teamId,
+        ...(source !== undefined ? { source } : {}),
+      }),
+    );
+    return { teamId, otherTeam, a, b };
+  }
+  const approve = (t: T, suggestionId: Id<"mlbSyncSuggestions">, choice: Id<"players"> | "new") =>
+    t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId, choice });
+  const setCareer = (t: T, b: Id<"players">, teamYears: NonNullable<Doc<"players">["teamYears"]>) =>
+    t.run((ctx) => ctx.db.patch(b, { teamYears }));
+  const careerOf = async (t: T, b: Id<"players">) => (await get(t, "players", b))?.teamYears;
+
+  test("a closed stint starting the season after is extended back to the season", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await ask(t);
+    await setCareer(t, b, [{ teamId, fromYear: S + 1, toYear: S + 3 }]);
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect(await careerOf(t, b)).toEqual([{ teamId, fromYear: S, toYear: S + 3 }]);
+  });
+
+  test("an open stint starting the season after stays open, starting at the season", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await ask(t);
+    await setCareer(t, b, [{ teamId, fromYear: S + 1 }]);
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect(await careerOf(t, b)).toEqual([{ teamId, fromYear: S }]);
+  });
+
+  test("a stint ending before and one starting after become one, the later entry gone", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, otherTeam, a, b } = await ask(t);
+    const away = { teamId: otherTeam, fromYear: 2020, toYear: 2022 };
+    await setCareer(t, b, [
+      { teamId, fromYear: 2019, toYear: S - 1 },
+      away,
+      { teamId, fromYear: S + 1, toYear: S + 2 },
+    ]);
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    const career = await careerOf(t, b);
+    expect(career).toHaveLength(2);
+    expect(career).toEqual(
+      expect.arrayContaining([{ teamId, fromYear: 2019, toYear: S + 2 }, away]),
+    );
+  });
+
+  test("a bridge to an open later stint is open", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await ask(t);
+    await setCareer(t, b, [
+      { teamId, fromYear: 2019, toYear: S - 1 },
+      { teamId, fromYear: S + 1 },
+    ]);
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect(await careerOf(t, b)).toEqual([{ teamId, fromYear: 2019 }]);
+  });
+
+  test("a manager stint after a playing question does not merge: a separate one-season stint", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await ask(t);
+    const mgr = { teamId, fromYear: S + 1, toYear: S + 2, role: "manager" as const };
+    await setCareer(t, b, [mgr]);
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect(await careerOf(t, b)).toEqual(
+      expect.arrayContaining([mgr, { teamId, fromYear: S, toYear: S }]),
+    );
+    expect(await careerOf(t, b)).toHaveLength(2);
+  });
+
+  test("a playing stint after a manager question does not merge: a separate manager stint", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await ask(t, "manager");
+    const playing = { teamId, fromYear: S + 1, toYear: S + 2 };
+    await setCareer(t, b, [playing]);
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect(await careerOf(t, b)).toEqual(
+      expect.arrayContaining([playing, { teamId, fromYear: S, toYear: S, role: "manager" }]),
+    );
+    expect(await careerOf(t, b)).toHaveLength(2);
+  });
+
+  test("a manager question merges only manager neighbours, and keeps the role", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await ask(t, "manager");
+    await setCareer(t, b, [
+      { teamId, fromYear: 2019, toYear: S - 1, role: "manager" },
+      { teamId, fromYear: S + 1, toYear: S + 1, role: "manager" },
+      { teamId, fromYear: 2018, toYear: S - 1 },
+    ]);
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect(await careerOf(t, b)).toEqual(
+      expect.arrayContaining([
+        { teamId, fromYear: 2019, toYear: S + 1, role: "manager" },
+        { teamId, fromYear: 2018, toYear: S - 1 },
+      ]),
+    );
+    expect(await careerOf(t, b)).toHaveLength(2);
+  });
+
+  test("the neighbour gone between the raise and the approve falls back to a plain new stint", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, otherTeam, a, b } = await ask(t);
+    await setCareer(t, b, [{ teamId, fromYear: S + 1, toYear: S + 2 }]);
+    const id = await suggestionIdFor(t, a, "playerIdentity");
+    const unrelated = { teamId: otherTeam, fromYear: 2010, toYear: 2011 };
+    await setCareer(t, b, [unrelated]);
+    await expect(approve(t, id, b)).resolves.toMatchObject({ status: "approved" });
+    expect(await careerOf(t, b)).toEqual(
+      expect.arrayContaining([unrelated, { teamId, fromYear: S, toYear: S }]),
+    );
+    expect(await careerOf(t, b)).toHaveLength(2);
+  });
+
+  test("a neighbour on another team is not merged", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, otherTeam, a, b } = await ask(t);
+    const elsewhere = { teamId: otherTeam, fromYear: S + 1, toYear: S + 2 };
+    await setCareer(t, b, [elsewhere]);
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect(await careerOf(t, b)).toEqual(
+      expect.arrayContaining([elsewhere, { teamId, fromYear: S, toYear: S }]),
+    );
+    expect(await careerOf(t, b)).toHaveLength(2);
+  });
+
+  test("two stints both starting the season after: one is extended back, the other is untouched", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await ask(t);
+    await setCareer(t, b, [
+      { teamId, fromYear: S + 1, toYear: S + 1 },
+      { teamId, fromYear: S + 1, toYear: S + 4 },
+    ]);
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    const career = await careerOf(t, b);
+    expect(career).toHaveLength(2);
+    expect(career?.filter((s) => s.fromYear === S)).toHaveLength(1);
+  });
+
+  test("approving twice does not merge twice: the second finds no question", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await ask(t);
+    await setCareer(t, b, [{ teamId, fromYear: S + 1, toYear: S + 3 }]);
+    const id = await suggestionIdFor(t, a, "playerIdentity");
+    await approve(t, id, b);
+    const after = await careerOf(t, b);
+    await approve(t, id, b).catch(() => undefined);
+    expect(await careerOf(t, b)).toEqual(after);
+    expect(after).toEqual([{ teamId, fromYear: S, toYear: S + 3 }]);
+  });
+});
