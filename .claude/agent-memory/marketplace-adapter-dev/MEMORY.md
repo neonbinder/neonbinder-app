@@ -114,3 +114,4 @@
 - [Cache seam wait belongs at begin](reference_cache_seam_wait_belongs_at_begin.md) — read-then-begin races; one acquire helper polls on in_flight; fake only setTimeout in tests
 - [Cache wrapper must replay live guards](reference_cache_wrapper_must_replay_live_guards.md) — kept answers skip pause/unscoped/unserved guards that read the call, not the key; guard before the cache read
 - [Lookup row lane: guard vs partial retry](reference_lookup_row_lane_guard_vs_partial_retry.md) — not-queued early return makes a team partial final; two namesakes for candidates; hold timers
+- [Rebuild loses hand-patched generated files](reference_rebuild_loses_hand_patched_generated_files.md) — back up outputs, diff rebuild by key; keep fixes in an overrides file
