@@ -50,3 +50,8 @@ Fastest Tidy Up walk (2026-11-29): Baseball > year > + Custom brand > + Custom s
 empty Cards panel. With no ids it builds from the checklist only and the walk auto-opens (~3 s). On a local deployment
 lookups are near-instant, so "Checking…" lines are hard to catch; say so rather than claim they never show. End-screen
 "N cards fixed" counts Save & next presses only; cards resolved by Apply to all are not counted.
+
+Showing a cut title fast (2026-12-01): a hand-made Insert with a pasted CSV (`number,player,team`, `No Team` cells) builds via
+"Fetch from Marketplaces" with no walk, except a row whose title overflows 80 chars: a 4-player "A / B / C / D" row opens the
+Tidy Up walk on that card with its "Left out to fit" pills. Card fields live under "Card fields" > "Show features" in the walk.
+The pasted-checklist chip does not survive a reload (the leaf shows "Add the official checklist" again); cards stay.
