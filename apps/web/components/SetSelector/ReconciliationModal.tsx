@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -67,6 +67,7 @@ import {
 } from "./base-match-probe";
 import { BASE_MATCH_COPY } from "@/lib/cards/base-match";
 import { useMediaQuery } from "@/src/hooks/useMediaQuery";
+import { PICKS_BAR_HEIGHT_VAR, usePublishedHeight } from "@/src/hooks/usePublishedHeight";
 import { PAUSE_NOTICE_COPY, sideLabel } from "@/lib/marketplace/pause-notice";
 import { unaskedSideCopy, unaskedSideName } from "@/lib/marketplace/unasked-side";
 import { WaitingOnMarketplaceRun } from "../modules/WaitingOnMarketplace";
@@ -221,6 +222,8 @@ export type ReconcileChecklist = {
  *  render would re-run every memo keyed on it). */
 const NO_SIDES: readonly string[] = [];
 const NO_HIDDEN: readonly SourceKey[] = [];
+/** Room kept between a focused row and the sticky picks bar below it, px. */
+const BAR_GAP_PX = 8;
 
 type ReconciliationModalProps = {
   isOpen: boolean;
@@ -2284,8 +2287,18 @@ function ReconciliationDialog({
   const handleDragStart = useCallback(
     (event: DragStartEvent) => {
       setActiveDragId(event.active.id as string);
-      const target = event.activatorEvent.target;
-      dragPlaceRef.current = target instanceof Element ? placeOf(target) : null;
+      // NEO-716 (Jason: "Do not move focus at all when selecting"): the drop holds the column's place
+      // only for a focus the drag took away with its row. A mouse press does not focus a button in
+      // Safari and Firefox, so a mouse drag that started with focus elsewhere never gets one: the
+      // place is kept only when the row held focus at the start, or the drag began on the keyboard.
+      const { activatorEvent } = event;
+      const target = activatorEvent.target;
+      const row = target instanceof Element ? target.closest("[data-pick-keep]") : null;
+      const focus = document.activeElement;
+      const focusInRow = !!row && !!focus && row.contains(focus);
+      const fromKeyboard = activatorEvent instanceof KeyboardEvent;
+      dragPlaceRef.current =
+        target instanceof Element && (focusInRow || fromKeyboard) ? placeOf(target) : null;
     },
     [placeOf],
   );
@@ -2659,6 +2672,29 @@ function ReconciliationDialog({
   // so a pane there is neither a region nor a tab stop. Three columns need lg's width to stand side by side.
   const lgUp = useMediaQuery("(min-width: 64rem)");
   const scrollingPanes = presentation === "embedded" && lgUp;
+  // NEO-716 (a11y, SC 2.4.11): the sticky picks bar must not hide the row a keyboard focus scrolls to.
+  // Below md the page scrolls and the bar sticks to the screen beside the wizard's footer, so the bar
+  // publishes its height for the shell's scroll padding (`html`'s) to count. From md to lg the body is
+  // the scroller and the bar sticks inside it, where `html`'s padding does not reach: the body's own
+  // scroll padding is the bar's height.
+  const mdUp = useMediaQuery("(min-width: 48rem)");
+  const [picksBarEl, setPicksBarEl] = useState<HTMLDivElement | null>(null);
+  const bodyScrollerRef = useRef<HTMLDivElement | null>(null);
+  usePublishedHeight(picksBarEl, PICKS_BAR_HEIGHT_VAR, !mdUp);
+  useLayoutEffect(() => {
+    const scroller = bodyScrollerRef.current;
+    if (!picksBarEl || !scroller || !mdUp) return;
+    const pad = () => {
+      scroller.style.scrollPaddingBottom = `${Math.ceil(picksBarEl.getBoundingClientRect().height) + BAR_GAP_PX}px`;
+    };
+    pad();
+    const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(pad);
+    resized?.observe(picksBarEl);
+    return () => {
+      resized?.disconnect();
+      scroller.style.scrollPaddingBottom = "";
+    };
+  }, [picksBarEl, mdUp]);
   // NEO-716: inline in the wizard, at every width, the Ready header folds its body away. It starts folded
   // (Jason: "ready should be collapsed by default as I expect that it is rare to want to see whats in it").
   // Local state only.
@@ -3032,8 +3068,9 @@ function ReconciliationDialog({
         />
         {/* The column's checkboxes share a line, wrapping only when the column is too narrow
             for both; a side with only one still takes a line of its own, never a blank one.
-            Each label is the box's 24px target (A-N8). */}
-        <div className="mb-2 flex flex-wrap gap-x-4">
+            Each label is the box's 24px target (A-N8); the row gap keeps wrapped boxes
+            clear of one another where a sticky footer cuts the lower one (SC 2.5.8; axe measures the box). */}
+        <div className="mb-2 flex flex-wrap gap-x-4 gap-y-2">
           {isChecklist ? (
             // NEO-496 — the checklist's own "Show all": its column opens on
             // the sections that fit this dialog (`checklist.scope`).
@@ -3389,6 +3426,7 @@ function ReconciliationDialog({
               sets, up to half the body, and folds away from its header; Pending takes the rest.
               Below lg it is the one stacked column it always was. */}
           <div
+            ref={bodyScrollerRef}
             // NEO-716: a click that lands on nothing the picking flow uses puts the picks
             // down. Rows, the picks bar and every button, field or link keep them.
             onClick={handleClickOff}
@@ -3537,7 +3575,7 @@ function ReconciliationDialog({
                   moves the columns. It wraps under the line on a phone. Where the wizard
                   scrolls as a page (below lg) the bar sticks to the screen's bottom instead,
                   at the end of this pane, and the box is not drawn. */}
-              <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+              <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
                 <div className="min-w-0 flex-[1_1_24rem]">
                   <h3
                     ref={pendingHeadingRef}
@@ -3589,7 +3627,10 @@ function ReconciliationDialog({
                 {shownSources.map((source) => renderPendingColumn(source))}
               </div>
               {stickyPicksBar && picksBar && (
-                <div className="sticky bottom-[var(--wizard-footer-h,4.5rem)] z-[5] mt-2 border-t border-rule-strong bg-raised-deep py-2 md:bottom-0">
+                <div
+                  ref={setPicksBarEl}
+                  className="sticky bottom-[var(--wizard-footer-h,4.5rem)] z-[5] mt-2 border-t border-rule-strong bg-raised-deep py-2 md:bottom-0"
+                >
                   {picksBar}
                 </div>
               )}

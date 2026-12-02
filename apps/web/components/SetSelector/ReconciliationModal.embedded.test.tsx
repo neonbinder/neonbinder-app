@@ -3,11 +3,12 @@
  * grab, no Escape, and the host's own footer in place of Cancel / Save.
  */
 
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
 import ReconciliationModal, { type PlatformItem } from "./ReconciliationModal";
 import type { RenderDialogFooter } from "../modules/DialogFrame";
+import { keyboardDrag, stubLayout } from "../../lib/testing/keyboard-drag";
 
 const BSC_S1: PlatformItem = {
   value: "Dugout Collection Artist's Proofs Series 1",
@@ -682,5 +683,151 @@ describe("ReconciliationModal — renderFooter", () => {
     const confirm = screen.getByRole("dialog", { name: /Discard/ });
     fireEvent.click(within(confirm).getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog", { name: /Discard/ })).toBeNull();
+  });
+});
+
+describe("ReconciliationModal — the sticky picks bar and keyboard focus (NEO-716 audit, SC 2.4.11)", () => {
+  const BSC_S2: PlatformItem = { value: "Dugout Collection Series 2", platformValue: "dcap-series-2" };
+  const root = document.documentElement;
+  const stubQueries = (...matching: string[]) =>
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: matching.includes(query),
+      media: query,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    }));
+  /** The picks bar is the only sticky box with z-[5] and a top rule. */
+  const barHeight = (px: number) =>
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const bar = typeof this.className === "string" && this.className.includes("border-t border-rule-strong bg-raised-deep py-2");
+      return { height: bar ? px : 0 } as DOMRect;
+    });
+  const renderThree = () =>
+    render(
+      <Theme>
+        <ReconciliationModal
+          isOpen
+          onClose={vi.fn()}
+          onConfirm={vi.fn()}
+          level="insert"
+          initialData={{ autoMatched: [], unmatchedBsc: [BSC_S1, BSC_S2], unmatchedSl: [SL_COMBINED], slCandidates: [] }}
+          checklist={{
+            sections: [{ sectionKey: "dcap cl", name: "Dugout CL", rowCount: 8, kind: "other" as const }],
+            matches: [],
+            scope: "all",
+            rowLinks: [],
+          }}
+          presentation="embedded"
+        />
+      </Theme>,
+    );
+  const pickTwo = () => {
+    fireEvent.click(screen.getByText(BSC_S1.value));
+    fireEvent.click(screen.getByText(SL_COMBINED.value));
+  };
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    root.style.removeProperty("--nb-picks-bar-h");
+  });
+
+  test("below md the bar publishes its height for the page's scroll padding while it shows, and takes it down with the picks", () => {
+    stubQueries();
+    barHeight(88.2);
+    renderThree();
+    expect(root.style.getPropertyValue("--nb-picks-bar-h")).toBe("");
+    pickTwo();
+    expect(root.style.getPropertyValue("--nb-picks-bar-h")).toBe("89px");
+    fireEvent.click(screen.getByRole("button", { name: "Clear picks" }));
+    expect(root.style.getPropertyValue("--nb-picks-bar-h")).toBe("");
+  });
+
+  test("from md to lg the body scroller carries the bar's height as its own scroll padding, and the page's variable stays down", () => {
+    stubQueries("(min-width: 48rem)");
+    barHeight(60);
+    renderThree();
+    pickTwo();
+    const scroller = screen
+      .getByRole("heading", { name: /^Pending/ })
+      .closest(".overflow-y-auto, [class*='md:overflow-y-auto']") as HTMLElement;
+    expect(scroller.style.scrollPaddingBottom).toBe("68px");
+    expect(root.style.getPropertyValue("--nb-picks-bar-h")).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Clear picks" }));
+    expect(scroller.style.scrollPaddingBottom).toBe("");
+  });
+});
+
+describe("ReconciliationModal — a drop holds focus's place only when the drag took focus away (NEO-716 audit)", () => {
+  const flushFrame = () =>
+    act(async () => {
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+    });
+  const rows = () => {
+    const handle = screen.getByText(BSC_S1.value).closest(".cursor-grab") as HTMLElement;
+    return {
+      handle,
+      bscRow: handle.parentElement!,
+      slRow: screen.getByText(SL_COMBINED.value).closest("[data-pick-keep]") as HTMLElement,
+    };
+  };
+  const slLayout = (bscRow: Element, slRow: Element) =>
+    new Map([
+      [bscRow, { top: 100, left: 0, width: 300, height: 36 }],
+      [slRow, { top: 100, left: 400, width: 300, height: 36 }],
+    ]);
+
+  test("a mouse drag that began with focus on the body (Safari, Firefox) moves no focus", async () => {
+    renderEmbedded();
+    const { handle, bscRow, slRow } = rows();
+    (document.activeElement as HTMLElement | null)?.blur();
+    expect(document.activeElement).toBe(document.body);
+    const restore = stubLayout(slLayout(bscRow, slRow));
+    const focusSpy = vi.spyOn(HTMLElement.prototype, "focus");
+    try {
+      const tick = () =>
+        act(async () => {
+          await new Promise((r) => setTimeout(r, 0));
+        });
+      act(() => {
+        fireEvent.mouseDown(handle, { button: 0, clientX: 10, clientY: 110 });
+      });
+      act(() => {
+        fireEvent.mouseMove(document, { clientX: 30, clientY: 110 });
+      });
+      await tick();
+      act(() => {
+        fireEvent.mouseMove(document, { clientX: 450, clientY: 110 });
+      });
+      await tick();
+      act(() => {
+        fireEvent.mouseUp(document, { clientX: 450, clientY: 110 });
+      });
+      await tick();
+      await flushFrame();
+      // The pair landed in Ready, so the dragged row is gone...
+      expect(screen.getByRole("heading", { name: /^Ready \(1\)/ })).toBeTruthy();
+      // ...and nothing was focused to hold its place.
+      expect(focusSpy).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(document.body);
+    } finally {
+      restore();
+      focusSpy.mockRestore();
+    }
+  });
+
+  test("a keyboard drag hands focus to its column when the dragged row leaves with its set", async () => {
+    renderEmbedded();
+    const { handle, bscRow, slRow } = rows();
+    handle.focus();
+    const restore = stubLayout(slLayout(bscRow, slRow));
+    try {
+      await keyboardDrag(handle, Array(16).fill("ArrowRight"));
+      await flushFrame();
+      expect(screen.getByRole("heading", { name: /^Ready \(1\)/ })).toBeTruthy();
+      // BSC has no rows left: its search box takes the place.
+      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Filter BSC items" }));
+    } finally {
+      restore();
+    }
   });
 });

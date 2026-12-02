@@ -5,7 +5,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { useEffect, useState } from "react";
 import { MemoryRouter } from "react-router";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import SetUpShell from "./SetUpShell";
 import { setUpDocumentTitle } from "./steps";
 
@@ -94,6 +94,52 @@ describe("Set Up shell structure", () => {
   it("lets the phone step list grow to its content instead of clipping it", () => {
     renderShell(<h2>Now</h2>);
     expect(screen.getByRole("navigation", { name: "Set up steps" }).className).not.toMatch(/max-h-/);
+  });
+});
+
+describe("Set Up shell: what sticks to the bottom of the screen (NEO-716)", () => {
+  const root = document.documentElement;
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("publishes the footer's measured height as --wizard-footer-h, follows it as it grows, and takes it down with the shell", () => {
+    let height = 72;
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+      const tall = typeof this.className === "string" && this.className.includes("sticky bottom-0 z-10");
+      return { height: tall ? height : 0 } as DOMRect;
+    });
+    const observers: Array<() => void> = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(cb: () => void) {
+          observers.push(cb);
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const { unmount } = renderShell(<h2>Now</h2>);
+    expect(root.style.getPropertyValue("--wizard-footer-h")).toBe("72px");
+    // A note that wraps on a phone makes the footer taller.
+    height = 131.4;
+    act(() => observers.forEach((cb) => cb()));
+    expect(root.style.getPropertyValue("--wizard-footer-h")).toBe("132px");
+    unmount();
+    expect(root.style.getPropertyValue("--wizard-footer-h")).toBe("");
+  });
+
+  it("keeps a focused control clear of the footer AND of the picks bar while it shows, and restores the page's own padding", () => {
+    root.style.scrollPaddingBottom = "3px";
+    const { unmount } = renderShell(<h2>Now</h2>);
+    const padding = root.style.scrollPaddingBottom;
+    expect(padding).toContain("var(--wizard-footer-h");
+    expect(padding).toContain("var(--nb-picks-bar-h, 0px)");
+    unmount();
+    expect(root.style.scrollPaddingBottom).toBe("3px");
+    root.style.scrollPaddingBottom = "";
   });
 });
 
