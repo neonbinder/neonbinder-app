@@ -598,6 +598,10 @@ function ItemName({
   );
 }
 
+/** What a click-off leaves alone: a marked pick target, or anything the user can operate. */
+const PICK_KEEP_SELECTOR =
+  '[data-pick-keep], button, a, input, textarea, select, label, summary, [role="button"], [role="checkbox"], [role="switch"], [role="tab"], [contenteditable="true"]';
+
 function DraggableItem({
   id,
   name,
@@ -663,6 +667,7 @@ function DraggableItem({
     <div
       ref={setNodeRef}
       style={style}
+      data-pick-keep=""
       className={`
  group flex flex-wrap items-center rounded-lg border
  text-sm font-medium transition-colors select-none
@@ -2233,6 +2238,28 @@ function ReconciliationDialog({
     [picks, applyPicks],
   );
 
+  // NEO-716: clicking off. A click on a pick target, a control or a field is theirs;
+  // a click on the scrollbar (it lands on the scrolling body itself) is not a click
+  // on the page; one that ends a drag is the drag's.
+  const handleClickOff = useCallback(
+    (e: React.MouseEvent<HTMLElement>) => {
+      if (activeDragId) return;
+      const target = e.target as Element;
+      if (target.closest(PICK_KEEP_SELECTOR)) return;
+      if (target === e.currentTarget) {
+        const { offsetX, offsetY } = e.nativeEvent;
+        if (
+          offsetX > e.currentTarget.clientWidth ||
+          offsetY > e.currentTarget.clientHeight
+        ) {
+          return;
+        }
+      }
+      setPicks((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+    },
+    [activeDragId],
+  );
+
   // A Ready set clicked while picks exist: every pick joins it.
   const handleAttachClick = useCallback(
     (key: string) => {
@@ -3158,6 +3185,9 @@ function ReconciliationDialog({
               sets, up to half the body, and folds away from its header; Pending takes the rest.
               Below md it is the one stacked column it always was. */}
           <div
+            // NEO-716: a click that lands on nothing the picking flow uses puts the picks
+            // down. Rows, the picks bar and every button, field or link keep them.
+            onClick={handleClickOff}
             className={`flex-1 min-h-0 overflow-y-auto py-4 space-y-6 ${
               embedded
                 ? "md:flex md:flex-col md:gap-4 md:space-y-0 md:overflow-hidden"
@@ -3224,7 +3254,7 @@ function ReconciliationDialog({
               >
               {state.ready.length === 0 ? (
                 <p className="text-xs text-ink-3 italic py-2">
-                  No sets yet. Pair two items below, or make one its own set.
+                  No sets yet. Pick items below, or make one its own set.
                 </p>
               ) : filteredReady.length === 0 ? (
                 <p className="text-xs text-ink-3 italic py-2">
@@ -3293,8 +3323,8 @@ function ReconciliationDialog({
                     Pending ({pendingCount})
                   </h3>
                   <p className="text-xs text-ink-3 mb-2">
-                    Drag one onto the other to make a set, or onto a set above to add
-                    it there. Anything left here is not saved.
+                    Pick one from each column to make a set, or drag one onto a set
+                    above to add it there. Anything left here is not saved.
                   </p>
                 </div>
                 <div className="mb-2 flex min-h-8 min-w-0 flex-[0_1_32rem] items-center justify-end">
@@ -3302,6 +3332,7 @@ function ReconciliationDialog({
                     <div
                       role="group"
                       aria-label="Picked items"
+                      data-pick-keep=""
                       className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1"
                     >
                       {pickedItems.map(({ source, item }, index) => {

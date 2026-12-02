@@ -294,6 +294,103 @@ describe("picks: a drag from one item onto another picks both", () => {
   });
 });
 
+describe("picks: clicking off puts the picks down", () => {
+  const pickTwo = () => {
+    fireEvent.click(bscRow());
+    fireEvent.click(slRow());
+    expect(bar()).toBeTruthy();
+  };
+  const nothingPicked = () => {
+    expect(bar()).toBeNull();
+    expect(isPicked(bscRow())).toBe(false);
+    expect(isPicked(slRow())).toBe(false);
+  };
+
+  test("a click on empty space (the Pending heading, the explainer) clears every pick", () => {
+    renderModal();
+    pickTwo();
+    fireEvent.click(screen.getByRole("heading", { name: /^Pending/ }));
+    nothingPicked();
+
+    pickTwo();
+    fireEvent.click(screen.getByText(/^Pick one from each column to make a set/));
+    nothingPicked();
+  });
+
+  test("a click on one pick alone clears it too", () => {
+    renderModal();
+    fireEvent.click(bscRow());
+    expect(isPicked(bscRow())).toBe(true);
+    fireEvent.click(screen.getByRole("heading", { name: /^Pending/ }));
+    expect(isPicked(bscRow())).toBe(false);
+  });
+
+  test("a click on a row keeps the other picks (it swaps or unpicks only its own)", () => {
+    renderModal();
+    pickTwo();
+    fireEvent.click(bscRow(BSC_2.value));
+    expect(isPicked(bscRow(BSC_2.value))).toBe(true);
+    expect(isPicked(slRow())).toBe(true);
+    // The row's own box, outside its handle, is a pick target as well.
+    fireEvent.click(slRow().parentElement!);
+    expect(isPicked(bscRow(BSC_2.value))).toBe(true);
+    expect(isPicked(slRow())).toBe(true);
+  });
+
+  test("a click on the picks bar (its box, a chip) keeps the picks", () => {
+    renderModal();
+    pickTwo();
+    fireEvent.click(bar()!);
+    fireEvent.click(within(bar()!).getByText("Retro Futures"));
+    expect(bar()).toBeTruthy();
+    expect(isPicked(bscRow())).toBe(true);
+    expect(isPicked(slRow())).toBe(true);
+  });
+
+  test("Make its own set on a row still makes it (the click-off does not swallow it)", () => {
+    renderModal();
+    pickTwo();
+    fireEvent.click(screen.getByRole("button", { name: `Make its own set: ${BSC_2.value}` }));
+    expect(readyCount(1)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: `BSC ${BSC_2.value}` })).toBeNull();
+  });
+
+  test("a click on a Ready set's attach button attaches the picks (it is not a click-off)", () => {
+    renderModal();
+    fireEvent.click(screen.getByRole("button", { name: `Make its own set: ${SL_2.value}` }));
+    fireEvent.click(bscRow());
+    fireEvent.click(screen.getByRole("button", { name: /^Add .* to this set, / }));
+    // The attach ran with the pick: BSC left Pending for the set.
+    expect(screen.queryByRole("button", { name: `BSC ${BSC.value}` })).toBeNull();
+    expect(readyCount(1)).toBeTruthy();
+  });
+
+  test("a click in a filter field or its box keeps the picks", () => {
+    renderModal();
+    pickTwo();
+    const filter = screen.getByRole("textbox", { name: "Filter BSC items" });
+    fireEvent.click(filter);
+    expect(bar()).toBeTruthy();
+    expect(isPicked(bscRow())).toBe(true);
+  });
+
+  test("a click on a checkbox or a button elsewhere keeps the picks", () => {
+    renderModal();
+    pickTwo();
+    for (const box of screen.queryAllByRole("checkbox")) fireEvent.click(box);
+    fireEvent.click(screen.getByRole("button", { name: "Keep picks as one set" }));
+    expect(readyCount(1)).toBeTruthy();
+  });
+
+  test("clearing never moves focus", () => {
+    renderModal();
+    pickTwo();
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+    fireEvent.click(screen.getByRole("heading", { name: /^Pending/ }));
+    expect(focus).not.toHaveBeenCalled();
+  });
+});
+
 describe("picks: nothing moves focus", () => {
   test("pick, swap, unpick, auto-make, Keep and Clear never call focus()", async () => {
     renderModal();
