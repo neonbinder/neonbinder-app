@@ -544,17 +544,30 @@ export async function usePublishersChecklist(
  * checklist section with the button (or the chip) on screen; EXIT the dialog is closed and the
  * chip is showing, nothing fetched. A chip already showing the same row count is the proof of a
  * second visit.
+ *
+ * `beforeUse` (NEO-714) runs once the preview counts `rows`, before "Use this checklist", with the
+ * open dialog: a spec asserting the preview itself. A chip already showing (a second visit) never
+ * opens the preview, so with `beforeUse` that is a failure rather than a silent skip.
  */
-export async function usePastedChecklist(page: Page, csv: string, rows: number): Promise<ChecklistFacts> {
+export async function usePastedChecklist(
+  page: Page,
+  csv: string,
+  rows: number,
+  opts: { beforeUse?: (dialog: Locator) => Promise<void> } = {},
+): Promise<ChecklistFacts> {
   const chip = publishersChecklistChip(page, rows);
   await expect(publishersChecklistButton(page).or(chip).first()).toBeVisible();
   const facts: ChecklistFacts = { path: "(pasted)", matchCards: opens(true), rows, cards: rows, paired: rows, matched: rows };
-  if (await chip.isVisible()) return facts;
+  if (await chip.isVisible()) {
+    if (opts.beforeUse) throw new Error("usePastedChecklist: the checklist chip is already showing, so the preview beforeUse asserts never opens");
+    return facts;
+  }
   await publishersChecklistButton(page).click();
   const dialog = publishersChecklistDialog(page);
   await expect(dialog).toBeVisible();
   await dialog.getByRole("textbox", { name: "Paste the checklist" }).fill(csv);
   await expect(previewRowCount(dialog, rows)).toBeVisible();
+  if (opts.beforeUse) await opts.beforeUse(dialog);
   await dialog.getByRole("button", { name: "Use this checklist" }).click();
   await expect(dialog).toBeHidden();
   await expect(chip).toBeVisible();

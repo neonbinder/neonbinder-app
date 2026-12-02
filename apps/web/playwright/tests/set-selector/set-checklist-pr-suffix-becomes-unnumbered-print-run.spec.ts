@@ -8,12 +8,14 @@
 // Jason (2026-12-01): "yes PR### and "PR: ####" should be parsed for every set"; the title token is
 // "PR #####" and sits where "/N" goes.
 //
-// R2: the strip is proved by the stored card name (the row's Edit button is named "Edit card <n>,
-// <card name>", and the drawer's Card name field), paired with the absence of either PR form on the
-// open checklist; the value by the drawer's own "Print run (not numbered)" field beside an empty
-// "Print run" (/N); the title by the drawer's Card title and its "Title built from" chip; the edit
-// and the clear by their saved lines, the description, the regenerated title and a reopened
-// drawer's read-back.
+// R2: the paste preview already shows each clean name with its "PR 25812" tag (and a screen reader
+// hears "<name>, print run 25812"), neither source form left in it; the strip is proved by the
+// stored card name (the row's Edit button is named "Edit card <n>, <card name>", and the drawer's
+// Card name field), paired with the absence of either PR form on the open checklist; the value by
+// the drawer's own "Print run (not numbered)" field beside an empty "Print run" (/N); the title by
+// the drawer's Card title and its "Title built from" chip; the edit and the clear by their saved
+// lines, the description, the regenerated title and a reopened drawer's read-back; a 0 typed first
+// is refused in the field's own alert and writes nothing.
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `upr`): ONE hand-made set per attempt, `upr<token>`, under
 // the REAL `Baseball` › 2024 › `Topps` (the cards link catalogue players), `Insert` › `Base`, no
@@ -47,6 +49,8 @@ const titleToken = (run: number) => new RegExp(`(^| )PR ${run}( |$)`);
 const descriptionLine = (run: number) => `Print run: ${run.toLocaleString("en-US")} (not serial numbered).`;
 /** The drawer's notice for a field: the field's own words, then ". Description rebuilt" when the row rebuilt it. */
 const drawerNotice = (text: string) => new RegExp(`^${escapeRe(text)}(\\. Description rebuilt)?$`);
+/** The drawer's refusal for a run that is not a whole number from 1 to 1,000,000 (CardDetailFields). */
+const UNNUMBERED_REFUSAL = "Print run (not numbered) must be a whole number between 1 and 1,000,000.";
 /** Either source form of the suffix ("PR25812", "PR: 25,812"), anywhere; never the title's own "PR 25812". */
 const SUFFIX_FORMS = /PR(25812|:\s*25,?812)/;
 
@@ -65,7 +69,28 @@ test(
     await drillToCustom(page, { sport: "Baseball", year: YEAR, manufacturer: "Topps", set: SET, variantType: "Insert", variant: "Base" });
     await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
     const csv = ["number,player,team", ...CARDS.map((c) => `${c.number},"${c.cell}",No Team`)].join("\n");
-    await usePastedChecklist(page, `${csv}\n`, CARDS.length);
+    await usePastedChecklist(page, `${csv}\n`, CARDS.length, {
+      // ══ THE PREVIEW: each row's name is already clean, its run shown beside it as the title says it ══
+      beforeUse: async (dialog) => {
+        const table = dialog.getByRole("table");
+        for (const card of CARDS) {
+          const row = table.getByRole("row").filter({ hasText: card.player });
+          await expect(row, `the preview lists #${card.number}`).toHaveCount(1);
+          // Seen: the clean name and the run's "PR 25812" tag (aria-hidden, so read by its text).
+          await expect(row).toContainText(card.player);
+          await expect(row.getByText(`PR ${RUN}`, { exact: true }), `#${card.number}'s preview tag`).toBeVisible();
+          // Heard: the Players cell reads the name, then the run in words (the sr-only span is
+          // absolutely positioned, so the accessible name may join it with a space before the comma).
+          await expect(
+            row.getByRole("cell", { name: new RegExp(`^${escapeRe(card.player)} ?, print run ${RUN}$`) }),
+            `#${card.number}'s Players cell, as a screen reader hears it`,
+          ).toBeVisible();
+        }
+        // Paired with the positives above (R2): neither source form survives into the preview.
+        await expect(table.getByText(SUFFIX_FORMS)).toHaveCount(0);
+        await expectAccessible(page, { within: dialog, label: "Official checklist preview, two rows carrying a print run not numbered" });
+      },
+    });
     await syncChecklistButton(page).click();
     const saved = page.getByText(/^Saved 2 cards\./).first();
     // Our own commit, no marketplace: the standard 7 s.
@@ -113,12 +138,25 @@ test(
     let drawer = await openCardDrawer(page, first.number);
     const field = drawer.getByRole("spinbutton", { name: "Print run (not numbered)", exact: true });
     const regenerate = drawer.getByRole("button", { name: "Regenerate card title", exact: true });
+    // A run of 0 is no print run: refused in the drawer's own words, tied to the field, nothing saved.
+    await field.fill("0");
+    await field.press("Enter");
+    const refusal = drawer.getByRole("alert").filter({ hasText: UNNUMBERED_REFUSAL });
+    await expect(refusal).toHaveText(UNNUMBERED_REFUSAL);
+    await expect(field).toHaveAttribute("aria-invalid", "true");
+    await expect(field).toHaveAccessibleDescription(UNNUMBERED_REFUSAL);
+    await expect(drawer.getByRole("status").getByText(drawerNotice("Saved Print run (not numbered)"))).toHaveCount(0);
+    await expect(cardDescription(drawer), "the refused value wrote nothing").toHaveValue(new RegExp(escapeRe(descriptionLine(RUN))));
+    await expectAccessible(page, { within: drawer, label: "Card drawer, print run not numbered refused (0)" });
+    // A whole number in range then saves, and the refusal goes.
     await field.fill(String(EDITED));
     await field.press("Enter");
     // The drawer appends ". Description rebuilt" to the field's notice once the row brings the
     // rebuilt description (the house pattern, card-trait-chips-drive-title-and-reveal-fields).
     await expect(drawer.getByRole("status").getByText(drawerNotice("Saved Print run (not numbered)"))).toBeVisible();
     await expect(field).toHaveValue(String(EDITED));
+    await expect(refusal).toHaveCount(0);
+    await expect(field).not.toHaveAttribute("aria-invalid", "true");
     await expect(cardDescription(drawer)).toHaveValue(new RegExp(escapeRe(descriptionLine(EDITED))));
     await expect(cardDescription(drawer)).not.toHaveValue(new RegExp(escapeRe(descriptionLine(RUN))));
     await regenerate.click();
@@ -141,6 +179,7 @@ test(
     await expect(
       drawer.getByRole("list", { name: "Title built from" }).getByRole("listitem").filter({ hasText: "Print run (not numbered)" }),
     ).toHaveCount(0);
+    await expectAccessible(page, { within: drawer, label: "Card drawer, print run not numbered cleared and the title rebuilt" });
     await closeCardDrawer(drawer);
 
     // Read back from the stored card: reopened, the field is empty and the title has no token.
