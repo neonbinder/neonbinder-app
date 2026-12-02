@@ -432,6 +432,67 @@ describe("tidyCards.saveCard", () => {
     expect(await playedFor2024(t, merrill, mets)).toBe(false);
   });
 
+  // NEO-715 — a card carrying the MGR chip is a manager career question.
+  describe("a card carrying the MGR chip", () => {
+    const teamYearsOf = async (t: T, playerId: Id<"players">) =>
+      (await t.run((ctx) => ctx.db.get(playerId)))!.teamYears;
+
+    test("takes the default stint as a manager stint", async () => {
+      const t = convexTest(schema, modules);
+      const { id, merrill, mets, padres } = await gapCard(t, { attributes: ["MGR"] });
+      await save(t, id, [{ playerId: merrill, teamId: mets }]);
+      expect(await teamYearsOf(t, merrill)).toHaveLength(2);
+      expect(await teamYearsOf(t, merrill)).toEqual(
+        expect.arrayContaining([
+          { teamId: padres, fromYear: 2024 },
+          { teamId: mets, fromYear: 2024, toYear: 2024, role: "manager" },
+        ]),
+      );
+    });
+
+    test("a playing stint on the team for the year already covers it: nothing is written", async () => {
+      const t = convexTest(schema, modules);
+      const { id, merrill, mets } = await gapCard(t, { attributes: ["MGR"] });
+      await t.run((ctx) => ctx.db.patch(merrill, { teamYears: [{ teamId: mets, fromYear: 2020 }] }));
+      await save(t, id, [{ playerId: merrill, teamId: mets }]);
+      expect(await teamYearsOf(t, merrill)).toEqual([{ teamId: mets, fromYear: 2020 }]);
+    });
+
+    test("a manager stint on the team for the year already covers it: nothing is written", async () => {
+      const t = convexTest(schema, modules);
+      const { id, merrill, mets, padres } = await gapCard(t, { attributes: ["MGR"] });
+      const career = [
+        { teamId: padres, fromYear: 2024 },
+        { teamId: mets, fromYear: 2020, role: "manager" as const },
+      ];
+      await t.run((ctx) => ctx.db.patch(merrill, { teamYears: career }));
+      await save(t, id, [{ playerId: merrill, teamId: mets }]);
+      expect(await teamYearsOf(t, merrill)).toEqual(career);
+    });
+
+    test("a manager stint does NOT cover a card without the MGR chip: it writes the playing stint, as before", async () => {
+      const t = convexTest(schema, modules);
+      const { id, merrill, mets, padres } = await gapCard(t);
+      await t.run((ctx) =>
+        ctx.db.patch(merrill, {
+          teamYears: [
+            { teamId: padres, fromYear: 2024 },
+            { teamId: mets, fromYear: 2020, role: "manager" as const },
+          ],
+        }),
+      );
+      await save(t, id, [{ playerId: merrill, teamId: mets }]);
+      expect(await teamYearsOf(t, merrill)).toHaveLength(3);
+      expect(await teamYearsOf(t, merrill)).toEqual(
+        expect.arrayContaining([
+          { teamId: padres, fromYear: 2024 },
+          { teamId: mets, fromYear: 2020, role: "manager" },
+          { teamId: mets, fromYear: 2024, toYear: 2024 },
+        ]),
+      );
+    });
+  });
+
   test("caps the gaps, and refuses a signed-out caller and a non-admin", async () => {
     const t = convexTest(schema, modules);
     const { id, merrill, mets } = await gapCard(t);

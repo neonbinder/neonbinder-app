@@ -33,3 +33,5 @@ Typecheck, lint, worktree, node/shell and macOS tooling gotchas that make gates 
 - [Dropping a schema field strands its read guards](reference_dropping_a_schema_field_strands_its_read_guards.md) — tsc flags only Doc-typed `!e.legacy` guards; twin types, helpers and tests keep it: grep repo-wide
 - [Per-row hook counts: report-up probes](reference_per_row_hook_counts_use_report_up_probes.md) — null probe per row reports a Map up; pure derive fn; zsh needs array not $FILES string
 - [Commit with a temp index](shared-worktree-commit-with-temp-index.md) — take only your hunks when another builder has staged/edited the same files
+- [Corpus snapshot proof via probe copy](reference_corpus_snapshot_proof_via_probe_copy.md) — diff the new corpus output vs origin/main before -u; __proto__ key trap in strip helpers
+- [Playing-stints pin pins source text](reference_playing_stints_pin_pins_source_text.md) — adding an arg to a classified teamYears call or reshaping stintsWithKeys' loop fails the pin; only the full unit run shows it

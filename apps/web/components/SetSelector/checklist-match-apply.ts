@@ -31,6 +31,7 @@
 
 import { cardNumbersAgree, preferCardNumber } from "../../lib/cards/card-number";
 import { hasCardName } from "../../lib/cards/unnamed-card";
+import { hasAttribute } from "../../convex/lib/cardAttributes";
 import type { ChecklistConflict, TeamLookupOutcome } from "./checklist-conflict";
 import type { PairingCard } from "./CardPairingModal";
 
@@ -154,6 +155,13 @@ export type ChecklistLinkRow = {
   /** NEO-591 — the team cell said "Prospect" / "Prospect (X)": the card is a prospect (its X is in `teams`). */
   prospect?: true;
   /**
+   * NEO-715 — the checklist prints the card as a rookie ("RC" / "ROOKIE"), or as
+   * a manager card. Claims about the card: a card made from the row is born with
+   * the RC / MGR chip.
+   */
+  rookie?: true;
+  manager?: true;
+  /**
    * The row's team cell as the checklist printed it ("Prospect (Oklahoma)"),
    * for display only, present when `teams` does not already read that way (a
    * resolved team is in `teams` as its full name). `checklistRowLine` prints it.
@@ -195,6 +203,8 @@ export type ChecklistPairRequest = {
     noNumber?: true;
     noTeam?: true;
     prospect?: true;
+    rookie?: true;
+    manager?: true;
     variationName?: string;
     cardName?: string;
   };
@@ -214,6 +224,8 @@ export type ChecklistPairRequest = {
  *  - `fillPlayers` — the card had no players and the row names some.
  *  - NEO-591: `isProspect` — the row says Prospect, whatever became of the
  *    team (its X, if any, is a team like any other and rides in `teams`).
+ *  - NEO-715: `isRookie` — the row prints the card as a rookie (the same flag a
+ *    marketplace's RC sets, so one RC chip), `isManager` — a manager row.
  *
  * Any of these can be absent: a row naming no team makes no claim about it.
  */
@@ -224,6 +236,8 @@ export type ChecklistPairAnswer = {
   checklistConflict?: ChecklistConflict;
   fillPlayers?: string[];
   isProspect?: true;
+  isRookie?: true;
+  isManager?: true;
 };
 
 /** The fields of a card a checklist answer may change. */
@@ -237,6 +251,8 @@ type AnswerableCard = ChecklistLinkCard & {
   /** NEO-591: the number was swapped in, not printed by a marketplace. */
   numberMinted?: true;
   isProspect?: boolean;
+  isRookie?: boolean;
+  isManager?: boolean;
 };
 
 function clean(names: readonly string[] | undefined): string[] {
@@ -282,6 +298,9 @@ export function buildChecklistPairRequests<C extends ChecklistLinkCard>(
         // read a row that is only a prospect as one that claims nothing, and
         // the relink would lose the claim.
         ...(row.prospect ? { prospect: true as const } : {}),
+        // NEO-715: and so are its rookie and manager claims.
+        ...(row.rookie ? { rookie: true as const } : {}),
+        ...(row.manager ? { manager: true as const } : {}),
         // NEO-591 (variations): the row's note survives a relink.
         ...(row.variationName ? { variationName: row.variationName } : {}),
         // NEO-645: so is the name a row with no player printed.
@@ -307,6 +326,9 @@ export function buildChecklistPairRequests<C extends ChecklistLinkCard>(
  *
  *  - NEO-591: a Prospect row marks the card `isProspect`, whatever became of
  *    the team (a conflict included).
+ *
+ *  - NEO-715: a rookie row marks the card `isRookie` and a manager row
+ *    `isManager`, likewise (the flag a marketplace's RC sets, so one chip).
  *
  *  - NEO-591: when `rowNumbers` gives the linked row's number (by card key),
  *    the card takes `preferCardNumber(card, row)` and, if the two disagree,
@@ -360,6 +382,8 @@ export function applyChecklistAnswers<C extends AnswerableCard>(
       if (out.cardNumber !== own) out.numberMinted = true;
     }
     if (answer.isProspect) out.isProspect = true;
+    if (answer.isRookie) out.isRookie = true;
+    if (answer.isManager) out.isManager = true;
     const teams = clean(answer.teams);
     // NEO-489: an empty `teams` is the checklist's "No Team" claim, applied
     // only to a card with no team of its own (the server answers a card that
@@ -393,6 +417,9 @@ export type ServerPairedRow = {
   noNumber?: true;
   noTeam?: true;
   prospect?: true;
+  /** See `ChecklistLinkRow.rookie`. */
+  rookie?: true;
+  manager?: true;
   /** See `ChecklistLinkRow.claim`. */
   claim?: string;
   /** See `ChecklistLinkRow.variationName`. */
@@ -440,6 +467,8 @@ export function pairedRowOf(row: ServerPairedRow): ChecklistLinkRow {
     ...(row.noNumber ? { noNumber: true as const } : {}),
     ...(row.noTeam ? { noTeam: true as const } : {}),
     ...(row.prospect ? { prospect: true as const } : {}),
+    ...(row.rookie ? { rookie: true as const } : {}),
+    ...(row.manager ? { manager: true as const } : {}),
     ...(row.claim ? { claim: row.claim } : {}),
     ...(row.variationName ? { variationName: row.variationName } : {}),
     // NEO-645: the name the row gave a card with no player (the placeholder is no name).
@@ -462,6 +491,7 @@ export const UNLINKED_ROW_ID_PREFIX = "unlinked:";
  * or says No Team; a row naming no team makes no claim.
  *
  * NEO-591: a Prospect row is `isProspect`; its X is one of `teams`.
+ * NEO-715: a rookie row is `isRookie` and a manager row `isManager`.
  */
 export function pairedRowCard(row: ServerPairedRow, rowId: string): PairingCard {
   const claimsTeam = row.teams.length > 0 || row.noTeam === true;
@@ -471,6 +501,8 @@ export function pairedRowCard(row: ServerPairedRow, rowId: string): PairingCard 
     ...(row.players.length > 0 ? { players: [...row.players] } : {}),
     ...(claimsTeam ? { teams: [...row.teams], teamLookup: "checklist" as const } : {}),
     ...(row.prospect ? { isProspect: true } : {}),
+    ...(row.rookie ? { isRookie: true } : {}),
+    ...(row.manager ? { isManager: true } : {}),
     // The row line keeps reading as the checklist printed it after an Unlink.
     ...(row.prospect && row.claim ? { teamCell: row.claim } : {}),
     platformData: {},
@@ -494,6 +526,11 @@ export function pairedRowCard(row: ServerPairedRow, rowId: string): PairingCard 
  *  - NEO-591: the number goes back to `revert.cardNumber` (absent: the row did
  *    not change it), and the checklist's number leaves `sourceNumbers`.
  *  - NEO-591: the row's Prospect claim goes with it: no `isProspect`.
+ *  - NEO-715: so does its manager claim (no `isManager`), and its rookie claim:
+ *    `isRookie` stays only when the card's own `attributes` hold RC. A
+ *    marketplace card's `isRookie` is always derived from its RC attribute, so
+ *    this puts back what the marketplace said and nothing the row added; a
+ *    marketplace RC or MGR chip lives in `attributes` and survives.
  *
  * Returns `null` for a card with no undoable pairing. The name and
  * `platformData` are never touched.
@@ -507,6 +544,8 @@ export function revertServerChecklistPair<C extends PairingCard>(card: C): C | n
   delete out.checklistLink;
   delete out.checklistConflict;
   delete out.isProspect;
+  delete out.isManager;
+  if (!hasAttribute(out.attributes, "RC")) delete out.isRookie;
   if (revert.cardNumber !== undefined) out.cardNumber = revert.cardNumber;
   const remaining = withoutChecklistNumber(out.sourceNumbers);
   if (remaining) out.sourceNumbers = remaining;

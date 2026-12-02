@@ -471,7 +471,7 @@ describe("parsePublishedChecklist — collector review B2: team separators", () 
   it("a marker-only comma part does not count either", () => {
     const out = parsePublishedChecklist("1 Shohei Ohtani, Los Angeles Dodgers, RC");
     expect(out.rows).toEqual([
-      { number: "1", players: ["Shohei Ohtani"], teams: ["Los Angeles Dodgers"] },
+      { number: "1", players: ["Shohei Ohtani"], teams: ["Los Angeles Dodgers"], rookie: true },
     ]);
   });
 
@@ -605,14 +605,14 @@ describe("parsePublishedChecklist — collector review S1: hobby markers", () =>
     );
     expect(out.rows).toEqual([
       { number: "1", players: ["Mike Trout"], teams: ["Los Angeles Angels"] },
-      { number: "2", players: ["Jackson Holliday"], teams: [] },
+      { number: "2", players: ["Jackson Holliday"], teams: [], rookie: true },
       { number: "3", players: ["Paul Skenes"], teams: ["Pittsburgh Pirates"] },
     ]);
   });
 
   it("a trailing ', <marker>' is a note, never the team", () => {
     const out = parsePublishedChecklist("2 Jackson Holliday, RC");
-    expect(out.rows).toEqual([{ number: "2", players: ["Jackson Holliday"], teams: [] }]);
+    expect(out.rows).toEqual([{ number: "2", players: ["Jackson Holliday"], teams: [], rookie: true }]);
   });
 
   it("drops markers in CSV cells too", () => {
