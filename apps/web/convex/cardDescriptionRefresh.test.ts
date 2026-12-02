@@ -168,7 +168,7 @@ describe("updateCard: a fact change rebuilds an unedited description", () => {
     const { t, fx, asAdmin } = await setup();
     await asAdmin.mutation(api.selectorOptions.updateCard, { id: fx.gold1, unnumberedPrintRun: 25812 });
     const after = await storedDescription(t, fx.gold1);
-    expect(after).toContain("Print run: 25812 (PR 25812), not serial numbered.");
+    expect(after).toContain("Print run: 25,812 (not serial numbered).");
     // The card's own numbered run keeps its own line.
     expect(after).toContain("(/50)");
     expect(after).toBe(await builderDescription(t, fx.gold1));

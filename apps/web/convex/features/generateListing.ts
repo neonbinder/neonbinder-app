@@ -2540,7 +2540,7 @@ function describedError(label: string, detail: string | undefined): string {
  * Q4), one fact per line. Collector search substring-matches it, so it states
  * both the long forms and the short forms collectors type: "Rookie Card" and
  * `RC`, autograph wording and `AUTO`, `RELIC`, "Serial numbered to N" and
- * `/N`, "Print run: N (PR N), not serial numbered" (NEO-714), `SP`/`SSP`, and
+ * `/N`, "Print run: N (not serial numbered)" (NEO-714), `SP`/`SSP`, and
  * `#<cardNumber>` with its "#". Players are named in
  * full and in reading order ("Dwight Gooden", never "Gooden, Dwight").
  *
@@ -2640,7 +2640,7 @@ export function generateListingDescription(
   // NEO-714 (Jason, 2026-12-01): a print run that is never /N, said as such.
   if (inputs.unnumberedPrintRun) {
     const run = inputs.unnumberedPrintRun;
-    lines.push(`Print run: ${run} (${unnumberedPrintRunText(run)}), not serial numbered.`);
+    lines.push(`Print run: ${run.toLocaleString("en-US")} (not serial numbered).`);
   }
   if (isAutographed(inputs)) {
     const format = autographFormat(inputs);
@@ -2711,7 +2711,10 @@ const DESCRIPTION_FACT_LINES: readonly RegExp[] = [
   /^Variation\.$/,
   /^Serial numbered to \d+ \(\/\d+\)\.$/,
   // NEO-714 — a print run that is not serial numbered.
+  // The earlier "Print run: 25812 (PR 25812), not serial numbered." form stays
+  // recognised: a stored line from before the wording changed is still generated.
   /^Print run: \d+ \(PR \d+\), not serial numbered\.$/,
+  /^Print run: \d{1,3}(?:,\d{3})* \(not serial numbered\)\.$/,
   /^Autographed \(AUTO\), .+\.$/,
   // NEO-693 — AU with no format known.
   /^Autographed \(AUTO\)\.$/,

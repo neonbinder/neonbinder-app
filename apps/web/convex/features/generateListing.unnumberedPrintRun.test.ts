@@ -148,7 +148,7 @@ describe("NEO-714 the description line", () => {
   test("a non-serial line follows the player line", () => {
     expect(generateListingDescription({ ...BASE, ...PR })).toBe(
       "2024 Topps Now card of Shohei Ohtani, #12.\n" +
-        "Print run: 25812 (PR 25812), not serial numbered.\n" +
+        "Print run: 25,812 (not serial numbered).\n" +
         "Team: Los Angeles Dodgers.\n" +
         "Sport: Baseball.",
     );
@@ -158,12 +158,21 @@ describe("NEO-714 the description line", () => {
     const lines = generateListingDescription({ ...BASE, ...PR, printRun: 99 }).split("\n");
     const serial = lines.indexOf("Serial numbered to 99 (/99).");
     expect(serial).toBeGreaterThan(-1);
-    expect(lines[serial + 1]).toBe("Print run: 25812 (PR 25812), not serial numbered.");
+    expect(lines[serial + 1]).toBe("Print run: 25,812 (not serial numbered).");
   });
 
   test("the generated description reads as the generator's own (never mistaken for a hand edit)", () => {
     expect(readsAsGeneratedDescription(generateListingDescription({ ...BASE, ...PR }))).toBe(true);
     expect(readsAsGeneratedDescription(generateListingDescription({ ...BASE, ...PR, printRun: 99 }))).toBe(true);
+  });
+
+  test("the earlier wording of the line still reads as generated", () => {
+    const old = generateListingDescription({ ...BASE, ...PR }).replace(
+      "Print run: 25,812 (not serial numbered).",
+      "Print run: 25812 (PR 25812), not serial numbered.",
+    );
+    expect(old).toContain("(PR 25812)");
+    expect(readsAsGeneratedDescription(old)).toBe(true);
   });
 });
 

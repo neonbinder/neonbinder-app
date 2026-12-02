@@ -17,6 +17,7 @@ import { Textarea } from "../primitives/Textarea";
 import { Checkbox } from "../primitives/Checkbox";
 import PublisherChecklistLinks from "./PublisherChecklistLinks";
 import { checklistClaimParts, checklistClaimText, CLAIM_JOINER } from "../../lib/checklists/prospect-team-text";
+import { unnumberedPrintRunText } from "../../convex/features/generateListing";
 import { inertBackground } from "@/lib/dom/inert-background";
 import { useDebouncedValue } from "@/src/hooks/useDebouncedValue";
 import {
@@ -730,6 +731,14 @@ export default function PublishedChecklistDialog({
                                 row.players.join(", ")
                               ) : (
                                 <span className="text-ink-3">None</span>
+                              )}
+                              {row.unnumberedPrintRun !== undefined && (
+                                // NEO-714: the run came off the name, so it is
+                                // shown beside it, as the listing title says it.
+                                <span className="whitespace-nowrap text-xs text-ink-3">
+                                  {" · "}
+                                  {unnumberedPrintRunText(row.unnumberedPrintRun)}
+                                </span>
                               )}
                             </td>
                             <td className="px-3 py-1 align-top text-ink-2">

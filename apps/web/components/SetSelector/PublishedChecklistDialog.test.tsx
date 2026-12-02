@@ -568,6 +568,18 @@ describe("PublishedChecklistDialog — No Team (NEO-489)", () => {
     expect(cells[2].textContent).toBe("Cincinnati Reds");
   });
 
+  it("shows a stripped print run as a muted tag after the clean name (NEO-714)", async () => {
+    open();
+    await paste("#,Player,Team\n5,Gunnar Henderson PR25812,Baltimore Orioles\n6,Adley Rutschman,Baltimore Orioles");
+    await waitFor(() => expect(screen.getByText("2 rows")).toBeTruthy());
+    const rows = within(screen.getByRole("table")).getAllByRole("row");
+    const tagged = within(rows[1]).getAllByRole("cell")[1];
+    expect(tagged.textContent).toBe("Gunnar Henderson · PR 25812");
+    expect(tagged.querySelector(".text-ink-3")?.textContent).toBe(" · PR 25812");
+    // A row with no stripped run carries no tag.
+    expect(within(rows[2]).getAllByRole("cell")[1].textContent).toBe("Adley Rutschman");
+  });
+
   it("hands a No Team row on with noTeam and no teams", async () => {
     const { onUse } = open();
     await paste("1 Host One - No Team");

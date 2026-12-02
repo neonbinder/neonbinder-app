@@ -875,7 +875,7 @@ describe("buildCardRowForInsert — the unnumbered print run (NEO-714)", () => {
     const built = buildCardRowForInsert(baseCard({ unnumberedPrintRun: 25812 }), baseSet(), NOW);
     expect(built.row.unnumberedPrintRun).toBe(25812);
     expect(built.row.listingTitle).toContain("PR 25812");
-    expect(built.row.listingDescription).toContain("Print run: 25812 (PR 25812), not serial numbered.");
+    expect(built.row.listingDescription).toContain("Print run: 25,812 (not serial numbered).");
   });
 
   test("it is never /N: no printRun, no slash in the title, no 'Serial numbered' line", () => {

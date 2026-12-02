@@ -1,8 +1,8 @@
 // NEO-714 (R1): a print run written on the end of a checklist's player name ("PR25812",
 // "PR: 25,812") is taken off the name and kept as the card's "Print run (not numbered)". The card
 // is born with a clean name and the number in its drawer's attributes; its listing title says
-// "PR 25812" (never "/25812"), its description says "Print run: 25812 (PR 25812), not serial
-// numbered."; and the operator edits and clears the value in the drawer, the description following
+// "PR 25812" (never "/25812"), its description says "Print run: 25,812 (not serial
+// numbered)."; and the operator edits and clears the value in the drawer, the description following
 // at once and the title on Regenerate.
 //
 // Jason (2026-12-01): "yes PR### and "PR: ####" should be parsed for every set"; the title token is
@@ -44,7 +44,7 @@ const EDITED = 7500;
 /** The title token: "PR <n>", a whole word of the title. */
 const titleToken = (run: number) => new RegExp(`(^| )PR ${run}( |$)`);
 /** The description's own line for the run. */
-const descriptionLine = (run: number) => `Print run: ${run} (PR ${run}), not serial numbered.`;
+const descriptionLine = (run: number) => `Print run: ${run.toLocaleString("en-US")} (not serial numbered).`;
 /** The drawer's notice for a field: the field's own words, then ". Description rebuilt" when the row rebuilt it. */
 const drawerNotice = (text: string) => new RegExp(`^${escapeRe(text)}(\\. Description rebuilt)?$`);
 /** Either source form of the suffix ("PR25812", "PR: 25,812"), anywhere; never the title's own "PR 25812". */
