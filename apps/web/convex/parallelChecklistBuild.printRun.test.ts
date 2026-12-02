@@ -40,6 +40,7 @@ type StubCard = {
   cardName: string;
   players?: string[];
   printRun?: number;
+  unnumberedPrintRun?: number;
   platformRef: string;
 };
 
@@ -436,5 +437,115 @@ describe("buildParallelChecklist — print runs from the parallel's linked check
     const [copy] = await cardsOn(t, parallel);
     expect(copy.printRun).toBe(99);
     expect((await rowOf(t, parallel))!.printRun).toBe(99);
+  });
+});
+
+describe("buildParallelChecklist — the print run that is not numbered (NEO-714)", () => {
+  /** The source card carries its own value, to prove it is never copied. */
+  const setSourceValue = (t: T, id: Id<"cardChecklist">, unnumberedPrintRun: number) =>
+    t.run((ctx) => ctx.db.patch(id, { unnumberedPrintRun }));
+
+  test("a copy takes its own BSC row's value, never the source card's, and never as printRun", async () => {
+    const t = convexTest(schema, modules);
+    const { source, parallel } = await seed(t, "linkedInsert");
+    const griffey = await card(t, source, "1", "Ken Griffey Jr.");
+    await card(t, source, "2", "Mike Trout");
+    await setSourceValue(t, griffey, 777);
+    bscState.cards = [
+      {
+        cardNumber: "1",
+        cardName: "Ken Griffey Jr.",
+        players: ["Ken Griffey Jr."],
+        platformRef: "bsc-1",
+        unnumberedPrintRun: 25812,
+      },
+      { cardNumber: "2", cardName: "Mike Trout", players: ["Mike Trout"], platformRef: "bsc-2" },
+    ];
+
+    const result = await build(t, parallel);
+
+    expect(result.status).toBe("built");
+    const copies = await cardsOn(t, parallel);
+    const byName = Object.fromEntries(copies.map((c) => [c.cardName, c]));
+    expect(byName["Ken Griffey Jr."].unnumberedPrintRun).toBe(25812);
+    expect(byName["Ken Griffey Jr."].printRun).toBeUndefined();
+    // A copy whose own row says none has none: the source's 777 is not copied.
+    expect(byName["Mike Trout"]).not.toHaveProperty("unnumberedPrintRun");
+    expect(copies.some((c) => c.unnumberedPrintRun === 777)).toBe(false);
+  });
+
+  test("the source card's value alone never reaches a copy", async () => {
+    const t = convexTest(schema, modules);
+    const { source, parallel } = await seed(t, "linkedInsert");
+    const griffey = await card(t, source, "1", "Ken Griffey Jr.");
+    await setSourceValue(t, griffey, 777);
+    bscState.cards = [
+      { cardNumber: "1", cardName: "Ken Griffey Jr.", players: ["Ken Griffey Jr."], platformRef: "bsc-1" },
+    ];
+
+    await build(t, parallel);
+
+    const [copy] = await cardsOn(t, parallel);
+    expect(copy).not.toHaveProperty("unnumberedPrintRun");
+  });
+
+  test("BSC first: its value wins over SportLots, and SportLots fills a card BSC left bare", async () => {
+    const t = convexTest(schema, modules);
+    const { source, parallel } = await seed(t, "linkedInsert");
+    await card(t, source, "1", "Ken Griffey Jr.");
+    await card(t, source, "2", "Mike Trout");
+    bscState.cards = [
+      {
+        cardNumber: "1",
+        cardName: "Ken Griffey Jr.",
+        players: ["Ken Griffey Jr."],
+        platformRef: "bsc-1",
+        unnumberedPrintRun: 25812,
+      },
+      { cardNumber: "2", cardName: "Mike Trout", players: ["Mike Trout"], platformRef: "bsc-2" },
+    ];
+    slState.bySlId["SL-PARALLEL-1"] = [
+      {
+        cardNumber: "1",
+        cardName: "Ken Griffey Jr.",
+        players: ["Ken Griffey Jr."],
+        platformRef: "sl-1",
+        unnumberedPrintRun: 500,
+      },
+      {
+        cardNumber: "2",
+        cardName: "Mike Trout",
+        players: ["Mike Trout"],
+        platformRef: "sl-2",
+        unnumberedPrintRun: 600,
+      },
+    ];
+
+    await build(t, parallel);
+
+    const byName = Object.fromEntries((await cardsOn(t, parallel)).map((c) => [c.cardName, c.unnumberedPrintRun]));
+    expect(byName).toEqual({ "Ken Griffey Jr.": 25812, "Mike Trout": 600 });
+  });
+
+  test("the copy's title says 'PR 25812' and never '/25812'", async () => {
+    const t = convexTest(schema, modules);
+    const { source, parallel } = await seed(t, "linkedInsert");
+    await card(t, source, "1", "Ken Griffey Jr.");
+    bscState.cards = [
+      {
+        cardNumber: "1",
+        cardName: "Ken Griffey Jr.",
+        players: ["Ken Griffey Jr."],
+        platformRef: "bsc-1",
+        unnumberedPrintRun: 25812,
+      },
+    ];
+
+    await build(t, parallel);
+
+    const [copy] = await cardsOn(t, parallel);
+    expect(copy.listingTitle).toContain("PR 25812");
+    expect(copy.listingTitle).not.toContain("/25812");
+    expect((await rowOf(t, parallel))!.printRun).toBeUndefined();
   });
 });

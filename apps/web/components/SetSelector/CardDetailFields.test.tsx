@@ -128,6 +128,19 @@ describe("CardDetailFields sections (NEO-645)", () => {
   });
 });
 
+describe("the print run section (NEO-714)", () => {
+  it("holds both inputs, so Tidy Up's More about this card shows them too", () => {
+    render(<Host sections={MORE_ABOUT_SECTIONS} />);
+    expect(screen.getByLabelText("Print run")).not.toBeNull();
+    expect(screen.getByLabelText("Print run (not numbered)")).not.toBeNull();
+  });
+
+  it("the (not numbered) input is absent when the section is not asked for", () => {
+    render(<Host sections={["name"]} />);
+    expect(screen.queryByLabelText("Print run (not numbered)")).toBeNull();
+  });
+});
+
 describe("CardDetailPanel still renders every section (NEO-645 regression)", () => {
   it("shows all sections plus its own chrome", () => {
     render(

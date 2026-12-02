@@ -135,6 +135,30 @@ describe("carriedTitleRest", () => {
     });
   });
 
+  // NEO-714 — "PR 25812" is the source's own unnumbered print run: carried
+  // once, like /N, to be swapped for the copy's own at assess time.
+  describe("unnumbered print run (NEO-714)", () => {
+    const unnumbered = { ...SOURCE, unnumberedPrintRun: 25812 };
+
+    test("the source's own PR stays in the rest, to be swapped later", () => {
+      expect(rest("2024 Topps Chrome Anime Trout PR 25812 Halos", unnumbered)).toBe("Trout PR 25812 Halos");
+    });
+
+    test("a PR that is not the source's own is never carried", () => {
+      expect(rest("2024 Topps Chrome Anime Trout PR 500", unnumbered)).toBeUndefined();
+      expect(rest("2024 Topps Chrome Anime Trout PR 25812")).toBeUndefined();
+    });
+
+    test("the source's own PR twice, or beside another, is refused", () => {
+      expect(rest("2024 Topps Chrome Anime Trout PR 25812 PR 25812", unnumbered)).toBeUndefined();
+      expect(rest("2024 Topps Chrome Anime Trout PR 25812 PR 500", unnumbered)).toBeUndefined();
+    });
+
+    test("the word PR without digits after it is just a word", () => {
+      expect(rest("2024 Topps Chrome Anime Trout PR Halos", unnumbered)).toBe("Trout PR Halos");
+    });
+  });
+
   test("a flagged source is no answer to copy", () => {
     expect(rest("2024 Topps Chrome Anime Trout Halos", SOURCE, true)).toBeUndefined();
   });
@@ -526,3 +550,39 @@ describe("NEO-637 the builder and the parallel copy make the same box decision",
   });
 });
 
+
+describe("assessParallelCopyTitle: the unnumbered print run (NEO-714)", () => {
+  // "Kanji Gold Refractor" fits in 80 but gives up the Angels (a Tidy Up cut),
+  // so the carried words are re-headed; the PR in them is the copy's own.
+  const copy = (run?: number, printRun = 50) =>
+    parallel("Kanji Gold Refractor", printRun, run ? { unnumberedPrintRun: run } : {});
+  const HEAD = "2024 Topps Chrome Anime Kanji Gold Refractor";
+
+  test("the fixture is what it claims: the builder is in Tidy Up, so the carried words are used", () => {
+    expect(assessListingTitle(copy()).tidyUp).toBe(true);
+    expect(assessParallelCopyTitle(copy(), "Trout Halos").carried).toBe(true);
+  });
+
+  test("a carried PR is swapped for the copy's own value, in place", () => {
+    const outcome = assessParallelCopyTitle(copy(500), "Trout PR 25812 Halos /50");
+    expect(outcome.carried).toBe(true);
+    expect(outcome.title).toBe(`${HEAD} Trout PR 500 Halos /50`);
+  });
+
+  test("a carried PR is dropped when the copy has none", () => {
+    const outcome = assessParallelCopyTitle(copy(), "Trout PR 25812 Halos");
+    expect(outcome.carried).toBe(true);
+    expect(outcome.title).toBe(`${HEAD} Trout Halos /50`);
+  });
+
+  test("a copy with its own PR and none carried gets it appended, after /N", () => {
+    const outcome = assessParallelCopyTitle(copy(500), "Trout Halos");
+    expect(outcome.carried).toBe(true);
+    expect(outcome.title).toBe(`${HEAD} Trout Halos /50 PR 500`);
+  });
+
+  test("with both, /N and PR are each swapped on their own", () => {
+    const outcome = assessParallelCopyTitle(copy(500, 25), "Trout /99 PR 25812");
+    expect(outcome.title).toBe(`${HEAD} Trout /25 PR 500`);
+  });
+});

@@ -1441,6 +1441,82 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
   });
 
   // -------------------------------------------------------------------------
+  // Print run (not numbered) (NEO-714)
+  // -------------------------------------------------------------------------
+
+  const unnumberedInput = () =>
+    screen.getByLabelText("Print run (not numbered)") as HTMLInputElement;
+
+  it("shows the stored value in its own field, apart from Print run (/N)", () => {
+    renderPanel({ card: makeCard({ printRun: 99, unnumberedPrintRun: 25812 }) });
+
+    expect(unnumberedInput().value).toBe("25812");
+    expect(printRunInput().value).toBe("99");
+  });
+
+  it("saves a typed value as unnumberedPrintRun and never as printRun", async () => {
+    renderPanel({ card: makeCard() });
+
+    await editAndCommit(unnumberedInput(), "25812");
+
+    await waitFor(() => expect(mockUpdateCard).toHaveBeenCalledTimes(1));
+    expect(mockUpdateCard).toHaveBeenCalledWith({
+      id: CARD_ID,
+      unnumberedPrintRun: 25812,
+    });
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toBe("Saved Print run (not numbered)");
+  });
+
+  it("clearing it sends null and says Cleared", async () => {
+    renderPanel({ card: makeCard({ unnumberedPrintRun: 25812 }) });
+
+    await editAndCommit(unnumberedInput(), "");
+
+    await waitFor(() => expect(mockUpdateCard).toHaveBeenCalledTimes(1));
+    expect(mockUpdateCard).toHaveBeenCalledWith({
+      id: CARD_ID,
+      unnumberedPrintRun: null,
+    });
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toBe("Cleared Print run (not numbered)");
+  });
+
+  it.each(["2.5", "0", "1000001"])("refuses %s inline and sends nothing", async (typed) => {
+    renderPanel({ card: makeCard() });
+
+    await editAndCommit(unnumberedInput(), typed);
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(
+      "Print run (not numbered) must be a whole number between 1 and 1,000,000.",
+    );
+    expect(mockUpdateCard).not.toHaveBeenCalled();
+    expect(unnumberedInput().value).toBe(typed);
+  });
+
+  it("accepts exactly 1,000,000", async () => {
+    renderPanel({ card: makeCard() });
+
+    await editAndCommit(unnumberedInput(), "1000000");
+
+    await waitFor(() => expect(mockUpdateCard).toHaveBeenCalledTimes(1));
+    expect(mockUpdateCard).toHaveBeenCalledWith({
+      id: CARD_ID,
+      unnumberedPrintRun: 1_000_000,
+    });
+  });
+
+  it("editing Print run (/N) does not touch the other field", async () => {
+    renderPanel({ card: makeCard({ unnumberedPrintRun: 25812 }) });
+
+    await editAndCommit(printRunInput(), "99");
+
+    await waitFor(() => expect(mockUpdateCard).toHaveBeenCalledTimes(1));
+    expect(mockUpdateCard).toHaveBeenCalledWith({ id: CARD_ID, printRun: 99 });
+  });
+
+  // -------------------------------------------------------------------------
   // Refusals
   // -------------------------------------------------------------------------
 

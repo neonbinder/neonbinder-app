@@ -38,6 +38,7 @@ const card = (s: SetRef): Card => ({
   players: [{ id: "p-1", name: "Brock Purdy" }] as Card["players"],
   teams: [],
   printRun: null,
+  unnumberedPrintRun: null,
   features: [],
   cardVariation: null,
   isVariation: false,

@@ -80,6 +80,7 @@ function card(opts: {
     players: [{ id: "p", name: opts.player ?? "Player" }],
     teams: [],
     printRun: null,
+    unnumberedPrintRun: null,
     features: [],
     cardVariation: null,
     isVariation: false,
