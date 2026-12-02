@@ -2683,6 +2683,9 @@ function ReconciliationDialog({
     return (
       <div
         key={key}
+        // NEO-716: from md up in the wizard each column is its own flex column, so
+        // its header, filter and toggles stay put and only its list (below) scrolls.
+        className={scrollingPanes ? "flex min-h-0 min-w-0 flex-col" : undefined}
         onFocusCapture={() => {
           lastFocusSourceRef.current = key;
         }}
@@ -2860,7 +2863,22 @@ function ReconciliationDialog({
             <span id={toggleTextId}>{toggleVisible}</span>
           </button>
         )}
-        <div className="space-y-1.5 min-h-[60px]">
+        <div
+          // NEO-716: the column's own scroller from md up (embedded), a named
+          // region and tab stop only while it scrolls, as Group Parallels' panes.
+          {...(scrollingPanes
+            ? {
+                role: "region",
+                "aria-label": `${source.label} ${isChecklist ? "sections" : "items"}`,
+                tabIndex: 0,
+              }
+            : {})}
+          className={`space-y-1.5 min-h-[60px] ${
+            scrollingPanes
+              ? "flex-1 overflow-y-auto p-1 rounded-lg focus-outline focus-visible:-outline-offset-2"
+              : ""
+          }`}
+        >
           {revealMismatched && (
             // Set apart from the rows that matched by an amber rule, the
             // reason's own tone, so the eye reads them as one group.
@@ -3146,9 +3164,11 @@ function ReconciliationDialog({
             </div>
 
             {/* ── PENDING ───────────────────────────────────────────── */}
+            {/* NEO-716: this pane no longer scrolls as a whole from md up. Its heading,
+                explainer and live lines stay at the top; each source column below scrolls
+                its own list, so it is neither a region nor a tab stop. */}
             <div
-              {...(scrollingPanes ? { role: "region", "aria-label": "Pending cards", tabIndex: 0 } : {})}
-              className={embedded ? "md:min-h-0 md:overflow-y-auto md:px-1 rounded-lg focus-outline focus-visible:-outline-offset-2" : undefined}
+              className={embedded ? "md:flex md:min-h-0 md:flex-col md:overflow-hidden md:px-1 rounded-lg" : undefined}
             >
               <h3
                 ref={pendingHeadingRef}
@@ -3183,7 +3203,9 @@ function ReconciliationDialog({
                   set" button left the item name one letter wide. */}
               <div
                 ref={pendingGridRef}
-                className={`grid ${PENDING_GRID_COLS[shownSources.length] ?? "grid-cols-2"} max-sm:grid-cols-1 gap-4`}
+                className={`grid ${PENDING_GRID_COLS[shownSources.length] ?? "grid-cols-2"} max-sm:grid-cols-1 gap-4 ${
+                  scrollingPanes ? "min-h-0 flex-1 grid-rows-1" : ""
+                }`}
               >
                 {shownSources.map((source) => renderPendingColumn(source))}
               </div>

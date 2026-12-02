@@ -116,14 +116,16 @@ describe("ReconciliationModal — heading and layout", () => {
     expect(dialog.innerHTML).toContain("border-t border-rule-strong");
   });
 
-  test("embedded, the Ready list and the Pending columns are two panes that scroll on their own from md up", () => {
+  test("embedded, the Ready list is a pane that scrolls on its own from md up and the Pending pane holds its columns", () => {
     renderEmbedded(hostFooter);
     const ready = screen.getByRole("heading", { name: /^Ready/ }).parentElement!;
     const pending = screen.getByRole("heading", { name: /^Pending/ }).parentElement!;
-    for (const pane of [ready, pending]) {
-      expect(pane.className).toContain("md:overflow-y-auto");
-      expect(pane.className).toContain("md:min-h-0");
-    }
+    expect(ready.className).toContain("md:overflow-y-auto");
+    expect(ready.className).toContain("md:min-h-0");
+    // NEO-716: Pending does not scroll as a whole; each source column scrolls its own list.
+    expect(pending.className).toContain("md:min-h-0");
+    expect(pending.className).toContain("md:overflow-hidden");
+    expect(pending.className).not.toContain("md:overflow-y-auto");
     expect(ready.parentElement).toBe(pending.parentElement);
     expect(ready.parentElement!.className).toContain("md:grid-cols-");
     expect(ready.parentElement!.className).toContain("md:overflow-hidden");
@@ -154,6 +156,8 @@ describe("ReconciliationModal — heading and layout", () => {
       );
       expect(screen.queryByRole("region", { name: "Ready cards" })).toBeNull();
       expect(screen.queryByRole("region", { name: "Pending cards" })).toBeNull();
+      expect(screen.queryByRole("region", { name: "BSC items" })).toBeNull();
+      expect(screen.queryByRole("region", { name: "SportLots items" })).toBeNull();
       expect(screen.getByRole("heading", { name: /^Ready/ }).parentElement!.hasAttribute("tabindex")).toBe(false);
       narrow.unmount();
 
@@ -170,9 +174,16 @@ describe("ReconciliationModal — heading and layout", () => {
           />
         </Theme>,
       );
-      for (const name of ["Ready cards", "Pending cards"]) {
+      // Ready scrolls as one pane; Pending does not, its source columns each scroll their own list.
+      for (const name of ["Ready cards", "BSC items", "SportLots items"]) {
         expect(screen.getByRole("region", { name }).getAttribute("tabindex")).toBe("0");
       }
+      expect(screen.queryByRole("region", { name: "Pending cards" })).toBeNull();
+      const bscList = screen.getByRole("region", { name: "BSC items" });
+      expect(bscList.className).toContain("overflow-y-auto");
+      // The column's header stays outside the scrolling list.
+      expect(bscList.contains(screen.getByRole("heading", { name: /^BSC \(/ }))).toBe(false);
+      expect(bscList.contains(screen.getByRole("textbox", { name: "Filter BSC items" }))).toBe(false);
     } finally {
       vi.unstubAllGlobals();
     }
