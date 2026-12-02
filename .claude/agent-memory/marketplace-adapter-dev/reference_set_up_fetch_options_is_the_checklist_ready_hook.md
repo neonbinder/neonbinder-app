@@ -19,9 +19,10 @@ Why not after `publishedChecklists.finish`: a `scheduler.runAfter` job runs
 with no identity, so those public functions throw; it would also fire from the
 Set Builder's attributes panel, outside Set Up.
 
-Known gap: `enter()` is a no-op while the opening `fetchOptions` pass is still
-running, so a checklist finished during that pass is picked up at Map Base's
-`askAgain` or the next visit, not on arrival at Fetch.
+An arrival at Fetch (`enter()`) while a `fetchOptions` call is still running
+is remembered and runs once that call settles; several arrivals make one
+follow-up. So a checklist finished during the opening pass is still read on
+arrival at Fetch.
 
 **How to apply:** for any "after the checklist arrives" Set Up behaviour, add
 it to `fetchOptions`' start and keep it idempotent (it runs many times).
