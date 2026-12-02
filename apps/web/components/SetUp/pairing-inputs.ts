@@ -65,6 +65,9 @@ export function resolveChecklistPairs(
           // NEO-591: a Prospect row is a claim about the card; the server
           // reads it the way it does for its own pairs.
           ...(p.row.prospect ? { prospect: true } : {}),
+          // NEO-715: and so are its rookie and manager claims.
+          ...(p.row.rookie ? { rookie: true } : {}),
+          ...(p.row.manager ? { manager: true } : {}),
         },
       })),
     });
@@ -75,6 +78,8 @@ export function resolveChecklistPairs(
       ...(a.checklistConflict ? { checklistConflict: a.checklistConflict } : {}),
       ...(a.players ? { fillPlayers: a.players } : {}),
       ...(a.isProspect ? { isProspect: true as const } : {}),
+      ...(a.isRookie ? { isRookie: true as const } : {}),
+      ...(a.isManager ? { isManager: true as const } : {}),
     }));
   };
 }

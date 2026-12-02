@@ -43,6 +43,8 @@ type Row = {
   noTeam?: boolean;
   prospect?: boolean;
   prospectClaimedTeams?: string[];
+  rookie?: boolean;
+  manager?: boolean;
   subset?: string;
 };
 type Section = { name: string; group?: string; rows: Row[] };
@@ -921,6 +923,37 @@ describe("D9: rowsForLeaf", () => {
       prospectClaimedTeams: ["Frisco"],
     });
     expect(got.rows[1]).not.toHaveProperty("prospectClaimedTeams");
+    await settle(t);
+  });
+
+  test("NEO-715: rookie and manager claims are accepted on upload, stored as true only, and read back", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seedTree(t);
+    await upload(t, f.set, [
+      {
+        name: "Base",
+        rows: [
+          { number: "1", players: ["Ryuta Inagawa"], teams: ["Tigers"], rookie: true, manager: true },
+          { number: "2", players: ["Cole Young"], teams: ["Frisco"], rookie: false, manager: false },
+          { number: "3", players: ["Cord Rager"], teams: ["Reds"] },
+        ],
+      },
+    ]);
+    await link(t, f.insA, f.set, ["Base"]);
+    const got = await leaf(t, f.insA);
+    if (got.kind !== "rows") throw new Error("unreachable");
+    expect(got.rows[0]).toEqual({
+      number: "1",
+      players: ["Ryuta Inagawa"],
+      teams: ["Tigers"],
+      rookie: true,
+      manager: true,
+    });
+    // A false claim is no claim: the re-check keeps only `true`.
+    expect(got.rows[1]).not.toHaveProperty("rookie");
+    expect(got.rows[1]).not.toHaveProperty("manager");
+    expect(got.rows[2]).not.toHaveProperty("rookie");
+    expect(got.rows[2]).not.toHaveProperty("manager");
     await settle(t);
   });
 

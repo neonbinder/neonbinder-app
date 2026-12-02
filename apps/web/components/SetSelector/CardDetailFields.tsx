@@ -1410,7 +1410,7 @@ export function CardDetailFields({
             {readOnlyTokens.map((token) => (
               <span
                 key={token}
-                title="Set during marketplace reconciliation — not editable here"
+                title="Set when the card was made or matched — not editable here"
                 className="text-xs px-2 py-0.5 rounded border bg-neon-orange/15 text-neon-orange-text border-neon-orange-text/50"
               >
                 {token === "unmatched-bsc"

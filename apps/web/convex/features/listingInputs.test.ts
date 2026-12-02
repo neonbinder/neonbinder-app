@@ -149,6 +149,14 @@ const CASES: Case[] = [
     playerNames: ["Elly De La Cruz"],
     teamNames: [],
   },
+  {
+    // NEO-715 — a checklist's manager and rookie claims are born as MGR and RC.
+    name: "a manager card the checklist also called a rookie",
+    set: SET,
+    card: { cardNumber: "104", isRookie: true, isManager: true },
+    playerNames: ["Ryuta Inagawa"],
+    teamNames: ["Hanshin Tigers"],
+  },
 ];
 
 function newCardRow(c: Case): NewCardRow {
@@ -158,6 +166,7 @@ function newCardRow(c: Case): NewCardRow {
     cardName: c.playerNames.join(" & "),
     isRookie: c.card.isRookie,
     isRelic: c.card.isRelic,
+    isManager: c.card.isManager,
     autographType: c.card.autographType,
     cardVariation: c.card.cardVariation,
     attributes: c.card.attributes ? [...c.card.attributes] : undefined,
@@ -198,6 +207,24 @@ describe("listingInputs — the pre-save step and the insert agree (parity)", ()
     // NEO-535: the generator STOPs over the cap rather than cut description
     // words, so a new card can be born over the cap too.
     expect(kinds).toEqual(new Set(["titleOverLimit", "titleTruncated", "aspectValueOverLimit"]));
+  });
+});
+
+describe("assessNewCardListing — a checklist's manager claim (NEO-715)", () => {
+  test("isManager is titled as the MGR chip the insert will write, and a stored MGR chip reads the same", () => {
+    const names = { playerNames: ["Ryuta Inagawa"], teamNames: [] as string[] };
+    const plain = assessNewCardListing({ cardNumber: "104" }, SET, names);
+    const claimed = assessNewCardListing({ cardNumber: "104", isManager: true }, SET, names);
+    expect(plain.inputs.otherAttributes ?? []).not.toContain("MGR");
+    expect(claimed.inputs.otherAttributes).toContain("MGR");
+    // The chip a stored card holds reads the same as the claim a new card is born with.
+    const stored = assessNewCardListing({ cardNumber: "104", attributes: ["MGR"] }, SET, names);
+    expect(claimed.inputs).toEqual(stored.inputs);
+    expect(claimed.assessment.title).toBe(stored.assessment.title);
+    // listingInputsForCard (the stored-card / regenerate path) takes the claim too.
+    expect(
+      listingInputsForCard({ cardNumber: "104", isManager: true }, SET, names).otherAttributes,
+    ).toContain("MGR");
   });
 });
 

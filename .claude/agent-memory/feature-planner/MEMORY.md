@@ -105,4 +105,5 @@
 - [Clearing an MLB id does not re-ask](clearing-an-mlb-id-does-not-re-ask.md) — nightly auto-adopts a lone name candidate (D8); an undo must raise the identity question itself
 - [Title transforms fold in leftOutOfTitle](title-text-transforms-must-fold-in-left-out-of-title.md) — left-out list drives box + flag; Tidy Up title reasons need a server read keyed by (card, title)
 - [Leaf default for new cards = node-only feature key](leaf-default-for-new-cards-is-a-node-only-feature-key.md) — inheritedFeatures reaches every birth path; strip in mergeCardFeatures (NEO-710)
+- [Checklist claims read like variationName](checklist-claims-read-like-variation-name.md) — raw-text claim at variationNameOf sites; strip-key corpus diff; reuse isRookie; unlink restores from attributes
 - [Manager stints stay out of playing rules](manager-stints-stay-out-of-playing-rules.md) — teamYears role "manager": rule readers filter via playingStints; keys/labels need the role (NEO-678)

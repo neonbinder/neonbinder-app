@@ -205,3 +205,4 @@
 - [Edit names pencil (NEO-706)](patterns_edit_names_pencil_and_card_text_paragraph.md) — chip/paragraph text clash; Player tile on every card; status lines
 - [NEO-711 drop settings, college](patterns_neo711_drop_toggles_and_college_team_fixtures.md) — stored chips, pill live, panel cells, cameo Card titles dialog, NCAA team
 - [Reconcile picks demo](patterns_reconcile_picks_demo_spec.md) — NEO-716 handles, pick = aria-pressed; demo axe via Demo theme radios; axe varies with scroll
+- [NPB PDF spec](patterns_npb_pdf_spec_manager_stint_and_drawer_chips.md) — NEO-715 namesakes in a hand-made sport, MGR gap/prefill handles, admin stint read-back

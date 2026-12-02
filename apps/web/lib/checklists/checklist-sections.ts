@@ -132,6 +132,10 @@ function withoutSubset(row: PublishedChecklistRow): ChecklistSectionRow {
   // NEO-616: a parallel section's per-card print run (foil × colour layout).
   if (row.printRun !== undefined) out.printRun = row.printRun;
   if (row.prospect) out.prospect = true;
+  // NEO-715: the bilingual layout's MANAGER tag.
+  if (row.manager) out.manager = true;
+  // NEO-715: a checklist's RC / ROOKIE marker, a claim about the card.
+  if (row.rookie) out.rookie = true;
   if (row.prospectClaimedTeams) out.prospectClaimedTeams = row.prospectClaimedTeams;
   if (row.variationName) out.variationName = row.variationName;
   // NEO-645: the subject of a row with no player is the card's name.
