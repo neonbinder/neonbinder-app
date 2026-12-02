@@ -1,0 +1,27 @@
+{
+  "900001": {
+    "roster": [
+      { "person": { "id": 910201, "fullName": "Wendell Brightwater", "birthDate": "1971-05-09" }, "job": "Manager", "jobId": "MNGR", "title": "Manager" },
+      { "person": { "id": 910202, "fullName": "Odell Fairhaven", "birthDate": "1968-11-30" }, "job": "Bench Coach", "jobId": "COAB", "title": "Bench Coach" },
+      { "person": { "id": 910203, "fullName": "Perrin Ashdown", "birthDate": "1975-02-14" }, "job": "Associate Manager", "jobId": "ASSM", "title": "Associate Manager" },
+      { "person": { "id": 910204, "fullName": "Lindsey Corbelow", "birthDate": "1980-08-21" }, "job": "Pitching Coach", "jobId": "COAP", "title": "Pitching Coach" },
+      { "person": { "id": 910205, "fullName": "Tamsin Hollowell" }, "job": "Interim Manager", "jobId": "NTRM", "title": "Interim Manager" },
+      { "person": { "id": 910201, "fullName": "Wendell Brightwater", "birthDate": "1971-05-09" }, "job": "Manager", "jobId": "MNGR", "title": "Manager" }
+    ]
+  },
+  "900011": {
+    "roster": [
+      { "person": { "id": 910206, "fullName": "Quillon Stormhaven", "birthDate": "1964-01-03" }, "job": "Manager", "jobId": "MNGR", "title": "Manager" },
+      { "person": { "id": 910207, "fullName": "Rosalind Veyra" }, "job": "Hitting Coach", "jobId": "COAT", "title": "Hitting Coach" },
+      { "person": { "fullName": "Nameless Rowan" }, "job": "Manager", "jobId": "MNGR", "title": "Manager" },
+      { "person": { "id": 910208, "fullName": "Jobless Harbin" } }
+    ]
+  },
+  "900012": {
+    "roster": [
+      { "person": { "id": 910209, "fullName": "Ignatius Tallowmere", "birthDate": "1979-09-17" }, "job": "Coach", "jobId": "COAC", "title": "Field Coordinator" },
+      { "person": { "id": 910210, "fullName": "Marisol Dunwiddie", "birthDate": "1983-04-26" }, "job": "First Base Coach", "jobId": "COA1", "title": "First Base Coach" }
+    ]
+  },
+  "900051": {}
+}

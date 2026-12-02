@@ -16,6 +16,9 @@
  * target updates the row rather than adding one. The fixture's MLB person id
  * must be 900000 or higher (the synthetic range).
  *
+ * A `managerPlayingOverlap` seed also writes what the nightly would have: the
+ * manager stint on the player (NEO-678).
+ *
  * TEARDOWN. A suggestion is settled (approved or dismissed) by the spec that
  * planted it; nothing here deletes one.
  *
@@ -61,7 +64,25 @@ export type MlbSuggestionSeed =
       mlbBirthDate?: string;
       reason?: "nameTie" | "idHeldTwice" | "holdsOtherId" | "holderOutsideSport";
       otherPlayerNames?: string[];
+      /** The club's full name; a `manager` question needs it, a `draft` question has none. */
       rosterTeamName?: string;
+      /**
+       * NEO-678: where MLB's person came from. `manager` = he manages `rosterTeamName` (Link
+       * writes a manager stint); `draft` = a draft pick (Link writes no stint). Absent = a roster.
+       */
+      source?: "manager" | "draft";
+    }
+  | {
+      /**
+       * NEO-678: a manager stint written beside a playing stint. `rosterTeamName` is the club he
+       * manages in `season`, by full name; the player must already hold a PLAYING stint on it
+       * covering `season` (the seed refuses otherwise). The seed adds the one-season manager
+       * stint unless he already manages that club that season.
+       */
+      kind: "managerPlayingOverlap";
+      targetName: string;
+      season: number;
+      rosterTeamName: string;
     };
 
 const STATUS = /^\[testing-seed-mlb-suggestion\] /;

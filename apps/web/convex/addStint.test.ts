@@ -154,6 +154,64 @@ describe("addStint — additive", () => {
   });
 });
 
+describe("addStint — a manager stint (NEO-678)", () => {
+  const addManager = (t: T, s: World, stint: { teamId?: Id<"teams">; fromYear: number; toYear?: number }) =>
+    t.withIdentity(ADMIN).mutation(api.players.addStint, {
+      playerId: s.merrill,
+      teamId: stint.teamId ?? s.w.padres,
+      fromYear: stint.fromYear,
+      ...(stint.toYear !== undefined ? { toYear: stint.toYear } : {}),
+      role: "manager",
+    });
+
+  test("role manager adds a manager stint", async () => {
+    const t = newT();
+    const s = await setup(t);
+    expect(await addManager(t, s, { fromYear: 2026, toYear: 2026 })).toEqual({ added: 1, existing: 0, skipped: 0 });
+    expect((await player(t, s.merrill))!.teamYears).toEqual([
+      { teamId: s.w.mets, fromYear: 2020, toYear: 2023 },
+      { teamId: s.w.padres, fromYear: 2026, toYear: 2026, role: "manager" },
+    ]);
+  });
+
+  test("a playing stint on the same team-year does not make it existing: both are kept", async () => {
+    const t = newT();
+    const s = await setup(t);
+    expect(await addManager(t, s, { teamId: s.w.mets, fromYear: 2020, toYear: 2023 })).toEqual({
+      added: 1,
+      existing: 0,
+      skipped: 0,
+    });
+    expect((await player(t, s.merrill))!.teamYears).toEqual([
+      { teamId: s.w.mets, fromYear: 2020, toYear: 2023 },
+      { teamId: s.w.mets, fromYear: 2020, toYear: 2023, role: "manager" },
+    ]);
+  });
+
+  test("a repeat manager stint on the same team and start year is existing", async () => {
+    const t = newT();
+    const s = await setup(t);
+    await addManager(t, s, { fromYear: 2026 });
+    const before = (await player(t, s.merrill))!;
+    expect(await addManager(t, s, { fromYear: 2026, toYear: 2027 })).toEqual({ added: 0, existing: 1, skipped: 0 });
+    const after = (await player(t, s.merrill))!;
+    expect(after.teamYears).toEqual(before.teamYears);
+    expect(after.lastUpdated).toBe(before.lastUpdated);
+  });
+
+  test("a playing stint on a team-year the player managed is added beside it, unchanged", async () => {
+    const t = newT();
+    const s = await setup(t);
+    await addManager(t, s, { fromYear: 2026, toYear: 2026 });
+    expect(await add(t, s, { fromYear: 2026, toYear: 2026 })).toEqual({ added: 1, existing: 0, skipped: 0 });
+    const stints = (await player(t, s.merrill))!.teamYears!.filter((y) => y.teamId === s.w.padres);
+    expect(stints).toHaveLength(2);
+    expect(stints.filter((y) => y.role === "manager")).toHaveLength(1);
+    // The playing one carries no role.
+    expect(stints.find((y) => y.role === undefined)).toEqual({ teamId: s.w.padres, fromYear: 2026, toYear: 2026 });
+  });
+});
+
 describe("addStint — the career gap is read live (NEO-656)", () => {
   const gapsOf = (t: T, s: World, leaf = s.w.base) =>
     t.withIdentity(ADMIN).query(api.careerCoverage.careerGaps, {

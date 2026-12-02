@@ -109,6 +109,7 @@
  */
 
 import type { Id } from "../_generated/dataModel";
+import { playingStints } from "../../lib/players/team-tenure";
 import { sameTeamSet } from "./selectorTeams";
 
 /** Which tier answered (or, for candidates, which tier offered the team). */
@@ -306,7 +307,13 @@ export type SuggestionCard = {
 /** The player fields the career tiers read. Satisfied by a full `Doc<"players">`. */
 export type SuggestionPlayer = {
   /** NEO-569 — undated stints included; `careerTeamVerdict` decides which count. */
-  teamYears?: ReadonlyArray<{ teamId: Id<"teams">; fromYear?: number; toYear?: number }>;
+  teamYears?: ReadonlyArray<{
+    teamId: Id<"teams">;
+    fromYear?: number;
+    toYear?: number;
+    /** NEO-678 — a managing stint never reaches the career tiers. */
+    role?: "manager";
+  }>;
 };
 
 export type PlayerTeamSuggestion = {
@@ -405,7 +412,8 @@ export function suggestTeamsForPlayer(input: {
   if (!player) return { answer: null, candidates: [] };
 
   const verdict = careerTeamVerdict<Id<"teams">>({
-    stints: (player.teamYears ?? []).map((entry) => ({
+    // NEO-678 — the playing career only.
+    stints: playingStints(player.teamYears).map((entry) => ({
       key: entry.teamId,
       ...(entry.fromYear !== undefined ? { fromYear: entry.fromYear } : {}),
       ...(entry.toYear !== undefined ? { toYear: entry.toYear } : {}),

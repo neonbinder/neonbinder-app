@@ -118,7 +118,7 @@ import {
 // NEO-212: the SINGLE career-timeline ordering, shared with `enrichPlayer` in
 // convex/adapters/wikidata.ts. Both write `players.teamYears`, and a player
 // can be created by either, so they must not disagree about the order.
-import { sortTeamYears } from "../lib/players/team-tenure";
+import { playingStints, sortTeamYears } from "../lib/players/team-tenure";
 // NEO-189: bounded retry for Convex's optimistic-concurrency conflict, used
 // by every phase of the chunked commit below.
 import { runWithOccRetry } from "../lib/errors/occ-retry";
@@ -23431,7 +23431,8 @@ export const commitCardChecklistChunk = internalMutation({
       let stints = playerStintMemo.get(playerId as string);
       if (!stints) {
         const player = await ctx.db.get(playerId);
-        stints = (player?.teamYears ?? []).map((t) => ({
+        // NEO-678 — the playing career only.
+        stints = playingStints(player?.teamYears).map((t) => ({
           key: t.teamId as string,
           ...(t.fromYear !== undefined ? { fromYear: t.fromYear } : {}),
           ...(t.toYear !== undefined ? { toYear: t.toYear } : {}),

@@ -103,6 +103,10 @@ type Mock = {
   careers?: Record<number, number[]>;
   /** Fail every career read. */
   failCareers?: boolean;
+  /** NEO-678: a team's COACH roster answer (default: none listed). */
+  coaches?: Record<number, unknown>;
+  /** NEO-678: the draft answer by year (default: an empty draft). */
+  drafts?: Record<string, unknown>;
 };
 
 function installMlb(mock: Mock = {}) {
@@ -137,6 +141,13 @@ function installMlb(mock: Mock = {}) {
         });
       }
       const rm = /^\/teams\/(\d+)\/roster$/.exec(path);
+      if (rm && url.searchParams.get("rosterType") === "coach") {
+        return json((mock.coaches ?? {})[Number(rm[1])] ?? {});
+      }
+      const dm = /^\/draft\/(\d+)$/.exec(path);
+      if (dm) {
+        return json((mock.drafts ?? {})[dm[1]] ?? { drafts: { draftYear: Number(dm[1]), rounds: [] } });
+      }
       if (rm) {
         if (mock.failRoster?.includes(Number(rm[1]))) return new Response("nope", { status: 404 });
         const nth = (rosterAsked.get(Number(rm[1])) ?? 0) + 1;

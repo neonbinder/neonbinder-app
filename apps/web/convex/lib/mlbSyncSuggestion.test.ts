@@ -7,6 +7,8 @@ import {
   TEAM_SUGGESTION_KINDS,
   capIdentityCandidates,
   isStorableSuggestion,
+  managesTeamInSeason,
+  overlappingPlayingStints,
   suggestionStillHolds,
   truncateSyncError,
   type LivePlayerForSuggestion,
@@ -35,7 +37,14 @@ const player = (over: Partial<LivePlayerForSuggestion> = {}): LivePlayerForSugge
 describe("kind lists", () => {
   test("team and player kinds partition the union", () => {
     expect([...TEAM_SUGGESTION_KINDS, ...PLAYER_SUGGESTION_KINDS].sort()).toEqual(
-      ["playerBirthDate", "playerIdentity", "playerName", "teamName", "teamParentClub"],
+      [
+        "managerPlayingOverlap",
+        "playerBirthDate",
+        "playerIdentity",
+        "playerName",
+        "teamName",
+        "teamParentClub",
+      ],
     );
   });
 });
@@ -55,6 +64,13 @@ describe("suggestionStillHolds", () => {
         mlbamId: 900001,
         mlbName: "Z Q",
         otherPlayerIds: [],
+      },
+      {
+        kind: "managerPlayingOverlap",
+        targetId: player1,
+        ...common,
+        teamId: teamA,
+        playingStints: [{ fromYear: 2026 }],
       },
     ];
     for (const row of rows) expect(suggestionStillHolds(row, null)).toBe(false);
@@ -246,5 +262,58 @@ describe("truncateSyncError", () => {
   test("cuts to the stored limit and leaves short text alone", () => {
     expect(truncateSyncError("boom")).toBe("boom");
     expect(truncateSyncError("x".repeat(MLB_SYNC_ERROR_MAX + 50))).toHaveLength(MLB_SYNC_ERROR_MAX);
+  });
+});
+
+// NEO-678 — a manager stint the nightly wrote beside a playing stint.
+describe("managerPlayingOverlap", () => {
+  const S = 2026;
+  const mgr = { teamId: teamA, fromYear: S, toYear: S, role: "manager" as const };
+
+  test("a playing stint overlaps when undated, or it starts by the season and has not ended before it", () => {
+    const career = [
+      { teamId: teamA },
+      { teamId: teamA, fromYear: S, toYear: S },
+      { teamId: teamA, fromYear: 2020 },
+      { teamId: teamA, fromYear: 2020, toYear: S + 1 },
+      { teamId: teamA, fromYear: 2020, toYear: S - 1 },
+      { teamId: teamA, fromYear: S + 1 },
+      { teamId: teamB, fromYear: S, toYear: S },
+      mgr,
+    ];
+    expect(overlappingPlayingStints(career, teamA, S)).toEqual(career.slice(0, 4));
+  });
+
+  test("only a manager stint on that team covering the season manages it", () => {
+    expect(managesTeamInSeason([mgr], teamA, S)).toBe(true);
+    expect(managesTeamInSeason([mgr], teamB, S)).toBe(false);
+    expect(managesTeamInSeason([mgr], teamA, S + 1)).toBe(false);
+    expect(managesTeamInSeason([{ teamId: teamA, fromYear: S, toYear: S }], teamA, S)).toBe(false);
+  });
+
+  const row: MlbSyncSuggestion = {
+    kind: "managerPlayingOverlap",
+    targetId: player1,
+    ...common,
+    teamId: teamA,
+    playingStints: [{ fromYear: S }],
+  };
+
+  test("holds while both the manager stint and an overlapping playing stint are on the career", () => {
+    const playing = { teamId: teamA, fromYear: S, toYear: S };
+    expect(suggestionStillHolds(row, player({ teamYears: [playing, mgr] }))).toBe(true);
+    // The playing stint removed, or moved off the season.
+    expect(suggestionStillHolds(row, player({ teamYears: [mgr] }))).toBe(false);
+    expect(
+      suggestionStillHolds(row, player({ teamYears: [{ ...playing, fromYear: 2019, toYear: 2020 }, mgr] })),
+    ).toBe(false);
+    // The manager stint removed.
+    expect(suggestionStillHolds(row, player({ teamYears: [playing] }))).toBe(false);
+    expect(suggestionStillHolds(row, player())).toBe(false);
+  });
+
+  test("is storable only with at least one playing stint named", () => {
+    expect(isStorableSuggestion(row)).toBe(true);
+    expect(isStorableSuggestion({ ...row, playingStints: [] })).toBe(false);
   });
 });

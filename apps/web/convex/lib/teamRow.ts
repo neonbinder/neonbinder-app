@@ -61,6 +61,7 @@
  */
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { playingStints } from "../../lib/players/team-tenure";
 import { teamFullName } from "../../lib/teams/team-name";
 import { nameTokens, normalizeEntityName } from "./entityNearMatch";
 import { placeTextOrNull, teamLocationIs } from "./placeTeam";
@@ -592,7 +593,8 @@ export async function resolveCardTeamName(
           const player = await ctx.db.get(playerId);
           // NEO-574 — same rule as `narrowTeamRowsByCardPlayers`: a stint
           // that begins after the set's year cannot say which era a card shows.
-          stints = (player?.teamYears ?? [])
+          // NEO-678 — a managing stint says nothing about a card's era.
+          stints = playingStints(player?.teamYears)
             .filter(
               (stint) =>
                 candidateIds.has(stint.teamId as string) &&
@@ -723,7 +725,8 @@ export async function narrowTeamRowsByCardPlayers(
         // year (the shared coverage rule): a stint that starts after the
         // card was printed says nothing about which era the card shows.
         // With no set year there is nothing to compare, so all count.
-        stints = (player?.teamYears ?? [])
+        // NEO-678 — a managing stint says nothing about a card's era.
+        stints = playingStints(player?.teamYears)
           .filter((stint) => year === undefined || stintCountsForYear(stint, year))
           .map(toStint);
         stintsByPlayer.set(key, stints);

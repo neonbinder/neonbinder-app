@@ -26,6 +26,14 @@ and other authors' runs are unaffected, but nothing of yours ran. So with e2e-ru
 second fresh-only run (mobile, or a plant) needs a fresh seed: hand it back as
 "needs fresh run" when you may not reseed.
 
+That failing `setup` still opens with `/testing/reset` (per-user wipe plus
+seed-credentials) for that index, and locally the index IS the shared `TEST_EMAIL`
+user: a parallel author's per-user rows go too. Don't `--worker N` the tool when
+another author shares the worktree. The tool's "already ran on this seed, re-seeding"
+check reads only its own run records: a manual `npx playwright test` run is invisible
+to it, so a following `plant` without `--expect` does not re-seed and reds on the
+fresh-only precondition (seen NEO-678, 2026-12-01). Run `seed` yourself first.
+
 **Why:** NEO-617 batch run, 2026-11-19 — 7/8 mobile specs passed on a fresh
 WORKER_INDEX, the sole-writer one failed on its precondition.
 **How to apply:** before a two-project local batch, sort the specs: player-name-only

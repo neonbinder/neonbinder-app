@@ -97,7 +97,7 @@ async function seedPlayer(
     birthDate?: string;
     mlbamId?: number;
     aliases?: string[];
-    teamYears?: Array<{ teamId: Id<"teams">; fromYear?: number; toYear?: number }>;
+    teamYears?: Array<{ teamId: Id<"teams">; fromYear?: number; toYear?: number; role?: "manager" }>;
   } = {},
 ) {
   return t.run(async (ctx) =>
@@ -1169,6 +1169,81 @@ describe("testing.seedMyTestMlbSuggestion", () => {
     await admin.mutation(api.testing.seedMyTestMlbSuggestion, { ...args, mlbamId: 900002 });
     expect(await rowsOf(t)).toHaveLength(2);
   });
+
+  test("NEO-678: plants a manager-overlap question, adding the manager stint the nightly would have written", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const ducks = await seedTeam(t, sportId, { location: "Akron", name: "Quackers" });
+    const player = await seedPlayer(t, sportId, "Quill Ferrent", {
+      teamYears: [{ teamId: ducks, fromYear: S, toYear: S }],
+    });
+    await seedPlayer(t, sportId, "Bare Ferrent");
+    const admin = t.withIdentity(ADMIN);
+    const args = {
+      kind: "managerPlayingOverlap" as const,
+      targetName: "Quill Ferrent",
+      season: S,
+      rosterTeamName: "Akron Quackers",
+    };
+    await admin.mutation(api.testing.seedMyTestMlbSuggestion, args);
+    await admin.mutation(api.testing.seedMyTestMlbSuggestion, args);
+    expect((await get(t, "players", player))?.teamYears).toEqual([
+      { teamId: ducks, fromYear: S, toYear: S },
+      { teamId: ducks, fromYear: S, toYear: S, role: "manager" },
+    ]);
+    const rows = await rowsOf(t);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: "managerPlayingOverlap",
+      targetId: player,
+      season: S,
+      teamId: ducks,
+      playingStints: [{ fromYear: S }],
+    });
+    // No playing stint on that team in that season: refused, nothing planted.
+    await expect(
+      admin.mutation(api.testing.seedMyTestMlbSuggestion, { ...args, targetName: "Bare Ferrent" }),
+    ).rejects.toThrow(/playing stint/);
+    await expect(
+      admin.mutation(api.testing.seedMyTestMlbSuggestion, { ...args, rosterTeamName: undefined }),
+    ).rejects.toThrow(/managed team/);
+    expect(await rowsOf(t)).toHaveLength(1);
+  });
+
+  test("NEO-678: the manager-overlap case never writes to a player holding a real MLB id", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const ducks = await seedTeam(t, sportId, { location: "Akron", name: "Quackers" });
+    const career = [{ teamId: ducks, fromYear: S, toYear: S }];
+    const real = await seedPlayer(t, sportId, "Real Person", { teamYears: career });
+    const fixture = await seedPlayer(t, sportId, "Quill Ferrent", { teamYears: career });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(real, { externalIds: { mlbamId: 660271 } });
+      await ctx.db.patch(fixture, { externalIds: { mlbamId: 900123 } });
+    });
+    const admin = t.withIdentity(ADMIN);
+    const args = {
+      kind: "managerPlayingOverlap" as const,
+      season: S,
+      rosterTeamName: "Akron Quackers",
+    };
+
+    await expect(
+      admin.mutation(api.testing.seedMyTestMlbSuggestion, { ...args, targetName: "Real Person" }),
+    ).rejects.toThrow(/never writes to a player with a real MLB id/);
+    expect((await get(t, "players", real))?.teamYears).toEqual(career);
+    expect(await rowsOf(t)).toEqual([]);
+
+    // A fixture MLB id (900000 and up) is the spec's own: planted as usual.
+    await admin.mutation(api.testing.seedMyTestMlbSuggestion, { ...args, targetName: "Quill Ferrent" });
+    expect((await get(t, "players", fixture))?.teamYears).toEqual([
+      ...career,
+      { teamId: ducks, fromYear: S, toYear: S, role: "manager" },
+    ]);
+    expect(await rowsOf(t)).toHaveLength(1);
+  });
 });
 
 describe("testing.seedMyTestMlbFields", () => {
@@ -1347,5 +1422,365 @@ describe("testing.seedMyTestMlbFields", () => {
 
     await admin.mutation(api.testing.seedMyTestMlbFields, { player: { name: "Quill Ferrent", birthYear: 1990 } });
     expect((await t.run(async (ctx) => ctx.db.get(player)))?.birthYear).toBe(1990);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-678: where the person came from (`source`)
+// ---------------------------------------------------------------------------
+
+describe("playerIdentity source (NEO-678)", () => {
+  async function sourced(t: T, source?: "manager" | "draft") {
+    const sportId = await seedSport(t);
+    const teamId = await seedTeam(t, sportId, { name: "Hounds" });
+    const a = await seedPlayer(t, sportId, "Quill Ferrant");
+    const b = await seedPlayer(t, sportId, "Quill Ferrante");
+    await upsert(
+      t,
+      identityDraft(a, {
+        otherPlayerIds: [b],
+        mlbBirthDate: "1991-04-05",
+        // A draft pick has no team.
+        ...(source !== "draft" ? { rosterTeamId: teamId } : {}),
+        ...(source !== undefined ? { source } : {}),
+      }),
+    );
+    return { teamId, a, b };
+  }
+  const approve = (t: T, suggestionId: Id<"mlbSyncSuggestions">, choice: Id<"players"> | "new") =>
+    t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId, choice });
+
+  test("the stored row and its view carry the source; a roster row carries none", async () => {
+    const t = convexTest(schema, modules);
+    const { a } = await sourced(t, "manager");
+    const view = await t.withIdentity(ADMIN).query(api.mlbSyncSuggestions.forTarget, { targetId: a });
+    expect(view[0]).toMatchObject({ kind: "playerIdentity", source: "manager" });
+    const t2 = convexTest(schema, modules);
+    const roster = await sourced(t2);
+    const plain = await t2.withIdentity(ADMIN).query(api.mlbSyncSuggestions.forTarget, { targetId: roster.a });
+    expect(plain[0]).not.toHaveProperty("source");
+  });
+
+  test("a stint view carries the role, so a manager stint can be told from a playing one", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a } = await sourced(t, "manager");
+    await t.run(async (ctx) =>
+      ctx.db.patch(a, {
+        teamYears: [
+          { teamId, fromYear: 2019, toYear: 2019 },
+          { teamId, fromYear: 2020, toYear: 2020, role: "manager" },
+        ],
+      }),
+    );
+    const view = await t.withIdentity(ADMIN).query(api.mlbSyncSuggestions.forTarget, { targetId: a });
+    const stints = view[0].kind === "playerIdentity" ? view[0].targetStints : undefined;
+    expect(stints?.map((x) => x.role)).toEqual([undefined, "manager"]);
+  });
+
+  test("approving 'same' on a manager question writes a manager stint, never a playing one", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await sourced(t, "manager");
+    const id = await suggestionIdFor(t, a, "playerIdentity");
+    await approve(t, id, b);
+    expect((await get(t, "players", b))?.teamYears).toEqual([{ teamId, fromYear: S, toYear: S, role: "manager" }]);
+  });
+
+  test("approving 'same' extends a manager stint only from a manager stint", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await sourced(t, "manager");
+    await t.run(async (ctx) =>
+      ctx.db.patch(b, {
+        teamYears: [
+          { teamId, fromYear: S - 3, toYear: S - 1 },
+          { teamId, fromYear: S - 2, toYear: S - 1, role: "manager" },
+        ],
+      }),
+    );
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect((await get(t, "players", b))?.teamYears).toEqual([
+      { teamId, fromYear: S - 3, toYear: S - 1 },
+      { teamId, fromYear: S - 2, toYear: S, role: "manager" },
+    ]);
+  });
+
+  test("approving 'new' on a manager question creates the player with a manager stint", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a } = await sourced(t, "manager");
+    const res = await approve(t, await suggestionIdFor(t, a, "playerIdentity"), "new");
+    expect(res.status).toBe("approved");
+    const created = await get(t, "players", res.playerId!);
+    expect(created).toMatchObject({
+      externalIds: { mlbamId: 987654 },
+      teamYears: [{ teamId, fromYear: S, toYear: S, role: "manager" }],
+    });
+  });
+
+  test("approving a draft question writes no stint, for 'same' and for 'new'", async () => {
+    const t = convexTest(schema, modules);
+    const { a, b } = await sourced(t, "draft");
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    const same = await get(t, "players", b);
+    expect(same?.externalIds?.mlbamId).toBe(987654);
+    expect(same?.teamYears).toBeUndefined();
+
+    const t2 = convexTest(schema, modules);
+    const second = await sourced(t2, "draft");
+    const res = await approve(t2, await suggestionIdFor(t2, second.a, "playerIdentity"), "new");
+    const created = await get(t2, "players", res.playerId!);
+    expect(created?.externalIds?.mlbamId).toBe(987654);
+    expect(created?.teamYears).toBeUndefined();
+  });
+
+  test("a roster question still writes the playing stint (unchanged)", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await sourced(t);
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect((await get(t, "players", b))?.teamYears).toEqual([{ teamId, fromYear: S, toYear: S }]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-678 adversarial pass: approving with a source that no longer matches the career
+// ---------------------------------------------------------------------------
+
+describe("playerIdentity source: stale rows (NEO-678 adversarial)", () => {
+  async function ask(t: T, source?: "manager" | "draft") {
+    const sportId = await seedSport(t);
+    const teamId = await seedTeam(t, sportId, { name: "Hounds" });
+    const a = await seedPlayer(t, sportId, "Quill Ferrant");
+    const b = await seedPlayer(t, sportId, "Quill Ferrante");
+    // The row carries a team even for a draft pick: a stale or hand-seeded row must still write no stint.
+    await upsert(
+      t,
+      identityDraft(a, {
+        otherPlayerIds: [b],
+        mlbBirthDate: "1991-04-05",
+        rosterTeamId: teamId,
+        ...(source !== undefined ? { source } : {}),
+      }),
+    );
+    return { teamId, a, b };
+  }
+  const approve = (t: T, suggestionId: Id<"mlbSyncSuggestions">, choice: Id<"players"> | "new") =>
+    t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId, choice });
+
+  test("a manager question whose target already holds that manager stint adds nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await ask(t, "manager");
+    const held = [{ teamId, fromYear: S, toYear: S, role: "manager" as const }];
+    await t.run(async (ctx) => ctx.db.patch(b, { teamYears: held }));
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect((await get(t, "players", b))?.teamYears).toEqual(held);
+  });
+
+  test("a manager question beside a playing stint of the same team and season adds a second, manager stint", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await ask(t, "manager");
+    await t.run(async (ctx) => ctx.db.patch(b, { teamYears: [{ teamId, fromYear: S, toYear: S }] }));
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect((await get(t, "players", b))?.teamYears).toEqual(
+      expect.arrayContaining([
+        { teamId, fromYear: S, toYear: S },
+        { teamId, fromYear: S, toYear: S, role: "manager" },
+      ]),
+    );
+    expect((await get(t, "players", b))?.teamYears).toHaveLength(2);
+  });
+
+  test("a roster question beside a manager stint of the same team and season adds the playing stint and keeps the manager one", async () => {
+    const t = convexTest(schema, modules);
+    const { teamId, a, b } = await ask(t);
+    await t.run(async (ctx) =>
+      ctx.db.patch(b, { teamYears: [{ teamId, fromYear: S, toYear: S, role: "manager" }] }),
+    );
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect((await get(t, "players", b))?.teamYears).toEqual(
+      expect.arrayContaining([
+        { teamId, fromYear: S, toYear: S, role: "manager" },
+        { teamId, fromYear: S, toYear: S },
+      ]),
+    );
+    expect((await get(t, "players", b))?.teamYears).toHaveLength(2);
+  });
+
+  test("a draft row that still names a team writes no stint on 'same' or on 'new'", async () => {
+    const t = convexTest(schema, modules);
+    const { a, b } = await ask(t, "draft");
+    await approve(t, await suggestionIdFor(t, a, "playerIdentity"), b);
+    expect((await get(t, "players", b))?.teamYears).toBeUndefined();
+
+    const t2 = convexTest(schema, modules);
+    const second = await ask(t2, "draft");
+    const res = await approve(t2, await suggestionIdFor(t2, second.a, "playerIdentity"), "new");
+    expect((await get(t2, "players", res.playerId!))?.teamYears).toBeUndefined();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-678 — a manager stint the nightly wrote beside a playing stint
+// ---------------------------------------------------------------------------
+
+describe("managerPlayingOverlap", () => {
+  async function world(t: T) {
+    const sportId = await seedSport(t);
+    const ducks = await seedTeam(t, sportId, { location: "Akron", name: "Quackers" });
+    const other = await seedTeam(t, sportId, { location: "Bowie", name: "Lanterns" });
+    const career = [
+      { teamId: ducks, fromYear: 2019, toYear: 2020 },
+      { teamId: ducks, fromYear: S, toYear: S },
+      { teamId: ducks },
+      { teamId: ducks, fromYear: S, toYear: S, role: "manager" as const },
+      { teamId: other, fromYear: S, toYear: S },
+    ];
+    const player = await seedPlayer(t, sportId, "Quill Ferrant", { mlbamId: 987654, teamYears: career });
+    await upsert(t, {
+      kind: "managerPlayingOverlap",
+      targetId: player,
+      season: S,
+      teamId: ducks,
+      playingStints: [{ fromYear: S }, {}],
+    });
+    return { sportId, ducks, other, player, career };
+  }
+
+  test("is one row per player and team: a second team's question is its own row", async () => {
+    const t = convexTest(schema, modules);
+    const { player, ducks, other } = await world(t);
+    expect(
+      await upsert(t, {
+        kind: "managerPlayingOverlap",
+        targetId: player,
+        season: S,
+        teamId: other,
+        playingStints: [{ fromYear: S }],
+      }),
+    ).toBe("inserted");
+    // The same team again is the same row: unchanged, then updated for a later season.
+    const again = {
+      kind: "managerPlayingOverlap" as const,
+      targetId: player,
+      season: S,
+      teamId: ducks,
+      playingStints: [{ fromYear: S }, {}],
+    };
+    expect(await upsert(t, again)).toBe("unchanged");
+    expect(await upsert(t, { ...again, season: S + 1 })).toBe("updated");
+    expect((await rowsOf(t)).map((r) => r.kind === "managerPlayingOverlap" && r.teamId).sort()).toEqual(
+      [ducks, other].sort(),
+    );
+  });
+
+  test("the admin reads it as a player question: counted, badged, listed and projected without MLB ids", async () => {
+    const t = convexTest(schema, modules);
+    const { player, ducks } = await world(t);
+    const admin = t.withIdentity(ADMIN);
+    expect(await admin.query(api.mlbSyncSuggestions.countPending, { screen: "players" })).toEqual({
+      count: 1,
+      capped: false,
+    });
+    expect(await admin.query(api.mlbSyncSuggestions.countPending, { screen: "teams" })).toEqual({
+      count: 0,
+      capped: false,
+    });
+    expect(
+      (await admin.query(api.mlbSyncSuggestions.pendingTargets, { screen: "players" })).targetIds,
+    ).toEqual([player]);
+    const listed = (await admin.query(api.mlbSyncSuggestions.listPending, { screen: "players" })).rows;
+    const [view] = await admin.query(api.mlbSyncSuggestions.forTarget, { targetId: player });
+    for (const v of [listed[0], view]) {
+      expect(v).toMatchObject({
+        kind: "managerPlayingOverlap",
+        targetId: player,
+        targetName: "Quill Ferrant",
+        season: S,
+        overlapTeam: { _id: ducks, name: "Quackers", location: "Akron" },
+        // Live, in career order, dated before undated; the 2019-2020 stint and the manager stint are not shown.
+        playingStints: [{ fromYear: S, toYear: S }, {}],
+      });
+      expect(v).not.toHaveProperty("mlbamId");
+      expect(v).not.toHaveProperty("externalIds");
+      expect(v).not.toHaveProperty("teamId");
+    }
+  });
+
+  test("the sweep clears it once the playing stint goes, or once the manager stint goes", async () => {
+    vi.stubEnv("MLB_SYNC_ENABLED", "true");
+    const t = convexTest(schema, modules);
+    const { player, ducks, career } = await world(t);
+    // Still holds: nothing cleared.
+    expect((await t.mutation(internal.mlbSyncSuggestions.sweepResolved, {})).cleared).toBe(0);
+    // The overlapping playing stints removed by hand: cleared.
+    await t.run((ctx) =>
+      ctx.db.patch(player, {
+        teamYears: career.filter((s) => !(s.teamId === ducks && s.role === undefined && s.toYear !== 2020)),
+      }),
+    );
+    expect((await t.mutation(internal.mlbSyncSuggestions.sweepResolved, {})).cleared).toBe(1);
+
+    // The manager stint removed: cleared.
+    await t.run((ctx) => ctx.db.patch(player, { teamYears: career }));
+    await upsert(t, {
+      kind: "managerPlayingOverlap",
+      targetId: player,
+      season: S,
+      teamId: ducks,
+      playingStints: [{ fromYear: S }],
+    });
+    await t.run((ctx) => ctx.db.patch(player, { teamYears: career.filter((s) => s.role !== "manager") }));
+    expect((await t.mutation(internal.mlbSyncSuggestions.sweepResolved, {})).cleared).toBe(1);
+    expect(await rowsOf(t)).toEqual([]);
+  });
+
+  test("Remove playing stint drops only the overlapping playing stints on that team", async () => {
+    const t = convexTest(schema, modules);
+    const { player, ducks, other } = await world(t);
+    const id = await suggestionIdFor(t, player, "managerPlayingOverlap");
+    expect(
+      await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId: id }),
+    ).toEqual({ status: "approved" });
+    expect((await get(t, "players", player))?.teamYears).toEqual([
+      { teamId: ducks, fromYear: 2019, toYear: 2020 },
+      { teamId: ducks, fromYear: S, toYear: S, role: "manager" },
+      { teamId: other, fromYear: S, toYear: S },
+    ]);
+    expect(await rowsOf(t)).toEqual([]);
+  });
+
+  test("approve re-reads the live career: an overlap gone since the raise is stale and changes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { player, ducks } = await world(t);
+    const id = await suggestionIdFor(t, player, "managerPlayingOverlap");
+    const left = [
+      { teamId: ducks, fromYear: 2019, toYear: 2020 },
+      { teamId: ducks, fromYear: S, toYear: S, role: "manager" as const },
+    ];
+    await t.run((ctx) => ctx.db.patch(player, { teamYears: left }));
+    expect(
+      await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.approve, { suggestionId: id }),
+    ).toEqual({ status: "stale" });
+    expect((await get(t, "players", player))?.teamYears).toEqual(left);
+  });
+
+  test("Keep both deletes the question and changes nothing on the player", async () => {
+    const t = convexTest(schema, modules);
+    const { player, career } = await world(t);
+    const before = await get(t, "players", player);
+    const id = await suggestionIdFor(t, player, "managerPlayingOverlap");
+    expect(
+      await t.withIdentity(ADMIN).mutation(api.mlbSyncSuggestions.dismiss, { suggestionId: id }),
+    ).toEqual({ status: "dismissed" });
+    expect(await get(t, "players", player)).toEqual(before);
+    expect(before?.teamYears).toEqual(career);
+    expect(await rowsOf(t)).toEqual([]);
+  });
+
+  test("approve and dismiss are admin-only", async () => {
+    const t = convexTest(schema, modules);
+    const { player } = await world(t);
+    const id = await suggestionIdFor(t, player, "managerPlayingOverlap");
+    const user = t.withIdentity({ subject: "someone" });
+    await expect(user.mutation(api.mlbSyncSuggestions.approve, { suggestionId: id })).rejects.toThrow();
+    await expect(user.mutation(api.mlbSyncSuggestions.dismiss, { suggestionId: id })).rejects.toThrow();
+    expect(await rowsOf(t)).toHaveLength(1);
   });
 });

@@ -12,6 +12,9 @@ import type { TidyWrite } from "./tidy-write";
 
 type Ctx = NonNullable<TidyCardContext>;
 
+/** One stint the form writes; NEO-678: `role` is "manager" when the Manager box is ticked. */
+type Stint = { teamId: Id<"teams">; fromYear: number; toYear?: number; role?: "manager" };
+
 /**
  * NEO-657 (Jason, 2026-11-23: "When adding a new player IF we know the team on
  * the card we should automatically create a new stint for the player for the
@@ -67,10 +70,10 @@ export default function CareerStintEntry({
   const memory = useWalkMemory();
   // What the open prefilled form would add right now (null when it is closed,
   // or holds nothing addable). Save & next adds it as shown.
-  const [draft, setDraft] = useState<{ teamId: Id<"teams">; fromYear: number; toYear?: number } | null>(null);
+  const [draft, setDraft] = useState<Stint | null>(null);
   const player = context.players.find((p) => p.playerId === playerId);
 
-  const writeStint = (stint: { teamId: Id<"teams">; fromYear: number; toYear?: number }): Promise<boolean> =>
+  const writeStint = (stint: Stint): Promise<boolean> =>
     write.run(
       () =>
         addStint({
@@ -78,6 +81,8 @@ export default function CareerStintEntry({
           teamId: stint.teamId,
           fromYear: stint.fromYear,
           ...(stint.toYear !== undefined ? { toYear: stint.toYear } : {}),
+          // NEO-678: the form's Manager box.
+          ...(stint.role === "manager" ? { role: "manager" as const } : {}),
         }),
       "Couldn't add that stint. Try again.",
     );
@@ -105,6 +110,7 @@ export default function CareerStintEntry({
           teamId: entry.teamId,
           fromYear: entry.fromYear,
           ...(entry.toYear !== undefined ? { toYear: entry.toYear } : {}),
+          ...(entry.role === "manager" ? { role: "manager" as const } : {}),
         });
         if (ok) answered();
         return ok;

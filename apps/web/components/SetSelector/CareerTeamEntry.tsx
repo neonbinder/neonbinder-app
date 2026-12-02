@@ -9,6 +9,7 @@ import {
 import { teamFullName } from "../../lib/teams/team-name";
 import { eraLabel } from "../../lib/teams/team-era";
 import { Input } from "../primitives/Input";
+import { Checkbox } from "../primitives/Checkbox";
 import { MIN_CAREER_YEAR, maxCareerYear } from "../../lib/players/career-years";
 import {
   nameHasQueryPrefix,
@@ -105,6 +106,8 @@ export type CareerTeamDraft = {
   name: string;
   fromYear: number;
   toYear?: number;
+  /** NEO-678: the Manager box was ticked — a managing stint, not a playing one. */
+  role?: "manager";
 };
 
 /**
@@ -236,6 +239,8 @@ export default function CareerTeamEntry({
   const [debouncedName, setDebouncedName] = useState(initialName);
   const [fromYear, setFromYear] = useState(initialYear);
   const [toYear, setToYear] = useState("");
+  /** NEO-678: the Manager box. Unticked is a playing stint. */
+  const [manager, setManager] = useState(false);
   /** The saved team a suggestion was taken from (`knownTeamsOnly`); typing clears it. */
   const [pickedTeamId, setPickedTeamId] = useState<Id<"teams"> | null>(null);
   /*
@@ -282,6 +287,7 @@ export default function CareerTeamEntry({
     setDebouncedName(load.name);
     setFromYear(String(load.fromYear));
     setToYear(load.toYear === undefined ? "" : String(load.toYear));
+    setManager(false);
     setLoadedBaseline({
       name: load.name.trim(),
       from: String(load.fromYear),
@@ -299,6 +305,7 @@ export default function CareerTeamEntry({
     setDebouncedName("");
     setFromYear("");
     setToYear("");
+    setManager(false);
     setLoadedBaseline(null);
     setPickedTeamId(null);
     setSuggestionsOpen(false);
@@ -580,7 +587,7 @@ export default function CareerTeamEntry({
   /* NEO-657 — what + Add would report, whether or not the host is `disabled`. */
   const draftReady = trimmedName !== "" && fromValid && toValid && teamKnown;
   const draftKey = draftReady
-    ? `${resolvedTeamId ?? ""}|${trimmedName}|${fromNum}|${toNum ?? ""}`
+    ? `${resolvedTeamId ?? ""}|${trimmedName}|${fromNum}|${toNum ?? ""}|${manager ? "manager" : ""}`
     : "";
   const onDraftChangeRef = useRef(onDraftChange);
   useEffect(() => {
@@ -594,6 +601,7 @@ export default function CareerTeamEntry({
             name: trimmedName,
             fromYear: fromNum,
             ...(toNum !== undefined ? { toYear: toNum } : {}),
+            ...(manager ? { role: "manager" as const } : {}),
             ...(resolvedTeamId ? { teamId: resolvedTeamId } : {}),
           },
     );
@@ -608,6 +616,7 @@ export default function CareerTeamEntry({
       name: trimmedName,
       fromYear: fromNum,
       ...(toNum !== undefined ? { toYear: toNum } : {}),
+      ...(manager ? { role: "manager" as const } : {}),
       ...(resolvedTeamId ? { teamId: resolvedTeamId } : {}),
     });
     setPickedTeamId(null);
@@ -616,6 +625,7 @@ export default function CareerTeamEntry({
     setDebouncedName("");
     setFromYear("");
     setToYear("");
+    setManager(false);
     setSuggestionsOpen(false);
     setBrowsing(false);
     justAddedRef.current = true;
@@ -1009,6 +1019,15 @@ export default function CareerTeamEntry({
           onChange={(e) => setToYear(e.target.value)}
           onKeyDown={handleYearKeyDown}
           className="w-28 p-1.5 text-sm"
+        />
+        {/* NEO-678 — the stint is a managing one. The label is visible; the
+            name carries the player like the year boxes do. */}
+        <Checkbox
+          label="Manager"
+          aria-label={`Manager${suffix}`}
+          checked={manager}
+          disabled={disabled}
+          onChange={(e) => setManager(e.target.checked)}
         />
         <NeonButton
           type="button"
