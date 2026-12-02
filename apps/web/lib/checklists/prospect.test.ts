@@ -115,7 +115,7 @@ describe("Prospect in the line format (number player - team)", () => {
 
   it("reads Mets, Prospect (Oklahoma) (RC) as the team and the claim", () => {
     const [row] = parse("15 Mike Trout - Mets, Prospect (Oklahoma) (RC)").rows;
-    expect(row).toEqual({ number: "15", players: ["Mike Trout"], teams: ["Mets", "Oklahoma"], prospect: true, prospectClaimedTeams: ["Oklahoma"] });
+    expect(row).toEqual({ number: "15", players: ["Mike Trout"], teams: ["Mets", "Oklahoma"], prospect: true, prospectClaimedTeams: ["Oklahoma"], rookie: true });
   });
 
   it("reads a Prospect (X) beside another team in the team part: both are teams, and the claim", () => {
@@ -250,7 +250,7 @@ describe("Prospect in a delimited file", () => {
 
   it("leaves an ordinary team cell with a note alone: no prospect claim, the note dropped", () => {
     const out = parsePublishedChecklist("Card #,Player,Team\n1,Mike Trout,Mets (RC)\n", {});
-    expect(out.rows[0]).toEqual({ number: "1", players: ["Mike Trout"], teams: ["Mets"] });
+    expect(out.rows[0]).toEqual({ number: "1", players: ["Mike Trout"], teams: ["Mets"], rookie: true });
   });
 });
 
@@ -296,6 +296,7 @@ describe("Teams in a Last Name / First Name PDF keep only their first bracket (t
       teams: ["Oklahoma"],
       noNumber: true,
       prospect: true,
+      rookie: true,
     });
   });
 });

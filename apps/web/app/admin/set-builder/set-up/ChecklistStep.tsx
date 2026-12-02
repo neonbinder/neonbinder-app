@@ -32,7 +32,7 @@ export default function ChecklistStep({ setId, facts, go }: SetUpStepProps) {
         nextLabel="Next"
         onNext={go.next}
         held={!stored}
-        reason="Add your checklist to go on."
+        skip={stored === null ? { onSkip: go.next } : undefined}
       />
     </div>
   );

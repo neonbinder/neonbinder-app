@@ -38,6 +38,7 @@ const card = (s: SetRef): Card => ({
   players: [{ id: "p-1", name: "Brock Purdy" }] as Card["players"],
   teams: [],
   printRun: null,
+  unnumberedPrintRun: null,
   features: [],
   cardVariation: null,
   isVariation: false,
@@ -95,5 +96,16 @@ describe("NEO-606 — a dashboard title that must lose its teams gives up the lo
     const dash = toDash(titled(66, [yankees, licey]));
     expect(dash.title.endsWith("#87 Yankees")).toBe(true);
     expect(dash.title).not.toContain("Licey");
+  });
+});
+
+describe("NEO-714 — a dashboard title carries an unnumbered print run as \"PR N\"", () => {
+  test("the title says PR 25812 for a card with an unnumbered print run", () => {
+    const dash = toDash({ ...card(set({ brandUnknown: true })), unnumberedPrintRun: 25812 });
+    expect(dash.title).toContain("PR 25812");
+  });
+
+  test("a card without one has no PR in its title", () => {
+    expect(toDash(card(set({ brandUnknown: true }))).title).not.toContain("PR ");
   });
 });

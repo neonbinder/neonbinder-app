@@ -8,6 +8,7 @@ import {
   leftOutOfTitle,
   singularTypeName,
   titleWithPieceBack,
+  unnumberedPrintRunText,
   type ListingCardInputs,
 } from "../../convex/features/generateListing";
 import { withoutWaitingNames } from "../../convex/features/setNameInTitles";
@@ -115,6 +116,8 @@ type PreviewResult = {
     /** NEO-693 — set only server-side, to recognise text built before NEO-693. */
     preNeo693?: true;
     printRun?: number;
+    /** NEO-714 — a print run that is not serial numbered (never `/N`). */
+    unnumberedPrintRun?: number;
     cardVariation?: string;
     /**
      * Stored team names, verbatim. Declared OPTIONAL although the query always
@@ -213,6 +216,13 @@ export function titleSourceChips(inputs: PreviewResult["inputs"]): TitleSourceCh
   }
   push("Relic", inputs.isRelic, "RELIC");
   if (inputs.printRun != null) chips.push({ label: "Print run", value: `/${inputs.printRun}` });
+  // NEO-714 — where /N sits, right after it: "PR 25812", never /N.
+  if (inputs.unnumberedPrintRun != null) {
+    chips.push({
+      label: "Print run (not numbered)",
+      value: unnumberedPrintRunText(inputs.unnumberedPrintRun),
+    });
+  }
   // NEO-693 — a variation says "Variation: <name>", or "Variation" with no name.
   if (inputs.isVariation || inputs.cardVariation?.trim()) {
     push("Variation", inputs.cardVariation?.trim() || true, "Variation");

@@ -544,17 +544,30 @@ export async function usePublishersChecklist(
  * checklist section with the button (or the chip) on screen; EXIT the dialog is closed and the
  * chip is showing, nothing fetched. A chip already showing the same row count is the proof of a
  * second visit.
+ *
+ * `beforeUse` (NEO-714) runs once the preview counts `rows`, before "Use this checklist", with the
+ * open dialog: a spec asserting the preview itself. A chip already showing (a second visit) never
+ * opens the preview, so with `beforeUse` that is a failure rather than a silent skip.
  */
-export async function usePastedChecklist(page: Page, csv: string, rows: number): Promise<ChecklistFacts> {
+export async function usePastedChecklist(
+  page: Page,
+  csv: string,
+  rows: number,
+  opts: { beforeUse?: (dialog: Locator) => Promise<void> } = {},
+): Promise<ChecklistFacts> {
   const chip = publishersChecklistChip(page, rows);
   await expect(publishersChecklistButton(page).or(chip).first()).toBeVisible();
   const facts: ChecklistFacts = { path: "(pasted)", matchCards: opens(true), rows, cards: rows, paired: rows, matched: rows };
-  if (await chip.isVisible()) return facts;
+  if (await chip.isVisible()) {
+    if (opts.beforeUse) throw new Error("usePastedChecklist: the checklist chip is already showing, so the preview beforeUse asserts never opens");
+    return facts;
+  }
   await publishersChecklistButton(page).click();
   const dialog = publishersChecklistDialog(page);
   await expect(dialog).toBeVisible();
   await dialog.getByRole("textbox", { name: "Paste the checklist" }).fill(csv);
   await expect(previewRowCount(dialog, rows)).toBeVisible();
+  if (opts.beforeUse) await opts.beforeUse(dialog);
   await dialog.getByRole("button", { name: "Use this checklist" }).click();
   await expect(dialog).toBeHidden();
   await expect(chip).toBeVisible();
@@ -739,19 +752,22 @@ export function setChecklistPanel(page: Page): Locator {
 const PUBLISHER_CHECKLIST_LINKS = [
   { name: "Topps Checklists (opens in new tab)", href: "https://www.topps.com/pages/checklists" },
   { name: "Panini Checklists (opens in new tab)", href: "https://www.paniniamerica.net/checklist.html" },
+  // NEO-715: Topps Japan's checklist page, after the two.
+  { name: "Topps Japan Checklists (opens in new tab)", href: "https://jp.topps.com/pages/check-list-japan" },
 ] as const;
 
 /**
- * NEO-597: the two links out to the publishers' checklist pages, Topps then Panini, each by its
- * exact name, its address, and opening in a new tab with no opener. Shown in the Official
- * checklist panel and the leaf's "Official checklist" dialog; pass whichever holds them.
+ * NEO-597, NEO-715: the three links out to the publishers' checklist pages, Topps, Panini, then
+ * Topps Japan, each by its exact name, its address, and opening in a new tab with no opener.
+ * Shown in the Official checklist panel and the leaf's "Official checklist" dialog; pass whichever
+ * holds them.
  *
  * The links are only read, never pressed or followed: a spec must not visit an outside site.
  *
  * Contract: ENTRY `scope` on screen. EXIT nothing changed. Each assertion takes the standard 7 s.
  */
 export async function expectPublisherChecklistLinks(scope: Locator): Promise<void> {
-  // Exactly these two, in this reading order: the set of links named "<publisher> Checklists (opens
+  // Exactly these three, in this reading order: the set of links named "<publisher> Checklists (opens
   // in new tab)" is read whole, then each by its exact name.
   const links = scope.getByRole("link", { name: / Checklists \(opens in new tab\)$/ });
   await expect(links).toHaveCount(PUBLISHER_CHECKLIST_LINKS.length);

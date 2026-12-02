@@ -1406,7 +1406,21 @@ export const publishedChecklistStoredRowValidator = v.object({
    * re-check sets it, and only from a valid value.
    */
   printRun: v.optional(v.number()),
+  /**
+   * NEO-714 — the card's print run when the file gives one that is NOT
+   * serial numbered ("PR25812", "PR: 25812"), an integer 1..MAX_BSC_PRINT_RUN.
+   * Never read as "/N".
+   */
+  unnumberedPrintRun: v.optional(v.number()),
   prospect: v.optional(v.boolean()),
+  /**
+   * NEO-715 — the checklist prints the card as a rookie ("RC" / "ROOKIE") or as
+   * a manager card. Claims about the card, like `prospect`: only `true` is ever
+   * stored (`checkPublishedChecklist`). A card created from the row is born with
+   * the RC / MGR chip; nothing reads them to pair.
+   */
+  rookie: v.optional(v.boolean()),
+  manager: v.optional(v.boolean()),
   /** DEPRECATED (NEO-591): never written; see the note above. */
   prospectTeams: v.optional(v.array(v.string())),
   // NEO-591 — which of `teams` sat INSIDE the Prospect parens when only some
@@ -1537,6 +1551,10 @@ export const checklistPairedRowValidator = v.object({
   noNumber: v.optional(v.literal(true)),
   noTeam: v.optional(v.literal(true)),
   prospect: v.optional(v.literal(true)),
+  // NEO-715 — the row's rookie / manager claims, so an Unlink or a relink puts
+  // back the same row and the card made from it keeps its RC / MGR chip.
+  rookie: v.optional(v.literal(true)),
+  manager: v.optional(v.literal(true)),
   /** DEPRECATED (NEO-591): never written. */
   prospectTeams: v.optional(v.array(v.string())),
   // Collector review — the row's team cell AS PRINTED ("Seattle", "Prospect
@@ -2394,6 +2412,10 @@ export default defineSchema({
     // Numbered card print run (e.g. /99). Derived from BSC printRun or
     // set-level metadata; absent on unnumbered cards.
     printRun: v.optional(v.number()),
+    // NEO-714: the card's own print run when it is known but NOT serial
+    // numbered ("PR25812"). A whole number 1..1,000,000, never read as "/N":
+    // no row default, no variant refresh, no attention. No index.
+    unnumberedPrintRun: v.optional(v.number()),
     // LEGACY (NEO-217). The raw marketplace autograph string ("On-Card" /
     // "Sticker" / "Cut", and SportLots' literal "Unknown"). Still arrives on
     // the commit wire and is still derived into `features.autographed` at
@@ -3557,6 +3579,11 @@ export default defineSchema({
     // "Prospect (X)": the card is born with the Prospect Card attribute
     // (`features.isProspect`). Follows `isRookie`'s route to NEW cards only.
     isProspect: v.optional(v.boolean()),
+    // NEO-715 — the publisher checklist's row is a manager card: the card is
+    // born with the MGR chip (`bornCardAttributes`). Follows `isProspect`'s
+    // route to NEW cards only. A checklist's rookie claim needs no field: it is
+    // folded into `isRookie`, so the card gets the one RC chip.
+    isManager: v.optional(v.boolean()),
     // NEO-591 — a checklist-only row's team cell AS PRINTED ("Cincinnati Reds /
     // Prospect (Frisco)"), for display only: Match Cards prints it on the row.
     // Present only when the printed cell differs from `teams` read as one
@@ -3569,6 +3596,8 @@ export default defineSchema({
     prospectTeam: v.optional(v.string()),
     prospectTeams: v.optional(v.array(v.string())),
     printRun: v.optional(v.number()),
+    // NEO-714: print run that is not serial numbered; see cardChecklist.
+    unnumberedPrintRun: v.optional(v.number()),
     autographType: v.optional(v.string()),
     cardVariation: v.optional(v.string()),
     // NEO-693 (Q6): BSC's note behind an UER / ERR chip, offered once when the

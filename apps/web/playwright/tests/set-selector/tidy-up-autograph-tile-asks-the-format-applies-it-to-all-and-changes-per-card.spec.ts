@@ -267,7 +267,7 @@ test(
     // our own scheduled write behind the press: the 7 s bar.
     let drawer = await openCard(other);
     await expectFormat(drawer, "onCard");
-    await expect(drawer.getByRole("spinbutton", { name: "Print run" })).toHaveValue("99");
+    await expect(drawer.getByRole("spinbutton", { name: "Print run", exact: true })).toHaveValue("99");
     await expectSignedBy(drawer, other);
     await expectAccessible(page, { within: drawer, label: "Card drawer, autographed on card, Signed By seeded, print run 99" });
     await closeDrawer(drawer);

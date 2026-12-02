@@ -189,6 +189,8 @@ export default function CareerTeamEntry({
     teamId?: Id<"teams">;
     fromYear: number;
     toYear?: number;
+    /** NEO-715: "manager" opens the form with the Manager box ticked. */
+    role?: "manager";
   };
   /**
    * NEO-591 — empty the form (name and both years) when this changes, as
@@ -287,7 +289,7 @@ export default function CareerTeamEntry({
     setDebouncedName(load.name);
     setFromYear(String(load.fromYear));
     setToYear(load.toYear === undefined ? "" : String(load.toYear));
-    setManager(false);
+    setManager(load.role === "manager");
     setLoadedBaseline({
       name: load.name.trim(),
       from: String(load.fromYear),

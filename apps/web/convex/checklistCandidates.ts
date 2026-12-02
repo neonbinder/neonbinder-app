@@ -173,10 +173,14 @@ const candidateInputValidator = v.object({
   isRelic: v.optional(v.boolean()),
   // NEO-591 — the checklist's Prospect claim (see the schema note).
   isProspect: v.optional(v.boolean()),
+  // NEO-715 — the checklist's manager claim (see the schema note).
+  isManager: v.optional(v.boolean()),
   // NEO-591 — the row's team cell as printed, display only (see the schema note).
   teamCell: v.optional(v.string()),
   rawTeamName: v.optional(v.string()),
   printRun: v.optional(v.number()),
+  // NEO-714 — print run that is not serial numbered ("PR25812").
+  unnumberedPrintRun: v.optional(v.number()),
   autographType: v.optional(v.string()),
   cardVariation: v.optional(v.string()),
   // NEO-693 (Q6) — BSC's note behind an UER / ERR chip; offered at creation.
@@ -1336,8 +1340,10 @@ export const getReadyCandidates = query({
         isRelic: v.optional(v.boolean()),
         // NEO-591 — see the schema note.
         isProspect: v.optional(v.boolean()),
+        isManager: v.optional(v.boolean()),
         teamCell: v.optional(v.string()),
         printRun: v.optional(v.number()),
+        unnumberedPrintRun: v.optional(v.number()),
         autographType: v.optional(v.string()),
         cardVariation: v.optional(v.string()),
         cardError: v.optional(v.string()),
@@ -1404,8 +1410,10 @@ export const getReadyCandidates = query({
         isRookie: r.isRookie,
         isRelic: r.isRelic,
         isProspect: r.isProspect,
+        isManager: r.isManager,
         teamCell: r.teamCell,
         printRun: r.printRun,
+        unnumberedPrintRun: r.unnumberedPrintRun,
         autographType: r.autographType,
         cardVariation: r.cardVariation,
         cardError: r.cardError,

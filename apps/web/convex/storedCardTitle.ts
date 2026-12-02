@@ -285,6 +285,8 @@ export async function listingInputsForStoredCard(
       // SP/SSP, AU ...): a card with only an SP or AU chip titles with SP / AUTO.
       attributes: card.attributes,
       printRun: card.printRun,
+      // NEO-714 — a print run that is not serial numbered; never /N.
+      unnumberedPrintRun: card.unnumberedPrintRun,
       cardVariation: card.cardVariation,
       variationOfCardId: card.variationOfCardId,
       cardError: card.cardError,

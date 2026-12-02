@@ -19,7 +19,7 @@
  *
  * The old trim 5, "Jr", is cut step 13 now, for every generational suffix
  * (Jason, 2026-12-01: "lets take trim 5 (the Jr) and move it to be the new
- * step 13. And lets make it trim all postfixes (jr, sr, III)"). Step 13's own
+ * step 14. And lets make it trim all postfixes (jr, sr, III)"). Step 14's own
  * tests are in generateListing.steps.test.ts; the ones here check it against
  * the trims around it.
  *
@@ -143,8 +143,8 @@ describe("NEO-711 each trim, on a card that needs exactly that many", () => {
   });
 
   // NEO-711 — was "trim 5: Jr goes"; "Jr" is step 13 now, so the trims all
-  // fail first (they free 2), step 13 frees 4, and trim 1 finishes it.
-  test("step 13 (was trim 5): \"Jr\" goes, then the \"#\"", () => {
+  // fail first (they free 2), step 14 frees 4, and trim 1 finishes it.
+  test("step 14 (was trim 5): \"Jr\" goes, then the \"#\"", () => {
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Update Series Sapphire Edition Gold Wave Purple",
@@ -161,7 +161,7 @@ describe("NEO-711 each trim, on a card that needs exactly that many", () => {
 
   // NEO-711 — was trim 5; step 13 takes the comma before the suffix, as the
   // trim did, and the "#" is not needed.
-  test("step 13 (was trim 5): \"Jr\" goes with the comma before it", () => {
+  test("step 14 (was trim 5): \"Jr\" goes with the comma before it", () => {
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Update Series Sapphire Edition Gold Wave Pink",
@@ -210,7 +210,7 @@ describe("NEO-713 the fewest trims that fit, and none when none fits", () => {
   });
 
   // NEO-711 — the whole team was step 14, now 15 (step 13 and the cameo, 14, went in above it).
-  test("ten over: no trim is enough, so they all go back and step 15 takes the team", () => {
+  test("ten over: no trim is enough, so they all go back and step 16 takes the team", () => {
     const a = shortens(
       {
         ...topps,
@@ -224,12 +224,12 @@ describe("NEO-713 the fewest trims that fit, and none when none fits", () => {
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Red J.T. Realmuto #27",
     );
     expect(a.dropped).toEqual(["Blue Jays"]);
-    expect(a.tidyUpSteps).toEqual([15]);
+    expect(a.tidyUpSteps).toEqual([16]);
   });
 
   // NEO-711 — team 14 -> 15, number 15 -> 16.
   // NEO-713 — after the team, two over: the "#" and one period (the earlier).
-  test("twelve over: the team goes (15), then two trims finish it before the number (16) is needed", () => {
+  test("twelve over: the team goes (16), then two trims finish it before the number (17) is needed", () => {
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Update Series Sapphire Edition Gold Wave Green",
@@ -244,7 +244,7 @@ describe("NEO-713 the fewest trims that fit, and none when none fits", () => {
     );
     // The number is still there, so only the team is left out.
     expect(a.dropped).toEqual(["Blue Jays"]);
-    expect(a.tidyUpSteps).toEqual([15]);
+    expect(a.tidyUpSteps).toEqual([16]);
   });
 });
 
@@ -452,8 +452,8 @@ describe("NEO-711 trims 3 and 4 touch only the join between the card's people", 
   });
 
   // NEO-711 — was "so trim 5 is the one that fits"; "Jr" is step 13 now, so
-  // no trim fits and step 13 does, with the "#" kept.
-  test("one player, no join: trims 3 and 4 change nothing, so no trim fits and step 13 takes the \"Jr\"", () => {
+  // no trim fits and step 14 does, with the "#" kept.
+  test("one player, no join: trims 3 and 4 change nothing, so no trim fits and step 14 takes the \"Jr\"", () => {
     // Read across the whole title, trim 4 alone would have fit ("Allen Ginter").
     const card: ListingCardInputs = {
       ...topps,
@@ -499,7 +499,7 @@ describe("NEO-711 the plural trim: \"Autographed\" -> \"Autograph\" in the level
   });
 
   // NEO-711 — five trims now; the whole team is step 15 (was 14).
-  test("put back with the others when all five do not fit: step 15 takes the team", () => {
+  test("put back with the others when all five do not fit: step 16 takes the team", () => {
     const over: ListingCardInputs = {
       ...card,
       setName: "Chrome Update Series Gold",
@@ -511,7 +511,7 @@ describe("NEO-711 the plural trim: \"Autographed\" -> \"Autograph\" in the level
       "2024 Topps Chrome Update Series Gold Autographed Memorabilia Paul Skenes #AM-7",
     );
     expect(a.dropped).toEqual(["Pirates"]);
-    expect(a.tidyUpSteps).toEqual([15]);
+    expect(a.tidyUpSteps).toEqual([16]);
   });
 
   test("never in the set name: the set's \"Autographed\" stays while the level's plural goes singular", () => {
@@ -577,8 +577,8 @@ describe("NEO-711 a trim is never Tidy Up and never left out", () => {
 
   test("a card that fits by trims alone is never Tidy Up", () => {
     // Every trim on, nothing else: 80 exactly. NEO-711 — the set is three
-    // shorter than before step 13 took "Jr" out of the trims, and the "Jr"
-    // stays: the trims fit, so step 13 is never reached.
+    // shorter than before step 14 took "Jr" out of the trims, and the "Jr"
+    // stays: the trims fit, so step 14 is never reached.
     const tight: ListingCardInputs = { ...card, setName: "Chrome Red Ice" };
     const a = shortens(
       tight,
@@ -1052,9 +1052,9 @@ describe("NEO-713 the refill keeps a word back with the fewest trims that fit", 
     const a = assessListingTitle(swatches, quiet);
     expect(a.title).toBe("2024 Topps Chrome Update SSSSSSSSSSSSSSSSSSSSSSSS Jersey Swatch Patch Soto 34 RC");
     expect(a.title.length).toBe(80);
-    // Only the team (15) and the first name are out; the number is not.
+    // Only the team (16) and the first name are out; the number is not.
     expect(a.dropped).toEqual(["Juan"]);
-    expect(a.tidyUpSteps).toEqual([15, 21]);
+    expect(a.tidyUpSteps).toEqual([16, 22]);
     expect(leftOutOfTitle(swatches, a.title)).not.toContain("#34");
     expect(a.title).toContain(" 34 ");
   });
@@ -1095,8 +1095,8 @@ describe("NEO-713 the refill keeps a word back with the fewest trims that fit", 
     expect(a.title.length).toBeLessThanOrEqual(80);
     expect(a.dropped).toEqual([]);
     expect(a.tidyUp).toBe(false);
-    // Only the team (step 15, quiet here) is out.
-    expect(a.tidyUpSteps).toEqual([15]);
+    // Only the team (step 16, quiet here) is out.
+    expect(a.tidyUpSteps).toEqual([16]);
     // The two people are one thing to put back or leave out: the cameo is in.
     expect(leftOutOfTitle(card, a.title)).not.toContain("Bo Ek");
   });
@@ -1190,13 +1190,13 @@ describe("NEO-713 the refill keeps a word back with the fewest trims that fit", 
       trimmedOnly(card, a);
     });
 
-    test("one more than they can save: none are applied, the number goes (16) and the periods stay", () => {
+    test("one more than they can save: none are applied, the number goes (17) and the periods stay", () => {
       const card = grownTo(make, 84);
       const a = assessListingTitle(card);
       expect(a.title).toContain("J.T. Realmuto");
       expect(a.title).not.toContain("12");
       expect(a.dropped).toEqual(["#12"]);
-      expect(a.tidyUpSteps).toEqual([16]);
+      expect(a.tidyUpSteps).toEqual([17]);
       expect(a.title.length).toBeLessThanOrEqual(80);
     });
 

@@ -129,6 +129,8 @@ export type NewCardRow = {
    * (NEO-693; it used to be `features.isProspect`).
    */
   isProspect?: boolean;
+  /** NEO-715 — the checklist said this row is a manager card: born as the MGR chip. */
+  isManager?: boolean;
   /**
    * NEO-693 (section 13) — a checklist VARIATION row (NEO-591 `variationName`,
    * which may be empty): born with the VAR chip. The name, when there is one,
@@ -136,6 +138,12 @@ export type NewCardRow = {
    */
   isVariation?: boolean;
   printRun?: number;
+  /**
+   * NEO-714 — the card's own print run when it is known but NOT serial
+   * numbered ("PR25812"). Born as given: no row default (unlike `printRun`),
+   * never read as "/N".
+   */
+  unnumberedPrintRun?: number;
   cardVariation?: string;
   /**
    * NEO-693 — the detail of an ERR / UER chip. Set at creation only (BSC's own
@@ -373,6 +381,7 @@ export function buildCardRowForInsert(
     isRookie: card.isRookie,
     isRelic: card.isRelic,
     isProspect: card.isProspect,
+    isManager: card.isManager,
     isVariation: card.isVariation,
     inheritedFeatures: set.inheritedFeatures,
     copy: card.baseFeatures !== undefined,
@@ -468,6 +477,8 @@ export function buildCardRowForInsert(
     // `isRookie` / `isRelic` columns are never written.
     attributes: born.attributes,
     printRun: born.printRun,
+    // NEO-714 — the card's own value, as given; never defaulted from the row.
+    unnumberedPrintRun: born.unnumberedPrintRun,
     // NEO-217: `autographType` is NOT written; `features.autographed` is the
     // one truth for "this card is an autograph".
     // NEO-335 — stored trimmed (blank is none), the value the pre-save

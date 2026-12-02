@@ -14,7 +14,7 @@
 //   * NEO-711: before every step (the first included) the five small trims are
 //     tried one at a time, each on top of the ones before: the number's "#",
 //     then periods, " & " between players, that comma, plurals (a name's "Jr"
-//     is step 13 now, not a trim). A trim is never reported left out. Card
+//     is step 14 now, not a trim). A trim is never reported left out. Card
 //     Q's full title is EXACTLY 81 characters: trim 1 alone (its "#") makes
 //     it fit, so the type name stays. Card H is 82: trim 1
 //     leaves it at 81 and trim 2 (the period in its number) at 80; the drawer
@@ -57,15 +57,15 @@
 //     moves the highlight to the new tail.
 //   * /collection's "Find a card" finds card B by its number, a word only its
 //     DESCRIPTION holds now that the title dropped it.
-//   * NEO-606, teams (cut step 12): card D's team has a Location and a Name, and
+//   * NEO-606, teams (cut step 13): card D's team has a Location and a Name, and
 //     dropping the location is the cut that makes the title fit, so its STORED
 //     title (written at creation, no Regenerate) names the team by its
 //     nickname and nothing is reported left out (its type name comes back on
 //     trim 1, the refill above). Card E's team has the same
-//     length and no location: it can only go whole (step 15), and the "Left out
+//     length and no location: it can only go whole (step 16), and the "Left out
 //     to fit" list names it in full, one pill.
 //   * NEO-711, college: card K's team is card D's shape, filed in the
-//     catalogue's NCAA league (level College, read only). At the same step 12 a
+//     catalogue's NCAA league (level College, read only). At the same step 13 a
 //     college team keeps its Location (the school) and drops its Name (the
 //     mascot): card K's stored title ends in the location, nothing left out.
 //   * NEO-637: once the row holds a "Set name in titles", a card added under it
@@ -489,7 +489,7 @@ test(
     await expect(leftOutPills).toHaveText([pillText(teamE.name)]);
     await doneEditing.click();
     await expect(cardTitle).toBeHidden();
-    // Card K (NEO-711): the same step 12 on a college team keeps the school
+    // Card K (NEO-711): the same step 13 on a college team keeps the school
     // (its Location) and drops the mascot, nothing reported left out.
     await addBrettCard(page, NUM_K, teamK);
     await editCardButton(page, NUM_K).click();

@@ -439,6 +439,8 @@ export function bornCardAttributes(args: {
   isRookie?: boolean;
   isRelic?: boolean;
   isProspect?: boolean;
+  /** NEO-715 — a checklist manager row: born with the MGR chip. */
+  isManager?: boolean;
   /** A checklist variation row: born with the VAR chip (name may be empty). */
   isVariation?: boolean;
   inheritedFeatures?: Readonly<Record<string, string>> | null;
@@ -458,6 +460,7 @@ export function bornCardAttributes(args: {
   if (args.isRookie) add("RC");
   if (args.isRelic) add("RELIC");
   if (args.isProspect) add("PROSPECT");
+  if (args.isManager) add("MGR");
   if (args.isVariation) add("VAR");
   if (!args.copy) {
     for (const token of attributesFromNodeDefaults(args.inheritedFeatures)) add(token);

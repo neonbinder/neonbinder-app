@@ -181,6 +181,7 @@ const CARD: Card = {
   players: [{ id: "p1", name: "Elly De La Cruz" }],
   teams: [{ id: "t1", name: "Reds", location: "Cincinnati" }],
   printRun: null,
+  unnumberedPrintRun: null,
   features: [],
   cardVariation: null,
   isVariation: false,
@@ -286,6 +287,39 @@ describe("NEO-367 a card's notes", () => {
 
   it("leaves the key off a card with no note", () => {
     expect("notes" in toCard(raw({}), null as never, variant)).toBe(false);
+  });
+});
+
+describe("NEO-714 a card's print run that is not numbered", () => {
+  const raw = (extra: object) =>
+    ({
+      _id: "c1",
+      cardNumber: "7",
+      cardName: "Mantle",
+      sortOrder: 0,
+      variantId: "vt",
+      features: [],
+      listingTitle: "#7",
+      players: [],
+      teams: [],
+      ...extra,
+    }) as never;
+  const variant = toVariantRef({ _id: "vt", level: "variantType", name: "Base", kind: "base", variantType: node("vt", "Base"), insert: null } as never);
+  const { toCard } = __test;
+
+  it("carries the server's value onto the view's card, apart from the numbered run", () => {
+    const card = toCard(raw({ unnumberedPrintRun: 25812, printRun: 99 }), null as never, variant);
+    expect(card.unnumberedPrintRun).toBe(25812);
+    expect(card.printRun).toBe(99);
+  });
+
+  it("reads a card without one as null, and never as the numbered run", () => {
+    const card = toCard(raw({ printRun: 99 }), null as never, variant);
+    expect(card.unnumberedPrintRun).toBeNull();
+  });
+
+  it("a value alone never becomes the card's numbered run", () => {
+    expect(toCard(raw({ unnumberedPrintRun: 25812 }), null as never, variant).printRun).toBeNull();
   });
 });
 

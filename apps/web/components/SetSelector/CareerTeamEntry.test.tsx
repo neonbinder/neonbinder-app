@@ -1493,6 +1493,29 @@ describe("CareerTeamEntry — loading a stint to edit (NEO-591)", () => {
     expect(document.activeElement).toBe(fromBox());
   });
 
+  it("a load with role manager opens the Manager box ticked; one without leaves it unticked (NEO-715)", () => {
+    const box = () => screen.getByRole("checkbox", { name: /^Manager/ }) as HTMLInputElement;
+    const { rerender } = render(entry({}));
+    rerender(entry({ load: load(1, { role: "manager" }) }));
+    expect(box().checked).toBe(true);
+    rerender(entry({ load: load(2) }));
+    expect(box().checked).toBe(false);
+  });
+
+  it("+ Add reports role manager for a loaded manager stint (NEO-715)", () => {
+    const onAdd = vi.fn();
+    const { rerender } = render(entry({ knownTeamsOnly: true }, onAdd));
+    rerender(entry({ knownTeamsOnly: true, load: load(1, { role: "manager" }) }, onAdd));
+    fireEvent.click(screen.getByRole("button", { name: "Add career team" }));
+    expect(onAdd).toHaveBeenCalledWith({
+      name: "San Diego Padres",
+      fromYear: 2019,
+      toYear: 2021,
+      role: "manager",
+      teamId: PADRES._id,
+    });
+  });
+
   it("leaves To year empty for an open-ended stint", () => {
     const { rerender } = render(entry({}));
     rerender(entry({ load: load(1, { toYear: undefined }) }));

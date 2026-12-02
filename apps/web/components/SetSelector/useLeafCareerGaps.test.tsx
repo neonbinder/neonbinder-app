@@ -47,6 +47,24 @@ describe("useLeafCareerGaps", () => {
     });
   });
 
+  it("a card carrying the MGR chip asks the manager question; the same pair on a plain card is a separate question (NEO-715)", () => {
+    renderHook(() => useLeafCareerGaps([card("plain"), card("mgr", { attributes: ["RC", "mgr"] })]));
+    expect(lastArgs()).toEqual({
+      pairs: [
+        { selectorOptionId: "leaf", playerId: "p1", teamId: "t1" },
+        { selectorOptionId: "leaf", playerId: "p1", teamId: "t1", role: "manager" },
+      ],
+    });
+  });
+
+  it("a manager gap lands on the MGR card only (NEO-715)", () => {
+    answer = [{ selectorOptionId: "leaf", playerId: "p1", teamId: "t1", role: "manager" }];
+    const { result } = renderHook(() =>
+      useLeafCareerGaps([card("plain"), card("mgr", { attributes: ["MGR"] })]),
+    );
+    expect([...result.current.gapsByCard.keys()]).toEqual(["mgr"]);
+  });
+
   it("a card with two players, none, or no team asks nothing: nobody can say whose team it is", () => {
     const { result } = renderHook(() =>
       useLeafCareerGaps([

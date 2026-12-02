@@ -303,6 +303,11 @@ export interface EbayAspectFacts {
   /** `cardChecklist.cardError`: the detail of an ERR / UER chip. */
   cardError?: string;
   printRun?: number;
+  /**
+   * NEO-714: `cardChecklist.unnumberedPrintRun`, a known print run that is not
+   * serial numbered. Fills the Print Run aspect only when the card has no /N.
+   */
+  unnumberedPrintRun?: number;
 }
 
 /**
@@ -394,8 +399,17 @@ export function buildEbayAspects(
   // detail sent only when it is a real one.
   put("Autographed", [traits.autograph ? "Yes" : "No"]);
   if (traits.autographFormat) put("Autograph Format", [traits.autographFormat === "On Card" ? "On Card" : "Sticker"]);
+  // NEO-714 (Jason, 2026-12-01): "We do want to fill in ebay since it is a known
+  // print run"; a card with a serial /N too keeps the /N, so the unnumbered run
+  // fills the aspect only when there is none.
   if (typeof facts.printRun === "number" && Number.isInteger(facts.printRun) && facts.printRun > 0) {
     put("Print Run", [String(facts.printRun)]);
+  } else if (
+    typeof facts.unnumberedPrintRun === "number" &&
+    Number.isInteger(facts.unnumberedPrintRun) &&
+    facts.unnumberedPrintRun > 0
+  ) {
+    put("Print Run", [String(facts.unnumberedPrintRun)]);
   }
   put("Type", ["Sports Trading Card"]);
   put("Graded", ["No"]);
