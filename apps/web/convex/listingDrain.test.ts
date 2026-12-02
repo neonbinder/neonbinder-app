@@ -863,6 +863,74 @@ describe("drainOwner: a linked card whose BSC number differs from NB's", () => {
   });
 });
 
+// A card the planner holds back (here: its BSC id is also on another NB card,
+// the `sharedLink` guard) is the drain-level proof for any held card.
+describe("drainOwner: a card the planner holds back", () => {
+  const listSharedCard = async (s: S) => {
+    const v = await seedVariant(s.t, {
+      cards: [
+        { number: "1", ref: "bsc-1" },
+        { number: "2", ref: "bsc-1" },
+      ],
+    });
+    const bsc = new FakeBsc([{ bscCardId: "bsc-1", cardNo: "1" }], MODERN);
+    bsc.set("bsc-1", "near_mint", { availableQuantity: 3 });
+    vi.stubGlobal("fetch", bsc.fetch);
+    await add(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint", quantity: 2, minPriceCents: 50 });
+    await listOnBsc(s);
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    return { v, bsc };
+  };
+
+  test("is left alone on BSC and reported (its id is shared with another card)", async () => {
+    const s = await setup();
+    const { v, bsc } = await listSharedCard(s);
+    await drain(s);
+    expect(bsc.puts).toHaveLength(0);
+    expect(bsc.qty("bsc-1", "near_mint")).toBe(3);
+    const rec = await record(s, v.variantId);
+    expect(rec?.problems).toEqual([{ cardId: v.cardIds[0], platformCardId: "bsc-1", reason: "sharedLink" }]);
+    expect(rec?.counts?.skipped).toBe(1);
+  });
+
+  test("is held on the photo re-plan too, and no photo is sent for it", async () => {
+    const s = await setup();
+    const { v, bsc } = await listSharedCard(s);
+    await s.t.run(async (ctx) => {
+      const row = (await ctx.db.query("collectionCopies").collect()).find((c) => c.cardId === v.cardIds[0]);
+      if (!row) throw new Error("no copy");
+      await ctx.db.patch(row._id, { hasPhotos: true });
+      await ctx.db.insert("collectionCopyPhotos", {
+        ownerId: OWNER,
+        copyId: row._id,
+        side: "front",
+        token: "tokfront",
+        contentType: "image/jpeg",
+        imageBytes: 1000,
+        thumbBytes: 100,
+        status: "live",
+        since: NOW,
+      });
+    });
+    let uploads = 0;
+    vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+      if (String(url).includes("/attachment")) {
+        uploads++;
+        return Response.json({ objectKey: "seller/photo-1.jpg" });
+      }
+      return bsc.fetch(url, init);
+    }) as typeof fetch);
+
+    await drainOwnerImpl(stubCtx(s.t), { ownerId: OWNER, platform: "bsc" }, { fetchPhoto: async () => new ArrayBuffer(8) });
+
+    expect(bsc.puts).toHaveLength(0);
+    expect(uploads).toBe(0);
+    expect((await record(s, v.variantId))?.problems).toEqual([
+      { cardId: v.cardIds[0], platformCardId: "bsc-1", reason: "sharedLink" },
+    ]);
+  });
+});
+
 describe("drainOwner: a push BSC did not take", () => {
   test("is reported as rejected with an NB-only detail: NB's condition and quantity, never BSC's", async () => {
     const s = await setup();

@@ -18,12 +18,13 @@
  * Rows are keyed on BSC `card.id` + condition, never `productId` (a row that
  * drops to 0 comes back as a blank template with a NEW productId). A row is
  * matched to an NB card ONLY through the card's own `platformData.bsc.ref`
- * (product invariant: never by name or number). The card number is a check,
- * not a key: a ref whose sheet `cardNo` disagrees with NB's number, even once
- * a prefix on the variant's chain is off the front (NEO-458), is a conflict
- * for the operator. Every guard is a problem and leaves that BSC row
- * untouched; the worst outcome is a card that does not list, never the wrong
- * card listed.
+ * (product invariant: never by name or number). The ref is the only key and,
+ * once the set is built, it is trusted (NEO-719): BSC's `cardNo` or name for
+ * that ref is never compared with NB's, so a wrong link within this variant's
+ * sheet lists as linked. The guards that remain are on the link itself: no
+ * ref, a ref shared by two NB cards, a ref not on this sheet, a duplicate or
+ * unreadable row, a condition not read, no price. Each is a problem and
+ * leaves that BSC row untouched.
  *
  * Never two rows with the same (card.id, condition) in one push: BSC answered
  * that with a 500 that was half applied (NEO-370 spike).

@@ -1452,8 +1452,8 @@ export function toStoredProblem(p: ListingProblem, cardIds: ReadonlySet<string>)
 }
 
 /**
- * The detail of a push BSC did not take (the read-back disagreed). NB-only,
- * like `numberMismatch`: NB's condition names and the quantity NB sent, never
+ * The detail of a push BSC did not take (the read-back disagreed). NB-only:
+ * NB's condition names and the quantity NB sent, never
  * BSC's condition string or the count BSC shows. A condition NB has no name
  * for (a zeroed row of a condition outside the era) is left out.
  */
