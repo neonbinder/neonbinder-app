@@ -103,7 +103,8 @@
 //   not on exactly one row.
 // NEO-717, the same paused dialog: Match Cards opens with "Only cards that need you" ticked,
 //   which tucks away the stem rows #9a/#9b (Matched, needing nothing) and keeps #95a (its
-//   number choice needs the operator) on screen; unticked, the stem rows show again.
+//   number choice needs the operator) on screen; with Matched folded, unticking the box opens
+//   it again and the stem rows show.
 // NEO-645 (every card has a name, and a card's real name is always in its title): the
 // team-leader cards are named for their team and carry no linked player, so the paused branch's
 // read-backs check each title says the name once, after the levels and before the number:
@@ -123,6 +124,7 @@ import {
   confirmChecklistMatchCards,
   expectTeamsFromChecklist,
   matchCardsDialog,
+  openMatchedCards,
   showEveryMatchedCard,
   usePublishersChecklist,
 } from "../../support/published-checklist";
@@ -237,8 +239,7 @@ test(
       // expanded while a row needs the operator, collapsed otherwise (STEP 5 below).
       const pausedExpand = pairing.getByRole("button", { name: /^Expand matched cards/ });
       const pausedCollapse = pairing.getByRole("button", { name: /^Collapse matched cards/ });
-      await expect(pausedExpand.or(pausedCollapse)).toBeVisible();
-      if (await pausedExpand.isVisible()) await pausedExpand.click();
+      await openMatchedCards(pairing);
       // ── NEO-717: Match Cards opens with "Only cards that need you" ticked ──
       // A Matched row that needs nothing is tucked away: the stem rows #9a and #9b (one shared row,
       // no %, no picker; read below). A row that needs the operator stays: #95a carries a number
@@ -258,8 +259,17 @@ test(
       await expect(pairing.getByText(tuckedAway)).toBeVisible();
       await expect(onlyNeedsYou).toHaveAccessibleDescription(tuckedAway);
       await expectAccessible(page, { within: pairing, label: "Match Cards, only the cards that need you" });
+      // NEO-717 (Jason: the box did nothing visible while Matched was folded): fold Matched, then
+      // untick the box. The toggle opens the folded list and the clean rows show in it (R2: the
+      // fold is proved by the Expand button and the needs-you row leaving, the untick by Collapse
+      // and the rows coming back).
+      await pausedCollapse.click();
+      await expect(pausedExpand).toBeVisible();
+      await expect(needsYouRow).toHaveCount(0);
+      await expect(onlyNeedsYou).toBeChecked();
       await showEveryMatchedCard(pairing);
       await expect(onlyNeedsYou).not.toBeChecked();
+      await expect(pausedCollapse).toBeVisible();
       await expect(cleanRows).toHaveCount(2);
       await expect(needsYouRow).toBeVisible();
       await expect(pairing.getByText(tuckedAway)).toHaveCount(0);
