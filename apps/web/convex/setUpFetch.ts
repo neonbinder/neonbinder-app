@@ -51,6 +51,7 @@ import { baseRequestsOf } from "./lib/setUpBaseRequests";
 import { SL_CACHE_DOMAIN, slChecklistCacheKey } from "./lib/slChecklistRequests";
 import { fetchFailureKindValidator, type FetchFailureKind } from "./lib/marketplaceFetchFailure";
 import { ensureRun } from "./setUp";
+import { addChecklistVariantTypes } from "./selectorOptions";
 import { fetchCacheStatusValidator } from "./schema";
 import type { Doc } from "./_generated/dataModel";
 
@@ -202,6 +203,10 @@ export const fetchOptions = action({
   handler: async (ctx, args): Promise<null> => {
     const userId = await requireAdmin(ctx);
     await ctx.runMutation(internal.setUpFetch.startRun, { setId: args.setId, userId });
+    // NEO-718: a checklist that became ready after the variant types were
+    // synced adds the kinds it calls for (the sync's own rule), so their lines
+    // are declared in this same run and the Reconcile steps appear.
+    await addChecklistVariantTypes(ctx, args.setId);
 
     const context = await ctx.runQuery(internal.setUpFetch.lineContext, { setId: args.setId });
     const paused = pausedSides();

@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { insertTestCard } from "../lib/testing/card-row";
@@ -608,6 +608,138 @@ describe("the parallels' probe reads the same cache", () => {
 
     expect(wire.checklist).toHaveLength(2);
     expect(await headers(t)).toHaveLength(0);
+  });
+});
+
+describe("a checklist that arrives after the variant-type sync (NEO-718)", () => {
+  /** A set whose BSC side lists only parallels: the sync wrote Base and Parallel, each linked. */
+  async function seedWithoutInserts(t: T, extraTitles: string[] = []) {
+    const sport = await insertRow(t, {
+      level: "sport",
+      value: "Baseball",
+      platformData: { bsc: { b0: "baseball" } },
+    });
+    const year = await insertRow(t, {
+      level: "year",
+      value: "2024",
+      parentId: sport,
+      platformData: { bsc: { b0: "2024" } },
+    });
+    const set = await insertRow(t, {
+      level: "setName",
+      value: "Bowman",
+      parentId: year,
+      platformData: { bsc: { b0: "bowman" } },
+      subtreeCardCount: 0,
+    });
+    const linked = (value: string, bscId: string) =>
+      insertRow(t, {
+        level: "variantType",
+        value,
+        parentId: set,
+        platformData: { bsc: { b0: bscId } },
+        platformFacets: { bsc: { b0: "variant" } },
+      });
+    const base = await linked("Base", "base");
+    const parallelType = await linked("Parallel", "parallel");
+    for (const title of extraTitles) await insertRow(t, { level: "variantType", value: title, parentId: set });
+    return { set, base, parallelType };
+  }
+
+  /** Start a checklist upload with these sections; `finish` makes it the set's ready checklist. */
+  async function upload(t: T, setId: SetId, names: string[], opts: { finish: boolean }) {
+    const who = asAdmin(t);
+    const { checklistId } = await who.mutation(api.publishedChecklists.start, {
+      setId,
+      fileName: "bowman.csv",
+      format: "csv",
+    });
+    // Every section's one card is #1, so the classifier reads each by its name
+    // (a run on from the base's numbers would make it a base subset).
+    await who.mutation(api.publishedChecklists.addSections, {
+      checklistId,
+      firstOrdinal: 0,
+      sections: names.map((name, i) => ({
+        name,
+        rows: [{ number: "1", players: [`Player ${i + 1}`], teams: ["Team"] }],
+      })),
+    });
+    if (opts.finish) {
+      await who.mutation(api.publishedChecklists.finish, {
+        checklistId,
+        sectionCount: names.length,
+        rowCount: names.length,
+      });
+    }
+  }
+
+  const variantTypes = (t: T, setId: SetId) =>
+    t.run(async (ctx) =>
+      (
+        await ctx.db
+          .query("selectorOptions")
+          .withIndex("by_level_and_parent", (q) => q.eq("level", "variantType").eq("parentId", setId))
+          .collect()
+      ).map((row) => ({ id: row._id, value: row.value, platformData: row.platformData })),
+    );
+  const titles = async (t: T, setId: SetId) => (await variantTypes(t, setId)).map((r) => r.value).sort();
+  const SECTIONS = ["Base", "Base Red", "Ballpark Stars"];
+
+  test("a ready checklist with an insert section adds Inserts, and fetchOptions reads it", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedWithoutInserts(t);
+    const before = await variantTypes(t, set);
+    await upload(t, set, SECTIONS, { finish: true });
+
+    await fetchOptions(t, set);
+
+    expect(await titles(t, set)).toEqual(["Base", "Inserts", "Parallel"]);
+    // The kinds already there keep their rows and their marketplace slots.
+    const after = await variantTypes(t, set);
+    for (const row of before) expect(after.find((r) => r.id === row.id)).toEqual(row);
+    // The new type is plain NB data, and the Fetch step's own read now has it as an insert.
+    const inserts = after.find((r) => r.value === "Inserts")!;
+    expect(inserts.platformData).toEqual({});
+    const context = await t.query(internal.setUpFetch.lineContext, { setId: set });
+    expect(context.variantTypes).toContainEqual({ id: inserts.id, title: "Inserts", kind: "insert" });
+  });
+
+  test("no ready checklist: nothing is added", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedWithoutInserts(t);
+
+    await fetchOptions(t, set);
+    expect(await titles(t, set)).toEqual(["Base", "Parallel"]);
+
+    // An upload that has not finished is not the set's checklist yet.
+    await upload(t, set, SECTIONS, { finish: false });
+    await fetchOptions(t, set);
+    expect(await titles(t, set)).toEqual(["Base", "Parallel"]);
+  });
+
+  test("run twice: the second run adds nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedWithoutInserts(t);
+    await upload(t, set, SECTIONS, { finish: true });
+
+    await fetchOptions(t, set);
+    const once = await variantTypes(t, set);
+    await fetchOptions(t, set);
+
+    expect(await titles(t, set)).toEqual(["Base", "Inserts", "Parallel"]);
+    expect(await variantTypes(t, set)).toEqual(once);
+  });
+
+  test("a set with an Insert type (singular) gets nothing added, renamed or removed", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedWithoutInserts(t, ["Insert"]);
+    const before = await variantTypes(t, set);
+    await upload(t, set, SECTIONS, { finish: true });
+
+    await fetchOptions(t, set);
+
+    expect(await variantTypes(t, set)).toEqual(before);
+    expect(await titles(t, set)).toEqual(["Base", "Insert", "Parallel"]);
   });
 });
 
