@@ -3918,7 +3918,7 @@ export default function CardPairingModal({
     ? matchedClean.filter(Boolean).length
     : 0;
   /** What the checkbox says when the operator flips it (never on count drift). */
-  const needsYouToggleAnnouncement = (on: boolean): string => {
+  const needsYouToggleAnnouncement = (on: boolean, streaming: boolean): string => {
     const total = state.matched.length;
     const clean = matchedQuiet.filter(Boolean).length;
     const needing = total - clean;
@@ -3927,9 +3927,12 @@ export default function CardPairingModal({
         ? "Showing the 1 matched card."
         : `Showing all ${total.toLocaleString("en-US")} matched cards.`;
     }
+    // While cards still stream in, "none" is only true so far.
     const lead =
       needing === 0
-        ? "No cards need you."
+        ? streaming
+          ? "None need you yet. More cards are still coming in."
+          : "No cards need you."
         : needing === 1
           ? "Showing the 1 card that needs you."
           : `Showing the ${needing.toLocaleString("en-US")} cards that need you.`;
@@ -5756,7 +5759,7 @@ export default function CardPairingModal({
                     setPinnedKey(null);
                     // Said on the operator's own toggle only, never on a
                     // count that drifted as cards streamed in.
-                    announceChecklist(needsYouToggleAnnouncement(on));
+                    announceChecklist(needsYouToggleAnnouncement(on, confirmBlocked));
                   }}
                   aria-describedby={
                     hiddenCleanCount > 0 && !allMatchedHidden ? hiddenCountId : undefined
@@ -5814,6 +5817,13 @@ export default function CardPairingModal({
                 // matched cleanly" would be a claim about a list that grows.
                 <p className="px-2 py-1 text-sm text-ink-2">
                   All {state.matched.length.toLocaleString("en-US")} matched cleanly. Nothing in Matched needs you.
+                </p>
+              )}
+              {!matchedCollapsed && allMatchedHidden && confirmBlocked && (
+                // Still streaming: say nothing about the list as a whole, but
+                // don't leave an empty section. Static text, no live region.
+                <p className="px-2 py-1 text-sm text-ink-2">
+                  Matches are still coming in.
                 </p>
               )}
               {!matchedCollapsed && !allMatchedHidden && (

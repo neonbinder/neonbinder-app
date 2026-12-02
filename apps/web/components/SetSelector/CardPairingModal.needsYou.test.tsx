@@ -426,6 +426,68 @@ describe("the empty paragraph waits for the stream (NEO-717)", () => {
     view.rerender(ui(false));
     expect(screen.getByText("All 3 matched cleanly. Nothing in Matched needs you.")).toBeTruthy();
   });
+
+  const streamingUi = (isStreaming: boolean) => (
+    <CardPairingModal
+      isOpen
+      onClose={vi.fn()}
+      onConfirm={vi.fn()}
+      sources={BOTH}
+      isStreaming={isStreaming}
+      initialData={{ autoMatched: CLEAN, unmatchedBsc: [], unmatchedSl: [] }}
+    />
+  );
+
+  test("while cards still stream, an all-hidden Matched says matches are coming in, in plain text", () => {
+    render(streamingUi(true));
+    const line = screen.getByText("Matches are still coming in.");
+    expect(line.getAttribute("role")).toBeNull();
+    expect(line.getAttribute("aria-live")).toBeNull();
+    expect(line.closest("[aria-live]")).toBeNull();
+    expect(screen.queryByText(/matched cleanly/)).toBeNull();
+  });
+
+  test("once the stream settles, the streaming line gives way to the all-matched line", () => {
+    const view = render(streamingUi(true));
+    view.rerender(streamingUi(false));
+    expect(screen.queryByText("Matches are still coming in.")).toBeNull();
+    expect(screen.getByText("All 3 matched cleanly. Nothing in Matched needs you.")).toBeTruthy();
+  });
+
+  test("with the filter off the streaming line is not drawn", () => {
+    render(streamingUi(true));
+    fireEvent.click(filter());
+    expect(screen.queryByText("Matches are still coming in.")).toBeNull();
+  });
+});
+
+describe("the toggle announcement with nothing needing the operator (NEO-717)", () => {
+  const streamingUi = (isStreaming: boolean) => (
+    <CardPairingModal
+      isOpen
+      onClose={vi.fn()}
+      onConfirm={vi.fn()}
+      sources={BOTH}
+      isStreaming={isStreaming}
+      initialData={{ autoMatched: CLEAN, unmatchedBsc: [], unmatchedSl: [] }}
+    />
+  );
+
+  test("while streaming, it does not claim no cards need the operator", () => {
+    render(streamingUi(true));
+    fireEvent.click(filter());
+    fireEvent.click(filter());
+    expect(announcer().textContent).toBe(
+      "None need you yet. More cards are still coming in. 3 clean matches tucked away.",
+    );
+  });
+
+  test("once streaming is done, it keeps the plain wording", () => {
+    render(streamingUi(false));
+    fireEvent.click(filter());
+    fireEvent.click(filter());
+    expect(announcer().textContent).toBe("No cards need you. 3 clean matches tucked away.");
+  });
 });
 
 describe("pairedBy reaches the dialog from the streamed batch (NEO-717)", () => {
