@@ -1,5 +1,5 @@
 // R1: a collector whose set a sync held cards back from, for a reason only our
-// crew can fix (the marketplace numbers the card differently), reports it from
+// crew can fix (its marketplace link points at another card too), reports it from
 // the dashboard's Sync status (NEO-536). The report stands under "With our
 // crew" and can be withdrawn and sent again; the crew sees it under "From
 // collectors", follows it to Card Requests (`?kind=sync&open=<id>`), where
@@ -18,8 +18,11 @@
 // asserts the Send and Withdraw actions are on screen (toBeInViewport) on both.
 //
 // A held-back set is a state only a real sync produces, so the spec seeds NB's
-// own record of one with /testing/seed-dashboard?syncHeld=numberMismatch (and, for
-// the second report, syncHeld=titleTooLong, which replaces it in place)
+// own record of one with /testing/seed-dashboard?syncHeld=sharedLink (and, for
+// the second report, syncHeld=titleTooLong, which replaces it in place). Not
+// numberMismatch: since NEO-719 listing trusts the card's link and no sync
+// records that reason any more (it stays readable on old records only), so the
+// spec seeds a crew-only reason a real sync still produces
 // (`seedMyTestSync`, `clearMyTestDashboardSeeds`: the caller's own marked rows,
 // refused off testing deployments; nothing seeded makes NB call a marketplace).
 //
@@ -132,7 +135,7 @@ test(
   { tag: ["@dashboard"] },
   async ({ page, signIn, env }) => {
     const box = `Report${env.ATTEMPT_TOKEN}`;
-    const note = `Numbering${env.ATTEMPT_TOKEN}`;
+    const note = `Shared${env.ATTEMPT_TOKEN}`;
     const crewNote = `Relinked${env.ATTEMPT_TOKEN}`;
     const secondNote = `Recheck${env.ATTEMPT_TOKEN}`;
     const notABugNote = `Fine${env.ATTEMPT_TOKEN}`;
@@ -166,15 +169,15 @@ test(
     await drawer.getByRole("button", { name: "Close card detail" }).click();
     await expect(drawer).toBeHidden();
 
-    // --- Seed a set held back for a numbering the crew must fix, then the dashboard ---
-    await page.goto("/testing/seed-dashboard?syncHeld=numberMismatch");
+    // --- Seed a set held back for a link the crew must fix, then the dashboard ---
+    await page.goto("/testing/seed-dashboard?syncHeld=sharedLink");
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(greeting).toBeVisible();
 
-    // BuySportsCards' block: the tile says it numbers the card differently, the lead says it is on our crew.
+    // BuySportsCards' block: the tile says its link points at another card too, the lead says it is on our crew.
     const set = bscSet(page);
     await expect(set).toBeVisible();
-    await expect(set.getByRole("link", { name: /numbers this card differently/ })).toBeVisible();
+    await expect(set.getByRole("link", { name: /Its BuySportsCards link points at another card too\. We won't guess which one is yours\./ })).toBeVisible();
     await expect(set.getByText("On our crew, not you.")).toBeVisible();
     const reportButton = set.getByRole("button", { name: /^Report to our crew about .+ on BuySportsCards$/ });
     await expect(reportButton).toBeVisible();
@@ -262,7 +265,8 @@ test(
     };
     await openReviewFromDashboard();
     await expect(review.getByText(note)).toBeVisible();
-    await expect(review.getByText(/numbers this card differently/)).toBeVisible();
+    // The crew reads the same reason in its own words (the read-only sentence).
+    await expect(review.getByText("Its BuySportsCards link points at another card too, so it's held back rather than guessed.", { exact: true })).toBeVisible();
     await expectAccessible(page, { label: "Card Requests, a sync report open for review" });
 
     // --- Not a bug needs a note: refused without one -------------------------------
@@ -299,7 +303,7 @@ test(
     await expect(page.getByRole("listitem").filter({ hasText: "Sync report" }).filter({ hasText: setLabel })).toHaveCount(0);
 
     // --- A second report, on the eBay set held for a title over eBay's 80 characters, closed as Not a bug ---
-    // The seed replaces the numbering hold in place; eBay's title hold is NB's own (NEO-535) and is the crew's to fix too.
+    // The seed replaces the shared-link hold in place; eBay's title hold is NB's own (NEO-535) and is the crew's to fix too.
     await page.goto("/testing/seed-dashboard?syncHeld=titleTooLong");
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(greeting).toBeVisible();
