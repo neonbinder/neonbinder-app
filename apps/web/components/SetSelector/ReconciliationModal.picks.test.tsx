@@ -10,7 +10,7 @@
  */
 
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import ReconciliationModal, {
   type PlatformItem,
   type ReconcileChecklistSection,
@@ -208,11 +208,11 @@ describe("picks: the bar, Keep and Clear", () => {
     renderModal();
     const row = screen.getByRole("heading", { name: /^Pending/ }).parentElement!.parentElement!;
     const reserved = () => row.lastElementChild as HTMLElement;
-    expect(reserved().className).toContain("min-h-8");
+    expect(reserved().className).toContain("min-h-14");
     fireEvent.click(bscRow());
     fireEvent.click(slRow());
     expect(reserved().contains(bar())).toBe(true);
-    expect(reserved().className).toContain("min-h-8");
+    expect(reserved().className).toContain("min-h-14");
   });
 });
 
@@ -411,5 +411,245 @@ describe("picks: nothing moves focus", () => {
 
     expect(readyCount(2)).toBeTruthy();
     expect(focus).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-716 audit: what a screen reader is told, and where focus goes
+// ---------------------------------------------------------------------------
+
+/** The picking flow's polite line, beside the Pending heading. */
+const picksLine = () =>
+  screen
+    .getByRole("heading", { name: /^Pending/ })
+    .parentElement!.querySelector<HTMLElement>('[role="status"]')!;
+const said = () => (picksLine().textContent ?? "").trim();
+const flushFrame = () => act(async () => { await new Promise((r) => requestAnimationFrame(() => r(null))); });
+
+describe("picks: a row says whether it is picked (aria-pressed)", () => {
+  test("a pending row's handle is a toggle: false, true on a pick, false again", () => {
+    renderModal();
+    expect(bscRow().getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(bscRow());
+    expect(bscRow().getAttribute("aria-pressed")).toBe("true");
+    expect(bscRow(BSC_2.value).getAttribute("aria-pressed")).toBe("false");
+    fireEvent.click(bscRow());
+    expect(bscRow().getAttribute("aria-pressed")).toBe("false");
+  });
+
+  test("the drag instructions stay on the handle beside it", () => {
+    renderModal();
+    expect(bscRow().getAttribute("aria-describedby")).toBeTruthy();
+  });
+});
+
+describe("picks: the one live line says each pick, clear, set made and set added", () => {
+  test("it is always there, empty until something is said", () => {
+    renderModal();
+    expect(picksLine().getAttribute("role")).toBe("status");
+    expect(said()).toBe("");
+  });
+
+  test("a pick says what it picked and how many columns hold one", () => {
+    renderModal();
+    fireEvent.click(bscRow());
+    expect(said()).toBe("Picked Retro Futures. 1 of 3 columns.");
+    fireEvent.click(slRow());
+    expect(said()).toBe("Picked Retro Futures Insert. 2 of 3 columns.");
+    // A swap in a column says the new pick; the count is the columns held.
+    fireEvent.click(slRow(SL_2.value));
+    expect(said()).toBe("Picked Neon Nights Insert. 2 of 3 columns.");
+  });
+
+  test("unpicking says the pick is cleared; Clear says the picks are", () => {
+    renderModal();
+    fireEvent.click(bscRow());
+    fireEvent.click(bscRow());
+    expect(said()).toBe("Pick cleared.");
+    fireEvent.click(bscRow());
+    fireEvent.click(slRow());
+    fireEvent.click(clear());
+    expect(said()).toBe("Picks cleared.");
+  });
+
+  test("the same words twice running still change the region, so they are spoken twice", async () => {
+    renderModal();
+    const dragPair = async () => {
+      const handle = bscRow();
+      const restore = stubLayout(
+        new Map([
+          [handle.parentElement!, { top: 100, left: 0, width: 300, height: 36 }],
+          [slRow().parentElement!, { top: 100, left: 400, width: 300, height: 36 }],
+        ]),
+      );
+      try {
+        await keyboardDrag(handle, Array(10).fill("ArrowRight"));
+      } finally {
+        restore();
+      }
+    };
+    // A drag picks without a word of its own, so the two "Picks cleared." run one after the other.
+    await dragPair();
+    fireEvent.click(clear());
+    const first = picksLine().textContent;
+    await dragPair();
+    fireEvent.click(clear());
+    expect(said()).toBe("Picks cleared.");
+    expect(picksLine().textContent).not.toBe(first);
+  });
+
+  test("a set made by the last pick, and one made by Keep, say what they joined", () => {
+    renderModal();
+    fireEvent.click(clRow());
+    fireEvent.click(slRow());
+    fireEvent.click(bscRow());
+    expect(said()).toBe("Made a set from Retro Futures + Retro Futures Insert + Retro Futures CL.");
+
+  });
+
+  test("Keep says the set it made", () => {
+    renderModal();
+    fireEvent.click(bscRow());
+    fireEvent.click(slRow());
+    fireEvent.click(keep());
+    expect(said()).toBe("Made a set from Retro Futures + Retro Futures Insert.");
+  });
+
+  test("clicking a Ready set says what was added and to which set", () => {
+    renderModal();
+    fireEvent.click(screen.getByRole("button", { name: `Make its own set: ${SL_2.value}` }));
+    fireEvent.click(bscRow());
+    fireEvent.click(clRow());
+    fireEvent.click(screen.getByRole("button", { name: /^Add .* to this set, / }));
+    expect(said()).toBe("Added Retro Futures + Retro Futures CL to Neon Nights Insert.");
+  });
+
+  test("clicking off says the picks are cleared, once, and says nothing when none were held", () => {
+    renderModal();
+    fireEvent.click(screen.getByRole("heading", { name: /^Pending/ }));
+    expect(said()).toBe("");
+    fireEvent.click(bscRow());
+    fireEvent.click(screen.getByRole("heading", { name: /^Pending/ }));
+    expect(said()).toBe("Picks cleared.");
+  });
+});
+
+describe("picks: a column's search box never counts as an empty column (eligibility)", () => {
+  test("a search that hides every SportLots row does not turn two picks into a set", () => {
+    renderModal();
+    fireEvent.change(screen.getByRole("textbox", { name: /SportLots/i }), { target: { value: "zzz" } });
+    expect(screen.queryByRole("button", { name: `SL ${SL.value}` })).toBeNull();
+    fireEvent.click(bscRow());
+    fireEvent.click(clRow());
+    // SportLots still has rows pending, only hidden: the set waits for a pick there, or Keep.
+    expect(readyCount(0)).toBeTruthy();
+    expect(bar()).toBeTruthy();
+    expect(said()).toBe("Picked Retro Futures CL. 2 of 3 columns.");
+  });
+
+  test("a column that really has nothing pending still does not count", () => {
+    renderModal({
+      initialData: { autoMatched: [], unmatchedBsc: [BSC], unmatchedSl: [], slCandidates: [] },
+    });
+    fireEvent.click(bscRow());
+    fireEvent.click(clRow());
+    expect(readyCount(1)).toBeTruthy();
+  });
+});
+
+describe("picks: focus that would drop to the page is held in its column", () => {
+  const focused = () => document.activeElement as HTMLElement;
+
+  test("Keep: focus was on it; the last pick's column takes it, on the row that slid into place", async () => {
+    renderModal();
+    fireEvent.click(bscRow());
+    fireEvent.click(slRow());
+    keep().focus();
+    fireEvent.click(keep());
+    await flushFrame();
+    expect(bar()).toBeNull();
+    expect(focused()).toBe(
+      screen.getByRole("button", { name: `Make its own set: ${SL_2.value}` }),
+    );
+  });
+
+  test("Clear: focus goes to the row last picked, which is still there", async () => {
+    renderModal();
+    fireEvent.click(bscRow());
+    fireEvent.click(slRow());
+    clear().focus();
+    fireEvent.click(clear());
+    await flushFrame();
+    expect(bar()).toBeNull();
+    expect(focused()).toBe(
+      screen.getByRole("button", { name: `Make its own set: ${SL.value}` }),
+    );
+  });
+
+  test("Keep or Clear pressed with focus elsewhere moves nothing", async () => {
+    renderModal();
+    fireEvent.click(bscRow());
+    fireEvent.click(slRow());
+    const filter = screen.getByRole("textbox", { name: /SportLots/i });
+    filter.focus();
+    const spy = vi.spyOn(HTMLElement.prototype, "focus");
+    fireEvent.click(keep());
+    await flushFrame();
+    expect(spy).not.toHaveBeenCalled();
+    expect(focused()).toBe(filter);
+  });
+
+  test("a set the last click makes takes the focused row with it: focus stays in that column", async () => {
+    renderModal();
+    fireEvent.click(clRow());
+    fireEvent.click(slRow());
+    bscRow().focus();
+    fireEvent.click(bscRow());
+    await flushFrame();
+    expect(readyCount(1)).toBeTruthy();
+    expect(focused()).toBe(
+      screen.getByRole("button", { name: `Make its own set: ${BSC_2.value}` }),
+    );
+  });
+
+  test("a drop that makes the set does the same for the row that was dragged", async () => {
+    renderModal();
+    fireEvent.click(clRow());
+    const handle = bscRow();
+    handle.focus();
+    const restore = stubLayout(
+      new Map([
+        [handle.parentElement!, { top: 100, left: 0, width: 300, height: 36 }],
+        [slRow().parentElement!, { top: 100, left: 400, width: 300, height: 36 }],
+      ]),
+    );
+    try {
+      await keyboardDrag(handle, Array(10).fill("ArrowRight"));
+    } finally {
+      restore();
+    }
+    await flushFrame();
+    expect(readyCount(1)).toBeTruthy();
+    expect(focused()).toBe(
+      screen.getByRole("button", { name: `Make its own set: ${BSC_2.value}` }),
+    );
+  });
+
+  test("a drag says nothing on the picks line (the drag has its own announcements)", async () => {
+    renderModal();
+    const handle = bscRow();
+    const restore = stubLayout(
+      new Map([
+        [handle.parentElement!, { top: 100, left: 0, width: 300, height: 36 }],
+        [slRow().parentElement!, { top: 100, left: 400, width: 300, height: 36 }],
+      ]),
+    );
+    try {
+      await keyboardDrag(handle, Array(10).fill("ArrowRight"));
+    } finally {
+      restore();
+    }
+    expect(bar()).toBeTruthy();
+    expect(said()).toBe("");
   });
 });
