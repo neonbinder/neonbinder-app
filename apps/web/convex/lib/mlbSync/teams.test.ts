@@ -18,6 +18,7 @@ import {
 } from "./sports";
 import {
   detectTeam,
+  eraInLeague,
   mapApiTeams,
   newLeagueInputs,
   splitClub,
@@ -313,6 +314,53 @@ describe("detectTeam", () => {
       const d = detectTeam(await input(900011), [e], new Map());
       expect(d).toMatchObject({ state: "present", suggestions: [] });
       expect(d).not.toHaveProperty("parentFill");
+    });
+  });
+});
+
+describe("national sides across seasons (NEO-679)", () => {
+  const side = (name: string, season: number, leagueMlbamId: number): MlbTeamInput => ({
+    mlbamId: 800,
+    sportId: 51,
+    season,
+    active: true,
+    apiName: name,
+    name,
+    splitHow: "single",
+    leagueName: WBC_LEAGUE_NAME,
+    leagueMlbamId,
+    yearsActive: { from: season },
+  });
+  const wbc = { name: WBC_LEAGUE_NAME, mlbamId: 160 };
+  const czechRepublic = era("c1", { name: "Czech Republic" }, { yearsActive: { from: 2012, to: 2012 }, league: wbc });
+  const czechia = era("c2", { name: "Czechia" }, { yearsActive: { from: 2016 }, league: wbc });
+
+  test("a qualifier-listed side (league 159) is in NB's one WBC league (160)", () => {
+    expect(eraInLeague(czechia, side("Czechia", 2016, 159))).toBe(true);
+    expect(eraInLeague(czechia, side("Czechia", 2023, 160))).toBe(true);
+    expect(eraInLeague(czechia, side("Czechia", 2023, 103))).toBe(false);
+  });
+
+  test("one id, two named eras: the season and the name pick the era, qualifier or main draw", () => {
+    expect(detectTeam(side("Czech Republic", 2012, 159), [czechRepublic, czechia], new Map())).toMatchObject({
+      state: "present",
+      eraId: "c1",
+    });
+    expect(detectTeam(side("Czechia", 2016, 159), [czechRepublic, czechia], new Map())).toMatchObject({
+      state: "present",
+      eraId: "c2",
+    });
+    expect(detectTeam(side("Czechia", 2023, 160), [czechRepublic, czechia], new Map())).toMatchObject({
+      state: "present",
+      eraId: "c2",
+    });
+  });
+
+  test("two eras of one name in two leagues are told apart with the fold: a 159 side is the WBC row", () => {
+    const other = era("c3", { name: "Czechia" }, { yearsActive: { from: 2016 }, league: { name: "Other", mlbamId: 500 } });
+    expect(detectTeam(side("Czechia", 2016, 159), [other, czechia], new Map())).toMatchObject({
+      state: "present",
+      eraId: "c2",
     });
   });
 });

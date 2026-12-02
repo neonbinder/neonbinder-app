@@ -73,7 +73,12 @@ import {
 import { planPerson } from "./lib/mlbSync/people";
 import { resolveParents, type ParentEra } from "./lib/mlbSync/parents";
 import { lastRunCounts, type SyncCounts } from "./lib/mlbSync/runCounts";
-import { classifyStint, planRelease } from "./lib/mlbSync/stints";
+import {
+  applyBackOrBridge,
+  classifyStint,
+  planRelease,
+  type StintClass,
+} from "./lib/mlbSync/stints";
 import {
   detectTeam,
   eraInLeague,
@@ -801,6 +806,12 @@ type CorePlan = {
   };
   holder: Doc<"players"> | null;
   extend?: { index: number; toYear: number };
+  /**
+   * NEO-679: the season joins a stint that starts the season after (`extend-back`)
+   * or two stints of one team and role that it joins into one (`bridge`).
+   * Applied by `applyBackOrBridge`, which re-checks the career.
+   */
+  join?: Extract<StintClass, { kind: "extend-back" | "bridge" }>;
   /** Plan only: counted as created by an earlier chunk, so not sent to the loader again. */
   planned?: boolean;
   /** A rehab appearance of a man NB holds no row for: not created (P23), never sent. */
@@ -894,6 +905,7 @@ async function identifyAndLoad(
     const holder = holders.length === 1 ? holders[0] : null;
     let stints = stintOf();
     let extend: CorePlan["extend"];
+    let join: CorePlan["join"];
     const planned = holder === null && alreadyPlanned.has(row.personId);
     if (kind === "draft") {
       stints = [];
@@ -916,6 +928,9 @@ async function identifyAndLoad(
       } else if (cls.kind === "extend") {
         stints = [];
         extend = { index: cls.index, toYear: cls.toYear };
+      } else if (cls.kind === "extend-back" || cls.kind === "bridge") {
+        stints = [];
+        join = cls;
       }
     } else if (rehab) {
       stints = [];
@@ -929,6 +944,7 @@ async function identifyAndLoad(
       row,
       holder,
       ...(extend ? { extend } : {}),
+      ...(join ? { join } : {}),
       ...(planned ? { planned } : {}),
       ...(rehabNoHolder ? { rehabNoHolder } : {}),
       wire: {
@@ -1133,6 +1149,29 @@ export const applyRoster = internalMutation({
 
       // 3. A season that continues a stint extends it, for the rows consumed.
       for (const p of plans.slice(0, consumed)) {
+        if (p.join && p.holder) {
+          // NEO-679: a season before a stint of this team joins it, or two
+          // stints either side of it become one.
+          const fresh = await ctx.db.get(p.holder._id);
+          if (!fresh || !(await playerBelongsToSport(ctx, fresh, sportId)) || teamId === null)
+            continue;
+          const joined = applyBackOrBridge(fresh.teamYears ?? [], p.join, {
+            teamId,
+            season,
+            ...(role ? { role } : {}),
+          });
+          if (!joined) continue;
+          bump(counts, "stintsExtended");
+          if (role === "manager")
+            await raiseManagerOverlap(ctx, counts, fresh, teamId, season);
+          if (write) {
+            await ctx.db.patch(fresh._id, {
+              teamYears: sortTeamYears(joined),
+              lastUpdated: Date.now(),
+            });
+          }
+          continue;
+        }
         if (!p.extend || !p.holder) continue;
         const fresh = await ctx.db.get(p.holder._id);
         if (!fresh || !(await playerBelongsToSport(ctx, fresh, sportId)))

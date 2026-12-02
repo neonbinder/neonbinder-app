@@ -3,6 +3,7 @@ import type { Id } from "../../_generated/dataModel";
 import type { MlbTransaction } from "./apiTypes";
 import transactionsFixture from "./__fixtures__/transactions.json";
 import {
+  applyBackOrBridge,
   classifyStint,
   isRehabAssignment,
   planRelease,
@@ -77,15 +78,85 @@ describe("classifyStint (D1)", () => {
       expect(classifyStint(career, { teamId: T, season: 2019 })).toEqual({ kind: "extend-back", index: 0, fromYear: 2019 });
     });
 
-    test("order: present, then rehab skip, then forward extend, then extend-back", () => {
+    test("order: present, then rehab skip, then bridge, then forward extend, then extend-back", () => {
       expect(classifyStint([{ teamId: T, fromYear: 2019, toYear: 2026 }], { teamId: T, season: 2019 }).kind).toBe("present");
       expect(classifyStint([{ teamId: T, fromYear: 2020, toYear: 2026 }], { teamId: T, season: 2019, rehabOnly: true }).kind).toBe("skipped-rehab");
       const both = [{ teamId: T, fromYear: 2016, toYear: 2018 }, { teamId: T, fromYear: 2020, toYear: 2026 }];
-      expect(classifyStint(both, { teamId: T, season: 2019 })).toEqual({ kind: "extend", index: 0, toYear: 2019 });
+      expect(classifyStint(both, { teamId: T, season: 2019 })).toEqual({ kind: "bridge", index: 0, laterIndex: 1, toYear: 2026 });
     });
 
     test("the nightly's forward extend is unchanged by it", () => {
       expect(classifyStint([{ teamId: T, fromYear: 2020, toYear: 2025 }], { teamId: T, season: S })).toEqual({ kind: "extend", index: 0, toYear: S });
+    });
+  });
+
+  describe("bridge (NEO-679)", () => {
+    const M = "manager" as const;
+    const where = { teamId: T, season: 2025 };
+
+    test("a stint ending S-1 and one starting S+1 on the same team become one 2019-2026 stint", () => {
+      const career = [{ teamId: T, fromYear: 2019, toYear: 2024 }, { teamId: T, fromYear: 2026, toYear: 2026 }];
+      const cls = classifyStint(career, { teamId: T, season: 2025 });
+      expect(cls).toEqual({ kind: "bridge", index: 0, laterIndex: 1, toYear: 2026 });
+      expect(applyBackOrBridge(career, cls, where)).toEqual([{ teamId: T, fromYear: 2019, toYear: 2026 }]);
+      expect(career).toEqual([{ teamId: T, fromYear: 2019, toYear: 2024 }, { teamId: T, fromYear: 2026, toYear: 2026 }]);
+    });
+
+    test("an open later stint leaves the merged one open", () => {
+      const career = [{ teamId: T, fromYear: 2019, toYear: 2024 }, { teamId: T, fromYear: 2026 }];
+      const cls = classifyStint(career, { teamId: T, season: 2025 });
+      expect(cls).toEqual({ kind: "bridge", index: 0, laterIndex: 1 });
+      expect(applyBackOrBridge(career, cls, where)).toEqual([{ teamId: T, fromYear: 2019 }]);
+    });
+
+    test("other stints stay, and the earlier stint's index is kept whichever order the career is in", () => {
+      const career = [
+        { teamId: T, fromYear: 2026, toYear: 2026 },
+        { teamId: OTHER, fromYear: 2010, toYear: 2012 },
+        { teamId: T, fromYear: 2019, toYear: 2024 },
+      ];
+      const cls = classifyStint(career, { teamId: T, season: 2025 });
+      expect(cls).toEqual({ kind: "bridge", index: 2, laterIndex: 0, toYear: 2026 });
+      expect(applyBackOrBridge(career, cls, where)).toEqual([
+        { teamId: OTHER, fromYear: 2010, toYear: 2012 },
+        { teamId: T, fromYear: 2019, toYear: 2026 },
+      ]);
+    });
+
+    test("only the same team and role bridge: a manager stint is bridged only by a manager one", () => {
+      const mixed = [{ teamId: T, fromYear: 2019, toYear: 2024, role: M }, { teamId: T, fromYear: 2026, toYear: 2026 }];
+      expect(classifyStint(mixed, { teamId: T, season: 2025, role: M }).kind).toBe("extend");
+      expect(classifyStint(mixed, { teamId: T, season: 2025 }).kind).toBe("extend-back");
+      const managers = [{ teamId: T, fromYear: 2019, toYear: 2024, role: M }, { teamId: T, fromYear: 2026, toYear: 2026, role: M }];
+      const cls = classifyStint(managers, { teamId: T, season: 2025, role: M });
+      expect(cls.kind).toBe("bridge");
+      expect(applyBackOrBridge(managers, cls, { ...where, role: M })).toEqual([{ teamId: T, fromYear: 2019, toYear: 2026, role: M }]);
+    });
+
+    test("a gap on either side is not a bridge", () => {
+      expect(classifyStint([{ teamId: T, fromYear: 2019, toYear: 2023 }, { teamId: T, fromYear: 2026 }], { teamId: T, season: 2025 }).kind).toBe("extend-back");
+      expect(classifyStint([{ teamId: T, fromYear: 2019, toYear: 2024 }, { teamId: T, fromYear: 2027 }], { teamId: T, season: 2025 }).kind).toBe("extend");
+    });
+
+    test("a rehab-only visit and an already-present season never bridge", () => {
+      const career = [{ teamId: T, fromYear: 2019, toYear: 2024 }, { teamId: T, fromYear: 2026, toYear: 2026 }];
+      expect(classifyStint(career, { teamId: T, season: 2025, rehabOnly: true }).kind).toBe("skipped-rehab");
+      expect(classifyStint([...career, { teamId: T, fromYear: 2025, toYear: 2025 }], { teamId: T, season: 2025 }).kind).toBe("present");
+    });
+
+    test("a rerun after the merge is present, so it writes nothing", () => {
+      expect(classifyStint([{ teamId: T, fromYear: 2019, toYear: 2026 }], { teamId: T, season: 2025 }).kind).toBe("present");
+    });
+
+    test("applyBackOrBridge refuses a stale class and other classes", () => {
+      const career = [{ teamId: T, fromYear: 2019, toYear: 2024 }, { teamId: T, fromYear: 2026 }];
+      expect(applyBackOrBridge(career, { kind: "bridge", index: 0, laterIndex: 1 }, { ...where, season: 2030 })).toBeNull();
+      expect(applyBackOrBridge(career, { kind: "bridge", index: 0, laterIndex: 5 }, where)).toBeNull();
+      expect(applyBackOrBridge(career, { kind: "extend", index: 0, toYear: 2025 }, where)).toBeNull();
+      expect(applyBackOrBridge(career, { kind: "extend-back", index: 1, fromYear: 2025 }, where)).toEqual([
+        { teamId: T, fromYear: 2019, toYear: 2024 },
+        { teamId: T, fromYear: 2025 },
+      ]);
     });
   });
 

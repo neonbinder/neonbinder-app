@@ -386,7 +386,9 @@ function eraIsNamed(era: NbTeamEra, input: MlbTeamInput): boolean {
 export function eraInLeague(era: NbTeamEra, input: MlbTeamInput): boolean {
   if (!era.league) return false;
   if (era.league.mlbamId !== undefined && input.leagueMlbamId !== undefined) {
-    return era.league.mlbamId === input.leagueMlbamId;
+    // NEO-679: the WBC qualifiers (159) fold into the WBC (160), the one NB league row.
+    const fold = (id: number): number => (WBC_LEAGUE_IDS.has(id) ? 160 : id);
+    return fold(era.league.mlbamId) === fold(input.leagueMlbamId);
   }
   return input.leagueName !== undefined && normName(era.league.name) === normName(input.leagueName);
 }
