@@ -224,7 +224,7 @@ test(
     await publishersChecklistButton(page).click();
     const dialog = publishersChecklistDialog(page);
     await expect(dialog).toBeVisible();
-    // NEO-597: the dialog links to both publishers' own checklist pages, read and never followed.
+    // NEO-597, NEO-715: the dialog links to the publishers' own checklist pages, read and never followed.
     // The axe check on this dialog below covers them.
     await expectPublisherChecklistLinks(dialog);
     // Escape cancels and hands focus back to the button that opened it.

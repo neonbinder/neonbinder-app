@@ -53,6 +53,13 @@ export const publishedChecklistRowValidator = v.object({
   // below also reads a prospect cell from a lone team string, so a row sent
   // either way reads the same.
   prospect: v.optional(v.boolean()),
+  // NEO-715 — the checklist prints the card as a rookie ("RC" / "ROOKIE") or
+  // as a manager card (a MANAGER tag). Claims about the card, like `prospect`;
+  // the re-check keeps only `true`. They fold into the card's RC / MGR chips
+  // when a card is created from the row. Mirrors
+  // `publishedChecklistStoredRowValidator` (schema.ts), kept by hand.
+  rookie: v.optional(v.boolean()),
+  manager: v.optional(v.boolean()),
   // NEO-591 — which of `teams` sat inside the Prospect parens (display only; see
   // `publishedChecklistStoredRowValidator`). The re-check keeps it only on a
   // Prospect row, only as a strict subset of `teams`, and within the team caps.
@@ -270,6 +277,8 @@ export function checkPublishedChecklist(
       ...(row.printRun !== undefined ? { printRun: row.printRun } : {}),
       ...(prospect ? { prospect: true } : {}),
       ...(prospectClaimedTeams ? { prospectClaimedTeams } : {}),
+      ...(row.rookie === true ? { rookie: true } : {}),
+      ...(row.manager === true ? { manager: true } : {}),
       ...(variationName ? { variationName } : {}),
     };
   });

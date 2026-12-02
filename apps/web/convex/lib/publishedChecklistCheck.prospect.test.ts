@@ -112,8 +112,12 @@ describe("checkPublishedChecklist — Prospect", () => {
     const out = checked(sent);
     expect(out.teams).toEqual(parsed.teams);
     expect(out.prospect).toBe(parsed.prospect);
-    // The raw cell, sent as one string per "/" segment, reads the same.
-    expect(checked({ teams: cell.split(" / ") })).toEqual(out);
+    // The raw cell, sent as one string per "/" segment, reads the same. The
+    // one exception is the parser's rookie claim (NEO-715): "(RC)" in the cell
+    // is a claim only the parser reads, so a team string sent raw carries none.
+    const { rookie, ...withoutRookie } = out;
+    expect(rookie).toBe(cell.includes("(RC)") ? true : undefined);
+    expect(checked({ teams: cell.split(" / ") })).toEqual(withoutRookie);
   });
 });
 

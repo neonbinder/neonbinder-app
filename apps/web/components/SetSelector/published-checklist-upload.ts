@@ -82,6 +82,10 @@ function rowBytes(row: ChecklistSectionRow): number {
     ...(row.variationName ? { variationName: row.variationName } : {}),
     // NEO-645: so is the subject of a row with no player (the card's name).
     ...(row.cardName ? { cardName: row.cardName } : {}),
+    // NEO-715: and the bilingual layout's manager tag.
+    ...(row.manager ? { manager: true as const } : {}),
+    // NEO-715: a checklist's RC / ROOKIE claim (spread, as above).
+    ...(row.rookie ? { rookie: true as const } : {}),
   });
 }
 

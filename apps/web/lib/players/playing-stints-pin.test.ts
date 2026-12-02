@@ -159,17 +159,17 @@ const CLASSIFIED: ReadonlyArray<Classified> = [
   // ── coverage: filtered inside stintsWithKeys ────────────────────────────
   {
     file: "convex/careerCoverage.ts",
-    line: "const stints = await stintsWithKeys(ctx, player.teamYears, memo);",
+    line: "const stints = await stintsWithKeys(ctx, player.teamYears, memo, args.role);",
     count: 1,
     kind: "filtered-inside",
-    why: "stintsWithKeys (convex/lib/careerCoverageFacts.ts) filters",
+    why: "stintsWithKeys (convex/lib/careerCoverageFacts.ts) filters; NEO-715: role manager (a MANAGER checklist card) asks the whole-career question on purpose",
   },
   {
     file: "convex/lib/careerCoverageFacts.ts",
-    line: "stints = player ? await stintsWithKeys(ctx, player.teamYears, teamMemo) : null;",
+    line: "stints = player ? await stintsWithKeys(ctx, player.teamYears, teamMemo, pair.role) : null;",
     count: 1,
     kind: "filtered-inside",
-    why: "stintsWithKeys filters",
+    why: "stintsWithKeys filters; NEO-715: a manager card's pair (role manager) asks the whole-career question on purpose",
   },
   // ── spine label: filtered inside pickDefaultTeamYear ────────────────────
   {
@@ -382,7 +382,7 @@ describe("NEO-678 — every read of players.teamYears is classified", () => {
       /playingStints\(teamYears\)\.filter\(isDatedTeamYear\)/,
     );
     expect(source("convex/lib/careerCoverageFacts.ts")).toMatch(
-      /for \(const stint of playingStints\(teamYears\)\)/,
+      /role === "manager" \? \(teamYears \?\? \[\]\) : playingStints\(teamYears\)/,
     );
   });
 });

@@ -1,6 +1,8 @@
+import { useId } from "react";
 import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import { hasAttribute } from "../../../../convex/lib/cardAttributes";
 import { defaultGapStint } from "../../../../convex/lib/careerGapStint";
 import { sortTeamYears } from "../../../../lib/players/team-tenure";
 import NeonButton from "../../../modules/NeonButton";
@@ -49,6 +51,7 @@ export default function CareerGapRow({
 }) {
   const addStint = useMutation(api.players.addStint);
   const answered = useAnswered();
+  const defaultHintId = useId();
   const player = context.players.find((p) => p.playerId === playerId);
   const team = context.teams.find((t) => t.teamId === teamId);
   if (!player) return null;
@@ -71,6 +74,8 @@ export default function CareerGapRow({
   // The Team tile offers swap pills for this gap on the same inputs (`careerSwapOptions`).
   const offersSwap = careerSwapOptions({ stints: player.stints, teamsOnCard: row.teamOnCardIds ?? [], setYear }).length > 0;
 
+  // NEO-715: on an MGR card the default stint is a manager stint, and the hint says so.
+  const managerCard = hasAttribute(row.attributes, "MGR");
   const add = async (stint: { teamId: Id<"teams">; fromYear: number; toYear?: number }): Promise<boolean> => {
     const ok = await write.run(
       () =>
@@ -79,6 +84,8 @@ export default function CareerGapRow({
           teamId: stint.teamId,
           fromYear: stint.fromYear,
           ...(stint.toYear !== undefined ? { toYear: stint.toYear } : {}),
+          // NEO-715: a card carrying the MGR chip gets the manager stint.
+          ...(managerCard ? { role: "manager" as const } : {}),
         }),
       "Couldn't add that stint. Try again.",
     );
@@ -106,7 +113,9 @@ export default function CareerGapRow({
         </ul>
       )}
       {setYear !== undefined && (
-        <p className="text-xs text-ink-2">Save &amp; next adds it to the career.</p>
+        <p id={defaultHintId} className="text-xs text-ink-2">
+          {managerCard ? "Save & next adds it to the career as a manager." : "Save & next adds it to the career."}
+        </p>
       )}
       {offersSwap && <p className="text-xs text-ink-2">Or swap the card&apos;s team below.</p>}
       <div className="flex flex-wrap items-center gap-2">
@@ -114,6 +123,7 @@ export default function CareerGapRow({
           <NeonButton
             size="1"
             aria-label={`Add to career${suffix}`}
+            aria-describedby={managerCard ? defaultHintId : undefined}
             aria-disabled={disabled}
             onClick={() => void add({ teamId: teamId as Id<"teams">, ...defaultGapStint(setYear) })}
           >

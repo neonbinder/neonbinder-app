@@ -180,11 +180,13 @@ describe("parsePublishedChecklist: lines carry variationName without changing th
       number: "38",
       players: ["Mike Trout"],
       teams: ["Los Angeles Angels"],
+      rookie: true,
     });
     expect(line("39 Mike Trout - Seattle (A) (RC)")).toEqual({
       number: "39",
       players: ["Mike Trout"],
       teams: ["Seattle"],
+      rookie: true,
     });
     expect(line("40 Mike Trout SP - Los Angeles Angels")).toEqual({
       number: "40",
@@ -196,8 +198,10 @@ describe("parsePublishedChecklist: lines carry variationName without changing th
   it("names, teams and numbers come out the same as with no note", () => {
     const plain = line("38b Mike Trout - Los Angeles Angels");
     const noted = line("38b Mike Trout (Photo Variation) [VAR] - Los Angeles Angels {RC}");
-    const { variationName, ...rest } = noted;
+    // The {RC} note is a rookie claim (NEO-715); nothing else moves.
+    const { variationName, rookie, ...rest } = noted;
     expect(variationName).toBe("Photo Variation");
+    expect(rookie).toBe(true);
     expect(rest).toEqual(plain);
   });
 });
@@ -216,7 +220,7 @@ describe("parsePublishedChecklist: delimited files", () => {
     expect(out.rows).toEqual([
       { number: "38b", players: ["Mike Trout"], teams: ["Angels"], variationName: "Photo Variation" },
       { number: "39", players: ["Aaron Judge"], teams: ["Yankees"], variationName: "Throwback" },
-      { number: "40", players: ["Juan Soto"], teams: ["Mets"] },
+      { number: "40", players: ["Juan Soto"], teams: ["Mets"], rookie: true },
       { number: "41", players: ["Pete Alonso"], teams: ["Mets"] },
     ]);
   });
@@ -269,7 +273,7 @@ describe("set mode keeps variationName on a section's rows", () => {
     expect(out.sections.flatMap((s) => s.rows)).toEqual([
       { number: "38", players: ["Mike Trout"], teams: ["Angels"] },
       { number: "38b", players: ["Mike Trout"], teams: ["Angels"], variationName: "Photo Variation" },
-      { number: "39", players: ["Aaron Judge"], teams: ["Yankees"] },
+      { number: "39", players: ["Aaron Judge"], teams: ["Yankees"], rookie: true },
     ]);
   });
 });

@@ -510,6 +510,11 @@ describe("a card not yet saved is titled with the chips it will be born with (NE
   test("a Prospect flag never changes the title", () => {
     expect(shownTitle({ isProspect: true })).toBe(shownTitle({}));
   });
+
+  test("NEO-715: a checklist's manager claim is titled as the MGR chip the insert will write", () => {
+    expect(shownTitle({ isManager: true })).toBe(shownTitle({ attributes: ["MGR"] }));
+    expect(shownTitle({ isManager: true })).not.toBe(shownTitle({}));
+  });
 });
 
 describe("titleAnswersForCommit — never blocks, never invents", () => {

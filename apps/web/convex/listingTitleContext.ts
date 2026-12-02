@@ -386,6 +386,8 @@ export async function buildCareerContext(
       teams?: string[];
       team?: string;
       teamIds?: ReadonlyArray<Id<"teams">>;
+      /** NEO-715: a MANAGER checklist card asks the manager career question. */
+      isManager?: boolean;
       checklistConflict?: {
         players?: { marketplace: string[]; checklist: string[] };
         teams?: { marketplace: string[]; checklist: string[] };
@@ -440,20 +442,37 @@ export async function buildCareerContext(
   };
   if (resolved.setYear === undefined) return context;
 
-  const pairs = deriveCareerPairs({
-    cards,
-    setYear: resolved.setYear,
-    playerIdFor: (printed) => players.get(printed),
-    teamFor: (printed) => {
-      const teamId = teams.get(printed);
-      return teamId ? { teamId } : undefined;
-    },
-  });
-  const pairArgs = pairs.flatMap((pair) =>
+  const pairsFor = (existingIndexes?: ReadonlySet<number>) =>
+    deriveCareerPairs({
+      cards,
+      ...(existingIndexes ? { existingIndexes } : {}),
+      setYear: resolved.setYear,
+      playerIdFor: (printed) => players.get(printed),
+      teamFor: (printed) => {
+        const teamId = teams.get(printed);
+        return teamId ? { teamId } : undefined;
+      },
+    });
+  // NEO-715: a card the checklist marks MANAGER asks the manager question (any
+  // stint on the team for the year covers it); every other card asks the
+  // playing one. Each question is derived over its own cards, by the one rule.
+  const managerIndexes = new Set<number>();
+  const otherIndexes = new Set<number>();
+  cards.forEach((card, i) => (card.isManager === true ? managerIndexes : otherIndexes).add(i));
+  const toArgs = (role: "manager" | undefined) => (pair: ReturnType<typeof pairsFor>[number]) =>
     pair.teamId
-      ? [{ playerId: pair.playerId as Id<"players">, teamId: pair.teamId as Id<"teams"> }]
-      : [],
-  );
+      ? [
+          {
+            playerId: pair.playerId as Id<"players">,
+            teamId: pair.teamId as Id<"teams">,
+            ...(role ? { role } : {}),
+          },
+        ]
+      : [];
+  const pairArgs = [
+    ...pairsFor(managerIndexes.size > 0 ? managerIndexes : undefined).flatMap(toArgs(undefined)),
+    ...(managerIndexes.size > 0 ? pairsFor(otherIndexes).flatMap(toArgs("manager")) : []),
+  ];
   const uncoveredByTeam = new Map<string, Array<Id<"players">>>();
   for (let i = 0; i < pairArgs.length; i += COVERAGE_PAIRS_PER_INTERNAL_READ) {
     const results: Array<{ playerId: Id<"players">; teamId?: Id<"teams">; covered: boolean }> =

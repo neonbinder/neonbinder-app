@@ -16437,6 +16437,8 @@ interface ReconciledCard {
   teamLookup?: "checklist";
   /** NEO-591 — the checklist's Prospect claim (born as the Prospect Card attribute). */
   isProspect?: boolean;
+  /** NEO-715 — the checklist's manager claim (born as the MGR chip). */
+  isManager?: boolean;
   /**
    * NEO-591 — a checklist-only Prospect row's team cell as printed, set only
    * when it differs from `teams` read as one Prospect claim ("Cincinnati Reds
@@ -16543,6 +16545,8 @@ export function checklistPairedRow(
     ...(row.noNumber || isNoNumber(own.cardNumber) ? { noNumber: true as const } : {}),
     ...(own.teamLookup === "checklist" && teams.length === 0 ? { noTeam: true as const } : {}),
     ...(own.isProspect ? { prospect: true as const } : {}),
+    ...(own.isRookie ? { rookie: true as const } : {}),
+    ...(own.isManager ? { manager: true as const } : {}),
     ...(variationName ? { variationName } : {}),
     cardName: own.cardName,
   };
@@ -16578,6 +16582,8 @@ export function checklistOnlyCard(
       ? { teams: applied.teams, teamLookup: "checklist" as const }
       : {}),
     ...(applied.isProspect ? { isProspect: true } : {}),
+    ...(applied.isRookie ? { isRookie: true } : {}),
+    ...(applied.isManager ? { isManager: true } : {}),
     ...printedTeamCell(row, applied.teams ?? [], applied.isProspect === true),
     platformData: {},
   };
@@ -16862,6 +16868,9 @@ const previewCardFields = {
   // (`features.isProspect`), by `isRookie`'s route. A re-synced row ignores it
   // (it is not an `NB_CONTENT_FIELDS` field, so the diff never offers it).
   isProspect: v.optional(v.boolean()),
+  // NEO-715 — the checklist row is a manager card: the NEW card is born with
+  // the MGR chip, by `isProspect`'s route (and ignored on a re-synced row).
+  isManager: v.optional(v.boolean()),
   printRun: v.optional(v.number()),
   autographType: v.optional(v.string()),
   cardVariation: v.optional(v.string()),
@@ -18625,6 +18634,11 @@ export const fetchCardChecklist = action({
           // NEO-591 — the Prospect Card attribute is a claim about the card,
           // whatever became of the team (even a conflict).
           if (applied.isProspect) card.isProspect = true;
+          // NEO-715 — a rookie / manager row is a claim about the card too. The
+          // rookie claim joins the flag a marketplace's RC sets, so the card
+          // gets the one RC chip whichever side said it.
+          if (applied.isRookie) card.isRookie = true;
+          if (applied.isManager) card.isManager = true;
           const teamsFromRow = applied.answered && applied.teams !== null;
           link.revert = {
             ...(ownPlayers ? { players: ownPlayers } : {}),
@@ -18856,6 +18870,7 @@ export const fetchCardChecklist = action({
         isRelic: card.isRelic,
         // NEO-591 — the streamed path is the only path.
         ...(card.isProspect ? { isProspect: true } : {}),
+        ...(card.isManager ? { isManager: true } : {}),
         ...(card.teamCell ? { teamCell: card.teamCell } : {}),
         ...(card.rawTeamName ? { rawTeamName: card.rawTeamName } : {}),
         printRun: card.printRun,
@@ -22928,6 +22943,8 @@ const commitChunkCardValidator = v.object({
   // NEO-591 — born as the Prospect Card attribute on an INSERT; never read on
   // a re-synced row (see `previewCardFields.isProspect`).
   isProspect: v.optional(v.boolean()),
+  // NEO-715 — born as the MGR chip on an INSERT; never read on a re-synced row.
+  isManager: v.optional(v.boolean()),
   printRun: v.optional(v.number()),
   autographType: v.optional(v.string()),
   cardVariation: v.optional(v.string()),
@@ -23970,6 +23987,7 @@ export const commitCardChecklistChunk = internalMutation({
             isRelic: card.isRelic,
             // NEO-591 — new cards only (a re-synced row never reads it).
             isProspect: card.isProspect,
+            isManager: card.isManager,
             printRun: card.printRun,
             cardVariation: card.cardVariation,
             // NEO-693 — a variation row is born with the VAR chip; BSC's note
@@ -27884,6 +27902,7 @@ export const commitCardChecklist = action({
           isRookie: c.isRookie,
           isRelic: c.isRelic,
           ...(c.isProspect === true ? { isProspect: true } : {}),
+          ...(c.isManager === true ? { isManager: true } : {}),
           printRun: c.printRun,
           autographType: c.autographType,
           // NEO-335 — an operator-trimmed variation ("Card titles") is stored
