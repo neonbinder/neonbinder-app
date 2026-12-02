@@ -652,11 +652,12 @@ function planCarryArgs(carry: Carry, plan: boolean) {
         plannedIds: carry.planned,
         plannedAdoptedIds: (carry.targets ?? []).map((t) => t[1]),
         plannedAskedIds: carry.asked ?? [],
-        ...(carry.standingShared ? { nightShared: carry.standingShared } : {}),
+        ...(carry.standingShared ? { standingShared: carry.standingShared } : {}),
       }
-    : carry.nightShared
-      ? { nightShared: carry.nightShared }
-      : {};
+    : {
+        ...(carry.nightShared ? { nightShared: carry.nightShared } : {}),
+        ...(carry.standingShared ? { standingShared: carry.standingShared } : {}),
+      };
 }
 
 /**

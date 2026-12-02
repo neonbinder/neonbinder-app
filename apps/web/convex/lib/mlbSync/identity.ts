@@ -60,9 +60,15 @@ export function planPlayerLinks(
   results: ReadonlyArray<RosterLinkResult>,
   /** NB ids the whole night found targeted by two or more people (as `String(id)`). */
   nightShared: ReadonlySet<string> = new Set(),
+  /**
+   * NEO-679, history run only: NB ids the run's standing tie list names (as
+   * `String(id)`). Blocks like `nightShared`, except a person NB already links
+   * by his MLB id. The nightly never passes it.
+   */
+  standingShared: ReadonlySet<string> = new Set(),
 ): LinkPlan {
   const targetOf = new Map<string, { id: Id<"players">; how: "adopt" | "held" }>();
-  /** Keys whose person NB already links by MLB id: the standing list never blocks these. */
+  /** Keys whose person NB already links by MLB id: `standingShared` never blocks these. */
   const linkedById = new Set<string>();
   const ambiguous: LinkPlan["ambiguous"] = [];
   const targets: LinkPlan["targets"] = [];
@@ -91,7 +97,8 @@ export function planPlayerLinks(
   const shared: LinkPlan["shared"] = [];
   const sharedKeys = new Set<string>();
   for (const [id, keys] of byId) {
-    if (keys.length < 2 && !(nightShared.has(String(id)) && !linkedById.has(keys[0]))) continue;
+    const standing = standingShared.has(String(id)) && !linkedById.has(keys[0]);
+    if (keys.length < 2 && !nightShared.has(String(id)) && !standing) continue;
     shared.push([id, keys]);
     for (const k of keys) sharedKeys.add(k);
   }

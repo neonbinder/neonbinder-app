@@ -485,8 +485,8 @@ async function work(
     // shared targets are (the plan's, and the run's standing ones).
     const shared = sharedTargetsOf(carry.targets);
     carry.counts = addToPass(carry.counts, "rosters", { suggestionsRaised: shared.people });
-    const nightShared = [...new Set([...shared.ids, ...run.sharedPlayerIds])];
-    const apply = freshCarry("apply", carry.counts, nightShared);
+    const apply = freshCarry("apply", carry.counts, shared.ids);
+    if (run.sharedPlayerIds.length > 0) apply.standingShared = run.sharedPlayerIds;
     apply.txn = carry.txn;
     // A plan that could not read its transactions never reaches here (the
     // season ended at preparation), so the apply starts clean.

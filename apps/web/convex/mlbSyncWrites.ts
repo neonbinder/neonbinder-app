@@ -854,6 +854,7 @@ async function identifyAndLoad(
     plannedAdoptedIds?: ReadonlyArray<number>;
     plannedAskedIds?: ReadonlyArray<number>;
     nightShared?: ReadonlyArray<Id<"players">>;
+    standingShared?: ReadonlyArray<Id<"players">>;
   },
 ): Promise<{
   plans: CorePlan[];
@@ -983,6 +984,7 @@ async function identifyAndLoad(
     const link = planPlayerLinks(
       preview.results,
       new Set((input.nightShared ?? []).map(String)),
+      new Set((input.standingShared ?? []).map(String)),
     );
     planTargets.push(
       ...link.targets.map((t) => ({
@@ -1122,6 +1124,8 @@ export const applyRoster = internalMutation({
      * taken. None of them is adopted; each person is asked about.
      */
     nightShared: v.optional(v.array(v.id("players"))),
+    /** NEO-679, history run only: the run's standing tie list (see `planPlayerLinks`). */
+    standingShared: v.optional(v.array(v.id("players"))),
   },
   returns: chunkResultValidator,
   handler: async (ctx, args) =>
@@ -1146,6 +1150,7 @@ export const applyRoster = internalMutation({
         plannedAdoptedIds: args.plannedAdoptedIds,
         plannedAskedIds: args.plannedAskedIds,
         nightShared: args.nightShared,
+        standingShared: args.standingShared,
       });
       const { plans, consumed } = core;
 
@@ -1260,6 +1265,8 @@ export const applyDraft = internalMutation({
     plannedAdoptedIds: v.optional(v.array(v.number())),
     plannedAskedIds: v.optional(v.array(v.number())),
     nightShared: v.optional(v.array(v.id("players"))),
+    /** NEO-679, history run only: the run's standing tie list (see `planPlayerLinks`). */
+    standingShared: v.optional(v.array(v.id("players"))),
   },
   returns: chunkResultValidator,
   handler: async (ctx, args) =>
@@ -1279,6 +1286,7 @@ export const applyDraft = internalMutation({
         plannedAdoptedIds: args.plannedAdoptedIds,
         plannedAskedIds: args.plannedAskedIds,
         nightShared: args.nightShared,
+        standingShared: args.standingShared,
       });
       return {
         counts,
