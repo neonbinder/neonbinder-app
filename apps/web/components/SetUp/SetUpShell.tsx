@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { CheckIcon, ChevronDownIcon, ClockIcon, MinusCircleIcon } from "@heroicons/react/24/outline";
 import WizardChrome from "@/components/SetSelector/WizardChrome";
 import { useWizardEnter } from "@/components/SetSelector/WizardFooter";
+import { PICKS_BAR_HEIGHT_VAR, WIZARD_FOOTER_HEIGHT_VAR, usePublishedHeight } from "@/src/hooks/usePublishedHeight";
 import { FooterHostProvider } from "./footer-host";
 import {
   STEPS,
@@ -175,12 +176,17 @@ export default function SetUpShell({
     };
   }, [current]);
 
-  // The footer sticks to the bottom of the screen: keep a focused control
-  // clear of it (SC 2.4.11).
+  // The footer sticks to the bottom of the screen and grows when its note wraps on a phone: publish
+  // its real height, for whatever sticks just above it (Reconcile's picks bar reads `--wizard-footer-h`).
+  usePublishedHeight(slot, WIZARD_FOOTER_HEIGHT_VAR);
+
+  // Keep a focused control clear of what sticks to the bottom (SC 2.4.11): the footer, and while
+  // Reconcile's picks bar sticks to the screen beside it (below md; it publishes its height then,
+  // and it is 0 otherwise) the bar too. 5rem + 1rem is the footer's usual height before it is measured.
   useEffect(() => {
     const root = document.documentElement;
     const before = root.style.scrollPaddingBottom;
-    root.style.scrollPaddingBottom = "6rem";
+    root.style.scrollPaddingBottom = `calc(var(${WIZARD_FOOTER_HEIGHT_VAR}, 5rem) + 1rem + var(${PICKS_BAR_HEIGHT_VAR}, 0px))`;
     return () => {
       root.style.scrollPaddingBottom = before;
     };

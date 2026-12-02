@@ -41,3 +41,4 @@ Radix, Tailwind, theming, sticky/scroll layout, wrapping, Clerk appearance and d
 - [Controls above the block they resize](reference_drawer_controls_go_above_the_block_they_resize.md) — a click that resizes a block above its own row moves it under the cursor; reorder, don't reserve space
 - [Mirror backdrop textarea highlight](reference_mirror_backdrop_textarea_highlight.md) — colour a slice of a textarea: transparent field over aria-hidden mirror; head as CSS content
 - [TeamPicker chip wraps, never truncates](reference_teampicker_chip_wraps_not_truncates.md) — max-w-full + min-w-0 wrap-anywhere; trigger wraps first; ancestors need min-w-0
+- [Page-sticky bar needs no scroller and a tall parent](reference_page_sticky_needs_no_scroller_and_a_tall_parent.md) — overflow-auto ancestor kills it; park at pane end; footer offset via var; Playwright click scrolls

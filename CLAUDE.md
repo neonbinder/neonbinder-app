@@ -208,16 +208,18 @@ run off-queue.
    waits for its quick checks before it enters the queue, so the command
    follows both waits and wakes the session once (NEO-703: #569 sat overnight
    when its quick checks failed and the older command, which watched only the
-   queue, never woke):
+   queue, never woke; NEO-716: #586 sat CONFLICTING, which runs no checks, and
+   that command never woke either):
 
    ```bash
-   n=<PR>; q='query($n:Int!){repository(owner:"neonbinder",name:"neonbinder-app"){pullRequest(number:$n){state isInMergeQueue autoMergeRequest{enabledAt} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}'
-   st(){ gh api graphql -F n=$n -f query="$q" -q '.data.repository.pullRequest|"\(.state) \(.isInMergeQueue) \(.autoMergeRequest!=null) \(.commits.nodes[0].commit.statusCheckRollup.state)"'; }
+   n=<PR>; q='query($n:Int!){repository(owner:"neonbinder",name:"neonbinder-app"){pullRequest(number:$n){state isInMergeQueue autoMergeRequest{enabledAt} commits(last:1){nodes{commit{statusCheckRollup{state}}}} mergeable}}}'
+   st(){ gh api graphql -F n=$n -f query="$q" -q '.data.repository.pullRequest|"\(.state) \(.isInMergeQueue) \(.autoMergeRequest!=null) \(.commits.nodes[0].commit.statusCheckRollup.state) \(.mergeable)"'; }
    while :; do
      s=$(st) || { sleep 60; continue; }
      case "$s" in
        "OPEN true "*) sleep 120;;
-       "OPEN false true FAILURE"|"OPEN false true ERROR") echo "CHECKS FAILED: $s"; break;;
+       "OPEN false true "*" CONFLICTING") echo "CONFLICTING: $s"; break;;
+       "OPEN false true FAILURE "*|"OPEN false true ERROR "*) echo "CHECKS FAILED: $s"; break;;
        "OPEN false true "*) sleep 60;;
        MERGED*) echo "MERGED: $s"; break;;
        *) echo "LEFT THE QUEUE: $s"; break;;
@@ -230,6 +232,11 @@ run off-queue.
    failing job, fix it (a failing unit test is a bug to fix, never a rerun),
    push, and start the command again; the push
    reruns the checks and auto-merge enqueues it once they pass.
+   **`CONFLICTING`**: main moved and the PR no longer merges cleanly, so
+   GitHub runs no checks and it cannot enter the queue. Merge `origin/main`
+   in (an agent-memory `MEMORY.md` index conflict keeps both sides' lines),
+   re-run the fast gates for what the merge brought in, push, and start the
+   command again; auto-merge stays on.
    **`MERGED`** is MERGED. **`LEFT THE QUEUE`** means it left the queue: if the
    latest `merge_group` run for it (`gh run list --event merge_group --limit 20
    --json headBranch,conclusion,url`, head branch

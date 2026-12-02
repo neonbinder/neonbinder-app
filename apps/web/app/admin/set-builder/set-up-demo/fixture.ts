@@ -1,8 +1,8 @@
 /**
  * NEO-681 — the Set Up wizard demo's one fixture (v2).
  *
- * Everything the demo shows is hard-coded here: a modern baseball set with 14
- * inserts and parallels (Base, five inserts, six Base parallels and two
+ * Everything the demo shows is hard-coded here: a modern baseball set with 19
+ * inserts and parallels (Base, ten inserts, six Base parallels and two
  * parallels of an insert), each with the checklist section it came from, the
  * BuySportsCards and SportLots sets it links, and what the build will do with
  * it. Players are invented. Nothing here reaches Convex: `demo-client.ts`
@@ -136,6 +136,66 @@ export const ROWS: readonly VariantRow[] = [
     sl: src("481218", "2026 Bowman Chrome Scouts Top 100", 100),
     prefix: "BTP-",
     matchCards: true,
+  },
+  {
+    id: "retro",
+    name: "Retro Futures",
+    kind: "insert",
+    variantType: "Inserts",
+    section: "Retro Futures",
+    sectionKey: "s-retro",
+    checklistCount: 25,
+    bsc: src("7311227", "2026 Bowman Chrome Retro Futures", 25),
+    sl: src("481222", "2026 Bowman Chrome Retro Futures", 25),
+    prefix: "RF-",
+  },
+  {
+    id: "heroes",
+    name: "Home Field Heroes",
+    kind: "insert",
+    variantType: "Inserts",
+    section: "Home Field Heroes",
+    sectionKey: "s-heroes",
+    checklistCount: 30,
+    bsc: src("7311231", "2026 Bowman Chrome Home Field Heroes", 30),
+    sl: src("481226", "2026 Bowman Chrome Home Field Heroes", 30),
+    prefix: "HFH-",
+  },
+  {
+    id: "reports",
+    name: "Scouting Reports",
+    kind: "insert",
+    variantType: "Inserts",
+    section: "Scouting Reports",
+    sectionKey: "s-reports",
+    checklistCount: 40,
+    bsc: src("7311235", "2026 Bowman Chrome Scouting Reports", 40),
+    sl: src("481230", "2026 Bowman Chrome Scouting Reports", 40),
+    prefix: "SR-",
+  },
+  {
+    id: "draft",
+    name: "Draft Night",
+    kind: "insert",
+    variantType: "Inserts",
+    section: "Draft Night",
+    sectionKey: "s-draft",
+    checklistCount: 20,
+    bsc: src("7311239", "2026 Bowman Chrome Draft Night", 20),
+    sl: src("481234", "2026 Bowman Chrome Draft Night", 20),
+    prefix: "DN-",
+  },
+  {
+    id: "lights",
+    name: "Under the Lights",
+    kind: "insert",
+    variantType: "Inserts",
+    section: "Under the Lights",
+    sectionKey: "s-lights",
+    checklistCount: 50,
+    bsc: src("7311243", "2026 Bowman Chrome Under the Lights", 50),
+    sl: src("481238", "2026 Bowman Chrome Under the Lights", 50),
+    prefix: "UTL-",
   },
   {
     id: "refractor",

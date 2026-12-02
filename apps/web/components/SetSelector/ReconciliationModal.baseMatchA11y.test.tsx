@@ -208,8 +208,14 @@ const allStatuses = () => screen.queryAllByRole("status");
 const isDndRegion = (el: HTMLElement) => el.id.startsWith("DndLiveRegion");
 const isSaveNotice = (el: HTMLElement) => el.className.includes("text-neon-pink-text");
 const isWaitLine = (el: HTMLElement) => el.hasAttribute("data-marketplace-wait");
+// NEO-716: the picking flow's own polite line, under the Pending heading, beside it (the Base check's
+// line sits further out, after the heading's whole row). It says picks, never a check, and has its own tests.
+const isPicksLine = (el: HTMLElement) =>
+  el.parentElement === screen.getByRole("heading", { name: /^Pending \(/ }).parentElement;
 const ourStatuses = () =>
-  allStatuses().filter((el) => !isDndRegion(el) && !isSaveNotice(el) && !isWaitLine(el));
+  allStatuses().filter(
+    (el) => !isDndRegion(el) && !isSaveNotice(el) && !isWaitLine(el) && !isPicksLine(el),
+  );
 
 const SL_A = item("Sl A", "sl-a");
 const SL_B = item("Sl B", "sl-b");
@@ -391,9 +397,9 @@ describe("ReconciliationModal Base check — one live line", () => {
     expect(lines[0].textContent).toBe("");
     // Everything else with a status role was there before the check.
     const others = allStatuses().filter((el) => !lines.includes(el));
-    expect(others.every((el) => isDndRegion(el) || isSaveNotice(el) || isWaitLine(el))).toBe(
-      true,
-    );
+    expect(
+      others.every((el) => isDndRegion(el) || isSaveNotice(el) || isWaitLine(el) || isPicksLine(el)),
+    ).toBe(true);
     // PR 451 — one wait line for the whole dialog, idle (empty) at mount.
     const waits = others.filter(isWaitLine);
     expect(waits).toHaveLength(1);

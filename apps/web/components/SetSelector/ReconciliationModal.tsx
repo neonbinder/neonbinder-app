@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
   DndContext,
   DragOverlay,
@@ -67,6 +67,7 @@ import {
 } from "./base-match-probe";
 import { BASE_MATCH_COPY } from "@/lib/cards/base-match";
 import { useMediaQuery } from "@/src/hooks/useMediaQuery";
+import { PICKS_BAR_HEIGHT_VAR, usePublishedHeight } from "@/src/hooks/usePublishedHeight";
 import { PAUSE_NOTICE_COPY, sideLabel } from "@/lib/marketplace/pause-notice";
 import { unaskedSideCopy, unaskedSideName } from "@/lib/marketplace/unasked-side";
 import { WaitingOnMarketplaceRun } from "../modules/WaitingOnMarketplace";
@@ -74,6 +75,8 @@ import {
   MARKETPLACE_SOURCES,
   SOURCES_WITH_CHECKLIST,
   SOURCE_KEYS,
+  picksMakeSet,
+  type Picks,
   SOURCE_TOKEN,
   bySource,
   isMarketplaceSource,
@@ -219,6 +222,8 @@ export type ReconcileChecklist = {
  *  render would re-run every memo keyed on it). */
 const NO_SIDES: readonly string[] = [];
 const NO_HIDDEN: readonly SourceKey[] = [];
+/** Room kept between a focused row and the sticky picks bar below it, px. */
+const BAR_GAP_PX = 8;
 
 type ReconciliationModalProps = {
   isOpen: boolean;
@@ -596,6 +601,13 @@ function ItemName({
   );
 }
 
+/** A pending row's place: its column, and its index among that column's "Make its own set" buttons. */
+type ColumnPlace = { source: SourceKey; index: number };
+
+/** What a click-off leaves alone: a marked pick target, or anything the user can operate. */
+const PICK_KEEP_SELECTOR =
+  '[data-pick-keep], button, a, input, textarea, select, label, summary, [role="button"], [role="checkbox"], [role="switch"], [role="tab"], [contenteditable="true"]';
+
 function DraggableItem({
   id,
   name,
@@ -618,7 +630,7 @@ function DraggableItem({
   /** The source the row is from: its badge's words and colour. */
   source: SourceDescriptor;
   isSelected?: boolean;
-  onClick?: () => void;
+  onClick?: (event: React.MouseEvent<HTMLElement>) => void;
   /**
    * NEO-300 — a control that lives INSIDE the row, on its right edge (today:
    * "Make its own set"). It is a SIBLING of the drag handle, never a child:
@@ -652,6 +664,8 @@ function DraggableItem({
   const platformLabel = source.badge;
   const platformColor = TONE_CLASSES[source.tone].badge;
 
+  // NEO-716: the name always gets at least 9rem; in a column too narrow for that beside the
+  // button, the row wraps and the button sits under the name (never a one-letter-wide name).
   // The row's whole box is the sortable node — so it is still the drop target
   // a pairing drag lands on, button area included — while only the handle
   // (badge + name) carries the drag listeners and the click-to-select.
@@ -659,8 +673,9 @@ function DraggableItem({
     <div
       ref={setNodeRef}
       style={style}
+      data-pick-keep=""
       className={`
- group flex items-center rounded-lg border
+ group flex flex-wrap items-center rounded-lg border
  text-sm font-medium transition-colors select-none
  ${isSelected
           ? "ring-2 ring-selection bg-neon-blue/10 border-selection"
@@ -677,8 +692,10 @@ function DraggableItem({
             ? [describedBy, attributes["aria-describedby"]].filter(Boolean).join(" ")
             : attributes["aria-describedby"]
         }
+        // NEO-716 (a11y): a row that can be picked says whether it is.
+        aria-pressed={onClick ? Boolean(isSelected) : undefined}
         onClick={onClick}
-        className="flex-1 min-w-0 self-stretch flex items-start gap-2 px-3 py-2 rounded-lg cursor-grab active:cursor-grabbing focus-outline focus-visible:outline-offset-[-2px]"
+        className="flex-[1_1_9rem] min-w-0 self-stretch flex items-start gap-2 px-3 py-2 rounded-lg cursor-grab active:cursor-grabbing focus-outline focus-visible:outline-offset-[-2px]"
       >
         {status && <RunGlyph kind={status.kind} tones={CHECK_GLYPH_TONE} />}
         <span
@@ -689,7 +706,7 @@ function DraggableItem({
         <span className="text-ink-2 break-words min-w-0">{name}</span>
         {status && <span className="sr-only">{`, ${status.srText}`}</span>}
       </div>
-      {action && <div className="shrink-0 py-1.5 pr-1.5">{action}</div>}
+      {action && <div className="ml-auto shrink-0 py-1.5 pr-1.5">{action}</div>}
     </div>
   );
 }
@@ -1523,17 +1540,17 @@ function ReconciliationDialog({
   const savedChecklistKeys = seed.savedChecklistKeys;
   const [state, dispatch] = useReducer(reconcileSources, initialState);
 
-  // ONE selection at a time, any source. Clicking another source's item pairs
-  // them; clicking a Ready set attaches to it. Drag does the same things but
-  // is not keyboard-operable, so the click path is the accessible one.
+  // NEO-716 — PICKS: at most one item per source column. Clicking an item
+  // picks it (or swaps its column's pick, or unpicks it); once every column
+  // that has something to pick holds a pick the set is made at once, and with
+  // fewer, "Keep" in the bar above the columns makes it. Clicking a Ready set
+  // attaches every pick to it. Drag does the same things but is not
+  // keyboard-operable, so the click path is the accessible one.
   //
   // NEO-325: held by `platformValue`, never by name. SportLots lists distinct
-  // sets under one name, and a name-keyed selection resolved every twin to
-  // the first one — so "pair the 3rd Anime" linked the 1st Anime's id.
-  const [storedSelected, setSelected] = useState<{
-    source: SourceKey;
-    platformValue: string;
-  } | null>(null);
+  // sets under one name, and a name-keyed pick resolved every twin to the
+  // first one — so "pair the 3rd Anime" linked the 1st Anime's id.
+  const [storedPicks, setPicks] = useState<Picks>({});
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   /**
@@ -1780,32 +1797,40 @@ function ReconciliationDialog({
     [checksOn, queriedPending, checkOf],
   );
 
-  // NEO-325 (a11y) — a selected Pending row the Base check sets aside while
+  // NEO-325 (a11y) — a picked Pending row the Base check sets aside while
   // its column's set-aside rows are hidden is no longer on screen, so it is
-  // no longer selected: otherwise the next click would pair with a row the
+  // no longer picked: otherwise the next click would pair with a row the
   // operator cannot see. Derived (never an effect), so no render ever holds
   // it; the toggle clears it for good (below), so revealing the group never
-  // brings back a selection the operator did not see made. A row of the
+  // brings back a pick the operator did not see made. A row of the
   // "already mapped" reveal carrying the same id still shows it, so it stays.
-  const selected = useMemo(() => {
-    const sel = storedSelected;
-    if (!sel || showMismatched[sel.source]) return sel;
-    if (!isMismatch(checkOf(sel.source, sel.platformValue))) return sel;
-    const pending = state.pending[sel.source];
-    if (!pending.some((i) => i.platformValue === sel.platformValue)) return sel;
-    const query = queries[sel.source];
-    const mappedShown =
-      showMapped[sel.source] &&
-      state.ready.some((set) =>
-        set.links[sel.source].some(
-          (i) =>
-            i.platformValue === sel.platformValue &&
-            (!query || i.value.toLowerCase().includes(query)),
-        ),
-      );
-    return mappedShown ? sel : null;
+  const picks = useMemo<Picks>(() => {
+    const out: Picks = {};
+    for (const source of SOURCE_KEYS) {
+      const platformValue = storedPicks[source];
+      if (platformValue === undefined) continue;
+      if (
+        !showMismatched[source] &&
+        isMismatch(checkOf(source, platformValue)) &&
+        state.pending[source].some((i) => i.platformValue === platformValue)
+      ) {
+        const query = queries[source];
+        const mappedShown =
+          showMapped[source] &&
+          state.ready.some((set) =>
+            set.links[source].some(
+              (i) =>
+                i.platformValue === platformValue &&
+                (!query || i.value.toLowerCase().includes(query)),
+            ),
+          );
+        if (!mappedShown) continue;
+      }
+      out[source] = platformValue;
+    }
+    return out;
   }, [
-    storedSelected,
+    storedPicks,
     showMismatched,
     checkOf,
     state.pending,
@@ -1881,6 +1906,37 @@ function ReconciliationDialog({
     [state.pending, state.ready],
   );
 
+  // NEO-716 — the picks as items, in column order. A pick whose item has gone
+  // (made into a set some other way) is not one.
+  const itemsOfPicks = useCallback(
+    (held: Picks): SourcedItem[] =>
+      SOURCE_KEYS.flatMap((source) => {
+        const platformValue = held[source];
+        const item =
+          platformValue === undefined ? undefined : resolveItem(source, platformValue);
+        return item ? [{ source, item }] : [];
+      }),
+    [resolveItem],
+  );
+  const pickedItems = useMemo(() => itemsOfPicks(picks), [itemsOfPicks, picks]);
+  // The columns a set is made across: shown, asked, and holding at least one
+  // item that can be picked (a set-aside row counts once its group is revealed).
+  // The column's search box is a view and never counts: a column whose pending
+  // rows the search hides is still a column a set is made across, so a search
+  // can never turn two picks into a set that skipped a column.
+  const eligibleSources = useMemo(
+    () =>
+      shownSources
+        .map((source) => source.key)
+        .filter(
+          (key) =>
+            !unaskedSources.includes(key) &&
+            scopedPending[key].some(
+              (item) => showMismatched[key] || !isMismatch(checkOf(key, item.platformValue)),
+            ),
+        ),
+    [shownSources, unaskedSources, scopedPending, showMismatched, checkOf],
+  );
   // NEO-325 (D2) — which names more than one distinct item in a source
   // carries, so only those rows show their id. Computed over the WHOLE source
   // (Pending plus every item mapped in Ready), never the filtered view: a
@@ -2029,7 +2085,7 @@ function ReconciliationDialog({
     ):
       | { kind: "attach"; set: ReadySet; already: boolean }
       | { kind: "refused"; set: ReadySet }
-      | { kind: "pair"; other: string }
+      | { kind: "pair"; other: string; makes: boolean }
       | { kind: "none"; other: string | null; sameSource?: SourceKey } => {
       if (!over || over.id === active.id) return { kind: "none", other: null };
       const set = readySetOf(over.id);
@@ -2049,7 +2105,16 @@ function ReconciliationDialog({
       const overRef = parseItemDndId(String(over.id));
       const other = labelOf(over.id);
       if (ref && overRef && other && overRef.source !== ref.source) {
-        return { kind: "pair", other };
+        // Dropping picks both; the set is made only if that reaches every column.
+        const makes = picksMakeSet(
+          itemsOfPicks({
+            ...picks,
+            [ref.source]: ref.platformValue,
+            [overRef.source]: overRef.platformValue,
+          }),
+          eligibleSources,
+        );
+        return { kind: "pair", other, makes };
       }
       return { kind: "none", other, sameSource: ref?.source };
     };
@@ -2071,7 +2136,9 @@ function ReconciliationDialog({
             : `${label} is over ${readyLabelOf(next.set)}. Drop to add it to that set.`;
         }
         if (next.kind === "pair") {
-          return `${label} is over ${next.other}. Drop to make them one set.`;
+          return next.makes
+            ? `${label} is over ${next.other}. Drop to make them one set.`
+            : `${label} is over ${next.other}. Drop to pick both.`;
         }
         if (next.kind === "refused") {
           return `${label} is over ${readyLabelOf(next.set)}. ${checklistRefusal(readyLabelOf(next.set))}`;
@@ -2092,7 +2159,9 @@ function ReconciliationDialog({
             : `Dropped ${label} on ${readyLabelOf(next.set)}.`;
         }
         if (next.kind === "pair") {
-          return `Dropped ${label} on ${next.other}. They are now one set.`;
+          return next.makes
+            ? `Dropped ${label} on ${next.other}. They are now one set.`
+            : `Dropped ${label} on ${next.other}. Both are picked.`;
         }
         if (next.kind === "refused") {
           return `Dropped ${label}. Nothing changed. ${checklistRefusal(readyLabelOf(next.set))}`;
@@ -2104,11 +2173,135 @@ function ReconciliationDialog({
         return label ? `Put ${label} back. Nothing changed.` : undefined;
       },
     };
-  }, [resolveItem, dups, state.ready, readyLabelOf]);
+  }, [resolveItem, dups, state.ready, readyLabelOf, itemsOfPicks, picks, eligibleSources]);
 
-  const handleDragStart = useCallback((event: DragStartEvent) => {
-    setActiveDragId(event.active.id as string);
+  // Each column's search box, so focus can be put back there.
+  const [filterRefs] = useState(() =>
+    bySource(() => React.createRef<HTMLInputElement>()),
+  );
+
+  /**
+   * NEO-300 — keep focus in the column after its row (or all its rows) leave.
+   *
+   * The pressed button unmounts with its row, which drops focus to <body> —
+   * a keyboard operator working down a column would be thrown out of it on
+   * every press. Next row's button (the one that slid into the pressed one's
+   * place), else the last one, else the column's filter.
+   *
+   * NEO-716 (Jason: "Do not move focus at all when selecting"): this is the only
+   * focus a select / pair / attach / "Make its own set" runs. It never moves
+   * focus anywhere new; it only holds the column's place after the focused row
+   * (or the picks bar's Keep / Clear) is gone, and with `onlyIfDropped` does
+   * nothing while the focused element is still there.
+   */
+  const refocusColumn = useCallback(
+    (source: SourceKey, index: number, onlyIfDropped = false) => {
+      requestAnimationFrame(() => {
+        // Only when the focused control went away with its row: anywhere else the
+        // operator put focus there, and nothing here moves it.
+        if (onlyIfDropped) {
+          const active = document.activeElement;
+          if (active && active !== document.body && active.isConnected) return;
+        }
+        const buttons = dialogRef.current?.querySelectorAll<HTMLElement>(
+          `button[data-own-set="${SOURCE_TOKEN[source]}"]`,
+        );
+        const next =
+          buttons && buttons.length > 0
+            ? buttons[Math.min(index, buttons.length - 1)]
+            : filterRefs[source].current;
+        // preventScroll: the next row sits where the pressed one was, so nothing moves.
+        next?.focus({ preventScroll: true });
+      });
+    },
+    [filterRefs],
+  );
+
+  // NEO-716 (a11y) — what the dialog says aloud after a click. One polite line,
+  // always mounted. A repeat of the same words alternates a trailing no-break
+  // space so the region still changes, and is spoken again.
+  const [said, setSaid] = useState({ text: "", flip: false });
+  const say = useCallback(
+    (text: string) =>
+      setSaid((prev) => ({ text, flip: prev.text === text && !prev.flip })),
+    [],
+  );
+  const spoken = said.flip ? `${said.text}\u00a0` : said.text;
+  const itemsLabel = useCallback(
+    (items: readonly SourcedItem[]) =>
+      items.map((p) => sourceItemLabel(p.item, p.source, dups)).join(" + "),
+    [dups],
+  );
+
+  // NEO-716 (a11y) — where a pending row sits: its column and its place among that
+  // column's "Make its own set" buttons, which `refocusColumn` finds again by DOM order.
+  const placeOf = useCallback((el: Element | null | undefined): ColumnPlace | null => {
+    const button = el
+      ?.closest("[data-pick-keep]")
+      ?.querySelector<HTMLElement>("button[data-own-set]");
+    const source = SOURCE_KEYS.find((key) => SOURCE_TOKEN[key] === button?.dataset.ownSet);
+    if (!button || !source) return null;
+    const all = Array.from(
+      dialogRef.current?.querySelectorAll<HTMLElement>(
+        `button[data-own-set="${SOURCE_TOKEN[source]}"]`,
+      ) ?? [],
+    );
+    return { source, index: Math.max(0, all.indexOf(button)) };
   }, []);
+  /** The row last picked by a click, or the row a drag started on. */
+  const lastPickPlaceRef = useRef<ColumnPlace | null>(null);
+  const dragPlaceRef = useRef<ColumnPlace | null>(null);
+
+  // Picks in: make the set at once when they reach every eligible column,
+  // otherwise hold them (only the ones that still resolve). `place` is where the
+  // focused row sat: when it leaves with the set, focus stays in its column.
+  // `click` is set for a click (a drag has its own announcements): what it says.
+  const applyPicks = useCallback(
+    (
+      next: Picks,
+      place: ColumnPlace | null,
+      click?: { picked?: SourcedItem; unpicked?: boolean },
+    ) => {
+      const items = itemsOfPicks(next);
+      if (picksMakeSet(items, eligibleSources)) {
+        dispatch({ type: "PROMOTE_GROUP", items });
+        setPicks({});
+        if (click) say(`Made a set from ${itemsLabel(items)}.`);
+        if (place) refocusColumn(place.source, place.index, true);
+        return;
+      }
+      const held: Picks = {};
+      for (const { source, item } of items) held[source] = item.platformValue;
+      setPicks(held);
+      if (click?.picked) {
+        say(
+          `Picked ${itemsLabel([click.picked])}. ${items.length} of ${eligibleSources.length} columns.`,
+        );
+      } else if (click?.unpicked) {
+        say("Pick cleared.");
+      }
+    },
+    [itemsOfPicks, eligibleSources, itemsLabel, say, refocusColumn],
+  );
+
+  const handleDragStart = useCallback(
+    (event: DragStartEvent) => {
+      setActiveDragId(event.active.id as string);
+      // NEO-716 (Jason: "Do not move focus at all when selecting"): the drop holds the column's place
+      // only for a focus the drag took away with its row. A mouse press does not focus a button in
+      // Safari and Firefox, so a mouse drag that started with focus elsewhere never gets one: the
+      // place is kept only when the row held focus at the start, or the drag began on the keyboard.
+      const { activatorEvent } = event;
+      const target = activatorEvent.target;
+      const row = target instanceof Element ? target.closest("[data-pick-keep]") : null;
+      const focus = document.activeElement;
+      const focusInRow = !!row && !!focus && row.contains(focus);
+      const fromKeyboard = activatorEvent instanceof KeyboardEvent;
+      dragPlaceRef.current =
+        target instanceof Element && (focusInRow || fromKeyboard) ? placeOf(target) : null;
+    },
+    [placeOf],
+  );
 
   const handleDragEnd = useCallback(
     (event: DragEndEvent) => {
@@ -2133,89 +2326,118 @@ function ReconciliationDialog({
           source: activeSource,
           item: activeItem,
         });
+        const place = dragPlaceRef.current;
+        if (place) refocusColumn(place.source, place.index, true);
         return;
       }
 
-      // Dropped on another source's pending item → the two become a set.
+      // Dropped on another source's pending item → both are picked, as if
+      // clicked one after the other.
       const overRef = parseItemDndId(overId);
       if (!overRef || overRef.source === activeSource) return;
       const overItem = resolveItem(overRef.source, overRef.platformValue);
       if (!overItem) return;
 
-      dispatch({
-        type: "PROMOTE_PAIR",
-        a: { source: activeSource, item: activeItem },
-        b: { source: overRef.source, item: overItem },
-      });
-    },
-    [resolveItem],
-  );
-
-  // Click-to-link, the keyboard-reachable mirror of the drags above.
-  const handlePendingClick = useCallback(
-    (source: SourceKey, platformValue: string) => {
-      if (selected && selected.source !== source) {
-        const here = resolveItem(source, platformValue);
-        const there = resolveItem(selected.source, selected.platformValue);
-        if (here && there) {
-          dispatch({
-            type: "PROMOTE_PAIR",
-            a: { source, item: here },
-            b: { source: selected.source, item: there },
-          });
-        }
-        setSelected(null);
-        return;
-      }
-      setSelected(
-        selected &&
-          selected.source === source &&
-          selected.platformValue === platformValue
-          ? null
-          : { source, platformValue },
+      applyPicks(
+        {
+          ...picks,
+          [activeSource]: activeRef.platformValue,
+          [overRef.source]: overRef.platformValue,
+        },
+        dragPlaceRef.current,
       );
     },
-    [selected, resolveItem],
+    [resolveItem, applyPicks, picks, refocusColumn],
   );
 
-  const handleAttachClick = useCallback(
-    (key: string) => {
-      if (!selected) return;
-      const item = resolveItem(selected.source, selected.platformValue);
-      if (item) dispatch({ type: "ATTACH", key, source: selected.source, item });
-      setSelected(null);
-    },
-    [selected, resolveItem],
-  );
-
-  // Each column's search box, so focus can be put back there.
-  const [filterRefs] = useState(() =>
-    bySource(() => React.createRef<HTMLInputElement>()),
-  );
-
-  /**
-   * NEO-300 — keep focus in the column after its row (or all its rows) leave.
-   *
-   * The pressed button unmounts with its row, which drops focus to <body> —
-   * a keyboard operator working down a column would be thrown out of it on
-   * every press. Next row's button (the one that slid into the pressed one's
-   * place), else the last one, else the column's filter.
-   */
-  const refocusColumn = useCallback(
-    (source: SourceKey, index: number) => {
-      requestAnimationFrame(() => {
-        const buttons = dialogRef.current?.querySelectorAll<HTMLElement>(
-          `button[data-own-set="${SOURCE_TOKEN[source]}"]`,
-        );
-        const next =
-          buttons && buttons.length > 0
-            ? buttons[Math.min(index, buttons.length - 1)]
-            : filterRefs[source].current;
-        next?.focus();
+  // Click-to-pick, the keyboard-reachable mirror of the drags above.
+  const handlePendingClick = useCallback(
+    (source: SourceKey, platformValue: string, row: Element) => {
+      const next: Picks = { ...picks };
+      const unpicked = next[source] === platformValue;
+      if (unpicked) delete next[source];
+      else next[source] = platformValue;
+      const rowPlace = placeOf(row);
+      if (!unpicked && rowPlace) lastPickPlaceRef.current = rowPlace;
+      const item = resolveItem(source, platformValue);
+      // Focus is held for the row that has it, which may not be the one just clicked.
+      applyPicks(next, placeOf(document.activeElement), {
+        picked: !unpicked && item ? { source, item } : undefined,
+        unpicked,
       });
     },
-    [filterRefs],
+    [picks, applyPicks, placeOf, resolveItem],
   );
+
+  // The column the picks bar's Keep / Clear hand focus back to when they go: the last
+  // pick's (the row picked last if it is still picked, else the last picked column).
+  const picksPlace = useCallback((): ColumnPlace | null => {
+    // Only when focus is in the bar, which is about to go: anywhere else it is not lost.
+    if (!document.activeElement?.closest('[role="group"][data-pick-keep]')) return null;
+    const last = lastPickPlaceRef.current;
+    if (last && picks[last.source] !== undefined) return last;
+    const lastItem = pickedItems[pickedItems.length - 1];
+    return lastItem ? { source: lastItem.source, index: 0 } : null;
+  }, [picks, pickedItems]);
+
+  const clearPicks = useCallback(() => {
+    const place = picksPlace();
+    setPicks({});
+    say("Picks cleared.");
+    if (place) refocusColumn(place.source, place.index, true);
+  }, [picksPlace, say, refocusColumn]);
+
+  // NEO-716: clicking off. A click on a pick target, a control or a field is theirs;
+  // a click on the scrollbar (it lands on the scrolling body itself) is not a click
+  // on the page; one that ends a drag is the drag's.
+  const handleClickOff = useCallback(
+    (e: React.MouseEvent<HTMLElement>) => {
+      if (activeDragId) return;
+      const target = e.target as Element;
+      if (target.closest(PICK_KEEP_SELECTOR)) return;
+      if (target === e.currentTarget) {
+        const { offsetX, offsetY } = e.nativeEvent;
+        if (
+          offsetX > e.currentTarget.clientWidth ||
+          offsetY > e.currentTarget.clientHeight
+        ) {
+          return;
+        }
+      }
+      if (Object.keys(picks).length > 0) say("Picks cleared.");
+      setPicks((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+    },
+    [activeDragId, picks, say],
+  );
+
+  // A Ready set clicked while picks exist: every pick joins it.
+  const handleAttachClick = useCallback(
+    (key: string) => {
+      for (const { source, item } of pickedItems) {
+        dispatch({ type: "ATTACH", key, source, item });
+      }
+      const target = state.ready.find((set) => set.key === key);
+      if (target && pickedItems.length > 0) {
+        say(`Added ${itemsLabel(pickedItems)} to ${readyLabelOf(target)}.`);
+      }
+      // A pending row that had focus leaves with its pick; a Ready control keeps it.
+      const place = placeOf(document.activeElement);
+      setPicks({});
+      if (place) refocusColumn(place.source, place.index, true);
+    },
+    [pickedItems, state.ready, say, itemsLabel, readyLabelOf, placeOf, refocusColumn],
+  );
+
+  // "Keep": the picks, fewer than every column, become one set.
+  const handleKeepPicks = useCallback(() => {
+    const place = picksPlace();
+    if (pickedItems.length >= 2) {
+      dispatch({ type: "PROMOTE_GROUP", items: pickedItems });
+      say(`Made a set from ${itemsLabel(pickedItems)}.`);
+    }
+    setPicks({});
+    if (place) refocusColumn(place.source, place.index, true);
+  }, [pickedItems, picksPlace, say, itemsLabel, refocusColumn]);
 
   /**
    * NEO-325 (a11y, WCAG 2.4.3) — a verdict that sets a row aside takes the
@@ -2264,7 +2486,7 @@ function ReconciliationDialog({
     (source: SourceKey, platformValue: string, index: number) => {
       const item = resolveItem(source, platformValue);
       if (item) dispatch({ type: "PROMOTE_SOLO", source, item });
-      setSelected(null);
+      setPicks({});
       refocusColumn(source, index);
     },
     [resolveItem, refocusColumn],
@@ -2438,22 +2660,71 @@ function ReconciliationDialog({
     return item && source ? { item, source } : null;
   }, [activeDragId, resolveItem, sourceByKey]);
 
-  // The item a Ready row's "Add … to this set" would attach, for its label.
-  const selectedItem = selected
-    ? resolveItem(selected.source, selected.platformValue)
-    : undefined;
+  // The items a Ready row's "Add … to this set" would attach, for its label.
   const attachHint =
-    selected && selectedItem
-      ? sourceItemLabel(selectedItem, selected.source, dups)
+    pickedItems.length > 0
+      ? pickedItems.map((p) => sourceItemLabel(p.item, p.source, dups)).join(" + ")
       : undefined;
+  const pickedChecklist = pickedItems.some((p) => p.source === "checklist");
 
-  // The side-by-side panes (embedded only) scroll on their own from md up (the step gives the body a
-  // height); below md the page scrolls, so a pane there is neither a region nor a tab stop.
+  // The panes (embedded only: Ready on top, the source columns below) scroll on their own from lg up
+  // (the step gives the body a height); below lg the body is one scroller (md) or the page is (below md),
+  // so a pane there is neither a region nor a tab stop. Three columns need lg's width to stand side by side.
+  const lgUp = useMediaQuery("(min-width: 64rem)");
+  const scrollingPanes = presentation === "embedded" && lgUp;
+  // NEO-716 (a11y, SC 2.4.11): the sticky picks bar must not hide the row a keyboard focus scrolls to.
+  // Below md the page scrolls and the bar sticks to the screen beside the wizard's footer, so the bar
+  // publishes its height for the shell's scroll padding (`html`'s) to count. From md to lg the body is
+  // the scroller and the bar sticks inside it, where `html`'s padding does not reach: the body's own
+  // scroll padding is the bar's height.
   const mdUp = useMediaQuery("(min-width: 48rem)");
-  const scrollingPanes = presentation === "embedded" && mdUp;
+  const [picksBarEl, setPicksBarEl] = useState<HTMLDivElement | null>(null);
+  const bodyScrollerRef = useRef<HTMLDivElement | null>(null);
+  usePublishedHeight(picksBarEl, PICKS_BAR_HEIGHT_VAR, !mdUp);
+  useLayoutEffect(() => {
+    const scroller = bodyScrollerRef.current;
+    if (!picksBarEl || !scroller || !mdUp) return;
+    const pad = () => {
+      scroller.style.scrollPaddingBottom = `${Math.ceil(picksBarEl.getBoundingClientRect().height) + BAR_GAP_PX}px`;
+    };
+    pad();
+    const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(pad);
+    resized?.observe(picksBarEl);
+    return () => {
+      resized?.disconnect();
+      scroller.style.scrollPaddingBottom = "";
+    };
+  }, [picksBarEl, mdUp]);
+  // NEO-716: inline in the wizard, at every width, the Ready header folds its body away. It starts folded
+  // (Jason: "ready should be collapsed by default as I expect that it is rare to want to see whats in it").
+  // Local state only.
+  const [readyOpen, setReadyOpen] = useState(false);
+  const readyBodyId = useId();
+  const readyHintId = useId();
+  const readyCollapsible = presentation === "embedded";
+  const readyCollapsed = readyCollapsible && !readyOpen;
+  const readyHeldHint = readyCollapsed && pickedItems.length > 0;
+  // NEO-716: a set made while Ready is folded flashes its count for a moment, so the work is seen to land.
+  // Derived from the Ready list growing (never an effect), cleared by a timer.
+  const [readySeen, setReadySeen] = useState(state.ready.length);
+  const [readyFlash, setReadyFlash] = useState({ on: false, n: 0 });
+  if (state.ready.length !== readySeen) {
+    setReadySeen(state.ready.length);
+    if (state.ready.length > readySeen && readyCollapsed) {
+      setReadyFlash((prev) => ({ on: true, n: prev.n + 1 }));
+    }
+  }
+  useEffect(() => {
+    if (!readyFlash.on) return;
+    const timer = setTimeout(() => setReadyFlash((prev) => ({ ...prev, on: false })), 1000);
+    return () => clearTimeout(timer);
+  }, [readyFlash]);
 
   if (!isOpen) return null;
 
+  const readyHeadingText = `Ready (${filteredReady.length}${
+    filteredReady.length !== state.ready.length ? ` of ${state.ready.length}` : ""
+  })`;
   const levelLabel =
     levelLabelProp ??
     (level === "insert"
@@ -2535,7 +2806,7 @@ function ReconciliationDialog({
     const keepAll = () => {
       if (keepable.length === 0) return;
       dispatch({ type: "PROMOTE_SOLO_MANY", source: key, items: keepable });
-      setSelected(null);
+      setPicks({});
       // The list this emptied took the focused button with it.
       requestAnimationFrame(() => filterRefs[key].current?.focus());
     };
@@ -2575,16 +2846,17 @@ function ReconciliationDialog({
     const toggleTextId = `${mismatchGroupBaseId}-${token}-toggle`;
     const keepAllDescId = `${mismatchGroupBaseId}-${token}-keep-all`;
     const toggleMismatched = () => {
-      // Whichever way it goes, a selected set-aside row of this column stops
-      // being selected: hidden, it would pair unseen; revealed, it would come
-      // back selected without the operator having seen it chosen.
-      setSelected((prev) =>
-        prev &&
-        prev.source === key &&
-        isMismatch(checkOf(key, prev.platformValue))
-          ? null
-          : prev,
-      );
+      // Whichever way it goes, a picked set-aside row of this column stops
+      // being picked: hidden, it would pair unseen; revealed, it would come
+      // back picked without the operator having seen it chosen.
+      setPicks((prev) => {
+        const platformValue = prev[key];
+        if (platformValue === undefined || !isMismatch(checkOf(key, platformValue))) {
+          return prev;
+        }
+        const { [key]: _gone, ...rest } = prev;
+        return rest;
+      });
       setShowMismatched((prev) => ({ ...prev, [key]: !prev[key] }));
     };
 
@@ -2615,11 +2887,10 @@ function ReconciliationDialog({
           id={itemDndId(key, item.platformValue)}
           name={<ItemName item={item} source={source} dups={dups} />}
           source={source}
-          isSelected={
-            selected?.source === key &&
-            selected.platformValue === item.platformValue
+          isSelected={picks[key] === item.platformValue}
+          onClick={(event) =>
+            handlePendingClick(key, item.platformValue, event.currentTarget)
           }
-          onClick={() => handlePendingClick(key, item.platformValue)}
           status={statusOf(item)}
           describedBy={reasonId}
           action={
@@ -2683,6 +2954,9 @@ function ReconciliationDialog({
     return (
       <div
         key={key}
+        // NEO-716: from lg up in the wizard each column is its own flex column, so
+        // its header, filter and toggles stay put and only its list (below) scrolls.
+        className={scrollingPanes ? "flex min-h-0 min-w-0 flex-col" : undefined}
         onFocusCapture={() => {
           lastFocusSourceRef.current = key;
         }}
@@ -2792,48 +3066,49 @@ function ReconciliationDialog({
           ariaLabel={source.filterLabel}
           inputRef={filterRefs[key]}
         />
-        {isChecklist ? (
-          // NEO-496 — the checklist's own "Show all": its column opens on
-          // the sections that fit this dialog (`checklist.scope`).
-          checklistScope === "all" ? (
-            <div className="mb-2 h-6" aria-hidden="true" />
+        {/* The column's checkboxes share a line, wrapping only when the column is too narrow
+            for both; a side with only one still takes a line of its own, never a blank one.
+            Each label is the box's 24px target (A-N8); the row gap keeps wrapped boxes
+            clear of one another where a sticky footer cuts the lower one (SC 2.5.8; axe measures the box). */}
+        <div className="mb-2 flex flex-wrap gap-x-4 gap-y-2">
+          {isChecklist ? (
+            // NEO-496 — the checklist's own "Show all": its column opens on
+            // the sections that fit this dialog (`checklist.scope`).
+            checklistScope !== "all" && (
+              <Checkbox
+                className="text-xs text-ink-3 select-none"
+                checked={showAllChecklist}
+                onChange={(e) => setShowAllChecklist(e.target.checked)}
+                aria-label="Show all checklist sections"
+              >
+                Show all checklist sections
+              </Checkbox>
+            )
           ) : (
-            <Checkbox
-              className="mb-2 text-xs text-ink-3 select-none"
-              checked={showAllChecklist}
-              onChange={(e) => setShowAllChecklist(e.target.checked)}
-              aria-label="Show all checklist sections"
-            >
-              Show all checklist sections
-            </Checkbox>
-          )
-        ) : key !== "sportlots" ? (
-          // Spacer keeps the lists' tops aligned; only SL has a prefix
-          // filter worth toggling.
-          <div className="mb-2 h-6" aria-hidden="true" />
-        ) : (
+            // Only SL has a prefix filter worth toggling.
+            key === "sportlots" && (
+              <Checkbox
+                className="text-xs text-ink-3 select-none"
+                checked={showAllSl}
+                onChange={(e) => setShowAllSl(e.target.checked)}
+                aria-label="Show all SportLots items"
+              >
+                Show all SportLots items
+              </Checkbox>
+            )
+          )}
           <Checkbox
-            className="mb-2 text-xs text-ink-3 select-none"
-            checked={showAllSl}
-            onChange={(e) => setShowAllSl(e.target.checked)}
-            aria-label="Show all SportLots items"
+            className="text-xs text-ink-3 select-none"
+            checked={showMapped[key]}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              setShowMapped((prev) => ({ ...prev, [key]: checked }));
+            }}
+            aria-label={`Show ${source.sentenceLabel} ${itemWord(2)} already mapped`}
           >
-            Show all SportLots items
+            {`Show ${itemWord(2)} already mapped`}
           </Checkbox>
-        )}
-        {/* Each label is the box's 24px target (A-N8); the spacers above
-            match it so the columns' lists still start level. */}
-        <Checkbox
-          className="mb-2 text-xs text-ink-3 select-none"
-          checked={showMapped[key]}
-          onChange={(e) => {
-            const checked = e.target.checked;
-            setShowMapped((prev) => ({ ...prev, [key]: checked }));
-          }}
-          aria-label={`Show ${source.sentenceLabel} ${itemWord(2)} already mapped`}
-        >
-          {`Show ${itemWord(2)} already mapped`}
-        </Checkbox>
+        </div>
         {checksOn && probeSide && columnMismatched.length > 0 && (
           // NEO-325 — the sets the Base check set aside, never silently gone.
           // A disclosure: its words (constant) say how many, and its state is
@@ -2860,7 +3135,22 @@ function ReconciliationDialog({
             <span id={toggleTextId}>{toggleVisible}</span>
           </button>
         )}
-        <div className="space-y-1.5 min-h-[60px]">
+        <div
+          // NEO-716: the column's own scroller from lg up (embedded), a named
+          // region and tab stop only while it scrolls, as Group Parallels' panes.
+          {...(scrollingPanes
+            ? {
+                role: "region",
+                "aria-label": `${source.label} ${isChecklist ? "sections" : "items"}`,
+                tabIndex: 0,
+              }
+            : {})}
+          className={`space-y-1.5 min-h-[60px] ${
+            scrollingPanes
+              ? "flex-1 overflow-y-auto p-1 rounded-lg focus-outline focus-visible:-outline-offset-2"
+              : ""
+          }`}
+        >
           {revealMismatched && (
             // Set apart from the rows that matched by an amber rule, the
             // reason's own tone, so the eye reads them as one group.
@@ -2882,11 +3172,10 @@ function ReconciliationDialog({
                 id={`${MAPPED_DND_PREFIX}${itemDndId(key, item.platformValue)}`}
                 name={<ItemName item={item} source={source} dups={dups} />}
                 source={source}
-                isSelected={
-                  selected?.source === key &&
-                  selected.platformValue === item.platformValue
-                }
-                onClick={() => handlePendingClick(key, item.platformValue)}
+                isSelected={picks[key] === item.platformValue}
+                onClick={(event) =>
+            handlePendingClick(key, item.platformValue, event.currentTarget)
+          }
               />
               {/* gray-400: gray-500 on the gray-900 panel is 3.67:1. */}
               <p className="text-[11px] text-ink-3 mt-0.5 px-1 truncate">
@@ -2926,6 +3215,75 @@ function ReconciliationDialog({
   const saveLabel = confirming ? "Saving..." : `Save ${plural(saveCount, "set")}`;
   // NEO-681: inline in a wizard step the dialog takes the step's own inset and heading size.
   const embedded = presentation === "embedded";
+
+  // NEO-716: the picks bar. The chips wrap (a name wraps, it is never clipped); Keep and Clear
+  // stay together on a line of their own, which never wraps.
+  const picksBar =
+    pickedItems.length >= 2 ? (
+      <div
+        role="group"
+        aria-label="Picked items"
+        data-pick-keep=""
+        className="flex min-w-0 items-start justify-end gap-x-2 gap-y-1"
+      >
+        <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 py-0.5">
+          {pickedItems.map(({ source, item }, index) => {
+            const descriptor = sourceByKey.get(source);
+            if (!descriptor) return null;
+            return (
+              <React.Fragment key={itemDndId(source, item.platformValue)}>
+                {index > 0 && (
+                  <span aria-hidden="true" className="text-xs text-ink-3">
+                    +
+                  </span>
+                )}
+                <span
+                  className={`inline-flex max-w-full items-center gap-1 text-[11px] px-1.5 py-0.5 rounded border ${
+                    TONE_CLASSES[descriptor.tone].badge
+                  }`}
+                >
+                  <span className="text-[10px] font-normal">{descriptor.badge}</span>
+                  <span className="min-w-0 break-words font-medium">
+                    <ItemName
+                      item={item}
+                      source={descriptor}
+                      dups={dups}
+                      suffixClassName="text-[10px] font-normal tabular-nums"
+                    />
+                  </span>
+                </span>
+              </React.Fragment>
+            );
+          })}
+        </div>
+        <span className="flex shrink-0 gap-2">
+          <NeonButton
+            type="button"
+            variant="primary"
+            size="1"
+            onClick={handleKeepPicks}
+            aria-label="Keep picks as one set"
+            className={`${OWN_SET_BUTTON} max-md:min-h-[44px]`}
+          >
+            Keep
+          </NeonButton>
+          <NeonButton
+            type="button"
+            variant="negative"
+            outline
+            size="1"
+            onClick={clearPicks}
+            aria-label="Clear picks"
+            className={`${OWN_SET_BUTTON} max-md:min-h-[44px]`}
+          >
+            Clear
+          </NeonButton>
+        </span>
+      </div>
+    ) : null;
+  // Below lg inside the wizard the page (or the body) scrolls, and the bar follows the operator:
+  // stuck to the bottom, just above the wizard's own footer, on the panel's own background.
+  const stickyPicksBar = embedded && !scrollingPanes;
 
   return (
     <DialogFrame
@@ -2995,24 +3353,28 @@ function ReconciliationDialog({
           >
             Reconcile {levelLabel}
           </h2>
-          <p className="text-sm text-ink-3 mt-1">
-            {saveCount} ready
-            {pendingCount > 0 && (
-              <>
-                {", "}
-                {/* A jump down to Pending, below Ready. Solid underline: the
-                    dotted one is an editable name's. */}
-                <button
-                  type="button"
-                  onClick={jumpToPending}
-                  aria-label={`${pendingCount} pending, go to Pending`}
-                  className="hit-area-24 rounded-sm text-ink-2 underline underline-offset-2 hover:text-ink focus-outline"
-                >
-                  {pendingCount} pending
-                </button>
-              </>
-            )}
-          </p>
+          {/* NEO-716: inline in the wizard the Ready (N) and Pending (N) headings below already
+              show these counts, so the line is the popup's alone. */}
+          {!embedded && (
+            <p className="text-sm text-ink-3 mt-1">
+              {saveCount} ready
+              {pendingCount > 0 && (
+                <>
+                  {", "}
+                  {/* A jump down to Pending, below Ready. Solid underline: the
+                      dotted one is an editable name's. */}
+                  <button
+                    type="button"
+                    onClick={jumpToPending}
+                    aria-label={`${pendingCount} pending, go to Pending`}
+                    className="hit-area-24 rounded-sm text-ink-2 underline underline-offset-2 hover:text-ink focus-outline"
+                  >
+                    {pendingCount} pending
+                  </button>
+                </>
+              )}
+            </p>
+          )}
           {twinNotice && (
             // NEO-325 — why this opened instead of saving on its own. Amber,
             // the builder's "a person should look at this" tone; not live:
@@ -3057,29 +3419,77 @@ function ReconciliationDialog({
           onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
         >
-          {/* NEO-681: inline in the wizard (from md up) the Ready list and the Pending
-              columns sit side by side and each scrolls on its own, so a long Ready list
-              never carries the Pending columns off screen (the step gives this body a
-              height). Below md it is the one stacked column it always was. */}
+          {/* NEO-681 / NEO-716: inline in the wizard (from lg up) Ready sits on top, full
+              width, and the Pending source columns lie side by side below it. Ready's list
+              and each column's list scroll on their own (the step gives this body a
+              height), so a pair made below is seen landing above. Ready is as tall as its
+              sets, up to half the body, and folds away from its header; Pending takes the rest.
+              Below lg it is the one stacked column it always was. */}
           <div
-            className={`flex-1 min-h-0 overflow-y-auto py-4 space-y-6 ${
+            ref={bodyScrollerRef}
+            // NEO-716: a click that lands on nothing the picking flow uses puts the picks
+            // down. Rows, the picks bar and every button, field or link keep them.
+            onClick={handleClickOff}
+            className={`flex-1 min-h-0 py-4 space-y-6 ${
               embedded
-                ? "md:grid md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:gap-6 md:space-y-0 md:overflow-hidden"
-                : "px-6"
+                ? // Below md the page scrolls (so the picks bar can stick to the screen); md is the one
+                  // body scroller; from lg each pane scrolls on its own, with the grid's bottom edge snug.
+                  "overflow-visible md:overflow-y-auto lg:flex lg:flex-col lg:gap-4 lg:space-y-0 lg:overflow-hidden lg:pb-1"
+                : "overflow-y-auto px-6"
             }`}
           >
             {/* ── READY ─────────────────────────────────────────────── */}
             <div
-              {...(scrollingPanes ? { role: "region", "aria-label": "Ready cards", tabIndex: 0 } : {})}
-              className={embedded ? "md:min-h-0 md:overflow-y-auto md:px-1 rounded-lg focus-outline focus-visible:-outline-offset-2" : undefined}
+              className={
+                embedded
+                  ? "lg:flex lg:min-h-0 lg:flex-none lg:flex-col lg:max-h-[50%]"
+                  : undefined
+              }
             >
               <h3 className="text-sm font-medium text-ink-2 mb-1">
-                Ready ({filteredReady.length}
-                {filteredReady.length !== state.ready.length
-                  ? ` of ${state.ready.length}`
-                  : ""}
-                )
+                {readyCollapsible ? (
+                  /* NEO-716: inline, the header folds the section away, so Pending
+                     gets the room. The heading stays an h3; its text is the button's name. */
+                  <button
+                    type="button"
+                    aria-expanded={readyOpen}
+                    aria-controls={readyBodyId}
+                    aria-describedby={readyHeldHint ? readyHintId : undefined}
+                    onClick={() => setReadyOpen((open) => !open)}
+                    className="hit-area-24 inline-flex items-center gap-1 rounded-sm hover:text-ink focus-outline"
+                  >
+                    <ChevronRightIcon
+                      aria-hidden="true"
+                      className={`h-3.5 w-3.5 shrink-0 motion-safe:transition-transform ${
+                        readyOpen ? "rotate-90" : ""
+                      }`}
+                    />
+                    {/* A set made while this is folded flashes the count (colour and weight,
+                        a second); under reduced motion it just holds, with no fade. */}
+                    <span
+                      data-ready-count=""
+                      className={`motion-safe:transition-colors motion-safe:duration-500 ${
+                        readyFlash.on ? "font-semibold text-neon-green-text" : ""
+                      }`}
+                    >
+                      {readyHeadingText}
+                    </span>
+                  </button>
+                ) : (
+                  readyHeadingText
+                )}
               </h3>
+              {readyHeldHint && (
+                // Hidden, not sr-only: it describes the toggle without joining its name.
+                <span id={readyHintId} hidden>
+                  Open to add your picks to a set.
+                </span>
+              )}
+              <div
+                id={readyBodyId}
+                hidden={readyCollapsed}
+                className={embedded ? "lg:flex lg:min-h-0 lg:flex-1 lg:flex-col" : undefined}
+              >
               <p className="text-xs text-ink-3 mb-2">
                 These become NeonBinder sets. The title is ours — edit it freely.
                 {hasChecklist
@@ -3096,9 +3506,15 @@ function ReconciliationDialog({
                   />
                 </div>
               )}
+              {/* NEO-716: Ready's heading, explainer and filter stay in view; only this
+                  list scrolls, a named region and tab stop while it does. */}
+              <div
+                {...(scrollingPanes ? { role: "region", "aria-label": "Ready cards", tabIndex: 0 } : {})}
+                className={embedded ? "lg:min-h-0 lg:flex-1 lg:overflow-y-auto lg:px-1 rounded-lg focus-outline focus-visible:-outline-offset-2" : undefined}
+              >
               {state.ready.length === 0 ? (
                 <p className="text-xs text-ink-3 italic py-2">
-                  No sets yet. Pair two items below, or make one its own set.
+                  No sets yet. Pick items below, or make one its own set.
                 </p>
               ) : filteredReady.length === 0 ? (
                 <p className="text-xs text-ink-3 italic py-2">
@@ -3117,13 +3533,13 @@ function ReconciliationDialog({
                     attachHint={attachHint}
                     onAttachClick={
                       attachHint !== undefined &&
-                      !(selected?.source === "checklist" && set.checklistLinksUnknown)
+                      !(pickedChecklist && set.checklistLinksUnknown)
                         ? () => handleAttachClick(set.key)
                         : undefined
                     }
                     attachRefused={
                       attachHint !== undefined &&
-                      selected?.source === "checklist" &&
+                      pickedChecklist &&
                       set.checklistLinksUnknown
                         ? checklistRefusal(readyLabelOf(set))
                         : undefined
@@ -3143,24 +3559,45 @@ function ReconciliationDialog({
                   />
                 ))
               )}
+              </div>
+              </div>
             </div>
 
             {/* ── PENDING ───────────────────────────────────────────── */}
+            {/* NEO-716: this pane does not scroll as a whole from lg up. Its heading,
+                explainer and live lines stay at the top; each source column below scrolls
+                its own list, so it is neither a region nor a tab stop. */}
             <div
-              {...(scrollingPanes ? { role: "region", "aria-label": "Pending cards", tabIndex: 0 } : {})}
-              className={embedded ? "md:min-h-0 md:overflow-y-auto md:px-1 rounded-lg focus-outline focus-visible:-outline-offset-2" : undefined}
+              className={embedded ? "lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-hidden" : undefined}
             >
-              <h3
-                ref={pendingHeadingRef}
-                tabIndex={-1}
-                className="scroll-mt-2 rounded-sm text-sm font-medium text-ink-2 mb-1 focus-outline"
-              >
-                Pending ({pendingCount})
-              </h3>
-              <p className="text-xs text-ink-3 mb-2">
-                Drag one onto the other to make a set, or onto a set above to add
-                it there. Anything left here is not saved.
-              </p>
+              {/* NEO-716: the heading and its line on the left; on the right the picks
+                  bar, in a box that is always there (even empty) so showing it never
+                  moves the columns. It wraps under the line on a phone. Where the wizard
+                  scrolls as a page (below lg) the bar sticks to the screen's bottom instead,
+                  at the end of this pane, and the box is not drawn. */}
+              <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+                <div className="min-w-0 flex-[1_1_24rem]">
+                  <h3
+                    ref={pendingHeadingRef}
+                    tabIndex={-1}
+                    className="scroll-mt-2 rounded-sm text-sm font-medium text-ink-2 mb-1 focus-outline"
+                  >
+                    Pending ({pendingCount})
+                  </h3>
+                  <p className="text-xs text-ink-3 mb-2">
+                    {embedded
+                      ? "Pick one from each column to make a set, or open Ready and drag one onto a set there. Anything left here is not saved."
+                      : "Pick one from each column to make a set, or drag one onto a set above to add it there. Anything left here is not saved."}
+                  </p>
+                  {/* NEO-716 (a11y): what a pick, a clear, a set made or a set added said, once. */}
+                  <LiveLine text={spoken} />
+                </div>
+                {!stickyPicksBar && (
+                  <div className="mb-2 flex min-h-14 min-w-0 flex-[0_1_32rem] items-start justify-end">
+                    {picksBar}
+                  </div>
+                )}
+              </div>
               {/* NEO-325 — the Base check's ONE live line for both columns:
                   a start line, at most a line per quarter, one closing
                   sentence (see base-match-probe). Mounted for the dialog's
@@ -3183,10 +3620,20 @@ function ReconciliationDialog({
                   set" button left the item name one letter wide. */}
               <div
                 ref={pendingGridRef}
-                className={`grid ${PENDING_GRID_COLS[shownSources.length] ?? "grid-cols-2"} max-sm:grid-cols-1 gap-4`}
+                className={`grid ${PENDING_GRID_COLS[shownSources.length] ?? "grid-cols-2"} max-sm:grid-cols-1 gap-4 ${
+                  scrollingPanes ? "min-h-0 flex-1" : ""
+                }`}
               >
                 {shownSources.map((source) => renderPendingColumn(source))}
               </div>
+              {stickyPicksBar && picksBar && (
+                <div
+                  ref={setPicksBarEl}
+                  className="sticky bottom-[var(--wizard-footer-h,4.5rem)] z-[5] mt-2 border-t border-rule-strong bg-raised-deep py-2 md:bottom-0"
+                >
+                  {picksBar}
+                </div>
+              )}
             </div>
           </div>
 
