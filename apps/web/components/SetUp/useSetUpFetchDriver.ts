@@ -36,7 +36,9 @@ export interface SetUpFetchDriver {
   /**
    * The Fetch step opened: as on every arrival at it before NEO-691, ask the lists again and
    * forget which lines threw, so those are asked again and Base lines Map Base declared appear.
-   * While the opening pass is still running it does nothing (that pass is the first ask).
+   * An arrival while the lists call is still running (the opening pass included) is remembered
+   * and runs once when that call settles, done or failed, so a checklist uploaded meanwhile is
+   * read (NEO-718). Several arrivals during one run make one follow-up.
    */
   enter: () => void;
   /** One failed line again. */
@@ -114,12 +116,26 @@ export function useSetUpFetchDriver({
   // Retry all: every failed line again, one request at a time like the first pass.
   const [retryingAll, setRetryingAll] = useState(false);
 
-  const enter = () => {
-    if (listsState === "running") return;
+  // NEO-718: an arrival while the lists call is out is remembered, and runs once when it settles.
+  const enterPending = useRef(false);
+  const arrive = () => {
     asked.current.clear();
     setUnanswered(NO_TRIES);
     askAgain();
   };
+  const enter = () => {
+    if (listsState === "running") {
+      enterPending.current = true;
+      return;
+    }
+    arrive();
+  };
+  useEffect(() => {
+    if (listsState === "running" || !enterPending.current) return;
+    enterPending.current = false;
+    arrive();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `arrive` is fresh each render; the settle of the lists call is the trigger
+  }, [listsState]);
 
   const retry = (cacheId: FetchCacheId) => {
     setUnanswered((prev) => {

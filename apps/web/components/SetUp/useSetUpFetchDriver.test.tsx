@@ -98,14 +98,55 @@ describe("useSetUpFetchDriver", () => {
   });
 
   describe("coming back to the Fetch step (enter)", () => {
-    it("does nothing while the opening pass is still asking for the lists", async () => {
+    it("remembers an arrival during the opening pass and asks the lists once more when it settles (NEO-718)", async () => {
       let open: () => void = () => {};
       hoisted.fetchOptions.mockImplementationOnce(() => new Promise<void>((resolve) => (open = resolve)));
       const { result } = renderHook(() => useSetUpFetchDriver({ setId, status: undefined, enabled: true }));
       act(() => result.current.enter());
+      // Not asked while the opening pass is out.
+      expect(hoisted.fetchOptions).toHaveBeenCalledTimes(1);
+      await act(async () => open());
+      await waitFor(() => expect(hoisted.fetchOptions).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(result.current.listsState).toBe("done"));
+      await act(async () => {});
+      expect(hoisted.fetchOptions).toHaveBeenCalledTimes(2);
+    });
+
+    it("runs the remembered arrival when the opening pass fails too", async () => {
+      let fail: () => void = () => {};
+      hoisted.fetchOptions.mockImplementationOnce(
+        () => new Promise<void>((_resolve, reject) => (fail = () => reject(new Error("OPTIONS_DID_NOT_ANSWER")))),
+      );
+      const { result } = renderHook(() => useSetUpFetchDriver({ setId, status: undefined, enabled: true }));
+      act(() => result.current.enter());
+      expect(hoisted.fetchOptions).toHaveBeenCalledTimes(1);
+      await act(async () => fail());
+      await waitFor(() => expect(hoisted.fetchOptions).toHaveBeenCalledTimes(2));
+      await waitFor(() => expect(result.current.listsState).toBe("done"));
+    });
+
+    it("makes several arrivals during one run into one follow-up", async () => {
+      let open: () => void = () => {};
+      hoisted.fetchOptions.mockImplementationOnce(() => new Promise<void>((resolve) => (open = resolve)));
+      const { result } = renderHook(() => useSetUpFetchDriver({ setId, status: undefined, enabled: true }));
+      act(() => result.current.enter());
+      act(() => result.current.enter());
       expect(hoisted.fetchOptions).toHaveBeenCalledTimes(1);
       await act(async () => open());
       await waitFor(() => expect(result.current.listsState).toBe("done"));
+      await act(async () => {});
+      expect(hoisted.fetchOptions).toHaveBeenCalledTimes(2);
+    });
+
+    it("asks the lists at once when idle, with no follow-up after", async () => {
+      const { result } = renderHook(() => useSetUpFetchDriver({ setId, status: undefined, enabled: true }));
+      await waitFor(() => expect(result.current.listsState).toBe("done"));
+      act(() => result.current.enter());
+      expect(hoisted.fetchOptions).toHaveBeenCalledTimes(2);
+      expect(result.current.listsState).toBe("running");
+      await waitFor(() => expect(result.current.listsState).toBe("done"));
+      await act(async () => {});
+      expect(hoisted.fetchOptions).toHaveBeenCalledTimes(2);
     });
 
     it("asks the lists again, forgets which lines threw and asks those again", async () => {
