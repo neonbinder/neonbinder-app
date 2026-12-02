@@ -172,10 +172,10 @@ test(
     await expectAccessible(page, { within: drawer, label: "Card drawer, a title that left out a team and a first name" });
 
     // A print run, saved: the stored title stays as it was until it is rebuilt.
-    const printRun = drawer.getByRole("spinbutton", { name: "Print run" });
+    const printRun = drawer.getByRole("spinbutton", { name: "Print run", exact: true });
     await printRun.fill(String(PRINT_RUN));
     await printRun.press("Enter");
-    await expect(page.getByText(/Saved Print run/).first()).toBeVisible();
+    await expect(page.getByText(/^Saved Print run$/).first()).toBeVisible();
     await expect(cardTitle).toHaveValue(bornTitle);
 
     // The drawer's Regenerate, with the print run in hand: /25 is never cut, so
