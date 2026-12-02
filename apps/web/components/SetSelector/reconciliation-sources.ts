@@ -179,6 +179,27 @@ export function bySource<T>(make: (key: SourceKey) => T): BySource<T> {
 /** An item and the source it came from. */
 export type SourcedItem = { source: SourceKey; item: PlatformItem };
 
+/**
+ * NEO-716 — the operator's picks: at most one pending item per source column,
+ * held by `platformValue` (never by name).
+ */
+export type Picks = Partial<Record<SourceKey, string>>;
+
+/**
+ * Do these picks make a set at once? Two or more of them, and one in every
+ * column that has something to pick (`eligible`). With two such columns that
+ * is today's click-click pairing.
+ */
+export function picksMakeSet(
+  picked: readonly SourcedItem[],
+  eligible: readonly SourceKey[],
+): boolean {
+  return (
+    picked.length >= 2 &&
+    eligible.every((source) => picked.some((p) => p.source === source))
+  );
+}
+
 // ===== READY SETS =====
 
 /**
@@ -263,6 +284,10 @@ export type ReconciliationAction =
   // Two pending items from different sources become a new set. The 1:1 case,
   // which is 95%+ of real reconciliation and stays a single drag.
   | { type: "PROMOTE_PAIR"; a: SourcedItem; b: SourcedItem }
+  // NEO-716 — the same, for a mapping that takes one item from each of N
+  // sources (2 or more, never two from one source). PROMOTE_PAIR is its
+  // two-item case.
+  | { type: "PROMOTE_GROUP"; items: SourcedItem[] }
   // One item becomes a set on its own. Replaces "keep as platform-only":
   // a set with ids on one side only is ordinary, not special.
   | { type: "PROMOTE_SOLO"; source: SourceKey; item: PlatformItem }
@@ -321,40 +346,54 @@ function withPendingAdded(
 /** Rank of a source when a new set picks its default title. */
 const titleRank = (source: SourceKey) => SOURCE_KEYS.indexOf(source);
 
+/**
+ * One pending item from each of N sources (N >= 2) become a new set.
+ *
+ * PROMOTE_PAIR's rule, unchanged, for any N: two items from one source is not
+ * something a drop or a click can ask for, and BSC names are closer to how
+ * collectors say a set's name, so the item whose source ranks first in
+ * SOURCE_KEYS gives the default title (the operator can rename: the title is
+ * ours).
+ */
+function promoteGroup(
+  state: ReconciliationState,
+  items: SourcedItem[],
+): ReconciliationState {
+  if (items.length < 2) return state;
+  if (new Set(items.map((i) => i.source)).size !== items.length) return state;
+  const titled = items.reduce((best, next) =>
+    titleRank(best.source) <= titleRank(next.source) ? best : next,
+  );
+  let pending = state.pending;
+  for (const { source, item } of items) {
+    pending = { ...pending, [source]: withoutPending(pending[source], item) };
+  }
+  return {
+    ...state,
+    seq: state.seq + 1,
+    ready: [
+      ...state.ready,
+      {
+        key: `set-${state.seq}`,
+        title: defaultTitleOf(titled.source, titled.item),
+        links: linksOf(...items),
+        confidence: 0,
+      },
+    ],
+    pending,
+  };
+}
+
 /** The dialog's reducer: every action, for every source. */
 export function reconcileSources(
   state: ReconciliationState,
   action: ReconciliationAction,
 ): ReconciliationState {
   switch (action.type) {
-    case "PROMOTE_PAIR": {
-      const { a, b } = action;
-      // A pair is one item from each of two sources; two from one source is
-      // not something a drop or a click can ask for.
-      if (a.source === b.source) return state;
-      // BSC names are closer to how collectors say a set's name, so it wins
-      // the default (SOURCE_KEYS order). The operator can rename — the title
-      // is ours.
-      const titled = titleRank(a.source) <= titleRank(b.source) ? a : b;
-      let pending = state.pending;
-      for (const { source, item } of [a, b]) {
-        pending = { ...pending, [source]: withoutPending(pending[source], item) };
-      }
-      return {
-        ...state,
-        seq: state.seq + 1,
-        ready: [
-          ...state.ready,
-          {
-            key: `set-${state.seq}`,
-            title: defaultTitleOf(titled.source, titled.item),
-            links: linksOf(a, b),
-            confidence: 0,
-          },
-        ],
-        pending,
-      };
-    }
+    case "PROMOTE_PAIR":
+      return promoteGroup(state, [action.a, action.b]);
+    case "PROMOTE_GROUP":
+      return promoteGroup(state, action.items);
     case "PROMOTE_SOLO": {
       const { source, item } = action;
       return {

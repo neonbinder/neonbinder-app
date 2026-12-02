@@ -74,6 +74,8 @@ import {
   MARKETPLACE_SOURCES,
   SOURCES_WITH_CHECKLIST,
   SOURCE_KEYS,
+  picksMakeSet,
+  type Picks,
   SOURCE_TOKEN,
   bySource,
   isMarketplaceSource,
@@ -1525,17 +1527,17 @@ function ReconciliationDialog({
   const savedChecklistKeys = seed.savedChecklistKeys;
   const [state, dispatch] = useReducer(reconcileSources, initialState);
 
-  // ONE selection at a time, any source. Clicking another source's item pairs
-  // them; clicking a Ready set attaches to it. Drag does the same things but
-  // is not keyboard-operable, so the click path is the accessible one.
+  // NEO-716 — PICKS: at most one item per source column. Clicking an item
+  // picks it (or swaps its column's pick, or unpicks it); once every column
+  // that has something to pick holds a pick the set is made at once, and with
+  // fewer, "Keep" in the bar above the columns makes it. Clicking a Ready set
+  // attaches every pick to it. Drag does the same things but is not
+  // keyboard-operable, so the click path is the accessible one.
   //
   // NEO-325: held by `platformValue`, never by name. SportLots lists distinct
-  // sets under one name, and a name-keyed selection resolved every twin to
-  // the first one — so "pair the 3rd Anime" linked the 1st Anime's id.
-  const [storedSelected, setSelected] = useState<{
-    source: SourceKey;
-    platformValue: string;
-  } | null>(null);
+  // sets under one name, and a name-keyed pick resolved every twin to the
+  // first one — so "pair the 3rd Anime" linked the 1st Anime's id.
+  const [storedPicks, setPicks] = useState<Picks>({});
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
   /**
@@ -1782,32 +1784,40 @@ function ReconciliationDialog({
     [checksOn, queriedPending, checkOf],
   );
 
-  // NEO-325 (a11y) — a selected Pending row the Base check sets aside while
+  // NEO-325 (a11y) — a picked Pending row the Base check sets aside while
   // its column's set-aside rows are hidden is no longer on screen, so it is
-  // no longer selected: otherwise the next click would pair with a row the
+  // no longer picked: otherwise the next click would pair with a row the
   // operator cannot see. Derived (never an effect), so no render ever holds
   // it; the toggle clears it for good (below), so revealing the group never
-  // brings back a selection the operator did not see made. A row of the
+  // brings back a pick the operator did not see made. A row of the
   // "already mapped" reveal carrying the same id still shows it, so it stays.
-  const selected = useMemo(() => {
-    const sel = storedSelected;
-    if (!sel || showMismatched[sel.source]) return sel;
-    if (!isMismatch(checkOf(sel.source, sel.platformValue))) return sel;
-    const pending = state.pending[sel.source];
-    if (!pending.some((i) => i.platformValue === sel.platformValue)) return sel;
-    const query = queries[sel.source];
-    const mappedShown =
-      showMapped[sel.source] &&
-      state.ready.some((set) =>
-        set.links[sel.source].some(
-          (i) =>
-            i.platformValue === sel.platformValue &&
-            (!query || i.value.toLowerCase().includes(query)),
-        ),
-      );
-    return mappedShown ? sel : null;
+  const picks = useMemo<Picks>(() => {
+    const out: Picks = {};
+    for (const source of SOURCE_KEYS) {
+      const platformValue = storedPicks[source];
+      if (platformValue === undefined) continue;
+      if (
+        !showMismatched[source] &&
+        isMismatch(checkOf(source, platformValue)) &&
+        state.pending[source].some((i) => i.platformValue === platformValue)
+      ) {
+        const query = queries[source];
+        const mappedShown =
+          showMapped[source] &&
+          state.ready.some((set) =>
+            set.links[source].some(
+              (i) =>
+                i.platformValue === platformValue &&
+                (!query || i.value.toLowerCase().includes(query)),
+            ),
+          );
+        if (!mappedShown) continue;
+      }
+      out[source] = platformValue;
+    }
+    return out;
   }, [
-    storedSelected,
+    storedPicks,
     showMismatched,
     checkOf,
     state.pending,
@@ -1881,6 +1891,51 @@ function ReconciliationDialog({
       return undefined;
     },
     [state.pending, state.ready],
+  );
+
+  // NEO-716 — the picks as items, in column order. A pick whose item has gone
+  // (made into a set some other way) is not one.
+  const itemsOfPicks = useCallback(
+    (held: Picks): SourcedItem[] =>
+      SOURCE_KEYS.flatMap((source) => {
+        const platformValue = held[source];
+        const item =
+          platformValue === undefined ? undefined : resolveItem(source, platformValue);
+        return item ? [{ source, item }] : [];
+      }),
+    [resolveItem],
+  );
+  const pickedItems = useMemo(() => itemsOfPicks(picks), [itemsOfPicks, picks]);
+  // The columns a set is made across: shown, asked, and holding at least one
+  // item that can be picked (a set-aside row counts once its group is revealed).
+  const eligibleSources = useMemo(
+    () =>
+      shownSources
+        .map((source) => source.key)
+        .filter(
+          (key) =>
+            !unaskedSources.includes(key) &&
+            filteredPending[key].length +
+              (showMismatched[key] ? mismatched[key].length : 0) >
+              0,
+        ),
+    [shownSources, unaskedSources, filteredPending, showMismatched, mismatched],
+  );
+  // Picks in: make the set at once when they reach every eligible column,
+  // otherwise hold them (only the ones that still resolve).
+  const applyPicks = useCallback(
+    (next: Picks) => {
+      const items = itemsOfPicks(next);
+      if (picksMakeSet(items, eligibleSources)) {
+        dispatch({ type: "PROMOTE_GROUP", items });
+        setPicks({});
+        return;
+      }
+      const held: Picks = {};
+      for (const { source, item } of items) held[source] = item.platformValue;
+      setPicks(held);
+    },
+    [itemsOfPicks, eligibleSources],
   );
 
   // NEO-325 (D2) — which names more than one distinct item in a source
@@ -2031,7 +2086,7 @@ function ReconciliationDialog({
     ):
       | { kind: "attach"; set: ReadySet; already: boolean }
       | { kind: "refused"; set: ReadySet }
-      | { kind: "pair"; other: string }
+      | { kind: "pair"; other: string; makes: boolean }
       | { kind: "none"; other: string | null; sameSource?: SourceKey } => {
       if (!over || over.id === active.id) return { kind: "none", other: null };
       const set = readySetOf(over.id);
@@ -2051,7 +2106,16 @@ function ReconciliationDialog({
       const overRef = parseItemDndId(String(over.id));
       const other = labelOf(over.id);
       if (ref && overRef && other && overRef.source !== ref.source) {
-        return { kind: "pair", other };
+        // Dropping picks both; the set is made only if that reaches every column.
+        const makes = picksMakeSet(
+          itemsOfPicks({
+            ...picks,
+            [ref.source]: ref.platformValue,
+            [overRef.source]: overRef.platformValue,
+          }),
+          eligibleSources,
+        );
+        return { kind: "pair", other, makes };
       }
       return { kind: "none", other, sameSource: ref?.source };
     };
@@ -2073,7 +2137,9 @@ function ReconciliationDialog({
             : `${label} is over ${readyLabelOf(next.set)}. Drop to add it to that set.`;
         }
         if (next.kind === "pair") {
-          return `${label} is over ${next.other}. Drop to make them one set.`;
+          return next.makes
+            ? `${label} is over ${next.other}. Drop to make them one set.`
+            : `${label} is over ${next.other}. Drop to pick both.`;
         }
         if (next.kind === "refused") {
           return `${label} is over ${readyLabelOf(next.set)}. ${checklistRefusal(readyLabelOf(next.set))}`;
@@ -2094,7 +2160,9 @@ function ReconciliationDialog({
             : `Dropped ${label} on ${readyLabelOf(next.set)}.`;
         }
         if (next.kind === "pair") {
-          return `Dropped ${label} on ${next.other}. They are now one set.`;
+          return next.makes
+            ? `Dropped ${label} on ${next.other}. They are now one set.`
+            : `Dropped ${label} on ${next.other}. Both are picked.`;
         }
         if (next.kind === "refused") {
           return `Dropped ${label}. Nothing changed. ${checklistRefusal(readyLabelOf(next.set))}`;
@@ -2106,7 +2174,7 @@ function ReconciliationDialog({
         return label ? `Put ${label} back. Nothing changed.` : undefined;
       },
     };
-  }, [resolveItem, dups, state.ready, readyLabelOf]);
+  }, [resolveItem, dups, state.ready, readyLabelOf, itemsOfPicks, picks, eligibleSources]);
 
   const handleDragStart = useCallback((event: DragStartEvent) => {
     setActiveDragId(event.active.id as string);
@@ -2138,57 +2206,51 @@ function ReconciliationDialog({
         return;
       }
 
-      // Dropped on another source's pending item → the two become a set.
+      // Dropped on another source's pending item → both are picked, as if
+      // clicked one after the other.
       const overRef = parseItemDndId(overId);
       if (!overRef || overRef.source === activeSource) return;
       const overItem = resolveItem(overRef.source, overRef.platformValue);
       if (!overItem) return;
 
-      dispatch({
-        type: "PROMOTE_PAIR",
-        a: { source: activeSource, item: activeItem },
-        b: { source: overRef.source, item: overItem },
+      applyPicks({
+        ...picks,
+        [activeSource]: activeRef.platformValue,
+        [overRef.source]: overRef.platformValue,
       });
     },
-    [resolveItem],
+    [resolveItem, applyPicks, picks],
   );
 
-  // Click-to-link, the keyboard-reachable mirror of the drags above.
+  // Click-to-pick, the keyboard-reachable mirror of the drags above.
   const handlePendingClick = useCallback(
     (source: SourceKey, platformValue: string) => {
-      if (selected && selected.source !== source) {
-        const here = resolveItem(source, platformValue);
-        const there = resolveItem(selected.source, selected.platformValue);
-        if (here && there) {
-          dispatch({
-            type: "PROMOTE_PAIR",
-            a: { source, item: here },
-            b: { source: selected.source, item: there },
-          });
-        }
-        setSelected(null);
-        return;
-      }
-      setSelected(
-        selected &&
-          selected.source === source &&
-          selected.platformValue === platformValue
-          ? null
-          : { source, platformValue },
-      );
+      const next: Picks = { ...picks };
+      if (next[source] === platformValue) delete next[source];
+      else next[source] = platformValue;
+      applyPicks(next);
     },
-    [selected, resolveItem],
+    [picks, applyPicks],
   );
 
+  // A Ready set clicked while picks exist: every pick joins it.
   const handleAttachClick = useCallback(
     (key: string) => {
-      if (!selected) return;
-      const item = resolveItem(selected.source, selected.platformValue);
-      if (item) dispatch({ type: "ATTACH", key, source: selected.source, item });
-      setSelected(null);
+      for (const { source, item } of pickedItems) {
+        dispatch({ type: "ATTACH", key, source, item });
+      }
+      setPicks({});
     },
-    [selected, resolveItem],
+    [pickedItems],
   );
+
+  // "Keep": the picks, fewer than every column, become one set.
+  const handleKeepPicks = useCallback(() => {
+    if (pickedItems.length >= 2) {
+      dispatch({ type: "PROMOTE_GROUP", items: pickedItems });
+    }
+    setPicks({});
+  }, [pickedItems]);
 
   // Each column's search box, so focus can be put back there.
   const [filterRefs] = useState(() =>
@@ -2272,7 +2334,7 @@ function ReconciliationDialog({
     (source: SourceKey, platformValue: string, index: number) => {
       const item = resolveItem(source, platformValue);
       if (item) dispatch({ type: "PROMOTE_SOLO", source, item });
-      setSelected(null);
+      setPicks({});
       refocusColumn(source, index);
     },
     [resolveItem, refocusColumn],
@@ -2446,14 +2508,12 @@ function ReconciliationDialog({
     return item && source ? { item, source } : null;
   }, [activeDragId, resolveItem, sourceByKey]);
 
-  // The item a Ready row's "Add … to this set" would attach, for its label.
-  const selectedItem = selected
-    ? resolveItem(selected.source, selected.platformValue)
-    : undefined;
+  // The items a Ready row's "Add … to this set" would attach, for its label.
   const attachHint =
-    selected && selectedItem
-      ? sourceItemLabel(selectedItem, selected.source, dups)
+    pickedItems.length > 0
+      ? pickedItems.map((p) => sourceItemLabel(p.item, p.source, dups)).join(" + ")
       : undefined;
+  const pickedChecklist = pickedItems.some((p) => p.source === "checklist");
 
   // The panes (embedded only: Ready on top, the source columns below) scroll on their own from md up
   // (the step gives the body a height); below md the page scrolls, so a pane there is neither a region
@@ -2552,7 +2612,7 @@ function ReconciliationDialog({
     const keepAll = () => {
       if (keepable.length === 0) return;
       dispatch({ type: "PROMOTE_SOLO_MANY", source: key, items: keepable });
-      setSelected(null);
+      setPicks({});
       // The list this emptied took the focused button with it.
       requestAnimationFrame(() => filterRefs[key].current?.focus());
     };
@@ -2592,16 +2652,17 @@ function ReconciliationDialog({
     const toggleTextId = `${mismatchGroupBaseId}-${token}-toggle`;
     const keepAllDescId = `${mismatchGroupBaseId}-${token}-keep-all`;
     const toggleMismatched = () => {
-      // Whichever way it goes, a selected set-aside row of this column stops
-      // being selected: hidden, it would pair unseen; revealed, it would come
-      // back selected without the operator having seen it chosen.
-      setSelected((prev) =>
-        prev &&
-        prev.source === key &&
-        isMismatch(checkOf(key, prev.platformValue))
-          ? null
-          : prev,
-      );
+      // Whichever way it goes, a picked set-aside row of this column stops
+      // being picked: hidden, it would pair unseen; revealed, it would come
+      // back picked without the operator having seen it chosen.
+      setPicks((prev) => {
+        const platformValue = prev[key];
+        if (platformValue === undefined || !isMismatch(checkOf(key, platformValue))) {
+          return prev;
+        }
+        const { [key]: _gone, ...rest } = prev;
+        return rest;
+      });
       setShowMismatched((prev) => ({ ...prev, [key]: !prev[key] }));
     };
 
@@ -2632,10 +2693,7 @@ function ReconciliationDialog({
           id={itemDndId(key, item.platformValue)}
           name={<ItemName item={item} source={source} dups={dups} />}
           source={source}
-          isSelected={
-            selected?.source === key &&
-            selected.platformValue === item.platformValue
-          }
+          isSelected={picks[key] === item.platformValue}
           onClick={() => handlePendingClick(key, item.platformValue)}
           status={statusOf(item)}
           describedBy={reasonId}
@@ -2917,10 +2975,7 @@ function ReconciliationDialog({
                 id={`${MAPPED_DND_PREFIX}${itemDndId(key, item.platformValue)}`}
                 name={<ItemName item={item} source={source} dups={dups} />}
                 source={source}
-                isSelected={
-                  selected?.source === key &&
-                  selected.platformValue === item.platformValue
-                }
+                isSelected={picks[key] === item.platformValue}
                 onClick={() => handlePendingClick(key, item.platformValue)}
               />
               {/* gray-400: gray-500 on the gray-900 panel is 3.67:1. */}
@@ -3188,13 +3243,13 @@ function ReconciliationDialog({
                     attachHint={attachHint}
                     onAttachClick={
                       attachHint !== undefined &&
-                      !(selected?.source === "checklist" && set.checklistLinksUnknown)
+                      !(pickedChecklist && set.checklistLinksUnknown)
                         ? () => handleAttachClick(set.key)
                         : undefined
                     }
                     attachRefused={
                       attachHint !== undefined &&
-                      selected?.source === "checklist" &&
+                      pickedChecklist &&
                       set.checklistLinksUnknown
                         ? checklistRefusal(readyLabelOf(set))
                         : undefined
@@ -3225,17 +3280,83 @@ function ReconciliationDialog({
             <div
               className={embedded ? "md:flex md:min-h-0 md:flex-1 md:flex-col md:overflow-hidden" : undefined}
             >
-              <h3
-                ref={pendingHeadingRef}
-                tabIndex={-1}
-                className="scroll-mt-2 rounded-sm text-sm font-medium text-ink-2 mb-1 focus-outline"
-              >
-                Pending ({pendingCount})
-              </h3>
-              <p className="text-xs text-ink-3 mb-2">
-                Drag one onto the other to make a set, or onto a set above to add
-                it there. Anything left here is not saved.
-              </p>
+              {/* NEO-716: the heading and its line on the left; on the right the picks
+                  bar, in a box that is always there (even empty) so showing it never
+                  moves the columns. It wraps under the line on a phone. */}
+              <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1">
+                <div className="min-w-0 flex-[1_1_16rem]">
+                  <h3
+                    ref={pendingHeadingRef}
+                    tabIndex={-1}
+                    className="scroll-mt-2 rounded-sm text-sm font-medium text-ink-2 mb-1 focus-outline"
+                  >
+                    Pending ({pendingCount})
+                  </h3>
+                  <p className="text-xs text-ink-3 mb-2">
+                    Drag one onto the other to make a set, or onto a set above to add
+                    it there. Anything left here is not saved.
+                  </p>
+                </div>
+                <div className="mb-2 flex min-h-8 min-w-0 flex-[0_1_32rem] items-center justify-end">
+                  {pickedItems.length >= 2 && (
+                    <div
+                      role="group"
+                      aria-label="Picked items"
+                      className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1"
+                    >
+                      {pickedItems.map(({ source, item }, index) => {
+                        const descriptor = sourceByKey.get(source);
+                        if (!descriptor) return null;
+                        return (
+                          <React.Fragment key={itemDndId(source, item.platformValue)}>
+                            {index > 0 && (
+                              <span aria-hidden="true" className="text-xs text-ink-3">
+                                +
+                              </span>
+                            )}
+                            <span
+                              className={`inline-flex max-w-full items-center gap-1 text-[11px] px-1.5 py-0.5 rounded border ${
+                                TONE_CLASSES[descriptor.tone].badge
+                              }`}
+                            >
+                              <span className="text-[10px] font-normal">{descriptor.badge}</span>
+                              <span className="min-w-0 break-words font-medium">
+                                <ItemName
+                                  item={item}
+                                  source={descriptor}
+                                  dups={dups}
+                                  suffixClassName="text-[10px] font-normal tabular-nums"
+                                />
+                              </span>
+                            </span>
+                          </React.Fragment>
+                        );
+                      })}
+                      <NeonButton
+                        type="button"
+                        variant="primary"
+                        size="1"
+                        onClick={handleKeepPicks}
+                        aria-label="Keep picks as one set"
+                        className={OWN_SET_BUTTON}
+                      >
+                        Keep
+                      </NeonButton>
+                      <NeonButton
+                        type="button"
+                        variant="negative"
+                        outline
+                        size="1"
+                        onClick={() => setPicks({})}
+                        aria-label="Clear picks"
+                        className={OWN_SET_BUTTON}
+                      >
+                        Clear
+                      </NeonButton>
+                    </div>
+                  )}
+                </div>
+              </div>
               {/* NEO-325 — the Base check's ONE live line for both columns:
                   a start line, at most a line per quarter, one closing
                   sentence (see base-match-probe). Mounted for the dialog's

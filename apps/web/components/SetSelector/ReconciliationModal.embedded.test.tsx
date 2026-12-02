@@ -119,7 +119,8 @@ describe("ReconciliationModal — heading and layout", () => {
   test("embedded, Ready stacks over the Pending columns, sized to its sets, each list scrolling on its own from md up", () => {
     renderEmbedded(hostFooter);
     const ready = screen.getByRole("heading", { name: /^Ready/ }).parentElement!;
-    const pending = screen.getByRole("heading", { name: /^Pending/ }).parentElement!;
+    // NEO-716: the heading and its line sit in a row with the picks bar, inside the section.
+    const pending = screen.getByRole("heading", { name: /^Pending/ }).parentElement!.parentElement!.parentElement!;
     // NEO-716: stacked, Ready on top, Pending below.
     expect(ready.parentElement).toBe(pending.parentElement);
     expect(ready.nextElementSibling).toBe(pending);

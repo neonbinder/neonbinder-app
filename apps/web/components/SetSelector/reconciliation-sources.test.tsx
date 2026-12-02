@@ -25,6 +25,7 @@ import {
   defaultTitleOf,
   isMarketplaceSource,
   linksOf,
+  picksMakeSet,
   reconcileSources,
   reconciliationReducer,
   type PlatformItem,
@@ -186,6 +187,86 @@ describe("PROMOTE_PAIR", () => {
         b: { source: "bsc", item: it_("2") },
       }),
     ).toBe(state);
+  });
+});
+
+describe("PROMOTE_GROUP (NEO-716)", () => {
+  const bsc = it_("b1", "Retro Futures");
+  const sl = it_("s1", "Retro Futures SL");
+  const cl = it_("cl", "RETRO FUTURES CL");
+  const all = () =>
+    emptyState({ pending: pendingOf({ bsc: [bsc, it_("b2")], sportlots: [sl], checklist: [cl] }) });
+
+  test("one item from each of three sources: one set, BSC's title, every link, all three leave Pending", () => {
+    const next = reconcileSources(all(), {
+      type: "PROMOTE_GROUP",
+      items: [
+        { source: "checklist", item: cl },
+        { source: "sportlots", item: sl },
+        { source: "bsc", item: bsc },
+      ],
+    });
+    expect(next.ready).toEqual([
+      {
+        key: "set-0",
+        title: "Retro Futures",
+        links: { bsc: [bsc], sportlots: [sl], checklist: [cl] },
+        confidence: 0,
+      },
+    ]);
+    expect(next.pending).toEqual(pendingOf({ bsc: [it_("b2")] }));
+    expect(next.seq).toBe(1);
+  });
+
+  test("two items are exactly PROMOTE_PAIR", () => {
+    const a = { source: "checklist" as const, item: cl };
+    const b = { source: "sportlots" as const, item: sl };
+    expect(reconcileSources(all(), { type: "PROMOTE_GROUP", items: [a, b] })).toEqual(
+      reconcileSources(all(), { type: "PROMOTE_PAIR", a, b }),
+    );
+  });
+
+  test("without a BSC item the next source's title wins", () => {
+    const next = reconcileSources(all(), {
+      type: "PROMOTE_GROUP",
+      items: [
+        { source: "checklist", item: cl },
+        { source: "sportlots", item: sl },
+      ],
+    });
+    expect(next.ready[0].title).toBe("Retro Futures SL");
+  });
+
+  test("two items from one source, or fewer than two, return the very same state", () => {
+    const state = all();
+    expect(
+      reconcileSources(state, {
+        type: "PROMOTE_GROUP",
+        items: [
+          { source: "bsc", item: bsc },
+          { source: "sportlots", item: sl },
+          { source: "bsc", item: it_("b2") },
+        ],
+      }),
+    ).toBe(state);
+    expect(
+      reconcileSources(state, { type: "PROMOTE_GROUP", items: [{ source: "bsc", item: bsc }] }),
+    ).toBe(state);
+  });
+});
+
+describe("picksMakeSet (NEO-716)", () => {
+  const pick = (source: "bsc" | "sportlots" | "checklist") => ({ source, item: it_(source) });
+  test("two or more picks reaching every eligible column", () => {
+    expect(picksMakeSet([pick("bsc"), pick("sportlots")], ["bsc", "sportlots"])).toBe(true);
+    expect(picksMakeSet([pick("bsc"), pick("sportlots")], ["bsc", "sportlots", "checklist"])).toBe(false);
+    expect(
+      picksMakeSet([pick("bsc"), pick("sportlots"), pick("checklist")], ["bsc", "sportlots", "checklist"]),
+    ).toBe(true);
+  });
+  test("never fewer than two picks, however few the columns", () => {
+    expect(picksMakeSet([pick("bsc")], ["bsc"])).toBe(false);
+    expect(picksMakeSet([], [])).toBe(false);
   });
 });
 

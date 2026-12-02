@@ -1,0 +1,318 @@
+/**
+ * NEO-716 — a mapping takes one pick per source column.
+ *
+ * Clicking an item picks it (at most one per column: a click in a column that
+ * already holds a pick swaps it, a click on a pick unpicks it). Once every
+ * column that has something to pick holds a pick, the set is made at once; with
+ * fewer, "Keep" in the bar above the columns makes it and "Clear" drops the
+ * picks. A Ready set clicked while picks exist takes all of them. A drag from
+ * one item onto another picks both. Nothing here moves focus.
+ */
+
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import ReconciliationModal, {
+  type PlatformItem,
+  type ReconcileChecklistSection,
+} from "./ReconciliationModal";
+import { keyboardDrag, stubLayout } from "../../lib/testing/keyboard-drag";
+
+type Props = Parameters<typeof ReconciliationModal>[0];
+type SavedItem = {
+  value: string;
+  platformData: { bsc?: string[]; sportlots?: string[] };
+  checklistSectionKeys?: string[];
+};
+
+const BSC: PlatformItem = { value: "Retro Futures", platformValue: "bsc-1" };
+const BSC_2: PlatformItem = { value: "Neon Nights", platformValue: "bsc-2" };
+const SL: PlatformItem = { value: "Retro Futures Insert", platformValue: "sl-1" };
+const SL_2: PlatformItem = { value: "Neon Nights Insert", platformValue: "sl-2" };
+const SECTION: ReconcileChecklistSection = {
+  sectionKey: "retro futures cl",
+  name: "Retro Futures CL",
+  rowCount: 10,
+  kind: "other",
+};
+
+function renderModal(extra: Partial<Props> = {}, withChecklist = true) {
+  const onConfirm = vi.fn().mockResolvedValue(undefined);
+  render(
+    <ReconciliationModal
+      isOpen
+      onClose={vi.fn()}
+      onConfirm={onConfirm}
+      level="insert"
+      initialData={{
+        autoMatched: [],
+        unmatchedBsc: [BSC, BSC_2],
+        unmatchedSl: [SL, SL_2],
+        slCandidates: [],
+      }}
+      checklist={
+        withChecklist
+          ? { sections: [SECTION], matches: [], scope: "all", rowLinks: [] }
+          : undefined
+      }
+      {...extra}
+    />,
+  );
+  return { onConfirm };
+}
+
+const bscRow = (name = BSC.value) => screen.getByRole("button", { name: `BSC ${name}` });
+const slRow = (name = SL.value) => screen.getByRole("button", { name: `SL ${name}` });
+const clRow = () => screen.getByRole("button", { name: `Checklist ${SECTION.name}` });
+const isPicked = (handle: HTMLElement) =>
+  handle.parentElement!.className.includes("ring-selection");
+const bar = () => screen.queryByRole("group", { name: "Picked items" });
+const keep = () => screen.getByRole("button", { name: "Keep picks as one set" });
+const clear = () => screen.getByRole("button", { name: "Clear picks" });
+const readyCount = (n: number) => screen.getByRole("heading", { name: `Ready (${n})` });
+
+async function save(onConfirm: ReturnType<typeof vi.fn>): Promise<SavedItem[]> {
+  fireEvent.click(screen.getByText(/^Save \d+ sets?$/));
+  await waitFor(() => expect(onConfirm).toHaveBeenCalled());
+  return onConfirm.mock.calls[0][0].items as SavedItem[];
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("picks: one per column", () => {
+  test("a click picks, a click in the same column swaps, a click on the pick unpicks", () => {
+    renderModal();
+    fireEvent.click(bscRow());
+    expect(isPicked(bscRow())).toBe(true);
+
+    fireEvent.click(bscRow(BSC_2.value));
+    expect(isPicked(bscRow())).toBe(false);
+    expect(isPicked(bscRow(BSC_2.value))).toBe(true);
+
+    fireEvent.click(bscRow(BSC_2.value));
+    expect(isPicked(bscRow(BSC_2.value))).toBe(false);
+    expect(readyCount(0)).toBeTruthy();
+  });
+
+  test("a pick in each of two columns waits for the third; no set yet", () => {
+    renderModal();
+    fireEvent.click(bscRow());
+    expect(bar()).toBeNull();
+    fireEvent.click(slRow());
+    expect(readyCount(0)).toBeTruthy();
+    expect(isPicked(bscRow())).toBe(true);
+    expect(isPicked(slRow())).toBe(true);
+  });
+});
+
+describe("picks: the set is made at once when every column holds one", () => {
+  test("three columns: the third pick makes the set, BSC's title, all three links, picks cleared", async () => {
+    const { onConfirm } = renderModal();
+    fireEvent.click(clRow());
+    fireEvent.click(slRow());
+    fireEvent.click(bscRow());
+
+    expect(readyCount(1)).toBeTruthy();
+    expect(bar()).toBeNull();
+    // The other rows are untouched and unpicked.
+    expect(isPicked(bscRow(BSC_2.value))).toBe(false);
+
+    const items = await save(onConfirm);
+    expect(items).toEqual([
+      expect.objectContaining({
+        value: "Retro Futures",
+        platformData: { bsc: ["bsc-1"], sportlots: ["sl-1"] },
+        checklistSectionKeys: ["retro futures cl"],
+      }),
+    ]);
+  });
+
+  test("two columns shown: two clicks make the set, as ever", () => {
+    renderModal({}, false);
+    fireEvent.click(bscRow());
+    fireEvent.click(slRow());
+    expect(readyCount(1)).toBeTruthy();
+    expect(bar()).toBeNull();
+  });
+
+  test("a column with nothing pending does not count: two picks of the other two make the set", () => {
+    renderModal({
+      initialData: { autoMatched: [], unmatchedBsc: [BSC], unmatchedSl: [], slCandidates: [] },
+    });
+    fireEvent.click(bscRow());
+    fireEvent.click(clRow());
+    expect(readyCount(1)).toBeTruthy();
+  });
+
+  test("a paused column does not count", () => {
+    renderModal({ pausedSides: ["sportlots"] });
+    fireEvent.click(bscRow());
+    fireEvent.click(clRow());
+    expect(readyCount(1)).toBeTruthy();
+  });
+});
+
+describe("picks: the bar, Keep and Clear", () => {
+  test("two of three show the bar with each pick's badge and name, then Keep makes the set", async () => {
+    const { onConfirm } = renderModal();
+    fireEvent.click(bscRow());
+    expect(bar()).toBeNull();
+    fireEvent.click(clRow());
+
+    const group = bar()!;
+    expect(group).toBeTruthy();
+    expect(within(group).getByText("BSC")).toBeTruthy();
+    expect(within(group).getByText("Retro Futures")).toBeTruthy();
+    expect(within(group).getByText("Checklist")).toBeTruthy();
+    expect(within(group).getByText("Retro Futures CL")).toBeTruthy();
+    expect(within(group).getByText("Keep")).toBeTruthy();
+    expect(within(group).getByText("Clear")).toBeTruthy();
+
+    fireEvent.click(keep());
+    expect(readyCount(1)).toBeTruthy();
+    expect(bar()).toBeNull();
+    expect(isPicked(bscRow(BSC_2.value))).toBe(false);
+
+    const items = await save(onConfirm);
+    expect(items).toEqual([
+      expect.objectContaining({
+        value: "Retro Futures",
+        platformData: { bsc: ["bsc-1"] },
+        checklistSectionKeys: ["retro futures cl"],
+      }),
+    ]);
+  });
+
+  test("Clear drops every pick and the bar goes", () => {
+    renderModal();
+    fireEvent.click(bscRow());
+    fireEvent.click(slRow());
+    fireEvent.click(clear());
+    expect(bar()).toBeNull();
+    expect(isPicked(bscRow())).toBe(false);
+    expect(isPicked(slRow())).toBe(false);
+    expect(readyCount(0)).toBeTruthy();
+  });
+
+  test("unpicking back to one pick takes the bar away", () => {
+    renderModal();
+    fireEvent.click(bscRow());
+    fireEvent.click(slRow());
+    expect(bar()).toBeTruthy();
+    fireEvent.click(slRow());
+    expect(bar()).toBeNull();
+  });
+
+  test("the bar's box is always in the Pending heading row, shown or not", () => {
+    renderModal();
+    const row = screen.getByRole("heading", { name: /^Pending/ }).parentElement!.parentElement!;
+    const reserved = () => row.lastElementChild as HTMLElement;
+    expect(reserved().className).toContain("min-h-8");
+    fireEvent.click(bscRow());
+    fireEvent.click(slRow());
+    expect(reserved().contains(bar())).toBe(true);
+    expect(reserved().className).toContain("min-h-8");
+  });
+});
+
+describe("picks: a Ready set takes every pick", () => {
+  test("clicking a Ready set while two are picked attaches both, then clears the picks", async () => {
+    const { onConfirm } = renderModal();
+    // A Ready set to attach to: the second SportLots row, on its own.
+    fireEvent.click(screen.getByRole("button", { name: `Make its own set: ${SL_2.value}` }));
+    expect(readyCount(1)).toBeTruthy();
+
+    fireEvent.click(bscRow());
+    fireEvent.click(clRow());
+    fireEvent.click(screen.getByRole("button", { name: /^Add .* to this set, / }));
+
+    expect(bar()).toBeNull();
+    // Both left Pending for the set; the rows still there are unpicked.
+    expect(screen.queryByRole("button", { name: `BSC ${BSC.value}` })).toBeNull();
+    expect(isPicked(bscRow(BSC_2.value))).toBe(false);
+    expect(readyCount(1)).toBeTruthy();
+    const items = await save(onConfirm);
+    expect(items).toEqual([
+      expect.objectContaining({
+        platformData: { bsc: ["bsc-1"], sportlots: ["sl-2"] },
+        checklistSectionKeys: ["retro futures cl"],
+      }),
+    ]);
+  });
+
+  test("one pick still attaches exactly as before", async () => {
+    const { onConfirm } = renderModal();
+    fireEvent.click(screen.getByRole("button", { name: `Make its own set: ${SL_2.value}` }));
+    fireEvent.click(bscRow());
+    fireEvent.click(screen.getByRole("button", { name: /^Add .* to this set, / }));
+    const items = await save(onConfirm);
+    expect(items[0].platformData).toEqual({ bsc: ["bsc-1"], sportlots: ["sl-2"] });
+  });
+});
+
+describe("picks: a drag from one item onto another picks both", () => {
+  async function dragBscOntoSl() {
+    const handle = bscRow();
+    const restore = stubLayout(
+      new Map([
+        [handle.parentElement!, { top: 100, left: 0, width: 300, height: 36 }],
+        [slRow().parentElement!, { top: 100, left: 400, width: 300, height: 36 }],
+      ]),
+    );
+    try {
+      await keyboardDrag(handle, Array(10).fill("ArrowRight"));
+    } finally {
+      restore();
+    }
+  }
+
+  test("with three columns the drop adds both to the picks and waits", async () => {
+    renderModal();
+    await dragBscOntoSl();
+    expect(readyCount(0)).toBeTruthy();
+    expect(isPicked(bscRow())).toBe(true);
+    expect(isPicked(slRow())).toBe(true);
+    expect(bar()).toBeTruthy();
+
+    fireEvent.click(clRow());
+    expect(readyCount(1)).toBeTruthy();
+  });
+
+  test("a drop that completes the columns makes the set at once", async () => {
+    renderModal();
+    fireEvent.click(clRow());
+    await dragBscOntoSl();
+    expect(readyCount(1)).toBeTruthy();
+    expect(bar()).toBeNull();
+  });
+
+  test("with two columns the drop makes the set, as ever", async () => {
+    renderModal({}, false);
+    await dragBscOntoSl();
+    expect(readyCount(1)).toBeTruthy();
+  });
+});
+
+describe("picks: nothing moves focus", () => {
+  test("pick, swap, unpick, auto-make, Keep and Clear never call focus()", async () => {
+    renderModal();
+    const focus = vi.spyOn(HTMLElement.prototype, "focus");
+
+    fireEvent.click(bscRow());
+    fireEvent.click(bscRow(BSC_2.value));
+    fireEvent.click(bscRow(BSC_2.value));
+    fireEvent.click(bscRow());
+    fireEvent.click(slRow());
+    fireEvent.click(clear());
+    fireEvent.click(bscRow());
+    fireEvent.click(clRow());
+    fireEvent.click(keep());
+    fireEvent.click(bscRow(BSC_2.value));
+    fireEvent.click(slRow(SL_2.value));
+    await new Promise((r) => requestAnimationFrame(() => r(null)));
+
+    expect(readyCount(2)).toBeTruthy();
+    expect(focus).not.toHaveBeenCalled();
+  });
+});
