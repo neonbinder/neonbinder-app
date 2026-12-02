@@ -2305,8 +2305,11 @@ function PlayerDetail({
             on the first line they took their full width before the `1fr`
             year fields got any, which crushed the years to ~12px in the
             ~440px detail column once a long team was held. The year columns
-            also keep a floor (6rem), so a long team pill truncates rather than
-            squeezing them. On a phone the team takes the whole first line. */}
+            also keep a floor (6rem), so a long team cannot squeeze them: the
+            team cell gets what is left, where "Change team" drops under the
+            team pill and the pill shows the whole name (it wraps only if it
+            is wider than the cell). On a phone the team takes the whole first
+            line. */}
         <div className="grid max-w-2xl grid-cols-2 items-end gap-x-3 gap-y-3 sm:grid-cols-[minmax(0,auto)_minmax(6rem,1fr)_minmax(6rem,1fr)]">
           <div className="col-span-2 min-w-0 sm:col-span-1">
             <span className={STINT_LABEL_CLASS}>Team</span>

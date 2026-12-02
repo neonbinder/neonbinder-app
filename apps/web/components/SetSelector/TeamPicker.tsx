@@ -718,11 +718,16 @@ export default function TeamPicker({
         </span>
       )}
       {value.map((id) => (
+        // NEO-678 — the team's full name always shows (NEO-598: wrap, never
+        // clip). The chip takes the name's natural width, capped at the
+        // picker's own width; the root's `flex-wrap` moves the trigger to the
+        // next line first, and only a name wider than the whole picker wraps
+        // inside the chip. It used to cut long names at 140px with an ellipsis.
         <span
           key={id}
-          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-chip text-xs"
+          className="inline-flex max-w-full items-center gap-1 px-2 py-0.5 rounded-full bg-chip text-xs"
         >
-          <span id={chipTextId(id)} className="truncate max-w-[140px]" aria-label={`Team: ${labelById.get(id as unknown as string) ?? "Loading…"}`}>
+          <span id={chipTextId(id)} className="min-w-0 wrap-anywhere" aria-label={`Team: ${labelById.get(id as unknown as string) ?? "Loading…"}`}>
             {labelById.get(id as unknown as string) ?? "Loading…"}
           </span>
           {guestSportById.has(id as unknown as string) && (
