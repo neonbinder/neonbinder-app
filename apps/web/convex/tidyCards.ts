@@ -141,6 +141,25 @@ export const contextPlayerValidator = v.object({
   /** The player has more stints than `stints` holds. */
   stintsMore: v.boolean(),
   /**
+   * NEO-678 — the player's MANAGING stints, for the career row's chips only
+   * (labelled "Manager", as admin Career history labels them). No rule reads
+   * them: every rule reads `stints`, the playing career. Absent when there are
+   * none. They share `CONTEXT_MAX_STINTS_PER_PLAYER` with `stints` (playing
+   * first), so the read stays as bounded as before.
+   */
+  managerStints: v.optional(
+    v.array(
+      v.object({
+        teamId: v.id("teams"),
+        teamName: v.string(),
+        fromYear: v.optional(v.number()),
+        toYear: v.optional(v.number()),
+      }),
+    ),
+  ),
+  /** The player has more managing stints than `managerStints` holds. */
+  managerStintsMore: v.optional(v.boolean()),
+  /**
    * NEO-680: the saved alias this card's printed name matched, when the link
    * was made through an alias rather than the player's own name. Derived live
    * from the card and the player; nothing is stored.
@@ -186,7 +205,7 @@ export const cardContextValidator = v.object({
  *
  *  - the card, and its names (read off the card: no other document);
  *  - at most `CONTEXT_MAX_PLAYERS` linked players and, for each, at most
- *    `CONTEXT_MAX_STINTS_PER_PLAYER` stints (team names cached per call);
+ *    `CONTEXT_MAX_STINTS_PER_PLAYER` stints, playing and managing together (team names cached per call);
  *  - the card's teams plus the walk's `candidateTeamIds`, at most
  *    `CONTEXT_MAX_TEAMS`.
  *
@@ -270,6 +289,20 @@ export const cardContext = query({
           ...(s.toYear !== undefined ? { toYear: s.toYear } : {}),
         });
       }
+      // NEO-678 — managing stints, display only (the career row's chips).
+      const managing = (player.teamYears ?? []).filter((s) => s.role === "manager");
+      const managerStints = [];
+      const managerRoom = Math.max(0, CONTEXT_MAX_STINTS_PER_PLAYER - career.length);
+      for (const s of managing.slice(0, managerRoom)) {
+        const name = await teamName(s.teamId);
+        if (name === null) continue;
+        managerStints.push({
+          teamId: s.teamId,
+          teamName: name,
+          ...(s.fromYear !== undefined ? { fromYear: s.fromYear } : {}),
+          ...(s.toYear !== undefined ? { toYear: s.toYear } : {}),
+        });
+      }
       players.push({
         playerId,
         name: player.name,
@@ -280,6 +313,8 @@ export const cardContext = query({
         sportId: player.sportId,
         stints,
         stintsMore: career.length > CONTEXT_MAX_STINTS_PER_PLAYER,
+        ...(managerStints.length > 0 ? { managerStints } : {}),
+        ...(managing.length > managerRoom ? { managerStintsMore: true } : {}),
       });
     }
 

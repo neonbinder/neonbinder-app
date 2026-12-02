@@ -2,6 +2,7 @@ import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { defaultGapStint } from "../../../../convex/lib/careerGapStint";
+import { sortTeamYears } from "../../../../lib/players/team-tenure";
 import NeonButton from "../../../modules/NeonButton";
 import { useAnswered } from "../answered";
 import type { TidyCardContext, TidyRow } from "../tile-types";
@@ -53,6 +54,16 @@ export default function CareerGapRow({
   if (!player) return null;
 
   const noCareer = player.stints.length === 0 && !player.stintsMore;
+  // NEO-678 — the chips list the playing career and, labelled "Manager", the
+  // managing stints (display only; every rule here reads `player.stints`), in
+  // career order as admin Career history lists them.
+  const chips = sortTeamYears<{
+    teamId: string;
+    teamName: string;
+    fromYear?: number;
+    toYear?: number;
+    role?: "manager";
+  }>([...player.stints, ...(player.managerStints ?? []).map((s) => ({ ...s, role: "manager" as const }))]);
   const suffix = multi ? ` for ${player.name}` : "";
   const disabled = write.busy ? true : undefined;
   // The Team tile offers swap pills for this gap on the same inputs (`careerSwapOptions`).
@@ -78,17 +89,18 @@ export default function CareerGapRow({
         <span className="font-medium">{player.name}:</span>{" "}
         <span>{noCareer ? NO_CAREER_TEXT : noStintText(team?.name, setYear)}</span>
       </p>
-      {player.stints.length > 0 && (
+      {chips.length > 0 && (
         <ul aria-label={`Career on file for ${player.name}`} className="flex flex-wrap gap-1.5">
-          {player.stints.map((s, i) => (
+          {chips.map((s, i) => (
             <li
-              key={`${s.teamId}:${s.fromYear ?? ""}:${i}`}
+              key={`${s.role ?? "playing"}:${s.teamId}:${s.fromYear ?? ""}:${i}`}
               className="rounded-full border border-control bg-raised px-2 py-0.5 text-xs text-ink-2 wrap-anywhere"
             >
               {careerLineText(s.teamName, s.fromYear, s.toYear)}
+              {s.role === "manager" ? " · Manager" : ""}
             </li>
           ))}
-          {player.stintsMore && <li className="text-xs text-ink-3">and more</li>}
+          {(player.stintsMore || player.managerStintsMore) && <li className="text-xs text-ink-3">and more</li>}
         </ul>
       )}
       {setYear !== undefined && (

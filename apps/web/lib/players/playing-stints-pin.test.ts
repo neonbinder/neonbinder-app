@@ -215,6 +215,14 @@ const CLASSIFIED: ReadonlyArray<Classified> = [
     kind: "filtered-inside",
     why: "row livery; rankCareerTeams filters",
   },
+  // ── Tidy Up's card context ──────────────────────────────────────────────
+  {
+    file: "convex/tidyCards.ts",
+    line: 'const managing = (player.teamYears ?? []).filter((s) => s.role === "manager");',
+    count: 1,
+    kind: "display",
+    why: "managerStints: the career row's chips, labelled Manager; rules read `stints` (playingStints)",
+  },
   // ── Wikidata enrichment ─────────────────────────────────────────────────
   {
     file: "convex/adapters/wikidata.ts",

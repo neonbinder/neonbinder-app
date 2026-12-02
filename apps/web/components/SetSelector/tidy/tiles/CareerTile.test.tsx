@@ -4,7 +4,7 @@
  * are written to the PLAYER ("Add to career", "+ Add stint"). There is no
  * "Keep as is", no new-player career review, and nothing records a look.
  */
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -207,6 +207,26 @@ describe("CareerTile", () => {
       expect(screen.getByText("El Paso Chihuahuas · 2022–2023")).toBeTruthy();
     });
 
+    it("lists a managing stint among the chips, in career order, labelled Manager (NEO-678)", () => {
+      renderTile(
+        [gapItem],
+        context({
+          players: [
+            player({
+              stints: [{ teamId: "t-old", teamName: "El Paso Chihuahuas", fromYear: 2022, toYear: 2023 }],
+              managerStints: [{ teamId: "team-pad", teamName: "San Diego Padres", fromYear: 2018, toYear: 2019 }],
+            }),
+          ],
+        }),
+      );
+      const chips = within(screen.getByRole("list", { name: "Career on file for Jackson Merrill" }))
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+      expect(chips).toEqual(["San Diego Padres · 2018–2019 · Manager", "El Paso Chihuahuas · 2022–2023"]);
+      // Still a playing gap: the managing stint is no Padres playing stint.
+      expect(screen.getByText("No San Diego Padres in the career by 2024.")).toBeTruthy();
+    });
+
     it("a player with no stints at all has 'No career on file yet.'", () => {
       renderTile([gapItem], context({ players: [player({ stints: [] })] }));
       expect(screen.getByText("No career on file yet.")).toBeTruthy();
@@ -382,6 +402,21 @@ describe("CareerTile", () => {
         );
         expect(screen.queryByText(/Prefilled/)).toBeNull();
         expect(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" })).toBeTruthy();
+      });
+
+      it("a MANAGING stint for that team in the year leaves the form open: only a playing stint counts (NEO-678)", () => {
+        renderTile(
+          [gapItem],
+          context({
+            players: [
+              player({
+                managerStints: [{ teamId: "team-pad", teamName: "San Diego Padres", fromYear: 2024, toYear: 2024 }],
+              }),
+            ],
+          }),
+          madeHere(),
+        );
+        expect(screen.getByText("Prefilled San Diego Padres 2024-2024")).toBeTruthy();
       });
 
       it("a stint for that team that starts after the year does not count", () => {

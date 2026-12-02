@@ -196,6 +196,37 @@ describe("a manager stint changes no playing rule", () => {
     expect(both).toEqual(alone);
   });
 
+  test("the card context carries the manager stint apart, for the career row's chips only", async () => {
+    const t = fresh();
+    const cardId = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const player = await addPlayer(ctx, w.sport, "Ted Skipper", career(w, true));
+      const id = await printCard(ctx, w, { number: "1" });
+      await ctx.db.patch(id, { playerIds: [player] });
+      return id;
+    });
+    const context = await t.withIdentity(ADMIN).query(api.tidyCards.cardContext, { cardId });
+    const [player] = context!.players;
+    expect(player.stints.map((s) => s.teamName)).toEqual(["San Diego Padres"]);
+    expect(player.managerStints?.map((s) => [s.teamName, s.fromYear, s.toYear])).toEqual([
+      ["New York Mets", 2024, 2024],
+    ]);
+    expect(player.managerStintsMore).toBeUndefined();
+  });
+
+  test("the card context has no managerStints for a playing-only career", async () => {
+    const t = fresh();
+    const cardId = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      const player = await addPlayer(ctx, w.sport, "Ted Skipper", career(w, false));
+      const id = await printCard(ctx, w, { number: "1" });
+      await ctx.db.patch(id, { playerIds: [player] });
+      return id;
+    });
+    const context = await t.withIdentity(ADMIN).query(api.tidyCards.cardContext, { cardId });
+    expect(context!.players[0]).not.toHaveProperty("managerStints");
+  });
+
   test("a same-name player's span and card-year narrowing (a manager year makes no one 'active')", async () => {
     const { alone, both } = await bothWays(async (t, withManager) => {
       return t.run(async (ctx) => {
