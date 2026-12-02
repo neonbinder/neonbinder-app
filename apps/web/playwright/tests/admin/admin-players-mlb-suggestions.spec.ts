@@ -24,6 +24,10 @@
 //     he is a candidate afterwards, his career line marks it ("· Manager");
 //   - (NEO-678) a draft pick ("MLB lists {name} (born {date}) as a {season}
 //     draft pick. Who is this?"): Link adds no stint at all;
+//   - (NEO-679) a roster season between two of his stints on that club (one
+//     ending the season before, one starting the season after): Link on "this
+//     player" joins them into one stint, the earlier's first year to the
+//     later's last ("{club} · S-3–S+1"), as the nightly would have built it;
 //   - (NEO-678) a manager stint beside a playing stint on the same club and
 //     season ("Playing and managing"; "{player} has a playing stint with the
 //     {club} ({years}), and MLB lists them as the {season} manager."): "Remove
@@ -172,6 +176,11 @@ test(
     const club = `${clubLocation} Clb${T}`;
     const drafted = `Dee Drf${T}`;
     const draftedMlb = `Dexter Drf${T}`;
+    // NEO-679: a roster season on the club that falls between two of his stints on it. A past
+    // season, so every year sits inside the stint editor's range.
+    const bridged = `Bri Brg${T}`;
+    const bridgedMlb = `Brian Brg${T}`;
+    const gapSeason = season - 1;
     // NEO-678: a manager stint beside a playing stint on the club this season. Ola holds an
     // earlier club stint and another club's stint too, and has the overlapping one removed; Kip
     // keeps both.
@@ -214,6 +223,22 @@ test(
     await addCareerStint(page, { search: `Clb${T}`, full: club, from: String(season - 1), to: String(season - 1) });
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText(`Saved ${drafted}.`)).toBeVisible();
+    // NEO-679: his club stints either side of the gap season, so the link joins them.
+    await addPlayerByHand(page, bridged, sport);
+    await addCareerStint(page, {
+      search: `Clb${T}`,
+      full: club,
+      from: String(gapSeason - 3),
+      to: String(gapSeason - 1),
+    });
+    await addCareerStint(page, {
+      search: `Clb${T}`,
+      full: club,
+      from: String(gapSeason + 1),
+      to: String(gapSeason + 1),
+    });
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText(`Saved ${bridged}.`)).toBeVisible();
     // The playing-and-managing players: their playing stints, saved (the seed adds the manager stint).
     await addPlayerByHand(page, overlapped, sport);
     await addCareerStint(page, { search: `Clb${T}`, full: club, from: String(season - 6), to: String(season - 4) });
@@ -303,6 +328,15 @@ test(
       mlbamId: syntheticMlbamId(`${T}Drf`),
       mlbBirthDate: "2004-08-15",
       source: "draft",
+    });
+    // NEO-679: MLB's roster for the gap season has him on the club.
+    await seedMlbSuggestion(page, {
+      kind: "playerIdentity",
+      targetName: bridged,
+      season: gapSeason,
+      mlbName: bridgedMlb,
+      mlbamId: syntheticMlbamId(`${T}Brg`),
+      rosterTeamName: club,
     });
     // NEO-678: what the nightly leaves when it writes a manager stint beside a playing one.
     await seedMlbSuggestion(page, { kind: "managerPlayingOverlap", targetName: overlapped, season, rosterTeamName: club });
@@ -671,6 +705,43 @@ test(
     await expect(career.getByRole("listitem")).toHaveCount(1);
     await expect(career.getByRole("listitem").filter({ hasText: `· ${season}–` })).toHaveCount(0);
     await expect(reviewRow(page, drafted)).toHaveCount(0);
+
+    // ── NEO-679: a roster season between two stints on the club; Link joins them into one ──
+    await reviewRow(page, bridged).click();
+    await expect(page.getByRole("heading", { name: bridged, exact: true })).toBeVisible();
+    const endsBefore = career.getByRole("link", {
+      name: `${club} · ${gapSeason - 3}–${gapSeason - 1}`,
+      exact: true,
+    });
+    const startsAfter = career.getByRole("link", {
+      name: `${club} · ${gapSeason + 1}–${gapSeason + 1}`,
+      exact: true,
+    });
+    const joinedStint = career.getByRole("link", {
+      name: `${club} · ${gapSeason - 3}–${gapSeason + 1}`,
+      exact: true,
+    });
+    // Before: the two stints, the season between them in neither.
+    await expect(career.getByRole("listitem")).toHaveCount(2);
+    await expect(endsBefore).toBeVisible();
+    await expect(startsAfter).toBeVisible();
+    await expect(joinedStint).toHaveCount(0);
+    const gapQuestion = page.getByRole("group", { name: `MLB suggestion: which player for ${bridgedMlb}` });
+    const bridgedChoices = gapQuestion.getByRole("radiogroup", { name: `Who is ${bridgedMlb}` });
+    const bridgedHimself = bridgedChoices.getByRole("radio", { name: `${bridged} (this player)`, exact: true });
+    await expect(bridgedHimself).not.toBeChecked();
+    await bridgedChoices.getByText(`${bridged} (this player)`, { exact: true }).click();
+    await expect(bridgedHimself).toBeChecked();
+    await gapQuestion.getByRole("button", { name: `Link ${bridgedMlb}` }).click();
+    await expect(page.getByText(`Linked ${bridgedMlb}.`, { exact: true })).toBeFocused();
+    await expect(page.getByRole("heading", { name: bridged, exact: true })).toBeVisible();
+    await expect(gapQuestion).toHaveCount(0);
+    // One stint from the earlier's first year to the later's last; the two it joined are gone.
+    await expect(joinedStint).toBeVisible();
+    await expect(career.getByRole("listitem")).toHaveCount(1);
+    await expect(endsBefore).toHaveCount(0);
+    await expect(startsAfter).toHaveCount(0);
+    await expect(reviewRow(page, bridged)).toHaveCount(0);
 
     // ── NEO-678: playing and managing the club in one season; "Remove playing stint" ──
     const overlapQuestion = page.getByRole("group", {
