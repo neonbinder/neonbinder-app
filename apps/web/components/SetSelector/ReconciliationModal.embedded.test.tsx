@@ -58,6 +58,12 @@ function renderEmbedded(renderFooter?: RenderDialogFooter) {
   return { onClose, onConfirm };
 }
 
+// NEO-716: from md up Ready starts folded; open it before reaching for what is inside.
+const openReady = () => {
+  const toggle = screen.getByRole("button", { name: /^Ready \(/ });
+  if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
+};
+
 const promotePair = () => {
   fireEvent.click(screen.getByText(BSC_S1.value));
   fireEvent.click(screen.getByText(SL_COMBINED.value));
@@ -204,25 +210,26 @@ describe("ReconciliationModal — heading and layout", () => {
       promotePair();
       const heading = screen.getByRole("heading", { name: /^Ready/ });
       const toggle = within(heading).getByRole("button", { name: "Ready (1)" });
-      expect(toggle.getAttribute("aria-expanded")).toBe("true");
-      const body = document.getElementById(toggle.getAttribute("aria-controls")!)!;
-      expect(body.hasAttribute("hidden")).toBe(false);
-      expect(within(body).getByRole("textbox", { name: "Filter NeonBinder sets" })).toBeTruthy();
-      expect(within(body).getByRole("region", { name: "Ready cards" })).toBeTruthy();
-
-      toggle.focus();
-      fireEvent.click(toggle);
+      // NEO-716: Ready starts folded; only the header line shows, with its count.
       expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      const body = document.getElementById(toggle.getAttribute("aria-controls")!)!;
       expect(body.hasAttribute("hidden")).toBe(true);
       expect(screen.queryByRole("textbox", { name: "Filter NeonBinder sets" })).toBeNull();
       expect(screen.queryByRole("region", { name: "Ready cards" })).toBeNull();
-      // Only the header line stays, with its count; focus stays on the toggle.
-      expect(screen.getByRole("heading", { name: "Ready (1)" })).toBeTruthy();
-      expect(document.activeElement).toBe(toggle);
 
+      toggle.focus();
       fireEvent.click(toggle);
       expect(toggle.getAttribute("aria-expanded")).toBe("true");
       expect(body.hasAttribute("hidden")).toBe(false);
+      expect(within(body).getByRole("textbox", { name: "Filter NeonBinder sets" })).toBeTruthy();
+      expect(within(body).getByRole("region", { name: "Ready cards" })).toBeTruthy();
+      // Focus stays on the toggle.
+      expect(document.activeElement).toBe(toggle);
+
+      fireEvent.click(toggle);
+      expect(toggle.getAttribute("aria-expanded")).toBe("false");
+      expect(body.hasAttribute("hidden")).toBe(true);
+      expect(screen.getByRole("heading", { name: "Ready (1)" })).toBeTruthy();
       expect(document.activeElement).toBe(toggle);
     } finally {
       vi.unstubAllGlobals();
@@ -283,7 +290,8 @@ describe("ReconciliationModal — heading and layout", () => {
           />
         </Theme>,
       );
-      // Ready scrolls as one pane; Pending does not, its source columns each scroll their own list.
+      // Ready scrolls as one pane (it starts folded: open it); Pending does not, its source columns each scroll their own list.
+      openReady();
       for (const name of ["Ready cards", "BSC items", "SportLots items"]) {
         expect(screen.getByRole("region", { name }).getAttribute("tabindex")).toBe("0");
       }
@@ -346,6 +354,7 @@ describe("ReconciliationModal — heading and layout", () => {
   test("a chip's remove button is 24px on a pointer and 44px on a phone, and keeps its name", () => {
     renderEmbedded(hostFooter);
     promotePair();
+    openReady();
     const remove = screen.getAllByRole("button", { name: /^Remove / }).find((b) => b.textContent === "✕")!;
     expect(remove.className).toContain("min-h-6");
     expect(remove.className).toContain("min-w-6");
@@ -399,7 +408,8 @@ describe("ReconciliationModal — selecting never moves focus (NEO-716)", () => 
     expect(focusSpy).not.toHaveBeenCalled();
     expect(document.activeElement).toBe(document.body);
 
-    // Choose the other BSC row, then add it to the Ready set.
+    // Choose the other BSC row, then add it to the Ready set (Ready starts folded: open it first).
+    openReady();
     fireEvent.click(screen.getByText(BSC_S2.value));
     const add = screen
       .getAllByRole("button")

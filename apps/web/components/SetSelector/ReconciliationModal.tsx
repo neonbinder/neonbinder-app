@@ -2547,8 +2547,9 @@ function ReconciliationDialog({
   // nor a tab stop.
   const mdUp = useMediaQuery("(min-width: 48rem)");
   const scrollingPanes = presentation === "embedded" && mdUp;
-  // NEO-716: from md up (embedded) the Ready header folds its body away. Local state only.
-  const [readyOpen, setReadyOpen] = useState(true);
+  // NEO-716: from md up (embedded) the Ready header folds its body away. It starts folded (Jason: "ready
+  // should be collapsed by default as I expect that it is rare to want to see whats in it"). Local state only.
+  const [readyOpen, setReadyOpen] = useState(false);
   const readyBodyId = useId();
   const readyCollapsible = scrollingPanes;
   const readyCollapsed = readyCollapsible && !readyOpen;

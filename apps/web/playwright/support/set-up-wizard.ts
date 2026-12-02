@@ -44,6 +44,21 @@ async function pressNext(page: Page, name = "Next"): Promise<void> {
   await next.click();
 }
 
+/**
+ * Open the embedded Reconcile step's Ready section (NEO-716). From md up it starts folded, behind a
+ * button named "Ready (N)" whose `aria-expanded` is false; its filter, set-name boxes and attach
+ * buttons sit inside. Below md there is no toggle and the section is always open, so this is a
+ * no-op there. Safe to call twice.
+ */
+export async function expandReady(scope: Page | Locator): Promise<void> {
+  const heading = scope.getByRole("heading", { name: /^Ready \(/ });
+  await expect(heading, "the Ready section").toBeVisible();
+  const toggle = heading.getByRole("button", { name: /^Ready \(/ });
+  if ((await toggle.count()) === 0) return;
+  if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+}
+
 /** The Build step's ledger. */
 export function buildResults(page: Page): Locator {
   return page.getByRole("list", { name: "Build results" });
@@ -139,6 +154,8 @@ export async function buildTwoTidyRowsInSetUp(
     exact: true,
   });
   await ownSet.click();
+  // NEO-716: Ready starts folded from md up; the new set's title box is inside it.
+  await expandReady(page);
   await expect(page.getByRole("textbox", { name: `NeonBinder set name for ${insert.name}`, exact: true })).toBeVisible();
   await pressNext(page, "Save 1 set");
 
