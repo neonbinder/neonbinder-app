@@ -1684,3 +1684,151 @@ describe("managers and the draft: adversarial shapes", () => {
     expect((await t.run((ctx) => ctx.db.get(veteran)))?.externalIds).toBeUndefined();
   });
 });
+
+// ---------------------------------------------------------------------------
+// NEO-678: a manager stint written beside a playing stint is asked about
+// ---------------------------------------------------------------------------
+
+describe("a manager stint beside a playing stint", () => {
+  const overlaps = async (t: T) =>
+    (await suggestions(t)).filter((r) => r.kind === "managerPlayingOverlap");
+  const sportOf = async (t: T) =>
+    (await t.run((ctx) => ctx.db.query("selectorOptions").first()))!._id;
+
+  test("a NEW manager stint on a team he has a playing stint with that season is raised, and counted", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    const manager = await seedPlayer(t, await sportOf(t), MANAGER.name, {
+      mlbamId: MANAGER.id,
+      birthYear: 1971,
+      teamYears: [{ teamId: lanterns._id, fromYear: S, toYear: S }],
+    });
+    installMlb({ coaches: coachFixture });
+    await night(t);
+    expect(await failedScheduled(t)).toBe(0);
+    // The manager stint is written beside the playing one; neither is touched.
+    expect((await t.run((ctx) => ctx.db.get(manager)))?.teamYears).toEqual([
+      { teamId: lanterns._id, fromYear: S, toYear: S },
+      { teamId: lanterns._id, fromYear: S, toYear: S, role: "manager" },
+    ]);
+    const rows = await overlaps(t);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      kind: "managerPlayingOverlap",
+      targetId: manager,
+      season: S,
+      teamId: lanterns._id,
+      playingStints: [{ fromYear: S }],
+    });
+    // Counted as a raised question, like every other: the passes' raised
+    // counts add up to the rows the night left.
+    const passes = Object.values(await state(t));
+    expect(passes.reduce((n, p) => n + (p.lastRun?.counts.raised ?? 0), 0)).toBe(
+      (await suggestions(t)).length,
+    );
+
+    // The next night finds the manager stint present: nothing is raised again,
+    // so a "Keep both" answer is not re-asked.
+    await t.run(async (ctx) => {
+      for (const r of await ctx.db.query("mlbSyncSuggestions").collect()) await ctx.db.delete(r._id);
+    });
+    await night(t);
+    expect(await overlaps(t)).toEqual([]);
+  });
+
+  test("an EXTENDED manager stint beside an open playing stint is raised", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    const manager = await seedPlayer(t, await sportOf(t), MANAGER.name, {
+      mlbamId: MANAGER.id,
+      birthYear: 1971,
+      teamYears: [
+        { teamId: lanterns._id, fromYear: S - 1 },
+        { teamId: lanterns._id, fromYear: S - 2, toYear: S - 1, role: "manager" },
+      ],
+    });
+    installMlb({ coaches: coachFixture });
+    await night(t);
+    expect((await t.run((ctx) => ctx.db.get(manager)))?.teamYears).toEqual(
+      expect.arrayContaining([
+        { teamId: lanterns._id, fromYear: S - 1 },
+        { teamId: lanterns._id, fromYear: S - 2, toYear: S, role: "manager" },
+      ]),
+    );
+    const rows = await overlaps(t);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ targetId: manager, teamId: lanterns._id, playingStints: [{ fromYear: S - 1 }] });
+  });
+
+  test("an undated playing stint on that team overlaps", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    const manager = await seedPlayer(t, await sportOf(t), MANAGER.name, {
+      mlbamId: MANAGER.id,
+      birthYear: 1971,
+      teamYears: [{ teamId: lanterns._id }],
+    });
+    installMlb({ coaches: coachFixture });
+    await night(t);
+    const rows = await overlaps(t);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ targetId: manager, playingStints: [{}] });
+  });
+
+  test("nothing is raised for a playing stint in another year, on another team, or with only a manager stint", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns, sparks } = await worldThenManagers(t);
+    const sportId = await sportOf(t);
+    // Another year: played for the Lanterns, ended before this season.
+    await seedPlayer(t, sportId, MANAGER.name, {
+      mlbamId: MANAGER.id,
+      birthYear: 1971,
+      teamYears: [{ teamId: lanterns._id, fromYear: 1995, toYear: S - 1 }],
+    });
+    // Another team: playing this season for the Sparks, managing the Lanterns.
+    await seedPlayer(t, sportId, INTERIM.name, {
+      mlbamId: INTERIM.id,
+      teamYears: [{ teamId: sparks._id, fromYear: S, toYear: S }],
+    });
+    // Only a manager stint (last season's, which extends).
+    await seedPlayer(t, sportId, "Sparks Manager", {
+      mlbamId: sparksManager,
+      teamYears: [{ teamId: sparks._id, fromYear: S - 1, toYear: S - 1, role: "manager" }],
+    });
+    installMlb({ coaches: coachFixture });
+    await night(t);
+    expect(await failedScheduled(t)).toBe(0);
+    expect(await overlaps(t)).toEqual([]);
+  });
+
+  test("a manager stint already present is no write, so nothing is raised", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    await seedPlayer(t, await sportOf(t), MANAGER.name, {
+      mlbamId: MANAGER.id,
+      birthYear: 1971,
+      teamYears: [
+        { teamId: lanterns._id, fromYear: S, toYear: S },
+        { teamId: lanterns._id, fromYear: S, toYear: S, role: "manager" },
+      ],
+    });
+    installMlb({ coaches: coachFixture });
+    await night(t);
+    expect(await overlaps(t)).toEqual([]);
+  });
+
+  test("a dry run counts the question and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { lanterns } = await worldThenManagers(t);
+    await seedPlayer(t, await sportOf(t), MANAGER.name, {
+      mlbamId: MANAGER.id,
+      birthYear: 1971,
+      teamYears: [{ teamId: lanterns._id, fromYear: S, toYear: S }],
+    });
+    installMlb({ coaches: coachFixture });
+    await night(t, { dryRun: true });
+    expect(await suggestions(t)).toEqual([]);
+    // The roster pass's one raise is this question (the plan counts it as the apply will).
+    expect((await state(t)).rosters.lastRun?.counts.raised).toBe(1);
+  });
+});

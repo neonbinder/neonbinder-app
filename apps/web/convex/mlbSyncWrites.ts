@@ -59,6 +59,7 @@ import { minorLeagueClassesValidator } from "./lib/leagueClass";
 import {
   mlbSyncLastRunValidator,
   mlbSyncPassValidator,
+  overlappingPlayingStints,
   truncateSyncError,
   type MlbSyncPass,
 } from "./lib/mlbSyncSuggestion";
@@ -162,6 +163,34 @@ async function raise(
   if (outcome === "inserted") bump(counts, "suggestionsRaised");
   else if (outcome === "invalid") bump(counts, "held");
   return outcome;
+}
+
+/**
+ * NEO-678 — the night has just written (in a plan: would write) a manager
+ * stint for `season` on `teamId`. A PLAYING stint the player holds on that team
+ * overlapping the season is raised for an admin (Jason, 2026-12-01: "overlapping
+ * is probably indicitive of trying to get around not having managers prior to
+ * now"). Called only on that write (a new stint or an extend), never when the
+ * manager stint is already present, so "Keep both" is not re-asked each night.
+ * `player` is read before or after the manager write: playing stints are the
+ * same either way.
+ */
+async function raiseManagerOverlap(
+  ctx: MutationCtx,
+  counts: Counter,
+  player: Doc<"players">,
+  teamId: Id<"teams">,
+  season: number,
+): Promise<void> {
+  const playing = overlappingPlayingStints(player.teamYears ?? [], teamId, season);
+  if (playing.length === 0) return;
+  await raise(ctx, counts, {
+    kind: "managerPlayingOverlap",
+    targetId: player._id,
+    season,
+    teamId,
+    playingStints: playing.map((s) => (s.fromYear !== undefined ? { fromYear: s.fromYear } : {})),
+  });
 }
 
 async function clear(
@@ -1012,6 +1041,21 @@ async function identifyAndLoad(
           bump(counts, "birthDatesFilled");
       }
       bump(counts, "stintsAdded", written.summary.stintsAdded);
+      // NEO-678: a manager stint written onto a player NB already held, beside
+      // a playing stint on that team in that season, is asked about. A player
+      // this night creates has no playing stint to overlap.
+      if (kind === "manager") {
+        for (const r of written.results) {
+          if ((r.status !== "adopted" && r.status !== "would-adopt") || r.playerId === null)
+            continue;
+          for (const st of r.stints) {
+            if ((st.outcome !== "added" && st.outcome !== "would-add") || st.teamId === undefined)
+              continue;
+            const player = await ctx.db.get(r.playerId);
+            if (player) await raiseManagerOverlap(ctx, counts, player, st.teamId, season);
+          }
+        }
+      }
       if (written.processed < sendPlans.length) {
         consumed = sendPlans[written.processed].index;
       }
@@ -1100,6 +1144,9 @@ export const applyRoster = internalMutation({
           continue;
         career[p.extend.index] = { ...at, toYear: p.extend.toYear };
         bump(counts, "stintsExtended");
+        // NEO-678: an extended manager stint is a manager write too.
+        if (role === "manager" && teamId !== null)
+          await raiseManagerOverlap(ctx, counts, fresh, teamId, season);
         if (write) {
           await ctx.db.patch(fresh._id, {
             teamYears: sortTeamYears(career),

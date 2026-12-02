@@ -27,6 +27,7 @@ import { requireAdmin } from "./auth";
 import {
   capIdentityCandidates,
   isStorableSuggestion,
+  overlappingPlayingStints,
   PLAYER_SUGGESTION_KINDS,
   suggestionStillHolds,
   TEAM_SUGGESTION_KINDS,
@@ -110,6 +111,7 @@ const kindValidator = v.union(
   v.literal("playerName"),
   v.literal("playerBirthDate"),
   v.literal("playerIdentity"),
+  v.literal("managerPlayingOverlap"),
 );
 
 const reasonValidator = v.union(
@@ -180,6 +182,14 @@ const suggestionViewValidator = v.object({
    * pick (no team). Absent = a roster entry.
    */
   source: v.optional(v.union(v.literal("manager"), v.literal("draft"))),
+  /**
+   * NEO-678, `managerPlayingOverlap`: the team the player manages in `season`,
+   * and his PLAYING stints on it that overlap that season, read live.
+   */
+  overlapTeam: v.optional(teamLabelValidator),
+  playingStints: v.optional(
+    v.array(v.object({ fromYear: v.optional(v.number()), toYear: v.optional(v.number()) })),
+  ),
   /** NEO-697 (`forTarget` only, `playerIdentity`): the target's own career, at most 20 stints. */
   targetStints: v.optional(v.array(stintViewValidator)),
   /** NEO-697: how many more stints the target has past `targetStints`. */
@@ -488,6 +498,20 @@ async function project(
         ...(own?.moreStints !== undefined ? { targetMoreStints: own.moreStints } : {}),
       };
     }
+    case "managerPlayingOverlap": {
+      const player = target as Doc<"players">;
+      const team = await teamLabel(ctx, row.teamId, cache);
+      const playing = overlappingPlayingStints(player.teamYears ?? [], row.teamId, row.season);
+      return {
+        ...base,
+        ...(await playerFilterFields(player)),
+        ...(team ? { overlapTeam: team } : {}),
+        playingStints: sortTeamYears(playing).map((s) => ({
+          ...(s.fromYear !== undefined ? { fromYear: s.fromYear } : {}),
+          ...(s.toYear !== undefined ? { toYear: s.toYear } : {}),
+        })),
+      };
+    }
   }
 }
 
@@ -566,15 +590,23 @@ export async function upsertSuggestion(
   const full = { ...draft, updatedAt: Date.now() } as MlbSyncSuggestion;
   if (!isStorableSuggestion(full)) return "invalid";
 
+  const sameTarget = async () =>
+    await ctx.db
+      .query("mlbSyncSuggestions")
+      .withIndex("by_target_and_kind", (q) =>
+        q.eq("targetId", draft.targetId).eq("kind", draft.kind),
+      )
+      .take(IDENTITY_ROWS_PER_TARGET);
+  // NEO-678: an overlap question is one row per player AND team; another
+  // team's row on the same player is a different question and is left alone.
   const same: SuggestionRow[] =
     draft.kind === "playerIdentity"
       ? await identityRowsOf(ctx, draft.mlbamId)
-      : await ctx.db
-          .query("mlbSyncSuggestions")
-          .withIndex("by_target_and_kind", (q) =>
-            q.eq("targetId", draft.targetId).eq("kind", draft.kind),
+      : draft.kind === "managerPlayingOverlap"
+        ? (await sameTarget()).filter(
+            (r) => r.kind === "managerPlayingOverlap" && r.teamId === draft.teamId,
           )
-          .take(IDENTITY_ROWS_PER_TARGET);
+        : await sameTarget();
   // Prefer the row already on this target; any other is residue or an older
   // question about the same person: keep one, drop the rest.
   const at = Math.max(
@@ -816,6 +848,8 @@ const dismissResultValidator = v.object({
  *  - `playerName`: the name becomes MLB's, the old name an alias.
  *  - `playerBirthDate` (with an MLB date): the date and its year.
  *  - `playerIdentity`: `choice` names the player the MLB person is, or `"new"`.
+ *  - `managerPlayingOverlap`: the playing stints on that team overlapping the
+ *    season are removed ("Remove playing stint").
  */
 export const approve = mutation({
   args: {
@@ -871,6 +905,11 @@ export const approve = mutation({
         );
         return { status: "approved" as const, playerId };
       }
+      case "managerPlayingOverlap": {
+        await removeOverlappingPlayingStints(ctx, row, target as Doc<"players">);
+        await ctx.db.delete(row._id);
+        return { status: "approved" as const };
+      }
     }
   },
 });
@@ -878,7 +917,7 @@ export const approve = mutation({
 /**
  * Settle a suggestion as "no": a renamed or moved team and a renamed player
  * keep MLB's name as an alias, so it is never asked again; the other kinds are
- * deleted. A row that no longer holds is a no-op (`stale`).
+ * deleted (`managerPlayingOverlap`: "Keep both", nothing on the player changes). A row that no longer holds is a no-op (`stale`).
  */
 export const dismiss = mutation({
   args: { suggestionId: v.id("mlbSyncSuggestions") },
@@ -921,10 +960,36 @@ export const dismiss = mutation({
       case "playerIdentity":
         await deleteIdentityRows(ctx, row);
         break;
+      // NEO-678 "Keep both": nothing on the player changes.
+      case "managerPlayingOverlap":
+        await ctx.db.delete(row._id);
+        break;
     }
     return { status: "dismissed" as const };
   },
 });
+
+// -- managerPlayingOverlap --------------------------------------------------
+
+/**
+ * NEO-678 "Remove playing stint": drop the player's PLAYING stints on the row's
+ * team that overlap its season, read from the live career (approve has just
+ * re-checked that the overlap holds). Manager stints, other teams and playing
+ * stints that do not overlap are kept as they are.
+ */
+async function removeOverlappingPlayingStints(
+  ctx: MutationCtx,
+  row: Extract<SuggestionRow, { kind: "managerPlayingOverlap" }>,
+  player: Doc<"players">,
+): Promise<void> {
+  const career = player.teamYears ?? [];
+  const drop = new Set(overlappingPlayingStints(career, row.teamId, row.season));
+  const kept = career.filter((s) => !drop.has(s));
+  await ctx.db.patch(player._id, {
+    teamYears: kept.length > 0 ? kept : undefined,
+    lastUpdated: Date.now(),
+  });
+}
 
 // -- teamName ---------------------------------------------------------------
 

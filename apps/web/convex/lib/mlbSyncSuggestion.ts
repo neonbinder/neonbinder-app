@@ -96,12 +96,30 @@ const playerIdentity = v.object({
   source: v.optional(v.union(v.literal("manager"), v.literal("draft"))),
 });
 
+/**
+ * NEO-678 — the nightly wrote a manager stint for `season` on `teamId`, and the
+ * player already holds a PLAYING stint on that team that overlaps the season
+ * (undated, or `fromYear <= season` and no `toYear` or `toYear >= season`).
+ * Likely a playing stint entered by hand to stand in for a manager stint
+ * (Jason, 2026-12-01). One row per player and team. `playingStints` names the
+ * overlapping stints by `fromYear` (absent = undated) as they were at raise
+ * time; the screen and approve read the live career.
+ */
+const managerPlayingOverlap = v.object({
+  kind: v.literal("managerPlayingOverlap"),
+  targetId: v.id("players"),
+  ...common,
+  teamId: v.id("teams"),
+  playingStints: v.array(v.object({ fromYear: v.optional(v.number()) })),
+});
+
 export const mlbSyncSuggestionValidator = v.union(
   teamName,
   teamParentClub,
   playerName,
   playerBirthDate,
   playerIdentity,
+  managerPlayingOverlap,
 );
 
 export type MlbSyncSuggestion = Infer<typeof mlbSyncSuggestionValidator>;
@@ -112,6 +130,7 @@ export const PLAYER_SUGGESTION_KINDS = [
   "playerName",
   "playerBirthDate",
   "playerIdentity",
+  "managerPlayingOverlap",
 ] as const;
 
 /** The three passes the nightly run is made of (`mlbSyncState.pass`). */
@@ -204,7 +223,49 @@ export function isStorableSuggestion(row: MlbSyncSuggestion): boolean {
         (row.mlbBirthDate === undefined || isBirthDate(row.mlbBirthDate)) &&
         row.otherPlayerIds.length <= MAX_IDENTITY_CANDIDATES
       );
+    case "managerPlayingOverlap":
+      return row.playingStints.length > 0;
   }
+}
+
+/** A stint as `players.teamYears` stores it, for the overlap rule. */
+export type CareerStintForSuggestion = {
+  teamId: Id<"teams">;
+  fromYear?: number;
+  toYear?: number;
+  role?: "manager";
+};
+
+/** Does the stint cover `season`? Undated covers every season. */
+function coversSeason(stint: CareerStintForSuggestion, season: number): boolean {
+  if (stint.fromYear === undefined) return true;
+  return stint.fromYear <= season && (stint.toYear === undefined || stint.toYear >= season);
+}
+
+/**
+ * NEO-678 — the player's PLAYING stints (no role) on `teamId` that overlap
+ * `season`: undated, or `fromYear <= season` and no `toYear` or
+ * `toYear >= season`. Manager stints and other teams never count.
+ */
+export function overlappingPlayingStints<S extends CareerStintForSuggestion>(
+  career: ReadonlyArray<S>,
+  teamId: Id<"teams">,
+  season: number,
+): S[] {
+  return career.filter(
+    (s) => s.teamId === teamId && s.role === undefined && coversSeason(s, season),
+  );
+}
+
+/** NEO-678 — does the player hold a manager stint on `teamId` covering `season`? */
+export function managesTeamInSeason(
+  career: ReadonlyArray<CareerStintForSuggestion>,
+  teamId: Id<"teams">,
+  season: number,
+): boolean {
+  return career.some(
+    (s) => s.teamId === teamId && s.role === "manager" && coversSeason(s, season),
+  );
 }
 
 /** What `suggestionStillHolds` reads of a live team row. */
@@ -225,6 +286,8 @@ export type LivePlayerForSuggestion = {
   birthDate?: string;
   birthYear?: number;
   externalIds?: { mlbamId?: number };
+  /** `managerPlayingOverlap` only: the live career. */
+  teamYears?: ReadonlyArray<CareerStintForSuggestion>;
 };
 
 /** Facts a row's liveness needs beyond its target row. */
@@ -325,6 +388,14 @@ export function suggestionStillHolds(
             extras.holderInSport === false
           );
       }
+    }
+    // NEO-678: holds while both sides of the overlap are still on the career.
+    case "managerPlayingOverlap": {
+      const career = (liveTarget as LivePlayerForSuggestion).teamYears ?? [];
+      return (
+        managesTeamInSeason(career, row.teamId, row.season) &&
+        overlappingPlayingStints(career, row.teamId, row.season).length > 0
+      );
     }
   }
 }

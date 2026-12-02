@@ -275,6 +275,21 @@ const CLASSIFIED: ReadonlyArray<Classified> = [
     kind: "filtered-inside",
     why: "stintsWithKeys's parameter; it filters",
   },
+  // ── NEO-678: the manager-beside-playing-stint question ───────────────────
+  {
+    file: "convex/lib/mlbSyncSuggestion.ts",
+    line: "const career = (liveTarget as LivePlayerForSuggestion).teamYears ?? [];",
+    count: 1,
+    kind: "integrity",
+    why: "managerPlayingOverlap liveness reads both kinds: a manager stint beside a playing one",
+  },
+  {
+    file: "convex/testing.ts",
+    line: "const career = player.teamYears ?? [];",
+    count: 1,
+    kind: "integrity",
+    why: "the E2E seed for managerPlayingOverlap: reads both kinds, appends the manager stint",
+  },
 ];
 
 /**

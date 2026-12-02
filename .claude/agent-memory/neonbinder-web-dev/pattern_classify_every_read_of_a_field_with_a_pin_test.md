@@ -19,3 +19,7 @@ path (mlbSync*), not by line. A generic `<T extends { role?: "manager" }>` rejec
 with NO `role` property (weak-type check): add `role?: "manager"` to the type. Twin-world tests
 (player with the stint alone vs plus the manager stint, each in a fresh convexTest) must be
 mutation-checked: make the helper `filter(() => true)` and watch them go red.
+
+The path exemption is `convex/mlbSync*.ts` and `convex/lib/mlbSync/` only: `convex/lib/mlbSyncSuggestion.ts`
+and `convex/testing.ts` are scanned, so a `.teamYears` read there needs a CLASSIFIED line (integrity).
+Never dodge the scan by destructuring `teamYears`; that is the blind spot the test documents.
