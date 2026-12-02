@@ -60,7 +60,9 @@ import {
  *  - `checklistConflict` — only when the card and the row disagree, the
  *    checklist side resolved as the card would carry it;
  *  - NEO-591: `isProspect` — the row says Prospect (its X, if any, is a
- *    team like any other and rides in `teams`).
+ *    team like any other and rides in `teams`);
+ *  - NEO-715: `isRookie` — the row prints the card as a rookie (it folds into
+ *    the card's RC chip), `isManager` — a manager row (the MGR chip).
  * An empty object means the row changes nothing on that card (a row naming
  * no team, a refused team text, players and teams that agree).
  */
@@ -70,6 +72,8 @@ const pairAnswerValidator = v.object({
   teamLookup: v.optional(v.literal("checklist")),
   checklistConflict: v.optional(checklistConflictValidator),
   isProspect: v.optional(v.literal(true)),
+  isRookie: v.optional(v.literal(true)),
+  isManager: v.optional(v.literal(true)),
 });
 
 /** A card's names as the operator sees them, checked to a card's caps. */
@@ -200,6 +204,8 @@ export const applyPublishedChecklistPairs = action({
           : {}),
         ...(applied.conflict ? { checklistConflict: applied.conflict } : {}),
         ...(applied.isProspect ? { isProspect: true as const } : {}),
+        ...(applied.isRookie ? { isRookie: true as const } : {}),
+        ...(applied.isManager ? { isManager: true as const } : {}),
       };
     });
     // Counts and timing only — never a name.

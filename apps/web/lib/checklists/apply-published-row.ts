@@ -68,6 +68,15 @@
  *    differently from any other team text: the same compare, the same
  *    resolution, and the same answer when NB has no team by that name (the
  *    Names gate asks, the New Team step creates or links it).
+ *
+ * ## Rookie and manager (NEO-715)
+ *
+ *  - A row that prints the card as a rookie (`rookie`) marks the card
+ *    `isRookie`, and a manager row (`manager`) marks it `isManager`. Claims
+ *    about the card, like Prospect: they ride with every outcome, change no
+ *    pairing and no team, and a card created from the row is born with the RC
+ *    or MGR chip. `isRookie` is the flag a marketplace's RC already sets, so
+ *    the card gets one RC chip whichever side said it.
  */
 import { MAX_CARD_TEAMS } from "../../convex/features/cardAttention";
 import {
@@ -103,6 +112,14 @@ export type AppliedChecklistRow = {
    * players or teams: it does not enter the comparison above.
    */
   unnumberedPrintRun?: number;
+  /**
+   * NEO-715 — the row prints the card as a rookie ("RC" / "ROOKIE"): the card
+   * is born with the RC chip, through the same `isRookie` a marketplace's RC
+   * sets, so the two make one chip.
+   */
+  isRookie?: true;
+  /** NEO-715 — the row is a manager card: the card is born with the MGR chip. */
+  isManager?: true;
 };
 
 function sameNames(a: readonly string[], b: readonly string[]): boolean {
@@ -233,7 +250,10 @@ function placesAgree(
  */
 export function applyChecklistRow(
   card: Pick<ChecklistCardInput, "players" | "teams" | "team">,
-  row: Pick<ChecklistRowInput, "players" | "teams" | "noTeam" | "prospect"> & {
+  row: Pick<
+    ChecklistRowInput,
+    "players" | "teams" | "noTeam" | "prospect" | "rookie" | "manager"
+  > & {
     unnumberedPrintRun?: number;
   },
   resolveText: (text: string) => readonly string[] | null,
@@ -328,5 +348,7 @@ export function applyChecklistRow(
     ...(row.unnumberedPrintRun !== undefined
       ? { unnumberedPrintRun: row.unnumberedPrintRun }
       : {}),
+    ...(row.rookie === true ? { isRookie: true as const } : {}),
+    ...(row.manager === true ? { isManager: true as const } : {}),
   };
 }

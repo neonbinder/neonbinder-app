@@ -81,12 +81,13 @@ export interface PreviewCardForTitles {
   /**
    * The typed flags a card NOT YET SAVED may arrive with. The server folds each
    * into the chip the card is born with (`bornCardAttributes`: RC, RELIC,
-   * PROSPECT, VAR), so the title shown here is the one written at insert
+   * PROSPECT, MGR, VAR), so the title shown here is the one written at insert
    * (NEO-693).
    */
   isRookie?: boolean;
   isRelic?: boolean;
   isProspect?: boolean;
+  isManager?: boolean;
   isVariation?: boolean;
   printRun?: number;
   /** NEO-714 — a print run that is not serial numbered (never `/N`). */
@@ -448,6 +449,7 @@ function assessAll(
       isRookie: card.isRookie,
       isRelic: card.isRelic,
       isProspect: card.isProspect,
+      isManager: card.isManager,
       isVariation: card.isVariation,
       autographType: card.autographType,
       attributes: card.attributes,

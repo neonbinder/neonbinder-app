@@ -102,8 +102,8 @@
     "args": ["5 Jackson Holliday RC - Baltimore Orioles\n6 Marcus Arcos (RC) - Chicago Cubs"],
     "result": {
       "rows": [
-        {"number":"5","players":["Jackson Holliday"],"teams":["Baltimore Orioles"]},
-        {"number":"6","players":["Marcus Arcos"],"teams":["Chicago Cubs"]}
+        {"number":"5","players":["Jackson Holliday"],"teams":["Baltimore Orioles"],"rookie":true},
+        {"number":"6","players":["Marcus Arcos"],"teams":["Chicago Cubs"],"rookie":true}
       ],
       "skipped": [],
       "format": "lines"
@@ -1829,7 +1829,11 @@
     "test": "parsePublishedChecklist — collector review B2: team separators > a marker-only comma part does not count either",
     "fn": "parsePublishedChecklist",
     "args": ["1 Shohei Ohtani, Los Angeles Dodgers, RC"],
-    "result": {"rows":[{"number":"1","players":["Shohei Ohtani"],"teams":["Los Angeles Dodgers"]}],"skipped":[],"format":"lines"}
+    "result": {
+      "rows": [{"number":"1","players":["Shohei Ohtani"],"teams":["Los Angeles Dodgers"],"rookie":true}],
+      "skipped": [],
+      "format": "lines"
+    }
   },
   {
     "test": "parsePublishedChecklist — collector review B2: team separators > exactly two comma parts stay player, team",
@@ -1937,7 +1941,7 @@
         {"number":"3","players":["Aaron Judge"],"teams":["New York Yankees"],"variationName":"Variation"},
         {"number":"4","players":["Ken Griffey Jr."],"teams":["Seattle Mariners"]},
         {"number":"5","players":["Paul Skenes"],"teams":["Pittsburgh Pirates"]},
-        {"number":"6","players":["Jackson Holliday"],"teams":["Baltimore Orioles"]},
+        {"number":"6","players":["Jackson Holliday"],"teams":["Baltimore Orioles"],"rookie":true},
         {"number":"7","players":["Spencer Strider"],"teams":["Atlanta Braves"]},
         {"number":"8","players":["Austin Riley"],"teams":["Atlanta Braves"]}
       ],
@@ -1965,7 +1969,7 @@
     "result": {
       "rows": [
         {"number":"1","players":["Mike Trout"],"teams":["Los Angeles Angels"]},
-        {"number":"2","players":["Jackson Holliday"],"teams":[]},
+        {"number":"2","players":["Jackson Holliday"],"teams":[],"rookie":true},
         {"number":"3","players":["Paul Skenes"],"teams":["Pittsburgh Pirates"]}
       ],
       "skipped": [],
@@ -1976,7 +1980,7 @@
     "test": "parsePublishedChecklist — collector review S1: hobby markers > a trailing ', <marker>' is a note, never the team",
     "fn": "parsePublishedChecklist",
     "args": ["2 Jackson Holliday, RC"],
-    "result": {"rows":[{"number":"2","players":["Jackson Holliday"],"teams":[]}],"skipped":[],"format":"lines"}
+    "result": {"rows":[{"number":"2","players":["Jackson Holliday"],"teams":[],"rookie":true}],"skipped":[],"format":"lines"}
   },
   {
     "test": "parsePublishedChecklist — collector review S1: hobby markers > drops markers in CSV cells too",
@@ -1998,7 +2002,7 @@
         {"number":"4","players":["Ken Griffey Jr."],"teams":["Seattle Mariners"]},
         {"number":"5","players":["Jackson Holliday"],"teams":["Baltimore Orioles"]},
         {"number":"6","players":["Paul Skenes"],"teams":["Pittsburgh Pirates"]},
-        {"number":"7","players":["Bobby Witt Jr."],"teams":["Kansas City Royals"]}
+        {"number":"7","players":["Bobby Witt Jr."],"teams":["Kansas City Royals"],"rookie":true}
       ],
       "skipped": [],
       "format": "lines"

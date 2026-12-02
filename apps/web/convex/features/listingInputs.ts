@@ -169,12 +169,13 @@ export type ListingCardFacts = {
   /**
    * NEO-693 — typed flags a NEW card may arrive with, folded into chips
    * (`bornCardAttributes`: `isRookie` -> RC, `isRelic` -> RELIC, `isProspect`
-   * -> PROSPECT, `isVariation` -> VAR). Never read off a stored row's
-   * columns.
+   * -> PROSPECT, `isManager` -> MGR, `isVariation` -> VAR). Never read off a
+   * stored row's columns.
    */
   isRookie?: boolean;
   isRelic?: boolean;
   isProspect?: boolean;
+  isManager?: boolean;
   isVariation?: boolean;
   /** Observed only: folded into `features.autographed`. */
   autographType?: string;
@@ -307,6 +308,7 @@ export function listingInputsForCard(
       isRookie: card.isRookie,
       isRelic: card.isRelic,
       isProspect: card.isProspect,
+      isManager: card.isManager,
       isVariation: card.isVariation,
     }),
     features: mergedFeatures,
@@ -603,6 +605,7 @@ export function assessNewCardListing(
       isRookie: card.isRookie,
       isRelic: card.isRelic,
       isProspect: card.isProspect,
+      isManager: card.isManager,
       isVariation: card.isVariation,
       inheritedFeatures: card.baseFeatures ?? set.inheritedFeatures,
       copy: card.baseFeatures !== undefined,

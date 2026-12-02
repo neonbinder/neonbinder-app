@@ -62,3 +62,5 @@ Entity-review, Tidy Up and walk flows, team/player resolution, card titles and d
 - [Next-card pick waits on a card being resolved](pattern_next_card_pick_waits_on_a_card_being_resolved.md) — pickHold gate (resolving/linking/check) + busy wait with timeout; Apply-to-all passes cardIds; row fingerprint release (NEO-694)
 - [Title cut loop: decimal rows and conditional cuts](reference_title_cut_loop_conditional_rows.md) — rows 1.5/11.5/17.5, applies/onlyIfFits, restore returns false, Tidy Up line follows the first Tidy Up row
 - [Left-out list: display vs decision](reference_left_out_list_display_vs_decision.md) — leftOutOfTitle feeds display AND decisions; new quiet entries need a codes:false opt-out
+- [Checklist claim to chip: ~25 copy sites](reference_checklist_claim_to_chip_route_has_about_25_copy_sites.md) — grep prospect AND isProspect; reuse isRookie; mergePair/Unlink recompute it; only round trips prove copies
+- [One rule, two questions: derive per role](reference_one_rule_two_questions_derive_per_role.md) — call deriveCareerPairs twice with a swapped skip set; no client reads careerContext; Tidy remounts per card

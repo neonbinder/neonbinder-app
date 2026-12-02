@@ -16,6 +16,7 @@ import { Input } from "../primitives/Input";
 import { Textarea } from "../primitives/Textarea";
 import { Checkbox } from "../primitives/Checkbox";
 import PublisherChecklistLinks from "./PublisherChecklistLinks";
+import { hasJapaneseScript } from "../../lib/checklists/bilingual-layout";
 import { checklistClaimParts, checklistClaimText, CLAIM_JOINER } from "../../lib/checklists/prospect-team-text";
 import { unnumberedPrintRunText } from "../../convex/features/generateListing";
 import { inertBackground } from "@/lib/dom/inert-background";
@@ -826,7 +827,12 @@ export default function PublishedChecklistDialog({
                               {line.page !== undefined ? `, page ${line.page}` : ""}
                               {line.sheet !== undefined ? `, sheet ${line.sheet}` : ""}
                             </span>{" "}
-                            <span className="break-words text-ink-2">“{line.text.trim()}”</span>{" "}
+                            <span
+                              className="break-words text-ink-2"
+                              lang={hasJapaneseScript(line.text) ? "ja" : undefined}
+                            >
+                              “{line.text.trim()}”
+                            </span>{" "}
                             <span className="text-neon-pink-text">{line.reason}</span>
                           </li>
                         ))}

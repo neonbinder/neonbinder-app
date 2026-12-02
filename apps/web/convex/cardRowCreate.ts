@@ -129,6 +129,8 @@ export type NewCardRow = {
    * (NEO-693; it used to be `features.isProspect`).
    */
   isProspect?: boolean;
+  /** NEO-715 — the checklist said this row is a manager card: born as the MGR chip. */
+  isManager?: boolean;
   /**
    * NEO-693 (section 13) — a checklist VARIATION row (NEO-591 `variationName`,
    * which may be empty): born with the VAR chip. The name, when there is one,
@@ -379,6 +381,7 @@ export function buildCardRowForInsert(
     isRookie: card.isRookie,
     isRelic: card.isRelic,
     isProspect: card.isProspect,
+    isManager: card.isManager,
     isVariation: card.isVariation,
     inheritedFeatures: set.inheritedFeatures,
     copy: card.baseFeatures !== undefined,

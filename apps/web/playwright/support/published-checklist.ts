@@ -752,19 +752,22 @@ export function setChecklistPanel(page: Page): Locator {
 const PUBLISHER_CHECKLIST_LINKS = [
   { name: "Topps Checklists (opens in new tab)", href: "https://www.topps.com/pages/checklists" },
   { name: "Panini Checklists (opens in new tab)", href: "https://www.paniniamerica.net/checklist.html" },
+  // NEO-715: Topps Japan's checklist page, after the two.
+  { name: "Topps Japan Checklists (opens in new tab)", href: "https://jp.topps.com/pages/check-list-japan" },
 ] as const;
 
 /**
- * NEO-597: the two links out to the publishers' checklist pages, Topps then Panini, each by its
- * exact name, its address, and opening in a new tab with no opener. Shown in the Official
- * checklist panel and the leaf's "Official checklist" dialog; pass whichever holds them.
+ * NEO-597, NEO-715: the three links out to the publishers' checklist pages, Topps, Panini, then
+ * Topps Japan, each by its exact name, its address, and opening in a new tab with no opener.
+ * Shown in the Official checklist panel and the leaf's "Official checklist" dialog; pass whichever
+ * holds them.
  *
  * The links are only read, never pressed or followed: a spec must not visit an outside site.
  *
  * Contract: ENTRY `scope` on screen. EXIT nothing changed. Each assertion takes the standard 7 s.
  */
 export async function expectPublisherChecklistLinks(scope: Locator): Promise<void> {
-  // Exactly these two, in this reading order: the set of links named "<publisher> Checklists (opens
+  // Exactly these three, in this reading order: the set of links named "<publisher> Checklists (opens
   // in new tab)" is read whole, then each by its exact name.
   const links = scope.getByRole("link", { name: / Checklists \(opens in new tab\)$/ });
   await expect(links).toHaveCount(PUBLISHER_CHECKLIST_LINKS.length);

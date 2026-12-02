@@ -91,6 +91,14 @@ describe("PublishedChecklistDialog", () => {
     expect(screen.getByText("“Base Set”")).toBeTruthy();
   });
 
+  it("marks a skipped line holding Japanese as lang=ja, and leaves an English one unmarked", async () => {
+    open();
+    await paste(["60 Rhett Lowder - Cincinnati Reds", "日本語の見出し", "Base Set"].join("\n"));
+    await waitFor(() => expect(screen.getByRole("heading", { name: /Skipped lines/ })).toBeTruthy());
+    expect(screen.getByText("“日本語の見出し”").getAttribute("lang")).toBe("ja");
+    expect(screen.getByText("“Base Set”").hasAttribute("lang")).toBe(false);
+  });
+
   it("shows an NNO line as a row numbered NNO, not as a skipped line (PR 451 D-B)", async () => {
     const text = "NNO Chris Potter - Roanoke Express\n7 Jon Larson - Roanoke Express";
     const { onUse } = open();

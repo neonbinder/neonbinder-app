@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
+import { hasAttribute } from "../../../../convex/lib/cardAttributes";
 import { stintCountsForYear } from "../../../../convex/lib/careerCoverage";
 import { useAnswered } from "../answered";
 import { useBeforeSave } from "../before-save";
@@ -27,6 +28,10 @@ type Stint = { teamId: Id<"teams">; fromYear: number; toYear?: number; role?: "m
  * (`stintCountsForYear`, the career-gap rule). It needs one team on the card,
  * not one player: every player made on the card gets it, a career gap or not.
  * Nothing is stored.
+ *
+ * NEO-715: a card carrying the MGR chip is a manager card. Its prefill is a
+ * manager stint (the Manager box opens ticked), and any stint on the team for
+ * the year, playing or managing, already covers it.
  */
 export function stintPrefillFor(
   row: TidyRow,
@@ -39,8 +44,16 @@ export function stintPrefillFor(
   const cardTeams = context.teams.filter((t) => t.onCard);
   const cardTeam = cardTeams.length === 1 ? cardTeams[0] : undefined;
   if (!madeOnCard || !player || !cardTeam || setYear === undefined) return undefined;
-  if (player.stints.some((s) => s.teamId === cardTeam.teamId && stintCountsForYear(s, setYear))) return undefined;
-  return { teamId: cardTeam.teamId, name: cardTeam.name, fromYear: setYear, toYear: setYear };
+  const manager = hasAttribute(row.attributes, "MGR");
+  const career = manager ? [...player.stints, ...(player.managerStints ?? [])] : player.stints;
+  if (career.some((s) => s.teamId === cardTeam.teamId && stintCountsForYear(s, setYear))) return undefined;
+  return {
+    teamId: cardTeam.teamId,
+    name: cardTeam.name,
+    fromYear: setYear,
+    toYear: setYear,
+    ...(manager ? { role: "manager" as const } : {}),
+  };
 }
 
 /**

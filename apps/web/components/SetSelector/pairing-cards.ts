@@ -49,6 +49,8 @@ export type ReadyCandidate = {
   isRelic?: boolean;
   /** NEO-591 — the checklist's Prospect claim; see `PairingCard.isProspect`. */
   isProspect?: boolean;
+  /** NEO-715 — the checklist's manager claim; see `PairingCard.isManager`. */
+  isManager?: boolean;
   /** NEO-591 — the row's team cell as printed; see `PairingCard.teamCell`. */
   teamCell?: string;
   printRun?: number;
@@ -149,6 +151,8 @@ export function candidateToPairingCard(
     // NEO-591: the checklist's Prospect claim, spread only when present so
     // every other card is byte-identical to what it was.
     ...(c.isProspect ? { isProspect: true } : {}),
+    // NEO-715: and the manager claim, on the same terms.
+    ...(c.isManager ? { isManager: true } : {}),
     ...(c.teamCell ? { teamCell: c.teamCell } : {}),
     // NEO-478: the checklist's disagreement, on the same terms. It is NOT a
     // cross-marketplace question, so the dialog carries it through untouched

@@ -6,7 +6,7 @@
  * address.
  *
  * One entry per publisher, in the order the links show: adding one is adding a
- * row here. Both links always show; nothing keys on `name`, which is only the
+ * row here. Every link always shows; nothing keys on `name`, which is only the
  * link's label.
  */
 export type PublisherChecklistPage = {
@@ -19,4 +19,5 @@ export type PublisherChecklistPage = {
 export const PUBLISHER_CHECKLIST_PAGES: readonly PublisherChecklistPage[] = [
   { name: "Topps", url: "https://www.topps.com/pages/checklists" },
   { name: "Panini", url: "https://www.paniniamerica.net/checklist.html" },
+  { name: "Topps Japan", url: "https://jp.topps.com/pages/check-list-japan" },
 ];

@@ -45,12 +45,15 @@ const pairArgs = v.object({
   playerId: v.id("players"),
   teamId: v.optional(v.id("teams")),
   teamName: v.optional(v.string()),
+  // NEO-715: "manager" for a card the checklist marks MANAGER; any stint covers.
+  role: v.optional(v.literal("manager")),
 });
 
 const resultValidator = v.object({
   playerId: v.id("players"),
   teamId: v.optional(v.id("teams")),
   teamName: v.optional(v.string()),
+  role: v.optional(v.literal("manager")),
   covered: v.boolean(),
 });
 
@@ -76,7 +79,12 @@ async function coverageInSport(
   ctx: QueryCtx,
   sportId: Id<"selectorOptions">,
   setYear: number | null,
-  pairs: ReadonlyArray<{ playerId: Id<"players">; teamId?: Id<"teams">; teamName?: string }>,
+  pairs: ReadonlyArray<{
+    playerId: Id<"players">;
+    teamId?: Id<"teams">;
+    teamName?: string;
+    role?: "manager";
+  }>,
 ) {
   const playerOk = new Map<string, boolean>();
   const teamOk = new Map<string, boolean>();
@@ -111,6 +119,7 @@ async function coverageInSport(
           playerId: pair.playerId,
           ...(pair.teamId ? { teamId: pair.teamId } : {}),
           ...(pair.teamName !== undefined ? { teamName: pair.teamName } : {}),
+          ...(pair.role === "manager" ? { role: pair.role } : {}),
           covered: true,
         },
   );
@@ -222,6 +231,8 @@ export const careerGaps = query({
         selectorOptionId: v.id("selectorOptions"),
         playerId: v.id("players"),
         teamId: v.id("teams"),
+        // NEO-715: "manager" for a card carrying the MGR chip; any stint then covers.
+        role: v.optional(v.literal("manager")),
       }),
     ),
   },
@@ -230,6 +241,7 @@ export const careerGaps = query({
       selectorOptionId: v.id("selectorOptions"),
       playerId: v.id("players"),
       teamId: v.id("teams"),
+      role: v.optional(v.literal("manager")),
     }),
   ),
   handler: async (ctx, args) => {
@@ -261,7 +273,11 @@ export const careerGaps = query({
       const answered = await computeCoverage(ctx, {
         sportId,
         setYear,
-        pairs: pairs.map(({ playerId, teamId }) => ({ playerId, teamId })),
+        pairs: pairs.map(({ playerId, teamId, role }) => ({
+          playerId,
+          teamId,
+          ...(role === "manager" ? { role } : {}),
+        })),
         memo,
       });
       answered.forEach((a, i) => {
@@ -290,6 +306,8 @@ export const relinkCandidates = query({
     teamId: v.optional(v.id("teams")),
     teamName: v.optional(v.string()),
     excludePlayerId: v.optional(v.id("players")),
+    // NEO-715: "manager" for a MANAGER checklist card; any stint then covers.
+    role: v.optional(v.literal("manager")),
   },
   returns: v.object({
     setYear: v.union(v.number(), v.null()),
@@ -339,7 +357,7 @@ export const relinkCandidates = query({
     );
     const covers = new Map<string, boolean>();
     for (const player of namesakes) {
-      const stints = await stintsWithKeys(ctx, player.teamYears, memo);
+      const stints = await stintsWithKeys(ctx, player.teamYears, memo, args.role);
       covers.set(
         player._id as string,
         setYear !== null && careerCoversCardTeam(stints, cardKeys, setYear),

@@ -93,6 +93,41 @@ describe("planChecklistBatches", () => {
     expect(batch.sections[0].rows[1].cardName).toBe("Team Card");
   });
 
+  test("a rookie and a manager row (NEO-715) go out with their flags, counted in the call's bytes", () => {
+    const plain = row(1);
+    const rookie: ChecklistSectionRow = { ...row(2), rookie: true };
+    const manager: ChecklistSectionRow = { ...row(3), manager: true };
+    const [batch] = planChecklistBatches([section("A", [plain, rookie, manager])]);
+    const bytes = (extra: { rookie?: true; manager?: true }, r: ChecklistSectionRow) =>
+      storedRowBytes({
+        number: r.number,
+        players: r.players,
+        teams: r.teams,
+        noNumber: true,
+        noTeam: true,
+        ...extra,
+      });
+    const rookieBytes = bytes({ rookie: true }, rookie);
+    const managerBytes = bytes({ manager: true }, manager);
+    expect(rookieBytes).toBeGreaterThan(sizeOf(rookie));
+    expect(managerBytes).toBeGreaterThan(sizeOf(manager));
+    expect(batch.byteSize).toBe(sizeOf(plain) + rookieBytes + managerBytes);
+    const [p, r, m] = batch.sections[0].rows;
+    expect(r.rookie).toBe(true);
+    expect(m.manager).toBe(true);
+    expect(p).not.toHaveProperty("rookie");
+    expect(p).not.toHaveProperty("manager");
+  });
+
+  test("rookie and manager bytes split two sections that plain rows would share a call", () => {
+    const plain = rowsOf(4);
+    const bound = plain.reduce((n, r) => n + sizeOf(r), 0);
+    const twoOf = (rows: ChecklistSectionRow[]) => [section("A", rows.slice(0, 2)), section("B", rows.slice(2))];
+    expect(planChecklistBatches(twoOf(plain), { bytes: bound })).toHaveLength(1);
+    const flagged = plain.map((r) => ({ ...r, rookie: true as const, manager: true as const }));
+    expect(planChecklistBatches(twoOf(flagged), { bytes: bound })).toHaveLength(2);
+  });
+
   test("small sections share one call, ordinals start at 0", () => {
     const a = section("A", rowsOf(2));
     const b = section("B", rowsOf(3), "AUTOGRAPH");

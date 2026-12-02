@@ -125,6 +125,18 @@ import {
   type HeaderCell,
 } from "./pdf-column-groups";
 import { lineSize, runCells, runsFromCells, joinRuns, type PdfTextRun } from "./pdf-text-runs";
+import {
+  bilingualHeadingText,
+  collapseNumber,
+  englishAnchors,
+  englishCells,
+  englishRuns,
+  isBilingualLayout,
+  isLanguageLabelLine,
+  isManagerTag,
+  mirroredSplit,
+  splitGluedName,
+} from "./bilingual-layout";
 
 export type PublishedChecklistRow = {
   number: string;
@@ -203,6 +215,21 @@ export type PublishedChecklistRow = {
    * 1,000,000. Never a team cell's text, and never a /N.
    */
   unnumberedPrintRun?: number;
+  /**
+   * NEO-715: the checklist tags this card MANAGER (the bilingual layout's tag
+   * column), so the card is a manager card. A claim about the card, never a
+   * team or a name. Set only by that layout, only ever `true`.
+   */
+  manager?: true;
+  /**
+   * NEO-715: the checklist prints this card as a rookie: a capitals "RC" or
+   * "ROOKIE" token anywhere in the text the name and team cleaners drop
+   * (`rookieClaimOf`), in any layout. "ROOKIE and RC should always be treated
+   * the same." A claim about the card, never text: the printed word is read
+   * and removed by nothing, so names, teams and numbers read as they did.
+   * Only ever `true`.
+   */
+  rookie?: true;
 };
 
 export type SkippedLine = {
@@ -515,6 +542,21 @@ function variationNameFromNote(note: string): string {
     name = name.replace(/[\s,;:\-–—]+$/g, "");
   }
   return name;
+}
+
+/** "RC" or "ROOKIE" as a whole token: capitals only, as `MARKER_TOKENS` reads RC; brackets bound it too. */
+const ROOKIE_TOKEN = /(^|[\s,/;()[\]{}])(?:RC|ROOKIE)(?=$|[\s,/;()[\]{}])/;
+
+/**
+ * Whether a cell, line or line part prints the card as a rookie (NEO-715):
+ * "Holliday RC", "(RC)", "[RC, SP]", "- RC", ", RC", "RC 1st" and the same
+ * with ROOKIE. Looks at exactly what `variationNameOf` looks at (the text the
+ * cleaners drop) and removes nothing. A card number ("PPR-RC"), a name that
+ * merely holds the letters ("Marcus Arcos", "Sutrookie"), title case
+ * ("Rookie Premiere") and a lone lowercase "Rookie" are no claim.
+ */
+export function rookieClaimOf(text: string): boolean {
+  return ROOKIE_TOKEN.test(text);
 }
 
 /**
@@ -1054,6 +1096,7 @@ function parseLine(
   const protectedRest = protectProspectClaims(match[2]);
   // Read from the raw line, ahead of everything below that drops a note.
   const variationName = variationNameOf(match[2]);
+  const rookie = rookieClaimOf(match[2]);
   const split = splitPlayerAndTeam(protectedRest.text);
   let playerPart = restoreProspectClaims(split.playerPart, protectedRest.claims);
   let teamPart = split.teamPart;
@@ -1102,6 +1145,7 @@ function parseLine(
     ...claims.fields,
     ...(variationName !== undefined ? { variationName } : {}),
     ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
+    ...(rookie ? { rookie: true as const } : {}),
   };
 }
 
@@ -1391,6 +1435,7 @@ function rowFromColumns(
   const teams: string[] = [];
   let variationName: string | undefined;
   let unnumberedPrintRun: number | undefined;
+  let rookie = false;
   columns.forEach((column, c) => {
     const cell = cells[c] ?? "";
     // The first variation note among the name and team cells; the number and
@@ -1398,6 +1443,8 @@ function rowFromColumns(
     if (variationName === undefined && column !== "number" && column !== "subset") {
       variationName = variationNameOf(cell);
     }
+    // NEO-715: the same cells, read for a rookie claim.
+    if (!rookie && column !== "number" && column !== "subset") rookie = rookieClaimOf(cell);
     if (column === "number" && numberCell === "") {
       numberCell = cell;
       noNumber = isNno(cell);
@@ -1465,6 +1512,7 @@ function rowFromColumns(
       ...claims.fields,
       ...(variationName !== undefined ? { variationName } : {}),
       ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
+      ...(rookie ? { rookie: true as const } : {}),
     },
     subsetCell: subset,
   };
@@ -1974,6 +2022,13 @@ function readCellsRun(
     readNamedColumns(records, headerAt, columns, setYear, out);
     return columns;
   }
+  // NEO-715: a headerless PDF whose lines print a Japanese half and an
+  // English half under the same number is read from the English half. Any
+  // other document goes on to the readers below, exactly as it always has.
+  if (format === "pdf" && !columns && isBilingualLayout(records)) {
+    readBilingualLines(records, setYear, out);
+    return columns;
+  }
   const anchorsFor = format === "pdf" && !columns ? pdfColumnAnchors(records) : null;
 
   records.forEach((record, i) => {
@@ -2017,6 +2072,85 @@ function readCellsRun(
   });
   return columns;
 }
+
+/**
+ * Read a PDF in the bilingual layout (NEO-715, `bilingual-layout.ts`): every
+ * card line prints its Japanese half, then its English half under the same
+ * number. Only the English half is read, by the same row reader as any other
+ * PDF line:
+ *
+ *  - The English half's runs go under the English column they sit nearest
+ *    (number, name, team, tag), so a cell the reader merged across two
+ *    columns reads right.
+ *  - The number's hyphens close up ("NPBR - SW" is "NPBR-SW"); a name the file
+ *    printed run together splits at each lowercase to Uppercase join
+ *    ("RyutaInagawa"). Both apply on this layout's lines only.
+ *  - The tag column: MANAGER makes the card a manager card; ROOKIE and RC
+ *    make it a rookie (as an RC in any cell does); LEGEND sets nothing.
+ *  - A two-cell line whose English cell starts at or left of the English
+ *    number column is a heading; its "・" is dropped.
+ *  - A two-cell line of a Japanese label and an English label, no digit in
+ *    either ("日本語 | English"), is no card and is skipped.
+ *  - Any other line is read by `readPdfLine`, as it is in every PDF.
+ */
+function readBilingualLines(
+  records: readonly ChecklistCellRecord[],
+  setYear: string | null,
+  out: ParseCollector,
+): void {
+  const anchors = englishAnchors(records);
+  const anchorsFor = pdfColumnAnchors(records);
+  for (const record of records) {
+    const text = clip(record.cells.filter((c) => c.trim() !== "").join(" | "));
+    const at: LineAt = {
+      ...(record.page !== undefined ? { page: record.page } : {}),
+      ...(record.sheet !== undefined ? { sheet: record.sheet } : {}),
+    };
+    const split = mirroredSplit(record.cells);
+    if (split !== null) {
+      const english = englishCells(englishRuns(record, split), anchors);
+      const read = rowFromColumns(
+        POSITIONAL,
+        [collapseNumber(english.number), splitGluedName(english.name), english.team],
+        setYear,
+        "column",
+      );
+      if ("reason" in read) out.skip(record.line, text, read.reason, at);
+      else {
+        const row: PublishedChecklistRow = {
+          ...read.row,
+          ...(isManagerTag(english.tag) ? { manager: true as const } : {}),
+          // The English half's tag column is read like any cell; the Japanese half never is.
+          ...(rookieClaimOf(english.tag) ? { rookie: true as const } : {}),
+        };
+        out.keep(record.line, text, row, read.subsetCell, at);
+      }
+      continue;
+    }
+    const heading = bilingualHeadingText(record, anchors[0]);
+    const name = heading === null ? null : fontHeadingName(heading, setYear);
+    if (name !== null) {
+      out.sections.onHeading(name);
+      continue;
+    }
+    const caps = headingText(record.cells);
+    if (caps !== null) {
+      out.sections.onHeading(caps);
+      continue;
+    }
+    // A column-label line ("日本語 | English") names a language, not a card.
+    if (isLanguageLabelLine(record.cells)) {
+      out.skip(record.line, text, LANGUAGE_LABELS, at);
+      continue;
+    }
+    const read = readPdfLine(record, anchorsFor(record.page), setYear);
+    if ("reason" in read) out.skip(record.line, text, read.reason, at);
+    else out.keep(record.line, text, read.row, read.subsetCell, at);
+  }
+}
+
+/** Said for a bilingual layout's language-label line. */
+export const LANGUAGE_LABELS = "Language labels, not a card";
 
 /** Said for a line that repeats the column headings. */
 export const COLUMN_HEADINGS_AGAIN = "Column headings again";
@@ -2222,6 +2356,7 @@ function readNamedColumns(
         const players: string[] = [];
         let variationName: string | undefined;
         let unnumberedPrintRun: number | undefined;
+        let rookie = false;
         for (const cell of runCells(event.runs)) {
           const joined = splitUnnumberedPrintRun(personName("", cell));
           const name = joined.name;
@@ -2229,6 +2364,7 @@ function readNamedColumns(
             players.push(name);
             variationName ??= variationNameOf(cell);
             unnumberedPrintRun ??= joined.unnumberedPrintRun;
+            rookie ||= rookieClaimOf(cell);
           }
         }
         const text = clip(runCells(event.runs).join(" | "));
@@ -2244,6 +2380,7 @@ function readNamedColumns(
               noNumber: true,
               ...(variationName !== undefined ? { variationName } : {}),
               ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
+              ...(rookie ? { rookie: true as const } : {}),
             },
             "",
             atOf(record),
