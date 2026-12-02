@@ -120,6 +120,7 @@ import {
   confirmChecklistMatchCards,
   expectTeamsFromChecklist,
   matchCardsDialog,
+  showEveryMatchedCard,
   usePublishersChecklist,
 } from "../../support/published-checklist";
 import {
@@ -235,6 +236,8 @@ test(
       const pausedCollapse = pairing.getByRole("button", { name: /^Collapse matched cards/ });
       await expect(pausedExpand.or(pausedCollapse)).toBeVisible();
       if (await pausedExpand.isVisible()) await pausedExpand.click();
+      // NEO-717: "Only cards that need you" tucks away the rows that need nothing; these are read, so untick it.
+      await showEveryMatchedCard(pairing);
       const prospectRow = `#${PROSPECT.number} ${PROSPECT.card} · ${PROSPECT.cell}`;
       const unlinkProspect = pairing.getByRole("button", {
         name: `Unlink card #${PROSPECT.number} ${PROSPECT.card} from checklist row ${prospectRow}`,
@@ -562,6 +565,8 @@ test(
     await expect(expandMatched.or(collapseMatched)).toBeVisible();
     if (await expandMatched.isVisible()) await expandMatched.click();
     await expect(collapseMatched).toBeVisible();
+    // NEO-717: "Only cards that need you" tucks away the rows that need nothing; these are read, so untick it.
+    await showEveryMatchedCard(dialog);
     // `Unlink <label>` carries the name the card will be saved with; a full
     // match refuses "New England Patriots TL". `#6a?`: BSC's number is "6a"
     // (the parent of a "6b" photo variation) unless NB normalises it.

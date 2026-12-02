@@ -3089,7 +3089,12 @@ export default function CardChecklist({
     return {
       autoMatched: liveCandidates.cards
         .filter((c) => c.bucket === "matched")
-        .map((c) => ({ card: toCard(c), confidence: c.confidence ?? 1 })),
+        .map((c) => ({
+          card: toCard(c),
+          confidence: c.confidence ?? 1,
+          // NEO-717: the filter reads how the pair was made (see `IncomingPair`).
+          ...(c.pairedBy ? { pairedBy: c.pairedBy } : {}),
+        })),
       unmatchedBsc: liveCandidates.cards
         .filter((c) => c.bucket === "bscOnly")
         .map(toCard),

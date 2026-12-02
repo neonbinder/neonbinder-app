@@ -62,3 +62,4 @@ Entity-review, Tidy Up and walk flows, team/player resolution, card titles and d
 - [Next-card pick waits on a card being resolved](pattern_next_card_pick_waits_on_a_card_being_resolved.md) — pickHold gate (resolving/linking/check) + busy wait with timeout; Apply-to-all passes cardIds; row fingerprint release (NEO-694)
 - [Title cut loop: decimal rows and conditional cuts](reference_title_cut_loop_conditional_rows.md) — rows 1.5/11.5/17.5, applies/onlyIfFits, restore returns false, Tidy Up line follows the first Tidy Up row
 - [Left-out list: display vs decision](reference_left_out_list_display_vs_decision.md) — leftOutOfTitle feeds display AND decisions; new quiet entries need a codes:false opt-out
+- [Default-on filter hides rows specs read](reference_default_on_filter_hides_rows_specs_read.md) — NEO-717: sweep unit + Playwright by dialog; one untick helper; share the skip predicate per row

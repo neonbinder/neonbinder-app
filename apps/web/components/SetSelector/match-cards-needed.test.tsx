@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 import { NAMES_UNCONFIRMED_FACTOR } from "../../lib/cards/pair-names-first";
 import { VARIATION_LABEL_CONFIDENCE } from "../../lib/cards/variations";
 import {
+  cardNeedsOperator,
   isFullConfidence,
   matchCardsNeeded,
   type FetchSource,
@@ -425,4 +426,30 @@ describe("isFullConfidence", () => {
   it("reads 0 as not full", () => {
     expect(isFullConfidence(0)).toBe(false);
   });
+});
+
+describe("cardNeedsOperator — the per-card form Match Cards' filter reads (NEO-717)", () => {
+  const fixtures: Record<string, MatchCandidate> = {
+    "a clean pair": pair(),
+    "a pair paired below 100%": pair({ confidence: 0.9 }),
+    "a pair with no pairedBy": pair({ pairedBy: undefined }),
+    "a pair with a name conflict": pair({ nameConflict: { bsc: "A", sportlots: "B" } }),
+    "a pair with a number choice pending": pair({ sourceNumbers: { bsc: "BC-1", sportlots: "1" } }),
+    "a linked pair": linkedPair(),
+    "a pair linked by player name": linkedPair({ checklistLink: { via: "playerName" } }),
+    "a one-marketplace card linked to a row": bscLinked(),
+    "a one-marketplace card": bscLinked({ checklistLink: undefined }),
+    "a checklist-only row": pair({ bucket: "checklistOnly" }),
+  };
+  const sourceSets: FetchSource[][] = [[], ["bsc"], BOTH, BSC_CHECKLIST, ALL_THREE];
+
+  for (const [name, card] of Object.entries(fixtures)) {
+    it(`agrees with matchCardsNeeded about ${name}, whatever the sources`, () => {
+      for (const sources of sourceSets) {
+        expect(cardNeedsOperator(card, sources), sources.join("+")).toBe(
+          matchCardsNeeded([card], sources),
+        );
+      }
+    });
+  }
 });

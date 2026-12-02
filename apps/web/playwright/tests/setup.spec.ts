@@ -57,6 +57,7 @@ import {
   opensMatchCards,
   savedLine,
   settleChecklistFetch,
+  showEveryMatchedCard,
   usePublishersChecklist,
   type ChecklistFacts,
 } from "../support/published-checklist";
@@ -99,6 +100,8 @@ async function expectBareStemOnly(pairing: Locator) {
   const expand = pairing.getByRole("button", { name: /^Expand matched cards/ });
   await expand.click();
   await expect(pairing.getByRole("button", { name: /^Collapse matched cards/ })).toBeVisible();
+  // NEO-717: row 300b needs nothing, so "Only cards that need you" tucks it away until it is unticked.
+  await showEveryMatchedCard(pairing);
   // Row 300b is the variation's, by its own number.
   await expect(
     pairing.getByRole("button", {
