@@ -101,6 +101,9 @@
 //   BSC's per-card answers): 9a/9b one player, 95 one card, Kyle Long and Julius
 //   Thomas on no other row; `usePublishersChecklist` throws if an edited number is
 //   not on exactly one row.
+// NEO-717, the same paused dialog: Match Cards opens with "Only cards that need you" ticked,
+//   which tucks away the stem rows #9a/#9b (Matched, needing nothing) and keeps #95a (its
+//   number choice needs the operator) on screen; unticked, the stem rows show again.
 // NEO-645 (every card has a name, and a card's real name is always in its title): the
 // team-leader cards are named for their team and carry no linked player, so the paused branch's
 // read-backs check each title says the name once, after the levels and before the number:
@@ -236,8 +239,29 @@ test(
       const pausedCollapse = pairing.getByRole("button", { name: /^Collapse matched cards/ });
       await expect(pausedExpand.or(pausedCollapse)).toBeVisible();
       if (await pausedExpand.isVisible()) await pausedExpand.click();
-      // NEO-717: "Only cards that need you" tucks away the rows that need nothing; these are read, so untick it.
+      // ── NEO-717: Match Cards opens with "Only cards that need you" ticked ──
+      // A Matched row that needs nothing is tucked away: the stem rows #9a and #9b (one shared row,
+      // no %, no picker; read below). A row that needs the operator stays: #95a carries a number
+      // choice (BSC's 95 against the file's 95a, the picker on its row; read below). The box says
+      // how many it tucked away in its description, not its name. Unticked, every Matched row shows.
+      const onlyNeedsYou = pairing.getByRole("checkbox", { name: "Only cards that need you", exact: true });
+      const tuckedAway = /^[0-9,]+ clean match(es)? tucked away$/;
+      const needsYouRow = pairing.getByRole("button", {
+        name: `Edit name for #${SIBLING.base} ${SIBLING.player}`,
+        exact: true,
+      });
+      const cleanRows = pairing.getByRole("button", { name: new RegExp(`^Edit name for #9[ab] ${escapeRe(STEM.player)}`) });
+      await expect(onlyNeedsYou).toBeChecked();
+      await expect(needsYouRow).toBeVisible();
+      await expect(cleanRows).toHaveCount(0);
+      await expect(pairing.getByText(tuckedAway)).toBeVisible();
+      await expect(onlyNeedsYou).toHaveAccessibleDescription(tuckedAway);
+      await expectAccessible(page, { within: pairing, label: "Match Cards, only the cards that need you" });
       await showEveryMatchedCard(pairing);
+      await expect(onlyNeedsYou).not.toBeChecked();
+      await expect(cleanRows).toHaveCount(2);
+      await expect(needsYouRow).toBeVisible();
+      await expect(pairing.getByText(tuckedAway)).toHaveCount(0);
       const prospectRow = `#${PROSPECT.number} ${PROSPECT.card} · ${PROSPECT.cell}`;
       const unlinkProspect = pairing.getByRole("button", {
         name: `Unlink card #${PROSPECT.number} ${PROSPECT.card} from checklist row ${prospectRow}`,
