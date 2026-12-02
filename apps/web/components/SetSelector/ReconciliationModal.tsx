@@ -652,6 +652,8 @@ function DraggableItem({
   const platformLabel = source.badge;
   const platformColor = TONE_CLASSES[source.tone].badge;
 
+  // NEO-716: the name always gets at least 9rem; in a column too narrow for that beside the
+  // button, the row wraps and the button sits under the name (never a one-letter-wide name).
   // The row's whole box is the sortable node — so it is still the drop target
   // a pairing drag lands on, button area included — while only the handle
   // (badge + name) carries the drag listeners and the click-to-select.
@@ -660,7 +662,7 @@ function DraggableItem({
       ref={setNodeRef}
       style={style}
       className={`
- group flex items-center rounded-lg border
+ group flex flex-wrap items-center rounded-lg border
  text-sm font-medium transition-colors select-none
  ${isSelected
           ? "ring-2 ring-selection bg-neon-blue/10 border-selection"
@@ -678,7 +680,7 @@ function DraggableItem({
             : attributes["aria-describedby"]
         }
         onClick={onClick}
-        className="flex-1 min-w-0 self-stretch flex items-start gap-2 px-3 py-2 rounded-lg cursor-grab active:cursor-grabbing focus-outline focus-visible:outline-offset-[-2px]"
+        className="flex-[1_1_9rem] min-w-0 self-stretch flex items-start gap-2 px-3 py-2 rounded-lg cursor-grab active:cursor-grabbing focus-outline focus-visible:outline-offset-[-2px]"
       >
         {status && <RunGlyph kind={status.kind} tones={CHECK_GLYPH_TONE} />}
         <span
@@ -689,7 +691,7 @@ function DraggableItem({
         <span className="text-ink-2 break-words min-w-0">{name}</span>
         {status && <span className="sr-only">{`, ${status.srText}`}</span>}
       </div>
-      {action && <div className="shrink-0 py-1.5 pr-1.5">{action}</div>}
+      {action && <div className="ml-auto shrink-0 py-1.5 pr-1.5">{action}</div>}
     </div>
   );
 }
@@ -2200,6 +2202,11 @@ function ReconciliationDialog({
    * a keyboard operator working down a column would be thrown out of it on
    * every press. Next row's button (the one that slid into the pressed one's
    * place), else the last one, else the column's filter.
+   *
+   * NEO-716 (Jason: "Do not move focus at all when selecting"): this is the only
+   * focus a select / pair / attach / "Make its own set" runs. It never moves
+   * focus anywhere new; it only holds the column's place after the focused row
+   * is gone. Pairing two rows and attaching to a Ready set run none.
    */
   const refocusColumn = useCallback(
     (source: SourceKey, index: number) => {
@@ -2211,7 +2218,8 @@ function ReconciliationDialog({
           buttons && buttons.length > 0
             ? buttons[Math.min(index, buttons.length - 1)]
             : filterRefs[source].current;
-        next?.focus();
+        // preventScroll: the next row sits where the pressed one was, so nothing moves.
+        next?.focus({ preventScroll: true });
       });
     },
     [filterRefs],
@@ -2447,8 +2455,9 @@ function ReconciliationDialog({
       ? sourceItemLabel(selectedItem, selected.source, dups)
       : undefined;
 
-  // The side-by-side panes (embedded only) scroll on their own from md up (the step gives the body a
-  // height); below md the page scrolls, so a pane there is neither a region nor a tab stop.
+  // The panes (embedded only: Ready on top, the source columns below) scroll on their own from md up
+  // (the step gives the body a height); below md the page scrolls, so a pane there is neither a region
+  // nor a tab stop.
   const mdUp = useMediaQuery("(min-width: 48rem)");
   const scrollingPanes = presentation === "embedded" && mdUp;
 
@@ -3075,22 +3084,20 @@ function ReconciliationDialog({
           onDragStart={handleDragStart}
           onDragEnd={handleDragEnd}
         >
-          {/* NEO-681: inline in the wizard (from md up) the Ready list and the Pending
-              columns sit side by side and each scrolls on its own, so a long Ready list
-              never carries the Pending columns off screen (the step gives this body a
-              height). Below md it is the one stacked column it always was. */}
+          {/* NEO-681 / NEO-716: inline in the wizard (from md up) Ready sits on top, full
+              width, and the Pending source columns lie side by side below it. Ready's list
+              and each column's list scroll on their own (the step gives this body a
+              height), so a pair made below is seen landing above. Ready takes 2 parts
+              of the height and Pending 3. Below md it is the one stacked column it always was. */}
           <div
             className={`flex-1 min-h-0 overflow-y-auto py-4 space-y-6 ${
               embedded
-                ? "md:grid md:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] md:gap-6 md:space-y-0 md:overflow-hidden"
+                ? "md:flex md:flex-col md:gap-4 md:space-y-0 md:overflow-hidden"
                 : "px-6"
             }`}
           >
             {/* ── READY ─────────────────────────────────────────────── */}
-            <div
-              {...(scrollingPanes ? { role: "region", "aria-label": "Ready cards", tabIndex: 0 } : {})}
-              className={embedded ? "md:min-h-0 md:overflow-y-auto md:px-1 rounded-lg focus-outline focus-visible:-outline-offset-2" : undefined}
-            >
+            <div className={embedded ? "md:flex md:min-h-0 md:flex-[2_1_0%] md:flex-col" : undefined}>
               <h3 className="text-sm font-medium text-ink-2 mb-1">
                 Ready ({filteredReady.length}
                 {filteredReady.length !== state.ready.length
@@ -3114,6 +3121,12 @@ function ReconciliationDialog({
                   />
                 </div>
               )}
+              {/* NEO-716: Ready's heading, explainer and filter stay in view; only this
+                  list scrolls, a named region and tab stop while it does. */}
+              <div
+                {...(scrollingPanes ? { role: "region", "aria-label": "Ready cards", tabIndex: 0 } : {})}
+                className={embedded ? "md:min-h-0 md:flex-1 md:overflow-y-auto md:px-1 rounded-lg focus-outline focus-visible:-outline-offset-2" : undefined}
+              >
               {state.ready.length === 0 ? (
                 <p className="text-xs text-ink-3 italic py-2">
                   No sets yet. Pair two items below, or make one its own set.
@@ -3161,14 +3174,15 @@ function ReconciliationDialog({
                   />
                 ))
               )}
+              </div>
             </div>
 
             {/* ── PENDING ───────────────────────────────────────────── */}
-            {/* NEO-716: this pane no longer scrolls as a whole from md up. Its heading,
+            {/* NEO-716: this pane does not scroll as a whole from md up. Its heading,
                 explainer and live lines stay at the top; each source column below scrolls
                 its own list, so it is neither a region nor a tab stop. */}
             <div
-              className={embedded ? "md:flex md:min-h-0 md:flex-col md:overflow-hidden md:px-1 rounded-lg" : undefined}
+              className={embedded ? "md:flex md:min-h-0 md:flex-[3_1_0%] md:flex-col md:overflow-hidden" : undefined}
             >
               <h3
                 ref={pendingHeadingRef}
@@ -3204,7 +3218,7 @@ function ReconciliationDialog({
               <div
                 ref={pendingGridRef}
                 className={`grid ${PENDING_GRID_COLS[shownSources.length] ?? "grid-cols-2"} max-sm:grid-cols-1 gap-4 ${
-                  scrollingPanes ? "min-h-0 flex-1 grid-rows-1" : ""
+                  scrollingPanes ? "min-h-0 flex-1 auto-rows-[minmax(0,1fr)]" : ""
                 }`}
               >
                 {shownSources.map((source) => renderPendingColumn(source))}

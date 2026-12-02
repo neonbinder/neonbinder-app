@@ -116,19 +116,36 @@ describe("ReconciliationModal — heading and layout", () => {
     expect(dialog.innerHTML).toContain("border-t border-rule-strong");
   });
 
-  test("embedded, the Ready list is a pane that scrolls on its own from md up and the Pending pane holds its columns", () => {
+  test("embedded, Ready stacks over the Pending columns, each list scrolling on its own from md up", () => {
     renderEmbedded(hostFooter);
     const ready = screen.getByRole("heading", { name: /^Ready/ }).parentElement!;
     const pending = screen.getByRole("heading", { name: /^Pending/ }).parentElement!;
-    expect(ready.className).toContain("md:overflow-y-auto");
+    // NEO-716: stacked, Ready on top (2 parts of the height), Pending below (3 parts).
+    expect(ready.parentElement).toBe(pending.parentElement);
+    expect(ready.nextElementSibling).toBe(pending);
+    const body = ready.parentElement!;
+    expect(body.className).toContain("md:flex-col");
+    expect(body.className).not.toContain("md:grid-cols-");
+    expect(body.className).toContain("md:overflow-hidden");
     expect(ready.className).toContain("md:min-h-0");
-    // NEO-716: Pending does not scroll as a whole; each source column scrolls its own list.
+    expect(ready.className).toContain("md:flex-[2_1_0%]");
     expect(pending.className).toContain("md:min-h-0");
+    expect(pending.className).toContain("md:flex-[3_1_0%]");
+    // Neither section scrolls as a whole: Ready's list does, and each source column's list.
+    expect(ready.className).not.toContain("md:overflow-y-auto");
     expect(pending.className).toContain("md:overflow-hidden");
     expect(pending.className).not.toContain("md:overflow-y-auto");
-    expect(ready.parentElement).toBe(pending.parentElement);
-    expect(ready.parentElement!.className).toContain("md:grid-cols-");
-    expect(ready.parentElement!.className).toContain("md:overflow-hidden");
+  });
+
+  test("a pending row wraps its name; the button can drop under it, never squeezing the name", () => {
+    renderEmbedded(hostFooter);
+    const button = screen.getByRole("button", { name: `Make its own set: ${BSC_S1.value}` });
+    const row = button.parentElement!.parentElement!;
+    const handle = screen.getByText(BSC_S1.value).closest(".cursor-grab") as HTMLElement;
+    expect(row.className).toContain("flex-wrap");
+    expect(handle.className).toContain("flex-[1_1_9rem]");
+    expect(screen.getByText(BSC_S1.value).className).toContain("break-words");
+    expect(handle.className).not.toContain("truncate");
   });
 
   test("the panes are named, focusable regions only from md up, where they scroll", () => {
@@ -179,6 +196,10 @@ describe("ReconciliationModal — heading and layout", () => {
         expect(screen.getByRole("region", { name }).getAttribute("tabindex")).toBe("0");
       }
       expect(screen.queryByRole("region", { name: "Pending cards" })).toBeNull();
+      // Ready's heading, explainer and filter stay outside its scrolling list.
+      const readyList = screen.getByRole("region", { name: "Ready cards" });
+      expect(readyList.className).toContain("overflow-y-auto");
+      expect(readyList.contains(screen.getByRole("heading", { name: /^Ready/ }))).toBe(false);
       const bscList = screen.getByRole("region", { name: "BSC items" });
       expect(bscList.className).toContain("overflow-y-auto");
       // The column's header stays outside the scrolling list.
@@ -239,6 +260,65 @@ describe("ReconciliationModal — heading and layout", () => {
     expect(remove.className).toContain("max-sm:min-h-11");
     expect(remove.className).toContain("max-sm:min-w-11");
     expect(remove.getAttribute("aria-label")).toMatch(/^Remove /);
+  });
+});
+
+describe("ReconciliationModal — selecting never moves focus (NEO-716)", () => {
+  const BSC_S2: PlatformItem = { value: "Dugout Collection Series 2", platformValue: "dcap-series-2" };
+  const flushFrame = () =>
+    act(async () => {
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+    });
+
+  test("choosing an item leaves focus where the operator put it; pairing and attaching never grab it", async () => {
+    const scroll = vi.fn();
+    const focusSpy = vi.spyOn(HTMLElement.prototype, "focus");
+    const realScroll = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scroll;
+    render(
+      <Theme>
+        <ReconciliationModal
+          isOpen
+          onClose={vi.fn()}
+          onConfirm={vi.fn()}
+          level="insert"
+          initialData={{
+            autoMatched: [],
+            unmatchedBsc: [BSC_S1, BSC_S2],
+            unmatchedSl: [SL_COMBINED],
+            slCandidates: [],
+          }}
+          presentation="embedded"
+        />
+      </Theme>,
+    );
+    focusSpy.mockClear();
+
+    // Choose the BSC row, then the SportLots row: a pair lands in Ready.
+    const bscHandle = screen.getByText(BSC_S1.value).closest(".cursor-grab") as HTMLElement;
+    bscHandle.focus();
+    focusSpy.mockClear();
+    fireEvent.click(bscHandle);
+    expect(document.activeElement).toBe(bscHandle);
+    fireEvent.click(screen.getByText(SL_COMBINED.value));
+    await flushFrame();
+    expect(screen.getByRole("heading", { name: /^Ready \(1\)/ })).toBeTruthy();
+    // The row that had focus left with its pair; nothing took focus in its place.
+    expect(focusSpy).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(document.body);
+
+    // Choose the other BSC row, then add it to the Ready set.
+    fireEvent.click(screen.getByText(BSC_S2.value));
+    const add = screen
+      .getAllByRole("button")
+      .find((b) => b.getAttribute("aria-label")?.startsWith(`Add ${BSC_S2.value} to `))!;
+    fireEvent.click(add);
+    await flushFrame();
+    expect(screen.getByRole("heading", { name: /^Pending \(0\)/ })).toBeTruthy();
+    expect(focusSpy).not.toHaveBeenCalled();
+    expect(scroll).not.toHaveBeenCalled();
+    focusSpy.mockRestore();
+    Element.prototype.scrollIntoView = realScroll;
   });
 });
 
