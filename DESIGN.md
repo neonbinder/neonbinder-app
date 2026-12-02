@@ -330,6 +330,7 @@ Crisp, solid and few. One neon fill per decision. Every action button is `NeonBu
 - **Neutral:** `button-neutral` fill, `ink` or `ink-2` text, `button-neutral-hover` under the pointer.
 - **Disabled:** keyed off `disabled` and `aria-disabled` alike, so a button can stay in the tab order and still read as not live. A fill swaps to the `button-neutral` fill and `ink-3` ink in both modes: a dimmed neon (dark once used 45% opacity) still reads as the same hue and looks pressable, and on white a faded neon reads as a pale, still-pressable button. An outline fades to 50%. Not-allowed cursor in both.
 - **Quiet actions:** text or ghost buttons in `ink-2` that brighten on hover, for everything that isn't the decision.
+- **Buttons stand on their own** (Jason, 2026-12-02: "no need for all the additional text. Buttons need to stand on their own."). A button's label says what it does; no line beside or under it explains it. A choice the admin can take sits as a button next to the others (the Set Up wizard's pink Skip beside Next), never as a sentence about what to do first.
 
 ### Inputs / Fields
 - **Style:** `field` background, 1px `field-rule` border (3:1 in light), 6px radius, `ink` text, `ink-3` placeholder, 8px × 12px.
@@ -367,6 +368,9 @@ The sticky header carries the brand mark and Neon wordmark at left and account a
 ### Clerk
 `clerkAppearance(mode)` (`components/modules/clerk-appearance.ts`) skins every Clerk surface from `<ClerkProvider>` in the page's mode. Clerk renders outside our CSS, so the colours are literal hexes, taken from `tokens.ts` where they are roles. Clerk paints its text links in `colorPrimary` (our button fill), so the link elements are pointed at `neon-green-text`; in light a field's edge is drawn in `control`, because Clerk's own edge is 11% of `colorBorder`.
 
+### Helper text: keep it to a minimum
+A control gets its label and nothing more (Jason, 2026-11-16: "There is too much text on the screen again"; 2026-12-02: "generally speaking we should keep helper text to a minimum"). No always-on hint line explaining what a field or button does. A line earns its place only when it carries state the user must act on (an error, a blank value and why), and then it is short. When a hint feels needed, change the control or its label first.
+
 ### Spinners
 Spinners keep turning under reduced motion, at 2.4s a turn, because they are the only sign of loading.
 
@@ -386,8 +390,10 @@ Spinners keep turning under reduced motion, at 2.4s a turn, because they are the
 - **Do** stop the glow pulse under `prefers-reduced-motion`.
 - **Do** print on white: print documents pin black on white and never load the app stylesheet; on-screen previews of paper use `bg-paper`.
 - **Do** look at every new screen in both modes, at desktop and phone widths.
+- **Do** let a button's label carry its meaning; keep helper text to a minimum.
 
 ### Don't:
+- **Don't** add an always-on hint line under a field or beside a button; offer the way forward as a button instead.
 - **Don't** use a `dark:` variant, a grey palette step, `text-white`/`bg-black`, or a raw hex in a class. The lint rule refuses them.
 - **Don't** branch on `[data-theme=light]` in a component's classes. If a role is missing, add it to `theme.css`, `@theme` and `tokens.ts` together.
 - **Don't** use white text on neon pink, cyan or green.
