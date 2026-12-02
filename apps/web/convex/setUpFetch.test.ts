@@ -38,7 +38,23 @@ const MEMBER = {
 };
 const SENTINEL = 1_700_000_000_000;
 
-const st = vi.hoisted(() => ({ token: "test-bsc-token" as string | null }));
+const st = vi.hoisted(() => ({
+  token: "test-bsc-token" as string | null,
+  /** When set, the NEO-718 add step refuses with this message (its store failing). */
+  addStepFails: null as string | null,
+}));
+
+/** Only the add step's own failure is faked; every other export, and the step itself when unarmed, is real. */
+vi.mock("./selectorOptions", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./selectorOptions")>();
+  return {
+    ...actual,
+    addChecklistVariantTypes: (...args: Parameters<typeof actual.addChecklistVariantTypes>) => {
+      if (st.addStepFails !== null) return Promise.reject(new Error(st.addStepFails));
+      return actual.addChecklistVariantTypes(...args);
+    },
+  };
+});
 
 /** Credentials are not under test: hand the adapter a token (or none). */
 vi.mock("./credentials", async (importOriginal) => {
@@ -91,6 +107,7 @@ beforeEach(() => {
   wire.options = [];
   wire.checklistStatus = [];
   st.token = "test-bsc-token";
+  st.addStepFails = null;
   vi.spyOn(console, "log").mockImplementation(() => {});
   vi.spyOn(console, "warn").mockImplementation(() => {});
   vi.spyOn(console, "error").mockImplementation(() => {});
@@ -740,6 +757,31 @@ describe("a checklist that arrives after the variant-type sync (NEO-718)", () =>
 
     expect(await variantTypes(t, set)).toEqual(before);
     expect(await titles(t, set)).toEqual(["Base", "Insert", "Parallel"]);
+  });
+
+  test("a ready checklist with only base sections adds nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedWithoutInserts(t);
+    const before = await variantTypes(t, set);
+    await upload(t, set, ["Base", "Base Red"], { finish: true });
+
+    await fetchOptions(t, set);
+
+    expect(await variantTypes(t, set)).toEqual(before);
+    expect(await titles(t, set)).toEqual(["Base", "Parallel"]);
+  });
+
+  test("when the add step fails, fetchOptions rejects and declares no lines", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedWithoutInserts(t);
+    await upload(t, set, SECTIONS, { finish: true });
+    st.addStepFails = "store refused";
+
+    await expect(fetchOptions(t, set)).rejects.toThrow("store refused");
+
+    expect(await headers(t)).toHaveLength(0);
+    expect(await t.run(async (ctx) => ctx.db.query("marketplaceFetchCache").collect())).toHaveLength(0);
+    expect(await titles(t, set)).toEqual(["Base", "Parallel"]);
   });
 });
 
