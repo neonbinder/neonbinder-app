@@ -1433,10 +1433,12 @@ function rowFromColumns(
     }
   });
   for (let i = 0; i < Math.max(lastNames.length, firstNames.length); i++) {
-    const joined = splitUnnumberedPrintRun(personName(firstNames[i] ?? "", lastNames[i] ?? ""));
-    const name = joined.name;
+    // The run can sit on either cell, so each is split before the two are joined.
+    const firstPart = splitUnnumberedPrintRun(personName("", firstNames[i] ?? ""));
+    const lastPart = splitUnnumberedPrintRun(personName("", lastNames[i] ?? ""));
+    const name = personName(firstPart.name, lastPart.name);
     if (name === "") continue;
-    unnumberedPrintRun ??= joined.unnumberedPrintRun;
+    unnumberedPrintRun ??= lastPart.unnumberedPrintRun ?? firstPart.unnumberedPrintRun;
     if (isNotAPerson(name)) notAPerson ||= name;
     else players.push(name);
   }

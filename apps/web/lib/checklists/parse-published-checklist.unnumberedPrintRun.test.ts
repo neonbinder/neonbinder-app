@@ -103,4 +103,11 @@ describe("parsePublishedChecklist - unnumbered print run (NEO-714)", () => {
       { number: "5", players: ["Shohei Ohtani"], teams: [], unnumberedPrintRun: 25812 },
     ]);
   });
+
+  it("Last Name / First Name columns: the run on the first-name cell comes off too", () => {
+    const out = parsePublishedChecklist("No.\tLast Name\tFirst Name\n5\tOhtani\tShohei PR25812");
+    expect(out.rows).toEqual([
+      { number: "5", players: ["Shohei Ohtani"], teams: [], unnumberedPrintRun: 25812 },
+    ]);
+  });
 });
