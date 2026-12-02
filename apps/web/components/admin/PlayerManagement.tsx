@@ -121,7 +121,8 @@ const PLAYER_CARDS_CAP = 200;
 /** NEO-285 — `fromYear` absent is an undated stint (a college, years unknown). */
 /**
  * NEO-676 — `role` is absent on a playing stint and "manager" on a managing one.
- * The editor never sets it; it round-trips what the row holds, unchanged.
+ * The editor round-trips what the row holds, unchanged; NEO-678: "Add stint"
+ * sets it when the Manager box is ticked.
  */
 type Stint = {
   teamId: Id<"teams">;
@@ -1509,6 +1510,8 @@ function PlayerDetail({
   /** NEO-617: where focus goes once the stint's team is picked. */
   const fromYearRef = useRef<HTMLInputElement>(null);
   const [pendingTo, setPendingTo] = useState("");
+  /** NEO-678: the add row's Manager box — the added stint is a managing one. */
+  const [pendingManager, setPendingManager] = useState(false);
   const [stintError, setStintError] = useState<string | null>(null);
   const [nameTakenId, setNameTakenId] = useState<Id<"players"> | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -1588,6 +1591,7 @@ function PlayerDetail({
     setPendingTeam(null);
     setPendingFrom("");
     setPendingTo("");
+    setPendingManager(false);
     setStintError(null);
     setNameTakenId(null);
     // Otherwise "Saved Ken Griffey Jr." stays on screen under a different
@@ -1611,6 +1615,7 @@ function PlayerDetail({
     setPendingTeam(null);
     setPendingFrom("");
     setPendingTo("");
+    setPendingManager(false);
     setStintError(null);
     setNameTakenId(null);
   };
@@ -1720,16 +1725,16 @@ function PlayerDetail({
     // (team, fromYear), NOT team: two stints at one franchise are real history
     // — traded away, re-signed later — and the server keeps both. Only a
     // literal repeat is refused, and it is refused HERE so nothing is sent.
+    const role = pendingManager ? ("manager" as const) : undefined;
     if (
-      // NEO-676: a pending stint is a playing one, so a managing stint on the
-      // same team-year is not a repeat of it.
+      // NEO-676/NEO-678: the role is part of the stint, so a managing stint on
+      // the same team-year as a playing one is not a repeat of it.
       stints.some(
-        (s) =>
-          s.teamId === pendingTeam && s.fromYear === from && s.role === undefined,
+        (s) => s.teamId === pendingTeam && s.fromYear === from && s.role === role,
       )
     ) {
       return {
-        problem: `${teamName(pendingTeam)} already has a stint starting in ${from}.`,
+        problem: `${teamName(pendingTeam)} already has a ${role ? "manager " : ""}stint starting in ${from}.`,
       };
     }
     return {
@@ -1737,6 +1742,7 @@ function PlayerDetail({
         teamId: pendingTeam,
         fromYear: from,
         ...(to !== undefined ? { toYear: to } : {}),
+        ...(role ? { role } : {}),
       },
     };
   };
@@ -1752,6 +1758,7 @@ function PlayerDetail({
     setPendingTeam(null);
     setPendingFrom("");
     setPendingTo("");
+    setPendingManager(false);
   };
 
   /**
@@ -2293,7 +2300,7 @@ function PlayerDetail({
             what stop one label wrapping a beat before the other — and the
             button takes what it needs. `items-end` puts every control's bottom
             edge on the same line whatever its label did. */}
-        <div className="grid max-w-2xl grid-cols-2 items-end gap-x-3 gap-y-3 sm:grid-cols-[minmax(0,auto)_minmax(0,1fr)_minmax(0,1fr)_auto]">
+        <div className="grid max-w-2xl grid-cols-2 items-end gap-x-3 gap-y-3 sm:grid-cols-[minmax(0,auto)_minmax(0,1fr)_minmax(0,1fr)_auto_auto]">
           <div className="min-w-0">
             <span className={STINT_LABEL_CLASS}>Team</span>
             <div className={`flex items-center ${FIELD_BOX_HEIGHT}`}>
@@ -2344,6 +2351,21 @@ function PlayerDetail({
               className="w-full px-3 py-2 text-base"
             />
           </label>
+
+          {/* NEO-678 — the stint is a managing one. Centred on the field
+              line, so it sits on the row's baseline with the boxes. */}
+          <div className={`flex items-center ${FIELD_BOX_HEIGHT}`}>
+            <Checkbox
+              className="text-sm text-ink-2"
+              checked={pendingManager}
+              onChange={(e) => {
+                setStintError(null);
+                setPendingManager(e.target.checked);
+              }}
+            >
+              Manager
+            </Checkbox>
+          </div>
 
           <NeonButton
             type="button"

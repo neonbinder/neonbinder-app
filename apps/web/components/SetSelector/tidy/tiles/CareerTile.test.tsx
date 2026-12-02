@@ -51,10 +51,12 @@ vi.mock("../../CareerTeamEntry", async (importOriginal) => ({
     load,
     onDraftChange,
   }: {
-    onAdd: (e: { name: string; fromYear: number; teamId: string }) => void;
+    onAdd: (e: { name: string; fromYear: number; teamId: string; role?: "manager" }) => void;
     onDone?: () => void;
     load?: { name: string; teamId?: string; fromYear: number; toYear?: number };
-    onDraftChange?: (d: { name: string; fromYear: number; toYear?: number; teamId: string } | null) => void;
+    onDraftChange?: (
+      d: { name: string; fromYear: number; toYear?: number; teamId: string; role?: "manager" } | null,
+    ) => void;
   }) {
     useEffect(() => {
       if (load && load.teamId) {
@@ -73,6 +75,20 @@ vi.mock("../../CareerTeamEntry", async (importOriginal) => ({
         {load && <p>{`Prefilled ${load.name} ${load.fromYear}-${load.toYear ?? ""}`}</p>}
         <button type="button" onClick={() => onAdd({ name: "Texas Rangers", fromYear: 2020, teamId: "team-tex" })}>
           Entry form stub
+        </button>
+        <button
+          type="button"
+          onClick={() => onAdd({ name: "Texas Rangers", fromYear: 2020, teamId: "team-tex", role: "manager" })}
+        >
+          Manager entry form stub
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            onDraftChange?.({ name: "San Diego Padres", fromYear: 2024, toYear: 2024, teamId: "team-pad", role: "manager" })
+          }
+        >
+          Tick Manager stub
         </button>
         <button
           type="button"
@@ -308,6 +324,18 @@ describe("CareerTile", () => {
       });
     });
 
+    it("'+ Add stint' with Manager ticked adds a manager stint (NEO-678)", async () => {
+      renderTile([gapItem]);
+      await click(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" }));
+      await click(screen.getByRole("button", { name: "Manager entry form stub" }));
+      expect(mutation("players.addStint")).toHaveBeenCalledWith({
+        playerId: "player-1",
+        teamId: "team-tex",
+        fromYear: 2020,
+        role: "manager",
+      });
+    });
+
     it("shows a refused write inline", async () => {
       mutation("players.addStint").mockRejectedValueOnce(new Error("Server Error"));
       renderTile([gapItem]);
@@ -433,6 +461,21 @@ describe("CareerTile", () => {
           fromYear: 2023,
           toYear: 2024,
           });
+      });
+
+      it("Save & next with Manager ticked on the open form adds a manager stint (NEO-678)", async () => {
+        const run = renderWithSave(context());
+        await click(screen.getByRole("button", { name: "Tick Manager stub" }));
+        await act(async () => {
+          await run(new Set<string>());
+        });
+        expect(mutation("players.addStint")).toHaveBeenCalledWith({
+          playerId: "player-1",
+          teamId: "team-pad",
+          fromYear: 2024,
+          toYear: 2024,
+          role: "manager",
+        });
       });
 
       it("Save & next holds the card when the stint will not write", async () => {

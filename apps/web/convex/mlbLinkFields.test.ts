@@ -14,7 +14,7 @@ import { describe, expect, test } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
-import { normalizePlayerName } from "./players";
+import { appendCareerStintsImpl, normalizePlayerName } from "./players";
 import { normalizeLeagueName } from "./leagues";
 import { teamRowFields } from "./lib/teamRow";
 
@@ -284,6 +284,43 @@ describe("NEO-676: a manager stint is kept by the existing writers", () => {
       stints: [{ playerId: w.playerId, teamId: w.parentId, fromYear: 1990, toYear: 1991 }],
     });
     expect(again).toEqual({ added: 0, existing: 1, skipped: 0 });
+  });
+
+  test("appendCareerStintsImpl: the role is part of the key, both ways (NEO-678)", async () => {
+    const t = convexTest(schema, modules);
+    const w = await seedWorld(t);
+    await t.run(async (ctx) => {
+      await ctx.db.patch(w.playerId, {
+        teamYears: [{ teamId: w.parentId, fromYear: 1990, toYear: 1991 }],
+      });
+    });
+    // A manager stint on a team-year the player played is added, with its role.
+    const first = await t.run((ctx) =>
+      appendCareerStintsImpl(ctx, [
+        { playerId: w.playerId, teamId: w.parentId, fromYear: 1990, toYear: 1991, role: "manager" },
+      ]),
+    );
+    expect(first).toEqual({ added: 1, existing: 0, skipped: 0 });
+    expect(await stintsOf(t, w.playerId)).toEqual([
+      { teamId: w.parentId, fromYear: 1990, toYear: 1991 },
+      { teamId: w.parentId, fromYear: 1990, toYear: 1991, role: "manager" },
+    ]);
+    // The same manager stint again, and the same playing stint again, are both existing.
+    const again = await t.run((ctx) =>
+      appendCareerStintsImpl(ctx, [
+        { playerId: w.playerId, teamId: w.parentId, fromYear: 1990, role: "manager" },
+        { playerId: w.playerId, teamId: w.parentId, fromYear: 1990 },
+      ]),
+    );
+    expect(again).toEqual({ added: 0, existing: 2, skipped: 0 });
+    // Two manager stints in one call for one team-year: the second is existing.
+    const pair = await t.run((ctx) =>
+      appendCareerStintsImpl(ctx, [
+        { playerId: w.playerId, teamId: w.parentId, fromYear: 1995, role: "manager" },
+        { playerId: w.playerId, teamId: w.parentId, fromYear: 1995, role: "manager" },
+      ]),
+    );
+    expect(pair).toEqual({ added: 1, existing: 1, skipped: 0 });
   });
 
   test("createCareerNewPlayers: adopting a row keeps its manager stint and adds the playing one", async () => {

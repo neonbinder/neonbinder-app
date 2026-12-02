@@ -1900,3 +1900,63 @@ describe("CareerTeamEntry — what + Add would add, reported to the host (NEO-65
     expect(onDraftChange).toHaveBeenLastCalledWith(null);
   });
 });
+
+describe("CareerTeamEntry — the Manager box (NEO-678)", () => {
+  const managerBox = (name = "Manager") => screen.getByRole("checkbox", { name }) as HTMLInputElement;
+
+  it("is unticked by default, and an add without it is a playing stint", () => {
+    const { onAdd } = renderEntry();
+    expect(managerBox().checked).toBe(false);
+    typeName("Cincinnati Reds");
+    fireEvent.change(screen.getByLabelText("From year"), { target: { value: "2026" } });
+    fireEvent.click(screen.getByRole("button", { name: "Add career team" }));
+    expect(onAdd).toHaveBeenCalledWith({ name: "Cincinnati Reds", fromYear: 2026 });
+  });
+
+  it("ticked, the add carries role manager, and the box resets after the add", () => {
+    const { onAdd } = renderEntry();
+    typeName("Cincinnati Reds");
+    fireEvent.change(screen.getByLabelText("From year"), { target: { value: "2026" } });
+    fireEvent.click(managerBox());
+    fireEvent.click(screen.getByRole("button", { name: "Add career team" }));
+    expect(onAdd).toHaveBeenCalledWith({ name: "Cincinnati Reds", fromYear: 2026, role: "manager" });
+    expect(managerBox().checked).toBe(false);
+  });
+
+  it("names the player like the year boxes, and turns off with the form", () => {
+    renderEntry({ label: "Terry Francona", disabled: true });
+    expect(managerBox("Manager for Terry Francona").disabled).toBe(true);
+    // The visible label stays the one word.
+    expect(screen.getByText("Manager")).toBeTruthy();
+  });
+
+  it("the reported draft follows the box", () => {
+    const PADRES = "t-padres" as unknown as Id<"teams">;
+    const onDraftChange = vi.fn();
+    render(
+      <CareerTeamEntry
+        sportId={SPORT_ID}
+        stagedNames={[]}
+        knownTeamsOnly
+        onAdd={vi.fn()}
+        onDraftChange={onDraftChange}
+        load={{ token: 1, name: "San Diego Padres", teamId: PADRES, fromYear: 2026, toYear: 2026 }}
+      />,
+    );
+    fireEvent.click(managerBox());
+    expect(onDraftChange).toHaveBeenLastCalledWith({
+      name: "San Diego Padres",
+      fromYear: 2026,
+      toYear: 2026,
+      role: "manager",
+      teamId: PADRES,
+    });
+    fireEvent.click(managerBox());
+    expect(onDraftChange).toHaveBeenLastCalledWith({
+      name: "San Diego Padres",
+      fromYear: 2026,
+      toYear: 2026,
+      teamId: PADRES,
+    });
+  });
+});

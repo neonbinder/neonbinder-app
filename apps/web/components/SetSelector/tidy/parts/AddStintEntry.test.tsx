@@ -79,6 +79,21 @@ describe("AddStintEntry (NEO-657)", () => {
     expect(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" })).toBeTruthy();
   });
 
+  it("with Manager ticked, the stint it adds is a manager stint (NEO-678)", async () => {
+    const { onAdd } = mount({ prefill });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Manager for Jackson Merrill" }));
+    await act(async () => {
+      fireEvent.keyDown(screen.getByLabelText(/^From year/), { key: "Enter" });
+    });
+    expect(onAdd).toHaveBeenCalledWith({
+      name: "San Diego Padres",
+      fromYear: 2024,
+      toYear: 2024,
+      role: "manager",
+      teamId: PADRES,
+    });
+  });
+
   it("a hand-opened form reports no draft", async () => {
     const { onDraft } = mount();
     await act(async () => {

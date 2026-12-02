@@ -1723,6 +1723,79 @@ describe("PlayerManagement — the detail panel", () => {
     ).toHaveLength(2);
   });
 
+  describe("NEO-678: the Manager box", () => {
+    const careerLinks = () =>
+      Array.from(
+        screen.getByRole("list", { name: "Career history" }).querySelectorAll("li a"),
+      ).map((a) => a.textContent);
+
+    it("adds a manager stint, shows it as Manager, resets the box and saves the role", async () => {
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      const box = screen.getByRole("checkbox", { name: "Manager" }) as HTMLInputElement;
+      expect(box.checked).toBe(false);
+      fireEvent.click(screen.getByRole("button", { name: "Pick Seattle Mariners" }));
+      fireEvent.change(screen.getByLabelText("Stint from year"), {
+        target: { value: "2010" },
+      });
+      fireEvent.click(box);
+      fireEvent.click(screen.getByRole("button", { name: "Add stint" }));
+
+      expect(careerLinks()).toContain("Seattle Mariners · 2010–present · Manager");
+      expect(screen.getByLabelText("Remove Seattle Mariners 2010 manager stint")).toBeTruthy();
+      expect(
+        (screen.getByRole("checkbox", { name: "Manager" }) as HTMLInputElement).checked,
+      ).toBe(false);
+
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(mockSavePlayerFields).toHaveBeenCalledTimes(1));
+      expect(mockSavePlayerFields.mock.calls[0][0].teamYears).toContainEqual({
+        teamId: "t-mariners",
+        fromYear: 2010,
+        role: "manager",
+      });
+    });
+
+    it("a manager stint on a team-year the player played is not a repeat", () => {
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      fireEvent.click(screen.getByRole("button", { name: "Pick Seattle Mariners" }));
+      fireEvent.change(screen.getByLabelText("Stint from year"), {
+        target: { value: "1989" },
+      });
+      fireEvent.click(screen.getByRole("checkbox", { name: "Manager" }));
+      fireEvent.click(screen.getByRole("button", { name: "Add stint" }));
+
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(careerLinks()).toEqual([
+        "Seattle Mariners · 1989–1999",
+        "Seattle Mariners · 1989–present · Manager",
+        "Seattle Mariners · 2009–present",
+      ]);
+    });
+
+    it("refuses a second manager stint on the same team and start year", () => {
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      for (let i = 0; i < 2; i++) {
+        fireEvent.click(screen.getByRole("button", { name: "Pick Seattle Mariners" }));
+        fireEvent.change(screen.getByLabelText("Stint from year"), {
+          target: { value: "2012" },
+        });
+        fireEvent.click(screen.getByRole("checkbox", { name: "Manager" }));
+        fireEvent.click(screen.getByRole("button", { name: "Add stint" }));
+      }
+
+      expect(screen.getByRole("alert").textContent).toBe(
+        "Seattle Mariners already has a manager stint starting in 2012.",
+      );
+      expect(careerLinks().filter((t) => t?.endsWith("· Manager"))).toHaveLength(1);
+    });
+  });
+
   it("sends the whole career history — both existing stints included", async () => {
     render(<PlayerManagement />);
     selectGriffey();

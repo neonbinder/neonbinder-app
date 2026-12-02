@@ -4352,7 +4352,7 @@ export const MAX_CAREER_STINT_APPENDS = 200;
  * Its own commit phase, after the prelude's resolve walk, so a stint for a
  * team the batch just created already has a team id.
  *
- * Additive and idempotent: a stint whose `(teamId, fromYear)` the player
+ * Additive and idempotent: a stint whose `(teamId, fromYear, role)` the player
  * already has is left alone (a retried commit adds nothing twice), the
  * existing ones are never edited or removed, and the merged list is stored
  * in the one canonical order (`sortTeamYears`). Years are held to the same
@@ -4368,6 +4368,8 @@ type CareerStintAppend = {
   teamId: Id<"teams">;
   fromYear: number;
   toYear?: number;
+  /** NEO-678: absent on a playing stint, "manager" on a managing one. */
+  role?: "manager";
 };
 
 /** `appendCareerStints`'s body, shared with the public `addStint`. */
@@ -4406,16 +4408,17 @@ export async function appendCareerStintsImpl(
       ...(await additionalSportIds(ctx, player._id)),
     ]);
     const current = player.teamYears ?? [];
-    // NEO-676: the incoming stints are playing stints, so a managing stint on
-    // the same team-year is not a duplicate of one.
+    // NEO-676/NEO-678: the role is part of the identity, so a managing stint
+    // on a team-year is never a duplicate of a playing one, nor the reverse.
+    const roleKey = (role: "manager" | undefined) => (role === "manager" ? "|manager" : "");
     const seen = new Set(
       current
-        .filter((s) => s.fromYear !== undefined && s.role !== "manager")
-        .map((s) => `${s.teamId}|${s.fromYear}`),
+        .filter((s) => s.fromYear !== undefined)
+        .map((s) => `${s.teamId}|${s.fromYear}${roleKey(s.role)}`),
     );
     const next = [...current];
     for (const stint of stints) {
-      const key = `${stint.teamId}|${stint.fromYear}`;
+      const key = `${stint.teamId}|${stint.fromYear}${roleKey(stint.role)}`;
       if (seen.has(key)) {
         existing++;
         continue;
@@ -4434,6 +4437,7 @@ export async function appendCareerStintsImpl(
         teamId: stint.teamId,
         fromYear: stint.fromYear,
         ...(stint.toYear !== undefined ? { toYear: stint.toYear } : {}),
+        ...(stint.role === "manager" ? { role: "manager" as const } : {}),
       });
       added++;
     }
@@ -4478,7 +4482,7 @@ export const appendCareerStints = internalMutation({
  * - `requireAdmin`. Years are held to the bounds every other writer holds
  *   (`assertCareerStintYears`).
  * - Additive and idempotent, exactly as `appendCareerStints`: a stint whose
- *   `(teamId, fromYear)` the player already has is left alone and reported as
+ *   `(teamId, fromYear, role)` the player already has is left alone and reported as
  *   `existing`; nothing existing is edited or removed. The merged list is stored
  *   in the one canonical order (`sortTeamYears`) and stays within
  *   `MAX_PLAYER_TEAM_YEARS`. A team in a sport the player does not belong to, or
@@ -4500,6 +4504,12 @@ export const addStint = mutation({
     fromYear: v.number(),
     toYear: v.optional(v.number()),
     /**
+     * NEO-678 — "manager" adds a managing stint (the form's Manager box);
+     * absent, a playing stint. The role is part of the stint's identity: a
+     * managing stint on a team-year the player played is added beside it.
+     */
+    role: v.optional(v.literal("manager")),
+    /**
      * @deprecated NEO-656 — ignored. An SPA tab opened before the release still
      * sends it; removed with the next schema tightening.
      */
@@ -4519,6 +4529,7 @@ export const addStint = mutation({
         teamId: args.teamId,
         fromYear: args.fromYear,
         ...(args.toYear !== undefined ? { toYear: args.toYear } : {}),
+        ...(args.role === "manager" ? { role: "manager" as const } : {}),
       },
     ]);
     return result;
