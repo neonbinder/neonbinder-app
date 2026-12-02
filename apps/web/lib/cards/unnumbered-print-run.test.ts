@@ -75,3 +75,17 @@ describe("isUnnumberedPrintRun (NEO-714)", () => {
     expect(isUnnumberedPrintRun(n)).toBe(false);
   });
 });
+
+describe("splitUnnumberedPrintRun on a long whitespace run (NEO-714)", () => {
+  test("a name padded with a very long run of spaces is read in linear time, with the same answer", () => {
+    const pad = " ".repeat(200_000);
+    const started = Date.now();
+    expect(splitUnnumberedPrintRun(`A Guy${pad}PR${pad}x`)).toEqual({ name: `A Guy${pad}PR${pad}x` });
+    expect(splitUnnumberedPrintRun(`A Guy${pad}PR${pad}`)).toEqual({ name: `A Guy${pad}PR${pad}` });
+    expect(splitUnnumberedPrintRun(`A Guy${pad}PR :${pad}25,812`)).toEqual({
+      name: "A Guy",
+      unnumberedPrintRun: 25812,
+    });
+    expect(Date.now() - started).toBeLessThan(1000);
+  });
+});

@@ -2243,6 +2243,7 @@ export const insertParallelCardsPage = internalMutation({
             sourceFlagged: storedTitleFails(source),
             sourceInputs,
           }),
+          sourceInputs.unnumberedPrintRun,
         );
       }
       if (outcome.failing) {
@@ -2942,9 +2943,16 @@ export const buildParallelChecklist = action({
             : {}),
         // NEO-714 — the card's own print run that is not serial numbered: its
         // own BSC row's, else its own SportLots row's (BSC first, as a synced
-        // card merges). Never the source card's.
-        ...(bsc?.unnumberedPrintRun !== undefined || sl?.unnumberedPrintRun !== undefined
-          ? { unnumberedPrintRun: (bsc?.unnumberedPrintRun ?? sl?.unnumberedPrintRun)! }
+        // card merges), else the parallel's own published-checklist row, as
+        // `printRun` falls back via `checklistFacts`. Never the source card's.
+        ...(bsc?.unnumberedPrintRun !== undefined ||
+        sl?.unnumberedPrintRun !== undefined ||
+        checklistFacts.get(card._id)?.unnumberedPrintRun !== undefined
+          ? {
+              unnumberedPrintRun: (bsc?.unnumberedPrintRun ??
+                sl?.unnumberedPrintRun ??
+                checklistFacts.get(card._id)?.unnumberedPrintRun)!,
+            }
           : {}),
         ...(ownNumber !== undefined ? { cardNumber: ownNumber } : {}),
         ...(card.variationOfCardId ? { variationOfCardId: card.variationOfCardId } : {}),

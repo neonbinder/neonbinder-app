@@ -146,7 +146,11 @@ describe("carriedTitleRest", () => {
 
     test("a PR that is not the source's own is never carried", () => {
       expect(rest("2024 Topps Chrome Anime Trout PR 500", unnumbered)).toBeUndefined();
-      expect(rest("2024 Topps Chrome Anime Trout PR 25812")).toBeUndefined();
+    });
+
+    test("a source without the field reads as before: a typed PR is just words", () => {
+      expect(rest("2024 Topps Chrome Anime Trout PR 25812")).toBe("Trout PR 25812");
+      expect(rest("2024 Topps Chrome Anime Trout PR 25812 PR 500")).toBe("Trout PR 25812 PR 500");
     });
 
     test("the source's own PR twice, or beside another, is refused", () => {
@@ -564,13 +568,13 @@ describe("assessParallelCopyTitle: the unnumbered print run (NEO-714)", () => {
   });
 
   test("a carried PR is swapped for the copy's own value, in place", () => {
-    const outcome = assessParallelCopyTitle(copy(500), "Trout PR 25812 Halos /50");
+    const outcome = assessParallelCopyTitle(copy(500), "Trout PR 25812 Halos /50", 25812);
     expect(outcome.carried).toBe(true);
     expect(outcome.title).toBe(`${HEAD} Trout PR 500 Halos /50`);
   });
 
   test("a carried PR is dropped when the copy has none", () => {
-    const outcome = assessParallelCopyTitle(copy(), "Trout PR 25812 Halos");
+    const outcome = assessParallelCopyTitle(copy(), "Trout PR 25812 Halos", 25812);
     expect(outcome.carried).toBe(true);
     expect(outcome.title).toBe(`${HEAD} Trout Halos /50`);
   });
@@ -582,7 +586,13 @@ describe("assessParallelCopyTitle: the unnumbered print run (NEO-714)", () => {
   });
 
   test("with both, /N and PR are each swapped on their own", () => {
-    const outcome = assessParallelCopyTitle(copy(500, 25), "Trout /99 PR 25812");
+    const outcome = assessParallelCopyTitle(copy(500, 25), "Trout /99 PR 25812", 25812);
     expect(outcome.title).toBe(`${HEAD} Trout /25 PR 500`);
+  });
+
+  test("a source and a copy that both lack the field leave the carried words alone", () => {
+    const outcome = assessParallelCopyTitle(copy(), "Trout PR 25812 Halos");
+    expect(outcome.carried).toBe(true);
+    expect(outcome.title).toBe(`${HEAD} Trout PR 25812 Halos /50`);
   });
 });

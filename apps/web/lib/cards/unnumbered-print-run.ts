@@ -19,9 +19,14 @@
  */
 import { MAX_BSC_PRINT_RUN } from "../../convex/lib/bscAttributeTokens";
 
-/** "PR" as its own last token, then the number, with or without commas. */
+/**
+ * "PR" as its own last token, then the number, with or without commas. Linear
+ * on a long whitespace run: the leading `\s` is one character (the name's
+ * `.trim()` below takes any whitespace before it), and `\s*(?::\s*)?` cannot
+ * split the same spaces two ways.
+ */
 const UNNUMBERED_PRINT_RUN_SUFFIX =
-  /\s+PR\s*:?\s*(\d{1,3}(?:,\d{3})+|\d+)$/i;
+  /\sPR\s*(?::\s*)?(\d{1,3}(?:,\d{3})+|\d+)$/i;
 
 /** A whole number from 1 to 1,000,000 (the same bound as a serial run). */
 export function isUnnumberedPrintRun(n: unknown): n is number {

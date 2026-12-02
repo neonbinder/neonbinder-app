@@ -527,6 +527,54 @@ describe("buildParallelChecklist — the print run that is not numbered (NEO-714
     expect(byName).toEqual({ "Ken Griffey Jr.": 25812, "Mike Trout": 600 });
   });
 
+  test("the parallel's own published-checklist row fills a card no marketplace row gave a value, and never as printRun", async () => {
+    const t = convexTest(schema, modules);
+    const { set, source, parallel } = await seed(t, "baseParallel");
+    const montana = await card(t, source, "89B-1", "Joe Montana");
+    await card(t, source, "89B-2", "Jerry Rice");
+    await setSourceValue(t, montana, 777);
+    await linkChecklist(t, set, parallel, "1989 Pro Set Base Mini", [
+      { ...row("89M-1", "Joe Montana"), unnumberedPrintRun: 25812 },
+      row("89M-2", "Jerry Rice"),
+    ]);
+
+    await build(t, parallel);
+
+    const byName = Object.fromEntries((await cardsOn(t, parallel)).map((c) => [c.cardName, c]));
+    expect(byName["Joe Montana"].unnumberedPrintRun).toBe(25812);
+    expect(byName["Joe Montana"].printRun).toBeUndefined();
+    expect(byName["Jerry Rice"]).not.toHaveProperty("unnumberedPrintRun");
+    expect(byName["Joe Montana"].listingTitle).toContain("PR 25812");
+    // The variant row's print run never reads it.
+    expect(await rowOf(t, parallel)).not.toHaveProperty("printRun");
+  });
+
+  test("a marketplace row's value wins over the checklist row's", async () => {
+    const t = convexTest(schema, modules);
+    const { set, source, parallel } = await seed(t, "linkedInsert");
+    await card(t, source, "1", "Ken Griffey Jr.");
+    await card(t, source, "2", "Mike Trout");
+    bscState.cards = [
+      {
+        cardNumber: "1",
+        cardName: "Ken Griffey Jr.",
+        players: ["Ken Griffey Jr."],
+        platformRef: "bsc-1",
+        unnumberedPrintRun: 25812,
+      },
+      { cardNumber: "2", cardName: "Mike Trout", players: ["Mike Trout"], platformRef: "bsc-2" },
+    ];
+    await linkChecklist(t, set, parallel, "Anime Kanji", [
+      { ...row("1", "Ken Griffey Jr."), unnumberedPrintRun: 500 },
+      { ...row("2", "Mike Trout"), unnumberedPrintRun: 600 },
+    ]);
+
+    await build(t, parallel);
+
+    const byName = Object.fromEntries((await cardsOn(t, parallel)).map((c) => [c.cardName, c.unnumberedPrintRun]));
+    expect(byName).toEqual({ "Ken Griffey Jr.": 25812, "Mike Trout": 600 });
+  });
+
   test("the copy's title says 'PR 25812' and never '/25812'", async () => {
     const t = convexTest(schema, modules);
     const { source, parallel } = await seed(t, "linkedInsert");

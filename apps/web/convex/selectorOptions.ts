@@ -553,6 +553,7 @@ import {
 // read it) and threaded into `resolvableSides` as an argument, so a paused
 // marketplace is a side that is never asked and never covered.
 import { pausedSides } from "./marketplacePause";
+import { isUnnumberedPrintRun } from "../lib/cards/unnumbered-print-run";
 import { drainPhotos } from "./copyPhotos";
 import {
   allocateSlots,
@@ -7640,14 +7641,10 @@ export const updateCard = mutation({
     if (filtered.unnumberedPrintRun === null) {
       filtered.unnumberedPrintRun = undefined;
     } else if (filtered.unnumberedPrintRun !== undefined) {
-      const requestedUnnumberedPrintRun = filtered.unnumberedPrintRun as number;
-      if (
-        !Number.isInteger(requestedUnnumberedPrintRun) ||
-        requestedUnnumberedPrintRun < 1 ||
-        requestedUnnumberedPrintRun > 1_000_000
-      ) {
+      const requestedUnnumberedPrintRun: unknown = filtered.unnumberedPrintRun;
+      if (!isUnnumberedPrintRun(requestedUnnumberedPrintRun)) {
         throw new ConvexError(
-          `Print run (not numbered) must be a whole number between 1 and 1,000,000; received ${requestedUnnumberedPrintRun}.`,
+          `Print run (not numbered) must be a whole number between 1 and 1,000,000; received ${String(requestedUnnumberedPrintRun)}.`,
         );
       }
     }
@@ -27952,7 +27949,11 @@ export const commitCardChecklist = action({
           isRelic: c.isRelic,
           ...(c.isProspect === true ? { isProspect: true } : {}),
           printRun: c.printRun,
-          unnumberedPrintRun: c.unnumberedPrintRun,
+          // NEO-714 — the client is not trusted: a value outside 1..1,000,000
+          // (or not a whole number) is dropped, never stored.
+          ...(isUnnumberedPrintRun(c.unnumberedPrintRun)
+            ? { unnumberedPrintRun: c.unnumberedPrintRun }
+            : {}),
           autographType: c.autographType,
           // NEO-335 — an operator-trimmed variation ("Card titles") is stored
           // trimmed, exactly as it was checked against the cap above.

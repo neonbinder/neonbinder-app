@@ -143,6 +143,19 @@ describe("commitCardChecklist — unnumberedPrintRun (NEO-714)", () => {
     expect(row).not.toHaveProperty("unnumberedPrintRun");
   });
 
+  test.each([-5, 2.5, 1_000_001, 0])(
+    "a client-sent %s is not a print run: the card is born without the field",
+    async (bad) => {
+      const t = convexTest(schema, modules);
+      const ids = await seedTree(t);
+      await commit(t, ids, [card({ unnumberedPrintRun: bad })]);
+      const [row] = await rows(t, ids.leafId);
+      expect(row).toBeDefined();
+      expect(row).not.toHaveProperty("unnumberedPrintRun");
+      expect(row.listingTitle ?? "").not.toContain("PR ");
+    },
+  );
+
   test("a re-sync FILLS an empty field", async () => {
     const t = convexTest(schema, modules);
     const ids = await seedTree(t);

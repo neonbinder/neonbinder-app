@@ -669,7 +669,7 @@ export default function CardDetail({
             {typeof card.unnumberedPrintRun === "number" && (
               <>
                 <dt className="text-ink-3">Print run (not numbered)</dt>
-                <dd className="text-ink-2">{card.unnumberedPrintRun.toLocaleString("en-US")}</dd>
+                <dd className="text-ink-2">{card.unnumberedPrintRun}</dd>
               </>
             )}
             {card.cardVariation && (

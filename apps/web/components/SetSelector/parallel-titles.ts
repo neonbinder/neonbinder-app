@@ -43,6 +43,8 @@ export type StoredTitleCard = {
   title: string;
   inputs: ListingCardInputs & { playerNames: string[]; teamNames: string[] };
   carriedRest?: string;
+  /** NEO-714 — the source's own `unnumberedPrintRun`, so a carried "PR N" is swapped as the server does. */
+  sourceUnnumberedPrintRun?: number;
 };
 
 /** One parallel's part of the dialog. */
@@ -68,7 +70,7 @@ export function assessStoredTitleCards(
   return cards.map((card, index) => {
     const inputs = listingShortName ? { ...card.inputs, setShortName: listingShortName } : card.inputs;
     const title = listingShortName
-      ? assessParallelCopyTitle(inputs, card.carriedRest).title
+      ? assessParallelCopyTitle(inputs, card.carriedRest, card.sourceUnnumberedPrintRun).title
       : card.title;
     const ownWords = ownWordsOf(card.inputs, card.cardNumber);
     return {

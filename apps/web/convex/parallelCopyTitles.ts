@@ -170,7 +170,12 @@ async function copyTitleInputs(
   sourceRowId: Id<"selectorOptions">,
   card: Doc<"cardChecklist">,
   cache: StoredCardReadCache,
-): Promise<{ inputs: ListingCardInputs & { playerNames: string[]; teamNames: string[] }; carriedRest?: string }> {
+): Promise<{
+  inputs: ListingCardInputs & { playerNames: string[]; teamNames: string[] };
+  carriedRest?: string;
+  /** NEO-714 — the source's own `unnumberedPrintRun`, so a carried "PR N" is swapped. */
+  sourceUnnumberedPrintRun?: number;
+}> {
   const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
   const source = await sourceCardOf(ctx, sourceRowId, card);
   if (!source) return { inputs };
@@ -180,7 +185,15 @@ async function copyTitleInputs(
     sourceFlagged: storedTitleFails(source),
     sourceInputs,
   });
-  return carriedRest === undefined ? { inputs } : { inputs, carriedRest };
+  return carriedRest === undefined
+    ? { inputs }
+    : {
+        inputs,
+        carriedRest,
+        ...(sourceInputs.unnumberedPrintRun !== undefined
+          ? { sourceUnnumberedPrintRun: sourceInputs.unnumberedPrintRun }
+          : {}),
+      };
 }
 
 /**
@@ -193,8 +206,13 @@ async function copyTitleNow(
   card: Doc<"cardChecklist">,
   cache: StoredCardReadCache,
 ): Promise<ParallelCopyTitle & { inputs: ListingCardInputs }> {
-  const { inputs, carriedRest } = await copyTitleInputs(ctx, sourceRowId, card, cache);
-  return { ...assessParallelCopyTitle(inputs, carriedRest), inputs };
+  const { inputs, carriedRest, sourceUnnumberedPrintRun } = await copyTitleInputs(
+    ctx,
+    sourceRowId,
+    card,
+    cache,
+  );
+  return { ...assessParallelCopyTitle(inputs, carriedRest, sourceUnnumberedPrintRun), inputs };
 }
 
 /**
@@ -249,6 +267,8 @@ export const failingTitles = query({
         inputs: listingInputsValidator,
         /** The source's hand edit to re-head when the box changes (`carriedTitleRest`). */
         carriedRest: v.optional(v.string()),
+        /** NEO-714 — the source's own `unnumberedPrintRun`, so the dialog swaps a carried "PR N" as the server does. */
+        sourceUnnumberedPrintRun: v.optional(v.number()),
       }),
     ),
     /** Failing cards on this page, including any past the `cards` cap. */
@@ -277,7 +297,12 @@ export const failingTitles = query({
     const cache = newStoredCardReadCache();
     const cards = [];
     for (const card of failing.slice(0, want)) {
-      const { inputs, carriedRest } = await copyTitleInputs(ctx, source._id, card, cache);
+      const { inputs, carriedRest, sourceUnnumberedPrintRun } = await copyTitleInputs(
+        ctx,
+        source._id,
+        card,
+        cache,
+      );
       cards.push({
         cardId: card._id,
         cardNumber: card.cardNumber,
@@ -285,6 +310,7 @@ export const failingTitles = query({
         title: card.listingTitle,
         inputs,
         ...(carriedRest !== undefined ? { carriedRest } : {}),
+        ...(sourceUnnumberedPrintRun !== undefined ? { sourceUnnumberedPrintRun } : {}),
       });
     }
     return {

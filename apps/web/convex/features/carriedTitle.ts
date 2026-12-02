@@ -153,15 +153,15 @@ export function carriedTitleRest({
   const runTokens = rest.filter((w) => PRINT_RUN_TOKEN.test(w));
   const ownCount = ownRun ? runTokens.filter((w) => w === ownRun).length : 0;
   if (ownCount > 1 || runTokens.length > ownCount) return undefined;
-  // NEO-714 — the same for the print run that is not numbered ("PR 25812").
-  const ownUnnumbered = sourceInputs.unnumberedPrintRun
-    ? String(sourceInputs.unnumberedPrintRun)
-    : undefined;
-  const unnumberedRuns = unnumberedRunAt(rest);
-  const ownUnnumberedCount = ownUnnumbered
-    ? unnumberedRuns.filter((i) => rest![i + 1] === ownUnnumbered).length
-    : 0;
-  if (ownUnnumberedCount > 1 || unnumberedRuns.length > ownUnnumberedCount) return undefined;
+  // NEO-714 — the same for the print run that is not numbered ("PR 25812"),
+  // only when the source has one: a source without the field reads exactly as
+  // it did before the field existed, so a hand-typed "PR 25812" is just words.
+  if (sourceInputs.unnumberedPrintRun) {
+    const ownUnnumbered = String(sourceInputs.unnumberedPrintRun);
+    const unnumberedRuns = unnumberedRunAt(rest);
+    const ownUnnumberedCount = unnumberedRuns.filter((i) => rest![i + 1] === ownUnnumbered).length;
+    if (ownUnnumberedCount > 1 || unnumberedRuns.length > ownUnnumberedCount) return undefined;
+  }
 
   // Every player's surname must still be there.
   const present = new Set(rest.map(bare).filter(Boolean));
@@ -212,7 +212,10 @@ export type ParallelCopyTitle = ListingTitleAssessment & {
  * A parallel copy's title, by the three-step order in the module notes.
  * `inputs` are the parallel card's (its own parallel name, print run and box
  * chain); `carriedRest` is `carriedTitleRest` over its source card, when the
- * caller has one.
+ * caller has one; `sourceUnnumberedPrintRun` is that source card's own
+ * `unnumberedPrintRun` (NEO-714), so a "PR N" the source carried is swapped.
+ * A source and a copy that both lack the field leave the carried words as they
+ * are, exactly as before the field existed.
  *
  * Step 2 is reached only when the builder's title needs Tidy Up (or is over
  * 80). Its description is the box text when the parallel has one and the
@@ -223,16 +226,18 @@ export type ParallelCopyTitle = ListingTitleAssessment & {
 export function assessParallelCopyTitle(
   inputs: ListingCardInputs,
   carriedRest?: string,
+  sourceUnnumberedPrintRun?: number,
 ): ParallelCopyTitle {
   const builder = assessListingTitle(inputs);
   // NEO-609 — "works" is: fits, and nothing from the Tidy Up line is still
   // out (a whole team, the number, SP, RELIC, a first name, RC, AUTO).
   if (builder.fits && !builder.tidyUp) return { ...builder, failing: false };
   if (carriedRest !== undefined) {
-    const rest = withUnnumberedPrintRun(
-      withPrintRun(carriedRest, inputs.printRun),
-      inputs.unnumberedPrintRun,
-    );
+    const withRun = withPrintRun(carriedRest, inputs.printRun);
+    const rest =
+      sourceUnnumberedPrintRun !== undefined || inputs.unnumberedPrintRun !== undefined
+        ? withUnnumberedPrintRun(withRun, inputs.unnumberedPrintRun)
+        : withRun;
     const headed = (description: string) => [description, rest].filter(Boolean).join(" ");
     let title = headed(titleDescription(inputs));
     const box = inputs.setShortName?.trim();

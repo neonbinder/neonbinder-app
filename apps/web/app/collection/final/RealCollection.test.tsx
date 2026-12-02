@@ -857,7 +857,7 @@ describe("Checklists on the real collection", () => {
 
 describe("the card drawer on the real collection", () => {
   // NEO-714 — a known print run that is not serial numbered has its own row, only when present.
-  it("shows 'Print run (not numbered)' as 25,812 when the card has one, and never as Numbered", () => {
+  it("shows 'Print run (not numbered)' as 25812 (no grouping, as in the title) when the card has one, and never as Numbered", () => {
     const own = { ...JUDGE, unnumberedPrintRun: 25812 };
     const at = CARDS.indexOf(JUDGE);
     CARDS[at] = own;
@@ -867,7 +867,7 @@ describe("the card drawer on the real collection", () => {
       const drawer = within(screen.getByRole("dialog"));
       const term = drawer.getByText("Print run (not numbered)");
       expect(term.tagName).toBe("DT");
-      expect(term.nextElementSibling?.textContent).toBe("25,812");
+      expect(term.nextElementSibling?.textContent).toBe("25812");
       expect(drawer.queryByText(/Numbered /)).toBeNull();
     } finally {
       CARDS[at] = JUDGE;
