@@ -161,7 +161,25 @@ test(
     await expect(bar).toContainText(RETRO.section);
     await expect(attachOffer(`${RETRO.market} + ${RETRO.section}`)).toBeVisible();
     await readyIs(ready0 - 3);
-    await expectAccessible(page, { label: "Set Up demo: Reconcile Inserts, Ready open, picks bar showing" });
+    // Axe in light and dark, ending dark (GUIDE "Accessibility checks"). The demo page has no banner,
+    // so expectAccessible cannot flip it through the OS; the demo's own "Demo theme" switch does,
+    // and each mode is proven by what is painted: the page title in that mode's ink (the `ink` role
+    // of app/theme.css, as support/theme.ts LOOKS mirrors it). Switching mode keeps the picks.
+    const demoTheme = page.getByRole("radiogroup", { name: "Demo theme" });
+    const pageTitle = page.getByRole("heading", { level: 1, name: "Set up 2026 Bowman Chrome" });
+    const INK = { light: "rgb(24, 18, 43)", dark: "rgb(255, 255, 255)" } as const;
+    for (const mode of ["light", "dark"] as const) {
+      const radio = demoTheme.getByRole("radio", { name: mode === "light" ? "Light" : "Dark", exact: true });
+      await radio.check();
+      await expect(radio).toBeChecked();
+      await expect(pageTitle).toHaveCSS("color", INK[mode]);
+      await expect(bar).toBeVisible();
+      await expect(retro.bsc).toHaveAttribute("aria-pressed", "true");
+      await expect(retro.checklist).toHaveAttribute("aria-pressed", "true");
+      await expectAccessible(page, {
+        label: `Set Up demo: Reconcile Inserts, Ready open, picks bar showing (${mode})`,
+      });
+    }
 
     // ── Keep: the two picks become one set; SportLots' row stays in Pending ──
     await keep.click();
