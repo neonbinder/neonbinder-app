@@ -1833,6 +1833,8 @@ export const insertParallelCardsPage = internalMutation({
         bsc: v.optional(copyLinkValidator),
         sportlots: v.optional(copyLinkValidator),
         printRun: v.optional(v.number()),
+        /** NEO-714 — the copy's own print run that is not serial numbered. */
+        unnumberedPrintRun: v.optional(v.number()),
         /**
          * NEO-616 — the parallel's own number, for a card whose marketplace or
          * checklist number differs from its source's only in the prefix. Absent:
@@ -2165,6 +2167,8 @@ export const insertParallelCardsPage = internalMutation({
           inheritedFeatures: parallelSnapshot,
         }),
         printRun: copy.printRun,
+        // NEO-714 — the copy's own marketplace row's value, never the source's.
+        unnumberedPrintRun: copy.unnumberedPrintRun,
         cardVariation: source.cardVariation,
         // NEO-693 — carried wherever `cardVariation` is (an ERR / UER detail).
         ...(source.cardError !== undefined ? { cardError: source.cardError } : {}),
@@ -2342,6 +2346,8 @@ type BscChecklistCard = {
   players?: string[];
   isVariation?: boolean;
   cardVariation?: string;
+  /** NEO-714 — the print run that is not serial numbered (BSC's "PR25812"). */
+  unnumberedPrintRun?: number;
   platformRef?: string;
   sourceBscSetSlug?: string;
 };
@@ -2354,6 +2360,8 @@ type SlChecklistCard = {
   isVariation?: boolean;
   cardVariation?: string;
   printRun?: number;
+  /** NEO-714 — the print run that is not serial numbered. */
+  unnumberedPrintRun?: number;
   platformRef?: string;
 };
 
@@ -2657,6 +2665,9 @@ export const buildParallelChecklist = action({
                       ? { isVariation: c.isVariation }
                       : {}),
                     ...(c.cardVariation ? { cardVariation: c.cardVariation } : {}),
+                    ...(c.unnumberedPrintRun !== undefined
+                      ? { unnumberedPrintRun: c.unnumberedPrintRun }
+                      : {}),
                   },
                 ]
               : [],
@@ -2706,6 +2717,9 @@ export const buildParallelChecklist = action({
               ...(c.isVariation !== undefined ? { isVariation: c.isVariation } : {}),
               ...(c.cardVariation ? { cardVariation: c.cardVariation } : {}),
               ...(c.printRun !== undefined ? { printRun: c.printRun } : {}),
+              ...(c.unnumberedPrintRun !== undefined
+                ? { unnumberedPrintRun: c.unnumberedPrintRun }
+                : {}),
             });
           }
         } catch (err) {
@@ -2836,6 +2850,8 @@ export const buildParallelChecklist = action({
       bsc?: { ref: string; setId?: string };
       sportlots?: { ref: string; setId?: string };
       printRun?: number;
+      /** NEO-714 — the copy's own print run that is not serial numbered. */
+      unnumberedPrintRun?: number;
       /** NEO-616 — the parallel's own number, when it differs from its source's only in the prefix. */
       cardNumber?: string;
       keepSku?: string;
@@ -2924,6 +2940,12 @@ export const buildParallelChecklist = action({
           : checklistFacts.get(card._id)?.printRun !== undefined
             ? { printRun: checklistFacts.get(card._id)!.printRun }
             : {}),
+        // NEO-714 — the card's own print run that is not serial numbered: its
+        // own BSC row's, else its own SportLots row's (BSC first, as a synced
+        // card merges). Never the source card's.
+        ...(bsc?.unnumberedPrintRun !== undefined || sl?.unnumberedPrintRun !== undefined
+          ? { unnumberedPrintRun: (bsc?.unnumberedPrintRun ?? sl?.unnumberedPrintRun)! }
+          : {}),
         ...(ownNumber !== undefined ? { cardNumber: ownNumber } : {}),
         ...(card.variationOfCardId ? { variationOfCardId: card.variationOfCardId } : {}),
         sortOrder: card.sortOrder,
@@ -3069,6 +3091,9 @@ export const buildParallelChecklist = action({
             ...(c.bsc ? { bsc: c.bsc } : {}),
             ...(c.sportlots ? { sportlots: c.sportlots } : {}),
             ...(c.printRun !== undefined ? { printRun: c.printRun } : {}),
+            ...(c.unnumberedPrintRun !== undefined
+              ? { unnumberedPrintRun: c.unnumberedPrintRun }
+              : {}),
             ...(c.cardNumber !== undefined ? { cardNumber: c.cardNumber } : {}),
             ...(c.keepSku ? { keepSku: c.keepSku } : {}),
           })),

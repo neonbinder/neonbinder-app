@@ -217,6 +217,8 @@ type FetchPreview = {
     /** NEO-591 — the checklist's Prospect claim; see `PairingCard.isProspect`. */
     isProspect?: boolean;
     printRun?: number;
+    /** NEO-714 — print run that is not serial numbered; the drawer edits it. */
+    unnumberedPrintRun?: number;
     autographType?: string;
     cardVariation?: string;
     /** NEO-693 — BSC's note behind an UER / ERR chip; stored on a new card only. */

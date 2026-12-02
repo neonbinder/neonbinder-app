@@ -63,6 +63,8 @@ const DESCRIPTION_FACT_FIELDS = [
   "teamOnCardIds",
   "pendingTeamNames",
   "printRun",
+  // NEO-714 — the print run that is not serial numbered has its own line.
+  "unnumberedPrintRun",
   // NEO-693 — the chips are the record of a card's traits; the error note and
   // the variation link are read beside them.
   "attributes",
