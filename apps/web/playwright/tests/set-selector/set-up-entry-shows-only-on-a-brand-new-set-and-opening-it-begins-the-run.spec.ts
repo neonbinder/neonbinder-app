@@ -92,7 +92,6 @@ test(
     ).toHaveAttribute("aria-current", "page");
     const footer = page.getByRole("group", { name: "Wizard actions" });
     await expect(footer.getByRole("button", { name: "Next", exact: true })).toHaveAttribute("aria-disabled", "true");
-    await expect(footer.getByText("Add your checklist to go on.")).toBeVisible();
     // The first step has nowhere back to go.
     await expect(footer.getByRole("button", { name: "Back", exact: true })).toHaveCount(0);
     await expectAccessible(page, { label: "Set Up wizard: first step, no checklist" });

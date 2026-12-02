@@ -163,5 +163,6 @@
 - [Neo677 nightly external sync](patterns_neo677_nightly_external_sync.md) — plan-by-rollback; window growth; carry caps; seed id overwrite; adding a feed (NEO-678)
 - [Neo701 undo link + split](patterns_neo701_undo_link_and_split.md) — expect-arg binding; repair env arm; career gate: held-single auto-adopt door
 - [Neo711 read-once capped id query](patterns_neo711_read_once_capped_id_query.md) — dedupe makes a repeated-id cap test vacuous for read budget; client chunk literal
+- [Commit wire round-trips preview fields](pattern_commit_wire_round_trips_preview_fields.md) — numeric fields need a bound at commitCardChecklist; parser regex + cleanse whitespace
 - [MLB sync suggestion table audit](patterns_mlb_sync_suggestion_review_table.md) — owner-module writes, live re-check, no MLB id in view, seeder guards
 - [Fixture PDF metadata scan](fixture-pdf-metadata-scan.md) — zlib-decompress streams in python; XMP too; a later strip leaves the blob in earlier branch commits

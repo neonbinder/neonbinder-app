@@ -219,6 +219,8 @@ type FetchPreview = {
     /** NEO-715 — the checklist's manager claim; see `PairingCard.isManager`. */
     isManager?: boolean;
     printRun?: number;
+    /** NEO-714 — print run that is not serial numbered; the drawer edits it. */
+    unnumberedPrintRun?: number;
     autographType?: string;
     cardVariation?: string;
     /** NEO-693 — BSC's note behind an UER / ERR chip; stored on a new card only. */

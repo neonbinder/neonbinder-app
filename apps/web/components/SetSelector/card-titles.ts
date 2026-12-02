@@ -90,6 +90,8 @@ export interface PreviewCardForTitles {
   isManager?: boolean;
   isVariation?: boolean;
   printRun?: number;
+  /** NEO-714 — a print run that is not serial numbered (never `/N`). */
+  unnumberedPrintRun?: number;
   autographType?: string;
   cardVariation?: string;
 }
@@ -452,6 +454,7 @@ function assessAll(
       autographType: card.autographType,
       attributes: card.attributes,
       printRun: card.printRun,
+      unnumberedPrintRun: card.unnumberedPrintRun,
     };
     // Membership is read with the card's OWN variation and without the box
     // draft, so nothing the operator types on the step takes a card off it.

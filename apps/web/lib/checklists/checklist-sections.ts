@@ -131,6 +131,8 @@ function withoutSubset(row: PublishedChecklistRow): ChecklistSectionRow {
   if (row.noTeam) out.noTeam = true;
   // NEO-616: a parallel section's per-card print run (foil × colour layout).
   if (row.printRun !== undefined) out.printRun = row.printRun;
+  // NEO-714: a print run that is known but not serial numbered ("PR25812").
+  if (row.unnumberedPrintRun !== undefined) out.unnumberedPrintRun = row.unnumberedPrintRun;
   if (row.prospect) out.prospect = true;
   // NEO-715: the bilingual layout's MANAGER tag.
   if (row.manager) out.manager = true;

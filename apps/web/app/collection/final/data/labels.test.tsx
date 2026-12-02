@@ -45,6 +45,7 @@ function card(over: Partial<Card> = {}): Card {
     players: [{ id: "p", name: "Shohei Ohtani" }],
     teams: [{ id: "t", name: "Dodgers", location: "Los Angeles", primary: "#005A9C", secondary: "#EF3E42" }],
     printRun: null,
+    unnumberedPrintRun: null,
     features: [],
     cardVariation: null,
     isVariation: false,

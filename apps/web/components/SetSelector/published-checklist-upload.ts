@@ -73,6 +73,10 @@ function rowBytes(row: ChecklistSectionRow): number {
     // so the stored-row type (which learns `printRun` with the server's
     // validator) is not what decides whether the bytes are counted.
     ...(row.printRun !== undefined ? { printRun: row.printRun } : {}),
+    // NEO-714: a print run that is not serial numbered is stored beside it.
+    ...(row.unnumberedPrintRun !== undefined
+      ? { unnumberedPrintRun: row.unnumberedPrintRun }
+      : {}),
     // NEO-591: the server stores a prospect claim beside the rest.
     ...(row.prospect ? { prospect: true as const } : {}),
     // Display-only: which teams sat inside the Prospect parens, stored too.

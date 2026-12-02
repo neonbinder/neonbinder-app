@@ -179,6 +179,8 @@ const candidateInputValidator = v.object({
   teamCell: v.optional(v.string()),
   rawTeamName: v.optional(v.string()),
   printRun: v.optional(v.number()),
+  // NEO-714 — print run that is not serial numbered ("PR25812").
+  unnumberedPrintRun: v.optional(v.number()),
   autographType: v.optional(v.string()),
   cardVariation: v.optional(v.string()),
   // NEO-693 (Q6) — BSC's note behind an UER / ERR chip; offered at creation.
@@ -1341,6 +1343,7 @@ export const getReadyCandidates = query({
         isManager: v.optional(v.boolean()),
         teamCell: v.optional(v.string()),
         printRun: v.optional(v.number()),
+        unnumberedPrintRun: v.optional(v.number()),
         autographType: v.optional(v.string()),
         cardVariation: v.optional(v.string()),
         cardError: v.optional(v.string()),
@@ -1410,6 +1413,7 @@ export const getReadyCandidates = query({
         isManager: r.isManager,
         teamCell: r.teamCell,
         printRun: r.printRun,
+        unnumberedPrintRun: r.unnumberedPrintRun,
         autographType: r.autographType,
         cardVariation: r.cardVariation,
         cardError: r.cardError,

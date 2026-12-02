@@ -151,6 +151,8 @@ export const catalogCardFields = {
   /** The card-bearing row it hangs off (`cardChecklist.selectorOptionId`). */
   variantId: v.id("selectorOptions"),
   printRun: v.optional(v.number()),
+  /** NEO-714 — a known print run that is not serial numbered (never `/N`). */
+  unnumberedPrintRun: v.optional(v.number()),
   /** Image or photo variation name ("Sliding"). */
   cardVariation: v.optional(v.string()),
   /** Set on a variation: the regular card it is a variation of. */
@@ -373,6 +375,9 @@ export class CatalogReader {
       sortOrder: card.sortOrder,
       variantId: card.selectorOptionId,
       ...(card.printRun !== undefined ? { printRun: card.printRun } : {}),
+      ...(card.unnumberedPrintRun !== undefined
+        ? { unnumberedPrintRun: card.unnumberedPrintRun }
+        : {}),
       ...(card.cardVariation ? { cardVariation: card.cardVariation } : {}),
       ...(card.variationOfCardId
         ? { variationOfCardId: card.variationOfCardId }

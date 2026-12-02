@@ -179,7 +179,7 @@
 - [No-Base parallel source](patterns_no_base_parallel_source_specs.md) — NEO-673 section names by state, (current)/(source), loading heading, sleeve titles, Pulse Premier
 - [NEO-672 swap pills](patterns_neo672_career_swap_pills.md) — "Swap <gap> for" list; on-card "/" fixture; toast axe; mobile; throw plant: seed first
 - [Player alias box](patterns_player_alias_read_back_and_remember_box.md) — NEO-671 remember box, Aliases read-back; Possible matches via hand-made sport + Josh/Joshua
-- [sr-only is visible to PW](patterns_sr_only_counts_as_visible_and_caret_proof.md) — 1x1 box passes toBeVisible; caret proof = Backspace, no End
+- [sr-only is visible to PW](patterns_sr_only_counts_as_visible_and_caret_proof.md) — 1x1 box passes toBeVisible; sr-only joins a name with a space; caret = Backspace
 - [Stale Vite serves another deployment](stale-vite-points-at-another-deployment.md) — e2e-run reuses Vite by cwd only; compare served Convex URL to .env.local
 - [Set Up wizard specs](patterns_set_up_wizard_specs_and_full_page_axe.md) — NEO-681 door/footer/ledger handles, drill-path return, a failed Build row by hand
 - [Alias-linked Player row](patterns_alias_linked_player_row_neo680.md) — NEO-680 Aliases fixture, note, title; link on open; helpers settle rows by exact name
@@ -205,4 +205,5 @@
 - [Edit names pencil (NEO-706)](patterns_edit_names_pencil_and_card_text_paragraph.md) — chip/paragraph text clash; Player tile on every card; status lines
 - [NEO-711 drop settings, college](patterns_neo711_drop_toggles_and_college_team_fixtures.md) — stored chips, pill live, panel cells, cameo Card titles dialog, NCAA team
 - [Reconcile picks demo](patterns_reconcile_picks_demo_spec.md) — NEO-716 handles, pick = aria-pressed; demo axe via Demo theme radios; axe varies with scroll
+- [Dashboard title via The Chase](patterns_dashboard_title_via_the_chase.md) — Want the row; Chase link name is the title
 - [NPB PDF spec](patterns_npb_pdf_spec_manager_stint_and_drawer_chips.md) — NEO-715 namesakes in a hand-made sport, MGR gap/prefill handles, admin stint read-back

@@ -143,7 +143,7 @@ describe("NEO-711 adversarial: periods beside digits (trim 2)", () => {
 });
 
 describe("NEO-711 adversarial: \"&\" (trims 3 and 4)", () => {
-  it("a spaced \"A & G\" in the set is never touched: trims 3 and 4 pass over it, and step 13 takes the \"Jr\"", () => {
+  it("a spaced \"A & G\" in the set is never touched: trims 3 and 4 pass over it, and step 14 takes the \"Jr\"", () => {
     // Jason, 2026-12-01: "The & rule should only apply to players/teams when
     // there are multiples put together it should not apply to the whole
     // title". Read across the whole title, trim 4 would have fit here as
@@ -254,9 +254,9 @@ describe("NEO-711 adversarial: words that only start like a trim", () => {
 describe("NEO-711 adversarial: first fit, all put back, none after the list", () => {
   // NEO-711 — five trims now, and the whole team is step 15 (was 14). Step 13
   // drops "Jr." on the way; the refill puts it back once the team is out.
-  it("all five together are not enough: all five go back and step 15 takes the team", () => {
+  it("all five together are not enough: all five go back and step 16 takes the team", () => {
     // Every trim has something here ("#", "J.T.", "Jr.", " & ",
-    // "Autographs"), together 7 characters; step 13's " Jr." is 4, the team 13.
+    // "Autographs"), together 7 characters; step 14's " Jr." is 4, the team 13.
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Sapphire Edition",
@@ -271,14 +271,14 @@ describe("NEO-711 adversarial: first fit, all put back, none after the list", ()
       "2024 Topps Chrome Sapphire Edition Autographs J.T. Realmuto Jr. & Juan Soto #A-1",
     );
     expect(a.dropped).toEqual(["Diamondbacks"]);
-    expect(a.tidyUpSteps).toEqual([15]);
+    expect(a.tidyUpSteps).toEqual([16]);
   });
 
-  // NEO-711 — number 15 -> 16, first name 20 -> 21; "Jr" goes at step 13.
+  // NEO-711 — number 15 -> 16, first name 20 -> 21; "Jr" goes at step 14.
   it("after a Tidy Up cut the trims are tried again, and it takes all five to fit", () => {
-    // Over by 19: the trims (7) fail, step 13 takes " Jr." (4), they fail
-    // again, the number (16) goes, they fail again, the last player's first
-    // name (21) goes, then all five fit.
+    // Over by 19: the trims (7) fail, step 14 takes " Jr." (4), they fail
+    // again, the number (17) goes, they fail again, the last player's first
+    // name (22) goes, then all five fit.
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Update Series Sapphire Edition Gold",
@@ -292,12 +292,12 @@ describe("NEO-711 adversarial: first fit, all put back, none after the list", ()
       "2024 Topps Chrome Update Series Sapphire Edition Gold Autograph JT Realmuto Soto",
     );
     expect(a.dropped).toEqual(["#A-1", "Juan"]);
-    expect(a.tidyUpSteps).toEqual([16, 21]);
+    expect(a.tidyUpSteps).toEqual([17, 22]);
   });
 
   // NEO-711 — the last step is 26 (was 25), and step 13 has taken "Jr." (it
   // was a trim, and so put back, before).
-  it("over the cap after step 26: no trim stays, and Reprint, VAR, the surnames and /25 are never cut", () => {
+  it("over the cap after step 27: no trim stays, and Reprint, VAR, the surnames and /25 are never cut", () => {
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Update Series Sapphire Edition Gold Wave Platinum Anniversary",
@@ -315,13 +315,13 @@ describe("NEO-711 adversarial: first fit, all put back, none after the list", ()
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Platinum Anniversary Jersey Patches Realmuto & Soto Reprint /25 VAR",
     );
     expect(a.fits).toBe(false);
-    expect(a.tidyUpSteps).toEqual([16, 21, 23, 26]);
+    expect(a.tidyUpSteps).toEqual([17, 22, 24, 27]);
   });
 });
 
 describe("NEO-711 adversarial: a college team with no location", () => {
   // NEO-711 — the whole team is step 15 (was 14).
-  it("has nothing to cut at step 12, so the trims are tried, fail, and the whole team goes at 15", () => {
+  it("has nothing to cut at step 13, so the trims are tried, fail, and the whole team goes at 16", () => {
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Update Series Sapphire Edition Gold Wave",
@@ -336,7 +336,7 @@ describe("NEO-711 adversarial: a college team with no location", () => {
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave J.T. Realmuto #15",
     );
     expect(a.dropped).toEqual(["Wolverines"]);
-    expect(a.tidyUpSteps).toEqual([15]);
+    expect(a.tidyUpSteps).toEqual([16]);
   });
 
   it("fits by trims: the team stays whole", () => {
@@ -387,14 +387,14 @@ describe("NEO-711 adversarial: the left-out line reads through trims, never past
     );
   });
 
-  it("father and son: both said, the son's \"Jr\" dropped (step 13), nothing left out", () => {
+  it("father and son: both said, the son's \"Jr\" dropped (step 14), nothing left out", () => {
     const card = fatherSon(["Vladimir Guerrero", "Vladimir Guerrero Jr."]);
     expect(
       leftOutOfTitle(card, "1991 Upper Deck Father Son Vladimir Guerrero Vladimir Guerrero 1"),
     ).toEqual([]);
   });
 
-  it("a lone Jr player with the Jr dropped (step 13) is still said", () => {
+  it("a lone Jr player with the Jr dropped (step 14) is still said", () => {
     const card = fatherSon(["Ken Griffey Jr."]);
     expect(leftOutOfTitle(card, "1991 Upper Deck Father Son Ken Griffey 1")).toEqual([]);
   });

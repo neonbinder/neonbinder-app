@@ -186,6 +186,12 @@ export type ListingCardFacts = {
   cardError?: string;
   printRun?: number;
   /**
+   * NEO-714 — `cardChecklist.unnumberedPrintRun`: a print run that is not
+   * serial numbered. Never `/N`: no default and no `bornCardPrintRun` read it,
+   * so a new card is titled with the value it carries.
+   */
+  unnumberedPrintRun?: number;
+  /**
    * NEO-312 — the features map to merge onto INSTEAD of the set snapshot (a
    * parallel copy's). The commit and the pre-save step never pass it.
    */
@@ -333,6 +339,7 @@ export function listingInputsForCard(
     ...(traits.autograph ? { isAutograph: true } : {}),
     ...(traits.autographFormat ? { autographed: traits.autographFormat } : {}),
     printRun: card.printRun,
+    ...(card.unnumberedPrintRun ? { unnumberedPrintRun: card.unnumberedPrintRun } : {}),
     ...(traits.shortPrint ? { shortPrint: traits.shortPrint } : {}),
     ...(traits.reprint ? { isReprint: true } : {}),
     ...(traits.caseHit ? { isCaseHit: true } : {}),

@@ -33,6 +33,7 @@ function card(n: number | string, variation: string | null = null): Card {
     players: [{ id: `p-${n}`, name: `Player ${n}` }],
     teams: [],
     printRun: null,
+    unnumberedPrintRun: null,
     features: [],
     cardVariation: variation,
     isVariation: variation !== null,

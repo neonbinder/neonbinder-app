@@ -68,3 +68,10 @@ the background fetch ran while still on Checklist: the rail link "Fetch from mar
 marketplace-linked Insert/Parallel types: a hand-made set has zero lines, so its rail never marks
 fetch done and only timing separates old vs new. The fetch lines (`statusForSet`) are per set, not
 per test user, so a rerun on the same seed finds them already fetched.
+
+**Footer button order (NEO-714 Skip):** `setUpFooter(page).getByRole("button")` with
+`toHaveText(["Skip", "Next"])` proves order AND that nothing sits between (first step has no Back);
+after a saved checklist `toHaveText(["Next"])` is the Skip-gone proof that a plant
+"Skip always rendered" turns red. The old held line "Add your checklist to go on." is gone; held Next
+has no description now. Held Next refusal: `next.focus()` + Enter (a button owns Enter, so the
+wizard-wide Enter does not fire), then assert the Checklist heading and Skip still there.
