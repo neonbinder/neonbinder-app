@@ -178,6 +178,9 @@ const IMPLIED_CHIP_NOTE = {
 const PRINT_RUN_MAX = 1_000_000;
 const PRINT_RUN_MESSAGE =
   "Print run must be a whole number between 1 and 1,000,000.";
+// NEO-714 — the same bound for the run that is not serial numbered.
+const UNNUMBERED_PRINT_RUN_MESSAGE =
+  "Print run (not numbered) must be a whole number between 1 and 1,000,000.";
 
 /**
  * NEO-358 — the refusal for a cleared Card title. The same sentence as
@@ -275,6 +278,8 @@ type CardDetailCard = {
   teamNoneConfirmedAt?: number;
   attributes?: string[];
   printRun?: number;
+  /** NEO-714 — print run that is not serial numbered ("PR25812"); never read as "/N". */
+  unnumberedPrintRun?: number;
   cardVariation?: string;
   /** NEO-693 — the detail behind an ERR / UER chip; read only while one is on. */
   cardError?: string;
@@ -749,6 +754,28 @@ export function CardDetailFields({
     onEmptyCommit: () => commitField({ printRun: null }, "Cleared Print run"),
   });
 
+  // NEO-714 — the card's print run when it is known but NOT serial numbered.
+  // Saved and cleared exactly like Print run (/N): `null` is the only spelling
+  // of "none" on the wire. It never changes the row's own print run.
+  const unnumberedPrintRunField = useReactiveField({
+    value: card.unnumberedPrintRun != null ? String(card.unnumberedPrintRun) : "",
+    onSave: async (trimmed) => {
+      const parsed = Number(trimmed);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > PRINT_RUN_MAX) {
+        throw new Error(UNNUMBERED_PRINT_RUN_MESSAGE);
+      }
+      await commitField(
+        { unnumberedPrintRun: parsed },
+        "Saved Print run (not numbered)",
+      );
+    },
+    onEmptyCommit: () =>
+      commitField(
+        { unnumberedPrintRun: null },
+        "Cleared Print run (not numbered)",
+      ),
+  });
+
   const variationField = useReactiveField({
     value: card.cardVariation ?? "",
     onSave: (trimmed) =>
@@ -835,6 +862,7 @@ export function CardDetailFields({
   const notesHintId = `${uid}-notes-hint`;
   const notesId = `${uid}-notes`;
   const printRunErrorId = `${uid}-print-run-error`;
+  const unnumberedPrintRunErrorId = `${uid}-unnumbered-print-run-error`;
   const variationErrorId = `${uid}-variation-error`;
   const errorErrorId = `${uid}-card-error-error`;
 
@@ -1741,6 +1769,35 @@ export function CardDetailFields({
               busy={printRunField.busy}
               error={printRunField.error}
               errorId={printRunErrorId}
+            />
+          </div>
+          <div>
+            <label className="block text-[10px] uppercase tracking-wide text-ink-3 mb-1">
+              Print run (not numbered)
+            </label>
+            <Input
+              bare
+              {...unnumberedPrintRunField.inputProps}
+              type="number"
+              readOnly={unnumberedPrintRunField.busy}
+              aria-busy={unnumberedPrintRunField.busy || undefined}
+              aria-invalid={unnumberedPrintRunField.error ? true : undefined}
+              aria-describedby={
+                unnumberedPrintRunField.error
+                  ? unnumberedPrintRunErrorId
+                  : undefined
+              }
+              className={`${fieldClass("unnumberedPrintRun")} w-full p-1.5 text-sm`}
+              placeholder="e.g. 25812"
+              aria-label="Print run (not numbered)"
+              min={1}
+              max={PRINT_RUN_MAX}
+              step={1}
+            />
+            <FieldFeedback
+              busy={unnumberedPrintRunField.busy}
+              error={unnumberedPrintRunField.error}
+              errorId={unnumberedPrintRunErrorId}
             />
           </div>
           {traits.autograph && (

@@ -95,6 +95,7 @@ function titleInputs(card: Card): ListingCardInputs {
     autographed: card.features.includes("AU") ? "On Card" : "None",
     shortPrint: card.features.includes("SP") ? "SP" : "None",
     printRun: card.printRun ?? undefined,
+    unnumberedPrintRun: card.unnumberedPrintRun ?? undefined,
     cardVariation: card.cardVariation ?? undefined,
     teamNames: card.teams.map((t) => (t.location ? `${t.location} ${t.name}` : t.name)),
     // NEO-606 — the demo's teams carry their Location / Name like NB's rows do.

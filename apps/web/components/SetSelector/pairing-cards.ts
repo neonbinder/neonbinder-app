@@ -54,6 +54,8 @@ export type ReadyCandidate = {
   /** NEO-591 — the row's team cell as printed; see `PairingCard.teamCell`. */
   teamCell?: string;
   printRun?: number;
+  /** NEO-714 — see `PairingCard.unnumberedPrintRun`. */
+  unnumberedPrintRun?: number;
   autographType?: string;
   cardVariation?: string;
   /** NEO-693 — BSC's note behind an UER / ERR chip; see `PairingCard.cardError`. */
@@ -122,6 +124,7 @@ export function candidateToPairingCard(
     isRookie: c.isRookie,
     isRelic: c.isRelic,
     printRun: c.printRun,
+    unnumberedPrintRun: c.unnumberedPrintRun,
     autographType: c.autographType,
     cardVariation: c.cardVariation,
     // NEO-693: BSC's error note, spread only when present so every other card

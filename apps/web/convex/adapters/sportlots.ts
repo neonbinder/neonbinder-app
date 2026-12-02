@@ -66,6 +66,7 @@ import { SL_SELECTOR_BUDGET } from "./selectorBudgets";
 // skip a paused side via `resolvableSides`; these guards are the adapter's own
 // backstop for any caller that reaches it directly.
 import { isPlatformPaused } from "../marketplacePause";
+import { splitUnnumberedPrintRun } from "../../lib/cards/unnumbered-print-run";
 import { pausedSyncMessage } from "../selectorSyncStore";
 // NEO-321 follow-up — a structured reason beside `success: false`, and the
 // self-imposed-limiter log line.
@@ -1485,6 +1486,8 @@ export function parseSlVariationMarker(desc: string): {
 function tokenizeSlDescription(desc: string): {
   attributes: string[];
   printRun?: number;
+  /** NEO-714 - a trailing "PR25812" taken off the name; never a /N. */
+  unnumberedPrintRun?: number;
   residual: string;
 } {
   const attributes: string[] = [];
@@ -1524,6 +1527,19 @@ function tokenizeSlDescription(desc: string): {
   }
 
   residual = residual.replace(/\s+/g, " ").trim();
+
+  // NEO-714: a known print run that is not serial numbered ("... PR25812",
+  // "... PR: 25,812") is the last token of the name once the markers above are
+  // out. It leaves the name and rides as its own number; it is never a /N.
+  const split = splitUnnumberedPrintRun(residual);
+  if (split.unnumberedPrintRun !== undefined) {
+    return {
+      attributes,
+      printRun,
+      unnumberedPrintRun: split.unnumberedPrintRun,
+      residual: split.name,
+    };
+  }
   return { attributes, printRun, residual };
 }
 
@@ -2004,6 +2020,8 @@ export type SlListcardsCard = {
   players?: string[];
   attributes?: string[];
   printRun?: number;
+  /** NEO-714 - a known print run that is not serial numbered; never a /N. */
+  unnumberedPrintRun?: number;
   autographType?: string;
   cardVariation?: string;
   /** NEO-189: SL marks a variation with ` [ VAR … ] ` and keeps the
@@ -2268,7 +2286,7 @@ export async function walkSlListcards(
         residual: withoutVariation,
       } = parseSlVariationMarker(working);
 
-      const { attributes, printRun, residual } =
+      const { attributes, printRun, unnumberedPrintRun, residual } =
         tokenizeSlDescription(withoutVariation);
       // NEO-343: a team card, "Philadelphia Eagles Team", names the team in
       // all three fields with the card-type word stripped — the same bare
@@ -2294,6 +2312,7 @@ export async function walkSlListcards(
         ...(teamCardTeam ? { teams: [teamCardTeam] } : {}),
         attributes: attributes.length ? attributes : undefined,
         printRun,
+        ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
         autographType: attributes.includes("AU") ? "Unknown" : undefined,
         // NEO-189: SportLots' answer to the domain question, plus its own
         // wording for the variation. Untranslated — see parseSlVariationMarker.
@@ -2381,6 +2400,8 @@ export const fetchSportLotsChecklist = action({
         players: v.optional(v.array(v.string())),
         attributes: v.optional(v.array(v.string())),
         printRun: v.optional(v.number()),
+        // NEO-714: a known print run that is not serial numbered.
+        unnumberedPrintRun: v.optional(v.number()),
         autographType: v.optional(v.string()),
         cardVariation: v.optional(v.string()),
         // NEO-189: does this source consider the row a variation of another

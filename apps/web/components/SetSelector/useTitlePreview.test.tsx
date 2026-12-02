@@ -182,6 +182,27 @@ describe("titleSourceChips — the insert and Set name in titles (NEO-335, NEO-5
     expect(labels(inputs)).not.toContain("Set name in titles");
   });
 
+  describe("NEO-714: the print run that is not numbered", () => {
+    it("is its own chip, valued 'PR 25812', right after Print run", () => {
+      const chips = titleSourceChips(fullInputs({ unnumberedPrintRun: 25812 }));
+      const at = chips.findIndex((c) => c.label === "Print run (not numbered)");
+      expect(at).toBeGreaterThan(0);
+      expect(chips[at].value).toBe("PR 25812");
+      expect(chips[at - 1].label).toBe("Print run");
+      expect(chips[at - 1].value).toBe("/199");
+    });
+
+    it("never turns the numbered chip into a PR or the reverse", () => {
+      const only = pairs(fullInputs({ printRun: undefined, unnumberedPrintRun: 25812 }));
+      expect(only).toContain("Print run (not numbered):PR 25812");
+      expect(only.some((p) => p.startsWith("Print run:"))).toBe(false);
+    });
+
+    it("a card without one has no such chip", () => {
+      expect(labels(fullInputs())).not.toContain("Print run (not numbered)");
+    });
+  });
+
   describe("NEO-535: a chip with no real value is not drawn", () => {
     it("a base card's 'Base' parallel gets no Parallel chip, in either case or number", () => {
       for (const parallelName of ["Base", "base", "Bases"]) {

@@ -1405,6 +1405,12 @@ export const publishedChecklistStoredRowValidator = v.object({
    * re-check sets it, and only from a valid value.
    */
   printRun: v.optional(v.number()),
+  /**
+   * NEO-714 — the card's print run when the file gives one that is NOT
+   * serial numbered ("PR25812", "PR: 25812"), an integer 1..MAX_BSC_PRINT_RUN.
+   * Never read as "/N".
+   */
+  unnumberedPrintRun: v.optional(v.number()),
   prospect: v.optional(v.boolean()),
   /**
    * NEO-715 — the checklist prints the card as a rookie ("RC" / "ROOKIE") or as
@@ -2405,6 +2411,10 @@ export default defineSchema({
     // Numbered card print run (e.g. /99). Derived from BSC printRun or
     // set-level metadata; absent on unnumbered cards.
     printRun: v.optional(v.number()),
+    // NEO-714: the card's own print run when it is known but NOT serial
+    // numbered ("PR25812"). A whole number 1..1,000,000, never read as "/N":
+    // no row default, no variant refresh, no attention. No index.
+    unnumberedPrintRun: v.optional(v.number()),
     // LEGACY (NEO-217). The raw marketplace autograph string ("On-Card" /
     // "Sticker" / "Cut", and SportLots' literal "Unknown"). Still arrives on
     // the commit wire and is still derived into `features.autographed` at
@@ -3583,6 +3593,8 @@ export default defineSchema({
     prospectTeam: v.optional(v.string()),
     prospectTeams: v.optional(v.array(v.string())),
     printRun: v.optional(v.number()),
+    // NEO-714: print run that is not serial numbered; see cardChecklist.
+    unnumberedPrintRun: v.optional(v.number()),
     autographType: v.optional(v.string()),
     cardVariation: v.optional(v.string()),
     // NEO-693 (Q6): BSC's note behind an UER / ERR chip, offered once when the

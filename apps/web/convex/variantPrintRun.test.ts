@@ -158,6 +158,57 @@ describe("printRunsFromChecklistRows", () => {
   });
 });
 
+describe("checklistRowFactsForCards: the print run that is not numbered (NEO-714)", () => {
+  const mk = (id: string, cardNumber: string, player: string) => ({
+    id,
+    cardNumber,
+    players: [player],
+  });
+  const r = (number: string, player: string, extra: { printRun?: number; unnumberedPrintRun?: number }) => ({
+    number,
+    players: [player],
+    teams: [] as string[],
+    ...extra,
+  });
+
+  test("a paired row's own unnumbered run is a fact beside the numbered one", () => {
+    const facts = checklistRowFactsForCards(
+      [mk("a", "1", "Joe Montana"), mk("b", "2", "Jerry Rice")],
+      [
+        r("1", "Joe Montana", { unnumberedPrintRun: 25812 }),
+        r("2", "Jerry Rice", { printRun: 5, unnumberedPrintRun: 500 }),
+      ],
+    );
+    expect(facts.get("a")).toEqual({ unnumberedPrintRun: 25812 });
+    expect(facts.get("b")).toEqual({ printRun: 5, unnumberedPrintRun: 500 });
+  });
+
+  test("a value that is not a real run is no fact", () => {
+    for (const bad of [0, -5, 2.5, 1_000_001]) {
+      const facts = checklistRowFactsForCards(
+        [mk("a", "1", "Joe Montana")],
+        [r("1", "Joe Montana", { unnumberedPrintRun: bad })],
+      );
+      expect(facts.size).toBe(0);
+    }
+  });
+
+  test("a pair whose players disagree gives none", () => {
+    const facts = checklistRowFactsForCards(
+      [mk("a", "1", "Joe Montana")],
+      [r("1", "Someone Else", { unnumberedPrintRun: 25812 })],
+    );
+    expect(facts.size).toBe(0);
+  });
+
+  test("it is never read as the row's numbered print run", () => {
+    const cards = [mk("a", "1", "Joe Montana")];
+    const rows = [r("1", "Joe Montana", { unnumberedPrintRun: 25812 })];
+    expect(printRunsFromChecklistRows(cards, rows).size).toBe(0);
+    expect(sharedPrintRun([{ unnumberedPrintRun: 25812 } as { printRun?: number }])).toBeUndefined();
+  });
+});
+
 type T = ReturnType<typeof convexTest>;
 type SO = Id<"selectorOptions">;
 

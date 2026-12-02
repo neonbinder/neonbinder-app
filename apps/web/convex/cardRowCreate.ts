@@ -138,6 +138,12 @@ export type NewCardRow = {
    */
   isVariation?: boolean;
   printRun?: number;
+  /**
+   * NEO-714 — the card's own print run when it is known but NOT serial
+   * numbered ("PR25812"). Born as given: no row default (unlike `printRun`),
+   * never read as "/N".
+   */
+  unnumberedPrintRun?: number;
   cardVariation?: string;
   /**
    * NEO-693 — the detail of an ERR / UER chip. Set at creation only (BSC's own
@@ -471,6 +477,8 @@ export function buildCardRowForInsert(
     // `isRookie` / `isRelic` columns are never written.
     attributes: born.attributes,
     printRun: born.printRun,
+    // NEO-714 — the card's own value, as given; never defaulted from the row.
+    unnumberedPrintRun: born.unnumberedPrintRun,
     // NEO-217: `autographType` is NOT written; `features.autographed` is the
     // one truth for "this card is an autograph".
     // NEO-335 — stored trimmed (blank is none), the value the pre-save

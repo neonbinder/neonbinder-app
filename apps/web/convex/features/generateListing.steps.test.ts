@@ -1,6 +1,6 @@
 /**
- * NEO-711 (Jason, 2026-11-30) — the title cut list as 26 whole-numbered steps,
- * one test each, plus the Tidy Up line, college teams at step 12, and the
+ * NEO-711 (Jason, 2026-11-30) — the title cut list as 27 whole-numbered steps,
+ * one test each, plus the Tidy Up line, college teams at step 13, and the
  * per-call quiet steps behind "Drop Team / Drop Number when necessary".
  *
  * Every step test names the card it builds, the title in full (`raw`, every
@@ -12,16 +12,19 @@
  * the 80-character cap lifted (`uncapped`), so it is the real full title.
  * Every such card also checks that quiet (below) leaves its title alone.
  *
- *   1-13  quiet: the card is not sent to Tidy Up
+ *   1-14  quiet: the card is not sent to Tidy Up (12, the unnumbered print
+ *         run, and 13, part of a team, are cuts that are listed as left out;
+ *         NEO-714 put 12 in and moved every step from 12 on down one)
  *   ----  the Tidy Up line
- *   14-26 Tidy Up while still out after the refill (15 and 16 may be made
+ *   15-27 Tidy Up while still out after the refill (16 and 17 may be made
  *         quiet by the caller)
  *
  * NEO-711 (Jason, 2026-12-01: "lets take trim 5 (the Jr) and move it to be
  * the new step 13. And lets make it trim all postfixes (jr, sr, III). Lets
  * also keep it as the last thing before tidy up so Cameo goes into Tidy Up
  * now"): step 13 is every generational suffix, the cameos moved 13 -> 14, and
- * every later step moved down one (old 14-25 are 15-26).
+ * every later step moved down one (old 14-25 are 15-26). NEO-714 (Jason, 2026-12-01) put the unnumbered print
+ * run at 12, so the old 12-26 are 13-27 now.
  */
 import { beforeAll, describe, expect, test, vi } from "vitest";
 import {
@@ -88,7 +91,7 @@ function tidyUp(a: ListingTitleAssessment, step: number, left: string[]) {
   expect(a.coreFits).toBe(false);
 }
 
-describe("NEO-711 the cut list, steps 1-26, one each", () => {
+describe("NEO-711 the cut list, steps 1-27, one each", () => {
   test("step 1: the other chips (ERR) go first, before Base (2)", () => {
     const card: ListingCardInputs = {
       year: "2023",
@@ -247,7 +250,7 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
     quiet(a);
   });
 
-  test("step 10: the second Rookie goes, before part of the team (12)", () => {
+  test("step 10: the second Rookie goes, before part of the team (13)", () => {
     const a = shortens(
       {
         year: "2024",
@@ -265,7 +268,7 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
     quiet(a);
   });
 
-  test("step 11: \"Rookie\" becomes \"RC\" in a level's name, before part of the team (12)", () => {
+  test("step 11: \"Rookie\" becomes \"RC\" in a level's name, before part of the team (13)", () => {
     const a = shortens(
       {
         year: "2024",
@@ -283,7 +286,7 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
     quiet(a);
   });
 
-  test("step 12: a team drops its location (\"New York Yankees\" -> \"Yankees\"), before the cameo (14)", () => {
+  test("step 13: a team drops its location (\"New York Yankees\" -> \"Yankees\"), before the cameo (15)", () => {
     const a = shortens(
       {
         year: "2024",
@@ -302,7 +305,7 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
     quiet(a);
   });
 
-  test("step 12: a college team drops its mascot (\"Michigan Wolverines\" -> \"Michigan\"), before the cameo (14)", () => {
+  test("step 13: a college team drops its mascot (\"Michigan Wolverines\" -> \"Michigan\"), before the cameo (15)", () => {
     const a = shortens(
       {
         year: "2024",
@@ -323,7 +326,7 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
 
   // NEO-711 (Jason, 2026-12-01) — step 13 is new: the old trim 5 ("Jr")
   // widened to every generational suffix, as one cut, the last above the line.
-  test("step 13: \"Jr.\" goes, before the whole team (15): quiet", () => {
+  test("step 14: \"Jr.\" goes, before the whole team (16): quiet", () => {
     const a = shortens(
       {
         year: "2024",
@@ -341,7 +344,7 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
     quiet(a);
   });
 
-  test("step 13: \"Sr.\" goes the same way", () => {
+  test("step 14: \"Sr.\" goes the same way", () => {
     const a = shortens(
       {
         year: "1989",
@@ -357,7 +360,7 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
     quiet(a);
   });
 
-  test("step 13: \"III\" goes the same way", () => {
+  test("step 14: \"III\" goes the same way", () => {
     const a = shortens(
       {
         year: "2024",
@@ -374,7 +377,7 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
     quiet(a);
   });
 
-  test("step 13: two players' suffixes go in the one step", () => {
+  test("step 14: two players' suffixes go in the one step", () => {
     const a = shortens(
       {
         year: "2024",
@@ -391,7 +394,7 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
     quiet(a);
   });
 
-  test("step 13: a cameo's suffix goes too, and the cameo itself stays (14 not reached)", () => {
+  test("step 14: a cameo's suffix goes too, and the cameo itself stays (15 not reached)", () => {
     const a = shortens(
       {
         year: "2024",
@@ -409,7 +412,7 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
     quiet(a);
   });
 
-  test("step 13: a cameo whose only cut is its suffix is kept, and nothing is left out or sent to Tidy Up", () => {
+  test("step 14: a cameo whose only cut is its suffix is kept, and nothing is left out or sent to Tidy Up", () => {
     const card: ListingCardInputs = {
       year: "2024",
       manufacturer: "Topps",
@@ -421,17 +424,17 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
     };
     const a = assessListingTitle(card);
     expect(a.title).toBe("2024 Topps Chrome Update Series Edition Gold Shohei Ohtani & Ken Griffey Dodgers");
-    // The cameo stays (step 14 not reached); only its suffix went.
+    // The cameo stays (step 15 not reached); only its suffix went.
     expect(a.title).toContain("Ken Griffey");
     expect(a.title).not.toMatch(/\bJr\b/);
-    expect(a.tidyUpSteps).not.toContain(14);
-    // A suffix that went at step 13 is never a loss: not on "Left out", no Tidy Up.
+    expect(a.tidyUpSteps).not.toContain(15);
+    // A suffix that went at step 14 is never a loss: not on "Left out", no Tidy Up.
     expect(leftOutOfTitle(card, a.title)).toEqual([]);
     expect(a.dropped).toEqual([]);
     expect(a.tidyUp).toBe(false);
   });
 
-  test("step 13 is not reached when the title fits, or the trims alone fit it: the suffix stays", () => {
+  test("step 14 is not reached when the title fits, or the trims alone fit it: the suffix stays", () => {
     const fits: ListingCardInputs = {
       year: "2024",
       manufacturer: "Topps",
@@ -441,7 +444,7 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
       teamNames: ["Royals"],
     };
     expect(assessListingTitle(fits).title).toBe("2024 Topps Chrome Bobby Witt Jr. #7 Royals");
-    // 81: trim 1 (the "#") fits it, so the loop stops before step 13.
+    // 81: trim 1 (the "#") fits it, so the loop stops before step 14.
     const a = shortens(
       { ...fits, setName: "Chrome Update Series Sapphire Edition Magenta" },
       "2024 Topps Chrome Update Series Sapphire Edition Magenta Bobby Witt Jr. #7 Royals",
@@ -451,8 +454,8 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
   });
 
   // NEO-711 (Jason, 2026-12-01: "Cameo goes into Tidy Up now") — the cameo
-  // moved 13 -> 14, the first step below the Tidy Up line.
-  test("step 14: the cameo goes, the first step below the line, before the whole team (15): Tidy Up", () => {
+  // moved 14 -> 15, the first step below the Tidy Up line.
+  test("step 15: the cameo goes, the first step below the line, before the whole team (16): Tidy Up", () => {
     const a = shortens(
       {
         year: "2024",
@@ -466,10 +469,10 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
       "2024 Topps Chrome Update Series Sapphire Edition Gold Shohei Ohtani & Mookie Betts #300 Dodgers",
       "2024 Topps Chrome Update Series Sapphire Edition Gold Shohei Ohtani #300 Dodgers",
     );
-    tidyUp(a, 14, ["Mookie Betts"]);
+    tidyUp(a, 15, ["Mookie Betts"]);
   });
 
-  test("step 15: the whole team goes, before the card number (16): Tidy Up", () => {
+  test("step 16: the whole team goes, before the card number (17): Tidy Up", () => {
     const a = shortens(
       {
         year: "2024",
@@ -482,10 +485,10 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Vladimir Guerrero #27 Blue Jays",
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Vladimir Guerrero #27",
     );
-    tidyUp(a, 15, ["Blue Jays"]);
+    tidyUp(a, 16, ["Blue Jays"]);
   });
 
-  test("step 16: the card number goes, before \"VAR: X\" -> \"Variation\" (17): Tidy Up", () => {
+  test("step 17: the card number goes, before \"VAR: X\" -> \"Variation\" (18): Tidy Up", () => {
     const a = shortens(
       {
         year: "2024",
@@ -499,10 +502,10 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
       // Step 3 made it "VAR: ..." on the way.
       "2024 Topps Chrome Update Series Gold Wave Black Juan Soto VAR: Throwback Uniform",
     );
-    tidyUp(a, 16, ["#SSP-44"]);
+    tidyUp(a, 17, ["#SSP-44"]);
   });
 
-  test("step 17: \"VAR: X\" -> \"Variation\" when that cut alone fits, before RELIC when Memorabilia is said (18): Tidy Up", () => {
+  test("step 18: \"VAR: X\" -> \"Variation\" when that cut alone fits, before RELIC when Memorabilia is said (19): Tidy Up", () => {
     const a = shortens(
       {
         year: "2024",
@@ -516,10 +519,10 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
       "2024 Topps Chrome Update Series Gold Wave Memorabilia Bobby Witt RELIC Variation: Throwback Uniform",
       "2024 Topps Chrome Update Series Gold Wave Memorabilia Bobby Witt RELIC Variation",
     );
-    tidyUp(a, 17, ["Throwback Uniform"]);
+    tidyUp(a, 18, ["Throwback Uniform"]);
   });
 
-  test("step 18: RELIC goes when the title says Memorabilia, before AUTO when Signature is said (19): Tidy Up", () => {
+  test("step 19: RELIC goes when the title says Memorabilia, before AUTO when Signature is said (20): Tidy Up", () => {
     const a = shortens(
       {
         year: "2024",
@@ -533,10 +536,10 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
       "2024 Topps Chrome Update Series Black Signature Memorabilia Julio Rodriguez AUTO RELIC",
       "2024 Topps Chrome Update Series Black Signature Memorabilia Julio Rodriguez AUTO",
     );
-    tidyUp(a, 18, ["RELIC"]);
+    tidyUp(a, 19, ["RELIC"]);
   });
 
-  test("step 19: AUTO goes when the title says Signatures, before Case Hit (20): Tidy Up", () => {
+  test("step 20: AUTO goes when the title says Signatures, before Case Hit (21): Tidy Up", () => {
     const a = shortens(
       {
         year: "2024",
@@ -550,10 +553,10 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
       "2024 Topps Chrome Update Series Pink Shimmer Signatures Adley Rutschman AUTO Case Hit",
       "2024 Topps Chrome Update Series Pink Shimmer Signatures Adley Rutschman Case Hit",
     );
-    tidyUp(a, 19, ["AUTO"]);
+    tidyUp(a, 20, ["AUTO"]);
   });
 
-  test("step 20: Case Hit goes, before a first name (21): Tidy Up", () => {
+  test("step 21: Case Hit goes, before a first name (22): Tidy Up", () => {
     const a = shortens(
       {
         year: "2024",
@@ -566,10 +569,10 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Black Spencer Strider Case Hit",
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Black Spencer Strider",
     );
-    tidyUp(a, 20, ["Case Hit"]);
+    tidyUp(a, 21, ["Case Hit"]);
   });
 
-  test("step 21: a first name goes, before RELIC (22): Tidy Up", () => {
+  test("step 22: a first name goes, before RELIC (23): Tidy Up", () => {
     const a = shortens(
       {
         year: "2024",
@@ -582,11 +585,11 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Refractor Mike Trout RELIC",
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Refractor Trout RELIC",
     );
-    tidyUp(a, 21, ["Mike"]);
+    tidyUp(a, 22, ["Mike"]);
     expect(a.firstNameLost).toBe(true);
   });
 
-  test("step 22: RELIC goes, before SP / SSP (24): Tidy Up", () => {
+  test("step 23: RELIC goes, before SP / SSP (25): Tidy Up", () => {
     const a = shortens(
       {
         year: "2024",
@@ -600,10 +603,10 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
       "2024 Topps Chrome Update Series Sapphire Edition Orange Wave Platinum Ichiro RELIC SSP",
       "2024 Topps Chrome Update Series Sapphire Edition Orange Wave Platinum Ichiro SSP",
     );
-    tidyUp(a, 22, ["RELIC"]);
+    tidyUp(a, 23, ["RELIC"]);
   });
 
-  test("step 23: \"VAR: X\" -> \"VAR\" when step 17 alone would not fit, before SP (24): Tidy Up", () => {
+  test("step 24: \"VAR: X\" -> \"VAR\" when step 18 alone would not fit, before SP (25): Tidy Up", () => {
     const a = shortens(
       {
         year: "2024",
@@ -617,10 +620,10 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Red Ichiro Variation: Sliding SP",
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Red Ichiro VAR SP",
     );
-    tidyUp(a, 23, ["Sliding"]);
+    tidyUp(a, 24, ["Sliding"]);
   });
 
-  test("step 24: SSP goes, before AUTO (26): Tidy Up", () => {
+  test("step 25: SSP goes, before AUTO (27): Tidy Up", () => {
     const a = shortens(
       {
         year: "2024",
@@ -634,10 +637,10 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Refractor Ichiro AUTO SSP",
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Refractor Ichiro AUTO",
     );
-    tidyUp(a, 24, ["SSP"]);
+    tidyUp(a, 25, ["SSP"]);
   });
 
-  test("step 25: RC goes (its second Rookie went at 10), before AUTO (26): Tidy Up", () => {
+  test("step 26: RC goes (its second Rookie went at 10), before AUTO (27): Tidy Up", () => {
     const a = shortens(
       {
         year: "2024",
@@ -651,10 +654,10 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
       "2024 Topps Chrome Update Series Sapphire Edition Orange Wave Shimmer Ichiro AUTO RC Rookie",
       "2024 Topps Chrome Update Series Sapphire Edition Orange Wave Shimmer Ichiro AUTO",
     );
-    tidyUp(a, 25, ["RC"]);
+    tidyUp(a, 26, ["RC"]);
   });
 
-  test("step 26: AUTO is the last cut, and /N is never cut: Tidy Up", () => {
+  test("step 27: AUTO is the last cut, and /N is never cut: Tidy Up", () => {
     const a = shortens(
       {
         year: "2024",
@@ -668,11 +671,11 @@ describe("NEO-711 the cut list, steps 1-26, one each", () => {
       "2024 Topps Chrome Update Series Sapphire Edition Orange Wave Pristine Ichiro AUTO /99",
       "2024 Topps Chrome Update Series Sapphire Edition Orange Wave Pristine Ichiro /99",
     );
-    tidyUp(a, 26, ["AUTO"]);
+    tidyUp(a, 27, ["AUTO"]);
   });
 });
 
-describe("NEO-711 college teams at step 12", () => {
+describe("NEO-711 college teams at step 13", () => {
   const michigan = { location: "Michigan", name: "Wolverines", college: true };
   const card: ListingCardInputs = {
     year: "2024",
@@ -702,23 +705,23 @@ describe("NEO-711 college teams at step 12", () => {
     quiet(a);
   });
 
-  test("a college team with no split has nothing to cut at 12: it can only go whole (15)", () => {
+  test("a college team with no split has nothing to cut at 13: it can only go whole (16)", () => {
     const a = shortens(
       { ...card, teamSplits: [] },
       raw,
       "2024 Bowman Chrome Update Series Sapphire Black Jac Caglianone #BC-9",
     );
-    tidyUp(a, 15, ["Michigan Wolverines"]);
+    tidyUp(a, 16, ["Michigan Wolverines"]);
   });
 
-  test("when the school alone does not fit either, the whole team goes (15)", () => {
+  test("when the school alone does not fit either, the whole team goes (16)", () => {
     const a = shortens(
       { ...card, setName: "Chrome Update Series Sapphire Edition Black Gold", teamSplits: [michigan] },
       "2024 Bowman Chrome Update Series Sapphire Edition Black Gold Jac Caglianone #BC-9 Michigan Wolverines",
-      // The number is cut (16) and comes back without its "#" once the team is out.
+      // The number is cut (17) and comes back without its "#" once the team is out.
       "2024 Bowman Chrome Update Series Sapphire Edition Black Gold Jac Caglianone BC-9",
     );
-    tidyUp(a, 15, ["Michigan Wolverines"]);
+    tidyUp(a, 16, ["Michigan Wolverines"]);
   });
 
   test("a title naming the school, or the mascot, still names the team", () => {
@@ -732,11 +735,11 @@ describe("NEO-711 college teams at step 12", () => {
 
 /**
  * Contract C1: `assessListingTitle(inputs, { quiet })`. "Drop Team when
- * necessary" makes step 15 quiet, "Drop Number when necessary" step 16 (they
+ * necessary" makes step 16 quiet, "Drop Number when necessary" step 17 (they
  * were 14 and 15 until NEO-711 put the suffixes at 13 and the cameo at 14). Quiet
  * changes who goes to Tidy Up, never the title.
  */
-describe("NEO-711 quiet steps 15 and 16", () => {
+describe("NEO-711 quiet steps 16 and 17", () => {
   const teamOnly: ListingCardInputs = {
     year: "2024",
     manufacturer: "Topps",
@@ -762,9 +765,9 @@ describe("NEO-711 quiet steps 15 and 16", () => {
     teamNames: ["Blue Jays"],
   };
 
-  test("the steps are 15 and 16", () => {
-    expect(TIDY_UP_STEP_TEAM).toBe(15);
-    expect(TIDY_UP_STEP_NUMBER).toBe(16);
+  test("the steps are 16 and 17", () => {
+    expect(TIDY_UP_STEP_TEAM).toBe(16);
+    expect(TIDY_UP_STEP_NUMBER).toBe(17);
   });
 
   test("Drop Team: a card that lost only its team leaves Tidy Up; its title does not change", () => {
@@ -772,7 +775,7 @@ describe("NEO-711 quiet steps 15 and 16", () => {
     const q = assessListingTitle(teamOnly, { quiet: { team: true } });
     expect(q.title).toBe("2024 Topps Chrome Update Series Sapphire Edition Gold Wave Vladimir Guerrero #27");
     expect(q.title).toBe(loud.title);
-    expect(q.tidyUpSteps).toEqual([15]);
+    expect(q.tidyUpSteps).toEqual([16]);
     expect(q.tidyUp).toBe(false);
     expect(q.coreFits).toBe(true);
     expect(q.dropped).toEqual([]);
@@ -785,7 +788,7 @@ describe("NEO-711 quiet steps 15 and 16", () => {
   test("Drop Number: a card that lost only its number leaves Tidy Up; its title does not change", () => {
     const q = assessListingTitle(numberOnly, { quiet: { number: true } });
     expect(q.title).toBe("2024 Topps Chrome Update Series Gold Wave Black Juan Soto VAR: Throwback Uniform");
-    expect(q.tidyUpSteps).toEqual([16]);
+    expect(q.tidyUpSteps).toEqual([17]);
     expect(q.tidyUp).toBe(false);
     expect(q.coreFits).toBe(true);
     expect(q.dropped).toEqual([]);
@@ -798,7 +801,7 @@ describe("NEO-711 quiet steps 15 and 16", () => {
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Black Juan Soto #SSP-44 Blue Jays",
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Black Juan Soto",
     );
-    expect(loud.tidyUpSteps).toEqual([15, 16]);
+    expect(loud.tidyUpSteps).toEqual([16, 17]);
     expect(loud.dropped).toEqual(["Blue Jays", "#SSP-44"]);
     const team = assessListingTitle(both, { quiet: { team: true } });
     expect(team.tidyUp).toBe(true);
@@ -824,11 +827,11 @@ describe("NEO-711 quiet steps 15 and 16", () => {
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Black Pink Juan Soto #SSP-44 Case Hit Blue Jays",
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Black Pink Juan Soto",
     );
-    expect(a.tidyUpSteps).toEqual([15, 16, 20]);
+    expect(a.tidyUpSteps).toEqual([16, 17, 21]);
     expect(a.dropped).toEqual(["Blue Jays", "#SSP-44", "Case Hit"]);
     expect(a.tidyUp).toBe(true);
     const q = assessListingTitle(card, { quiet: { team: true, number: true } });
-    expect(q.tidyUpSteps).toEqual([15, 16, 20]);
+    expect(q.tidyUpSteps).toEqual([16, 17, 21]);
     expect(q.tidyUp).toBe(true);
     expect(q.coreFits).toBe(false);
     expect(q.dropped).toEqual(["Case Hit"]);

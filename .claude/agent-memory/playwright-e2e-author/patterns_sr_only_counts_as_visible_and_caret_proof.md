@@ -1,6 +1,6 @@
 ---
 name: patterns-sr-only-counts-as-visible-and-caret-proof
-description: Playwright's toBeVisible passes on an sr-only element (1x1 box); prove a visual swap another way. Prove caret-at-end by Backspace from the opening caret, never End.
+description: Playwright's toBeVisible passes on an sr-only element (1x1 box); an sr-only span joins an accessible name with a space; prove caret-at-end by Backspace, never End.
 metadata:
   type: feedback
 ---
@@ -23,3 +23,11 @@ the heading only proves it is still in the tree for a screen reader.
 Caret position: after `toBeFocused()`, press Backspace WITHOUT pressing End and
 assert `toHaveValue(name.slice(0, -n))`. Pressing End first masks a caret
 placed at the start. A `setSelectionRange(0, 0)` plant turns it red.
+
+Accessible names: `sr-only` is `position: absolute`, which blockifies the span,
+so Playwright's name-from-content puts a space before it. A cell
+`Name<span aria-hidden> · PR 1</span><span class="sr-only">, print run 1</span>`
+names as "Name , print run 1", not "Name, print run 1" (NEO-714 paste
+preview). Match it with a regex (`^Name ?, print run 1$`), and read the
+aria-hidden visible token separately with `getByText(..., { exact: true })`
+(text locators ignore aria-hidden).

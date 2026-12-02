@@ -1,7 +1,7 @@
 // R1 - ONE feature (NEO-711): a checklist's two stored title settings, "Drop
 // Team when necessary" and "Drop Number when necessary". A card whose listing
-// title had to give up its whole team (cut step 15) shows the Team chip on its
-// Tidy Up Listing title tile, one that gave up its number (step 16) the Number
+// title had to give up its whole team (cut step 16) shows the Team chip on its
+// Tidy Up Listing title tile, one that gave up its number (step 17) the Number
 // chip, each pressed when the checklist row holds the setting on. Pressing a
 // chip writes the row: the cards cut for that reason alone stop waiting (a card
 // that lost both leaves only with both on), live, in the walk and on the
@@ -63,7 +63,7 @@
 //               and the sport " Baseball" (9) are the quiet cuts 7 and 9.
 //   T1/T2  31 + 7 + " <name 24>" 25 + " #1" 3 + " <team 24>" 25 + 9 = 100. The
 //          type name (93), the sport (84), the "#" trim (83) do not fit; the
-//          team (step 15) does (59). The refill: the team (84) no, the sport
+//          team (step 16) does (59). The refill: the team (84) no, the sport
 //          and the type name yes: 75. Steps out: 15.
 //   N1     31 + 7 + 25 + " #<number 26>" 28 + " <team 14>" 15 + 9 = 115. The
 //          type name, the sport, the team (84, 83 trimmed), then the number:

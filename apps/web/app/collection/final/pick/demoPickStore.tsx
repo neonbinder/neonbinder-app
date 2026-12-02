@@ -130,6 +130,8 @@ function card(def: CardDef): Card {
     players: [{ id: `player-${def.player}`, name: def.player }],
     teams: def.team ? [{ id: `team-${def.team.name}`, ...def.team }] : [],
     printRun: def.printRun ?? null,
+    // NEO-714 — the demo pick list has no unnumbered print runs.
+    unnumberedPrintRun: null,
     features: def.features ?? [],
     cardVariation: null,
     isVariation: false,

@@ -229,8 +229,9 @@ describe("NEO-528: the cameo list stays out of everything that reads a card's ow
     const plan = gen.slice(gen.indexOf("function planCuts("), gen.indexOf("const LAST_FIRST"));
     // NEO-711 moved this pin. NEO-528/NEO-609 cut the cameo right after the
     // variant type names and before the sport; NEO-711's 26-step list makes
-    // the type names steps 7-8, the sport 9, and the cameo 14, the first step
-    // below the Tidy Up line, before the whole team (15). (NEO-711, Jason
+    // the type names steps 7-8, the sport 9, and the cameo 15, the first step
+    // below the Tidy Up line, before the whole team (16). (NEO-714 put the
+    // unnumbered print run at 12 and moved every step from 12 on down one.) (NEO-711, Jason
     // 2026-12-01: the generational suffixes are step 13 and "Cameo goes into
     // Tidy Up now"; the cameo was 13 and the team 14.) The cut order is the
     // step number, not the source order, so the pin reads the `ROW` table.
@@ -239,9 +240,9 @@ describe("NEO-528: the cameo list stays out of everything that reads a card's ow
     expect(step("topTypeName")).toBe(7);
     expect(step("typeName")).toBe(8);
     expect(step("sport")).toBe(9);
-    expect(step("suffix")).toBe(13);
-    expect(step("cameo")).toBe(14);
-    expect(step("team")).toBe(15);
+    expect(step("suffix")).toBe(14);
+    expect(step("cameo")).toBe(15);
+    expect(step("team")).toBe(16);
     expect(plan).toMatch(/ROW\.cameo,\s*\(\) => \{ cameo\.in = false; \}/);
     expect(gen).toMatch(/export function generateListingDescription\(\s*inputs: ListingCardInputs,\s*extras: \{ cameoNames\?/);
   });

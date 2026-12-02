@@ -107,6 +107,12 @@ export type AppliedChecklistRow = {
   /** NEO-591 — the row says Prospect: the card is born with the Prospect Card attribute. */
   isProspect?: true;
   /**
+   * NEO-714 — the row's print run that is known but not serial numbered
+   * ("PR25812"), carried as the row has it. Never a /N, and never a claim about
+   * players or teams: it does not enter the comparison above.
+   */
+  unnumberedPrintRun?: number;
+  /**
    * NEO-715 — the row prints the card as a rookie ("RC" / "ROOKIE"): the card
    * is born with the RC chip, through the same `isRookie` a marketplace's RC
    * sets, so the two make one chip.
@@ -244,7 +250,12 @@ function placesAgree(
  */
 export function applyChecklistRow(
   card: Pick<ChecklistCardInput, "players" | "teams" | "team">,
-  row: Pick<ChecklistRowInput, "players" | "teams" | "noTeam" | "prospect" | "rookie" | "manager">,
+  row: Pick<
+    ChecklistRowInput,
+    "players" | "teams" | "noTeam" | "prospect" | "rookie" | "manager"
+  > & {
+    unnumberedPrintRun?: number;
+  },
   resolveText: (text: string) => readonly string[] | null,
   /**
    * Collector review — asked once per plain team text (no comma): the full
@@ -334,6 +345,9 @@ export function applyChecklistRow(
     ...(conflict ? { conflict } : {}),
     answered,
     ...(isProspect ? { isProspect: true as const } : {}),
+    ...(row.unnumberedPrintRun !== undefined
+      ? { unnumberedPrintRun: row.unnumberedPrintRun }
+      : {}),
     ...(row.rookie === true ? { isRookie: true as const } : {}),
     ...(row.manager === true ? { isManager: true as const } : {}),
   };

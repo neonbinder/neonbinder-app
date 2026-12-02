@@ -171,6 +171,8 @@ export type PairingCard = {
    */
   teamCell?: string;
   printRun?: number;
+  /** NEO-714 — print run that is not serial numbered ("PR25812"); never read as "/N". */
+  unnumberedPrintRun?: number;
   autographType?: string;
   cardVariation?: string;
   /**
@@ -1709,6 +1711,8 @@ export function mergePair(bsc: PairingCard, sl: PairingCard): PairingCard {
     isRookie: attributes.includes("RC") || bsc.isRookie || sl.isRookie || undefined,
     isRelic: attributes.includes("RELIC") || undefined,
     printRun: bsc.printRun ?? sl.printRun,
+    // NEO-714: BSC first, then SportLots, as `printRun` merges.
+    unnumberedPrintRun: bsc.unnumberedPrintRun ?? sl.unnumberedPrintRun,
     autographType: bsc.autographType ?? sl.autographType,
     cardVariation: bsc.cardVariation ?? sl.cardVariation,
     // NEO-693: BSC's error note rides on whichever half carried it.

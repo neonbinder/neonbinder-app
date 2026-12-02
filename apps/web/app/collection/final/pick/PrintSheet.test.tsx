@@ -40,6 +40,7 @@ const CARD: Card = {
   players: [{ id: "p", name: "Matched Player" }],
   teams: [],
   printRun: null,
+  unnumberedPrintRun: null,
   features: [],
   cardVariation: null,
   isVariation: false,

@@ -127,8 +127,8 @@ const csv = buildProSetCsv({
 /** The open card's detail dialog: its print run, then close it. */
 async function expectCardPrintRun(page: Page, number: string, run: string): Promise<void> {
   await editCardButton(page, number).click();
-  const detail = page.getByRole("dialog").filter({ has: page.getByRole("spinbutton", { name: "Print run" }) });
-  await expect(detail.getByRole("spinbutton", { name: "Print run" })).toHaveValue(run);
+  const detail = page.getByRole("dialog").filter({ has: page.getByRole("spinbutton", { name: "Print run", exact: true }) });
+  await expect(detail.getByRole("spinbutton", { name: "Print run", exact: true })).toHaveValue(run);
   await detail.getByRole("button", { name: "Close card detail" }).click();
   await expect(detail).toBeHidden();
 }
