@@ -59,3 +59,5 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Shared row must not cache a per-caller hold](reference_shared_row_must_not_cache_a_per_caller_hold.md) — held names get no row (null id); reader re-applies the rule from its own facts; bounded enqueue
 - [alsoSportIds pin bans any mention](reference_alsosportids_pin_bans_any_mention.md) — use additionalSportIds(ctx,id) outside players.ts/schema.ts; a comment mention fails the pin
 - [Gate a network read with a superset query](reference_gate_a_network_read_with_a_superset_query.md) — fetch only for ids an internalQuery lists; gate eligibility ⊇ loader's, share the loader's reader (NEO-701)
+- [New optional card field: every strict validator](reference_new_optional_card_field_checklist.md) — grep `cardError: v.optional` in convex; plus cardRowCreate, FetchedParallelCard, description fact fields
+- [Title cut steps renumber by ROW table](reference_title_cut_steps_renumber_by_row_table.md) — one ROW edit + comment sweep; only tidyUpSteps tests move, never a title

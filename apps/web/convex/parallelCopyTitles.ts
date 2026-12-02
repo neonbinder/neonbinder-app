@@ -116,6 +116,8 @@ const listingInputsValidator = v.object({
   otherAttributes: v.optional(v.array(v.string())),
   cardError: v.optional(v.string()),
   printRun: v.optional(v.number()),
+  // NEO-714 — a print run that is not serial numbered (never /N).
+  unnumberedPrintRun: v.optional(v.number()),
   cardVariation: v.optional(v.string()),
   teamNames: v.array(v.string()),
   // NEO-606 — the teams' Location / Name splits (`ListingCardInputs.teamSplits`);

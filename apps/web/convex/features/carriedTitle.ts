@@ -35,7 +35,8 @@
  *     (`titleDescriptionForms`);
  *   - the rest may hold no `/digits` token besides the source's own print run
  *     (which is swapped later), so a hand-typed "/25" is never carried onto a
- *     parallel of a different run;
+ *     parallel of a different run; NEO-714: the same holds for a "PR 25812"
+ *     (the source's own unnumbered print run, swapped later);
  *   - the rest must still carry every player's surname. Titles written before
  *     the NEO-535 builder could cut surnames; those are not copied.
  */
@@ -54,6 +55,17 @@ import { isGenerationalSuffix } from "../../lib/players/name-fragment";
 
 /** A `/N` print-run token ("/25"). */
 const PRINT_RUN_TOKEN = /^\/\d+$/;
+/** NEO-714 — the digits of an unnumbered print run, the word after "PR". */
+const PR_DIGITS = /^\d+$/;
+
+/** Where each "PR <digits>" pair (an unnumbered print run) starts in `words`. */
+function unnumberedRunAt(words: readonly string[]): number[] {
+  const out: number[] = [];
+  for (let i = 0; i + 1 < words.length; i += 1) {
+    if (fold(words[i]) === "pr" && PR_DIGITS.test(words[i + 1])) out.push(i);
+  }
+  return out;
+}
 
 function tokensOf(text: string): string[] {
   return text.trim().split(/\s+/).filter(Boolean);
@@ -141,6 +153,15 @@ export function carriedTitleRest({
   const runTokens = rest.filter((w) => PRINT_RUN_TOKEN.test(w));
   const ownCount = ownRun ? runTokens.filter((w) => w === ownRun).length : 0;
   if (ownCount > 1 || runTokens.length > ownCount) return undefined;
+  // NEO-714 — the same for the print run that is not numbered ("PR 25812").
+  const ownUnnumbered = sourceInputs.unnumberedPrintRun
+    ? String(sourceInputs.unnumberedPrintRun)
+    : undefined;
+  const unnumberedRuns = unnumberedRunAt(rest);
+  const ownUnnumberedCount = ownUnnumbered
+    ? unnumberedRuns.filter((i) => rest![i + 1] === ownUnnumbered).length
+    : 0;
+  if (ownUnnumberedCount > 1 || unnumberedRuns.length > ownUnnumberedCount) return undefined;
 
   // Every player's surname must still be there.
   const present = new Set(rest.map(bare).filter(Boolean));
@@ -160,6 +181,22 @@ function withPrintRun(rest: string, printRun: number | undefined): string {
     else words.push(`/${printRun}`);
   } else if (at >= 0) {
     words.splice(at, 1);
+  }
+  return words.join(" ");
+}
+
+/**
+ * NEO-714 — `rest` with its "PR N" swapped for `run`, as `withPrintRun` does
+ * `/N`: in place, dropped when the copy has none, appended when missing.
+ */
+function withUnnumberedPrintRun(rest: string, run: number | undefined): string {
+  const words = tokensOf(rest);
+  const [at] = unnumberedRunAt(words);
+  if (run) {
+    if (at !== undefined) words[at + 1] = String(run);
+    else words.push("PR", String(run));
+  } else if (at !== undefined) {
+    words.splice(at, 2);
   }
   return words.join(" ");
 }
@@ -192,7 +229,10 @@ export function assessParallelCopyTitle(
   // out (a whole team, the number, SP, RELIC, a first name, RC, AUTO).
   if (builder.fits && !builder.tidyUp) return { ...builder, failing: false };
   if (carriedRest !== undefined) {
-    const rest = withPrintRun(carriedRest, inputs.printRun);
+    const rest = withUnnumberedPrintRun(
+      withPrintRun(carriedRest, inputs.printRun),
+      inputs.unnumberedPrintRun,
+    );
     const headed = (description: string) => [description, rest].filter(Boolean).join(" ");
     let title = headed(titleDescription(inputs));
     const box = inputs.setShortName?.trim();

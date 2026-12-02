@@ -665,6 +665,13 @@ export default function CardDetail({
                 <dd className="text-ink-2">{run === "1/1" ? "1 of 1" : `Numbered ${run}`}</dd>
               </>
             )}
+            {/* NEO-714 — a known print run that is not serial numbered: its own row, never "Numbered". */}
+            {typeof card.unnumberedPrintRun === "number" && (
+              <>
+                <dt className="text-ink-3">Print run (not numbered)</dt>
+                <dd className="text-ink-2">{card.unnumberedPrintRun.toLocaleString("en-US")}</dd>
+              </>
+            )}
             {card.cardVariation && (
               <>
                 <dt className="text-ink-3">Variation</dt>

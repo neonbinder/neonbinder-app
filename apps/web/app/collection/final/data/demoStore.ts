@@ -230,6 +230,8 @@ function buildIndex(): DemoIndex {
             return { id: t.id, name: t.name, location: t.location, primary: t.primary, secondary: t.secondary };
           }),
           printRun: c.printRun,
+          // NEO-714 — the demo catalog has no unnumbered print runs.
+          unnumberedPrintRun: null,
           features: featuresOf(c),
           cardVariation: c.variation,
           isVariation: c.variation !== null,
