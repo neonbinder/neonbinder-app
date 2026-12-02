@@ -232,6 +232,31 @@ describe("CareerTile", () => {
       expect(screen.getByText("No career on file yet.")).toBeTruthy();
     });
 
+    it("a player who has only managed says 'No playing career on file yet.' beside the Manager chips (NEO-678)", () => {
+      renderTile(
+        [gapItem],
+        context({
+          players: [
+            player({
+              stints: [],
+              managerStints: [{ teamId: "t-old", teamName: "El Paso Chihuahuas", fromYear: 2018, toYear: 2019 }],
+            }),
+          ],
+        }),
+      );
+      expect(screen.getByText("No playing career on file yet.")).toBeTruthy();
+      expect(screen.queryByText("No career on file yet.")).toBeNull();
+      expect(screen.getByText("El Paso Chihuahuas · 2018–2019 · Manager")).toBeTruthy();
+    });
+
+    it("more manager stints than the page holds still count as a managing career (NEO-678)", () => {
+      renderTile(
+        [gapItem],
+        context({ players: [player({ stints: [], managerStints: [], managerStintsMore: true })] }),
+      );
+      expect(screen.getByText("No playing career on file yet.")).toBeTruthy();
+    });
+
     describe("'Add to career' writes the card's team to the PLAYER from the set's year (A8, main's default stint)", () => {
       beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-06-01T12:00:00Z") }));
       afterEach(() => vi.useRealTimers());

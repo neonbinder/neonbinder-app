@@ -8,7 +8,7 @@ import { useAnswered } from "../answered";
 import type { TidyCardContext, TidyRow } from "../tile-types";
 import CareerStintEntry from "./CareerStintEntry";
 import { careerSwapOptions } from "./career-swap";
-import { NO_CAREER_TEXT, careerLineText, noStintText } from "./copy";
+import { NO_CAREER_TEXT, NO_PLAYING_CAREER_TEXT, careerLineText, noStintText } from "./copy";
 import type { TidyWrite } from "./tidy-write";
 
 type Ctx = NonNullable<TidyCardContext>;
@@ -54,6 +54,8 @@ export default function CareerGapRow({
   if (!player) return null;
 
   const noCareer = player.stints.length === 0 && !player.stintsMore;
+  // NEO-678 — with manager chips beside it, "No career" would read as wrong.
+  const managesOnly = noCareer && ((player.managerStints?.length ?? 0) > 0 || !!player.managerStintsMore);
   // NEO-678 — the chips list the playing career and, labelled "Manager", the
   // managing stints (display only; every rule here reads `player.stints`), in
   // career order as admin Career history lists them.
@@ -87,7 +89,7 @@ export default function CareerGapRow({
     <div role="group" aria-label={`Career ${player.name}`} className="grid gap-1.5">
       <p className="text-sm text-ink wrap-anywhere">
         <span className="font-medium">{player.name}:</span>{" "}
-        <span>{noCareer ? NO_CAREER_TEXT : noStintText(team?.name, setYear)}</span>
+        <span>{managesOnly ? NO_PLAYING_CAREER_TEXT : noCareer ? NO_CAREER_TEXT : noStintText(team?.name, setYear)}</span>
       </p>
       {chips.length > 0 && (
         <ul aria-label={`Career on file for ${player.name}`} className="flex flex-wrap gap-1.5">

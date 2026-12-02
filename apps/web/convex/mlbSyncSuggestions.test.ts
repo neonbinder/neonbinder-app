@@ -1210,6 +1210,40 @@ describe("testing.seedMyTestMlbSuggestion", () => {
     ).rejects.toThrow(/managed team/);
     expect(await rowsOf(t)).toHaveLength(1);
   });
+
+  test("NEO-678: the manager-overlap case never writes to a player holding a real MLB id", async () => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const ducks = await seedTeam(t, sportId, { location: "Akron", name: "Quackers" });
+    const career = [{ teamId: ducks, fromYear: S, toYear: S }];
+    const real = await seedPlayer(t, sportId, "Real Person", { teamYears: career });
+    const fixture = await seedPlayer(t, sportId, "Quill Ferrent", { teamYears: career });
+    await t.run(async (ctx) => {
+      await ctx.db.patch(real, { externalIds: { mlbamId: 660271 } });
+      await ctx.db.patch(fixture, { externalIds: { mlbamId: 900123 } });
+    });
+    const admin = t.withIdentity(ADMIN);
+    const args = {
+      kind: "managerPlayingOverlap" as const,
+      season: S,
+      rosterTeamName: "Akron Quackers",
+    };
+
+    await expect(
+      admin.mutation(api.testing.seedMyTestMlbSuggestion, { ...args, targetName: "Real Person" }),
+    ).rejects.toThrow(/never writes to a player with a real MLB id/);
+    expect((await get(t, "players", real))?.teamYears).toEqual(career);
+    expect(await rowsOf(t)).toEqual([]);
+
+    // A fixture MLB id (900000 and up) is the spec's own: planted as usual.
+    await admin.mutation(api.testing.seedMyTestMlbSuggestion, { ...args, targetName: "Quill Ferrent" });
+    expect((await get(t, "players", fixture))?.teamYears).toEqual([
+      ...career,
+      { teamId: ducks, fromYear: S, toYear: S, role: "manager" },
+    ]);
+    expect(await rowsOf(t)).toHaveLength(1);
+  });
 });
 
 describe("testing.seedMyTestMlbFields", () => {

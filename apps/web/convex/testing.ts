@@ -3598,6 +3598,13 @@ export const seedMyTestMlbSuggestion = mutation({
         // stint beside a playing one: the manager stint (added here when the
         // player has none on that team for the season) and the question.
         const player = await playerNamed(args.targetName);
+        // This case writes to the player, so it takes the same target check as
+        // `seedMyTestMlbFields`: a player holding a real MLB id (below the
+        // synthetic 900000 range) is real data, never a spec's own fixture.
+        const heldMlbamId = player.externalIds?.mlbamId;
+        if (heldMlbamId !== undefined && heldMlbamId < 900000) {
+          throw new Error("The MLB suggestion fixture never writes to a player with a real MLB id");
+        }
         if (!args.rosterTeamName) throw new Error("The MLB suggestion fixture needs the managed team");
         const team = await teamNamed(args.rosterTeamName);
         const career = player.teamYears ?? [];

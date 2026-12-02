@@ -2299,9 +2299,16 @@ function PlayerDetail({
             two year fields split the remaining width EQUALLY — equal widths are
             what stop one label wrapping a beat before the other — and the
             button takes what it needs. `items-end` puts every control's bottom
-            edge on the same line whatever its label did. */}
-        <div className="grid max-w-2xl grid-cols-2 items-end gap-x-3 gap-y-3 sm:grid-cols-[minmax(0,auto)_minmax(0,1fr)_minmax(0,1fr)_auto_auto]">
-          <div className="min-w-0">
+            edge on the same line whatever its label did.
+            NEO-678 — the Manager box and "Add stint" share a second line,
+            under the year fields, in tab order. As two more `auto` columns
+            on the first line they took their full width before the `1fr`
+            year fields got any, which crushed the years to ~12px in the
+            ~440px detail column once a long team was held. The year columns
+            also keep a floor (6rem), so a long team pill truncates rather than
+            squeezing them. On a phone the team takes the whole first line. */}
+        <div className="grid max-w-2xl grid-cols-2 items-end gap-x-3 gap-y-3 sm:grid-cols-[minmax(0,auto)_minmax(6rem,1fr)_minmax(6rem,1fr)]">
+          <div className="col-span-2 min-w-0 sm:col-span-1">
             <span className={STINT_LABEL_CLASS}>Team</span>
             <div className={`flex items-center ${FIELD_BOX_HEIGHT}`}>
               <TeamPicker
@@ -2352,9 +2359,10 @@ function PlayerDetail({
             />
           </label>
 
-          {/* NEO-678 — the stint is a managing one. Centred on the field
-              line, so it sits on the row's baseline with the boxes. */}
-          <div className={`flex items-center ${FIELD_BOX_HEIGHT}`}>
+          {/* NEO-678 — the stint is a managing one. Left-aligned under the
+              year fields; the gap keeps the 16px box's 24px target clear of
+              the button beside it and the fields above it. */}
+          <div className="col-span-2 flex flex-wrap items-center gap-x-6 gap-y-3 sm:col-start-2">
             <Checkbox
               className="text-sm text-ink-2"
               checked={pendingManager}
@@ -2365,16 +2373,11 @@ function PlayerDetail({
             >
               Manager
             </Checkbox>
-          </div>
 
-          <NeonButton
-            type="button"
-            variant="secondary"
-            onClick={addStint}
-            className="justify-self-start"
-          >
-            Add stint
-          </NeonButton>
+            <NeonButton type="button" variant="secondary" onClick={addStint}>
+              Add stint
+            </NeonButton>
+          </div>
         </div>
 
         {stintError && (
