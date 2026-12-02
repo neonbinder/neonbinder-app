@@ -213,7 +213,8 @@ describe("the split carries `college` off the team's league (plumbing)", () => {
 describe("a college team keeps its school in every title (needs C1)", () => {
   function expectSchool(title: string) {
     expect(title.length).toBeLessThanOrEqual(80);
-    expect(title).toContain(`${LONG_NAME} #21 Michigan`);
+    // The "#" is one of the small trims (NEO-713), so it may or may not be there.
+    expect(title).toMatch(new RegExp(`${LONG_NAME} #?21 Michigan`));
     expect(title).not.toContain("Wolverines");
   }
 

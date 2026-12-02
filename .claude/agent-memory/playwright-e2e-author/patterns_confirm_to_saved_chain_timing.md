@@ -33,3 +33,11 @@ Verdict shape: our own write over the 7 s budget is a product performance findin
 these numbers; never raise the budget (GUIDE hard rule 3 needs the owner's sign-off).
 
 Related: [[patterns_action_stall_between_child_calls]], [[patterns_window_vs_rest_exec_medians]].
+
+**Small set, same signature (NEO-713, 25-card Profiles, mobile pass right after a reseed):**
+"Saved 25 cards." missed 7 s with the progress line gone and the button still "Fetching...".
+Grouped by requestId, `resolveChecklistEntities` took 7.0 s: its serial `setHistory:historyNodes`
++ 5 `historyCardBatch` queries ran ~1 s EACH; the green rerun ran 6 of them at 0.2-0.3 s (2.1 s
+total). Same code and data, per-query exec 3-4x: a loaded deployment window, not the spec. Pull
+the window with `npx convex logs --history 5000 --jsonl --success` under `perl -e 'alarm 45; exec @ARGV'`
+(it streams forever otherwise); the buffer held ~100 s, so pull right after the red.

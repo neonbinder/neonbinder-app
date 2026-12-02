@@ -633,6 +633,9 @@ test(
 
     // NEO-645 read-back: the name given at STEP 10b is stored, and Save name rebuilt the title with
     // it, after the levels and ahead of the number (no player or cameo stands between them).
+    // NEO-713: `assessListingTitle` gives this card "1995 Roanoke Express ECHL Base Team Card
+    // #NB272-<attempt id> Hockey", 64 to 69 characters for attempt tokens of 7 to 12, so no trim
+    // is ever taken and the "#" always stays.
     // The card list is windowed (only the rows near its scroll position are mounted), and the walk
     // closing leaves it wherever it was, so the card is found through the search box (as STEP 8
     // does), not assumed on screen. Its number is a minted token: exactly one row.

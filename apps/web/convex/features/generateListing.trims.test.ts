@@ -1,30 +1,38 @@
 /**
- * NEO-711 (Jason, 2026-11-30) — the five small trims. They are not steps:
+ * NEO-711 (Jason, 2026-11-30) — the small trims. They are not steps:
  *
- *   1  "#" off the card number
- *   2  periods, except a period between two digits ("1.5" stays)
- *   3  the " & " between the card's people (players and cameos) becomes ", "
- *   4  ...and that comma goes too (that " & " becomes " ")
- *   5  the listed plural words, singular, and "Autographed" -> "Autograph",
- *      in the levels' own names only
+ *   "#"       the "#" off the card number (saves 1)
+ *   period    a period, except one between two digits ("1.5" stays) (saves 1)
+ *   join      the " & " between the card's people (players and cameos)
+ *             becomes ", " (saves 1) or " " (saves 2)
+ *   plural    a listed plural word, singular, and "Autographed" ->
+ *             "Autograph", in the levels' own names only (saves the letters)
+ *
+ * NEO-713 (Jason, 2026-12-01: "What if for the trims we count how many of each
+ * type we have and then apply the minimal number of them to get to what we
+ * need."): every instance is its own choice, and the combination that removes
+ * the FEWEST characters and still brings the title to 80 is applied. Among
+ * equal savings, "Fewer changes win" (the fewest instances changed), then
+ * "Production order": the order of the list above, "#" first, then periods,
+ * then ", " joins, then " " joins, plurals last, and the earliest instance.
+ * None reaching 80 means none applied.
  *
  * The old trim 5, "Jr", is cut step 13 now, for every generational suffix
  * (Jason, 2026-12-01: "lets take trim 5 (the Jr) and move it to be the new
- * step 13. And lets make it trim all postfixes (jr, sr, III)"); the old trim
- * 6 is trim 5. Step 13's own tests are in generateListing.steps.test.ts; the
- * ones here check it against the trims around it.
+ * step 13. And lets make it trim all postfixes (jr, sr, III)"). Step 13's own
+ * tests are in generateListing.steps.test.ts; the ones here check it against
+ * the trims around it.
  *
- * Trims 3 and 4 act on that join only (Jason, 2026-12-01: "The & rule should
- * only apply to players/teams when there are multiples put together it should
- * not apply to the whole title"): an " & " inside a set, brand, insert,
- * parallel, card or team name is never touched.
+ * The joins act on that join only (Jason, 2026-12-01: "The & rule should only
+ * apply to players/teams when there are multiples put together it should not
+ * apply to the whole title"): an " & " inside a set, brand, insert, parallel,
+ * card or team name is never touched.
  *
- * They are tried cumulatively (1, then 1-2, then 1-3 ...) before step 1 and
- * again before every numbered step while the title is over 80; the first one
- * that fits stops there, and if none fits they all go back and the step runs.
+ * They are tried before step 1 and again before every numbered step while the
+ * title is over 80; if none fits, none is applied and the step runs.
  * "These should never trigger tidy up on their own only the numbered steps
- * can do that." A trim never changes what the title says, so the
- * left-out list never names one.
+ * can do that." A trim never changes what the title says, so the left-out
+ * list never names one.
  *
  * Each test names the card, its full title (`raw`, the cap lifted) and the
  * title it lists with (`shortened`).
@@ -33,6 +41,7 @@ import { beforeAll, describe, expect, test, vi } from "vitest";
 import {
   assessListingTitle,
   leftOutOfTitle,
+  titleWithPieceBack,
   type ListingCardInputs,
   type ListingTitleAssessment,
 } from "./generateListing";
@@ -103,15 +112,16 @@ describe("NEO-711 each trim, on a card that needs exactly that many", () => {
   test("trim 3: \" & \" becomes \", \"", () => {
     const card: ListingCardInputs = {
       ...topps,
-      setName: "Chrome Update Series Sapphire Edition Black",
-      cardNumber: "99",
+      setName: "Chrome Update Series Sapphire Edition Black Ex",
+      cardNumber: "",
       playerNames: ["Aaron Judge"],
       cameoNames: ["Juan Soto"],
     };
+    // NEO-713 — one over, and no "#" or period to take first: the join's ", ".
     const a = shortens(
       card,
-      "2024 Topps Chrome Update Series Sapphire Edition Black Aaron Judge & Juan Soto #99",
-      "2024 Topps Chrome Update Series Sapphire Edition Black Aaron Judge, Juan Soto 99",
+      "2024 Topps Chrome Update Series Sapphire Edition Black Ex Aaron Judge & Juan Soto",
+      "2024 Topps Chrome Update Series Sapphire Edition Black Ex Aaron Judge, Juan Soto",
     );
     trimmedOnly(card, a);
   });
@@ -166,7 +176,7 @@ describe("NEO-711 each trim, on a card that needs exactly that many", () => {
     trimmedOnly(card, a);
   });
 
-  test("trim 5 (was 6): a listed plural in a level's name goes singular (\"Jersey Patches\" -> \"Jersey Patch\")", () => {
+  test("the plural trim: a listed plural in a level's name goes singular (\"Jersey Patches\" -> \"Jersey Patch\")", () => {
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Update Series Gold Wave Platinum",
@@ -183,7 +193,7 @@ describe("NEO-711 each trim, on a card that needs exactly that many", () => {
   });
 });
 
-describe("NEO-711 trims stop at the first fit, and go back when none fits", () => {
+describe("NEO-713 the fewest trims that fit, and none when none fits", () => {
   test("one character over: only the \"#\" goes, the periods stay", () => {
     const card: ListingCardInputs = {
       ...topps,
@@ -218,6 +228,7 @@ describe("NEO-711 trims stop at the first fit, and go back when none fits", () =
   });
 
   // NEO-711 — team 14 -> 15, number 15 -> 16.
+  // NEO-713 — after the team, two over: the "#" and one period (the earlier).
   test("twelve over: the team goes (15), then two trims finish it before the number (16) is needed", () => {
     const card: ListingCardInputs = {
       ...topps,
@@ -229,7 +240,7 @@ describe("NEO-711 trims stop at the first fit, and go back when none fits", () =
     const a = shortens(
       card,
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Green J.T. Realmuto #27 Blue Jays",
-      "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Green JT Realmuto 27",
+      "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Green JT. Realmuto 27",
     );
     // The number is still there, so only the team is left out.
     expect(a.dropped).toEqual(["Blue Jays"]);
@@ -337,7 +348,7 @@ describe("NEO-711 what the trims leave alone", () => {
     const a = shortens(
       card,
       "2024 Pucks Autographs Chrome Update Series Orange Jersey Swatches Paul Skenes #A-1",
-      "2024 Pucks Autographs Chrome Update Series Orange Jersey Swatch Paul Skenes A-1",
+      "2024 Pucks Autographs Chrome Update Series Orange Jersey Swatch Paul Skenes #A-1",
     );
     trimmedOnly(card, a);
   });
@@ -350,13 +361,13 @@ describe("NEO-711 trims 3 and 4 touch only the join between the card's people", 
     const card: ListingCardInputs = {
       ...topps,
       ...people,
-      setName: "Allen & Ginter Chrome Gold Wave Refractors",
-      cardNumber: "199",
+      setName: "Allen & Ginter Chrome Gold Wave Refractors Exo",
+      cardNumber: "",
     };
     const a = shortens(
       card,
-      "2024 Topps Allen & Ginter Chrome Gold Wave Refractors Aaron Judge & Juan Soto #199",
-      "2024 Topps Allen & Ginter Chrome Gold Wave Refractors Aaron Judge, Juan Soto 199",
+      "2024 Topps Allen & Ginter Chrome Gold Wave Refractors Exo Aaron Judge & Juan Soto",
+      "2024 Topps Allen & Ginter Chrome Gold Wave Refractors Exo Aaron Judge, Juan Soto",
     );
     trimmedOnly(card, a);
   });
@@ -366,14 +377,14 @@ describe("NEO-711 trims 3 and 4 touch only the join between the card's people", 
     const card: ListingCardInputs = {
       year: "2024",
       manufacturer: "Rock & Roll",
-      setName: "Chrome Update Series Gold Refractor",
+      setName: "Chrome Update Series Gold Refractor Exot",
       ...people,
-      cardNumber: "1999",
+      cardNumber: "",
     };
     const a = shortens(
       card,
-      "2024 Rock & Roll Chrome Update Series Gold Refractor Aaron Judge & Juan Soto #1999",
-      "2024 Rock & Roll Chrome Update Series Gold Refractor Aaron Judge, Juan Soto 1999",
+      "2024 Rock & Roll Chrome Update Series Gold Refractor Exot Aaron Judge & Juan Soto",
+      "2024 Rock & Roll Chrome Update Series Gold Refractor Exot Aaron Judge, Juan Soto",
     );
     trimmedOnly(card, a);
   });
@@ -412,15 +423,15 @@ describe("NEO-711 trims 3 and 4 touch only the join between the card's people", 
   test("an \" & \" in the card's own name stays while its cameos' join becomes \", \" (trim 3)", () => {
     const card: ListingCardInputs = {
       ...topps,
-      setName: "Chrome Update Series Gold",
+      setName: "Chrome Update Series Gold Exo",
       subjectName: "Fenway & Wrigley",
-      cardNumber: "199",
+      cardNumber: "",
       cameoNames: ["Aaron Judge", "Juan Soto"],
     };
     const a = shortens(
       card,
-      "2024 Topps Chrome Update Series Gold Fenway & Wrigley Aaron Judge & Juan Soto #199",
-      "2024 Topps Chrome Update Series Gold Fenway & Wrigley Aaron Judge, Juan Soto 199",
+      "2024 Topps Chrome Update Series Gold Exo Fenway & Wrigley Aaron Judge & Juan Soto",
+      "2024 Topps Chrome Update Series Gold Exo Fenway & Wrigley Aaron Judge, Juan Soto",
     );
     trimmedOnly(card, a);
   });
@@ -459,7 +470,7 @@ describe("NEO-711 trims 3 and 4 touch only the join between the card's people", 
   });
 });
 
-describe("NEO-711 trim 5 (was 6): \"Autographed\" -> \"Autograph\" in the levels' own names", () => {
+describe("NEO-711 the plural trim: \"Autographed\" -> \"Autograph\" in the levels' own names", () => {
   const card: ListingCardInputs = {
     ...topps,
     setName: "Chrome Update Series Gold Wave",
@@ -575,5 +586,711 @@ describe("NEO-711 a trim is never Tidy Up and never left out", () => {
       "2024 Topps Chrome Red Ice Rookie Autograph Vol 1.5 JT Realmuto Jr Juan Soto RA-1",
     );
     trimmedOnly(tight, a);
+  });
+});
+
+
+/**
+ * NEO-713 — Jason, 2026-12-01: "81 characters we'd remove just the "s"; 82 the
+ * "es"; 83 both the "s" and "es"" ... and his museum card, where shortening one
+ * plural fits, so only that one is shortened.
+ *
+ * Ties, ruled the same day: "Fewer changes win", then "Production order" ("#",
+ * periods, ", " joins, " " joins, plurals last). So the crowd card at 81 turns
+ * one "&" into "," and keeps both plurals.
+ */
+describe("NEO-713 the fewest characters that fit", () => {
+  const museum = (parallel: string): ListingCardInputs => ({
+    year: "2026",
+    setName: "Museum Collection",
+    titleLevels: [{ name: "Signature Swatches" }, { name: "Triple Relic Autographs" }, { name: parallel }],
+    cardNumber: "",
+    playerNames: ["Arozarena"],
+  });
+
+  test("one over: only \"Autographs\" goes singular, \"Swatches\" stays", () => {
+    const card = museum("Black");
+    const a = shortens(
+      card,
+      "2026 Museum Collection Signature Swatches Triple Relic Autographs Black Arozarena",
+      "2026 Museum Collection Signature Swatches Triple Relic Autograph Black Arozarena",
+    );
+    expect(uncapped.assessListingTitle(card).title.length).toBe(81);
+    trimmedOnly(card, a);
+  });
+
+  test("two over: only \"Swatches\" goes singular, \"Autographs\" stays", () => {
+    const card = museum("Orange");
+    const a = shortens(
+      card,
+      "2026 Museum Collection Signature Swatches Triple Relic Autographs Orange Arozarena",
+      "2026 Museum Collection Signature Swatch Triple Relic Autographs Orange Arozarena",
+    );
+    expect(uncapped.assessListingTitle(card).title.length).toBe(82);
+    trimmedOnly(card, a);
+  });
+
+  test("three over: both go singular", () => {
+    const card = museum("Magenta");
+    const a = shortens(
+      card,
+      "2026 Museum Collection Signature Swatches Triple Relic Autographs Magenta Arozarena",
+      "2026 Museum Collection Signature Swatch Triple Relic Autograph Magenta Arozarena",
+    );
+    expect(uncapped.assessListingTitle(card).title.length).toBe(83);
+    trimmedOnly(card, a);
+  });
+
+  // Five " & " joins (six people), one plural that drops "s" (saves 1) and one
+  // that drops "es" (saves 2): 13 characters to save at most.
+  const crowd = (setLength: number): ListingCardInputs => ({
+    year: "2024",
+    manufacturer: "Topps",
+    setName: "S".repeat(setLength),
+    titleLevels: [{ name: "Autographs" }, { name: "Swatches" }],
+    cardNumber: "",
+    playerNames: ["Ichiro"],
+    cameoNames: ["Soto", "Judge", "Ohtani", "Trout", "Betts"],
+  });
+  /** The crowd card whose full title is `length` long. */
+  const crowdAt = (length: number): ListingCardInputs => {
+    const grow = length - uncapped.assessListingTitle(crowd(1)).title.length;
+    return crowd(1 + grow);
+  };
+
+  /** What a title did: plurals shortened, and how many joins became ", " and " ". */
+  const did = (title: string) => {
+    const joins = title.slice(title.indexOf("Ichiro"));
+    const and = joins.split(" & ").length - 1;
+    const comma = joins.split(", ").length - 1;
+    return {
+      s: !title.includes("Autographs"),
+      es: !title.includes("Swatches"),
+      comma,
+      space: 5 - and - comma,
+    };
+  };
+
+  /**
+   * The brute-force answer: fewest characters, then fewest changed, then
+   * production order (more ", " joins, then more " " joins, the plurals last).
+   */
+  const oracle = (over: number) => {
+    let best: { saved: number; changed: number; s: boolean; es: boolean; comma: number; space: number } | undefined;
+    const better = (
+      a: NonNullable<typeof best>,
+      b: NonNullable<typeof best>,
+    ): boolean => {
+      if (a.saved !== b.saved) return a.saved < b.saved;
+      if (a.changed !== b.changed) return a.changed < b.changed;
+      if (a.comma !== b.comma) return a.comma > b.comma;
+      if (a.space !== b.space) return a.space > b.space;
+      return false;
+    };
+    for (const s of [false, true]) {
+      for (const es of [false, true]) {
+        for (let comma = 0; comma <= 5; comma += 1) {
+          for (let space = 0; comma + space <= 5; space += 1) {
+            const saved = (s ? 1 : 0) + (es ? 2 : 0) + comma + 2 * space;
+            if (saved < over) continue;
+            const candidate = { saved, changed: Number(s) + Number(es) + comma + space, s, es, comma, space };
+            if (!best || better(candidate, best)) best = candidate;
+          }
+        }
+      }
+    }
+    return best;
+  };
+
+  // Jason, 2026-12-01 (the crowd card at 81): one "&" becomes "," and both
+  // plurals stay. The joins come before the plurals in the production order.
+  test("81: one \"&\" becomes \",\" and both plurals stay; 82: one join goes to \" \"; 83: a \", \" and a \" \"", () => {
+    const at = (length: number) => assessListingTitle(crowdAt(length)).title;
+    expect(did(at(81))).toEqual({ s: false, es: false, comma: 1, space: 0 });
+    expect(did(at(82))).toEqual({ s: false, es: false, comma: 0, space: 1 });
+    expect(did(at(83))).toEqual({ s: false, es: false, comma: 1, space: 1 });
+  });
+
+  test.each(Array.from({ length: 13 }, (_, i) => 81 + i))(
+    "%i characters: exactly the fewest characters that reach 80 are removed",
+    (length) => {
+      const card = crowdAt(length);
+      expect(uncapped.assessListingTitle(card).title.length).toBe(length);
+      const a = assessListingTitle(card);
+      const expected = oracle(length - 80);
+      expect(expected).toBeDefined();
+      expect(did(a.title)).toEqual({
+        s: expected!.s,
+        es: expected!.es,
+        comma: expected!.comma,
+        space: expected!.space,
+      });
+      expect(a.title.length).toBe(length - expected!.saved);
+      expect(a.title.length).toBeLessThanOrEqual(80);
+      // Trims alone: every person and word is still said.
+      expect(a.dropped).toEqual([]);
+      expect(a.tidyUp).toBe(false);
+      expect(a.coreFits).toBe(true);
+      expect(leftOutOfTitle(card, a.title)).toEqual([]);
+    },
+  );
+
+  test("93 characters: every join goes, and both plurals", () => {
+    const a = assessListingTitle(crowdAt(93));
+    expect(did(a.title)).toEqual({ s: true, es: true, comma: 0, space: 5 });
+    expect(a.title.length).toBe(80);
+  });
+
+  test("a mix is accepted: four over takes two joins (as \" \"), and leaves the other joins and both plurals", () => {
+    const a = assessListingTitle(crowdAt(84));
+    expect(did(a.title)).toEqual({ s: false, es: false, comma: 0, space: 2 });
+    expect(a.title).toContain(" & ");
+    expect(a.title.length).toBe(80);
+  });
+});
+
+/**
+ * NEO-713 adversarial pass — the trims against a brute-force answer, and on the
+ * edges where an instance's real saving could differ from the one the picker
+ * assumes (a period ending a piece, a name made of periods, a number with a
+ * period, a plural in both the insert and the parallel, a repeated word,
+ * accents), and where the picked trims meet put-back and the final re-pick.
+ */
+describe("NEO-713 adversarial: the picker against a brute-force answer", () => {
+  // A small seeded generator, so a failure names its seed.
+  const rng = (seed: number) => () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  const NAMES = ["J.R. Richard", "St. Pierre", "Ichiro", "A.J. Pollock", "Soto", "Judge", "T.J. Rivers", "Ohtani", "Trout", "Betts", "Rojas", "Cole", "Gray"];
+  const PLURALS: Array<[string, number]> = [
+    ["Autographs", 1],
+    ["Swatches", 2],
+    ["Signatures", 1],
+    ["Autographed", 2],
+    ["Patches", 2],
+  ];
+
+  /** Every sum the instances can reach: hash/periods one way, joins two, plurals one each. */
+  const reachable = (options: number[][]): Set<number> => {
+    let sums = new Set<number>([0]);
+    for (const savings of options) {
+      const next = new Set<number>(sums);
+      for (const s of sums) for (const v of savings) next.add(s + v);
+      sums = next;
+    }
+    return sums;
+  };
+
+  test.each(Array.from({ length: 60 }, (_, i) => i + 1))(
+    "seed %i: the title loses exactly the fewest characters that reach 80, and says everything",
+    (seed) => {
+      const next = rng(seed * 7919);
+      const pool = [...NAMES].sort(() => next() - 0.5);
+      let people = pool.slice(0, 1 + Math.floor(next() * 8));
+      // Distinct words: a repeated level word is said once, and is one instance.
+      const levels = [...PLURALS].sort(() => next() - 0.5).slice(0, 1 + Math.floor(next() * 2));
+      const withHash = next() < 0.7;
+      const base = (who: string[], grow: number): ListingCardInputs => ({
+        year: "2024",
+        manufacturer: "Topps",
+        setName: "S".repeat(grow),
+        titleLevels: levels.map(([name]) => ({ name })),
+        cardNumber: withHash ? "12" : "",
+        playerNames: [who[0]],
+        cameoNames: who.slice(1),
+      });
+      // Few enough people that the filler set name is still a word or more.
+      while (uncapped.assessListingTitle(base(people, 1)).title.length > 70) people = people.slice(0, -1);
+      const options: number[][] = [];
+      if (withHash) options.push([1]);
+      const raw1 = uncapped.assessListingTitle(base(people, 1)).title;
+      options.push(...Array.from(raw1.matchAll(/(?<!\d)\.|\.(?!\d)/g), () => [1]));
+      for (let i = 1; i < people.length; i += 1) options.push([1, 2]);
+      for (const [, saved] of levels) options.push([saved]);
+      const sums = reachable(options);
+      const most = Math.max(...sums);
+      const need = 1 + Math.floor(next() * most);
+      const card = base(people, 1 + (80 + need - raw1.length));
+      const raw = uncapped.assessListingTitle(card).title;
+      expect(raw.length).toBe(80 + need);
+      const fewest = Math.min(...[...sums].filter((s) => s >= need));
+      const a = assessListingTitle(card);
+      expect(a.title.length).toBe(raw.length - fewest);
+      expect(a.title.length).toBeLessThanOrEqual(80);
+      expect(a.dropped).toEqual([]);
+      expect(a.tidyUp).toBe(false);
+      expect(leftOutOfTitle(card, a.title)).toEqual([]);
+    },
+  );
+
+  test("a card with 14 people and many periods is picked in well under a second", () => {
+    const names = Array.from({ length: 14 }, (_, i) => `A.${String.fromCharCode(66 + i)}. Smith`);
+    const card: ListingCardInputs = {
+      year: "2024",
+      manufacturer: "Topps",
+      setName: "S".repeat(40),
+      cardNumber: "9",
+      playerNames: [names[0]],
+      cameoNames: names.slice(1),
+    };
+    const started = Date.now();
+    const a = assessListingTitle(card);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(a.title.length).toBeLessThanOrEqual(80);
+  });
+});
+
+describe("NEO-713 adversarial: where an instance's saving could differ from the one assumed", () => {
+  /** A card from `make(filler)`, its set name grown so the full title is `length` long. */
+  const grownTo = (make: (setName: string) => ListingCardInputs, length: number): ListingCardInputs => {
+    const grow = length - uncapped.assessListingTitle(make("S")).title.length;
+    expect(grow).toBeGreaterThanOrEqual(0);
+    return make("S".repeat(1 + grow));
+  };
+  const base = { year: "2024", manufacturer: "Topps" } as const;
+
+  test("exactly 80 changes nothing: the \"#\" and every period stay", () => {
+    const card = grownTo(
+      (setName) => ({ ...base, setName, cardNumber: "12", playerNames: ["J.T. Realmuto"] }),
+      80,
+    );
+    expect(assessListingTitle(card).title).toBe(uncapped.assessListingTitle(card).title);
+    expect(assessListingTitle(card).title).toContain("#12");
+    expect(assessListingTitle(card).title).toContain("J.T.");
+  });
+
+  test("81: exactly one character goes, and it is the \"#\" (the earliest kind), not a period", () => {
+    const card = grownTo(
+      (setName) => ({ ...base, setName, cardNumber: "12", playerNames: ["J.T. Realmuto"] }),
+      81,
+    );
+    const a = assessListingTitle(card);
+    expect(a.title.length).toBe(80);
+    expect(a.title).toContain("J.T.");
+    expect(a.title.endsWith(" 12")).toBe(true);
+    trimmedOnly(card, a);
+  });
+
+  test("a period that ends a piece (\"Jr.\") is one instance that saves one", () => {
+    const card = grownTo(
+      (setName) => ({ ...base, setName, cardNumber: "", playerNames: ["Pierre Jr."] }),
+      81,
+    );
+    const a = assessListingTitle(card);
+    expect(a.title.length).toBe(80);
+    expect(a.title.endsWith(" Pierre Jr")).toBe(true);
+    trimmedOnly(card, a);
+  });
+
+  test("a number with a period between digits keeps it: only the \"#\" goes", () => {
+    const card = grownTo(
+      (setName) => ({ ...base, setName, cardNumber: "1.5", playerNames: ["Ichiro"] }),
+      81,
+    );
+    const a = assessListingTitle(card);
+    expect(a.title.endsWith(" Ichiro 1.5")).toBe(true);
+    expect(a.title.length).toBe(80);
+  });
+
+  test("a number with a trailing period: two over takes the \"#\" and that period, never the inner one", () => {
+    const card = grownTo(
+      (setName) => ({ ...base, setName, cardNumber: "1.5.", playerNames: ["Ichiro"] }),
+      82,
+    );
+    const a = assessListingTitle(card);
+    expect(a.title.endsWith(" Ichiro 1.5")).toBe(true);
+    expect(a.title.length).toBe(80);
+  });
+
+  test("a name made only of periods: each is an instance that saves one, and three over takes all three", () => {
+    const card = grownTo(
+      (setName) => ({ ...base, setName, cardNumber: "", playerNames: ["Ichiro ..."] }),
+      83,
+    );
+    const a = assessListingTitle(card);
+    expect(a.title.length).toBe(80);
+    expect(a.title).not.toContain(".");
+  });
+
+  test("the same plural in the insert and the parallel: one over goes singular in the earlier, two over in both", () => {
+    const make = (setName: string): ListingCardInputs => ({
+      ...base,
+      setName,
+      titleLevels: [{ name: "Autographs" }, { name: "Red Autographs" }],
+      cardNumber: "",
+      playerNames: ["Ichiro"],
+    });
+    const one = assessListingTitle(grownTo(make, 81)).title;
+    expect(one).toContain("Autograph Red Autographs");
+    const two = assessListingTitle(grownTo(make, 82)).title;
+    expect(two).toContain("Autograph Red Autograph ");
+    expect(two.length).toBe(80);
+  });
+
+  test("a listed plural in capitals or with an accent beside it shortens, case kept", () => {
+    const card = grownTo(
+      (setName) => ({
+        ...base,
+        setName,
+        titleLevels: [{ name: "AUTOGRAPHS" }],
+        cardNumber: "",
+        playerNames: ["José Ramírez"],
+      }),
+      81,
+    );
+    const a = assessListingTitle(card);
+    expect(a.title).toContain(" AUTOGRAPH José Ramírez");
+    expect(a.title.length).toBe(80);
+    trimmedOnly(card, a);
+  });
+
+  test("an accented name with a period (\"Á.\") loses the period and is not listed as left out", () => {
+    const card = grownTo(
+      (setName) => ({ ...base, setName, cardNumber: "", playerNames: ["Á. Núñez"] }),
+      81,
+    );
+    const a = assessListingTitle(card);
+    expect(a.title.endsWith(" Á Núñez")).toBe(true);
+    trimmedOnly(card, a);
+  });
+
+  test("twelve people: the fewest characters that reach 80, over a range of overshoots", () => {
+    const people = Array.from({ length: 12 }, (_, i) => `P${String.fromCharCode(97 + i)}`);
+    const make = (setName: string): ListingCardInputs => ({
+      ...base,
+      setName,
+      cardNumber: "",
+      playerNames: [people[0]],
+      cameoNames: people.slice(1),
+    });
+    // Eleven joins save 11 as ", " and up to 22 as " ": every overshoot has an exact answer.
+    for (let over = 1; over <= 22; over += 1) {
+      const card = grownTo(make, 80 + over);
+      const a = assessListingTitle(card);
+      expect(a.title.length).toBe(80);
+      trimmedOnly(card, a);
+    }
+  });
+});
+
+describe("NEO-713 adversarial: trims with put-back, and the title the operator reads", () => {
+  const base = { year: "2024", manufacturer: "Topps" } as const;
+  const rng = (seed: number) => () => {
+    seed = (seed * 1664525 + 1013904223) % 4294967296;
+    return seed / 4294967296;
+  };
+  const NAMES = ["J.R. Richard", "St. Pierre", "Ichiro", "A.J. Pollock", "Soto", "Judge Jr.", "T.J. Rivers", "Ohtani", "Trout", "Betts", "Rojas", "Cole", "Gray Sr."];
+
+  // Cards that need cuts AND trims: whatever the cut loop, the refill and the
+  // final re-pick settle on, the title fits, its left-out list is what the
+  // card reports, and every listed piece can be put back without losing a
+  // word of the title.
+  test.each(Array.from({ length: 80 }, (_, i) => i + 1))(
+    "seed %i: a trimmed, cut title fits, lists what it left out, and puts each piece back",
+    (seed) => {
+      const next = rng(seed * 31);
+      const pool = [...NAMES].sort(() => next() - 0.5);
+      const card: ListingCardInputs = {
+        ...base,
+        setName: "S".repeat(10 + Math.floor(next() * 40)),
+        titleLevels: [
+          { name: next() < 0.5 ? "Autographs" : "Swatches" },
+          { name: next() < 0.5 ? "Autographs Red" : "Relics Gold" },
+        ],
+        cardNumber: next() < 0.7 ? "12" : "",
+        playerNames: [pool[0]],
+        cameoNames: pool.slice(1, 1 + Math.floor(next() * 8)),
+      };
+      const a = assessListingTitle(card);
+      if (a.coreFits) expect(a.title.length).toBeLessThanOrEqual(80);
+      const left = leftOutOfTitle(card, a.title, { codes: false });
+      expect(a.dropped).toEqual(left);
+      const words = a.title.split(/\s+/);
+      for (const item of left) {
+        const back = titleWithPieceBack(card, a.title, item);
+        const backWords = back.split(/\s+/);
+        for (const word of words) expect(backWords).toContain(word);
+        expect(leftOutOfTitle(card, back, { codes: false })).not.toContain(item);
+      }
+    },
+  );
+});
+
+/**
+ * NEO-713 — the refill puts a word back with the fewest trims that fit
+ * (Jason, NEO-711: "more minor cleanups rather than word drops"; NEO-713:
+ * "apply the minimal number of them to get to what we need"). The trims chosen
+ * for the title without the word leave no room for it, so each put-back picks
+ * again for the title with the word in it.
+ */
+describe("NEO-713 the refill keeps a word back with the fewest trims that fit", () => {
+  const quiet = { quiet: { team: true } } as const;
+  const base = { year: "2024", manufacturer: "Topps" } as const;
+
+  /** A card from `make(filler)`, its set name grown so the full title is `length` long. */
+  const grownTo = (make: (setName: string) => ListingCardInputs, length: number): ListingCardInputs => {
+    const grow = length - uncapped.assessListingTitle(make("S")).title.length;
+    expect(grow).toBeGreaterThanOrEqual(0);
+    return make("S".repeat(1 + grow));
+  };
+
+  // Production keeps "34" here and leaves out Phillies and Juan.
+  const swatches: ListingCardInputs = {
+    year: "2024",
+    manufacturer: "Topps",
+    setName: "Chrome Update " + "S".repeat(24),
+    titleLevels: [{ name: "Jersey Swatches" }, { name: "Patches" }],
+    cardNumber: "34",
+    playerNames: ["Juan Soto"],
+    teamNames: ["Philadelphia Phillies"],
+    sport: "Baseball",
+    isRookie: true,
+  };
+
+  test("the number comes back bare, with both plurals singular, instead of staying out", () => {
+    const a = assessListingTitle(swatches, quiet);
+    expect(a.title).toBe("2024 Topps Chrome Update SSSSSSSSSSSSSSSSSSSSSSSS Jersey Swatch Patch Soto 34 RC");
+    expect(a.title.length).toBe(80);
+    // Only the team (15) and the first name are out; the number is not.
+    expect(a.dropped).toEqual(["Juan"]);
+    expect(a.tidyUpSteps).toEqual([15, 21]);
+    expect(leftOutOfTitle(swatches, a.title)).not.toContain("#34");
+    expect(a.title).toContain(" 34 ");
+  });
+
+  test("the trims are the fewest for that title: the full title without what is left out needs all three", () => {
+    // The same card without the pieces left out: 85 long, so 5 off. "#" (1)
+    // and the two plurals (2 each) are the only way to take exactly 5.
+    const without: ListingCardInputs = {
+      ...swatches,
+      playerNames: ["Soto"],
+      teamNames: [],
+      sport: undefined,
+    };
+    const raw = uncapped.assessListingTitle(without).title.replace(/ Rookie$/, "");
+    expect(raw.length).toBe(85);
+    const a = assessListingTitle(swatches, quiet);
+    // 85 - 5 = 80: the title is exactly the full one less those five.
+    expect(a.title.length).toBe(raw.length - 5);
+    expect(a.title).not.toContain("#");
+    expect(a.title).toContain("Swatch Patch ");
+  });
+
+  test("a cameo stays, its join and the periods trimmed, and the card is not Tidy Up", () => {
+    const card: ListingCardInputs = {
+      ...base,
+      setName: "A.B.C.D.E.F.G.H.I.J.K.L. " + "S".repeat(33),
+      cardNumber: "7",
+      playerNames: ["Juan Soto"],
+      cameoNames: ["Bo Ek"],
+      teamNames: ["Los Angeles Dodgers"],
+      sport: "Baseball",
+      isRookie: true,
+    };
+    const a = assessListingTitle(card, quiet);
+    expect(a.title).toBe(
+      "2024 Topps ABCDEFGHIJK.L. SSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSSS Juan Soto Bo Ek 7 RC",
+    );
+    expect(a.title.length).toBeLessThanOrEqual(80);
+    expect(a.dropped).toEqual([]);
+    expect(a.tidyUp).toBe(false);
+    // Only the team (step 15, quiet here) is out.
+    expect(a.tidyUpSteps).toEqual([15]);
+    // The two people are one thing to put back or leave out: the cameo is in.
+    expect(leftOutOfTitle(card, a.title)).not.toContain("Bo Ek");
+  });
+
+  test("a word that fits with no trim at all comes back without any being picked", () => {
+    const card = grownTo(
+      (setName) => ({ ...base, setName, cardNumber: "12", playerNames: ["J.T. Realmuto"], teamNames: ["Blue Jays"] }),
+      80,
+    );
+    expect(assessListingTitle(card).title).toBe(uncapped.assessListingTitle(card).title);
+  });
+
+  // Cuts run, a trim is chosen, the refill tries every piece back, and the
+  // title is picked once more at the end: it fits with the fewest trims (here
+  // the one plural, 2: with it kept the title is 81), and what it lists as left
+  // out is only words, never a trim.
+  test("after cuts, a trim and the refill: the title fits on the fewest trims and lists no trim as left out", () => {
+    const card: ListingCardInputs = {
+      ...base,
+      setName: "Chrome Update " + "S".repeat(28),
+      titleLevels: [{ name: "Jersey Swatches" }],
+      cardNumber: "12",
+      playerNames: ["J.T. Realmuto"],
+      cameoNames: ["Bo Ek"],
+      teamNames: ["Houston Astros"],
+      isRookie: true,
+    };
+    const a = assessListingTitle(card, quiet);
+    expect(a.title).toBe("2024 Topps Chrome Update SSSSSSSSSSSSSSSSSSSSSSSSSSSS Jersey Swatch Realmuto RC");
+    expect(a.title.length).toBe(79);
+    expect(a.dropped).toEqual(["Bo Ek", "#12", "J.T."]);
+    const left = leftOutOfTitle(card, a.title);
+    expect(left).not.toContain("Jersey Swatches");
+    expect(left).not.toContain("Swatches");
+    expect(a.dropped).toEqual(left.filter((item) => item !== "Houston Astros"));
+    // Without the plural trim the title is 81: one trim, and the fewest.
+    expect(a.title.length + 2).toBe(81);
+  });
+
+  describe("periods in two pieces: the earliest in the title go first", () => {
+    const make = (setName: string): ListingCardInputs => ({
+      ...base,
+      setName,
+      titleLevels: [{ name: "St. Patrick Gold" }],
+      cardNumber: "",
+      playerNames: ["J.T. Realmuto"],
+    });
+
+    test("one over: the level's \"St.\" loses its period, the player's two stay", () => {
+      const card = grownTo(make, 81);
+      const a = assessListingTitle(card);
+      expect(a.title.length).toBe(80);
+      expect(a.title).toContain("St Patrick Gold");
+      expect(a.title).toContain("J.T. Realmuto");
+      trimmedOnly(card, a);
+    });
+
+    test("two over: then the first period of \"J.T.\", the second stays", () => {
+      const card = grownTo(make, 82);
+      const a = assessListingTitle(card);
+      expect(a.title.length).toBe(80);
+      expect(a.title).toContain("St Patrick Gold");
+      expect(a.title).toContain("JT. Realmuto");
+      trimmedOnly(card, a);
+    });
+
+    test("three over: all three go", () => {
+      const card = grownTo(make, 83);
+      const a = assessListingTitle(card);
+      expect(a.title.length).toBe(80);
+      expect(a.title).toContain("St Patrick Gold");
+      expect(a.title).toContain("JT Realmuto");
+      trimmedOnly(card, a);
+    });
+  });
+
+  describe("the picker's boundaries, through the title", () => {
+    const make = (setName: string): ListingCardInputs => ({
+      ...base,
+      setName,
+      cardNumber: "12",
+      playerNames: ["J.T. Realmuto"],
+    });
+
+    test("the need is everything the trims can save: all of them go", () => {
+      // "#" and two periods: 3.
+      const card = grownTo(make, 83);
+      const a = assessListingTitle(card);
+      expect(a.title.length).toBe(80);
+      expect(a.title.endsWith(" JT Realmuto 12")).toBe(true);
+      trimmedOnly(card, a);
+    });
+
+    test("one more than they can save: none are applied, the number goes (16) and the periods stay", () => {
+      const card = grownTo(make, 84);
+      const a = assessListingTitle(card);
+      expect(a.title).toContain("J.T. Realmuto");
+      expect(a.title).not.toContain("12");
+      expect(a.dropped).toEqual(["#12"]);
+      expect(a.tidyUpSteps).toEqual([16]);
+      expect(a.title.length).toBeLessThanOrEqual(80);
+    });
+
+    test("equal savings, one change each: the \"#\" before a period before a \", \"", () => {
+      const withAll = grownTo(
+        (setName) => ({ ...make(setName), cameoNames: ["Bo Ek"] }),
+        81,
+      );
+      const a = assessListingTitle(withAll);
+      expect(a.title.length).toBe(80);
+      expect(a.title).toContain("J.T. Realmuto & Bo Ek");
+      expect(a.title.endsWith(" 12")).toBe(true);
+      trimmedOnly(withAll, a);
+    });
+
+    test("without a \"#\": the period before the \", \"", () => {
+      const noNumber = grownTo(
+        (setName) => ({ ...make(setName), cardNumber: "", cameoNames: ["Bo Ek"] }),
+        81,
+      );
+      const a = assessListingTitle(noNumber);
+      expect(a.title.length).toBe(80);
+      expect(a.title).toContain("JT. Realmuto & Bo Ek");
+      trimmedOnly(noNumber, a);
+    });
+
+    test("without a \"#\" or a period: the \", \" before the plural", () => {
+      const joinOrPlural = grownTo(
+        (setName) => ({
+          ...base,
+          setName,
+          titleLevels: [{ name: "Autographs" }],
+          cardNumber: "",
+          playerNames: ["Juan Soto"],
+          cameoNames: ["Bo Ek"],
+        }),
+        81,
+      );
+      const a = assessListingTitle(joinOrPlural);
+      expect(a.title.length).toBe(80);
+      expect(a.title).toContain("Autographs Juan Soto, Bo Ek");
+      trimmedOnly(joinOrPlural, a);
+    });
+  });
+
+  // What the loop guarantees (NEO-713; Jason, 2026-12-01: "lets remove the
+  // guard"): every piece put back is tried with the fewest trims for the title
+  // that has it, whether or not trims were in force, and the pieces restored
+  // after it only add length. So on any title, no piece left out fits when
+  // EVERY trim is applied to the title with it back in. A trim shows here as
+  // the number's "#" gone: the card's "12" stands bare. Cards have a "#",
+  // periods, cameos' joins, a team, RC and the sport (no plurals: every saving
+  // is a character the check below can see).
+  describe("nothing left out would have fit with every trim on", () => {
+    const rng = (seed: number) => () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    const NAMES = ["J.R. Richard", "St. Pierre", "Ichiro", "A.J. Pollock", "Soto", "Judge", "T.J. Rivers", "Ohtani", "Trout", "Betts", "Rojas", "Cole", "Gray"];
+    const TEAMS = ["Boston Red Sox", "St. Louis Cardinals", "Houston Astros", "Los Angeles Dodgers"];
+    /** The title with every small trim on: no "#", no period off a digit, no " & ". */
+    const everyTrim = (text: string): string =>
+      text
+        .replace(/#(?=\S)/g, "")
+        .replace(/(?<!\d)\.|\.(?!\d)/g, "")
+        .replace(/ & |, /g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+
+    test("over 600 seeded cards, every left-out piece is out only because it does not fit", () => {
+      let exercised = 0;
+      for (let seed = 1; seed <= 600; seed += 1) {
+        const next = rng(seed * 131);
+        const pool = [...NAMES].sort(() => next() - 0.5);
+        const card: ListingCardInputs = {
+          ...base,
+          setName: (next() < 0.5 ? "A.B.C. " : "") + "S".repeat(8 + Math.floor(next() * 40)),
+          cardNumber: next() < 0.7 ? "12" : "",
+          playerNames: [pool[0]],
+          cameoNames: pool.slice(1, 1 + Math.floor(next() * 6)),
+          teamNames: next() < 0.6 ? [TEAMS[Math.floor(next() * TEAMS.length)]] : [],
+          sport: next() < 0.5 ? "Baseball" : undefined,
+          isRookie: next() < 0.6,
+        };
+        const a = assessListingTitle(card);
+        expect(a.title.length, `seed ${seed}`).toBeLessThanOrEqual(80);
+        for (const item of leftOutOfTitle(card, a.title, { codes: false })) {
+          exercised += 1;
+          const back = titleWithPieceBack(card, a.title, item);
+          expect(everyTrim(back).length, `seed ${seed}: "${item}" would fit`).toBeGreaterThan(80);
+        }
+      }
+      // The check is not vacuous.
+      expect(exercised).toBeGreaterThan(40);
+    });
   });
 });

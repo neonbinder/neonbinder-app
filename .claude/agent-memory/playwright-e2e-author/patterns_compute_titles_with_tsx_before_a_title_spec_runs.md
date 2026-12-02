@@ -58,3 +58,34 @@ compute the pill with `leftOutOfTitle(inputs, title)`. Plants that red the order
 trim (`trims >= TRIM_JR` -> `trims > TITLE_TRIMS`) and the cameo step (`ROW.cameo,` ->
 `ROW.typeName,`), run `plant --fresh --expect '<new title>'` on an adopting sole writer,
 then `e2e-run seed` (the plant stored poisoned titles).
+
+**NEO-713 trims are per instance now:** the combination saving the FEWEST characters that
+fits, then fewer changes, then "#", periods, ", ", " ", plurals. A discriminating fixture vs
+the old cumulative rule: need 2 with a "#", two periods (they may sit in the card NUMBER,
+"P.P.9-…", so the catalogue player stays) and a level named "Patches" (drops 2): new = the
+plural alone, old = "#" + every period. Red against production without hand edits:
+`git diff HEAD origin/main -- <generator> > scratchpad/x.diff`, then
+`e2e-run plant --patch ../../scratchpad/x.diff --expect '<old title fragment>'` (pushes,
+runs, restores, re-pushes); follow with a plain `run --push` to show green on the branch.
+
+**NEO-713 refill re-picks trims too:** a cut piece put back that makes the title over 80
+stays if the fewest trims for that longer title reach 80. So a team-location card at 74
+after the cuts gets its type name back (81, "#" trimmed, 80): "<row> Insert … D1 <nick>".
+Any card that lands 1-2 characters under a quiet cut's length after cutting can flip:
+re-run the tsx script over every card (save it as `.mts`; top-level await needs ESM).
+
+**Optional groups stop working after NEO-713:** `(Insert )?… #${n}( Baseball)?` over token
+lengths 7-12 broke because which trims a boundary title takes ("Insert "+"#" = 8 vs the sport
+= 9) flips per length and per card, with no label-xor-"#" pairing. Fix: pad every minted name in
+the title to the longest token (`TLF${token}`.padEnd(15, "x")), compute once, assert exact
+strings (`getByText(s, { exact: true })`, `toHaveValue(s)`). A hand card far under 80 (64-69)
+needs no change: trims only run when over.
+
+**Real-set title fixtures after NEO-713: pick a card whose cut piece cannot come back.** A real
+card can't be padded, so assert one where every cut piece needs more than ALL the trims save
+("#" 1, each period 1, " & " to " " 2, a listed plural 1): e.g. "Insert"+sport cut from a 94-char
+title (put back = 85-87, trims save <= 4) keeps "#", periods and " & " on every rule. Swap the
+card rather than assert a trimmed join (NEO-713: Profiles TP-1 -> TP-4). Sweep tool shape: one
+tsx script importing branch + `git show origin/main` copies, cases module per spec, print
+title/tidyUp/tidyUpSteps side by side; run it over every fixtures/checklists CSV to find which
+real sets' titles moved (tidyUp flags did not move anywhere in NEO-713's sweep).

@@ -489,8 +489,12 @@ describe("NEO-637 the builder and the parallel copy make the same box decision",
     ["a team left out", parallel("Kanji Gold Refractor", 50, { setShortName: BOX })],
     ["a first name left out", parallel("Kanji Orange Wave Refractor Sapphire Gold X", 25, { setShortName: BOX })],
     ["over 80 with nothing to cut", { ...parallel("Kanji Gold", undefined, { setShortName: BOX }), setName: `S${"x".repeat(89)}`, teamNames: [], cardNumber: "", playerNames: ["Ichiro"] }],
-    ["no box text", parallel("Kanji Gold Refractor", 50)],
-    ["a blank box", parallel("Kanji Gold Refractor", 50, { setShortName: "  " })],
+    // NEO-713: with plain "Refractor" the refill puts the "Insert" label back
+    // (the "#" is trimmed to make room), so the title no longer begins with the
+    // description this test carries from. "Refractor X" keeps the label out and
+    // the team out, as the case was meant to.
+    ["no box text", parallel("Kanji Gold Refractor X", 50)],
+    ["a blank box", parallel("Kanji Gold Refractor X", 50, { setShortName: "  " })],
   ];
 
   test.each(cases)("%s: same decision, same title, with no hand edit to carry", (_name, inputs) => {

@@ -1284,11 +1284,19 @@ describe("NEO-335 — the \"Insert\" and \"Parallel\" labels (steps 7 and 8)", (
   });
 
   test("\"Parallel\" is the second: both labels go before a team does", () => {
+    const a = assessListingTitle({ ...both, teamNames: ["Seattle Mariners Clubhouse"] });
+    // NEO-711 (2026-12-01): the trims ("#", periods) free 2, not enough; "Insert"
+    // (step 7) and then "Parallel" (step 8) go, before step 13 would take the
+    // "Jr". (With "Jr" a trim, "Parallel" stayed.)
+    expect(a.title).toBe("1996 Score Dugout Collection Gold Ken Griffey Jr. #5 Seattle Mariners Clubhouse");
+    expect(a.dropped).toEqual([]);
+  });
+
+  test("a label that fits again with the fewest trims comes back (NEO-713)", () => {
+    // One word shorter than the case above: the refill puts "Insert" back and
+    // takes only the "#" off to make room ("Jr." stays); "Parallel" stays out.
     const a = assessListingTitle({ ...both, teamNames: ["Seattle Mariners Club"] });
-    // NEO-711 (2026-12-01): the trims ("#", periods) free 2; "Insert" (step
-    // 7) and then "Parallel" (step 8) go, before step 13 would take the "Jr".
-    // (With "Jr" a trim, "Parallel" stayed.)
-    expect(a.title).toBe("1996 Score Dugout Collection Gold Ken Griffey Jr. #5 Seattle Mariners Club");
+    expect(a.title).toBe("1996 Score Dugout Collection Insert Gold Ken Griffey Jr. 5 Seattle Mariners Club");
     expect(a.dropped).toEqual([]);
   });
 
@@ -2005,7 +2013,8 @@ describe("NEO-606 a team gives up its location before it goes", () => {
   const NY = { location: "New York", name: "Yankees" };
   const BOS = { location: "Boston", name: "Red Sox" };
   const LA = { location: "LA", name: "Giants" };
-  const teamOnly = (title: string) => title.slice(title.indexOf("#17") + 3).trim();
+  // The number is "#17" or, with the "#" trimmed (NEO-713), a bare "17".
+  const teamOnly = (title: string) => title.replace(/^.* Ohtani #?17(?: |$)/, "").trim();
 
   test("a title that fits keeps the whole team", () => {
     const a = assessListingTitle(card(63, { teamNames: ["New York Yankees"], teamSplits: [NY] }));
@@ -2148,11 +2157,18 @@ describe("NEO-606 a team gives up its location before it goes", () => {
       // "Tigres del Licey" has nothing to cut; the Yankees lose their city.
       expect(teamOnly(a.title)).toBe("Yankees Tigres del Licey");
       const over = assessListingTitle(
-        card(64, { teamNames: ["New York Yankees", "Tigres del Licey"], teamSplits: [NY] }),
+        card(65, { teamNames: ["New York Yankees", "Tigres del Licey"], teamSplits: [NY] }),
       );
       // The city goes, then the last team (whole) before the first team's nickname.
       expect(teamOnly(over.title)).toBe("Yankees");
       expect(over.dropped).toEqual(["Tigres del Licey"]);
+      // NEO-713: one character less over and the "#" trim leaves room for the
+      // city; the last team is still the one that goes, whole.
+      const trimmed = assessListingTitle(
+        card(64, { teamNames: ["New York Yankees", "Tigres del Licey"], teamSplits: [NY] }),
+      );
+      expect(teamOnly(trimmed.title)).toBe("New York Yankees");
+      expect(trimmed.dropped).toEqual(["Tigres del Licey"]);
     });
 
     test("the refill puts a city back where it fits again", () => {
@@ -2165,9 +2181,14 @@ describe("NEO-606 a team gives up its location before it goes", () => {
       expect(a.dropped).toEqual(["Boston Red Sox"]);
       // Without the room it stays a nickname.
       const tight = assessListingTitle(
-        card(71, { teamNames: ["LA Giants", "Boston Red Sox"], teamSplits: [LA, BOS] }),
+        card(72, { teamNames: ["LA Giants", "Boston Red Sox"], teamSplits: [LA, BOS] }),
       );
       expect(teamOnly(tight.title)).toBe("Giants");
+      // NEO-713: one character less and the "#" trim makes the room.
+      const trimmed = assessListingTitle(
+        card(71, { teamNames: ["LA Giants", "Boston Red Sox"], teamSplits: [LA, BOS] }),
+      );
+      expect(teamOnly(trimmed.title)).toBe("LA Giants");
     });
 
     test("an earlier team's city is offered back before a later one's", () => {
@@ -2184,9 +2205,10 @@ describe("NEO-606 a team gives up its location before it goes", () => {
     expect(a.dropped).toEqual(["New York Yankees", "#17"]);
     expect(a.title.length).toBe(78);
     // NEO-711: the sport (step 9), the city (step 12) and "Jr." (step 13) go
-    // before the cameo (step 14), and the trims ("#", periods, " & " -> ", ")
-    // then keep the cameo. It was the cameo and the sport cut, "#17 New York
-    // Yankees".
+    // before the cameo (step 14), and the trims then keep the cameo. It was the
+    // cameo and the sport cut, "#17 New York Yankees". NEO-713: the fewest
+    // characters (one join, " & " -> " ", saves 2) rather than the "#" and a
+    // ", " join (two instances).
     const cameo = assessListingTitle(
       card(60, {
         cameoNames: ["Ken Griffey Jr."],
@@ -2195,8 +2217,8 @@ describe("NEO-606 a team gives up its location before it goes", () => {
         teamSplits: [NY],
       }),
     );
-    expect(cameo.title).toContain("Shohei Ohtani, Ken Griffey 17 Yankees");
-    expect(cameo.title.endsWith("Ohtani, Ken Griffey 17 Yankees")).toBe(true);
+    expect(cameo.title).toContain("Shohei Ohtani Ken Griffey #17 Yankees");
+    expect(cameo.title.endsWith("Ohtani Ken Griffey #17 Yankees")).toBe(true);
     expect(cameo.dropped).toEqual([]);
   });
 

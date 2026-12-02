@@ -103,14 +103,16 @@ describe("the worked example, end to end (a non-Insert type)", () => {
     expect(inputs().insertName).toBeUndefined();
   });
 
-  test("the title is cut to the example's: type name, then team, number and first name go", () => {
+  test("the title is cut to the example's: type name, team and first name go; the number comes back bare", () => {
     const a = assessListingTitle(inputs());
-    expect(a.title).toBe(`2026 Leaf Vivid ${LEVEL} Carlon /1`);
+    // NEO-713: the refill re-picks the fewest trims, so "Autographs" trims to
+    // "Autograph" and the number comes back bare ("NNO", no "#").
+    expect(a.title).toBe("2026 Leaf Vivid Animated Autograph Pre-Production Proofs Lazer Red Carlon NNO /1");
     expect(a.fits).toBe(true);
     expect(a.tidyUp).toBe(true);
     expect(a.coreFits).toBe(false);
     expect(a.firstNameLost).toBe(true);
-    expect(a.dropped).toEqual(["Arizona State Sun Devils baseball", "#NNO", "Cole"]);
+    expect(a.dropped).toEqual(["Arizona State Sun Devils baseball", "Cole"]);
   });
 
   test("with room to spare it names the level's type, singular, after the level", () => {
@@ -682,17 +684,28 @@ describe("several teams, some with a city to give up", () => {
     const a = assessListingTitle(card(12));
     expect(a.title).toMatch(/#7 New York Yankees Red Sox Tigres del Licey$/);
     expect(a.tidyUp).toBe(false);
-    const b = assessListingTitle(card(20));
+    const b = assessListingTitle(card(21));
     expect(b.title).toMatch(/#7 Yankees Red Sox Tigres del Licey$/);
     expect(b.dropped).toEqual([]);
     expect(b.tidyUp).toBe(false);
+    // NEO-713: one character less room and the refill re-picks the fewest
+    // trims, so the "#" goes and Boston gets its city back instead.
+    const c = assessListingTitle(card(20));
+    expect(c.title).toMatch(/ Ichiro 7 Yankees Boston Red Sox Tigres del Licey$/);
+    expect(c.title.length).toBe(80);
+    expect(c.tidyUp).toBe(false);
   });
 
   test("then whole teams go last first, and that is Tidy Up", () => {
-    const a = assessListingTitle(card(28));
+    const a = assessListingTitle(card(29));
     expect(a.title).toMatch(/#7 New York Yankees Red Sox$/);
     expect(a.dropped).toEqual(["Tigres del Licey"]);
     expect(a.tidyUp).toBe(true);
+    // NEO-713: one character less room, the "#" goes and Boston's city is back.
+    const a2 = assessListingTitle(card(28));
+    expect(a2.title).toMatch(/ Ichiro 7 New York Yankees Boston Red Sox$/);
+    expect(a2.dropped).toEqual(["Tigres del Licey"]);
+    expect(a2.tidyUp).toBe(true);
     const b = assessListingTitle(card(46));
     expect(b.title).toMatch(/#7 Yankees$/);
     expect(b.dropped).toEqual(["Tigres del Licey", "Boston Red Sox"]);
@@ -721,12 +734,13 @@ describe("the exact 80 / 81 boundary with levels and cameos", () => {
     expect(at80.title).toContain("Insert");
     expect(at80.title).toContain("Parallel");
     // NEO-711: the trims are tried before step 1. At 81 the "#" alone goes;
-    // at 82 the period after "Jr" goes too. It was "Insert" cut (old row 5)
+    // NEO-713: at 82 one join goes (" & " -> " ", saves 2, one instance)
+    // rather than the "#" and the period. It was "Insert" cut (old row 5)
     // with the cameo and "#7" kept.
     const at81 = assessListingTitle(card(2 + grow, { cameoNames: ["Ken Griffey Jr."] }));
     expect(at81.title).toBe("2001 Topps SSSSSSSSS Gold Rush Insert Silver Parallel Ichiro & Ken Griffey Jr. 7");
     const at82 = assessListingTitle(card(3 + grow, { cameoNames: ["Ken Griffey Jr."] }));
-    expect(at82.title).toBe("2001 Topps SSSSSSSSSS Gold Rush Insert Silver Parallel Ichiro & Ken Griffey Jr 7");
+    expect(at82.title).toBe("2001 Topps SSSSSSSSSS Gold Rush Insert Silver Parallel Ichiro Ken Griffey Jr. #7");
   });
 });
 
