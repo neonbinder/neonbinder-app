@@ -206,3 +206,4 @@
 - [NEO-711 drop settings, college](patterns_neo711_drop_toggles_and_college_team_fixtures.md) — stored chips, pill live, panel cells, cameo Card titles dialog, NCAA team
 - [Dashboard title via The Chase](patterns_dashboard_title_via_the_chase.md) — Want the row; Chase link name is the title
 - [NPB PDF spec](patterns_npb_pdf_spec_manager_stint_and_drawer_chips.md) — NEO-715 namesakes in a hand-made sport, MGR gap/prefill handles, admin stint read-back
+- [Hold a Convex action](patterns_hold_a_convex_action_to_stage_a_client_race.md) — NEO-718 client race on cue; Set Up rail skipped names

@@ -356,6 +356,13 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   protocol (the version is in its header) and throws, naming it, when it
   finds nothing to fake. No product or Convex hook exists for this, by
   decision; do not add one.
+- `support/convex-action-hold.ts`: `holdConvexAction(page, udfPath)` (NEO-718),
+  the other WebSocket helper, on the same terms (installed before `signIn`,
+  Convex version in its header). After `arm()`, it holds the server's answer
+  to the next call of that one action until `release()`, so a client race
+  ("arrived while the call was still out") is staged on cue, not by timing.
+  The server has run the action already; only the page's answer waits.
+  `holding()` says the answer arrived and is held.
 - `support/cards.ts`: hand-made card helpers for a worker's own subtree
   (`addCustomCard`, `addCardViaForm`, `openVariant`, `ensureAndSelect`,
   edit/delete button locators).

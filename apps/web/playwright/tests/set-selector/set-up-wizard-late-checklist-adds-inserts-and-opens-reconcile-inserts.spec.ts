@@ -1,0 +1,171 @@
+// ONE FEATURE (R1, NEO-718): a set whose variant types are only Base and Parallel gets the
+// "Inserts" type its checklist calls for when the Set Up wizard's Fetch step runs, even when the
+// admin reaches Fetch while the wizard's opening fetch is still out; the rail's "Reconcile
+// inserts" and "Group Parallels" stop reading "Not in this set" live, and Reconcile inserts offers
+// the checklist's insert section.
+//
+// The rule is the variant-type sync's own (a checklist root section other than the base asks for
+// "Inserts"), run additively by `setUpFetch.fetchOptions`. The race is the client half: the wizard
+// asks the marketplaces' lists the moment it opens (NEO-691), before any checklist exists; an
+// arrival at Fetch while that call is still out must be remembered and run once it settles, or the
+// checklist is never read and the set keeps no Insert type.
+//
+// R2:
+// - Negative control: before the checklist, the rail reads "Reconcile inserts" and "Group
+//   Parallels" as skipped, "Not in this set" (the set has no Insert type), paired with "Reconcile
+//   parallels" as not done (the Parallel type is there, so the rail is drawn from the set's types).
+// - The race, made deterministic: `holdConvexAction` keeps the page from hearing the answer to the
+//   wizard's OPENING `setUpFetch:fetchOptions` call (the server has run it, with no checklist yet).
+//   The checklist is pasted, Next goes straight to Fetch, and Fetch reads "Fetching…" with its Next
+//   held, the inserts step still skipped: the arrival happened while the call was out. Then the
+//   answer is released. With no reload, Fetch settles on "Nothing to fetch" and the rail's two
+//   steps turn "not done": only the remembered re-run (the second fetchOptions, which reads the
+//   checklist) can add the type, so both halves of NEO-718 are needed for this to go green.
+// - Core: Next, Map Base (BASE CARDS preselected), "Confirm Base Set" lands on Reconcile inserts
+//   (URL and tab title), whose hosted form "Syncing Inserts" offers "Make its own set from
+//   checklist section: BALLPARK STARS". Back reopens Map Base.
+//
+// Planted breaks (NEO-718): `addChecklistVariantTypes` cut from `fetchOptions` reds at the rail's
+// "Reconcile inserts , not done"; the driver's remembered arrival cut (enter() returning while the
+// call is out) reds at the same line.
+//
+// FIXTURE (R7a, SET-REGISTRY.md prefix `sui`): ONE hand-made set per attempt, `sui<token>`, under
+// `E2E Test Sport <worker>` › 2026 › `Topps` (drillToCustomSet, R9), with a `Parallel` type and
+// then a `Base` type made by hand (no Insert type: `buildTwoTidyRowsInSetUp` makes one, so it is
+// not used here). No marketplace id anywhere beneath it, so every wait is our own work (7 s, R5).
+// The checklist is pasted in the wizard and KEPT: `BASE CARDS` (#1, #2), its parallel `BASE CARDS
+// RED` (#1, #2) and the insert `BALLPARK STARS` (#BS-1, #BS-2), players minted from the attempt
+// token in a sport with no lookup. The fetch adds the `Inserts` type; Map Base links BASE CARDS.
+// Nothing is built and nothing is deleted: the set, its types, its checklist and its run are this
+// attempt's alone, read by no other spec. Re-runnable without a re-seed.
+import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import {
+  columnOption,
+  columnSelection,
+  customSport,
+  drillToCustom,
+  drillToCustomSet,
+  selectOrCreate,
+  setBuilderReady,
+} from "../../support/set-builder";
+import { setChecklistPanel } from "../../support/published-checklist";
+import { setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
+import { holdConvexAction } from "../../support/convex-action-hold";
+
+test(
+  "Set Up wizard — a checklist that calls for inserts adds the Inserts type at Fetch, even when Fetch is reached while the opening fetch is still out, and Reconcile inserts offers its section (NEO-718)",
+  { tag: ["@set-selector"] },
+  async ({ page, signIn, env, isMobile }) => {
+    const SET = `sui${env.ATTEMPT_TOKEN}`;
+    const player = (first: string) => `${first} Sui${env.ATTEMPT_TOKEN}`;
+    const INSERT_SECTION = "BALLPARK STARS";
+    const checklist = [
+      "BASE CARDS",
+      `1 ${player("Ada")}`,
+      `2 ${player("Bo")}`,
+      "BASE CARDS RED",
+      `1 ${player("Ada")}`,
+      `2 ${player("Bo")}`,
+      INSERT_SECTION,
+      `BS-1 ${player("Cy")}`,
+      `BS-2 ${player("Di")}`,
+      "",
+    ].join("\n");
+
+    // Installed before sign-in: it sits on the Convex sync socket from the first frame.
+    const hold = await holdConvexAction(page, "setUpFetch:fetchOptions");
+
+    await signIn("/set-selector");
+    await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
+
+    // ══ THE SET: a Parallel type, then the Base; no Insert type (R9) ══
+    await drillToCustomSet(page, env, { set: SET, variantType: "Parallel" });
+    await drillToCustom(page, { sport: customSport(env), year: "2026", manufacturer: "Topps", set: SET });
+    await selectOrCreate(page, "Variant Types", "Base", { via: "list", confirm: "required" });
+    await expect(columnSelection(page, "Variant Types", "Base")).toBeVisible();
+    // The door is on the set's own row, not on its Base.
+    await page.goBack();
+    await expect(columnOption(page, "Variant Types", "Parallel")).toBeVisible();
+    await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
+    const door = page.getByRole("link", { name: "Set up this set", exact: true });
+    await expect(door).toBeVisible();
+
+    // The rail: on a phone it is behind a disclosure naming the step, closed again on each new step.
+    const rail = page.getByRole("navigation", { name: "Set up steps" });
+    const railStep = (label: string) => rail.getByRole("link", { name: new RegExp(`^${label}\\s*,`) });
+    const openRail = async (step: string) => {
+      if (!isMobile) return;
+      const disclosure = page.getByRole("button", { name: new RegExp(`^${step} · \\d of 8$`) });
+      await disclosure.click();
+      await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    };
+    const SKIPPED = (label: string) => new RegExp(`^${label}\\s*, skipped\\s*Not in this set$`);
+    const NOT_DONE = (label: string) => new RegExp(`^${label}\\s*, not done$`);
+
+    // ══ 1. CHECKLIST: the wizard opens, and its opening fetch is held ══
+    hold.arm();
+    await door.click();
+    await expect(setUpStepHeading(page, "Checklist")).toBeVisible();
+    // The opening call reached the server and was answered (before any checklist): its answer is held.
+    await expect.poll(() => hold.holding(), { message: "the opening fetchOptions was answered and held" }).toBe(true);
+
+    // Negative control: no Insert type yet, so its two steps are skipped; Parallel is there.
+    await openRail("Checklist");
+    await expect(railStep("Reconcile inserts")).toHaveAccessibleName(SKIPPED("Reconcile inserts"));
+    await expect(railStep("Group Parallels")).toHaveAccessibleName(SKIPPED("Group Parallels"));
+    await expect(railStep("Reconcile parallels")).toHaveAccessibleName(NOT_DONE("Reconcile parallels"));
+
+    await setChecklistPanel(page).getByRole("button", { name: "Paste one instead" }).click();
+    const preview = page.getByRole("dialog", { name: "Checklist preview" });
+    await preview.getByRole("textbox", { name: "Paste the set's checklist" }).fill(checklist);
+    await expect(preview.getByText("3 sections", { exact: true })).toBeVisible();
+    await expect(preview.getByText("6 cards", { exact: true })).toBeVisible();
+    await preview.getByRole("button", { name: "Save checklist" }).click();
+    await expect(preview).toBeHidden();
+    // Straight on to Fetch, while the opening call is still out.
+    await expect(setUpNext(page)).not.toHaveAttribute("aria-disabled", "true");
+    await setUpNext(page).click();
+
+    // ══ 2. FETCH, reached while the opening call is out ══
+    await expect(setUpStepHeading(page, "Fetch from marketplaces")).toBeVisible();
+    const fetchHeadline = (text: string) =>
+      page.getByRole("paragraph").filter({ hasText: new RegExp(`^${text}$`) });
+    await expect(fetchHeadline("Fetching…")).toBeVisible();
+    await expect(setUpNext(page)).toHaveAttribute("aria-disabled", "true");
+    await openRail("Fetch from marketplaces");
+    await expect(railStep("Reconcile inserts")).toHaveAccessibleName(SKIPPED("Reconcile inserts"));
+
+    // The opening call ends. The arrival it hid is run now, reads the checklist and adds Inserts.
+    hold.release();
+    await expect(fetchHeadline("Nothing to fetch")).toBeVisible();
+    // Live, no reload: the rail redraws from the set's types.
+    await expect(railStep("Reconcile inserts")).toHaveAccessibleName(NOT_DONE("Reconcile inserts"));
+    await expect(railStep("Group Parallels")).toHaveAccessibleName(NOT_DONE("Group Parallels"));
+    await expect(railStep("Reconcile parallels")).toHaveAccessibleName(NOT_DONE("Reconcile parallels"));
+    await expect(setUpNext(page)).not.toHaveAttribute("aria-disabled", "true");
+    await setUpNext(page).click();
+
+    // ══ 3. MAP BASE: BASE CARDS preselected ══
+    const mapBase = page.getByRole("group", { name: "Map Base", exact: true });
+    await expect(mapBase.getByRole("option", { name: "Checklist base section: BASE CARDS", exact: true })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(setUpNext(page, "Confirm Base Set")).not.toHaveAttribute("aria-disabled", "true");
+    await setUpNext(page, "Confirm Base Set").click();
+
+    // ══ 4. RECONCILE INSERTS: no longer skipped, and the checklist's insert section is a choice ══
+    await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
+    await expect(page).toHaveTitle(/Set up a set · Reconcile inserts/);
+    await expect(page.getByRole("heading", { name: "Syncing Inserts" })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: `Make its own set from checklist section: ${INSERT_SECTION}`, exact: true }),
+    ).toBeVisible();
+    await expectAccessible(page, { label: "Set Up wizard: Reconcile inserts, a late checklist's insert section" });
+
+    // The step is in the URL: Back reopens Map Base.
+    await page.goBack();
+    await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
+    await expect(page).toHaveURL(/[?&]step=base(&|$)/);
+  },
+);
