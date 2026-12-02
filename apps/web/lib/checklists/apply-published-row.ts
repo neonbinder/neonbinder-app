@@ -97,6 +97,12 @@ export type AppliedChecklistRow = {
   answered: boolean;
   /** NEO-591 — the row says Prospect: the card is born with the Prospect Card attribute. */
   isProspect?: true;
+  /**
+   * NEO-714 — the row's print run that is known but not serial numbered
+   * ("PR25812"), carried as the row has it. Never a /N, and never a claim about
+   * players or teams: it does not enter the comparison above.
+   */
+  unnumberedPrintRun?: number;
 };
 
 function sameNames(a: readonly string[], b: readonly string[]): boolean {
@@ -227,7 +233,9 @@ function placesAgree(
  */
 export function applyChecklistRow(
   card: Pick<ChecklistCardInput, "players" | "teams" | "team">,
-  row: Pick<ChecklistRowInput, "players" | "teams" | "noTeam" | "prospect">,
+  row: Pick<ChecklistRowInput, "players" | "teams" | "noTeam" | "prospect"> & {
+    unnumberedPrintRun?: number;
+  },
   resolveText: (text: string) => readonly string[] | null,
   /**
    * Collector review — asked once per plain team text (no comma): the full
@@ -317,5 +325,8 @@ export function applyChecklistRow(
     ...(conflict ? { conflict } : {}),
     answered,
     ...(isProspect ? { isProspect: true as const } : {}),
+    ...(row.unnumberedPrintRun !== undefined
+      ? { unnumberedPrintRun: row.unnumberedPrintRun }
+      : {}),
   };
 }

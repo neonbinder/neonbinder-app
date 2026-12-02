@@ -59,6 +59,7 @@ import {
 // backslash it uses for an accent, soft hyphens, zero-width characters). Ids,
 // slugs and `platformRef` are never passed through it.
 import { cleanseExternalName } from "../../lib/entities/cleanse-name";
+import { splitUnnumberedPrintRun } from "../../lib/cards/unnumbered-print-run";
 import { CARD_NOTES_MAX } from "../cardNotes";
 // NEO-321 follow-up — a structured reason beside `success: false`, and the
 // self-imposed-limiter log line.
@@ -976,6 +977,9 @@ const checklistCardValidator = v.object({
   // De-duped union of BSC playerAttribute tokens + variant-derived flags.
   attributes: v.optional(v.array(v.string())),
   printRun: v.optional(v.number()),
+  // NEO-714: a known print run that is not serial numbered ("PR25812" on the
+  // end of BSC's `players`), taken off the name. Never a /N.
+  unnumberedPrintRun: v.optional(v.number()),
   autographType: v.optional(v.string()),
   cardVariation: v.optional(v.string()),
   // NEO-693 (Q6): BSC's own error note ("UER: wrong birth year" -> "wrong
@@ -1251,6 +1255,11 @@ export function parsePlayersField(raw: string): {
   teams: string[];
   namePrefix?: string;
   /**
+   * NEO-714 - a trailing "PR25812" / "PR: 25,812" taken off the string before
+   * anything else is parsed. Present only when one parsed; never a serial /N.
+   */
+  unnumberedPrintRun?: number;
+  /**
    * NEO-246 — present (and always `true`) when this row carried player or team
    * text NB could not represent, so the caller can COUNT it rather than let it
    * pass silently. Absent on an ordinary row, so the common case still
@@ -1260,8 +1269,15 @@ export function parsePlayersField(raw: string): {
   unrepresentable?: true;
 } {
   // NEO-643: "Wilmer R\ios" is "Wilmer Rios" before anything is split or parsed.
-  const trimmed = cleanseExternalName(raw);
-  if (!trimmed) return { players: [], teams: [] };
+  const cleansed = cleanseExternalName(raw);
+  if (!cleansed) return { players: [], teams: [] };
+
+  // NEO-714: "Shohei Ohtani PR25812" is "Shohei Ohtani" and a print run, before
+  // the TC / paren / plain branches below see it ("X TC PR500" and
+  // "(A, B) PR500" both work).
+  const { name: trimmed, unnumberedPrintRun } =
+    splitUnnumberedPrintRun(cleansed);
+  const withRun = unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {};
 
   // 1. Team-card suffix — the whole string names a team, not a player.
   // Reported into BOTH players and teams: the team entity links via the
@@ -1283,6 +1299,7 @@ export function parsePlayersField(raw: string): {
         return {
           players: players.names,
           teams: teams.names,
+          ...withRun,
           ...(unrepresentable ? { unrepresentable: true as const } : {}),
         };
       }
@@ -1311,6 +1328,7 @@ export function parsePlayersField(raw: string): {
       players: players.names,
       teams: [],
       ...(namePrefix ? { namePrefix } : {}),
+      ...withRun,
       ...(players.unrepresentable ? { unrepresentable: true as const } : {}),
     };
   }
@@ -1321,6 +1339,7 @@ export function parsePlayersField(raw: string): {
   return {
     players: players.names,
     teams: [],
+    ...withRun,
     ...(players.unrepresentable ? { unrepresentable: true as const } : {}),
   };
 }
@@ -1334,6 +1353,8 @@ export type BscChecklistCard = {
   players?: string[];
   attributes?: string[];
   printRun?: number;
+  /** NEO-714 - a known print run that is not serial numbered; never a /N. */
+  unnumberedPrintRun?: number;
   autographType?: string;
   cardVariation?: string;
   /** NEO-693 (Q6) — BSC's error note behind a UER / ERR marker; creation only. */
@@ -2058,6 +2079,7 @@ async function bscChecklistWithSession(
         players,
         teams,
         namePrefix,
+        unnumberedPrintRun,
         unrepresentable,
       } = parsePlayersField(playersRaw);
 
@@ -2119,6 +2141,8 @@ async function bscChecklistWithSession(
         players: players.length ? players : undefined,
         attributes: cardAttributes.length ? cardAttributes : undefined,
         printRun,
+        // NEO-714: off the end of BSC's `players` ("PR25812"); never a /N.
+        ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
         autographType: undefined,
         cardVariation,
         ...(cardError !== undefined ? { cardError } : {}),

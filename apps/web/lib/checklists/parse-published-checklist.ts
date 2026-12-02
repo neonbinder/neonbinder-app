@@ -106,6 +106,7 @@ import {
   type FoilColourRecord,
 } from "./foil-colour-layout";
 import { cleanseExternalName } from "../entities/cleanse-name";
+import { splitUnnumberedPrintRun } from "../cards/unnumbered-print-run";
 import { HOBBY_MARKER_PATTERN } from "../cards/print-run-markers";
 import { isNoClaimTeamText, isNoTeamText, NO_TEAM_AND_A_TEAM } from "./no-team";
 import { bracketedNotesEnd, matchBrackets, readProspectCell } from "./prospect";
@@ -195,6 +196,13 @@ export type PublishedChecklistRow = {
    * a plain card.
    */
   printRun?: number;
+  /**
+   * NEO-714: a print run that is known but not serial numbered, printed as
+   * "PR25812" or "PR: 25,812" on the end of the player or card-name cell. Taken
+   * off the name (`splitUnnumberedPrintRun`); a whole number from 1 to
+   * 1,000,000. Never a team cell's text, and never a /N.
+   */
+  unnumberedPrintRun?: number;
 };
 
 export type SkippedLine = {
@@ -645,9 +653,19 @@ function notAPersonSubject(cell: string): string {
   return subject !== "" && isNotAPerson(subject) ? subject : "";
 }
 
-/** At most one past `MAX_CARD_PLAYERS`: enough for `overLimit` to skip the row. */
-function playersFrom(cell: string): string[] {
-  return splitNames(cleanNamePart(cell), true, (name) => !isNotAPerson(name), MAX_CARD_PLAYERS);
+/**
+ * The players a cell names, at most one past `MAX_CARD_PLAYERS` (enough for
+ * `overLimit` to skip the row), and the unnumbered print run its last token
+ * gave (NEO-714), which is off the names.
+ */
+function readPlayers(cell: string): { names: string[]; unnumberedPrintRun?: number } {
+  const split = splitUnnumberedPrintRun(cleanNamePart(cell));
+  return {
+    names: splitNames(split.name, true, (name) => !isNotAPerson(name), MAX_CARD_PLAYERS),
+    ...(split.unnumberedPrintRun !== undefined
+      ? { unnumberedPrintRun: split.unnumberedPrintRun }
+      : {}),
+  };
 }
 
 /**
@@ -813,7 +831,7 @@ function personName(first: string, last: string): string {
 
 /** The subject of a player cell or part, for the "not a person" test. */
 function subjectOf(cell: string): string {
-  return splitNames(cleanNamePart(cell)).join(" / ");
+  return splitNames(splitUnnumberedPrintRun(cleanNamePart(cell)).name).join(" / ");
 }
 
 /** A card number: one token with at least one digit ("60", "BDC-12", "US1", "T-34"). */
@@ -1045,7 +1063,7 @@ function parseLine(
     teamPart = playerPart;
     playerPart = "";
   }
-  const players = playersFrom(playerPart);
+  const { names: players, unnumberedPrintRun } = readPlayers(playerPart);
   // The claims in the team part; any other marker was in the player part and
   // is back as the text it was. What is left of the team part is plain text:
   // the word "Prospect" in it is not a claim (its brackets are gone).
@@ -1083,6 +1101,7 @@ function parseLine(
     ...(claims.noTeam ? { noTeam: true as const } : {}),
     ...claims.fields,
     ...(variationName !== undefined ? { variationName } : {}),
+    ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
   };
 }
 
@@ -1371,6 +1390,7 @@ function rowFromColumns(
   const players: string[] = [];
   const teams: string[] = [];
   let variationName: string | undefined;
+  let unnumberedPrintRun: number | undefined;
   columns.forEach((column, c) => {
     const cell = cells[c] ?? "";
     // The first variation note among the name and team cells; the number and
@@ -1387,8 +1407,11 @@ function rowFromColumns(
           ? cleanColumnNumber(cell)
           : cleanNumber(cell);
     } else if (column === "players") {
-      const named = playersFrom(cell);
+      const read = readPlayers(cell);
+      const named = read.names;
       players.push(...named);
+      // NEO-714: the first name cell that prints one gives the card's run.
+      unnumberedPrintRun ??= read.unnumberedPrintRun;
       // Read only when no player column names a person (a cell that names
       // one makes `players` non-empty, and the flag is then never read), so
       // a long cell is not split a second time.
@@ -1410,8 +1433,10 @@ function rowFromColumns(
     }
   });
   for (let i = 0; i < Math.max(lastNames.length, firstNames.length); i++) {
-    const name = personName(firstNames[i] ?? "", lastNames[i] ?? "");
+    const joined = splitUnnumberedPrintRun(personName(firstNames[i] ?? "", lastNames[i] ?? ""));
+    const name = joined.name;
     if (name === "") continue;
+    unnumberedPrintRun ??= joined.unnumberedPrintRun;
     if (isNotAPerson(name)) notAPerson ||= name;
     else players.push(name);
   }
@@ -1437,6 +1462,7 @@ function rowFromColumns(
       ...(claims.noTeam ? { noTeam: true as const } : {}),
       ...claims.fields,
       ...(variationName !== undefined ? { variationName } : {}),
+      ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
     },
     subsetCell: subset,
   };
@@ -2193,11 +2219,14 @@ function readNamedColumns(
       if (event.kind === "bare") {
         const players: string[] = [];
         let variationName: string | undefined;
+        let unnumberedPrintRun: number | undefined;
         for (const cell of runCells(event.runs)) {
-          const name = personName("", cell);
+          const joined = splitUnnumberedPrintRun(personName("", cell));
+          const name = joined.name;
           if (name !== "" && !isNotAPerson(name)) {
             players.push(name);
             variationName ??= variationNameOf(cell);
+            unnumberedPrintRun ??= joined.unnumberedPrintRun;
           }
         }
         const text = clip(runCells(event.runs).join(" | "));
@@ -2212,6 +2241,7 @@ function readNamedColumns(
               teams: [],
               noNumber: true,
               ...(variationName !== undefined ? { variationName } : {}),
+              ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
             },
             "",
             atOf(record),
