@@ -169,12 +169,13 @@ export type ListingCardFacts = {
   /**
    * NEO-693 — typed flags a NEW card may arrive with, folded into chips
    * (`bornCardAttributes`: `isRookie` -> RC, `isRelic` -> RELIC, `isProspect`
-   * -> PROSPECT, `isVariation` -> VAR). Never read off a stored row's
-   * columns.
+   * -> PROSPECT, `isManager` -> MGR, `isVariation` -> VAR). Never read off a
+   * stored row's columns.
    */
   isRookie?: boolean;
   isRelic?: boolean;
   isProspect?: boolean;
+  isManager?: boolean;
   isVariation?: boolean;
   /** Observed only: folded into `features.autographed`. */
   autographType?: string;
@@ -184,6 +185,12 @@ export type ListingCardFacts = {
   /** NEO-693 — `cardChecklist.cardError`: ERR / UER detail. */
   cardError?: string;
   printRun?: number;
+  /**
+   * NEO-714 — `cardChecklist.unnumberedPrintRun`: a print run that is not
+   * serial numbered. Never `/N`: no default and no `bornCardPrintRun` read it,
+   * so a new card is titled with the value it carries.
+   */
+  unnumberedPrintRun?: number;
   /**
    * NEO-312 — the features map to merge onto INSTEAD of the set snapshot (a
    * parallel copy's). The commit and the pre-save step never pass it.
@@ -301,6 +308,7 @@ export function listingInputsForCard(
       isRookie: card.isRookie,
       isRelic: card.isRelic,
       isProspect: card.isProspect,
+      isManager: card.isManager,
       isVariation: card.isVariation,
     }),
     features: mergedFeatures,
@@ -331,6 +339,7 @@ export function listingInputsForCard(
     ...(traits.autograph ? { isAutograph: true } : {}),
     ...(traits.autographFormat ? { autographed: traits.autographFormat } : {}),
     printRun: card.printRun,
+    ...(card.unnumberedPrintRun ? { unnumberedPrintRun: card.unnumberedPrintRun } : {}),
     ...(traits.shortPrint ? { shortPrint: traits.shortPrint } : {}),
     ...(traits.reprint ? { isReprint: true } : {}),
     ...(traits.caseHit ? { isCaseHit: true } : {}),
@@ -596,6 +605,7 @@ export function assessNewCardListing(
       isRookie: card.isRookie,
       isRelic: card.isRelic,
       isProspect: card.isProspect,
+      isManager: card.isManager,
       isVariation: card.isVariation,
       inheritedFeatures: card.baseFeatures ?? set.inheritedFeatures,
       copy: card.baseFeatures !== undefined,

@@ -94,6 +94,28 @@ describe("AddStintEntry (NEO-657)", () => {
     });
   });
 
+  it("a manager prefill opens with the Manager box ticked and adds a manager stint (NEO-715)", async () => {
+    const { onAdd } = mount({ prefill: { ...prefill, role: "manager" } as typeof prefill });
+    const box = screen.getByRole("checkbox", { name: "Manager for Jackson Merrill" }) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    await act(async () => {
+      fireEvent.keyDown(screen.getByLabelText(/^From year/), { key: "Enter" });
+    });
+    expect(onAdd).toHaveBeenCalledWith({
+      name: "San Diego Padres",
+      fromYear: 2024,
+      toYear: 2024,
+      role: "manager",
+      teamId: PADRES,
+    });
+  });
+
+  it("a prefill without a role leaves the Manager box unticked (NEO-715)", () => {
+    mount({ prefill });
+    const box = screen.getByRole("checkbox", { name: "Manager for Jackson Merrill" }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+  });
+
   it("a hand-opened form reports no draft", async () => {
     const { onDraft } = mount();
     await act(async () => {

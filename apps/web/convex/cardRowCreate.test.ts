@@ -865,3 +865,36 @@ describe("buildCardRowForInsert — the row's default Print run (NEO-710)", () =
     expect(built.row.printRun).toBeUndefined();
   });
 });
+
+describe("buildCardRowForInsert — the unnumbered print run (NEO-714)", () => {
+  const NOW = 1_700_000_000_000;
+  const withDefault = (run: string) =>
+    baseSet({ inheritedFeatures: { manufacturer: "Topps", season: "2026", defaultPrintRun: run } });
+
+  test("a card is born with the value it carries: stored, titled and described", () => {
+    const built = buildCardRowForInsert(baseCard({ unnumberedPrintRun: 25812 }), baseSet(), NOW);
+    expect(built.row.unnumberedPrintRun).toBe(25812);
+    expect(built.row.listingTitle).toContain("PR 25812");
+    expect(built.row.listingDescription).toContain("Print run: 25,812 (not serial numbered).");
+  });
+
+  test("it is never /N: no printRun, no slash in the title, no 'Serial numbered' line", () => {
+    const built = buildCardRowForInsert(baseCard({ unnumberedPrintRun: 25812 }), baseSet(), NOW);
+    expect(built.row.printRun).toBeUndefined();
+    expect(built.row.listingTitle).not.toMatch(/\/\d/);
+    expect(built.row.listingDescription).not.toContain("Serial numbered");
+  });
+
+  test("the row's default Print run is not applied to it, and does not displace it", () => {
+    const built = buildCardRowForInsert(baseCard({ unnumberedPrintRun: 25812 }), withDefault("99"), NOW);
+    expect(built.row.unnumberedPrintRun).toBe(25812);
+    expect(built.row.printRun).toBe(99);
+    expect(built.row.listingTitle).toContain("/99 PR 25812");
+  });
+
+  test("a card without one is born without the key's value", () => {
+    const built = buildCardRowForInsert(baseCard(), withDefault("99"), NOW);
+    expect(built.row.unnumberedPrintRun).toBeUndefined();
+    expect(built.row.listingTitle).not.toContain("PR ");
+  });
+});

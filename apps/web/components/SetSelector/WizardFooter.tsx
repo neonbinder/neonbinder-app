@@ -11,11 +11,13 @@ import { isEditableTarget } from "../../lib/dom/is-editable-target";
  * draws its own Back or Next:
  *
  *   ┌────────────────────────────────────────────────────────────┐
- *   │ [Back]   why Next is held, one short line         [ Next ] │
+ *   │ [Back]   why Next is held, one short line  [Skip] [ Next ] │
  *   └────────────────────────────────────────────────────────────┘
  *
  * - Back is the quiet outline on the left (absent on the first step, where
  *   there is nowhere back to go; Next stays on the right).
+ * - Skip (only on a step that can be passed over) is the pink button
+ *   immediately left of Next; it runs `skip.onSkip`, never Enter.
  * - Next is the one primary NeonButton on the right. Its label names the
  *   action ("Next", a hosted dialog's own "Save 4 sets", "Build it").
  * - It is `aria-disabled`, never `disabled`, while held: a keyboard user can
@@ -44,6 +46,8 @@ export interface WizardFooterProps {
   reason?: ReactNode;
   /** Focus target for the primary button. */
   nextRef?: Ref<HTMLButtonElement>;
+  /** A step that can be passed over: draws a pink button just before Next. */
+  skip?: { label?: string; onSkip: () => void };
   /** A short status the step wants beside the actions (rendered before `reason`). */
   children?: ReactNode;
 }
@@ -56,6 +60,7 @@ export default function WizardFooter({
   held = false,
   reason,
   nextRef,
+  skip,
   children,
 }: WizardFooterProps) {
   const reasonId = useId();
@@ -79,6 +84,11 @@ export default function WizardFooter({
             </p>
           )}
         </div>
+        {skip && (
+          <NeonButton variant="negative" onClick={skip.onSkip} className="shrink-0 max-sm:min-h-11">
+            {skip.label ?? "Skip"}
+          </NeonButton>
+        )}
         <NeonButton
           ref={nextRef}
           variant="primary"

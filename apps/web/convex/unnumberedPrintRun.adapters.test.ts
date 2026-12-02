@@ -1,0 +1,243 @@
+/**
+ * NEO-714 - a trailing "PR25812" / "PR: 25,812" comes off the name at the
+ * adapters and rides as `unnumberedPrintRun`, never as a serial /N.
+ *
+ *   - BSC: `parsePlayersField` (team-card, paren / multi-player and plain
+ *     branches) and the card map of `fetchBscChecklist`.
+ *   - SportLots: `tokenizeSlDescription`, through `walkSlListcards` (it is
+ *     private), with the other markers and a /N around it.
+ */
+
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { api } from "./_generated/api";
+import schema from "./schema";
+import { parsePlayersField } from "./adapters/buysportscards";
+import { walkSlListcards } from "./adapters/sportlots";
+
+const modules = (import.meta as unknown as {
+  glob: (pattern: string) => Record<string, () => Promise<unknown>>;
+}).glob("./**/*.*s");
+
+const ADMIN = {
+  subject: "admin_unnum_pr_001",
+  issuer: "https://clerk.example.com",
+  tokenIdentifier: "clerk|admin_unnum_pr_001",
+  name: "Admin User",
+  role: "admin",
+};
+
+vi.mock("./credentials", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./credentials")>();
+  const { internalAction } = await import("./_generated/server");
+  const { v } = await import("convex/values");
+  const getSiteToken = internalAction({
+    args: { site: v.string() },
+    returns: v.any(),
+    handler: async () => ({ token: "bsc-token" }),
+  });
+  return {
+    ...actual,
+    getSiteToken,
+    siteTokenForCurrentUser: (ctx: unknown, site: string) =>
+      (getSiteToken as unknown as { _handler: (c: unknown, a: { site: string }) => unknown })._handler(ctx, { site }),
+  };
+});
+
+// Warm the mocked module once so a concurrent first import cannot fall through
+// to the real one (see baseMatchProbe.reauth.test.ts).
+await import("./credentials");
+
+beforeEach(() => {
+  for (const m of ["log", "warn", "error", "info"] as const) {
+    vi.spyOn(console, m).mockImplementation(() => {});
+  }
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("parsePlayersField - unnumbered print run (NEO-714)", () => {
+  test("a plain name loses the run and reports it", () => {
+    expect(parsePlayersField("Shohei Ohtani PR25812")).toEqual({
+      players: ["Shohei Ohtani"],
+      teams: [],
+      unnumberedPrintRun: 25812,
+    });
+  });
+
+  test.each(["PR: 25,812", "PR 25812", "PR:25812", "pr25812"])("variant %j parses", (marker) => {
+    expect(parsePlayersField(`Shohei Ohtani ${marker}`)).toEqual({
+      players: ["Shohei Ohtani"],
+      teams: [],
+      unnumberedPrintRun: 25812,
+    });
+  });
+
+  test("a multi-player list takes it off the last name only", () => {
+    expect(parsePlayersField("Mike Trout, Shohei Ohtani PR500")).toEqual({
+      players: ["Mike Trout", "Shohei Ohtani"],
+      teams: [],
+      unnumberedPrintRun: 500,
+    });
+  });
+
+  test("a team card keeps the team and takes the run off before the TC suffix is read", () => {
+    expect(parsePlayersField("Kansas City Royals TC PR500")).toEqual({
+      players: ["Kansas City Royals"],
+      teams: ["Kansas City Royals"],
+      unnumberedPrintRun: 500,
+    });
+  });
+
+  test("a parenthetical player list with a trailing tag takes the run too", () => {
+    const out = parsePlayersField(
+      "National League Leaders RBI (Kyle Schwarber, Pete Alonso, Juan Soto) LL PR500",
+    );
+    expect(out.players).toEqual(["Kyle Schwarber", "Pete Alonso", "Juan Soto"]);
+    expect(out.unnumberedPrintRun).toBe(500);
+    expect(out.namePrefix).toBeDefined();
+  });
+
+  test("no marker means no key, and the old shape is unchanged", () => {
+    const out = parsePlayersField("Jonah Tong");
+    expect(out).toEqual({ players: ["Jonah Tong"], teams: [] });
+    expect("unnumberedPrintRun" in out).toBe(false);
+  });
+
+  test.each(["Mike SPR12", "PR12", "Mike Trout PR0", "Mike Trout PR1000001", "Mike Trout PR25812 B"])(
+    "%j is not a run: nothing is reported",
+    (raw) => {
+      expect(parsePlayersField(raw).unnumberedPrintRun).toBeUndefined();
+    },
+  );
+});
+
+describe("fetchBscChecklist card map - unnumbered print run (NEO-714)", () => {
+  async function seedParallel(t: ReturnType<typeof convexTest>) {
+    return t.run(async (ctx) => {
+      const ins = (f: Record<string, unknown>) =>
+        ctx.db.insert("selectorOptions", {
+          platformData: {},
+          children: [],
+          lastUpdated: 1,
+          ...f,
+        } as never);
+      const sport = await ins({ level: "sport", value: "Baseball", platformData: { bsc: { b0: "baseball" } } });
+      const year = await ins({ level: "year", value: "2024", parentId: sport, platformData: { bsc: { b0: "2024" } } });
+      const brand = await ins({ level: "manufacturer", value: "Topps", parentId: year });
+      const set = await ins({
+        level: "setName",
+        value: "Topps Chrome",
+        parentId: brand,
+        platformData: { bsc: { b0: "topps-chrome" } },
+      });
+      await ins({
+        level: "variantType",
+        value: "Parallel",
+        parentId: set,
+        platformData: { bsc: { b0: "parallel" } },
+        platformFacets: { bsc: { b0: "variant" } },
+      });
+    });
+  }
+
+  test("a card whose players end in PR25812 carries it, and the name is clean; a /N card keeps its serial run apart", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(
+          JSON.stringify([
+            { id: "r-1", cardNo: "1", players: "Shohei Ohtani PR: 25,812" },
+            { id: "r-2", cardNo: "2", players: "Mike Trout" },
+            { id: "r-3", cardNo: "3", players: "Juan Soto", printRun: 99 },
+          ]),
+          { status: 200 },
+        ),
+      ),
+    );
+    const t = convexTest(schema, modules);
+    await seedParallel(t);
+
+    const res = await t.withIdentity(ADMIN).action(api.adapters.buysportscards.fetchBscChecklist, {
+      parentFilters: {},
+      facetFilters: {
+        sport: ["baseball"],
+        year: ["2024"],
+        setName: ["topps-chrome"],
+        variant: ["parallel"],
+        variantName: ["gold"],
+      },
+    });
+
+    expect(res.success).toBe(true);
+    const cards = res.cards as Array<Record<string, unknown>>;
+    const byNo = (n: string) => cards.find((c) => c.cardNumber === n)!;
+    expect(byNo("1")).toMatchObject({ players: ["Shohei Ohtani"], unnumberedPrintRun: 25812 });
+    expect(byNo("1").printRun).toBeUndefined();
+    expect(byNo("1").cardName).not.toMatch(/PR/);
+    expect("unnumberedPrintRun" in byNo("2")).toBe(false);
+    expect(byNo("2").players).toEqual(["Mike Trout"]);
+  });
+});
+
+describe("walkSlListcards - unnumbered print run (NEO-714)", () => {
+  const row = (num: string, desc: string) =>
+    `<td class="smallleft">${num}</td>\n<td class="smallleft">${desc}</td>`;
+
+  async function walk(...rows: string[]) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const start = Number(new URLSearchParams(String(init.body)).get("start"));
+        return new Response(start === 1 ? rows.join("\n") : "", { status: 200 });
+      }),
+    );
+    const walked = await walkSlListcards("PHPSESSID=x", "555", { maxPages: 5 });
+    if (!("cards" in walked)) throw new Error("expected a successful walk");
+    return walked.cards;
+  }
+
+  test("a trailing PR run leaves the name and is no /N", async () => {
+    const [card] = await walk(row("11", "2021 Topps Heritage #11 Shohei Ohtani PR25812"));
+    expect(card).toMatchObject({ players: ["Shohei Ohtani"], unnumberedPrintRun: 25812 });
+    expect(card.printRun).toBeUndefined();
+    expect(card.attributes ?? []).not.toContain("NUM");
+    expect(card.cardName).not.toMatch(/PR/);
+  });
+
+  test.each(["PR: 25,812", "PR 25812", "pr25812"])("variant %j parses", async (marker) => {
+    const [card] = await walk(row("11", `#11 Shohei Ohtani ${marker}`));
+    expect(card).toMatchObject({ players: ["Shohei Ohtani"], unnumberedPrintRun: 25812 });
+  });
+
+  test("RC after the run still lets the run be the last token of the name", async () => {
+    const [card] = await walk(row("11", "#11 Shohei Ohtani PR25812 RC"));
+    expect(card).toMatchObject({ players: ["Shohei Ohtani"], unnumberedPrintRun: 25812 });
+    expect(card.attributes).toContain("RC");
+  });
+
+  test("RC before the run parses the same", async () => {
+    const [card] = await walk(row("11", "#11 Shohei Ohtani RC PR25812"));
+    expect(card).toMatchObject({ players: ["Shohei Ohtani"], unnumberedPrintRun: 25812 });
+    expect(card.attributes).toContain("RC");
+  });
+
+  test("a card with a /N and a PR run keeps both, each in its own field", async () => {
+    const [card] = await walk(row("11", "#11 Shohei Ohtani /99 PR25812"));
+    expect(card).toMatchObject({ players: ["Shohei Ohtani"], printRun: 99, unnumberedPrintRun: 25812 });
+    expect(card.attributes).toContain("NUM");
+  });
+
+  test("a plain card carries no unnumberedPrintRun key", async () => {
+    const [card] = await walk(row("11", "#11 Mike Trout"));
+    expect("unnumberedPrintRun" in card).toBe(false);
+  });
+
+  test.each(["Mike SPR12", "Mike Trout PR0", "Mike Trout PR1000001"])("%j is not a run", async (desc) => {
+    const [card] = await walk(row("11", `#11 ${desc}`));
+    expect(card.unnumberedPrintRun).toBeUndefined();
+  });
+});

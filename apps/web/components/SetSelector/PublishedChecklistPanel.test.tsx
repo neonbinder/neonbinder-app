@@ -612,10 +612,10 @@ describe("PublishedChecklistPanel — a checklist on the set", () => {
     };
   });
 
-  it("keeps both publisher links beside Replace (NEO-597)", () => {
+  it("keeps every publisher link beside Replace (NEO-597)", () => {
     renderPanel();
     const region = screen.getByRole("region", { name: "Official checklist" });
-    expect(within(region).getAllByRole("link").map((l) => l.getAttribute("target"))).toEqual(["_blank", "_blank"]);
+    expect(within(region).getAllByRole("link").map((l) => l.getAttribute("target"))).toEqual(["_blank", "_blank", "_blank"]);
   });
 
   it("shows the file, its size, Replace, a paste door and Remove", () => {

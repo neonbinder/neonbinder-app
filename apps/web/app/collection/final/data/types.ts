@@ -220,6 +220,11 @@ export interface Card {
   teams: CardTeam[];
   /** Numbered print run: 50 means "/50", 1 a 1/1; null = unnumbered. */
   printRun: number | null;
+  /**
+   * NEO-714 — a known print run that is NOT serial numbered (25812 means
+   * "25,812 were printed"): never `/N`, never a "Numbered" label. null = none.
+   */
+  unnumberedPrintRun: number | null;
   features: CardFeature[];
   /** Image or photo variation name ("Sliding"); null for the regular card. */
   cardVariation: string | null;

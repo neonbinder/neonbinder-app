@@ -2,6 +2,7 @@ import { useMemo } from "react";
 import { useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
+import { hasAttribute } from "../../convex/lib/cardAttributes";
 import { useStaleWhileLoading } from "../../src/hooks/useStaleWhileLoading";
 import type { LiveCareerGap } from "./card-attention";
 
@@ -18,6 +19,8 @@ export type CareerGapCard = {
   selectorOptionId: Id<"selectorOptions">;
   playerIds?: ReadonlyArray<Id<"players">>;
   teamOnCardIds?: ReadonlyArray<Id<"teams">>;
+  /** NEO-715: a card carrying the MGR chip asks the manager career question. */
+  attributes?: ReadonlyArray<string>;
 };
 
 export type LeafCareerGaps = {
@@ -37,10 +40,15 @@ const NO_ANSWER: ReadonlyArray<{
   selectorOptionId: Id<"selectorOptions">;
   playerId: Id<"players">;
   teamId: Id<"teams">;
+  role?: "manager";
 }> = [];
 
-const pairKey = (selectorOptionId: string, playerId: string, teamId: string) =>
-  `${selectorOptionId}|${playerId}|${teamId}`;
+const pairKey = (selectorOptionId: string, playerId: string, teamId: string, role?: "manager") =>
+  `${selectorOptionId}|${playerId}|${teamId}${role === "manager" ? "|manager" : ""}`;
+
+/** NEO-715: the career question a card asks, read from its chips. */
+const roleOf = (card: CareerGapCard): "manager" | undefined =>
+  hasAttribute(card.attributes, "MGR") ? "manager" : undefined;
 
 /**
  * NEO-656 (Jason: "it should read real data and display pink/blue as
@@ -65,10 +73,16 @@ export function useLeafCareerGaps(cards: readonly CareerGapCard[] | undefined): 
     for (const card of cards ?? []) {
       const playerIds = card.playerIds ?? [];
       if (playerIds.length !== 1) continue;
+      const role = roleOf(card);
       for (const teamId of card.teamOnCardIds ?? []) {
-        const key = pairKey(card.selectorOptionId, playerIds[0], teamId);
+        const key = pairKey(card.selectorOptionId, playerIds[0], teamId, role);
         if (!seen.has(key)) {
-          seen.set(key, { selectorOptionId: card.selectorOptionId, playerId: playerIds[0], teamId });
+          seen.set(key, {
+            selectorOptionId: card.selectorOptionId,
+            playerId: playerIds[0],
+            teamId,
+            ...(role ? { role } : {}),
+          });
         }
       }
     }
@@ -85,13 +99,14 @@ export function useLeafCareerGaps(cards: readonly CareerGapCard[] | undefined): 
 
   const gapsByCard = useMemo(() => {
     if (!held || held.length === 0) return NO_GAPS;
-    const uncovered = new Set(held.map((g) => pairKey(g.selectorOptionId, g.playerId, g.teamId)));
+    const uncovered = new Set(held.map((g) => pairKey(g.selectorOptionId, g.playerId, g.teamId, g.role)));
     const out = new Map<string, LiveCareerGap[]>();
     for (const card of cards ?? []) {
       const playerIds = card.playerIds ?? [];
       if (playerIds.length !== 1) continue;
+      const role = roleOf(card);
       const gaps = [...new Set(card.teamOnCardIds ?? [])]
-        .filter((teamId) => uncovered.has(pairKey(card.selectorOptionId, playerIds[0], teamId)))
+        .filter((teamId) => uncovered.has(pairKey(card.selectorOptionId, playerIds[0], teamId, role)))
         .map((teamId) => ({ playerId: playerIds[0] as string, teamId: teamId as string }));
       if (gaps.length > 0) out.set(card._id as string, gaps);
     }

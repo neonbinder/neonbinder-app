@@ -164,6 +164,19 @@ describe("updateCard: a fact change rebuilds an unedited description", () => {
     expect(await storedDescription(t, fx.gold1)).not.toContain("/50");
   });
 
+  test("NEO-714: the print run that is not numbered reaches the description, as its own line, and clears again", async () => {
+    const { t, fx, asAdmin } = await setup();
+    await asAdmin.mutation(api.selectorOptions.updateCard, { id: fx.gold1, unnumberedPrintRun: 25812 });
+    const after = await storedDescription(t, fx.gold1);
+    expect(after).toContain("Print run: 25,812 (not serial numbered).");
+    // The card's own numbered run keeps its own line.
+    expect(after).toContain("(/50)");
+    expect(after).toBe(await builderDescription(t, fx.gold1));
+
+    await asAdmin.mutation(api.selectorOptions.updateCard, { id: fx.gold1, unnumberedPrintRun: null });
+    expect(await storedDescription(t, fx.gold1)).not.toContain("not serial numbered");
+  });
+
   test("a hand-edited description is left alone", async () => {
     const { t, fx, asAdmin } = await setup();
     await setDescription(t, fx.strawberry2, HAND_WRITTEN);

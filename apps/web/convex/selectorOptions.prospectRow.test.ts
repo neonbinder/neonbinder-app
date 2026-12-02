@@ -99,3 +99,21 @@ describe("a mixed Prospect row reads as printed", () => {
     expect(checklistOnlyCard(row({ prospect: true, teams: ["Oklahoma"] }), () => null, sooners).teamCell).toBeUndefined();
   });
 });
+
+describe("checklistOnlyCard / checklistPairedRow: NEO-715 rookie and manager claims", () => {
+  test("a rookie and manager row is born isRookie and isManager, and its paired row keeps both claims", () => {
+    const stored = row({ rookie: true, manager: true, teams: ["Hanshin Tigers"] });
+    expect(checklistOnlyCard(stored, () => null)).toMatchObject({ isRookie: true, isManager: true });
+    expect(checklistPairedRow(stored, () => null)).toMatchObject({ rookie: true, manager: true });
+  });
+
+  test("a row with neither claim carries neither", () => {
+    const stored = row({ teams: ["Boston Red Sox"] });
+    const card = checklistOnlyCard(stored, () => null);
+    expect(card).not.toHaveProperty("isRookie");
+    expect(card).not.toHaveProperty("isManager");
+    const paired = checklistPairedRow(stored, () => null);
+    expect(paired).not.toHaveProperty("rookie");
+    expect(paired).not.toHaveProperty("manager");
+  });
+});

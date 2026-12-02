@@ -553,6 +553,7 @@ import {
 // read it) and threaded into `resolvableSides` as an argument, so a paused
 // marketplace is a side that is never asked and never covered.
 import { pausedSides } from "./marketplacePause";
+import { isUnnumberedPrintRun } from "../lib/cards/unnumbered-print-run";
 import { drainPhotos } from "./copyPhotos";
 import {
   allocateSlots,
@@ -3129,6 +3130,8 @@ export const getCardChecklist = query({
       teamNoneConfirmedByUserId: v.optional(v.string()),
       attributes: v.optional(v.array(v.string())),
       printRun: v.optional(v.number()),
+      // NEO-714: a print run that is not serial numbered (see schema.ts).
+      unnumberedPrintRun: v.optional(v.number()),
       autographType: v.optional(v.string()),
       cardVariation: v.optional(v.string()),
       // NEO-693: detail behind an ERR / UER chip (see schema.ts).
@@ -7453,6 +7456,13 @@ export const updateCard = mutation({
     // rather than a second "clearPrintRun" arg so the release is additive: an
     // old SPA simply never sends `null`.
     printRun: v.optional(v.union(v.number(), v.null())),
+    /**
+     * NEO-714 — the card's print run when it is known but NOT serial numbered
+     * ("PR25812"). Same shape as `printRun`: a whole number 1..1,000,000, and
+     * an explicit `null` deletes it. It is the card's own value, so no variant
+     * refresh follows a change.
+     */
+    unnumberedPrintRun: v.optional(v.union(v.number(), v.null())),
     autographType: v.optional(v.string()),
     cardVariation: v.optional(v.string()),
     /**
@@ -7623,6 +7633,18 @@ export const updateCard = mutation({
       ) {
         throw new ConvexError(
           `Print run must be a whole number between 1 and 1,000,000; received ${requestedPrintRun}.`,
+        );
+      }
+    }
+    // NEO-714 — the same clear-with-null and the same bound for the print run
+    // that is not serial numbered.
+    if (filtered.unnumberedPrintRun === null) {
+      filtered.unnumberedPrintRun = undefined;
+    } else if (filtered.unnumberedPrintRun !== undefined) {
+      const requestedUnnumberedPrintRun: unknown = filtered.unnumberedPrintRun;
+      if (!isUnnumberedPrintRun(requestedUnnumberedPrintRun)) {
+        throw new ConvexError(
+          `Print run (not numbered) must be a whole number between 1 and 1,000,000; received ${String(requestedUnnumberedPrintRun)}.`,
         );
       }
     }
@@ -8186,6 +8208,9 @@ export const previewListingTitle = query({
       otherAttributes: v.optional(v.array(v.string())),
       cardError: v.optional(v.string()),
       printRun: v.optional(v.number()),
+      // NEO-714 — the print run that is not serial numbered (title token
+      // "PR N"); the client re-assesses these inputs.
+      unnumberedPrintRun: v.optional(v.number()),
       cardVariation: v.optional(v.string()),
       // NEO-101: always present, possibly empty — same contract as
       // `playerNames`, so the chips can render it without a null check.
@@ -16364,6 +16389,8 @@ interface ReconciledCard {
   isRookie?: boolean;
   isRelic?: boolean;
   printRun?: number;
+  /** NEO-714: print run that is not serial numbered ("PR25812"). */
+  unnumberedPrintRun?: number;
   autographType?: string;
   cardVariation?: string;
   /** NEO-693 (Q6): BSC's note behind an UER / ERR chip; creation only. */
@@ -16437,6 +16464,8 @@ interface ReconciledCard {
   teamLookup?: "checklist";
   /** NEO-591 — the checklist's Prospect claim (born as the Prospect Card attribute). */
   isProspect?: boolean;
+  /** NEO-715 — the checklist's manager claim (born as the MGR chip). */
+  isManager?: boolean;
   /**
    * NEO-591 — a checklist-only Prospect row's team cell as printed, set only
    * when it differs from `teams` read as one Prospect claim ("Cincinnati Reds
@@ -16543,6 +16572,8 @@ export function checklistPairedRow(
     ...(row.noNumber || isNoNumber(own.cardNumber) ? { noNumber: true as const } : {}),
     ...(own.teamLookup === "checklist" && teams.length === 0 ? { noTeam: true as const } : {}),
     ...(own.isProspect ? { prospect: true as const } : {}),
+    ...(own.isRookie ? { rookie: true as const } : {}),
+    ...(own.isManager ? { manager: true as const } : {}),
     ...(variationName ? { variationName } : {}),
     cardName: own.cardName,
   };
@@ -16578,7 +16609,13 @@ export function checklistOnlyCard(
       ? { teams: applied.teams, teamLookup: "checklist" as const }
       : {}),
     ...(applied.isProspect ? { isProspect: true } : {}),
+    ...(applied.isRookie ? { isRookie: true } : {}),
+    ...(applied.isManager ? { isManager: true } : {}),
     ...printedTeamCell(row, applied.teams ?? [], applied.isProspect === true),
+    // NEO-714 — the row's own print run that is not serial numbered.
+    ...(applied.unnumberedPrintRun !== undefined
+      ? { unnumberedPrintRun: applied.unnumberedPrintRun }
+      : {}),
     platformData: {},
   };
 }
@@ -16862,7 +16899,12 @@ const previewCardFields = {
   // (`features.isProspect`), by `isRookie`'s route. A re-synced row ignores it
   // (it is not an `NB_CONTENT_FIELDS` field, so the diff never offers it).
   isProspect: v.optional(v.boolean()),
+  // NEO-715 — the checklist row is a manager card: the NEW card is born with
+  // the MGR chip, by `isProspect`'s route (and ignored on a re-synced row).
+  isManager: v.optional(v.boolean()),
   printRun: v.optional(v.number()),
+  // NEO-714: print run that is not serial numbered; see cardChecklist.
+  unnumberedPrintRun: v.optional(v.number()),
   autographType: v.optional(v.string()),
   cardVariation: v.optional(v.string()),
   // NEO-693 (Q6): BSC's note behind an UER / ERR chip, offered once at creation.
@@ -17532,6 +17574,8 @@ export const fetchCardChecklist = action({
         players?: string[];
         attributes?: string[];
         printRun?: number;
+        /** NEO-714 — print run that is not serial numbered. */
+        unnumberedPrintRun?: number;
         autographType?: string;
         cardVariation?: string;
         /** NEO-189 — SL tags a variation in the description and reuses the
@@ -17790,6 +17834,8 @@ export const fetchCardChecklist = action({
         players?: string[];
         attributes?: string[];
         printRun?: number;
+        /** NEO-714 — print run that is not serial numbered. */
+        unnumberedPrintRun?: number;
         autographType?: string;
         cardVariation?: string;
         /** NEO-693 (Q6) — BSC's note behind a UER / ERR marker. */
@@ -18159,6 +18205,10 @@ export const fetchCardChecklist = action({
           ...(sl?.attributes ?? []),
         ]));
         const printRun = bsc.printRun ?? sl?.printRun;
+        // NEO-714 — BSC first, then SportLots; a card's own value, so this is
+        // never the numbered run above.
+        const unnumberedPrintRun =
+          bsc.unnumberedPrintRun ?? sl?.unnumberedPrintRun;
         // NEO-251 — recorded BEFORE the `players` default below throws one of
         // the two rosters away, for the same reason `nameConflict` is recorded
         // before the name default: this is the AUTO path, where most of a
@@ -18206,6 +18256,7 @@ export const fetchCardChecklist = action({
           isRookie: attributes.includes("RC") || undefined,
           isRelic: attributes.includes("RELIC") || undefined,
           printRun,
+          unnumberedPrintRun,
           autographType: bsc.autographType ?? sl?.autographType,
           cardVariation: bsc.cardVariation ?? sl?.cardVariation,
           // NEO-693 (Q6): BSC's own error note, taken at creation only.
@@ -18280,6 +18331,7 @@ export const fetchCardChecklist = action({
           isRookie: sl.attributes?.includes("RC") || undefined,
           isRelic: sl.attributes?.includes("RELIC") || undefined,
           printRun: sl.printRun,
+          unnumberedPrintRun: sl.unnumberedPrintRun,
           autographType: sl.autographType,
           cardVariation: sl.cardVariation,
           isVariation: sl.isVariation,
@@ -18625,6 +18677,20 @@ export const fetchCardChecklist = action({
           // NEO-591 — the Prospect Card attribute is a claim about the card,
           // whatever became of the team (even a conflict).
           if (applied.isProspect) card.isProspect = true;
+          // NEO-714 — the row's print run that is not serial numbered fills a
+          // card neither marketplace gave one (BSC, then SportLots, came
+          // first in the merge).
+          if (
+            card.unnumberedPrintRun === undefined &&
+            applied.unnumberedPrintRun !== undefined
+          ) {
+            card.unnumberedPrintRun = applied.unnumberedPrintRun;
+          }
+          // NEO-715 — a rookie / manager row is a claim about the card too. The
+          // rookie claim joins the flag a marketplace's RC sets, so the card
+          // gets the one RC chip whichever side said it.
+          if (applied.isRookie) card.isRookie = true;
+          if (applied.isManager) card.isManager = true;
           const teamsFromRow = applied.answered && applied.teams !== null;
           link.revert = {
             ...(ownPlayers ? { players: ownPlayers } : {}),
@@ -18856,9 +18922,11 @@ export const fetchCardChecklist = action({
         isRelic: card.isRelic,
         // NEO-591 — the streamed path is the only path.
         ...(card.isProspect ? { isProspect: true } : {}),
+        ...(card.isManager ? { isManager: true } : {}),
         ...(card.teamCell ? { teamCell: card.teamCell } : {}),
         ...(card.rawTeamName ? { rawTeamName: card.rawTeamName } : {}),
         printRun: card.printRun,
+        unnumberedPrintRun: card.unnumberedPrintRun,
         autographType: card.autographType,
         cardVariation: card.cardVariation,
         ...(card.cardError ? { cardError: card.cardError } : {}),
@@ -22928,7 +22996,12 @@ const commitChunkCardValidator = v.object({
   // NEO-591 — born as the Prospect Card attribute on an INSERT; never read on
   // a re-synced row (see `previewCardFields.isProspect`).
   isProspect: v.optional(v.boolean()),
+  // NEO-715 — born as the MGR chip on an INSERT; never read on a re-synced row.
+  isManager: v.optional(v.boolean()),
   printRun: v.optional(v.number()),
+  // NEO-714 — print run that is not serial numbered: born on an INSERT, and
+  // on a re-synced row it only fills an empty field (never overwrites).
+  unnumberedPrintRun: v.optional(v.number()),
   autographType: v.optional(v.string()),
   cardVariation: v.optional(v.string()),
   // NEO-693 — BSC's note behind an UER / ERR chip, born on an INSERT only; a
@@ -23729,6 +23802,13 @@ export const commitCardChecklistChunk = internalMutation({
           // the row linked to it is the whole reason this sync exists, and it
           // is not content NeonBinder owns.
           platformData: mergedPlatformData,
+          // NEO-714 — the print run that is not serial numbered fills an EMPTY
+          // field and never overwrites one (invariant 3). It is not an NB
+          // content field, so the re-sync diff never offers it for review.
+          ...(existing.unnumberedPrintRun === undefined &&
+          card.unnumberedPrintRun !== undefined
+            ? { unnumberedPrintRun: card.unnumberedPrintRun }
+            : {}),
           // NEO-203: sortOrder stays unconditional. It is NB-owned ordering
           // bookkeeping derived from card numbers across the whole commit, not
           // anything the marketplace said about this card, so leaving it
@@ -23970,7 +24050,10 @@ export const commitCardChecklistChunk = internalMutation({
             isRelic: card.isRelic,
             // NEO-591 — new cards only (a re-synced row never reads it).
             isProspect: card.isProspect,
+            isManager: card.isManager,
             printRun: card.printRun,
+            // NEO-714 — born with the card; no row default, no variant refresh.
+            unnumberedPrintRun: card.unnumberedPrintRun,
             cardVariation: card.cardVariation,
             // NEO-693 — a variation row is born with the VAR chip; BSC's note
             // behind an UER / ERR chip is born as `cardError`. Insert only.
@@ -27884,7 +27967,13 @@ export const commitCardChecklist = action({
           isRookie: c.isRookie,
           isRelic: c.isRelic,
           ...(c.isProspect === true ? { isProspect: true } : {}),
+          ...(c.isManager === true ? { isManager: true } : {}),
           printRun: c.printRun,
+          // NEO-714 — the client is not trusted: a value outside 1..1,000,000
+          // (or not a whole number) is dropped, never stored.
+          ...(isUnnumberedPrintRun(c.unnumberedPrintRun)
+            ? { unnumberedPrintRun: c.unnumberedPrintRun }
+            : {}),
           autographType: c.autographType,
           // NEO-335 — an operator-trimmed variation ("Card titles") is stored
           // trimmed, exactly as it was checked against the cap above.

@@ -47,6 +47,7 @@ const card = (id: string, n: string, player: string): Card => ({
   players: [{ id: `p-${id}`, name: player }],
   teams: [{ id: "t", location: "Cincinnati", name: "Reds" }],
   printRun: null,
+  unnumberedPrintRun: null,
   features: [],
   cardVariation: null,
   isVariation: false,

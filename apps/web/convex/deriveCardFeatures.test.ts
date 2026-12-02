@@ -335,6 +335,18 @@ describe("bornCardAttributes (NEO-693)", () => {
     ).toEqual(["au", "RC", "RELIC", "PROSPECT"]);
   });
 
+  test("NEO-715: a checklist's manager claim is born as MGR, and a rookie claim as the one RC chip", () => {
+    expect(bornCardAttributes({ isManager: true })).toEqual(["MGR"]);
+    expect(bornCardAttributes({ isRookie: true, isManager: true })).toEqual(["RC", "MGR"]);
+    // The marketplace's own chips, in any case, are not doubled.
+    expect(bornCardAttributes({ attributes: ["rc", "mgr"], isRookie: true, isManager: true })).toEqual([
+      "rc",
+      "mgr",
+    ]);
+    // A parallel copy keeps its source's chips only, whatever a claim says.
+    expect(bornCardAttributes({ attributes: ["SP"], isManager: false })).toEqual(["SP"]);
+  });
+
   test("false or absent flags add nothing", () => {
     expect(bornCardAttributes({ isRookie: false, isProspect: false })).toEqual([]);
     expect(bornCardAttributes({})).toEqual([]);

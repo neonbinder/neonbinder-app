@@ -94,6 +94,7 @@ function card(id: string, n: string, player: [string, string], team: [string, st
     players: [{ id: player[0], name: player[1] }],
     teams: [{ id: team[0], location: team[1], name: team[2] }],
     printRun: variant.printRun,
+    unnumberedPrintRun: null,
     features: [],
     cardVariation: null,
     isVariation: false,
@@ -855,6 +856,30 @@ describe("Checklists on the real collection", () => {
 });
 
 describe("the card drawer on the real collection", () => {
+  // NEO-714 — a known print run that is not serial numbered has its own row, only when present.
+  it("shows 'Print run (not numbered)' as 25812 (no grouping, as in the title) when the card has one, and never as Numbered", () => {
+    const own = { ...JUDGE, unnumberedPrintRun: 25812 };
+    const at = CARDS.indexOf(JUDGE);
+    CARDS[at] = own;
+    try {
+      renderAt(`/collection?tab=checklists&set=${SET.id}&type=vt-base`);
+      fireEvent.click(screen.getByRole("button", { name: "Details for #2 Aaron Judge" }));
+      const drawer = within(screen.getByRole("dialog"));
+      const term = drawer.getByText("Print run (not numbered)");
+      expect(term.tagName).toBe("DT");
+      expect(term.nextElementSibling?.textContent).toBe("25812");
+      expect(drawer.queryByText(/Numbered /)).toBeNull();
+    } finally {
+      CARDS[at] = JUDGE;
+    }
+  });
+
+  it("shows no 'Print run (not numbered)' row when the card has none", () => {
+    renderAt(`/collection?tab=checklists&set=${SET.id}&type=vt-base`);
+    fireEvent.click(screen.getByRole("button", { name: "Details for #2 Aaron Judge" }));
+    expect(within(screen.getByRole("dialog")).queryByText("Print run (not numbered)")).toBeNull();
+  });
+
   it("adds a copy with no sale fields, acquired today, and draws the card from the view model", async () => {
     const { actions } = renderAt(`/collection?tab=checklists&set=${SET.id}&type=vt-base`);
     fireEvent.click(screen.getByRole("button", { name: "Details for #2 Aaron Judge" }));

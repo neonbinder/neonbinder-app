@@ -585,7 +585,7 @@ test(
     await openAttributesPanel(page);
     const panel = page.getByRole("region", { name: "Official checklist" });
     await expect(panel.getByText(/^Got the official checklist\?/)).toBeVisible();
-    // NEO-597: the panel links to both publishers' own checklist pages. They are only read, never
+    // NEO-597, NEO-715: the panel links to the publishers' own checklist pages. They are only read, never
     // followed: a spec must not visit an outside site.
     await expectPublisherChecklistLinks(panel);
     await expectAccessible(page, { within: panel, label: "Official checklist, none on the set, with the publisher links" });

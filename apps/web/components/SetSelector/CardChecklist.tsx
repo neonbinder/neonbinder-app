@@ -216,7 +216,11 @@ type FetchPreview = {
     isRelic?: boolean;
     /** NEO-591 — the checklist's Prospect claim; see `PairingCard.isProspect`. */
     isProspect?: boolean;
+    /** NEO-715 — the checklist's manager claim; see `PairingCard.isManager`. */
+    isManager?: boolean;
     printRun?: number;
+    /** NEO-714 — print run that is not serial numbered; the drawer edits it. */
+    unnumberedPrintRun?: number;
     autographType?: string;
     cardVariation?: string;
     /** NEO-693 — BSC's note behind an UER / ERR chip; stored on a new card only. */
@@ -792,6 +796,9 @@ export default function CardChecklist({
             // NEO-591: a Prospect row is a claim about the card; the server
             // reads it the way it does for its own pairs.
             ...(p.row.prospect ? { prospect: true } : {}),
+            // NEO-715: and so are its rookie and manager claims.
+            ...(p.row.rookie ? { rookie: true } : {}),
+            ...(p.row.manager ? { manager: true } : {}),
           },
         })),
       },
@@ -803,6 +810,8 @@ export default function CardChecklist({
       ...(a.checklistConflict ? { checklistConflict: a.checklistConflict } : {}),
       ...(a.players ? { fillPlayers: a.players } : {}),
       ...(a.isProspect ? { isProspect: true as const } : {}),
+      ...(a.isRookie ? { isRookie: true as const } : {}),
+      ...(a.isManager ? { isManager: true as const } : {}),
     }));
   };
   /**

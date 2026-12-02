@@ -329,6 +329,8 @@ const cardFactsValidator = v.object({
     variationOfCardId: v.optional(v.string()),
     cardError: v.optional(v.string()),
     printRun: v.optional(v.number()),
+    // NEO-714: a known print run that is not serial numbered.
+    unnumberedPrintRun: v.optional(v.number()),
   }),
   /** NEO-569: no league on the card while its sport has some (`ebayLeagueMissing`): the drain holds it `noLeague`. */
   noLeague: v.optional(v.literal(true)),
@@ -437,6 +439,9 @@ export const ebayCardFacts = internalQuery({
           ...(card.variationOfCardId ? { variationOfCardId: card.variationOfCardId } : {}),
           ...(card.cardError ? { cardError: card.cardError } : {}),
           ...(typeof card.printRun === "number" ? { printRun: card.printRun } : {}),
+          ...(typeof card.unnumberedPrintRun === "number"
+            ? { unnumberedPrintRun: card.unnumberedPrintRun }
+            : {}),
         },
         ...(noLeague ? { noLeague: true as const } : {}),
       });

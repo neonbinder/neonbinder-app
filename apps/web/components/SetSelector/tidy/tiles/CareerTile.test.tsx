@@ -53,7 +53,7 @@ vi.mock("../../CareerTeamEntry", async (importOriginal) => ({
   }: {
     onAdd: (e: { name: string; fromYear: number; teamId: string; role?: "manager" }) => void;
     onDone?: () => void;
-    load?: { name: string; teamId?: string; fromYear: number; toYear?: number };
+    load?: { name: string; teamId?: string; fromYear: number; toYear?: number; role?: "manager" };
     onDraftChange?: (
       d: { name: string; fromYear: number; toYear?: number; teamId: string; role?: "manager" } | null,
     ) => void;
@@ -73,6 +73,7 @@ vi.mock("../../CareerTeamEntry", async (importOriginal) => ({
     return (
       <div>
         {load && <p>{`Prefilled ${load.name} ${load.fromYear}-${load.toYear ?? ""}`}</p>}
+        {load?.role && <p>{`Prefilled role ${load.role}`}</p>}
         <button type="button" onClick={() => onAdd({ name: "Texas Rangers", fromYear: 2020, teamId: "team-tex" })}>
           Entry form stub
         </button>
@@ -388,6 +389,109 @@ describe("CareerTile", () => {
       expect(screen.getByRole("alert").textContent).toBe("Couldn't add that stint. Try again.");
     });
   });
+
+    describe("a card carrying the MGR chip is a manager career question (NEO-715)", () => {
+      const mgrCard = () => card({ attributes: ["MGR"] });
+
+      describe("'Add to career' writes a manager stint", () => {
+        beforeEach(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-06-01T12:00:00Z") }));
+        afterEach(() => vi.useRealTimers());
+
+        it("the default stint carries role manager", async () => {
+          renderTile([gapItem], context(), undefined, mgrCard());
+          await click(screen.getByRole("button", { name: "Add to career" }));
+          expect(mutation("players.addStint")).toHaveBeenCalledWith({
+            playerId: "player-1",
+            teamId: "team-pad",
+            fromYear: 2024,
+            toYear: 2024,
+            role: "manager",
+          });
+        });
+
+        it("a card without the chip writes the playing stint, as before", async () => {
+          renderTile([gapItem], context(), undefined, card({ attributes: ["RC"] }));
+          await click(screen.getByRole("button", { name: "Add to career" }));
+          expect(mutation("players.addStint")).toHaveBeenCalledWith({
+            playerId: "player-1",
+            teamId: "team-pad",
+            fromYear: 2024,
+            toYear: 2024,
+          });
+        });
+      });
+
+      it("the hint says the stint is a manager's, and the 'Add to career' button is described by it", () => {
+        renderTile([gapItem], context(), undefined, mgrCard());
+        const hint = screen.getByText("Save & next adds it to the career as a manager.");
+        expect(screen.queryByText("Save & next adds it to the career.")).toBeNull();
+        const button = screen.getByRole("button", { name: "Add to career" });
+        expect(hint.id).not.toBe("");
+        expect(button.getAttribute("aria-describedby")).toBe(hint.id);
+      });
+
+      it("a card without the chip keeps the plain hint and no description on the button", () => {
+        renderTile([gapItem], context(), undefined, card({ attributes: ["RC"] }));
+        expect(screen.getByText("Save & next adds it to the career.")).toBeTruthy();
+        expect(screen.getByRole("button", { name: "Add to career" }).hasAttribute("aria-describedby")).toBe(false);
+      });
+
+      it("the '+ Add stint' prefill opens with the manager role", () => {
+        renderTile([gapItem], context(), madeHere(), mgrCard());
+        expect(screen.getByText("Prefilled San Diego Padres 2024-2024")).toBeTruthy();
+        expect(screen.getByText("Prefilled role manager")).toBeTruthy();
+      });
+
+      it("a card without the chip prefills no role", () => {
+        renderTile([gapItem], context(), madeHere());
+        expect(screen.getByText("Prefilled San Diego Padres 2024-2024")).toBeTruthy();
+        expect(screen.queryByText(/Prefilled role/)).toBeNull();
+      });
+
+      it("a PLAYING stint for the team in the year covers it: the form stays closed", () => {
+        renderTile(
+          [gapItem],
+          context({
+            players: [player({ stints: [{ teamId: "team-pad", teamName: "San Diego Padres", fromYear: 2020, toYear: 2021 }] })],
+          }),
+          madeHere(),
+          mgrCard(),
+        );
+        expect(screen.queryByText(/Prefilled/)).toBeNull();
+      });
+
+      it("a MANAGING stint for the team in the year covers it too: the form stays closed", () => {
+        renderTile(
+          [gapItem],
+          context({
+            players: [
+              player({
+                managerStints: [{ teamId: "team-pad", teamName: "San Diego Padres", fromYear: 2024, toYear: 2024 }],
+              }),
+            ],
+          }),
+          madeHere(),
+          mgrCard(),
+        );
+        expect(screen.queryByText(/Prefilled/)).toBeNull();
+      });
+
+      it("a managing stint outside the year does not cover it", () => {
+        renderTile(
+          [gapItem],
+          context({
+            players: [
+              player({
+                managerStints: [{ teamId: "team-pad", teamName: "San Diego Padres", fromYear: 2025 }],
+              }),
+            ],
+          }),
+          madeHere(),
+          mgrCard(),
+        );
+        expect(screen.getByText("Prefilled role manager")).toBeTruthy();
+      });
+    });
 
     describe("a player made on this card: the card's team, as a stint for the card's year (NEO-657)", () => {
       const renderWithSave = (ctx: TidyCardContext) => {

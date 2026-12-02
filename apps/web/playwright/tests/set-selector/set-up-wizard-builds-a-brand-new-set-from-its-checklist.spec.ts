@@ -72,9 +72,8 @@ test(
     await door.click();
     await expect(stepHeading("Checklist")).toBeVisible();
     await expect(page).toHaveURL(/\/admin\/set-builder\/set-up\?set=/);
-    // Held until the set has a checklist, and says why.
+    // Held until the set has a checklist (Skip beside it is NEO-714's own spec).
     await expect(next()).toHaveAttribute("aria-disabled", "true");
-    await expect(footer.getByText("Add your checklist to go on.")).toBeVisible();
     await expectAccessible(page, { label: "Set Up wizard: Checklist, none yet" });
 
     const panel = setChecklistPanel(page);

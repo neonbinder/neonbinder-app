@@ -76,6 +76,7 @@ import {
 import { findSetYearForSelectorOption } from "./lib/selectorAncestry";
 import { hasTeamLine, isTeamlessOnLine, teamLineKey } from "./lib/teamLine";
 import { defaultGapStint } from "./lib/careerGapStint";
+import { hasAttribute } from "./lib/cardAttributes";
 import { computeCoverage } from "./lib/careerCoverageFacts";
 import { appendCareerStintsImpl, createCardYearTeamCache, matchedAliasFor } from "./players";
 import { assertCareerStintYears, maxCareerYear } from "../lib/players/career-years";
@@ -379,7 +380,8 @@ export const SAVE_CARD_MAX_GAPS = MAX_CARD_TEAMS;
  *   that has since been covered, is not written. `gaps` is at most
  *   `SAVE_CARD_MAX_GAPS` entries.
  * - Each such gap takes the default stint (`defaultGapStint`, from the set's
- *   year) through the one writer of a career (`appendCareerStintsImpl`). A year
+ *   year; NEO-715: a manager stint, covered by any stint, when the card carries
+ *   the MGR chip) through the one writer of a career (`appendCareerStintsImpl`). A year
  *   the career will not hold leaves the gap in place, and so blue. Tested
  *   BEFORE the write, so only that case is skipped: any other failure
  *   propagates, because Convex keeps the writes made before a caught throw.
@@ -405,7 +407,14 @@ export const saveCard = mutation({
     if (args.gaps.length === 0 || playerIds.length !== 1) return null;
     const setYear = await findSetYearForSelectorOption(ctx, card.selectorOptionId);
     if (setYear === undefined) return null;
-    const pairs = (card.teamOnCardIds ?? []).map((teamId) => ({ playerId: playerIds[0], teamId }));
+    // NEO-715: a card carrying the MGR chip is a manager career question: any
+    // stint covers it, and the default stint is a manager stint.
+    const role = hasAttribute(card.attributes, "MGR") ? ("manager" as const) : undefined;
+    const pairs = (card.teamOnCardIds ?? []).map((teamId) => ({
+      playerId: playerIds[0],
+      teamId,
+      ...(role ? { role } : {}),
+    }));
     const covered = await computeCoverage(ctx, { sportId: card.sportId, setYear, pairs });
     const open = covered.filter((c) => !c.covered);
     const shown = new Set(args.gaps.map((g) => `${g.playerId}|${g.teamId}`));
@@ -415,7 +424,12 @@ export const saveCard = mutation({
     for (const gap of open) {
       if (!shown.has(`${gap.playerId}|${gap.teamId}`)) continue;
       await appendCareerStintsImpl(ctx, [
-        { playerId: gap.playerId, teamId: gap.teamId as Id<"teams">, ...stint },
+        {
+          playerId: gap.playerId,
+          teamId: gap.teamId as Id<"teams">,
+          ...stint,
+          ...(role ? { role } : {}),
+        },
       ]);
     }
     return null;

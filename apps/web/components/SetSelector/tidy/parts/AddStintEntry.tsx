@@ -25,6 +25,8 @@ export type StintPrefill = {
   name: string;
   fromYear: number;
   toYear?: number;
+  /** NEO-715: "manager" for a card carrying the MGR chip; the Manager box opens ticked. */
+  role?: "manager";
 };
 
 export default function AddStintEntry({
@@ -116,6 +118,7 @@ export default function AddStintEntry({
                   teamId: prefill.teamId,
                   fromYear: prefill.fromYear,
                   ...(prefill.toYear !== undefined ? { toYear: prefill.toYear } : {}),
+                  ...(prefill.role === "manager" ? { role: "manager" as const } : {}),
                 },
                 onDraftChange: (draft: CareerTeamAdded | null) =>
                   onDraft?.(draft?.teamId ? { ...draft, teamId: draft.teamId } : null),

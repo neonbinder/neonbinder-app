@@ -111,6 +111,8 @@ export type FetchedParallelCard = {
   isVariation?: boolean;
   cardVariation?: string;
   printRun?: number;
+  /** NEO-714 — the print run that is not serial numbered, as the side's own row gave it. */
+  unnumberedPrintRun?: number;
 };
 
 /**

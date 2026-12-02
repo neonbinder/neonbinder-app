@@ -133,6 +133,12 @@ export type ChecklistRowInput = {
    * `applyChecklistRow`; the matcher never keys on it.
    */
   prospect?: boolean;
+  /**
+   * NEO-715 — the checklist prints the card as a rookie / as a manager card.
+   * Read by `applyChecklistRow`; the matcher never keys on either.
+   */
+  rookie?: boolean;
+  manager?: boolean;
 };
 
 export type ChecklistCardInput = {

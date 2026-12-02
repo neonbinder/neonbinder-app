@@ -164,6 +164,13 @@ export type PairingCard = {
    */
   isProspect?: boolean;
   /**
+   * NEO-715 — the publisher checklist's row is a manager card: the card is born
+   * with the MGR chip. A claim about the card, riding through the dialog like
+   * `isProspect`. (A checklist's rookie claim is `isRookie`, the flag a
+   * marketplace's RC sets, so the card gets the one RC chip.)
+   */
+  isManager?: boolean;
+  /**
    * NEO-591 — a checklist-only Prospect row's team cell as printed ("Cincinnati
    * Reds / Prospect (Frisco)"), present only when `teams` read as one Prospect
    * claim would say otherwise. Display only: the row line prints it, and the
@@ -171,6 +178,8 @@ export type PairingCard = {
    */
   teamCell?: string;
   printRun?: number;
+  /** NEO-714 — print run that is not serial numbered ("PR25812"); never read as "/N". */
+  unnumberedPrintRun?: number;
   autographType?: string;
   cardVariation?: string;
   /**
@@ -1389,6 +1398,9 @@ export function checklistRowOf(card: PairingCard): ChecklistLinkRow {
     // NEO-591: the Prospect claim travels with the row, so an operator link
     // sends it to the server and the claim is not lost.
     ...(card.isProspect ? { prospect: true as const } : {}),
+    // NEO-715: and so do its rookie and manager claims.
+    ...(card.isRookie ? { rookie: true as const } : {}),
+    ...(card.isManager ? { manager: true as const } : {}),
     ...(card.teamCell ? { claim: card.teamCell } : {}),
     // NEO-645: a row with no player is named for what it printed ("Checklist",
     // "Team Card"); the placeholder name is no name and is not sent.
@@ -1701,7 +1713,7 @@ function revertNumberOf(revert: ServerPairRevert, before: string, after: string)
 }
 
 /** Merge a BSC-side and SL-side candidate into the single NB card they describe. */
-function mergePair(bsc: PairingCard, sl: PairingCard): PairingCard {
+export function mergePair(bsc: PairingCard, sl: PairingCard): PairingCard {
   const attributes = Array.from(
     new Set([...(bsc.attributes ?? []), ...(sl.attributes ?? [])]),
   );
@@ -1744,9 +1756,13 @@ function mergePair(bsc: PairingCard, sl: PairingCard): PairingCard {
     // difference between "absent" and "empty" worth being right about.
     players: bsc.players?.length ? bsc.players : sl.players,
     attributes: attributes.length ? attributes : undefined,
-    isRookie: attributes.includes("RC") || undefined,
+    // NEO-715: the checklist's rookie claim is `isRookie` too, and rides on
+    // whichever half carried it; recomputing from the chips alone would drop it.
+    isRookie: attributes.includes("RC") || bsc.isRookie || sl.isRookie || undefined,
     isRelic: attributes.includes("RELIC") || undefined,
     printRun: bsc.printRun ?? sl.printRun,
+    // NEO-714: BSC first, then SportLots, as `printRun` merges.
+    unnumberedPrintRun: bsc.unnumberedPrintRun ?? sl.unnumberedPrintRun,
     autographType: bsc.autographType ?? sl.autographType,
     cardVariation: bsc.cardVariation ?? sl.cardVariation,
     // NEO-693: BSC's error note rides on whichever half carried it.
@@ -1767,6 +1783,8 @@ function mergePair(bsc: PairingCard, sl: PairingCard): PairingCard {
     // NEO-591: the checklist's Prospect claim is about the card too, and rides
     // on whichever half carried it (the one holding its checklist pairing).
     ...(bsc.isProspect || sl.isProspect ? { isProspect: true } : {}),
+    // NEO-715: and so is its manager claim.
+    ...(bsc.isManager || sl.isManager ? { isManager: true } : {}),
     // NEO-478: a checklist disagreement is about the CARD, not about either
     // marketplace's half, so a hand-linked pair keeps whichever side carried
     // one. Dropping it would commit a card the operator was never asked

@@ -53,6 +53,13 @@ export const publishedChecklistRowValidator = v.object({
   // below also reads a prospect cell from a lone team string, so a row sent
   // either way reads the same.
   prospect: v.optional(v.boolean()),
+  // NEO-715 — the checklist prints the card as a rookie ("RC" / "ROOKIE") or
+  // as a manager card (a MANAGER tag). Claims about the card, like `prospect`;
+  // the re-check keeps only `true`. They fold into the card's RC / MGR chips
+  // when a card is created from the row. Mirrors
+  // `publishedChecklistStoredRowValidator` (schema.ts), kept by hand.
+  rookie: v.optional(v.boolean()),
+  manager: v.optional(v.boolean()),
   // NEO-591 — which of `teams` sat inside the Prospect parens (display only; see
   // `publishedChecklistStoredRowValidator`). The re-check keeps it only on a
   // Prospect row, only as a strict subset of `teams`, and within the team caps.
@@ -74,6 +81,11 @@ export const publishedChecklistRowValidator = v.object({
   // whole checklist for anything else; absent stays absent. Mirrors
   // `publishedChecklistStoredRowValidator` (schema.ts), kept by hand.
   printRun: v.optional(v.number()),
+  // NEO-714 — a print run the file gives that is NOT serial numbered ("PR25812"
+  // on the end of the name). Kept only as an integer 1..MAX_BSC_PRINT_RUN and
+  // refused otherwise, like `printRun`; never read as a "/N". Mirrors
+  // `publishedChecklistStoredRowValidator` (schema.ts), kept by hand.
+  unnumberedPrintRun: v.optional(v.number()),
 });
 export const publishedChecklistValidator = v.object({
   rows: v.array(publishedChecklistRowValidator),
@@ -165,6 +177,19 @@ export function checkPublishedChecklist(
     ) {
       throw new ConvexError(
         `${where} has a print run that is not a whole number from 1 to ${MAX_BSC_PRINT_RUN}.`,
+      );
+    }
+    // NEO-714 — the same bound for a print run that is not serial numbered.
+    if (
+      row.unnumberedPrintRun !== undefined &&
+      !(
+        Number.isInteger(row.unnumberedPrintRun) &&
+        row.unnumberedPrintRun >= 1 &&
+        row.unnumberedPrintRun <= MAX_BSC_PRINT_RUN
+      )
+    ) {
+      throw new ConvexError(
+        `${where} has a print run (not numbered) that is not a whole number from 1 to ${MAX_BSC_PRINT_RUN}.`,
       );
     }
     // NEO-591 — the variation note: control, bidi and zero-width format
@@ -268,8 +293,13 @@ export function checkPublishedChecklist(
       ...(rowHasNoNumber({ number, noNumber: row.noNumber }) ? { noNumber: true } : {}),
       ...(noTeam ? { noTeam: true } : {}),
       ...(row.printRun !== undefined ? { printRun: row.printRun } : {}),
+      ...(row.unnumberedPrintRun !== undefined
+        ? { unnumberedPrintRun: row.unnumberedPrintRun }
+        : {}),
       ...(prospect ? { prospect: true } : {}),
       ...(prospectClaimedTeams ? { prospectClaimedTeams } : {}),
+      ...(row.rookie === true ? { rookie: true } : {}),
+      ...(row.manager === true ? { manager: true } : {}),
       ...(variationName ? { variationName } : {}),
     };
   });

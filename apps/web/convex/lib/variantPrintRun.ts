@@ -28,6 +28,7 @@ import {
   type ChecklistRowInput,
 } from "../../lib/checklists/match-published-checklist";
 import { cardNumbersDifferOnlyByPrefix } from "../../lib/cards/card-number";
+import { isUnnumberedPrintRun } from "../../lib/cards/unnumbered-print-run";
 import { MAX_BSC_PRINT_RUN } from "./bscAttributeTokens";
 
 /** The share of a row's cards one run must cover. */
@@ -72,6 +73,12 @@ export type ChecklistRowFacts = {
   /** The row's run, when it is a real one. */
   printRun?: number;
   /**
+   * NEO-714 — the row's own print run that is not serial numbered, when it is a
+   * real one. Read only by the parallel build; a row's `printRun`
+   * (`sharedPrintRun`) never reads it.
+   */
+  unnumberedPrintRun?: number;
+  /**
    * NEO-616 — the row's own number, only when it differs from the card's in
    * the prefix alone (Jason, 2026-11-24: "if just the prefix varies then it is
    * still a prallel and should keep its proper number not reuse the base").
@@ -99,7 +106,7 @@ export type ChecklistRowFacts = {
  */
 export function checklistRowFactsForCards<Id extends string>(
   cards: ReadonlyArray<{ id: Id; cardNumber: string; players: readonly string[] }>,
-  rows: ReadonlyArray<ChecklistRowInput & { printRun?: number }>,
+  rows: ReadonlyArray<ChecklistRowInput & { printRun?: number; unnumberedPrintRun?: number }>,
 ): Map<Id, ChecklistRowFacts> {
   const facts = new Map<Id, ChecklistRowFacts>();
   if (cards.length === 0 || rows.length === 0) return facts;
@@ -112,12 +119,18 @@ export function checklistRowFactsForCards<Id extends string>(
     const card = cards[match.cardIndex];
     const row = rows[match.rowIndex];
     const printRun = validPrintRun(row.printRun);
+    const unnumberedPrintRun = isUnnumberedPrintRun(row.unnumberedPrintRun)
+      ? row.unnumberedPrintRun
+      : undefined;
     const cardNumber = cardNumbersDifferOnlyByPrefix(card.cardNumber, row.number)
       ? row.number.trim()
       : undefined;
-    if (printRun === undefined && cardNumber === undefined) continue;
+    if (printRun === undefined && unnumberedPrintRun === undefined && cardNumber === undefined) {
+      continue;
+    }
     facts.set(card.id, {
       ...(printRun !== undefined ? { printRun } : {}),
+      ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
       ...(cardNumber !== undefined ? { cardNumber } : {}),
     });
   }
