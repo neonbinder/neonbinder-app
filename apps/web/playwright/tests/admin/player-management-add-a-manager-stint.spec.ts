@@ -6,7 +6,10 @@
 // added beside it; a second manager stint on that team and start year is
 // refused ("{team} already has a manager stint starting in {year}.", role
 // alert). Nothing is written until "Save", and the saved manager stint is read
-// back after a reload with its "· Manager" mark.
+// back after a reload with its "· Manager" mark. The add row's layout (e4ee6cbd) is measured with a
+// team held and the box ticked: the year fields side by side at their 6rem floor, the Manager box
+// and "Add stint" on one line under them, nothing overlapping, inside the viewport; on a phone the
+// team takes the line above the years (tapped there, not clicked), on sm+ it sits left of them.
 //
 // Fixtures (GUIDE "Fixtures come from the UI"): the player and his team are
 // made by hand in the worker's custom sport (`customSport(env)`: no lookup on
@@ -24,7 +27,7 @@ import { customSport, drillToCustom, escapeRe, setBuilderReady } from "../../sup
 test(
   "Player Management — a stint added with Manager ticked is a manager stint, accepted beside a playing stint on the same team and year, a repeat manager stint is refused, and Save keeps it",
   { tag: ["@admin"] },
-  async ({ page, signIn, env }) => {
+  async ({ page, signIn, env, isMobile }) => {
     const T = env.ATTEMPT_TOKEN;
     const sport = customSport(env);
     const player = `Mo Mst${T}`;
@@ -79,9 +82,47 @@ test(
     await pickClub();
     await fromYear.fill("2020");
     await toYear.fill("2020");
-    await managerBox.check();
+    // On a phone the box is tapped, as a phone user would (a tap checks the box is the hit target).
+    if (isMobile) await managerBox.tap();
+    else await managerBox.check();
     await expect(managerBox).toBeChecked();
-    await addStint.click();
+
+    // ── The add row's layout with a team held and the box ticked (NEO-678 e4ee6cbd) ──
+    // Both projects: the year fields sit side by side, each at least its 6rem floor (two more
+    // `auto` columns once crushed them to ~12px), and the Manager box and "Add stint" share a line
+    // UNDER them, the box left of the button, none overlapping, all inside the viewport. Phone:
+    // the team takes the first line, above the years; sm+: the team sits left of the years.
+    const heldTeam = page.getByRole("button", { name: `Remove team ${club}` });
+    for (const control of [heldTeam, fromYear, toYear, managerBox, addStint]) await expect(control).toBeVisible();
+    const [team, from, to, box, button] = (
+      await Promise.all([heldTeam, fromYear, toYear, managerBox, addStint].map((l) => l.boundingBox()))
+    ).map((b) => b!);
+    const viewportWidth = page.viewportSize()!.width;
+    const yearsBottom = Math.max(from.y + from.height, to.y + to.height);
+    expect(from.width, "the from year keeps its 6rem floor").toBeGreaterThanOrEqual(95);
+    expect(to.width, "the to year keeps its 6rem floor").toBeGreaterThanOrEqual(95);
+    expect(Math.abs(from.y - to.y), "the two year fields share a line").toBeLessThan(2);
+    expect(from.x + from.width, "from year left of to year, not overlapping").toBeLessThanOrEqual(to.x);
+    expect(box.y, "the Manager box is under the year fields").toBeGreaterThanOrEqual(yearsBottom);
+    expect(button.y, "Add stint is under the year fields").toBeGreaterThanOrEqual(yearsBottom);
+    expect(box.x + box.width, "the Manager box is left of Add stint, not overlapping").toBeLessThanOrEqual(button.x);
+    expect(
+      Math.abs(box.y + box.height / 2 - (button.y + button.height / 2)),
+      "the Manager box and Add stint share a line",
+    ).toBeLessThan(button.height / 2);
+    for (const [what, b] of [["to year", to], ["Add stint", button]] as const) {
+      expect(b.x + b.width, `${what} is inside the ${viewportWidth}px viewport`).toBeLessThanOrEqual(viewportWidth);
+    }
+    if (isMobile) {
+      expect(team.y + team.height, "phone: the team takes the line above the years").toBeLessThanOrEqual(Math.min(from.y, to.y));
+    } else {
+      // A team the full width of the row (the phone layout) would end right of the from year.
+      expect(team.x + team.width, "sm+: the team sits left of the years").toBeLessThanOrEqual(from.x);
+    }
+    await expectAccessible(page, { label: "Player Management, Add stint row with a team held and Manager ticked" });
+
+    if (isMobile) await addStint.tap();
+    else await addStint.click();
     await expect(managerRow).toBeVisible();
     await expect(managerRow).toHaveAttribute("href", /^\/admin\/teams\?team=/);
     await expect(removeManager).toBeVisible();
