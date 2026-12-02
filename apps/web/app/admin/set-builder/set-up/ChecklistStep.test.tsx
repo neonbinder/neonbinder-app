@@ -20,17 +20,21 @@ vi.mock("@/components/SetUp/footer-host", () => ({
     onNext,
     held,
     reason,
-    children,
+    skip,
   }: {
     nextLabel: string;
     onNext: () => void;
     held?: boolean;
     reason?: string;
-    children?: React.ReactNode;
+    skip?: { label?: string; onSkip: () => void };
   }) => (
     <footer>
-      {children}
-      {held && <p>{reason}</p>}
+      {held && reason && <p>{reason}</p>}
+      {skip && (
+        <button type="button" onClick={skip.onSkip}>
+          {skip.label ?? "Skip"}
+        </button>
+      )}
       <button type="button" aria-disabled={held || undefined} onClick={() => !held && onNext()}>
         {nextLabel}
       </button>
@@ -47,11 +51,15 @@ beforeEach(() => {
 });
 
 describe("Checklist step Skip", () => {
-  it("offers Skip with no checklist, moves on, and leaves Next held for the same reason", () => {
+  it("offers Skip right before Next with no checklist, moves on, and holds Next with no reason line", () => {
     hoisted.stored = null;
     render(<ChecklistStep setId={setId} facts={facts} go={go} />);
-    expect(screen.getByText("Add your checklist to go on.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    const buttons = screen.getAllByRole("button").map((b) => b.textContent);
+    expect(buttons).toEqual(["Skip", "Next"]);
+    expect(screen.queryByText("Add your checklist to go on.")).toBeNull();
+    const next = screen.getByRole("button", { name: "Next" });
+    expect(next.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(next);
     expect(go.next).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Skip" }));
     expect(go.next).toHaveBeenCalledTimes(1);

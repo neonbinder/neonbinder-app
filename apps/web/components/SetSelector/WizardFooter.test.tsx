@@ -41,6 +41,24 @@ describe("WizardFooter", () => {
     expect(screen.queryByText("Pick a set to go on.")).toBeNull();
     expect(screen.getByRole("button", { name: "Next" }).getAttribute("aria-disabled")).toBeNull();
   });
+
+  it("draws a pink Skip immediately before Next, and it runs onSkip, not onNext", () => {
+    const onSkip = vi.fn();
+    const onNext = vi.fn();
+    render(<WizardFooter nextLabel="Next" onNext={onNext} held skip={{ onSkip }} />);
+    const buttons = screen.getAllByRole("button");
+    expect(buttons.map((b) => b.textContent)).toEqual(["Skip", "Next"]);
+    fireEvent.click(buttons[0]);
+    expect(onSkip).toHaveBeenCalledTimes(1);
+    expect(onNext).not.toHaveBeenCalled();
+  });
+
+  it("names Skip by its own label and draws none without the prop", () => {
+    const { rerender } = render(<WizardFooter nextLabel="Next" onNext={() => {}} skip={{ label: "Pass", onSkip: () => {} }} />);
+    expect(screen.getByRole("button", { name: "Pass" })).toBeTruthy();
+    rerender(<WizardFooter nextLabel="Next" onNext={() => {}} />);
+    expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
+  });
 });
 
 function Harness({ onNext, enabled = true, modal = false }: { onNext: () => void; enabled?: boolean; modal?: boolean }) {

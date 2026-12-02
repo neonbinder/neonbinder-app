@@ -78,6 +78,8 @@ export interface StepFooterProps {
   /** Hide Back, as on the first step. */
   first?: boolean;
   nextRef?: Ref<HTMLButtonElement>;
+  /** A step that can be passed over: a pink button just before Next. */
+  skip?: { label?: string; onSkip: () => void };
   /**
    * The step's own footer, for the moments the dialog it hosts is not on
    * screen. Yields to any other footer that is mounted.
@@ -94,6 +96,7 @@ export function StepFooter({
   onBack,
   first,
   nextRef,
+  skip,
   fallback,
   children,
 }: StepFooterProps) {
@@ -122,6 +125,7 @@ export function StepFooter({
       held={held}
       reason={reason}
       nextRef={nextRef}
+      skip={skip}
     >
       {children}
     </WizardFooter>,
