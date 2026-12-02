@@ -25,6 +25,11 @@ no reseed allowed), a green-first run leaves nothing to plant against.
   the card under test stayed pink after the feature's click. Answer such a whole-set name first
   (`createTeamOnOpenRow` fans out) so the pill can drop by exactly the card under test.
 
+- **A plant whose red lands before the spec's first write leaves the fixture unspent.** On a
+  fresh seed, run each `plant --expect` (they skip the re-seed), then the real `run` on the same
+  seed: NEO-717 planted two breaks in a Match Cards view filter (default off; filter inert) on the
+  fresh-only 2014 Football spec, both red before Confirm, and the plain run then passed.
+
 **Why:** NEO-645 C2 cameo spec, 2026-11-22. **How to apply:** any fresh-only walk spec whose
 asserted control vanishes after use; any pill count assertion.
 Related: [[patterns-probe-the-rest-of-a-spent-fresh-only-run]], [[patterns-count-pill-suffix-and-anchored-negatives]]

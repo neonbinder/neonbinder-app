@@ -48,7 +48,10 @@ function pairingCards(row: VariantRow) {
     },
   });
   return {
-    autoMatched: seeds.filter((s) => !s.only).map((s) => ({ card: both(s), confidence: s.confidence ?? 1 })),
+    autoMatched: seeds
+      .filter((s) => !s.only)
+      // NEO-717: the demo's pairs say how they were made, as the live fetch's do.
+      .map((s) => ({ card: both(s), confidence: s.confidence ?? 1, pairedBy: "name" as const })),
     unmatchedBsc: seeds
       .filter((s) => s.only === "bsc")
       .map<PairingCard>((s) => ({

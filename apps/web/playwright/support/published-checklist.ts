@@ -599,6 +599,35 @@ export function matchCardsDialog(page: Page): Locator {
 }
 
 /**
+ * NEO-717: Match Cards opens with "Only cards that need you" ticked, which
+ * tucks away every Matched row that needs nothing (a pair at 100%, a row its
+ * checklist row paired by number). A spec that reads or acts on such a row
+ * unticks it first, once per dialog (the box is that dialog's own state, on
+ * again when the next one opens). The box is there once Matched holds a card.
+ */
+export async function showEveryMatchedCard(dialog: Locator): Promise<void> {
+  const only = dialog.getByRole("checkbox", { name: "Only cards that need you" });
+  await expect(only).toBeVisible();
+  await only.uncheck();
+}
+
+/**
+ * NEO-717: open the Matched list, whichever way it opened. Matched opens
+ * expanded while the "Only cards that need you" filter has a row to show, and
+ * collapsed only when every Matched row is clean and a column holds a card;
+ * ticking or unticking the box (`showEveryMatchedCard`) also opens it. The
+ * toggle's button is a plain click that FOLDS an open list, so a spec waits for
+ * either name, clicks only the "Expand" one, and ends with "Collapse" showing.
+ */
+export async function openMatchedCards(dialog: Locator): Promise<void> {
+  const expand = dialog.getByRole("button", { name: /^Expand matched cards/ });
+  const collapse = dialog.getByRole("button", { name: /^Collapse matched cards/ });
+  await expect(expand.or(collapse)).toBeVisible();
+  if (await expand.isVisible()) await expand.click();
+  await expect(collapse).toBeVisible();
+}
+
+/**
  * NEO-496 (D10, NQ1): a fetch with a publisher's checklist in play draws on two
  * sources even when the leaf carries one marketplace, so it opens Match Cards,
  * exactly as two marketplaces always did. The cards the checklist paired are in

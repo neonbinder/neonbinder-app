@@ -239,10 +239,16 @@ function mountWire(initial: {
 
 const BSC_AND_CHECKLIST = ["bsc", "checklist"] as const;
 
-/** Open the Matched list when leftovers below collapsed it. */
+/**
+ * Open the Matched list when leftovers below collapsed it, and (NEO-717) show
+ * every row: the "Only cards that need you" filter is on by default and hides
+ * the rows these tests read, which are clean.
+ */
 function expandMatched() {
   const toggle = screen.queryByLabelText(/^Expand matched cards/);
   if (toggle) fireEvent.click(toggle);
+  const filter = screen.queryByRole("checkbox", { name: "Only cards that need you" });
+  if (filter && (filter as HTMLInputElement).checked) fireEvent.click(filter);
 }
 
 /** NEO-591: a card's row (Matched or Keeping), found by its title. */

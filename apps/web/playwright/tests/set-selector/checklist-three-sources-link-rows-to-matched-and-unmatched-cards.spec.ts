@@ -49,6 +49,7 @@ import {
   checklistFacts,
   publishersChecklistButton,
   publishersChecklistChip,
+  showEveryMatchedCard,
   usePublishersChecklist,
 } from "../../support/published-checklist";
 
@@ -116,6 +117,8 @@ test(
     // The 19 name pairs are linked on the matched pairs (names first, NEO-591; re-derive on the first
     // live run): the checklist column reads "Checklist only (0)" and Brayan Rocchio's card has no row.
     await expect(dialog.getByRole("heading", { name: yourChecklist(WHOLE.rows - WHOLE.paired) })).toBeVisible();
+    // NEO-717: "Only cards that need you" tucks away the rows that need nothing; these are read, so untick it.
+    await showEveryMatchedCard(dialog);
     // Each server pair carries its row in a chip whose Unlink names both.
     await expect(dialog.getByRole("button", { name: /^Unlink card #FS-1 .* from checklist row #101 / })).toBeVisible();
 

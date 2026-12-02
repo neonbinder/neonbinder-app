@@ -190,6 +190,7 @@ describe("Match Cards' two inputs are CardChecklist's", () => {
     for (const part of [
       'c.bucket === "matched"',
       "confidence: c.confidence ?? 1",
+      "...(c.pairedBy ? { pairedBy: c.pairedBy } : {})",
       'c.bucket === "bscOnly"',
       'c.bucket === "slOnly"',
       'c.bucket === "checklistOnly"',

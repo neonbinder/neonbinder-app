@@ -133,11 +133,13 @@ describe("a hand link moves both into Matched", () => {
     expect(screen.queryByLabelText(/^Remove #MEM-AA/)).toBeNull();
   });
 
-  test("Matched is left as it was (collapsed), and the row reads like any Matched row", () => {
+  test("Matched is left as it was (open: the pair needs you), and the row reads like any Matched row", () => {
     mount(world());
+    // NEO-717: the opening pair has no pairedBy, so it needs the operator and
+    // Matched opens expanded; linking neither folds nor re-opens it.
+    expect(screen.getByLabelText(/^Collapse matched cards/)).toBeTruthy();
     linkFirstRow();
-    // Not forced open.
-    expect(screen.queryByLabelText(/^Collapse matched cards/)).toBeNull();
+    expect(screen.getByLabelText(/^Collapse matched cards/)).toBeTruthy();
     expandMatched();
     expect(screen.getByRole("button", { name: "Edit name for #MEM-AA Aiva Arquette" })).toBeTruthy();
     expect(screen.getByText("Checklist: #2")).toBeTruthy();

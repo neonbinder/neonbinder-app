@@ -83,6 +83,7 @@ import {
   nearNamePair,
   removeSetChecklistUnderAllBrands,
   savedLine,
+  openMatchedCards,
 } from "../../support/published-checklist";
 import { settleWalkAfterCommit } from "../../support/tidy-walk";
 import { buildToppsPdf } from "../../fixtures/checklists/build-fixtures.mjs";
@@ -359,7 +360,11 @@ test(
       await expect(matchCards.getByText("Every checklist row found its card.")).toBeVisible();
       // NEO-591: the Matched toggle counts the one name difference (Skenns against Skenes); FS-1..FS-8
       // are spelled as BSC spells them.
-      await matchCards.getByRole("button", { name: "Expand matched cards, 1 with a name conflict", exact: true }).click();
+      // NEO-717: the conflict row needs the operator, so Matched may already be open: open it only if shut.
+      await expect(
+        matchCards.getByRole("button", { name: /^(Expand|Collapse) matched cards, 1 with a name conflict$/ }),
+      ).toBeVisible();
+      await openMatchedCards(matchCards);
       await expect(matchCards.getByText("Matched (9)")).toBeVisible();
       const skenes = matchCards
         .getByRole("listitem")
