@@ -49,6 +49,7 @@ const KIND_LABEL: Record<Kind, string> = {
   playerName: "Name",
   playerBirthDate: "Birth date",
   playerIdentity: "Which player",
+  managerPlayingOverlap: "Playing and managing",
 };
 
 /** A birth-date row with no MLB date is the admin's own question; its note lives on the player. */
@@ -325,6 +326,11 @@ function nameOf(row: View): string {
   return teamFullName({ name: row.mlbName ?? "", location: row.mlbLocation }).trim();
 }
 
+/** NEO-678: the team an overlap question is about, as "the {full name}". */
+function overlapTeamName(row: View): string {
+  return row.overlapTeam ? `the ${teamFullName(row.overlapTeam)}` : "a team no longer on file";
+}
+
 /**
  * Does approving a new team name close the old era? The approve ends it the
  * year before only when it is open and began earlier (`approveTeamName`), so the
@@ -368,6 +374,10 @@ function settledText(row: View, outcome: "approved" | "dismissed", choice?: stri
       return choice === "new"
         ? `Added ${nameOf(row)} as a new player.`
         : `Linked ${nameOf(row)}.`;
+    case "managerPlayingOverlap":
+      return outcome === "approved"
+        ? `Removed the playing stint with ${overlapTeamName(row)}.`
+        : `Kept both stints with ${overlapTeamName(row)}.`;
   }
 }
 
@@ -727,7 +737,7 @@ function Suggestion({
 }) {
   const groupName = `MLB suggestion: ${KIND_LABEL[row.kind].toLowerCase()}${
     row.kind === "playerIdentity" && row.mlbName ? ` for ${row.mlbName}` : ""
-  }`;
+  }${row.kind === "managerPlayingOverlap" ? ` with ${overlapTeamName(row)}` : ""}`;
   const frame =
     "rounded-md border border-notice-warn-rule bg-notice-warn-bg px-3 py-2 space-y-2 shadow-offset";
   const line = "text-sm text-ink-2";
@@ -872,6 +882,26 @@ function Suggestion({
               MLB lists {row.mlbName} in baseball; {row.targetName} isn&apos;t in baseball
               here yet.
             </p>
+          ) : row.source === "manager" ? (
+            // NEO-678: a coach roster's manager. The club is the one he manages.
+            <p className={line}>
+              MLB lists {row.mlbName}
+              {born ? ` (born ${born})` : ""}{" "}
+              {row.rosterTeam ? (
+                <>
+                  as the {row.season} manager of the <Chip team={row.rosterTeam} />
+                </>
+              ) : (
+                <>as a {row.season} manager</>
+              )}
+              . Who is this?
+            </p>
+          ) : row.source === "draft" ? (
+            // NEO-678: a draft pick has no club yet.
+            <p className={line}>
+              MLB lists {row.mlbName}
+              {born ? ` (born ${born})` : ""} as a {row.season} draft pick. Who is this?
+            </p>
           ) : (
             <p className={line}>
               MLB&apos;s {row.season} roster has {row.mlbName}
@@ -904,7 +934,15 @@ function Suggestion({
                 </div>
               )}
               <div>
-                <dt className="text-xs text-ink-3">{row.rosterTeam ? "Roster" : "Season"}</dt>
+                <dt className="text-xs text-ink-3">
+                  {row.source === "manager"
+                    ? "Manager"
+                    : row.source === "draft"
+                      ? "Draft"
+                      : row.rosterTeam
+                        ? "Roster"
+                        : "Season"}
+                </dt>
                 <dd className="text-ink">
                   {row.rosterTeam && (
                     <>
@@ -974,6 +1012,37 @@ function Suggestion({
         </fieldset>
       );
     }
+    case "managerPlayingOverlap": {
+      // NEO-678: the nightly wrote a manager stint beside a playing stint on
+      // the same team and season. Years read the way Career history prints them.
+      const team = overlapTeamName(row);
+      const years = (row.playingStints ?? []).map(stintRange).join(", ");
+      return (
+        <div role="group" aria-label={groupName} aria-busy={busy} className={frame}>
+          <p className={line}>
+            {row.targetName} has a playing stint with{" "}
+            {row.overlapTeam ? (
+              <>
+                the <Chip team={row.overlapTeam} />
+              </>
+            ) : (
+              team
+            )}
+            {years ? ` (${years})` : ""}, and MLB lists them as the {row.season} manager.
+          </p>
+          <Actions
+            approveLabel="Remove playing stint"
+            approveName={`Remove playing stint with ${team}`}
+            dismissLabel="Keep both"
+            dismissName={`Keep both stints with ${team}`}
+            busy={busy}
+            onApprove={onApprove}
+            onDismiss={onDismiss}
+          />
+          {problem && <ProblemLine problem={problem} />}
+        </div>
+      );
+    }
   }
 }
 
@@ -1029,6 +1098,7 @@ function Option({
           {(stints ?? []).map((stint, i) => (
             <li key={i}>
               <Chip team={stint.team} /> {stintRange(stint)}
+              {stint.role === "manager" ? " · Manager" : ""}
             </li>
           ))}
           {moreStints !== undefined && moreStints > 0 && <li>+{moreStints} more</li>}

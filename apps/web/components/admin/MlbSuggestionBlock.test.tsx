@@ -400,6 +400,57 @@ describe("MlbSuggestionBlock", () => {
       expect(group.lastElementChild).toBe(alert);
     });
 
+    it("says a manager is that season's manager of the club, and a draft pick is a draft pick (NEO-678)", () => {
+      rowsForTarget = [{ ...identity, source: "manager" }];
+      const { unmount } = render(<MlbSuggestionBlock targetId={TARGET} ours={{}} />);
+      expect(
+        screen.getByRole("group", { name: "MLB suggestion: which player for Will Smith" })
+          .textContent,
+      ).toContain(
+        "MLB lists Will Smith (born March 28, 1995) as the 2026 manager of the Los Angeles Dodgers. Who is this?",
+      );
+      expect(screen.getByText("Manager", { selector: "dt" })).toBeTruthy();
+      unmount();
+      rowsForTarget = [{ ...identity, source: "manager", rosterTeam: undefined }];
+      const noTeam = render(<MlbSuggestionBlock targetId={TARGET} ours={{}} />);
+      expect(
+        screen.getByRole("group", { name: "MLB suggestion: which player for Will Smith" })
+          .textContent,
+      ).toContain("MLB lists Will Smith (born March 28, 1995) as a 2026 manager. Who is this?");
+      expect(screen.getByText("Manager", { selector: "dt" })).toBeTruthy();
+      noTeam.unmount();
+      rowsForTarget = [{ ...identity, source: "draft", rosterTeam: undefined }];
+      render(<MlbSuggestionBlock targetId={TARGET} ours={{}} />);
+      expect(
+        screen.getByRole("group", { name: "MLB suggestion: which player for Will Smith" })
+          .textContent,
+      ).toContain("MLB lists Will Smith (born March 28, 1995) as a 2026 draft pick. Who is this?");
+      expect(screen.getByText("Draft", { selector: "dt" })).toBeTruthy();
+    });
+
+    it("says Manager on a candidate's manager stint", () => {
+      rowsForTarget = [
+        {
+          ...identity,
+          otherPlayers: [
+            {
+              _id: "p-other",
+              name: "Will Smith",
+              birthYear: 1989,
+              stints: [
+                { team: { _id: "t2", name: "Dodgers", location: "Los Angeles" }, fromYear: 2020, toYear: 2022 },
+                { team: { _id: "t2", name: "Dodgers", location: "Los Angeles" }, fromYear: 2025, toYear: 2025, role: "manager" },
+              ],
+            },
+          ],
+        },
+      ];
+      render(<MlbSuggestionBlock targetId={TARGET} ours={{}} />);
+      const lines = Array.from(document.querySelectorAll("ul li")).map((li) => li.textContent);
+      expect(lines).toContain("Los Angeles Dodgers 2020–2022");
+      expect(lines).toContain("Los Angeles Dodgers 2025–2025 · Manager");
+    });
+
     it("shows the player's own birth year on its option, and leaves the team out when MLB names none", () => {
       rowsForTarget = [{ ...identity, rosterTeam: undefined, mlbBirthDate: undefined }];
       render(<MlbSuggestionBlock targetId={TARGET} ours={{ birthYear: 1995 }} />);
@@ -725,5 +776,66 @@ describe("useMlbReview", () => {
     render(<Probe />, "/admin/players?player=p1&review=1");
     expect(screen.getByText("on:false")).toBeTruthy();
     expect(screen.getByText("url:?player=p1")).toBeTruthy();
+  });
+});
+
+// NEO-678 — a manager stint the nightly wrote beside a playing stint.
+describe("MlbSuggestionBlock: managerPlayingOverlap", () => {
+  const ducks = { _id: "t-ducks", name: "RubberDucks", location: "Akron" };
+  const overlap = (extra: Record<string, unknown> = {}) =>
+    row({
+      kind: "managerPlayingOverlap",
+      targetName: "Greg Dicenzo",
+      overlapTeam: ducks,
+      playingStints: [{ fromYear: 2026, toYear: 2026 }],
+      ...extra,
+    });
+
+  it("says which playing stint sits beside which manager season, years as Career history prints them", () => {
+    rowsForTarget = [overlap({ playingStints: [{ fromYear: 2026, toYear: 2026 }, { fromYear: 2024 }, {}] })];
+    block();
+    const group = screen.getByRole("group", {
+      name: "MLB suggestion: playing and managing with the Akron RubberDucks",
+    });
+    expect(group.textContent).toBe(
+      "Greg Dicenzo has a playing stint with the Akron RubberDucks (2026–2026, 2024–present, years unknown), and MLB lists them as the 2026 manager." +
+        "Remove playing stintKeep both",
+    );
+  });
+
+  it("Remove playing stint approves; Keep both dismisses; each names the team", async () => {
+    rowsForTarget = [overlap()];
+    const { unmount } = block();
+    await act(async () => {
+      fireEvent.click(
+        screen.getByRole("button", { name: "Remove playing stint with the Akron RubberDucks" }),
+      );
+    });
+    expect(mockApprove).toHaveBeenCalledWith({ suggestionId: "s1" });
+    expect(document.activeElement?.textContent).toBe(
+      "Removed the playing stint with the Akron RubberDucks.",
+    );
+    unmount();
+
+    block();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Keep both stints with the Akron RubberDucks" }));
+    });
+    expect(mockDismiss).toHaveBeenCalledWith({ suggestionId: "s1" });
+    expect(document.activeElement?.textContent).toBe("Kept both stints with the Akron RubberDucks.");
+  });
+
+  it("lists the player in the review queue under its own label", () => {
+    render(
+      <MlbReviewList
+        variant="player"
+        rows={[overlap({ _id: "x", targetId: "p1" })] as never}
+        capped={false}
+        selectedId={null}
+        onOpen={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Greg Dicenzo" })).toBeTruthy();
+    expect(screen.getByText("Playing and managing")).toBeTruthy();
   });
 });

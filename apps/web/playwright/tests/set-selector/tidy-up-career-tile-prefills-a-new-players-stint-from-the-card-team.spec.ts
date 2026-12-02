@@ -11,6 +11,9 @@
 // lacks the card's team, and it is gone the moment "+ Add" (or Enter, or Save & next) writes the
 // stint. A card with no team has no gap, so no Career tile. The prefill is only for a player made
 // on the open card ("Add as new player" in this sitting).
+// NEO-678: a career that holds only a MANAGER stint is no playing career: the gap row reads "No
+// playing career on file yet." beside the "<team> · <years> · Manager" chip, and the gap (and the
+// tile) stay up, because a manager stint covers no card team (#4, after its Esc checks).
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `tcs`): ONE hand-made set per attempt, `tcs<token>`, under
 // the REAL Baseball › 2024 › Topps (the cards' teams resolve against Baseball's catalogue teams),
@@ -25,7 +28,8 @@
 //   #1 Jose G. Urdaneta · Seattle Mariners   prefilled, "+ Add" as shown       -> Mariners 2024
 //   #2 Carlos Alvarez · Colorado Rockies     From edited to 2022, Enter        -> Rockies 2022–2024
 //   #3 Cristobal Colon · Chicago Cubs        years edited, Save & next         -> Cubs 2021–2023
-//   #4 Antonio Armas Jr. · San Diego Padres  Esc, the era suggestion, Skip     -> no stint
+//   #4 Antonio Armas Jr. · San Diego Padres  Esc, the era suggestion, a ticked
+//                                            Manager stint, Skip               -> Padres 2024 manager stint only
 //   #5 Jesus Tiamo CO · No Team              no form opens                     -> no stint
 // The walk's card order follows each card's lookups, so the spec answers whichever card is up.
 // FRESH-ONLY: the five players are global rows with real names, so a second run on the same seed
@@ -54,6 +58,8 @@ import { LOOKUPS } from "../../support/recorded-names";
 
 /** The gap row's line for a player whose career is empty (CareerGapRow). */
 const NO_CAREER = "No career on file yet.";
+/** NEO-678: the same row's line when his career holds only manager stints (copy.ts NO_PLAYING_CAREER_TEXT). */
+const NO_PLAYING_CAREER = "No playing career on file yet.";
 
 const YEAR = "2024";
 /** The cards, by number: each a new player (see the header) and the team the checklist prints. */
@@ -246,6 +252,30 @@ test(
       await f.from.click();
       await page.keyboard.press("Escape");
       await expectFormClosed("escaped");
+
+      // NEO-678: a MANAGER stint on the card's team, the one stint on his career: still no playing
+      // career, so the row says so beside the Manager chip, and the gap stays open (Skip next).
+      const who = CARDS.escaped.player;
+      const managerBox = f.row.getByRole("checkbox", { name: `Manager for ${who}`, exact: true });
+      await expect(f.row.getByText(NO_CAREER, { exact: true }), "R2 precondition: an empty career").toBeVisible();
+      await f.addStint.click();
+      await f.teamName.fill(CARDS.escaped.team);
+      await f.from.fill(YEAR);
+      await f.to.fill(YEAR);
+      await managerBox.check();
+      await expect(managerBox).toBeChecked();
+      // The catalogue's one San Diego Padres: the typed name resolves it, so + Add is usable.
+      await f.row.getByRole("button", { name: `Add career team for ${who}`, exact: true, disabled: false }).click();
+      await expectFormClosed("escaped");
+      await expect(
+        f.row.getByRole("list", { name: `Career on file for ${who}`, exact: true }).getByRole("listitem"),
+        "the manager stint is his one chip",
+      ).toHaveText([`${CARDS.escaped.team} · ${YEAR} · Manager`]);
+      await expect(f.row.getByText(NO_PLAYING_CAREER, { exact: true }), "managing only: no playing career").toBeVisible();
+      await expect(f.row.getByText(NO_CAREER, { exact: true })).toHaveCount(0);
+      await expect(career, "a manager stint is not a playing stint: the gap stays").toHaveAccessibleDescription("To check");
+      await expect(header("escaped"), "a tile answer never moves the walk").toBeVisible();
+      await expectAccessible(page, { within: walk, label: "Tidy Up walk, Career tile for a managing-only career" });
     }
 
     // ── #5: a card with no team opens no form ──
@@ -309,10 +339,14 @@ test(
     await expect(saved.filter({ hasText: `${CARDS.saved.team} · 2021–2023` }), "Save & next wrote the form as edited").toHaveCount(1);
     await expect(saved).toHaveCount(1);
 
-    for (const k of ["escaped", "teamless"] as const) {
-      // openPlayer asserts his detail is up (the positive), so an empty career is a real empty.
-      const lines = await openPlayer(page, CARDS[k].player);
-      await expect(lines, `${CARDS[k].player}: nothing was added`).toHaveCount(0);
-    }
+    // Esc and Skip wrote nothing: his one stint is the managing one the ticked box added.
+    const escaped = await openPlayer(page, CARDS.escaped.player);
+    // Admin spells a one-season stint "2024–2024".
+    await expect(escaped.filter({ hasText: `${CARDS.escaped.team} · ${YEAR}–${YEAR} · Manager` })).toHaveCount(1);
+    await expect(escaped).toHaveCount(1);
+
+    // openPlayer asserts his detail is up (the positive), so an empty career is a real empty.
+    const teamless = await openPlayer(page, CARDS.teamless.player);
+    await expect(teamless, `${CARDS.teamless.player}: nothing was added`).toHaveCount(0);
   },
 );

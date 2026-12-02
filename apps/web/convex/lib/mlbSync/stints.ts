@@ -35,7 +35,10 @@ export type StoredStint = {
 export type StintClass =
   | { kind: "present" }
   | { kind: "extend"; index: number; toYear: number }
-  | { kind: "new"; stint: { teamId: Id<"teams">; fromYear: number; toYear: number } }
+  | {
+      kind: "new";
+      stint: { teamId: Id<"teams">; fromYear: number; toYear: number; role?: "manager" };
+    }
   | { kind: "skipped-rehab" };
 
 /**
@@ -45,25 +48,45 @@ export type StintClass =
  * of the same team that ended the season before is extended; else a new one.
  *
  * `rehabOnly` is `isRehabOnly(...)` for this person and the team's MLB id.
+ *
+ * NEO-678: `role` is the stint's role ("manager"), absent for a playing stint.
+ * A stint is "the same" and extends only when its role matches, so a playing and
+ * a manager stint on one team-year stay two stints. With no `role` this is the
+ * playing-stint rule exactly as before.
  */
 export function classifyStint(
   career: ReadonlyArray<StoredStint>,
-  candidate: { teamId: Id<"teams">; season: number; rehabOnly?: boolean },
+  candidate: {
+    teamId: Id<"teams">;
+    season: number;
+    role?: "manager";
+    rehabOnly?: boolean;
+  },
 ): StintClass {
-  const { teamId, season } = candidate;
-  if (stintAlreadyPresent(career, { teamId, fromYear: season, toYear: season })) {
+  const { teamId, season, role } = candidate;
+  if (
+    stintAlreadyPresent(career, {
+      teamId,
+      fromYear: season,
+      toYear: season,
+      ...(role !== undefined ? { role } : {}),
+    })
+  ) {
     return { kind: "present" };
   }
   if (candidate.rehabOnly) return { kind: "skipped-rehab" };
   const index = career.findIndex(
     (s) =>
       s.teamId === teamId &&
-      s.role === undefined &&
+      s.role === role &&
       s.fromYear !== undefined &&
       s.toYear === season - 1,
   );
   if (index >= 0) return { kind: "extend", index, toYear: season };
-  return { kind: "new", stint: { teamId, fromYear: season, toYear: season } };
+  return {
+    kind: "new",
+    stint: { teamId, fromYear: season, toYear: season, ...(role !== undefined ? { role } : {}) },
+  };
 }
 
 /** A rehab assignment: `ASG` whose description says "rehab assignment". */

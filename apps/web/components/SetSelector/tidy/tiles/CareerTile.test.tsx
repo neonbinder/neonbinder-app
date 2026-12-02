@@ -4,7 +4,7 @@
  * are written to the PLAYER ("Add to career", "+ Add stint"). There is no
  * "Keep as is", no new-player career review, and nothing records a look.
  */
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useEffect } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -51,10 +51,12 @@ vi.mock("../../CareerTeamEntry", async (importOriginal) => ({
     load,
     onDraftChange,
   }: {
-    onAdd: (e: { name: string; fromYear: number; teamId: string }) => void;
+    onAdd: (e: { name: string; fromYear: number; teamId: string; role?: "manager" }) => void;
     onDone?: () => void;
     load?: { name: string; teamId?: string; fromYear: number; toYear?: number };
-    onDraftChange?: (d: { name: string; fromYear: number; toYear?: number; teamId: string } | null) => void;
+    onDraftChange?: (
+      d: { name: string; fromYear: number; toYear?: number; teamId: string; role?: "manager" } | null,
+    ) => void;
   }) {
     useEffect(() => {
       if (load && load.teamId) {
@@ -73,6 +75,20 @@ vi.mock("../../CareerTeamEntry", async (importOriginal) => ({
         {load && <p>{`Prefilled ${load.name} ${load.fromYear}-${load.toYear ?? ""}`}</p>}
         <button type="button" onClick={() => onAdd({ name: "Texas Rangers", fromYear: 2020, teamId: "team-tex" })}>
           Entry form stub
+        </button>
+        <button
+          type="button"
+          onClick={() => onAdd({ name: "Texas Rangers", fromYear: 2020, teamId: "team-tex", role: "manager" })}
+        >
+          Manager entry form stub
+        </button>
+        <button
+          type="button"
+          onClick={() =>
+            onDraftChange?.({ name: "San Diego Padres", fromYear: 2024, toYear: 2024, teamId: "team-pad", role: "manager" })
+          }
+        >
+          Tick Manager stub
         </button>
         <button
           type="button"
@@ -191,9 +207,54 @@ describe("CareerTile", () => {
       expect(screen.getByText("El Paso Chihuahuas · 2022–2023")).toBeTruthy();
     });
 
+    it("lists a managing stint among the chips, in career order, labelled Manager (NEO-678)", () => {
+      renderTile(
+        [gapItem],
+        context({
+          players: [
+            player({
+              stints: [{ teamId: "t-old", teamName: "El Paso Chihuahuas", fromYear: 2022, toYear: 2023 }],
+              managerStints: [{ teamId: "team-pad", teamName: "San Diego Padres", fromYear: 2018, toYear: 2019 }],
+            }),
+          ],
+        }),
+      );
+      const chips = within(screen.getByRole("list", { name: "Career on file for Jackson Merrill" }))
+        .getAllByRole("listitem")
+        .map((li) => li.textContent);
+      expect(chips).toEqual(["San Diego Padres · 2018–2019 · Manager", "El Paso Chihuahuas · 2022–2023"]);
+      // Still a playing gap: the managing stint is no Padres playing stint.
+      expect(screen.getByText("No San Diego Padres in the career by 2024.")).toBeTruthy();
+    });
+
     it("a player with no stints at all has 'No career on file yet.'", () => {
       renderTile([gapItem], context({ players: [player({ stints: [] })] }));
       expect(screen.getByText("No career on file yet.")).toBeTruthy();
+    });
+
+    it("a player who has only managed says 'No playing career on file yet.' beside the Manager chips (NEO-678)", () => {
+      renderTile(
+        [gapItem],
+        context({
+          players: [
+            player({
+              stints: [],
+              managerStints: [{ teamId: "t-old", teamName: "El Paso Chihuahuas", fromYear: 2018, toYear: 2019 }],
+            }),
+          ],
+        }),
+      );
+      expect(screen.getByText("No playing career on file yet.")).toBeTruthy();
+      expect(screen.queryByText("No career on file yet.")).toBeNull();
+      expect(screen.getByText("El Paso Chihuahuas · 2018–2019 · Manager")).toBeTruthy();
+    });
+
+    it("more manager stints than the page holds still count as a managing career (NEO-678)", () => {
+      renderTile(
+        [gapItem],
+        context({ players: [player({ stints: [], managerStints: [], managerStintsMore: true })] }),
+      );
+      expect(screen.getByText("No playing career on file yet.")).toBeTruthy();
     });
 
     describe("'Add to career' writes the card's team to the PLAYER from the set's year (A8, main's default stint)", () => {
@@ -308,6 +369,18 @@ describe("CareerTile", () => {
       });
     });
 
+    it("'+ Add stint' with Manager ticked adds a manager stint (NEO-678)", async () => {
+      renderTile([gapItem]);
+      await click(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" }));
+      await click(screen.getByRole("button", { name: "Manager entry form stub" }));
+      expect(mutation("players.addStint")).toHaveBeenCalledWith({
+        playerId: "player-1",
+        teamId: "team-tex",
+        fromYear: 2020,
+        role: "manager",
+      });
+    });
+
     it("shows a refused write inline", async () => {
       mutation("players.addStint").mockRejectedValueOnce(new Error("Server Error"));
       renderTile([gapItem]);
@@ -354,6 +427,21 @@ describe("CareerTile", () => {
         );
         expect(screen.queryByText(/Prefilled/)).toBeNull();
         expect(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" })).toBeTruthy();
+      });
+
+      it("a MANAGING stint for that team in the year leaves the form open: only a playing stint counts (NEO-678)", () => {
+        renderTile(
+          [gapItem],
+          context({
+            players: [
+              player({
+                managerStints: [{ teamId: "team-pad", teamName: "San Diego Padres", fromYear: 2024, toYear: 2024 }],
+              }),
+            ],
+          }),
+          madeHere(),
+        );
+        expect(screen.getByText("Prefilled San Diego Padres 2024-2024")).toBeTruthy();
       });
 
       it("a stint for that team that starts after the year does not count", () => {
@@ -433,6 +521,21 @@ describe("CareerTile", () => {
           fromYear: 2023,
           toYear: 2024,
           });
+      });
+
+      it("Save & next with Manager ticked on the open form adds a manager stint (NEO-678)", async () => {
+        const run = renderWithSave(context());
+        await click(screen.getByRole("button", { name: "Tick Manager stub" }));
+        await act(async () => {
+          await run(new Set<string>());
+        });
+        expect(mutation("players.addStint")).toHaveBeenCalledWith({
+          playerId: "player-1",
+          teamId: "team-pad",
+          fromYear: 2024,
+          toYear: 2024,
+          role: "manager",
+        });
       });
 
       it("Save & next holds the card when the stint will not write", async () => {

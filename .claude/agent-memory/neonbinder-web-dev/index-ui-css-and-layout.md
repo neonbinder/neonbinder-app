@@ -36,6 +36,8 @@ Radix, Tailwind, theming, sticky/scroll layout, wrapping, Clerk appearance and d
 - [Dense one-line rows: wrap atomic pieces, never clip](reference_fixed_table_layout_counts_a_hidden_column_in_a_colspan.md) — nowrap atoms, w-1 short cols, no-clip assertion; table-fixed colSpan phantom col
 - [Radix size-1 button does not wrap](reference_radix_button_size1_does_not_wrap_long_labels.md) — 24px fixed height, no wrap; data-driven labels overflow phones; use h-auto min-h-6 max-w-full wrap-anywhere
 - [Grid auto-fit stops last-row stretch](reference_grid_autofit_stops_last_row_stretching.md) — flex-wrap+grow stretches a short last row; grid auto-fit keeps equal cards
+- [Grid auto tracks starve fr tracks](reference_grid_auto_tracks_starve_fr_tracks.md) — auto columns reach max-content before minmax(0,1fr) gets space; floor the inputs, extras on a 2nd line
 - [Embedded dialog panes need a bounded step height](embedded-dialog-panes-need-a-bounded-step-height.md) — PANE_STEP_HEIGHT on the wizard step, md:grid panes with md:overflow-y-auto each
 - [Controls above the block they resize](reference_drawer_controls_go_above_the_block_they_resize.md) — a click that resizes a block above its own row moves it under the cursor; reorder, don't reserve space
 - [Mirror backdrop textarea highlight](reference_mirror_backdrop_textarea_highlight.md) — colour a slice of a textarea: transparent field over aria-hidden mirror; head as CSS content
+- [TeamPicker chip wraps, never truncates](reference_teampicker_chip_wraps_not_truncates.md) — max-w-full + min-w-0 wrap-anywhere; trigger wraps first; ancestors need min-w-0

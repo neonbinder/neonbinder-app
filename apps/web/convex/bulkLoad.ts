@@ -2749,6 +2749,8 @@ type StintInput = {
   school?: string;
   fromYear?: number;
   toYear?: number;
+  /** NEO-678 — a manager stint (roster loader only). Absent = a playing stint. */
+  role?: "manager";
 };
 
 /** What a load did to stints, summed across the rows of one call. */
@@ -2809,7 +2811,13 @@ function cleanStints(
   raw: ReadonlyArray<StintInput>,
   key: string,
   maxStints: number,
-): Array<{ teamId?: Id<"teams">; school?: string; fromYear?: number; toYear?: number }> {
+): Array<{
+  teamId?: Id<"teams">;
+  school?: string;
+  fromYear?: number;
+  toYear?: number;
+  role?: "manager";
+}> {
   if (raw.length > maxStints) {
     throw new ConvexError(`"${key}" has ${raw.length} stints; the limit is ${maxStints}.`);
   }
@@ -2836,6 +2844,7 @@ function cleanStints(
       school,
       fromYear: stint.fromYear,
       toYear: stint.toYear,
+      ...(stint.role !== undefined ? { role: stint.role } : {}),
     };
   });
 }
@@ -2868,7 +2877,7 @@ async function resolveStintTeamId(
 function gapFillStint(
   career: StoredStint[],
   team: Doc<"teams">,
-  stint: { fromYear?: number; toYear?: number },
+  stint: { fromYear?: number; toYear?: number; role?: "manager" },
   via: { school?: string },
   write: boolean,
   tally: StintTally,
@@ -2877,6 +2886,7 @@ function gapFillStint(
     teamId: team._id,
     ...(stint.fromYear !== undefined ? { fromYear: stint.fromYear } : {}),
     ...(stint.toYear !== undefined ? { toYear: stint.toYear } : {}),
+    ...(stint.role !== undefined ? { role: stint.role } : {}),
   };
   if (stintAlreadyPresent(career, entry)) {
     tally.present += 1;
@@ -3426,6 +3436,8 @@ const rosterStintValidator = v.object({
   teamId: v.id("teams"),
   fromYear: v.optional(v.number()),
   toYear: v.optional(v.number()),
+  /** NEO-678 — a manager stint. Absent = a playing stint. */
+  role: v.optional(v.literal("manager")),
 });
 
 /** Two shapes, as for teams: "this one" and "none of those" are different answers. */

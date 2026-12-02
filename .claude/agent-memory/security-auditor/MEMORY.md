@@ -160,6 +160,7 @@
 - [Neo681 fetch cache + build queue](patterns_neo681_fetch_cache_and_build_queue.md) — take()-capped existence set in a re-walk loops forever; cache hit skips live() refusals
 - [Neo676 id-first link pass](patterns_neo676_id_first_link_pass.md) — id step before replay; dup ids; take before filter; narrowing; alias-only holder beats exact name
 - [Neo694 TTL lookup rows](patterns_neo694_ttl_lookup_rows.md) — absent row reads pending forever; TTL not refreshed on read; ownerless forget; runNow skips pool
-- [Neo677 nightly external sync](patterns_neo677_nightly_external_sync.md) — plan-by-rollback; window growth; carry caps + scheduleNext; holder add-sport approve; seed id overwrite
+- [Neo677 nightly external sync](patterns_neo677_nightly_external_sync.md) — plan-by-rollback; window growth; carry caps; seed id overwrite; adding a feed (NEO-678)
 - [Neo701 undo link + split](patterns_neo701_undo_link_and_split.md) — expect-arg binding; repair env arm; career gate: held-single auto-adopt door
 - [Neo711 read-once capped id query](patterns_neo711_read_once_capped_id_query.md) — dedupe makes a repeated-id cap test vacuous for read budget; client chunk literal
+- [MLB sync suggestion table audit](patterns_mlb_sync_suggestion_review_table.md) — owner-module writes, live re-check, no MLB id in view, seeder guards

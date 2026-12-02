@@ -72,6 +72,8 @@ import { slotIds } from "./platformSlots";
 import { resolveBscTarget } from "./lib/bscHttp";
 import { cancelQueuedBscTeamChecksFor } from "./bscTeamPool";
 import { upsertSuggestion, type MlbSyncSuggestionDraft } from "./mlbSyncSuggestions";
+import { managesTeamInSeason, overlappingPlayingStints } from "./lib/mlbSyncSuggestion";
+import { sortTeamYears } from "../lib/players/team-tenure";
 import { normalizePlayerName } from "./players";
 import { normalizeTeamName } from "./teams";
 import { normalizeLeagueName } from "./leagues";
@@ -3463,6 +3465,7 @@ export const seedMyTestMlbSuggestion = mutation({
       v.literal("playerName"),
       v.literal("playerBirthDate"),
       v.literal("playerIdentity"),
+      v.literal("managerPlayingOverlap"),
     ),
     /** A player's name, or a team's full name. */
     targetName: v.string(),
@@ -3484,8 +3487,18 @@ export const seedMyTestMlbSuggestion = mutation({
     mlbamId: v.optional(v.number()),
     /** `playerIdentity`: the other candidates, by name. */
     otherPlayerNames: v.optional(v.array(v.string())),
-    /** `playerIdentity`: the team the roster entry is on, by full name. */
+    /**
+     * `playerIdentity`: the team the roster entry is on, by full name.
+     * `managerPlayingOverlap` (NEO-678): the team he manages in `season`, which
+     * must already carry a playing stint of his overlapping `season`.
+     */
     rosterTeamName: v.optional(v.string()),
+    /**
+     * NEO-678, `playerIdentity`: where the person came from. `manager` = the
+     * team above is the one he manages (approving writes a manager stint);
+     * `draft` = a draft pick (approving writes no stint). Absent = a roster.
+     */
+    source: v.optional(v.union(v.literal("manager"), v.literal("draft"))),
   },
   returns: v.null(),
   handler: async (ctx, args): Promise<null> => {
@@ -3576,6 +3589,44 @@ export const seedMyTestMlbSuggestion = mutation({
           ...(args.mlbBirthDate !== undefined ? { mlbBirthDate: args.mlbBirthDate } : {}),
           otherPlayerIds: others,
           ...(rosterTeam ? { rosterTeamId: rosterTeam._id } : {}),
+          ...(args.source !== undefined ? { source: args.source } : {}),
+        };
+        break;
+      }
+      case "managerPlayingOverlap": {
+        // NEO-678: what the nightly leaves behind when it writes a manager
+        // stint beside a playing one: the manager stint (added here when the
+        // player has none on that team for the season) and the question.
+        const player = await playerNamed(args.targetName);
+        // This case writes to the player, so it takes the same target check as
+        // `seedMyTestMlbFields`: a player holding a real MLB id (below the
+        // synthetic 900000 range) is real data, never a spec's own fixture.
+        const heldMlbamId = player.externalIds?.mlbamId;
+        if (heldMlbamId !== undefined && heldMlbamId < 900000) {
+          throw new Error("The MLB suggestion fixture never writes to a player with a real MLB id");
+        }
+        if (!args.rosterTeamName) throw new Error("The MLB suggestion fixture needs the managed team");
+        const team = await teamNamed(args.rosterTeamName);
+        const career = player.teamYears ?? [];
+        const playing = overlappingPlayingStints(career, team._id, args.season);
+        if (playing.length === 0) {
+          throw new Error("The MLB suggestion fixture needs a playing stint on that team in that season");
+        }
+        if (!managesTeamInSeason(career, team._id, args.season)) {
+          await ctx.db.patch(player._id, {
+            teamYears: sortTeamYears([
+              ...career,
+              { teamId: team._id, fromYear: args.season, toYear: args.season, role: "manager" as const },
+            ]),
+            lastUpdated: Date.now(),
+          });
+        }
+        draft = {
+          kind: "managerPlayingOverlap",
+          targetId: player._id,
+          season: args.season,
+          teamId: team._id,
+          playingStints: playing.map((s) => (s.fromYear !== undefined ? { fromYear: s.fromYear } : {})),
         };
         break;
       }

@@ -78,6 +78,7 @@ import {
   isAutographFormat,
 } from "./features/deriveCardFeatures";
 import { variantTypeKind } from "./variantRole";
+import { playingStints } from "../lib/players/team-tenure";
 // NEO-556: the leaf's set-level "No Team", stamped once BSC answers with none.
 import { noTeamCardVerdict, stampNoTeam, teamDefaultOf } from "./lib/selectorTeams";
 import { regenerateListingNow } from "./tidyListingText";
@@ -1778,7 +1779,10 @@ export const teamSuggestionsForPreview = query({
       // The career, sport-checked and ranked BEFORE the window is counted: a
       // two-sport athlete's football stint must not make his baseball window
       // a tie, and a deleted team is not a team.
-      const careerIds = [...new Set((player?.teamYears ?? []).map((entry) => entry.teamId))];
+      // NEO-678 — every read below (the window, the answer, the chips'
+      // years) is the PLAYING career; a managing stint never fills a team.
+      const careerStints = playingStints(player?.teamYears);
+      const careerIds = [...new Set(careerStints.map((entry) => entry.teamId))];
       const known = new Map<string, TeamPreferenceRank | null>();
       for (const teamId of careerIds.slice(0, TEAM_SUGGESTION_CAREER_TEAMS_READ)) {
         const read = await readTeam(teamId);
@@ -1790,9 +1794,7 @@ export const teamSuggestionsForPreview = query({
             // one only when it is the player's ONE team in the set's leagues
             // (Jason, 2026-11-16), and ignores every undated stint otherwise,
             // as NEO-285's filter here used to.
-            teamYears: (player.teamYears ?? []).filter(
-              (entry) => known.get(entry.teamId) !== null,
-            ),
+            teamYears: careerStints.filter((entry) => known.get(entry.teamId) !== null),
           }
         : undefined;
 

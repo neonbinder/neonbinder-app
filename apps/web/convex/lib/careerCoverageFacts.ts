@@ -15,6 +15,7 @@
  */
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
+import { playingStints } from "../../lib/players/team-tenure";
 import { teamFullName } from "../../lib/teams/team-name";
 import {
   careerCoversCardTeam,
@@ -74,7 +75,9 @@ export async function stintsWithKeys(
   memo: TeamFactsMemo,
 ): Promise<CoverageStint[]> {
   const out: CoverageStint[] = [];
-  for (const stint of teamYears ?? []) {
+  // NEO-678 — coverage asks "did he play for the card's team"; every caller
+  // passes `player.teamYears` whole, so the filter lives here, once.
+  for (const stint of playingStints(teamYears)) {
     const facts = await readTeamFacts(ctx, memo, stint.teamId);
     out.push({
       keys: facts?.stintKeys ?? [],

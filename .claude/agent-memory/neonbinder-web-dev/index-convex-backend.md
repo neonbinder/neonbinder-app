@@ -59,3 +59,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Shared row must not cache a per-caller hold](reference_shared_row_must_not_cache_a_per_caller_hold.md) — held names get no row (null id); reader re-applies the rule from its own facts; bounded enqueue
 - [alsoSportIds pin bans any mention](reference_alsosportids_pin_bans_any_mention.md) — use additionalSportIds(ctx,id) outside players.ts/schema.ts; a comment mention fails the pin
 - [Gate a network read with a superset query](reference_gate_a_network_read_with_a_superset_query.md) — fetch only for ids an internalQuery lists; gate eligibility ⊇ loader's, share the loader's reader (NEO-701)
+- [New MLB suggestion kind checklist](pattern_new_mlb_sync_suggestion_kind_checklist.md) — union, kind lists, holds, owner module, raise(), UI, seeder, kind-list test (NEO-678)

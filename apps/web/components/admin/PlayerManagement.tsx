@@ -121,7 +121,8 @@ const PLAYER_CARDS_CAP = 200;
 /** NEO-285 — `fromYear` absent is an undated stint (a college, years unknown). */
 /**
  * NEO-676 — `role` is absent on a playing stint and "manager" on a managing one.
- * The editor never sets it; it round-trips what the row holds, unchanged.
+ * The editor round-trips what the row holds, unchanged; NEO-678: "Add stint"
+ * sets it when the Manager box is ticked.
  */
 type Stint = {
   teamId: Id<"teams">;
@@ -1509,6 +1510,8 @@ function PlayerDetail({
   /** NEO-617: where focus goes once the stint's team is picked. */
   const fromYearRef = useRef<HTMLInputElement>(null);
   const [pendingTo, setPendingTo] = useState("");
+  /** NEO-678: the add row's Manager box — the added stint is a managing one. */
+  const [pendingManager, setPendingManager] = useState(false);
   const [stintError, setStintError] = useState<string | null>(null);
   const [nameTakenId, setNameTakenId] = useState<Id<"players"> | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -1588,6 +1591,7 @@ function PlayerDetail({
     setPendingTeam(null);
     setPendingFrom("");
     setPendingTo("");
+    setPendingManager(false);
     setStintError(null);
     setNameTakenId(null);
     // Otherwise "Saved Ken Griffey Jr." stays on screen under a different
@@ -1611,6 +1615,7 @@ function PlayerDetail({
     setPendingTeam(null);
     setPendingFrom("");
     setPendingTo("");
+    setPendingManager(false);
     setStintError(null);
     setNameTakenId(null);
   };
@@ -1720,16 +1725,16 @@ function PlayerDetail({
     // (team, fromYear), NOT team: two stints at one franchise are real history
     // — traded away, re-signed later — and the server keeps both. Only a
     // literal repeat is refused, and it is refused HERE so nothing is sent.
+    const role = pendingManager ? ("manager" as const) : undefined;
     if (
-      // NEO-676: a pending stint is a playing one, so a managing stint on the
-      // same team-year is not a repeat of it.
+      // NEO-676/NEO-678: the role is part of the stint, so a managing stint on
+      // the same team-year as a playing one is not a repeat of it.
       stints.some(
-        (s) =>
-          s.teamId === pendingTeam && s.fromYear === from && s.role === undefined,
+        (s) => s.teamId === pendingTeam && s.fromYear === from && s.role === role,
       )
     ) {
       return {
-        problem: `${teamName(pendingTeam)} already has a stint starting in ${from}.`,
+        problem: `${teamName(pendingTeam)} already has a ${role ? "manager " : ""}stint starting in ${from}.`,
       };
     }
     return {
@@ -1737,6 +1742,7 @@ function PlayerDetail({
         teamId: pendingTeam,
         fromYear: from,
         ...(to !== undefined ? { toYear: to } : {}),
+        ...(role ? { role } : {}),
       },
     };
   };
@@ -1752,6 +1758,7 @@ function PlayerDetail({
     setPendingTeam(null);
     setPendingFrom("");
     setPendingTo("");
+    setPendingManager(false);
   };
 
   /**
@@ -2265,14 +2272,15 @@ function PlayerDetail({
                   className="inline-flex min-h-6 min-w-0 items-center justify-self-start rounded-sm text-neon-blue-text underline underline-offset-2 transition-colors wrap-anywhere hover:decoration-2 focus-outline"
                 >
                   {teamName(stint.teamId)} · {stintRange(stint)}
+                  {stint.role === "manager" ? " · Manager" : ""}
                 </Link>
                 <button
                   type="button"
                   onClick={() => removeStint(index)}
                   aria-label={
                     stint.fromYear === undefined
-                      ? `Remove ${teamName(stint.teamId)} undated stint`
-                      : `Remove ${teamName(stint.teamId)} ${stint.fromYear} stint`
+                      ? `Remove ${teamName(stint.teamId)} undated ${stint.role === "manager" ? "manager " : ""}stint`
+                      : `Remove ${teamName(stint.teamId)} ${stint.fromYear} ${stint.role === "manager" ? "manager " : ""}stint`
                   }
                   className="min-h-6 shrink-0 rounded px-2 py-1 text-xs text-neon-pink-text transition-colors hover:bg-neon-pink/10 focus-outline"
                 >
@@ -2291,9 +2299,19 @@ function PlayerDetail({
             two year fields split the remaining width EQUALLY — equal widths are
             what stop one label wrapping a beat before the other — and the
             button takes what it needs. `items-end` puts every control's bottom
-            edge on the same line whatever its label did. */}
-        <div className="grid max-w-2xl grid-cols-2 items-end gap-x-3 gap-y-3 sm:grid-cols-[minmax(0,auto)_minmax(0,1fr)_minmax(0,1fr)_auto]">
-          <div className="min-w-0">
+            edge on the same line whatever its label did.
+            NEO-678 — the Manager box and "Add stint" share a second line,
+            under the year fields, in tab order. As two more `auto` columns
+            on the first line they took their full width before the `1fr`
+            year fields got any, which crushed the years to ~12px in the
+            ~440px detail column once a long team was held. The year columns
+            also keep a floor (6rem), so a long team cannot squeeze them: the
+            team cell gets what is left, where "Change team" drops under the
+            team pill and the pill shows the whole name (it wraps only if it
+            is wider than the cell). On a phone the team takes the whole first
+            line. */}
+        <div className="grid max-w-2xl grid-cols-2 items-end gap-x-3 gap-y-3 sm:grid-cols-[minmax(0,auto)_minmax(6rem,1fr)_minmax(6rem,1fr)]">
+          <div className="col-span-2 min-w-0 sm:col-span-1">
             <span className={STINT_LABEL_CLASS}>Team</span>
             <div className={`flex items-center ${FIELD_BOX_HEIGHT}`}>
               <TeamPicker
@@ -2344,14 +2362,25 @@ function PlayerDetail({
             />
           </label>
 
-          <NeonButton
-            type="button"
-            variant="secondary"
-            onClick={addStint}
-            className="justify-self-start"
-          >
-            Add stint
-          </NeonButton>
+          {/* NEO-678 — the stint is a managing one. Left-aligned under the
+              year fields; the gap keeps the 16px box's 24px target clear of
+              the button beside it and the fields above it. */}
+          <div className="col-span-2 flex flex-wrap items-center gap-x-6 gap-y-3 sm:col-start-2">
+            <Checkbox
+              className="text-sm text-ink-2"
+              checked={pendingManager}
+              onChange={(e) => {
+                setStintError(null);
+                setPendingManager(e.target.checked);
+              }}
+            >
+              Manager
+            </Checkbox>
+
+            <NeonButton type="button" variant="secondary" onClick={addStint}>
+              Add stint
+            </NeonButton>
+          </div>
         </div>
 
         {stintError && (

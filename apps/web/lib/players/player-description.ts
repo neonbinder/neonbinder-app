@@ -27,7 +27,7 @@
  * imports it, so it must not pull `_generated/server` in behind it.
  */
 
-import { isDatedTeamYear, sortTeamYears } from "./team-tenure";
+import { isDatedTeamYear, playingStints, sortTeamYears } from "./team-tenure";
 
 /**
  * How many teams a line names before it stops counting.
@@ -95,12 +95,18 @@ export type RankedCareerTeam<TId extends string = string> = {
  */
 export function rankCareerTeams<TId extends string>(
   teamYears:
-    | ReadonlyArray<{ teamId: TId; fromYear?: number; toYear?: number }>
+    | ReadonlyArray<{
+        teamId: TId;
+        fromYear?: number;
+        toYear?: number;
+        role?: "manager";
+      }>
     | undefined,
   currentYear: number,
 ): RankedCareerTeam<TId>[] {
   const byTeam = new Map<TId, { order: number; spans: YearSpan[] }>();
-  for (const stint of teamYears ?? []) {
+  // NEO-678 — a playing career: a managing stint is not a team he played for.
+  for (const stint of playingStints(teamYears)) {
     let entry = byTeam.get(stint.teamId);
     if (!entry) {
       entry = { order: byTeam.size, spans: [] };
