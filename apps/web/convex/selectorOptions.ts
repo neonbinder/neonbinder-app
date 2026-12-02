@@ -13589,6 +13589,41 @@ async function checklistVariantTypeOptions(
   ).map(({ title }) => ({ value: title, platformData: {} }));
 }
 
+/**
+ * NEO-718 — the variant types a set's ready checklist calls for, added when
+ * the checklist arrives after the set's variant types were synced. The SAME
+ * rule and store the variant-type sync runs when neither marketplace can be
+ * asked (`checklistVariantTypeOptions`, `coveredSides: []`), so whether the
+ * checklist or the sync comes first makes no difference. Additive only: a kind
+ * the set already has is skipped, nothing is renamed, removed or unlinked.
+ * The set names are the ones `ensureSelectorOptions` hands the sync (the
+ * chain's year and set). Returns how many types were stored.
+ */
+export async function addChecklistVariantTypes(
+  ctx: ActionCtx,
+  setId: Id<"selectorOptions">,
+): Promise<number> {
+  const chain = await ctx.runQuery(api.selectorOptions.getAncestorChain, { id: setId });
+  const parentFilters: { year?: string; setName?: string } = {};
+  for (const row of chain) {
+    if (row.level === "year" || row.level === "setName") parentFilters[row.level] = row.value;
+  }
+  const kindOptions = await checklistVariantTypeOptions(
+    ctx,
+    setId,
+    checklistSetNames(parentFilters),
+    [],
+  );
+  if (kindOptions.length === 0) return 0;
+  const stored = await storeSelectorOptionsUntilDone(ctx, {
+    level: "variantType",
+    options: kindOptions,
+    parentId: setId,
+    coveredSides: [],
+  });
+  return stored.optionsCount;
+}
+
 export const fetchAggregatedOptions = action({
   args: {
     level: levelValidator,

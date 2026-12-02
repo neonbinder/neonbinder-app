@@ -28,7 +28,13 @@ import {
   syncChecklistButton,
 } from "../../support/set-builder";
 import { cardAttentionMark, editCardButton } from "../../support/cards";
-import { CHECKLISTS, savedLine, settleChecklistFetch, usePublishersChecklist } from "../../support/published-checklist";
+import {
+  CHECKLISTS,
+  savedLine,
+  settleChecklistFetch,
+  showEveryMatchedCard,
+  usePublishersChecklist,
+} from "../../support/published-checklist";
 import {
   expectCardSettled,
   expectWalkProgress,
@@ -454,6 +460,8 @@ test(
     await expect(pairing).toBeVisible({ timeout: FETCH });
     await expect(confirmMatches).toBeVisible({ timeout: FETCH });
     await expect(pairing.getByText(new RegExp(`Match Cards — ${MERGED}`))).toBeVisible();
+    // NEO-717: "Only cards that need you" tucks away the rows that need nothing; these are read, so untick it.
+    await showEveryMatchedCard(pairing);
     await expect(pairing.getByText(/Unlink/).first()).toBeVisible();
     await expect(pairing.getByText(/BSC only/)).toBeHidden();
     await expect(pairing.getByText(/SportLots only/)).toBeHidden();

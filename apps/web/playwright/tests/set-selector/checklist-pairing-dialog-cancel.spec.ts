@@ -27,6 +27,7 @@ import {
   cancelCardFetchButton,
   checklistFetchProgress,
   matchCardsDialog,
+  showEveryMatchedCard,
   opensMatchCards,
   publishersChecklistChip,
   usePublishersChecklist,
@@ -132,6 +133,8 @@ test(
       // them, so every card is Matched; re-read these counts on the first live run.
       const all = facts.cards;
       await expect(matched(all)).toBeVisible();
+      // NEO-717: "Only cards that need you" tucks away the rows that need nothing; these are read, so untick it.
+      await showEveryMatchedCard(dialog);
       await expect(dialog.getByRole("button", { name: /^Unlink / }).first()).toBeVisible();
       await expectAccessible(page, { within: dialog, label: "Match Cards dialog, all cards matched" });
       // Unlink two pairs so there is something to mis-pair.

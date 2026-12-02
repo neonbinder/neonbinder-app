@@ -94,6 +94,7 @@ import {
   removeSetChecklistUnderAllBrands,
   savedLine,
   usePublishersChecklist,
+  openMatchedCards,
 } from "../../support/published-checklist";
 import {
   columnHeading,
@@ -316,9 +317,10 @@ test(
     await expect(
       page.getByText(new RegExp(`Teams from your checklist: ${WITHOUT_LOWELL.matched} of ${WITHOUT_LOWELL.cards} cards`)).first(),
     ).toBeVisible();
-    // The 13 name pairs sit in the collapsed Matched list, each with its "Checklist #n" chip. Every
+    // The 13 name pairs sit in the Matched list, each with its "Checklist #n" chip. Every
     // pair names its player as BSC does, so the toggle counts no name conflict (NEO-591).
-    await matchCards.getByRole("button", { name: "Expand matched cards", exact: true }).click();
+    // NEO-717: a pair whose numbers differ needs the operator, so Matched opens expanded: open it only if shut.
+    await openMatchedCards(matchCards);
     await expect(matchCards.getByText(`Matched (${WITHOUT_LOWELL.paired})`)).toBeVisible();
     // NEO-591: Frank Thomas paired by name while the numbers differ (#1 against #SIG-FT): matched at
     // the lowered confidence, shown ONCE (the chip keeps it for a screen reader only), with the

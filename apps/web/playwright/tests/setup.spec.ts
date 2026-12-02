@@ -57,8 +57,10 @@ import {
   opensMatchCards,
   savedLine,
   settleChecklistFetch,
+  showEveryMatchedCard,
   usePublishersChecklist,
   type ChecklistFacts,
+  openMatchedCards,
 } from "../support/published-checklist";
 import type { FlowEnv } from "../support/env";
 import {
@@ -96,9 +98,10 @@ async function expectBareStemOnly(pairing: Locator) {
   const player = "Julio Rodriguez";
   await expect(pairing.getByRole("heading", { name: "BSC only (1)", exact: true })).toBeVisible();
   await expect(pairing.getByRole("radio", { name: `Select BSC card #300 ${player}`, exact: true })).toBeVisible();
-  const expand = pairing.getByRole("button", { name: /^Expand matched cards/ });
-  await expand.click();
-  await expect(pairing.getByRole("button", { name: /^Collapse matched cards/ })).toBeVisible();
+  // NEO-717: Matched opens expanded while a row needs the operator, collapsed otherwise.
+  await openMatchedCards(pairing);
+  // NEO-717: row 300b needs nothing, so "Only cards that need you" tucks it away until it is unticked.
+  await showEveryMatchedCard(pairing);
   // Row 300b is the variation's, by its own number.
   await expect(
     pairing.getByRole("button", {

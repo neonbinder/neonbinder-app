@@ -101,6 +101,10 @@
 //   BSC's per-card answers): 9a/9b one player, 95 one card, Kyle Long and Julius
 //   Thomas on no other row; `usePublishersChecklist` throws if an edited number is
 //   not on exactly one row.
+// NEO-717, the same paused dialog: Match Cards opens with "Only cards that need you" ticked,
+//   which tucks away the stem rows #9a/#9b (Matched, needing nothing) and keeps #95a (its
+//   number choice needs the operator) on screen; with Matched folded, unticking the box opens
+//   it again and the stem rows show.
 // NEO-645 (every card has a name, and a card's real name is always in its title): the
 // team-leader cards are named for their team and carry no linked player, so the paused branch's
 // read-backs check each title says the name once, after the levels and before the number:
@@ -120,6 +124,8 @@ import {
   confirmChecklistMatchCards,
   expectTeamsFromChecklist,
   matchCardsDialog,
+  openMatchedCards,
+  showEveryMatchedCard,
   usePublishersChecklist,
 } from "../../support/published-checklist";
 import {
@@ -230,11 +236,43 @@ test(
         what: "Match Cards after the paused 2014 Topps Football fetch",
       });
       // NEO-591: the mixed cell reads as printed on the row's line and in its Unlink control. Matched opens
-      // collapsed whenever a column holds a card, expanded otherwise (STEP 5 below).
+      // expanded while a row needs the operator, collapsed otherwise (STEP 5 below).
       const pausedExpand = pairing.getByRole("button", { name: /^Expand matched cards/ });
       const pausedCollapse = pairing.getByRole("button", { name: /^Collapse matched cards/ });
-      await expect(pausedExpand.or(pausedCollapse)).toBeVisible();
-      if (await pausedExpand.isVisible()) await pausedExpand.click();
+      await openMatchedCards(pairing);
+      // ── NEO-717: Match Cards opens with "Only cards that need you" ticked ──
+      // A Matched row that needs nothing is tucked away: the stem rows #9a and #9b (one shared row,
+      // no %, no picker; read below). A row that needs the operator stays: #95a carries a number
+      // choice (BSC's 95 against the file's 95a, the picker on its row; read below). The box says
+      // how many it tucked away in its description, not its name. Unticked, every Matched row shows.
+      const onlyNeedsYou = pairing.getByRole("checkbox", { name: "Only cards that need you", exact: true });
+      const tuckedAway = /^[0-9,]+ clean match(es)? tucked away$/;
+      const needsYouRow = pairing.getByRole("button", {
+        name: `Edit name for #${SIBLING.base} ${SIBLING.player}`,
+        exact: true,
+      });
+      const cleanRows = pairing.getByRole("button", { name: new RegExp(`^Edit name for #9[ab] ${escapeRe(STEM.player)}`) });
+      await expect(onlyNeedsYou).toBeChecked();
+      await expect(onlyNeedsYou).toBeInViewport();
+      await expect(needsYouRow).toBeVisible();
+      await expect(cleanRows).toHaveCount(0);
+      await expect(pairing.getByText(tuckedAway)).toBeVisible();
+      await expect(onlyNeedsYou).toHaveAccessibleDescription(tuckedAway);
+      await expectAccessible(page, { within: pairing, label: "Match Cards, only the cards that need you" });
+      // NEO-717 (Jason: the box did nothing visible while Matched was folded): fold Matched, then
+      // untick the box. The toggle opens the folded list and the clean rows show in it (R2: the
+      // fold is proved by the Expand button and the needs-you row leaving, the untick by Collapse
+      // and the rows coming back).
+      await pausedCollapse.click();
+      await expect(pausedExpand).toBeVisible();
+      await expect(needsYouRow).toHaveCount(0);
+      await expect(onlyNeedsYou).toBeChecked();
+      await showEveryMatchedCard(pairing);
+      await expect(onlyNeedsYou).not.toBeChecked();
+      await expect(pausedCollapse).toBeVisible();
+      await expect(cleanRows).toHaveCount(2);
+      await expect(needsYouRow).toBeVisible();
+      await expect(pairing.getByText(tuckedAway)).toHaveCount(0);
       const prospectRow = `#${PROSPECT.number} ${PROSPECT.card} · ${PROSPECT.cell}`;
       const unlinkProspect = pairing.getByRole("button", {
         name: `Unlink card #${PROSPECT.number} ${PROSPECT.card} from checklist row ${prospectRow}`,
@@ -553,8 +591,8 @@ test(
     await expectAccessible(page, { within: dialog, label: "Match Cards dialog, 2014 Topps Football Base" });
 
     // ── STEP 5 (a): #6a, a team-leader card, is matched under the bare team
-    // name with no decision on it. Matched opens collapsed whenever a column
-    // holds a card and expanded otherwise (which, live, is to re-derive: names
+    // name with no decision on it. NEO-717: Matched opens expanded while a row
+    // needs the operator and collapsed otherwise (which, live, is to re-derive: names
     // first may now pair what used to wait in a column): wait for one state,
     // then open it.
     const expandMatched = dialog.getByRole("button", { name: /^Expand matched cards/ });
@@ -562,6 +600,8 @@ test(
     await expect(expandMatched.or(collapseMatched)).toBeVisible();
     if (await expandMatched.isVisible()) await expandMatched.click();
     await expect(collapseMatched).toBeVisible();
+    // NEO-717: "Only cards that need you" tucks away the rows that need nothing; these are read, so untick it.
+    await showEveryMatchedCard(dialog);
     // `Unlink <label>` carries the name the card will be saved with; a full
     // match refuses "New England Patriots TL". `#6a?`: BSC's number is "6a"
     // (the parent of a "6b" photo variation) unless NB normalises it.

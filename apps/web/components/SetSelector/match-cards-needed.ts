@@ -101,23 +101,51 @@ export function matchCardsNeeded(
   cards: readonly MatchCandidate[],
   sources: readonly FetchSource[],
 ): boolean {
-  if (sources.length === 0) return cards.length > 0;
+  return cards.some((c) => cardNeedsOperator(c, sources));
+}
+
+/**
+ * NEO-717 — the per-card form of `matchCardsNeeded`: does THIS card need the
+ * operator? `matchCardsNeeded` is "does any card", so the skip and Match
+ * Cards' "only cards that need you" filter cannot disagree about a row. The
+ * dialog hands it a Matched row's live facts (`NeedsOperatorFacts`), the skip
+ * hands it the streamed candidate.
+ */
+export function cardNeedsOperator(
+  c: NeedsOperatorFacts,
+  sources: readonly FetchSource[],
+): boolean {
+  // No sources at all cannot vouch for anything.
+  if (sources.length === 0) return true;
   if (sources.length === 1) {
-    return cards.some(
-      (c) => c.bucket === "matched" || !!c.nameConflict || !!c.playersConflict,
-    );
+    return c.bucket === "matched" || !!c.nameConflict || !!c.playersConflict;
   }
   const bothMarketplaces =
     sources.includes("bsc") && sources.includes("sportlots");
   const checklistSource = sources.includes("checklist");
-  return cards.some(
-    (c) => !isFullyMatched(c, bothMarketplaces, checklistSource),
-  );
+  return !isFullyMatched(c, bothMarketplaces, checklistSource);
 }
+
+/**
+ * What `cardNeedsOperator` reads of a card: a `MatchCandidate`, with the two
+ * disagreements as "is there one" (the dialog's rows carry them lifted onto
+ * the pair, and read live from its state).
+ */
+export type NeedsOperatorFacts = Pick<
+  MatchCandidate,
+  | "bucket"
+  | "platformData"
+  | "confidence"
+  | "pairedBy"
+  | "sourceNumbers"
+  | "numberMinted"
+  | "checklistLink"
+  | "checklistConflict"
+> & { nameConflict?: unknown; playersConflict?: unknown };
 
 /** Is this one card in Matched, and at 100% there? */
 function isFullyMatched(
-  c: MatchCandidate,
+  c: NeedsOperatorFacts,
   bothMarketplaces: boolean,
   checklistSource: boolean,
 ): boolean {
@@ -156,7 +184,7 @@ function isFullyMatched(
 }
 
 /** A BSC + SportLots pair the dialog shows with no % and no note. */
-function isFullMarketplacePair(c: MatchCandidate): boolean {
+function isFullMarketplacePair(c: NeedsOperatorFacts): boolean {
   if (!c.platformData.bsc || !c.platformData.sportlots) return false;
   if (!isFullConfidence(c.confidence)) return false;
   // Written before NEO-640, or by a path that did not say how: unknown.

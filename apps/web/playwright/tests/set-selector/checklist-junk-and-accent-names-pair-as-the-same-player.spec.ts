@@ -50,6 +50,7 @@ import {
   CHECKLISTS,
   checklistRows,
   matchCardsDialog,
+  showEveryMatchedCard,
   usePastedChecklist,
   type ChecklistRow,
 } from "../../support/published-checklist";
@@ -154,6 +155,8 @@ test(
     if (await expand.isVisible()) await expand.click();
     await expect(collapse).toBeVisible();
     await expect(matchCards.getByText("Matched (10)")).toBeVisible();
+    // NEO-717: "Only cards that need you" tucks away the rows that need nothing; these are read, so untick it.
+    await showEveryMatchedCard(matchCards);
     for (const card of [DEROSA, REYNOLDS]) {
       const label = `#${card.number} ${card.player}`;
       const row = matchCards

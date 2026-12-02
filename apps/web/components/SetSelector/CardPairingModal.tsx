@@ -2,6 +2,7 @@ import React, {
   useCallback,
   useEffect,
   useMemo,
+  useId,
   useReducer,
   useRef,
   useState,
@@ -59,7 +60,13 @@ import {
 } from "./checklist-conflict";
 // NEO-640: one definition of "full confidence" with the predicate that decides
 // whether this dialog opens at all.
-import { isFullConfidence } from "./match-cards-needed";
+import {
+  cardNeedsOperator,
+  isFullConfidence,
+  type FetchSource,
+  type MatchCandidate,
+} from "./match-cards-needed";
+import { Checkbox } from "../primitives/Checkbox";
 // NEO-490 — the publisher's checklist as a third source: the name pairing the
 // server uses (so a suggestion here is the server's own rule), the merge of
 // the server's per-link answers, and the dialog's one-line row text.
@@ -474,7 +481,16 @@ type PlayersConflict = PlayersDisagreement & {
  * Distinct from `MatchedPair` on purpose: an incoming pair has no `chosen`,
  * because nobody has chosen yet. `seedMatched` turns one into the other.
  */
-type IncomingPair = { card: PairingCard; confidence: number };
+type IncomingPair = {
+  card: PairingCard;
+  confidence: number;
+  /**
+   * NEO-717 — which lookup paired the two halves (`ReadyCandidate.pairedBy`);
+   * missing = written before NEO-640. Read only by the "only cards that need
+   * you" filter, through `cardNeedsOperator`. Never reaches `onConfirm`.
+   */
+  pairedBy?: MatchCandidate["pairedBy"];
+};
 
 /**
  * The candidates snapshot this dialog opens on, and keeps receiving.
@@ -512,6 +528,8 @@ type ShelfRow = {
 type MatchedPair = {
   card: PairingCard;
   confidence: number;
+  /** NEO-717 — see `IncomingPair.pairedBy`. Absent on a hand link. */
+  pairedBy?: MatchCandidate["pairedBy"];
   /**
    * NEO-591 — the operator linked a checklist row to this one-marketplace
    * card by hand, and it moved up from where it was (its column, or the
@@ -1235,6 +1253,7 @@ function seedMatched(incoming: IncomingPair[]): MatchedPair[] {
     return {
       card,
       confidence: pair.confidence,
+      ...(pair.pairedBy ? { pairedBy: pair.pairedBy } : {}),
       // BSC by default on BOTH: the server's merge took `bsc.cardName ||
       // sl.cardName` and `bsc.players ?? sl.players`, and a conflict requires
       // both sides to be non-empty, so the card is necessarily carrying BSC's
@@ -1429,6 +1448,37 @@ function isChecklistTarget(state: State, c: PairingCard): boolean {
  */
 function isMarketplacePair(c: PairingCard): boolean {
   return !!c.platformData.bsc && !!c.platformData.sportlots;
+}
+
+/**
+ * NEO-717 — does this Matched row still need the operator? The same per-card
+ * rule that lets Match Cards be skipped (`cardNeedsOperator`), fed the row's
+ * LIVE facts, so it is read from state on every render and a row the operator
+ * changes (an unlink of its checklist row, a name or number question) comes
+ * back on its own. A name difference is read as the dialog shows it
+ * (`nameChoiceOf`: the marketplaces', or the checklist's). A hand link, or a
+ * pair written before NEO-640, carries no `pairedBy` and so is never clean.
+ */
+function matchedRowNeedsYou(
+  state: Pick<State, "checklistLinks" | "checklistRows" | "namePicks">,
+  m: MatchedPair,
+  sources: readonly FetchSource[],
+): boolean {
+  return cardNeedsOperator(
+    {
+      bucket: isMarketplacePair(m.card) ? "matched" : "bscOnly",
+      platformData: m.card.platformData,
+      confidence: m.confidence,
+      pairedBy: m.pairedBy,
+      sourceNumbers: m.card.sourceNumbers,
+      numberMinted: m.card.numberMinted,
+      checklistLink: m.card.checklistLink,
+      checklistConflict: m.card.checklistConflict,
+      nameConflict: nameChoiceOf(state, m),
+      playersConflict: m.playersConflict,
+    },
+    sources,
+  );
 }
 
 /** NEO-490 — the rows linked to a card. */
@@ -3710,16 +3760,49 @@ export default function CardPairingModal({
   // With nothing unmatched there are no columns, and a collapsed dialog shows
   // three empty sections and a "▶ Matched (220)" the operator has to expand to
   // see anything at all.
+  // NEO-717: "Only cards that need you" is on at open and hides the clean rows,
+  // so the long Matched list no longer pushes the columns off screen and
+  // Matched opens expanded: the checkbox filters that list, and a folded list
+  // would leave it visibly doing nothing. The one exception is a list with
+  // nothing to show (every Matched row clean, or no Matched row at all): there
+  // the columns are the work, so the collapse rule above still applies.
   // NEO-496: read from the seeded state, not `initialData` — a card the
   // checklist paired is in Matched, not a leftover. Leftover checklist rows
   // do not collapse it: the matched pairs are the rows' link targets.
   const [matchedCollapsed, setMatchedCollapsed] = useState(
-    () => state.unmatchedBsc.length > 0 || state.unmatchedSl.length > 0,
+    () =>
+      (state.unmatchedBsc.length > 0 || state.unmatchedSl.length > 0) &&
+      state.matched.every((m) => !matchedRowNeedsYou(state, m, sources ?? [])),
   );
   const [confirming, setConfirming] = useState(false);
   // NEO-591: Keeping folds away like Matched. Open by default: what the
   // operator kept is what they came to check.
   const [keepingCollapsed, setKeepingCollapsed] = useState(false);
+  // NEO-717 (Jason, 2026-12-02: "add a toggle ... so that it only shows cards
+  // that need to be updated and turn that toggle on by default"). View only,
+  // never stored (product rule 9): it hides Matched rows, never saves or drops
+  // one, and which rows it hides is derived from live state on every render.
+  const [onlyNeedsYou, setOnlyNeedsYou] = useState(true);
+  // NEO-717 audit: a row must not vanish under the operator's hands. Both are
+  // view-only React state, never stored and never saved (rule 9).
+  //  - `pinnedKey`: the Matched row (`domKey`) focus is inside right now. It
+  //    counts as needing the operator until focus leaves the row or the
+  //    checkbox is toggled.
+  //  - `touchedKeys`: every card (`candidateKey`) the operator changed in this
+  //    dialog session (a name or number pick, a name or roster edit, a link or
+  //    an unlink). Each stays visible for the rest of the session, through
+  //    unticking and re-ticking the checkbox.
+  const [pinnedKey, setPinnedKey] = useState<string | null>(null);
+  const [touchedKeys, setTouchedKeys] = useState<ReadonlySet<string>>(() => new Set());
+  const touch = useCallback((...keys: string[]) => {
+    setTouchedKeys((prev) => {
+      if (keys.every((k) => prev.has(k))) return prev;
+      const next = new Set(prev);
+      for (const k of keys) next.add(k);
+      return next;
+    });
+  }, []);
+  const hiddenCountId = useId();
   // NEO-591: the number pickers the operator opened where the sources agree
   // ("38" and "38a"). An in-view disclosure, so state and not history.
   const [openNumberPickers, setOpenNumberPickers] = useState<ReadonlySet<string>>(
@@ -3850,6 +3933,40 @@ export default function CardPairingModal({
   const playersConflictCount = state.matched.filter(
     (m) => m.playersConflict,
   ).length;
+  // NEO-717: the Matched rows that need nothing, by index in `state.matched`.
+  // A row the operator changed this session counts as needing them
+  // (`touchedKeys`), and so does the one under focus (`pinnedKey`, below).
+  const matchedQuiet = state.matched.map(
+    (m) => !matchedRowNeedsYou(state, m, sources ?? []) && !touchedKeys.has(candidateKey(m.card)),
+  );
+  const matchedClean = matchedQuiet.map((quiet, i) => quiet && pinnedKey !== domKey(state.matched[i].card));
+  const hiddenCleanCount = onlyNeedsYou
+    ? matchedClean.filter(Boolean).length
+    : 0;
+  /** What the checkbox says when the operator flips it (never on count drift). */
+  const needsYouToggleAnnouncement = (on: boolean, streaming: boolean): string => {
+    const total = state.matched.length;
+    const clean = matchedQuiet.filter(Boolean).length;
+    const needing = total - clean;
+    if (!on) {
+      return total === 1
+        ? "Showing the 1 matched card."
+        : `Showing all ${total.toLocaleString("en-US")} matched cards.`;
+    }
+    // While cards still stream in, "none" is only true so far.
+    const lead =
+      needing === 0
+        ? streaming
+          ? "None need you yet. More cards are still coming in."
+          : "No cards need you."
+        : needing === 1
+          ? "Showing the 1 card that needs you."
+          : `Showing the ${needing.toLocaleString("en-US")} cards that need you.`;
+    if (clean === 0) return lead;
+    return `${lead} ${clean.toLocaleString("en-US")} clean ${clean === 1 ? "match" : "matches"} tucked away.`;
+  };
+  const allMatchedHidden =
+    hiddenCleanCount > 0 && hiddenCleanCount === state.matched.length;
   // NEO-201: how each conflict row is named to assistive tech. Derived from
   // the WHOLE matched list rather than per row, because whether a row needs a
   // disambiguator at all is a property of its number's group, not of the row.
@@ -4020,6 +4137,8 @@ export default function CardPairingModal({
     setPlayersError(null);
     setPlayersDraft(null);
     dispatch({ type: "EDIT_PLAYERS", index, players });
+    const edited = state.matched[index];
+    if (edited) touch(candidateKey(edited.card));
   };
 
   const visibleBsc = useMemo(
@@ -4064,7 +4183,7 @@ export default function CardPairingModal({
         nameConflictOf(bscSide, slSide)
       );
       // NEO-251: a roster disagreement is as much a reason to open the section
-      // as a title one. Manual pairing always happens with Matched collapsed,
+      // as a title one. Manual pairing often happens with Matched collapsed,
       // so the auto-expand is what makes the warning a warning — a path that
       // raised only one of the two would silently reintroduce the defect for
       // the other.
@@ -4080,6 +4199,7 @@ export default function CardPairingModal({
         setMatchedCollapsed(false);
       }
       dispatch({ type: "LINK", bscKey, slKey });
+      touch(bscKey, slKey);
       setSelectedBsc(null);
       // a11y (NEO-189 audit) — the <li> holding the control that was just
       // activated is about to unmount: it moved from a column into matched.
@@ -4101,7 +4221,7 @@ export default function CardPairingModal({
         announceChecklist(pairLinkedAnnouncement(label(bscSide), label(slSide)));
       }
     },
-    [state.unmatchedBsc, state.unmatchedSl, refocusSelectedRadio, announceChecklist],
+    [state.unmatchedBsc, state.unmatchedSl, refocusSelectedRadio, announceChecklist, touch],
   );
 
   /**
@@ -4181,6 +4301,9 @@ export default function CardPairingModal({
         ...state.checklistKept.map((i) => `checklist:${i}`),
       ];
       dispatch({ type: "LINK_CHECKLIST", rowIndex, cardKey });
+      // A hand link onto an already-Matched pair: keep the row visible so the
+      // focus move below (`focusUnlinkedCard`) finds its title, not the toggle.
+      touch(cardKey);
       setSelectedRow(null);
       setChecklistError(null);
       if (!made) {
@@ -4212,7 +4335,7 @@ export default function CardPairingModal({
         focusUnlinkedCard(cardKey.replace(/[^A-Za-z0-9_-]+/g, "-"));
       }
     },
-    [state, visibleBsc, visibleSl, focusChecklistRow, focusRowAfterRemoval, focusUnlinkedCard],
+    [state, visibleBsc, visibleSl, focusChecklistRow, focusRowAfterRemoval, focusUnlinkedCard, touch],
   );
 
   // ── Drag-and-drop linking ────────────────────────────────────────────────
@@ -4649,6 +4772,7 @@ export default function CardPairingModal({
         options={pickRadioOptions(choice.choices, "number", scope, numberChoiceLabel)}
         onChoose={(number, viaKeyboard) => {
           dispatch({ type: "CHOOSE_NUMBER", cardKey: key, number });
+          touch(key);
           if (viaKeyboard) refocusSelectedRadio("data-number-conflict", domKey(card));
         }}
       />
@@ -4715,6 +4839,7 @@ export default function CardPairingModal({
         className={CHIP_UNLINK}
         onClick={() => {
           dispatch({ type: "UNLINK_SERVER_CHECKLIST", cardKey });
+          touch(cardKey);
           if (shared) {
             announceChecklist(
               checklistUnlinkedSharedAnnouncement(
@@ -4767,6 +4892,7 @@ export default function CardPairingModal({
           onClick={() => {
             explicitUnlinkRef.current = cardKey;
             dispatch({ type: "UNLINK_CHECKLIST", cardKey });
+            touch(cardKey);
             revealChecklistRow(checklistRowLine(row));
             const back = state.matched.find((m) => candidateKey(m.card) === cardKey)?.linkedFrom;
             if (!back) {
@@ -4935,6 +5061,7 @@ export default function CardPairingModal({
                               }
                             : { type: "RENAME", index: i, cardName: editDraft },
                         );
+                        if (!shelf) touch(candidateKey(m.card));
                       }
                       setEditingKey(null);
                       refocusCardTitle(domKey(m.card));
@@ -4951,6 +5078,19 @@ export default function CardPairingModal({
                       // under the pointer (DESIGN.md: Rows, chips and neutral
                       // buttons).
                       className="flex flex-col gap-1 text-sm text-ink-2 bg-row border border-row-rule rounded px-2 py-1"
+                      // NEO-717: the Matched row under focus is held in view
+                      // (`pinnedKey`) until focus leaves it.
+                      onFocusCapture={shelf ? undefined : () => setPinnedKey(domKey(m.card))}
+                      onBlurCapture={
+                        shelf
+                          ? undefined
+                          : (e) => {
+                              const next = e.relatedTarget as Node | null;
+                              if (next ? e.currentTarget.contains(next) : e.currentTarget.contains(document.activeElement)) return;
+                              const key = domKey(m.card);
+                              setPinnedKey((prev) => (prev === key ? null : prev));
+                            }
+                      }
                     >
                       {/* NEO-490 (S5): both levels wrap, so at 320px the
                           checklist chip drops under the title and the row's
@@ -5162,6 +5302,7 @@ export default function CardPairingModal({
                             className="rounded text-xs text-ink-2 underline underline-offset-2 hover:bg-neon-pink hover:text-on-neon-pink hover:no-underline px-2 py-1.5 focus-outline"
                             onClick={() => {
                               dispatch({ type: "UNLINK", index: i });
+                              touch(candidateKey(m.card));
                               refocus(matchedToggleRef.current);
                             }}
                             aria-label={`Unlink ${label(m.card)}`}
@@ -5230,6 +5371,7 @@ export default function CardPairingModal({
                             options={pickRadioOptions(nameChoice.choices, "name", scope)}
                             onChoose={(value, viaKeyboard) => {
                               dispatch({ type: "CHOOSE_NAME_VALUE", index: i, value });
+                              touch(candidateKey(m.card));
                               if (viaKeyboard) {
                                 refocusSelectedRadio("data-name-conflict", domKey(m.card));
                               }
@@ -5281,6 +5423,7 @@ export default function CardPairingModal({
                           ]}
                           onChoose={(side, viaKeyboard) => {
                             dispatch({ type: "CHOOSE_PLAYERS", index: i, side });
+                            touch(candidateKey(m.card));
                             if (viaKeyboard) {
                               refocusSelectedRadio(
                                 "data-players-conflict",
@@ -5576,7 +5719,7 @@ export default function CardPairingModal({
 
               Opaque and flush with the dialog body (`bg-gray-900`), so at
               rest it reads as the section heading it always was. */}
-          <div className="flex-none px-4 pt-4 bg-raised-deep border-b border-rule-strong/60">
+          <div className="flex flex-none flex-wrap items-start justify-between gap-x-4 px-4 pt-4 bg-raised-deep border-b border-rule-strong/60">
             <button
               type="button"
               ref={matchedToggleRef}
@@ -5626,6 +5769,39 @@ export default function CardPairingModal({
                 </span>
               )}
             </button>
+            {/* NEO-717 — beside the Matched toggle, in the same bar above the
+                scroller (never sticky inside it, NEO-343). A checkbox, the
+                design system's one on/off control: its name is its label and
+                its state is `checked`; the hidden count is a sibling the
+                checkbox is described by, not part of its name. */}
+            {state.matched.length > 0 && (
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 px-2 py-0.5">
+                <Checkbox
+                  label="Only cards that need you"
+                  checked={onlyNeedsYou}
+                  onChange={(e) => {
+                    const on = e.target.checked;
+                    setOnlyNeedsYou(on);
+                    setPinnedKey(null);
+                    // NEO-717: the box filters the Matched list, so a folded
+                    // list would show nothing happening. Open it; the
+                    // Collapse button still folds it afterwards.
+                    setMatchedCollapsed(false);
+                    // Said on the operator's own toggle only, never on a
+                    // count that drifted as cards streamed in.
+                    announceChecklist(needsYouToggleAnnouncement(on, confirmBlocked));
+                  }}
+                  aria-describedby={
+                    hiddenCleanCount > 0 && !allMatchedHidden ? hiddenCountId : undefined
+                  }
+                />
+                {hiddenCleanCount > 0 && !allMatchedHidden && (
+                  <span id={hiddenCountId} className="text-xs text-ink-2">
+                    {hiddenCleanCount.toLocaleString("en-US")} clean {hiddenCleanCount === 1 ? "match" : "matches"} tucked away
+                  </span>
+                )}
+              </div>
+            )}
           </div>
           {/* NEO-490 (S2) — the row in hand. The checklist column comes
               last in the DOM (and, on a phone, below every card), while the
@@ -5664,9 +5840,27 @@ export default function CardPairingModal({
           <div className="flex-1 overflow-y-auto px-4 pt-2 pb-4 flex flex-col gap-4">
             {/* Matched */}
             <section>
-              {!matchedCollapsed && (
+              {!matchedCollapsed && allMatchedHidden && !confirmBlocked && (
+                // NEO-717: every row is clean and tucked away. Say so rather
+                // than leave an empty section that reads as broken, and only
+                // once the stream is done: while cards still arrive, "all
+                // matched cleanly" would be a claim about a list that grows.
+                <p className="px-2 py-1 text-sm text-ink-2">
+                  All {state.matched.length.toLocaleString("en-US")} matched cleanly. Nothing in Matched needs you.
+                </p>
+              )}
+              {!matchedCollapsed && allMatchedHidden && confirmBlocked && (
+                // Still streaming: say nothing about the list as a whole, but
+                // don't leave an empty section. Static text, no live region.
+                <p className="px-2 py-1 text-sm text-ink-2">
+                  Matches are still coming in.
+                </p>
+              )}
+              {!matchedCollapsed && !allMatchedHidden && (
                 <ul className="flex flex-col gap-1">
-                  {state.matched.map((m, i) => renderCardRow(m, i))}
+                  {state.matched.map((m, i) =>
+                    onlyNeedsYou && matchedClean[i] ? null : renderCardRow(m, i),
+                  )}
                 </ul>
               )}
             </section>

@@ -67,12 +67,13 @@ const autoConflict = (n: string, bscName: string, slName: string) => ({
 
 function renderModal(
   overrides: Partial<{
-    autoMatched: Array<{ card: PairingCard; confidence: number }>;
+    autoMatched: Array<{ card: PairingCard; confidence: number; pairedBy?: "name" }>;
     unmatchedBsc: PairingCard[];
     unmatchedSl: PairingCard[];
     setLabel: string;
     isStreaming: boolean;
     streamProgress: { ready: number; total: number };
+    sources: Array<"bsc" | "sportlots" | "checklist">;
   }> = {},
 ) {
   const onConfirm = vi.fn().mockResolvedValue(undefined);
@@ -85,6 +86,7 @@ function renderModal(
       setLabel={overrides.setLabel}
       isStreaming={overrides.isStreaming}
       streamProgress={overrides.streamProgress}
+      sources={overrides.sources}
       initialData={{
         autoMatched: overrides.autoMatched ?? [],
         unmatchedBsc: overrides.unmatchedBsc ?? [],
@@ -303,16 +305,30 @@ describe("CardPairingModal — nothing left to reconcile", () => {
     expect(screen.getByLabelText("Collapse matched cards")).toBeTruthy();
   });
 
-  test("still opens COLLAPSED when there is unmatched work to do", () => {
+  test("still opens COLLAPSED when there is unmatched work and every Matched row is clean", () => {
     // Collapsing exists to point attention at the columns below; that reason
-    // holds whenever the columns have anything in them.
+    // holds whenever the columns have anything in them and Matched has nothing
+    // that needs the operator (NEO-717: otherwise it opens expanded).
+    renderModal({
+      autoMatched: [{ card: pairedCard("1", "Greg Maddux"), confidence: 1, pairedBy: "name" }],
+      unmatchedBsc: [bscCard("99", "BSC Only")],
+      sources: ["bsc", "sportlots"],
+    });
+
+    expect(screen.queryByText(/Greg Maddux/)).toBeNull();
+    expect(screen.getByLabelText("Expand matched cards")).toBeTruthy();
+  });
+
+  test("opens EXPANDED when there is unmatched work but a Matched row needs the operator (NEO-717)", () => {
+    // No pairedBy: a pair nothing confirmed is never clean, so the filter
+    // keeps it, and the list it filters is open.
     renderModal({
       autoMatched: [{ card: pairedCard("1", "Greg Maddux"), confidence: 1 }],
       unmatchedBsc: [bscCard("99", "BSC Only")],
     });
 
-    expect(screen.queryByText(/Greg Maddux/)).toBeNull();
-    expect(screen.getByLabelText("Expand matched cards")).toBeTruthy();
+    expect(screen.getByText(/Greg Maddux/)).toBeTruthy();
+    expect(screen.getByLabelText("Collapse matched cards")).toBeTruthy();
   });
 
   test("hides the empty columns and keep shelf entirely", () => {
@@ -1114,19 +1130,20 @@ describe("CardPairingModal — marketplace name conflicts (NEO-189)", () => {
     });
 
     /**
-     * The Matched section collapses by default whenever a column has anything
-     * in it, and an auto-matched conflict is there from the first paint — so on
-     * a real sync the header badge is the ONLY thing standing between the
-     * operator and a silently mis-named card.
+     * An auto-matched conflict is there from the first paint, so on a real
+     * sync the header badge counts it. NEO-717: a conflict row needs the
+     * operator, so Matched now opens expanded with it showing (it used to open
+     * collapsed whenever a column had anything in it, and the badge stood
+     * alone).
      */
-    test("it is counted on the header, which is all that shows while Matched is collapsed", () => {
+    test("it is counted on the header, and its row is showing, as Matched opens expanded", () => {
       renderModal({
         autoMatched: [yaz()],
         unmatchedSl: [slCard("B1", "Cal Ripken Jr.")],
       });
 
       expect(
-        screen.getByLabelText("Expand matched cards, 1 with a name conflict"),
+        screen.getByLabelText("Collapse matched cards, 1 with a name conflict"),
       ).toBeTruthy();
       expect(screen.getByText(/1 name conflict/)).toBeTruthy();
     });

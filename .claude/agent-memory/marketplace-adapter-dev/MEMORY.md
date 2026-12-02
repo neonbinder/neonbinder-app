@@ -118,3 +118,4 @@
 - [Convex logs jsonl has usageStats](reference_convex_logs_jsonl_carries_usage_stats.md) — measure calls and db bandwidth from the CLI; stream, filter by timestamp window
 - [mlb-link --only-new skips operator adopts](reference_mlb_link_only_new_skips_operator_adopts.md) — adopt answers dropped; decisions need alias + no other mlbamId
 - [convex data limit, export diff](reference_convex_data_limit_and_export_for_state_diff.md) — `--limit` max 8192, created-only; export + snapshot diff counts updated rows
+- [Set Up checklist-ready hook is fetchOptions](reference_set_up_fetch_options_is_the_checklist_ready_hook.md) — runs as admin on open, Fetch arrival, Map Base; a finish-scheduled job has no identity
