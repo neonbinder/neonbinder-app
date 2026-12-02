@@ -60,3 +60,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [alsoSportIds pin bans any mention](reference_alsosportids_pin_bans_any_mention.md) — use additionalSportIds(ctx,id) outside players.ts/schema.ts; a comment mention fails the pin
 - [Gate a network read with a superset query](reference_gate_a_network_read_with_a_superset_query.md) — fetch only for ids an internalQuery lists; gate eligibility ⊇ loader's, share the loader's reader (NEO-701)
 - [New MLB suggestion kind checklist](pattern_new_mlb_sync_suggestion_kind_checklist.md) — union, kind lists, holds, owner module, raise(), UI, seeder, kind-list test (NEO-678)
+- [Generated api.d.ts is tracked](reference_generated_api_dts_is_tracked_new_module_needs_a_line.md) — new convex module needs import + fullApi lines by hand; widen via a derived validator; finish-throw re-throw class
