@@ -18,18 +18,18 @@
  * Rows are keyed on BSC `card.id` + condition, never `productId` (a row that
  * drops to 0 comes back as a blank template with a NEW productId). A row is
  * matched to an NB card ONLY through the card's own `platformData.bsc.ref`
- * (product invariant: never by name or number). The card number is a check,
- * not a key: a ref whose sheet `cardNo` disagrees with NB's number, even once
- * a prefix on the variant's chain is off the front (NEO-458), is a conflict
- * for the operator. Every guard is a problem and leaves that BSC row
- * untouched; the worst outcome is a card that does not list, never the wrong
- * card listed.
+ * (product invariant: never by name or number). The ref is the only key and,
+ * once the set is built, it is trusted (NEO-719): BSC's `cardNo` or name for
+ * that ref is never compared with NB's, so a wrong link within this variant's
+ * sheet lists as linked. The guards that remain are on the link itself: no
+ * ref, a ref shared by two NB cards, a ref not on this sheet, a duplicate or
+ * unreadable row, a condition not read, no price. Each is a problem and
+ * leaves that BSC row untouched.
  *
  * Never two rows with the same (card.id, condition) in one push: BSC answered
  * that with a 500 that was half applied (NEO-370 spike).
  */
 import type { Id } from "../_generated/dataModel";
-import { stripNbCardNumberPrefix } from "../cardNumberPrefix";
 import {
   bscConditionFor,
   type BscEra,
@@ -51,8 +51,6 @@ export type ListingProblemReason =
   | "no_bsc_id"
   /** Two NB cards in the variant carry the same BSC id. */
   | "shared_bsc_id"
-  /** The BSC row for this card's id shows a different card number. */
-  | "card_number_conflict"
   /** The card's BSC id is not on this variant's BSC sheet. */
   | "not_on_bsc_sheet"
   /** BSC's sheet held two rows for one (card, condition). */
@@ -369,12 +367,6 @@ export interface PlanBscSheetInput {
    * photo BSC already shows: NB's photo is the truth.
    */
   refreshPhotoCardIds?: ReadonlySet<string>;
-  /**
-   * Every `cardNumberPrefix` on the variant's chain (`variantSyncInput`), not
-   * only the deepest: a parallel's cards are copied from its insert, so NB's
-   * number can carry the insert's prefix while BSC's carries the parallel's.
-   */
-  cardNumberPrefixes?: readonly string[];
 }
 
 export interface BscSheetPlanCounts {
@@ -403,38 +395,9 @@ export function photoKeyFor(bscCardId: string, condition: string): string {
   return `${bscCardId}|${condition}`;
 }
 
-/**
- * A number as written, and with each prefix in force taken off the front. A
- * prefix never splits a run of digits: prefix "1" leaves "12" as 12, never 2,
- * and "T2" leaves "T21" as T21, never 1.
- */
-function cardNumberSpellings(cardNumber: string, prefixes: readonly string[]): Set<string> {
-  const spellings = new Set([cardNumber.trim().toUpperCase()]);
-  for (const prefix of prefixes) {
-    const stripped = stripNbCardNumberPrefix(cardNumber, prefix);
-    if (/\d$/.test(prefix.trim()) && /^\d/.test(stripped)) continue;
-    spellings.add(stripped.toUpperCase());
-  }
-  return spellings;
-}
-
-/**
- * The number check: trimmed and case-folded, and equal once a prefix on the
- * variant's chain is off the front of either side. Nothing looser: this is
- * what stops a wrong card listing.
- */
-function sameCardNumber(sheetCardNo: string, nbCardNumber: string, prefixes: readonly string[]): boolean {
-  const nb = cardNumberSpellings(nbCardNumber, prefixes);
-  for (const spelling of cardNumberSpellings(sheetCardNo, prefixes)) {
-    if (nb.has(spelling)) return true;
-  }
-  return false;
-}
-
 export function planBscSheet(input: PlanBscSheetInput): BscSheetPlan {
   const problems = new ProblemList();
   const conditionsRead = new Set(input.conditionsRead);
-  const cardNumberPrefixes = input.cardNumberPrefixes ?? [];
 
   // Sheet rows by (card.id, condition); a key seen twice is blocked whole.
   const narrowed = isNarrowedSheet(input.sheetRows) ? input.sheetRows : narrowBscSheet(input.sheetRows);
@@ -442,7 +405,6 @@ export function planBscSheet(input: PlanBscSheetInput): BscSheetPlan {
   const unreadableRows = narrowed.unreadable;
   const rowsByKey = new Map<string, BscSheetRow>();
   const duplicateKeys = new Set<string>();
-  const firstRowByRef = new Map<string, BscSheetRow>();
   const sheetOrder: string[] = [];
   for (const row of narrowed.rows) {
     if (row.productType !== null && row.productType !== "raw") continue; // never ours
@@ -456,7 +418,6 @@ export function planBscSheet(input: PlanBscSheetInput): BscSheetPlan {
     }
     rowsByKey.set(key, row);
     sheetOrder.push(key);
-    if (!firstRowByRef.has(row.bscCardId)) firstRowByRef.set(row.bscCardId, row);
   }
   if (unreadableRows > 0) {
     problems.add({ reason: "unreadable_sheet_row", detail: `${unreadableRows} of ${sheetRows} rows` });
@@ -500,18 +461,6 @@ export function planBscSheet(input: PlanBscSheetInput): BscSheetPlan {
     if (holders.length > 1) {
       blockedRefs.add(ref);
       problems.add({ reason: "shared_bsc_id", cardId: target.cardId, bscCardId: ref });
-      continue;
-    }
-    const anyRow = firstRowByRef.get(ref);
-    if (anyRow && !sameCardNumber(anyRow.cardNo, card.cardNumber, cardNumberPrefixes)) {
-      blockedRefs.add(ref);
-      problems.add({
-        reason: "card_number_conflict",
-        cardId: target.cardId,
-        bscCardId: ref,
-        // NB's own number only: a marketplace value never reaches the operator.
-        detail: `NB #${card.cardNumber}`,
-      });
       continue;
     }
     targetRef.set(target, ref);

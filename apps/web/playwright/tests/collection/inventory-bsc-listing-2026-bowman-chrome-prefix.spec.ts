@@ -25,12 +25,15 @@
 //   4. They stop: the BSC sign-in is removed and saved again WITHOUT listing=on.
 //      The afterEach does the same on a failure, after first zeroing the rows.
 //
-// No negative control for the number guard itself. A card is held for a number
-// that really differs only when NB's number or BSC's ref is changed by hand, and
-// neither is reachable through the product: the card drawer has no number field
-// (the number is a card's identity) and a ref is only ever set by a fetch or a
-// build. The guard's "a number that still differs stays held" is pinned by the
-// unit tests (`lib/bscSheetPlan.test.ts`, `listingDrain.test.ts`).
+// NEO-719: listing no longer compares numbers at all. Once the set is built the
+// card's BSC id is the link (the owner, 2026-12-02: "Once the set is built we
+// should trust the link."), so no card is held for a number BSC spells
+// differently. The prefix still matters, but at the build: it is what lets
+// "Build from Base" link each bare-numbered Chrome card to BSC's `BCV-` card. A
+// card the build left unlinked would be held back for having no BSC match, which
+// the "held back" and "skipped" absences below would catch beside "2 listed".
+// The "numbers this card differently" absence stays as a named guard against
+// that hold coming back.
 //
 // What "2 listed" proves about BSC: see the Future Stars listing spec. The drain
 // reads BSC's seller sheet, plans against it, PUTs the rows that differ and
@@ -580,9 +583,11 @@ test(
     await expect(run.last).toBeVisible();
     await expect(run.gathered()).toBeVisible();
     await expect(resultLine).toBeVisible();
-    // THE FEATURE. The old planner refused both cards for a number BSC spells
-    // with a prefix and NB without ("0 listed, 2 skipped", "2 held back"). Said
-    // by name first, so the red run reads as the hold it is.
+    // THE FEATURE: both prefix-built Chrome cards list. Before NEO-458 the planner
+    // refused both for a number BSC spells with a prefix and NB without ("0 listed,
+    // 2 skipped", "2 held back"); since NEO-719 there is no number check at all, so
+    // this named absence guards against that hold coming back, and the "held back"
+    // and "skipped" absences below catch a card the build left unlinked.
     await expect(
       row.getByText(/numbers this card differently/),
       "a Chrome card was held back as numbered differently: BSC's BCV-26 against NB's 26",
