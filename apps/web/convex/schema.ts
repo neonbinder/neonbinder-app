@@ -1237,7 +1237,8 @@ export const ebayConditionCodeValidator = v.union(v.literal("NM"), v.literal("EX
  *   noLink         the card carries no id for this platform (`platformData`)
  *   sharedLink     the id is shared with another NB card, either direction
  *                  (the exactly-one guard; never list the wrong card)
- *   numberMismatch the platform's card number for that id is not NB's
+ *   numberMismatch historical only (NEO-719): old sync records carry it;
+ *                  nothing produces it now, the card's link is trusted
  *   noPrice        no floor: no `minPriceCents` and no common price
  *   priceTooHigh   the floor is above what the platform accepts
  *   noCondition    a copy with no condition NB can map to the platform's

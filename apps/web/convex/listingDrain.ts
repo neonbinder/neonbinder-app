@@ -1210,8 +1210,6 @@ const variantInputValidator = v.union(
     setId: v.union(v.id("selectorOptions"), v.null()),
     commonPriceCents: v.union(v.number(), v.null()),
     sellerId: v.union(v.string(), v.null()),
-    /** Every `cardNumberPrefix` on the variant's chain (`planBscSheet`). */
-    cardNumberPrefixes: v.array(v.string()),
   }),
 );
 export type VariantInput = typeof variantInputValidator.type;
@@ -1219,8 +1217,7 @@ export type VariantInput = typeof variantInputValidator.type;
 /**
  * The variant's BSC scope (from its slot ids, the checklist gate's own rule:
  * `resolvableSides` with `leafGate`, then `resolveBscFacetFilters`), its era
- * (from NB's year row), its set, the owner's common price and BSC seller id,
- * and the card-number prefixes its chain carries.
+ * (from NB's year row), its set, and the owner's common price and BSC seller id.
  */
 export const variantSyncInput = internalQuery({
   args: { ownerId: v.string(), variantId: v.id("selectorOptions") },
@@ -1229,7 +1226,6 @@ export const variantSyncInput = internalQuery({
     const leaf = await ctx.db.get(args.variantId);
     if (!leaf) return { kind: "gone" };
     const chain: Array<ResolvableRow & { id: Id<"selectorOptions"> }> = [];
-    const cardNumberPrefixes: string[] = [];
     let cursor: Doc<"selectorOptions"> | null = leaf;
     for (let depth = 0; cursor && depth < 16; depth += 1) {
       chain.unshift({
@@ -1239,7 +1235,6 @@ export const variantSyncInput = internalQuery({
         platformData: cursor.platformData ?? {},
         platformFacets: cursor.platformFacets,
       });
-      if (cursor.metadata?.cardNumberPrefix) cardNumberPrefixes.push(cursor.metadata.cardNumberPrefix);
       cursor = cursor.parentId ? await ctx.db.get(cursor.parentId) : null;
     }
     const resolution = resolvableSides(chain, { bscScope: "checklist", leafGate: true });
@@ -1273,7 +1268,6 @@ export const variantSyncInput = internalQuery({
       setId,
       commonPriceCents,
       sellerId: storedBscSellerId(profile?.marketplaceAccountIds?.bscSellerId ?? null),
-      cardNumberPrefixes,
     };
   },
 });
@@ -1434,9 +1428,6 @@ export function toStoredProblem(p: ListingProblem, cardIds: ReadonlySet<string>)
       return withDetail("noLink");
     case "shared_bsc_id":
       return withDetail("sharedLink");
-    case "card_number_conflict":
-      // NB-only detail (the planner writes NB's number, never BSC's).
-      return withDetail("numberMismatch", p.detail);
     case "not_on_bsc_sheet":
       return withDetail("notOnSheet");
     case "condition_not_read":
@@ -1953,7 +1944,6 @@ async function syncVariant(
     conditionsRead: conditions,
     targets: fold.targets,
     cards,
-    cardNumberPrefixes: input.cardNumberPrefixes,
     refreshPhotoCardIds: rows.refreshCardIds,
   };
   const plan1 = planBscSheet(planInput);

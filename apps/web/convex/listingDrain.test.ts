@@ -801,40 +801,13 @@ describe("drainOwner: per-variant failures", () => {
     expect(st?.drainScheduledAt).toBeUndefined();
     expect(await pendingDrains(s)).toEqual([]);
   });
-
-  test("a guarded card is left alone on BSC and reported (card number disagrees)", async () => {
-    const s = await setup();
-    const v = await seedVariant(s.t, { cards: [{ number: "1", ref: "bsc-1" }] });
-    const bsc = new FakeBsc([{ bscCardId: "bsc-1", cardNo: "1A" }], MODERN);
-    bsc.set("bsc-1", "near_mint", { availableQuantity: 3 });
-    vi.stubGlobal("fetch", bsc.fetch);
-    await add(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint", minPriceCents: 50 });
-    await listOnBsc(s);
-    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
-    await drain(s);
-    expect(bsc.puts).toHaveLength(0);
-    expect(bsc.qty("bsc-1", "near_mint")).toBe(3);
-    const rec = await record(s, v.variantId);
-    expect(rec?.problems).toEqual([
-      { cardId: v.cardIds[0], platformCardId: "bsc-1", reason: "numberMismatch", detail: "NB #1" },
-    ]);
-    expect(rec?.counts?.skipped).toBe(1);
-  });
 });
 
-// NEO-458: the chain's prefix has to reach the planner, or a set with a card
-// prefix holds every card back. These go through the real read of the chain.
-describe("drainOwner: a card-number prefix on the variant's chain", () => {
-  const listOneCard = async (
-    s: S,
-    seed: { setPrefix?: string; variantPrefix?: string; number: string },
-    sheetCardNo: string,
-  ) => {
-    const v = await seedVariant(s.t, {
-      ...(seed.setPrefix ? { setPrefix: seed.setPrefix } : {}),
-      ...(seed.variantPrefix ? { variantPrefix: seed.variantPrefix } : {}),
-      cards: [{ number: seed.number, ref: "bsc-1" }],
-    });
+// NEO-719: once a set is built the card's BSC link is trusted; BSC's card
+// number for the linked id is never compared with NB's.
+describe("drainOwner: a linked card whose BSC number differs from NB's", () => {
+  const listOneCard = async (s: S, number: string, sheetCardNo: string) => {
+    const v = await seedVariant(s.t, { cards: [{ number, ref: "bsc-1" }] });
     const bsc = new FakeBsc([{ bscCardId: "bsc-1", cardNo: sheetCardNo }], MODERN);
     vi.stubGlobal("fetch", bsc.fetch);
     await add(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint", quantity: 2, minPriceCents: 50 });
@@ -843,9 +816,13 @@ describe("drainOwner: a card-number prefix on the variant's chain", () => {
     return { v, bsc };
   };
 
-  test("a prefix on the set lists a bare NB number against BSC's prefixed one", async () => {
+  test.each([
+    ["a totally different number", "99", "BC-98"],
+    ["a variation suffix", "1", "1A"],
+    ["a leading zero", "1", "001"],
+  ])("lists with no problem: %s", async (_label, number, sheetCardNo) => {
     const s = await setup();
-    const { v, bsc } = await listOneCard(s, { setPrefix: "BC-", number: "98" }, "BC-98");
+    const { v, bsc } = await listOneCard(s, number, sheetCardNo);
     await drain(s);
     expect(bsc.qty("bsc-1", "near_mint")).toBe(2);
     const rec = await record(s, v.variantId);
@@ -853,112 +830,9 @@ describe("drainOwner: a card-number prefix on the variant's chain", () => {
     expect(rec).toMatchObject({ status: "idle", counts: { listed: 1, skipped: 0 } });
   });
 
-  test("a prefix on the variant itself reaches the planner too", async () => {
+  test("the second plan, the one that carries seller photos, lists it too", async () => {
     const s = await setup();
-    const { v, bsc } = await listOneCard(s, { variantPrefix: "BC-", number: "98" }, "BC-98");
-    await drain(s);
-    expect(bsc.qty("bsc-1", "near_mint")).toBe(2);
-    expect((await record(s, v.variantId))?.problems ?? []).toEqual([]);
-  });
-
-  test("a prefix high on the chain and another below both count", async () => {
-    const s = await setup();
-    const { v, bsc } = await listOneCard(s, { setPrefix: "DK-", variantPrefix: "DKS-", number: "DK-98" }, "DKS-98");
-    await drain(s);
-    expect(bsc.qty("bsc-1", "near_mint")).toBe(2);
-    expect((await record(s, v.variantId))?.problems ?? []).toEqual([]);
-  });
-
-  test("the same numbers with no prefix on the chain are held", async () => {
-    const s = await setup();
-    const { v, bsc } = await listOneCard(s, { number: "98" }, "BC-98");
-    await drain(s);
-    expect(bsc.puts).toHaveLength(0);
-    expect((await record(s, v.variantId))?.problems).toEqual([
-      { cardId: v.cardIds[0], platformCardId: "bsc-1", reason: "numberMismatch", detail: "NB #98" },
-    ]);
-  });
-
-  test("a number that still differs is held, and the stored detail is NB's own", async () => {
-    const s = await setup();
-    const { v, bsc } = await listOneCard(s, { setPrefix: "BC-", number: "99" }, "BC-98");
-    await drain(s);
-    expect(bsc.puts).toHaveLength(0);
-    expect((await record(s, v.variantId))?.problems).toEqual([
-      { cardId: v.cardIds[0], platformCardId: "bsc-1", reason: "numberMismatch", detail: "NB #99" },
-    ]);
-  });
-
-  test("the guard is per card: under one prefix the matching card lists and the one that differs is held", async () => {
-    const s = await setup();
-    const v = await seedVariant(s.t, {
-      setPrefix: "BC-",
-      cards: [
-        { number: "98", ref: "bsc-1" },
-        { number: "99", ref: "bsc-2" },
-      ],
-    });
-    const bsc = new FakeBsc(
-      [
-        { bscCardId: "bsc-1", cardNo: "BC-98" },
-        { bscCardId: "bsc-2", cardNo: "BC-100" },
-      ],
-      MODERN,
-    );
-    vi.stubGlobal("fetch", bsc.fetch);
-    for (const cardId of v.cardIds) {
-      await add(s, cardId, { homeId: s.box, condition: "Near Mint", quantity: 2, minPriceCents: 50 });
-    }
-    await listOnBsc(s);
-    await queue(s, v.cardIds.map((cardId) => ({ cardId, variantId: v.variantId })));
-    await drain(s);
-    expect(bsc.qty("bsc-1", "near_mint")).toBe(2);
-    expect(bsc.qty("bsc-2", "near_mint")).not.toBe(2);
-    expect((await record(s, v.variantId))?.problems).toEqual([
-      { cardId: v.cardIds[1], platformCardId: "bsc-2", reason: "numberMismatch", detail: "NB #99" },
-    ]);
-  });
-
-  test("a card held on the first plan is held on the photo re-plan too, and no photo is sent for it", async () => {
-    const s = await setup();
-    const { v, bsc } = await listOneCard(s, { setPrefix: "BC-", number: "99" }, "BC-98");
-    await s.t.run(async (ctx) => {
-      const row = (await ctx.db.query("collectionCopies").collect()).find((c) => c.cardId === v.cardIds[0]);
-      if (!row) throw new Error("no copy");
-      await ctx.db.patch(row._id, { hasPhotos: true });
-      await ctx.db.insert("collectionCopyPhotos", {
-        ownerId: OWNER,
-        copyId: row._id,
-        side: "front",
-        token: "tokfront",
-        contentType: "image/jpeg",
-        imageBytes: 1000,
-        thumbBytes: 100,
-        status: "live",
-        since: NOW,
-      });
-    });
-    let uploads = 0;
-    vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
-      if (String(url).includes("/attachment")) {
-        uploads++;
-        return Response.json({ objectKey: "seller/photo-1.jpg" });
-      }
-      return bsc.fetch(url, init);
-    }) as typeof fetch);
-
-    await drainOwnerImpl(stubCtx(s.t), { ownerId: OWNER, platform: "bsc" }, { fetchPhoto: async () => new ArrayBuffer(8) });
-
-    expect(bsc.puts).toHaveLength(0);
-    expect(uploads).toBe(0);
-    expect((await record(s, v.variantId))?.problems).toEqual([
-      { cardId: v.cardIds[0], platformCardId: "bsc-1", reason: "numberMismatch", detail: "NB #99" },
-    ]);
-  });
-
-  test("the second plan, the one that carries seller photos, reads the prefix too", async () => {
-    const s = await setup();
-    const { v, bsc } = await listOneCard(s, { setPrefix: "BC-", number: "98" }, "BC-98");
+    const { v, bsc } = await listOneCard(s, "99", "BC-98");
     await s.t.run(async (ctx) => {
       const row = (await ctx.db.query("collectionCopies").collect()).find((c) => c.cardId === v.cardIds[0]);
       if (!row) throw new Error("no copy");
@@ -986,17 +860,6 @@ describe("drainOwner: a card-number prefix on the variant's chain", () => {
       { card: { id: "bsc-1" }, availableQuantity: 2, sellerImgFront: "seller/photo-1.jpg" },
     ]);
     expect((await record(s, v.variantId))?.problems ?? []).toEqual([]);
-  });
-
-  test("variantSyncInput hands over every prefix on the chain, or none", async () => {
-    const s = await setup();
-    const prefixed = await seedVariant(s.t, { setPrefix: "DK-", variantPrefix: "DKS-", cards: [] });
-    const bare = await seedVariant(s.t, { name: "Bare", cards: [] });
-    const read = (variantId: Id<"selectorOptions">) =>
-      s.t.query(internal.listingDrain.variantSyncInput, { ownerId: OWNER, variantId });
-    const withPrefixes = await read(prefixed.variantId);
-    expect(withPrefixes.kind === "ok" && [...withPrefixes.cardNumberPrefixes].sort()).toEqual(["DK-", "DKS-"]);
-    expect(await read(bare.variantId)).toMatchObject({ kind: "ok", cardNumberPrefixes: [] });
   });
 });
 
