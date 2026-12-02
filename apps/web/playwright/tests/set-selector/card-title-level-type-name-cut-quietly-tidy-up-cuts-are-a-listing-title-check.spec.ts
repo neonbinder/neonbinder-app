@@ -175,7 +175,9 @@ test(
     const printRun = drawer.getByRole("spinbutton", { name: "Print run", exact: true });
     await printRun.fill(String(PRINT_RUN));
     await printRun.press("Enter");
-    await expect(page.getByText(/^Saved Print run$/).first()).toBeVisible();
+    // Exact, so "Saved Print run (not numbered)" never answers it; the drawer appends
+    // ". Description rebuilt" once the row brings the rebuilt description.
+    await expect(page.getByText(/^Saved Print run(\. Description rebuilt)?$/).first()).toBeVisible();
     await expect(cardTitle).toHaveValue(bornTitle);
 
     // The drawer's Regenerate, with the print run in hand: /25 is never cut, so

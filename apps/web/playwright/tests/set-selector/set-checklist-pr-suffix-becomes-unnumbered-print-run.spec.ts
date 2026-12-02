@@ -45,6 +45,8 @@ const EDITED = 7500;
 const titleToken = (run: number) => new RegExp(`(^| )PR ${run}( |$)`);
 /** The description's own line for the run. */
 const descriptionLine = (run: number) => `Print run: ${run} (PR ${run}), not serial numbered.`;
+/** The drawer's notice for a field: the field's own words, then ". Description rebuilt" when the row rebuilt it. */
+const drawerNotice = (text: string) => new RegExp(`^${escapeRe(text)}(\\. Description rebuilt)?$`);
 /** Either source form of the suffix ("PR25812", "PR: 25,812"), anywhere; never the title's own "PR 25812". */
 const SUFFIX_FORMS = /PR(25812|:\s*25,?812)/;
 
@@ -113,7 +115,9 @@ test(
     const regenerate = drawer.getByRole("button", { name: "Regenerate card title", exact: true });
     await field.fill(String(EDITED));
     await field.press("Enter");
-    await expect(page.getByText("Saved Print run (not numbered)", { exact: true }).first()).toBeVisible();
+    // The drawer appends ". Description rebuilt" to the field's notice once the row brings the
+    // rebuilt description (the house pattern, card-trait-chips-drive-title-and-reveal-fields).
+    await expect(drawer.getByRole("status").getByText(drawerNotice("Saved Print run (not numbered)"))).toBeVisible();
     await expect(field).toHaveValue(String(EDITED));
     await expect(cardDescription(drawer)).toHaveValue(new RegExp(escapeRe(descriptionLine(EDITED))));
     await expect(cardDescription(drawer)).not.toHaveValue(new RegExp(escapeRe(descriptionLine(RUN))));
@@ -126,7 +130,7 @@ test(
     // ══ CLEAR: the field emptied; the line and the token go ══
     await field.clear();
     await field.press("Enter");
-    await expect(page.getByText("Cleared Print run (not numbered)", { exact: true }).first()).toBeVisible();
+    await expect(drawer.getByRole("status").getByText(drawerNotice("Cleared Print run (not numbered)"))).toBeVisible();
     await expect(field).toHaveValue("");
     // Positive first (R2): the description is still the card's, naming its player.
     await expect(cardDescription(drawer)).toHaveValue(new RegExp(first.player));
