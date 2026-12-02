@@ -735,9 +735,12 @@ export default function PublishedChecklistDialog({
                               {row.unnumberedPrintRun !== undefined && (
                                 // NEO-714: the run came off the name, so it is
                                 // shown beside it, as the listing title says it.
-                                <span className="whitespace-nowrap text-xs text-ink-3">
-                                  {" · "}
-                                  {unnumberedPrintRunText(row.unnumberedPrintRun)}
+                                <span className="text-xs text-ink-3">
+                                  <span aria-hidden="true">{" · "}</span>
+                                  <span aria-hidden="true" className="whitespace-nowrap">
+                                    {unnumberedPrintRunText(row.unnumberedPrintRun)}
+                                  </span>
+                                  <span className="sr-only">, print run {row.unnumberedPrintRun}</span>
                                 </span>
                               )}
                             </td>

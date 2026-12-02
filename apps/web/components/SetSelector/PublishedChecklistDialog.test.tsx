@@ -574,10 +574,26 @@ describe("PublishedChecklistDialog — No Team (NEO-489)", () => {
     await waitFor(() => expect(screen.getByText("2 rows")).toBeTruthy());
     const rows = within(screen.getByRole("table")).getAllByRole("row");
     const tagged = within(rows[1]).getAllByRole("cell")[1];
-    expect(tagged.textContent).toBe("Gunnar Henderson · PR 25812");
-    expect(tagged.querySelector(".text-ink-3")?.textContent).toBe(" · PR 25812");
+    // Visible tag: separator and token are aria-hidden (separator outside the
+    // nowrap token so a wrap breaks before the dot); the screen-reader text
+    // reads the run out in words.
+    const tag = tagged.querySelector(".text-ink-3") as HTMLElement;
+    const hidden = Array.from(tag.querySelectorAll('[aria-hidden="true"]'));
+    expect(hidden.map((el) => el.textContent)).toEqual([" · ", "PR 25812"]);
+    expect(hidden[0].className).not.toContain("whitespace-nowrap");
+    expect(hidden[1].className).toContain("whitespace-nowrap");
+    expect(tag.querySelector(".sr-only")?.textContent).toBe(", print run 25812");
+    // Accessible text: the aria-hidden spans drop out, "print run 25812" reads.
+    const accessible = Array.from(tagged.childNodes)
+      .map((n) => (n instanceof HTMLElement ? Array.from(n.childNodes) : [n]))
+      .flat()
+      .filter((n) => !(n instanceof HTMLElement && n.getAttribute("aria-hidden") === "true"))
+      .map((n) => n.textContent)
+      .join("");
+    expect(accessible).toBe("Gunnar Henderson, print run 25812");
     // A row with no stripped run carries no tag.
     expect(within(rows[2]).getAllByRole("cell")[1].textContent).toBe("Adley Rutschman");
+    expect(within(rows[2]).getAllByRole("cell")[1].querySelector(".text-ink-3")).toBeNull();
   });
 
   it("hands a No Team row on with noTeam and no teams", async () => {
