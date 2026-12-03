@@ -1,0 +1,320 @@
+import { useMutation, useQuery } from "convex/react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import NeonButton from "@/components/modules/NeonButton";
+import { Textarea } from "@/components/primitives/Textarea";
+import { api } from "@/convex/_generated/api";
+import { writeErrorMessage } from "@/app/collection/final/data/store";
+import { PLATFORM_NAME } from "@/lib/marketplace/listing-copy";
+import { REQUEST_COPY } from "@/lib/requests/copy";
+import type { RequestEvent, RequestResolution, RequestSide } from "@/lib/requests/types";
+import { eventLine, messageTime, senderWord, THREAD_COPY, type ThreadSide } from "./threadCopy";
+
+interface ThreadMessage {
+  _id: string;
+  from: RequestSide;
+  body?: string;
+  event?: RequestEvent;
+  resolution?: RequestResolution;
+  at: number;
+}
+
+/**
+ * NEO-720 — one request's conversation, the same for every kind and for both
+ * sides: a header, the kind's own panel (passed in), the timeline, and a reply
+ * box. The collector side can also close; the crew's close actions belong to
+ * the crew's kind panels, so on the crew side the thread offers Reply alone.
+ *
+ * Opening a thread marks it read, once per id. A reply on a closed request
+ * reopens it (the engine does that); the box says so. The thread fills its
+ * container: the page around it owns the panes and the scrolling.
+ *
+ * `onClosed` is called after the collector closes the request.
+ */
+export function RequestThread({
+  side,
+  id,
+  panel,
+  onClosed,
+}: {
+  side: ThreadSide;
+  id: string;
+  panel?: ReactNode;
+  onClosed?: () => void;
+}) {
+  // Keyed, so a draft, a confirm or a status line never follows the reader to the next thread.
+  return <Thread key={`${side}:${id}`} side={side} id={id} panel={panel} onClosed={onClosed} />;
+}
+
+function Thread({
+  side,
+  id,
+  panel,
+  onClosed,
+}: {
+  side: ThreadSide;
+  id: string;
+  panel?: ReactNode;
+  onClosed?: () => void;
+}) {
+  const collectorData = useQuery(api.requests.thread, side === "collector" ? { id } : "skip");
+  const crewData = useQuery(api.requests.crewThread, side === "crew" ? { id } : "skip");
+  const data = side === "collector" ? collectorData : crewData;
+
+  const collectorMarkRead = useMutation(api.requests.markRead);
+  const crewMarkRead = useMutation(api.requests.crewMarkRead);
+  const loaded = !!data;
+  const marked = useRef(false);
+  useEffect(() => {
+    if (!loaded || marked.current) return;
+    marked.current = true;
+    // Reading is best effort: a refusal here never gets in the way of the thread.
+    void (side === "collector" ? collectorMarkRead({ id }) : crewMarkRead({ id })).catch(() => {});
+  }, [loaded, side, id, collectorMarkRead, crewMarkRead]);
+
+  // A thread that was there and is not (withdrawn from its panel) leaves the keyboard on its message.
+  const goneLine = useRef<HTMLParagraphElement>(null);
+  const wasLoaded = useRef(false);
+  useEffect(() => {
+    if (data) wasLoaded.current = true;
+    else if (data === null && wasLoaded.current) goneLine.current?.focus();
+  }, [data]);
+
+  if (data === undefined) return <p role="status" aria-busy="true" className="text-sm text-ink-3">Loading…</p>;
+  if (data === null) {
+    return (
+      <p ref={goneLine} tabIndex={-1} role="status" className="rounded-md text-sm text-ink-2 focus-outline">
+        {THREAD_COPY.gone}
+      </p>
+    );
+  }
+
+  const { request, messages, truncated } = data;
+  const platform = request.kind === "sync" ? PLATFORM_NAME[request.subject.platform] : undefined;
+  return (
+    <Open
+      side={side}
+      id={id}
+      label={request.label}
+      platform={platform}
+      closed={request.state === "closed"}
+      messages={messages}
+      truncated={truncated}
+      panel={panel}
+      onClosed={onClosed}
+    />
+  );
+}
+
+function Open({
+  side,
+  id,
+  label,
+  platform,
+  closed,
+  messages,
+  truncated,
+  panel,
+  onClosed,
+}: {
+  side: ThreadSide;
+  id: string;
+  label: string;
+  platform: string | undefined;
+  closed: boolean;
+  messages: ThreadMessage[];
+  truncated: boolean;
+  panel?: ReactNode;
+  onClosed?: () => void;
+}) {
+  const collectorReply = useMutation(api.requests.reply);
+  const crewReply = useMutation(api.requests.crewReply);
+  const closeRequest = useMutation(api.requests.close);
+
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const field = useRef<HTMLTextAreaElement>(null);
+
+  const [confirming, setConfirming] = useState(false);
+  const keepButton = useRef<HTMLButtonElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
+  const questionId = useId();
+  // The keyboard follows the question: onto "Keep it open", and back to the ask when kept.
+  const opened = useRef(false);
+  useEffect(() => {
+    if (confirming) keepButton.current?.focus();
+    else if (opened.current) closeButton.current?.focus();
+    opened.current = confirming;
+  }, [confirming]);
+
+  const send = async () => {
+    if (busy) return;
+    const body = draft.trim();
+    if (!body) {
+      setNote("");
+      setProblem(REQUEST_COPY.bodyEmpty);
+      return;
+    }
+    setBusy(true);
+    setProblem(null);
+    setNote("");
+    try {
+      if (side === "collector") {
+        const { reopened } = await collectorReply({ id, body });
+        setNote(reopened ? THREAD_COPY.sentReopened : THREAD_COPY.sent);
+      } else {
+        await crewReply({ id, body });
+        setNote(THREAD_COPY.sent);
+      }
+      setDraft("");
+      field.current?.focus();
+    } catch (err) {
+      setProblem(writeErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const close = async () => {
+    if (busy) return;
+    setBusy(true);
+    setProblem(null);
+    setNote("");
+    try {
+      await closeRequest({ id });
+      setConfirming(false);
+      setNote(THREAD_COPY.closed);
+      // The Close button is gone now; the reply box is where the keyboard goes on.
+      field.current?.focus();
+      onClosed?.();
+    } catch (err) {
+      setProblem(writeErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section aria-label="Request" className="flex min-w-0 flex-col gap-4">
+      <header className="flex flex-wrap items-start gap-2">
+        <div className="min-w-0 flex-1">
+          <h2 className="text-base font-semibold text-ink [overflow-wrap:anywhere]">{label}</h2>
+          {platform && (
+            <span className="mt-1 inline-block rounded-full border border-rule-strong px-2 py-0.5 text-xs text-ink-2">
+              {platform}
+            </span>
+          )}
+        </div>
+        {side === "collector" && !closed && !confirming && (
+          <NeonButton
+            ref={closeButton}
+            type="button"
+            variant="secondary"
+            outline
+            onClick={() => setConfirming(true)}
+          >
+            {THREAD_COPY.closeRequest}
+          </NeonButton>
+        )}
+      </header>
+
+      {confirming && (
+        <div
+          role="group"
+          aria-label={THREAD_COPY.closeGroup}
+          aria-describedby={questionId}
+          className="space-y-2 rounded-md border border-rule-strong p-2"
+          onKeyDown={(e) => {
+            if (e.key !== "Escape") return;
+            // Escape answers the question, never the pane around it.
+            e.preventDefault();
+            if (!busy) setConfirming(false);
+          }}
+        >
+          <p id={questionId} className="text-sm text-ink">
+            {THREAD_COPY.closeQuestion}
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <NeonButton
+              ref={keepButton}
+              type="button"
+              variant="secondary"
+              outline
+              aria-disabled={busy || undefined}
+              onClick={() => !busy && setConfirming(false)}
+            >
+              {THREAD_COPY.keepOpen}
+            </NeonButton>
+            <NeonButton type="button" variant="primary" aria-disabled={busy || undefined} onClick={() => void close()}>
+              {busy ? THREAD_COPY.closing : THREAD_COPY.closeIt}
+            </NeonButton>
+          </div>
+        </div>
+      )}
+
+      {panel}
+
+      <div className="space-y-2">
+        {truncated && <p className="text-xs text-ink-3">{THREAD_COPY.truncated}</p>}
+        <ol aria-label="Messages" className="space-y-2">
+          {messages.map((m) => (
+            <Message key={m._id} reader={side} message={m} />
+          ))}
+        </ol>
+      </div>
+
+      <form
+        className="space-y-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void send();
+        }}
+      >
+        <Textarea
+          ref={field}
+          label={THREAD_COPY.replyLabel[side]}
+          placeholder={closed ? THREAD_COPY.closedPlaceholder : undefined}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+        />
+        <div className="flex flex-col items-end gap-1">
+          <NeonButton type="submit" variant="primary" aria-disabled={busy || undefined}>
+            {busy ? THREAD_COPY.sending : THREAD_COPY.send}
+          </NeonButton>
+          {closed && <p className="text-xs text-ink-3">{THREAD_COPY.reopensFor[side]}</p>}
+        </div>
+        {/* Both mounted from the start so each is announced; empty, each hides itself. */}
+        <p role="status" className="text-sm text-neon-green-text empty:hidden">
+          {note}
+        </p>
+        <p role="alert" className="text-sm text-neon-pink-text empty:hidden">
+          {problem}
+        </p>
+      </form>
+    </section>
+  );
+}
+
+function Message({ reader, message: m }: { reader: ThreadSide; message: ThreadMessage }) {
+  const sender = senderWord(reader, m.from);
+  return (
+    <>
+      {m.event && (
+        <li className="px-1 text-xs text-ink-3">
+          {eventLine(reader, { from: m.from, event: m.event, resolution: m.resolution })}{" "}
+          <time dateTime={new Date(m.at).toISOString()}>{messageTime(m.at)}</time>
+        </li>
+      )}
+      {m.body && (
+        <li className="space-y-1 rounded-md border border-rule-strong px-3 py-2">
+          <p className="text-xs text-ink-3">
+            <span className="text-sm font-semibold text-ink">{sender}</span>{" "}
+            <time dateTime={new Date(m.at).toISOString()}>{messageTime(m.at)}</time>
+          </p>
+          <p className="whitespace-pre-wrap text-sm text-ink-2 [overflow-wrap:anywhere]">{m.body}</p>
+        </li>
+      )}
+    </>
+  );
+}
