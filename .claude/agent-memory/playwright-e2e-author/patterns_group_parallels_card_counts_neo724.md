@@ -8,7 +8,7 @@ metadata:
 Wizard Group Parallels rows show "N cards"/"1 card" (sibling of the name button) from `useRowCardCounts`: a row linked to a checklist section counts its rows; else a fetched marketplace line's rowCount. The Set Builder popup gets no counts.
 
 - **Fixture with counts and no marketplace:** hand-made set, one hand-made insert under `Insert` (no section: no count), Base, paste a checklist with insert sections, then Reconcile inserts "Make its own set from checklist section: X" + "Save N sets". Real BSC fixtures like Topps NPB have no recorded card results, so no BSC counts there.
-- With a hand-made insert row the auto-save from Map Base lands on step=group (inserts checked); footer Back goes to Reconcile inserts (parallels skipped). The status then reads "Base set linked. Skipped to Group Parallels."
+- With the checklist's insert sections pending, the auto-save from Map Base STOPS on step=inserts (a Reconcile step is checked only at 0 pending), status "Base set linked. Moved on to Reconcile inserts."; after "Save N sets" Next lands on step=group. The spec then proves the skip: footer Back twice to Map Base, its Next lands on group with "Skipped Reconcile inserts, already done."
 - **Row locator:** `page.getByRole("region", { name: "Inserts", exact: true }).getByRole("group", { name: <row>, exact: true })` (dnd-kit sets role group + aria-labelledby the name). Count = `row.getByText("2 cards", { exact: true })`; any count = `/^\d[\d,]* cards?$/`, pane-wide `toHaveText([...])` for the exact set.
 - Plants (red): drop `cardCounts={cardCounts}` in GroupStep; `?? (embedded ? undefined : 0)` (popup "0 cards"); `?? (embedded ? 0 : undefined)` (wizard negative).
 

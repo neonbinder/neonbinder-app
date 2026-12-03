@@ -7,7 +7,7 @@
 //
 // R2:
 // - Loading: the step's group "Reconcile Inserts" with its own heading and screen-reader line
-//   ("Fetching inserts for Topps NPB from all connected platforms..."), held Next, and none of what
+//   ("Loading inserts…", NEO-724: no marketplace claim), held Next, and none of what
 //   it replaced: no "Syncing …" heading, no "Loading…", no Ready list yet. The load is HELD, not
 //   raced: `holdConvexAction` keeps the page from hearing the answer to the step's own fetch
 //   (`setReconciliation:fetchRawOptions`) until the spec has read the skeleton, so the state is on
@@ -15,6 +15,10 @@
 // - Listed: after the release, the dialog's "Reconcile Inserts" heading, "Ready (10)" whose fold
 //   button reads aria-expanded=true without a press, and the stored sets' name boxes in it (the
 //   negative "no Syncing heading" is paired with those positives).
+// - Pending folds (NEO-724): every stored insert is in Ready, so Pending holds nothing and folds to
+//   its header, a "Pending (0)" button reading aria-expanded=false, with its columns hidden (no
+//   "Show BuySportsCards inserts already mapped" box until it is opened, paired with the button).
+//   On desktop Ready takes the room: several of its name boxes sit in the viewport at once.
 // - Rename keeps the row: one box is renamed to a minted single token and the footer's "Save 10
 //   sets" is pressed; the wizard leaves the step (URL), and the Attributes step's grid then holds
 //   the new name, not the old one, with the same number of rows (12: Whole set, Base, 10 inserts;
@@ -78,14 +82,13 @@ test(
     const loading = page.getByRole("group", { name: "Reconcile Inserts", exact: true });
     await expect(loading.getByRole("heading", { name: "Reconcile Inserts", exact: true, level: 2 })).toBeVisible();
     // The skeleton's screen-reader line (sr-only, role=status), read on the group, not page-wide.
-    await expect(loading.getByRole("status").filter({ hasText: "Fetching inserts for" })).toHaveText(
-      `Fetching inserts for ${TARGET.set} from all connected platforms...`,
-    );
+    // NEO-724: a plain loading note, no marketplace claim (a set with no links fetches from none).
+    await expect(loading.getByRole("status").filter({ hasText: /^Loading/ })).toHaveText("Loading inserts…");
     // Next waits while it loads.
     await expect(setUpNext(page)).toHaveAttribute("aria-disabled", "true");
     // What the skeleton replaced is gone (paired with the positives above).
     await expect(page.getByRole("heading", { name: /^Syncing / })).toHaveCount(0);
-    await expect(loading.getByText("Loading…")).toHaveCount(0);
+    await expect(loading.getByText("Loading…", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: /^Ready \(/ })).toHaveCount(0);
     // BSC rule 2: one fake-BSC read (the set's insert list). Measured 2026-12-03 on the fake, own
     // deployment, mobile: 1.8 s from the step's navigation to the held answer (<= 3.5 s), so 7 s.
@@ -105,7 +108,31 @@ test(
     await expect(page.getByRole("heading", { name: /^Syncing / })).toHaveCount(0);
     const nameBoxes = page.getByRole("textbox", { name: /^NeonBinder set name for / });
     await expect(nameBoxes).toHaveCount(10);
+    // Pending holds nothing, so it folds to its header (NEO-724): the toggle reads collapsed and the
+    // columns behind it are hidden (paired with the toggle itself).
+    const pendingToggle = page
+      .getByRole("heading", { name: /^Pending \(/ })
+      .getByRole("button", { name: "Pending (0)", exact: true });
+    await expect(pendingToggle).toHaveAttribute("aria-expanded", "false");
+    const alreadyMapped = page.getByRole("checkbox", { name: /^Show .* already mapped$/ });
+    await expect(alreadyMapped).toHaveCount(0);
+    if (!isMobile) {
+      // Desktop: Ready takes the height Pending gave up, so with the page scrolled to its end (the
+      // card's bottom at the screen's bottom; the wizard has no scroll tail) several stored sets show
+      // at once. The page header and admin tabs sit above the card, so at the top it starts low.
+      await page.keyboard.press("End");
+      for (const i of [0, 1, 2]) await expect(nameBoxes.nth(i)).toBeInViewport();
+      await page.keyboard.press("Home");
+    }
     await expectAccessible(page, { label: "Set Up wizard: Reconcile inserts, a BuySportsCards-only store listed, Ready open" });
+    // Opened, the fold shows Pending's columns again (the already-mapped reveal lives there); closed
+    // again before the rename so the state under test is the folded one.
+    await pendingToggle.click();
+    await expect(pendingToggle).toHaveAttribute("aria-expanded", "true");
+    await expect(alreadyMapped.first()).toBeVisible();
+    await pendingToggle.click();
+    await expect(pendingToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(alreadyMapped).toHaveCount(0);
 
     // ══ 3. RENAME AND SAVE: the row keeps its place under its new name ══
     const nameBox = page.getByRole("textbox", { name: new RegExp(`^NeonBinder set name for (${BSC_NAME}|npbr[A-Za-z0-9]+)$`) });

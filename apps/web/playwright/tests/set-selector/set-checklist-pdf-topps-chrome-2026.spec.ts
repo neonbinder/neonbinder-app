@@ -48,8 +48,10 @@
 //      card), so its row opens the Set Up wizard, whose Map Base step meets the Base mapped in 2
 //      and opens in re-map mode: "Currently mapped: BSC — …", BASE CARDS ticked, the footer "Next"
 //      throughout (NEO-724), its screen-reader status saying whether Next keeps the mapping or links
-//      the changed picks; Next moves on past the steps the rail shows checked (NEO-724: Reconcile
-//      inserts is, the reconcile saved in 3, so it lands on Reconcile parallels) and Back returns.
+//      the changed picks; Next moves on to the first following step the rail does not show checked
+//      (NEO-724, Jason 2026-12-03: a Reconcile step is checked only with 0 pending; the token
+//      section's set was deleted in 4, so that section is pending again and Reconcile inserts is
+//      not done: Next stops there) and Back returns.
 //      Then clean up: Remove checklist.
 //
 // FIXTURE (SET-REGISTRY.md -> "Baseball -> 2026 -> Topps Chrome"): Baseball >
@@ -491,10 +493,11 @@ test(
       await baseCards.click();
       await expectPicksAsMapped();
 
-      // Next advances with the picks as mapped (no-write is pinned by the unit tests) and, NEO-724, goes
-      // past every following step the rail shows checked: Reconcile inserts is (the reconcile saved in 3
-      // put rows under Insert), so it lands on Reconcile parallels, the next step that needs the admin
-      // (the synced Parallel type holds no row: this spec never reconciles parallels).
+      // Next advances with the picks as mapped (no-write is pinned by the unit tests) to the first
+      // following step the rail does not show checked (NEO-724). Reconcile inserts has rows (saved in 3)
+      // but is NOT checked: the token section's set was deleted in 4, so that checklist section is
+      // pending again, and a Reconcile step is checked only with 0 pending (Jason, 2026-12-03). So Next
+      // stops on Reconcile inserts. (Reconcile parallels: the synced Parallel type holds no row.)
       if (isMobile) {
         const steps = page.getByRole("button", { name: /^Map Base · 3 of \d+$/ });
         await steps.click();
@@ -502,13 +505,14 @@ test(
       }
       await expect(
         page.getByRole("navigation", { name: "Set up steps" }).getByRole("link", { name: /^Reconcile inserts\s*,/ }),
-      ).toHaveAccessibleName(/^Reconcile inserts\s*, done$/);
+      ).toHaveAccessibleName(/^Reconcile inserts\s*, not done$/);
       await expect(
         page.getByRole("navigation", { name: "Set up steps" }).getByRole("link", { name: /^Reconcile parallels\s*,/ }),
       ).toHaveAccessibleName(/^Reconcile parallels\s*, not done$/);
       await footerButton("Next").click();
-      await expect(page).toHaveURL(/[?&]step=parallels(&|$)/);
-      await expect(page).toHaveTitle(/Set up a set · Reconcile parallels/);
+      // Next reads the pending count before it moves (one query round trip): auto-waiting asserts.
+      await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
+      await expect(page).toHaveTitle(/Set up a set · Reconcile inserts/);
       await expect(mapBase).toHaveCount(0);
       // The step is in the URL: Back reopens Map Base, still in re-map mode on the same mapping.
       await page.goBack();

@@ -11,15 +11,17 @@
 // - Negative, paired on the same screen: the hand-made insert (no checklist section, no
 //   marketplace id: no count) holds no count text, and the Inserts pane holds exactly the two
 //   counts. A host that drew "0 cards" or a placeholder fails the count.
-// - Before: the step's first arrival (only the hand-made row) shows no count, paired with that
-//   row's checkbox.
 // - Popup: the Set Builder's Group Parallels on the same set lists the same rows (their checkboxes)
 //   and no count text anywhere in the dialog.
 // - The step is in the URL: browser Back from Group Parallels reopens Reconcile inserts, Forward
 //   returns with the counts still drawn.
-// - On the way: Map Base, reached by Next, links its lone pre-pick and Next goes past the checked
-//   Reconcile inserts (the hand-made row), so the shell's sr-only status says "Base set linked.
-//   Skipped to Group Parallels." (NEO-724's skip announcement, the "Skipped to" wording).
+// - On the way, Reconcile inserts is checked only with nothing pending (NEO-724, Jason 2026-12-03:
+//   "Checked only when 0 pending"). Positive: Map Base, reached by Next, links its lone pre-pick and
+//   Next STOPS on Reconcile inserts although the type already has a row (the hand-made insert),
+//   because the checklist's GLOW STARS and NEON NIGHTS are still pending there; the shell's sr-only
+//   status says "Base set linked. Moved on to Reconcile inserts." (it passed nothing). Then, with
+//   both sections made into sets (0 pending), the same Next from Map Base goes PAST Reconcile
+//   inserts to Group Parallels and says "Skipped Reconcile inserts, already done."
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `sgc`): ONE hand-made set per attempt, `sgc<token>`, under
 // `E2E Test Sport <worker>` › 2026 › `Topps` (drillToCustomSet, R9). Under its `Insert` type one
@@ -102,22 +104,17 @@ test(
     await expect(setUpNext(page)).not.toHaveAttribute("aria-disabled", "true");
     await setUpNext(page).click();
 
-    // ══ MAP BASE saves its lone pre-pick and Next goes past the checked Reconcile inserts (the
-    // hand-made row) and the skipped Reconcile parallels (no Parallel type), to Group Parallels ══
-    await expect(page).toHaveURL(/[?&]step=group(&|$)/);
-    const skipNote = page.getByRole("status").filter({ hasText: /^Skipped|^Base set linked/ });
-    await expect(skipNote).toHaveText("Base set linked. Skipped to Group Parallels.");
-    const inserts = page.getByRole("region", { name: "Inserts", exact: true });
-    const row = (name: string) => inserts.getByRole("group", { name, exact: true });
-    // Before: the hand-made row only, and no count (paired with its own box).
-    await expect(row(HAND).getByRole("checkbox", { name: `Select ${HAND}`, exact: true })).toBeVisible();
-    await expect(inserts.getByText(ANY_COUNT)).toHaveCount(0);
-
-    // ══ RECONCILE INSERTS: the two insert sections become their own sets ══
-    await setUpFooter(page).getByRole("button", { name: "Back", exact: true }).click();
-    await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
+    // ══ MAP BASE saves its lone pre-pick, and Next STOPS on Reconcile inserts: the type has a row
+    // (the hand-made insert) but two checklist sections are pending there, so it is not checked
+    // (NEO-724, Jason 2026-12-03: "Checked only when 0 pending"). Next reads the pending count before
+    // it moves (one query round trip), so the destination is awaited by auto-waiting locators. ══
     const reconcile = page.getByRole("group", { name: "Reconcile Inserts", exact: true });
     await expect(reconcile.getByRole("heading", { name: "Reconcile Inserts", exact: true, level: 2 })).toBeVisible();
+    await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
+    const skipNote = page.getByRole("status").filter({ hasText: /^Skipped|^Base set linked/ });
+    await expect(skipNote).toHaveText("Base set linked. Moved on to Reconcile inserts.");
+
+    // ══ RECONCILE INSERTS: the two pending insert sections become their own sets ══
     for (const s of SECTIONS) {
       await reconcile
         .getByRole("button", { name: `Make its own set from checklist section: ${s.section}`, exact: true })
@@ -132,6 +129,9 @@ test(
     await save.click();
 
     // ══ GROUP PARALLELS: the counts ══
+    const inserts = page.getByRole("region", { name: "Inserts", exact: true });
+    const row = (name: string) => inserts.getByRole("group", { name, exact: true });
+    await expect(row(SECTIONS[0].name)).toBeVisible();
     await expect(page).toHaveURL(/[?&]step=group(&|$)/);
     for (const s of SECTIONS) {
       await expect(row(s.name).getByText(s.count, { exact: true })).toBeVisible();
@@ -152,6 +152,24 @@ test(
     await page.goForward();
     await expect(page).toHaveURL(/[?&]step=group(&|$)/);
     await expect(row(SECTIONS[0].name).getByText(SECTIONS[0].count, { exact: true })).toBeVisible();
+
+    // ══ NOTHING PENDING NOW: the same Next from Map Base goes past Reconcile inserts ══
+    // Footer Back twice (Back never saves or moves on by itself), then Map Base's own Next with its
+    // pick unchanged: Reconcile inserts has rows and 0 pending, so it is checked and Next skips it
+    // (and the skipped Reconcile parallels: no Parallel type) to Group Parallels.
+    await setUpFooter(page).getByRole("button", { name: "Back", exact: true }).click();
+    await expect(reconcile.getByRole("heading", { name: "Reconcile Inserts", exact: true, level: 2 })).toBeVisible();
+    await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
+    await setUpFooter(page).getByRole("button", { name: "Back", exact: true }).click();
+    const mapBase = page.getByRole("group", { name: "Map Base", exact: true });
+    await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
+    await expect(mapBase.getByRole("option", { name: "Checklist base section: BASE CARDS" })).toHaveAttribute("aria-selected", "true");
+    await expect(page).toHaveURL(/[?&]step=base(&|$)/);
+    await expect(setUpNext(page)).not.toHaveAttribute("aria-disabled", "true");
+    await setUpNext(page).click();
+    await expect(row(SECTIONS[0].name).getByText(SECTIONS[0].count, { exact: true })).toBeVisible();
+    await expect(page).toHaveURL(/[?&]step=group(&|$)/);
+    await expect(skipNote).toHaveText("Skipped Reconcile inserts, already done.");
 
     // ══ THE SET BUILDER'S POPUP: the same rows, no counts ══
     await drillToCustom(page, { ...custom, variantType: "Insert" });
