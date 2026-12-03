@@ -1150,6 +1150,8 @@ export const PLACEMENT_COPY = {
   newInsert: "New insert",
   /** Starts with the visible word "Change" (WCAG 2.5.3). */
   change: (label: string) => `Change where ${label} is filed`,
+  /** Starts with the visible legend "File as" (WCAG 2.5.3), then names the set. */
+  group: (label: string) => `File as, ${label}`,
   filter: (label: string) => `Find an insert for ${label}`,
   asParallel: (label: string) => `File ${label} as a parallel`,
   asNewInsert: (label: string) => `File ${label} as a new insert`,
@@ -1233,6 +1235,7 @@ function PlacementControl({
         selectedId={selectedId}
         onSelect={select}
         onPick={fold}
+        groupLabel={PLACEMENT_COPY.group(label)}
         filterLabel={PLACEMENT_COPY.filter(label)}
         collapsed={!expanded}
         changeLabel={PLACEMENT_COPY.change(label)}
@@ -2795,11 +2798,17 @@ function ReconciliationDialog({
         key: set.key,
         title: set.title,
         metadata: set.metadata,
+        // NEO-729 — the same rule that decides whether the set's placement
+        // is sent: an unsaved Ready set the control is offered on.
+        placed:
+          insertPlacement !== undefined &&
+          set.existingId === undefined &&
+          placements[set.key] !== undefined,
         ...set.links,
       })),
     });
     return countReconciliationEdits(editView(initialState), editView(state));
-  }, [initialState, state]);
+  }, [initialState, state, insertPlacement, placements]);
 
   /**
    * The single door out. Backdrop click, footer Cancel and root Escape all come

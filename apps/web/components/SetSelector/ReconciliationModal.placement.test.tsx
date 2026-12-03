@@ -115,6 +115,29 @@ describe("ReconciliationModal — placement control (NEO-729)", () => {
     ]);
   });
 
+  test("C3: each set's radiogroup is named with its set, the visible legend still reads File as", () => {
+    renderModal(PLACEMENT);
+    makeSet("Refractor");
+    makeSet("Gold Wave");
+    fireEvent.click(screen.getByRole("button", { name: "Change where Refractor is filed" }));
+    fireEvent.click(screen.getByRole("button", { name: "Change where Gold Wave is filed" }));
+
+    expect(screen.getByRole("radiogroup", { name: "File as, Refractor" })).toBeTruthy();
+    expect(screen.getByRole("radiogroup", { name: "File as, Gold Wave" })).toBeTruthy();
+    expect(screen.getAllByText("File as")).toHaveLength(2);
+  });
+
+  test("C4: a set filed as an insert counts in the discard confirm", () => {
+    renderModal(PLACEMENT);
+    makeSet("Refractor");
+    fireEvent.click(screen.getByRole("button", { name: "Change where Refractor is filed" }));
+    fireEvent.click(screen.getByRole("radio", { name: "File Refractor as a new insert" }));
+
+    fireEvent.click(screen.getByText("Cancel"));
+    // The promote (1) and where it is filed (1).
+    expect(screen.getByRole("dialog", { name: "Discard 2 set changes?" })).toBeTruthy();
+  });
+
   test("choosing New insert puts it on the result item and folds the list", async () => {
     const { onConfirm } = renderModal(PLACEMENT);
     makeSet("Refractor");

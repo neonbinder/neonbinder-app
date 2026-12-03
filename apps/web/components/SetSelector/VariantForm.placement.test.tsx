@@ -242,7 +242,10 @@ describe("VariantForm — filing a BSC parallel as an insert (NEO-729)", () => {
     await fileAs("Gold Wave", "File Gold Wave as a new insert");
     await press(/Save 2 sets/);
 
-    await screen.findByRole("alert");
+    const alert = await screen.findByRole("alert");
+    // C6: the placed set is already stored, so this is not "nothing changed".
+    expect(alert.textContent).toContain("Some of these sets are saved");
+    expect(alert.textContent).not.toContain("Nothing was changed");
     expect(mockStore).toHaveBeenCalledTimes(2);
     expect(onDone).not.toHaveBeenCalled();
 
@@ -271,6 +274,24 @@ describe("VariantForm — filing a BSC parallel as an insert (NEO-729)", () => {
     // The panel stays up to carry the notice instead of closing.
     await act(async () => {});
     expect(onDone).not.toHaveBeenCalled();
+  });
+
+  it("C5: the saved count adds the placed store's own stored count, not the number of placed items", async () => {
+    mockStore.mockResolvedValueOnce({
+      success: true,
+      unlinked: [],
+      optionsCount: 5,
+      withheldElsewhere: [
+        { itemIndex: 0, label: "Gold Wave", reason: "idsDisagree", holders: [] },
+      ],
+      withheldElsewhereTotal: 1,
+    });
+    mockStore.mockResolvedValueOnce({ success: true, unlinked: [], optionsCount: 2 });
+    await renderForm();
+    await fileAs("Gold Wave", "File Gold Wave as a new insert");
+    await press(/Save 2 sets/);
+
+    expect(await screen.findByText("Saved 7 sets.")).toBeTruthy();
   });
 
   it("restores a saved row's source ids only, not its BSC variant axis id", async () => {

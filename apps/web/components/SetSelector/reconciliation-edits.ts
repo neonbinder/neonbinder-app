@@ -26,6 +26,8 @@
  *    source (a marketplace id; NEO-496, a checklist section) — counted per
  *    id, because that is the granularity the operator works at.
  *  - A surviving set whose metadata changed.
+ *  - A set filed anywhere but as a parallel (NEO-729): one per set that is
+ *    still present, whatever else was done to it.
  *
  * Sets are matched by `key`, the reducer's monotonic session-local id: `title`
  * is the operator's to edit, so keying on it would read a rename as a disband
@@ -47,9 +49,12 @@ export type ReconciliationEditSet = {
   key: string;
   title: string;
   metadata?: Record<string, unknown>;
+  /** NEO-729 — the operator filed this set as an insert (anything but the Parallel default). */
+  placed?: boolean;
   readonly [source: string]:
     | LinkList
     | string
+    | boolean
     | Record<string, unknown>
     | undefined;
 };
@@ -119,6 +124,7 @@ export function countReconciliationEdits(
   let edits = 0;
 
   for (const set of current.ready) {
+    if (set.placed === true) edits += 1; // NEO-729: filed as an insert
     const seeded = before.get(set.key);
     if (!seeded) {
       edits += 1; // promoted into existence this session

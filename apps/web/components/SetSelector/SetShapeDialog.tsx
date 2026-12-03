@@ -341,6 +341,7 @@ export function ChoiceList({
   onPick,
   autofocusId,
   filterLabel,
+  groupLabel,
   describedBy,
   collapsed,
   changeLabel,
@@ -359,6 +360,12 @@ export function ChoiceList({
   autofocusId?: string | null;
   /** The filter box's accessible name, when the list is long enough for one. */
   filterLabel: string;
+  /**
+   * The group's accessible name when the visible legend alone would repeat
+   * across several lists on screen: it starts with the legend's words (WCAG
+   * 2.5.3) and names what the list is for. Absent: the legend names the group.
+   */
+  groupLabel?: string;
   /** Ids of text explaining why choices here are unavailable. */
   describedBy?: string;
   /** Show the answer on one line. Ignored while nothing (shown) is chosen. */
@@ -484,7 +491,8 @@ export function ChoiceList({
       <div
         ref={groupRef}
         role="radiogroup"
-        aria-labelledby={legendId}
+        aria-labelledby={groupLabel === undefined ? legendId : undefined}
+        aria-label={groupLabel}
         aria-describedby={describedBy}
         onKeyDown={onKeyDown}
         className="max-h-40 overflow-y-auto flex flex-col gap-0.5 rounded border border-control p-1"

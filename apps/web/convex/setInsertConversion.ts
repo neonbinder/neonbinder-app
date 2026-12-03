@@ -709,8 +709,12 @@ export const getMakeInsertTargets = query({
         q.eq("level", "setName").eq("parentId", source.brand._id),
       )
       .take(MAX_TARGET_SETS + 2);
+    // NEO-729 — a BSC-linked source keeps its BSC parallel link, copied from
+    // its own set's Parallels type, so only its own set is a target.
     const candidates = sets.filter(
-      (s) => source.kind === "row" || s._id !== source.row._id,
+      (s) =>
+        (source.kind === "row" || s._id !== source.row._id) &&
+        (!source.bscAxis || s._id === source.ownSet?._id),
     );
     const truncated = candidates.length > MAX_TARGET_SETS;
     const listed = candidates

@@ -700,6 +700,9 @@ export default function VariantForm({
       .filter((item) => item.placement === undefined)
       .map(toStoreItem);
     let placedHolds: StoreHolds | null = null;
+    // What the placed store itself reported storing; set once it finished.
+    let placedStoredCount: number | undefined;
+    let placedCommitted = false;
     let drained;
     try {
       if (placedItems.length > 0) {
@@ -732,6 +735,8 @@ export default function VariantForm({
           return;
         }
         placedHolds = storeHoldsOf(placedDrain.stored, placedStore);
+        placedStoredCount = placedDrain.stored.optionsCount;
+        placedCommitted = true;
       }
       // NEO-296 — replayed until the store is finished; see the doSync path.
       drained = await storeReconciledUntilDone(storeReconciledOptions, {
@@ -762,8 +767,11 @@ export default function VariantForm({
       // NEO-625: reported, so a save that fails before it leaves the browser
       // (the Convex client refusing an argument) is no longer invisible.
       reportCaughtError(error, { feature: "variant-form", step: "reconcile-save" });
+      // NEO-729 — once the sets filed as inserts are stored, they ARE saved.
       setSaveError(
-        "Couldn't save these sets. Nothing was changed — press Save to try again, or Cancel to close.",
+        placedCommitted
+          ? "Some of these sets are saved. Press Save to finish the rest, or Cancel to close."
+          : "Couldn't save these sets. Nothing was changed — press Save to try again, or Cancel to close.",
       );
       return;
     }
@@ -798,8 +806,9 @@ export default function VariantForm({
       setStoreHolds(holds);
       setMessage(
         savedSetsMessage(
-          stored.optionsCount !== undefined
-            ? stored.optionsCount + placedItems.length
+          stored.optionsCount !== undefined &&
+            (placedItems.length === 0 || placedStoredCount !== undefined)
+            ? stored.optionsCount + (placedStoredCount ?? 0)
             : result.items.length,
         ),
       );

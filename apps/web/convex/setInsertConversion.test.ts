@@ -1572,6 +1572,9 @@ describe("NEO-729: a BSC-linked row under the Parallel type becomes an insert an
       .withIdentity(ADMIN)
       .query(api.setInsertConversion.getMakeInsertTargets, { rowId: row });
     expect(targets).toMatchObject({ ok: true, bscAxis: true, suggestedSetId: ids.bowmanId });
+    // NEO-729 — only the row's own set is listed for a BSC-linked source.
+    if (!targets.ok) throw new Error("unreachable");
+    expect(targets.targets.map((x) => x.setId)).toEqual([ids.bowmanId]);
     const plain = await slRow(t, ids.parallelTypeId, "Plain", [{ id: "SL-P", label: "Plain" }]);
     expect(
       await t.withIdentity(ADMIN).query(api.setInsertConversion.getMakeInsertTargets, {

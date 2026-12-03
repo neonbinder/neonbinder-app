@@ -381,6 +381,64 @@ describe("storeReconciledOptions({ bscAxisFrom }) — refusals (NEO-729)", () =>
     ).rejects.toThrow();
     await nothingStored(t, bareInsertType);
   });
+
+  test("S2: a Parallel type with no variant slot refuses only when a placed item carries a BSC id", async () => {
+    const t = convexTest(schema, modules);
+    const { bareInsertType, bareParallelType } = await seed(t);
+
+    // A SportLots-only line is an ordinary insert: nothing to copy, so no refusal.
+    await store(t, bareInsertType, [{ value: "Sportlots Only", sportlots: "sl1" }], {
+      bscAxisFrom: bareParallelType,
+    });
+    const row = await byValue(t, bareInsertType, "Sportlots Only");
+    expect(row.platformData).toEqual({ sportlots: { s0: "sl1" } });
+    expect(row.platformFacets).toBeUndefined();
+
+    // One BSC id among the lines and the whole call is refused again.
+    await expect(
+      store(
+        t,
+        bareInsertType,
+        [
+          { value: "Another Sportlots", sportlots: "sl2" },
+          { value: "Anime Kanji", bsc: "anime-kanji" },
+        ],
+        { bscAxisFrom: bareParallelType },
+      ),
+    ).rejects.toThrow(/no BuySportsCards parallel link/);
+    const rows = await t.run(async (ctx) =>
+      ctx.db
+        .query("selectorOptions")
+        .withIndex("by_level_and_parent", (q) =>
+          q.eq("level", "insert").eq("parentId", bareInsertType),
+        )
+        .collect(),
+    );
+    expect(rows.map((r) => r.value)).toEqual(["Sportlots Only"]);
+  });
+
+  test("S1: bscAxisFrom is refused at any level but insert, before the axis row is read", async () => {
+    const t = convexTest(schema, modules);
+    const { set, parallelType } = await seed(t);
+    // The parent (the set) would fail the Insert-type check too, so the
+    // message proves the level check came first.
+    await expect(
+      store(t, set, line, { bscAxisFrom: parallelType, level: "variantType" }),
+    ).rejects.toThrow(/Only an insert can take a BSC parallel mapping/);
+    // A bogus axis id (a set, not a variant type) still reports the level first.
+    await expect(
+      store(t, set, line, { bscAxisFrom: set, level: "variantType" }),
+    ).rejects.toThrow(/Only an insert can take a BSC parallel mapping/);
+    const types = await t.run(async (ctx) =>
+      ctx.db
+        .query("selectorOptions")
+        .withIndex("by_level_and_parent", (q) =>
+          q.eq("level", "variantType").eq("parentId", set),
+        )
+        .collect(),
+    );
+    expect(types.map((r) => r.value).sort()).toEqual(["Insert", "Parallel"]);
+  });
 });
 
 describe("a row with its own BSC variant axis survives the Inserts re-sync (NEO-729)", () => {
@@ -510,6 +568,46 @@ describe("a row with its own BSC variant axis survives the Inserts re-sync (NEO-
     expect(row?.level).toBe("parallel");
     expect(row?.platformData).toEqual(MOVED.platformData);
     expect(row?.platformFacets).toEqual(MOVED.platformFacets);
+  });
+
+  test("S5: two BSC-only refractors filed as inserts (sharing the copied axis id) can both be grouped under one insert", async () => {
+    const t = convexTest(schema, modules);
+    const { insertType, parallelType } = await seed(t);
+    await store(
+      t,
+      insertType,
+      [
+        { value: "Anime Kanji", bsc: "anime-kanji" },
+        { value: "Anime Gold", bsc: "anime-gold" },
+      ],
+      { bscAxisFrom: parallelType },
+    );
+    const kanji = await byValue(t, insertType, "Anime Kanji");
+    const gold = await byValue(t, insertType, "Anime Gold");
+    const anime = await insertRow(t, {
+      level: "insert",
+      value: "Anime",
+      parentId: insertType,
+      platformData: { bsc: { b0: "anime" } },
+      platformFacets: { bsc: { b0: "variantName" } },
+      platformSlotSeq: { bsc: 1 },
+    });
+
+    await t.withIdentity(ADMIN).mutation(api.selectorOptions.applyParallelGroupings, {
+      variantTypeId: insertType,
+      promotions: [
+        { insertId: kanji._id, targetInsertId: anime },
+        { insertId: gold._id, targetInsertId: anime },
+      ],
+      demotions: [],
+    });
+
+    for (const id of [kanji._id, gold._id]) {
+      const row = await rowOf(t, id);
+      expect(row?.level).toBe("parallel");
+      expect(row?.parentId).toBe(anime);
+      expect(row?.platformFacets?.bsc).toMatchObject({ b1: "variant" });
+    }
   });
 });
 

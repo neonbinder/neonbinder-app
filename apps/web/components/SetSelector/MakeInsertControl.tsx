@@ -240,11 +240,16 @@ function MakeInsertDialog({
     chosenTarget && detail !== undefined && !detail.ok ? detail.reason : undefined;
 
   // ── 2. where it goes ──────────────────────────────────────────────────
+  // A BSC-linked parallel never defaults to an insert that already holds a
+  // BSC id: that radio is unavailable, so it cannot be the preselected one.
+  const sameAsInsert = detailOk?.inserts.find((i) => i._id === detailOk.sameAsInsertId);
   const defaultWhere =
     detailOk && !blockedByLink
       ? detailOk.newInsertName !== undefined
         ? NEW
-        : (detailOk.sameAsInsertId ?? null)
+        : bscAxis && sameAsInsert?.holdsBsc
+          ? null
+          : (detailOk.sameAsInsertId ?? null)
       : null;
   const chosenWhere = where ?? defaultWhere;
   const chosenInsert = detailOk?.inserts.find((i) => i._id === chosenWhere);
@@ -252,6 +257,15 @@ function MakeInsertDialog({
     ? (blockedByLink ??
       (detailOk.newInsertName === undefined ? detailOk.newInsertRefusal : undefined))
     : undefined;
+  // NEO-729 — why the BSC-linked row's other choices are unavailable, said
+  // visibly (and through the list's describedBy) only when one actually is.
+  const whereBscReason =
+    detailOk && bscAxis && !blockedByLink
+      ? [
+          ...(detailOk.inserts.some((i) => i.holdsBsc) ? [makeInsertCopy.holdsBsc] : []),
+          makeInsertCopy.keepsBsc,
+        ].join(" ")
+      : undefined;
 
   // ── 2b. a new insert the operator names ───────────────────────────────
   const naming = chosenWhere === NAMED;
@@ -300,6 +314,11 @@ function MakeInsertDialog({
             : undefined))
         : undefined
     : undefined;
+  // NEO-729 — every parallel choice of a BSC-linked row is unavailable
+  // (its BSC link keeps it an insert), unless the insert is blocked outright.
+  const underBscReason =
+    insertDetailOk && bscAxis && !underBlocked ? makeInsertCopy.keepsBsc : undefined;
+  const underNote = [underReason, underBscReason].filter(Boolean).join(" ") || undefined;
 
   // ── the landing the choices add up to, and where it lands ─────────────
   type Plan = {
@@ -388,6 +407,11 @@ function MakeInsertDialog({
         !chosenInsert.holdsLink &&
         !(bscAxis && chosenInsert.holdsBsc) &&
         !insertRefused));
+  // The BSC note speaks of choices that are on screen: not while the list is
+  // folded to the one line the operator picked.
+  const whereNote =
+    [whereReason, whereFolded ? undefined : whereBscReason].filter(Boolean).join(" ") ||
+    undefined;
   // Focus follows the next question; when that question turned out not to
   // exist (a refused set or insert), the list whose answer failed keeps it.
   const focusList =
@@ -609,7 +633,7 @@ function MakeInsertDialog({
             onSelect={pickWhere}
             onPick={commitWhere}
             filterLabel={makeInsertCopy.whereFilter}
-            describedBy={whereReason ? whereReasonId : undefined}
+            describedBy={whereNote ? whereReasonId : undefined}
             collapsed={whereFolded}
             changeLabel={makeInsertCopy.changeWhere}
             onExpand={() => {
@@ -620,9 +644,9 @@ function MakeInsertDialog({
             onTookFocus={tookFocus}
           />
         )}
-        {whereReason && (
+        {whereNote && (
           <p id={whereReasonId} className="text-sm text-ink-2">
-            {whereReason}
+            {whereNote}
           </p>
         )}
         {naming && (
@@ -668,15 +692,15 @@ function MakeInsertDialog({
               setUnder(id);
             }}
             filterLabel={makeInsertCopy.underFilter}
-            describedBy={underReason ? underReasonId : undefined}
+            describedBy={underNote ? underReasonId : undefined}
             // The last question: never folded.
             takeFocus={focusList === "under"}
             onTookFocus={tookFocus}
           />
         )}
-        {underReason && (
+        {underNote && (
           <p id={underReasonId} className="text-sm text-ink-2">
-            {underReason}
+            {underNote}
           </p>
         )}
         {leftBehind.length > 0 && (

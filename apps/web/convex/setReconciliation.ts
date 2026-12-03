@@ -2327,11 +2327,15 @@ async function setIdAtOrAbove(
  * type, the axis is the SAME set's Parallel-kind variant type (kinds are read
  * from the titles through `variantTypeKind`, never from a marketplace value),
  * and the axis holds at least one `variant`-tagged BSC slot to copy.
+ *
+ * `requireVariantSlot: false` skips that last check, for a call in which no
+ * placed item carries a BSC id (those are ordinary inserts and copy nothing).
  */
 export async function loadBscAxisRow(
   ctx: { db: { get: (id: Id<"selectorOptions">) => Promise<Doc<"selectorOptions"> | null> } },
   parent: Doc<"selectorOptions"> | null,
   axisId: Id<"selectorOptions">,
+  requireVariantSlot = true,
 ): Promise<Doc<"selectorOptions">> {
   if (
     !parent ||
@@ -2355,6 +2359,7 @@ export async function loadBscAxisRow(
     );
   }
   if (
+    requireVariantSlot &&
     !slotEntries(axis, "bsc").some(
       ({ slot }) => slotFacet(axis, "bsc", slot) === "variant",
     )
@@ -2635,9 +2640,21 @@ export const storeReconciledOptions = mutation({
     // below exactly as `features` is — once, at creation, never onto a row the
     // reconciler merely re-links (see schema.ts `teamIds`).
     const parentTeamDefault = inheritedTeamDefault(parentRowForCopyDown);
-    // NEO-729 — refused before anything is read or written.
+    // NEO-729 — refused before anything is read or written. Only an insert
+    // can be a BSC parallel filed as an insert, so any other level is
+    // refused before the axis row is even read. The Parallels type must hold
+    // a BSC `variant` slot only when a placed item carries a BSC id; a
+    // SportLots-only item is an ordinary insert and copies nothing.
+    if (args.bscAxisFrom && level !== "insert") {
+      throw new ConvexError("Only an insert can take a BSC parallel mapping.");
+    }
     const bscAxisRow = args.bscAxisFrom
-      ? await loadBscAxisRow(ctx, parentRowForCopyDown, args.bscAxisFrom)
+      ? await loadBscAxisRow(
+          ctx,
+          parentRowForCopyDown,
+          args.bscAxisFrom,
+          reconciledItems.some((item) => wireToIds(item.platformData.bsc).length > 0),
+        )
       : null;
 
     const existingOptions = await ctx.db

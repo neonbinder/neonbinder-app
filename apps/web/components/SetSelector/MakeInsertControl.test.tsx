@@ -883,6 +883,62 @@ describe("MakeInsertControl — a BSC-linked parallel (NEO-729)", () => {
     ).toBeNull();
   });
 
+  it("C1: the BSC reasons are visible and carried by the lists' describedBy, with title kept as extra", () => {
+    renderControl();
+    open();
+    const where = describedText(screen.getByRole("radiogroup", { name: makeInsertCopy.whereLegend }));
+    expect(where).toContain(makeInsertCopy.holdsBsc);
+    expect(where).toContain(makeInsertCopy.keepsBsc);
+    expect(screen.getByText(new RegExp(makeInsertCopy.holdsBsc.replace(".", "\\.")))).toBeTruthy();
+    expect(
+      screen.getByRole("radio", { name: makeInsertCopy.namedChoice }).getAttribute("title"),
+    ).toBe(makeInsertCopy.keepsBsc);
+  });
+
+  it("C1: with no insert holding a BSC id the holds reason is not shown", () => {
+    details["s-bowman"] = bowmanDetail({
+      inserts: [
+        { _id: "i-prospects", value: "Prospects", holdsLink: false, holdsBsc: false, loses: NO_LOSS },
+      ],
+    });
+    renderControl();
+    open();
+    const where = describedText(screen.getByRole("radiogroup", { name: makeInsertCopy.whereLegend }));
+    expect(where).not.toContain(makeInsertCopy.holdsBsc);
+    expect(where).toContain(makeInsertCopy.keepsBsc);
+  });
+
+  it("C1: under an insert, the keeps-BSC reason is carried by the parallels list", () => {
+    insertDetails["i-prospects"] = aagDetail({
+      insertValue: "Prospects",
+      parallels: [{ _id: "p-x", value: "Blue Ink", holdsLink: false, loses: NO_LOSS }],
+    });
+    renderControl();
+    open();
+    fireEvent.click(screen.getByRole("radio", { name: "Add to Prospects" }));
+    const under = describedText(
+      screen.getByRole("radiogroup", { name: makeInsertCopy.underLegend("Prospects") }),
+    );
+    expect(under).toContain(makeInsertCopy.keepsBsc);
+  });
+
+  it("C2: never preselects an existing insert that already holds a BSC id", () => {
+    details["s-bowman"] = bowmanDetail({
+      newInsertName: undefined,
+      newInsertRefusal: "No new insert here.",
+      sameAsInsertId: "i-aag",
+      inserts: [
+        { _id: "i-aag", value: "All-America Game Autos", holdsLink: false, holdsBsc: true, loses: NO_LOSS },
+        { _id: "i-prospects", value: "Prospects", holdsLink: false, holdsBsc: false, loses: NO_LOSS },
+      ],
+    });
+    renderControl();
+    open();
+    expect(
+      screen.getByRole("radio", { name: "Add to All-America Game Autos" }).getAttribute("aria-checked"),
+    ).not.toBe("true");
+  });
+
   it("an insert with no BSC link offers only “The insert itself”, preselected, and sends { kind: joinInsert }", async () => {
     insertDetails["i-prospects"] = aagDetail({
       insertValue: "Prospects",

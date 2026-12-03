@@ -154,4 +154,29 @@ describe("variantSyncInput — BSC scope per leaf (NEO-729)", () => {
       expect.objectContaining({ variant: ["insert"], variantName: ["kanji-gold"] }),
     );
   });
+  test("a NEO-189 setName-split parallel under an ordinary insert keeps the full chain exactly as on main", async () => {
+    const t = convexTest(schema, modules);
+    const { ordinary } = await seed(t);
+    // Its own slot is a setName split; the insert above it names variantName.
+    const split = await insertRow(t, {
+      level: "parallel",
+      value: "Chrome Gold",
+      parentId: ordinary,
+      platformData: { bsc: { b0: "bowman-chrome-gold" } },
+      platformFacets: { bsc: { b0: "setName" } },
+    });
+
+    const out = await input(t, split);
+
+    expect(out.kind).toBe("ok");
+    if (out.kind !== "ok") return;
+    // The insert is NOT taken out: its variantName still scopes the request.
+    expect(out.requests).toEqual([
+      expect.objectContaining({
+        setName: ["bowman-chrome-gold"],
+        variantName: ["chrome"],
+        variant: ["insert"],
+      }),
+    ]);
+  });
 });
