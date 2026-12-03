@@ -12,3 +12,5 @@ metadata:
 - `navigate` with a URL copied from tab context fails when ids show as REDACTED; use `back`/`forward` or click through instead.
 - Playwright `locator.click()` scrolls a sticky wizard footer "into view" when the root has `scroll-padding-bottom`, so a footer-position check after it reads a false jump. Measure with `page.mouse.click(x,y)` from `boundingBox()`; a keyboard Tab into the footer is the real-user case that does scroll.
 - A fresh `goto` of a wizard step shows the app's full-page "Loading..." first; to catch a step's own skeleton, navigate in-app (rail link) and poll every ~60 ms.
+
+- **A second tab can appear in your own Chrome tab group and drive the same test user** (another session sharing the extension). It navigated, reported and read threads while I worked, so unread badges cleared and threads reopened "by me". Before calling a state change a bug, check the tab list and the event's timestamp; if a foreign tab is live, confirm through code or a headless run (`/testing/sign-in` per context) instead.

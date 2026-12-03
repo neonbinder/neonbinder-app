@@ -8,6 +8,7 @@ import PlayerPicker from "@/components/SetSelector/PlayerPicker";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { writeErrorMessage } from "@/app/collection/final/data/store";
+import { RequestThread } from "@/app/requests/RequestThread";
 import SetPick from "./SetPick";
 
 /**
@@ -29,12 +30,18 @@ const PHOTO_IMAGE = "h-full w-full object-contain text-xs text-ink-3";
  * build it in the set builder, then pick it; the collector's cards whose
  * number names exactly one card in it move across on their own. Either can
  * be declined with a note the collector reads.
+ *
+ * NEO-720: the request's thread sits under what was asked (`RequestThread`,
+ * crew side: their note, our notes and every reply, and a Reply), and the
+ * decision (approve, add, decline, with its note) is the thread's panel. A
+ * decision's note lands in the thread as the crew's message. A request the
+ * collector closed themselves has nothing to decide.
  */
 export default function RequestReview({
   requestId,
   onDone,
 }: {
-  requestId: Id<"cardRequests">;
+  requestId: string;
   onDone: () => void;
 }) {
   const r = useQuery(api.collectionRequests.review, { requestId });
@@ -64,10 +71,16 @@ export default function RequestReview({
   }, [done]);
 
   if (r === undefined) return <p className="text-sm text-ink-3">Loading…</p>;
-  if (r === null) return <p className="text-sm text-ink-3">That request isn&apos;t there anymore.</p>;
+  if (r === null)
+    return (
+      <p className="text-sm text-ink-3">
+        That request isn&apos;t there anymore.
+      </p>
+    );
 
   const card = r.privateCard;
-  const open = r.status !== "added";
+  // Waiting, or declined and open to a change of mind. One the collector closed is theirs; one added is done.
+  const open = r.status === "waiting" || r.status === "declined";
   const noteArg = note.trim() ? { note: note.trim() } : {};
 
   const act = async (what: () => Promise<string>) => {
@@ -85,7 +98,11 @@ export default function RequestReview({
 
   const approveAs = (cardId: Id<"cardChecklist">) =>
     act(async () => {
-      const { moved } = await approveCard({ requestId: r._id, cardId, ...noteArg });
+      const { moved } = await approveCard({
+        requestId: r._id,
+        cardId,
+        ...noteArg,
+      });
       return `Added. ${moved === 1 ? "One line" : `${moved} lines`} of their copies moved onto it.`;
     });
 
@@ -94,14 +111,19 @@ export default function RequestReview({
       if (!card?.variant) throw new Error("Pick a checklist first.");
       const number = (cardNumber ?? card.cardNumber).trim();
       const name = (cardName ?? card.player).trim();
-      if (!number || !name) throw new Error("Add the card number and its title.");
+      if (!number || !name)
+        throw new Error("Add the card number and its title.");
       const cardId = await addCustomCard({
         selectorOptionId: card.variant._id,
         cardNumber: number,
         cardName: name,
         ...(playerIds.length > 0 ? { playerIds } : {}),
       });
-      const { moved } = await approveCard({ requestId: r._id, cardId, ...noteArg });
+      const { moved } = await approveCard({
+        requestId: r._id,
+        cardId,
+        ...noteArg,
+      });
       return `Added #${number} to ${card.variant.name}. ${moved === 1 ? "One line" : `${moved} lines`} of their copies moved onto it.`;
     });
 
@@ -117,111 +139,30 @@ export default function RequestReview({
       return `/admin/set-builder?${q}`;
     }
     const sport = r.privateSet?.sport;
-    return sport ? `/admin/set-builder?${new URLSearchParams({ sport: sport._id })}` : "/admin/set-builder";
+    return sport
+      ? `/admin/set-builder?${new URLSearchParams({ sport: sport._id })}`
+      : "/admin/set-builder";
   })();
 
-  return (
-    <div className="space-y-5 rounded-lg bg-raised p-4 shadow-offset">
-      <div className="space-y-1">
-        <h3 ref={heading} tabIndex={-1} className="text-lg font-semibold text-ink focus:outline-none">
-          {r.kind === "set" ? "Set: " : "Card: "}
-          {r.label}
-        </h3>
-        <p className="text-xs text-ink-3">
-          Asked {new Date(r.requestedAt).toLocaleString()} · they hold {r.copies} {r.copies === 1 ? "copy" : "copies"}
-        </p>
-      </div>
-
-      <dl className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1 text-sm">
-        {card && (
-          <>
-            <dt className="text-ink-3">Set</dt>
-            <dd className="text-ink">{card.set ? `${card.set.season} ${card.set.name}` : (card.privateSet?.name ?? "")}</dd>
-            <dt className="text-ink-3">Checklist</dt>
-            <dd className="text-ink">
-              {card.variant ? card.variant.name : <>“{card.variantName}” (typed, not in the set yet)</>}
-            </dd>
-            <dt className="text-ink-3">Number</dt>
-            <dd className="text-ink">#{card.cardNumber}</dd>
-            <dt className="text-ink-3">Player</dt>
-            <dd className="text-ink">{card.player}</dd>
-          </>
-        )}
-        {r.privateSet && (
-          <>
-            <dt className="text-ink-3">Sport</dt>
-            <dd className="text-ink">{r.privateSet.sport?.name ?? "?"}</dd>
-            <dt className="text-ink-3">Year</dt>
-            <dd className="text-ink">{r.privateSet.year}</dd>
-            <dt className="text-ink-3">Brand</dt>
-            <dd className="text-ink">{r.privateSet.brand}</dd>
-            <dt className="text-ink-3">Set</dt>
-            <dd className="text-ink">{r.privateSet.name}</dd>
-          </>
-        )}
-        {r.searched && (
-          <>
-            <dt className="text-ink-3">They searched</dt>
-            <dd className="text-ink">“{r.searched}”</dd>
-          </>
-        )}
-        {(r.notes || card?.notes) && (
-          <>
-            <dt className="text-ink-3">Their notes</dt>
-            <dd className="text-ink">{r.notes ?? card?.notes}</dd>
-          </>
-        )}
-        {r.decisionNote && (
-          <>
-            <dt className="text-ink-3">Our note</dt>
-            <dd className="text-ink">{r.decisionNote}</dd>
-          </>
-        )}
-      </dl>
-
-      {card && (card.frontImageUrl || card.backImageUrl) && (
-        <ul className="flex flex-wrap gap-3" aria-label="Their photos">
-          {card.frontImageUrl && (
-            <li>
-              <a href={card.frontImageUrl} target="_blank" rel="noreferrer" className={PHOTO_LINK}>
-                <span className="sr-only">(opens in a new tab)</span>
-                <img src={card.frontImageUrl} alt="Front of the card" className={PHOTO_IMAGE} />
-              </a>
-            </li>
-          )}
-          {card.backImageUrl && (
-            <li>
-              <a href={card.backImageUrl} target="_blank" rel="noreferrer" className={PHOTO_LINK}>
-                <span className="sr-only">(opens in a new tab)</span>
-                <img src={card.backImageUrl} alt="Back of the card" className={PHOTO_IMAGE} />
-              </a>
-            </li>
-          )}
-        </ul>
-      )}
-
-      {r.privateSetCards.length > 0 && (
-        <div className="space-y-1">
-          <h4 className="text-sm font-semibold text-ink-2">Cards they filed from it ({r.privateSetCards.length})</h4>
-          <ul className="max-h-48 overflow-y-auto text-sm text-ink">
-            {r.privateSetCards.map((c) => (
-              <li key={c._id}>
-                {c.variantName ? `${c.variantName} ` : ""}#{c.cardNumber} {c.player}
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
+  const panel = (
+    <div className="space-y-5">
       {open && (
         <>
           {card && r.sameNumber.length > 0 && (
             <div className="space-y-2">
-              <h4 className="text-sm font-semibold text-ink-2">Already in the set with #{card.cardNumber}</h4>
-              <p className="text-xs text-ink-3">Often a parallel or a misread. Approve as one only if it is the same card.</p>
+              <h4 className="text-sm font-semibold text-ink-2">
+                Already in the set with #{card.cardNumber}
+              </h4>
+              <p className="text-xs text-ink-3">
+                Often a parallel or a misread. Approve as one only if it is the
+                same card.
+              </p>
               <ul className="space-y-1.5">
                 {r.sameNumber.map((c) => (
-                  <li key={c._id} className="flex flex-wrap items-center gap-2 rounded-md border border-rule-strong px-3 py-2">
+                  <li
+                    key={c._id}
+                    className="flex flex-wrap items-center gap-2 rounded-md border border-rule-strong px-3 py-2"
+                  >
                     <span className="min-w-0 flex-1 text-sm text-ink">
                       {c.variant?.name} #{c.cardNumber} {c.cardName}
                     </span>
@@ -243,7 +184,9 @@ export default function RequestReview({
 
           {card?.variant && (
             <fieldset className="space-y-3 rounded-md border border-rule-strong p-3">
-              <legend className="px-1 text-sm font-semibold text-ink-2">Add it to {card.variant.name}</legend>
+              <legend className="px-1 text-sm font-semibold text-ink-2">
+                Add it to {card.variant.name}
+              </legend>
               <div className="grid grid-cols-[7rem_1fr] gap-3">
                 <Input
                   surface="panel"
@@ -266,7 +209,12 @@ export default function RequestReview({
                 sportId={card.set?.sport?._id}
               />
               <div className="flex justify-end">
-                <NeonButton type="button" variant="primary" aria-disabled={busy || undefined} onClick={() => void addAndApprove()}>
+                <NeonButton
+                  type="button"
+                  variant="primary"
+                  aria-disabled={busy || undefined}
+                  onClick={() => void addAndApprove()}
+                >
                   Add and approve
                 </NeonButton>
               </div>
@@ -279,13 +227,20 @@ export default function RequestReview({
                 {r.kind === "set"
                   ? "Build the set in the set builder, then pick it here."
                   : "Its checklist isn't in the set yet. Add it in the set builder; the card then shows above to approve."}{" "}
-                <Link to={setBuilderLink} className="text-neon-blue-text underline underline-offset-2 focus-outline rounded-sm">
+                <Link
+                  to={setBuilderLink}
+                  className="text-neon-blue-text underline underline-offset-2 focus-outline rounded-sm"
+                >
                   Open the set builder
                 </Link>
               </p>
               {r.kind === "set" && (
                 <>
-                  <SetPick sportId={r.privateSet?.sport?._id ?? null} value={setId} onChange={setSetId} />
+                  <SetPick
+                    sportId={r.privateSet?.sport?._id ?? null}
+                    value={setId}
+                    onChange={setSetId}
+                  />
                   <div className="flex justify-end">
                     <NeonButton
                       type="button"
@@ -294,7 +249,11 @@ export default function RequestReview({
                       onClick={() =>
                         setId &&
                         void act(async () => {
-                          const { matched, left } = await approveSet({ requestId: r._id, setId, ...noteArg });
+                          const { matched, left } = await approveSet({
+                            requestId: r._id,
+                            setId,
+                            ...noteArg,
+                          });
                           return left === 0
                             ? `Added. All ${matched} of their cards moved onto it.`
                             : `Added. ${matched} of their cards moved; ${left} didn't match one card and wait for them to file.`;
@@ -338,20 +297,155 @@ export default function RequestReview({
         </>
       )}
 
+      {r.status === "closed" && (
+        <p className="text-sm text-ink-2">
+          The collector closed this request. Nothing left to decide.
+        </p>
+      )}
+
       <p role="alert" className="min-h-[1.25rem] text-sm text-neon-pink-text">
         {problem ?? ""}
       </p>
       {/* Mounted from the start, so the outcome is announced. */}
-      <div role="status" ref={outcome} tabIndex={-1} className="rounded-md focus-outline">
+      <div
+        role="status"
+        ref={outcome}
+        tabIndex={-1}
+        className="rounded-md focus-outline"
+      >
         {done && (
           <div className="flex flex-wrap items-center gap-3 text-sm text-neon-green-text">
             <span className="flex-1">{done}</span>
-            <NeonButton type="button" variant="secondary" outline onClick={onDone}>
+            <NeonButton
+              type="button"
+              variant="secondary"
+              outline
+              onClick={onDone}
+            >
               Back to the list
             </NeonButton>
           </div>
         )}
       </div>
+    </div>
+  );
+
+  return (
+    <div className="space-y-5 rounded-lg bg-raised p-4 shadow-offset">
+      <div className="space-y-1">
+        <h3
+          ref={heading}
+          tabIndex={-1}
+          className="text-lg font-semibold text-ink focus:outline-none"
+        >
+          {r.kind === "set" ? "Set: " : "Card: "}
+          {r.label}
+        </h3>
+        <p className="text-xs text-ink-3">
+          Asked {new Date(r.requestedAt).toLocaleString()} · they hold{" "}
+          {r.copies} {r.copies === 1 ? "copy" : "copies"}
+        </p>
+      </div>
+
+      <dl className="grid grid-cols-[8rem_1fr] gap-x-3 gap-y-1 text-sm">
+        {card && (
+          <>
+            <dt className="text-ink-3">Set</dt>
+            <dd className="text-ink">
+              {card.set
+                ? `${card.set.season} ${card.set.name}`
+                : (card.privateSet?.name ?? "")}
+            </dd>
+            <dt className="text-ink-3">Checklist</dt>
+            <dd className="text-ink">
+              {card.variant ? (
+                card.variant.name
+              ) : (
+                <>“{card.variantName}” (typed, not in the set yet)</>
+              )}
+            </dd>
+            <dt className="text-ink-3">Number</dt>
+            <dd className="text-ink">#{card.cardNumber}</dd>
+            <dt className="text-ink-3">Player</dt>
+            <dd className="text-ink">{card.player}</dd>
+          </>
+        )}
+        {r.privateSet && (
+          <>
+            <dt className="text-ink-3">Sport</dt>
+            <dd className="text-ink">{r.privateSet.sport?.name ?? "?"}</dd>
+            <dt className="text-ink-3">Year</dt>
+            <dd className="text-ink">{r.privateSet.year}</dd>
+            <dt className="text-ink-3">Brand</dt>
+            <dd className="text-ink">{r.privateSet.brand}</dd>
+            <dt className="text-ink-3">Set</dt>
+            <dd className="text-ink">{r.privateSet.name}</dd>
+          </>
+        )}
+        {r.searched && (
+          <>
+            <dt className="text-ink-3">They searched</dt>
+            <dd className="text-ink">“{r.searched}”</dd>
+          </>
+        )}
+      </dl>
+
+      {card && (card.frontImageUrl || card.backImageUrl) && (
+        <ul className="flex flex-wrap gap-3" aria-label="Their photos">
+          {card.frontImageUrl && (
+            <li>
+              <a
+                href={card.frontImageUrl}
+                target="_blank"
+                rel="noreferrer"
+                className={PHOTO_LINK}
+              >
+                <span className="sr-only">(opens in a new tab)</span>
+                <img
+                  src={card.frontImageUrl}
+                  alt="Front of the card"
+                  className={PHOTO_IMAGE}
+                />
+              </a>
+            </li>
+          )}
+          {card.backImageUrl && (
+            <li>
+              <a
+                href={card.backImageUrl}
+                target="_blank"
+                rel="noreferrer"
+                className={PHOTO_LINK}
+              >
+                <span className="sr-only">(opens in a new tab)</span>
+                <img
+                  src={card.backImageUrl}
+                  alt="Back of the card"
+                  className={PHOTO_IMAGE}
+                />
+              </a>
+            </li>
+          )}
+        </ul>
+      )}
+
+      {r.privateSetCards.length > 0 && (
+        <div className="space-y-1">
+          <h4 className="text-sm font-semibold text-ink-2">
+            Cards they filed from it ({r.privateSetCards.length})
+          </h4>
+          <ul className="max-h-48 overflow-y-auto text-sm text-ink">
+            {r.privateSetCards.map((c) => (
+              <li key={c._id}>
+                {c.variantName ? `${c.variantName} ` : ""}#{c.cardNumber}{" "}
+                {c.player}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <RequestThread side="crew" id={r._id} panel={panel} />
     </div>
   );
 }

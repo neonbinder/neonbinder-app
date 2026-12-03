@@ -1258,6 +1258,8 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
     "privateCards",
     "privateSets",
     "cardRequests",
+    // NEO-720 — the unified requests (subject.variantId, detail.addedSetId).
+    "requests",
     // NEO-378 — a collector's common price names a variant row.
     "variantCommonPrices",
     // NEO-379 — an intake run names the variant it matches in.
@@ -1326,6 +1328,32 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
         cardNumber: "11T",
         player: "Barry Bonds",
         lastUpdated: 0,
+      });
+      // NEO-720 — one unified request (it names a selector row) and one message on its thread.
+      const unifiedId = await ctx.db.insert("requests", {
+        ownerId: "user",
+        kind: "set",
+        state: "closed",
+        resolution: "added",
+        closedBy: "crew",
+        closedAt: 0,
+        label: "1986 Topps Traded",
+        openedAt: 0,
+        activityAt: 0,
+        messageCount: 1,
+        collectorUnread: false,
+        crewUnread: false,
+        subject: {},
+        detail: { addedSetId: sportId },
+        lastUpdated: 0,
+      });
+      await ctx.db.insert("requestMessages", {
+        requestId: unifiedId,
+        ownerId: "user",
+        from: "crew",
+        event: "closed",
+        resolution: "added",
+        at: 0,
       });
     });
     await t.run(async (ctx) => {
@@ -1579,7 +1607,8 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       selectorSyncStatusDeleted: 3,
       collectionCopiesDeleted: 10,
       collectionWantsDeleted: 0,
-      cardRequestsDeleted: 3,
+      // NEO-720: + the unified request and its one message.
+      cardRequestsDeleted: 5,
       // NEO-401: the container, its 2 stored fits and their state row.
       collectionContainersDeleted: 4,
       collectionBuildingSetsDeleted: 11,

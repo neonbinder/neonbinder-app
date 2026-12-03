@@ -14,6 +14,10 @@ vi.mock("@/components/modules/binder-header", () => ({ default: () => null }));
 vi.mock("@/components/modules/binder-tabs", () => ({ default: () => null }));
 vi.mock("@/components/modules/mobile-nav", () => ({ default: () => null }));
 
+// The counts: signed in, not an admin, nothing to read (the width is all this tests).
+vi.mock("convex/react", () => ({ useConvexAuth: () => ({ isAuthenticated: false }), useQuery: () => undefined }));
+vi.mock("@clerk/clerk-react", () => ({ useUser: () => ({ user: null, isLoaded: true }) }));
+
 import BinderLayout from "./binder-layout";
 
 function renderAt(url: string) {

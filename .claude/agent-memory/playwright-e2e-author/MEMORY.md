@@ -212,3 +212,8 @@
 - [Set Up wizard skip + auto-save](patterns_set_up_wizard_next_skips_checked_steps.md) — NEO-724: passed = checked; auto-save + no-pre-pick negative; footer place by boundingBox (mobile-only fill); plant restore clash
 - [Group Parallels card counts](patterns_group_parallels_card_counts_neo724.md) — NEO-724: checklist-section inserts give counts; row = region Inserts > group; plants
 - [Header-at-top proof](patterns_header_at_top_needs_a_gap_not_in_viewport.md) — toBeInViewport misses a stretch; bound the boundingBox gap
+- [Request-thread specs](patterns_request_thread_specs_second_tab_crew.md) — NEO-720 crew 2nd tab, live proofs; ?status=waiting; row by set name; phone hides chips
+- [Second press throttle](patterns_second_press_throttle_on_a_per_attempt_set.md) — 1st press stamps nothing; real noLeague hold; thread Sync
+- [Sync status read once; two set labels](patterns_dashboard_sync_status_read_once_and_report_labels.md) — reload for Sync status; panel vs server label; href before click
+- [Request-thread plants](patterns_request_thread_plants.md) — NEO-720 plant sites; server-refused client plant; reason-less close reds a step early
+- [Requests Kind chips, dashboard Sync](patterns_requests_kind_chips_and_dashboard_sync_press.md) — NEO-720 two kinds needed, focus lost on pick, bare admin URL, landing press

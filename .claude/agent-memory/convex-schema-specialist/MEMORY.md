@@ -47,3 +47,4 @@
 - [Raw external JSON cache in chunks](raw-external-json-cache-in-chunks.md) — JSON text slices at 256 Ki UTF-16 units, generation-stamped chunks, 8-chunk pages, key cap = bypass
 - [Checklist claim flag validator chain](checklist-claim-flag-validator-chain.md) — row claim crosses ~10 hand-kept validators; client sends rows/cards whole; wire+re-check+stored land first
 - [Store named facts, not positions](store-named-facts-not-positions.md) — never persist renumberable cut-step numbers; conversions carry only cardNumberPrefix metadata
+- [Migrating into a new table](migrating-into-a-new-table.md) — backfilled rows invert _creationTime; sort on explicit times; window duplicates; migratedTo on legacy; pointer union is the two-release part

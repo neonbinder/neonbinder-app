@@ -33,3 +33,4 @@
 - [Inline edit click-away checks](inline-edit-click-away-checks.md) — try Tab, other tile, blank chrome; ingest may pre-mangle names; mixed-card titles
 - [Phone shots via headless Playwright](phone-width-screenshots-via-headless-playwright.md) — resize_window may not shrink; script iPhone 13 via /testing/sign-in
 - [Next-skips-checked-steps checks](next-skips-checked-steps-checks.md) — rail check may be optimistic (one insert = done); pending sections skipped; sr-only skip note; Back lands
+- [Request thread review checks](request-thread-review-checks.md) — clear needs listed not just synced; fan-out notes no numbers; Withdraw vs Close; re-report reopens; one inbox

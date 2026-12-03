@@ -50,3 +50,5 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [View filter needs a pin and a touched set](pattern_view_filter_hides_rows_needs_pin_and_touched_set.md) — focused row pinned via focus/blur capture; operator-touched keys kept; announce from onChange only
 - [Arrival-by-Next marker must be consumed](reference_arrival_by_next_marker_must_be_consumed.md) — history-state flag survives Back/refresh; latch at mount, replace state; marks via ref
 - [Navigation type tells a push from a Forward](reference_navigation_type_tells_next_from_forward.md) — state flags on a history entry survive Forward; check useNavigationType()==='PUSH'; push harness for tests
+- [Dashboard has no PageApi for checklist controls](reference_dashboard_has_no_page_api_for_checklist_controls.md) — host SyncButton with status line, lazy-loaded; keep demo chunk free of collection imports
+- [Two lazy boundaries over one mocked module stall](reference_two_lazy_boundaries_same_module_stall_under_vi_mock.md) — vi.mock + two React.lazy of one chunk: only the first boundary resolves; test the real chunk, fallback assertion in the first test

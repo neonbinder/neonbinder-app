@@ -15,8 +15,9 @@ vi.mock("./real/useRealDashboard", () => ({ useRealDashboard: () => current }));
 vi.mock("./real/useCrewDesk", () => ({
   useRealCrew: () => ({
     desk: undefined,
-    isReported: () => false,
-    report: async () => null,
+    openReportOf: () => null,
+    awaitingOf: () => null,
+    report: async () => ({ requestId: "req-1", noteAdded: true }),
     withdraw: async () => null,
   }),
 }));

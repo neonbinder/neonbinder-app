@@ -1175,8 +1175,8 @@ describe("NEO-370 — listing reads ship no lease, SKU, order id or marketplace 
 
 /**
  * NEO-536 — `syncReports.review` is the admin's read of one collector's
- * report. A closed report carries `closedBy` (which admin closed it); the
- * review answers with how it closed and the note, never who. The collector
+ * report. A closed report carries `closedById` (which admin closed it); the
+ * review answers with how it closed, never who. The collector
  * reads are pinned the same way in publicFunctionAuth.test.ts.
  */
 describe("NEO-536 — the admin's sync report review never ships closedBy", () => {
@@ -1184,24 +1184,31 @@ describe("NEO-536 — the admin's sync report review never ships closedBy", () =
     const t = convexTest(schema, modules);
     const variantId = await seedSport(t);
     const reportId = await t.run((ctx) =>
-      ctx.db.insert("syncReports", {
+      ctx.db.insert("requests", {
         ownerId: "collector_neo536",
-        platform: "bsc",
-        variantId,
-        label: "1996 Playoff Contenders",
-        cards: [],
-        heldBack: 1,
-        status: "notABug",
-        closedBy: "admin_neo536_HIDDEN",
+        kind: "sync",
+        state: "closed",
+        resolution: "notABug",
+        closedBy: "crew",
+        closedById: "admin_neo536_HIDDEN",
         closedAt: 5,
-        closeNote: "Add the team on the card.",
+        label: "1996 Playoff Contenders",
+        openedAt: 1,
+        activityAt: 5,
+        messageCount: 1,
+        crewMessageAt: 5,
+        collectorUnread: false,
+        crewUnread: false,
         lastUpdated: 5,
+        subject: { variantId, platform: "bsc" },
+        detail: { cards: [], heldBack: 1 },
       }),
     );
     const review = await t.withIdentity(ADMIN).query(api.syncReports.review, { id: reportId });
     // Not vacuous: the read really answered with the closed report.
-    expect(review).toMatchObject({ status: "notABug", closedAt: 5, closeNote: "Add the team on the card." });
+    expect(review).toMatchObject({ state: "closed", resolution: "notABug", closedAt: 5 });
     expect(review).not.toHaveProperty("closedBy");
+    expect(review).not.toHaveProperty("closedById");
     expect(JSON.stringify(review)).not.toContain("HIDDEN");
   });
 });

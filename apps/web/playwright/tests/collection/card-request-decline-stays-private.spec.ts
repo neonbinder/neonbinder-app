@@ -3,9 +3,15 @@
 // copy, and an admin declines it with a note. The card is still in My Cards,
 // tagged unlisted; its drawer says it wasn't added. Flagged Up for trade (a
 // shelf public by default), a signed-out visitor sees it on the collector's
-// public Up for Trade page, marked as not in the catalog. My requests shows
-// "Not added" with the crew's note; and removing the request (behind a
-// confirm that says the copy goes too) takes the card and its copy away.
+// public Up for Trade page, marked as not in the catalog.
+//
+// NEO-720: the request is a thread at /requests ("My requests" on the
+// checklist links there). The decline reads "Declined", with the crew's note
+// as a message from "Our crew". A reply reopens it ("Sent. It's open again."),
+// and the crew's Waiting list says "New message". The crew declines again, and
+// removing the declined request (behind a confirm that says the copy goes too)
+// takes the card and its copy away. On a phone the thread takes the list's
+// place, with "Back to requests".
 //
 // One account plays both parts, as in card-request-approve-moves-copy (which
 // proves the approve path); the shared admin queue is searched by the minted
@@ -30,7 +36,7 @@ import { drillToCustom, setBuilderReady } from "../../support/set-builder";
 test(
   "Card request: a declined card stays the collector's own, marked unlisted with the crew's note, until they remove it",
   { tag: ["@smoke", "@collection"] },
-  async ({ page, browser, baseURL, signIn, env }) => {
+  async ({ page, browser, baseURL, signIn, env, isMobile: phone }) => {
     const A = env.ATTEMPT_ID;
     const T = env.ATTEMPT_TOKEN;
     const setName = `crqd-${env.WORKER_INDEX}-${A}`;
@@ -77,8 +83,11 @@ test(
     await expect(page.getByRole("status").filter({ hasText: new RegExp(`#${escapeRe(number)}.*to Main`) })).toBeVisible();
 
     // --- The admin declines it, with a note --------------------------------------
-    await page.goto("/admin/card-requests");
+    // Card Requests by a URL that names Waiting: the bare page lands on Sync reports when only sync reports hold an
+    // unread message, which other workers decide on a shared deployment.
+    await page.goto("/admin/card-requests?status=waiting");
     await expect(page.getByRole("heading", { level: 2, name: "Card Requests" })).toBeVisible();
+    await expect(page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: "Waiting", exact: true })).toBeChecked();
     const label = `2024 ${setName} ${checklistName} #${number} ${player}`;
     await page
       .getByRole("region", { name: "Requests" })
@@ -144,32 +153,106 @@ test(
     await expectAccessible(visitor, { label: "Public Up for Trade, an unlisted card" });
     await visitorContext.close();
 
-    // --- My requests: not added, with the crew's note; remove it -----------------
+    // --- Requests: the decline is a thread, with the crew's note ------------------
+    // NEO-720: "My requests" on the checklist is a link to /requests now. The
+    // decline left a note, so the request has a new reply and the page opens on
+    // New reply.
     await page.goto("/collection?tab=checklists");
     await expect(page.getByRole("searchbox", { name: "Search every card" })).toBeVisible();
-    await page.getByRole("button", { name: "My requests", exact: true }).click();
-    await expect(dialog.getByRole("tab", { name: "My requests", selected: true })).toBeVisible();
-    const mine = dialog.getByRole("list", { name: "My requests" }).getByRole("listitem").filter({ hasText: label });
-    await expect(mine.getByText("Not added", { exact: true })).toBeVisible();
-    await expect(mine.getByText(crewNote)).toBeVisible();
-    await expectAccessible(page, { label: "My requests, declined" });
-    await mine.getByRole("button", { name: `Remove ${label}` }).click();
-    const confirm = mine.getByRole("group", { name: `Remove ${label}?` });
+    await page.getByRole("link", { name: "My requests", exact: true }).click();
+    await expect(page).toHaveURL(/\/requests(\?|$)/);
+    await expect(page.getByRole("heading", { level: 1, name: "Requests", exact: true })).toBeVisible();
+    const show = page.getByRole("radiogroup", { name: "Show" });
+    await expect(show.getByRole("radio", { name: "New reply", checked: true })).toBeVisible();
+    const yours = page.getByRole("region", { name: "Your requests" });
+    const row = yours.getByRole("list", { name: "Requests" }).getByRole("button", { name: new RegExp(`^${escapeRe(label)}`) });
+    await expect(row.getByText("Declined", { exact: true })).toBeVisible();
+    await expect(row.getByText("New reply", { exact: true })).toBeVisible();
+    await expectAccessible(page, { label: "Requests, a declined request with a new reply" });
+
+    await row.click();
+    const thread = page.getByRole("region", { name: label, exact: true });
+    // Opened from the list, the thread's heading takes the keyboard.
+    await expect(thread.getByRole("heading", { level: 2, name: label, exact: true })).toBeFocused();
+    const back = page.getByRole("button", { name: "Back to requests", exact: true });
+    if (phone) {
+      // On a phone the thread takes the list's place.
+      await expect(yours).toBeHidden();
+      await expect(back).toBeVisible();
+    } else {
+      await expect(yours).toBeVisible();
+      await expect(back).toBeHidden();
+    }
+    const messages = thread.getByRole("list", { name: "Messages" });
+    await expect(messages.getByRole("listitem").filter({ hasText: "Our crew closed this · Declined" })).toBeVisible();
+    const noteItem = messages.getByRole("listitem").filter({ hasText: crewNote });
+    await expect(noteItem.getByText("Our crew", { exact: true })).toBeVisible();
+    // The card request's own panel: still theirs, and removable.
+    await expect(thread.getByText("It stays in your collection, just for you.")).toBeVisible();
+    await expect(thread.getByRole("button", { name: `Remove ${label}`, exact: true })).toBeVisible();
+    const replyBox = thread.getByRole("textbox", { name: "Reply to our crew" });
+    await expect(replyBox).toHaveAttribute("placeholder", "Reply to reopen");
+    const reopensLine = thread.getByText("Sending reopens it for our crew", { exact: true });
+    await expect(reopensLine).toBeVisible();
+    // The thread's status pill says how it closed.
+    await expect(thread.getByText("Declined", { exact: true })).toBeVisible();
+    await expectAccessible(page, { label: "Request thread, declined" });
+
+    // --- The collector replies: the request is open again ----------------------
+    const reply = `Can you look again ${T}? It is a real foil.`;
+    await replyBox.fill(reply);
+    await thread.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(thread.getByRole("status").filter({ hasText: "Sent. It's open again." })).toBeVisible();
+    await expect(messages.getByRole("listitem").filter({ hasText: reply }).getByText("You", { exact: true })).toBeVisible();
+    // Open again: the collector can close it, and the request is waiting (Withdraw, not Remove).
+    await expect(thread.getByRole("button", { name: "Close request", exact: true })).toBeVisible();
+    await expect(thread.getByRole("button", { name: `Withdraw ${label}`, exact: true })).toBeVisible();
+    await expect(reopensLine).toHaveCount(0);
+    // Open again, the collector writing last: the pill waits on the crew.
+    await expect(thread.getByText("Waiting on our crew", { exact: true })).toBeVisible();
+    await expect(thread.getByText("Declined", { exact: true })).toHaveCount(0);
+    await expectAccessible(page, { label: "Request thread, reopened by a reply" });
+
+    // --- The crew sees a new message on Waiting, and declines again -------------
+    await page.goto("/admin/card-requests");
+    await expect(page.getByRole("heading", { level: 2, name: "Card Requests" })).toBeVisible();
+    const waiting = page
+      .getByRole("region", { name: "Requests" })
+      .getByRole("button", { name: new RegExp(`^Card: ${escapeRe(label)}`) });
+    await expect(waiting.getByText("New message", { exact: true })).toBeVisible();
+    await expect(waiting.getByText(/reopened, was declined/)).toBeVisible();
+    await expectAccessible(page, { label: "Card Requests, a reopened request with a new message" });
+    await waiting.click();
+    await expect(review.getByRole("heading", { level: 3, name: `Card: ${label}` })).toBeFocused();
+    const crewMessages = review.getByRole("list", { name: "Messages" });
+    await expect(crewMessages.getByRole("listitem").filter({ hasText: reply }).getByText("Collector", { exact: true })).toBeVisible();
+    await review.getByRole("button", { name: "Decline", exact: true }).click();
+    await expect(review.getByRole("status").filter({ hasText: "Declined. It stays theirs, just for them." })).toBeVisible();
+
+    // --- Remove still works on a declined request ------------------------------
+    await page.goto("/requests");
+    await expect(page.getByRole("heading", { level: 1, name: "Requests", exact: true })).toBeVisible();
+    await show.getByRole("radio", { name: "Closed" }).click();
+    await expect(show.getByRole("radio", { name: "Closed", checked: true })).toBeVisible();
+    await expect(row.getByText("Declined", { exact: true })).toBeVisible();
+    await row.click();
+    await expect(thread.getByRole("heading", { level: 2, name: label, exact: true })).toBeFocused();
+    await thread.getByRole("button", { name: `Remove ${label}`, exact: true }).click();
+    const confirm = thread.getByRole("group", { name: `Remove ${label}?` });
     await expect(confirm.getByText("Remove this request? Your copy of it goes too. This can't be undone.")).toBeVisible();
     // The keyboard starts on the safe answer: Enter never destroys by default.
     await expect(confirm.getByRole("button", { name: "Keep it" })).toBeFocused();
     await expectAccessible(page, { label: "Remove request, confirm" });
     await confirm.getByRole("button", { name: "Remove", exact: true }).click();
-    await expect(mine).toHaveCount(0);
-    // The keyboard isn't dropped with the row: it lands on the list (or, when
-    // this was the account's only request, on the line that says so).
-    await expect(
-      dialog
-        .getByRole("list", { name: "My requests" })
-        .or(dialog.getByText("Nothing asked for yet. Your requests show up here.")),
-    ).toBeFocused();
-    await dialog.press("Escape");
-    await expect(dialog).toBeHidden();
+    // The thread says it's gone, and the keyboard lands on that line.
+    await expect(page.getByText("That request isn't here anymore.", { exact: true })).toBeFocused();
+    await expect(page).not.toHaveURL(/[?&]request=/);
+    if (phone) {
+      await back.click();
+      await expect(yours).toBeVisible();
+    }
+    await expect(show).toBeVisible();
+    await expect(row).toHaveCount(0);
 
     // --- Gone from My Cards too ----------------------------------------------------
     await page.goto("/collection");
