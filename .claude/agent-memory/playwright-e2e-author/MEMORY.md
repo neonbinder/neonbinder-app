@@ -211,3 +211,4 @@
 - [Real wizard set](patterns_real_wizard_set_from_recorded_insert_lists.md) — pick from recorded insert lists; ?step= nav; hold fetchRawOptions for the skeleton
 - [Set Up wizard skip + auto-save](patterns_set_up_wizard_next_skips_checked_steps.md) — NEO-724: passed = checked; auto-save + no-pre-pick negative; footer place by boundingBox (mobile-only fill); plant restore clash
 - [Group Parallels card counts](patterns_group_parallels_card_counts_neo724.md) — NEO-724: checklist-section inserts give counts; row = region Inserts > group; plants
+- [Header-at-top proof](patterns_header_at_top_needs_a_gap_not_in_viewport.md) — toBeInViewport misses a stretch; bound the boundingBox gap
