@@ -63,6 +63,7 @@ import {
 import { WIKIDATA_QID, wikidataUrl } from "@/lib/players/wikidata-id";
 import { filterReviewRows } from "@/lib/mlb-sync/review-filter";
 import { MlbUndoLink, MlbUndoneNote } from "./MlbUndoLink";
+import PlayerMergeDialog, { type PlayerMerged } from "./PlayerMergeDialog";
 import { useTheme } from "@/src/theme/ThemeProvider";
 import { surfaceHex } from "@/src/theme/tokens";
 import type { ThemeMode } from "@/src/theme/theme-mode";
@@ -1414,6 +1415,7 @@ function PlayerDetail({
   sportNameById,
   reveal,
   onSelect,
+  onMerged,
 }: {
   player: Player;
   sportLabel: string;
@@ -1427,6 +1429,11 @@ function PlayerDetail({
    */
   reveal: boolean;
   onSelect: (id: Id<"players">, notice?: string) => void;
+  /**
+   * NEO-726 — a merge into another player finished. The screen opens the kept
+   * player and says what happened, with focus on that line.
+   */
+  onMerged: (merged: PlayerMerged) => void;
 }) {
   const savePlayerFields = useMutation(api.players.savePlayerFields);
   const enrichFromWikidata = useAction(api.players.enrichFromWikidata);
@@ -1515,6 +1522,9 @@ function PlayerDetail({
   const [stintError, setStintError] = useState<string | null>(null);
   const [nameTakenId, setNameTakenId] = useState<Id<"players"> | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  // NEO-726 — "Merge into…" dialog. In component state, not the URL: a merge is
+  // a one-off decision, and Back should never reopen it.
+  const [mergeOpen, setMergeOpen] = useState(false);
   /**
    * NEO-212 (a11y/UX): the panel's own status line, rendered directly under the
    * action row rather than routed to the page-level line at the top of the
@@ -2402,7 +2412,27 @@ function PlayerDetail({
         >
           {busy === "enrich" ? "Queueing…" : "Re-enrich from Wikidata"}
         </NeonButton>
+        <NeonButton
+          type="button"
+          variant="secondary"
+          onClick={() => setMergeOpen(true)}
+          disabled={busy !== null}
+        >
+          Merge into…
+        </NeonButton>
       </div>
+
+      {mergeOpen && (
+        <PlayerMergeDialog
+          playerId={player._id}
+          playerName={player.name}
+          onClose={() => setMergeOpen(false)}
+          onMerged={(merged) => {
+            setMergeOpen(false);
+            onMerged(merged);
+          }}
+        />
+      )}
 
       {status && (
         <p
@@ -2769,6 +2799,25 @@ export default function PlayerManagement() {
     api.players.getByIdParam,
     selectedId ? { id: selectedId } : "skip",
   );
+
+  // NEO-726 — a finished merge opens the kept player with `Merged {a} into {b}.`
+  // as the confirmation, and the line takes focus: the Merge button that had it
+  // is gone with the merged-away panel. Waits for the kept player's panel
+  // (the panel's own heading takes focus as it mounts; this runs after it).
+  const noticeRef = useRef<HTMLParagraphElement>(null);
+  const noticeFocusIdRef = useRef<Id<"players"> | null>(null);
+  const selectedPlayerId = selected?._id;
+  useEffect(() => {
+    if (
+      noticeFocusIdRef.current === null ||
+      noticeFocusIdRef.current !== selectedPlayerId ||
+      !noticeRef.current
+    ) {
+      return;
+    }
+    noticeFocusIdRef.current = null;
+    noticeRef.current.focus({ preventScroll: true });
+  }, [selectedPlayerId, createdNotice]);
 
   // NEO-319 — the add form's hand-over completes the moment the id it handed
   // over has an answer. Followed during render, like `?player=` above: an
@@ -3186,8 +3235,10 @@ export default function PlayerManagement() {
                be covering, and the header's own logo group cost this suite a
                swallowed tap. There is nothing here to click. */
             <p
+              ref={noticeRef}
               role="status"
-              className="pointer-events-none sticky top-0 sm:top-20 z-10 mb-3 rounded-md border border-rule bg-surface px-3 py-2 text-sm text-ink-2"
+              tabIndex={-1}
+              className="pointer-events-none sticky top-0 sm:top-20 z-10 mb-3 rounded-md border border-rule bg-surface px-3 py-2 text-sm text-ink-2 focus-outline"
             >
               {createdNotice}
             </p>
@@ -3211,6 +3262,10 @@ export default function PlayerManagement() {
               sportNameById={sportNameById}
               reveal={revealId === selected._id}
               onSelect={selectPlayer}
+              onMerged={({ keepId, keepName, mergeName }) => {
+                noticeFocusIdRef.current = keepId;
+                selectPlayer(keepId, `Merged ${mergeName} into ${keepName}.`);
+              }}
             />
           ) : selectedId && selected === undefined ? (
             <PlayerDetailSkeleton />
