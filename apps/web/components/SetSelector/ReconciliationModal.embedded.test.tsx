@@ -179,6 +179,101 @@ describe("ReconciliationModal — an empty Pending folds to its header (NEO-724)
   });
 });
 
+describe("ReconciliationModal — Pending's fold keeps focus and re-folds (NEO-724 a11y)", () => {
+  const flushFrame = () =>
+    act(async () => {
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+    });
+  const removeSet = () => fireEvent.click(screen.getByRole("button", { name: /^Remove set/ }));
+
+  test("a pairing that commits after refocusColumn's frame still lands focus on the header toggle", async () => {
+    // The frame fires before the commit: refocusColumn does nothing, so the effect on the fold must.
+    vi.stubGlobal("requestAnimationFrame", () => 0);
+    try {
+      renderEmbedded(hostFooter);
+      const handle = screen.getByText(BSC_S1.value).closest(".cursor-grab") as HTMLElement;
+      handle.focus();
+      promotePair();
+      await act(async () => {});
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Pending (0)" }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  test("a Pending that starts folded does not take focus on mount, nor when the operator folds it", () => {
+    render(
+      <Theme>
+        <ReconciliationModal
+          isOpen
+          onClose={vi.fn()}
+          onConfirm={vi.fn().mockResolvedValue(undefined)}
+          level="insert"
+          initialData={{ autoMatched: [], unmatchedBsc: [], unmatchedSl: [], slCandidates: [] }}
+          presentation="embedded"
+        />
+      </Theme>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: /Reconcile/ }));
+    const toggle = screen.getByRole("button", { name: "Pending (0)" });
+    fireEvent.click(toggle);
+    toggle.focus();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  test("an item returning after the operator opened Pending (0) folds the next empty state again", async () => {
+    renderEmbedded(hostFooter);
+    promotePair();
+    await flushFrame();
+    fireEvent.click(screen.getByRole("button", { name: "Pending (0)" }));
+    expect(screen.getByRole("button", { name: "Pending (0)" }).getAttribute("aria-expanded")).toBe("true");
+
+    openReady();
+    removeSet();
+    expect(screen.getByRole("heading", { name: /^Pending \(2\)/ })).toBeTruthy();
+
+    promotePair();
+    await flushFrame();
+    const toggle = screen.getByRole("button", { name: "Pending (0)" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.getElementById(toggle.getAttribute("aria-controls") ?? "")?.hasAttribute("hidden")).toBe(true);
+  });
+
+  test("an item appearing while the toggle has focus moves focus to the Pending heading, not the body", async () => {
+    renderEmbedded(hostFooter);
+    promotePair();
+    await flushFrame();
+    openReady();
+    const toggle = screen.getByRole("button", { name: "Pending (0)" });
+    toggle.focus();
+    expect(document.activeElement).toBe(toggle);
+    removeSet();
+    await flushFrame();
+    const heading = screen.getByRole("heading", { name: /^Pending \(2\)/ });
+    expect(document.activeElement).toBe(heading);
+  });
+
+  test("the popup never folds Pending: no toggle appears when the last pair is made", async () => {
+    render(
+      <Theme>
+        <ReconciliationModal
+          isOpen
+          onClose={vi.fn()}
+          onConfirm={vi.fn().mockResolvedValue(undefined)}
+          level="insert"
+          initialData={{ autoMatched: [], unmatchedBsc: [BSC_S1], unmatchedSl: [SL_COMBINED], slCandidates: [] }}
+        />
+      </Theme>,
+    );
+    promotePair();
+    await flushFrame();
+    expect(screen.queryByRole("button", { name: /^Pending \(/ })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Pending (0)" })).toBeTruthy();
+  });
+});
+
 describe("ReconciliationModal — heading and layout", () => {
   test("embedded: the step's own heading size and inset, with no popup padding or empty footer rule", () => {
     renderEmbedded(hostFooter);

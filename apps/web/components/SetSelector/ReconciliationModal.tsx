@@ -2203,8 +2203,23 @@ function ReconciliationDialog({
   // NEO-724: with nothing left pending the wizard folds Pending to its header, so a column's search box
   // is not there to take focus; the header's toggle does.
   const pendingToggleRef = useRef<HTMLButtonElement | null>(null);
+  // Set when the toggle unmounts while it holds focus (an item came back to Pending); see the effect below.
+  const pendingToggleHadFocusRef = useRef(false);
+  // A callback ref, because its cleanup runs while the node is still in the document, so focus can be read.
+  const setPendingToggle = useCallback((node: HTMLButtonElement | null) => {
+    pendingToggleRef.current = node;
+    if (!node) return;
+    return () => {
+      if (document.activeElement === node) pendingToggleHadFocusRef.current = true;
+      pendingToggleRef.current = null;
+    };
+  }, []);
+  // Whether focus sat in Pending's columns when the last select / pair ran (before its commit). The fold
+  // effect only moves focus for a focus the columns lost, never one that was elsewhere (NEO-716).
+  const focusWasInPendingRef = useRef(false);
   const refocusColumn = useCallback(
     (source: SourceKey, index: number, onlyIfDropped = false) => {
+      focusWasInPendingRef.current = !!pendingGridRef.current?.contains(document.activeElement);
       requestAnimationFrame(() => {
         // Only when the focused control went away with its row: anywhere else the
         // operator put focus there, and nothing here moves it.
@@ -2733,6 +2748,47 @@ function ReconciliationDialog({
     return () => clearTimeout(timer);
   }, [readyFlash]);
 
+  const pendingCount = sources.reduce(
+    (n, source) => n + state.pending[source.key].length,
+    0,
+  );
+  const pendingFoldable = presentation === "embedded" && pendingCount === 0;
+  const pendingFolded = pendingFoldable && !pendingOpen;
+  // NEO-724 (a11y): an item came back to Pending after the operator opened the empty one, so the next
+  // empty state folds again. Adjusted during render, like `readySeen` above.
+  if (pendingCount > 0 && pendingOpen) setPendingOpen(false);
+  // NEO-724 (2.4.3, a11y): a pairing's commit can land after `refocusColumn`'s one frame, leaving focus in
+  // the columns that just hid. When Pending folds after a select / pair that began with focus in its
+  // columns (not on mount, not on the operator's own click, which leaves focus on the toggle), a focus
+  // that has nowhere to be goes to the toggle.
+  const wasPendingFolded = useRef(pendingFolded);
+  // Every commit: the flag belongs to the commit that follows the click, so a stale one never outlives it.
+  useEffect(() => {
+    const was = wasPendingFolded.current;
+    wasPendingFolded.current = pendingFolded;
+    const lost = focusWasInPendingRef.current;
+    focusWasInPendingRef.current = false;
+    if (!pendingFolded || was || !lost) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || !active.isConnected || active.closest("[hidden]")) {
+      pendingToggleRef.current?.focus({ preventScroll: true });
+    }
+  });
+  // NEO-724 (2.4.3, a11y): an item appearing while the toggle has focus swaps the toggle for a plain
+  // heading; focus goes to that heading rather than dropping to the body.
+  useEffect(() => {
+    if (pendingFoldable) {
+      pendingToggleHadFocusRef.current = false;
+      return;
+    }
+    if (!pendingToggleHadFocusRef.current) return;
+    pendingToggleHadFocusRef.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body || !active.isConnected) {
+      pendingHeadingRef.current?.focus({ preventScroll: true });
+    }
+  }, [pendingFoldable]);
+
   if (!isOpen) return null;
 
   const readyHeadingText = `Ready (${filteredReady.length}${
@@ -2747,12 +2803,6 @@ function ReconciliationDialog({
         : level);
 
   const saveCount = state.ready.length;
-  const pendingCount = sources.reduce(
-    (n, source) => n + state.pending[source.key].length,
-    0,
-  );
-  const pendingFoldable = presentation === "embedded" && pendingCount === 0;
-  const pendingFolded = pendingFoldable && !pendingOpen;
 
   const renderPendingColumn = (source: SourceDescriptor) => {
     const key = source.key;
@@ -3605,7 +3655,7 @@ function ReconciliationDialog({
                   >
                     {pendingFoldable ? (
                       <button
-                        ref={pendingToggleRef}
+                        ref={setPendingToggle}
                         type="button"
                         aria-expanded={pendingOpen}
                         aria-controls={pendingBodyId}
