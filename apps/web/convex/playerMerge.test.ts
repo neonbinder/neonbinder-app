@@ -560,13 +560,7 @@ describe("mergeStep: finish", () => {
     expect((await rows(t, "playerAliases")).filter((r) => r.playerId === w.away)).toEqual([]);
   });
 
-  // KNOWN BUG (reported, not fixed): finish clears the merged-away aliases
-  // (playerMerge.ts, `syncPlayerAliases(..., aliases: [])`) BEFORE
-  // `syncPlayerSports(ctx, merge._id, [])`; dropping an extra sport makes that
-  // call re-sync aliases from the row's stored `aliases`, so the alias rows
-  // come back for a row that is then deleted. Flip to a plain `test` when the
-  // two calls are swapped.
-  test.fails("a merged-away row with aliases AND an extra sport leaves no alias row behind", async () => {
+  test("a merged-away row with aliases AND an extra sport leaves no alias row behind", async () => {
     const t = newT();
     const w = await world(t);
     await patchPlayer(t, w.away, { aliases: ["Quique"] });

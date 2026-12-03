@@ -141,7 +141,17 @@ function factsOf(row: MergePlayer, extraSportIds: ReadonlyArray<Id<"selectorOpti
  */
 function mergedAliases(keep: MergePlayer, merge: MergePlayer): string[] {
   const own = normalizePlayerAliasList(keep.aliases ?? [], keep.name);
-  const theirs = normalizePlayerAliasList([...(merge.aliases ?? []), merge.name], keep.name);
+  // The cap counts distinct names, so dedupe before normalising (which refuses
+  // on raw length).
+  const theirSeen = new Set<string>();
+  const theirRaw: string[] = [];
+  for (const alias of [...(merge.aliases ?? []), merge.name]) {
+    const key = normalizePlayerName(alias);
+    if (theirSeen.has(key)) continue;
+    theirSeen.add(key);
+    theirRaw.push(alias);
+  }
+  const theirs = normalizePlayerAliasList(theirRaw, keep.name);
   const seen = new Set<string>();
   const joined: string[] = [];
   for (const alias of [...own, ...theirs]) {

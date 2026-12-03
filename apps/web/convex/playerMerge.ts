@@ -524,8 +524,10 @@ async function finishStep(
 
   // The merged-away row first: it lets go of its MLB id and its index rows.
   await clearSuggestionsForPlayer(ctx, merge._id);
-  await syncPlayerAliases(ctx, { playerId: merge._id, aliases: [] });
+  // Sports first: dropping an extra sport re-syncs aliases from the row's
+  // stored list, so the alias clear has to come after it.
   await syncPlayerSports(ctx, merge._id, []);
+  await syncPlayerAliases(ctx, { playerId: merge._id, aliases: [] });
   await ctx.db.delete(merge._id);
 
   const { result, moved } = plan;

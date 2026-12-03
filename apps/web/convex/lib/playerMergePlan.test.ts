@@ -305,12 +305,7 @@ describe("planPlayerMerge: aliases", () => {
     expect(plan.result.aliases).toHaveLength(MAX_PLAYER_ALIASES - 1);
   });
 
-  // KNOWN BUG (reported, not fixed): `mergedAliases` hands the merged-away
-  // aliases PLUS the merged-away name to `normalizePlayerAliasList`, which
-  // refuses on raw length > 32 before it de-duplicates. A merged-away row at
-  // the cap whose name is already among its aliases (33 raw, 32 distinct) is
-  // refused although the distinct count fits. Flip to a plain `test` when fixed.
-  test.fails("a merged-away row at the alias cap whose own name repeats one of them is not refused", () => {
+  test("a merged-away row at the alias cap whose own name repeats one of them is not refused", () => {
     const shared = names(MAX_PLAYER_ALIASES, "Shared");
     const plan = planPlayerMerge(keep({ aliases: shared }), away({ name: shared[0], aliases: shared }), [], []);
     expect(plan.refusal).toBeUndefined();
