@@ -1218,9 +1218,9 @@ export const cardRequestKindValidator = v.union(v.literal("card"), v.literal("se
  * deployment; see `platformFacets`). SportLots is not a listing destination,
  * so it is not here.
  *
- * NEO-536: `syncReports.platform` pins this union too (a collector's report
- * of a held-back set), so removing a literal needs those rows cleared first.
- * NEO-720: `requests.subject.platform` pins it the same way.
+ * NEO-720: `requests.subject.platform` pins this union (a collector's sync
+ * request about a held-back set), so removing a literal needs those rows
+ * cleared first.
  */
 export const listingPlatformValidator = v.union(v.literal("bsc"), v.literal("ebay"));
 
@@ -1265,9 +1265,8 @@ export const ebayConditionCodeValidator = v.union(v.literal("NM"), v.literal("EX
  *                  builder. NB's own hold, not a platform refusal
  * A new reason widens this union (additive, deploy before writing it).
  * Removing one needs every row carrying it cleared first: the listing tables
- * here and, since NEO-536, `syncReports.cards[].reason` (a collector's report
- * keeps the reason it was sent with until an admin closes it, and after).
- * NEO-720: `requests.detail.cards[].reason` pins it the same way.
+ * here and, since NEO-720, `requests.detail.cards[].reason` (a collector's sync
+ * request keeps the reason it was sent with until the crew closes it, and after).
  */
 export const listingProblemReasonValidator = v.union(
   v.literal("noLink"),
@@ -1286,9 +1285,6 @@ export const listingProblemReasonValidator = v.union(
   v.literal("titleTooLong"),
 );
 
-/** NEO-536 — where a collector's sync report stands. `open` until an admin closes it. */
-export const syncReportStatusValidator = v.union(v.literal("open"), v.literal("fixed"), v.literal("notABug"));
-
 /**
  * NEO-720 — what a request is about. A new kind adds a literal here AND a
  * member to `requestValidator` (both additive; see the widening rule in the
@@ -1303,7 +1299,7 @@ export const requestStateValidator = v.union(v.literal("open"), v.literal("close
 /** NEO-720 — the two sides of every thread. The crew is one shared side. */
 export const requestSideValidator = v.union(v.literal("collector"), v.literal("crew"));
 
-/** NEO-720 — how a sync request was closed by the crew (was `syncReportStatusValidator` minus `open`). */
+/** NEO-720 — how a sync request was closed by the crew (was the NEO-536 sync report's `fixed`/`notABug` status). */
 export const syncResolutionValidator = v.union(v.literal("fixed"), v.literal("notABug"));
 /** NEO-720 — how a card or set request was decided (was `cardRequestStatusValidator` minus `waiting`). */
 export const catalogResolutionValidator = v.union(v.literal("added"), v.literal("declined"));
@@ -1313,7 +1309,7 @@ export const requestResolutionValidator = v.union(syncResolutionValidator, catal
 /** NEO-720 — a thread event a message may carry. */
 export const requestEventValidator = v.union(v.literal("closed"), v.literal("reopened"));
 
-/** One held-back card a sync request names (the NEO-536 `syncReports.cards` shape, unchanged). */
+/** One held-back card a sync request names (the NEO-536 sync report's `cards` shape, unchanged). */
 export const syncRequestCardValidator = v.object({
   cardId: v.id("cardChecklist"),
   reason: listingProblemReasonValidator,
@@ -5169,57 +5165,6 @@ export default defineSchema({
     .index("by_card", ["cardId"]),
 
   /**
-   * ── NEO-361: "Can't find it? Ask us to add it." ──────────────────────────
-   *
-   * One row per request a collector sends. `kind: "card"` asks for a card in
-   * a set NB has; the request made a private card (`privateCardId`) the
-   * collector can own from the moment they send it. `kind: "set"` asks for a
-   * whole set NB lacks; it made a private set (`privateSetId`) the collector
-   * files private cards into. Jason, 2026-10-26: anything waiting or
-   * declined stays privately ownable.
-   *
-   * What the collector typed is kept verbatim (trimmed, capped) for the
-   * admin, with the raw search text that led here (`searched`). Nothing here
-   * becomes catalog data on its own: an admin confirms every field when
-   * adding the card or building the set (product invariant 3). NB data only:
-   * no marketplace field.
-   *
-   * Withdrawing deletes the row and everything it made (the private card or
-   * set, its private cards and every copy of them), so there is no withdrawn
-   * status.
-   */
-  cardRequests: defineTable({
-    ownerId: v.string(),
-    kind: cardRequestKindValidator,
-    status: cardRequestStatusValidator,
-    privateCardId: v.optional(v.id("privateCards")),
-    privateSetId: v.optional(v.id("privateSets")),
-    /** NEO-720 — the `requests` row the backfill made from this one. Goes with the table in PR2. */
-    migratedTo: v.optional(v.id("requests")),
-    /** The search box's text when the collector asked, raw. */
-    searched: v.optional(v.string()),
-    notes: v.optional(v.string()),
-    /**
-     * A snapshot of what was asked, for the request list after the private
-     * card has gone (an approval deletes it): "1996 Score #41 Reggie White".
-     */
-    label: v.string(),
-    /** The admin's note to the collector on a decision. */
-    decisionNote: v.optional(v.string()),
-    decidedBy: v.optional(v.string()),
-    decidedAt: v.optional(v.number()),
-    /** On an added card request: the NB card it became. */
-    addedCardId: v.optional(v.id("cardChecklist")),
-    /** On an added set request: the NB set it became. */
-    addedSetId: v.optional(v.id("selectorOptions")),
-    lastUpdated: v.number(),
-  })
-    // The collector's own list, newest first (prefix ownerId), and the cap.
-    .index("by_owner", ["ownerId", "lastUpdated"])
-    // The admin queue (eq status, oldest first) and its count.
-    .index("by_status", ["status", "lastUpdated"]),
-
-  /**
    * ── NEO-361: a set a collector asked for, theirs alone ───────────────────
    *
    * Made by a set request. Free text as the collector read it off the card
@@ -5230,8 +5175,7 @@ export default defineSchema({
    */
   privateSets: defineTable({
     ownerId: v.string(),
-    /** NEO-720 — a legacy `cardRequests` id until the backfill re-points it; PR2 narrows to `requests`. */
-    requestId: v.union(v.id("cardRequests"), v.id("requests")),
+    requestId: v.id("requests"),
     sportId: v.id("selectorOptions"),
     year: v.string(),
     brand: v.string(),
@@ -5261,8 +5205,7 @@ export default defineSchema({
    */
   privateCards: defineTable({
     ownerId: v.string(),
-    /** NEO-720 — a legacy `cardRequests` id until the backfill re-points it; PR2 narrows to `requests`. */
-    requestId: v.union(v.id("cardRequests"), v.id("requests")),
+    requestId: v.id("requests"),
     setId: v.optional(v.id("selectorOptions")),
     variantId: v.optional(v.id("selectorOptions")),
     privateSetId: v.optional(v.id("privateSets")),
@@ -6208,58 +6151,6 @@ export default defineSchema({
   })
     .index("by_leaf_key", ["leafId", "kind", "nameKey", "sportId"])
     .index("by_leaf_expires", ["leafId", "expiresAt"]),
-
-  /**
-   * ── NEO-536: a collector's report of one held-back set ───────────────────
-   *
-   * One row per report: one variant on one listing platform whose last sync
-   * held cards back for a reason only the admin team can fix
-   * (`lib/collection/sync-report.REPORTABLE_SYNC_REASONS`). Made by
-   * `syncReports.report` from the collector's own `marketplaceListingSyncs`
-   * record (the client sends no card ids); a second report of the same set
-   * and platform while one is open refreshes it.
-   *
-   * `label` is a snapshot of the set's name at report time (the dashboard's
-   * `ListingLabels` words), for the lists after the variant is gone. `cards`
-   * are the reportable problems that named an NB card, at most 30;
-   * `heldBack` is how many there were in all. `detail` snapshots the sync
-   * record's problem detail for `rejected` and `missingAspect` only, cut to
-   * 200 characters: display-only for the admin, never written anywhere as NB
-   * data. `note` is the collector's, trimmed, at most 500.
-   *
-   * No auto-close: an admin closes a report as `fixed` or `notABug`
-   * (`closeNote` required for `notABug`), and the close settles every open
-   * report on that (variant, platform) across collectors, because the fix is
-   * to NB's shared catalog. A withdrawn report is deleted, so it has no
-   * status. `closedBy` is the admin's id and never returned to a collector.
-   * NB data only: no marketplace value.
-   */
-  syncReports: defineTable({
-    ownerId: v.string(),
-    platform: listingPlatformValidator,
-    variantId: v.id("selectorOptions"),
-    label: v.string(),
-    cards: v.array(v.object({ cardId: v.id("cardChecklist"), reason: listingProblemReasonValidator, detail: v.optional(v.string()) })),
-    heldBack: v.number(),
-    note: v.optional(v.string()),
-    status: syncReportStatusValidator,
-    closedBy: v.optional(v.string()),
-    closedAt: v.optional(v.number()),
-    closeNote: v.optional(v.string()),
-    /** NEO-720 — the `requests` row the backfill made (or merged this into). Goes with the table in PR2. */
-    migratedTo: v.optional(v.id("requests")),
-    lastUpdated: v.number(),
-  })
-    // The collector's open reports and their cap (eq owner + "open"), the
-    // closed ones newest first (eq owner + status, order desc), and the
-    // per-user test reset (prefix owner).
-    .index("by_owner_status_closed", ["ownerId", "status", "closedAt"])
-    // One collector's open report on a set (all four, `.first()`), and an
-    // admin close's group: every open report on it (eq variant + platform +
-    // "open").
-    .index("by_variant_platform_status_owner", ["variantId", "platform", "status", "ownerId"])
-    // The admin queue: open reports oldest first (eq "open").
-    .index("by_status_closed", ["status", "closedAt"]),
 
   /**
    * ── NEO-720: a collector's request to the crew, one thread each ─────────

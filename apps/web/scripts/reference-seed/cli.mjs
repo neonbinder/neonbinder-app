@@ -102,7 +102,6 @@ export const SELECTOR_DEPENDANT_TABLES = [
   // (`resetCardRequestsBatch`), before the selector rows.
   "privateCards",
   "privateSets",
-  "cardRequests",
   // NEO-720 — the unified requests (subject.variantId, detail.addedSetId, and
   // detail.cards[].cardId inside the sync member). Drained by the same reset
   // batch, with their threads (`requestMessages`, which hold no selector id).
@@ -119,9 +118,6 @@ export const SELECTOR_DEPENDANT_TABLES = [
   // before the selector rows and the cards.
   "listingOutbox",
   "marketplaceListingSyncs",
-  // NEO-536 — a collector's report of a held-back set (variantId). Drained
-  // by the same reset batch (`resetMarketplaceListingBatch`).
-  "syncReports",
   // NEO-509 — a sale line's description names NB's sport row
   // (`items[].listed.sportId`). Drained by the same reset batch.
   "marketplaceSales",

@@ -42,7 +42,6 @@ import type * as backfillKnownBrands from "../backfillKnownBrands.js";
 import type * as backfillListingDescriptions from "../backfillListingDescriptions.js";
 import type * as backfillListingShortNames from "../backfillListingShortNames.js";
 import type * as backfillPromotedParallelFacet from "../backfillPromotedParallelFacet.js";
-import type * as backfillRequests from "../backfillRequests.js";
 import type * as backfillVariantFacetAndBaseRole from "../backfillVariantFacetAndBaseRole.js";
 import type * as backfillVariantPrintRun from "../backfillVariantPrintRun.js";
 import type * as backfillVariantTypeRole from "../backfillVariantTypeRole.js";
@@ -355,7 +354,6 @@ declare const fullApi: ApiFromModules<{
   backfillListingDescriptions: typeof backfillListingDescriptions;
   backfillListingShortNames: typeof backfillListingShortNames;
   backfillPromotedParallelFacet: typeof backfillPromotedParallelFacet;
-  backfillRequests: typeof backfillRequests;
   backfillVariantFacetAndBaseRole: typeof backfillVariantFacetAndBaseRole;
   backfillVariantPrintRun: typeof backfillVariantPrintRun;
   backfillVariantTypeRole: typeof backfillVariantTypeRole;
