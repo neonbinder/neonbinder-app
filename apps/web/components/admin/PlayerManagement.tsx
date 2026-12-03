@@ -2445,6 +2445,7 @@ function PlayerDetail({
         <PlayerMergeDialog
           playerId={player._id}
           playerName={player.name}
+          playerBirthYear={player.birthYear}
           onClose={() => setMergeOpen(false)}
           onMerged={(merged) => {
             setMergeOpen(false);
@@ -3282,9 +3283,12 @@ export default function PlayerManagement() {
               reveal={revealId === selected._id}
               noticeFocusIdRef={noticeFocusIdRef}
               onSelect={selectPlayer}
-              onMerged={({ keepId, keepName, mergeName }) => {
+              onMerged={({ keepId, keepName, keepBirthYear }) => {
                 noticeFocusIdRef.current = keepId;
-                selectPlayer(keepId, `Merged ${mergeName} into ${keepName}.`);
+                selectPlayer(
+                  keepId,
+                  `Merged into ${keepName}${keepBirthYear === null ? "" : ` (b. ${keepBirthYear})`}.`,
+                );
               }}
             />
           ) : selectedId && selected === undefined ? (

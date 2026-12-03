@@ -596,7 +596,7 @@ describe("mergeStep: finish", () => {
     const t = newT();
     const w = await world(t);
     await patchPlayer(t, w.keep, { birthYear: 2001, birthDate: "2001-03-04", isHallOfFame: false, externalIds: { wikidataId: "Q1" } });
-    await patchPlayer(t, w.away, { birthYear: 2002, birthDate: "2002-03-04", isHallOfFame: true, externalIds: { wikidataId: "Q2" } });
+    await patchPlayer(t, w.away, { birthYear: 2002, birthDate: "2002-03-04", isHallOfFame: true, externalIds: { wikidataId: "Q1" } });
     await runMerge(t, w);
     const kept = (await player(t, w.keep))!;
     expect(kept).toMatchObject({ birthYear: 2001, birthDate: "2001-03-04", isHallOfFame: false });
@@ -616,17 +616,34 @@ describe("mergeStep: finish", () => {
     expect(holders.map((p) => p._id)).toEqual([w.keep]);
   });
 
-  test("two MLB links: the kept one stays, the merged-away one is dropped", async () => {
+  test("two different MLB links, or two different Wikidata ids, refuse every step and write nothing", async () => {
+    for (const [keepIds, awayIds, text] of [
+      [{ mlbamId: 700001 }, { mlbamId: 700002 }, /different MLB players/],
+      [{ wikidataId: "Q1" }, { wikidataId: "Q2" }, /different Wikidata ids/],
+    ] as const) {
+      const t = newT();
+      const w = await world(t);
+      await patchPlayer(t, w.keep, { externalIds: keepIds });
+      await patchPlayer(t, w.away, { externalIds: awayIds });
+      const p = (await preview(t, w))!;
+      expect(p.refusal).toMatch(text);
+      for (const phase of ["cards", "finish"] as const) {
+        await expect(step(t, w, p.fingerprint, phase)).rejects.toThrow(text);
+      }
+      expect(await player(t, w.away)).not.toBeNull();
+      expect((await player(t, w.keep))!.externalIds).toEqual(keepIds);
+    }
+  });
+
+  test("a link only the merged-away row has still moves", async () => {
     const t = newT();
     const w = await world(t);
-    await patchPlayer(t, w.keep, { externalIds: { mlbamId: 700001 } });
+    await patchPlayer(t, w.keep, { externalIds: { wikidataId: "Q1" } });
     await patchPlayer(t, w.away, { externalIds: { mlbamId: 700002 } });
+    const p = (await preview(t, w))!;
+    expect(p.refusal).toBeUndefined();
     await runMerge(t, w);
-    expect((await player(t, w.keep))!.externalIds).toEqual({ mlbamId: 700001 });
-    const dropped = await t.run((ctx) =>
-      ctx.db.query("players").withIndex("by_mlbam_id", (q) => q.eq("externalIds.mlbamId", 700002)).collect(),
-    );
-    expect(dropped).toEqual([]);
+    expect((await player(t, w.keep))!.externalIds).toEqual({ wikidataId: "Q1", mlbamId: 700002 });
   });
 
   test("a birth date that moves and contradicts the kept birth year raises the birth-year question", async () => {
@@ -815,7 +832,7 @@ describe("mergePreview", () => {
   test("it describes both rows and the result, writes nothing, and never carries an MLB id", async () => {
     const t = newT();
     const w = await world(t);
-    await patchPlayer(t, w.keep, { birthYear: 2001, externalIds: { mlbamId: 700001 } });
+    await patchPlayer(t, w.keep, { birthYear: 2001 });
     await patchPlayer(t, w.away, {
       birthYear: 2002,
       isHallOfFame: true,
@@ -838,7 +855,7 @@ describe("mergePreview", () => {
     const p = (await preview(t, w))!;
 
     expect(await snapshot()).toEqual(before);
-    expect(p.keep).toMatchObject({ id: w.keep, name: BRAD, sport: "Baseball", birthYear: 2001, linkedToMlb: true, cardCount: 1, cameoCount: 0 });
+    expect(p.keep).toMatchObject({ id: w.keep, name: BRAD, sport: "Baseball", birthYear: 2001, linkedToMlb: false, cardCount: 1, cameoCount: 0 });
     expect(p.merge).toMatchObject({
       id: w.away,
       name: BRAD_OLD,
@@ -865,11 +882,26 @@ describe("mergePreview", () => {
       cameoCount: 1,
     });
     expect(p.result.stints).toHaveLength(1);
-    expect(p.conflicts.map((c) => c.field)).toEqual(["Birth year", "MLB link"]);
+    expect(p.result.linkedToMlb).toBe(true);
+    expect(p.conflicts.map((c) => c.field)).toEqual(["Birth year"]);
     expect(p.refusal).toBeUndefined();
-    const text = JSON.stringify(p);
-    expect(text).not.toContain("700001");
-    expect(text).not.toContain("700002");
+    expect(JSON.stringify(p)).not.toContain("700002");
+  });
+
+  test("it says whether the names or the home sports differ, and still lets the merge run", async () => {
+    const t = newT();
+    const w = await world(t);
+    // Vincent Jackson is a different name; same home sport until patched below.
+    const sameSport = (await preview(t, w, w.keep, w.other))!;
+    expect(sameSport.differs).toEqual({ names: true, sports: false });
+    await patchPlayer(t, w.other, { sportId: w.football });
+    const both = (await preview(t, w, w.keep, w.other))!;
+    expect(both.differs).toEqual({ names: true, sports: true });
+    expect(both.refusal).toBeUndefined();
+    await patchPlayer(t, w.other, { name: BRAD });
+    expect((await preview(t, w, w.keep, w.other))!.differs).toEqual({ names: false, sports: true });
+    await patchPlayer(t, w.other, { sportId: w.sport });
+    expect((await preview(t, w, w.keep, w.other))!.differs).toEqual({ names: false, sports: false });
   });
 
   test("a refusal rides in the preview", async () => {

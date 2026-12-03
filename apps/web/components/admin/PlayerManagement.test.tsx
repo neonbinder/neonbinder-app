@@ -160,6 +160,7 @@ vi.mock("./PlayerMergeDialog", () => ({
     onMerged: (m: {
       keepId: string;
       keepName: string;
+      keepBirthYear: number | null;
       mergeName: string;
     }) => void;
   }) => (
@@ -169,6 +170,7 @@ vi.mock("./PlayerMergeDialog", () => ({
         onMerged({
           keepId: "p-trout",
           keepName: "Mike Trout",
+          keepBirthYear: 1991,
           mergeName: "Ken Griffey Jr.",
         })
       }
@@ -3791,7 +3793,7 @@ describe("NEO-463: a one-word name that is a piece of a fuller one", () => {
 });
 
 /**
- * NEO-726 — after a merge the `Merged {a} into {b}.` line owns focus. The kept
+ * NEO-726 — after a merge the `Merged into {b} (b. {year}).` line owns focus. The kept
  * player's panel mounts in the same commit and its heading takes focus on
  * mount; StrictMode (dev) re-runs that heading effect after the screen's
  * notice focus, so the outcome used to depend on effect order. Rendered under
@@ -3810,7 +3812,7 @@ describe("NEO-726: the merged notice keeps focus", () => {
     fireEvent.click(screen.getByRole("button", { name: "Merge into…" }));
     fireEvent.click(screen.getByRole("button", { name: "Finish stub merge" }));
 
-    const notice = await screen.findByText("Merged Ken Griffey Jr. into Mike Trout.");
+    const notice = await screen.findByText("Merged into Mike Trout (b. 1991).");
     await waitFor(() => expect(document.activeElement).toBe(notice));
     expect(screen.getByRole("heading", { level: 3, name: "Mike Trout" })).toBeTruthy();
     expect(document.activeElement).toBe(notice);

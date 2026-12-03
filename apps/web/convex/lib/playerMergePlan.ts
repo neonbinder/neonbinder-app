@@ -9,9 +9,9 @@
  *
  * What moves, field by field (D1-D4 of the plan):
  *   - birthYear, birthDate, isHallOfFame, wikidataId, mlbamId: the kept value
- *     wins; a value only the merged-away row has moves. Two different MLB ids
- *     keep the kept one and drop the merged-away link (said in a conflict
- *     line; the id itself is never put in a line).
+ *     wins; a value only the merged-away row has moves. Two different MLB ids,
+ *     or two different Wikidata ids, are two people: the plan refuses (Jason,
+ *     2026-12-03; the MLB id itself is never put in a line).
  *   - stints: the union, one per `(teamId, fromYear ?? "undated", role ??
  *     "player")` as `savePlayerFields` keys them. A match keeps the kept
  *     row's stint whole (its `toYear` included).
@@ -84,6 +84,11 @@ export type PlayerMergePlan = {
   addedAliases: string[];
   addedSportIds: Array<Id<"selectorOptions">>;
   conflicts: MergeConflict[];
+  /**
+   * Whether the two rows read as different players: names by the normalized
+   * player-name key, sports by home sport. Only warns; it never refuses.
+   */
+  differs: { names: boolean; sports: boolean };
   /** Words for the operator when the merge cannot run; absent when it can. */
   refusal?: string;
   /** Changes whenever either row's mergeable facts do. No MLB id value in it. */
@@ -91,6 +96,11 @@ export type PlayerMergePlan = {
 };
 
 /** The merged-away name and sport copy are worded for an operator who just picked both rows. */
+export const MERGE_DIFFERENT_MLB =
+  "These two are linked to different MLB players, so they're two people. If one link is wrong, Undo link on that player first, then merge.";
+export const MERGE_DIFFERENT_WIKIDATA =
+  "These two have different Wikidata ids, so they're two people. If one is wrong, clear it on that player first, then merge.";
+
 export const MERGE_PLAYER_CHANGED = "That player changed since you opened this. Close and try again.";
 
 const stintOf = (s: MergeStint): MergeStint => ({
@@ -201,21 +211,20 @@ export function planPlayerMerge(
       dropped: merge.isHallOfFame ? "Yes" : "No",
     });
   }
+  // Two ids that name two different people are not a field to pick a winner
+  // for: the merge is refused, and the operator fixes the wrong link first.
+  const keptMlb = keep.externalIds?.mlbamId;
+  const droppedMlb = merge.externalIds?.mlbamId;
+  const differentIds: string[] = [];
+  if (keptMlb !== undefined && droppedMlb !== undefined && keptMlb !== droppedMlb) {
+    differentIds.push(MERGE_DIFFERENT_MLB);
+  }
   const keptQid = keep.externalIds?.wikidataId;
   const droppedQid = merge.externalIds?.wikidataId;
   if (keptQid !== undefined && droppedQid !== undefined && keptQid !== droppedQid) {
-    conflicts.push({ field: "Wikidata id", kept: keptQid, dropped: droppedQid });
+    differentIds.push(MERGE_DIFFERENT_WIKIDATA);
   }
-  const keptMlb = keep.externalIds?.mlbamId;
-  const droppedMlb = merge.externalIds?.mlbamId;
-  if (keptMlb !== undefined && droppedMlb !== undefined && keptMlb !== droppedMlb) {
-    // The ids themselves never leave the server.
-    conflicts.push({
-      field: "MLB link",
-      kept: "Linked to an MLB player",
-      dropped: "Linked to a different MLB player",
-    });
-  }
+  if (differentIds.length > 0) refusal = differentIds.join(" ");
 
   // ---- stints: the union, the kept row's stint wins a match whole
   const keptStints = (keep.teamYears ?? []).map(stintOf);
@@ -286,6 +295,10 @@ export function planPlayerMerge(
     addedAliases,
     addedSportIds,
     conflicts,
+    differs: {
+      names: normalizePlayerName(keep.name) !== normalizePlayerName(merge.name),
+      sports: keep.sportId !== merge.sportId,
+    },
     ...(refusal !== undefined ? { refusal } : {}),
     fingerprint,
   };

@@ -3,8 +3,8 @@
  * to the KEPT row (pure; the database half is `playerMerge.test.ts`).
  *
  * Pinned: the kept value wins field by field and a value only the merged-away
- * row has moves; two different MLB ids keep the kept one without printing
- * either; stints are a union keyed `(team, fromYear ?? undated, role ??
+ * row has moves; two different MLB ids, or two different Wikidata ids, refuse
+ * (the MLB id is never printed); stints are a union keyed `(team, fromYear ?? undated, role ??
  * player)` with the kept stint winning a match whole; the merged-away home
  * sport and extras become kept extras; the merged-away NAME becomes an alias
  * (Jason, Q1, 2026-12-03); each cap refuses in the plan, not at write time;
@@ -17,7 +17,13 @@ import {
   MAX_PLAYER_EXTRA_SPORTS,
   MAX_PLAYER_TEAM_YEARS,
 } from "../players";
-import { mergeStintKey, planPlayerMerge, type MergePlayer } from "./playerMergePlan";
+import {
+  MERGE_DIFFERENT_MLB,
+  MERGE_DIFFERENT_WIKIDATA,
+  mergeStintKey,
+  planPlayerMerge,
+  type MergePlayer,
+} from "./playerMergePlan";
 
 const sport = (s: string) => `sport_${s}` as unknown as Id<"selectorOptions">;
 const team = (s: string) => `team_${s}` as unknown as Id<"teams">;
@@ -38,7 +44,7 @@ describe("planPlayerMerge: scalar facts", () => {
   test("the kept value wins where both rows hold one, and each difference is a conflict line", () => {
     const plan = planPlayerMerge(
       keep({ birthYear: 2001, birthDate: "2001-05-01", isHallOfFame: false, externalIds: { wikidataId: "Q1" } }),
-      away({ birthYear: 2002, birthDate: "2002-05-01", isHallOfFame: true, externalIds: { wikidataId: "Q2" } }),
+      away({ birthYear: 2002, birthDate: "2002-05-01", isHallOfFame: true, externalIds: { wikidataId: "Q1" } }),
       [],
       [],
     );
@@ -59,7 +65,6 @@ describe("planPlayerMerge: scalar facts", () => {
       "Birth year",
       "Birth date",
       "Hall of Fame",
-      "Wikidata id",
     ]);
     expect(plan.conflicts[0]).toEqual({ field: "Birth year", kept: "2001", dropped: "2002" });
     expect(plan.conflicts[2]).toEqual({ field: "Hall of Fame", kept: "No", dropped: "Yes" });
@@ -97,31 +102,89 @@ describe("planPlayerMerge: scalar facts", () => {
     expect(plan.moved.mlbamId).toBe(false);
   });
 
-  test("two different MLB ids keep the kept link, and no line or fingerprint carries either id", () => {
+  test("two different MLB ids refuse, and no line or fingerprint carries either id", () => {
     const plan = planPlayerMerge(
       keep({ externalIds: { mlbamId: 111222 } }),
       away({ externalIds: { mlbamId: 333444 } }),
       [],
       [],
     );
-    expect(plan.result.mlbamId).toBe(111222);
-    expect(plan.moved.mlbamId).toBe(false);
-    expect(plan.conflicts).toEqual([
-      {
-        field: "MLB link",
-        kept: "Linked to an MLB player",
-        dropped: "Linked to a different MLB player",
-      },
-    ]);
-    const text = JSON.stringify([plan.conflicts, plan.fingerprint]);
+    expect(plan.refusal).toBe(MERGE_DIFFERENT_MLB);
+    expect(plan.refusal).toContain("Undo link on that player first");
+    expect(plan.conflicts).toEqual([]);
+    const text = JSON.stringify([plan.refusal, plan.conflicts, plan.fingerprint]);
     expect(text).not.toContain("111222");
     expect(text).not.toContain("333444");
+  });
+
+  test("two different Wikidata ids refuse; the same id does not", () => {
+    const plan = planPlayerMerge(
+      keep({ externalIds: { wikidataId: "Q1" } }),
+      away({ externalIds: { wikidataId: "Q2" } }),
+      [],
+      [],
+    );
+    expect(plan.refusal).toBe(MERGE_DIFFERENT_WIKIDATA);
+    expect(plan.refusal).toContain("clear it on that player first");
+    expect(
+      planPlayerMerge(
+        keep({ externalIds: { wikidataId: "Q1" } }),
+        away({ externalIds: { wikidataId: "Q1" } }),
+        [],
+        [],
+      ).refusal,
+    ).toBeUndefined();
+  });
+
+  test("both ids differing give both lines", () => {
+    const plan = planPlayerMerge(
+      keep({ externalIds: { mlbamId: 1, wikidataId: "Q1" } }),
+      away({ externalIds: { mlbamId: 2, wikidataId: "Q2" } }),
+      [],
+      [],
+    );
+    expect(plan.refusal).toBe(`${MERGE_DIFFERENT_MLB} ${MERGE_DIFFERENT_WIKIDATA}`);
+  });
+
+  test("an id only one side holds is never a refusal, and still moves", () => {
+    const fromAway = planPlayerMerge(keep(), away({ externalIds: { mlbamId: 7, wikidataId: "Q2" } }), [], []);
+    expect(fromAway.refusal).toBeUndefined();
+    expect(fromAway.moved).toMatchObject({ mlbamId: true, wikidataId: true });
+    const onlyKept = planPlayerMerge(keep({ externalIds: { mlbamId: 7, wikidataId: "Q2" } }), away(), [], []);
+    expect(onlyKept.refusal).toBeUndefined();
   });
 
   test("a merged-away row with only the kept row linked to MLB moves nothing", () => {
     const plan = planPlayerMerge(keep({ externalIds: { mlbamId: 9 } }), away(), [], []);
     expect(plan.result.mlbamId).toBe(9);
     expect(plan.moved.mlbamId).toBe(false);
+  });
+});
+
+describe("planPlayerMerge: differs", () => {
+  test("names compare by the normalized player-name key; sports by home sport", () => {
+    const base = { name: "Enrique Bradfield Jr." };
+    expect(planPlayerMerge(keep(base), away(base), [], []).differs).toEqual({ names: false, sports: false });
+    expect(
+      planPlayerMerge(keep(base), away({ name: "ENRIQUE  Bradfield Jr." }), [], []).differs.names,
+    ).toBe(false);
+    expect(planPlayerMerge(keep(base), away({ name: "Bassel Jradi" }), [], []).differs).toEqual({
+      names: true,
+      sports: false,
+    });
+    expect(planPlayerMerge(keep(base), away({ sportId: sport("other") }), [], []).differs).toEqual({
+      names: false,
+      sports: true,
+    });
+    expect(
+      planPlayerMerge(keep(base), away({ name: "Bassel Jradi", sportId: sport("other") }), [], []).differs,
+    ).toEqual({ names: true, sports: true });
+  });
+
+  test("differing names or sports never refuse", () => {
+    expect(
+      planPlayerMerge(keep(), away({ name: "Bassel Jradi", sportId: sport("other") }), [], []).refusal,
+    ).toBeUndefined();
   });
 });
 

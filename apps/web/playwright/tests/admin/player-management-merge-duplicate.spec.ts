@@ -1,7 +1,7 @@
 // ONE FEATURE (NEO-726): a duplicate player is merged into the player to keep
 // from his panel's "Merge into…". The dialog picks the player to keep (each
 // option told apart by its birth year), previews both rows side by side (who
-// stays, what moves: his card, his stint, his alias; where both hold a value,
+// stays, what moves: his card, his stint, his alias; where they differ,
 // which one wins), Escape changes nothing, and "Yes, merge" moves it all onto
 // the kept player and says so, with the duplicate gone from the list.
 //
@@ -144,10 +144,10 @@ test(
     await pickKeeper();
 
     // ── 3. The preview: P keeps, D goes; what moves; which birth year wins ──
-    const dialog = page.getByRole("dialog", { name: `Merge ${name} into ${name}?` });
+    const dialog = page.getByRole("dialog", { name: `Merge ${name} (b. 2002) into ${name} (b. 2001)?` });
     await expect(dialog).toBeVisible();
     // The title takes focus, so the question is what is read out first.
-    await expect(dialog.getByRole("heading", { name: `Merge ${name} into ${name}?`, level: 2 })).toBeFocused();
+    await expect(dialog.getByRole("heading", { name: `Merge ${name} (b. 2002) into ${name} (b. 2001)?`, level: 2 })).toBeFocused();
     const preview = dialog.getByRole("group", { name: "Merge preview" });
     const kept = preview.getByRole("group", { name: `Kept player: ${name}` });
     const gone = preview.getByRole("group", { name: `Merged-away player: ${name}` });
@@ -161,11 +161,13 @@ test(
     await expect(gone.getByText("1 card", { exact: true })).toBeVisible();
     const moves = [`1 card`, `Stint: ${X} · 2020–2021`, `Alias: ${alias}`];
     await expect(preview.getByRole("region", { name: "What moves" }).getByRole("listitem")).toHaveText(moves);
-    await expect(preview.getByRole("region", { name: "Both have a value" }).getByRole("listitem")).toHaveText([
+    await expect(preview.getByRole("region", { name: "Where they differ" }).getByRole("listitem")).toHaveText([
       "Birth year: 2001 (kept), 2002 (dropped)",
     ]);
     await expect(dialog.getByRole("button", { name: `Keep ${name}, b. 2002 instead`, exact: true })).toBeVisible();
-    await expect(dialog.getByText(`${name} is deleted once everything has moved. There is no undo.`)).toBeVisible();
+    await expect(dialog.getByText(`${name} (b. 2002) is deleted once everything has moved. There is no undo.`)).toBeVisible();
+    // Same name, same sport: nothing warns that these may be two different players.
+    await expect(dialog.getByText(/Different (names|sports)/)).toHaveCount(0);
     const yesMerge = dialog.getByRole("button", { name: "Yes, merge", exact: true });
     await expect(yesMerge).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
@@ -189,7 +191,7 @@ test(
     await yesMerge.click();
 
     // ── 6. The result: P's panel, with D's card, stint and alias; D is gone ──
-    const merged = page.getByRole("status").filter({ hasText: `Merged ${name} into ${name}.` });
+    const merged = page.getByRole("status").filter({ hasText: `Merged into ${name} (b. 2001).` });
     await expect(merged).toBeVisible();
     await expect(merged).toBeFocused();
     await expect(dialog).toHaveCount(0);

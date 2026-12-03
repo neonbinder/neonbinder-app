@@ -69,6 +69,7 @@ const previewOf = (over: Record<string, unknown> = {}) => {
     merge,
     result: { ...keep },
     conflicts: [] as { field: string; kept: string; dropped: string }[],
+    differs: { names: false, sports: false },
     fingerprint: "fp-1",
     ...over,
   };
@@ -109,6 +110,7 @@ function Host() {
         <PlayerMergeDialog
           playerId={OPEN_ID as never}
           playerName="Ken Griffey"
+          playerBirthYear={1970}
           onClose={() => {
             onCloseSpy();
             setOpen(false);
@@ -258,7 +260,7 @@ describe("PlayerMergeDialog preview", () => {
   it("titles the step with who goes into whom and moves focus to the title", async () => {
     await openToPreview();
     const title = await screen.findByRole("heading", {
-      name: "Merge Ken Griffey into Ken Griffey Jr.?",
+      name: "Merge Ken Griffey (b. 1970) into Ken Griffey Jr. (b. 1969)?",
     });
     await waitFor(() => expect(document.activeElement).toBe(title));
   });
@@ -278,13 +280,13 @@ describe("PlayerMergeDialog preview", () => {
     openDialog();
     await pickOther().catch(() => undefined);
     const title = await screen.findByRole("heading", {
-      name: "Merge Ken Griffey into Ken Griffey Jr.?",
+      name: "Merge Ken Griffey (b. 1970) into Ken Griffey Jr. (b. 1969)?",
     });
     await waitFor(() => expect(document.activeElement).toBe(title));
     expect(status()).toBe("Comparing the two players…");
     await act(async () => pending.resolve(previewOf()));
     await waitFor(() => expect(status()).toBe(""));
-    expect(screen.getByRole("heading", { name: "Merge Ken Griffey into Ken Griffey Jr.?" })).toBe(
+    expect(screen.getByRole("heading", { name: "Merge Ken Griffey (b. 1970) into Ken Griffey Jr. (b. 1969)?" })).toBe(
       title,
     );
   });
@@ -328,25 +330,32 @@ describe("PlayerMergeDialog preview", () => {
     expect(screen.getByText("No cards or details to move.")).toBeTruthy();
   });
 
-  it("lists each conflict under 'Both have a value'", async () => {
+  it("lists each conflict under 'Where they differ', above 'What moves'", async () => {
     await openToPreview(
       previewOf({
         conflicts: [{ field: "Birth year", kept: "1969", dropped: "1970" }],
       }),
     );
-    expect(screen.getByRole("heading", { name: "Both have a value" })).toBeTruthy();
+    const differ = screen.getByRole("heading", { name: "Where they differ" });
     expect(screen.getByText("Birth year: 1969 (kept), 1970 (dropped)")).toBeTruthy();
+    const moves = screen.getByRole("heading", { name: "What moves" });
+    expect(
+      differ.compareDocumentPosition(moves) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
   });
 
-  it("omits 'Both have a value' when nothing conflicts", async () => {
+  it("omits 'Where they differ' when nothing conflicts", async () => {
     await openToPreview();
+    expect(screen.queryByRole("heading", { name: "Where they differ" })).toBeNull();
     expect(screen.queryByRole("heading", { name: "Both have a value" })).toBeNull();
   });
 
   it("states that the merge cannot be undone", async () => {
     await openToPreview();
     expect(
-      screen.getByText("Ken Griffey is deleted once everything has moved. There is no undo."),
+      screen.getByText(
+        "Ken Griffey (b. 1970) is deleted once everything has moved. There is no undo.",
+      ),
     ).toBeTruthy();
   });
 
@@ -374,13 +383,13 @@ describe("PlayerMergeDialog swap", () => {
   it("re-reads the preview the other way round and re-titles", async () => {
     await openToPreview();
     const swapped = previewOf({
-      keep: side({ name: "Ken Griffey" }),
+      keep: side({ name: "Ken Griffey", birthYear: 1970 }),
       merge: side({ name: "Ken Griffey Jr." }),
       fingerprint: "fp-2",
     });
     previewQuery.mockResolvedValue(swapped);
     fireEvent.click(screen.getByRole("button", { name: /Keep Ken Griffey, b\. 1970 instead/ }));
-    await screen.findByRole("heading", { name: "Merge Ken Griffey Jr. into Ken Griffey?" });
+    await screen.findByRole("heading", { name: "Merge Ken Griffey Jr. (b. 1969) into Ken Griffey (b. 1970)?" });
     expect(previewQuery).toHaveBeenCalledTimes(2);
     expect(previewQuery).toHaveBeenLastCalledWith("playerMerge.mergePreview", {
       keepId: OPEN_ID,
@@ -397,8 +406,69 @@ describe("PlayerMergeDialog swap", () => {
     expect(screen.queryByRole("button", { name: "Yes, merge" })).toBeNull();
     // The swapped title is already final while the new preview loads.
     expect(
-      screen.getByRole("heading", { name: "Merge Ken Griffey Jr. into Ken Griffey?" }),
+      screen.getByRole("heading", { name: "Merge Ken Griffey Jr. (b. 1969) into Ken Griffey (b. 1970)?" }),
     ).toBeTruthy();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Different names / sports warning (R1)
+// ---------------------------------------------------------------------------
+
+describe("PlayerMergeDialog different-players warning", () => {
+  const warning = (text: RegExp) => screen.queryByText(text);
+
+  it("shows nothing for the same name and sport", async () => {
+    await openToPreview();
+    expect(warning(/Different names/)).toBeNull();
+    expect(warning(/Different sports/)).toBeNull();
+  });
+
+  it("warns about the sports, both named side by side, and Merge stays allowed", async () => {
+    await openToPreview(
+      previewOf({
+        differs: { names: false, sports: true },
+        merge: side({ name: "Ken Griffey", birthYear: 1970, sport: "Soccer" }),
+      }),
+    );
+    const line = screen.getByText("Different sports: Soccer (goes away) → Baseball (keeps)");
+    expect(warning(/Different names/)).toBeNull();
+    expect(yesMerge().getAttribute("aria-disabled")).toBeNull();
+    expect(yesMerge().getAttribute("aria-describedby")).toBe(line.parentElement!.id);
+  });
+
+  it("warns about the names", async () => {
+    await openToPreview(
+      previewOf({
+        differs: { names: true, sports: false },
+        merge: side({ name: "Bassel Jradi", birthYear: 1993 }),
+      }),
+    );
+    expect(
+      screen.getByText("Different names: Bassel Jradi (goes away) → Ken Griffey Jr. (keeps)"),
+    ).toBeTruthy();
+    expect(warning(/Different sports/)).toBeNull();
+  });
+
+  it("warns about both, names first, sits under the title, and joins the refusal in aria-describedby", async () => {
+    await openToPreview(
+      previewOf({
+        differs: { names: true, sports: true },
+        merge: side({ name: "Bassel Jradi", sport: "Soccer" }),
+        refusal: "No.",
+      }),
+    );
+    const names = screen.getByText(/^Different names:/);
+    const sports = screen.getByText(/^Different sports:/);
+    expect(names.compareDocumentPosition(sports) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const title = screen.getByRole("heading", { level: 2 });
+    expect(
+      title.compareDocumentPosition(names) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(title.nextElementSibling).toBe(names.parentElement);
+    expect(yesMerge().getAttribute("aria-describedby")).toBe(
+      `${screen.getByRole("alert").id} ${names.parentElement!.id}`,
+    );
   });
 });
 
@@ -423,9 +493,16 @@ describe("PlayerMergeDialog refusal", () => {
     expect(yesMerge().getAttribute("aria-describedby")).toBe(refusal.id);
   });
 
-  it("gives Yes, merge no description when nothing refuses", async () => {
+  it("gives Yes, merge no description when nothing refuses or differs", async () => {
     await openToPreview();
     expect(yesMerge().hasAttribute("aria-describedby")).toBe(false);
+  });
+
+  it("shows the MLB and Wikidata refusals in full on one alert", async () => {
+    const refusal =
+      "These two are linked to different MLB players, so they're two people. If one link is wrong, Undo link on that player first, then merge.";
+    await openToPreview(previewOf({ refusal }));
+    expect(screen.getByRole("alert").textContent).toBe(refusal);
   });
 
   it("drops the no-undo line when the merge is refused", async () => {
@@ -468,6 +545,7 @@ describe("PlayerMergeDialog merge loop", () => {
     expect(onMerged).toHaveBeenCalledWith({
       keepId: OTHER_ID,
       keepName: "Ken Griffey Jr.",
+      keepBirthYear: 1969,
       mergeName: "Ken Griffey",
     });
   });
@@ -741,6 +819,7 @@ describe("PlayerMergeDialog success", () => {
     expect(onMerged).toHaveBeenCalledWith({
       keepId: OTHER_ID,
       keepName: "Ken Griffey Jr.",
+      keepBirthYear: 1969,
       mergeName: "Ken Griffey",
     });
   });
@@ -749,18 +828,19 @@ describe("PlayerMergeDialog success", () => {
     await openToPreview();
     previewQuery.mockResolvedValue(
       previewOf({
-        keep: side({ name: "Ken Griffey" }),
+        keep: side({ name: "Ken Griffey", birthYear: 1970 }),
         merge: side({ name: "Ken Griffey Jr." }),
       }),
     );
     fireEvent.click(screen.getByRole("button", { name: /instead/ }));
-    await screen.findByRole("heading", { name: "Merge Ken Griffey Jr. into Ken Griffey?" });
+    await screen.findByRole("heading", { name: "Merge Ken Griffey Jr. (b. 1969) into Ken Griffey (b. 1970)?" });
     mergeStepMutation.mockResolvedValueOnce(MERGED);
     fireEvent.click(screen.getByRole("button", { name: "Yes, merge" }));
     await waitFor(() => expect(onMerged).toHaveBeenCalledTimes(1));
     expect(onMerged).toHaveBeenCalledWith({
       keepId: OPEN_ID,
       keepName: "Ken Griffey",
+      keepBirthYear: 1970,
       mergeName: "Ken Griffey Jr.",
     });
     expect(mergeStepMutation.mock.calls[0][0]).toMatchObject({

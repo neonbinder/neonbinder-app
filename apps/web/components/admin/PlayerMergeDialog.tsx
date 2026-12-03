@@ -140,18 +140,26 @@ const DIALOG_TABBABLE =
 export type PlayerMerged = {
   keepId: Id<"players">;
   keepName: string;
+  /** The kept row's birth year as the preview showed it; null when it has none. */
+  keepBirthYear: number | null;
   mergeName: string;
 };
+
+/** "Name (b. 1993)": the birth year tells two same-named players apart. */
+const withBirthYear = (name: string, birthYear: number | null | undefined) =>
+  birthYear === null || birthYear === undefined ? name : `${name} (b. ${birthYear})`;
 
 export default function PlayerMergeDialog({
   playerId,
   playerName,
+  playerBirthYear,
   onClose,
   onMerged,
 }: {
   /** The open player: the one that goes away unless the operator swaps. */
   playerId: Id<"players">;
   playerName: string;
+  playerBirthYear?: number;
   onClose: () => void;
   /** The merge finished. The host selects the kept player and says so. */
   onMerged: (merged: PlayerMerged) => void;
@@ -171,6 +179,8 @@ export default function PlayerMergeDialog({
     /** Known the moment the pair is, so the title reads its final text at once. */
     keepName: string;
     mergeName: string;
+    keepBirthYear: number | null;
+    mergeBirthYear: number | null;
   } | null>(null);
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -300,6 +310,7 @@ export default function PlayerMergeDialog({
       onMergedRef.current({
         keepId: pair.keepId,
         keepName: shown.keep.name,
+        keepBirthYear: shown.keep.birthYear,
         mergeName: shown.merge.name,
       });
     } catch (e) {
@@ -329,9 +340,33 @@ export default function PlayerMergeDialog({
 
   const title = !pair
     ? `Merge ${playerName} into another player`
-    : `Merge ${preview?.merge.name ?? pair.mergeName} into ${preview?.keep.name ?? pair.keepName}?`;
+    : `Merge ${withBirthYear(
+        preview?.merge.name ?? pair.mergeName,
+        preview ? preview.merge.birthYear : pair.mergeBirthYear,
+      )} into ${withBirthYear(
+        preview?.keep.name ?? pair.keepName,
+        preview ? preview.keep.birthYear : pair.keepBirthYear,
+      )}?`;
 
   const refusalId = `${titleId}-refusal`;
+  const differsId = `${titleId}-differs`;
+  // R1 (Jason, 2026-12-03): different names and/or home sports are warned at
+  // the top, side by side, and the merge stays allowed.
+  const differLines: string[] = [];
+  if (preview?.differs.names) {
+    differLines.push(
+      `Different names: ${preview.merge.name} (goes away) → ${preview.keep.name} (keeps)`,
+    );
+  }
+  if (preview?.differs.sports) {
+    differLines.push(
+      `Different sports: ${preview.merge.sport} (goes away) → ${preview.keep.sport} (keeps)`,
+    );
+  }
+  const describedBy =
+    [preview?.refusal !== undefined ? refusalId : null, differLines.length > 0 ? differsId : null]
+      .filter((id): id is string => id !== null)
+      .join(" ") || undefined;
   // The one status region: the comparison while it loads, then the phase of the
   // run. The moved count is the visible tail only (aria-hidden), so the region
   // changes for assistive tech once per phase, never once per page of cards.
@@ -362,10 +397,20 @@ export default function PlayerMergeDialog({
         id={titleId}
         ref={titleRef}
         tabIndex={-1}
-        className="shrink-0 rounded-sm px-5 pt-5 pb-4 text-lg font-semibold text-ink wrap-anywhere focus-outline"
+        className="shrink-0 rounded-sm px-5 pt-5 pb-4 text-lg font-semibold text-ink wrap-anywhere focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
       >
         {title}
       </h2>
+
+      {differLines.length > 0 && (
+        <div id={differsId} className="shrink-0 space-y-1 px-5 pb-3 text-sm text-neon-pink-text">
+          {differLines.map((line) => (
+            <p key={line} className="wrap-anywhere">
+              {line}
+            </p>
+          ))}
+        </div>
+      )}
 
       {pair === null ? (
         <div className="min-h-0 flex-1 px-5 pb-4">
@@ -389,6 +434,8 @@ export default function PlayerMergeDialog({
                 mergeId: playerId,
                 keepName: row.name,
                 mergeName: playerName,
+                keepBirthYear: row.birthYear ?? null,
+                mergeBirthYear: playerBirthYear ?? null,
               });
             }}
             label="Player to keep"
@@ -428,21 +475,13 @@ export default function PlayerMergeDialog({
                     mergeId: pair.keepId,
                     keepName: pair.mergeName,
                     mergeName: pair.keepName,
+                    keepBirthYear: pair.mergeBirthYear,
+                    mergeBirthYear: pair.keepBirthYear,
                   });
                 }}
               >
                 {swapLabel}
               </NeonButton>
-
-              <section aria-labelledby={`${titleId}-moves`}>
-                <h3
-                  id={`${titleId}-moves`}
-                  className="mb-2 text-sm font-semibold text-ink"
-                >
-                  What moves
-                </h3>
-                <MovesList lines={mergeMoves(preview)} />
-              </section>
 
               {preview.conflicts.length > 0 && (
                 <section aria-labelledby={`${titleId}-both`}>
@@ -450,7 +489,7 @@ export default function PlayerMergeDialog({
                     id={`${titleId}-both`}
                     className="mb-2 text-sm font-semibold text-ink"
                   >
-                    Both have a value
+                    Where they differ
                   </h3>
                   <ul className="space-y-1 text-sm text-ink-2">
                     {preview.conflicts.map((c) => (
@@ -461,6 +500,16 @@ export default function PlayerMergeDialog({
                   </ul>
                 </section>
               )}
+
+              <section aria-labelledby={`${titleId}-moves`}>
+                <h3
+                  id={`${titleId}-moves`}
+                  className="mb-2 text-sm font-semibold text-ink"
+                >
+                  What moves
+                </h3>
+                <MovesList lines={mergeMoves(preview)} />
+              </section>
             </>
           )}
         </div>
@@ -489,7 +538,8 @@ export default function PlayerMergeDialog({
         )}
         {preview && !running && preview.refusal === undefined && (
           <p className="text-sm text-ink-2 wrap-anywhere">
-            {preview.merge.name} is deleted once everything has moved. There is no undo.
+            {withBirthYear(preview.merge.name, preview.merge.birthYear)} is deleted once everything
+            has moved. There is no undo.
           </p>
         )}
         <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center">
@@ -498,7 +548,7 @@ export default function PlayerMergeDialog({
               type="button"
               variant="negative"
               aria-disabled={running || preview.refusal !== undefined ? true : undefined}
-              aria-describedby={preview.refusal !== undefined ? refusalId : undefined}
+              aria-describedby={describedBy}
               onClick={() => void confirm()}
             >
               {running ? "Merging…" : "Yes, merge"}

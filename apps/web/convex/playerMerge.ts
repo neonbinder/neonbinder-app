@@ -137,6 +137,8 @@ export const mergePreviewValidator = v.union(
     result: sideValidator,
     /** Fields both rows hold a different value for; the kept row's wins. */
     conflicts: v.array(conflictValidator),
+    /** The two read as different players (name key, home sport): a warning, never a refusal. */
+    differs: v.object({ names: v.boolean(), sports: v.boolean() }),
     /** Words for the operator when the merge cannot run. */
     refusal: v.optional(v.string()),
     fingerprint: v.string(),
@@ -322,6 +324,7 @@ export const mergePreview = query({
       merge: mergeSide,
       result,
       conflicts: plan.conflicts,
+      differs: plan.differs,
       ...(plan.refusal !== undefined ? { refusal: plan.refusal } : {}),
       fingerprint: plan.fingerprint,
     };
