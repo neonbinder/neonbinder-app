@@ -149,4 +149,27 @@ describe("reconcilePending (NEO-724)", () => {
     // Types: one read for the set's variant types, plus each kind's own insert siblings.
     expect(shared["selectorOptions"]).toBe(unshared["selectorOptions"]! - 1);
   });
+
+  test("a shared read records its set and refuses another set's variant type", async () => {
+    const t = convexTest(schema, modules);
+    const first = await seed(t);
+    const second = await seed(t);
+    const outcome = await t.run(async (ctx) => {
+      const reads: SetContextReads = {};
+      await readVariantSyncChecklistContext(ctx.db, first.inserts, reads);
+      const recorded = reads.setId;
+      // The same set's other kind still reuses the reads.
+      await readVariantSyncChecklistContext(ctx.db, first.parallels, reads);
+      let refusal: string | null = null;
+      try {
+        await readVariantSyncChecklistContext(ctx.db, second.inserts, reads);
+      } catch (err) {
+        refusal = err instanceof Error ? err.message : String(err);
+      }
+      return { recorded, after: reads.setId, refusal };
+    });
+    expect(outcome.recorded).toBe(first.setId);
+    expect(outcome.after).toBe(first.setId);
+    expect(outcome.refusal).toBe("SetContextReads belongs to another set");
+  });
 });

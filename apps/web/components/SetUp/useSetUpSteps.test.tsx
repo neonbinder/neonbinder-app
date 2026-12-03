@@ -5,7 +5,7 @@
  */
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { MemoryRouter, useLocation } from "react-router";
+import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { useSetUpSteps } from "./SetUpShell";
 import { nextAnnouncement, type SkippedSteps, type StepKey } from "./steps";
@@ -85,6 +85,67 @@ describe("useSetUpSteps Next skips checked steps (NEO-724)", () => {
     expect(refreshDone).toHaveBeenCalledTimes(1);
     await act(async () => release(new Set<StepKey>(["inserts", "parallels"])));
     expect(result.current.steps.current).toBe("group");
+  });
+
+  describe("a Next still waiting on refreshDone", () => {
+    function waiting(initialStep: StepKey) {
+      let release: (marks: ReadonlySet<StepKey>) => void = () => {};
+      const refreshDone = vi.fn(() => new Promise<ReadonlySet<StepKey>>((resolve) => (release = resolve)));
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <MemoryRouter initialEntries={["/?step=checklist", `/?step=${initialStep}`]} initialIndex={1}>
+          {children}
+        </MemoryRouter>
+      );
+      const hook = renderHook(
+        () => ({
+          steps: useSetUpSteps({ skipped: {}, done: new Set<StepKey>(), refreshDone }),
+          location: useLocation(),
+          navigate: useNavigate(),
+        }),
+        { wrapper },
+      );
+      return { ...hook, refreshDone, release: (marks: ReadonlySet<StepKey>) => release(marks) };
+    }
+
+    it("goes on when nothing else moved", async () => {
+      const { result, release } = waiting("fetch");
+      act(() => result.current.steps.go.next());
+      await act(async () => release(new Set()));
+      expect(result.current.steps.current).toBe("base");
+    });
+
+    it("drops its move when Back is pressed meanwhile", async () => {
+      const { result, release } = waiting("fetch");
+      act(() => result.current.steps.go.next());
+      act(() => result.current.steps.go.back());
+      expect(result.current.steps.current).toBe("checklist");
+      await act(async () => release(new Set()));
+      expect(result.current.steps.current).toBe("checklist");
+    });
+
+    it("drops its move when the admin goes to another step meanwhile (the rail's link, go.to)", async () => {
+      const { result, release } = waiting("fetch");
+      act(() => result.current.steps.go.next());
+      act(() => result.current.steps.go.to("group"));
+      await act(async () => release(new Set()));
+      expect(result.current.steps.current).toBe("group");
+    });
+
+    it("drops its move when the location changes by another route (the browser's Back, a rail link)", async () => {
+      const { result, release } = waiting("fetch");
+      act(() => result.current.steps.go.next());
+      act(() => result.current.navigate(-1));
+      await act(async () => release(new Set()));
+      expect(result.current.steps.current).toBe("checklist");
+    });
+
+    it("lets a Next pressed after the admin moved on go, though the first is still waiting", async () => {
+      const { result, refreshDone } = waiting("fetch");
+      act(() => result.current.steps.go.next());
+      act(() => result.current.steps.go.to("base"));
+      act(() => result.current.steps.go.next());
+      expect(refreshDone).toHaveBeenCalledTimes(2);
+    });
   });
 
   it("goes to the following step when it is given no marks (the demo)", () => {

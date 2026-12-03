@@ -107,7 +107,16 @@ export function useSetUpSteps({
   useEffect(() => {
     refreshNow.current = refreshDone;
   }, [refreshDone]);
-  const refreshing = useRef(false);
+  // NEO-724 — which stretch of navigation a Next was pressed in. Back, a rail link, the browser's own
+  // Back or Forward (a new location) and `to` each end it, so a Next still waiting on `refreshDone`
+  // when one of them happens drops its move instead of navigating forward from a step the admin left.
+  const navEpoch = useRef(0);
+  useEffect(() => {
+    navEpoch.current += 1;
+  }, [location.key]);
+  // The epoch a Next is waiting in, so a press made after the admin moved on is not swallowed by the
+  // stale one's wait.
+  const refreshingIn = useRef<number | null>(null);
 
   const go = useMemo<StepGo>(
     () => ({
@@ -126,23 +135,31 @@ export function useSetUpSteps({
           move(doneNow.current);
           return;
         }
-        if (refreshing.current) return;
-        refreshing.current = true;
+        const epoch = navEpoch.current;
+        if (refreshingIn.current === epoch) return;
+        refreshingIn.current = epoch;
         onNext?.(current);
         void refresh()
-          .then(move)
+          .then((marks) => {
+            if (navEpoch.current !== epoch) return;
+            move(marks);
+          })
           .finally(() => {
-            refreshing.current = false;
+            if (refreshingIn.current === epoch) refreshingIn.current = null;
           });
       },
       back: () => {
         const before = previousStepKey(current, skipped);
         if (!before) return;
+        navEpoch.current += 1;
         const from = (location.state as StepNavState | null)?.from;
         if (from === before) navigate(-1);
         else navigate({ search: searchFor(before) }, { replace: true });
       },
-      to: (step) => navigate({ search: searchFor(step) }),
+      to: (step) => {
+        navEpoch.current += 1;
+        navigate({ search: searchFor(step) });
+      },
     }),
     [current, skipped, onNext, navigate, searchFor, location.state],
   );

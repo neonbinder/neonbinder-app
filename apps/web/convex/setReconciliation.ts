@@ -761,6 +761,8 @@ export type VariantSyncChecklistContext = Infer<typeof variantSyncChecklistConte
  * fills it and the rest reuse it, so the set's variant types, links and sections are read once.
  */
 export type SetContextReads = {
+  /** The set the reads belong to; the first context fills it, and a context for another set throws. */
+  setId?: Id<"selectorOptions">;
   types?: Doc<"selectorOptions">[];
   links?: Doc<"publishedChecklistLinks">[];
   sections?: Doc<"publishedChecklistSections">[];
@@ -776,6 +778,11 @@ export async function readVariantSyncChecklistContext(
   if (!type || type.level !== "variantType" || !type.parentId) return null;
   const set = await db.get(type.parentId);
   if (!set || set.level !== "setName") return null;
+  // A shared read holds one set's rows; another set's variant type must never be answered from them.
+  if (shared.setId !== undefined && shared.setId !== set._id) {
+    throw new Error("SetContextReads belongs to another set");
+  }
+  shared.setId = set._id;
   const ready = await readyChecklistForSet(db, set._id);
   if (!ready) return null;
 
@@ -1276,7 +1283,7 @@ export const reconcilePending = query({
       )
       .take(MAX_VARIANT_TYPES_READ);
     // The set's types, links and sections are read once and shared by both kinds' contexts.
-    const shared: SetContextReads = { types };
+    const shared: SetContextReads = { setId: args.setId, types };
     const countFor = async (kind: "insert" | "parallel"): Promise<number> => {
       const type = types.find((row) => variantTypeKind(row) === kind);
       if (!type) return 0;
