@@ -57,6 +57,7 @@ export function useSetUpSteps({
   skipped,
   done,
   onNext,
+  refreshDone,
   keep = NO_KEEP,
 }: {
   skipped: SkippedSteps;
@@ -68,6 +69,13 @@ export function useSetUpSteps({
   done?: ReadonlySet<StepKey>;
   /** Runs when Next leaves a step (the demo and the real wizard mark it done). */
   onNext?: (leaving: StepKey) => void;
+  /**
+   * NEO-724 — reads the marks fresh, right before Next picks its target (the real wizard counts the
+   * Reconcile steps' pending sections on demand, so the count must be one taken after the step being
+   * left finished its own save). Left out, Next reads `done` as the last render had it and goes at
+   * once. While one is under way a second Next is ignored.
+   */
+  refreshDone?: () => Promise<ReadonlySet<StepKey>>;
   keep?: readonly string[];
 }): { current: StepKey; index: number; go: StepGo; searchFor: (step: StepKey) => string } {
   const navigate = useNavigate();
@@ -95,17 +103,37 @@ export function useSetUpSteps({
   useEffect(() => {
     doneNow.current = done;
   }, [done]);
+  const refreshNow = useRef(refreshDone);
+  useEffect(() => {
+    refreshNow.current = refreshDone;
+  }, [refreshDone]);
+  const refreshing = useRef(false);
 
   const go = useMemo<StepGo>(
     () => ({
       // `opts` is read for `linkedBase` only: Next is also handed to onClick, which passes an event.
       next: (opts) => {
+        const move = (marks: ReadonlySet<StepKey> | undefined) => {
+          const next = nextStepKey(current, skipped, marks);
+          if (!next) return;
+          const announce = nextAnnouncement(current, next, marks ?? NO_DONE, opts?.linkedBase === true) ?? undefined;
+          const state: StepNavState = { from: current, advance: true, ...(announce ? { announce } : {}) };
+          navigate({ search: searchFor(next) }, { state });
+        };
+        const refresh = refreshNow.current;
+        if (!refresh) {
+          onNext?.(current);
+          move(doneNow.current);
+          return;
+        }
+        if (refreshing.current) return;
+        refreshing.current = true;
         onNext?.(current);
-        const next = nextStepKey(current, skipped, doneNow.current);
-        if (!next) return;
-        const announce = nextAnnouncement(current, next, doneNow.current ?? NO_DONE, opts?.linkedBase === true) ?? undefined;
-        const state: StepNavState = { from: current, advance: true, ...(announce ? { announce } : {}) };
-        navigate({ search: searchFor(next) }, { state });
+        void refresh()
+          .then(move)
+          .finally(() => {
+            refreshing.current = false;
+          });
       },
       back: () => {
         const before = previousStepKey(current, skipped);

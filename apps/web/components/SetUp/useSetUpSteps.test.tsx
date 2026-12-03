@@ -68,6 +68,25 @@ describe("useSetUpSteps Next skips checked steps (NEO-724)", () => {
     expect(result.current.steps.current).toBe("inserts");
   });
 
+  it("with refreshDone, Next picks its target from the marks that read answers, once", async () => {
+    let release: (marks: ReadonlySet<StepKey>) => void = () => {};
+    const refreshDone = vi.fn(() => new Promise<ReadonlySet<StepKey>>((resolve) => (release = resolve)));
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <MemoryRouter initialEntries={["/?step=base"]}>{children}</MemoryRouter>
+    );
+    const { result } = renderHook(
+      () => ({ steps: useSetUpSteps({ skipped: {}, done: new Set<StepKey>(), refreshDone }), location: useLocation() }),
+      { wrapper },
+    );
+    act(() => result.current.steps.go.next());
+    act(() => result.current.steps.go.next());
+    // Nothing moved while the read was out, and the second press was ignored.
+    expect(result.current.steps.current).toBe("base");
+    expect(refreshDone).toHaveBeenCalledTimes(1);
+    await act(async () => release(new Set<StepKey>(["inserts", "parallels"])));
+    expect(result.current.steps.current).toBe("group");
+  });
+
   it("goes to the following step when it is given no marks (the demo)", () => {
     const { result } = setup("checklist", undefined);
     act(() => result.current.steps.go.next());

@@ -755,10 +755,22 @@ const variantSyncChecklistContextValidator = v.object({
     });
 export type VariantSyncChecklistContext = Infer<typeof variantSyncChecklistContextValidator>;
 
+/**
+ * NEO-724 — reads of the set that do not depend on which variant type is asked about. A caller
+ * building several contexts for one set (`reconcilePending`) passes one object; the first context
+ * fills it and the rest reuse it, so the set's variant types, links and sections are read once.
+ */
+export type SetContextReads = {
+  types?: Doc<"selectorOptions">[];
+  links?: Doc<"publishedChecklistLinks">[];
+  sections?: Doc<"publishedChecklistSections">[];
+};
+
 /** The context read, shared with `reconcilePending` so the count and the sync read one thing. */
 export async function readVariantSyncChecklistContext(
   db: DatabaseReader,
   variantTypeId: Id<"selectorOptions">,
+  shared: SetContextReads = {},
 ): Promise<VariantSyncChecklistContext | null> {
   const type = await db.get(variantTypeId);
   if (!type || type.level !== "variantType" || !type.parentId) return null;
@@ -782,17 +794,21 @@ export async function readVariantSyncChecklistContext(
   }
   const setNames = [set.value, ...(year ? [`${year} ${set.value}`] : [])];
 
-  const sections = await db
-    .query("publishedChecklistSections")
-    .withIndex("by_checklist_and_ordinal", (q) => q.eq("checklistId", ready._id))
-    .take(MAX_SECTIONS);
-  const links = await linksUnderSet(db, set._id);
-  const types = await db
-    .query("selectorOptions")
-    .withIndex("by_level_and_parent", (q) =>
-      q.eq("level", "variantType").eq("parentId", set._id),
-    )
-    .take(MAX_VARIANT_TYPES_READ);
+  const sections =
+    shared.sections ??
+    (shared.sections = await db
+      .query("publishedChecklistSections")
+      .withIndex("by_checklist_and_ordinal", (q) => q.eq("checklistId", ready._id))
+      .take(MAX_SECTIONS));
+  const links = shared.links ?? (shared.links = await linksUnderSet(db, set._id));
+  const types =
+    shared.types ??
+    (shared.types = await db
+      .query("selectorOptions")
+      .withIndex("by_level_and_parent", (q) =>
+        q.eq("level", "variantType").eq("parentId", set._id),
+      )
+      .take(MAX_VARIANT_TYPES_READ));
   const siblings = await db
     .query("selectorOptions")
     .withIndex("by_level_and_parent", (q) =>
@@ -1259,10 +1275,12 @@ export const reconcilePending = query({
         q.eq("level", "variantType").eq("parentId", args.setId),
       )
       .take(MAX_VARIANT_TYPES_READ);
+    // The set's types, links and sections are read once and shared by both kinds' contexts.
+    const shared: SetContextReads = { types };
     const countFor = async (kind: "insert" | "parallel"): Promise<number> => {
       const type = types.find((row) => variantTypeKind(row) === kind);
       if (!type) return 0;
-      const context = await readVariantSyncChecklistContext(ctx.db, type._id);
+      const context = await readVariantSyncChecklistContext(ctx.db, type._id, shared);
       return context ? pendingChecklistSectionCount(context) : 0;
     };
     return { inserts: await countFor("insert"), parallels: await countFor("parallel") };
