@@ -417,6 +417,24 @@ export async function deleteCardSecondaryPlayerLinks(
 }
 
 /**
+ * A cameo index row whose card is gone, removed. `removeCardRow` deletes a
+ * card's rows with the card, so such a row is residue; a walker that pages a
+ * player's rows (the player merge) would otherwise stall on it. The row is
+ * re-read and its card checked here, so a row of a live card is never deleted.
+ * Returns whether a row was removed.
+ */
+export async function deleteOrphanCameoLink(
+  ctx: WriteCtx,
+  linkId: Id<"cardSecondaryPlayerLinks">,
+): Promise<boolean> {
+  const link = await ctx.db.get(linkId);
+  if (!link) return false;
+  if (await ctx.db.get(link.cardChecklistId)) return false;
+  await ctx.db.delete(link._id);
+  return true;
+}
+
+/**
  * Up to `limit` index rows for a player: every sport (`sportId` null), or one
  * sport (the player sport-removal guard). A READ that lives here so this
  * module stays the one writer and a sanctioned reader of the table.

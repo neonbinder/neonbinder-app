@@ -31,3 +31,16 @@ re-runs when its deps change, so it never ran again unless the head card moved.
 - A local browser repro needs a production build (`vite build` + `vite
   preview`). A dev-server run is green by construction.
 - Related: [[patterns-local-run-backend-and-vite]], [[patterns-sibling-edits-reload-a-local-vite-run]].
+
+**The reverse also happens: a red only the dev server shows (NEO-726).** A parent
+effect that moves focus to its own element (a `role=status` notice) after a
+child panel mounts is undone in dev: StrictMode re-runs the NEW child's
+`useLayoutEffect` (its heading `.focus()`) after the parent's effect, so
+`toBeFocused()` on the notice is red locally and green on a production build.
+Prove it two ways without touching product code for good: (1) a local prod
+build ([[patterns-local-production-build-with-testing-sign-in]]) runs green;
+(2) an e2e-run `plant` that defers the parent's focus (`setTimeout(..., 0)`)
+with an unmatchable `--expect` STAYS GREEN on the dev server. Report it to the
+coordinator as a fragile focus hand-off; never weaken the assert. The deferred-
+focus plant also lets a server-side plant past that line be proved on dev
+(combine both edits in one plant file).

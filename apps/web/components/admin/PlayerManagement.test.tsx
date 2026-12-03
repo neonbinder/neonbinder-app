@@ -50,7 +50,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import type { ReactElement } from "react";
+import { StrictMode, type ReactElement } from "react";
 import { MemoryRouter, useLocation } from "react-router";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -147,6 +147,37 @@ vi.mock("convex/react", () => ({
     if (ref === "players.enrichFromWikidata") return mockEnrich;
     return vi.fn();
   },
+}));
+
+/**
+ * NEO-726 — the merge dialog has its own test file; here it is a stub whose one
+ * button reports a finished merge, so the screen's hand-off is what runs.
+ */
+vi.mock("./PlayerMergeDialog", () => ({
+  default: ({
+    onMerged,
+  }: {
+    onMerged: (m: {
+      keepId: string;
+      keepName: string;
+      keepBirthYear: number | null;
+      mergeName: string;
+    }) => void;
+  }) => (
+    <button
+      type="button"
+      onClick={() =>
+        onMerged({
+          keepId: "p-trout",
+          keepName: "Mike Trout",
+          keepBirthYear: 1991,
+          mergeName: "Ken Griffey Jr.",
+        })
+      }
+    >
+      Finish stub merge
+    </button>
+  ),
 }));
 
 let lastPickerSportId: string | null = null;
@@ -3758,5 +3789,32 @@ describe("NEO-463: a one-word name that is a piece of a fuller one", () => {
     expect(screen.queryByRole("list", { name: "Fuller names for Griffey" })).toBeNull();
     expect(screen.getByRole("button", { name: "Add as a one-name player" })).toBeTruthy();
     expect(mockCreateByAdmin).not.toHaveBeenCalled();
+  });
+});
+
+/**
+ * NEO-726 — after a merge the `Merged into {b} (b. {year}).` line owns focus. The kept
+ * player's panel mounts in the same commit and its heading takes focus on
+ * mount; StrictMode (dev) re-runs that heading effect after the screen's
+ * notice focus, so the outcome used to depend on effect order. Rendered under
+ * StrictMode on purpose.
+ */
+describe("NEO-726: the merged notice keeps focus", () => {
+  it("focuses the notice, not the kept player's heading, under StrictMode", async () => {
+    renderBare(<PlayerManagement />, {
+      wrapper: ({ children }) => (
+        <StrictMode>
+          <MemoryRouter>{children}</MemoryRouter>
+        </StrictMode>
+      ),
+    });
+    fireEvent.click(screen.getByRole("button", { name: /Ken Griffey Jr\./ }));
+    fireEvent.click(screen.getByRole("button", { name: "Merge into…" }));
+    fireEvent.click(screen.getByRole("button", { name: "Finish stub merge" }));
+
+    const notice = await screen.findByText("Merged into Mike Trout (b. 1991).");
+    await waitFor(() => expect(document.activeElement).toBe(notice));
+    expect(screen.getByRole("heading", { level: 3, name: "Mike Trout" })).toBeTruthy();
+    expect(document.activeElement).toBe(notice);
   });
 });

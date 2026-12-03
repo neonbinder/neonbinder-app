@@ -573,6 +573,40 @@ async function writeDefaults(
 }
 
 /**
+ * NEO-726 — a merged-away player's id on one row's stored defaults, swapped
+ * for the kept player's, by the rules `setCardPlayerDefault` stores a value
+ * with: as the row's player they replace nothing else and leave its cameos; as
+ * a cameo they never repeat and are never also the row's own player (such a
+ * cameo is dropped, not refused). The list length never grows, so no cap
+ * applies. Returns whether the row held `from` (and was written).
+ */
+export async function replaceDefaultPlayer(
+  ctx: MutationCtx,
+  row: SelectorRow,
+  from: Id<"players">,
+  to: Id<"players">,
+  userId: string,
+): Promise<boolean> {
+  const own = ownDefaults(row);
+  const wasPlayer = own.playerId === from;
+  if (!wasPlayer && !own.cameoIds.includes(from)) return false;
+  const nextPlayerId = wasPlayer ? to : own.playerId;
+  const cameos: Array<Id<"players">> = [];
+  for (const id of own.cameoIds) {
+    const next = id === from ? to : id;
+    if (next === nextPlayerId || cameos.includes(next)) continue;
+    cameos.push(next);
+  }
+  await writeDefaults(ctx, row, { players: nextPlayerId ? [nextPlayerId] : [], cameos }, {
+    op: "set",
+    kind: wasPlayer ? "player" : "cameo",
+    playerId: to,
+    userId,
+  });
+  return true;
+}
+
+/**
  * Store a default on one row. `player`: they become the row's player,
  * replacing any other, and leave the row's cameos if they were one. `cameo`:
  * added to the row's cameos (refused when they are the row's player, or past
