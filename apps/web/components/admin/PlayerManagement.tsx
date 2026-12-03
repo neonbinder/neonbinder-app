@@ -6,6 +6,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type RefObject,
 } from "react";
 import { Link, useSearchParams } from "react-router";
 import { useAction, useMutation, useQuery } from "convex/react";
@@ -1414,6 +1415,7 @@ function PlayerDetail({
   sports,
   sportNameById,
   reveal,
+  noticeFocusIdRef,
   onSelect,
   onMerged,
 }: {
@@ -1428,6 +1430,12 @@ function PlayerDetail({
    * already is. See `revealId` in the screen.
    */
   reveal: boolean;
+  /**
+   * NEO-726 — the player whose `Merged …` notice is waiting to take focus (the
+   * screen's ref; null when none). The heading leaves focus alone for that
+   * player, so the outcome never depends on which effect runs last.
+   */
+  noticeFocusIdRef: RefObject<Id<"players"> | null>;
   onSelect: (id: Id<"players">, notice?: string) => void;
   /**
    * NEO-726 — a merge into another player finished. The screen opens the kept
@@ -1469,14 +1477,25 @@ function PlayerDetail({
    * position first would read as the very jump this ticket removes.
    */
   const headingRef = useRef<HTMLHeadingElement>(null);
+  /**
+   * NEO-726 — latched on the first run, because the screen's effect clears
+   * the pending id once the notice has focus, and StrictMode (dev) re-runs
+   * this layout effect AFTER that: the second run would otherwise see "no
+   * notice pending" and take focus back.
+   */
+  const noticeOwnsFocusRef = useRef<boolean | null>(null);
   useLayoutEffect(() => {
     const heading = headingRef.current;
     if (!heading) return;
+    if (noticeOwnsFocusRef.current === null) {
+      noticeOwnsFocusRef.current = noticeFocusIdRef.current === player._id;
+    }
+    if (noticeOwnsFocusRef.current) return;
     heading.focus({ preventScroll: true });
     if (reveal || !headingInView(heading)) {
       heading.scrollIntoView({ block: "start" });
     }
-  }, [player._id, reveal]);
+  }, [player._id, reveal, noticeFocusIdRef]);
 
   // Local draft state, re-seeded when the selected player changes. Binding
   // straight to the live row would drop keystrokes whenever an unrelated
@@ -2803,7 +2822,7 @@ export default function PlayerManagement() {
   // NEO-726 — a finished merge opens the kept player with `Merged {a} into {b}.`
   // as the confirmation, and the line takes focus: the Merge button that had it
   // is gone with the merged-away panel. Waits for the kept player's panel
-  // (the panel's own heading takes focus as it mounts; this runs after it).
+  // (the panel's heading skips focus for this player, see `noticeFocusIdRef`).
   const noticeRef = useRef<HTMLParagraphElement>(null);
   const noticeFocusIdRef = useRef<Id<"players"> | null>(null);
   const selectedPlayerId = selected?._id;
@@ -3261,6 +3280,7 @@ export default function PlayerManagement() {
               sports={sportList}
               sportNameById={sportNameById}
               reveal={revealId === selected._id}
+              noticeFocusIdRef={noticeFocusIdRef}
               onSelect={selectPlayer}
               onMerged={({ keepId, keepName, mergeName }) => {
                 noticeFocusIdRef.current = keepId;
