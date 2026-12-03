@@ -32,3 +32,4 @@
 - [Wizard embedding of production dialogs](wizard-embedding-of-production-dialogs-checks.md) — dead Close, stale Syncing header, revisit dead-end, root exit, Continue after built
 - [Inline edit click-away checks](inline-edit-click-away-checks.md) — try Tab, other tile, blank chrome; ingest may pre-mangle names; mixed-card titles
 - [Phone shots via headless Playwright](phone-width-screenshots-via-headless-playwright.md) — resize_window may not shrink; script iPhone 13 via /testing/sign-in
+- [Request thread review checks](request-thread-review-checks.md) — clear needs listed not just synced; fan-out notes no numbers; Withdraw vs Close; re-report reopens; one inbox

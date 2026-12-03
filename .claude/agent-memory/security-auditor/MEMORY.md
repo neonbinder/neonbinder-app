@@ -168,3 +168,4 @@
 - [Neo679 armed history chain](patterns_neo679_armed_history_chain.md) — shared lease + per-step arm held; unclamped range start; uncapped carried failures
 - [Fixture PDF metadata scan](fixture-pdf-metadata-scan.md) — zlib-decompress streams in python; XMP too; a later strip leaves the blob in earlier branch commits
 - [Neo719 trust the link](patterns_neo719_trust_the_link.md) — guard removal: ref sole key, swapped refs in one variant list; stale doc claims; return-field drop safe
+- [Neo720 request threads](patterns_neo720_request_threads.md) — owner scoping held; openingNote exemption re-entered by re-report/withdraw loops bypasses hourly cap
