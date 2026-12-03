@@ -4,7 +4,7 @@
  * than one kind, the three empty states, and a row press handing its id back.
  * The server half is convex/requests.test.ts.
  */
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const queries = vi.hoisted(() => [] as { name: string; args: unknown }[]);
@@ -120,6 +120,25 @@ describe("RequestsList rows and chips", () => {
     fireEvent.click(within(group).getByRole("radio", { name: "Sync reports" }));
     expect(onKind).toHaveBeenCalledWith("listings");
     expect(queries.at(-1)?.args).toEqual({ show: "open", kind: "catalog" });
+  });
+
+  it("picking a kind while the read loads keeps the Kind chips mounted and the picked chip focused", () => {
+    answers.set("requests:mine", { rows: [sync()], chips: ["listings", "catalog"] });
+    const props = { show: "open", openId: null, onShow: vi.fn(), onKind: vi.fn(), onOpen: vi.fn() } as const;
+    const { rerender } = render(<RequestsList {...props} kind={null} />);
+    const picked = within(screen.getByRole("radiogroup", { name: "Kind" })).getByRole("radio", { name: "Cards & sets" });
+    act(() => picked.focus());
+    expect(document.activeElement).toBe(picked);
+    // The page pushes ?kind=catalog; the new args have no answer yet.
+    answers.clear();
+    rerender(<RequestsList {...props} kind="catalog" />);
+    expect(queries.at(-1)?.args).toEqual({ show: "open", kind: "catalog" });
+    expect(screen.getByRole("status").getAttribute("aria-busy")).toBe("true");
+    const group = screen.getByRole("radiogroup", { name: "Kind" });
+    const same = within(group).getByRole("radio", { name: "Cards & sets" });
+    expect(same).toBe(picked);
+    expect(same.getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(same);
   });
 
   it("asks for no kind when none is picked", () => {

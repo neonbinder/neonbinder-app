@@ -1,4 +1,5 @@
 import { useQuery } from "convex/react";
+import { useState } from "react";
 import type { FunctionReturnType } from "convex/server";
 import { SkeletonBars } from "@/app/collection/final/catalog/Skeleton";
 import ChipGroup from "@/app/collection/final/ChipGroup";
@@ -68,8 +69,14 @@ export function RequestsList({
   onOpen: (id: string) => void;
 }) {
   const data = useQuery(api.requests.mine, { show, ...(kind ? { kind } : {}) });
+  // Picking a kind changes the query's args, and the new read is undefined
+  // while it loads. The chips must outlive that gap: unmounting the group
+  // drops keyboard focus to <body>. Hold the last answered set (adjusted
+  // during render, never in an effect) until the next answer replaces it.
+  const [heldChips, setHeldChips] = useState<RequestChip[]>([]);
+  if (data !== undefined && data.chips.join() !== heldChips.join()) setHeldChips(data.chips);
   // Kind chips only when the dealer has more than one kind of request.
-  const chips = data?.chips ?? [];
+  const chips = data?.chips ?? heldChips;
   const kindOptions = REQUEST_CHIPS.filter((c) => chips.includes(c.id));
 
   return (
