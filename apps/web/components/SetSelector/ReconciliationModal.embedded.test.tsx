@@ -177,6 +177,33 @@ describe("ReconciliationModal — an empty Pending folds to its header (NEO-724)
     expect(screen.queryByRole("button", { name: /^Pending \(/ })).toBeNull();
     expect(screen.getByRole("heading", { name: "Pending (0)" })).toBeTruthy();
   });
+
+  test("both folded: Ready sits at its natural height, it does not stretch over the box", () => {
+    renderPending([BSC_S1]);
+    const readyToggle = screen.getByRole("button", { name: /^Ready \(/ });
+    expect(readyToggle.getAttribute("aria-expanded")).toBe("false");
+    const ready = readyToggle.closest("h3")!.parentElement!;
+    expect(ready.className).toContain("lg:flex-none");
+    expect(ready.className).not.toContain("lg:flex-1");
+  });
+
+  test("Pending folded, Ready open: Ready takes the room", () => {
+    renderPending([BSC_S1]);
+    fireEvent.click(screen.getByRole("button", { name: /^Ready \(/ }));
+    const ready = screen.getByRole("button", { name: /^Ready \(/ }).closest("h3")!.parentElement!;
+    expect(ready.className).toContain("lg:flex-1");
+    expect(ready.className).not.toContain("lg:flex-none");
+  });
+
+  test("Pending open: Ready is capped at half, folded or not", () => {
+    renderPending([BSC_S1]);
+    fireEvent.click(screen.getByRole("button", { name: "Pending (0)" }));
+    const readyToggle = screen.getByRole("button", { name: /^Ready \(/ });
+    const ready = readyToggle.closest("h3")!.parentElement!;
+    expect(ready.className).toContain("lg:max-h-[50%]");
+    fireEvent.click(readyToggle);
+    expect(ready.className).toContain("lg:max-h-[50%]");
+  });
 });
 
 describe("ReconciliationModal — Pending's fold keeps focus and re-folds (NEO-724 a11y)", () => {

@@ -3507,8 +3507,14 @@ function ReconciliationDialog({
             <div
               className={
                 embedded
-                  ? `lg:flex lg:min-h-0 lg:flex-col ${
-                      pendingFolded ? "lg:flex-1" : "lg:flex-none lg:max-h-[50%]"
+                  ? // NEO-724: a folded Pending hands Ready the room, but only when Ready is open to use
+                    // it; with both folded each header sits at its natural height at the top.
+                    `lg:flex lg:min-h-0 lg:flex-col ${
+                      pendingFolded
+                        ? readyCollapsed
+                          ? "lg:flex-none"
+                          : "lg:flex-1"
+                        : "lg:flex-none lg:max-h-[50%]"
                     }`
                   : undefined
               }
