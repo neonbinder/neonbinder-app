@@ -211,3 +211,4 @@
 - [Request-thread specs](patterns_request_thread_specs_second_tab_crew.md) — NEO-720 crew in 2nd tab, live proofs, hop needed per testing mutation
 - [Second press throttle](patterns_second_press_throttle_on_a_per_attempt_set.md) — 1st press stamps nothing; real noLeague hold; thread Sync
 - [Sync status read once; two set labels](patterns_dashboard_sync_status_read_once_and_report_labels.md) — reload for Sync status; panel vs server label; href before click
+- [Request-thread plants](patterns_request_thread_plants.md) — NEO-720 plant sites; server-refused client plant; reason-less close reds a step early
