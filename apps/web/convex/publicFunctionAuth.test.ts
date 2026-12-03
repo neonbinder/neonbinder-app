@@ -2580,11 +2580,18 @@ describe("NEO-361: card requests are the caller's own, and their review is admin
         sortOrder: 1,
         lastUpdated: 0,
       });
-      const requestId = await ctx.db.insert("cardRequests", {
+      const requestId = await ctx.db.insert("requests", {
         ownerId: "user",
         kind: "card",
-        status: "waiting",
+        state: "open",
         label: "Contenders #77 Rookie Nobody",
+        openedAt: 0,
+        activityAt: 0,
+        messageCount: 0,
+        collectorUnread: false,
+        crewUnread: false,
+        subject: {},
+        detail: {},
         lastUpdated: 0,
       });
       const privateCardId = await ctx.db.insert("privateCards", {
@@ -2596,12 +2603,19 @@ describe("NEO-361: card requests are the caller's own, and their review is admin
         player: "Rookie Nobody",
         lastUpdated: 0,
       });
-      await ctx.db.patch(requestId, { privateCardId });
-      const setRequestId = await ctx.db.insert("cardRequests", {
+      await ctx.db.patch(requestId, { subject: { privateCardId } });
+      const setRequestId = await ctx.db.insert("requests", {
         ownerId: "user",
         kind: "set",
-        status: "waiting",
+        state: "open",
         label: "1996 Playoff Contenders",
+        openedAt: 0,
+        activityAt: 0,
+        messageCount: 0,
+        collectorUnread: false,
+        crewUnread: false,
+        subject: {},
+        detail: {},
         lastUpdated: 0,
       });
       const privateSetId = await ctx.db.insert("privateSets", {
@@ -2613,7 +2627,7 @@ describe("NEO-361: card requests are the caller's own, and their review is admin
         name: "Contenders",
         lastUpdated: 0,
       });
-      await ctx.db.patch(setRequestId, { privateSetId });
+      await ctx.db.patch(setRequestId, { subject: { privateSetId } });
       return { sportId, setId, variantId, cardId, requestId, privateCardId, setRequestId, privateSetId };
     });
   }
@@ -2636,7 +2650,7 @@ describe("NEO-361: card requests are the caller's own, and their review is admin
     ];
     for (const write of writes) await expect(write()).rejects.toThrow(/Not authenticated/);
     const counts = await t.run(async (ctx) => ({
-      requests: (await ctx.db.query("cardRequests").collect()).length,
+      requests: (await ctx.db.query("requests").collect()).length,
       cards: (await ctx.db.query("privateCards").collect()).length,
     }));
     expect(counts).toEqual({ requests: 2, cards: 1 });
@@ -2655,8 +2669,13 @@ describe("NEO-361: card requests are the caller's own, and their review is admin
       // The collector who asked can't decide their own request either.
       await expect(decide(t.withIdentity(SIGNED_IN))).rejects.toThrow(/Admin access required/);
     }
-    const statuses = await t.run(async (ctx) => (await ctx.db.query("cardRequests").collect()).map((r) => r.status));
-    expect(statuses).toEqual(["waiting", "waiting"]);
+    const rows = await t.run(async (ctx) =>
+      (await ctx.db.query("requests").collect()).map((r) => ({ state: r.state, resolution: r.resolution })),
+    );
+    expect(rows).toEqual([
+      { state: "open", resolution: undefined },
+      { state: "open", resolution: undefined },
+    ]);
   });
 });
 

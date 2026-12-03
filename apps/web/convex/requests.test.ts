@@ -12,7 +12,7 @@ import { beforeEach, describe, expect, test, vi } from "vitest";
 import { api } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema, { requestKindValidator } from "./schema";
-import { postMessage, resolveRequestId, settleAwaitingRequests } from "./requests";
+import { postMessage, settleAwaitingRequests } from "./requests";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { REQUEST_KIND_LIST, REQUEST_KINDS } from "../lib/requests/kinds";
 import {
@@ -852,29 +852,5 @@ describe("settleAwaitingRequests: a Mark-fixed request lands when a clean sync a
       const card = await insertCard(s, { state: "closed", closedBy: "crew", closedAt: CLOSED_AT, resolution: "added" });
       for (const id of [landed, byMe, card]) expect(await standing(s, id)).toBeUndefined();
     });
-  });
-});
-
-describe("resolveRequestId", () => {
-  test("a current id resolves to itself; a legacy id resolves through migratedTo; an unmoved, gone or malformed one is null (callers refuse it like another owner's)", async () => {
-    const s = await setup();
-    const id = await insertCard(s);
-    const moved = await s.t.run((ctx) =>
-      ctx.db.insert("cardRequests", { ownerId: ME.subject, kind: "card", status: "waiting", label: "x", lastUpdated: 0, migratedTo: id }),
-    );
-    const unmoved = await s.t.run((ctx) =>
-      ctx.db.insert("cardRequests", { ownerId: ME.subject, kind: "card", status: "waiting", label: "x", lastUpdated: 0 }),
-    );
-    const gone = await s.t.run(async (ctx) => {
-      const g = await ctx.db.insert("cardRequests", { ownerId: ME.subject, kind: "card", status: "waiting", label: "x", lastUpdated: 0 });
-      await ctx.db.delete(g);
-      return g;
-    });
-    const resolve = (raw: string) => s.t.run((ctx) => resolveRequestId(ctx as never, raw as never));
-    expect(await resolve(id)).toBe(id);
-    expect(await resolve(moved)).toBe(id);
-    expect(await resolve(unmoved)).toBeNull();
-    expect(await resolve(gone)).toBeNull();
-    expect(await resolve("not-an-id")).toBeNull();
   });
 });

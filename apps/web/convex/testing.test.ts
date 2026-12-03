@@ -155,15 +155,20 @@ async function seedUser(
       platform: "bsc",
       lastUpdated: 0,
     });
-    // NEO-536 — a report of that set, folded into the listing count.
-    await ctx.db.insert("syncReports", {
+    // NEO-536 / NEO-720 — a report of that set: a sync request, counted with
+    // the requests (not the listing tables).
+    await ctx.db.insert("requests", {
       ownerId: userId,
-      platform: "bsc",
-      variantId,
+      kind: "sync",
+      state: "open",
       label: "Set",
-      cards: [{ cardId, reason: "noLink" }],
-      heldBack: 1,
-      status: "open",
+      openedAt: 0,
+      activityAt: 0,
+      messageCount: 0,
+      collectorUnread: false,
+      crewUnread: false,
+      subject: { variantId, platform: "bsc" },
+      detail: { cards: [{ cardId, reason: "noLink" }], heldBack: 1 },
       lastUpdated: 0,
     });
     await ctx.db.insert("marketplaceSales", {
@@ -235,10 +240,10 @@ async function countRows(
       "marketplaceListingSyncs",
       "marketplaceListingStates",
       "marketplaceSales",
-      "syncReports",
     ] as const) {
       listing += (await ctx.db.query(table).collect()).filter((r) => r.ownerId === userId).length;
     }
+    const requests = (await ctx.db.query("requests").collect()).filter((r) => r.ownerId === userId).length;
     return {
       publicProfiles: pp.length,
       userProfiles: up.length,
@@ -249,6 +254,7 @@ async function countRows(
       variantCommonPrices: vp.length,
       binderFits: bf,
       listing,
+      requests,
     };
   });
 }
@@ -268,11 +274,11 @@ describe("resetMyTestState", () => {
       prizePool: 1,
       collectionCopies: 1,
       collectionWants: 0,
-      cardRequests: 0,
+      cardRequests: 1,
       collectionContainers: 1,
       collectionBuildingSets: 1,
       variantCommonPrices: 1,
-      marketplaceListing: 5,
+      marketplaceListing: 4,
       fakeBscNamespaceReset: false,
     });
     expect(await countRows(t, USER_A)).toEqual({
@@ -285,6 +291,7 @@ describe("resetMyTestState", () => {
       variantCommonPrices: 0,
       binderFits: 0,
       listing: 0,
+      requests: 0,
     });
   });
 
@@ -307,6 +314,7 @@ describe("resetMyTestState", () => {
       variantCommonPrices: 0,
       binderFits: 0,
       listing: 0,
+      requests: 0,
     });
     expect(await countRows(t, USER_B)).toEqual({
       publicProfiles: 1,
@@ -317,7 +325,8 @@ describe("resetMyTestState", () => {
       collectionBuildingSets: 1,
       variantCommonPrices: 1,
       binderFits: 2,
-      listing: 5,
+      listing: 4,
+      requests: 1,
     });
   });
 
@@ -361,7 +370,8 @@ describe("resetMyTestState", () => {
       collectionBuildingSets: 1,
       variantCommonPrices: 1,
       binderFits: 2,
-      listing: 5,
+      listing: 4,
+      requests: 1,
     });
   });
 
@@ -385,7 +395,8 @@ describe("resetMyTestState", () => {
       collectionBuildingSets: 1,
       variantCommonPrices: 1,
       binderFits: 2,
-      listing: 5,
+      listing: 4,
+      requests: 1,
     });
   });
 });

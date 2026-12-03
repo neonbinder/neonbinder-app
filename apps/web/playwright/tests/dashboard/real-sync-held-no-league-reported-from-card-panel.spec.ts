@@ -27,7 +27,7 @@
 // a sheet; the Send action is asserted on screen (toBeInViewport) on both.
 //
 // A SET OF ITS OWN (NEO-592). An admin's close settles every open report on the
-// same variant and platform, whoever sent it (`syncReports.close`), and every
+// same variant and platform, whoever sent it (`requests.crewClose`), and every
 // test account is an admin. While this spec boxed a card of the seed's 2024 Topps
 // Chrome Base, `real-sync-report-to-crew` (another worker, the same Base, eBay)
 // closed this spec's report mid-run. So the held card is a hand-made card in a
