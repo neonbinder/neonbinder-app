@@ -32,7 +32,7 @@ export function setUpFooter(page: Page): Locator {
   return page.getByRole("group", { name: "Wizard actions" });
 }
 
-/** The footer's primary button by its words ("Next", "Confirm Base Set", "Save 1 set", "Build it", "Done"). */
+/** The footer's primary button by its words ("Next", "Save 1 set", "Build it", "Done"). */
 export function setUpNext(page: Page, name = "Next"): Locator {
   return setUpFooter(page).getByRole("button", { name, exact: true });
 }
@@ -84,8 +84,9 @@ export interface UnteamedCard {
  * id anywhere beneath it. The checklist is pasted on the Checklist step: `BASE CARDS` with `base`,
  * then `insert.section` with `insert.cards`, every line naming a player with NO team. The players
  * are names nobody has (the caller mints them) in a sport with no lookup, so every card is pink on
- * two counts (an unknown player, no team) and the build asks nothing first. Map Base confirms the
- * preselected `BASE CARDS`; "Reconcile inserts" makes the insert section its own set (the insert
+ * two counts (an unknown player, no team) and the build asks nothing first. Map Base, reached by
+ * Next, saves its lone pre-pick `BASE CARDS` itself and goes on (NEO-724); "Reconcile inserts" makes
+ * the insert section its own set (the insert
  * `insert.name`, the product's Title Case of the section); Group Parallels and Attributes go on
  * unchanged; Build it builds both rows (one checklist job at a time).
  *
@@ -136,17 +137,14 @@ export async function buildTwoTidyRowsInSetUp(
   await expect(preview).toBeHidden();
   await pressNext(page);
 
-  // ══ Fetch: nothing to ask (no marketplace id) ══
+  // ══ Fetch: nothing to ask (no marketplace id), so no fetch line and the rail leaves it unchecked ══
   await expect(setUpStepHeading(page, "Fetch from marketplaces")).toBeVisible();
   await pressNext(page);
 
-  // ══ Map Base: the checklist's BASE CARDS, preselected ══
-  const mapBase = page.getByRole("group", { name: "Map Base", exact: true });
-  await expect(mapBase.getByRole("option", { name: "Checklist base section: BASE CARDS" })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
-  await pressNext(page, "Confirm Base Set");
+  // ══ Map Base saves itself (NEO-724): reached by Next, unmapped, with one pre-pick (the checklist's
+  // BASE CARDS; neither marketplace offers a set), it links that pick and goes on with no press. The
+  // empty Insert type leaves Reconcile inserts unchecked, so that is where it lands. ══
+  await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
 
   // ══ Reconcile inserts: the second section becomes its own insert ══
   const ownSet = page.getByRole("button", {

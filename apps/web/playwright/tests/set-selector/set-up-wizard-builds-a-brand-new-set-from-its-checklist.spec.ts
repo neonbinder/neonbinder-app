@@ -2,10 +2,12 @@
 // one sitting. From the set's own row in the Set Builder, "Set up this set" opens the wizard on its
 // first step; one Next in one fixed footer (or Enter, from anywhere Enter means nothing else) walks
 // every step: Checklist (the set's official checklist, pasted here), Fetch from marketplaces (a set
-// with no marketplace id has nothing to ask), Map Base (the checklist's BASE CARDS section
-// preselected as the Base), the two Reconcile steps and Group Parallels skipped (the set has no
-// Insert or Parallel type), Attributes (NEO-710: no Release Date, Total Cards or Card prefix column
-// any more, those live in the drawer only; the Base's "Print run" set to 25, the default for its new
+// with no marketplace id has nothing to ask), Map Base (NEO-724: reached by Next with its one
+// pre-pick, the checklist's BASE CARDS section, it saves that pick itself and goes on; revisited by
+// Back it saves nothing and its button reads "Next"), the two Reconcile steps and Group Parallels
+// skipped (the set has no Insert or Parallel type), Next from a step going past every step the rail
+// shows checked (Checklist's Next lands on Attributes once Fetch and Map Base are done),
+// Attributes (NEO-710: no Release Date, Total Cards or Card prefix column any more, those live in the drawer only; the Base's "Print run" set to 25, the default for its new
 // cards, with no Print run cell on the whole set; an empty "Set name in titles" fills its
 // placeholder in as text on focus, and leaving it untouched saves nothing), then "Build it", which
 // opens the Build step at once. The Build step's ledger runs the Base's build in this tab and
@@ -15,8 +17,9 @@
 // (a run whose every job is built has nothing to continue, and the set is no longer new).
 //
 // R2: each step is proved by its own heading as it opens (the shell focuses it, so Enter from there
-// is the keyboard path), each held Next by its accessible state before the press, the skipped steps
-// by the step that lands after Map Base, the build by the ledger's own headline and row, and the
+// is the keyboard path), each held Next by its accessible state before the press, Map Base's own save
+// by the wizard landing past it (URL step=attributes) with no press and the rail's "Map Base, done",
+// the skipped steps by the step that lands after Map Base, the build by the ledger's own headline and row, and the
 // cards by the Set Builder's checklist rows. Browser Back walks the steps one at a time (the step is
 // in the URL): Back from Fetch reopens Checklist, Forward returns.
 //
@@ -48,7 +51,7 @@ const CARDS = [
 test(
   "Set Up wizard — Next and Enter walk a brand-new hand-made set from its pasted checklist through every step to Build, and the build makes its cards (NEO-681)",
   { tag: ["@set-selector"] },
-  async ({ page, signIn, env }) => {
+  async ({ page, signIn, env, isMobile }) => {
     const SET = `sua${env.ATTEMPT_TOKEN}`;
     const target = { sport: "Baseball", year: "2024", manufacturer: "Topps", set: SET } as const;
     const footer = page.getByRole("group", { name: "Wizard actions" });
@@ -116,56 +119,85 @@ test(
     await expect(stepHeading("Fetch from marketplaces")).toBeFocused();
     await page.keyboard.press("Enter");
 
-    // ══ 3. MAP BASE: the checklist's BASE CARDS preselected ══
-    // Inline in the step the picker is a group named for the step, under the step's own h2 (the Set
-    // Builder's popup keeps its dialog title "Select Base Set").
+    // ══ 3. MAP BASE SAVES ITSELF (NEO-724, Jason: "Yes, save and skip"): reached by Next with the Base
+    // unmapped, the picker's one pre-pick (the checklist's BASE CARDS; neither marketplace is asked, the
+    // set has no link) is linked with no press, and the wizard goes on to the next step that needs the
+    // admin. No Insert or Parallel type, so the two Reconcile steps and Group Parallels are skipped and
+    // it lands on Attributes. The only way past an unmapped Map Base without a press is its own save
+    // closing "mapped", so the URL past step=base is the save's proof; the rail marks Map Base done.
+    const attributes = stepHeading("Attributes");
+    await expect(attributes).toBeVisible();
+    await expect(page).toHaveURL(/[?&]step=attributes(&|$)/);
+    await expect(attributes).toBeFocused();
+    // The rail: on a phone it is behind a disclosure naming the step.
+    const rail = page.getByRole("navigation", { name: "Set up steps" });
+    const railStep = (label: string) => rail.getByRole("link", { name: new RegExp(`^${label}\\s*,`) });
+    if (isMobile) {
+      const disclosure = page.getByRole("button", { name: /^Attributes · \d of 8$/ });
+      await disclosure.click();
+      await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    }
+    await expect(railStep("Map Base")).toHaveAccessibleName(/^Map Base\s*, done$/);
+    await expect(railStep("Fetch from marketplaces")).toHaveAccessibleName(/^Fetch from marketplaces\s*, done$/);
+    await expect(railStep("Attributes")).toHaveAccessibleName(/^Attributes\s*, not done$/);
+
+    // ══ 3 again. MAP BASE, REVISITED BY BACK: never saves by itself (NEO-724), and shows what it holds
+    // (NEO-708): the footer's Back (past the skipped steps) reopens the mapping form itself, never a bare
+    // "Base is mapped." summary, with the section the Base now links ticked. A checklist-only Base has
+    // no marketplace id on any side, so the form is in its first-map mode; in the wizard its button reads
+    // "Next" all the same (NEO-724: "Confirm Base Set" / "Re-map Base Set" are the Set Builder popup's).
+    // The step stays put while the operator looks: the URL is still step=base after the picker has
+    // loaded its pick and the page has been checked. The pick is the operator's to work: untick the one
+    // section and Next is held, tick it back and it is usable; Next with the pick unchanged writes
+    // nothing and goes on to Attributes again. The checklist has one section, all base-like, so there is
+    // no "Show all checklist sections" box to show.
     const mapBase = page.getByRole("group", { name: "Map Base", exact: true });
-    await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
-    await expect(page.getByRole("dialog", { name: "Select Base Set" })).toHaveCount(0);
     const baseSection = mapBase.getByRole("option", { name: "Checklist base section: BASE CARDS" });
+    await footer.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
+    // Inline in the step the picker is a group named for the step (the popup keeps "Select Base Set").
+    await expect(page.getByRole("dialog", { name: "Select Base Set" })).toHaveCount(0);
     await expect(baseSection).toHaveAttribute("aria-selected", "true");
     // Neither marketplace is asked: the set has no link to either.
     await expect(page.getByText(`BSC wasn't asked: ${SET} has no BSC link.`)).toBeVisible();
-    // The hosted picker's own confirm is the footer's one primary button.
-    await expect(next("Confirm Base Set")).not.toHaveAttribute("aria-disabled", "true");
-    await expectAccessible(page, { label: "Set Up wizard: Map Base" });
-    await next("Confirm Base Set").click();
-
-    // ══ 4-6 skipped: no Insert or Parallel type, so Confirm lands on Attributes ══
-    const attributes = stepHeading("Attributes");
-    await expect(attributes).toBeVisible();
-    await expect(attributes).toBeFocused();
-
-    // ══ 3 again. MAP BASE, REVISITED (NEO-708): the footer's Back (past the skipped steps) reopens
-    // the mapping form itself, never a bare "Base is mapped." summary, with the section the Base now
-    // links ticked. A checklist-only Base has no marketplace id on any side, so the wizard counts it
-    // as not yet mapped: the form is in its first-map mode and its button still reads "Confirm Base
-    // Set" (the re-map mode's "Next" / "Re-map Base Set" needs marketplace ids, which a hand-made
-    // set never carries, R7a). The pick is the operator's to work: untick the one section and
-    // Confirm is held, tick it back and it is usable; Confirm with the pick unchanged writes nothing
-    // and goes on to Attributes again. The checklist has one section, all base-like, so there is no
-    // "Show all checklist sections" box to show.
-    await footer.getByRole("button", { name: "Back", exact: true }).click();
-    await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
-    await expect(page).toHaveURL(/[?&]step=base(&|$)/);
-    await expect(baseSection).toHaveAttribute("aria-selected", "true");
     await expect(page.getByText("Base is mapped.", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Re-map Base", exact: true })).toHaveCount(0);
     await expect(mapBase.getByRole("checkbox", { name: /^Show all checklist sections/ })).toHaveCount(0);
-    await expect(next("Confirm Base Set")).not.toHaveAttribute("aria-disabled", "true");
-    await expect(next("Next")).toHaveCount(0);
+    await expect(next("Next")).not.toHaveAttribute("aria-disabled", "true");
+    await expect(next("Confirm Base Set")).toHaveCount(0);
     await expect(next("Re-map Base Set")).toHaveCount(0);
     await expectAccessible(page, { label: "Set Up wizard: Map Base, revisited" });
+    // Still here: arriving by Back saved nothing and moved nowhere.
+    await expect(page).toHaveURL(/[?&]step=base(&|$)/);
+    await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
     await baseSection.click();
     await expect(baseSection).toHaveAttribute("aria-selected", "false");
-    await expect(next("Confirm Base Set")).toHaveAttribute("aria-disabled", "true");
+    await expect(next("Next")).toHaveAttribute("aria-disabled", "true");
     await expect(footer.getByText("Pick a set to go on.", { exact: true })).toBeVisible();
     await baseSection.click();
     await expect(baseSection).toHaveAttribute("aria-selected", "true");
-    await expect(next("Confirm Base Set")).not.toHaveAttribute("aria-disabled", "true");
-    await next("Confirm Base Set").click();
+    await expect(next("Next")).not.toHaveAttribute("aria-disabled", "true");
+    await next("Next").click();
     await expect(attributes).toBeVisible();
     await expect(attributes).toBeFocused();
+
+    // ══ NEXT GOES PAST A CHECKED STEP (NEO-724, Jason: "if the step has a green checkmark in the left
+    // panel then it would be skipped"): Back one rail step at a time to Checklist, then Next lands on
+    // Attributes again, past Fetch and Map Base, both checked. (Fetch is the proof: it never moves on by
+    // itself, so a Next that stopped at the first following step would leave Fetch on screen.) ══
+    await footer.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]step=base(&|$)/);
+    await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
+    await footer.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(stepHeading("Fetch from marketplaces")).toBeVisible();
+    await expect(page).toHaveURL(/[?&]step=fetch(&|$)/);
+    await footer.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(stepHeading("Checklist")).toBeVisible();
+    await expect(next()).not.toHaveAttribute("aria-disabled", "true");
+    await next().click();
+    await expect(attributes).toBeVisible();
+    await expect(page).toHaveURL(/[?&]step=attributes(&|$)/);
+    await expect(stepHeading("Fetch from marketplaces")).toHaveCount(0);
 
     // NEO-710 (Jason): Release Date, Total Cards and Card prefix are not useful in the grid's body; they
     // live in the drawer only, and Print run (the default for new cards) takes their place. A cell is

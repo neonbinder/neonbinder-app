@@ -21,9 +21,12 @@
 //   answer is released. With no reload, Fetch settles on "Nothing to fetch" and the rail's two
 //   steps turn "not done": only the remembered re-run (the second fetchOptions, which reads the
 //   checklist) can add the type, so both halves of NEO-718 are needed for this to go green.
-// - Core: Next, Map Base (BASE CARDS preselected), "Confirm Base Set" lands on Reconcile inserts
-//   (URL and tab title), whose hosted form "Syncing Inserts" offers "Make its own set from
-//   checklist section: BALLPARK STARS". Back reopens Map Base.
+// - Core: Next from Fetch reaches Map Base, which saves its lone pre-pick (BASE CARDS) itself and
+//   goes on (NEO-724), landing on Reconcile inserts (URL and tab title, the rail's "Map Base, done"),
+//   whose hosted Reconcile (the group "Reconcile Inserts", under its own heading; NEO-724 drew a
+//   skeleton in place of the old "Syncing Inserts" card while it loads) offers "Make its own set from
+//   checklist section: BALLPARK STARS". Back reopens Map Base with BASE CARDS picked, and stays there: arriving by Back never
+//   saves or moves on.
 //
 // Planted breaks (NEO-718): `addChecklistVariantTypes` cut from `fetchOptions` reds at the rail's
 // "Reconcile inserts , not done"; the driver's remembered arrival cut (enter() returning while the
@@ -145,27 +148,32 @@ test(
     await expect(setUpNext(page)).not.toHaveAttribute("aria-disabled", "true");
     await setUpNext(page).click();
 
-    // ══ 3. MAP BASE: BASE CARDS preselected ══
+    // ══ 3. MAP BASE saves its one pre-pick, BASE CARDS, by itself and goes on (NEO-724) ══
+    // ══ 4. RECONCILE INSERTS: no longer skipped, and the checklist's insert section is a choice ══
+    await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
+    await expect(page).toHaveTitle(/Set up a set · Reconcile inserts/);
+    await openRail("Reconcile inserts");
+    await expect(railStep("Map Base")).toHaveAccessibleName(/^Map Base\s*, done$/);
+    const reconcile = page.getByRole("group", { name: "Reconcile Inserts", exact: true });
+    await expect(reconcile.getByRole("heading", { name: "Reconcile Inserts", exact: true, level: 2 })).toBeVisible();
+    await expect(
+      reconcile.getByRole("button", { name: `Make its own set from checklist section: ${INSERT_SECTION}`, exact: true }),
+    ).toBeVisible();
+    await expectAccessible(page, { label: "Set Up wizard: Reconcile inserts, a late checklist's insert section" });
+
+    // The step is in the URL: Back reopens Map Base, BASE CARDS picked and Next usable, and it stays:
+    // only an arrival by Next saves and moves on (NEO-724).
+    await page.goBack();
     const mapBase = page.getByRole("group", { name: "Map Base", exact: true });
+    await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
+    await expect(page).toHaveURL(/[?&]step=base(&|$)/);
     await expect(mapBase.getByRole("option", { name: "Checklist base section: BASE CARDS", exact: true })).toHaveAttribute(
       "aria-selected",
       "true",
     );
-    await expect(setUpNext(page, "Confirm Base Set")).not.toHaveAttribute("aria-disabled", "true");
-    await setUpNext(page, "Confirm Base Set").click();
-
-    // ══ 4. RECONCILE INSERTS: no longer skipped, and the checklist's insert section is a choice ══
-    await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
-    await expect(page).toHaveTitle(/Set up a set · Reconcile inserts/);
-    await expect(page.getByRole("heading", { name: "Syncing Inserts" })).toBeVisible();
-    await expect(
-      page.getByRole("button", { name: `Make its own set from checklist section: ${INSERT_SECTION}`, exact: true }),
-    ).toBeVisible();
-    await expectAccessible(page, { label: "Set Up wizard: Reconcile inserts, a late checklist's insert section" });
-
-    // The step is in the URL: Back reopens Map Base.
-    await page.goBack();
-    await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
+    await expect(setUpNext(page)).not.toHaveAttribute("aria-disabled", "true");
+    await expectAccessible(page, { label: "Set Up wizard: Map Base, reopened by Back" });
     await expect(page).toHaveURL(/[?&]step=base(&|$)/);
+    await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
   },
 );
