@@ -164,6 +164,19 @@ export function threadIsFull(request: Pick<RequestDoc, "messageCount">): boolean
 }
 
 /**
+ * Whether the owner has sent `MAX_COLLECTOR_MESSAGES_PER_HOUR` collector
+ * messages in the last hour, across threads (opening notes count; they are
+ * never refused by it). One bounded index read.
+ */
+export async function collectorHourlyCapReached(ctx: ReadCtx, ownerId: string, now: number = Date.now()): Promise<boolean> {
+  const lastHour = await ctx.db
+    .query("requestMessages")
+    .withIndex("by_owner_from_at", (q) => q.eq("ownerId", ownerId).eq("from", "collector").gt("at", now - HOUR_MS))
+    .take(MAX_COLLECTOR_MESSAGES_PER_HOUR);
+  return lastHour.length >= MAX_COLLECTOR_MESSAGES_PER_HOUR;
+}
+
+/**
  * The ONLY writer of `requestMessages`. Inserts the message, bumps
  * `messageCount`, `lastMessageFrom`, `activityAt` and `crewMessageAt`, sets the
  * OTHER side's unread flag when the message has a body, reopens a closed
@@ -175,8 +188,9 @@ export function threadIsFull(request: Pick<RequestDoc, "messageCount">): boolean
  * (`MAX_COLLECTOR_THREAD_MESSAGES`, read off `messageCount`) and the owner's
  * hourly cap; crew posts and events always land, so a group close never
  * half-applies on one full thread. The hourly cap is for thread replies: an
- * `openingNote` (the note sent with a new request, or with a re-report) skips
- * it, since the open-request caps already guard creation.
+ * `openingNote` (the note sent with a brand-new request, never one on an
+ * existing thread) skips it, since the open-request caps already guard
+ * creation; it still counts toward the 30.
  */
 export async function postMessage(
   ctx: MutationCtx,
@@ -187,7 +201,7 @@ export async function postMessage(
     event?: "closed" | "reopened";
     /** With event "closed" only. */
     resolution?: RequestResolution;
-    /** The note that goes with sending (or re-sending) a request, not a reply on its thread: no hourly cap. */
+    /** The note that goes with creating a request, not a reply on an existing thread: no hourly cap. */
     openingNote?: boolean;
   },
 ): Promise<{ messageId: Id<"requestMessages">; reopened: boolean }> {
@@ -202,14 +216,8 @@ export async function postMessage(
 
   if (from === "collector" && body !== undefined) {
     if (threadIsFull(request)) refuse(REQUEST_ERRORS.limit, REQUEST_COPY.threadFull);
-    if (args.openingNote !== true) {
-      const lastHour = await ctx.db
-        .query("requestMessages")
-        .withIndex("by_owner_from_at", (q) =>
-          q.eq("ownerId", request.ownerId).eq("from", "collector").gt("at", now - HOUR_MS),
-        )
-        .take(MAX_COLLECTOR_MESSAGES_PER_HOUR);
-      if (lastHour.length >= MAX_COLLECTOR_MESSAGES_PER_HOUR) refuse(REQUEST_ERRORS.slowDown, REQUEST_COPY.slowDown);
+    if (args.openingNote !== true && (await collectorHourlyCapReached(ctx, request.ownerId, now))) {
+      refuse(REQUEST_ERRORS.slowDown, REQUEST_COPY.slowDown);
     }
   }
 
@@ -402,20 +410,21 @@ export async function awaitingOf(ctx: ReadCtx, request: RequestDoc): Promise<Req
 
 /**
  * A `privateCards.requestId` / `privateSets.requestId` as a `requests` id,
- * whichever table it still names (PR1 only; PR2 deletes this). A legacy id the
- * backfill has not moved yet refuses "That request is being moved. Try again
- * in a minute."
+ * whichever table it still names (PR1 only; PR2 deletes this). Null for a
+ * legacy id the backfill has not moved yet, one that is gone, or a malformed
+ * one: a caller refuses all of them exactly as it refuses another owner's
+ * request, so a write never tells a collector whether someone else's legacy
+ * id exists.
  */
 export async function resolveRequestId(
   ctx: ReadCtx,
   raw: Id<"cardRequests"> | Id<"requests">,
-): Promise<Id<"requests">> {
+): Promise<Id<"requests"> | null> {
   const current = ctx.db.normalizeId("requests", raw);
   if (current) return current;
   const legacyId = ctx.db.normalizeId("cardRequests", raw);
   const legacy = legacyId ? await ctx.db.get(legacyId) : null;
-  if (legacy?.migratedTo) return legacy.migratedTo;
-  refuse(REQUEST_ERRORS.moving, REQUEST_COPY.moving);
+  return legacy?.migratedTo ?? null;
 }
 
 // ── Shared reads ───────────────────────────────────────────────────────────
@@ -539,6 +548,8 @@ export const adminRowValidator = v.object({
   failed: v.optional(v.boolean()),
   /** Sync only: other collectors with this set open too, counted to the group cap. */
   alsoReportedBy: v.optional(v.number()),
+  /** Sync only, on the open queue: the collector's first message on the thread (their note), when there is one. */
+  note: v.optional(v.string()),
 });
 
 /** The whole stored request, for the crew's thread (`ownerId` and `closedById` included). */
@@ -608,7 +619,28 @@ function collectorRequestOf(r: RequestDoc, awaiting: RequestAwaiting | undefined
   }
 }
 
-function adminRowOf(r: RequestDoc, alsoReportedBy: number | undefined): Infer<typeof adminRowValidator> {
+/** Messages a row's opening-note read looks through (the note is the thread's first message). */
+const OPENING_NOTE_SCAN = 3;
+
+/**
+ * The collector's first message body on a thread, or undefined: one bounded
+ * read, oldest first, at most `OPENING_NOTE_SCAN` messages. The crew's list
+ * shows it under a report as main always has.
+ */
+async function openingNoteOf(ctx: ReadCtx, requestId: Id<"requests">): Promise<string | undefined> {
+  const first = await ctx.db
+    .query("requestMessages")
+    .withIndex("by_request_at", (q) => q.eq("requestId", requestId))
+    .order("asc")
+    .take(OPENING_NOTE_SCAN);
+  return first.find((m) => m.from === "collector" && m.body !== undefined)?.body;
+}
+
+function adminRowOf(
+  r: RequestDoc,
+  alsoReportedBy: number | undefined,
+  note?: string,
+): Infer<typeof adminRowValidator> {
   return {
     _id: r._id,
     kind: r.kind,
@@ -626,6 +658,7 @@ function adminRowOf(r: RequestDoc, alsoReportedBy: number | undefined): Infer<ty
           heldBack: r.detail.heldBack,
           ...(r.detail.failure !== undefined ? { failed: true } : {}),
           ...(alsoReportedBy !== undefined ? { alsoReportedBy } : {}),
+          ...(note !== undefined ? { note } : {}),
         }
       : {}),
   };
@@ -827,14 +860,16 @@ export const queue = query({
     }
     const inGroup = new Map<string, number>();
     for (const r of merged) if (r.kind === "sync") inGroup.set(groupKeyOf(r), (inGroup.get(groupKeyOf(r)) ?? 0) + 1);
-    const rows = merged
-      .slice(0, MAX_CREW_QUEUE)
-      .map((r) =>
+    const rows = [];
+    for (const r of merged.slice(0, MAX_CREW_QUEUE)) {
+      rows.push(
         adminRowOf(
           r,
           r.kind === "sync" ? Math.min((inGroup.get(groupKeyOf(r)) ?? 1) - 1, SYNC_REPORT_GROUP_COUNT_CAP) : undefined,
+          r.kind === "sync" ? await openingNoteOf(ctx, r._id) : undefined,
         ),
       );
+    }
     return { rows, more: merged.length > MAX_CREW_QUEUE };
   },
 });

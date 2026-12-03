@@ -640,13 +640,21 @@ describe("NEO-720: a legacy cardRequests id resolves through migratedTo", () => 
     await expect(s.me.query(api.collectionRequests.privateCards, { ids: [unmoved.privateCardId] })).resolves.toHaveLength(1);
   });
 
-  test("an unmoved legacy id refuses a write as moving, and another collector's moved id still reads as not theirs", async () => {
+  test("an unmoved legacy id, and another collector's moved id, refuse a write with the same code and words", async () => {
     const s = await setup();
     const unmoved = await legacyFor(s, false);
-    await expect(s.me.mutation(api.collectionRequests.withdraw, { requestId: unmoved.legacyId })).rejects.toThrow(/being moved/);
-    await expect(s.admin.mutation(api.collectionRequests.decline, { requestId: unmoved.legacyId })).rejects.toThrow(/being moved/);
+    const unmovedRefusal = await s.me
+      .mutation(api.collectionRequests.withdraw, { requestId: unmoved.legacyId })
+      .then(() => null, (e: unknown) => e);
     const moved = await legacyFor(s, true);
-    await expect(s.them.mutation(api.collectionRequests.withdraw, { requestId: moved.legacyId })).rejects.toThrow(/isn't one of yours/);
+    const foreignRefusal = await s.them
+      .mutation(api.collectionRequests.withdraw, { requestId: moved.legacyId })
+      .then(() => null, (e: unknown) => e);
+    expect(unmovedRefusal).not.toBeNull();
+    expect(foreignRefusal).not.toBeNull();
+    expect((unmovedRefusal as { data?: unknown }).data).toEqual((foreignRefusal as { data?: unknown }).data);
+    expect(String((foreignRefusal as Error).message)).toMatch(/isn't one of yours/);
+    await expect(s.admin.mutation(api.collectionRequests.decline, { requestId: unmoved.legacyId })).rejects.toThrow(/isn't there anymore/);
     expect(await s.t.run((ctx) => ctx.db.get(moved.requestId))).not.toBeNull();
   });
 });

@@ -5,7 +5,11 @@
 
 /** A message body, in characters (a collector's note was already this long). */
 export const MAX_REQUEST_BODY = 2000;
-/** Collector messages one thread takes. Crew posts and events always land. */
+/**
+ * The thread cap: it counts EVERY message on the thread (collector, crew and
+ * events, as `messageCount` does), and only a collector post is refused once
+ * it is reached. Crew posts and events always land.
+ */
 export const MAX_COLLECTOR_THREAD_MESSAGES = 200;
 /** Messages a thread read returns (the newest; an older one is cut). */
 export const MAX_THREAD_READ = 250;

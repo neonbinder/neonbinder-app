@@ -39,7 +39,7 @@ export default function ReportToCrew({
   const reportedId = crew.openReportOf(variantId, set.marketplace);
   const [open, setOpen] = useState(false);
   // What this form sent just now: the request it opened (or re-opened) and whether its note went in.
-  const [sent, setSent] = useState<{ requestId: string; noteAdded: boolean } | null>(null);
+  const [sent, setSent] = useState<{ requestId: string; noteAdded: boolean; noteRefused?: "full" | "slowDown" } | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -114,7 +114,9 @@ export default function ReportToCrew({
             </Link>
             {!justSent.noteAdded && (
               <span className="mt-1 block text-ink-2">
-                Your note wasn&apos;t added because the thread is full.
+                {justSent.noteRefused === "slowDown"
+                  ? "Your note wasn't added. Too many messages this hour, try again in a bit."
+                  : "Your note wasn't added because the thread is full."}
               </span>
             )}
           </span>

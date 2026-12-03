@@ -62,7 +62,14 @@ export interface CrewDeskData {
 }
 
 /** What a report came back with: its request (a re-report names the same one), or the sentence saying why not. */
-export type ReportResult = { requestId: string; noteAdded: boolean } | { error: string };
+export type ReportResult =
+  | {
+      requestId: string;
+      noteAdded: boolean;
+      /** Why the note was left out: the thread is full (the default), or too many messages this hour. */
+      noteRefused?: "full" | "slowDown";
+    }
+  | { error: string };
 
 export interface Crew {
   /** Undefined while the reads settle. */

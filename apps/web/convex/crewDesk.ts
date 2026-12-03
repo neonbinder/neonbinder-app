@@ -44,8 +44,6 @@ export const CREW_DESK_WAITING = 8;
 export const CREW_DESK_UNREAD_SCAN = 20;
 /** Newest messages read to find the crew's last words on one row. */
 const CREW_TEXT_SCAN = 20;
-/** The crew's words a dashboard row carries (cut with an ellipsis; the thread has the rest). */
-export const CREW_TEXT_MAX = 240;
 /**
  * Open reports `waiting` reads at most while finding `CREW_DESK_WAITING` + 1
  * sets (several collectors can report one set). Past it, "more".
@@ -222,16 +220,14 @@ export const mine = query({
   },
 });
 
-/** The crew's last words on a request, cut to `CREW_TEXT_MAX`; undefined when it has posted none. */
+/** The crew's last words on a request, whole (a body is at most `MAX_REQUEST_BODY`; the row wraps it); undefined when it has posted none. */
 async function crewTextOf(ctx: QueryCtx, requestId: Id<"requests">): Promise<string | undefined> {
   const newest = await ctx.db
     .query("requestMessages")
     .withIndex("by_request_at", (q) => q.eq("requestId", requestId))
     .order("desc")
     .take(CREW_TEXT_SCAN);
-  const body = newest.find((m) => m.from === "crew" && m.body !== undefined)?.body;
-  if (body === undefined) return undefined;
-  return body.length > CREW_TEXT_MAX ? `${body.slice(0, CREW_TEXT_MAX - 1)}…` : body;
+  return newest.find((m) => m.from === "crew" && m.body !== undefined)?.body;
 }
 
 /**
@@ -287,9 +283,16 @@ async function noticesOf(ctx: QueryCtx, ownerId: string) {
  * only for the rows returned). `crewUnread` marks a row whose collector wrote
  * last. No collector ids.
  *
- * Bounded for a subscription: `CREW_DESK_WAITING` + 1 requests per kind, at
- * most `CREW_DESK_REPORT_SCAN` reports, and `SYNC_REPORT_GROUP_COUNT_CAP` + 1
- * per returned report row, a couple of hundred documents at worst.
+ * Unread ones come first: the open requests whose collector wrote last are
+ * read through the crew-unread index (the oldest `CREW_DESK_REPORT_SCAN`),
+ * then the oldest open ones fill what is left, so a "New message" row newer
+ * than the oldest few still reaches the dashboard's "New message first" sort.
+ * A report group whose unread request is not its oldest shows that request.
+ *
+ * Bounded for a subscription: `CREW_DESK_REPORT_SCAN` unread reads,
+ * `CREW_DESK_WAITING` + 1 requests per kind, at most `CREW_DESK_REPORT_SCAN`
+ * reports, and `SYNC_REPORT_GROUP_COUNT_CAP` + 1 per returned report row, a
+ * few hundred documents at worst.
  */
 export const waiting = query({
   args: {},
@@ -301,18 +304,44 @@ export const waiting = query({
   }),
   handler: async (ctx) => {
     await requireAdmin(ctx);
+    // Open requests whose collector wrote last, oldest activity first.
+    const unread = (
+      await ctx.db
+        .query("requests")
+        .withIndex("by_crew_unread", (q) => q.eq("crewUnread", true))
+        .take(CREW_DESK_REPORT_SCAN)
+    ).filter((r) => r.state === "open");
+    unread.sort((a, b) => a.openedAt - b.openedAt);
     const requestRows: CatalogRequest[] = [];
     for (const kind of ["card", "set"] as const) {
-      const rows = await ctx.db
+      const oldest = await ctx.db
         .query("requests")
         .withIndex("by_kind_state_opened", (q) => q.eq("kind", kind).eq("state", "open"))
         .take(CREW_DESK_WAITING + 1);
-      requestRows.push(...rows.filter((r): r is CatalogRequest => r.kind !== "sync"));
+      const ofKind: CatalogRequest[] = [];
+      const taken = new Set<string>();
+      for (const r of [...unread.filter((u) => u.kind === kind), ...oldest]) {
+        if (r.kind === "sync" || taken.has(r._id)) continue;
+        taken.add(r._id);
+        ofKind.push(r);
+      }
+      requestRows.push(...ofKind.slice(0, CREW_DESK_WAITING + 1));
     }
     requestRows.sort((a, b) => a.openedAt - b.openedAt);
-    // The oldest open report on each set, until one set past what is drawn.
+    // What is drawn: the unread ones first, then the oldest, shown oldest first.
+    const shownRequests = [...requestRows.filter((r) => r.crewUnread), ...requestRows.filter((r) => !r.crewUnread)]
+      .slice(0, CREW_DESK_WAITING)
+      .sort((a, b) => a.openedAt - b.openedAt);
+    // One report per set: an unread one first, then the oldest open one on each set, until one set past what is drawn.
     const firsts: SyncRequest[] = [];
     const seen = new Set<string>();
+    for (const r of unread) {
+      if (r.kind !== "sync" || firsts.length > CREW_DESK_WAITING) continue;
+      const group = `${r.subject.variantId}|${r.subject.platform}`;
+      if (seen.has(group)) continue;
+      seen.add(group);
+      firsts.push(r);
+    }
     let scanned = 0;
     for await (const r of ctx.db.query("requests").withIndex("by_kind_state_opened", (q) => q.eq("kind", "sync").eq("state", "open"))) {
       if (r.kind !== "sync") continue;
@@ -321,14 +350,15 @@ export const waiting = query({
       if (!seen.has(group)) {
         seen.add(group);
         firsts.push(r);
-        if (firsts.length > CREW_DESK_WAITING) break;
       }
+      if (firsts.length > CREW_DESK_WAITING) break;
       if (scanned >= CREW_DESK_REPORT_SCAN) break;
     }
     // Past the scan with nothing more found: there may be sets beyond it, so say "more" rather than guess.
     const reportsMore = firsts.length > CREW_DESK_WAITING || scanned >= CREW_DESK_REPORT_SCAN;
     const reports = [];
-    for (const r of firsts.slice(0, CREW_DESK_WAITING)) {
+    const shownReports = firsts.slice(0, CREW_DESK_WAITING).sort((a, b) => a.openedAt - b.openedAt);
+    for (const r of shownReports) {
       reports.push({
         _id: r._id,
         label: r.label,
@@ -342,7 +372,7 @@ export const waiting = query({
       });
     }
     return {
-      requests: requestRows.slice(0, CREW_DESK_WAITING).map((r) => ({
+      requests: shownRequests.map((r) => ({
         _id: r._id,
         kind: r.kind,
         label: r.label,

@@ -45,6 +45,7 @@ import { ListingLabels } from "./lib/listingLabels";
 import { requestStateValidator, listingPlatformValidator, listingProblemReasonValidator, syncResolutionValidator } from "./schema";
 import {
   awaitingOf,
+  collectorHourlyCapReached,
   createRequest,
   newestSyncRequestOf,
   openSyncGroup,
@@ -54,6 +55,7 @@ import {
   type SyncDetail,
 } from "./requests";
 import { MAX_THREAD_READ } from "../lib/requests/limits";
+import { REQUEST_COPY, REQUEST_ERRORS } from "../lib/requests/copy";
 import {
   MAX_OPEN_SYNC_REPORTS,
   MAX_SYNC_REPORT_NOTE,
@@ -75,8 +77,10 @@ export const SYNC_REPORT_QUEUE = 50;
 export const SYNC_REPORT_QUEUE_SCAN = 200;
 /** NB's failure sentence a report keeps (the sync record's `lastError`, cut). */
 const MAX_FAILURE = 300;
-/** Request messages one withdraw deletes with the request (a thread is capped well under it). */
+/** Request messages one withdraw deletes with the request; a longer thread refuses the withdraw. */
 const MAX_WITHDRAW_MESSAGES = 1000;
+/** Messages one page of a withdraw reads and deletes. */
+const WITHDRAW_PAGE = 250;
 
 export const SYNC_REPORT_ERRORS = {
   notFound: "SYNC_REPORT_NOT_FOUND",
@@ -207,13 +211,38 @@ async function newestCollectorBody(ctx: Ctx, requestId: Id<"requests">): Promise
   return undefined;
 }
 
-/** Delete a request and every message on its thread (the one way a request leaves for good). */
+/** Why a note on an existing thread would be refused (full thread, then the hourly cap), or undefined when it fits. */
+async function noteRefusal(
+  ctx: MutationCtx,
+  ownerId: string,
+  request: SyncRequest,
+): Promise<"full" | "slowDown" | undefined> {
+  if (threadIsFull(request)) return "full";
+  if (await collectorHourlyCapReached(ctx, ownerId)) return "slowDown";
+  return undefined;
+}
+
+/**
+ * Delete a request and every message on its thread (the one way a request
+ * leaves for good). Messages go in pages until none remain, then the request.
+ * A thread past `MAX_WITHDRAW_MESSAGES` is REFUSED rather than half-deleted
+ * (the throw rolls the mutation back whole): a collector's own posts are
+ * capped at 200, and only collector-closed re-reports add more, so a real
+ * thread is far under the bound, which keeps one mutation well inside
+ * Convex's write limits.
+ */
 export async function deleteRequestWithMessages(ctx: MutationCtx, id: Id<"requests">): Promise<void> {
-  const messages = await ctx.db
-    .query("requestMessages")
-    .withIndex("by_request_at", (q) => q.eq("requestId", id))
-    .take(MAX_WITHDRAW_MESSAGES);
-  for (const m of messages) await ctx.db.delete(m._id);
+  let deleted = 0;
+  for (;;) {
+    const page = await ctx.db
+      .query("requestMessages")
+      .withIndex("by_request_at", (q) => q.eq("requestId", id))
+      .take(WITHDRAW_PAGE);
+    if (page.length === 0) break;
+    deleted += page.length;
+    if (deleted > MAX_WITHDRAW_MESSAGES) refuse(REQUEST_ERRORS.limit, REQUEST_COPY.withdrawTooLong);
+    for (const m of page) await ctx.db.delete(m._id);
+  }
   await ctx.db.delete(id);
 }
 
@@ -249,9 +278,12 @@ export function listedCleanlySince(
  * changes nothing writes nothing), a closed one reopened with the new
  * snapshot (`already: false`). A `note` is a message on the thread; the same
  * note again (the newest collector message's, trimmed) on an open report adds
- * none. A note never rolls a report back: a closed thread already full takes
- * the new snapshot and reopens with no note (`noteAdded: false`). The note is
- * the report's own, so the hourly reply cap does not apply to it. At most
+ * none. A note never rolls a report back: a thread already full, or an owner
+ * past the hourly cap (`MAX_COLLECTOR_MESSAGES_PER_HOUR`), takes the new
+ * snapshot (and a closed thread reopens) with no note (`noteAdded: false`,
+ * `noteRefused` says why). A note on an existing thread is a reply, so the
+ * hourly cap applies to it; only the first note of a brand-new report is
+ * exempt (and it still counts toward the cap). At most
  * `MAX_OPEN_SYNC_REPORTS` open per collector.
  */
 export const report = mutation({
@@ -263,8 +295,10 @@ export const report = mutation({
   returns: v.object({
     id: v.id("requests"),
     already: v.boolean(),
-    /** Present, false, only when a note was sent and the thread was too full to take it. */
+    /** Present, false, only when a note was sent and the thread did not take it. */
     noteAdded: v.optional(v.literal(false)),
+    /** Why the note was not added: the thread is full, or the owner sent too many this hour. */
+    noteRefused: v.optional(v.union(v.literal("full"), v.literal("slowDown"))),
   }),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
@@ -293,11 +327,15 @@ export const report = mutation({
         sameCards(cards, newest.detail.cards);
       if (!same) await ctx.db.patch(newest._id, { detail, activityAt: now, lastUpdated: now });
       // The same note again is the note already there, not a new message.
-      // A full thread refuses only the note: the snapshot above still refreshes.
+      // A full thread or the hourly cap refuses only the note: the snapshot above still refreshes.
       const newNote = note !== undefined && note !== (await newestCollectorBody(ctx, newest._id));
-      const noteFits = newNote && !threadIsFull(newest);
-      if (noteFits) await postMessage(ctx, { id: newest._id, by: { side: "collector" }, body: note, openingNote: true });
-      return { id: newest._id, already: true, ...(newNote && !noteFits ? { noteAdded: false as const } : {}) };
+      const refused = newNote ? await noteRefusal(ctx, ownerId, newest) : undefined;
+      if (newNote && refused === undefined) await postMessage(ctx, { id: newest._id, by: { side: "collector" }, body: note });
+      return {
+        id: newest._id,
+        already: true,
+        ...(refused !== undefined ? { noteAdded: false as const, noteRefused: refused } : {}),
+      };
     }
     const mineOpen = await ctx.db
       .query("requests")
@@ -311,12 +349,19 @@ export const report = mutation({
     }
     if (newest) {
       // Closed: refresh its snapshot and reopen the same thread (a note reopens it by itself).
-      // A full thread refuses only the note: the report still lands, reopened with no body.
+      // A full thread or the hourly cap refuses only the note: the report still lands, reopened with no body.
       await ctx.db.patch(newest._id, { detail, activityAt: now, lastUpdated: now });
-      const noteFits = note !== undefined && !threadIsFull(newest);
-      if (noteFits) await postMessage(ctx, { id: newest._id, by: { side: "collector" }, body: note, openingNote: true });
-      else await reopen(ctx, { id: newest._id, by: { side: "collector" } });
-      return { id: newest._id, already: false, ...(note !== undefined && !noteFits ? { noteAdded: false as const } : {}) };
+      const refused = note !== undefined ? await noteRefusal(ctx, ownerId, newest) : undefined;
+      if (note !== undefined && refused === undefined) {
+        await postMessage(ctx, { id: newest._id, by: { side: "collector" }, body: note });
+      } else {
+        await reopen(ctx, { id: newest._id, by: { side: "collector" } });
+      }
+      return {
+        id: newest._id,
+        already: false,
+        ...(refused !== undefined ? { noteAdded: false as const, noteRefused: refused } : {}),
+      };
     }
     const label = await new ListingLabels(ctx, { brand: true }).setLabel(args.variantId);
     const id = await createRequest(ctx, {

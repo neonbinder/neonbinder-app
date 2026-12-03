@@ -164,7 +164,11 @@ export function useRealCrew(): Crew {
             platform: to,
             ...(trimmed ? { note: trimmed } : {}),
           });
-          return { requestId: sent.id, noteAdded: sent.noteAdded !== false };
+          return {
+            requestId: sent.id,
+            noteAdded: sent.noteAdded !== false,
+            ...(sent.noteRefused !== undefined ? { noteRefused: sent.noteRefused } : {}),
+          };
         } catch (error) {
           return { error: crewErrorMessage(error, "That report didn't send. Give it another shot.") };
         }

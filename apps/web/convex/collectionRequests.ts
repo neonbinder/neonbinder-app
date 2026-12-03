@@ -332,7 +332,9 @@ async function ownRequest(
   ownerId: string,
   requestId: Id<"cardRequests"> | Id<"requests">,
 ): Promise<RequestRow> {
-  const row = await ctx.db.get(await resolveRequestId(ctx, requestId));
+  const id = await resolveRequestId(ctx, requestId);
+  const row = id ? await ctx.db.get(id) : null;
+  // An unmoved or gone legacy id reads exactly like another owner's request.
   if (!row || row.kind === "sync" || row.ownerId !== ownerId) {
     refuse(COLLECTION_ERRORS.notFound, "That request isn't one of yours.");
   }
@@ -341,7 +343,8 @@ async function ownRequest(
 
 /** Any request, for an admin, or a not-found refusal. */
 async function anyRequest(ctx: MutationCtx, requestId: Id<"cardRequests"> | Id<"requests">): Promise<RequestRow> {
-  const row = await ctx.db.get(await resolveRequestId(ctx, requestId));
+  const id = await resolveRequestId(ctx, requestId);
+  const row = id ? await ctx.db.get(id) : null;
   if (!row || row.kind === "sync") refuse(COLLECTION_ERRORS.notFound, "That request isn't there anymore.");
   return row;
 }

@@ -12,8 +12,6 @@ export const REQUEST_ERRORS = {
   limit: "REQUEST_LIMIT",
   /** The hourly cap: a different refusal from a full thread, so the UI can say "try later". */
   slowDown: "REQUEST_SLOW_DOWN",
-  /** A legacy request id the backfill has not moved yet. */
-  moving: "REQUEST_MOVING",
 } as const;
 
 export const REQUEST_COPY = {
@@ -27,6 +25,6 @@ export const REQUEST_COPY = {
   notClosable: "That kind of request is decided in its own review, not closed from the thread.",
   wrongResolution: "That request can't be closed that way.",
   noteRequired: "Add a note saying why. The collector reads it.",
+  withdrawTooLong: "That thread is too long to withdraw. Reply on it, or close it, instead.",
   groupTooBig: `More than ${MAX_REQUEST_GROUP} collectors reported this set, which is more than one close can settle.`,
-  moving: "That request is being moved. Try again in a minute.",
 } as const;

@@ -237,6 +237,7 @@ export default function AdminCardRequestsPage() {
                         <AlsoReportedTag n={r.alsoReportedBy ?? 0} />
                         {r.crewUnread && <UnreadTag word="New message" />}
                       </span>
+                      {r.note && <span className="mt-1 block line-clamp-2 text-xs text-ink-2">“{r.note}”</span>}
                     </button>
                   </li>
                 ))}

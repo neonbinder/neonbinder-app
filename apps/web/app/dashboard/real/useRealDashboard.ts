@@ -512,12 +512,11 @@ export function heldBackReason(
 /**
  * NEO-536: who has to fix a set's held-back cards. "all" when every card the
  * read names is one only the crew can fix, "some" when such cards sit beside
- * ones the collector fixes, nothing when there are none. NEO-720: a failed
- * last sync is reportable too (the Report shows on any failed set, whatever
- * it holds), and its crew cards count like any other set's.
+ * ones the collector fixes, nothing when there are none. A failed last sync
+ * is never a report (NB runs it again on its own), so it gets nothing.
  */
-export function crewFixOf(set: Pick<SyncAlertsRaw["sets"][number], "cards">): { crewFix?: "all" | "some" } {
-  if (!hasReportableCard(set.cards)) return {};
+export function crewFixOf(set: Pick<SyncAlertsRaw["sets"][number], "failed" | "cards">): { crewFix?: "all" | "some" } {
+  if (set.failed || !hasReportableCard(set.cards)) return {};
   return { crewFix: set.cards.every((c) => isReportableSyncReason(c.reason)) ? "all" : "some" };
 }
 

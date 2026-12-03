@@ -146,19 +146,20 @@ describe("which held-back sets the crew fixes", () => {
   const card = (reason: string) => ({ cardId: `c-${reason}`, reason }) as SyncAlertsRaw["sets"][number]["cards"][number];
 
   it("all, some or none of the named cards", () => {
-    expect(crewFixOf({ cards: [card("noLink"), card("rejected")] })).toEqual({ crewFix: "all" });
-    expect(crewFixOf({ cards: [card("noLink"), card("noPrice")] })).toEqual({ crewFix: "some" });
-    expect(crewFixOf({ cards: [card("noPrice")] })).toEqual({});
+    expect(crewFixOf({ failed: false, cards: [card("noLink"), card("rejected")] })).toEqual({ crewFix: "all" });
+    expect(crewFixOf({ failed: false, cards: [card("noLink"), card("noPrice")] })).toEqual({ crewFix: "some" });
+    expect(crewFixOf({ failed: false, cards: [card("noPrice")] })).toEqual({});
   });
 
   it("a title too long to list is the crew's to fix: alone it is all, beside a collector fix it is some", () => {
-    expect(crewFixOf({ cards: [card("titleTooLong")] })).toEqual({ crewFix: "all" });
-    expect(crewFixOf({ cards: [card("titleTooLong"), card("noPrice")] })).toEqual({ crewFix: "some" });
+    expect(crewFixOf({ failed: false, cards: [card("titleTooLong")] })).toEqual({ crewFix: "all" });
+    expect(crewFixOf({ failed: false, cards: [card("titleTooLong"), card("noPrice")] })).toEqual({ crewFix: "some" });
   });
 
-  it("a set whose last sync failed is judged by its cards like any other (NEO-720: the Report shows on it either way)", () => {
-    expect(crewFixOf({ cards: [card("noLink")] })).toEqual({ crewFix: "all" });
-    expect(crewFixOf({ cards: [] })).toEqual({});
+  it("a set whose last sync failed gets no crewFix (the Report is offered on it by its failure sentence)", () => {
+    expect(crewFixOf({ failed: true, cards: [card("noLink")] })).toEqual({});
+    expect(crewFixOf({ failed: false, cards: [card("noLink")] })).toEqual({ crewFix: "all" });
+    expect(crewFixOf({ failed: true, cards: [] })).toEqual({});
   });
 
   it("the sync status carries the set's id and who fixes it", () => {

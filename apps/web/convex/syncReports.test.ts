@@ -12,7 +12,7 @@ import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { listedCleanlySince, SYNC_REPORT_QUEUE_SCAN } from "./syncReports";
 import type { Doc } from "./_generated/dataModel";
-import { CREW_DESK_REPORT_SCAN, CREW_DESK_SHOWN, CREW_DESK_WAITING, CREW_TEXT_MAX } from "./crewDesk";
+import { CREW_DESK_REPORT_SCAN, CREW_DESK_SHOWN, CREW_DESK_WAITING } from "./crewDesk";
 import { MAX_COLLECTOR_MESSAGES_PER_HOUR, MAX_COLLECTOR_THREAD_MESSAGES } from "../lib/requests/limits";
 import {
   MAX_OPEN_SYNC_REPORTS,
@@ -356,7 +356,7 @@ describe("report", () => {
     const before = (await messagesOf(s, first.id)).length;
 
     const out = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "still held" });
-    expect(out).toEqual({ id: first.id, already: false, noteAdded: false });
+    expect(out).toEqual({ id: first.id, already: false, noteAdded: false, noteRefused: "full" });
     const [row] = await allReports(s);
     expect(row).toMatchObject({ state: "open", crewUnread: false });
     expect(row.detail.heldBack).toBe(2);
@@ -390,7 +390,7 @@ describe("report", () => {
     const before = (await messagesOf(s, first.id)).length;
 
     const out = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "different" });
-    expect(out).toEqual({ id: first.id, already: true, noteAdded: false });
+    expect(out).toEqual({ id: first.id, already: true, noteAdded: false, noteRefused: "full" });
     const [row] = await allReports(s);
     expect(row.detail.heldBack).toBe(2);
     expect(await messagesOf(s, first.id)).toHaveLength(before);
@@ -420,9 +420,9 @@ describe("report", () => {
     expect((await messagesOf(s, first.id)).map((m) => m.body)).toEqual(["look please", "On it.", "different now"]);
   });
 
-  test("NEO-720: the hourly cap is for thread replies; a report's opening note and a re-report's note ignore it", async () => {
+  test("NEO-720: the hourly cap lets a brand-new report's opening note through; a re-report's note is a reply and meets it", async () => {
     const s = await setup();
-    await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const rec = await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
     await record(s, { platform: "ebay", problems: [{ cardId: s.fx.gooden1, reason: "noLeague" }] });
     const first = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "one" });
     // Thirty collector messages in the last hour, as replies would make.
@@ -433,15 +433,51 @@ describe("report", () => {
     });
     await expect(s.me.mutation(api.requests.reply, { id: first.id, body: "one more" })).rejects.toThrow(/slow down/);
 
-    // A new report's opening note and a refresh's note land past the cap.
+    // A new report's opening note lands past the cap (and counts toward it).
     const second = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay", note: "opening" });
     expect((await messagesOf(s, second.id)).map((m) => m.body)).toEqual(["opening"]);
-    await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay", note: "refresh" });
-    expect((await messagesOf(s, second.id)).map((m) => m.body)).toEqual(["opening", "refresh"]);
-    // And a closed one reopened with a note.
-    await s.admin.mutation(api.requests.crewClose, { id: second.id, resolution: "fixed", body: "Done." });
-    await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay", note: "back again" });
-    expect((await messagesOf(s, second.id)).at(-1)).toMatchObject({ from: "collector", event: "reopened", body: "back again" });
+    // A re-report's note is refused, the snapshot still refreshes.
+    await s.t.run((ctx) => ctx.db.patch(rec, { problems: [{ cardId: s.fx.gooden1, reason: "sharedLink" }] }));
+    const refreshed = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "refresh" });
+    expect(refreshed).toEqual({ id: first.id, already: true, noteAdded: false, noteRefused: "slowDown" });
+    expect((await messagesOf(s, first.id)).map((m) => m.body)).not.toContain("refresh");
+    expect((await allReports(s)).find((r) => r._id === first.id)?.detail.cards.map((c) => c.reason)).toEqual(["sharedLink"]);
+  });
+
+  test("NEO-720: alternating two notes on an open report stops at the hourly cap; the snapshot still refreshes", async () => {
+    const s = await setup();
+    const rec = await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const first = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "a" });
+    // The opening note was message 1 of the 30; each different note is one more.
+    for (let i = 1; i < MAX_COLLECTOR_MESSAGES_PER_HOUR; i += 1) {
+      const out = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: i % 2 ? "b" : "a" });
+      expect(out).toEqual({ id: first.id, already: true });
+    }
+    expect(await messagesOf(s, first.id)).toHaveLength(MAX_COLLECTOR_MESSAGES_PER_HOUR);
+
+    await s.t.run((ctx) => ctx.db.patch(rec, { problems: [{ cardId: s.fx.gooden1, reason: "sharedLink" }] }));
+    // The 29th message was "b", so "a" is the next different note.
+    const over = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "a" });
+    expect(over).toEqual({ id: first.id, already: true, noteAdded: false, noteRefused: "slowDown" });
+    expect(await messagesOf(s, first.id)).toHaveLength(MAX_COLLECTOR_MESSAGES_PER_HOUR);
+    expect((await allReports(s))[0].detail.cards.map((c) => c.reason)).toEqual(["sharedLink"]);
+  });
+
+  test("NEO-720: a closed report past the hourly cap still refreshes and reopens; only the note is refused", async () => {
+    const s = await setup();
+    await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const first = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "one" });
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < MAX_COLLECTOR_MESSAGES_PER_HOUR; i += 1) {
+        await ctx.db.insert("requestMessages", { requestId: first.id, ownerId: ME.subject, from: "collector", body: `m${i}`, at: Date.now() });
+      }
+    });
+    await s.admin.mutation(api.requests.crewClose, { id: first.id, resolution: "fixed", body: "Done." });
+    const out = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "back again" });
+    expect(out).toEqual({ id: first.id, already: false, noteAdded: false, noteRefused: "slowDown" });
+    expect((await allReports(s))[0]).toMatchObject({ state: "open" });
+    expect((await messagesOf(s, first.id)).at(-1)).toMatchObject({ from: "collector", event: "reopened" });
+    expect((await messagesOf(s, first.id)).at(-1)?.body).toBeUndefined();
   });
 
   test(`caps open reports at ${MAX_OPEN_SYNC_REPORTS} per collector, a reopen included`, async () => {
@@ -498,6 +534,34 @@ describe("withdraw", () => {
     await s.me.mutation(api.syncReports.withdraw, { id: mine.id });
     expect(await allReports(s)).toEqual([]);
     expect(await s.t.run((ctx) => ctx.db.query("requestMessages").collect())).toEqual([]);
+  });
+
+  test("deletes a thread longer than one page of messages, every one of them", async () => {
+    const s = await setup();
+    await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const mine = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "help" });
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < 600; i += 1) {
+        await ctx.db.insert("requestMessages", { requestId: mine.id, ownerId: ME.subject, from: "collector", event: "reopened", at: Date.now() + i });
+      }
+    });
+    await s.me.mutation(api.syncReports.withdraw, { id: mine.id });
+    expect(await allReports(s)).toEqual([]);
+    expect(await s.t.run((ctx) => ctx.db.query("requestMessages").collect())).toEqual([]);
+  });
+
+  test("refuses a thread past the safe bound and deletes nothing", async () => {
+    const s = await setup();
+    await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const mine = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "help" });
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < 1000; i += 1) {
+        await ctx.db.insert("requestMessages", { requestId: mine.id, ownerId: ME.subject, from: "collector", event: "reopened", at: Date.now() + i });
+      }
+    });
+    await expect(s.me.mutation(api.syncReports.withdraw, { id: mine.id })).rejects.toThrow(/too long to withdraw/);
+    expect(await allReports(s)).toHaveLength(1);
+    expect(await messagesOf(s, mine.id)).toHaveLength(1001);
   });
 
   test("is refused once the crew has posted, a reply or a close", async () => {
@@ -732,6 +796,20 @@ describe("queue and review", () => {
     expect((await s.admin.query(api.syncReports.review, { id: old }))!.alsoReportedBy).toBe(1);
   });
 
+  test("the crew's open list shows the collector's first message as the report's note; a report with none shows none", async () => {
+    const s = await setup();
+    await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    await record(s, { platform: "ebay", problems: [{ cardId: s.fx.gooden1, reason: "noLeague" }] });
+    const withNote = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "  it won't list " });
+    await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "a later thought" });
+    const bare = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay" });
+    const out = await s.admin.query(api.requests.queue, { view: "open", kind: "listings" });
+    const byId = new Map(out.rows.map((r) => [r._id as string, r]));
+    expect(byId.get(withNote.id)?.note).toBe("it won't list");
+    expect(byId.get(bare.id)).toBeDefined();
+    expect(byId.get(bare.id)).not.toHaveProperty("note");
+  });
+
   test("review: a malformed id, or another table's id, reads as not there rather than throwing", async () => {
     const s = await setup();
     const cardRequest = await s.t.run((ctx) =>
@@ -896,18 +974,18 @@ describe("crewDesk", () => {
     expect((await s.them.query(api.crewDesk.mine, {})).notices).toEqual([]);
   });
 
-  test("mine: a Not a bug close is a closed row only while unopened, and its words are cut long", async () => {
+  test("mine: a Not a bug close is a closed row only while unopened, and the crew's words come whole", async () => {
     const s = await setup();
     await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
     const r = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
-    await s.admin.mutation(api.requests.crewClose, { id: r.id, resolution: "notABug", body: "x".repeat(400) });
+    const words = `${"x".repeat(1500)} the end`;
+    await s.admin.mutation(api.requests.crewClose, { id: r.id, resolution: "notABug", body: words });
     let out = await s.me.query(api.crewDesk.mine, {});
     expect(out.reportsTotal).toBe(0);
     expect(out.notices).toHaveLength(1);
     expect(out.notices[0]).toMatchObject({ state: "closed", unread: true });
     expect(out.notices[0].awaiting).toBeUndefined();
-    expect(out.notices[0].crewText).toHaveLength(CREW_TEXT_MAX);
-    expect(out.notices[0].crewText?.endsWith("…")).toBe(true);
+    expect(out.notices[0].crewText).toBe(words);
     await s.me.mutation(api.requests.markRead, { id: r.id });
     out = await s.me.query(api.crewDesk.mine, {});
     expect(out.notices).toEqual([]);
@@ -985,6 +1063,32 @@ describe("crewDesk", () => {
     expect(out.reports.map((r) => r._id)).toEqual(oldest.slice(0, CREW_DESK_WAITING));
     expect(out.reports.every((r) => r.alsoReportedBy === 1)).toBe(true);
     expect(out.reportsMore).toBe(true);
+  });
+
+  test("waiting: an unread request newer than the oldest few still reaches the list, requests and reports alike", async () => {
+    const s = await setup();
+    await requests(s, ME.subject, CREW_DESK_WAITING + 4);
+    const newest = (await s.t.run((ctx) => ctx.db.query("requests").collect())).sort((a, b) => b.openedAt - a.openedAt)[0];
+    await s.t.run((ctx) => ctx.db.patch(newest._id, { crewUnread: true }));
+    const sets = [s.fx.baseId, s.fx.futureStarsId, s.fx.goldId, s.fx.setId, s.fx.year1986Id];
+    const reports: Id<"requests">[] = [];
+    for (const variantId of sets) {
+      for (const platform of ["bsc", "ebay"] as const) reports.push(await openReport(s, ME.subject, variantId, platform));
+    }
+    const lastReport = reports[reports.length - 1];
+    await s.t.run((ctx) => ctx.db.patch(lastReport, { crewUnread: true }));
+
+    const out = await s.admin.query(api.crewDesk.waiting, {});
+    const row = out.requests.find((r) => r._id === newest._id);
+    expect(row?.crewUnread).toBe(true);
+    expect(out.requests).toHaveLength(CREW_DESK_WAITING);
+    expect(out.requestsMore).toBe(true);
+    const shown = out.reports.find((r) => r._id === lastReport);
+    expect(shown?.crewUnread).toBe(true);
+    expect(out.reports).toHaveLength(CREW_DESK_WAITING);
+    // Still oldest first.
+    expect(out.requests.map((r) => r.requestedAt)).toEqual([...out.requests.map((r) => r.requestedAt)].sort((a, b) => a - b));
+    expect(out.reports.map((r) => r.reportedAt)).toEqual([...out.reports.map((r) => r.reportedAt)].sort((a, b) => a - b));
   });
 
   test(`waiting: exactly ${CREW_DESK_WAITING} of each is not "more"`, async () => {

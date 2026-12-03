@@ -856,7 +856,7 @@ describe("settleAwaitingRequests: a Mark-fixed request lands when a clean sync a
 });
 
 describe("resolveRequestId", () => {
-  test("a current id resolves to itself; a legacy id resolves through migratedTo; an unmoved or malformed one is refused as moving", async () => {
+  test("a current id resolves to itself; a legacy id resolves through migratedTo; an unmoved, gone or malformed one is null (callers refuse it like another owner's)", async () => {
     const s = await setup();
     const id = await insertCard(s);
     const moved = await s.t.run((ctx) =>
@@ -865,10 +865,16 @@ describe("resolveRequestId", () => {
     const unmoved = await s.t.run((ctx) =>
       ctx.db.insert("cardRequests", { ownerId: ME.subject, kind: "card", status: "waiting", label: "x", lastUpdated: 0 }),
     );
+    const gone = await s.t.run(async (ctx) => {
+      const g = await ctx.db.insert("cardRequests", { ownerId: ME.subject, kind: "card", status: "waiting", label: "x", lastUpdated: 0 });
+      await ctx.db.delete(g);
+      return g;
+    });
     const resolve = (raw: string) => s.t.run((ctx) => resolveRequestId(ctx as never, raw as never));
     expect(await resolve(id)).toBe(id);
     expect(await resolve(moved)).toBe(id);
-    expect((await refusal(resolve(unmoved))).code).toBe("REQUEST_MOVING");
-    expect((await refusal(resolve("not-an-id"))).code).toBe("REQUEST_MOVING");
+    expect(await resolve(unmoved)).toBeNull();
+    expect(await resolve(gone)).toBeNull();
+    expect(await resolve("not-an-id")).toBeNull();
   });
 });

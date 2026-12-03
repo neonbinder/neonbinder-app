@@ -9,6 +9,14 @@
  * the work (`ctx.scheduler.runAfter`) rather than doing it here. `to` is the
  * side that now has something unread: "collector" (the request's owner) or
  * "crew" (every admin; the crew side is shared).
+ *
+ * RATE LIMIT CONTRACT: the owner's hourly cap
+ * (`MAX_COLLECTOR_MESSAGES_PER_HOUR`) bounds only the messages that are
+ * KEPT. It does not bound `afterMessage` calls: a collector can create and
+ * withdraw requests in a loop (each opening note calls this hook, then the
+ * withdraw deletes the message the cap would have counted). So any sender
+ * built here (NEO-721's email) must rate-limit per owner itself and never
+ * assume the thread's cap protects the recipient.
  */
 
 import type { Id } from "./_generated/dataModel";
