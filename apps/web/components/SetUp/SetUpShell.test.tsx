@@ -7,7 +7,8 @@ import { useEffect, useState } from "react";
 import { MemoryRouter, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent } from "@testing-library/react";
-import SetUpShell, { useSetUpSteps } from "./SetUpShell";
+import { StepFooter } from "./footer-host";
+import SetUpShell, { NEXT_BUSY_AFTER_MS, useSetUpSteps } from "./SetUpShell";
 import { setUpDocumentTitle, type StepKey } from "./steps";
 
 function LateStep({ after, withButton }: { after: number; withButton?: boolean }) {
@@ -266,5 +267,82 @@ describe("Set Up shell: what Next did, said once (NEO-724)", () => {
     expect(status().textContent).toBe("");
     fireEvent.click(screen.getByRole("button", { name: "Browser forward" }));
     expect(status().textContent).toBe("");
+  });
+});
+
+describe("Set Up shell: Next while a slow read is under way (NEO-724, WCAG 4.1.3)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function Wizard({ refreshDone }: { refreshDone?: () => Promise<ReadonlySet<StepKey>> }) {
+    const steps = useSetUpSteps({ skipped: {}, done: new Set<StepKey>(), refreshDone });
+    return (
+      <SetUpShell
+        title="Set up Chrome"
+        current={steps.current}
+        index={steps.index}
+        go={steps.go}
+        searchFor={steps.searchFor}
+        done={new Set()}
+        skipped={{}}
+        nextBusy={steps.nextBusy}
+      >
+        <h2>{steps.current}</h2>
+        <StepFooter nextLabel="Next" onNext={steps.go.next} />
+      </SetUpShell>
+    );
+  }
+  const next = () => screen.getByRole("button", { name: "Next" });
+
+  it("marks Next aria-busy and aria-disabled only after the delay, keeps its name, and ignores presses", async () => {
+    vi.useFakeTimers();
+    let release: (marks: ReadonlySet<StepKey>) => void = () => {};
+    const refreshDone = vi.fn(() => new Promise<ReadonlySet<StepKey>>((resolve) => (release = resolve)));
+    render(
+      <MemoryRouter initialEntries={["/?step=fetch"]}>
+        <Wizard refreshDone={refreshDone} />
+      </MemoryRouter>,
+    );
+    expect(next().getAttribute("aria-busy")).toBeNull();
+    expect(next().getAttribute("aria-disabled")).toBeNull();
+
+    act(() => next().focus());
+    fireEvent.click(next());
+    act(() => {
+      vi.advanceTimersByTime(NEXT_BUSY_AFTER_MS - 1);
+    });
+    expect(next().getAttribute("aria-busy")).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(next().getAttribute("aria-busy")).toBe("true");
+    expect(next().getAttribute("aria-disabled")).toBe("true");
+    // Not native `disabled`: focus stays where it was, and the name is unchanged.
+    expect(next().hasAttribute("disabled")).toBe(false);
+    expect(document.activeElement).toBe(next());
+    fireEvent.click(next());
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(refreshDone).toHaveBeenCalledTimes(1);
+
+    await act(async () => release(new Set()));
+    expect(screen.getByRole("heading", { name: "base" })).toBeTruthy();
+    expect(next().getAttribute("aria-busy")).toBeNull();
+    expect(next().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("never marks Next busy when there is no refreshDone (the demo)", () => {
+    vi.useFakeTimers();
+    render(
+      <MemoryRouter initialEntries={["/?step=fetch"]}>
+        <Wizard />
+      </MemoryRouter>,
+    );
+    fireEvent.click(next());
+    act(() => {
+      vi.advanceTimersByTime(NEXT_BUSY_AFTER_MS * 3);
+    });
+    expect(next().getAttribute("aria-busy")).toBeNull();
+    expect(next().getAttribute("aria-disabled")).toBeNull();
   });
 });

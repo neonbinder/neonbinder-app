@@ -182,7 +182,7 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
   const refreshDone = useCallback(async () => deriveMarks(marksNow.current, await readPending()), [readPending]);
 
   // NEO-724: Next goes past the steps the rail shows checked, so the hook reads the same marks.
-  const { current, index, go, searchFor } = useSetUpSteps({ skipped, done, onNext: markPassed, refreshDone, keep: KEEP });
+  const { current, index, go, searchFor, nextBusy } = useSetUpSteps({ skipped, done, onNext: markPassed, refreshDone, keep: KEEP });
 
   const insertCount = insertRows?.length;
   const parallelCount = parallelRows?.length;
@@ -212,6 +212,7 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
       searchFor={searchFor}
       done={done}
       skipped={skipped}
+      nextBusy={nextBusy}
       topBar={
         <Link
           to={facts.builderPath}

@@ -45,6 +45,24 @@ const NO_DONE: ReadonlySet<StepKey> = new Set();
 const HEADING_WAIT_MS = 1000;
 
 /**
+ * NEO-724 — how long a Next waits on `refreshDone` before the footer's Next says it is busy
+ * (WCAG 4.1.3). A read that answers sooner shows nothing, so an ordinary press never flickers.
+ */
+export const NEXT_BUSY_AFTER_MS = 300;
+
+export interface SetUpSteps {
+  current: StepKey;
+  index: number;
+  go: StepGo;
+  searchFor: (step: StepKey) => string;
+  /**
+   * NEO-724 — true while a Next has waited on `refreshDone` for more than `NEXT_BUSY_AFTER_MS`, on the
+   * step it was pressed on. Pass it to `SetUpShell`, which marks the footer's Next `aria-busy`.
+   */
+  nextBusy: boolean;
+}
+
+/**
  * The step the URL names (`?step=`), and how to move between steps.
  *
  * Next pushes a history entry; Back pops the one Next pushed, and replaces
@@ -77,7 +95,7 @@ export function useSetUpSteps({
    */
   refreshDone?: () => Promise<ReadonlySet<StepKey>>;
   keep?: readonly string[];
-}): { current: StepKey; index: number; go: StepGo; searchFor: (step: StepKey) => string } {
+}): SetUpSteps {
   const navigate = useNavigate();
   const location = useLocation();
   const [params] = useSearchParams();
@@ -118,6 +136,23 @@ export function useSetUpSteps({
   // stale one's wait.
   const refreshingIn = useRef<number | null>(null);
 
+  // NEO-724 (WCAG 4.1.3) — a Next waiting on `refreshDone` says so once it has waited a moment. The state
+  // holds the location the wait began at, and the flag is true only while the URL is still there: a
+  // navigation (the move itself, Back, a rail link, the browser's own) ends it with no effect to run.
+  const locationKey = useRef(location.key);
+  useEffect(() => {
+    locationKey.current = location.key;
+  }, [location.key]);
+  const [busyAt, setBusyAt] = useState<string | null>(null);
+  const busyTimer = useRef<number | undefined>(undefined);
+  const stopBusyTimer = useCallback(() => {
+    if (busyTimer.current === undefined) return;
+    window.clearTimeout(busyTimer.current);
+    busyTimer.current = undefined;
+  }, []);
+  useEffect(() => stopBusyTimer, [stopBusyTimer]);
+  const nextBusy = busyAt !== null && busyAt === location.key;
+
   const go = useMemo<StepGo>(
     () => ({
       // `opts` is read for `linkedBase` only: Next is also handed to onClick, which passes an event.
@@ -138,6 +173,12 @@ export function useSetUpSteps({
         const epoch = navEpoch.current;
         if (refreshingIn.current === epoch) return;
         refreshingIn.current = epoch;
+        const pressedAt = locationKey.current;
+        stopBusyTimer();
+        busyTimer.current = window.setTimeout(() => {
+          busyTimer.current = undefined;
+          setBusyAt(pressedAt);
+        }, NEXT_BUSY_AFTER_MS);
         onNext?.(current);
         void refresh()
           .then((marks) => {
@@ -145,7 +186,10 @@ export function useSetUpSteps({
             move(marks);
           })
           .finally(() => {
-            if (refreshingIn.current === epoch) refreshingIn.current = null;
+            if (refreshingIn.current !== epoch) return;
+            refreshingIn.current = null;
+            stopBusyTimer();
+            setBusyAt(null);
           });
       },
       back: () => {
@@ -161,10 +205,10 @@ export function useSetUpSteps({
         navigate({ search: searchFor(step) });
       },
     }),
-    [current, skipped, onNext, navigate, searchFor, location.state],
+    [current, skipped, onNext, navigate, searchFor, location.state, stopBusyTimer],
   );
 
-  return { current, index: STEP_KEYS.indexOf(current), go, searchFor };
+  return { current, index: STEP_KEYS.indexOf(current), go, searchFor, nextBusy };
 }
 
 export interface SetUpShellProps {
@@ -177,6 +221,8 @@ export interface SetUpShellProps {
   searchFor: (step: StepKey) => string;
   done: ReadonlySet<StepKey>;
   skipped: SkippedSteps;
+  /** NEO-724 — `useSetUpSteps().nextBusy`: Next is waiting on a slow read, so the footer's Next says so. */
+  nextBusy?: boolean;
   /** The line above the card: a note on the left, links on the right. Left out, there is none. */
   topBar?: ReactNode;
   /** The title's heading level: 2 inside the app (the Admin section owns the h1), 1 on a page of its own. */
@@ -193,6 +239,7 @@ export default function SetUpShell({
   searchFor,
   done,
   skipped,
+  nextBusy = false,
   topBar,
   headingLevel = 2,
   children,
@@ -286,7 +333,7 @@ export default function SetUpShell({
   const railOpen = railOpenFor === current;
 
   return (
-    <FooterHostProvider value={{ slot, goBack: go.back, setEnter }}>
+    <FooterHostProvider value={{ slot, goBack: go.back, setEnter, nextBusy }}>
       {/* The gap under the card is the gap above it (`space-y-3`, the line above to the card): `pb-3`
           here, and the footer below sticks that far up from the screen's bottom (NEO-724). */}
       <div className="space-y-3 pb-3">
