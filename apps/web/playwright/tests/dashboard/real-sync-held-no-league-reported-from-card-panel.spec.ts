@@ -3,9 +3,16 @@
 // new listing; only an admin sets a card's league, so the collector is never
 // asked to pick one. Sync status on the dashboard says so in a sentence, the
 // card's panel (opened from it) carries the held notice with a Report button,
-// and sending the report reads "Reported" in the panel and under the set on
-// the dashboard. The report is then withdrawn (the crew's side of a report is
-// proved by `real-sync-report-to-crew`, which this spec does not repeat).
+// and sending the report reads "Reported" in the panel. NEO-720: that line
+// carries "Open request", which lands on the report's thread at /requests
+// (Withdraw offered there, the crew not having written yet); Back steps to the
+// panel and then the dashboard, which both link the thread ("Reported, see
+// thread"), and "With our crew" lists the report. The report is then withdrawn
+// from its thread through the confirm: group "Withdraw this report?", focus on
+// "Keep it" (which backs out), then "Withdraw" (the thread says it is gone).
+// Withdraw shows only before any crew message: its absence after one is
+// proved by `real-sync-report-to-crew` and `real-sync-no-league-fixed-in-thread`;
+// the crew's side of a report is proved there too, not repeated here.
 //
 // A held-back set is a state only a real sync produces, and the eBay sandbox
 // seller is one shared account, so the spec seeds NB's own record of one with
@@ -74,7 +81,10 @@ const ebaySet = (page: Page) =>
     .filter({ has: page.getByRole("heading", { level: 3, name: / on eBay$/ }) });
 
 const REPORTED = "Reported. Our crew's on it.";
-const WITHDRAW_REPORT = /^Withdraw report for /;
+/** The dashboard row's own Withdraw (the failure hook's; the body withdraws from the thread, through its confirm). */
+const WITHDRAW_ON_ROW = /^Withdraw report for /;
+/** The thread panel's Withdraw (NEO-720), which asks first. */
+const WITHDRAW_IN_THREAD = "Withdraw report";
 const NO_LEAGUE_SENTENCE = "eBay listings need a league, and this card doesn't have one yet. Report it and our crew sets it.";
 
 // A failed run must not leave an open report, its seed, its copy or its box behind. Each step runs even when an
@@ -95,12 +105,13 @@ test.afterEach(async ({ context }, testInfo) => {
       await attempt(async () => {
         await clean.goto("/dashboard");
         await expect(clean.getByRole("heading", { level: 1, name: "Welcome back, slugger." })).toBeVisible();
-        const reportedLine = ebaySet(clean).getByText(REPORTED);
+        // A fresh load of a reported set reads "Reported, see thread" (NEO-720), not the line right after a send.
+        const reportedLink = ebaySet(clean).getByRole("link", { name: /^Reported, see thread for / });
         const reportButton = ebaySet(clean).getByRole("button", { name: /^Report to our crew about / });
-        // The set settles on one of two: still reported (withdraw it), or the body already withdrew it.
-        await expect(reportedLine.or(reportButton)).toBeVisible();
-        if (await reportedLine.isVisible()) {
-          await clean.getByRole("button", { name: WITHDRAW_REPORT }).click();
+        // The set settles on one of two: still reported (withdraw it from "With our crew"), or the body already withdrew it.
+        await expect(reportedLink.or(reportButton)).toBeVisible();
+        if (await reportedLink.isVisible()) {
+          await clean.getByRole("button", { name: WITHDRAW_ON_ROW }).click();
           await expect(reportButton).toBeVisible();
         }
       });
@@ -145,7 +156,7 @@ test.afterEach(async ({ context }, testInfo) => {
 });
 
 test(
-  "Dashboard: a card eBay held back for having no league says so in Sync status, and its panel carries the held notice with a Report button that reads Reported once sent",
+  "Dashboard: a card eBay held back for having no league says so in Sync status, and its panel carries the held notice with a Report button that reads Reported once sent, opens its thread and withdraws there after a confirm",
   { tag: ["@dashboard"] },
   async ({ page, signIn, env }) => {
     const box = `NoLeague${env.ATTEMPT_TOKEN}`;
@@ -209,7 +220,13 @@ test(
     await expect(reportButton).toBeVisible();
     await expectAccessible(page, { label: "Dashboard, a no-league card's panel with Report" });
 
-    // --- Send the report: the panel reads Reported ------------------------------
+    // The set's label ("<year> <brand> <set> <checklist>"), read off the Report button's accessible name (its aria
+    // snapshot line), so the link, the thread and the dashboard row are found by what they say.
+    const label = /button "Report to our crew about (.+) on eBay"/.exec(await reportButton.ariaSnapshot())?.[1];
+    expect(label, "the set's label, from the Report button's name").toBeTruthy();
+    const setLabel = label!;
+
+    // --- Send the report: the panel reads Reported, with a way to its thread -----
     await reportButton.click();
     const noteField = page.getByRole("dialog").getByRole("textbox", { name: /^Note for our crew \(optional\)/ });
     await expect(noteField).toBeFocused();
@@ -222,29 +239,83 @@ test(
     await send.click();
     await expect(page.getByRole("dialog").getByText(REPORTED)).toBeVisible();
     await expect(reportButton).toHaveCount(0);
+    // NEO-720: the line right after a send carries "Open request" (its name says which set and marketplace).
+    const openRequest = page.getByRole("dialog").getByRole("link", { name: `Open request for ${setLabel} on eBay`, exact: true });
+    await expect(openRequest).toBeVisible();
+    await expectAccessible(page, { label: "Dashboard, a no-league card's panel reported, with Open request" });
 
-    // Back closes the panel; the set under it reads Reported too, and "With our crew" lists the report.
+    // --- "Open request" lands on the report's thread at /requests -----------------
+    await openRequest.click();
+    await expect(page).toHaveURL(/\/requests\?(.*&)?request=[^&]+/);
+    await expect(page.getByRole("heading", { level: 1, name: "Requests", exact: true })).toBeVisible();
+    const thread = page.getByRole("region", { name: "Thread", exact: true });
+    const threadHeading = thread.getByRole("heading", { level: 2, name: setLabel, exact: true });
+    await expect(threadHeading).toBeVisible();
+    // The report's own panel: the reported card, still held back, and Withdraw (the crew has not written yet).
+    const reportedCard = thread.getByRole("list", { name: "Reported cards" }).getByRole("listitem").filter({ hasText: card.short });
+    await expect(reportedCard).toContainText("Still held back");
+    await expect(reportedCard).toContainText("eBay listings need a league, and this card doesn't have one yet.");
+    const withdrawInThread = thread.getByRole("button", { name: WITHDRAW_IN_THREAD, exact: true });
+    await expect(withdrawInThread).toBeVisible();
+    await expectAccessible(page, { label: "Requests, a no-league report's thread" });
+
+    // Back returns to the dashboard with the card's panel open (the panel lives in the URL); it now links the thread.
+    await page.goBack();
+    await expect(page).toHaveURL(/\/dashboard\?detail=[^&]+&side=inventory&held=ebay\.noLeague$/);
+    await expect(drawer).toBeVisible();
+    const seeThread = `Reported, see thread for ${setLabel} on eBay`;
+    await expect(page.getByRole("dialog").getByRole("link", { name: seeThread, exact: true })).toBeVisible();
+    await expect(reportButton).toHaveCount(0);
+
+    // Back again closes the panel; the set under it links the thread too, and "With our crew" lists the report.
     await page.goBack();
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(drawer).toBeHidden();
-    await expect(set.getByText(REPORTED)).toBeVisible();
+    await expect(set.getByRole("link", { name: seeThread, exact: true })).toBeVisible();
     const mine = page
       .getByRole("region", { name: "With our crew" })
       .getByRole("listitem")
       .filter({ hasText: "Sync report" })
+      .filter({ hasText: setLabel })
       .filter({ hasText: "eBay" });
     await expect(mine).toBeVisible();
 
-    // --- Withdraw the report (the crew's side is proved by real-sync-report-to-crew) ---
-    const withdraw = mine.getByRole("button", { name: WITHDRAW_REPORT });
-    await withdraw.scrollIntoViewIfNeeded();
-    await expect(withdraw).toBeInViewport();
-    await withdraw.click();
-    await expect(page.getByRole("status").filter({ hasText: /^Withdrew the report on / })).toBeVisible();
-    await expect(mine).toHaveCount(0);
+    // --- Withdraw the report from its thread, through the confirm (the crew's side is proved by real-sync-report-to-crew) ---
+    await mine.getByRole("link").click();
+    await expect(page).toHaveURL(/\/requests\?(.*&)?request=[^&]+/);
+    await expect(threadHeading).toBeVisible();
+    await withdrawInThread.scrollIntoViewIfNeeded();
+    await expect(withdrawInThread).toBeInViewport();
+    await withdrawInThread.click();
+    const confirmWithdraw = thread.getByRole("group", { name: "Withdraw this report?", exact: true });
+    await expect(confirmWithdraw).toBeVisible();
+    await expect(confirmWithdraw).toHaveAccessibleDescription("Withdraw this report? It's gone for you and our crew, messages too.");
+    // The keyboard lands on the safe answer: Enter never withdraws by default.
+    const keepIt = confirmWithdraw.getByRole("button", { name: "Keep it", exact: true });
+    await expect(keepIt).toBeFocused();
+    await expect(withdrawInThread).toHaveCount(0);
+    await expectAccessible(page, { label: "Requests, withdraw a report: the confirm" });
+    // Keep it backs out: the question goes, the report stays, and the keyboard is back on Withdraw report.
+    await keepIt.click();
+    await expect(confirmWithdraw).toBeHidden();
+    await expect(withdrawInThread).toBeFocused();
+    await expect(reportedCard).toBeVisible();
+    // Withdraw, for real this time: the thread is gone (it says so), and so is the report.
+    await withdrawInThread.click();
+    await expect(keepIt).toBeFocused();
+    await confirmWithdraw.getByRole("button", { name: "Withdraw", exact: true }).click();
+    await expect(thread.getByText("That request isn't here anymore.", { exact: true })).toBeVisible();
     written.reported = false;
+    await expect(threadHeading).toHaveCount(0);
+    await expect(page).not.toHaveURL(/[?&]request=/);
+
+    // Back to the dashboard: the row has gone and the set offers Report again.
+    await page.goBack();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(greeting).toBeVisible();
     await expect(set.getByRole("button", { name: /^Report to our crew about .+ on eBay$/ })).toBeVisible();
-    await expect(set.getByText(REPORTED)).toHaveCount(0);
+    await expect(mine).toHaveCount(0);
+    await expect(set.getByRole("link", { name: seeThread, exact: true })).toHaveCount(0);
 
     // --- Clear the seed, then cleanup through the UI: remove the copy, delete the box ---
     await page.goto("/testing/seed-dashboard?clear=1");
