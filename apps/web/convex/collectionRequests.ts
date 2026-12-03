@@ -122,7 +122,8 @@ const CARD_BEARING = new Set(["variantType", "insert", "parallel"]);
 /** A requested set, as its owner (or an admin) reads it. */
 export const privateSetValidator = v.object({
   _id: v.id("privateSets"),
-  requestId: v.id("cardRequests"),
+  /** NEO-720: a legacy `cardRequests` id until the backfill re-points it (PR2 narrows to `requests`). */
+  requestId: v.union(v.id("cardRequests"), v.id("requests")),
   status: cardRequestStatusValidator,
   sport: v.union(pathNodeValidator, v.null()),
   year: v.string(),
@@ -138,7 +139,8 @@ export const privateSetValidator = v.object({
  */
 export const privateCardValidator = v.object({
   _id: v.id("privateCards"),
-  requestId: v.id("cardRequests"),
+  /** NEO-720: as `privateSetValidator.requestId`. */
+  requestId: v.union(v.id("cardRequests"), v.id("requests")),
   status: cardRequestStatusValidator,
   cardNumber: v.string(),
   player: v.string(),

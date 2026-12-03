@@ -1220,6 +1220,7 @@ export const cardRequestKindValidator = v.union(v.literal("card"), v.literal("se
  *
  * NEO-536: `syncReports.platform` pins this union too (a collector's report
  * of a held-back set), so removing a literal needs those rows cleared first.
+ * NEO-720: `requests.subject.platform` pins it the same way.
  */
 export const listingPlatformValidator = v.union(v.literal("bsc"), v.literal("ebay"));
 
@@ -1266,6 +1267,7 @@ export const ebayConditionCodeValidator = v.union(v.literal("NM"), v.literal("EX
  * Removing one needs every row carrying it cleared first: the listing tables
  * here and, since NEO-536, `syncReports.cards[].reason` (a collector's report
  * keeps the reason it was sent with until an admin closes it, and after).
+ * NEO-720: `requests.detail.cards[].reason` pins it the same way.
  */
 export const listingProblemReasonValidator = v.union(
   v.literal("noLink"),
@@ -1286,6 +1288,136 @@ export const listingProblemReasonValidator = v.union(
 
 /** NEO-536 — where a collector's sync report stands. `open` until an admin closes it. */
 export const syncReportStatusValidator = v.union(v.literal("open"), v.literal("fixed"), v.literal("notABug"));
+
+/**
+ * NEO-720 — what a request is about. A new kind adds a literal here AND a
+ * member to `requestValidator` (both additive; see the widening rule in the
+ * `requests` table comment). `lib/requests/kinds.ts` keys its registry on
+ * this, and `requests.ts` pins the two together at compile time.
+ */
+export const requestKindValidator = v.union(v.literal("sync"), v.literal("card"), v.literal("set"));
+
+/** NEO-720 — `open` until either side closes it; any reply on a closed one reopens it. */
+export const requestStateValidator = v.union(v.literal("open"), v.literal("closed"));
+
+/** NEO-720 — the two sides of every thread. The crew is one shared side. */
+export const requestSideValidator = v.union(v.literal("collector"), v.literal("crew"));
+
+/** NEO-720 — how a sync request was closed by the crew (was `syncReportStatusValidator` minus `open`). */
+export const syncResolutionValidator = v.union(v.literal("fixed"), v.literal("notABug"));
+/** NEO-720 — how a card or set request was decided (was `cardRequestStatusValidator` minus `waiting`). */
+export const catalogResolutionValidator = v.union(v.literal("added"), v.literal("declined"));
+/** Every resolution, for a close event on a message. Widen with each kind's own validator. */
+export const requestResolutionValidator = v.union(syncResolutionValidator, catalogResolutionValidator);
+
+/** NEO-720 — a thread event a message may carry. */
+export const requestEventValidator = v.union(v.literal("closed"), v.literal("reopened"));
+
+/** One held-back card a sync request names (the NEO-536 `syncReports.cards` shape, unchanged). */
+export const syncRequestCardValidator = v.object({
+  cardId: v.id("cardChecklist"),
+  reason: listingProblemReasonValidator,
+  /** `rejected`/`missingAspect` only, at most 200 characters. Display-only for the crew. */
+  detail: v.optional(v.string()),
+});
+
+export const syncRequestSubjectValidator = v.object({
+  variantId: v.id("selectorOptions"),
+  platform: listingPlatformValidator,
+});
+export const syncRequestDetailValidator = v.object({
+  /** At most 30; may be empty for a failed-sync report. */
+  cards: v.array(syncRequestCardValidator),
+  /** Every reportable held-back card, cut or not. */
+  heldBack: v.number(),
+  /** NB's own failure sentence (`marketplaceListingSyncs.lastError`, at most 300), display only. */
+  failure: v.optional(v.string()),
+});
+
+export const cardRequestSubjectValidator = v.object({
+  /** The private card the request made; absent once an approval moved it onto the NB card. */
+  privateCardId: v.optional(v.id("privateCards")),
+});
+export const cardRequestDetailValidator = v.object({
+  /** The search box's text when the collector asked, raw, at most 200. */
+  searched: v.optional(v.string()),
+  /** On an added request: the NB card it became. */
+  addedCardId: v.optional(v.id("cardChecklist")),
+});
+
+export const setRequestSubjectValidator = v.object({
+  /** The private set the request made; absent once its last private card was filed. */
+  privateSetId: v.optional(v.id("privateSets")),
+});
+export const setRequestDetailValidator = v.object({
+  searched: v.optional(v.string()),
+  /** On an added request: the NB set it became. */
+  addedSetId: v.optional(v.id("selectorOptions")),
+});
+
+/** Fields every request carries, whatever its kind. */
+const requestCommonFields = {
+  ownerId: v.string(),
+  state: requestStateValidator,
+  /** Who closed it last; cleared on reopen. */
+  closedBy: v.optional(requestSideValidator),
+  /** The crew member's id on a crew close. Server-only: never in a collector projection. */
+  closedById: v.optional(v.string()),
+  /** When it was closed last; cleared on reopen. While `awaitingSync` is set it is the fix time. */
+  closedAt: v.optional(v.number()),
+  /** Snapshot of what it is about, for lists after the subject is gone. */
+  label: v.string(),
+  /** When it was first opened (backfill: the legacy row's `_creationTime`). Never moves. */
+  openedAt: v.number(),
+  /**
+   * The newest thing either side would see: open, every message (body or
+   * event), a re-report that changed the snapshot. The collector lists and
+   * both unread lists sort on it. Never bumped by markRead or the settle.
+   */
+  activityAt: v.number(),
+  /** Who posted the newest message; absent with no messages ("Your move" / "Waiting on our crew"). */
+  lastMessageFrom: v.optional(requestSideValidator),
+  /** When the crew first posted (body or event). Set once. Hides a sync report's Withdraw. */
+  crewMessageAt: v.optional(v.number()),
+  /** Messages on the thread (bodies and events). The thread cap reads this, never a count query. */
+  messageCount: v.number(),
+  /** The collector has something they have not opened. Set by a crew post with a body, cleared by markRead. */
+  collectorUnread: v.boolean(),
+  /** The crew (shared) has something unopened. Set by a collector post with a body, cleared by crewMarkRead. */
+  crewUnread: v.boolean(),
+  lastUpdated: v.number(),
+};
+
+export const syncRequestValidator = v.object({
+  ...requestCommonFields,
+  kind: v.literal("sync"),
+  /** Survives a reopen. */
+  resolution: v.optional(syncResolutionValidator),
+  subject: syncRequestSubjectValidator,
+  detail: syncRequestDetailValidator,
+  /**
+   * Mark fixed set it; the drain's settle clears it when a sync that started
+   * after `closedAt` finishes cleanly holding none of `detail.cards`. A reopen
+   * clears it. Only ever `true` or absent (index reads use eq(true)).
+   */
+  awaitingSync: v.optional(v.literal(true)),
+});
+export const cardRequestValidator = v.object({
+  ...requestCommonFields,
+  kind: v.literal("card"),
+  resolution: v.optional(catalogResolutionValidator),
+  subject: cardRequestSubjectValidator,
+  detail: cardRequestDetailValidator,
+});
+export const setRequestValidator = v.object({
+  ...requestCommonFields,
+  kind: v.literal("set"),
+  resolution: v.optional(catalogResolutionValidator),
+  subject: setRequestSubjectValidator,
+  detail: setRequestDetailValidator,
+});
+/** A whole stored request. Returns validators that echo a row use this (or a projection of it). */
+export const requestValidator = v.union(syncRequestValidator, cardRequestValidator, setRequestValidator);
 
 /**
  * NEO-415 — one step of a variant's listing run, as the Sync status tab shows
@@ -5062,6 +5194,8 @@ export default defineSchema({
     status: cardRequestStatusValidator,
     privateCardId: v.optional(v.id("privateCards")),
     privateSetId: v.optional(v.id("privateSets")),
+    /** NEO-720 — the `requests` row the backfill made from this one. Goes with the table in PR2. */
+    migratedTo: v.optional(v.id("requests")),
     /** The search box's text when the collector asked, raw. */
     searched: v.optional(v.string()),
     notes: v.optional(v.string()),
@@ -5096,7 +5230,8 @@ export default defineSchema({
    */
   privateSets: defineTable({
     ownerId: v.string(),
-    requestId: v.id("cardRequests"),
+    /** NEO-720 — a legacy `cardRequests` id until the backfill re-points it; PR2 narrows to `requests`. */
+    requestId: v.union(v.id("cardRequests"), v.id("requests")),
     sportId: v.id("selectorOptions"),
     year: v.string(),
     brand: v.string(),
@@ -5126,7 +5261,8 @@ export default defineSchema({
    */
   privateCards: defineTable({
     ownerId: v.string(),
-    requestId: v.id("cardRequests"),
+    /** NEO-720 — a legacy `cardRequests` id until the backfill re-points it; PR2 narrows to `requests`. */
+    requestId: v.union(v.id("cardRequests"), v.id("requests")),
     setId: v.optional(v.id("selectorOptions")),
     variantId: v.optional(v.id("selectorOptions")),
     privateSetId: v.optional(v.id("privateSets")),
@@ -6110,6 +6246,8 @@ export default defineSchema({
     closedBy: v.optional(v.string()),
     closedAt: v.optional(v.number()),
     closeNote: v.optional(v.string()),
+    /** NEO-720 — the `requests` row the backfill made (or merged this into). Goes with the table in PR2. */
+    migratedTo: v.optional(v.id("requests")),
     lastUpdated: v.number(),
   })
     // The collector's open reports and their cap (eq owner + "open"), the
@@ -6122,4 +6260,91 @@ export default defineSchema({
     .index("by_variant_platform_status_owner", ["variantId", "platform", "status", "ownerId"])
     // The admin queue: open reports oldest first (eq "open").
     .index("by_status_closed", ["status", "closedAt"]),
+
+  /**
+   * ── NEO-720: a collector's request to the crew, one thread each ─────────
+   *
+   * One generic engine for every kind (`kind`): a held-back or failed sync
+   * (`sync`, was `syncReports`), a card or a set NB lacks (`card`/`set`, was
+   * `cardRequests`). Each kind is one member of the union with its own
+   * `subject` (what it is about; indexed), `detail` (the kind's snapshot) and
+   * `resolution` literals. The thread is `requestMessages`;
+   * `requests.postMessage` is its only writer and keeps `messageCount`,
+   * `lastMessageFrom`, `crewMessageAt`, `activityAt` and the unread flags.
+   *
+   * `state` open|closed; either side closes; any reply on a closed request
+   * reopens it (clears closedBy/closedById/closedAt/awaitingSync, keeps
+   * `resolution`: an added card request stays added). Unread flags are
+   * booleans, one per side; the crew's is shared by every admin.
+   *
+   * NB data only. `subject.platform` is NB's listing-destination enum;
+   * `detail.cards[].detail` and `detail.failure` are snapshots, display only,
+   * and nothing reads a message body or a detail to derive card data
+   * (invariant 9). `closedById` and message `authorId` never reach a collector.
+   *
+   * NB ids live in the member validators above defineSchema, so the
+   * subtree-wipe pin does not list this table: a wiped variant or card leaves
+   * `subject.variantId`, `detail.cards[].cardId` or `detail.addedCardId`
+   * dangling, and every reader skips a gone row (`label` is a snapshot), the
+   * NEO-536 rule. It IS a reference-seed dependant (`SELECTOR_DEPENDANT_TABLES`).
+   *
+   * Pins `listingPlatformValidator` and `listingProblemReasonValidator`:
+   * narrowing either needs these rows cleared or mapped first.
+   *
+   * Widening (a new kind, subject or literal) is additive: it must DEPLOY
+   * before anything writes the new value.
+   */
+  requests: defineTable(requestValidator)
+    // Collector: one state's list, newest first, per kind (merge kinds for
+    // "all"); kind-chip presence (prefix owner+kind, .first()); the open caps
+    // (eq owner+kind+"open", take cap); per-user test reset (prefix owner).
+    .index("by_owner_kind_state_activity", ["ownerId", "kind", "state", "activityAt"])
+    // Collector: "New reply" chip, the Requests badge count, the dashboard's
+    // plain-reply rows (eq owner + true, newest first, take cap).
+    .index("by_owner_collector_unread", ["ownerId", "collectorUnread", "activityAt"])
+    // Collector: dashboard "Sync to see it land" rows (eq owner + true), and
+    // the drain's settle (all four eq) in listingDrain.finishVariant.
+    .index("by_owner_awaiting_subject", ["ownerId", "awaitingSync", "subject.variantId", "subject.platform"])
+    // The open group on a set+platform (eq variant+platform+"open"), and one
+    // collector's live request on it: eq all four + "open" .first(), else
+    // eq all four with "closed", order desc (newest by openedAt) .first().
+    .index("by_subject_state_owner", ["subject.variantId", "subject.platform", "state", "ownerId", "openedAt"])
+    // Crew: one kind's queue by state, oldest first; the card+set lane and
+    // "From collectors" merge kinds; the waiting counts.
+    .index("by_kind_state_opened", ["kind", "state", "openedAt"])
+    // Crew: unread (Admin badge, "New message" rows sorted first).
+    .index("by_crew_unread", ["crewUnread", "activityAt"])
+    // Crew: closed by resolution, newest first ("Added", "Not added").
+    .index("by_kind_state_resolution_closed", ["kind", "state", "resolution", "closedAt"]),
+
+  /**
+   * ── NEO-720: one message on a request's thread ──────────────────────────
+   *
+   * Written ONLY by `requests.postMessage` (and the one-off backfill). A
+   * message carries a `body`, an `event`, or both: a crew close with a note is
+   * one message (event "closed" + resolution + body); a reply that reopens is
+   * one message (event "reopened" + body). `at` is explicit, not
+   * `_creationTime`, because backfilled messages keep their legacy times.
+   * `ownerId` is the request's owner (for the hourly cap and the per-user
+   * reset), whoever wrote it; `authorId` is the crew member's id on a crew
+   * message, server-only, never projected to a collector. Bodies are at most
+   * 2,000 UTF-16 units. Never read to derive card data (invariant 9).
+   */
+  requestMessages: defineTable({
+    requestId: v.id("requests"),
+    ownerId: v.string(),
+    from: requestSideValidator,
+    authorId: v.optional(v.string()),
+    body: v.optional(v.string()),
+    event: v.optional(requestEventValidator),
+    /** With event "closed" from the crew; absent on a collector's close. */
+    resolution: v.optional(requestResolutionValidator),
+    at: v.number(),
+  })
+    // The thread, oldest first (or newest MAX_THREAD_READ desc, reversed);
+    // a sync Withdraw's delete (prefix requestId).
+    .index("by_request_at", ["requestId", "at"])
+    // The hourly cap (eq owner + "collector", gt at now-1h, take cap); the
+    // per-user test reset (prefix owner).
+    .index("by_owner_from_at", ["ownerId", "from", "at"]),
 });

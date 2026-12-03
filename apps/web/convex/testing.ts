@@ -2999,6 +2999,32 @@ export const seedMyTestSync = mutation({
 });
 
 /**
+ * NEO-720 — finishes the caller's seeded sync records "now", the way a real
+ * run's `listingDrain.finishVariant` would, so a spec can walk a Mark-fixed
+ * request to "landed" or "still held" without a drain (a seeded sync bypasses
+ * `finishVariant`). STUB: the body lands in the next commit.
+ */
+export const seedMyTestSyncFinish = mutation({
+  args: {
+    outcome: v.union(v.literal("clean"), v.literal("held"), v.literal("failed")),
+    held: v.optional(listingProblemReasonValidator),
+    platform: v.optional(listingPlatformValidator),
+  },
+  returns: v.object({
+    platforms: v.array(
+      v.object({
+        platform: listingPlatformValidator,
+        finished: v.number(),
+        note: v.optional(v.string()),
+      }),
+    ),
+  }),
+  handler: async () => {
+    throw new Error("NEO-720 stub");
+  },
+});
+
+/**
  * NEO-464: removes what `seedMyTestSale` and `seedMyTestSync` wrote for the
  * CALLER, and nothing else: orders whose `orderId` carries
  * `TEST_SALE_ORDER_PREFIX`, queued cards at `TEST_OUTBOX_SEQ`, and sync
