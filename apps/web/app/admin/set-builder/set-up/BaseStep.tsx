@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { useLocation, useNavigate, useNavigationType } from "react-router";
 import BaseMappingForm from "@/components/SetSelector/BaseMappingForm";
 import { StepFooter } from "@/components/SetUp/footer-host";
 import type { StepNavState } from "@/components/SetUp/steps";
@@ -47,9 +47,14 @@ function BaseStepBody({
   const [mode] = useState<"remap" | "initial">(() => (facts.baseMapped ? "remap" : "initial"));
   // NEO-724: whether Next brought the admin here, read once from the history entry and then
   // cleared from it, so Back, a refresh or a rail link to this step never saves anything.
+  // Only a push counts: a browser Forward onto an entry Next pushed (and that was left before this
+  // step ever mounted) is a pop, and a pop never saves.
   const location = useLocation();
   const navigate = useNavigate();
-  const [arrivedByNext] = useState(() => (location.state as StepNavState | null)?.advance === true);
+  const navigationType = useNavigationType();
+  const [arrivedByNext] = useState(
+    () => navigationType === "PUSH" && (location.state as StepNavState | null)?.advance === true,
+  );
   useEffect(() => {
     const state = location.state as StepNavState | null;
     if (state?.advance) navigate({ search: location.search }, { replace: true, state: { from: state.from } });
@@ -66,11 +71,13 @@ function BaseStepBody({
         mode={mode}
         autoConfirm={arrivedByNext && mode === "initial"}
         presentation="embedded"
-        onClose={(reason) => {
+        onClose={(reason, detail) => {
           if (reason === "mapped") {
             // The wizard's one queue fetches the Base's lines (two requests never run at once).
             driver.askAgain();
-            go.next();
+            // A save the picker made on its own is said aloud; the operator's own Next is not.
+            if (detail?.auto) go.next({ linkedBase: true });
+            else go.next();
             return;
           }
           // Closed without mapping: move on only when the Base is already mapped

@@ -103,6 +103,39 @@ describe("BaseSetPicker autoConfirm", () => {
     expect(onConfirm).not.toHaveBeenCalled();
   });
 
+  it("hands its own confirm a second argument saying so; the host's own Next never does", async () => {
+    const { onConfirm } = renderPicker({ renderFooter: (a) => <button type="button" onClick={a.confirm}>Host next</button> });
+    await act(async () => {});
+    expect(onConfirm.mock.calls[0][1]).toEqual({ auto: true });
+    fireEvent.click(screen.getByRole("button", { name: "Host next" }));
+    await act(async () => {});
+    expect(onConfirm.mock.calls[1]).toHaveLength(1);
+  });
+
+  it("stops when the checklist offers sections and none is pre-ticked, even with a lone pre-picked set", async () => {
+    const sections = [
+      { sectionKey: "base", name: "Base", rowCount: 10, kind: "other" as const },
+      { sectionKey: "bomb", name: "Bomb Squad", rowCount: 10, kind: "other" as const },
+    ];
+    const { onConfirm, again } = renderPicker({ checklist: { sections, linkedKeys: [] } });
+    await act(async () => {});
+    expect(onConfirm).not.toHaveBeenCalled();
+    again({});
+    await act(async () => {});
+    expect(onConfirm).not.toHaveBeenCalled();
+  });
+
+  it("still confirms when the checklist's one base section is pre-ticked", async () => {
+    const sections = [
+      { sectionKey: "base", name: "Base", rowCount: 10, kind: "base" as const },
+      { sectionKey: "bomb", name: "Bomb Squad", rowCount: 10, kind: "other" as const },
+    ];
+    const { onConfirm } = renderPicker({ checklist: { sections, linkedKeys: [] } });
+    await act(async () => {});
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+    expect(onConfirm.mock.calls[0][0].checklistSectionKeys).toEqual(["base"]);
+  });
+
   it("is off in remap mode, and without the prop", async () => {
     const remap = renderPicker({ mode: "remap" });
     await act(async () => {});

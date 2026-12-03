@@ -173,7 +173,8 @@ export default function VariantForm({
   // says why Reconcile is open; `storedIds` are the marketplace ids the store wrote, which the
   // dialog waits on (it snapshots its rows once, on open).
   const [listAfterStore, setListAfterStore] = useState(false);
-  const [storedIds, setStoredIds] = useState<{ bsc: string[]; sportlots: string[] } | null>(null);
+  // `message` is the sentence the plain (non-wizard) path shows, kept for the fallback below.
+  const [storedIds, setStoredIds] = useState<{ bsc: string[]; sportlots: string[]; message: string } | null>(null);
   // NEO-211 (plan D): rows whose marketplace link the store just detached
   // because that side was reached and no longer lists them. The rows themselves
   // survive — this is the only place the admin is told it happened.
@@ -559,7 +560,7 @@ export default function VariantForm({
         // NEO-325: with what was sent, so a withheld twin is named by its id.
         const holds = storeHoldsOf(stored, items);
         setStoreHolds(holds);
-        setMessage(
+        const outcome =
           // NEO-296 — the count is the SERVER'S (`optionsCount`: rows now
           // linked), never `items.length`. The old sentence counted what was
           // SENT, so a truncated store told the operator a number nothing had
@@ -574,8 +575,9 @@ export default function VariantForm({
           converged
             ? `Stored ${stored.optionsCount ?? items.length} variants (single platform)`
             : (stored.message ??
-              "Some variants were not stored. Run the sync again to store the rest."),
-        );
+              "Some variants were not stored. Run the sync again to store the rest.");
+        setMessage(outcome);
+
         // A detach the operator has not seen is a silent data change. Hold the
         // panel open so the notice renders; they close it themselves. Same for
         // an unfinished store — closing would take the only account of it.
@@ -601,6 +603,7 @@ export default function VariantForm({
               sportlots: items.flatMap((i) =>
                 i.platformData.sportlots ? [i.platformData.sportlots] : [],
               ),
+              message: outcome,
             });
             setReconciliationData(result);
             setListAfterStore(true);
@@ -789,6 +792,31 @@ export default function VariantForm({
       panelRef.current?.focus();
     }
   }, [unlinked]);
+
+  // NEO-724: the store's ids not yet in the saved-rows query, once that query has answered. A render
+  // behind is normal; one that stays missing (an id the store linked somewhere this query does not
+  // list) must not hold the skeleton and Next, so after a moment the step falls back to the plain
+  // "Stored N variants" panel, as before the list-after-store.
+  const storedRowsMissing =
+    listAfterStore &&
+    !!storedIds &&
+    existingVariantRows !== undefined &&
+    !storedIdsSeeded(storedIds, existingVariantRows);
+  const onDoneRef = useRef(onDone);
+  useEffect(() => {
+    onDoneRef.current = onDone;
+  }, [onDone]);
+  useEffect(() => {
+    if (!storedRowsMissing || !storedIds) return;
+    const fallBack = window.setTimeout(() => {
+      setShowReconciliation(false);
+      setListAfterStore(false);
+      setMessage(storedIds.message);
+      setStoredIds(null);
+      onDoneRef.current?.();
+    }, STORED_ROWS_WAIT_MS);
+    return () => window.clearTimeout(fallBack);
+  }, [storedRowsMissing, storedIds]);
 
   // NEO-681: Reconcile is wanted but not drawable yet (its fetch result or the rows it
   // reads are still arriving). In the wizard the step says so instead of showing nothing.
@@ -1079,6 +1107,9 @@ export default function VariantForm({
   );
 }
 
+/** NEO-724 — how long the step waits for the saved-rows query to show a stored id before it stops waiting. */
+const STORED_ROWS_WAIT_MS = 3000;
+
 /** NEO-724 — has the saved-rows query caught up with every marketplace id the store wrote? */
 function storedIdsSeeded(
   stored: { bsc: string[]; sportlots: string[] },
@@ -1112,12 +1143,17 @@ function EmbeddedReconcileLoading({
   waiting: boolean;
 }) {
   const headingRef = useRef<HTMLHeadingElement | null>(null);
+  const groupRef = useRef<HTMLDivElement | null>(null);
+  // The panel this replaced held focus and is gone, so focus is on the page body. The heading takes it
+  // once it exists; until then (a bar stands in for it) the group itself does, so it never sits on the body.
   useEffect(() => {
     const active = document.activeElement;
-    if (!active || active === document.body) headingRef.current?.focus({ preventScroll: true });
+    if (!active || active === document.body || active === groupRef.current) {
+      (headingRef.current ?? groupRef.current)?.focus({ preventScroll: true });
+    }
   }, [title]);
   return (
-    <div role="group" aria-label={title ?? "Reconcile"} className="space-y-4">
+    <div ref={groupRef} tabIndex={-1} role="group" aria-label={title ?? "Reconcile"} className="space-y-4 focus:outline-none">
       {title ? (
         <h2 ref={headingRef} tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus-outline">
           {title}

@@ -8,7 +8,7 @@ import type { ReactNode } from "react";
 import { MemoryRouter, useLocation } from "react-router";
 import { describe, expect, it, vi } from "vitest";
 import { useSetUpSteps } from "./SetUpShell";
-import type { SkippedSteps, StepKey } from "./steps";
+import { nextAnnouncement, type SkippedSteps, type StepKey } from "./steps";
 
 function setup(initialStep: StepKey, done: ReadonlySet<StepKey> | undefined, skipped: SkippedSteps = {}, onNext?: (k: StepKey) => void) {
   const wrapper = ({ children }: { children: ReactNode }) => (
@@ -93,5 +93,47 @@ describe("useSetUpSteps Next skips checked steps (NEO-724)", () => {
     const end = setup("build", new Set());
     act(() => end.result.current.steps.go.next());
     expect(end.result.current.steps.current).toBe("build");
+  });
+});
+
+describe("what Next announces (NEO-724)", () => {
+  it("is silent when Next moved one step and nothing was saved on the way", () => {
+    expect(nextAnnouncement("checklist", "fetch", new Set(), false)).toBeNull();
+    // A checked step that is not between the two says nothing.
+    expect(nextAnnouncement("checklist", "fetch", new Set<StepKey>(["base"]), false)).toBeNull();
+  });
+
+  it("names the checked steps Next passed over, with the rail's step names", () => {
+    expect(nextAnnouncement("checklist", "base", new Set<StepKey>(["fetch"]), false)).toBe(
+      "Skipped Fetch from marketplaces, already done.",
+    );
+    expect(nextAnnouncement("checklist", "inserts", new Set<StepKey>(["fetch", "base"]), false)).toBe(
+      "Skipped Fetch from marketplaces and Map Base, already done.",
+    );
+  });
+
+  it("says Map Base saved itself, and where Next went", () => {
+    expect(nextAnnouncement("base", "inserts", new Set(), true)).toBe("Base set linked. Moved on to Reconcile inserts.");
+    expect(nextAnnouncement("base", "parallels", new Set<StepKey>(["inserts"]), true)).toBe(
+      "Base set linked. Skipped to Reconcile parallels.",
+    );
+  });
+
+  it("is left in the entry Next pushes, and only when there is something to say", () => {
+    const { result } = setup("checklist", new Set<StepKey>(["fetch"]));
+    act(() => result.current.steps.go.next());
+    expect(result.current.location.state).toEqual({ from: "checklist", advance: true, announce: "Skipped Fetch from marketplaces, already done." });
+    const quiet = setup("checklist", new Set());
+    act(() => quiet.result.current.steps.go.next());
+    expect(quiet.result.current.location.state).toEqual({ from: "checklist", advance: true });
+    const saved = setup("base", new Set());
+    act(() => saved.result.current.steps.go.next({ linkedBase: true }));
+    expect(saved.result.current.location.state).toMatchObject({ announce: "Base set linked. Moved on to Reconcile inserts." });
+  });
+
+  it("ignores an event handed to it by an onClick", () => {
+    const { result } = setup("base", new Set());
+    act(() => (result.current.steps.go.next as (e: unknown) => void)({ type: "click" }));
+    expect(result.current.location.state).toEqual({ from: "base", advance: true });
   });
 });

@@ -4,10 +4,11 @@
  */
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { useEffect, useState } from "react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import SetUpShell from "./SetUpShell";
-import { setUpDocumentTitle } from "./steps";
+import { fireEvent } from "@testing-library/react";
+import SetUpShell, { useSetUpSteps } from "./SetUpShell";
+import { setUpDocumentTitle, type StepKey } from "./steps";
 
 function LateStep({ after, withButton }: { after: number; withButton?: boolean }) {
   const [shown, setShown] = useState(false);
@@ -152,3 +153,77 @@ describe("setUpDocumentTitle", () => {
   });
 });
 
+
+describe("Set Up shell: what Next did, said once (NEO-724)", () => {
+  function Wizard({ done }: { done: ReadonlySet<StepKey> }) {
+    const steps = useSetUpSteps({ skipped: {}, done });
+    const navigate = useNavigate();
+    return (
+      <SetUpShell
+        title="Set up Chrome"
+        current={steps.current}
+        index={steps.index}
+        go={steps.go}
+        searchFor={steps.searchFor}
+        done={done}
+        skipped={{}}
+      >
+        <h2>{steps.current}</h2>
+        <button type="button" onClick={() => steps.go.next()}>
+          Go next
+        </button>
+        <button type="button" onClick={() => steps.go.next({ linkedBase: true })}>
+          Go next, base linked
+        </button>
+        <button type="button" onClick={() => navigate(-1)}>
+          Browser back
+        </button>
+        <button type="button" onClick={() => navigate(1)}>
+          Browser forward
+        </button>
+      </SetUpShell>
+    );
+  }
+  // The chrome's own "Step n of 8" is a status too; this one is the visually hidden one.
+  const hidden = () => screen.getAllByRole("status").filter((el) => el.className.includes("sr-only"));
+  const status = () => hidden()[0];
+  const renderWizard = (step: StepKey, done: StepKey[]) =>
+    render(
+      <MemoryRouter initialEntries={[`/?step=${step}`]}>
+        <Wizard done={new Set(done)} />
+      </MemoryRouter>,
+    );
+
+  it("is one polite, visually hidden status that is there, empty, before anything happens", () => {
+    renderWizard("checklist", ["fetch"]);
+    expect(hidden()).toHaveLength(1);
+    expect(status().textContent).toBe("");
+    expect(status().getAttribute("aria-live")).toBe("polite");
+    expect(status().className).toContain("sr-only");
+  });
+
+  it("says which checked steps Next passed over, and stays through the step change", () => {
+    renderWizard("checklist", ["fetch"]);
+    fireEvent.click(screen.getByRole("button", { name: "Go next" }));
+    expect(screen.getByRole("heading", { name: "base" })).toBeTruthy();
+    expect(status().textContent).toBe("Skipped Fetch from marketplaces, already done.");
+  });
+
+  it("says nothing for an ordinary Next, and clears what it said before", () => {
+    renderWizard("checklist", ["fetch"]);
+    fireEvent.click(screen.getByRole("button", { name: "Go next" }));
+    expect(status().textContent).not.toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Go next" }));
+    expect(status().textContent).toBe("");
+  });
+
+  it("says Map Base saved itself, and does not repeat it on a browser Back or Forward", () => {
+    renderWizard("base", []);
+    fireEvent.click(screen.getByRole("button", { name: "Go next, base linked" }));
+    expect(status().textContent).toBe("Base set linked. Moved on to Reconcile inserts.");
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    expect(status().textContent).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Browser forward" }));
+    expect(status().textContent).toBe("");
+  });
+});

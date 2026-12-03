@@ -70,6 +70,24 @@ const NO_DONE: ReadonlySet<StepKey> = new Set();
 export interface StepNavState {
   from?: StepKey;
   advance?: boolean;
+  /** What the shell's live region says on arrival (`nextAnnouncement`); only a Next that passed over something sets it. */
+  announce?: string;
+}
+
+/**
+ * NEO-724 — what a screen reader is told when Next did more than move one step:
+ * it passed over steps the rail shows checked, and/or Map Base saved its own
+ * pick. Null when it did neither, so an ordinary Next says nothing.
+ */
+export function nextAnnouncement(from: StepKey, to: StepKey, done: ReadonlySet<StepKey>, linkedBase: boolean): string | null {
+  const passed = STEP_KEYS.slice(STEP_KEYS.indexOf(from) + 1, STEP_KEYS.indexOf(to)).filter((k) => done.has(k));
+  if (!linkedBase && passed.length === 0) return null;
+  const names = passed.map(stepLabel);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+  if (linkedBase) {
+    return passed.length > 0 ? `Base set linked. Skipped to ${stepLabel(to)}.` : `Base set linked. Moved on to ${stepLabel(to)}.`;
+  }
+  return `Skipped ${list}, already done.`;
 }
 
 /** The step Back goes to, past any skipped one; null at the start. */
@@ -82,8 +100,11 @@ export function previousStepKey(key: StepKey, skipped: SkippedSteps): StepKey | 
 
 /** How a step moves the wizard. */
 export interface StepGo {
-  /** Marks the step done and opens the next one. */
-  next: () => void;
+  /**
+   * Marks the step done and opens the next one. `linkedBase` (NEO-724): Map Base
+   * saved its own pick on the way, which the live region says.
+   */
+  next: (opts?: { linkedBase?: boolean }) => void;
   back: () => void;
   to: (step: StepKey) => void;
 }

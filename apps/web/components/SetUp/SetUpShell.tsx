@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
+import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router";
 import { CheckIcon, ChevronDownIcon, ClockIcon, MinusCircleIcon } from "@heroicons/react/24/outline";
 import WizardChrome from "@/components/SetSelector/WizardChrome";
 import { useWizardEnter } from "@/components/SetSelector/WizardFooter";
@@ -9,6 +9,7 @@ import {
   STEPS,
   STEP_KEYS,
   isStepKey,
+  nextAnnouncement,
   nextStepKey,
   previousStepKey,
   stepLabel,
@@ -35,6 +36,7 @@ import {
  */
 
 const NO_KEEP: readonly string[] = [];
+const NO_DONE: ReadonlySet<StepKey> = new Set();
 
 /** How long a step may take to mount its heading before the shell stops waiting. */
 const HEADING_WAIT_MS = 1000;
@@ -93,11 +95,14 @@ export function useSetUpSteps({
 
   const go = useMemo<StepGo>(
     () => ({
-      next: () => {
+      // `opts` is read for `linkedBase` only: Next is also handed to onClick, which passes an event.
+      next: (opts) => {
         onNext?.(current);
         const next = nextStepKey(current, skipped, doneNow.current);
-        const state: StepNavState = { from: current, advance: true };
-        if (next) navigate({ search: searchFor(next) }, { state });
+        if (!next) return;
+        const announce = nextAnnouncement(current, next, doneNow.current ?? NO_DONE, opts?.linkedBase === true) ?? undefined;
+        const state: StepNavState = { from: current, advance: true, ...(announce ? { announce } : {}) };
+        navigate({ search: searchFor(next) }, { state });
       },
       back: () => {
         const before = previousStepKey(current, skipped);
@@ -150,6 +155,19 @@ export default function SetUpShell({
     enter.current = press;
   }, []);
   useWizardEnter(() => enter.current?.());
+
+  // NEO-724 — one polite status that outlives the step change. A Next that passed over checked steps, or
+  // after which Map Base saved itself, leaves its sentence in the entry it pushes; only that push is
+  // announced, so Back, Forward and a refresh say nothing, and the step's own replace keeps what was said.
+  const location = useLocation();
+  const navigationType = useNavigationType();
+  const [announceKey, setAnnounceKey] = useState(location.key);
+  const [announcement, setAnnouncement] = useState("");
+  if (announceKey !== location.key) {
+    setAnnounceKey(location.key);
+    if (navigationType === "PUSH") setAnnouncement((location.state as StepNavState | null)?.announce ?? "");
+    else if (navigationType === "POP") setAnnouncement("");
+  }
 
   const doneCount = STEP_KEYS.filter((k) => done.has(k) || skipped[k]).length;
 
@@ -281,6 +299,9 @@ export default function SetUpShell({
           <div ref={bodyRef} className="min-w-0 flex-1 p-4 md:border-l md:border-rule">
             {children}
           </div>
+        </div>
+        <div role="status" aria-live="polite" className="sr-only">
+          {announcement}
         </div>
 
         <div ref={setSlot} className="sticky bottom-0 z-10" />

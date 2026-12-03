@@ -180,8 +180,10 @@ type BaseMappingFormProps = {
    * picker was confirmed and the row now holds a mapping; "dismissed" — the
    * operator pressed Close on the recovery panel and the row is still
    * unmapped, so the parent should stop auto-prompting for this selection.
+   * NEO-724: `detail.auto` says the picker saved its own pre-picks
+   * (`autoConfirm`) and the operator pressed nothing; absent otherwise.
    */
-  onClose: (reason: "mapped" | "dismissed") => void;
+  onClose: (reason: "mapped" | "dismissed", detail?: { auto?: boolean }) => void;
   /**
    * NEO-681 — handed to the Base picker: `"embedded"` shows it inline in a
    * wizard step. Default `"modal"`.
@@ -467,12 +469,17 @@ export default function BaseMappingForm({
     String(variantTypeId),
   );
 
-  const handlePickerConfirm = async (selected: {
-    sl?: PlatformItem;
-    bsc?: PlatformItem;
-    checklistSectionKeys?: string[];
-  }) => {
+  const handlePickerConfirm = async (
+    selected: {
+      sl?: PlatformItem;
+      bsc?: PlatformItem;
+      checklistSectionKeys?: string[];
+    },
+    meta?: { auto?: boolean },
+  ) => {
     setAutoConfirmArmed(false);
+    // Said to the host only when the picker confirmed on its own (the wizard announces it).
+    const mapped = () => (meta?.auto ? onClose("mapped", { auto: true }) : onClose("mapped"));
     // Exactly what was picked. No implicit set-slug substitution: the set
     // listing is a candidate row in the dialog now, so if it is what should be
     // linked, it was chosen.
@@ -496,7 +503,7 @@ export default function BaseMappingForm({
     if (picksUnchanged(selected, currentLinks, pickerChecklist?.linkedKeys)) {
       setStaleNotice(null);
       setPickerOpen(false);
-      onClose("mapped");
+      mapped();
       return;
     }
     const checklistSectionKeys =
@@ -512,7 +519,7 @@ export default function BaseMappingForm({
         if ((selected.checklistSectionKeys?.length ?? 0) > 0) {
           setStaleNotice(null);
           setPickerOpen(false);
-          onClose("mapped");
+          mapped();
         }
         return;
       }
@@ -542,7 +549,7 @@ export default function BaseMappingForm({
     }
     setStaleNotice(null);
     setPickerOpen(false);
-    onClose("mapped");
+    mapped();
   };
 
   useEffect(() => {
@@ -582,7 +589,15 @@ export default function BaseMappingForm({
           </div>
           <div className="flex gap-2">
             {messageKind !== "nothing" && (
-              <NeonButton onClick={doSync}>Retry</NeonButton>
+              <NeonButton
+                onClick={() => {
+                  // A Retry is the operator's own call: it never confirms by itself.
+                  setAutoConfirmArmed(false);
+                  void doSync();
+                }}
+              >
+                Retry
+              </NeonButton>
             )}
             <NeonButton variant="negative" onClick={() => onClose("dismissed")}>
               Close
@@ -598,6 +613,7 @@ export default function BaseMappingForm({
           renderFooter={renderFooter}
           autoConfirm={autoConfirmArmed}
           onClose={() => {
+            setAutoConfirmArmed(false);
             setPickerOpen(false);
             setStaleNotice(null);
             setMessageKind("cancelled");

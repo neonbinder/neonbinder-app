@@ -374,10 +374,14 @@ describe("BaseSetPicker — the wizard's re-map footer (NEO-708, NEO-724)", () =
     expect(status().textContent).toBe("Next will keep the current mapping.");
   });
 
-  it("no announcement outside the wizard re-map: initial map and the popup stay empty", () => {
+  it("a first map in the wizard says, visually hidden, that Next links the picks", () => {
     const { unmount } = remap({ mode: "initial" });
-    expect(screen.getByRole("status").textContent).toBe("");
+    expect(screen.getByRole("status").textContent).toBe("Next will link these picks.");
+    expect(screen.getByRole("status").querySelector(".sr-only")).not.toBeNull();
     unmount();
+  });
+
+  it("no announcement outside the wizard: the popup stays empty", () => {
 
     renderPicker({ mode: "remap", slOptions: TWO_SL, currentLinks: { slId: "tc" } });
     expect(screen.getByRole("status").textContent).toBe("");

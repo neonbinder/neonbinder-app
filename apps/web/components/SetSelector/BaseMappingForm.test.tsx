@@ -959,13 +959,46 @@ describe("BaseMappingForm — autoConfirm, the wizard's Next landing on an unmap
   it("saves the lone pre-picked set exactly as Next would, and closes mapped", async () => {
     mockFetchRawOptions.mockResolvedValue({ success: true, bscOptions: [], slOptions: [TC] });
     const { onClose } = renderForm({ autoConfirm: true });
-    await waitFor(() => expect(onClose).toHaveBeenCalledWith("mapped"));
+    // Said as an automatic save, so the wizard can announce it.
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith("mapped", { auto: true }));
     expect(mockSetPlatformData).toHaveBeenCalledTimes(1);
     expect(mockSetPlatformData).toHaveBeenCalledWith({
       variantTypeId: VARIANT_TYPE_ID,
       platformData: { sportlots: "tc2024", sportlotsDisplay: "2024 Topps Chrome" },
       baseVersion: 5,
     });
+  });
+
+  it("a Retry after a failed fetch never saves by itself", async () => {
+    mockFetchRawOptions
+      .mockResolvedValueOnce({ success: false, errors: [{ platform: "bsc", message: "down" }] })
+      .mockResolvedValue({ success: true, bscOptions: [], slOptions: [TC] });
+    const { onClose } = renderForm({ autoConfirm: true });
+    await waitFor(() => expect(screen.getByText("Retry")).toBeTruthy());
+    await act(async () => {
+      fireEvent.click(screen.getByText("Retry"));
+    });
+    await waitForPickerLoaded();
+    expect(mockSetPlatformData).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("a Retry after the picker was closed never saves by itself", async () => {
+    mockFetchRawOptions
+      .mockResolvedValueOnce({ success: true, bscOptions: [], slOptions: [TC, { ...TC, platformValue: "tc2024b" }] })
+      .mockResolvedValue({ success: true, bscOptions: [], slOptions: [TC] });
+    const { onClose } = renderForm({ autoConfirm: true });
+    await waitForPickerLoaded();
+    await act(async () => {
+      fireEvent.click(screen.getByText("Cancel"));
+    });
+    await waitFor(() => expect(screen.getByText("Retry")).toBeTruthy());
+    await act(async () => {
+      fireEvent.click(screen.getByText("Retry"));
+    });
+    await waitForPickerLoaded();
+    expect(mockSetPlatformData).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
   });
 
   it("stops on two candidates that both fit: nothing saved, the picker stays", async () => {

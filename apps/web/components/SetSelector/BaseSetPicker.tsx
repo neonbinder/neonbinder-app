@@ -138,6 +138,9 @@ type BaseSetPickerProps = {
      * whether that changed anything.
      */
     checklistSectionKeys?: string[];
+  }, meta?: {
+    /** NEO-724 — the picker confirmed its own pre-picks (`autoConfirm`); the operator pressed nothing. */
+    auto?: boolean;
   }) => Promise<void>;
   slOptions: PlatformItem[];
   bscOptions?: PlatformItem[];
@@ -629,7 +632,7 @@ export default function BaseSetPicker({
     sl?: PlatformItem;
     bsc?: PlatformItem;
     checklist?: string[];
-  }) => {
+  }, auto = false) => {
     const sl = override && "sl" in override ? override.sl : selectedSl;
     const bsc = override && "bsc" in override ? override.bsc : selectedBsc;
     const keys = override?.checklist ?? checklistKeys;
@@ -637,11 +640,14 @@ export default function BaseSetPicker({
     if (confirming || loading) return;
     setConfirming(true);
     try {
-      await onConfirm({
+      const picks = {
         sl,
         bsc,
         ...(checklist ? { checklistSectionKeys: keys } : {}),
-      });
+      };
+      // The second argument exists only for the picker's own confirm, so a host's call keeps its one-argument shape.
+      if (auto) await onConfirm(picks, { auto: true });
+      else await onConfirm(picks);
     } finally {
       setConfirming(false);
     }
@@ -659,10 +665,12 @@ export default function BaseSetPicker({
     // Every side that offers sets has its pre-pick (a side with none offered has nothing to decide).
     if (sortedSlOptions.length > 0 && !selectedSl) return;
     if (bscCandidates.length > 0 && !selectedBsc) return;
+    // A checklist that offers sections with none pre-ticked is a question for the operator, not a pre-pick.
+    if (checklistSections.length > 0 && checklistKeys.length === 0) return;
     if (!hasPick) return;
     autoConfirmFired.current = true;
     // eslint-disable-next-line react-hooks/set-state-in-effect -- the host's own confirm, started once (latched) when the pre-picks settle
-    void doConfirm();
+    void doConfirm(undefined, true);
   });
 
   /** The ticked keys with `key` toggled (or forced on). */
@@ -1307,13 +1315,14 @@ export default function BaseSetPicker({
                 {loading
                   ? "Loading marketplace options…"
                   : hasPick
-                    ? embedded && isRemap
+                    ? embedded
                       ? // NEO-708 — whether Next keeps the mapping or re-links
                         // it is not visible on the button (NEO-724: the label
-                        // is always "Next" here), so a screen reader is told.
+                        // is always "Next" here), so a screen reader is told;
+                        // a first map reads the same "link" sentence.
                         // Visually hidden: no always-on helper text.
                         <span className="sr-only">
-                          {picksAreCurrent
+                          {isRemap && picksAreCurrent
                             ? "Next will keep the current mapping."
                             : "Next will link these picks."}
                         </span>

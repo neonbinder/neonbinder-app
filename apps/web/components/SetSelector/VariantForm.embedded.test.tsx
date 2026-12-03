@@ -327,6 +327,21 @@ describe("VariantForm embedded: loading and focus", () => {
     expect(document.activeElement).toBe(heading);
   });
 
+  it("parks focus on the loading group while its heading is still a bar, then hands it to the heading", async () => {
+    variantTypeTitle = "";
+    mockFetchRawOptions.mockReturnValue(new Promise(() => {}));
+    const { rerender } = render(<VariantForm variantTypeId={VARIANT_TYPE_ID} onDone={vi.fn()} presentation="embedded" />);
+    await act(async () => {});
+    const group = screen.getByRole("group", { name: "Reconcile" });
+    expect(group.getAttribute("tabindex")).toBe("-1");
+    expect(document.activeElement).toBe(group);
+
+    variantTypeTitle = "Insert";
+    rerender(<VariantForm variantTypeId={VARIANT_TYPE_ID} onDone={vi.fn()} presentation="embedded" />);
+    await act(async () => {});
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Reconcile Inserts" }));
+  });
+
   it("leaves focus where it is when something else already has it", async () => {
     mockFetchRawOptions.mockResolvedValue(
       fetchResult({ sections: [section("FUTURE STARS")], skippedSides: ["bsc", "sportlots"] }),
@@ -463,5 +478,63 @@ describe("VariantForm embedded: list after a single-platform store (NEO-724)", (
     await waitFor(() => expect(onDone).toHaveBeenCalled());
     expect(mockStore).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: /^Ready \(/ })).toBeNull();
+  });
+});
+
+describe("VariantForm embedded: a stored id the saved-rows query never shows (NEO-724)", () => {
+  const savedBomb = {
+    _id: "row1",
+    value: "Bomb Squad",
+    platformData: { bsc: { b1: "bomb-squad" } },
+    metadata: undefined,
+  };
+
+  it("falls back to the 'Stored N variants' panel and Next after a moment, instead of holding the skeleton", async () => {
+    vi.useFakeTimers();
+    try {
+      mockFetchRawOptions.mockResolvedValue(fetchResult({ bsc: [BSC_BOMB] }));
+      // The store reports success but the query never lists the id it wrote.
+      mockStore.mockResolvedValue({ success: true, unlinked: [], optionsCount: 1, hasMore: false });
+      const onBusyChange = vi.fn();
+      const onDone = vi.fn();
+      render(<VariantForm variantTypeId={VARIANT_TYPE_ID} onDone={onDone} presentation="embedded" onBusyChange={onBusyChange} />);
+      await act(async () => {});
+      // Waiting: the skeleton shows, the step is busy, nothing has said it is done.
+      expect(screen.getByRole("group", { name: "Reconcile Inserts" })).toBeTruthy();
+      expect(onBusyChange).toHaveBeenLastCalledWith(true);
+      expect(onDone).not.toHaveBeenCalled();
+
+      await act(async () => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(screen.getByText(/Stored 1 variants \(single platform\)/)).toBeTruthy();
+      expect(screen.queryByRole("group", { name: "Reconcile Inserts" })).toBeNull();
+      expect(onBusyChange).toHaveBeenLastCalledWith(false);
+      expect(onDone).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not fall back when the query catches up inside the wait", async () => {
+    vi.useFakeTimers();
+    try {
+      mockFetchRawOptions.mockResolvedValue(fetchResult({ bsc: [BSC_BOMB] }));
+      mockStore.mockImplementation(async () => {
+        savedRows = [savedBomb];
+        return { success: true, unlinked: [], optionsCount: 1, hasMore: false };
+      });
+      const onDone = vi.fn();
+      render(<VariantForm variantTypeId={VARIANT_TYPE_ID} onDone={onDone} presentation="embedded" />);
+      await act(async () => {});
+      await act(async () => {
+        vi.advanceTimersByTime(5000);
+      });
+      expect(screen.getByRole("heading", { name: "Reconcile Inserts" })).toBeTruthy();
+      expect(screen.queryByText(/single platform/)).toBeNull();
+      expect(onDone).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
