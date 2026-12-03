@@ -10,8 +10,12 @@ import type { SetUpStepProps } from "./step-types";
  * then for the Parallels. It syncs (its auto-sync, its store, its holds, its
  * twins and the parallels' Base check are production's) and opens Reconcile
  * with the checklist's sections as the third column. Next saves what is on
- * screen and goes on. When the sync has nothing to reconcile (one source, a
- * refusal) the form's own message shows, with the wizard's Back and Next.
+ * screen and goes on. A single-source build that stores cleanly (NEO-724) also
+ * opens Reconcile, on the stored sets with Ready unfolded, so odd marketplace
+ * names can be edited. When the sync has nothing to reconcile (nothing came
+ * back, a refusal) the form's own message shows, with the wizard's Back and
+ * Next. While it loads the form shows a skeleton in the shape of Reconcile; the
+ * footer's "Still loading." stays.
  */
 export default function ReconcileStep({
   which,

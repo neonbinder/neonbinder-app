@@ -94,6 +94,44 @@ describe("ReconciliationModal — embedded in a wizard step", () => {
   });
 });
 
+describe("ReconciliationModal — Ready's initial fold (NEO-724)", () => {
+  const SAVED_ROW = {
+    existingId: "row1" as never,
+    value: "Dugout Collection",
+    platformData: { bsc: ["dcap-series-1"], sportlots: [] },
+  };
+
+  function renderSaved(readyInitiallyOpen?: boolean) {
+    render(
+      <Theme>
+        <ReconciliationModal
+          isOpen
+          onClose={vi.fn()}
+          onConfirm={vi.fn().mockResolvedValue(undefined)}
+          level="insert"
+          initialData={{ autoMatched: [], unmatchedBsc: [BSC_S1], unmatchedSl: [], slCandidates: [] }}
+          existingRows={[SAVED_ROW]}
+          presentation="embedded"
+          readyInitiallyOpen={readyInitiallyOpen}
+        />
+      </Theme>,
+    );
+  }
+
+  test("folds Ready by default (NEO-716)", () => {
+    renderSaved();
+    const toggle = screen.getByRole("button", { name: /^Ready \(/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  test("readyInitiallyOpen opens Ready on the saved sets, listing them", () => {
+    renderSaved(true);
+    const toggle = screen.getByRole("button", { name: /^Ready \(/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByLabelText("Remove set Dugout Collection")).toBeTruthy();
+  });
+});
+
 describe("ReconciliationModal — heading and layout", () => {
   test("embedded: the step's own heading size and inset, with no popup padding or empty footer rule", () => {
     renderEmbedded(hostFooter);

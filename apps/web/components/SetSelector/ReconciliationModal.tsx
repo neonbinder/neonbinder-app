@@ -373,6 +373,11 @@ type ReconciliationModalProps = {
    */
   showAllChecklistInitially?: boolean;
   /**
+   * NEO-724 (Jason, 2026-12-03) — inline in a wizard, open with the Ready section unfolded,
+   * so the sets a build just stored are listed for editing. Default off: NEO-716 folds Ready.
+   */
+  readyInitiallyOpen?: boolean;
+  /**
    * NEO-681 — a host that owns the buttons (a wizard's Back / Next) draws them
    * here, in place of this dialog's own Cancel and Save. The save error and
    * the title-clash status beside them stay. What confirm and cancel do is
@@ -1168,6 +1173,7 @@ function ReconciliationDialog({
   hiddenSources = NO_HIDDEN,
   presentation = "modal",
   showAllChecklistInitially = false,
+  readyInitiallyOpen = false,
   renderFooter,
   client,
 }: ReconciliationModalProps & { client: BaseMatchClient | null }) {
@@ -2697,8 +2703,8 @@ function ReconciliationDialog({
   }, [picksBarEl, mdUp]);
   // NEO-716: inline in the wizard, at every width, the Ready header folds its body away. It starts folded
   // (Jason: "ready should be collapsed by default as I expect that it is rare to want to see whats in it").
-  // Local state only.
-  const [readyOpen, setReadyOpen] = useState(false);
+  // NEO-724: unless the host asks for it open. Local state only.
+  const [readyOpen, setReadyOpen] = useState(readyInitiallyOpen);
   const readyBodyId = useId();
   const readyHintId = useId();
   const readyCollapsible = presentation === "embedded";
