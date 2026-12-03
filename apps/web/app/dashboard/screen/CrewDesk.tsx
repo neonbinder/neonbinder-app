@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import NeonButton from "@/components/modules/NeonButton";
 import AlsoReportedTag from "@/app/admin/card-requests/AlsoReportedTag";
+import UnreadTag from "@/app/admin/card-requests/UnreadTag";
+import { statusPill } from "@/app/requests/statusPill";
 import { syncReportWhen } from "@/app/admin/card-requests/syncReportCopy";
 import { MARKETPLACES } from "../dash-labels";
 import { MarketBadge, RAIL_PANEL, RailHeading } from "./bits";
@@ -9,6 +11,8 @@ import {
   ADMIN_REQUESTS_HREF,
   adminAskHref,
   ASK_KIND_LABEL,
+  askShow,
+  askThreadHref,
   MY_REQUESTS_HREF,
   useCrew,
   WAITING_SHOWN,
@@ -24,11 +28,14 @@ export const WITHDREW_SHOWN_MS = 5000;
  * and actions the user must take"; nothing closed, no explaining).
  *
  * - "With our crew": the collector's open card requests, set requests and
- *   sync reports, one line each. A card or set request opens My requests; a
- *   report can be withdrawn here. Past the few named, "N more" opens My
- *   requests.
- * - "From collectors" (an admin only): every collector's open asks, oldest
- *   first, each a link into its review on Card Requests.
+ *   sync reports, one line each, and any request (closed ones too) with a
+ *   crew reply not yet opened ("New reply", with what the crew wrote), and a
+ *   fixed report waiting on a sync. Every row opens its thread on Requests;
+ *   a report can be withdrawn here until the crew has written on it. Past the
+ *   few named, "N more" opens Requests.
+ * - "From collectors" (an admin only): every collector's open asks, ones with
+ *   a message not yet opened first ("New message") and then oldest first,
+ *   each a link into its review on Card Requests.
  *
  * An admin with asks of their own sees both, side by side from `lg`. Nothing
  * open on either side: no panels, only the (empty) line that says what a
@@ -75,6 +82,7 @@ export default function CrewDesk() {
             <WithOurCrew
               asks={desk!.mine}
               more={desk!.mineMore}
+              open={desk!.mineOpen}
               onWithdrawing={() => setWithdrew(null)}
               onWithdrawn={(ask, words) => {
                 landing.current = ask.id;
@@ -95,6 +103,8 @@ export default function CrewDesk() {
 const ROW = "flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 py-1.5";
 /** A whole row that opens somewhere: the row's layout, lit under the pointer. */
 const ROW_LINK = `${ROW} group -mx-2 rounded-md px-2 hover:bg-list-hover-raised focus-outline`;
+/** A link that is only part of a row (a button sits beside it). */
+const ROW_LINK_BODY = "flex min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1";
 /** The label inside a `ROW_LINK`: it underlines with the row. */
 const ROW_LINK_LABEL =
   "min-w-0 flex-1 text-sm font-semibold text-ink underline-offset-2 [overflow-wrap:anywhere] group-hover:underline";
@@ -139,11 +149,10 @@ interface WithdrawEvents {
   onWithdrawn: OnWithdrawn;
 }
 
-function WithOurCrew({ asks, more, ...events }: { asks: CrewAsk[]; more: number } & WithdrawEvents) {
-  const total = asks.length + more;
+function WithOurCrew({ asks, more, open, ...events }: { asks: CrewAsk[]; more: number; open: number } & WithdrawEvents) {
   return (
     <section aria-labelledby={MINE_HEADING} className={`${RAIL_PANEL} min-w-0`}>
-      <RailHeading id={MINE_HEADING} note={`${total} open`}>
+      <RailHeading id={MINE_HEADING} note={open > 0 ? `${open} open` : undefined}>
         With our crew
       </RailHeading>
       <ul className="divide-y divide-rule">
@@ -161,31 +170,25 @@ function WithOurCrew({ asks, more, ...events }: { asks: CrewAsk[]; more: number 
 }
 
 /**
- * One of the collector's open asks. A card or set request is a link into My
- * requests, where it can be followed or withdrawn; its name says which ask
- * it is, its kind and when it was asked, so two of one name read apart. A
- * sync report is withdrawn right here.
+ * One of the collector's asks, a link into its thread on Requests: its name
+ * says which ask it is, its kind and when it was asked, so two of one name
+ * read apart. Under it, what is new: the crew's words on an unopened reply,
+ * and where a fixed report waits. A report is withdrawn right here, until
+ * the crew has written on it.
  */
-function MyAsk({ ask, ...events }: { ask: CrewAsk } & WithdrawEvents) {
-  if (ask.kind !== "report") {
-    return (
-      <li>
-        <Link to={MY_REQUESTS_HREF} className={ROW_LINK}>
-          <span className={ROW_LINK_LABEL}>{ask.label}</span>
-          <AskTags ask={ask} />
-          <span className="sr-only">, in My requests, asked {syncReportWhen(ask.at)}</span>
-        </Link>
-      </li>
-    );
-  }
-  return <MyReport ask={ask} {...events} />;
-}
-
-function MyReport({ ask, onWithdrawing, onWithdrawn }: { ask: CrewAsk } & WithdrawEvents) {
+function MyAsk({ ask, onWithdrawing, onWithdrawn }: { ask: CrewAsk } & WithdrawEvents) {
   const crew = useCrew();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const market = ask.platform ? MARKETPLACES[ask.platform].name : null;
+  const canWithdraw = ask.kind === "report" && !ask.closed && !ask.crewReplied;
+  const news = askHasNews(ask);
+  // A closed row says how it closed. An open one with nothing under it says it is waiting on the crew.
+  const waitsOnCrew = !ask.closed && !news && ask.lastFrom !== "crew";
+  const pill =
+    ask.closed || waitsOnCrew
+      ? statusPill({ state: ask.closed ? "closed" : "open", resolution: ask.resolution, lastMessageFrom: ask.lastFrom })
+      : null;
   async function withdraw() {
     if (!crew || busy) return;
     setBusy(true);
@@ -201,30 +204,78 @@ function MyReport({ ask, onWithdrawing, onWithdrawn }: { ask: CrewAsk } & Withdr
     }
   }
   return (
-    <li className={ROW}>
-      <span className="min-w-0 flex-1 text-sm font-semibold text-ink [overflow-wrap:anywhere]">{ask.label}</span>
-      <AskTags ask={ask} />
-      {/* The words on it lead its name (WCAG 2.5.3), busy too: "Withdrawing… report for …". */}
-      <NeonButton
-        variant="negative"
-        outline
-        size="1"
-        className="max-sm:min-h-11"
-        aria-disabled={busy || undefined}
-        onClick={() => void withdraw()}
-      >
-        {busy ? "Withdrawing…" : "Withdraw"}
-        <span className="sr-only">
-          {" "}
-          report for {ask.label}
-          {market ? ` on ${market}` : ""}
-        </span>
-      </NeonButton>
+    <li>
+      <div className={`${ROW} -mx-2 px-2`}>
+        {/* The whole row is the link, what is new under it included: "Sync to see it land." opens the thread too. */}
+        <Link
+          to={askThreadHref(ask.id, askShow(ask))}
+          className={`${ROW_LINK_BODY} group min-h-11 rounded-md hover:bg-list-hover-raised focus-outline`}
+        >
+          <span className={ROW_LINK_LABEL}>{ask.label}</span>
+          <AskTags ask={ask} />
+          {pill && <span className={`${PILL} ${pill.cls}`}>{pill.word}</span>}
+          {ask.unread && <UnreadTag word="New reply" />}
+          <span className="sr-only">
+            , {ask.closed ? "closed" : "open"} request, asked {syncReportWhen(ask.at)}.
+          </span>
+          <AskNews ask={ask} />
+        </Link>
+        {canWithdraw && (
+          /* The words on it lead its name (WCAG 2.5.3), busy too: "Withdrawing… report for …". */
+          <NeonButton
+            variant="negative"
+            outline
+            size="1"
+            className="max-sm:min-h-11"
+            aria-disabled={busy || undefined}
+            onClick={() => void withdraw()}
+          >
+            {busy ? "Withdrawing…" : "Withdraw"}
+            <span className="sr-only">
+              {" "}
+              report for {ask.label}
+              {market ? ` on ${market}` : ""}
+            </span>
+          </NeonButton>
+        )}
+      </div>
       {/* Mounted from the start, so a refusal is announced; empty, it takes no room in the row. */}
-      <p role="alert" className="w-full text-sm text-neon-pink-text empty:-mt-1">
-        {error}
-      </p>
+      {canWithdraw && (
+        <p role="alert" className="w-full text-sm text-neon-pink-text empty:hidden">
+          {error}
+        </p>
+      )}
     </li>
+  );
+}
+
+/** The status pill, as Requests draws it. */
+const PILL = "shrink-0 rounded-full border px-2 py-0.5 text-xs";
+
+/** Whether the crew's last words show on a row: it is unread, or a fixed report waits to sync. */
+function showsCrewText(ask: CrewAsk): boolean {
+  return ask.crewText !== undefined && (ask.unread === true || ask.awaiting === "syncToSee");
+}
+
+/** Whether an ask has anything new to say under its row: the crew's words, or where a fixed report waits. */
+function askHasNews(ask: CrewAsk): boolean {
+  return showsCrewText(ask) || !!ask.awaiting;
+}
+
+/** What is new on an ask: the crew's words, then where a fixed report waits. Inside the row's link. */
+function AskNews({ ask }: { ask: CrewAsk }) {
+  if (!askHasNews(ask)) return null;
+  return (
+    <span className="mb-0.5 block w-full basis-full space-y-0.5 text-sm font-normal text-ink-2 [overflow-wrap:anywhere]">
+      {ask.awaiting === "stillHeld" ? (
+        <span className="block">Still held back after your sync. Reply to tell the crew.</span>
+      ) : (
+        <>
+          {showsCrewText(ask) && <span className="block">Our crew: {ask.crewText}</span>}
+          {ask.awaiting === "syncToSee" && <span className="block">Sync to see it land.</span>}
+        </>
+      )}
+    </span>
   );
 }
 
@@ -244,6 +295,7 @@ function FromCollectors({ asks, more }: { asks: CrewAsk[]; more: boolean }) {
               <span className={ROW_LINK_LABEL}>{ask.label}</span>
               <AskTags ask={ask} />
               <AlsoReportedTag n={ask.alsoReportedBy ?? 0} />
+              {ask.unread && <UnreadTag word="New message" />}
               <span className="sr-only"> asked {syncReportWhen(ask.at)}</span>
             </Link>
           </li>

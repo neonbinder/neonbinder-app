@@ -50,6 +50,7 @@ import {
   rejectedPushDetail,
   settleSteps,
   type DrainCtx,
+  type FinishOutcome,
 } from "./listingDrain";
 import { enqueueListingCards, kickOwnerDrains } from "./listingOutbox";
 import { BSC_SELLER_COPY, BSC_SELLER_TIMEOUTS_MS, type BscSellerSession } from "./adapters/bscSeller";
@@ -1910,6 +1911,93 @@ describe("finishVariant: progress", () => {
     expect(out.recorded).toBe(true);
     const stored = (await record(s, v.variantId))?.progress?.steps;
     expect(stored?.map((x) => `${x.kind}:${x.status}`)).toEqual(["read:done", "send:failed"]);
+  });
+});
+
+describe("finishVariant: settles a Mark-fixed request (NEO-720)", () => {
+  /** A claimed variant and the crew's Mark-fixed request on it, fixed before the run began. */
+  async function claimedWithFixedRequest(s: S) {
+    const { v } = await twoCards(s);
+    await drain(s);
+    await s.t.run(async (ctx) => {
+      const st = await ctx.db.query("marketplaceListingStates").first();
+      await ctx.db.patch(st!._id, { drainLeaseToken: "lease-2", drainLeaseExpiresAt: Date.now() + 60_000 });
+    });
+    await s.t.mutation(internal.listingDrain.claimVariant, {
+      ownerId: OWNER,
+      platform: "bsc",
+      variantId: v.variantId,
+      leaseToken: "lease-2",
+    });
+    const requestId = await s.t.run((ctx) =>
+      ctx.db.insert("requests", {
+        ownerId: OWNER,
+        kind: "sync",
+        state: "closed",
+        resolution: "fixed",
+        closedBy: "crew",
+        closedAt: 1,
+        awaitingSync: true,
+        label: "a set",
+        openedAt: 1,
+        activityAt: 1,
+        messageCount: 0,
+        collectorUnread: false,
+        crewUnread: false,
+        lastUpdated: 1,
+        subject: { variantId: v.variantId, platform: "bsc" },
+        detail: { cards: [], heldBack: 0, failure: "We couldn't read the sheet." },
+      }),
+    );
+    return { v, requestId };
+  }
+  const finish = (s: S, variantId: Id<"selectorOptions">, outcome: FinishOutcome) =>
+    s.t.mutation(internal.listingDrain.finishVariant, {
+      ownerId: OWNER,
+      platform: "bsc",
+      variantId,
+      leaseToken: "lease-2",
+      outcome,
+      clear: [],
+      repoint: [],
+    });
+  const awaiting = async (s: S, id: Id<"requests">) => (await s.t.run((ctx) => ctx.db.get(id)))?.awaitingSync;
+
+  test("a clean finish that holds none of its cards lands it", async () => {
+    const s = await setup();
+    const { v, requestId } = await claimedWithFixedRequest(s);
+    const out = await finish(s, v.variantId, {
+      kind: "ok",
+      counts: { listed: 0, pushed: 0, zeroed: 0, skipped: 0 },
+      problems: [],
+      problemsTotal: 0,
+      conditionsPushed: [],
+    });
+    expect(out.recorded).toBe(true);
+    expect(await awaiting(s, requestId)).toBeUndefined();
+  });
+
+  test("a failed finish settles nothing", async () => {
+    const s = await setup();
+    const { v, requestId } = await claimedWithFixedRequest(s);
+    await finish(s, v.variantId, { kind: "error", error: "boom" });
+    expect(await awaiting(s, requestId)).toBe(true);
+  });
+
+  test("a run that lost its lease writes no record and settles nothing", async () => {
+    const s = await setup();
+    const { v, requestId } = await claimedWithFixedRequest(s);
+    const out = await s.t.mutation(internal.listingDrain.finishVariant, {
+      ownerId: OWNER,
+      platform: "bsc",
+      variantId: v.variantId,
+      leaseToken: "someone-else",
+      outcome: { kind: "ok", counts: { listed: 0, pushed: 0, zeroed: 0, skipped: 0 }, problems: [], problemsTotal: 0, conditionsPushed: [] },
+      clear: [],
+      repoint: [],
+    });
+    expect(out.recorded).toBe(false);
+    expect(await awaiting(s, requestId)).toBe(true);
   });
 });
 

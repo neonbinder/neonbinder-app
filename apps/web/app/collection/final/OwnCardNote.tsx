@@ -13,7 +13,9 @@ export default function OwnCardNote({ own }: { own: OwnCard }) {
         <p className="text-ink-2">
           {own.status === "waiting"
             ? `You asked us to add it${own.nbSet ? "" : " with its set"}. It's yours to file in the meantime.`
-            : "We didn't add it to the catalog. It stays yours, just for you."}
+            : own.status === "closed"
+              ? "You closed that request. It stays yours, just for you."
+              : "We didn't add it to the catalog. It stays yours, just for you."}
         </p>
       )}
       {own.notes && (

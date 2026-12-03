@@ -1,10 +1,12 @@
 /**
  * NEO-361 — the real "Can't find it?" dialog: the card form says what is
  * missing instead of sending, sends what was asked with the checklist picked
- * or typed, and My requests puts a confirm that counts the copies in front of
- * withdraw. The server half is collectionRequests.test.ts; E2E proves it live.
+ * or typed, and "My requests" is a link to /requests (NEO-720; the list and its
+ * withdraw confirm live there). The server half is collectionRequests.test.ts;
+ * E2E proves it live.
  */
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { installFakeXhr } from "@/lib/testing/fake-xhr";
 import { EMPTY_DRILL } from "../catalog/drill";
@@ -41,15 +43,17 @@ vi.mock("../data/store", () => ({
 
 import RequestsDialog from "./RequestsDialog";
 
-function open(tab: "card" | "set" | "mine" = "card") {
+function open(tab: "card" | "set" = "card") {
   return render(
+    <MemoryRouter>
     <RequestsDialog
       searched="contenders white"
       drill={{ ...EMPTY_DRILL, sport: "sp", year: "yr", brand: "br", set: "st", type: "base" }}
       initialTab={tab}
       onHave={() => {}}
       onClose={() => {}}
-    />,
+    />
+    </MemoryRouter>,
   );
 }
 
@@ -238,186 +242,20 @@ describe("Request a set", () => {
   });
 });
 
-describe("My requests", () => {
-  const row = {
-    _id: "r1",
-    kind: "card",
-    status: "declined",
-    label: "1996 Contenders #41 Reggie White",
-    decisionNote: "Couldn't confirm it.",
-    requestedAt: 1,
-    copies: 2,
-    cards: 1,
-  };
-
-  it("shows the crew's note, and confirms a remove with how many copies go", async () => {
-    answers.set("collectionRequests:mine", [row]);
-    answers.set("collectionRequests:withdraw", { copies: 2, cards: 1 });
-    open("mine");
-    const item = screen.getByRole("listitem");
-    within(item).getByText("Not added");
-    within(item).getByText(/Couldn't confirm it\./);
-    fireEvent.click(within(item).getByRole("button", { name: `Remove ${row.label}` }));
-    const confirm = within(item).getByRole("group", { name: `Remove ${row.label}?` });
-    expect(confirm.textContent).toContain("Remove this request? Your 2 copies of it go too. This can't be undone.");
-    // Focus starts on the safe answer, and the warning describes the group.
-    expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: "Keep it" }));
-    expect(document.getElementById(confirm.getAttribute("aria-describedby")!)?.textContent).toContain("can't be undone");
-    // Escape keeps it, and the keyboard goes back to the ask.
-    fireEvent.keyDown(confirm, { key: "Escape" });
-    expect(within(item).queryByRole("group")).toBeNull();
-    expect(document.activeElement).toBe(within(item).getByRole("button", { name: `Remove ${row.label}` }));
-    expect(calls).toEqual([]);
-
-    fireEvent.click(within(item).getByRole("button", { name: `Remove ${row.label}` }));
-    fireEvent.click(within(item).getByRole("button", { name: "Remove" }));
-    await waitFor(() => expect(calls).toEqual([{ name: "collectionRequests:withdraw", args: { requestId: "r1" } }]));
+describe("My requests link (NEO-720)", () => {
+  it("is a link to /requests beside the two ask tabs, not a third tab", () => {
+    open();
+    expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Request a card", "Request a set"]);
+    expect(screen.getByRole("link", { name: "My requests" }).getAttribute("href")).toBe("/requests");
   });
 
-  it("lists an added set's leftovers to file, and files the one picked", async () => {
-    answers.set("collectionRequests:mine", [
-      { ...row, kind: "set", status: "added", label: "1986 Topps Traded", decisionNote: undefined, privateSetId: "ps1", cards: 1, copies: 1 },
-    ]);
-    answers.set("collectionRequests:privateSetCards", [{ _id: "pc1", cardNumber: "20T", player: "Jose Canseco", variantName: "Base" }]);
-    answers.set("collectionRequests:fileCandidates", [
-      { _id: "k1", cardNumber: "20T", cardName: "Jose Canseco", variant: { name: "Base" } },
-      { _id: "k2", cardNumber: "20T", cardName: "Jose Canseco", variant: { name: "Tiffany" } },
-    ]);
-    answers.set("collectionRequests:fileAs", { moved: 1 });
-    open("mine");
-    screen.getByText(/One of your cards from it didn't match/);
-    fireEvent.change(screen.getByLabelText("Base #20T Jose Canseco is"), { target: { value: "k2" } });
-    fireEvent.click(screen.getByRole("button", { name: "File it: Base #20T Jose Canseco" }));
-    await waitFor(() =>
-      expect(calls).toEqual([{ name: "collectionRequests:fileAs", args: { privateCardId: "pc1", cardId: "k2" } }]),
-    );
-    expect((await screen.findByText("Filed Base #20T Jose Canseco.")).getAttribute("role")).toBe("status");
-  });
-
-  it("offers no withdraw on an added request", () => {
-    answers.set("collectionRequests:mine", [{ ...row, status: "added", decisionNote: undefined }]);
-    open("mine");
-    const item = screen.getByRole("listitem");
-    within(item).getByText("Added");
-    expect(within(item).queryByRole("button")).toBeNull();
-  });
-});
-
-describe("My requests: sync reports (NEO-536)", () => {
-  const report = (over: Record<string, unknown> = {}) => ({
-    _id: "sr1",
-    status: "open",
-    label: "2024 Topps Chrome Base",
-    platform: "bsc",
-    variantId: "v1",
-    heldBack: 3,
-    note: "Ohtani never lists.",
-    reportedAt: 1,
-    ...over,
-  });
-
-  it("lists every report with where it stands and the crew's note", () => {
-    answers.set("collectionRequests:mine", []);
-    answers.set("syncReports:mine", [
-      report(),
-      report({ _id: "sr2", status: "fixed", label: "1996 Contenders Base", closedAt: 2, closeNote: "Relinked it." }),
-      report({ _id: "sr3", status: "notABug", label: "1990 Score Base", platform: "ebay", closedAt: 3, closeNote: "eBay wants the team." }),
-    ]);
-    open("mine");
-    screen.getByText("No card or set requests yet.");
-    const items = within(screen.getByRole("list", { name: "My sync reports" })).getAllByRole("listitem");
-    expect(items).toHaveLength(3);
-    within(items[0]).getByText("Waiting on our crew");
-    expect(items[0].textContent).toContain("BuySportsCards: 2024 Topps Chrome Base");
-    expect(items[0].textContent).toContain("3 cards held back");
-    within(items[0]).getByText("Your note: Ohtani never lists.");
-    within(items[1]).getByText("Fixed");
-    within(items[1]).getByText(/Relinked it\./);
-    within(items[2]).getByText("Not a bug");
-    expect(items[2].textContent).toContain("eBay: 1990 Score Base");
-    within(items[2]).getByText(/eBay wants the team\./);
-    // Only an open report can be withdrawn.
-    expect(within(items[1]).queryByRole("button")).toBeNull();
-    expect(within(items[2]).queryByRole("button")).toBeNull();
-  });
-
-  it("withdraws an open report in one press, and the keyboard lands on the section", async () => {
-    answers.set("collectionRequests:mine", []);
-    answers.set("syncReports:mine", [report()]);
-    answers.set("syncReports:withdraw", null);
-    open("mine");
-    fireEvent.click(screen.getByRole("button", { name: "Withdraw the report on 2024 Topps Chrome Base (BuySportsCards)" }));
-    await waitFor(() => expect(calls).toEqual([{ name: "syncReports:withdraw", args: { id: "sr1" } }]));
-    const done = await screen.findByText("Withdrew the report on 2024 Topps Chrome Base (BuySportsCards).");
-    expect(done.getAttribute("role")).toBe("status");
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 3, name: "Sets you reported" }));
-  });
-
-  it("while it withdraws, the name starts with the words on the button (WCAG 2.5.3)", async () => {
-    answers.set("collectionRequests:mine", []);
-    answers.set("syncReports:mine", [report()]);
-    answers.set("syncReports:withdraw", () => new Promise(() => {}));
-    open("mine");
-    fireEvent.click(screen.getByRole("button", { name: "Withdraw the report on 2024 Topps Chrome Base (BuySportsCards)" }));
-    const busy = await screen.findByRole("button", { name: "Withdrawing… the report on 2024 Topps Chrome Base (BuySportsCards)" });
-    expect(busy.hasAttribute("aria-label")).toBe(false);
-    expect(busy.getAttribute("aria-disabled")).toBe("true");
-  });
-
-  it("a long unbroken name or note wraps rather than pushing the row past a phone's width", () => {
-    answers.set("collectionRequests:mine", []);
-    answers.set("syncReports:mine", [report({ label: "X".repeat(120), note: "Y".repeat(200) })]);
-    open("mine");
-    const item = within(screen.getByRole("list", { name: "My sync reports" })).getByRole("listitem");
-    const text = within(item).getByText(`Your note: ${"Y".repeat(200)}`).parentElement!;
-    expect(text.className).toContain("min-w-0");
-    expect(text.className).toContain("[overflow-wrap:anywhere]");
-  });
-
-  it("shows the server's refusal on a withdraw", async () => {
-    answers.set("collectionRequests:mine", []);
-    answers.set("syncReports:mine", [report()]);
-    // This file's store stub reads an error's message (the real one reads a ConvexError's data first).
-    answers.set("syncReports:withdraw", () => {
-      throw new Error("The crew closed that report already.");
-    });
-    open("mine");
-    const item = within(screen.getByRole("list", { name: "My sync reports" })).getByRole("listitem");
-    fireEvent.click(screen.getByRole("button", { name: "Withdraw the report on 2024 Topps Chrome Base (BuySportsCards)" }));
-    await waitFor(() => expect(within(item).getByRole("alert").textContent).toBe("The crew closed that report already."));
-  });
-
-  it("each report's alert and the section's status are there, empty, before anything happens, so they are announced", () => {
-    answers.set("collectionRequests:mine", []);
-    answers.set("syncReports:mine", [report(), report({ _id: "sr2", status: "fixed", label: "1996 Contenders Base", closedAt: 2 })]);
-    open("mine");
-    const items = within(screen.getByRole("list", { name: "My sync reports" })).getAllByRole("listitem");
-    for (const item of items) {
-      const alert = within(item).getByRole("alert");
-      expect(alert.textContent).toBe("");
-      // Empty, it gives back the gap it would take.
-      expect(alert.className).toContain("empty:-mt-2");
-    }
-    const status = screen
-      .getAllByRole("status")
-      .find((el) => el.parentElement?.querySelector("h3")?.textContent === "Sets you reported");
-    expect(status?.textContent).toBe("");
-    expect(status?.className).toContain("empty:-mt-2");
-  });
-
-  it("a fixed report says the cards go up next sync, no hedging", () => {
-    answers.set("collectionRequests:mine", []);
-    answers.set("syncReports:mine", [report({ status: "fixed", closedAt: 2 })]);
-    open("mine");
-    const item = within(screen.getByRole("list", { name: "My sync reports" })).getByRole("listitem");
-    within(item).getByText("Those cards go up next sync.");
-  });
-
-  it("keeps the old empty line when there is nothing at all", () => {
-    answers.set("collectionRequests:mine", []);
-    answers.set("syncReports:mine", []);
-    open("mine");
-    screen.getByText("Nothing asked for yet. Your requests show up here.");
-    expect(screen.queryByRole("heading", { name: "Sets you reported" })).toBeNull();
+  it("a card send offers Open request on the request it made", async () => {
+    open();
+    const form = screen.getByRole("form", { name: "Request a card" });
+    fireEvent.change(within(form).getByLabelText("Card number"), { target: { value: "41" } });
+    fireEvent.change(within(form).getByLabelText("Player"), { target: { value: "Reggie White" } });
+    fireEvent.click(within(form).getByRole("button", { name: "Send request" }));
+    const link = await screen.findByRole("link", { name: "Open request" });
+    expect(link.getAttribute("href")).toBe("/requests?request=r1");
   });
 });

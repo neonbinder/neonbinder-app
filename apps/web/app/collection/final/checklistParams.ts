@@ -30,9 +30,9 @@ import { EMPTY_DRILL, type Drill } from "./catalog/drill";
 /** Every param the drill writes. */
 export const DRILL_PARAMS = ["sport", "year", "brand", "set", "type", "variant", "sub"] as const;
 /**
- * NEO-536 — `ask=mine` opens "Can't find it?" on My requests (the
- * dashboard's link to a collector's asks and sync reports). The dialog is an
- * in-view tweak, so closing it clears the param with a replace.
+ * NEO-536 — `ask=mine` was the link to a collector's asks and sync reports.
+ * NEO-720: they live on /requests, so Checklists forwards an old link there
+ * with a replace.
  */
 export const ASK_PARAM = "ask";
 export const ASK_MINE = "mine";

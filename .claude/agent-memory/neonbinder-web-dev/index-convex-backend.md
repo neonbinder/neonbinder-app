@@ -63,3 +63,5 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Title cut steps renumber by ROW table](reference_title_cut_steps_renumber_by_row_table.md) — one ROW edit + comment sweep; only tidyUpSteps tests move, never a title
 - [New MLB suggestion kind checklist](pattern_new_mlb_sync_suggestion_kind_checklist.md) — union, kind lists, holds, owner module, raise(), UI, seeder, kind-list test (NEO-678)
 - [Generated api.d.ts is tracked](reference_generated_api_dts_is_tracked_new_module_needs_a_line.md) — new convex module needs import + fullApi lines by hand; widen via a derived validator; finish-throw re-throw class
+- [Union table: nested index + wipe pin](reference_union_table_nested_index_and_wipe_pin.md) — kind-per-member defineTable indexes `subject.x`; ids in validator consts dodge the wipe-graph text pin (NEO-720)
+- [Porting a table onto the request engine](reference_porting_a_table_to_the_request_engine.md) — statusOf derived, decide on a closed request, non-throwing id reads, app-copy hand copy + pin (NEO-720)

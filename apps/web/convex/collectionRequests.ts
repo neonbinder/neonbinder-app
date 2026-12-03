@@ -32,6 +32,15 @@
  * Every collector read and write is owner-scoped: another collector's
  * request, private card or private set reads exactly like one that does not
  * exist. NB data only: nothing here reads or writes a marketplace field.
+ *
+ * NEO-720: a request is a `requests` row of kind `card` or `set` (the request
+ * engine, `convex/requests.ts`), with its thread in `requestMessages`. The
+ * collector's note is the thread's first message; an approval or a decline
+ * closes the request with its resolution (`added`, `declined`) and posts the
+ * decision note as a crew message. The words this module still says are the
+ * request's status: waiting (open, a reopened one included), added, declined
+ * (a crew decline), closed (the collector closed it: no resolution, never
+ * "declined").
  */
 
 import { v } from "convex/values";
@@ -67,9 +76,24 @@ import {
   setRefValidator,
   variantRefValidator,
 } from "./lib/catalogView";
-import { cardRequestKindValidator, cardRequestStatusValidator } from "./schema";
+import { cardRequestKindValidator, cardRequestStatusValidator, catalogResolutionValidator } from "./schema";
+import { closeRequest, createRequest, postMessage, resolveRequestId } from "./requests";
+import { deleteRequestWithMessages } from "./syncReports";
 
-type RequestRow = Doc<"cardRequests">;
+/** A card or set request (the engine's sync reports are not this module's). */
+type RequestRow = Exclude<Doc<"requests">, { kind: "sync" }>;
+/**
+ * A request's status as this module's readers see it: `waiting`, `added`,
+ * `declined` (the crew's decisions, as before) and, NEO-720, `closed` (the
+ * collector closed their own request: no resolution, never "declined").
+ */
+export const requestStatusValidator = v.union(
+  v.literal("waiting"),
+  v.literal("added"),
+  v.literal("declined"),
+  v.literal("closed"),
+);
+type RequestStatus = typeof requestStatusValidator.type;
 type PrivateCardRow = Doc<"privateCards">;
 type PrivateSetRow = Doc<"privateSets">;
 
@@ -122,8 +146,9 @@ const CARD_BEARING = new Set(["variantType", "insert", "parallel"]);
 /** A requested set, as its owner (or an admin) reads it. */
 export const privateSetValidator = v.object({
   _id: v.id("privateSets"),
-  requestId: v.id("cardRequests"),
-  status: cardRequestStatusValidator,
+  /** NEO-720: a legacy `cardRequests` id until the backfill re-points it (PR2 narrows to `requests`). */
+  requestId: v.union(v.id("cardRequests"), v.id("requests")),
+  status: requestStatusValidator,
   sport: v.union(pathNodeValidator, v.null()),
   year: v.string(),
   brand: v.string(),
@@ -138,8 +163,9 @@ export const privateSetValidator = v.object({
  */
 export const privateCardValidator = v.object({
   _id: v.id("privateCards"),
-  requestId: v.id("cardRequests"),
-  status: cardRequestStatusValidator,
+  /** NEO-720: as `privateSetValidator.requestId`. */
+  requestId: v.union(v.id("cardRequests"), v.id("requests")),
+  status: requestStatusValidator,
   cardNumber: v.string(),
   player: v.string(),
   variantName: v.optional(v.string()),
@@ -151,14 +177,15 @@ export const privateCardValidator = v.object({
   backImageUrl: v.optional(v.string()),
 });
 
-/** One request in the collector's list. */
+/**
+ * One request in the collector's list. NEO-720: the note and the decision
+ * note are messages on the request's thread (`requests.thread`), not here.
+ */
 export const myRequestValidator = v.object({
-  _id: v.id("cardRequests"),
+  _id: v.id("requests"),
   kind: cardRequestKindValidator,
-  status: cardRequestStatusValidator,
+  status: requestStatusValidator,
   label: v.string(),
-  notes: v.optional(v.string()),
-  decisionNote: v.optional(v.string()),
   decidedAt: v.optional(v.number()),
   requestedAt: v.number(),
   privateCardId: v.optional(v.id("privateCards")),
@@ -173,14 +200,23 @@ export const myRequestValidator = v.object({
 
 /** One request in the admin queue. */
 export const queueItemValidator = v.object({
-  _id: v.id("cardRequests"),
+  _id: v.id("requests"),
   kind: cardRequestKindValidator,
-  status: cardRequestStatusValidator,
+  status: requestStatusValidator,
   label: v.string(),
   ownerId: v.string(),
   requestedAt: v.number(),
   hasPhotos: v.boolean(),
+  /**
+   * An open request the crew decided before, reopened by the collector's new
+   * message: how it was decided then (its `status` reads the same for
+   * `added`). Context for the row; the queue lists it as open.
+   */
+  previousResolution: v.optional(catalogResolutionValidator),
 });
+
+/** A request id from a client: the engine's, or a legacy one the backfill maps (`resolveRequestId`). */
+const requestRefValidator = v.union(v.id("requests"), v.id("cardRequests"));
 
 const photoArgs = {
   frontImageId: v.optional(v.id("_storage")),
@@ -241,24 +277,95 @@ async function checkPhoto(
   return id;
 }
 
+/**
+ * Where a request stands, in this module's words: `added` once the crew added
+ * it (it keeps that through a reopen: the card is NB's now), else `waiting`
+ * while it is open, else `declined` for a crew decline, else `closed`: the
+ * collector closed it themselves, which is no decision (what it made stays
+ * privately theirs either way).
+ */
+function statusOf(request: Pick<RequestRow, "state" | "resolution">): RequestStatus {
+  if (request.resolution === "added") return "added";
+  if (request.state === "open") return "waiting";
+  return request.resolution === "declined" ? "declined" : "closed";
+}
+
+/** The private card a card request made (none once an approval moved it onto the NB card). */
+function privateCardIdOf(request: RequestRow): Id<"privateCards"> | undefined {
+  return request.kind === "card" ? request.subject.privateCardId : undefined;
+}
+
+/** The private set a set request made (none once its last private card was filed). */
+function privateSetIdOf(request: RequestRow): Id<"privateSets"> | undefined {
+  return request.kind === "set" ? request.subject.privateSetId : undefined;
+}
+
+/** The NB set an added set request became. */
+function addedSetIdOf(request: RequestRow): Id<"selectorOptions"> | undefined {
+  return request.kind === "set" ? request.detail.addedSetId : undefined;
+}
+
+/**
+ * The request a private card or set names (`requestId`), as a read sees it: a
+ * legacy `cardRequests` id goes through the row the backfill made from it.
+ * Null when it is gone or not moved yet (a read never refuses: the collection
+ * screen hydrates private cards, and an unmoved one reads "declined" for the
+ * minutes until the backfill runs).
+ */
+async function requestNamedBy(
+  ctx: Pick<QueryCtx, "db">,
+  raw: Id<"cardRequests"> | Id<"requests">,
+): Promise<RequestRow | null> {
+  let id = ctx.db.normalizeId("requests", raw);
+  if (!id) {
+    const legacyId = ctx.db.normalizeId("cardRequests", raw);
+    const legacy = legacyId ? await ctx.db.get(legacyId) : null;
+    id = legacy?.migratedTo ?? null;
+  }
+  const row = id ? await ctx.db.get(id) : null;
+  return row && row.kind !== "sync" ? row : null;
+}
+
 /** The caller's own request, or a not-found refusal. */
 async function ownRequest(
   ctx: MutationCtx,
   ownerId: string,
-  requestId: Id<"cardRequests">,
+  requestId: Id<"cardRequests"> | Id<"requests">,
 ): Promise<RequestRow> {
-  const row = await ctx.db.get(requestId);
-  if (!row || row.ownerId !== ownerId) {
+  const id = await resolveRequestId(ctx, requestId);
+  const row = id ? await ctx.db.get(id) : null;
+  // An unmoved or gone legacy id reads exactly like another owner's request.
+  if (!row || row.kind === "sync" || row.ownerId !== ownerId) {
     refuse(COLLECTION_ERRORS.notFound, "That request isn't one of yours.");
   }
   return row;
 }
 
 /** Any request, for an admin, or a not-found refusal. */
-async function anyRequest(ctx: MutationCtx, requestId: Id<"cardRequests">): Promise<RequestRow> {
-  const row = await ctx.db.get(requestId);
-  if (!row) refuse(COLLECTION_ERRORS.notFound, "That request isn't there anymore.");
+async function anyRequest(ctx: MutationCtx, requestId: Id<"cardRequests"> | Id<"requests">): Promise<RequestRow> {
+  const id = await resolveRequestId(ctx, requestId);
+  const row = id ? await ctx.db.get(id) : null;
+  if (!row || row.kind === "sync") refuse(COLLECTION_ERRORS.notFound, "That request isn't there anymore.");
   return row;
+}
+
+/**
+ * The crew's decision on a request: closes it with `resolution` and posts the
+ * note as a crew message. A request that is already closed (a decline the
+ * crew now approves, a change of mind; one the collector closed) is decided
+ * again in place, with no reopen in between.
+ */
+async function decide(
+  ctx: MutationCtx,
+  request: RequestRow,
+  adminId: string,
+  resolution: "added" | "declined",
+  note: string | undefined,
+): Promise<void> {
+  const by = { side: "crew" as const, authorId: adminId };
+  const body = note !== undefined ? { body: note } : {};
+  if (request.state === "open") await closeRequest(ctx, { id: request._id, by, resolution, ...body });
+  else await postMessage(ctx, { id: request._id, by, event: "closed", resolution, ...body });
 }
 
 /** "1996-97 Score", the way a collector names a set. */
@@ -275,11 +382,15 @@ function privateSetLabel(set: Pick<PrivateSetRow, "year" | "brand" | "name">): s
 /** The caller's open requests and private cards are capped; refuse past either. */
 async function checkCaps(ctx: MutationCtx, ownerId: string, newRequest: boolean): Promise<void> {
   if (newRequest) {
-    const open = await ctx.db
-      .query("cardRequests")
-      .withIndex("by_owner", (q) => q.eq("ownerId", ownerId))
-      .take(MAX_OPEN_REQUESTS * 4);
-    if (open.filter((r) => r.status !== "added").length >= MAX_OPEN_REQUESTS) {
+    const open: RequestRow[] = [];
+    for (const kind of ["card", "set"] as const) {
+      const rows = await ctx.db
+        .query("requests")
+        .withIndex("by_owner_kind_state_activity", (q) => q.eq("ownerId", ownerId).eq("kind", kind))
+        .take(MAX_OPEN_REQUESTS * 4);
+      open.push(...rows.filter((r): r is RequestRow => r.kind !== "sync"));
+    }
+    if (open.filter((r) => statusOf(r) !== "added").length >= MAX_OPEN_REQUESTS) {
       refuse(COLLECTION_ERRORS.limit, `You have ${MAX_OPEN_REQUESTS} requests open. Withdraw some first.`);
     }
   }
@@ -418,12 +529,13 @@ async function cardsOfRequest(
   ctx: Pick<QueryCtx, "db">,
   request: RequestRow,
 ): Promise<PrivateCardRow[]> {
-  if (request.privateCardId) {
-    const card = await ctx.db.get(request.privateCardId);
+  const privateCardId = privateCardIdOf(request);
+  if (privateCardId) {
+    const card = await ctx.db.get(privateCardId);
     return card ? [card] : [];
   }
-  if (request.privateSetId) {
-    const setId = request.privateSetId;
+  const setId = privateSetIdOf(request);
+  if (setId) {
     return await ctx.db
       .query("privateCards")
       .withIndex("by_private_set", (q) => q.eq("privateSetId", setId))
@@ -487,12 +599,12 @@ async function privateSetOut(
   reader: CatalogReader,
   row: PrivateSetRow,
 ): Promise<typeof privateSetValidator.type> {
-  const request = await ctx.db.get(row.requestId);
+  const request = await requestNamedBy(ctx, row.requestId);
   const sport = await reader.row(row.sportId);
   return {
     _id: row._id,
     requestId: row.requestId,
-    status: request?.status ?? "declined",
+    status: request ? statusOf(request) : "declined",
     sport: sport ? { _id: sport._id, name: sport.value } : null,
     year: row.year,
     brand: row.brand,
@@ -506,14 +618,14 @@ async function privateCardOut(
   reader: CatalogReader,
   row: PrivateCardRow,
 ): Promise<typeof privateCardValidator.type> {
-  const request = await ctx.db.get(row.requestId);
+  const request = await requestNamedBy(ctx, row.requestId);
   const privateSet = row.privateSetId ? await ctx.db.get(row.privateSetId) : null;
   const front = row.frontImageId ? await ctx.storage.getUrl(row.frontImageId) : null;
   const back = row.backImageId ? await ctx.storage.getUrl(row.backImageId) : null;
   return {
     _id: row._id,
     requestId: row.requestId,
-    status: request?.status ?? "declined",
+    status: request ? statusOf(request) : "declined",
     cardNumber: row.cardNumber,
     player: row.player,
     ...(row.variantName ? { variantName: row.variantName } : {}),
@@ -565,7 +677,7 @@ export const requestCard = mutation({
     searched: v.optional(v.string()),
     ...photoArgs,
   },
-  returns: v.object({ requestId: v.id("cardRequests"), privateCardId: v.id("privateCards") }),
+  returns: v.object({ requestId: v.id("requests"), privateCardId: v.id("privateCards") }),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
     const set = await ctx.db.get(args.setId);
@@ -604,14 +716,13 @@ export const requestCard = mutation({
       .filter(Boolean)
       .join(" ");
     const now = Date.now();
-    const requestId = await ctx.db.insert("cardRequests", {
-      ownerId,
+    const requestId = await createRequest(ctx, {
       kind: "card",
-      status: "waiting",
-      ...(searched ? { searched } : {}),
-      ...(notes ? { notes } : {}),
+      ownerId,
       label,
-      lastUpdated: now,
+      subject: {},
+      detail: searched ? { searched } : {},
+      ...(notes ? { note: notes } : {}),
     });
     const privateCardId = await ctx.db.insert("privateCards", {
       ownerId,
@@ -626,7 +737,7 @@ export const requestCard = mutation({
       ...(backImageId ? { backImageId } : {}),
       lastUpdated: now,
     });
-    await ctx.db.patch(requestId, { privateCardId });
+    await ctx.db.patch(requestId, { subject: { privateCardId } });
     return { requestId, privateCardId };
   },
 });
@@ -644,7 +755,7 @@ export const requestSet = mutation({
     notes: v.optional(v.string()),
     searched: v.optional(v.string()),
   },
-  returns: v.object({ requestId: v.id("cardRequests"), privateSetId: v.id("privateSets") }),
+  returns: v.object({ requestId: v.id("requests"), privateSetId: v.id("privateSets") }),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
     const sport = await ctx.db.get(args.sportId);
@@ -658,14 +769,13 @@ export const requestSet = mutation({
     const searched = cleanText(args.searched, MAX_SEARCHED, "search");
     await checkCaps(ctx, ownerId, true);
     const now = Date.now();
-    const requestId = await ctx.db.insert("cardRequests", {
-      ownerId,
+    const requestId = await createRequest(ctx, {
       kind: "set",
-      status: "waiting",
-      ...(searched ? { searched } : {}),
-      ...(notes ? { notes } : {}),
+      ownerId,
       label: privateSetLabel({ year, brand, name }),
-      lastUpdated: now,
+      subject: {},
+      detail: searched ? { searched } : {},
+      ...(notes ? { note: notes } : {}),
     });
     const privateSetId = await ctx.db.insert("privateSets", {
       ownerId,
@@ -676,7 +786,7 @@ export const requestSet = mutation({
       name,
       lastUpdated: now,
     });
-    await ctx.db.patch(requestId, { privateSetId });
+    await ctx.db.patch(requestId, { subject: { privateSetId } });
     return { requestId, privateSetId };
   },
 });
@@ -704,7 +814,7 @@ export const addPrivateCard = mutation({
       refuse(COLLECTION_ERRORS.notFound, "That set isn't one you asked for.");
     }
     const request = await ownRequest(ctx, ownerId, set.requestId);
-    if (request.status === "added") {
+    if (statusOf(request) === "added") {
       refuse(COLLECTION_ERRORS.invalid, "That set is in the catalog now. Find the card there instead.");
     }
     const variantName = needText(args.variantName, MAX_VARIANT_NAME, "checklist name");
@@ -746,12 +856,12 @@ export const addPrivateCard = mutation({
  * `MAX_WITHDRAW_LINES` copy lines (remove some first) rather than half-do it.
  */
 export const withdraw = mutation({
-  args: { requestId: v.id("cardRequests") },
+  args: { requestId: requestRefValidator },
   returns: v.object({ copies: v.number(), cards: v.number() }),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
     const request = await ownRequest(ctx, ownerId, args.requestId);
-    if (request.status === "added") {
+    if (statusOf(request) === "added") {
       refuse(COLLECTION_ERRORS.invalid, "That one is in the catalog now, so there's nothing to withdraw.");
     }
     const cards = await cardsOfRequest(ctx, request);
@@ -763,10 +873,11 @@ export const withdraw = mutation({
       );
     }
     for (const card of cards) await deletePrivateCard(ctx, card);
-    if (request.privateSetId && (await ctx.db.get(request.privateSetId))) {
-      await ctx.db.delete(request.privateSetId);
+    const privateSetId = privateSetIdOf(request);
+    if (privateSetId && (await ctx.db.get(privateSetId))) {
+      await ctx.db.delete(privateSetId);
     }
-    await ctx.db.delete(request._id);
+    await deleteRequestWithMessages(ctx, request._id);
     return { copies: held.copies, cards: cards.length };
   },
 });
@@ -787,12 +898,13 @@ export const fileAs = mutation({
       refuse(COLLECTION_ERRORS.notFound, "That card isn't one of yours from a requested set.");
     }
     const request = await ownRequest(ctx, ownerId, card.requestId);
-    if (request.status !== "added" || !request.addedSetId) {
+    const addedSetId = addedSetIdOf(request);
+    if (statusOf(request) !== "added" || !addedSetId) {
       refuse(COLLECTION_ERRORS.invalid, "That set isn't in the catalog yet.");
     }
     const target = await ctx.db.get(args.cardId);
     const targetSet = target ? await findSetForSelectorOption(ctx, target.selectorOptionId) : undefined;
-    if (!target || targetSet !== request.addedSetId) {
+    if (!target || targetSet !== addedSetId) {
       refuse(COLLECTION_ERRORS.invalid, "Pick a card from that set.");
     }
     const moved = await moveOntoCatalogCard(ctx, ownerId, card._id, args.cardId);
@@ -804,7 +916,7 @@ export const fileAs = mutation({
       .first();
     if (!left) {
       if (await ctx.db.get(privateSetId)) await ctx.db.delete(privateSetId);
-      await ctx.db.patch(request._id, { privateSetId: undefined, lastUpdated: Date.now() });
+      await ctx.db.patch(request._id, { subject: {}, lastUpdated: Date.now() });
     }
     return { moved };
   },
@@ -814,34 +926,47 @@ export const fileAs = mutation({
 // Collector reads
 // ───────────────────────────────────────────────────────────────────────────
 
-/** The caller's requests, newest first, with what a withdraw would remove. */
+/**
+ * The caller's card and set requests, newest first, with what a withdraw
+ * would remove. A request added to the catalog reads `added`; one the crew
+ * declined reads `declined`; one the collector closed reads `closed` (the
+ * private card stays theirs either way).
+ */
 export const mine = query({
   args: {},
   returns: v.array(myRequestValidator),
   handler: async (ctx) => {
     const ownerId = await requireSignedIn(ctx);
-    const rows = await ctx.db
-      .query("cardRequests")
-      .withIndex("by_owner", (q) => q.eq("ownerId", ownerId))
-      .order("desc")
-      .take(MAX_REQUEST_LIST);
+    const found: RequestRow[] = [];
+    for (const kind of ["card", "set"] as const) {
+      const rows = await ctx.db
+        .query("requests")
+        .withIndex("by_owner_kind_state_activity", (q) => q.eq("ownerId", ownerId).eq("kind", kind))
+        .order("desc")
+        .take(MAX_REQUEST_LIST);
+      found.push(...rows.filter((r): r is RequestRow => r.kind !== "sync"));
+    }
+    found.sort((a, b) => b.openedAt - a.openedAt);
     const out = [];
-    for (const row of rows) {
-      const cards = row.status === "added" && !row.privateSetId ? [] : await cardsOfRequest(ctx, row);
+    for (const row of found.slice(0, MAX_REQUEST_LIST)) {
+      const status = statusOf(row);
+      const privateSetId = privateSetIdOf(row);
+      const privateCardId = privateCardIdOf(row);
+      const cards = status === "added" && !privateSetId ? [] : await cardsOfRequest(ctx, row);
       const held = await copiesOfCards(ctx, cards);
+      const addedCardId = row.kind === "card" ? row.detail.addedCardId : undefined;
+      const addedSetId = addedSetIdOf(row);
       out.push({
         _id: row._id,
         kind: row.kind,
-        status: row.status,
+        status,
         label: row.label,
-        ...(row.notes ? { notes: row.notes } : {}),
-        ...(row.decisionNote ? { decisionNote: row.decisionNote } : {}),
-        ...(row.decidedAt !== undefined ? { decidedAt: row.decidedAt } : {}),
-        requestedAt: row._creationTime,
-        ...(row.privateCardId ? { privateCardId: row.privateCardId } : {}),
-        ...(row.privateSetId ? { privateSetId: row.privateSetId } : {}),
-        ...(row.addedCardId ? { addedCardId: row.addedCardId } : {}),
-        ...(row.addedSetId ? { addedSetId: row.addedSetId } : {}),
+        ...(status !== "waiting" && row.closedAt !== undefined ? { decidedAt: row.closedAt } : {}),
+        requestedAt: row.openedAt,
+        ...(privateCardId ? { privateCardId } : {}),
+        ...(privateSetId ? { privateSetId } : {}),
+        ...(addedCardId ? { addedCardId } : {}),
+        ...(addedSetId ? { addedSetId } : {}),
         copies: held.copies,
         cards: cards.length,
       });
@@ -928,9 +1053,10 @@ export const fileCandidates = query({
     const id = ctx.db.normalizeId("privateCards", args.privateCardId);
     const card = id ? await ctx.db.get(id) : null;
     if (!card || card.ownerId !== ownerId) return [];
-    const request = await ctx.db.get(card.requestId);
-    if (request?.status !== "added" || !request.addedSetId) return [];
-    return await sameNumberIn(ctx, new CatalogReader(ctx), request.addedSetId, card.cardNumber);
+    const request = await requestNamedBy(ctx, card.requestId);
+    const addedSetId = request ? addedSetIdOf(request) : undefined;
+    if (!request || statusOf(request) !== "added" || !addedSetId) return [];
+    return await sameNumberIn(ctx, new CatalogReader(ctx), addedSetId, card.cardNumber);
   },
 });
 
@@ -938,43 +1064,72 @@ export const fileCandidates = query({
 // Admin review
 // ───────────────────────────────────────────────────────────────────────────
 
-/** Waiting requests, for the admin nav's count. Capped at `MAX_REQUEST_LIST` (read "200+"). */
+/**
+ * Open requests, oldest first: card and set together, `MAX_REQUEST_LIST` of
+ * each at most. Whatever an open request's earlier resolution (a reopened
+ * added or declined one included): the crew has a new message to read.
+ */
+async function waitingRequests(ctx: Pick<QueryCtx, "db">): Promise<RequestRow[]> {
+  const found: RequestRow[] = [];
+  for (const kind of ["card", "set"] as const) {
+    const rows = await ctx.db
+      .query("requests")
+      .withIndex("by_kind_state_opened", (q) => q.eq("kind", kind).eq("state", "open"))
+      .take(MAX_REQUEST_LIST);
+    found.push(...rows.filter((r): r is RequestRow => r.kind !== "sync"));
+  }
+  found.sort((a, b) => a.openedAt - b.openedAt);
+  return found;
+}
+
+/** Open requests, for the admin nav's count. Capped at `MAX_REQUEST_LIST` (read "200+"). */
 export const waitingCount = query({
   args: {},
   returns: v.number(),
   handler: async (ctx) => {
     await requireAdmin(ctx);
-    const rows = await ctx.db
-      .query("cardRequests")
-      .withIndex("by_status", (q) => q.eq("status", "waiting"))
-      .take(MAX_REQUEST_LIST);
-    return rows.length;
+    return Math.min((await waitingRequests(ctx)).length, MAX_REQUEST_LIST);
   },
 });
 
-/** The admin queue: requests in `status` (default waiting), oldest first. */
+/** The admin queue: requests in `status` (default waiting), oldest first (decided ones newest first). */
 export const queue = query({
   args: { status: v.optional(cardRequestStatusValidator) },
   returns: v.array(queueItemValidator),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
     const status = args.status ?? "waiting";
-    const rows = await ctx.db
-      .query("cardRequests")
-      .withIndex("by_status", (q) => q.eq("status", status))
-      .order(status === "waiting" ? "asc" : "desc")
-      .take(MAX_REQUEST_LIST);
+    let rows: RequestRow[];
+    if (status === "waiting") {
+      rows = (await waitingRequests(ctx)).slice(0, MAX_REQUEST_LIST);
+    } else {
+      rows = [];
+      for (const kind of ["card", "set"] as const) {
+        const decided = await ctx.db
+          .query("requests")
+          .withIndex("by_kind_state_resolution_closed", (q) =>
+            q.eq("kind", kind).eq("state", "closed").eq("resolution", status),
+          )
+          .order("desc")
+          .take(MAX_REQUEST_LIST);
+        rows.push(...decided.filter((r): r is RequestRow => r.kind !== "sync"));
+      }
+      rows.sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
+      rows = rows.slice(0, MAX_REQUEST_LIST);
+    }
     const out = [];
     for (const row of rows) {
-      const card = row.privateCardId ? await ctx.db.get(row.privateCardId) : null;
+      const privateCardId = privateCardIdOf(row);
+      const card = privateCardId ? await ctx.db.get(privateCardId) : null;
       out.push({
         _id: row._id,
         kind: row.kind,
-        status: row.status,
+        status: statusOf(row),
         label: row.label,
         ownerId: row.ownerId,
-        requestedAt: row._creationTime,
+        requestedAt: row.openedAt,
         hasPhotos: Boolean(card?.frontImageId || card?.backImageId),
+        ...(row.state === "open" && row.resolution !== undefined ? { previousResolution: row.resolution } : {}),
       });
     }
     return out;
@@ -985,21 +1140,21 @@ export const queue = query({
  * One request in full, for the admin's review: what was asked, the private
  * card or set it made (photos included), and, for a card request, the NB
  * cards in that set already carrying that number (likely a parallel or a
- * misread: a match to confirm, never one to take on its own).
+ * misread: a match to confirm, never one to take on its own). The
+ * collector's note and the decision note are messages on the thread
+ * (`requests.crewThread`).
  */
 export const review = query({
   args: { requestId: v.string() },
   returns: v.union(
     v.object({
-      _id: v.id("cardRequests"),
+      _id: v.id("requests"),
       kind: cardRequestKindValidator,
-      status: cardRequestStatusValidator,
+      status: requestStatusValidator,
       label: v.string(),
       ownerId: v.string(),
       requestedAt: v.number(),
       searched: v.optional(v.string()),
-      notes: v.optional(v.string()),
-      decisionNote: v.optional(v.string()),
       decidedAt: v.optional(v.number()),
       addedCardId: v.optional(v.id("cardChecklist")),
       addedSetId: v.optional(v.id("selectorOptions")),
@@ -1014,12 +1169,15 @@ export const review = query({
   ),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const id = ctx.db.normalizeId("cardRequests", args.requestId);
-    const row = id ? await ctx.db.get(id) : null;
-    if (!row) return null;
+    const id = ctx.db.normalizeId("requests", args.requestId);
+    const found = id ? await ctx.db.get(id) : null;
+    if (!found || found.kind === "sync") return null;
+    const row: RequestRow = found;
     const reader = new CatalogReader(ctx);
-    const card = row.privateCardId ? await ctx.db.get(row.privateCardId) : null;
-    const set = row.privateSetId ? await ctx.db.get(row.privateSetId) : null;
+    const privateCardId = privateCardIdOf(row);
+    const privateSetId = privateSetIdOf(row);
+    const card = privateCardId ? await ctx.db.get(privateCardId) : null;
+    const set = privateSetId ? await ctx.db.get(privateSetId) : null;
     const setCards = set
       ? await ctx.db
           .query("privateCards")
@@ -1032,19 +1190,20 @@ export const review = query({
     const held = await copiesOfCards(ctx, card ? [card] : setCards);
     const privateSetCards = [];
     for (const c of setCards) privateSetCards.push(await privateCardOut(ctx, reader, c));
+    const status = statusOf(row);
+    const addedCardId = row.kind === "card" ? row.detail.addedCardId : undefined;
+    const addedSetId = addedSetIdOf(row);
     return {
       _id: row._id,
       kind: row.kind,
-      status: row.status,
+      status,
       label: row.label,
       ownerId: row.ownerId,
-      requestedAt: row._creationTime,
-      ...(row.searched ? { searched: row.searched } : {}),
-      ...(row.notes ? { notes: row.notes } : {}),
-      ...(row.decisionNote ? { decisionNote: row.decisionNote } : {}),
-      ...(row.decidedAt !== undefined ? { decidedAt: row.decidedAt } : {}),
-      ...(row.addedCardId ? { addedCardId: row.addedCardId } : {}),
-      ...(row.addedSetId ? { addedSetId: row.addedSetId } : {}),
+      requestedAt: row.openedAt,
+      ...(row.detail.searched ? { searched: row.detail.searched } : {}),
+      ...(status !== "waiting" && row.closedAt !== undefined ? { decidedAt: row.closedAt } : {}),
+      ...(addedCardId ? { addedCardId } : {}),
+      ...(addedSetId ? { addedSetId } : {}),
       privateCard: card ? await privateCardOut(ctx, reader, card) : null,
       privateSet: set ? await privateSetOut(ctx, reader, set) : null,
       privateSetCards,
@@ -1062,7 +1221,7 @@ export const review = query({
  */
 export const approveCard = mutation({
   args: {
-    requestId: v.id("cardRequests"),
+    requestId: requestRefValidator,
     cardId: v.id("cardChecklist"),
     note: v.optional(v.string()),
   },
@@ -1071,26 +1230,23 @@ export const approveCard = mutation({
     const adminId = await requireAdmin(ctx);
     const request = await anyRequest(ctx, args.requestId);
     if (request.kind !== "card") refuse(COLLECTION_ERRORS.invalid, "That's a set request. Approve it as a set.");
-    if (request.status === "added") refuse(COLLECTION_ERRORS.invalid, "That request is already added.");
+    if (statusOf(request) === "added") refuse(COLLECTION_ERRORS.invalid, "That request is already added.");
     const note = cleanText(args.note, MAX_DECISION_NOTE, "note");
     let moved = 0;
-    const card = request.privateCardId ? await ctx.db.get(request.privateCardId) : null;
+    const privateCardId = privateCardIdOf(request);
+    const card = privateCardId ? await ctx.db.get(privateCardId) : null;
     if (card) {
       moved = await moveOntoCatalogCard(ctx, request.ownerId, card._id, args.cardId);
       await discardPrivateCard(ctx, card);
     } else if (!(await ctx.db.get(args.cardId))) {
       refuse(COLLECTION_ERRORS.notFound, "That card isn't in the catalog anymore.");
     }
-    const now = Date.now();
     await ctx.db.patch(request._id, {
-      status: "added",
-      addedCardId: args.cardId,
-      privateCardId: undefined,
-      decisionNote: note,
-      decidedBy: adminId,
-      decidedAt: now,
-      lastUpdated: now,
+      subject: {},
+      detail: { ...request.detail, addedCardId: args.cardId },
+      lastUpdated: Date.now(),
     });
+    await decide(ctx, request, adminId, "added", note);
     return { moved };
   },
 });
@@ -1104,7 +1260,7 @@ export const approveCard = mutation({
  */
 export const approveSet = mutation({
   args: {
-    requestId: v.id("cardRequests"),
+    requestId: requestRefValidator,
     setId: v.id("selectorOptions"),
     note: v.optional(v.string()),
   },
@@ -1113,7 +1269,7 @@ export const approveSet = mutation({
     const adminId = await requireAdmin(ctx);
     const request = await anyRequest(ctx, args.requestId);
     if (request.kind !== "set") refuse(COLLECTION_ERRORS.invalid, "That's a card request. Approve it as a card.");
-    if (request.status === "added") refuse(COLLECTION_ERRORS.invalid, "That request is already added.");
+    if (statusOf(request) === "added") refuse(COLLECTION_ERRORS.invalid, "That request is already added.");
     const set = await ctx.db.get(args.setId);
     if (!set || set.level !== "setName") refuse(COLLECTION_ERRORS.notFound, "Pick a set from the catalog.");
     const note = cleanText(args.note, MAX_DECISION_NOTE, "note");
@@ -1155,40 +1311,30 @@ export const approveSet = mutation({
       matched += 1;
     }
     const left = cards.length - matched;
-    if (left === 0 && request.privateSetId && (await ctx.db.get(request.privateSetId))) {
-      await ctx.db.delete(request.privateSetId);
+    const privateSetId = privateSetIdOf(request);
+    if (left === 0 && privateSetId && (await ctx.db.get(privateSetId))) {
+      await ctx.db.delete(privateSetId);
     }
-    const now = Date.now();
     await ctx.db.patch(request._id, {
-      status: "added",
-      addedSetId: args.setId,
-      ...(left === 0 ? { privateSetId: undefined } : {}),
-      decisionNote: note,
-      decidedBy: adminId,
-      decidedAt: now,
-      lastUpdated: now,
+      ...(left === 0 ? { subject: {} } : {}),
+      detail: { ...request.detail, addedSetId: args.setId },
+      lastUpdated: Date.now(),
     });
+    await decide(ctx, request, adminId, "added", note);
     return { matched, left };
   },
 });
 
 /** Decline a waiting request, with an optional note the collector sees. Their private card or set stays theirs. */
 export const decline = mutation({
-  args: { requestId: v.id("cardRequests"), note: v.optional(v.string()) },
+  args: { requestId: requestRefValidator, note: v.optional(v.string()) },
   returns: v.null(),
   handler: async (ctx, args) => {
     const adminId = await requireAdmin(ctx);
     const request = await anyRequest(ctx, args.requestId);
-    if (request.status !== "waiting") refuse(COLLECTION_ERRORS.invalid, "That request isn't waiting anymore.");
+    if (statusOf(request) !== "waiting") refuse(COLLECTION_ERRORS.invalid, "That request isn't waiting anymore.");
     const note = cleanText(args.note, MAX_DECISION_NOTE, "note");
-    const now = Date.now();
-    await ctx.db.patch(request._id, {
-      status: "declined",
-      decisionNote: note,
-      decidedBy: adminId,
-      decidedAt: now,
-      lastUpdated: now,
-    });
+    await decide(ctx, request, adminId, "declined", note);
     return null;
   },
 });

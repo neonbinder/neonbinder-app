@@ -103,6 +103,10 @@ export const SELECTOR_DEPENDANT_TABLES = [
   "privateCards",
   "privateSets",
   "cardRequests",
+  // NEO-720 — the unified requests (subject.variantId, detail.addedSetId, and
+  // detail.cards[].cardId inside the sync member). Drained by the same reset
+  // batch, with their threads (`requestMessages`, which hold no selector id).
+  "requests",
   // NEO-378 — a collector's common price per variant (variantId). Drained by
   // the reset (`resetVariantCommonPricesBatch`), before the selector rows.
   "variantCommonPrices",

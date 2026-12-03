@@ -1,11 +1,12 @@
 import { useMutation } from "convex/react";
 import { useId, useRef, useState, type FormEvent } from "react";
+import { Link } from "react-router";
 import NeonButton from "@/components/modules/NeonButton";
 import { Input } from "@/components/primitives/Input";
 import { Textarea } from "@/components/primitives/Textarea";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { LABEL, SELECT_PANEL } from "../../prototypes/p1/ui";
+import { FOCUS, LABEL, SELECT_PANEL } from "../../prototypes/p1/ui";
 import { useDrill, writeErrorMessage } from "../data/store";
 
 /**
@@ -34,7 +35,7 @@ export default function RequestSetForm({
   const [notes, setNotes] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState<{ id: string; label: string } | null>(null);
+  const [sent, setSent] = useState<{ id: string; label: string; requestId: string } | null>(null);
   const [invalid, setInvalid] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const alertId = useId();
@@ -70,7 +71,7 @@ export default function RequestSetForm({
         ...(notes.trim() ? { notes: notes.trim() } : {}),
         ...(searched.trim() ? { searched: searched.trim() } : {}),
       });
-      setSent({ id: r.privateSetId, label: [year.trim(), brand.trim(), name.trim()].join(" ") });
+      setSent({ id: r.privateSetId, requestId: r.requestId, label: [year.trim(), brand.trim(), name.trim()].join(" ") });
       setYear("");
       setBrand("");
       setName("");
@@ -124,6 +125,12 @@ export default function RequestSetForm({
       {sent && (
         <div className="flex flex-wrap items-center gap-3 rounded-md border border-neon-green/50 p-3 text-sm">
           <p className="min-w-0 flex-1 text-ink">Sent {sent.label}. File your cards from it while our crew builds it.</p>
+          <Link
+            to={`/requests?request=${sent.requestId}`}
+            className={`rounded-sm text-sm font-medium text-neon-blue-text underline underline-offset-2 hover:text-ink ${FOCUS}`}
+          >
+            Open request
+          </Link>
           <NeonButton type="button" variant="secondary" outline onClick={() => onAddCard(sent.id)}>
             Add a card from it
           </NeonButton>

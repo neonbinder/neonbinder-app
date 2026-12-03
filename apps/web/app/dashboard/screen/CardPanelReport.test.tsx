@@ -19,13 +19,14 @@ vi.mock("convex/react", () => ({}));
 
 afterEach(cleanup);
 
-const EMPTY_DESK: CrewDeskData = { mine: [], mineMore: 0, waiting: null, waitingMore: false };
+const EMPTY_DESK: CrewDeskData = { mine: [], mineOpen: 0, mineMore: 0, waiting: null, waitingMore: false };
 
 function crewOf(over: Partial<Crew> = {}): Crew {
   return {
     desk: EMPTY_DESK,
-    isReported: () => false,
-    report: vi.fn(async () => null),
+    openReportOf: () => null,
+    awaitingOf: () => null,
+    report: vi.fn(async () => ({ requestId: "req-1", noteAdded: true })),
     withdraw: vi.fn(async () => null),
     ...over,
   };
@@ -86,9 +87,9 @@ describe("Report in the card panel (NEO-569)", () => {
   });
 
   it("once reported, the panel says so instead", async () => {
-    open("ebay.noLeague", crewOf({ isReported: () => true }));
+    open("ebay.noLeague", crewOf({ openReportOf: () => "req-1" }));
     const panel = await screen.findByRole("dialog");
-    expect(within(panel).getByText(/Reported\. Our crew.s on it\./)).toBeTruthy();
+    expect(within(panel).getByRole("link", { name: /^Reported, see thread/ }).getAttribute("href")).toBe("/requests?request=req-1&show=open");
     expect(within(panel).queryByRole("button", { name: /^Report to our crew/ })).toBeNull();
   });
 

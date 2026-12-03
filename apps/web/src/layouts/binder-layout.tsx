@@ -1,10 +1,31 @@
-import { useState, useCallback, type ReactNode } from "react";
+import { useState, useCallback, useMemo, type ReactNode } from "react";
+import { useConvexAuth, useQuery } from "convex/react";
 import { Outlet, useLocation } from "react-router";
+import { api } from "@/convex/_generated/api";
+import { useIsAdmin } from "@/src/hooks/useIsAdmin";
 import BinderHeader from "@/components/modules/binder-header";
-import BinderTabs, { type NavItem } from "@/components/modules/binder-tabs";
+import BinderTabs, { type NavCounts, type NavItem } from "@/components/modules/binder-tabs";
 import MobileNav from "@/components/modules/mobile-nav";
 import { isPickListPage } from "@/src/hooks/usePickDensity";
 import { isSetUpPage } from "@/components/SetUp/steps";
+
+/**
+ * NEO-720 — the unread counts the tabs, the menu rows and the toggle's dot
+ * show: the collector's own (Requests) and, for an admin, the crew's (Admin).
+ * Subscribed for a signed-in shell only: the dashboard demo passes its own tabs
+ * and has no one to count for, so it reads nothing.
+ */
+function useNavCounts(enabled: boolean): NavCounts {
+  const { isAuthenticated } = useConvexAuth();
+  const { isAdmin, isLoaded } = useIsAdmin();
+  const live = enabled && isAuthenticated;
+  const requests = useQuery(api.requests.counts, live ? {} : "skip");
+  const crew = useQuery(api.requests.crewCounts, live && isLoaded && isAdmin ? {} : "skip");
+  return useMemo(
+    () => ({ ...(requests ? { requests } : {}), ...(crew ? { crew } : {}) }),
+    [requests, crew],
+  );
+}
 
 /**
  * SCROLL HEADROOM — 208px of empty, non-interactive space below every page in
@@ -56,6 +77,7 @@ export default function BinderLayout({
   headerActions?: ReactNode;
 } = {}) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const counts = useNavCounts(navItems === undefined);
 
   const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
   // The Pick List's table takes the wide page whatever the row size, signed in and
@@ -71,6 +93,7 @@ export default function BinderLayout({
         isMobileMenuOpen={mobileMenuOpen}
         onMobileMenuToggle={() => setMobileMenuOpen((prev) => !prev)}
         actions={headerActions}
+        counts={counts}
       />
       <div className="flex flex-1 relative">
         {/* min-w-0 lets this flex item shrink below its content's min-content
@@ -87,8 +110,8 @@ export default function BinderLayout({
               before changing or deleting this. */}
           <div aria-hidden="true" className="h-[208px]" />
         </main>
-        <BinderTabs items={navItems} />
-        {mobileMenuOpen && <MobileNav items={navItems} onClose={closeMobileMenu} />}
+        <BinderTabs items={navItems} counts={counts} />
+        {mobileMenuOpen && <MobileNav items={navItems} counts={counts} onClose={closeMobileMenu} />}
       </div>
     </div>
   );

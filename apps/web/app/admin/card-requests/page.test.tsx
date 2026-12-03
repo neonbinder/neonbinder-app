@@ -4,7 +4,8 @@
  * an entry, opening one item (`?open=<id>`) pushes one, Back steps back one
  * view at a time, a pasted link reopens the same item, and whenever an item
  * closes the keyboard lands on the list. The Sync reports list draws
- * `syncReports.queue`.
+ * `requests.queue` (one row per collector's request), with a "New message"
+ * tag on a row whose collector wrote last.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Route, Routes, useLocation, useNavigate } from "react-router";
@@ -20,7 +21,8 @@ vi.mock("convex/react", async () => {
       const name = getFunctionName(ref);
       if (args === "skip") return undefined;
       queries.push({ name, args });
-      return answers.get(name);
+      const answer = answers.get(name);
+      return typeof answer === "function" ? (answer as (a: unknown) => unknown)(args) : answer;
     },
     useMutation: (ref: never) => async () => answers.get(getFunctionName(ref)),
   };
@@ -74,17 +76,26 @@ const reports = () => screen.getByRole("region", { name: "Reports" });
 const REQUEST = { _id: "cr1", kind: "card", label: "1996 Contenders #41 Reggie White", requestedAt: 1, hasPhotos: false };
 const REPORT = {
   _id: "sr1",
+  kind: "sync",
+  state: "open",
   label: "2024 Topps Chrome Base",
-  platform: "bsc",
-  variantId: "v1",
+  subject: { variantId: "v1", platform: "bsc" },
   heldBack: 3,
-  note: "Ohtani never lists",
-  reportedAt: Date.now() - 3 * 24 * 60 * 60 * 1000,
+  openedAt: Date.now() - 3 * 24 * 60 * 60 * 1000,
+  activityAt: 1,
+  messageCount: 1,
+  crewUnread: false,
   alsoReportedBy: 2,
+};
+const THREAD = {
+  request: { _id: "sr1", kind: "sync", state: "open", label: "2024 Topps Chrome Base", subject: { variantId: "v1", platform: "bsc" } },
+  messages: [],
+  truncated: false,
+  alsoReportedBy: 0,
 };
 const REVIEW = {
   _id: "sr1",
-  status: "open",
+  state: "open",
   label: "2024 Topps Chrome Base",
   platform: "bsc",
   variantId: "v1",
@@ -101,7 +112,8 @@ beforeEach(() => {
   queries.length = 0;
   answers.clear();
   answers.set("collectionRequests:queue", [REQUEST]);
-  answers.set("syncReports:queue", { reports: [REPORT], more: false });
+  answers.set("requests:queue", { rows: [REPORT], more: false });
+  answers.set("requests:crewThread", THREAD);
   answers.set("syncReports:review", REVIEW);
   answers.set("selectorOptions:getAncestorChain", []);
   answers.set("collectionRequests:review", null);
@@ -152,8 +164,8 @@ describe("Card Requests in the URL", () => {
     show(["/admin/card-requests?kind=sync"]);
     fireEvent.click(within(reports()).getByRole("button", { name: /^BuySportsCards: 2024 Topps Chrome Base/ }));
     expect(url()).toBe("/admin/card-requests?kind=sync&open=sr1");
-    expect(within(screen.getByRole("region", { name: "Review" })).getByRole("heading", { level: 3 }).textContent).toBe(
-      "Sync report: 2024 Topps Chrome Base",
+    expect(within(screen.getByRole("region", { name: "Review" })).getByRole("heading", { level: 2 }).textContent).toBe(
+      "2024 Topps Chrome Base",
     );
     back();
     expect(url()).toBe("/admin/card-requests?kind=sync");
@@ -192,11 +204,23 @@ describe("Card Requests in the URL", () => {
     expect(url()).toBe("/admin/card-requests?status=declined");
   });
 
+  it("a card or set request whose collector wrote last says \"New message\" on the Waiting list", () => {
+    answers.set("requests:queue", (args: unknown) =>
+      (args as { kind?: string }).kind === "catalog"
+        ? { rows: [{ ...REPORT, _id: "cr1", kind: "card", crewUnread: true }], more: false }
+        : { rows: [], more: false },
+    );
+    show(["/admin/card-requests"]);
+    expect(queries).toContainEqual({ name: "requests:queue", args: { view: "open", kind: "catalog" } });
+    const item = within(screen.getByRole("region", { name: "Requests" })).getByRole("button", { name: /^Card: 1996 Contenders/ });
+    expect(within(item).getByText("New message")).toBeTruthy();
+  });
+
   it("a pasted link reopens the same report", () => {
     show(["/admin/card-requests?kind=sync&open=sr1"]);
     expect(within(chips()).getByRole("radio", { name: "Sync reports", checked: true })).toBeTruthy();
     expect(queries).toContainEqual({ name: "syncReports:review", args: { id: "sr1" } });
-    expect(screen.getByRole("heading", { level: 3, name: "Sync report: 2024 Topps Chrome Base" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "2024 Topps Chrome Base" })).toBeTruthy();
   });
 
   it("an unknown status reads as Waiting", () => {
@@ -206,7 +230,7 @@ describe("Card Requests in the URL", () => {
   });
 
   it("Back to the list after a close steps back to the list it was opened from, and the keyboard lands there", async () => {
-    answers.set("syncReports:close", { closed: 1 });
+    answers.set("requests:crewClose", { closed: 1 });
     show(["/before", "/admin/card-requests?kind=sync"]);
     fireEvent.click(within(reports()).getByRole("button", { name: /^BuySportsCards:/ }));
     expect(url()).toBe("/admin/card-requests?kind=sync&open=sr1");
@@ -220,7 +244,7 @@ describe("Card Requests in the URL", () => {
   });
 
   it("Back to the list after switching chips first still steps back just once, to the chip's list", async () => {
-    answers.set("syncReports:close", { closed: 1 });
+    answers.set("requests:crewClose", { closed: 1 });
     show(["/before", "/admin/card-requests"]);
     filter("Sync reports");
     fireEvent.click(within(reports()).getByRole("button", { name: /^BuySportsCards:/ }));
@@ -234,7 +258,7 @@ describe("Card Requests in the URL", () => {
   });
 
   it("Back to the list from a pasted link drops the item in place", async () => {
-    answers.set("syncReports:close", { closed: 1 });
+    answers.set("requests:crewClose", { closed: 1 });
     show(["/before", "/admin/card-requests?kind=sync&open=sr1"]);
     fireEvent.click(screen.getByRole("button", { name: "Mark fixed" }));
     fireEvent.click(await screen.findByRole("button", { name: "Back to the list" }));
@@ -244,15 +268,81 @@ describe("Card Requests in the URL", () => {
   });
 });
 
+describe("landing on the chip that holds the unread item", () => {
+  /** The unread read the bare page makes (no `kind`) answers with these rows; the chips' own reads stay as the fixtures. */
+  const unread = (rows: unknown[]) =>
+    answers.set("requests:queue", (args: unknown) =>
+      (args as { kind?: string }).kind === undefined ? { rows, more: false } : { rows: [], more: false },
+    );
+  const UNREAD_SYNC = { ...REPORT, crewUnread: true };
+  const UNREAD_CARD = { ...REPORT, _id: "cr1", kind: "card", crewUnread: true };
+
+  it("a bare URL replaces itself with Sync reports when only they hold an unread message", async () => {
+    unread([UNREAD_SYNC]);
+    show(["/before", "/admin/card-requests"]);
+    await waitFor(() => expect(url()).toBe("/admin/card-requests?kind=sync"));
+    expect(within(chips()).getByRole("radio", { name: "Sync reports", checked: true })).toBeTruthy();
+    // A replace: Back goes to where the admin came from, not to the bare page.
+    back();
+    expect(url()).toBe("/before");
+  });
+
+  it("stays on Waiting when a card or set request holds an unread message, or nothing does", () => {
+    unread([UNREAD_SYNC, UNREAD_CARD]);
+    show(["/admin/card-requests"]);
+    expect(url()).toBe("/admin/card-requests");
+    expect(within(chips()).getByRole("radio", { name: "Waiting", checked: true })).toBeTruthy();
+    cleanup();
+    unread([{ ...REPORT, crewUnread: false }]);
+    show(["/admin/card-requests"]);
+    expect(url()).toBe("/admin/card-requests");
+  });
+
+  it("a bare URL holds the list until the landing is decided, then shows the chip it landed on", () => {
+    // Nothing answers the unread read yet: no Waiting list to jump away from.
+    answers.set("requests:queue", (args: unknown) => ((args as { kind?: string }).kind === undefined ? undefined : { rows: [], more: false }));
+    show(["/admin/card-requests"]);
+    expect(within(screen.getByRole("region", { name: "Requests" })).getByText("Loading…")).toBeTruthy();
+    expect(screen.queryByText(REQUEST.label)).toBeNull();
+    expect(screen.queryByText("Nothing waiting. Nice.")).toBeNull();
+    cleanup();
+    unread([UNREAD_CARD]);
+    show(["/admin/card-requests"]);
+    expect(screen.getByText(REQUEST.label)).toBeTruthy();
+  });
+
+  it("a URL that names a view shows its list at once, before any unread read could answer", () => {
+    answers.set("requests:queue", (args: unknown) => ((args as { kind?: string }).kind === undefined ? undefined : { rows: [], more: false }));
+    show(["/admin/card-requests?status=added"]);
+    expect(screen.getByText(REQUEST.label)).toBeTruthy();
+  });
+
+  it("a URL that names a view or an item wins, and asks nothing about unread", () => {
+    unread([UNREAD_SYNC]);
+    show(["/admin/card-requests?status=added"]);
+    expect(url()).toBe("/admin/card-requests?status=added");
+    expect(queries).not.toContainEqual({ name: "requests:queue", args: { view: "open" } });
+  });
+
+  it("picking Waiting afterwards stays on Waiting", async () => {
+    unread([UNREAD_SYNC]);
+    show(["/admin/card-requests"]);
+    await waitFor(() => expect(url()).toBe("/admin/card-requests?kind=sync"));
+    filter("Waiting");
+    await waitFor(() => expect(url()).toBe("/admin/card-requests"));
+    expect(within(chips()).getByRole("radio", { name: "Waiting", checked: true })).toBeTruthy();
+  });
+});
+
 describe("the Sync reports list", () => {
-  it("shows the set, platform, held-back count, age, note and who else reported it", () => {
+  it("shows the set, platform, held-back count, age and who else reported it", () => {
     show(["/admin/card-requests?kind=sync"]);
     const item = within(reports()).getByRole("button", {
       name: /^BuySportsCards: 2024 Topps Chrome Base/,
     });
     expect(item.textContent).toContain("3 cards held back, waiting 3 days");
     expect(item.textContent).toContain("+2 reported");
-    expect(item.textContent).toContain("“Ohtani never lists”");
+    expect(within(item).queryByText("New message")).toBeNull();
     // The tag is seen; a reader hears who else reported it.
     expect(within(item).getByText("+2 reported").getAttribute("aria-hidden")).toBe("true");
     expect(item.textContent).toContain("also reported by 2 other collectors");
@@ -262,8 +352,30 @@ describe("the Sync reports list", () => {
     expect(tag.className).toContain("rounded-full");
   });
 
+  it("asks the engine's queue for the open listing reports, and a row whose collector wrote last says \"New message\"", () => {
+    answers.set("requests:queue", { rows: [{ ...REPORT, crewUnread: true }], more: false });
+    show(["/admin/card-requests?kind=sync"]);
+    expect(queries).toContainEqual({ name: "requests:queue", args: { view: "open", kind: "listings" } });
+    const item = within(reports()).getByRole("button", { name: /^BuySportsCards: 2024 Topps Chrome Base/ });
+    expect(within(item).getByText("New message")).toBeTruthy();
+  });
+
+  it("a failed sync reads \"sync failed\" on its row, with or without held cards", () => {
+    answers.set("requests:queue", {
+      rows: [
+        { ...REPORT, heldBack: 0, failed: true },
+        { ...REPORT, _id: "sr2", heldBack: 2, failed: true },
+      ],
+      more: false,
+    });
+    show(["/admin/card-requests?kind=sync"]);
+    const items = within(reports()).getAllByRole("button");
+    expect(items[0].textContent).toContain("Sync failed, waiting 3 days");
+    expect(items[1].textContent).toContain("2 cards held back, sync failed, waiting 3 days");
+  });
+
   it("says 20+ at the server's count cap, and that more are waiting past the list", () => {
-    answers.set("syncReports:queue", { reports: [{ ...REPORT, alsoReportedBy: 20 }], more: true });
+    answers.set("requests:queue", { rows: [{ ...REPORT, alsoReportedBy: 20 }], more: true });
     show(["/admin/card-requests?kind=sync"]);
     expect(screen.getByText("20+ reported")).toBeTruthy();
     expect(screen.getByText(/also reported by 20 or more other collectors/)).toBeTruthy();
@@ -271,7 +383,7 @@ describe("the Sync reports list", () => {
   });
 
   it("says so when none are open", () => {
-    answers.set("syncReports:queue", { reports: [], more: false });
+    answers.set("requests:queue", { rows: [], more: false });
     show(["/admin/card-requests?kind=sync"]);
     expect(screen.getByText("No sync reports open. Smooth sailing.")).toBeTruthy();
   });

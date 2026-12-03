@@ -2,24 +2,31 @@
  * NEO-536 — "Tell the crew": a collector reports one held-back set (one
  * variant on one listing platform) to the admin team.
  *
+ * NEO-720: a report is a `requests` row of kind `sync` (the request engine,
+ * `convex/requests.ts`), with its thread in `requestMessages`. This module is
+ * the kind's own part: what a report copies, the guards, the collector's
+ * Sync status of it, and the admin's review data.
+ *
  * The dashboard's Sync status panel (`dashboard.syncAlerts`) lists the sets
- * whose last sync held cards back. Some reasons the collector fixes
+ * whose last sync held cards back or failed. Some reasons the collector fixes
  * themselves; the rest only the admin team can fix
  * (`lib/collection/sync-report.REPORTABLE_SYNC_REASONS`). For a set holding
- * any of those, the collector can send a report:
+ * any of those, or whose last sync failed, the collector can send a report:
  *   - `report` copies the reportable cards from the caller's OWN sync record
- *     (`marketplaceListingSyncs`); the client sends no card ids. A second
- *     report of the same set while one is open refreshes it.
- *   - `withdraw` deletes one of the caller's open reports.
- *   - `mine` is the caller's reports of every status, for My requests: a
- *     closed one carries the admin's note.
+ *     (`marketplaceListingSyncs`); the client sends no card ids. A failed sync
+ *     is reportable too: the report carries NB's own failure sentence and may
+ *     name no card. A second report of the same set while one is open
+ *     refreshes it; one on a closed thread refreshes it and reopens it.
+ *   - `withdraw` deletes one of the caller's reports and its messages, until
+ *     the crew has posted on it.
+ *   - `myStatus` is where each reported card stands now, live.
  *
  * An admin (`requireAdmin`) reads the open ones (`queue`, oldest first, one
- * row per set and platform), one in full (`review`), and closes them
- * (`close`): as Fixed, or as Not a bug with a note the collector reads. A
- * close settles every open report on that set and platform, whoever sent it,
- * because the fix is to NB's shared catalog. Nothing closes a report on its
- * own; `review` only says when the reporter's set last listed cleanly.
+ * row per set and platform) and one in full (`review`). Closing (Mark fixed,
+ * Not a bug), replying and reading the thread are the engine's
+ * (`requests.crewClose`, `crewReply`, `crewThread`): a close settles every
+ * open report on that set and platform, whoever sent it, because the fix is
+ * to NB's shared catalog.
  *
  * Every collector read and write is owner-scoped: another collector's report
  * reads exactly like one that does not exist. NB data only: a report keeps
@@ -27,25 +34,39 @@
  * the detail NB's sync recorded, display-only for the admin, never NB data.
  */
 
-import { ConvexError, v } from "convex/values";
+import { ConvexError, v, type Infer } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { QueryCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
 import { requireAdmin, requireSignedIn } from "./auth";
 import { syncOutcome } from "./dashboard";
+import { CatalogReader } from "./lib/catalogView";
 import { ListingLabels } from "./lib/listingLabels";
-import { listingPlatformValidator, listingProblemReasonValidator, syncReportStatusValidator } from "./schema";
+import { requestStateValidator, listingPlatformValidator, listingProblemReasonValidator, syncResolutionValidator } from "./schema";
+import {
+  awaitingOf,
+  collectorHourlyCapReached,
+  createRequest,
+  newestSyncRequestOf,
+  openSyncGroup,
+  postMessage,
+  reopen,
+  threadIsFull,
+  type SyncDetail,
+} from "./requests";
+import { MAX_THREAD_READ } from "../lib/requests/limits";
+import { REQUEST_COPY, REQUEST_ERRORS } from "../lib/requests/copy";
 import {
   MAX_OPEN_SYNC_REPORTS,
-  MAX_SYNC_REPORT_GROUP,
   MAX_SYNC_REPORT_NOTE,
   SYNC_REPORT_GROUP_COUNT_CAP,
+  heldBackSentence,
   reportableProblems,
 } from "../lib/collection/sync-report";
 
 type Ctx = Pick<QueryCtx, "db">;
-type ReportRow = Doc<"syncReports">;
-type Platform = Doc<"syncReports">["platform"];
+type SyncRequest = Extract<Doc<"requests">, { kind: "sync" }>;
+type Platform = Doc<"marketplaceListingSyncs">["platform"];
 
 /** Sets the admin queue lists, oldest first. */
 export const SYNC_REPORT_QUEUE = 50;
@@ -54,8 +75,12 @@ export const SYNC_REPORT_QUEUE = 50;
  * its rows and their counts both come from these, with no read per set.
  */
 export const SYNC_REPORT_QUEUE_SCAN = 200;
-/** The caller's reports `mine` returns, newest first. */
-export const MY_SYNC_REPORTS = 50;
+/** NB's failure sentence a report keeps (the sync record's `lastError`, cut). */
+const MAX_FAILURE = 300;
+/** Request messages one withdraw deletes with the request; a longer thread refuses the withdraw. */
+const MAX_WITHDRAW_MESSAGES = 1000;
+/** Messages one page of a withdraw reads and deletes. */
+const WITHDRAW_PAGE = 250;
 
 export const SYNC_REPORT_ERRORS = {
   notFound: "SYNC_REPORT_NOT_FOUND",
@@ -82,53 +107,56 @@ function cleanNote(raw: string | undefined): string | undefined {
 // Validators
 // ───────────────────────────────────────────────────────────────────────────
 
-const reportCardValidator = v.object({
-  cardId: v.id("cardChecklist"),
-  reason: listingProblemReasonValidator,
-  detail: v.optional(v.string()),
-});
-
-/** One of the caller's reports, as My requests lists it. Never `closedBy`. */
-export const mySyncReportValidator = v.object({
-  _id: v.id("syncReports"),
-  status: syncReportStatusValidator,
-  label: v.string(),
-  platform: listingPlatformValidator,
-  variantId: v.id("selectorOptions"),
-  heldBack: v.number(),
-  note: v.optional(v.string()),
-  reportedAt: v.number(),
-  closedAt: v.optional(v.number()),
-  /** The admin's note to the collector on a close (always there for `notABug`). */
-  closeNote: v.optional(v.string()),
-});
-
 /** One set in the admin queue: the oldest open report on it stands for the rest. */
 export const syncReportQueueItemValidator = v.object({
-  _id: v.id("syncReports"),
+  _id: v.id("requests"),
   label: v.string(),
   platform: listingPlatformValidator,
   variantId: v.id("selectorOptions"),
   heldBack: v.number(),
-  note: v.optional(v.string()),
+  /** The report names a failed sync (the sentence is on the review). */
+  failed: v.optional(v.boolean()),
   reportedAt: v.number(),
   /** Other collectors with this set open too, counted to `SYNC_REPORT_GROUP_COUNT_CAP` (equal reads "20+"). */
   alsoReportedBy: v.number(),
 });
 
+/**
+ * NEO-720 — where one reported set stands now, for the collector's request
+ * thread and Sync status: each reported card live ("listed" once the last
+ * sync no longer holds it back), when the set last synced cleanly, and, when
+ * the last run failed, NB's own sentence for it. Never another collector's.
+ */
+export const syncStatusViewValidator = v.object({
+  variantId: v.id("selectorOptions"),
+  platform: listingPlatformValidator,
+  label: v.string(),
+  cards: v.array(
+    v.object({
+      /** The NB card's id, as a stable key. */
+      key: v.string(),
+      number: v.optional(v.string()),
+      player: v.optional(v.string()),
+      /** The parallel or insert the card is in (absent for a base card). */
+      variation: v.optional(v.string()),
+      /** The held-back reason, as a sentence. */
+      reason: v.string(),
+      state: v.union(v.literal("listed"), v.literal("held")),
+    }),
+  ),
+  /** The last sync of this set that finished cleanly. */
+  lastFinishedAt: v.optional(v.number()),
+  lastRunFailed: v.boolean(),
+  /** NB's failure sentence, when the last run failed. */
+  failure: v.optional(v.string()),
+  /** Mark fixed and not landed yet: wait for a sync ("syncToSee") or it was still held ("stillHeld"). */
+  awaiting: v.optional(v.union(v.literal("syncToSee"), v.literal("stillHeld"))),
+});
+export type SyncStatusView = Infer<typeof syncStatusViewValidator>;
+
 // ───────────────────────────────────────────────────────────────────────────
 // Shared reads
 // ───────────────────────────────────────────────────────────────────────────
-
-/** The open reports on one set and platform, at most `cap`. */
-async function openInGroup(ctx: Ctx, variantId: Id<"selectorOptions">, platform: Platform, cap: number): Promise<ReportRow[]> {
-  return await ctx.db
-    .query("syncReports")
-    .withIndex("by_variant_platform_status_owner", (q) =>
-      q.eq("variantId", variantId).eq("platform", platform).eq("status", "open"),
-    )
-    .take(cap);
-}
 
 /**
  * Other open reports on the report's set and platform, counted to
@@ -136,13 +164,13 @@ async function openInGroup(ctx: Ctx, variantId: Id<"selectorOptions">, platform:
  * The review and the dashboard's admin list (`crewDesk.waiting`, a few rows)
  * count this way; the queue counts the reports it has already read.
  */
-export async function alsoReportedBy(ctx: Ctx, row: ReportRow): Promise<number> {
-  const group = await openInGroup(ctx, row.variantId, row.platform, SYNC_REPORT_GROUP_COUNT_CAP + 1);
+export async function alsoReportedBy(ctx: Ctx, row: SyncRequest): Promise<number> {
+  const group = await openSyncGroup(ctx, row.subject.variantId, row.subject.platform, SYNC_REPORT_GROUP_COUNT_CAP + 1);
   return Math.min(group.filter((r) => r._id !== row._id).length, SYNC_REPORT_GROUP_COUNT_CAP);
 }
 
 /** The same held-back cards, in the same order, with the same reasons and details (key order aside). */
-function sameCards(a: ReportRow["cards"], b: ReportRow["cards"]): boolean {
+function sameCards(a: SyncDetail["cards"], b: SyncDetail["cards"]): boolean {
   return a.length === b.length && a.every((c, i) => c.cardId === b[i].cardId && c.reason === b[i].reason && c.detail === b[i].detail);
 }
 
@@ -159,6 +187,63 @@ async function syncRecordOf(
       q.eq("ownerId", ownerId).eq("variantId", variantId).eq("platform", platform),
     )
     .unique();
+}
+
+/** The caller's own sync request by a client-sent id; null for a malformed, gone, foreign or other-kind one. */
+async function ownSyncRequest(ctx: Ctx, ownerId: string, raw: string): Promise<SyncRequest | null> {
+  const id = ctx.db.normalizeId("requests", raw);
+  const row = id ? await ctx.db.get(id) : null;
+  return row && row.kind === "sync" && row.ownerId === ownerId ? row : null;
+}
+
+/**
+ * The body of the newest message the collector wrote on a thread (an event
+ * with no body is not one), or undefined. Reads newest first and stops at the
+ * first hit, at most `MAX_THREAD_READ` messages deep.
+ */
+async function newestCollectorBody(ctx: Ctx, requestId: Id<"requests">): Promise<string | undefined> {
+  let read = 0;
+  for await (const m of ctx.db.query("requestMessages").withIndex("by_request_at", (q) => q.eq("requestId", requestId)).order("desc")) {
+    if (m.from === "collector" && m.body !== undefined) return m.body.trim();
+    read += 1;
+    if (read >= MAX_THREAD_READ) break;
+  }
+  return undefined;
+}
+
+/** Why a note on an existing thread would be refused (full thread, then the hourly cap), or undefined when it fits. */
+async function noteRefusal(
+  ctx: MutationCtx,
+  ownerId: string,
+  request: SyncRequest,
+): Promise<"full" | "slowDown" | undefined> {
+  if (threadIsFull(request)) return "full";
+  if (await collectorHourlyCapReached(ctx, ownerId)) return "slowDown";
+  return undefined;
+}
+
+/**
+ * Delete a request and every message on its thread (the one way a request
+ * leaves for good). Messages go in pages until none remain, then the request.
+ * A thread past `MAX_WITHDRAW_MESSAGES` is REFUSED rather than half-deleted
+ * (the throw rolls the mutation back whole): a collector's own posts are
+ * capped at 200, and only collector-closed re-reports add more, so a real
+ * thread is far under the bound, which keeps one mutation well inside
+ * Convex's write limits.
+ */
+export async function deleteRequestWithMessages(ctx: MutationCtx, id: Id<"requests">): Promise<void> {
+  let deleted = 0;
+  for (;;) {
+    const page = await ctx.db
+      .query("requestMessages")
+      .withIndex("by_request_at", (q) => q.eq("requestId", id))
+      .take(WITHDRAW_PAGE);
+    if (page.length === 0) break;
+    deleted += page.length;
+    if (deleted > MAX_WITHDRAW_MESSAGES) refuse(REQUEST_ERRORS.limit, REQUEST_COPY.withdrawTooLong);
+    for (const m of page) await ctx.db.delete(m._id);
+  }
+  await ctx.db.delete(id);
 }
 
 /**
@@ -183,14 +268,22 @@ export function listedCleanlySince(
 // ───────────────────────────────────────────────────────────────────────────
 
 /**
- * Report one held-back set to the admin team. Copies the reportable cards
- * from the caller's own sync record of that set and platform (at most
+ * Report one set to the admin team. Copies the reportable cards from the
+ * caller's own sync record of that set and platform (at most
  * `MAX_SYNC_REPORT_CARDS`; `heldBack` counts them all). Refuses with no
- * record, a failed last sync (NB tries again on its own), or nothing
- * reportable. An open report of the caller's on the same set and platform
- * is refreshed instead (`already: true`); a `note` left out keeps its note,
- * a blank one clears it. A refresh that changes nothing (same cards, count
- * and note) writes nothing, so its "refreshed" time stays put. At most
+ * record, or a set that neither failed its last sync nor holds a reportable
+ * card. A failed last sync reports with NB's failure sentence and may name no
+ * card (NEO-720). The caller's newest request on the same set and platform is
+ * refreshed instead: an open one in place (`already: true`; a refresh that
+ * changes nothing writes nothing), a closed one reopened with the new
+ * snapshot (`already: false`). A `note` is a message on the thread; the same
+ * note again (the newest collector message's, trimmed) on an open report adds
+ * none. A note never rolls a report back: a thread already full, or an owner
+ * past the hourly cap (`MAX_COLLECTOR_MESSAGES_PER_HOUR`), takes the new
+ * snapshot (and a closed thread reopens) with no note (`noteAdded: false`,
+ * `noteRefused` says why). A note on an existing thread is a reply, so the
+ * hourly cap applies to it; only the first note of a brand-new report is
+ * exempt (and it still counts toward the cap). At most
  * `MAX_OPEN_SYNC_REPORTS` open per collector.
  */
 export const report = mutation({
@@ -199,7 +292,14 @@ export const report = mutation({
     platform: listingPlatformValidator,
     note: v.optional(v.string()),
   },
-  returns: v.object({ id: v.id("syncReports"), already: v.boolean() }),
+  returns: v.object({
+    id: v.id("requests"),
+    already: v.boolean(),
+    /** Present, false, only when a note was sent and the thread did not take it. */
+    noteAdded: v.optional(v.literal(false)),
+    /** Why the note was not added: the thread is full, or the owner sent too many this hour. */
+    noteRefused: v.optional(v.union(v.literal("full"), v.literal("slowDown"))),
+  }),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
     const note = cleanNote(args.note);
@@ -207,44 +307,39 @@ export const report = mutation({
     if (!record) {
       refuse(SYNC_REPORT_ERRORS.notFound, "That set hasn't synced there yet, so there's nothing to report.");
     }
-    if (syncOutcome(record, Date.now()).failed) {
-      refuse(
-        SYNC_REPORT_ERRORS.invalid,
-        "That set's last sync didn't finish, and Neon Binder tries it again on its own. If cards are still held back after that, report it then.",
-      );
-    }
+    const failed = syncOutcome(record, Date.now()).failed;
     const { cards, heldBack } = reportableProblems(record.problems);
-    if (heldBack === 0) {
+    if (!failed && heldBack === 0) {
       refuse(
         SYNC_REPORT_ERRORS.invalid,
         "Nothing held back in that set needs the crew. Each card's reason says what to change.",
       );
     }
+    const failure = failed && record.lastError !== undefined ? record.lastError.slice(0, MAX_FAILURE) : undefined;
+    const detail: SyncDetail = { cards, heldBack, ...(failure !== undefined ? { failure } : {}) };
     const now = Date.now();
-    const open = await ctx.db
-      .query("syncReports")
-      .withIndex("by_variant_platform_status_owner", (q) =>
-        q.eq("variantId", args.variantId).eq("platform", args.platform).eq("status", "open").eq("ownerId", ownerId),
-      )
-      .first();
-    if (open) {
+    const newest = await newestSyncRequestOf(ctx, ownerId, args.variantId, args.platform);
+    if (newest && newest.state === "open") {
       // Sent again with nothing new: leave the row (and its "refreshed" time) alone.
-      const nextNote = args.note !== undefined ? note : open.note;
       const same =
-        heldBack === open.heldBack && nextNote === open.note && sameCards(cards, open.cards);
-      if (!same) {
-        await ctx.db.patch(open._id, {
-          cards,
-          heldBack,
-          ...(args.note !== undefined ? { note } : {}),
-          lastUpdated: now,
-        });
-      }
-      return { id: open._id, already: true };
+        heldBack === newest.detail.heldBack &&
+        failure === newest.detail.failure &&
+        sameCards(cards, newest.detail.cards);
+      if (!same) await ctx.db.patch(newest._id, { detail, activityAt: now, lastUpdated: now });
+      // The same note again is the note already there, not a new message.
+      // A full thread or the hourly cap refuses only the note: the snapshot above still refreshes.
+      const newNote = note !== undefined && note !== (await newestCollectorBody(ctx, newest._id));
+      const refused = newNote ? await noteRefusal(ctx, ownerId, newest) : undefined;
+      if (newNote && refused === undefined) await postMessage(ctx, { id: newest._id, by: { side: "collector" }, body: note });
+      return {
+        id: newest._id,
+        already: true,
+        ...(refused !== undefined ? { noteAdded: false as const, noteRefused: refused } : {}),
+      };
     }
     const mineOpen = await ctx.db
-      .query("syncReports")
-      .withIndex("by_owner_status_closed", (q) => q.eq("ownerId", ownerId).eq("status", "open"))
+      .query("requests")
+      .withIndex("by_owner_kind_state_activity", (q) => q.eq("ownerId", ownerId).eq("kind", "sync").eq("state", "open"))
       .take(MAX_OPEN_SYNC_REPORTS);
     if (mineOpen.length >= MAX_OPEN_SYNC_REPORTS) {
       refuse(
@@ -252,70 +347,108 @@ export const report = mutation({
         `You have ${MAX_OPEN_SYNC_REPORTS} reports open. Withdraw one, or wait for the crew to close some.`,
       );
     }
+    if (newest) {
+      // Closed: refresh its snapshot and reopen the same thread (a note reopens it by itself).
+      // A full thread or the hourly cap refuses only the note: the report still lands, reopened with no body.
+      await ctx.db.patch(newest._id, { detail, activityAt: now, lastUpdated: now });
+      const refused = note !== undefined ? await noteRefusal(ctx, ownerId, newest) : undefined;
+      if (note !== undefined && refused === undefined) {
+        await postMessage(ctx, { id: newest._id, by: { side: "collector" }, body: note });
+      } else {
+        await reopen(ctx, { id: newest._id, by: { side: "collector" } });
+      }
+      return {
+        id: newest._id,
+        already: false,
+        ...(refused !== undefined ? { noteAdded: false as const, noteRefused: refused } : {}),
+      };
+    }
     const label = await new ListingLabels(ctx, { brand: true }).setLabel(args.variantId);
-    const id = await ctx.db.insert("syncReports", {
+    const id = await createRequest(ctx, {
+      kind: "sync",
       ownerId,
-      platform: args.platform,
-      variantId: args.variantId,
       label,
-      cards,
-      heldBack,
+      subject: { variantId: args.variantId, platform: args.platform },
+      detail,
       ...(note !== undefined ? { note } : {}),
-      status: "open",
-      lastUpdated: now,
     });
     return { id, already: false };
   },
 });
 
-/** Withdraw one of the caller's open reports (deletes it). Anyone else's reads as not found. */
+/**
+ * Withdraw one of the caller's reports: deletes it and its messages. Anyone
+ * else's reads as not found. Refused once the crew has posted on it (a reply
+ * or a close): the thread is theirs to read too.
+ */
 export const withdraw = mutation({
-  args: { id: v.id("syncReports") },
+  args: { id: v.id("requests") },
   returns: v.null(),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
-    const row = await ctx.db.get(args.id);
-    if (!row || row.ownerId !== ownerId) refuse(SYNC_REPORT_ERRORS.notFound, "That report isn't one of yours.");
-    if (row.status !== "open") refuse(SYNC_REPORT_ERRORS.invalid, "The crew closed that report already.");
-    await ctx.db.delete(row._id);
+    const row = await ownSyncRequest(ctx, ownerId, args.id);
+    if (!row) refuse(SYNC_REPORT_ERRORS.notFound, "That report isn't one of yours.");
+    if (row.crewMessageAt !== undefined) {
+      refuse(SYNC_REPORT_ERRORS.invalid, "Our crew has answered that report, so it can't be withdrawn. Reply on its thread instead.");
+    }
+    await deleteRequestWithMessages(ctx, row._id);
     return null;
   },
 });
 
 /**
- * The caller's reports of every status, newest first (an open one by when it
- * was sent, a closed one by when it was closed), at most `MY_SYNC_REPORTS`.
- * A closed one carries the admin's note. Never who closed it.
+ * Where one of the caller's reports stands now: each reported card as listed
+ * or still held back (from the caller's own sync record), when the set last
+ * synced cleanly, whether the last run failed and NB's sentence for it, and
+ * where a Mark-fixed report waits. Null for a bad, gone, foreign or
+ * other-kind id. A card gone from NB is left out. Read live; nothing stored.
  */
-export const mine = query({
-  args: {},
-  returns: v.array(mySyncReportValidator),
-  handler: async (ctx) => {
+export const myStatus = query({
+  args: { id: v.string() },
+  returns: v.union(syncStatusViewValidator, v.null()),
+  handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
-    const rows: ReportRow[] = [];
-    for (const status of ["open", "fixed", "notABug"] as const) {
-      rows.push(
-        ...(await ctx.db
-          .query("syncReports")
-          .withIndex("by_owner_status_closed", (q) => q.eq("ownerId", ownerId).eq("status", status))
-          .order("desc")
-          .take(MY_SYNC_REPORTS)),
-      );
+    const request = await ownSyncRequest(ctx, ownerId, args.id);
+    if (!request) return null;
+    const { variantId, platform } = request.subject;
+    const record = await syncRecordOf(ctx, ownerId, variantId, platform);
+    const failed = record ? syncOutcome(record, Date.now()).failed : false;
+    const held = new Set<string>((record?.problems ?? []).flatMap((p) => (p.cardId === undefined ? [] : [p.cardId as string])));
+    // A held-back list cut at the writer's cap could hide a card: none of the cut ones reads "listed".
+    const cut = record !== null && (record.problemsTotal ?? record.problems.length) > record.problems.length;
+    const labels = new ListingLabels(ctx, { brand: true });
+    const reader = new CatalogReader(ctx);
+    const cards = [];
+    for (const c of request.detail.cards) {
+      const card = await labels.card(c.cardId);
+      if (!card) continue;
+      const variant = await reader.variantRef(card.variantId);
+      const variation =
+        !variant || (variant.level === "variantType" && variant.kind === "base")
+          ? undefined
+          : variant.level === "parallel" && variant.insert
+            ? `${variant.insert.name} ${variant.name}`
+            : variant.name;
+      cards.push({
+        key: c.cardId as string,
+        ...(card.cardNo ? { number: card.cardNo } : {}),
+        ...(card.cardLabel !== undefined ? { player: card.cardLabel } : {}),
+        ...(variation ? { variation } : {}),
+        reason: heldBackSentence({ reason: c.reason, ...(c.detail !== undefined ? { detail: c.detail } : {}) }, platform, "thread"),
+        state: record !== null && !cut && !held.has(c.cardId as string) ? ("listed" as const) : ("held" as const),
+      });
     }
-    const at = (r: ReportRow) => r.closedAt ?? r._creationTime;
-    rows.sort((a, b) => at(b) - at(a));
-    return rows.slice(0, MY_SYNC_REPORTS).map((r) => ({
-      _id: r._id,
-      status: r.status,
-      label: r.label,
-      platform: r.platform,
-      variantId: r.variantId,
-      heldBack: r.heldBack,
-      ...(r.note !== undefined ? { note: r.note } : {}),
-      reportedAt: r._creationTime,
-      ...(r.closedAt !== undefined ? { closedAt: r.closedAt } : {}),
-      ...(r.closeNote !== undefined ? { closeNote: r.closeNote } : {}),
-    }));
+    const awaiting = await awaitingOf(ctx, request);
+    return {
+      variantId,
+      platform,
+      label: request.label,
+      cards,
+      ...(record?.lastSuccessAt !== undefined ? { lastFinishedAt: record.lastSuccessAt } : {}),
+      lastRunFailed: failed,
+      ...(failed && record?.lastError !== undefined ? { failure: record.lastError.slice(0, MAX_FAILURE) } : {}),
+      ...(awaiting !== undefined ? { awaiting } : {}),
+    };
   },
 });
 
@@ -339,16 +472,18 @@ export const queue = query({
   returns: v.object({ reports: v.array(syncReportQueueItemValidator), more: v.boolean() }),
   handler: async (ctx) => {
     await requireAdmin(ctx);
-    const rows = await ctx.db
-      .query("syncReports")
-      .withIndex("by_status_closed", (q) => q.eq("status", "open"))
-      .take(SYNC_REPORT_QUEUE_SCAN + 1);
+    const rows = (
+      await ctx.db
+        .query("requests")
+        .withIndex("by_kind_state_opened", (q) => q.eq("kind", "sync").eq("state", "open"))
+        .take(SYNC_REPORT_QUEUE_SCAN + 1)
+    ).filter((r): r is SyncRequest => r.kind === "sync");
     const read = rows.slice(0, SYNC_REPORT_QUEUE_SCAN);
-    const groupOf = (row: ReportRow) => `${row.variantId}|${row.platform}`;
+    const groupOf = (row: SyncRequest) => `${row.subject.variantId}|${row.subject.platform}`;
     const inGroup = new Map<string, number>();
     for (const row of read) inGroup.set(groupOf(row), (inGroup.get(groupOf(row)) ?? 0) + 1);
     const seen = new Set<string>();
-    const firsts: ReportRow[] = [];
+    const firsts: SyncRequest[] = [];
     for (const row of read) {
       if (seen.has(groupOf(row))) continue;
       seen.add(groupOf(row));
@@ -357,11 +492,11 @@ export const queue = query({
     const reports = firsts.slice(0, SYNC_REPORT_QUEUE).map((row) => ({
       _id: row._id,
       label: row.label,
-      platform: row.platform,
-      variantId: row.variantId,
-      heldBack: row.heldBack,
-      ...(row.note !== undefined ? { note: row.note } : {}),
-      reportedAt: row._creationTime,
+      platform: row.subject.platform,
+      variantId: row.subject.variantId,
+      heldBack: row.detail.heldBack,
+      ...(row.detail.failure !== undefined ? { failed: true } : {}),
+      reportedAt: row.openedAt,
       alsoReportedBy: Math.min((inGroup.get(groupOf(row)) ?? 1) - 1, SYNC_REPORT_GROUP_COUNT_CAP),
     }));
     return { reports, more: rows.length > SYNC_REPORT_QUEUE_SCAN || firsts.length > SYNC_REPORT_QUEUE };
@@ -372,26 +507,28 @@ export const queue = query({
  * One report in full, for the admin's review: the held cards by NB number
  * and name (a card gone from NB is left out, `cardsGone` counts it), how many
  * other collectors have the set open too, the reporter's id (only to open
- * their sync status, `/admin/sync-status?owner=`), and when the reporter's
- * set last listed without holding a reported card back
- * (`listedCleanlySince`, computed now; nothing closes on it). Null for a bad
- * id or a gone report.
+ * their sync status, `/admin/sync-status?owner=`), NB's failure sentence when
+ * the report names a failed sync, and when the reporter's set last listed
+ * without holding a reported card back (`listedCleanlySince`, computed now;
+ * nothing closes on it). The thread (the note, the crew's messages) is read
+ * through `requests.crewThread`. Null for a bad id or a gone report.
  */
 export const review = query({
   args: { id: v.string() },
   returns: v.union(
     v.object({
-      _id: v.id("syncReports"),
-      status: syncReportStatusValidator,
+      _id: v.id("requests"),
+      state: requestStateValidator,
+      resolution: v.optional(syncResolutionValidator),
       label: v.string(),
       platform: listingPlatformValidator,
       variantId: v.id("selectorOptions"),
       heldBack: v.number(),
-      note: v.optional(v.string()),
+      /** NB's failure sentence, when the report names a failed sync (cards may then be empty). */
+      failure: v.optional(v.string()),
       reportedAt: v.number(),
       lastUpdated: v.number(),
       closedAt: v.optional(v.number()),
-      closeNote: v.optional(v.string()),
       ownerId: v.string(),
       cards: v.array(
         v.object({
@@ -411,13 +548,13 @@ export const review = query({
   ),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const id = ctx.db.normalizeId("syncReports", args.id);
+    const id = ctx.db.normalizeId("requests", args.id);
     const row = id ? await ctx.db.get(id) : null;
-    if (!row) return null;
+    if (!row || row.kind !== "sync") return null;
     const labels = new ListingLabels(ctx, { brand: true });
     const cards = [];
     let cardsGone = 0;
-    for (const c of row.cards) {
+    for (const c of row.detail.cards) {
       const card = await labels.card(c.cardId);
       if (!card) {
         cardsGone += 1;
@@ -431,68 +568,25 @@ export const review = query({
         ...(card.cardLabel !== undefined ? { cardLabel: card.cardLabel } : {}),
       });
     }
-    const record = await syncRecordOf(ctx, row.ownerId, row.variantId, row.platform);
-    const since = listedCleanlySince(record, row.cards);
+    const record = await syncRecordOf(ctx, row.ownerId, row.subject.variantId, row.subject.platform);
+    const since = listedCleanlySince(record, row.detail.cards);
     return {
       _id: row._id,
-      status: row.status,
+      state: row.state,
+      ...(row.resolution !== undefined ? { resolution: row.resolution } : {}),
       label: row.label,
-      platform: row.platform,
-      variantId: row.variantId,
-      heldBack: row.heldBack,
-      ...(row.note !== undefined ? { note: row.note } : {}),
-      reportedAt: row._creationTime,
+      platform: row.subject.platform,
+      variantId: row.subject.variantId,
+      heldBack: row.detail.heldBack,
+      ...(row.detail.failure !== undefined ? { failure: row.detail.failure } : {}),
+      reportedAt: row.openedAt,
       lastUpdated: row.lastUpdated,
       ...(row.closedAt !== undefined ? { closedAt: row.closedAt } : {}),
-      ...(row.closeNote !== undefined ? { closeNote: row.closeNote } : {}),
       ownerId: row.ownerId,
       cards,
       cardsGone,
-      alsoReportedBy: row.status === "open" ? await alsoReportedBy(ctx, row) : 0,
+      alsoReportedBy: row.state === "open" ? await alsoReportedBy(ctx, row) : 0,
       ...(since !== undefined ? { listedCleanlySince: since } : {}),
     };
-  },
-});
-
-/**
- * Close a report as `fixed` or `notABug`, and with it every open report on
- * the same set and platform, whoever sent it (the fix is to NB's shared
- * catalog). Not a bug needs a note: the collector reads it. Refuses past
- * `MAX_SYNC_REPORT_GROUP` open reports in the group rather than half-do it.
- */
-export const close = mutation({
-  args: {
-    id: v.id("syncReports"),
-    outcome: v.union(v.literal("fixed"), v.literal("notABug")),
-    note: v.optional(v.string()),
-  },
-  returns: v.object({ closed: v.number() }),
-  handler: async (ctx, args) => {
-    const adminId = await requireAdmin(ctx);
-    const row = await ctx.db.get(args.id);
-    if (!row) refuse(SYNC_REPORT_ERRORS.notFound, "That report is gone. The collector may have withdrawn it.");
-    if (row.status !== "open") refuse(SYNC_REPORT_ERRORS.invalid, "That report is closed already.");
-    const note = cleanNote(args.note);
-    if (args.outcome === "notABug" && note === undefined) {
-      refuse(SYNC_REPORT_ERRORS.invalid, "Add a note saying why it isn't a bug. The collector reads it.");
-    }
-    const group = await openInGroup(ctx, row.variantId, row.platform, MAX_SYNC_REPORT_GROUP + 1);
-    if (group.length > MAX_SYNC_REPORT_GROUP) {
-      refuse(
-        SYNC_REPORT_ERRORS.limit,
-        `More than ${MAX_SYNC_REPORT_GROUP} collectors reported this set, which is more than one close can settle.`,
-      );
-    }
-    const now = Date.now();
-    for (const r of group) {
-      await ctx.db.patch(r._id, {
-        status: args.outcome,
-        closedBy: adminId,
-        closedAt: now,
-        ...(note !== undefined ? { closeNote: note } : {}),
-        lastUpdated: now,
-      });
-    }
-    return { closed: group.length };
   },
 });

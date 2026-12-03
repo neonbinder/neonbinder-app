@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { ConvexCollectionProvider, UNSAVED_LINE_MESSAGE, __test, toCardWithPath } from "./convexStore";
+import { ConvexCollectionProvider, UNSAVED_LINE_MESSAGE, __test, ownStatusOf, toCardWithPath } from "./convexStore";
 import { isOptimisticId } from "../lineKeys";
 import {
   collectionCopiesIn,
@@ -2700,3 +2700,12 @@ describe("addPhoto uploads both files side by side (NEO-466)", () => {
   });
 });
 
+describe("ownStatusOf (NEO-720)", () => {
+  it("a card whose request the collector closed reads closed, never waiting", () => {
+    expect(ownStatusOf("closed")).toBe("closed");
+    expect(ownStatusOf("declined")).toBe("declined");
+    expect(ownStatusOf("waiting")).toBe("waiting");
+    // An added request's card is no longer its own; anything else reads as waiting, as before.
+    expect(ownStatusOf("added")).toBe("waiting");
+  });
+});
