@@ -633,6 +633,7 @@ test(
     await pressSync(page, threadSync, label);
     const seeSyncing = thread.getByRole("link", { name: "See what's syncing", exact: true });
     await expect(seeSyncing).toBeVisible();
+    await expectAccessible(page, { label: "Requests, a thread's Sync answered" });
     await seeSyncing.click();
     await expect(page).toHaveURL(/\/inventory\?tab=sync/);
     await expect(platform.getByRole("heading", { level: 2, name: EBAY, exact: true })).toBeVisible();
