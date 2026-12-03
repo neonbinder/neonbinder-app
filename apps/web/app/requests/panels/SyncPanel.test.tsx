@@ -3,8 +3,8 @@
  * `myStatus`, the failure sentence, and Withdraw only while the report is open
  * and the crew has not written. The server half is convex/syncReports.test.ts.
  */
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls = vi.hoisted(() => [] as { name: string; args: unknown }[]);
 const answers = vi.hoisted(() => new Map<string, unknown>());
@@ -42,6 +42,7 @@ function status(over: Record<string, unknown> = {}) {
 }
 const open = (crewReplied = false, state = "open") => ({ request: { state, crewReplied }, messages: [], truncated: false });
 
+afterEach(cleanup);
 beforeEach(() => {
   calls.length = 0;
   answers.clear();
@@ -90,5 +91,69 @@ describe("SyncPanel", () => {
     answers.set("requests:thread", open(false, "closed"));
     render(<SyncPanel id="r1" />);
     expect(screen.queryByRole("button", { name: "Withdraw report" })).toBeNull();
+  });
+
+  const card = (key: string, state: "listed" | "held", more: Record<string, unknown> = {}) => ({ key, reason: "No match yet.", state, ...more });
+
+  it("says the summary for one, two and many listed cards, and counts held ones", () => {
+    const words: [unknown[], string][] = [
+      [[card("a", "listed")], "The reported card is listed."],
+      [[card("a", "listed"), card("b", "listed")], "Both reported cards are listed."],
+      [[card("a", "listed"), card("b", "listed"), card("c", "listed")], "All 3 reported cards are listed."],
+      [[card("a", "held"), card("b", "listed"), card("c", "held")], "2 of 3 still held back as of your last sync."],
+      [[card("a", "held")], "1 of 1 still held back as of your last sync."],
+    ];
+    for (const [cards, line] of words) {
+      answers.set("syncReports:myStatus", status({ cards }));
+      const { unmount } = render(<SyncPanel id="r1" />);
+      expect(screen.getByText(line)).toBeTruthy();
+      unmount();
+    }
+  });
+
+  it("a failed last sync reads the failed line, not the card counts, and still lists the cards", () => {
+    answers.set("syncReports:myStatus", status({ lastRunFailed: true }));
+    render(<SyncPanel id="r1" />);
+    expect(screen.getByText("Last sync didn't finish. Try again, or reply here.")).toBeTruthy();
+    expect(screen.queryByText(/still held back as of/)).toBeNull();
+    expect(within(screen.getByRole("list", { name: "Reported cards" })).getAllByRole("listitem")).toHaveLength(2);
+  });
+
+  it("leaves out what a card does not carry, with no dangling separators", () => {
+    answers.set("syncReports:myStatus", status({ cards: [card("a", "held", { player: "Cy Cat" }), card("b", "held", { number: "9" }), card("c", "listed", { reason: "Title too long." })] }));
+    render(<SyncPanel id="r1" />);
+    const rows = within(screen.getByRole("list", { name: "Reported cards" })).getAllByRole("listitem");
+    expect(rows[0].textContent).toBe("Cy Cat · No match yet.Still held back");
+    expect(rows[1].textContent).toBe("#9 · No match yet.Still held back");
+    expect(rows[2].textContent).toBe("Title too long.Listed");
+  });
+
+  it("no summary, no card list and no last-synced line for a set that has never synced and reports no cards", () => {
+    answers.set("syncReports:myStatus", status({ cards: [], lastFinishedAt: undefined }));
+    render(<SyncPanel id="r1" />);
+    expect(screen.queryByRole("list", { name: "Reported cards" })).toBeNull();
+    expect(screen.queryByText(/^Last synced/)).toBeNull();
+    expect(screen.queryByText(/reported card/)).toBeNull();
+  });
+
+  it("draws nothing until the status has loaded, and no Withdraw while the thread has not", () => {
+    render(<SyncPanel id="r1" />);
+    expect(screen.queryByRole("button")).toBeNull();
+    cleanup();
+    answers.set("syncReports:myStatus", status());
+    answers.delete("requests:thread");
+    render(<SyncPanel id="r1" />);
+    expect(screen.queryByRole("button", { name: "Withdraw report" })).toBeNull();
+    expect(screen.getByRole("button", { name: /^Sync / })).toBeTruthy();
+  });
+
+  it("Keep it closes the question and puts the keyboard back on Withdraw report, calling nothing", () => {
+    answers.set("syncReports:myStatus", status());
+    render(<SyncPanel id="r1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Withdraw report" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Keep it" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep it" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Withdraw report" }));
+    expect(calls).toEqual([]);
   });
 });

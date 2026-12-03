@@ -181,4 +181,128 @@ describe("RequestThread", () => {
     render(<RequestThread side="collector" id="r1" />);
     expect(screen.getByText("That request isn't here anymore.")).toBeTruthy();
   });
+
+  it("the crew's read marks its own side, once", async () => {
+    answers.set("requests:crewThread", { ...thread(), alsoReportedBy: 0 });
+    const { rerender } = render(<RequestThread side="crew" id="r1" />);
+    rerender(<RequestThread side="crew" id="r1" />);
+    await waitFor(() => expect(calls.filter((c) => c.name === "requests:crewMarkRead")).toHaveLength(1));
+    expect(calls.find((c) => c.name === "requests:crewMarkRead")?.args).toEqual({ id: "r1" });
+    expect(calls.filter((c) => c.name === "requests:markRead")).toHaveLength(0);
+  });
+
+  it("marks nothing read until the thread has loaded, and again for the next thread", async () => {
+    const { rerender } = render(<RequestThread side="collector" id="r1" />);
+    expect(calls).toEqual([]);
+    answers.set("requests:thread", thread());
+    rerender(<RequestThread side="collector" id="r1" />);
+    await waitFor(() => expect(calls.filter((c) => c.name === "requests:markRead")).toHaveLength(1));
+    rerender(<RequestThread side="collector" id="r2" />);
+    await waitFor(() => expect(calls.filter((c) => c.name === "requests:markRead")).toHaveLength(2));
+    expect(calls.filter((c) => c.name === "requests:markRead").map((c) => c.args)).toEqual([{ id: "r1" }, { id: "r2" }]);
+  });
+
+  it("a refused mark-read never gets in the way of the thread", async () => {
+    answers.set("requests:thread", thread());
+    answers.set("requests:markRead", new Error("nope"));
+    render(<RequestThread side="collector" id="r1" />);
+    await waitFor(() => expect(calls.some((c) => c.name === "requests:markRead")).toBe(true));
+    expect(screen.queryByRole("alert")?.textContent ?? "").toBe("");
+    expect(screen.getByRole("textbox", { name: "Reply to our crew" })).toBeTruthy();
+  });
+
+  it("a sent reply is said in the status region and leaves the alert region empty", async () => {
+    answers.set("requests:thread", thread());
+    answers.set("requests:reply", { reopened: false });
+    render(<RequestThread side="collector" id="r1" />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Reply to our crew" }), { target: { value: "Any news?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Sent."));
+    expect(screen.getByRole("alert").textContent).toBe("");
+  });
+
+  it("a refusal goes in the alert region, keeps the draft, and leaves the status region empty", async () => {
+    answers.set("requests:thread", thread());
+    answers.set("requests:reply", new Error("Keep it under 2,000 characters."));
+    render(<RequestThread side="collector" id="r1" />);
+    const box = screen.getByRole("textbox", { name: "Reply to our crew" }) as HTMLTextAreaElement;
+    fireEvent.change(box, { target: { value: "long" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Keep it under 2,000 characters."));
+    expect(screen.getByRole("status").textContent).toBe("");
+    expect(box.value).toBe("long");
+  });
+
+  it("a reply that reopens a closed request says it is open again", async () => {
+    answers.set("requests:thread", thread({ state: "closed" }));
+    answers.set("requests:reply", { reopened: true });
+    render(<RequestThread side="collector" id="r1" />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Reply to our crew" }), { target: { value: "Still broken" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Sent. It's open again."));
+  });
+
+  it("an empty or blank reply is refused in the box without calling the engine", async () => {
+    answers.set("requests:thread", thread());
+    render(<RequestThread side="collector" id="r1" />);
+    fireEvent.change(screen.getByRole("textbox", { name: "Reply to our crew" }), { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).not.toBe(""));
+    expect(calls.some((c) => c.name === "requests:reply")).toBe(false);
+  });
+
+  it("the crew's closed thread tells them sending reopens it for the collector", () => {
+    answers.set("requests:crewThread", { ...thread({ state: "closed" }), alsoReportedBy: 0 });
+    render(<RequestThread side="crew" id="r1" />);
+    expect(screen.getByPlaceholderText("Reply to reopen")).toBeTruthy();
+    expect(screen.getByText("Sending reopens it for the collector")).toBeTruthy();
+  });
+
+  it("a refused close shows in the alert, keeps the question up, and does not call onClosed", async () => {
+    answers.set("requests:thread", thread());
+    answers.set("requests:close", new Error("Couldn't close it."));
+    const onClosed = vi.fn();
+    render(<RequestThread side="collector" id="r1" onClosed={onClosed} />);
+    fireEvent.click(screen.getByRole("button", { name: "Close request" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close it" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("Couldn't close it."));
+    expect(screen.getByRole("group", { name: "Close this request?" })).toBeTruthy();
+    expect(onClosed).not.toHaveBeenCalled();
+  });
+
+  it("Keep it open returns the keyboard to the ask, and a close says so", async () => {
+    answers.set("requests:thread", thread());
+    answers.set("requests:close", null);
+    render(<RequestThread side="collector" id="r1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Close request" }));
+    fireEvent.click(screen.getByRole("button", { name: "Keep it open" }));
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close request" })));
+    fireEvent.click(screen.getByRole("button", { name: "Close request" }));
+    fireEvent.click(screen.getByRole("button", { name: "Close it" }));
+    await waitFor(() => expect(screen.getByRole("status").textContent).toBe("Closed. Reply anytime to reopen it."));
+  });
+
+  it("the crew's group box is cleared after a send even when it was ticked, and the label is not shown without the prop", async () => {
+    answers.set("requests:crewThread", { ...thread(), alsoReportedBy: 1 });
+    answers.set("requests:crewReply", { sent: 2 });
+    render(<RequestThread side="crew" id="r1" alsoGroupLabel="Also send to the 1 other collector who reported this set" />);
+    const box = screen.getByRole("checkbox") as HTMLInputElement;
+    fireEvent.click(box);
+    expect(box.checked).toBe(true);
+    fireEvent.change(screen.getByRole("textbox", { name: "Reply to the collector" }), { target: { value: "All fixed." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(false));
+    expect(screen.getByRole("status").textContent).toBe("Sent.");
+  });
+
+  it("a refused crew send keeps the ticked group box, so a retry still goes to the group", async () => {
+    answers.set("requests:crewThread", { ...thread(), alsoReportedBy: 1 });
+    answers.set("requests:crewReply", new Error("Whoa, slow down. Our crew's reading. Try again in a bit."));
+    render(<RequestThread side="crew" id="r1" alsoGroupLabel="Also send to the 1 other collector who reported this set" />);
+    fireEvent.click(screen.getByRole("checkbox"));
+    fireEvent.change(screen.getByRole("textbox", { name: "Reply to the collector" }), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).not.toBe(""));
+    expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
+  });
 });

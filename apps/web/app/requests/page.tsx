@@ -117,7 +117,8 @@ function RequestsScreen() {
   // replace, but stays on screen with its "isn't here anymore" line until the
   // collector picks another request or goes back.
   const [goneId, setGoneId] = useState<string | null>(null);
-  if (requestParam !== null && goneId !== null) setGoneId(null);
+  // (Not while the URL still names the gone id: the router's update is a transition and lands after this state's.)
+  if (requestParam !== null && goneId !== null && requestParam !== goneId) setGoneId(null);
   const openId = requestParam ?? goneId;
   const open = useQuery(api.requests.thread, openId ? { id: openId } : "skip");
   const loadedId = useRef<string | null>(null);
