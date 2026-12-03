@@ -1,8 +1,11 @@
 // R1 (NEO-720): a card a REAL eBay sync held back for having no league is
 // reported from the dashboard's Sync status, fixed by the crew (the league set
-// in the card's panel, then Mark fixed), and listed by the Sync button on the
-// report's own thread at /requests. It is the only proof that that Sync button
-// works under the Requests page's providers (its collection store and status
+// in the card's panel, then Mark fixed), and listed by the Sync button the
+// dashboard's Sync status shows for the fixed set; the report's own thread at
+// /requests then reads it listed, and its Sync answers on that page's status
+// line. These are the only proofs that those two Sync buttons work under the
+// dashboard's host (`SyncActionHost`: one status line, the redirect to Sync
+// status) and the Requests page's providers (its collection store and status
 // line): every other report spec seeds its syncs.
 //
 // The flow, on the stand-in eBay (NEO-555: the worker's own fake seller; step 1
@@ -32,30 +35,36 @@
 //      it. Sync to see it land." with the set's own Sync button. The row opens
 //      the thread at /requests, which now has no Withdraw (the crew has written),
 //      wears the Fixed pill, leads with "Fixed. Sync to see it land." and says
-//      "1 card still held back as of your last sync.".
-//   7. Sync, pressed in the thread: "Syncing <set> now." on the Requests page's
-//      status line, and "See what's syncing" under it leads to Sync status, where
-//      the run is followed to rest ("1 listed", nothing held back). Back to the
-//      thread: the card reads "Listed" and the summary "The reported card is
-//      listed."; Back to the dashboard: the row has left (the settle at the
-//      sync's finish, NEO-720).
-//   8. Tidy up through the product, and Disconnect eBay.
+//      "1 card still held back as of your last sync.", with its own Sync.
+//   7. Back to the dashboard, and Sync pressed THERE: "Syncing <set> now." on the
+//      dashboard's one status line, and "See what's syncing" under the button,
+//      which lands on Inventory's Sync status in place of its own entry; the run
+//      is followed to rest ("1 listed", nothing held back). Back to the
+//      dashboard: the row has left (the settle at the sync's finish, NEO-720).
+//   8. The thread again: the card reads "Listed" and the summary "The reported
+//      card is listed."; its Sync is answered on the Requests page's status line
+//      (turned away inside the minute, or a run that finds it listed) with "See
+//      what's syncing" under it, which leads to Sync status; Back to the thread.
+//   9. Tidy up through the product, and Disconnect eBay.
 //
-// Why the thread's press always runs (never "already in the works"). A press
+// Why the dashboard's press always runs (never "already in the works"). A press
 // inside a minute of the set's last PRESS with nothing queued is turned away
 // (`listingSync.syncOnePlatform`, RESYNC_THROTTLE_MS). Only a press on a set
 // that has a sync record stamps that minute, and this set is per attempt: its
-// first press (step 3) finds no record, so it stamps nothing, and the thread's
-// press finds a record with no stamp and queues the set's cards. The one way
-// round it is the 15-minute sales poll draining the box write in the seconds
-// between the photo and the first press (that run makes the record, and the
-// first press then stamps the minute): the thread's press is then refused by
-// design and the spec fails BY NAME at that press, never by a timeout.
+// first press (step 3) finds no record, so it stamps nothing, and the
+// dashboard's press finds a record with no stamp and queues the set's cards. The
+// one way round it is the 15-minute sales poll draining the box write in the
+// seconds between the photo and the first press (that run makes the record, and
+// the first press then stamps the minute): the dashboard's press is then refused
+// by design and the spec fails BY NAME at that press, never by a timeout. The
+// thread's press (step 8) comes after the dashboard's stamped the minute, so
+// either answer is the product's: both are toasts on the Requests page's line.
 //
-// What would turn this red: Sync missing or inert on /requests (no store or
-// status line under it), a press that toasts nothing, a league pick that does
-// not reach the next sync (still held back), a dashboard row that stays after a
-// clean finish, Withdraw offered after the crew wrote.
+// What would turn this red: Sync missing or inert on the dashboard or /requests
+// (no host, store or status line under it), a press that toasts nothing, "See
+// what's syncing" left on the dashboard (no redirect to Sync status), a league
+// pick that does not reach the next sync (still held back), a dashboard row that
+// stays after a clean finish, Withdraw offered after the crew wrote.
 //
 // Waits. Every step gets the standard 7 s budget (GUIDE hard rule 3), the eBay
 // calls included, exactly as the sibling eBay listing specs: on the fake every
@@ -563,18 +572,31 @@ test(
     await expect(threadSync).toBeVisible();
     await expect(threadSync).not.toHaveAttribute("aria-disabled", "true");
     await expectAccessible(page, { label: "Requests, a fixed no-league report's thread with its Sync button" });
+    // The thread's own address, for the way back to it once the sync has landed (the dashboard row that links it leaves).
+    const threadUrl = page.url();
 
-    // --- 7. Sync, in the thread: the run lists the card ----------------------------------------------
-    const pressed = await pressSync(page, threadSync, label);
+    // --- 7. Sync, pressed on the dashboard's Sync status: the run lists the card -------------------------
+    // Back steps from the thread to the dashboard it was opened from.
+    await page.goBack();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(greeting).toBeVisible();
+    const dashboardSync = ebaySet.getByRole("button", { name: `Sync ${label}`, exact: true });
+    await expect(dashboardSync).not.toHaveAttribute("aria-disabled", "true");
+    const pressed = await pressSync(page, dashboardSync, label);
     expect(
       pressed,
-      "the thread's press ran: a refusal here means the sales poll drained the box write before the first press, so " +
+      "the dashboard's press ran: a refusal here means the sales poll drained the box write before the first press, so " +
         "that press stamped the one-minute throttle (see the header); never a wait to raise",
     ).toBe("ran");
-    // The press is answered on the Requests page's own status line, and "See what's syncing" sits under the button.
-    const seeSyncing = thread.getByRole("link", { name: "See what's syncing", exact: true });
-    await expect(seeSyncing).toBeVisible();
-    await seeSyncing.click();
+    // One status line for the dashboard (`SyncActionHost`, above the list): one toast, and "See what's syncing" under
+    // the button that was pressed.
+    await expect(said(`Syncing ${label} now. Watch it on Sync status.`)).toHaveCount(1);
+    const seeSyncingHere = ebaySet.getByRole("link", { name: "See what's syncing", exact: true });
+    await expect(seeSyncingHere).toBeVisible();
+    await expectAccessible(page, { label: "Dashboard, a fixed set's Sync pressed, its toast showing" });
+    // The link names `?tab=sync` on the dashboard; the host sends it on to Inventory's Sync status in place of that
+    // entry, so Back returns to the dashboard.
+    await seeSyncingHere.click();
     await expect(page).toHaveURL(/\/inventory\?tab=sync/);
     await expect(platform.getByRole("heading", { level: 2, name: EBAY, exact: true })).toBeVisible();
     const listing = syncRun(platform, SET_LABEL, EBAY);
@@ -583,18 +605,6 @@ test(
     await expect(row.getByText(/^1 listed(, 1 updated)?$/)).toBeVisible();
     await expect(row.getByText(/held back/)).toHaveCount(0);
     await expect(heldHere).toHaveCount(0);
-
-    // Back to the thread: it reads the card listed.
-    await page.goBack();
-    await expect(page).toHaveURL(/\/requests\?(.*&)?request=[^&]+/);
-    await expect(heading).toBeVisible();
-    await expect(reportedCard.getByText("Listed", { exact: true })).toBeVisible();
-    await expect(reportedCard.getByText("Still held back", { exact: true })).toHaveCount(0);
-    await expect(thread.getByText("The reported card is listed.", { exact: true })).toBeVisible();
-    await expect(thread.getByText(/still held back as of your last sync\.$/)).toHaveCount(0);
-    // The sync landed the fix: the panel no longer waits on one.
-    await expect(thread.getByText("Fixed. Sync to see it land.", { exact: true })).toHaveCount(0);
-    await expectAccessible(page, { label: "Requests, a reported card listed by the thread's Sync" });
 
     // Back to the dashboard: the sync landed the card, so the row has left.
     await page.goBack();
@@ -605,7 +615,38 @@ test(
     // fix line waits on a sync, whether its article still stands or has gone with the hold.
     await expect(ebaySet.getByText(/Sync to see it land\./)).toHaveCount(0);
 
-    // --- 8. Tidy up through the product: the copy and its photo, the price, the box, eBay ----------------
+    // --- 8. The thread reads the card listed, and its own Sync answers on the Requests page's line -------------
+    // A full page load, so the launch gate applies.
+    await page.goto(threadUrl);
+    await expect(heading).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(reportedCard.getByText("Listed", { exact: true })).toBeVisible();
+    await expect(reportedCard.getByText("Still held back", { exact: true })).toHaveCount(0);
+    await expect(thread.getByText("The reported card is listed.", { exact: true })).toBeVisible();
+    await expect(thread.getByText(/still held back as of your last sync\.$/)).toHaveCount(0);
+    // The sync landed the fix: the panel no longer waits on one.
+    await expect(thread.getByText("Fixed. Sync to see it land.", { exact: true })).toHaveCount(0);
+    await expectAccessible(page, { label: "Requests, a reported card listed by the dashboard's Sync" });
+    // The thread's Sync under the Requests page's providers (its collection store and status line). Inside a minute of
+    // the dashboard's press, with nothing queued, the server turns it away ("already in the works"); later, it runs a
+    // read that finds the card listed. Either toast is the page's own line answering the press (`pressSync` fails on
+    // neither), and "See what's syncing" follows it either way.
+    await pressSync(page, threadSync, label);
+    const seeSyncing = thread.getByRole("link", { name: "See what's syncing", exact: true });
+    await expect(seeSyncing).toBeVisible();
+    await seeSyncing.click();
+    await expect(page).toHaveURL(/\/inventory\?tab=sync/);
+    await expect(platform.getByRole("heading", { level: 2, name: EBAY, exact: true })).toBeVisible();
+    // A press that ran is walked to rest before the tidy-up; one turned away is already at rest.
+    await followRunToRest(platform, syncRun(platform, SET_LABEL, EBAY), queueSettled(platform, SET_LABEL));
+    await expect(row.getByText(/held back/)).toHaveCount(0);
+    await expect(row.getByText(/^Synced /)).toBeVisible();
+    // Back to the thread.
+    await page.goBack();
+    await expect(page).toHaveURL(/\/requests\?(.*&)?request=[^&]+/);
+    await expect(heading).toBeVisible();
+    await expect(reportedCard.getByText("Listed", { exact: true })).toBeVisible();
+
+    // --- 9. Tidy up through the product: the copy and its photo, the price, the box, eBay ----------------
     await page.goto("/inventory?tab=checklists");
     await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
     const tidy = await drillToCollectorChecklist(page, target);

@@ -12,9 +12,14 @@
 // tell the crew."; a clean one takes the row away. The collector's reply on the
 // closed thread reopens it ("Sent. It's open again."), the crew sees "New
 // message" and the Admin tab's count, and the collector closes it again (Keep it
-// open first). The old `?ask=mine` link lands on /requests. On Card Requests
-// the "Show" chips live in the URL: Waiting (`?status=waiting`), Sync reports
-// pushes `?kind=sync`, a row pushes `open=`, and Back steps off each in turn.
+// open first). With a card request beside it, the Requests page's "Kind" chips
+// show: on a desktop, Sync reports keeps the open sync thread, Cards & sets
+// closes it (the keyboard stays on the chip), and pressing the checked chip
+// clears it and keeps the thread; on a phone, where the thread takes the list's
+// place, the chips narrow the list. The old `?ask=mine` link lands on /requests.
+// On Card Requests the "Show" chips live in the URL: Waiting (`?status=waiting`),
+// Sync reports pushes `?kind=sync`, a row pushes `open=`, and Back steps off each
+// in turn.
 //
 // The audit round's UI (NEO-720): the thread wears a status pill beside its
 // marketplace chip (Waiting on our crew, Your move, Fixed); the dashboard row is
@@ -28,8 +33,10 @@
 //
 // The spec enters Card Requests at `?status=waiting`, a URL that names a view: the
 // bare page lands on Sync reports when only sync reports hold an unread message,
-// which other workers' reports decide on a shared deployment (that landing is the
-// unit test `page.test.tsx`).
+// which other workers' reports decide on a shared deployment (each landing is the
+// unit test `page.test.tsx`). Once, the crew's first visit goes to the bare URL
+// and proves only the live wiring: "Loading…" clears, exactly one of Waiting and
+// Sync reports is checked, and the URL says the same (bare, or `?kind=sync`).
 //
 // No @smoke tag, like its sibling real-sync-status-and-sale (the signed-in
 // dashboard writers that make a box are not in the fast subset). Desktop and
@@ -69,10 +76,13 @@
 // R7/R7a: writes the set, its Insert > Base rows and one hand-added card (no
 // marketplace id anywhere beneath it; they stand after the run, per attempt), and
 // the signed-in user's own rows: a box and one copy in it, the marked sync seeds,
-// and its own request (closed by the spec; the per-user reset clears the table).
-// Self-cleaning: the request is closed, the seeds cleared, the copy removed and
-// the box deleted through the UI; an afterEach does the same on a failure (the
-// request and seeds first: left open, a request sits in every admin's queue).
+// and its own requests: the sync report (closed by the spec; the per-user reset
+// clears the table) and a card request on a typed checklist in the same set
+// (withdrawn, which deletes the card it made; nothing reaches the catalog).
+// Self-cleaning: the card request is withdrawn, the sync request is closed, the
+// seeds cleared, the copy removed and the box deleted through the UI; an
+// afterEach does the same on a failure (the requests and seeds first: left open,
+// a request sits in every admin's queue).
 // Minted names are single tokens from `env.ATTEMPT_TOKEN`.
 import { confirmRemoved, createBox, deleteBoxNamed, deleteOpenBox, drillToCollectorChecklist, inventoryTabs, type CollectorSet } from "../../support/collection";
 import { addCardViaForm, escapeRe } from "../../support/cards";
@@ -88,7 +98,7 @@ interface HeldCard {
 }
 
 /** What the body has written so far, so the failure hook can take it back. */
-const written: { box?: string; card?: HeldCard; copied?: boolean; label?: string; open?: boolean } = {};
+const written: { box?: string; card?: HeldCard; copied?: boolean; label?: string; open?: boolean; asked?: string } = {};
 
 /** The set of its own, as the collector's cascade reaches it: Baseball > 2024 > Topps > set > Insert > Base. */
 const ownChecklist = (set: string): CollectorSet => ({
@@ -174,6 +184,17 @@ async function closeOpenRequest(page: Page, label: string) {
   await expect(thread.getByRole("heading", { level: 2, name: label, exact: true })).toBeVisible();
 }
 
+/** Withdraw a waiting card request from its thread on /requests, opened by its row (the body's tidy-up, and the hook's). */
+async function withdrawCardRequest(page: Page, row: Locator, label: string) {
+  await row.click();
+  const thread = page.getByRole("region", { name: label, exact: true });
+  await thread.getByRole("button", { name: `Withdraw ${label}`, exact: true }).click();
+  const confirm = thread.getByRole("group", { name: `Withdraw ${label}?` });
+  await confirm.getByRole("button", { name: "Withdraw", exact: true }).click();
+  await expect(page.getByText("That request isn't here anymore.", { exact: true })).toBeVisible();
+  await expect(page).not.toHaveURL(/[?&]request=/);
+}
+
 // A failed run must not leave an open request, its seeds, its copy or its box behind (an open request sits in every
 // admin's queue; the seeds would show on this account's dashboard for the next spec on this worker). Each step runs
 // even when an earlier one fails, and the first failure is rethrown at the end.
@@ -200,6 +221,16 @@ test.afterEach(async ({ context }, testInfo) => {
           await requestRow(clean, label).getByRole("button").click();
           await closeOpenRequest(clean, label);
         }
+      });
+    }
+    const { asked } = written;
+    if (asked) {
+      await attempt(async () => {
+        await clean.goto("/requests?show=open");
+        await expect(clean.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: "Open", exact: true })).toBeChecked();
+        await expect(requestsList(clean).or(clean.getByText(NO_ONES_TURN))).toBeVisible();
+        const askRow = requestsList(clean).getByRole("button", { name: new RegExp(`^${escapeRe(asked)}`) });
+        if ((await askRow.count()) > 0) await withdrawCardRequest(clean, askRow, asked);
       });
     }
     await attempt(async () => {
@@ -238,6 +269,7 @@ test.afterEach(async ({ context }, testInfo) => {
     written.copied = undefined;
     written.label = undefined;
     written.open = undefined;
+    written.asked = undefined;
   }
   if (failures.length > 0) throw failures[0];
 });
@@ -403,6 +435,32 @@ test(
       await expect(syncChip).toBeChecked();
       await expect(reportRow).toBeVisible();
     };
+    // The bare URL (no view named) decides its own landing: "Loading…" holds the list until it has, then Waiting (the
+    // URL stays bare) or, when only sync reports hold a message the crew has not opened, Sync reports (`?kind=sync`,
+    // a replace). Which one is the other workers' business on a shared deployment (this report's unread note is one
+    // of many), so the spec does not predict it: it proves the decision lands, once, in the chips and the URL alike.
+    // A full page load in a new tab, so the launch gate applies.
+    await crew.goto("/admin/card-requests");
+    await expect(crew.getByRole("heading", { level: 2, name: "Card Requests", exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
+    const queue = crew.getByRole("region", { name: /^(Requests|Reports)$/ });
+    // Decided: the chosen view's list, or its empty line, stands where "Loading…" was.
+    await expect(
+      queue
+        .getByRole("list")
+        .or(queue.getByText(/^(Nothing waiting\. Nice\.|No sync reports open\. Smooth sailing\.)$/))
+        .first(),
+    ).toBeVisible();
+    await expect(queue.getByText("Loading…", { exact: true })).toHaveCount(0);
+    await expect(crewShow.getByRole("radio", { checked: true })).toHaveCount(1);
+    await expect(crewShow.getByRole("radio", { checked: true, name: /^(Waiting|Sync reports)$/ })).toHaveCount(1);
+    if (await syncChip.isChecked()) {
+      await expect(crew).toHaveURL(/\/admin\/card-requests\?kind=sync$/);
+      await expect(crew.getByRole("region", { name: "Reports", exact: true })).toBeVisible();
+    } else {
+      await expect(waitingChip).toBeChecked();
+      await expect(crew).toHaveURL(/\/admin\/card-requests$/);
+      await expect(crew.getByRole("region", { name: "Requests", exact: true })).toBeVisible();
+    }
     await openReview();
     // The collector's note is a message the crew has not opened, and the row quotes it.
     await expect(reportRow).toContainText(`“${note}”`);
@@ -616,6 +674,104 @@ test(
     await closeOpenRequest(page, setLabel);
     written.open = false;
     await expect(messages.getByRole("listitem").filter({ hasText: "You closed this" })).toBeVisible();
+
+    // --- The Kind chips: one the open thread's request is not under closes the thread -----------------
+    // The chips show only when the collector has requests of two kinds, so a card request first, in this attempt's
+    // own set, on a checklist typed by name (nothing is added to the catalog; it is withdrawn below).
+    const askNumber = `9${env.ATTEMPT_TOKEN}`;
+    const askPlayer = `Asked${env.ATTEMPT_TOKEN}`;
+    const askChecklist = `Ask${env.ATTEMPT_TOKEN}`;
+    const askLabel = `2024 ${setName} ${askChecklist} #${askNumber} ${askPlayer}`;
+    // A full page load, so the launch gate applies.
+    await page.goto("/collection?tab=checklists");
+    await expect(page.getByRole("heading", { level: 1, name: "Collection" })).toBeVisible({ timeout: LAUNCH_GATE });
+    await page.getByRole("button", { name: "Request a card", exact: true }).click();
+    const askDialog = page.getByRole("dialog", { name: "Can't find it?" });
+    const askForm = askDialog.getByRole("form", { name: "Request a card" });
+    await askForm.getByRole("combobox", { name: "Sport", exact: true }).selectOption({ label: "Baseball" });
+    await askForm.getByRole("combobox", { name: "Year", exact: true }).selectOption({ label: "2024" });
+    await askForm.getByRole("combobox", { name: "Brand", exact: true }).selectOption({ label: "Topps" });
+    await askForm.getByRole("combobox", { name: "Set", exact: true }).selectOption({ label: setName });
+    await askForm.getByRole("combobox", { name: "Checklist", exact: true }).selectOption({ label: "It isn't listed" });
+    await askForm.getByLabel("Which checklist?", { exact: true }).fill(askChecklist);
+    await askForm.getByLabel("Card number", { exact: true }).fill(askNumber);
+    await askForm.getByLabel("Player", { exact: true }).fill(askPlayer);
+    written.asked = askLabel;
+    await askForm.getByRole("button", { name: "Send request" }).click();
+    await expect(askForm.getByRole("status").filter({ hasText: `Sent #${askNumber} ${askPlayer}.` })).toBeVisible();
+    // The dialog has no close button of its own: Escape closes it.
+    await page.keyboard.press("Escape");
+    await expect(askDialog).toBeHidden();
+
+    // The closed list, the sync thread opened from it.
+    await page.goto("/requests?show=closed");
+    await expect(show.getByRole("radio", { name: "Closed", exact: true })).toBeChecked({ timeout: LAUNCH_GATE });
+    const kinds = page.getByRole("radiogroup", { name: "Kind" });
+    const syncKind = kinds.getByRole("radio", { name: "Sync reports", exact: true });
+    const catalogKind = kinds.getByRole("radio", { name: "Cards & sets", exact: true });
+    await expect(syncKind).not.toBeChecked();
+    await expect(catalogKind).not.toBeChecked();
+    await requestRow(page, setLabel).getByRole("button").click();
+    await expect(heading).toBeVisible();
+    await expect(page).toHaveURL(/[?&]request=[^&]+/);
+    if (!isMobile) {
+      // Two panes, so the chips stand beside the open thread. Sync reports holds it: it stays.
+      await syncKind.click();
+      await expect(syncKind).toBeChecked();
+      await expect(page).toHaveURL(/[?&]kind=listings(&|$)/);
+      await expect(page).toHaveURL(/[?&]request=[^&]+/);
+      await expect(heading).toBeVisible();
+      // Cards & sets does not: the thread closes (a replace, like the chip), and the keyboard stays on the chip.
+      await catalogKind.click();
+      await expect(catalogKind).toBeChecked();
+      await expect(page).toHaveURL(/[?&]kind=catalog(&|$)/);
+      await expect(page).not.toHaveURL(/[?&]request=/);
+      await expect(thread.getByText("Pick a request to read it.", { exact: true })).toBeVisible();
+      await expect(heading).toHaveCount(0);
+      await expect(catalogKind).toBeFocused();
+      await expect(requestRow(page, setLabel)).toHaveCount(0);
+      await expectAccessible(page, { label: "Requests, a Kind chip that closed the open thread" });
+      // Under Sync reports again, the row re-opens the thread.
+      await syncKind.click();
+      await expect(syncKind).toBeChecked();
+      await requestRow(page, setLabel).getByRole("button").click();
+      await expect(heading).toBeVisible();
+      await expect(page).toHaveURL(/[?&]request=[^&]+/);
+      // Pressing the checked chip clears it: no kind narrows the list, and the thread stays.
+      await syncKind.click();
+      await expect(syncKind).not.toBeChecked();
+      await expect(page).not.toHaveURL(/[?&]kind=/);
+      await expect(page).toHaveURL(/[?&]request=[^&]+/);
+      await expect(heading).toBeVisible();
+    } else {
+      // One pane: the thread stands in the list's place, so the chips (part of the list) cannot be reached while a
+      // thread is open, and no pick can close one. From the list they narrow the rows.
+      await expect(kinds).toBeHidden();
+      await thread.getByRole("button", { name: "Back to requests", exact: true }).click();
+      await expect(heading).toBeHidden();
+      await expect(kinds).toBeVisible();
+      await catalogKind.click();
+      await expect(catalogKind).toBeChecked();
+      await expect(page).toHaveURL(/[?&]kind=catalog(&|$)/);
+      await expect(requestRow(page, setLabel)).toHaveCount(0);
+      await expectAccessible(page, { label: "Requests, the Kind chips on the list (phone)" });
+      await syncKind.click();
+      await expect(syncKind).toBeChecked();
+      await expect(page).toHaveURL(/[?&]kind=listings(&|$)/);
+      await requestRow(page, setLabel).getByRole("button").click();
+      await expect(heading).toBeVisible();
+      await expect(page).toHaveURL(/[?&]request=[^&]+/);
+    }
+
+    // The card request goes again, withdrawn from its own thread. (The Kind chips stay if the account holds another card
+    // or set request in any state, which other specs on this worker decide, so their going is not asserted.)
+    await page.goto("/requests?show=open");
+    await expect(show.getByRole("radio", { name: "Open", exact: true })).toBeChecked({ timeout: LAUNCH_GATE });
+    await withdrawCardRequest(page, requestsList(page).getByRole("button", { name: new RegExp(`^${escapeRe(askLabel)}`) }), askLabel);
+    written.asked = undefined;
+    if (isMobile) await thread.getByRole("button", { name: "Back to requests", exact: true }).click();
+    await expect(show).toBeVisible();
+    await expect(requestsList(page).getByRole("button", { name: new RegExp(`^${escapeRe(askLabel)}`) })).toHaveCount(0);
 
     // --- The old "My requests" link lands on /requests ----------------------------------
     await page.goto("/collection?tab=checklists&ask=mine");
