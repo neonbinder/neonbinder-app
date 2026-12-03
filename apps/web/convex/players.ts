@@ -451,6 +451,78 @@ export async function sameNamePlayers(
 }
 
 /**
+ * NEO-725 — every player answering to a name in a sport, for the one-off age
+ * rule cleanup. NOT `sameNamePlayers`: that read stops at
+ * `PLAYER_AMBIGUITY_SCAN_LIMIT` (8) because its callers only need to know "one
+ * or several"; the cleanup needs the whole set, because a namesake it never
+ * saw could be old enough to be the player (Jason, 2026-12-03: "Check every
+ * namesake").
+ *
+ * The same three legs with the same rules as `sameNamePlayers`: primary-name
+ * rows for the sport; `playerSports` membership rows whose player's
+ * `nameNormalized` still matches; alias rows. Each leg is read up to `bound`
+ * and the result is de-duplicated. `full` is true when ANY leg came back at the
+ * bound: the set is then still unknown and the caller must not act on it. A
+ * full leg skips the per-row `db.get`s, since the answer is already "unknown".
+ *
+ * Lives here, beside `sameNamePlayers`, because `playerSports` and
+ * `playerAliases` are read only from this module (see the two index pins).
+ */
+export async function allNamesakePlayers(
+  ctx: QueryCtx | MutationCtx,
+  nameNormalized: string,
+  sportId: Id<"selectorOptions">,
+  bound: number,
+): Promise<{ players: Array<Doc<"players">>; full: boolean }> {
+  if (!Number.isInteger(bound) || bound < 1 || bound > 200) {
+    throw new Error("allNamesakePlayers: bound must be an integer from 1 to 200.");
+  }
+  const [byName, memberRows, aliasRows] = await Promise.all([
+    ctx.db
+      .query("players")
+      .withIndex("by_name_normalized_and_sport_id", (q) =>
+        q.eq("nameNormalized", nameNormalized).eq("sportId", sportId),
+      )
+      .take(bound),
+    ctx.db
+      .query("playerSports")
+      .withIndex("by_name_normalized_and_sport_id", (q) =>
+        q.eq("nameNormalized", nameNormalized).eq("sportId", sportId),
+      )
+      .take(bound),
+    ctx.db
+      .query("playerAliases")
+      .withIndex("by_alias_normalized_and_sport_id", (q) =>
+        q.eq("aliasNormalized", nameNormalized).eq("sportId", sportId),
+      )
+      .take(bound),
+  ]);
+  if (byName.length >= bound || memberRows.length >= bound || aliasRows.length >= bound) {
+    return { players: [], full: true };
+  }
+
+  const seen = new Set<string>(byName.map((p) => p._id as string));
+  const players = [...byName];
+  for (const row of memberRows) {
+    const key = row.playerId as string;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const player = await ctx.db.get(row.playerId);
+    // Same as `sameNamePlayers`: stale residue or a drifted denormalised name
+    // is not a candidate.
+    if (player && player.nameNormalized === nameNormalized) players.push(player);
+  }
+  for (const row of aliasRows) {
+    const key = row.playerId as string;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const player = await ctx.db.get(row.playerId);
+    if (player) players.push(player);
+  }
+  return { players, full: false };
+}
+
+/**
  * NEO-254 — how many alternate names one player row may carry, and how long
  * each may be.
  *

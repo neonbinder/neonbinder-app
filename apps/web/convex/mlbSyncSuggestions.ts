@@ -61,7 +61,7 @@ import {
   MAX_PLAYER_TEAM_YEARS,
   normalizePlayerAliasList,
   normalizePlayerName,
-  PLAYER_AMBIGUITY_SCAN_LIMIT,
+  allNamesakePlayers,
   playerBelongsToSport,
   sameNamePlayers,
   syncPlayerAliases,
@@ -1076,6 +1076,14 @@ export type AgeRuleVerdict =
 const skipped = (why: AgeRuleSkip): AgeRuleVerdict => ({ kind: "skip", why });
 
 /**
+ * The most rows one index leg of the namesake read may return before the set is
+ * called unknown (`listFull`). Three legs, so a row reads at most 3 x 200
+ * index rows; a full leg skips the per-row gets, so a row costs about 600
+ * documents when full and at most about 1,000 (600 + 400 gets) otherwise.
+ */
+export const AGE_RULE_NAMESAKE_BOUND = 200;
+
+/**
  * Does the age rule leave nobody in NB as a possible match for this row, read
  * live? Eligible only when every candidate (the row's target and other players
  * plus every player answering to MLB's name now) is dated and was born less
@@ -1097,12 +1105,15 @@ export async function ageRuleVerdict(
   if (row.otherPlayerIds.length >= MAX_IDENTITY_CANDIDATES) return skipped("listFull");
   if ((await mlbamHolders(ctx, row.mlbamId)).length > 0) return skipped("idNowHeld");
 
-  const namesake = await sameNamePlayers(
+  // NEO-725 (Jason, 2026-12-03: "Check every namesake"): the whole set, not
+  // `sameNamePlayers`' first 8. A leg at the bound means the set is unknown.
+  const { players: namesake, full } = await allNamesakePlayers(
     ctx,
     normalizePlayerName(row.mlbName),
     sportId ?? (await baseballSportId(ctx)),
+    AGE_RULE_NAMESAKE_BOUND,
   );
-  if (namesake.length >= PLAYER_AMBIGUITY_SCAN_LIMIT) return skipped("listFull");
+  if (full) return skipped("listFull");
 
   const candidates = new Map<Id<"players">, Doc<"players">>();
   candidates.set((target as Doc<"players">)._id, target as Doc<"players">);
@@ -1128,8 +1139,15 @@ export async function ageRuleVerdict(
 
 /** The most rows one dry-run/apply page reads (each reads about 40 documents). */
 const AGE_RULE_MAX_PAGE = 50;
-/** Rows per page the action asks for. */
-const AGE_RULE_PAGE_SIZE = 25;
+/**
+ * Rows per page the action asks for. NEO-725: 10, down from 25. A row may now
+ * read up to about 1,000 documents (see `AGE_RULE_NAMESAKE_BOUND`) plus about
+ * 40 of its own, so 10 rows stay near 10,400 documents, under the 16,384 a
+ * query may read; 25 could reach about 26,000. Bytes read can bind first
+ * (a player row carries up to 64 teamYears and 32 aliases); an over-limit
+ * page throws and writes nothing, so lower the bound if a run ever hits it.
+ */
+const AGE_RULE_PAGE_SIZE = 10;
 /** How long the action works before it hands back a cursor (Convex stops one at 10 minutes). */
 const AGE_RULE_TIME_BUDGET_MS = 8 * 60 * 1000;
 /** Eligible rows a dry run lists. */
