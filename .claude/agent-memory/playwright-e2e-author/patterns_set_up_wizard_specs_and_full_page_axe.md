@@ -75,3 +75,9 @@ after a saved checklist `toHaveText(["Next"])` is the Skip-gone proof that a pla
 "Skip always rendered" turns red. The old held line "Add your checklist to go on." is gone; held Next
 has no description now. Held Next refusal: `next.focus()` + Enter (a button owns Enter, so the
 wizard-wide Enter does not fire), then assert the Checklist heading and Skip still there.
+
+**Footer gap (NEO-724):** the footer ("Wizard actions" group) bottom sits 12px (0.75rem) above the
+viewport bottom: 12 while stuck on a tall step, 13 at rest on a fitting step (1px border). Poll
+`Math.abs(gap - 12) <= 2`. The sticky slot's own `pb-3` pins that gap whatever the card does, so a
+break that lets the CARD touch the screen's bottom (shell `pb-3` dropped) stays green: the card has
+no role or name, so neither its top nor its bottom edge is measurable. Plant the slot flush instead.

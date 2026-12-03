@@ -118,7 +118,7 @@ test(
     await expect(alreadyMapped).toHaveCount(0);
     if (!isMobile) {
       // Desktop: Ready takes the height Pending gave up, so with the page scrolled to its end (the
-      // card's bottom at the screen's bottom; the wizard has no scroll tail) several stored sets show
+      // card's bottom 0.75rem above the screen's bottom; the wizard has no other scroll tail) several stored sets show
       // at once. The page header and admin tabs sit above the card, so at the top it starts low.
       await page.keyboard.press("End");
       for (const i of [0, 1, 2]) await expect(nameBoxes.nth(i)).toBeInViewport();
