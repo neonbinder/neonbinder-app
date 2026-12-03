@@ -18,10 +18,10 @@ import SyncStatus from "./SyncStatus";
 
 afterEach(cleanup);
 
-function crewOf(awaitingOf: Crew["awaitingOf"]): Crew {
+function crewOf(awaitingOf: Crew["awaitingOf"], openReportOf: Crew["openReportOf"] = () => null): Crew {
   return {
     desk: { mine: [], mineOpen: 0, mineMore: 0, waiting: null, waitingMore: false },
-    openReportOf: () => null,
+    openReportOf,
     awaitingOf,
     report: vi.fn(async () => ({ requestId: "req-1", noteAdded: true })),
     withdraw: vi.fn(async () => null),
@@ -43,15 +43,20 @@ function Where() {
   return <span aria-label="Page URL" role="note">{pathname + search}</span>;
 }
 
-function draw(n: number, awaitingOf: Crew["awaitingOf"], url = "/dashboard") {
-  return render(
+// A fresh element per call, so a rerender is never bailed out as the same element.
+function tree(n: number, awaitingOf: Crew["awaitingOf"], url = "/dashboard", openReportOf?: Crew["openReportOf"]) {
+  return (
     <MemoryRouter initialEntries={[url]}>
-      <CrewProvider value={crewOf(awaitingOf)}>
+      <CrewProvider value={crewOf(awaitingOf, openReportOf)}>
         <SyncStatus status={fixedSets(n)} />
       </CrewProvider>
       <Where />
-    </MemoryRouter>,
+    </MemoryRouter>
   );
+}
+
+function draw(n: number, awaitingOf: Crew["awaitingOf"], url = "/dashboard") {
+  return render(tree(n, awaitingOf, url));
 }
 
 const lines = () => screen.queryAllByRole("status");
@@ -96,5 +101,38 @@ describe("Sync on sets the crew fixed", () => {
       await new Promise((r) => setTimeout(r, 50));
     });
     expect(lines()).toHaveLength(0);
+  });
+
+  it("keeps a fixed set's tile after its sync lands and the live awaiting state clears", async () => {
+    const { rerender } = draw(1, SYNC_TO_SEE);
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    expect(screen.getByText(/Our crew fixed it\. Sync to see it land\./)).toBeTruthy();
+    // The run listed the card: awaiting goes null, the read-once hold list still names the set.
+    rerender(tree(1, () => null));
+    expect(screen.getByText(/Our crew fixed it\. Sync to see it land\./)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Report to our crew/ })).toBeNull();
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    // The host stays mounted: one status line, not unmounted under the collector.
+    expect(lines()).toHaveLength(1);
+    expect(screen.queryByRole("button", { name: /Report to our crew/ })).toBeNull();
+  });
+
+  it("a reopened request wins over the kept tile", async () => {
+    const { rerender } = draw(1, SYNC_TO_SEE);
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    rerender(tree(1, () => null, "/dashboard", () => "req-9"));
+    expect(screen.queryByText(/Our crew fixed it\. Sync to see it land\./)).toBeNull();
+    expect(screen.getByRole("link", { name: /Reported, see thread/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Report to our crew/ })).toBeNull();
+  });
+
+  it("a live stillHeld is shown as is, not replaced by the kept tile", async () => {
+    const { rerender } = draw(1, SYNC_TO_SEE);
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    rerender(tree(1, () => ({ requestId: "req-5", awaiting: "stillHeld" as const })));
+    expect(screen.getByText(/Still held back after your sync\./)).toBeTruthy();
+    expect(screen.queryByText(/Our crew fixed it\. Sync to see it land\./)).toBeNull();
   });
 });

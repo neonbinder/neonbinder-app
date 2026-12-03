@@ -1,5 +1,5 @@
 import { ArrowPathIcon, CheckCircleIcon, ChevronDownIcon, ExclamationTriangleIcon } from "@heroicons/react/24/outline";
-import { lazy, Suspense } from "react";
+import { lazy, Suspense, useState } from "react";
 import { Link, useLocation } from "react-router";
 import { isReportableSyncReason } from "@/lib/collection/sync-report";
 import type { HeldBackCard, SyncProblemSet, SyncStatusData } from "../fake-data";
@@ -60,11 +60,28 @@ const SyncActionHost = lazy(() => import("./SyncAction").then((m) => ({ default:
 /** The room a Sync button takes, held while its chunk loads so the line doesn't shift when it lands. */
 const SYNC_BUTTON_ROOM = "inline-block h-6 w-[4.5rem] shrink-0 max-sm:h-11";
 
-/** A set whose report the crew marked fixed and that waits on a sync: no new Report, a Sync instead. */
-function fixedOf(crew: Crew | null, set: SyncProblemSet): { requestId: string; awaiting: AskAwaiting } | null {
-  return crew && set.variantId && !crew.openReportOf(set.variantId, set.marketplace)
-    ? crew.awaitingOf(set.variantId, set.marketplace)
-    : null;
+/** What a mount last saw each fixed set await, keyed `${variantId}:${marketplace}`. */
+type FixedLatch = Map<string, { requestId: string; awaiting: AskAwaiting }>;
+
+/**
+ * A set whose report the crew marked fixed and that waits on a sync: no new Report, a Sync instead.
+ * The hold list is read once, so when the sync lands and the live awaiting state clears, the set would
+ * flip back to "Report to our crew" and unmount the Sync under the collector. The latch keeps the last
+ * awaiting state for this mount; a reopened request (an open report) still wins over it.
+ */
+function fixedOf(
+  crew: Crew | null,
+  set: SyncProblemSet,
+  latch: FixedLatch,
+): { requestId: string; awaiting: AskAwaiting } | null {
+  if (!crew || !set.variantId || crew.openReportOf(set.variantId, set.marketplace)) return null;
+  const key = `${set.variantId}:${set.marketplace}`;
+  const live = crew.awaitingOf(set.variantId, set.marketplace);
+  if (live) {
+    latch.set(key, live);
+    return live;
+  }
+  return latch.get(key) ?? null;
 }
 
 /** A link on its own line: a 44px target on a phone, its text height beside the heading on wider screens. */
@@ -75,8 +92,9 @@ export default function SyncStatus({ status }: { status: SyncStatusData }) {
   const { pathname } = useLocation();
   const trouble = status.problems.length > 0;
   const crew = useCrew();
+  const [latch] = useState<FixedLatch>(() => new Map());
   // One status line and one ?tab=sync redirect for every fixed set's Sync, however many there are.
-  const anyFixed = status.problems.some((set) => fixedOf(crew, set)?.awaiting === "syncToSee");
+  const anyFixed = status.problems.some((set) => fixedOf(crew, set, latch)?.awaiting === "syncToSee");
   return (
     <section
       aria-labelledby="cb-sync-heading"
@@ -100,7 +118,7 @@ export default function SyncStatus({ status }: { status: SyncStatusData }) {
         <ul className="mt-4 flex flex-col gap-5">
           {status.problems.map((set) => (
             <li key={set.id}>
-              <ProblemSet set={set} pathname={pathname} />
+              <ProblemSet set={set} pathname={pathname} latch={latch} />
             </li>
           ))}
         </ul>
@@ -153,11 +171,11 @@ export function heldOrder<C extends Pick<HeldBackCard, "code">>(cards: readonly 
   return [...cards.filter((c) => !isCrewCard(c)), ...cards.filter(isCrewCard)];
 }
 
-function ProblemSet({ set, pathname }: { set: SyncProblemSet; pathname: string }) {
+function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: string; latch: FixedLatch }) {
   const crew = useCrew();
   const market = MARKETPLACES[set.marketplace].name;
   // A set whose report the crew marked fixed and that waits on a sync: no new Report, a Sync instead.
-  const fixed = fixedOf(crew, set);
+  const fixed = fixedOf(crew, set, latch);
   const headingId = `${set.id}-heading`;
   const [all, toggle] = useOpen(set.id);
   const cards = heldOrder(set.cards);
