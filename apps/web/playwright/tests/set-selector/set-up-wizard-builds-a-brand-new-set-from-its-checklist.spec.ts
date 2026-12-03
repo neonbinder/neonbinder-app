@@ -24,13 +24,15 @@
 // Base, already done."; nothing after Back or an ordinary Next), the build by the ledger's own headline and row, and the
 // cards by the Set Builder's checklist rows. The footer's place (NEO-724: the card fills the screen
 // whatever the step's length, and Jason: "put the same amount of padding below the Set Up component
-// as there is above it so that it doesn't actually touch the bottom") by the gap from its bottom edge
-// to the screen's bottom, 0.75rem (12px, the gap between "Back to the Set Builder" and the card)
-// within 2px, at the top of the page, on Checklist, on short Fetch and on Attributes, with the
-// footers' and primary buttons' bottoms equal within 1px (measured boxes of the "Wizard actions"
-// group and its button, against the viewport). The card itself has no role or name, so the gap
-// above it is the shell's stated 0.75rem, not a measured box. Browser Back walks the steps one at a time (the step is
-// in the URL): Back from Fetch reopens Checklist, Forward returns.
+// as there is above it so that it doesn't actually touch the bottom") by measured boxes against the
+// viewport: the gap above the card (the "Back to the Set Builder" link's bottom to the top of the
+// card, the region named by the wizard's title) is the gap from the footer's bottom edge to the
+// screen's bottom within 2px, at the top of the page, on Checklist, on short Fetch and on
+// Attributes, with the footers' and primary buttons' bottoms equal within 1px; and at the end of the
+// page on Fetch (which fits a phone's screen) and Attributes, the card's own bottom edge is that gap
+// above the screen's bottom too (so the card, not only its sticky footer, stops short of the
+// bottom). Browser Back walks the steps one at a time (the step is in the URL): Back from Fetch
+// reopens Checklist, Forward returns.
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `sua`): ONE hand-made set per attempt, `sua<token>`, under
 // the REAL `Baseball` › 2024 › `Topps` (the cards link the catalogue's players, so a real sport),
@@ -69,28 +71,53 @@ test(
     const stepHeading = (name: string) => page.getByRole("heading", { name, exact: true, level: 2 });
     // NEO-724: the shell's sr-only polite status, set only when Next did more than move one step.
     const skipNote = page.getByRole("status").filter({ hasText: /^Skipped|^Base set linked/ });
-    // NEO-724: the gap under the wizard is the gap above it, 0.75rem: the footer's bottom edge sits
-    // 12px above the screen's bottom (sticky on a tall step; on one that fits, the card ends 12px up
-    // and the footer 1px inside its border, so 13px). Returns the footer's and its primary button's
-    // bottom edges, to compare steps.
-    const GAP = 12; // 0.75rem, the shell's space between "Back to the Set Builder" and the card
+    // NEO-724: the gap under the wizard is the gap above it. Both are measured: above, from the
+    // "Back to the Set Builder" link's bottom edge to the card's top (the card is the region named by
+    // the wizard's title, "Set up <year> <set>"; the Fetch and Build ledgers are regions too, so never
+    // a bare region); below, from the footer's bottom edge to the screen's bottom (sticky on a tall
+    // step; on one that fits, the card ends the gap up and the footer 1px inside its border). The
+    // card's own bottom edge is checked against the gap at the end of the page (cardGapAtPageEnd).
+    // footerGapAtScreenBottom returns the footer's and its primary button's bottom edges, to compare steps.
+    const card = page.getByRole("region", { name: `Set up ${target.year} ${SET}`, exact: true });
+    const backToBuilder = page.getByRole("link", { name: "Back to the Set Builder", exact: true });
+    const topOf = async (what: Locator) => (await what.boundingBox())?.y ?? Number.NaN;
     const bottomOf = async (what: Locator) => {
       const box = await what.boundingBox();
       return box ? box.y + box.height : Number.NaN;
     };
+    const gapAboveCard = async () => (await topOf(card)) - (await bottomOf(backToBuilder));
     const footerGapAtScreenBottom = async (step: string, primary: Locator) => {
+      await expect(card).toBeVisible();
+      await expect(backToBuilder).toBeVisible();
       const screenBottom = page.viewportSize()!.height;
-      const gapBelow = async () => screenBottom - (await bottomOf(footer));
       // Polled: the page settles its scroll (Home) and the card's height (measured on layout).
-      // Polled as the distance from the 12px gap, both ways: a footer flush with the screen's bottom
-      // (gap 0) and a card that stops at its content (a large gap) both fail.
+      // Polled as the distance between the two gaps, both ways: a footer flush with the screen's
+      // bottom (gap 0) and a card that stops at its content (a large gap) both fail. NaN (a box
+      // gone) never passes.
       await expect
-        .poll(async () => Math.abs((await gapBelow()) - GAP), {
-          message: `on ${step}, px between the footer's gap to the screen's bottom (${screenBottom}px) and the ${GAP}px above the card`,
+        .poll(async () => Math.abs(screenBottom - (await bottomOf(footer)) - (await gapAboveCard())), {
+          message: `on ${step}, px between the footer's gap to the screen's bottom (${screenBottom}px) and the gap above the card`,
         })
         .toBeLessThanOrEqual(2);
+      // The gap is a gap: the card does not touch the line above it (so, by the poll, nor the bottom).
+      expect(await gapAboveCard(), `on ${step}, px from "Back to the Set Builder" to the card`).toBeGreaterThan(2);
       await expect(primary).toBeInViewport();
       return { footer: await bottomOf(footer), button: await bottomOf(primary) };
+    };
+    // The card's own bottom edge, at the end of the page: on a step that fits the screen (Fetch on a
+    // phone) that is where it already is; on one taller than the screen (every desktop step, whose
+    // rail alone outgrows the 1024-wide screen, and Attributes) the end of the page brings it into
+    // view. Either way it stops the gap above it short of the screen's bottom, so the card itself,
+    // not only its sticky footer, never touches the bottom. Ends back at the top (Home).
+    const cardGapAtPageEnd = async (step: string) => {
+      const screenBottom = page.viewportSize()!.height;
+      await page.keyboard.press("End");
+      await expect
+        .poll(async () => Math.abs(screenBottom - (await bottomOf(card)) - (await gapAboveCard())), {
+          message: `on ${step}, at the end of the page, px between the card's gap to the screen's bottom (${screenBottom}px) and the gap above it`,
+        })
+        .toBeLessThanOrEqual(2);
+      await page.keyboard.press("Home");
     };
 
     await signIn("/set-selector");
@@ -128,7 +155,7 @@ test(
     await expect(page.getByText("Checklist saved: 1 section, 2 cards.").first()).toBeVisible();
     await expect(next()).not.toHaveAttribute("aria-disabled", "true");
 
-    // ══ THE FOOTER SITS 0.75rem ABOVE THE SCREEN'S BOTTOM (NEO-724) ══ measured at the top of the page (Home)
+    // ══ THE FOOTER SITS AS FAR ABOVE THE SCREEN'S BOTTOM AS THE CARD SITS BELOW ITS LINK (NEO-724) ══ measured at the top of the page (Home)
     // on Checklist here, on Fetch (a short step: a card that stopped at its content would leave the
     // footer well above the bottom) and on Attributes below; all three must match.
     await stepHeading("Checklist").click();
@@ -159,10 +186,12 @@ test(
     await expect(stepHeading("Fetch from marketplaces")).toBeVisible();
     await expect(nothingToFetch).toBeVisible();
     await expect(stepHeading("Fetch from marketplaces")).toBeFocused();
-    // Fetch is short ("Nothing to fetch" and one line): the card still reaches 0.75rem above the
-    // screen's bottom, so the footer and its Next sit where Checklist's did.
+    // Fetch is short ("Nothing to fetch" and one line; on a phone it fits the screen): the card still
+    // reaches the gap above the screen's bottom, so the footer and its Next sit where Checklist's did,
+    // and at the end of the page the card itself ends that gap short of the bottom.
     await page.keyboard.press("Home");
     const onFetch = await footerGapAtScreenBottom("Fetch", next());
+    await cardGapAtPageEnd("Fetch");
     expect(Math.abs(onFetch.footer - onChecklist.footer), "the footer's bottom, Fetch vs Checklist").toBeLessThanOrEqual(1);
     expect(Math.abs(onFetch.button - onChecklist.button), "Next's bottom, Fetch vs Checklist").toBeLessThanOrEqual(1);
     await expect(stepHeading("Fetch from marketplaces")).toBeFocused();
@@ -183,10 +212,11 @@ test(
     await expect(skipNote).toHaveText("Base set linked. Moved on to Attributes.");
     // ══ ...AND IN THE SAME PLACE ON A LONGER STEP (NEO-724, Jason: "even if we don't need all the
     // space we should go full height so that the next button is consistently in the same place") ══
-    // Attributes, at the top of the page: the footer is 0.75rem above the screen's bottom again, and its
+    // Attributes, at the top of the page: the footer is the gap above the screen's bottom again, and its
     // primary button ("Build it" here, "Next" on Fetch) is where Fetch's Next was.
     await page.keyboard.press("Home");
     const onAttributes = await footerGapAtScreenBottom("Attributes", next("Build it"));
+    await cardGapAtPageEnd("Attributes");
     expect(Math.abs(onAttributes.footer - onFetch.footer), "the footer's bottom, Attributes vs Fetch").toBeLessThanOrEqual(1);
     expect(Math.abs(onAttributes.button - onFetch.button), "the primary button's bottom, Attributes vs Fetch").toBeLessThanOrEqual(1);
     // The rail: on a phone it is behind a disclosure naming the step.
