@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "convex/react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import NeonButton from "@/components/modules/NeonButton";
+import { Checkbox } from "@/components/primitives/Checkbox";
 import { Textarea } from "@/components/primitives/Textarea";
 import { api } from "@/convex/_generated/api";
 import { writeErrorMessage } from "@/app/collection/final/data/store";
@@ -28,21 +29,26 @@ interface ThreadMessage {
  * reopens it (the engine does that); the box says so. The thread fills its
  * container: the page around it owns the panes and the scrolling.
  *
- * `onClosed` is called after the collector closes the request.
+ * `onClosed` is called after the collector closes the request. On the crew
+ * side, `alsoGroupLabel` adds an unchecked checkbox under the reply box that
+ * sends the same words to every other collector's open request on the set
+ * (`crewReply`'s `alsoGroup`).
  */
 export function RequestThread({
   side,
   id,
   panel,
   onClosed,
+  alsoGroupLabel,
 }: {
   side: ThreadSide;
   id: string;
   panel?: ReactNode;
   onClosed?: () => void;
+  alsoGroupLabel?: string;
 }) {
   // Keyed, so a draft, a confirm or a status line never follows the reader to the next thread.
-  return <Thread key={`${side}:${id}`} side={side} id={id} panel={panel} onClosed={onClosed} />;
+  return <Thread key={`${side}:${id}`} side={side} id={id} panel={panel} onClosed={onClosed} alsoGroupLabel={alsoGroupLabel} />;
 }
 
 function Thread({
@@ -50,11 +56,13 @@ function Thread({
   id,
   panel,
   onClosed,
+  alsoGroupLabel,
 }: {
   side: ThreadSide;
   id: string;
   panel?: ReactNode;
   onClosed?: () => void;
+  alsoGroupLabel?: string;
 }) {
   const collectorData = useQuery(api.requests.thread, side === "collector" ? { id } : "skip");
   const crewData = useQuery(api.requests.crewThread, side === "crew" ? { id } : "skip");
@@ -101,6 +109,7 @@ function Thread({
       truncated={truncated}
       panel={panel}
       onClosed={onClosed}
+      alsoGroupLabel={alsoGroupLabel}
     />
   );
 }
@@ -115,6 +124,7 @@ function Open({
   truncated,
   panel,
   onClosed,
+  alsoGroupLabel,
 }: {
   side: ThreadSide;
   id: string;
@@ -125,6 +135,7 @@ function Open({
   truncated: boolean;
   panel?: ReactNode;
   onClosed?: () => void;
+  alsoGroupLabel?: string;
 }) {
   const collectorReply = useMutation(api.requests.reply);
   const crewReply = useMutation(api.requests.crewReply);
@@ -132,6 +143,7 @@ function Open({
 
   const [draft, setDraft] = useState("");
   const [busy, setBusy] = useState(false);
+  const [alsoGroup, setAlsoGroup] = useState(false);
   const [note, setNote] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -164,8 +176,9 @@ function Open({
         const { reopened } = await collectorReply({ id, body });
         setNote(reopened ? THREAD_COPY.sentReopened : THREAD_COPY.sent);
       } else {
-        await crewReply({ id, body });
+        await crewReply({ id, body, ...(alsoGroupLabel && alsoGroup ? { alsoGroup: true } : {}) });
         setNote(THREAD_COPY.sent);
+        setAlsoGroup(false);
       }
       setDraft("");
       field.current?.focus();
@@ -278,6 +291,9 @@ function Open({
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
         />
+        {side === "crew" && alsoGroupLabel && (
+          <Checkbox label={alsoGroupLabel} checked={alsoGroup} onChange={(e) => setAlsoGroup(e.target.checked)} />
+        )}
         <div className="flex flex-col items-end gap-1">
           <NeonButton type="submit" variant="primary" aria-disabled={busy || undefined}>
             {busy ? THREAD_COPY.sending : THREAD_COPY.send}

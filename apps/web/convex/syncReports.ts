@@ -293,10 +293,11 @@ export const report = mutation({
         sameCards(cards, newest.detail.cards);
       if (!same) await ctx.db.patch(newest._id, { detail, activityAt: now, lastUpdated: now });
       // The same note again is the note already there, not a new message.
-      if (note !== undefined && note !== (await newestCollectorBody(ctx, newest._id))) {
-        await postMessage(ctx, { id: newest._id, by: { side: "collector" }, body: note, openingNote: true });
-      }
-      return { id: newest._id, already: true };
+      // A full thread refuses only the note: the snapshot above still refreshes.
+      const newNote = note !== undefined && note !== (await newestCollectorBody(ctx, newest._id));
+      const noteFits = newNote && !threadIsFull(newest);
+      if (noteFits) await postMessage(ctx, { id: newest._id, by: { side: "collector" }, body: note, openingNote: true });
+      return { id: newest._id, already: true, ...(newNote && !noteFits ? { noteAdded: false as const } : {}) };
     }
     const mineOpen = await ctx.db
       .query("requests")

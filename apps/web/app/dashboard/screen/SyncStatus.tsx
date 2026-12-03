@@ -230,14 +230,15 @@ function ProblemSet({ set, pathname }: { set: SyncProblemSet; pathname: string }
           )}
         </>
       )}
-      {crew && set.crewFix && set.variantId && !set.failure && (
-        <ReportToCrew crew={crew} set={set} variantId={set.variantId} />
-      )}
       {set.failure && (
         <p className="mt-2 flex items-start gap-2 rounded-md border border-notice-danger-rule bg-notice-danger-bg px-2 py-1.5 text-sm text-notice-danger-ink">
           <ExclamationTriangleIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
           <span>{set.failure}</span>
         </p>
+      )}
+      {/* The Report goes after the failure's sentence it may be about. */}
+      {crew && (set.crewFix || set.failure) && set.variantId && (
+        <ReportToCrew crew={crew} set={set} variantId={set.variantId} />
       )}
     </article>
   );

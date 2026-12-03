@@ -41,6 +41,17 @@ describe("CardSetPanel", () => {
     await waitFor(() => expect(calls).toEqual([{ name: "collectionRequests:withdraw", args: { requestId: "r1" } }]));
   });
 
+  it.each(["declined", "closed"])("a %s request offers Remove, and says it stays the collector's", (status) => {
+    answers.set("collectionRequests:mine", [
+      { _id: "r3", kind: "card", status, label: "A card", copies: 1, cards: 1 },
+    ]);
+    render(<CardSetPanel id="r3" />);
+    expect(screen.getByText("It stays in your collection, just for you.")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Withdraw A card" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove A card" }));
+    expect(screen.getByRole("group", { name: "Remove A card?" })).toBeTruthy();
+  });
+
   it("shows nothing for a request that is not in the list", () => {
     const { container } = render(<CardSetPanel id="nope" />);
     expect(container.textContent).toBe("");

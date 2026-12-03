@@ -12,7 +12,7 @@ import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { listedCleanlySince, SYNC_REPORT_QUEUE_SCAN } from "./syncReports";
 import type { Doc } from "./_generated/dataModel";
-import { CREW_DESK_REPORT_SCAN, CREW_DESK_SHOWN, CREW_DESK_WAITING } from "./crewDesk";
+import { CREW_DESK_REPORT_SCAN, CREW_DESK_SHOWN, CREW_DESK_WAITING, CREW_TEXT_MAX } from "./crewDesk";
 import { MAX_COLLECTOR_MESSAGES_PER_HOUR, MAX_COLLECTOR_THREAD_MESSAGES } from "../lib/requests/limits";
 import {
   MAX_OPEN_SYNC_REPORTS,
@@ -371,6 +371,34 @@ describe("report", () => {
     expect(await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "still held" })).toEqual({
       id: first.id,
       already: false,
+    });
+  });
+
+  test("NEO-720: an open report whose thread is full still refreshes its snapshot; only a different note is refused", async () => {
+    const s = await setup();
+    const rec = await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const first = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "first" });
+    await s.t.run((ctx) => ctx.db.patch(first.id, { messageCount: MAX_COLLECTOR_THREAD_MESSAGES }));
+    await s.t.run((ctx) =>
+      ctx.db.patch(rec, {
+        problems: [
+          { cardId: s.fx.gooden1, reason: "noLink" },
+          { cardId: s.fx.strawberry2, reason: "sharedLink" },
+        ],
+      }),
+    );
+    const before = (await messagesOf(s, first.id)).length;
+
+    const out = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "different" });
+    expect(out).toEqual({ id: first.id, already: true, noteAdded: false });
+    const [row] = await allReports(s);
+    expect(row.detail.heldBack).toBe(2);
+    expect(await messagesOf(s, first.id)).toHaveLength(before);
+
+    // The note already there is not a refusal: nothing new was asked of the thread.
+    expect(await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "first" })).toEqual({
+      id: first.id,
+      already: true,
     });
   });
 
@@ -820,6 +848,83 @@ describe("crewDesk", () => {
       { variantId: s.fx.baseId, platform: "bsc", requestId: bsc.id, state: "open" },
       { variantId: s.fx.baseId, platform: "ebay", requestId: ebay.id, state: "closed" },
     ]);
+  });
+
+  test("mine: notices name a request with an unopened crew reply (open or closed) and a fixed report waiting on a sync, with the crew's words", async () => {
+    const s = await setup();
+    await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    await record(s, { platform: "ebay", problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const bsc = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
+    const ebay = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay" });
+
+    // Nothing from the crew yet: no notice, Withdraw still possible.
+    let out = await s.me.query(api.crewDesk.mine, {});
+    expect(out.notices).toEqual([]);
+    expect(out.reports.every((r) => r.crewReplied === false)).toBe(true);
+
+    // A plain reply on the open bsc report; Mark fixed (with words) on ebay.
+    await s.admin.mutation(api.requests.crewReply, { id: bsc.id, body: "Looking at it." });
+    await s.admin.mutation(api.requests.crewClose, { id: ebay.id, resolution: "fixed", body: "League's set." });
+    out = await s.me.query(api.crewDesk.mine, {});
+    const byId = new Map(out.notices.map((n) => [n._id, n]));
+    expect(byId.get(bsc.id)).toMatchObject({
+      state: "open",
+      unread: true,
+      crewReplied: true,
+      crewText: "Looking at it.",
+    });
+    expect(byId.get(bsc.id)?.awaiting).toBeUndefined();
+    expect(byId.get(ebay.id)).toMatchObject({
+      state: "closed",
+      platform: "ebay",
+      unread: true,
+      awaiting: "syncToSee",
+      crewText: "League's set.",
+    });
+    expect(out.reports.find((r) => r._id === bsc.id)?.crewReplied).toBe(true);
+    expect(out.noticesMore).toBe(0);
+
+    // Opening both: the plain reply's notice goes; the fixed report keeps waiting on a sync, with its words.
+    await s.me.mutation(api.requests.markRead, { id: bsc.id });
+    await s.me.mutation(api.requests.markRead, { id: ebay.id });
+    out = await s.me.query(api.crewDesk.mine, {});
+    expect(out.notices.map((n) => [n._id, n.unread, n.awaiting, n.crewText])).toEqual([
+      [ebay.id, false, "syncToSee", "League's set."],
+    ]);
+
+    // Never another collector's.
+    expect((await s.them.query(api.crewDesk.mine, {})).notices).toEqual([]);
+  });
+
+  test("mine: a Not a bug close is a closed row only while unopened, and its words are cut long", async () => {
+    const s = await setup();
+    await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const r = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
+    await s.admin.mutation(api.requests.crewClose, { id: r.id, resolution: "notABug", body: "x".repeat(400) });
+    let out = await s.me.query(api.crewDesk.mine, {});
+    expect(out.reportsTotal).toBe(0);
+    expect(out.notices).toHaveLength(1);
+    expect(out.notices[0]).toMatchObject({ state: "closed", unread: true });
+    expect(out.notices[0].awaiting).toBeUndefined();
+    expect(out.notices[0].crewText).toHaveLength(CREW_TEXT_MAX);
+    expect(out.notices[0].crewText?.endsWith("…")).toBe(true);
+    await s.me.mutation(api.requests.markRead, { id: r.id });
+    out = await s.me.query(api.crewDesk.mine, {});
+    expect(out.notices).toEqual([]);
+  });
+
+  test(`mine: closed notices past ${CREW_DESK_SHOWN} are counted, not listed`, async () => {
+    const s = await setup();
+    const sets = [s.fx.baseId, s.fx.futureStarsId, s.fx.goldId, s.fx.setId, s.fx.year1986Id];
+    for (const variantId of sets) {
+      for (const platform of ["bsc", "ebay"] as const) {
+        const id = await openReport(s, ME.subject, variantId, platform);
+        await s.admin.mutation(api.requests.crewClose, { id, resolution: "notABug", body: "No." });
+      }
+    }
+    const out = await s.me.query(api.crewDesk.mine, {});
+    expect(out.notices).toHaveLength(CREW_DESK_SHOWN);
+    expect(out.noticesMore).toBe(sets.length * 2 - CREW_DESK_SHOWN);
   });
 
   test(`mine: reportedKeys names every open report, past the ${CREW_DESK_SHOWN} rows shown`, async () => {

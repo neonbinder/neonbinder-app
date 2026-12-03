@@ -1,23 +1,30 @@
 import { CheckCircleIcon } from "@heroicons/react/24/outline";
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
+import { Link } from "react-router";
 import NeonButton from "@/components/modules/NeonButton";
 import { Input } from "@/components/primitives/Input";
 import { MAX_SYNC_REPORT_NOTE } from "@/lib/collection/sync-report";
 import type { SyncProblemSet } from "../fake-data";
 import { MARKETPLACES } from "../dash-labels";
-import type { Crew } from "./crew";
+import { askThreadHref, type Crew } from "./crew";
 
 /**
  * NEO-536 — "Report to our crew", under a set holding back cards only the
- * crew can fix. Opens a short form in place (a note is optional): Enter
+ * crew can fix, or whose last sync failed (NEO-720). Opens a short form in place (a note is optional): Enter
  * sends, Escape backs out. Sent, the set reads "Reported" for as long as the
  * report is open: that comes from the collector's open reports, not from
  * this form, so it holds on a reload and clears when the crew closes it or
- * the collector withdraws it. Focus follows: into the note on open, onto the
+ * the collector withdraws it. NEO-720: the line links to the report's thread
+ * ("Open request" right after a send, "Reported, see thread" on a set that was
+ * reported earlier), and says so when the note could not be added because the
+ * thread is full. Focus follows: into the note on open, onto the
  * "Reported" line once sent (or, should the read not say "Reported" by the
  * render after the send, the button, so focus never sits nowhere waiting to
  * jump later), back to the button on Cancel.
  */
+/** The line's link: the line is green, so the link underlines to read as one. */
+const THREAD_LINK = "rounded-sm underline underline-offset-2 hover:no-underline focus-outline";
+
 export default function ReportToCrew({
   crew,
   set,
@@ -29,8 +36,10 @@ export default function ReportToCrew({
   variantId: string;
 }) {
   const market = MARKETPLACES[set.marketplace].name;
-  const reported = crew.isReported(variantId, set.marketplace);
+  const reportedId = crew.openReportOf(variantId, set.marketplace);
   const [open, setOpen] = useState(false);
+  // What this form sent just now: the request it opened (or re-opened) and whether its note went in.
+  const [sent, setSent] = useState<{ requestId: string; noteAdded: boolean } | null>(null);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -66,18 +75,21 @@ export default function ReportToCrew({
     if (busy) return;
     setBusy(true);
     setError(null);
-    const why = await crew.report({ variantId, platform: set.marketplace, note });
+    const result = await crew.report({ variantId, platform: set.marketplace, note });
     setBusy(false);
-    if (why) {
-      setError(why);
+    if ("error" in result) {
+      setError(result.error);
       return;
     }
+    setSent(result);
     setOpen(false);
     setNote("");
     focusNext.current = "status";
   }
 
-  if (reported && !open) {
+  // The line is the open report's: it goes when the report does, whatever this form sent.
+  const justSent = sent && sent.requestId === reportedId ? sent : null;
+  if (reportedId && !open) {
     return (
       <p
         ref={statusRef}
@@ -85,13 +97,36 @@ export default function ReportToCrew({
         className="mt-3 flex items-center gap-2 rounded-sm text-sm font-semibold text-neon-green-text focus-outline"
       >
         <CheckCircleIcon aria-hidden="true" className="size-5 shrink-0" />
-        <span>
-          Reported. Our crew&apos;s on it.
-          <span className="sr-only">
+        {justSent ? (
+          <span>
+            Reported. Our crew&apos;s on it.
+            <span className="sr-only">
+              {" "}
+              {set.setLabel} on {market}
+            </span>
             {" "}
-            {set.setLabel} on {market}
+            <Link to={askThreadHref(reportedId)} className={THREAD_LINK}>
+              Open request
+              <span className="sr-only">
+                {" "}
+                for {set.setLabel} on {market}
+              </span>
+            </Link>
+            {!justSent.noteAdded && (
+              <span className="mt-1 block text-ink-2">
+                Your note wasn&apos;t added because the thread is full.
+              </span>
+            )}
           </span>
-        </span>
+        ) : (
+          <Link to={askThreadHref(reportedId)} className={THREAD_LINK}>
+            Reported, see thread
+            <span className="sr-only">
+              {" "}
+              for {set.setLabel} on {market}
+            </span>
+          </Link>
+        )}
       </p>
     );
   }
@@ -107,6 +142,7 @@ export default function ReportToCrew({
           className="max-sm:min-h-11"
           onClick={() => {
             setOpen(true);
+            setSent(null);
             focusNext.current = "note";
           }}
         >

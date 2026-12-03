@@ -1,17 +1,21 @@
 import { useQuery } from "convex/react";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
+import type { Infer } from "convex/values";
 import { api } from "@/convex/_generated/api";
-import type { Doc, Id } from "@/convex/_generated/dataModel";
+import type { requestStatusValidator } from "@/convex/collectionRequests";
 import ChipGroup from "@/app/collection/final/ChipGroup";
 import { PLATFORM_NAME } from "@/lib/marketplace/listing-copy";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import RequestReview from "./RequestReview";
 import SyncReportReview from "./SyncReportReview";
 import AlsoReportedTag from "./AlsoReportedTag";
-import { heldBackWords, waitedFor } from "./syncReportCopy";
+import UnreadTag from "./UnreadTag";
+import { reportSummary, waitedFor } from "./syncReportCopy";
 
-type Status = Doc<"cardRequests">["status"];
+/** A request's status as the card and set queue reads it (a request the collector closed is nobody's to review). */
+type RequestStatus = Infer<typeof requestStatusValidator>;
+type Status = Exclude<RequestStatus, "closed">;
 
 const FILTERS: { id: Status; label: string }[] = [
   { id: "waiting", label: "Waiting" },
@@ -60,14 +64,17 @@ type OpenState = { fromList?: boolean } | null;
  * reads. Approving moves the collector's copies onto the catalog card;
  * declining leaves the card theirs, privately.
  *
- * NEO-536 — and the held-back sets collectors reported (`?kind=sync`), one
- * row per set and platform; closing one as Fixed or Not a bug closes every
- * open report on it.
+ * NEO-536 — and the held-back sets collectors reported (`?kind=sync`).
+ *
+ * NEO-720: every ask is a request with a thread, and a review is that thread
+ * with the kind's own actions in it. The sync list is one row per collector's
+ * request ("+N reported" says how many others have the same set open); a row
+ * whose collector wrote last says "New message" and comes first. Closing one
+ * as Fixed or Not a bug closes every open report on that set.
  *
  * The view lives in the URL so Back works: each "Show" chip (`?status=`,
  * `?kind=sync`) is a view of its own and pushes an entry, as a tab does, and
- * opening one item (`?open=<id>`, a cardRequests id, or a syncReports id
- * under `kind=sync`) pushes one, so Back steps back one view at a time. The
+ * opening one item (`?open=<id>`, a request's id) pushes one, so Back steps back one view at a time. The
  * dashboard links straight to one item. A malformed `?open=` id is harmless:
  * both reviews take a plain string and the server normalizes it, so it reads
  * as "not there". Whenever an item closes (Back to the list, browser Back or
@@ -87,7 +94,13 @@ export default function AdminCardRequestsPage() {
   const sync = view.kind === "sync";
 
   const requests = useQuery(api.collectionRequests.queue, view.kind === "requests" ? { status: view.status } : "skip");
-  const reports = useQuery(api.syncReports.queue, sync ? {} : "skip");
+  // The open requests whose collector wrote last: the "New message" rows, card and set requests apart from listing reports.
+  const unreadCatalog = useQuery(
+    api.requests.queue,
+    view.kind === "requests" && view.status === "waiting" ? { view: "open", kind: "catalog" } : "skip",
+  );
+  const reports = useQuery(api.requests.queue, sync ? { view: "open", kind: "listings" } : "skip");
+  const unreadIds = new Set((unreadCatalog?.rows ?? []).filter((r) => r.crewUnread).map((r) => r._id as string));
   const queueRef = useRef<HTMLElement>(null);
   const chipsRef = useRef<HTMLDivElement>(null);
 
@@ -143,7 +156,7 @@ export default function AdminCardRequestsPage() {
         <h2 className="mb-1 text-2xl font-semibold">Card Requests</h2>
         <p className="text-sm text-ink-3">
           {sync
-            ? "Sets collectors reported as held back. Closing one closes every report on that set."
+            ? "Sets collectors reported as held back or failing to sync. Closing one closes every report on that set."
             : "Cards and sets collectors asked us to add. Until we do, each one is theirs alone."}
         </p>
       </div>
@@ -185,9 +198,13 @@ export default function AdminCardRequestsPage() {
                         <span className="text-ink-3">{r.kind === "set" ? "Set: " : "Card: "}</span>
                         {r.label}
                       </span>
-                      <span className="block text-xs text-ink-3">
-                        {new Date(r.requestedAt).toLocaleDateString()}
-                        {r.hasPhotos ? " · photos" : ""}
+                      <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-3">
+                        <span>
+                          {new Date(r.requestedAt).toLocaleDateString()}
+                          {r.hasPhotos ? " · photos" : ""}
+                          {r.previousResolution ? ` · reopened, was ${r.previousResolution === "added" ? "added" : "declined"}` : ""}
+                        </span>
+                        {unreadIds.has(r._id) && <UnreadTag word="New message" />}
                       </span>
                     </button>
                   </li>
@@ -196,12 +213,12 @@ export default function AdminCardRequestsPage() {
             )
           ) : reports === undefined ? (
             <p className="text-sm text-ink-3">Loading…</p>
-          ) : reports.reports.length === 0 ? (
+          ) : reports.rows.length === 0 ? (
             <p className="text-sm text-ink-3">No sync reports open. Smooth sailing.</p>
           ) : (
             <>
               <ul className="space-y-1.5">
-                {reports.reports.map((r) => (
+                {reports.rows.map((r) => (
                   <li key={r._id}>
                     <button
                       type="button"
@@ -210,16 +227,16 @@ export default function AdminCardRequestsPage() {
                       className={itemClass(openId === r._id)}
                     >
                       <span className="block text-sm text-ink">
-                        <span className="text-ink-3">{PLATFORM_NAME[r.platform]}: </span>
+                        {"platform" in r.subject && <span className="text-ink-3">{PLATFORM_NAME[r.subject.platform]}: </span>}
                         {r.label}
                       </span>
                       <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-3">
                         <span>
-                          {heldBackWords(r.heldBack)}, {waitedFor(r.reportedAt, now)}
+                          {reportSummary(r.heldBack ?? 0, r.failed === true)}, {waitedFor(r.openedAt, now)}
                         </span>
-                        <AlsoReportedTag n={r.alsoReportedBy} />
+                        <AlsoReportedTag n={r.alsoReportedBy ?? 0} />
+                        {r.crewUnread && <UnreadTag word="New message" />}
                       </span>
-                      {r.note && <span className="mt-1 block line-clamp-2 text-xs text-ink-2">“{r.note}”</span>}
                     </button>
                   </li>
                 ))}
@@ -236,7 +253,7 @@ export default function AdminCardRequestsPage() {
             sync ? (
               <SyncReportReview key={openId} reportId={openId} onDone={backToList} />
             ) : (
-              <RequestReview key={openId} requestId={openId as Id<"cardRequests">} onDone={backToList} />
+              <RequestReview key={openId} requestId={openId} onDone={backToList} />
             )
           ) : (
             <p className="text-sm text-ink-3">{sync ? "Pick a report to review it." : "Pick a request to review it."}</p>

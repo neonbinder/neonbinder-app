@@ -149,6 +149,33 @@ describe("RequestThread", () => {
     expect(screen.queryByRole("button", { name: "Close request" })).toBeNull();
   });
 
+  it("the crew's Reply offers the others who reported the set, off by default, and sends alsoGroup only when ticked", async () => {
+    answers.set("requests:crewThread", { ...thread(), alsoReportedBy: 2 });
+    answers.set("requests:crewReply", { sent: 1 });
+    const label = "Also send to the 2 other collectors who reported this set";
+    render(<RequestThread side="crew" id="r1" alsoGroupLabel={label} />);
+    const box = screen.getByRole("checkbox", { name: label }) as HTMLInputElement;
+    expect(box.checked).toBe(false);
+    const reply = screen.getByRole("textbox", { name: "Reply to the collector" });
+    fireEvent.change(reply, { target: { value: "Looking." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(calls.filter((c) => c.name === "requests:crewReply")).toHaveLength(1));
+    expect(calls.find((c) => c.name === "requests:crewReply")?.args).toEqual({ id: "r1", body: "Looking." });
+    fireEvent.click(box);
+    fireEvent.change(reply, { target: { value: "Fixed." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(calls.filter((c) => c.name === "requests:crewReply")).toHaveLength(2));
+    expect(calls.filter((c) => c.name === "requests:crewReply")[1].args).toEqual({ id: "r1", body: "Fixed.", alsoGroup: true });
+    // Off again for the next reply.
+    await waitFor(() => expect((screen.getByRole("checkbox", { name: label }) as HTMLInputElement).checked).toBe(false));
+  });
+
+  it("no checkbox without a group, and never on the collector's side", () => {
+    answers.set("requests:crewThread", { ...thread(), alsoReportedBy: 0 });
+    render(<RequestThread side="crew" id="r1" />);
+    expect(screen.queryByRole("checkbox")).toBeNull();
+  });
+
   it("says so when the thread is gone", () => {
     answers.set("requests:thread", null);
     render(<RequestThread side="collector" id="r1" />);

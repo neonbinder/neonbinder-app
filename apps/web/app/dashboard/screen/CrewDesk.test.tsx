@@ -15,18 +15,18 @@ import DashboardScreen from "./DashboardScreen";
 import { alsoReportedLine } from "@/app/admin/card-requests/syncReportCopy";
 import { WITHDREW_SHOWN_MS } from "./CrewDesk";
 import { CREW_DESK_WAITING } from "@/convex/crewDesk";
-import { CrewProvider, MY_REQUESTS_HREF, WAITING_SHOWN, type Crew, type CrewAsk, type CrewDeskData } from "./crew";
+import { askThreadHref, CrewProvider, MY_REQUESTS_HREF, WAITING_SHOWN, type Crew, type CrewAsk, type CrewDeskData } from "./crew";
 import { heldLead, heldOrder, HELD_PREVIEW } from "./SyncStatus";
 
 afterEach(cleanup);
 
-const EMPTY_DESK: CrewDeskData = { mine: [], mineMore: 0, waiting: null, waitingMore: false };
+const EMPTY_DESK: CrewDeskData = { mine: [], mineOpen: 0, mineMore: 0, waiting: null, waitingMore: false };
 
 function crewOf(over: Partial<Crew> = {}): Crew {
   return {
     desk: EMPTY_DESK,
-    isReported: () => false,
-    report: vi.fn(async () => null),
+    openReportOf: () => null,
+    report: vi.fn(async () => ({ requestId: "req-1", noteAdded: true })),
     withdraw: vi.fn(async () => null),
     ...over,
   };
@@ -178,10 +178,14 @@ describe("Report to our crew on Sync status", () => {
     expect(screen.getAllByRole("button", { name: /^Report to our crew/ })).toHaveLength(1);
   });
 
-  it("never on a set whose last sync failed (NB runs it again), or one with no id to report by", () => {
+  it("also on a set whose last sync failed, with or without a crew card (NEO-720), but not one with no id to report by", () => {
     const failed = crewSet({ failure: "The marketplace didn't answer." });
     draw(failed.data, crewOf());
-    expect(reportButton(failed.set)).toBeNull();
+    expect(reportButton(failed.set)).not.toBeNull();
+    cleanup();
+    const failedNoCrewCard = crewSet({ failure: "The marketplace didn't answer.", crewFix: undefined });
+    draw(failedNoCrewCard.data, crewOf());
+    expect(reportButton(failedNoCrewCard.set)).not.toBeNull();
     cleanup();
     const noId = crewSet({ variantId: undefined });
     draw(noId.data, crewOf());
@@ -190,11 +194,11 @@ describe("Report to our crew on Sync status", () => {
 
   it("opens a note, Enter sends it, and the set reads Reported from the open reports", async () => {
     const { data, set } = crewSet();
-    const report = vi.fn(async (_input: Parameters<Crew["report"]>[0]) => null);
+    const report = vi.fn(async (_input: Parameters<Crew["report"]>[0]) => ({ requestId: "req-9", noteAdded: true }));
     function Harness({ children }: { children: ReactNode }) {
       const [reported, setReported] = useState(false);
       const crew = crewOf({
-        isReported: (variantId, platform) => reported && variantId === "variant-1" && platform === "ebay",
+        openReportOf: (variantId, platform) => (reported && variantId === "variant-1" && platform === "ebay" ? "req-9" : null),
         report: async (input) => {
           const out = await report(input);
           setReported(true);
@@ -227,13 +231,47 @@ describe("Report to our crew on Sync status", () => {
     const status = await within(sync).findByText(/^Reported\. Our crew's on it\./);
     await waitFor(() => expect(document.activeElement).toBe(status.closest("p")));
     expect(reportButton(set)).toBeNull();
+    // The line carries the way to the thread, and nothing about a note that went in.
+    const open = within(sync).getByRole("link", { name: /^Open request/ });
+    expect(open.getAttribute("href")).toBe(askThreadHref("req-9"));
+    expect(within(sync).queryByText(/thread is full/)).toBeNull();
   });
 
-  it("a set already reported reads Reported on load, with no button", () => {
+  it("a note the thread was too full to take is said, with the report still sent", async () => {
     const { data, set } = crewSet();
-    draw(data, crewOf({ isReported: (v, p) => v === "variant-1" && p === "ebay" }));
+    function Harness({ children }: { children: ReactNode }) {
+      const [reported, setReported] = useState(false);
+      const crew = crewOf({
+        openReportOf: () => (reported ? "req-9" : null),
+        report: async () => {
+          setReported(true);
+          return { requestId: "req-9", noteAdded: false };
+        },
+      });
+      return <CrewProvider value={crew}>{children}</CrewProvider>;
+    }
+    render(
+      <MemoryRouter initialEntries={["/dashboard"]}>
+        <Harness>
+          <DashboardScreen data={data} />
+        </Harness>
+      </MemoryRouter>,
+    );
+    fireEvent.click(reportButton(set)!);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: `Send report on ${set.setLabel} on eBay` }));
+    });
+    const sync = screen.getByRole("region", { name: "Sync status" });
+    expect(await within(sync).findByText("Your note wasn't added because the thread is full.")).toBeTruthy();
+    expect(within(sync).getByRole("link", { name: /^Open request/ })).toBeTruthy();
+  });
+
+  it("a set with an open request reads \"Reported, see thread\" on load, linking to it, with no button", () => {
+    const { data, set } = crewSet();
+    draw(data, crewOf({ openReportOf: (v, p) => (v === "variant-1" && p === "ebay" ? "req-7" : null) }));
     expect(reportButton(set)).toBeNull();
-    expect(screen.getByText(/^Reported\. Our crew's on it\./)).toBeTruthy();
+    const link = screen.getByRole("link", { name: /^Reported, see thread/ });
+    expect(link.getAttribute("href")).toBe(askThreadHref("req-7"));
   });
 
   it("Escape backs out without sending, and focus goes back to the button", () => {
@@ -259,7 +297,7 @@ describe("Report to our crew on Sync status", () => {
   it("a refused report shows the backend's sentence and keeps the note open", async () => {
     const { data, set } = crewSet();
     const why = "You have 50 reports open. Withdraw one, or wait for the crew to close some.";
-    draw(data, crewOf({ report: vi.fn(async () => why) }));
+    draw(data, crewOf({ report: vi.fn(async () => ({ error: why })) }));
     fireEvent.click(reportButton(set)!);
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: `Send report on ${set.setLabel} on eBay` }));
@@ -320,6 +358,7 @@ describe("the crew section under Sync status", () => {
         ask({ id: "c1", kind: "card", label: "2024 Topps Chrome #12 Ohtani" }),
         ask({ id: "s1", kind: "set", label: "1991 Upper Deck Final Edition" }),
       ],
+      mineOpen: 7,
       mineMore: 4,
     };
     draw(getDashboard(), crewOf({ desk }));
@@ -331,15 +370,16 @@ describe("the crew section under Sync status", () => {
     expect(within(mine).getByText("Card request")).toBeTruthy();
     expect(within(mine).getByText("Set request")).toBeTruthy();
     expect(within(mine).getByText("7 open")).toBeTruthy();
-    // Only a report is withdrawn here; a card or set request opens My requests, its name telling it apart.
+    // Only a report is withdrawn here; every row opens its own thread, its name telling it apart.
     expect(within(mine).getAllByRole("button", { name: /^Withdraw/ })).toHaveLength(1);
     const card = within(mine).getByRole("link", { name: /^2024 Topps Chrome #12 Ohtani/ });
-    expect(card.getAttribute("href")).toBe(MY_REQUESTS_HREF);
-    expect(card.textContent).toMatch(/Card request, in My requests, asked \S/);
+    expect(card.getAttribute("href")).toBe(askThreadHref("c1"));
+    expect(card.textContent).toMatch(/Card request, open request, asked \S/);
     const set = within(mine).getByRole("link", { name: /^1991 Upper Deck Final Edition/ });
-    expect(set.getAttribute("href")).toBe(MY_REQUESTS_HREF);
-    expect(set.textContent).toContain("Set request, in My requests");
-    expect(within(mine).queryByRole("link", { name: /^2024 Topps Chrome Base/ })).toBeNull();
+    expect(set.getAttribute("href")).toBe(askThreadHref("s1"));
+    expect(set.textContent).toContain("Set request, open request");
+    const report = within(mine).getByRole("link", { name: /^2024 Topps Chrome Base/ });
+    expect(report.getAttribute("href")).toBe("/requests?request=r1");
     expect(within(mine).getByRole("link", { name: "4 more in My requests" }).getAttribute("href")).toBe(MY_REQUESTS_HREF);
     expect(screen.queryByRole("region", { name: "From collectors" })).toBeNull();
   });
@@ -677,6 +717,7 @@ describe("the crew section under Sync status", () => {
   it("an admin with asks of their own sees both lists", () => {
     const desk: CrewDeskData = {
       mine: [ask({ id: "mine-1", kind: "set", label: "Mine" })],
+      mineOpen: 1,
       mineMore: 0,
       waiting: [ask({ id: "theirs-1", kind: "card", label: "Theirs" })],
       waitingMore: false,
@@ -708,5 +749,74 @@ describe("the crew section under Sync status", () => {
     expect(alsoReportedLine(0)).toBeNull();
     expect(alsoReportedLine(1)).toBe("+1 reported");
     expect(alsoReportedLine(SYNC_REPORT_GROUP_COUNT_CAP)).toBe(`${SYNC_REPORT_GROUP_COUNT_CAP}+ reported`);
+  });
+});
+
+describe("what is new on a collector's asks (NEO-720)", () => {
+  const section = () => screen.getByRole("region", { name: "With our crew" });
+  const REPORT = { id: "r1", kind: "report" as const, label: "2024 Topps Chrome Base", platform: "ebay" as const };
+
+  it("an unopened crew reply tags the row \"New reply\" and says what the crew wrote", () => {
+    const desk: CrewDeskData = {
+      ...EMPTY_DESK,
+      mineOpen: 1,
+      mine: [ask({ ...REPORT, unread: true, crewText: "Relinked it.", crewReplied: true })],
+    };
+    draw(getDashboard(), crewOf({ desk }));
+    const row = within(section()).getAllByRole("listitem")[0];
+    expect(within(row).getByText("New reply")).toBeTruthy();
+    expect(within(row).getByText("Our crew: Relinked it.")).toBeTruthy();
+    // The crew has written: no Withdraw.
+    expect(within(row).queryByRole("button", { name: /^Withdraw/ })).toBeNull();
+  });
+
+  it("a request with no crew message yet keeps its Withdraw, and a plain row has no tag or words", () => {
+    draw(getDashboard(), crewOf({ desk: { ...EMPTY_DESK, mineOpen: 1, mine: [ask({ ...REPORT, crewReplied: false })] } }));
+    const row = within(section()).getAllByRole("listitem")[0];
+    expect(within(row).getByRole("button", { name: /^Withdraw/ })).toBeTruthy();
+    expect(within(row).queryByText("New reply")).toBeNull();
+    expect(within(row).queryByText(/^Our crew:/)).toBeNull();
+  });
+
+  it("a closed request with a new reply still shows, with no open count", () => {
+    const desk: CrewDeskData = {
+      ...EMPTY_DESK,
+      mine: [ask({ ...REPORT, closed: true, unread: true, crewText: "Not a bug: it's a sheet row.", crewReplied: true })],
+    };
+    draw(getDashboard(), crewOf({ desk }));
+    expect(within(section()).getByText("New reply")).toBeTruthy();
+    expect(within(section()).getByText("Our crew: Not a bug: it's a sheet row.")).toBeTruthy();
+    expect(within(section()).queryByText(/ open$/)).toBeNull();
+    expect(within(section()).queryByRole("button", { name: /^Withdraw/ })).toBeNull();
+  });
+
+  it("a fixed report waiting on a sync says what the crew wrote, then to sync", () => {
+    const desk: CrewDeskData = {
+      ...EMPTY_DESK,
+      mine: [ask({ ...REPORT, closed: true, awaiting: "syncToSee", crewText: "League's set.", crewReplied: true })],
+    };
+    draw(getDashboard(), crewOf({ desk }));
+    const paragraphs = within(section())
+      .getAllByText(/^(Our crew: League's set\.|Sync to see it land\.)$/)
+      .map((p) => p.textContent);
+    expect(paragraphs).toEqual(["Our crew: League's set.", "Sync to see it land."]);
+  });
+
+  it("a fixed report still held back after a sync says so, and tells the collector to reply", () => {
+    const desk: CrewDeskData = {
+      ...EMPTY_DESK,
+      mine: [ask({ ...REPORT, closed: true, awaiting: "stillHeld", crewText: "League's set.", crewReplied: true })],
+    };
+    draw(getDashboard(), crewOf({ desk }));
+    expect(within(section()).getByText("Still held back after your sync. Reply to tell the crew.")).toBeTruthy();
+    expect(within(section()).queryByText("Sync to see it land.")).toBeNull();
+  });
+
+  it("an admin's \"From collectors\" row tags a collector's unopened message \"New message\"", () => {
+    const waiting = [ask({ id: "w1", kind: "report", label: "Their set", platform: "ebay", unread: true }), ask({ id: "w2", kind: "card", label: "Their card" })];
+    draw(getDashboard(), crewOf({ desk: { ...EMPTY_DESK, waiting } }));
+    const rows = within(screen.getByRole("region", { name: "From collectors" })).getAllByRole("listitem");
+    expect(within(rows[0]).getByText("New message")).toBeTruthy();
+    expect(within(rows[1]).queryByText("New message")).toBeNull();
   });
 });

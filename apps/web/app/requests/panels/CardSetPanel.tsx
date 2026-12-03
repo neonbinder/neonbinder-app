@@ -66,7 +66,7 @@ function Panel({ request: r }: { request: Mine }) {
     }
   };
 
-  const declined = r.status === "declined";
+  const declined = r.status === "declined" || r.status === "closed";
   // An added request with nothing left to file has nothing to show.
   if (!leftovers && r.status === "added") return null;
 

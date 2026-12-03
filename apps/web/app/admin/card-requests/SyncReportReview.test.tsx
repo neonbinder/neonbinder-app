@@ -4,6 +4,11 @@
  * Not a bug (which needs a note, here as on the server), the server's refusal
  * shown as it says it, and a closed report with nothing to press. The server
  * half is syncReports.test.ts.
+ *
+ * NEO-720: the review holds the request's thread (`RequestThread`, stood in for
+ * here: it has its own tests) with the close actions as its panel, the close
+ * is `requests.crewClose`, and the thread's Reply carries the "also send to the
+ * others" checkbox when others reported the set.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
@@ -25,6 +30,15 @@ vi.mock("convex/react", async () => {
   };
 });
 
+const threadProps = vi.hoisted(() => [] as { side: string; id: string; alsoGroupLabel?: string }[]);
+vi.mock("@/app/requests/RequestThread", () => ({
+  RequestThread: (props: { side: string; id: string; panel?: ReactNode; alsoGroupLabel?: string }) => {
+    threadProps.push({ side: props.side, id: props.id, alsoGroupLabel: props.alsoGroupLabel });
+    return <section aria-label="Thread">{props.panel}</section>;
+  },
+}));
+
+import type { ReactNode } from "react";
 import SyncReportReview, { NOT_A_BUG_NEEDS_A_NOTE } from "./SyncReportReview";
 import { ALSO_REPORTED_INK, syncReportWhen } from "./syncReportCopy";
 
@@ -34,12 +48,11 @@ const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function review(over: Record<string, unknown> = {}) {
   return {
     _id: "sr1",
-    status: "open",
+    state: "open",
     label: "2024 Topps Chrome Base",
     platform: "ebay",
     variantId: "v1",
     heldBack: 4,
-    note: "Ohtani and Judge never go up.",
     reportedAt: 1,
     lastUpdated: 1,
     ownerId: "user_9",
@@ -70,10 +83,11 @@ function show(onDone = () => {}) {
 
 beforeEach(() => {
   calls.length = 0;
+  threadProps.length = 0;
   answers.clear();
   answers.set("syncReports:review", review());
   answers.set("selectorOptions:getAncestorChain", CHAIN);
-  answers.set("syncReports:close", { closed: 4 });
+  answers.set("requests:crewClose", { closed: 4 });
 });
 afterEach(cleanup);
 
@@ -89,8 +103,6 @@ describe("SyncReportReview", () => {
     expect(judge.textContent).toContain("eBay asked for: “Team”");
     screen.getByText("1 card in the report isn't in NeonBinder anymore.");
     screen.getByText(/1 more card was held back too; the report keeps the first 3\./);
-    screen.getByText("Ohtani and Judge never go up.");
-    screen.getByText("Only our crew sees this.");
     screen.getByText("Also reported by 3 other collectors. Closing this closes theirs too.");
     expect(screen.getByRole("link", { name: "Open their Sync status" }).getAttribute("href")).toBe(
       "/admin/sync-status?owner=user_9",
@@ -111,7 +123,7 @@ describe("SyncReportReview", () => {
     const reportedAt = Date.UTC(2026, 10, 1, 15, 5, 42);
     const lastUpdated = Date.UTC(2026, 10, 3, 9, 30, 7);
     const closedAt = Date.UTC(2026, 10, 9, 20, 0, 13);
-    answers.set("syncReports:review", review({ reportedAt, lastUpdated, status: "fixed", closedAt, alsoReportedBy: 0 }));
+    answers.set("syncReports:review", review({ reportedAt, lastUpdated, state: "closed", resolution: "fixed", closedAt, alsoReportedBy: 0 }));
     show();
     expect(
       screen.getByText(new RegExp(`Reported ${literal(syncReportWhen(reportedAt))}, refreshed ${literal(syncReportWhen(lastUpdated))}\\.$`)),
@@ -133,7 +145,7 @@ describe("SyncReportReview", () => {
     fireEvent.change(screen.getByLabelText(TO_EVERYONE), { target: { value: "  Relinked both.  " } });
     fireEvent.click(screen.getByRole("button", { name: "Mark fixed" }));
     await waitFor(() =>
-      expect(calls).toEqual([{ name: "syncReports:close", args: { id: "sr1", outcome: "fixed", note: "Relinked both." } }]),
+      expect(calls).toEqual([{ name: "requests:crewClose", args: { id: "sr1", resolution: "fixed", body: "Relinked both." } }]),
     );
     const outcome = await screen.findByText("Marked fixed. 4 reports on this set closed with it.");
     await waitFor(() => expect(document.activeElement?.contains(outcome)).toBe(true));
@@ -142,17 +154,17 @@ describe("SyncReportReview", () => {
   });
 
   it("marks it fixed with no note at all", async () => {
-    answers.set("syncReports:close", { closed: 1 });
+    answers.set("requests:crewClose", { closed: 1 });
     show();
     fireEvent.click(screen.getByRole("button", { name: "Mark fixed" }));
-    await waitFor(() => expect(calls).toEqual([{ name: "syncReports:close", args: { id: "sr1", outcome: "fixed" } }]));
+    await waitFor(() => expect(calls).toEqual([{ name: "requests:crewClose", args: { id: "sr1", resolution: "fixed" } }]));
     await screen.findByText("Marked fixed.");
   });
 
   it("won't send Not a bug without a note: it says why and puts the keyboard in the note", () => {
     show();
     const note = screen.getByLabelText(TO_EVERYONE);
-    const helper = "Optional for Mark fixed. Not a bug needs one. Every collector who reported this set reads it.";
+    const helper = "Goes to 4 collectors. Each sees their own cards above it. Optional for Mark fixed. Not a bug needs one.";
     expect(describedBy(note)).toEqual([helper]);
     fireEvent.change(note, { target: { value: "   " } });
     fireEvent.click(screen.getByRole("button", { name: "Not a bug" }));
@@ -184,7 +196,7 @@ describe("SyncReportReview", () => {
   });
 
   it("closes as Not a bug with the note", async () => {
-    answers.set("syncReports:close", { closed: 1 });
+    answers.set("requests:crewClose", { closed: 1 });
     show();
     fireEvent.change(screen.getByLabelText(TO_EVERYONE), {
       target: { value: "eBay needs the team; add it on the card." },
@@ -193,8 +205,8 @@ describe("SyncReportReview", () => {
     await waitFor(() =>
       expect(calls).toEqual([
         {
-          name: "syncReports:close",
-          args: { id: "sr1", outcome: "notABug", note: "eBay needs the team; add it on the card." },
+          name: "requests:crewClose",
+          args: { id: "sr1", resolution: "notABug", body: "eBay needs the team; add it on the card." },
         },
       ]),
     );
@@ -202,7 +214,7 @@ describe("SyncReportReview", () => {
   });
 
   it("shows the server's refusal as it says it", async () => {
-    answers.set("syncReports:close", () => {
+    answers.set("requests:crewClose", () => {
       throw Object.assign(new Error("[Request ID: x] Server Error"), {
         data: { code: "SYNC_REPORT_INVALID", message: "That report is closed already." },
       });
@@ -214,15 +226,58 @@ describe("SyncReportReview", () => {
     expect(screen.getByRole("button", { name: "Mark fixed" })).toBeTruthy();
   });
 
-  it("a closed report shows how it closed and the crew's note, with nothing to press", () => {
-    answers.set("syncReports:review", review({ status: "notABug", closedAt: 5, closeNote: "Add the team on the card.", alsoReportedBy: 0 }));
+  it("a closed report shows how it closed, with nothing to press", () => {
+    answers.set("syncReports:review", review({ state: "closed", resolution: "notABug", closedAt: 5, alsoReportedBy: 0 }));
     show();
     screen.getByText("Not a bug");
-    screen.getByText("Add the team on the card.");
     expect(screen.queryByRole("button", { name: "Mark fixed" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Not a bug" })).toBeNull();
     expect(screen.queryByLabelText("Note to the collector")).toBeNull();
     expect(screen.queryByLabelText(TO_EVERYONE)).toBeNull();
+  });
+
+  it("one the collector closed themselves says so", () => {
+    answers.set("syncReports:review", review({ state: "closed", closedAt: 5, alsoReportedBy: 0 }));
+    show();
+    screen.getByText("Closed by the collector");
+    expect(screen.queryByRole("button", { name: "Mark fixed" })).toBeNull();
+  });
+
+  it("sits the request's thread under the report, as the crew, with the Mark fixed note's helper and placeholder", () => {
+    show();
+    expect(threadProps.at(-1)).toMatchObject({ side: "crew", id: "sr1" });
+    const note = screen.getByLabelText(TO_EVERYONE);
+    expect(note.getAttribute("placeholder")).toBe("Relinked the card to the right listing. Sync again and it goes up.");
+    expect(note.getAttribute("placeholder")).not.toMatch(/#\d/);
+  });
+
+  it("the thread's Reply offers the others who reported the set, and nothing when nobody did", () => {
+    show();
+    expect(threadProps.at(-1)?.alsoGroupLabel).toBe("Also send to the 3 other collectors who reported this set");
+    cleanup();
+    answers.set("syncReports:review", review({ alsoReportedBy: 1 }));
+    show();
+    expect(threadProps.at(-1)?.alsoGroupLabel).toBe("Also send to the 1 other collector who reported this set");
+    cleanup();
+    answers.set("syncReports:review", review({ alsoReportedBy: 20 }));
+    show();
+    expect(threadProps.at(-1)?.alsoGroupLabel).toBe("Also send to the 20 or more other collectors who reported this set");
+    cleanup();
+    answers.set("syncReports:review", review({ alsoReportedBy: 0 }));
+    show();
+    expect(threadProps.at(-1)?.alsoGroupLabel).toBeUndefined();
+  });
+
+  it("a failed sync shows NB's sentence above the links, with no held-cards heading when none were named", () => {
+    answers.set(
+      "syncReports:review",
+      review({ failure: "BuySportsCards' sheet couldn't be read.", cards: [], cardsGone: 0, heldBack: 0, alsoReportedBy: 0 }),
+    );
+    show();
+    const sentence = screen.getByText("BuySportsCards' sheet couldn't be read.");
+    const link = screen.getByRole("link", { name: "Open their Sync status" });
+    expect(sentence.compareDocumentPosition(link) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: /^Held back on/ })).toBeNull();
   });
 
   it("says so when the report is gone", () => {

@@ -3,6 +3,10 @@
  * already in the set with that number, adding it to its checklist and
  * approving, and declining with a note. The server half (copies moving,
  * the exactly-one guard) is collectionRequests.test.ts.
+ *
+ * NEO-720: the decision is the panel of the request's thread
+ * (`RequestThread`, stood in for here: it has its own tests); a request the
+ * collector closed themselves has nothing left to decide.
  */
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
@@ -26,6 +30,15 @@ vi.mock("convex/react", async () => {
 // The picker reads players and the theme; neither matters here.
 vi.mock("@/components/SetSelector/PlayerPicker", () => ({ default: () => null }));
 
+const threadProps = vi.hoisted(() => [] as { side: string; id: string }[]);
+vi.mock("@/app/requests/RequestThread", () => ({
+  RequestThread: (props: { side: string; id: string; panel?: ReactNode }) => {
+    threadProps.push({ side: props.side, id: props.id });
+    return <section aria-label="Thread">{props.panel}</section>;
+  },
+}));
+
+import type { ReactNode } from "react";
 import RequestReview from "./RequestReview";
 
 const SET = {
@@ -67,13 +80,14 @@ function review(over: Record<string, unknown> = {}) {
 function show() {
   return render(
     <MemoryRouter>
-      <RequestReview requestId={"r1" as never} onDone={() => {}} />
+      <RequestReview requestId="r1" onDone={() => {}} />
     </MemoryRouter>,
   );
 }
 
 beforeEach(() => {
   calls.length = 0;
+  threadProps.length = 0;
   answers.clear();
   answers.set("collectionRequests:approveCard", { moved: 1 });
 });
@@ -129,6 +143,28 @@ describe("RequestReview", () => {
       expect(photo.className.split(/\s+/)).toEqual(expect.arrayContaining(["h-full", "w-full", "object-contain"]));
       expect(photo.className.split(/\s+/)).not.toContain("w-auto");
     }
+  });
+
+  it("sits the request's thread under what was asked, as the crew", () => {
+    answers.set("collectionRequests:review", review());
+    show();
+    expect(threadProps.at(-1)).toEqual({ side: "crew", id: "r1" });
+  });
+
+  it("a request the collector closed has nothing to decide", () => {
+    answers.set("collectionRequests:review", review({ status: "closed", decidedAt: 5 }));
+    show();
+    screen.getByText("The collector closed this request. Nothing left to decide.");
+    expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add and approve" })).toBeNull();
+    expect(screen.queryByLabelText("Note to the collector (optional)")).toBeNull();
+  });
+
+  it("a declined request can still be approved (a change of mind), with no Decline", () => {
+    answers.set("collectionRequests:review", review({ status: "declined", decidedAt: 5 }));
+    show();
+    expect(screen.getByRole("button", { name: "Add and approve" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
   });
 
   it("sends a typed checklist to the set builder, and declines", async () => {

@@ -19,12 +19,13 @@
  */
 
 import { v } from "convex/values";
-import type { Doc } from "./_generated/dataModel";
-import { query } from "./_generated/server";
+import type { Doc, Id } from "./_generated/dataModel";
+import { query, type QueryCtx } from "./_generated/server";
 import { requireAdmin, requireSignedIn } from "./auth";
 import { MAX_REQUEST_LIST } from "./collectionRequests";
+import { awaitingOf } from "./requests";
 import { alsoReportedBy } from "./syncReports";
-import { cardRequestKindValidator, listingPlatformValidator, requestStateValidator } from "./schema";
+import { cardRequestKindValidator, listingPlatformValidator, requestKindValidator, requestStateValidator } from "./schema";
 import { MAX_OPEN_SYNC_REPORTS } from "../lib/collection/sync-report";
 
 type SyncRequest = Extract<Doc<"requests">, { kind: "sync" }>;
@@ -39,6 +40,12 @@ export const CREW_DESK_SHOWN = 6;
  * draws that many, so neither kind needs more; the rest live on Card Requests.
  */
 export const CREW_DESK_WAITING = 8;
+/** Unread requests `mine` reads at most for "New reply" rows (open or closed). */
+export const CREW_DESK_UNREAD_SCAN = 20;
+/** Newest messages read to find the crew's last words on one row. */
+const CREW_TEXT_SCAN = 20;
+/** The crew's words a dashboard row carries (cut with an ellipsis; the thread has the rest). */
+export const CREW_TEXT_MAX = 240;
 /**
  * Open reports `waiting` reads at most while finding `CREW_DESK_WAITING` + 1
  * sets (several collectors can report one set). Past it, "more".
@@ -61,6 +68,27 @@ const reportItemValidator = v.object({
   variantId: v.id("selectorOptions"),
   heldBack: v.number(),
   reportedAt: v.number(),
+  /** The crew has posted on it: Withdraw is gone. */
+  crewReplied: v.boolean(),
+});
+
+/**
+ * A request the collector has something to act on: a crew message not yet
+ * opened (`unread`, open or closed), or a Mark-fixed report waiting on a sync
+ * (`awaiting`). `crewText` is the crew's last words, only where a row shows
+ * them (unread, or waiting to sync).
+ */
+const noticeValidator = v.object({
+  _id: v.id("requests"),
+  kind: requestKindValidator,
+  state: requestStateValidator,
+  label: v.string(),
+  platform: v.optional(listingPlatformValidator),
+  openedAt: v.number(),
+  unread: v.boolean(),
+  crewReplied: v.boolean(),
+  awaiting: v.optional(v.union(v.literal("syncToSee"), v.literal("stillHeld"))),
+  crewText: v.optional(v.string()),
 });
 
 /** An admin's report row: with how many other collectors have that set open too (`syncReports.queue`'s count). */
@@ -117,6 +145,9 @@ export const mine = query({
     reportsTotal: v.number(),
     reportedKeys: v.array(reportedKeyValidator),
     requestKeys: v.array(requestKeyValidator),
+    notices: v.array(noticeValidator),
+    /** Closed notices past `CREW_DESK_SHOWN` (the open ones are in `requests` and `reports`). */
+    noticesMore: v.number(),
   }),
   handler: async (ctx) => {
     const ownerId = await requireSignedIn(ctx);
@@ -176,6 +207,7 @@ export const mine = query({
         variantId: r.subject.variantId,
         heldBack: r.detail.heldBack,
         reportedAt: r.openedAt,
+        crewReplied: r.crewMessageAt !== undefined,
       })),
       reportsTotal: openReports.length,
       reportedKeys: openReports.map((r) => ({
@@ -185,9 +217,65 @@ export const mine = query({
         state: "open" as const,
       })),
       requestKeys,
+      ...(await noticesOf(ctx, ownerId)),
     };
   },
 });
+
+/** The crew's last words on a request, cut to `CREW_TEXT_MAX`; undefined when it has posted none. */
+async function crewTextOf(ctx: QueryCtx, requestId: Id<"requests">): Promise<string | undefined> {
+  const newest = await ctx.db
+    .query("requestMessages")
+    .withIndex("by_request_at", (q) => q.eq("requestId", requestId))
+    .order("desc")
+    .take(CREW_TEXT_SCAN);
+  const body = newest.find((m) => m.from === "crew" && m.body !== undefined)?.body;
+  if (body === undefined) return undefined;
+  return body.length > CREW_TEXT_MAX ? `${body.slice(0, CREW_TEXT_MAX - 1)}…` : body;
+}
+
+/**
+ * The requests with something for the collector to act on, whatever their
+ * state: those with an unopened crew message (the newest `CREW_DESK_UNREAD_SCAN`)
+ * and Mark-fixed sync reports still waiting on a sync (`awaitingSync`, at most
+ * `MAX_OPEN_SYNC_REPORTS`). Open ones overlay their row in `requests` or
+ * `reports`; closed ones are rows of their own, the newest `CREW_DESK_SHOWN`
+ * (`noticesMore`: the rest).
+ */
+async function noticesOf(ctx: QueryCtx, ownerId: string) {
+  const unread = await ctx.db
+    .query("requests")
+    .withIndex("by_owner_collector_unread", (q) => q.eq("ownerId", ownerId).eq("collectorUnread", true))
+    .order("desc")
+    .take(CREW_DESK_UNREAD_SCAN);
+  const awaiting = await ctx.db
+    .query("requests")
+    .withIndex("by_owner_awaiting_subject", (q) => q.eq("ownerId", ownerId).eq("awaitingSync", true))
+    .take(MAX_OPEN_SYNC_REPORTS);
+  const byId = new Map<string, Doc<"requests">>();
+  for (const r of [...unread, ...awaiting]) byId.set(r._id, r);
+  const all = [...byId.values()].sort((a, b) => b.activityAt - a.activityAt);
+  const open = all.filter((r) => r.state === "open");
+  const closed = all.filter((r) => r.state === "closed");
+  const notices = [];
+  for (const r of [...open, ...closed.slice(0, CREW_DESK_SHOWN)]) {
+    const state = await awaitingOf(ctx, r);
+    const crewText = r.collectorUnread || state === "syncToSee" ? await crewTextOf(ctx, r._id) : undefined;
+    notices.push({
+      _id: r._id,
+      kind: r.kind,
+      state: r.state,
+      label: r.label,
+      ...(r.kind === "sync" ? { platform: r.subject.platform } : {}),
+      openedAt: r.openedAt,
+      unread: r.collectorUnread,
+      crewReplied: r.crewMessageAt !== undefined,
+      ...(state !== undefined ? { awaiting: state } : {}),
+      ...(crewText !== undefined ? { crewText } : {}),
+    });
+  }
+  return { notices, noticesMore: Math.max(0, closed.length - CREW_DESK_SHOWN) };
+}
 
 /**
  * Every collector's open asks, for an admin: open card and set requests

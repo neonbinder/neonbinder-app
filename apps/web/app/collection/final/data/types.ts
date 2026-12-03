@@ -241,7 +241,8 @@ export interface Card {
   finish: Finish;
   /**
    * NEO-361 — set on a card the collector owns that NB doesn't have: one they
-   * asked us to add (waiting), or one we didn't (declined). It is theirs
+   * asked us to add (waiting), one we didn't (declined), or one they closed
+   * themselves (closed). It is theirs
    * alone, in no checklist and no count, and shows a small "not a known NB
    * card" marker wherever it is drawn. Absent on every catalog card.
    */
@@ -253,7 +254,7 @@ export interface OwnCard {
   /** The request that made it. Absent on a public share page, which never learns it. */
   requestId?: string;
   /** Absent on a public share page, which never learns it. */
-  status?: "waiting" | "declined";
+  status?: "waiting" | "declined" | "closed";
   /** False when the set is one the collector asked for, not an NB set. */
   nbSet: boolean;
   /** What the collector wrote about it. */

@@ -137,6 +137,7 @@ import {
   type BinderNeeds,
   type BinderSettings,
   type DeclinedCard,
+  type OwnCard,
   type FoundCards,
   type RuleMatches,
   type SmartRule,
@@ -319,6 +320,11 @@ function typedVariant(id: string, name: string): VariantRef {
   };
 }
 
+/** An own card's request status as the views read it: a card the collector closed the request on is neither waiting nor declined. */
+export function ownStatusOf(status: RawOwnCard["status"]): NonNullable<OwnCard["status"]> {
+  return status === "declined" ? "declined" : status === "closed" ? "closed" : "waiting";
+}
+
 /**
  * NEO-361 — the collector's own card as the views draw any card: the NB set
  * and checklist it belongs in when they picked them, else the set they asked
@@ -328,7 +334,7 @@ function typedVariant(id: string, name: string): VariantRef {
 function toOwnCard(raw: RawOwnCard): Card | null {
   return ownCardOf(raw._id, raw, {
     requestId: raw.requestId,
-    status: raw.status === "declined" ? "declined" : "waiting",
+    status: ownStatusOf(raw.status),
     nbSet: raw.set !== null,
     ...(raw.notes ? { notes: raw.notes } : {}),
     ...(raw.frontImageUrl ? { frontImageUrl: raw.frontImageUrl } : {}),

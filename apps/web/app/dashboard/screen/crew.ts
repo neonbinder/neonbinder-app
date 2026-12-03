@@ -7,6 +7,11 @@ import type { Marketplace } from "../dash-labels";
  * and, for an admin, every collector's ("From collectors"), plus the two
  * actions on a held-back set (report it, withdraw a report).
  *
+ * NEO-720: every ask is a request with a thread. A row opens its thread
+ * (`askThreadHref`); a request with an unopened crew reply (open or closed)
+ * is tagged "New reply" and says what the crew wrote; a report waiting on a
+ * sync says so.
+ *
  * Only the signed-in page supplies it (`../real/useCrewDesk`, through
  * `CrewProvider`). The logged-out demo has no crew: with none, Sync status
  * draws no Report button and the crew section draws nothing, so the demo
@@ -28,12 +33,27 @@ export interface CrewAsk {
   at: number;
   /** For a sync report the admin sees: other collectors with the same set open, to `SYNC_REPORT_GROUP_COUNT_CAP`. */
   alsoReportedBy?: number;
+  /** Closed asks only show while they have something to act on (a "New reply", a sync to wait for). */
+  closed?: boolean;
+  /** The collector's side has a crew message not opened yet ("New reply"); for an admin's row, a collector message the crew has not opened ("New message"). */
+  unread?: boolean;
+  /** The crew's last words, cut short, on a row that shows them. */
+  crewText?: string;
+  /** A Mark-fixed report: waiting on a sync, or still held back after one. */
+  awaiting?: AskAwaiting;
+  /** The crew has posted on it: a report's Withdraw is gone. */
+  crewReplied?: boolean;
 }
+
+/** Where a Mark-fixed report waits, as `requests.mine` says it. */
+export type AskAwaiting = "syncToSee" | "stillHeld";
 
 export interface CrewDeskData {
   /** The collector's open asks, newest first. */
   mine: CrewAsk[];
-  /** Open asks past `mine` (the totals say how many). */
+  /** How many of the collector's asks are open (the rows may add closed ones with news). */
+  mineOpen: number;
+  /** Asks past `mine`, open or with news (the totals say how many). */
   mineMore: number;
   /** For an admin: every collector's open asks, oldest first; null for anyone else (or while it loads). */
   waiting: CrewAsk[] | null;
@@ -41,13 +61,16 @@ export interface CrewDeskData {
   waitingMore: boolean;
 }
 
+/** What a report came back with: its request (a re-report names the same one), or the sentence saying why not. */
+export type ReportResult = { requestId: string; noteAdded: boolean } | { error: string };
+
 export interface Crew {
   /** Undefined while the reads settle. */
   desk: CrewDeskData | undefined;
-  /** Has the collector an open report on this set and marketplace? */
-  isReported(variantId: string, platform: Marketplace): boolean;
-  /** Report a held-back set. Resolves to null when it went through, or the sentence saying why not. */
-  report(input: { variantId: string; platform: Marketplace; note: string }): Promise<string | null>;
+  /** The collector's open request on this set and marketplace (its id), or null when there is none. */
+  openReportOf(variantId: string, platform: Marketplace): string | null;
+  /** Report a held-back or failed set. */
+  report(input: { variantId: string; platform: Marketplace; note: string }): Promise<ReportResult>;
   /** Withdraw one of the collector's open reports. Null when done, or why not. */
   withdraw(reportId: string): Promise<string | null>;
 }
@@ -61,8 +84,13 @@ export function useCrew(): Crew | null {
   return useContext(CrewContext);
 }
 
-/** Where the collector's whole list of asks lives (Collection → Checklists → My requests). */
-export const MY_REQUESTS_HREF = "/collection?tab=checklists&ask=mine";
+/** Where the collector's whole list of requests lives. */
+export const MY_REQUESTS_HREF = "/requests";
+
+/** One request's thread on the Requests page. */
+export function askThreadHref(id: string): string {
+  return `${MY_REQUESTS_HREF}?${new URLSearchParams({ request: id })}`;
+}
 
 /** Where an admin reviews the asks. */
 export const ADMIN_REQUESTS_HREF = "/admin/card-requests";
