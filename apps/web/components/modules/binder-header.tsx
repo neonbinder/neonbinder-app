@@ -135,7 +135,7 @@ export default function BinderHeader({
             <span
               id={dotId}
               aria-hidden="true"
-              className="absolute right-1.5 top-1.5 size-2.5 rounded-full bg-pick-amber-rule ring-2 ring-surface"
+              className="absolute right-1.5 top-1.5 size-2.5 rounded-full bg-pick-amber-ink ring-2 ring-surface"
             >
               <span className="sr-only">Unread messages</span>
             </span>

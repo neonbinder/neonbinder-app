@@ -4,9 +4,11 @@ import { SkeletonBars } from "@/app/collection/final/catalog/Skeleton";
 import ChipGroup from "@/app/collection/final/ChipGroup";
 import { ChoiceRadioGroup } from "@/components/SetUp/ui";
 import { api } from "@/convex/_generated/api";
-import { PLATFORM_NAME } from "@/lib/marketplace/listing-copy";
-import { CLOSED_WORD, REQUEST_CHIPS, RESOLUTION_WORDS } from "@/lib/requests/kinds";
+import { REQUEST_CHIPS } from "@/lib/requests/kinds";
 import type { RequestChip, RequestShow } from "@/lib/requests/types";
+import { MARKETPLACES } from "@/app/dashboard/dash-labels";
+import UnreadTag from "@/app/admin/card-requests/UnreadTag";
+import { statusPill } from "./statusPill";
 
 type Row = FunctionReturnType<typeof api.requests.mine>["rows"][number];
 
@@ -38,24 +40,11 @@ export const LIST_COPY = {
 
 const PILL = "shrink-0 rounded-full border px-2 py-0.5 text-xs";
 
-/** The status pill's words and look: where the request stands, from the collector's side. */
-export function statusPill(row: Row): { word: string; cls: string } {
-  if (row.state === "closed") {
-    const word = row.resolution ? RESOLUTION_WORDS[row.resolution] : CLOSED_WORD;
-    const cls =
-      row.resolution === "fixed" || row.resolution === "added"
-        ? "border-neon-green/60 text-neon-green-text"
-        : "border-rule-strong text-ink-2";
-    return { word, cls };
-  }
-  return row.lastMessageFrom === "crew"
-    ? { word: "Your move", cls: "border-neon-blue/60 text-neon-blue-text" }
-    : { word: "Waiting on our crew", cls: "border-rule-strong text-ink-2" };
-}
+export { statusPill };
 
-/** A sync row's marketplace, in its name; a card or set row has none. */
-function marketplaceOf(row: Row): string | undefined {
-  return row.kind === "sync" && "platform" in row.subject ? PLATFORM_NAME[row.subject.platform] : undefined;
+/** A sync row's marketplace, as the dashboard names it; a card or set row has none. */
+function marketplaceOf(row: Row): (typeof MARKETPLACES)[keyof typeof MARKETPLACES] | undefined {
+  return row.kind === "sync" && "platform" in row.subject ? MARKETPLACES[row.subject.platform] : undefined;
 }
 
 /**
@@ -144,13 +133,15 @@ function RequestRow({ row, open, onOpen }: { row: Row; open: boolean; onOpen: (i
       >
         <span className="block text-sm text-ink">{row.label}</span>
         <span className="mt-1 flex flex-wrap items-center gap-1.5">
-          {marketplace && <span className={`${PILL} border-rule-strong text-ink-2`}>{marketplace}</span>}
-          <span className={`${PILL} ${pill.cls}`}>{pill.word}</span>
-          {row.unread && (
-            <span className={`${PILL} border-pick-amber-rule bg-pick-amber font-semibold text-pick-amber-ink`}>
-              {LIST_COPY.newReply}
+          {marketplace && (
+            <span className={`${PILL} border-rule-strong text-ink-2`}>
+              {/* The short name is seen, the full one read: the dashboard's pill. */}
+              <span aria-hidden="true">{marketplace.short}</span>
+              <span className="sr-only">{marketplace.name}</span>
             </span>
           )}
+          <span className={`${PILL} ${pill.cls}`}>{pill.word}</span>
+          {row.unread && <UnreadTag word={LIST_COPY.newReply} />}
         </span>
       </button>
     </li>

@@ -105,7 +105,7 @@ export default function ReportToCrew({
               {set.setLabel} on {market}
             </span>
             {" "}
-            <Link to={askThreadHref(reportedId)} className={THREAD_LINK}>
+            <Link to={askThreadHref(reportedId, "open")} className={THREAD_LINK}>
               Open request
               <span className="sr-only">
                 {" "}
@@ -121,7 +121,7 @@ export default function ReportToCrew({
             )}
           </span>
         ) : (
-          <Link to={askThreadHref(reportedId)} className={THREAD_LINK}>
+          <Link to={askThreadHref(reportedId, "open")} className={THREAD_LINK}>
             Reported, see thread
             <span className="sr-only">
               {" "}

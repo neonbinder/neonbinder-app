@@ -25,6 +25,7 @@ function crewOf(over: Partial<Crew> = {}): Crew {
   return {
     desk: EMPTY_DESK,
     openReportOf: () => null,
+    awaitingOf: () => null,
     report: vi.fn(async () => ({ requestId: "req-1", noteAdded: true })),
     withdraw: vi.fn(async () => null),
     ...over,
@@ -88,7 +89,7 @@ describe("Report in the card panel (NEO-569)", () => {
   it("once reported, the panel says so instead", async () => {
     open("ebay.noLeague", crewOf({ openReportOf: () => "req-1" }));
     const panel = await screen.findByRole("dialog");
-    expect(within(panel).getByRole("link", { name: /^Reported, see thread/ }).getAttribute("href")).toBe("/requests?request=req-1");
+    expect(within(panel).getByRole("link", { name: /^Reported, see thread/ }).getAttribute("href")).toBe("/requests?request=req-1&show=open");
     expect(within(panel).queryByRole("button", { name: /^Report to our crew/ })).toBeNull();
   });
 

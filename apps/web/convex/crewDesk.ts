@@ -25,8 +25,16 @@ import { requireAdmin, requireSignedIn } from "./auth";
 import { MAX_REQUEST_LIST } from "./collectionRequests";
 import { awaitingOf } from "./requests";
 import { alsoReportedBy } from "./syncReports";
-import { cardRequestKindValidator, listingPlatformValidator, requestKindValidator, requestStateValidator } from "./schema";
+import {
+  cardRequestKindValidator,
+  listingPlatformValidator,
+  requestKindValidator,
+  requestResolutionValidator,
+  requestSideValidator,
+  requestStateValidator,
+} from "./schema";
 import { MAX_OPEN_SYNC_REPORTS } from "../lib/collection/sync-report";
+import type { RequestAwaiting } from "../lib/requests/types";
 
 type SyncRequest = Extract<Doc<"requests">, { kind: "sync" }>;
 type CatalogRequest = Exclude<Doc<"requests">, { kind: "sync" }>;
@@ -57,6 +65,8 @@ const requestItemValidator = v.object({
   requestedAt: v.number(),
   /** The collector's newest message the crew has not opened (a "New message" row). */
   crewUnread: v.boolean(),
+  /** Who wrote last (none: no message yet). `waiting` rows leave it out. */
+  lastMessageFrom: v.optional(requestSideValidator),
 });
 
 const reportItemValidator = v.object({
@@ -68,6 +78,8 @@ const reportItemValidator = v.object({
   reportedAt: v.number(),
   /** The crew has posted on it: Withdraw is gone. */
   crewReplied: v.boolean(),
+  /** Who wrote last (none: no message yet). */
+  lastMessageFrom: v.optional(requestSideValidator),
 });
 
 /**
@@ -80,11 +92,14 @@ const noticeValidator = v.object({
   _id: v.id("requests"),
   kind: requestKindValidator,
   state: requestStateValidator,
+  /** How a closed request was settled, for the status pill a closed row wears. */
+  resolution: v.optional(requestResolutionValidator),
   label: v.string(),
   platform: v.optional(listingPlatformValidator),
   openedAt: v.number(),
   unread: v.boolean(),
   crewReplied: v.boolean(),
+  lastMessageFrom: v.optional(requestSideValidator),
   awaiting: v.optional(v.union(v.literal("syncToSee"), v.literal("stillHeld"))),
   crewText: v.optional(v.string()),
 });
@@ -103,6 +118,14 @@ const waitingReportItemValidator = v.object({
   alsoReportedBy: v.number(),
   /** The collector's newest message the crew has not opened. */
   crewUnread: v.boolean(),
+});
+
+/** One set and platform whose Mark-fixed report waits on a sync, and where it stands (`requests.mine`'s `awaiting`). */
+const awaitingKeyValidator = v.object({
+  variantId: v.id("selectorOptions"),
+  platform: listingPlatformValidator,
+  requestId: v.id("requests"),
+  awaiting: v.union(v.literal("syncToSee"), v.literal("stillHeld")),
 });
 
 /** One set and platform the caller has an open report on, and that report. */
@@ -144,6 +167,8 @@ export const mine = query({
     reportedKeys: v.array(reportedKeyValidator),
     requestKeys: v.array(requestKeyValidator),
     notices: v.array(noticeValidator),
+    /** Every Mark-fixed report waiting on a sync, by set and platform (not only the shown notices), so Sync status can say so. */
+    awaitingKeys: v.array(awaitingKeyValidator),
     /** Closed notices past `CREW_DESK_SHOWN` (the open ones are in `requests` and `reports`). */
     noticesMore: v.number(),
   }),
@@ -196,6 +221,7 @@ export const mine = query({
         label: r.label,
         requestedAt: r.openedAt,
         crewUnread: r.crewUnread,
+        ...(r.lastMessageFrom !== undefined ? { lastMessageFrom: r.lastMessageFrom } : {}),
       })),
       requestsTotal: waiting.length,
       reports: openReports.slice(0, CREW_DESK_SHOWN).map((r) => ({
@@ -206,6 +232,7 @@ export const mine = query({
         heldBack: r.detail.heldBack,
         reportedAt: r.openedAt,
         crewReplied: r.crewMessageAt !== undefined,
+        ...(r.lastMessageFrom !== undefined ? { lastMessageFrom: r.lastMessageFrom } : {}),
       })),
       reportsTotal: openReports.length,
       reportedKeys: openReports.map((r) => ({
@@ -253,24 +280,41 @@ async function noticesOf(ctx: QueryCtx, ownerId: string) {
   const all = [...byId.values()].sort((a, b) => b.activityAt - a.activityAt);
   const open = all.filter((r) => r.state === "open");
   const closed = all.filter((r) => r.state === "closed");
+  // Where each waiting report stands: one indexed read apiece, bounded by the `awaiting` take above.
+  const standing = new Map<string, RequestAwaiting | undefined>();
+  const awaitingKeys = [];
+  for (const r of awaiting) {
+    const state = await awaitingOf(ctx, r);
+    standing.set(r._id, state);
+    if (state !== undefined && r.kind === "sync") {
+      awaitingKeys.push({
+        variantId: r.subject.variantId,
+        platform: r.subject.platform,
+        requestId: r._id,
+        awaiting: state,
+      });
+    }
+  }
   const notices = [];
   for (const r of [...open, ...closed.slice(0, CREW_DESK_SHOWN)]) {
-    const state = await awaitingOf(ctx, r);
+    const state = standing.has(r._id) ? standing.get(r._id) : await awaitingOf(ctx, r);
     const crewText = r.collectorUnread || state === "syncToSee" ? await crewTextOf(ctx, r._id) : undefined;
     notices.push({
       _id: r._id,
       kind: r.kind,
       state: r.state,
+      ...(r.resolution !== undefined ? { resolution: r.resolution } : {}),
       label: r.label,
       ...(r.kind === "sync" ? { platform: r.subject.platform } : {}),
       openedAt: r.openedAt,
       unread: r.collectorUnread,
       crewReplied: r.crewMessageAt !== undefined,
+      ...(r.lastMessageFrom !== undefined ? { lastMessageFrom: r.lastMessageFrom } : {}),
       ...(state !== undefined ? { awaiting: state } : {}),
       ...(crewText !== undefined ? { crewText } : {}),
     });
   }
-  return { notices, noticesMore: Math.max(0, closed.length - CREW_DESK_SHOWN) };
+  return { notices, awaitingKeys, noticesMore: Math.max(0, closed.length - CREW_DESK_SHOWN) };
 }
 
 /**

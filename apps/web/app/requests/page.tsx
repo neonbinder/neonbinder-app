@@ -10,6 +10,7 @@ import { PageApiContext, type ChecklistsTarget, type PageApi } from "@/app/colle
 import { useFloatingClearance, useStatusLine } from "@/app/collection/final/statusLine";
 import NeonButton from "@/components/modules/NeonButton";
 import { api } from "@/convex/_generated/api";
+import { REQUEST_KINDS } from "@/lib/requests/kinds";
 import type { RequestChip, RequestShow } from "@/lib/requests/types";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import { parseKind, parseShow, RequestsList } from "./RequestsList";
@@ -33,7 +34,7 @@ type OpenState = { fromList?: boolean } | null;
 
 /**
  * `/requests` (NEO-720): the collector's requests to the crew and the crew's
- * replies. Listings reported from Sync status and cards or sets asked for from
+ * replies. Sync reports sent from Sync status and cards or sets asked for from
  * a checklist share one list and one thread.
  *
  * The page holds a collection store and a status line because the sync
@@ -152,6 +153,23 @@ function RequestsScreen() {
     setParams(next, { replace: true, state: location.state });
   };
 
+  // Picking a kind chip that the open thread's request is not under closes the
+  // thread (a replace, like the chip itself), so the list and the thread never
+  // disagree. The keyboard stays on the chips: the arrow key that moved it is
+  // still being pressed (`skipListFocus`).
+  const skipListFocus = useRef(false);
+  const pickKind = (next: RequestChip | null) => {
+    const params2 = new URLSearchParams(params);
+    if (next) params2.set(KIND_PARAM, next);
+    else params2.delete(KIND_PARAM);
+    if (next && requestParam !== null && open && REQUEST_KINDS[open.request.kind].chip !== next) {
+      params2.delete(REQUEST_PARAM);
+      skipListFocus.current = true;
+      setGoneId(null);
+    }
+    setParams(params2, { replace: true, state: location.state });
+  };
+
   // Set when the collector opens a thread from the list: the heading takes the
   // keyboard once, when that thread has loaded (WCAG 2.4.3). A fresh load or a
   // deep link leaves it null, so the page opens where the browser puts focus.
@@ -191,7 +209,8 @@ function RequestsScreen() {
     const closed = wasOpen.current && openId === null;
     wasOpen.current = openId !== null;
     if (openId === null) focusOnOpen.current = null;
-    if (closed) listRef.current?.focus();
+    if (closed && !skipListFocus.current) listRef.current?.focus();
+    if (closed) skipListFocus.current = false;
   }, [openId]);
 
   const panel =
@@ -221,7 +240,7 @@ function RequestsScreen() {
               kind={kind}
               openId={openId}
               onShow={(next) => setView(SHOW_PARAM, next)}
-              onKind={(next: RequestChip | null) => setView(KIND_PARAM, next)}
+              onKind={pickKind}
               onOpen={openThread}
             />
           )}

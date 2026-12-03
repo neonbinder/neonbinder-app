@@ -8,7 +8,7 @@
 import type { RequestChip, RequestKind, RequestResolution } from "./types";
 
 export interface RequestKindInfo {
-  /** The kind in words, for a heading or an audit line ("Listing report"). */
+  /** The kind in words, for a heading or an audit line ("Sync report"). */
   label: string;
   /** The kind chip this kind sits under (several kinds can share one). */
   chip: RequestChip;
@@ -26,7 +26,7 @@ export interface RequestKindInfo {
 
 export const REQUEST_KINDS: Record<RequestKind, RequestKindInfo> = {
   sync: {
-    label: "Listing report",
+    label: "Sync report",
     chip: "listings",
     resolutions: ["fixed", "notABug"],
     threadResolutions: ["fixed", "notABug"],
@@ -53,7 +53,7 @@ export const REQUEST_KIND_LIST = Object.keys(REQUEST_KINDS) as RequestKind[];
 
 /** The kind chips, in the order the list shows them, with the word on each. */
 export const REQUEST_CHIPS: { id: RequestChip; word: string }[] = [
-  { id: "listings", word: "Listings" },
+  { id: "listings", word: "Sync reports" },
   { id: "catalog", word: "Cards & sets" },
 ];
 

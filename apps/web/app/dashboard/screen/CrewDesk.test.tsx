@@ -15,7 +15,7 @@ import DashboardScreen from "./DashboardScreen";
 import { alsoReportedLine } from "@/app/admin/card-requests/syncReportCopy";
 import { WITHDREW_SHOWN_MS } from "./CrewDesk";
 import { CREW_DESK_WAITING } from "@/convex/crewDesk";
-import { askThreadHref, CrewProvider, MY_REQUESTS_HREF, WAITING_SHOWN, type Crew, type CrewAsk, type CrewDeskData } from "./crew";
+import { askShow, askThreadHref, CrewProvider, MY_REQUESTS_HREF, WAITING_SHOWN, type Crew, type CrewAsk, type CrewDeskData } from "./crew";
 import { heldLead, heldOrder, HELD_PREVIEW } from "./SyncStatus";
 
 afterEach(cleanup);
@@ -26,6 +26,7 @@ function crewOf(over: Partial<Crew> = {}): Crew {
   return {
     desk: EMPTY_DESK,
     openReportOf: () => null,
+    awaitingOf: () => null,
     report: vi.fn(async () => ({ requestId: "req-1", noteAdded: true })),
     withdraw: vi.fn(async () => null),
     ...over,
@@ -68,6 +69,13 @@ describe("the lead over a set's held-back cards says who fixes them", () => {
     expect(heldLead({ ...base, heldBack: 4, crewFix: "all" })).toBe("4 cards held back from eBay. On our crew, not you.");
   });
 
+  it("a report the crew marked fixed drops \"On our crew\": the line under the tiles says where it stands", () => {
+    expect(heldLead({ ...base, heldBack: 4, crewFix: "all" }, true)).toBe("4 cards held back from eBay.");
+    expect(heldLead({ ...base, heldBack: 4, crewFix: "some" }, true)).toBe(
+      "4 cards held back from eBay. Fix yours on the card. The rest are on us.",
+    );
+  });
+
   it("both: fix yours, the rest are on us", () => {
     expect(heldLead({ ...base, heldBack: 4, crewFix: "some" })).toBe(
       "4 cards held back from eBay. Fix yours on the card. The rest are on us.",
@@ -79,6 +87,102 @@ describe("the lead over a set's held-back cards says who fixes them", () => {
     draw(data, crewOf());
     const sync = screen.getByRole("region", { name: "Sync status" });
     expect(within(sync).getByText(heldLead(set))).toBeTruthy();
+  });
+});
+
+describe("a row opens the chip that holds its thread, and says how it stands (NEO-720)", () => {
+  const section = () => screen.getByRole("region", { name: "With our crew" });
+  const REPORT = { id: "r1", kind: "report" as const, label: "2024 Topps Chrome Base", platform: "ebay" as const };
+
+  it("closed lands on Closed, unread on New reply, anything else on Open", () => {
+    expect(askShow({ closed: true })).toBe("closed");
+    expect(askShow({ closed: true, unread: true })).toBe("newReply");
+    expect(askShow({ unread: true })).toBe("newReply");
+    expect(askShow({})).toBe("open");
+    expect(askThreadHref("x")).toBe("/requests?request=x");
+    expect(askThreadHref("x", "closed")).toBe("/requests?request=x&show=closed");
+  });
+
+  it("a closed row links to Closed, says closed to a screen reader, and wears the list's pill", () => {
+    const desk: CrewDeskData = {
+      ...EMPTY_DESK,
+      mineOpen: 1,
+      mine: [
+        ask({ ...REPORT, closed: true, resolution: "fixed", awaiting: "syncToSee", crewReplied: true }),
+        ask({ id: "c2", kind: "card", label: "Open card", lastFrom: "collector" }),
+      ],
+    };
+    draw(getDashboard(), crewOf({ desk }));
+    const [closed, open] = within(section()).getAllByRole("listitem");
+    const link = within(closed).getByRole("link", { name: /^2024 Topps Chrome Base/ });
+    expect(link.getAttribute("href")).toBe("/requests?request=r1&show=closed");
+    expect(link.textContent).toMatch(/, closed request, asked \S/);
+    expect(link.textContent).not.toMatch(/open request/);
+    expect(within(closed).getByText("Fixed")).toBeTruthy();
+    expect(within(open).getByRole("link", { name: /^Open card/ }).textContent).toMatch(/, open request, asked \S/);
+  });
+
+  it("\"Sync to see it land.\" is inside the row's link to the thread", () => {
+    const desk: CrewDeskData = {
+      ...EMPTY_DESK,
+      mine: [ask({ ...REPORT, closed: true, awaiting: "syncToSee", crewText: "League's set.", crewReplied: true })],
+    };
+    draw(getDashboard(), crewOf({ desk }));
+    const link = within(section()).getByRole("link", { name: /^2024 Topps Chrome Base/ });
+    expect(within(link).getByText("Sync to see it land.")).toBeTruthy();
+  });
+
+  it("an open row with no message under it says \"Waiting on our crew\", as the list does", () => {
+    const desk: CrewDeskData = {
+      ...EMPTY_DESK,
+      mineOpen: 2,
+      mine: [
+        ask({ ...REPORT, crewReplied: false }),
+        ask({ id: "c2", kind: "card", label: "Crew wrote last", lastFrom: "crew", crewReplied: true }),
+      ],
+    };
+    draw(getDashboard(), crewOf({ desk }));
+    const [waiting, theirMove] = within(section()).getAllByRole("listitem");
+    expect(within(waiting).getByText("Waiting on our crew")).toBeTruthy();
+    expect(within(theirMove).queryByText("Waiting on our crew")).toBeNull();
+  });
+});
+
+describe("Sync status for a report the crew marked fixed (NEO-720)", () => {
+  it("waiting on a sync: the fix line and the set's Sync, never Report to our crew again", async () => {
+    const { data, set } = crewSet();
+    const crew = crewOf({ awaitingOf: () => ({ requestId: "req-5", awaiting: "syncToSee" }) });
+    draw(data, crew);
+    const article = screen.getByRole("article", { name: `${set.setLabel} on eBay` });
+    expect(within(article).getByText(/^Our crew fixed it\. Sync to see it land\./)).toBeTruthy();
+    expect(reportButton(set)).toBeNull();
+    // "On our crew, not you." is the lead for a set nobody has fixed yet.
+    expect(within(article).queryByText(/On our crew, not you/)).toBeNull();
+    expect(within(article).getByText(heldLead(set, true))).toBeTruthy();
+  });
+
+  it("still held after a clean sync: the desk's own line, with the way to reply", () => {
+    const { data, set } = crewSet();
+    draw(data, crewOf({ awaitingOf: () => ({ requestId: "req-5", awaiting: "stillHeld" }) }));
+    const article = screen.getByRole("article", { name: `${set.setLabel} on eBay` });
+    expect(within(article).getByText(/^Still held back after your sync\./)).toBeTruthy();
+    const reply = within(article).getByRole("link", { name: /^Reply to tell the crew\./ });
+    expect(reply.getAttribute("href")).toBe("/requests?request=req-5&show=closed");
+    expect(reportButton(set)).toBeNull();
+  });
+
+  it("a new open report on the set reads Reported again, not the fix line", () => {
+    const { data, set } = crewSet();
+    draw(
+      data,
+      crewOf({
+        openReportOf: () => "req-6",
+        awaitingOf: () => ({ requestId: "req-5", awaiting: "syncToSee" }),
+      }),
+    );
+    const article = screen.getByRole("article", { name: `${set.setLabel} on eBay` });
+    expect(within(article).queryByText(/Our crew fixed it/)).toBeNull();
+    expect(within(article).getByRole("link", { name: /^Reported, see thread/ })).toBeTruthy();
   });
 });
 
@@ -233,7 +337,7 @@ describe("Report to our crew on Sync status", () => {
     expect(reportButton(set)).toBeNull();
     // The line carries the way to the thread, and nothing about a note that went in.
     const open = within(sync).getByRole("link", { name: /^Open request/ });
-    expect(open.getAttribute("href")).toBe(askThreadHref("req-9"));
+    expect(open.getAttribute("href")).toBe(askThreadHref("req-9", "open"));
     expect(within(sync).queryByText(/thread is full/)).toBeNull();
   });
 
@@ -271,7 +375,7 @@ describe("Report to our crew on Sync status", () => {
     draw(data, crewOf({ openReportOf: (v, p) => (v === "variant-1" && p === "ebay" ? "req-7" : null) }));
     expect(reportButton(set)).toBeNull();
     const link = screen.getByRole("link", { name: /^Reported, see thread/ });
-    expect(link.getAttribute("href")).toBe(askThreadHref("req-7"));
+    expect(link.getAttribute("href")).toBe(askThreadHref("req-7", "open"));
   });
 
   it("Escape backs out without sending, and focus goes back to the button", () => {
@@ -373,13 +477,13 @@ describe("the crew section under Sync status", () => {
     // Only a report is withdrawn here; every row opens its own thread, its name telling it apart.
     expect(within(mine).getAllByRole("button", { name: /^Withdraw/ })).toHaveLength(1);
     const card = within(mine).getByRole("link", { name: /^2024 Topps Chrome #12 Ohtani/ });
-    expect(card.getAttribute("href")).toBe(askThreadHref("c1"));
-    expect(card.textContent).toMatch(/Card request, open request, asked \S/);
+    expect(card.getAttribute("href")).toBe(askThreadHref("c1", "open"));
+    expect(card.textContent).toMatch(/Card request.*, open request, asked \S/);
     const set = within(mine).getByRole("link", { name: /^1991 Upper Deck Final Edition/ });
-    expect(set.getAttribute("href")).toBe(askThreadHref("s1"));
-    expect(set.textContent).toContain("Set request, open request");
+    expect(set.getAttribute("href")).toBe(askThreadHref("s1", "open"));
+    expect(set.textContent).toMatch(/Set request.*, open request/);
     const report = within(mine).getByRole("link", { name: /^2024 Topps Chrome Base/ });
-    expect(report.getAttribute("href")).toBe("/requests?request=r1");
+    expect(report.getAttribute("href")).toBe("/requests?request=r1&show=open");
     expect(within(mine).getByRole("link", { name: "4 more in My requests" }).getAttribute("href")).toBe(MY_REQUESTS_HREF);
     expect(screen.queryByRole("region", { name: "From collectors" })).toBeNull();
   });

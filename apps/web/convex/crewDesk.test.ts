@@ -132,6 +132,7 @@ describe("crewDesk.mine", () => {
       reportedKeys: [],
       requestKeys: [],
       notices: [],
+      awaitingKeys: [],
       noticesMore: 0,
     });
   });
@@ -237,6 +238,14 @@ describe("crewDesk.mine", () => {
     expect(byId.get(ids.ranAfter)?.awaiting).toBe("stillHeld");
     expect(byId.get(ids.ranAfter)).not.toHaveProperty("crewText");
     expect(out.noticesMore).toBe(0);
+    // Sync status reads the same states by set and platform.
+    expect(out.awaitingKeys).toHaveLength(5);
+    expect(out.awaitingKeys.find((k) => k.variantId === ranAfter)).toMatchObject({
+      platform: "bsc",
+      requestId: ids.ranAfter,
+      awaiting: "stillHeld",
+    });
+    expect(out.awaitingKeys.find((k) => k.variantId === noRun)).toMatchObject({ requestId: ids.noRun, awaiting: "syncToSee" });
   });
 
   test("another collector's unread and awaiting requests never reach a notice", async () => {

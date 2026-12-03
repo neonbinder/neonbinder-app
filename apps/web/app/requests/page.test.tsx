@@ -184,6 +184,29 @@ describe("opening a thread", () => {
   });
 });
 
+describe("a kind chip the open thread is not under", () => {
+  beforeEach(() => answers.set("requests:mine", { rows: [ROW("r1"), ROW("r2")], chips: ["listings", "catalog"] }));
+
+  it("closes the thread with a replace and keeps the keyboard on the chips", () => {
+    renderAt("/before", "/requests?show=open&request=r1");
+    const radio = screen.getByRole("radio", { name: "Cards & sets" });
+    radio.focus();
+    fireEvent.click(radio);
+    expect(url()).toBe("/requests?show=open&kind=catalog");
+    expect(screen.queryByText(/Thread r1/)).toBeNull();
+    expect(document.activeElement).toBe(radio);
+    fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
+    expect(url()).toBe("/before");
+  });
+
+  it("keeps a thread the chip holds, and one when All is picked", () => {
+    renderAt("/requests?show=open&request=r1");
+    fireEvent.click(screen.getByRole("radio", { name: "Sync reports" }));
+    expect(url()).toBe("/requests?show=open&request=r1&kind=listings");
+    expect(screen.getByText(/Thread r1/)).toBeTruthy();
+  });
+});
+
 describe("focus when a thread opens", () => {
   it("a row press takes the keyboard to the thread's heading, once", () => {
     renderAt("/requests");

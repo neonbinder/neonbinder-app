@@ -71,6 +71,8 @@ describe("RequestsList status pills", () => {
     });
     show();
     const [first, second] = within(screen.getByRole("list", { name: "Requests" })).getAllByRole("button");
+    // The dashboard's pill: the short name seen, the full one read.
+    expect(within(first).getByText("BSC").getAttribute("aria-hidden")).toBe("true");
     expect(within(first).getByText("BuySportsCards")).toBeTruthy();
     expect(second.textContent).toBe("2024 Topps #87 Ann AceWaiting on our crew");
   });
@@ -114,8 +116,8 @@ describe("RequestsList rows and chips", () => {
     answers.set("requests:mine", { rows: [sync()], chips: ["listings", "catalog"] });
     const { onKind } = show({ kind: "catalog" });
     const group = screen.getByRole("radiogroup", { name: "Kind" });
-    expect(within(group).getAllByRole("radio").map((r) => r.textContent)).toEqual(["Listings", "Cards & sets"]);
-    fireEvent.click(within(group).getByRole("radio", { name: "Listings" }));
+    expect(within(group).getAllByRole("radio").map((r) => r.textContent)).toEqual(["Sync reports", "Cards & sets"]);
+    fireEvent.click(within(group).getByRole("radio", { name: "Sync reports" }));
     expect(onKind).toHaveBeenCalledWith("listings");
     expect(queries.at(-1)?.args).toEqual({ show: "open", kind: "catalog" });
   });

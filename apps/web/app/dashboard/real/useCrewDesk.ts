@@ -36,7 +36,13 @@ export type CrewWaitingRaw = FunctionReturnType<typeof api.crewDesk.waiting>;
 type Platform = CrewMineRaw["reports"][number]["platform"];
 
 function requestAsk(r: CrewMineRaw["requests"][number] | CrewWaitingRaw["requests"][number]): CrewAsk {
-  return { id: r._id, kind: r.kind, label: r.label, at: r.requestedAt };
+  return {
+    id: r._id,
+    kind: r.kind,
+    label: r.label,
+    at: r.requestedAt,
+    ...("lastMessageFrom" in r && r.lastMessageFrom !== undefined ? { lastFrom: r.lastMessageFrom } : {}),
+  };
 }
 
 type Notice = CrewMineRaw["notices"][number];
@@ -48,6 +54,8 @@ function withNotice(ask: CrewAsk, notice: Notice | undefined): CrewAsk {
     ...ask,
     unread: notice.unread,
     crewReplied: notice.crewReplied,
+    ...(notice.lastMessageFrom !== undefined ? { lastFrom: notice.lastMessageFrom } : {}),
+    ...(notice.resolution !== undefined ? { resolution: notice.resolution } : {}),
     ...(notice.awaiting !== undefined ? { awaiting: notice.awaiting } : {}),
     ...(notice.crewText !== undefined ? { crewText: notice.crewText } : {}),
   };
@@ -78,6 +86,7 @@ function reportAsk(r: CrewMineRaw["reports"][number] | CrewWaitingRaw["reports"]
     at: r.reportedAt,
     ...("alsoReportedBy" in r ? { alsoReportedBy: r.alsoReportedBy } : {}),
     ...("crewReplied" in r ? { crewReplied: r.crewReplied } : {}),
+    ...("lastMessageFrom" in r && r.lastMessageFrom !== undefined ? { lastFrom: r.lastMessageFrom } : {}),
   };
 }
 
@@ -111,6 +120,18 @@ export function crewDeskOf(mine: CrewMineRaw | undefined, waiting: CrewWaitingRa
       : null,
     waitingMore: waiting ? waiting.requestsMore || waiting.reportsMore : false,
   };
+}
+
+/** The sets whose Mark-fixed report waits on a sync, by `reportKey`, with the request and where it stands. */
+export function awaitingKeysOf(
+  mine: CrewMineRaw | undefined,
+): ReadonlyMap<string, { requestId: string; awaiting: "syncToSee" | "stillHeld" }> {
+  return new Map(
+    (mine?.awaitingKeys ?? []).map((k) => [
+      reportKey(k.variantId, k.platform),
+      { requestId: k.requestId as string, awaiting: k.awaiting },
+    ]),
+  );
 }
 
 /** One key per set and marketplace. */
@@ -151,9 +172,11 @@ export function useRealCrew(): Crew {
 
   return useMemo<Crew>(() => {
     const reported = reportedKeysOf(mine);
+    const awaiting = awaitingKeysOf(mine);
     return {
       desk: crewDeskOf(mine, isAdmin ? waiting : undefined),
       openReportOf: (variantId, platform) => reported.get(reportKey(variantId, platform)) ?? null,
+      awaitingOf: (variantId, platform) => awaiting.get(reportKey(variantId, platform)) ?? null,
       report: async ({ variantId, platform, note }) => {
         const to = listingPlatform(platform);
         if (!to) return { error: "That marketplace can't take a report." };

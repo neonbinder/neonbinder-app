@@ -552,11 +552,14 @@
   .tab-hue-orange { --tab-hue: var(--neon-orange); --tab-ink: var(--neon-orange-text); --tab-glow: 0 0 12px 2px rgba(255, 158, 0, 0.4), inset 0 0 8px rgba(255, 158, 0, 0.1); }
   .tab-hue-teal { --tab-hue: var(--neon-teal); --tab-ink: var(--neon-teal-text); --tab-glow: 0 0 12px 2px rgba(0, 229, 192, 0.4), inset 0 0 8px rgba(0, 229, 192, 0.1); }
   /* Requests: built from the amber pick roles, no neon of its own. The edge
-   * (light) and the glow (dark) are the rule hue; the lit ink is the pick's own
-   * ink, pale amber in dark and deep amber in light, so it reads in both modes.
-   * The count's fill is that ink too (the rule hue is too dark for black text),
-   * with the page ground as its text: 4.5:1 or better in both modes. */
-  .tab-hue-amber { --tab-hue: var(--pick-amber-rule); --tab-ink: var(--pick-amber-ink); --tab-badge: var(--pick-amber-ink); --tab-badge-ink: var(--surface); --tab-glow: 0 0 12px 2px color-mix(in oklab, var(--pick-amber-rule) 40%, transparent), inset 0 0 8px color-mix(in oklab, var(--pick-amber-rule) 10%, transparent); }
+   * (light) is the rule hue. Dark lights in an amber of its own: the lit text
+   * sits near hue 75 (the pick ink's 91 reads as Inventory's yellow) and the
+   * glow is oklch(72% .17 60) at the strength the other tabs' glows use. Light
+   * keeps the pick's own ink, deep amber. The count's fill is the pick ink in
+   * both modes (the rule hue is too dark for black text), with the page ground
+   * as its text: 4.5:1 or better in both. */
+  .tab-hue-amber { --tab-hue: var(--pick-amber-rule); --tab-ink: oklch(87.9% 0.169 75); --tab-badge: var(--pick-amber-ink); --tab-badge-ink: var(--surface); --tab-glow: 0 0 12px 2px color-mix(in oklab, oklch(72% 0.17 60) 40%, transparent), inset 0 0 8px color-mix(in oklab, oklch(72% 0.17 60) 10%, transparent); }
+  [data-theme="light"] .tab-hue-amber { --tab-ink: var(--pick-amber-ink); }
 
   /* The right-edge tab. The lit tab is the one NavLink marks aria-current.
    * Dark: the lit tab glows in its hue. Light: every tab wears a 4px edge in

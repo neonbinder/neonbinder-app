@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import NeonButton from "@/components/modules/NeonButton";
 import AlsoReportedTag from "@/app/admin/card-requests/AlsoReportedTag";
 import UnreadTag from "@/app/admin/card-requests/UnreadTag";
+import { statusPill } from "@/app/requests/statusPill";
 import { syncReportWhen } from "@/app/admin/card-requests/syncReportCopy";
 import { MARKETPLACES } from "../dash-labels";
 import { MarketBadge, RAIL_PANEL, RailHeading } from "./bits";
@@ -10,6 +11,7 @@ import {
   ADMIN_REQUESTS_HREF,
   adminAskHref,
   ASK_KIND_LABEL,
+  askShow,
   askThreadHref,
   MY_REQUESTS_HREF,
   useCrew,
@@ -180,6 +182,13 @@ function MyAsk({ ask, onWithdrawing, onWithdrawn }: { ask: CrewAsk } & WithdrawE
   const [error, setError] = useState<string | null>(null);
   const market = ask.platform ? MARKETPLACES[ask.platform].name : null;
   const canWithdraw = ask.kind === "report" && !ask.closed && !ask.crewReplied;
+  const news = askHasNews(ask);
+  // A closed row says how it closed. An open one with nothing under it says it is waiting on the crew.
+  const waitsOnCrew = !ask.closed && !news && ask.lastFrom !== "crew";
+  const pill =
+    ask.closed || waitsOnCrew
+      ? statusPill({ state: ask.closed ? "closed" : "open", resolution: ask.resolution, lastMessageFrom: ask.lastFrom })
+      : null;
   async function withdraw() {
     if (!crew || busy) return;
     setBusy(true);
@@ -197,11 +206,19 @@ function MyAsk({ ask, onWithdrawing, onWithdrawn }: { ask: CrewAsk } & WithdrawE
   return (
     <li>
       <div className={`${ROW} -mx-2 px-2`}>
-        <Link to={askThreadHref(ask.id)} className={`${ROW_LINK_BODY} group min-h-11 rounded-md hover:bg-list-hover-raised focus-outline`}>
+        {/* The whole row is the link, what is new under it included: "Sync to see it land." opens the thread too. */}
+        <Link
+          to={askThreadHref(ask.id, askShow(ask))}
+          className={`${ROW_LINK_BODY} group min-h-11 rounded-md hover:bg-list-hover-raised focus-outline`}
+        >
           <span className={ROW_LINK_LABEL}>{ask.label}</span>
           <AskTags ask={ask} />
+          {pill && <span className={`${PILL} ${pill.cls}`}>{pill.word}</span>}
           {ask.unread && <UnreadTag word="New reply" />}
-          <span className="sr-only">, open request, asked {syncReportWhen(ask.at)}</span>
+          <span className="sr-only">
+            , {ask.closed ? "closed" : "open"} request, asked {syncReportWhen(ask.at)}
+          </span>
+          <AskNews ask={ask} />
         </Link>
         {canWithdraw && (
           /* The words on it lead its name (WCAG 2.5.3), busy too: "Withdrawing… report for …". */
@@ -222,7 +239,6 @@ function MyAsk({ ask, onWithdrawing, onWithdrawn }: { ask: CrewAsk } & WithdrawE
           </NeonButton>
         )}
       </div>
-      <AskNews ask={ask} />
       {/* Mounted from the start, so a refusal is announced; empty, it takes no room in the row. */}
       {canWithdraw && (
         <p role="alert" className="w-full text-sm text-neon-pink-text empty:hidden">
@@ -233,21 +249,33 @@ function MyAsk({ ask, onWithdrawing, onWithdrawn }: { ask: CrewAsk } & WithdrawE
   );
 }
 
-/** What is new on an ask: the crew's words, then where a fixed report waits. */
+/** The status pill, as Requests draws it. */
+const PILL = "shrink-0 rounded-full border px-2 py-0.5 text-xs";
+
+/** Whether the crew's last words show on a row: it is unread, or a fixed report waits to sync. */
+function showsCrewText(ask: CrewAsk): boolean {
+  return ask.crewText !== undefined && (ask.unread === true || ask.awaiting === "syncToSee");
+}
+
+/** Whether an ask has anything new to say under its row: the crew's words, or where a fixed report waits. */
+function askHasNews(ask: CrewAsk): boolean {
+  return showsCrewText(ask) || !!ask.awaiting;
+}
+
+/** What is new on an ask: the crew's words, then where a fixed report waits. Inside the row's link. */
 function AskNews({ ask }: { ask: CrewAsk }) {
-  const showText = ask.crewText !== undefined && (ask.unread || ask.awaiting === "syncToSee");
-  if (!showText && !ask.awaiting) return null;
+  if (!askHasNews(ask)) return null;
   return (
-    <div className="mb-1.5 space-y-0.5 text-sm text-ink-2 [overflow-wrap:anywhere]">
+    <span className="mb-0.5 block w-full basis-full space-y-0.5 text-sm font-normal text-ink-2 [overflow-wrap:anywhere]">
       {ask.awaiting === "stillHeld" ? (
-        <p>Still held back after your sync. Reply to tell the crew.</p>
+        <span className="block">Still held back after your sync. Reply to tell the crew.</span>
       ) : (
         <>
-          {showText && <p>Our crew: {ask.crewText}</p>}
-          {ask.awaiting === "syncToSee" && <p>Sync to see it land.</p>}
+          {showsCrewText(ask) && <span className="block">Our crew: {ask.crewText}</span>}
+          {ask.awaiting === "syncToSee" && <span className="block">Sync to see it land.</span>}
         </>
       )}
-    </div>
+    </span>
   );
 }
 
