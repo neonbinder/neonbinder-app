@@ -806,9 +806,22 @@ export default function VariantForm({
   useEffect(() => {
     onDoneRef.current = onDone;
   }, [onDone]);
+  // The fallback unmounts the loading block, which may hold focus, and mounts the panel with no focus
+  // move of its own (onDone does nothing here and the shell's heading focus keys on the step). So the
+  // panel takes focus once it is drawn, but only if focus was on the body or inside that block.
+  const loadingGroupRef = useRef<HTMLDivElement | null>(null);
+  const parkFocusOnPanel = useRef(false);
+  useEffect(() => {
+    if (!parkFocusOnPanel.current) return;
+    parkFocusOnPanel.current = false;
+    panelRef.current?.focus({ preventScroll: true });
+  }, [showReconciliation, listAfterStore]);
   useEffect(() => {
     if (!storedRowsMissing || !storedIds) return;
     const fallBack = window.setTimeout(() => {
+      const active = document.activeElement;
+      parkFocusOnPanel.current =
+        !active || active === document.body || !!loadingGroupRef.current?.contains(active);
       setShowReconciliation(false);
       setListAfterStore(false);
       setMessage(storedIds.message);
@@ -981,6 +994,7 @@ export default function VariantForm({
 
       {reconcileLoading && (
         <EmbeddedReconcileLoading
+          groupRef={loadingGroupRef}
           title={variantTypeValue ? `Reconcile ${variantsLabel}` : null}
           note={`Fetching ${variantsLabel.toLowerCase()} for ${setNameValue || "..."} from all connected platforms...`}
           waitKey={waitKey}
@@ -1132,18 +1146,19 @@ function storedIdsSeeded(
  * marketplace wait line. It takes focus when the "Syncing" card it replaced dropped it.
  */
 function EmbeddedReconcileLoading({
+  groupRef,
   title,
   note,
   waitKey,
   waiting,
 }: {
+  groupRef: React.RefObject<HTMLDivElement | null>;
   title: string | null;
   note: string;
   waitKey: string | null;
   waiting: boolean;
 }) {
   const headingRef = useRef<HTMLHeadingElement | null>(null);
-  const groupRef = useRef<HTMLDivElement | null>(null);
   // The panel this replaced held focus and is gone, so focus is on the page body. The heading takes it
   // once it exists; until then (a bar stands in for it) the group itself does, so it never sits on the body.
   useEffect(() => {
@@ -1151,7 +1166,7 @@ function EmbeddedReconcileLoading({
     if (!active || active === document.body || active === groupRef.current) {
       (headingRef.current ?? groupRef.current)?.focus({ preventScroll: true });
     }
-  }, [title]);
+  }, [title, groupRef]);
   return (
     <div ref={groupRef} tabIndex={-1} role="group" aria-label={title ?? "Reconcile"} className="space-y-4 focus:outline-none">
       {title ? (

@@ -71,6 +71,22 @@ describe("Set Up shell focus", () => {
   });
 });
 
+describe("Set Up shell card height (NEO-724)", () => {
+  it("makes the card at least as tall as the room below its top edge once mounted", () => {
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({ top: 132, bottom: 132, left: 0, right: 0, width: 0, height: 0, x: 0, y: 132, toJSON: () => ({}) });
+    try {
+      const { container } = renderShell(<h2>Now</h2>);
+      const card = container.querySelector<HTMLElement>(".overflow-clip");
+      expect(card).not.toBeNull();
+      expect(card?.style.minHeight).toBe("calc(100dvh - 132px)");
+    } finally {
+      rect.mockRestore();
+    }
+  });
+});
+
 describe("Set Up shell structure", () => {
   it("is page content: the title is an h2 under the Admin h1, and the shell adds no main of its own", () => {
     renderShell(<h2>Now</h2>);

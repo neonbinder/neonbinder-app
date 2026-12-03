@@ -516,6 +516,52 @@ describe("VariantForm embedded: a stored id the saved-rows query never shows (NE
     }
   });
 
+  it("hands focus to the 'Stored N variants' panel when the loading block that held it goes", async () => {
+    vi.useFakeTimers();
+    try {
+      mockFetchRawOptions.mockResolvedValue(fetchResult({ bsc: [BSC_BOMB] }));
+      mockStore.mockResolvedValue({ success: true, unlinked: [], optionsCount: 1, hasMore: false });
+      render(<VariantForm variantTypeId={VARIANT_TYPE_ID} onDone={vi.fn()} presentation="embedded" />);
+      await act(async () => {});
+      const group = screen.getByRole("group", { name: "Reconcile Inserts" });
+      expect(group.contains(document.activeElement)).toBe(true);
+
+      await act(async () => {
+        vi.advanceTimersByTime(3000);
+      });
+      const panel = screen.getByRole("heading", { name: /^Syncing / }).parentElement;
+      expect(panel).toBeTruthy();
+      expect(document.activeElement).toBe(panel);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves focus alone when it was on a control outside the loading block", async () => {
+    vi.useFakeTimers();
+    try {
+      mockFetchRawOptions.mockResolvedValue(fetchResult({ bsc: [BSC_BOMB] }));
+      mockStore.mockResolvedValue({ success: true, unlinked: [], optionsCount: 1, hasMore: false });
+      render(
+        <>
+          <button type="button">Outside</button>
+          <VariantForm variantTypeId={VARIANT_TYPE_ID} onDone={vi.fn()} presentation="embedded" />
+        </>,
+      );
+      await act(async () => {});
+      const outside = screen.getByRole("button", { name: "Outside" });
+      act(() => outside.focus());
+
+      await act(async () => {
+        vi.advanceTimersByTime(3000);
+      });
+      expect(screen.getByText(/Stored 1 variants \(single platform\)/)).toBeTruthy();
+      expect(document.activeElement).toBe(outside);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not fall back when the query catches up inside the wait", async () => {
     vi.useFakeTimers();
     try {

@@ -90,6 +90,18 @@ describe("ParallelGroupingModal — card counts", () => {
     expect(screen.getByRole("button", { name: "Chrome" })).toBeTruthy();
   });
 
+  test("the count describes the row's name button without changing its name", () => {
+    renderModal(new Map([["i2", 24]]));
+
+    const name = screen.getByRole("button", { name: "Chrome" });
+    const describedBy = name.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    expect(document.getElementById(describedBy!)?.textContent).toBe("24 cards");
+    expect(name.textContent).toBe("Chrome");
+    // A row with no count has nothing to describe it.
+    expect(screen.getByRole("button", { name: "Refractor" }).getAttribute("aria-describedby")).toBeNull();
+  });
+
   test("the popup (no counts handed in) is unchanged: no row shows a count", () => {
     renderModal(undefined, "modal");
 

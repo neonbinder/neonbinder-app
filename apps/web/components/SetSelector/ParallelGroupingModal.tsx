@@ -420,6 +420,7 @@ const DraggableRow = memo(function DraggableRow({
   cardCount?: number;
 }) {
   const nameId = useId();
+  const countId = useId();
   const {
     attributes,
     listeners,
@@ -524,6 +525,7 @@ const DraggableRow = memo(function DraggableRow({
         onKeyDown={(e) => onNavKey(info._id, e, "name")}
         disabled={!isMovable}
         aria-pressed={isSelected}
+        aria-describedby={cardCount !== undefined ? countId : undefined}
         className={`flex-1 text-left pl-1 pr-3 py-2 flex items-center gap-2 ${
           isMovable ? "cursor-pointer" : "cursor-default"
         } disabled:opacity-100`}
@@ -546,7 +548,7 @@ const DraggableRow = memo(function DraggableRow({
           button's accessible name stays the row's name). Never wraps: the name
           beside it does the wrapping. */}
       {cardCount !== undefined && (
-        <span className="shrink-0 self-center pr-3 text-xs tabular-nums text-ink-3">
+        <span id={countId} className="shrink-0 self-center pr-3 text-xs tabular-nums text-ink-3">
           {cardsText(cardCount)}
         </span>
       )}
