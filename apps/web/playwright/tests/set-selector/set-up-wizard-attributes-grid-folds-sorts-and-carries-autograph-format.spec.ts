@@ -5,17 +5,27 @@
 // and brings them back, one row at a time; and an Autograph format chosen on an insert sets every
 // one of that insert's parallels to the same value, while pressing the checked choice again clears
 // the insert and its parallels alike.
+// NEO-724 (Jason, 2026-12-03: "start all sets collapsed and put an expand collapse button with 'all'
+// instead of a number next to Whole Set that would trigger all the variants to expand/collapse their
+// sections"): every row's parallels start folded away (a reload included), and the Whole set row
+// carries one more fold, "Show all parallels" / "Hide all parallels" (aria-expanded, the visible word
+// "all", no count in its name), that opens every row's parallels at once and closes them all again;
+// it reads open only once every row is open, and the per-row folds still work one row at a time.
 //
 // R2: the order is the grid's row-name buttons ("Edit attributes for <row>") read in order as one
 // list, so a grid sorted flat (parallels mixed in among the inserts), sorted case-sensitively, or
 // left in creation order fails it; the fixture is made in an order that is none of those. A fold
 // is proved by its own accessible state and by that same list losing exactly the folded rows (the
 // row holding the fold stays, so the negative is paired with positives), and a second fold staying
-// shut while the first reopens proves they are per row. The carry-down is proved by the parallels'
-// OWN radiogroups (each row reads its own stored format), then read back after a reload, which
-// re-reads every row from the server. The carry-down's status line (sr-only, role=status) is read
-// on zebra's own row, never as a page-wide status. A neighbouring insert, the
-// Base and the Base's parallel keep no format throughout: only the insert's own parallels follow it.
+// shut while the first reopens proves they are per row. The "all" fold is proved the same way: the
+// list as it opens holds no parallel (every per-row fold reads Show), "all" brings every parallel
+// in and turns every per-row fold to Hide, and "all" again takes them all out. The carry-down is
+// proved by the parallels' OWN radiogroups (each row reads its own stored format; the parallels are
+// opened first, a folded row is out of the accessibility tree), then read back after a reload, which
+// re-reads every row from the server (and folds every row again). The carry-down's status line
+// (sr-only, role=status) is read on zebra's own row, never as a page-wide status. A neighbouring
+// insert, the Base and the Base's parallel keep no format throughout: only the insert's own
+// parallels follow it.
 // NEO-710: each row's Traits group holds SP, SSP, Case Hit, Prospect and Relic chips (aria-pressed),
 // never Vintage or Reprint; SP and SSP are two chips over one value, so pressing SSP unpresses SP,
 // and the pressed chips read the same after a reload.
@@ -25,7 +35,8 @@
 // Planted-break proof (NEO-681, each in AttributesGrid.tsx, each red where named): the inserts
 // left in creation order (the first order check); the folded tbody never hidden (the list after
 // the first fold); no carry-down (a parallel's On Card after the insert's press); carry-down on a
-// choice but not on a clear (a parallel's On Card after the second press).
+// choice but not on a clear (a parallel's On Card after the second press). NEO-724: every row
+// starting open (the list as the grid opens).
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `sag`): ONE hand-made set per attempt, `sag<token>`, under
 // `E2E Test Sport <worker>` › 2026 › `Topps` (drillToCustomSet, R9). No marketplace id anywhere
@@ -88,6 +99,18 @@ test(
         .getByRole("radiogroup", { name: `Autograph format for ${row}`, exact: true })
         .getByRole("radio", { name: `Autograph format ${choice} for ${row}`, exact: true });
     const ALL_ROWS = ["Whole set", "Base", BLUE, APPLE, MANGO, ZEBRA, GOLD, RED];
+    /** The grid as it opens (NEO-724): every row's parallels folded away. */
+    const FOLDED_ROWS = ["Whole set", "Base", APPLE, MANGO, ZEBRA];
+    /** The Whole set row's one fold over every row's parallels: the word "all", no count (NEO-724). */
+    const foldAll = (verb: "Hide" | "Show") =>
+      gridRow("the whole set").getByRole("button", { name: `${verb} all parallels`, exact: true });
+    /** Open every row's parallels with "all" (the grid opens, and reloads, with them folded away). */
+    const openAll = async () => {
+      await expect(rowNames).toHaveText(FOLDED_ROWS);
+      await foldAll("Show").click();
+      await expect(foldAll("Hide")).toHaveAttribute("aria-expanded", "true");
+      await expect(rowNames).toHaveText(ALL_ROWS);
+    };
     /** Zebra and both its parallels read `checked` for On Card, and none of them Sticker. */
     const expectZebraFamilyOnCard = async (checked: boolean) => {
       for (const row of [ZEBRA, GOLD, RED]) {
@@ -149,40 +172,70 @@ test(
       .click();
     await expect(stepHeading("Attributes")).toBeVisible();
 
-    // ══ 1. ORDER: the Base and its parallel, then the inserts A to Z, each over its own parallels ══
-    await expect(rowNames).toHaveText(ALL_ROWS);
-    // Only the Base and an insert with parallels carry a fold; both start open.
-    await expect(fold("Hide", "1 parallel", "Base")).toHaveAttribute("aria-expanded", "true");
-    await expect(fold("Hide", "2 parallels", ZEBRA)).toHaveAttribute("aria-expanded", "true");
+    // ══ 1. ORDER AND START: every row's parallels folded away, the inserts A to Z ══
+    // NEO-724: the grid opens with every row collapsed, so only the Base and the inserts show.
+    await expect(rowNames).toHaveText(FOLDED_ROWS);
+    // Only the Base and an insert with parallels carry a per-row fold; both start shut.
+    await expect(fold("Show", "1 parallel", "Base")).toHaveAttribute("aria-expanded", "false");
+    await expect(fold("Show", "2 parallels", ZEBRA)).toHaveAttribute("aria-expanded", "false");
     const anyFold = new RegExp(
       `^(Hide|Show) \\d+ parallels? of (${["the whole set", BLUE, APPLE, MANGO, GOLD, RED].map(escapeRe).join("|")})$`,
     );
     await expect(grid.getByRole("button", { name: anyFold })).toHaveCount(0);
-    await expectAccessible(page, { label: "Set Up wizard: Attributes, the grid as it opens (every row unfolded)" });
+    // The Whole set row's "all" fold: the word all where a row shows its count, shut, and the grid
+    // holds exactly one such control (R2: paired with the per-row folds above).
+    await expect(foldAll("Show")).toHaveAttribute("aria-expanded", "false");
+    await expect(foldAll("Show")).toHaveText("all");
+    await expect(grid.getByRole("button", { name: /all parallels$/ })).toHaveCount(1);
+    await expectAccessible(page, { label: "Set Up wizard: Attributes, the grid as it opens (every row folded)" });
 
-    // ══ 2. FOLD: each row's parallels leave the grid and come back, one row at a time ══
-    await fold("Hide", "2 parallels", ZEBRA).click();
-    await expect(fold("Show", "2 parallels", ZEBRA)).toHaveAttribute("aria-expanded", "false");
+    // ══ 2. ALL: one press opens every row's parallels, a second closes them all ══
+    await foldAll("Show").click();
+    await expect(foldAll("Hide")).toHaveAttribute("aria-expanded", "true");
     // The same control, renamed: focus stays on it.
-    await expect(fold("Show", "2 parallels", ZEBRA)).toBeFocused();
-    await expect(rowNames).toHaveText(["Whole set", "Base", BLUE, APPLE, MANGO, ZEBRA]);
+    await expect(foldAll("Hide")).toBeFocused();
+    await expect(foldAll("Hide")).toHaveText("all");
+    await expect(rowNames).toHaveText(ALL_ROWS);
+    await expect(fold("Hide", "1 parallel", "Base")).toHaveAttribute("aria-expanded", "true");
+    await expect(fold("Hide", "2 parallels", ZEBRA)).toHaveAttribute("aria-expanded", "true");
+    await expectAccessible(page, { label: "Set Up wizard: Attributes, every row's parallels opened by all" });
+
+    await foldAll("Hide").click();
+    await expect(foldAll("Show")).toHaveAttribute("aria-expanded", "false");
+    await expect(rowNames).toHaveText(FOLDED_ROWS);
     await expect(grid.getByRole("button", { name: `Edit attributes for ${GOLD}`, exact: true })).toHaveCount(0);
-
-    await fold("Hide", "1 parallel", "Base").click();
     await expect(fold("Show", "1 parallel", "Base")).toHaveAttribute("aria-expanded", "false");
-    await expect(rowNames).toHaveText(["Whole set", "Base", APPLE, MANGO, ZEBRA]);
-    await expectAccessible(page, { label: "Set Up wizard: Attributes, the Base's and an insert's parallels folded" });
+    await expect(fold("Show", "2 parallels", ZEBRA)).toHaveAttribute("aria-expanded", "false");
 
-    // Zebra reopens; the Base stays folded.
+    // ══ 3. FOLD: each row's parallels still come in and leave one row at a time ══
     await fold("Show", "2 parallels", ZEBRA).click();
     await expect(fold("Hide", "2 parallels", ZEBRA)).toHaveAttribute("aria-expanded", "true");
+    // The same control, renamed: focus stays on it.
+    await expect(fold("Hide", "2 parallels", ZEBRA)).toBeFocused();
     await expect(rowNames).toHaveText(["Whole set", "Base", APPLE, MANGO, ZEBRA, GOLD, RED]);
-    await expect(fold("Show", "1 parallel", "Base")).toHaveAttribute("aria-expanded", "false");
+    await expect(grid.getByRole("button", { name: `Edit attributes for ${BLUE}`, exact: true })).toHaveCount(0);
+    // One row open of two: "all" still reads shut.
+    await expect(foldAll("Show")).toHaveAttribute("aria-expanded", "false");
+
+    // The Base opens too: every row is open, so "all" reads open without being pressed.
     await fold("Show", "1 parallel", "Base").click();
     await expect(fold("Hide", "1 parallel", "Base")).toHaveAttribute("aria-expanded", "true");
     await expect(rowNames).toHaveText(ALL_ROWS);
+    await expect(foldAll("Hide")).toHaveAttribute("aria-expanded", "true");
 
-    // ══ 3. AUTOGRAPH FORMAT: an insert's choice carries down to its own parallels ══
+    // Zebra folds again; the Base stays open.
+    await fold("Hide", "2 parallels", ZEBRA).click();
+    await expect(fold("Show", "2 parallels", ZEBRA)).toHaveAttribute("aria-expanded", "false");
+    await expect(rowNames).toHaveText(["Whole set", "Base", BLUE, APPLE, MANGO, ZEBRA]);
+    await expect(fold("Hide", "1 parallel", "Base")).toHaveAttribute("aria-expanded", "true");
+    await expect(foldAll("Show")).toHaveAttribute("aria-expanded", "false");
+    await expectAccessible(page, { label: "Set Up wizard: Attributes, the Base's parallels open and an insert's folded" });
+    // "all" from part-open opens the rest.
+    await foldAll("Show").click();
+    await expect(foldAll("Hide")).toHaveAttribute("aria-expanded", "true");
+    await expect(rowNames).toHaveText(ALL_ROWS);
+
+    // ══ 4. AUTOGRAPH FORMAT: an insert's choice carries down to its own parallels ══
     await expectZebraFamilyOnCard(false);
     await expectOthersUnset();
     await format("On Card", ZEBRA).click();
@@ -193,10 +246,11 @@ test(
     await expect(gridRow(ZEBRA).getByRole("status")).toHaveText(`Autograph format set for ${ZEBRA} and its 2 parallels.`);
     await expectAccessible(page, { label: "Set Up wizard: Attributes, an insert's autograph format carried to its parallels" });
 
-    // Read back: a reload re-reads every row from the server (and the folds, a view only, start open).
+    // Read back: a reload re-reads every row from the server (and the folds, a view only, start
+    // shut again, so the parallels are opened before their own radios are read).
     await page.reload();
     await expect(stepHeading("Attributes")).toBeVisible();
-    await expect(rowNames).toHaveText(ALL_ROWS);
+    await openAll();
     await expectZebraFamilyOnCard(true);
     await expectOthersUnset();
 
@@ -206,11 +260,11 @@ test(
     await expectOthersUnset();
     await page.reload();
     await expect(stepHeading("Attributes")).toBeVisible();
-    await expect(rowNames).toHaveText(ALL_ROWS);
+    await openAll();
     await expectZebraFamilyOnCard(false);
     await expectOthersUnset();
 
-    // ══ 4. TRAITS (NEO-710): one group of chips per row; SP and SSP share one value ══
+    // ══ 5. TRAITS (NEO-710): one group of chips per row; SP and SSP share one value ══
     const traits = grid.getByRole("group", { name: `Traits for ${APPLE}`, exact: true });
     const trait = (chip: string) => traits.getByRole("button", { name: `${chip} for ${APPLE}`, exact: true });
     await expect(traits.getByRole("button")).toHaveText(["SP", "SSP", "Case Hit", "Prospect", "Relic"]);
@@ -230,7 +284,8 @@ test(
     // Read back: the reload re-reads the row from the server.
     await page.reload();
     await expect(stepHeading("Attributes")).toBeVisible();
-    await expect(rowNames).toHaveText(ALL_ROWS);
+    // The insert's own row: shown with every row folded, as the grid reopens.
+    await expect(rowNames).toHaveText(FOLDED_ROWS);
     await expect(trait("Short Print SSP")).toHaveAttribute("aria-pressed", "true");
     await expect(trait("Short Print SP")).toHaveAttribute("aria-pressed", "false");
     await expect(trait("Case Hit")).toHaveAttribute("aria-pressed", "true");
