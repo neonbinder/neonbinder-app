@@ -148,6 +148,19 @@ describe("Set Up shell: what sticks to the bottom of the screen (NEO-716)", () =
     expect(root.style.getPropertyValue("--wizard-footer-h")).toBe("");
   });
 
+  it("leaves the same gap under the card as above it, and floats the footer that far off the screen's bottom, page colour beneath (NEO-724)", () => {
+    const { container } = renderShell(<h2>Now</h2>, <a href="/admin/set-builder">Back to the Set Builder</a>);
+    const wrapper = screen.getByRole("link", { name: "Back to the Set Builder" }).closest(".space-y-3");
+    // `space-y-3` is the gap above the card (0.75rem); the bottom padding is the same step.
+    expect(wrapper?.className).toContain("pb-3");
+    // The footer's slot: its own padding is the gap under the footer, painted in the page colour and
+    // taken out of the layout, so the card still ends flush with the footer at rest.
+    const slot = container.querySelector(".sticky");
+    expect(slot?.className).toContain("pb-3");
+    expect(slot?.className).toContain("-mb-3");
+    expect(slot?.className).toContain("bg-surface");
+  });
+
   it("keeps a focused control clear of the footer AND of the picks bar while it shows, and restores the page's own padding", () => {
     root.style.scrollPaddingBottom = "3px";
     const { unmount } = renderShell(<h2>Now</h2>);

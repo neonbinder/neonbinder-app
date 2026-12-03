@@ -44,3 +44,4 @@ Radix, Tailwind, theming, sticky/scroll layout, wrapping, Clerk appearance and d
 - [Page-sticky bar needs no scroller and a tall parent](reference_page_sticky_needs_no_scroller_and_a_tall_parent.md) — overflow-auto ancestor kills it; park at pane end; footer offset via var; Playwright click scrolls
 - [Fill-viewport card via measured min-height](reference_fill_viewport_card_measure_top_dvh.md) — sticky footer at screen bottom on short steps: min-height calc(100dvh - measured top); useFillViewport
 - [Fill-viewport probes the room below](reference_fill_viewport_probes_the_room_below.md) — min-height 100dvh probe then scrollHeight minus card bottom; drop layout spacer for the page
+- [Sticky footer gap is its own padding](reference_sticky_footer_gap_is_its_own_padding.md) — slot bottom-0 + pb-N + -mb-N + bg-surface; bottom-N doubles the gap (sticky pins the border box)

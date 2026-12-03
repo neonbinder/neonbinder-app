@@ -80,9 +80,9 @@ export default function BinderLayout({
             min-width:auto pins main to its widest child, the document scrolls
             horizontally, and a deep column slides under the fixed nav (NEO-63). */}
         <main className="flex-1 min-w-0 lg:pr-[170px]">
-          {/* No bottom padding on the Set Up wizard (NEO-724): its card ends at the bottom of the
-              screen, so the footer (Back / Next) sits at the same place on every step, and a step
-              that fits makes a page that does not scroll. */}
+          {/* No bottom padding on the Set Up wizard (NEO-724): the wizard's own shell leaves the same
+              gap under its card as above it, so the footer (Back / Next) sits at the same place on
+              every step, and a step that fits makes a page that does not scroll. */}
           <div className={`${wide ? "max-w-[1600px]" : "max-w-6xl"} mx-auto ${isSetUpPage(pathname) ? "px-6 pt-6" : "p-6"}`}>
             <Outlet />
           </div>

@@ -286,7 +286,9 @@ export default function SetUpShell({
 
   return (
     <FooterHostProvider value={{ slot, goBack: go.back, setEnter }}>
-      <div className="space-y-3">
+      {/* The gap under the card is the gap above it (`space-y-3`, the line above to the card): `pb-3`
+          here, and the footer below sticks that far up from the screen's bottom (NEO-724). */}
+      <div className="space-y-3 pb-3">
         {topBar && <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">{topBar}</div>}
 
         {/* overflow-clip, not hidden: the footer sticks inside this card, and a
@@ -358,7 +360,13 @@ export default function SetUpShell({
           {announcement}
         </div>
 
-        <div ref={setSlot} className="sticky bottom-0 z-10" />
+        {/* The footer sticks 0.75rem above the bottom of the screen, the same gap as under the card.
+            The slot's own `pb-3` is that gap: it paints the page colour under the footer, so no
+            card content shows below it, and `-mb-3` takes the padding out of the layout, so at rest
+            the footer ends flush with the card and the padding hangs below it, where the card clips
+            it (its offset shadow stays whole). The slot's measured height therefore includes the
+            gap, which is what the picks bar and the scroll padding want. */}
+        <div ref={setSlot} className="sticky bottom-0 z-10 -mb-3 bg-surface pb-3" />
         </div>
       </div>
     </FooterHostProvider>
