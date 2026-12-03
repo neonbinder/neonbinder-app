@@ -175,8 +175,9 @@ export default function SetUpShell({
 
   const doneCount = STEP_KEYS.filter((k) => done.has(k) || skipped[k]).length;
 
-  // The step's heading takes focus when it opens. A step that hosts a dialog
-  // mounts its own heading a moment later (after a query answers), so until
+  // The step's heading takes focus when it opens (a screen reader announces the
+  // step) and draws no ring: it is not a control, so nothing asks for one. A step
+  // that hosts a dialog mounts its own heading a moment later (after a query answers), so until
   // one appears the focus is parked on the step's body (never the page body)
   // and a MutationObserver takes the first heading that arrives, then lets go.
   // It stops early when focus has moved to a control inside the body (the
@@ -189,7 +190,7 @@ export default function SetUpShell({
       const heading = main.querySelector<HTMLElement>("h1, h2, h3");
       if (!heading) return false;
       heading.tabIndex = -1;
-      heading.classList.add("focus-outline");
+      heading.classList.add("focus:outline-none");
       heading.focus({ preventScroll: true });
       main.removeAttribute("tabindex");
       return true;

@@ -209,5 +209,5 @@
 - [NPB PDF spec](patterns_npb_pdf_spec_manager_stint_and_drawer_chips.md) — NEO-715 namesakes in a hand-made sport, MGR gap/prefill handles, admin stint read-back
 - [Hold a Convex action](patterns_hold_a_convex_action_to_stage_a_client_race.md) — NEO-718 client race on cue; Set Up rail skipped names
 - [Real wizard set](patterns_real_wizard_set_from_recorded_insert_lists.md) — pick from recorded insert lists; ?step= nav; hold fetchRawOptions for the skeleton
-- [Set Up wizard skip + auto-save](patterns_set_up_wizard_next_skips_checked_steps.md) — NEO-724: passed = checked; hand-made Base always auto-saves; prove skip via Fetch; sr-only skip status
+- [Set Up wizard skip + auto-save](patterns_set_up_wizard_next_skips_checked_steps.md) — NEO-724: passed = checked; auto-save + no-pre-pick negative; footer place by boundingBox (mobile-only fill); plant restore clash
 - [Group Parallels card counts](patterns_group_parallels_card_counts_neo724.md) — NEO-724: checklist-section inserts give counts; row = region Inserts > group; plants
