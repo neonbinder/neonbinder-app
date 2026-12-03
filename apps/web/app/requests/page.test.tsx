@@ -57,6 +57,7 @@ function tree(entries: string[]) {
     <MemoryRouter initialEntries={entries} initialIndex={entries.length - 1}>
       <Routes>
         <Route path="/before" element={<Probe />} />
+        <Route path="/inventory" element={<Probe />} />
         <Route
           path="/requests"
           element={
@@ -226,5 +227,14 @@ describe("a thread that goes away", () => {
     answers.set("requests:thread", null);
     renderAt("/requests?show=open&request=r1");
     expect(url()).toBe("/requests?show=open&request=r1");
+  });
+});
+
+describe("\"See what's syncing\" from a thread (?tab=sync)", () => {
+  it("goes to Inventory's Sync status in place of the entry, so Back returns to the thread", () => {
+    renderAt("/requests?request=r1&show=open", "/requests?tab=sync");
+    expect(url()).toBe("/inventory?tab=sync");
+    fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
+    expect(url()).toBe("/requests?request=r1&show=open");
   });
 });

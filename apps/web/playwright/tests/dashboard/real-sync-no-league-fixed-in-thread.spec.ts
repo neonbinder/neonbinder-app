@@ -496,8 +496,12 @@ test(
     // The review names the card and the reason, in the crew's words.
     const heldForCrew = review.getByRole("list", { name: `Held back on ${EBAY}`, exact: true }).getByRole("listitem").filter({ hasText: `#${NUM}` });
     await expect(heldForCrew).toContainText(CREW_REASON);
-    // The card's panel, through the review's own link into the set builder.
-    await review.getByRole("link", { name: "Open the set builder", exact: true }).click();
+    // The card's panel, through the review's own link into the set builder. The link carries the set's drill path once
+    // the review's second read (the set's ancestor chain, `SyncReportReview`) answers, and the bare set builder until
+    // then: the spec proves it leads to the set before following it.
+    const openBuilder = review.getByRole("link", { name: "Open the set builder", exact: true });
+    await expect(openBuilder).toHaveAttribute("href", /^\/admin\/set-builder\?/);
+    await openBuilder.click();
     await expect(crew).toHaveURL(/\/admin\/set-builder\?/);
     await expect(editCardButton(crew, NUM)).toBeVisible();
     await editCardButton(crew, NUM).click();

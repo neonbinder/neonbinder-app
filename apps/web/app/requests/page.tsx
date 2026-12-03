@@ -64,6 +64,14 @@ function RequestsHost() {
   const line = useStatusLine();
   // With no thread open the line floats over the page, as on the dashboard.
   useFloatingClearance(line.notice !== null);
+  // "See what's syncing" under a thread's Sync button is a view link (`SyncStatusLink`: `?tab=sync` on the page it is
+  // on). Sync status lives on Inventory, so this page sends it there, in place of the entry the link pushed, so Back
+  // returns to the thread.
+  const [params] = useSearchParams();
+  const toSyncStatus = params.get("tab") === "sync";
+  useEffect(() => {
+    if (toSyncStatus) void navigate("/inventory?tab=sync", { replace: true });
+  }, [toSyncStatus, navigate]);
 
   const goToChecklists = (target: ChecklistsTarget = {}) => {
     const next = new URLSearchParams({ tab: "checklists" });
@@ -83,6 +91,7 @@ function RequestsHost() {
     beginWrite: line.beginWrite,
   };
 
+  if (toSyncStatus) return null;
   return (
     <PageApiContext.Provider value={pageApi}>
       <NoticeSpokenContext.Provider value={line.spoken}>

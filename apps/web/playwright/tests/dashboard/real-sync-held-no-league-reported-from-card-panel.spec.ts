@@ -73,12 +73,12 @@ const ownChecklist = (set: string): CollectorSet => ({
 const drawerOf = (page: Page, card: HeldCard) =>
   page.getByRole("dialog", { name: new RegExp(`^2024 ${escapeRegExp(card.set)}.*#${escapeRegExp(card.number)}`) });
 
-/** The eBay set on the dashboard's Sync status, by its heading ("<set> on eBay"). */
-const ebaySet = (page: Page) =>
+/** This attempt's set on eBay on the dashboard's Sync status, by its heading ("<set label> on eBay"). */
+const ebaySet = (page: Page, setName: string) =>
   page
     .getByRole("region", { name: "Sync status" })
     .getByRole("article")
-    .filter({ has: page.getByRole("heading", { level: 3, name: / on eBay$/ }) });
+    .filter({ has: page.getByRole("heading", { level: 3, name: new RegExp(`${escapeRegExp(setName)}.* on eBay$`) }) });
 
 const REPORTED = "Reported. Our crew's on it.";
 /** The dashboard row's own Withdraw (the failure hook's; the body withdraws from the thread, through its confirm). */
@@ -101,13 +101,14 @@ test.afterEach(async ({ context }, testInfo) => {
     }
   };
   try {
-    if (written.reported) {
+    const heldSet = written.card?.set;
+    if (written.reported && heldSet) {
       await attempt(async () => {
         await clean.goto("/dashboard");
         await expect(clean.getByRole("heading", { level: 1, name: "Welcome back, slugger." })).toBeVisible();
         // A fresh load of a reported set reads "Reported, see thread" (NEO-720), not the line right after a send.
-        const reportedLink = ebaySet(clean).getByRole("link", { name: /^Reported, see thread for / });
-        const reportButton = ebaySet(clean).getByRole("button", { name: /^Report to our crew about / });
+        const reportedLink = ebaySet(clean, heldSet).getByRole("link", { name: /^Reported, see thread for / });
+        const reportButton = ebaySet(clean, heldSet).getByRole("button", { name: /^Report to our crew about / });
         // The set settles on one of two: still reported (withdraw it from "With our crew"), or the body already withdrew it.
         await expect(reportedLink.or(reportButton)).toBeVisible();
         if (await reportedLink.isVisible()) {
@@ -201,12 +202,19 @@ test(
     await expect(greeting).toBeVisible();
 
     // Sync status says why, in a sentence, and that the fix is the crew's (not a pick the collector makes).
-    const set = ebaySet(page);
+    const set = ebaySet(page, setName);
     await expect(set).toBeVisible();
     const heldCard = set.getByRole("link").filter({ hasText: card.short });
     await expect(heldCard).toBeVisible();
     await expect(heldCard.getByText(NO_LEAGUE_SENTENCE)).toBeVisible();
     await expect(set.getByText("On our crew, not you.")).toBeVisible();
+    // The set's label as Sync status and the request name it ("<year> <brand> <set> <checklist>", the server's
+    // label), read off the set's own Report button (its aria snapshot line), so the thread and the dashboard row are
+    // found by what they say.
+    const setReport = set.getByRole("button", { name: /^Report to our crew about .+ on eBay$/ });
+    const label = /button "Report to our crew about (.+) on eBay"/.exec(await setReport.ariaSnapshot())?.[1];
+    expect(label, "the set's label, from Sync status's Report button").toBeTruthy();
+    const setLabel = label!;
     await expectAccessible(page, { label: "Dashboard, a card held back for having no league" });
 
     // --- Open the card's panel over the dashboard: the held notice and Report ---
@@ -215,16 +223,16 @@ test(
     await expect(drawer).toBeVisible();
     await expect(drawer.getByText(/^Held back from eBay: listings there need a league/)).toBeVisible();
     await expect(drawer.getByText(/Report it and our crew sets it\.$/)).toBeVisible();
-    // The Sync status under the panel has a same-named Report button behind the overlay: the panel's is the one in the dialog.
+    // The Sync status under the panel has a Report button of its own behind the overlay: the panel's is the one in the dialog.
     const reportButton = page.getByRole("dialog").getByRole("button", { name: /^Report to our crew about .+ on eBay$/ });
     await expect(reportButton).toBeVisible();
     await expectAccessible(page, { label: "Dashboard, a no-league card's panel with Report" });
 
-    // The set's label ("<year> <brand> <set> <checklist>"), read off the Report button's accessible name (its aria
-    // snapshot line), so the link, the thread and the dashboard row are found by what they say.
-    const label = /button "Report to our crew about (.+) on eBay"/.exec(await reportButton.ariaSnapshot())?.[1];
-    expect(label, "the set's label, from the Report button's name").toBeTruthy();
-    const setLabel = label!;
+    // The panel names the card's set as the collection does ("<year> <set>", `setLabel` in collection labels), not
+    // as Sync status does: read it off the panel's own Report button, so the panel's links are found by what they say.
+    const panelFound = /button "Report to our crew about (.+) on eBay"/.exec(await reportButton.ariaSnapshot())?.[1];
+    expect(panelFound, "the set's label, from the panel's Report button").toBeTruthy();
+    const panelLabel = panelFound!;
 
     // --- Send the report: the panel reads Reported, with a way to its thread -----
     await reportButton.click();
@@ -240,7 +248,7 @@ test(
     await expect(page.getByRole("dialog").getByText(REPORTED)).toBeVisible();
     await expect(reportButton).toHaveCount(0);
     // NEO-720: the line right after a send carries "Open request" (its name says which set and marketplace).
-    const openRequest = page.getByRole("dialog").getByRole("link", { name: `Open request for ${setLabel} on eBay`, exact: true });
+    const openRequest = page.getByRole("dialog").getByRole("link", { name: `Open request for ${panelLabel} on eBay`, exact: true });
     await expect(openRequest).toBeVisible();
     await expectAccessible(page, { label: "Dashboard, a no-league card's panel reported, with Open request" });
 
@@ -263,11 +271,12 @@ test(
     await page.goBack();
     await expect(page).toHaveURL(/\/dashboard\?detail=[^&]+&side=inventory&held=ebay\.noLeague$/);
     await expect(drawer).toBeVisible();
-    const seeThread = `Reported, see thread for ${setLabel} on eBay`;
-    await expect(page.getByRole("dialog").getByRole("link", { name: seeThread, exact: true })).toBeVisible();
+    await expect(page.getByRole("dialog").getByRole("link", { name: `Reported, see thread for ${panelLabel} on eBay`, exact: true })).toBeVisible();
     await expect(reportButton).toHaveCount(0);
 
-    // Back again closes the panel; the set under it links the thread too, and "With our crew" lists the report.
+    // Back again closes the panel; the set under it links the thread too (by Sync status's label), and "With our crew"
+    // lists the report.
+    const seeThread = `Reported, see thread for ${setLabel} on eBay`;
     await page.goBack();
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(drawer).toBeHidden();
@@ -321,7 +330,8 @@ test(
     await page.goto("/testing/seed-dashboard?clear=1");
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(greeting).toBeVisible();
-    await expect(page.getByRole("region", { name: "Sync status" }).getByRole("article")).toHaveCount(0);
+    // This attempt's set only: another spec's real sync record on the same account is not this spec's to judge.
+    await expect(set).toHaveCount(0);
     await page.goto("/inventory?tab=checklists");
     const again = await drillToCollectorChecklist(page, ownChecklist(setName));
     await again.getByRole("button", { name: `Details for ${card.short}`, exact: true }).click();

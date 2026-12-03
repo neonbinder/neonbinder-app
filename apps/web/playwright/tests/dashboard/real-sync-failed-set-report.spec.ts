@@ -295,20 +295,24 @@ test(
     await expect(row.getByText("New reply", { exact: true })).toHaveCount(0);
     await expectAccessible(page, { label: "Dashboard, a fixed failed-sync report waiting on a sync" });
 
-    // A sync that finishes clean (the hop runs in the crew's tab; the collector's dashboard follows live): the row
-    // leaves, and so does the failure.
+    // A sync that finishes clean (the hop runs in the crew's tab): the row leaves the collector's dashboard live (the
+    // crew desk is a subscription). Sync status is read once per visit (`useDashboardServer` `useSyncAlertsRaw`, NEO-392),
+    // so the failure is gone on the collector's next load of the dashboard.
     await crew.goto("/testing/seed-dashboard?syncFinish=clean");
     await expect(crew).toHaveURL(/\/dashboard$/);
     await expect(row).toHaveCount(0);
-    await expect(page.getByText(TEST_FAILURE)).toHaveCount(0);
-    await expect(greeting).toBeVisible();
     await crew.close();
+    await page.reload();
+    await expect(greeting).toBeVisible();
+    await expect(page.getByRole("region", { name: "Sync status" }).getByRole("article").filter({ hasText: setLabel })).toHaveCount(0);
+    await expect(page.getByText(TEST_FAILURE)).toHaveCount(0);
 
     // --- Clear the seeds, then cleanup through the UI: remove the copy, delete the box ---
     await page.goto("/testing/seed-dashboard?clear=1");
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(greeting).toBeVisible();
-    await expect(page.getByRole("region", { name: "Sync status" }).getByRole("article")).toHaveCount(0);
+    // This attempt's sets only: another spec's real sync record on the same account is not this spec's to judge.
+    await expect(page.getByRole("region", { name: "Sync status" }).getByRole("article").filter({ hasText: setLabel })).toHaveCount(0);
     await page.goto("/inventory?tab=checklists");
     const again = await drillToCollectorChecklist(page, ownChecklist(setName));
     await again.getByRole("button", { name: `Details for ${card.short}`, exact: true }).click();

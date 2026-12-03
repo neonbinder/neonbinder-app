@@ -545,7 +545,8 @@ test(
     await page.goto("/testing/seed-dashboard?clear=1");
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(greeting).toBeVisible();
-    await expect(page.getByRole("region", { name: "Sync status" }).getByRole("article")).toHaveCount(0);
+    // This attempt's sets only: another spec's real sync record on the same account is not this spec's to judge.
+    await expect(page.getByRole("region", { name: "Sync status" }).getByRole("article").filter({ hasText: setLabel })).toHaveCount(0);
     await page.goto("/inventory?tab=checklists");
     const again = await drillToCollectorChecklist(page, ownChecklist(setName));
     await again.getByRole("button", { name: `Details for ${card.short}`, exact: true }).click();
