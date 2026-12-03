@@ -97,7 +97,6 @@ describe("requestCard", () => {
         kind: "card",
         status: "waiting",
         label: "2024 Topps Chrome #7 Mike Piazza",
-        notes: "gold foil",
         privateCardId,
         copies: 0,
         cards: 1,
@@ -114,7 +113,10 @@ describe("requestCard", () => {
       privateSet: null,
     });
     const request = await s.t.run((ctx) => ctx.db.get(requestId));
-    expect(request?.searched).toBe("piazza 7");
+    expect(request).toMatchObject({ kind: "card", state: "open", subject: { privateCardId }, detail: { searched: "piazza 7" } });
+    // The note is the thread's first message, from the collector.
+    const thread = await s.me.query(api.requests.thread, { id: requestId });
+    expect(thread?.messages.map((m) => [m.from, m.body])).toEqual([["collector", "gold foil"]]);
   });
 
   test("a checklist that isn't listed is typed, and lands in the label", async () => {
@@ -131,7 +133,7 @@ describe("requestCard", () => {
     await expect(askBase(s, { player: "  " })).rejects.toThrow(/Add the player/);
     await expect(askBase(s, { variantId: undefined })).rejects.toThrow(/Pick the checklist/);
     await expect(askBase(s, { setId: s.fx.set86Id })).rejects.toThrow(/isn't in this set/);
-    expect(await s.t.run((ctx) => ctx.db.query("cardRequests").collect())).toEqual([]);
+    expect(await s.t.run((ctx) => ctx.db.query("requests").collect())).toEqual([]);
     expect(await s.t.run((ctx) => ctx.db.query("privateCards").collect())).toEqual([]);
   });
 
@@ -225,7 +227,11 @@ describe("decline", () => {
     const { requestId, privateCardId } = await askBase(s);
     await s.admin.mutation(api.collectionRequests.decline, { requestId, note: "Not a licensed issue" });
     const [mine] = await s.me.query(api.collectionRequests.mine, {});
-    expect(mine).toMatchObject({ status: "declined", decisionNote: "Not a licensed issue" });
+    expect(mine).toMatchObject({ status: "declined" });
+    // The decision is a crew message that closes the request: the collector reads the note on the thread.
+    const thread = await s.me.query(api.requests.thread, { id: requestId });
+    expect(thread?.request).toMatchObject({ state: "closed", resolution: "declined", closedBy: "crew", unread: true });
+    expect(thread?.messages.at(-1)).toMatchObject({ from: "crew", event: "closed", resolution: "declined", body: "Not a licensed issue" });
     await s.me.mutation(api.collection.addHave, { cardId: privateCardId });
     const [card] = await s.me.query(api.collectionRequests.privateCards, { ids: [privateCardId] });
     expect(card?.status).toBe("declined");
@@ -266,7 +272,10 @@ describe("approveCard", () => {
     });
     expect(await s.t.run((ctx) => ctx.db.get(privateCardId))).toBeNull();
     const [mine] = await s.me.query(api.collectionRequests.mine, {});
-    expect(mine).toMatchObject({ status: "added", addedCardId: newCard, decisionNote: "Added!", cards: 0 });
+    expect(mine).toMatchObject({ status: "added", addedCardId: newCard, cards: 0 });
+    const thread = await s.me.query(api.requests.thread, { id: requestId });
+    expect(thread?.request).toMatchObject({ state: "closed", resolution: "added", subject: {}, detail: { addedCardId: newCard } });
+    expect(thread?.messages.at(-1)).toMatchObject({ from: "crew", event: "closed", resolution: "added", body: "Added!" });
     expect(await tallyOf(s)).toMatchObject({ copies: 1, lines: 1, distinctCards: 1 });
     const completion = await s.me.query(api.collection.setCompletion, { setId: s.fx.setId });
     expect(completion.ownedAll).toBe(1);
@@ -494,15 +503,19 @@ describe("review", () => {
   test("review: a malformed id, or another table's id, reads as not there rather than throwing", async () => {
     const s = await setup();
     const reportId = await s.t.run((ctx) =>
-      ctx.db.insert("syncReports", {
+      ctx.db.insert("requests", {
         ownerId: ME.subject,
-        platform: "bsc",
-        variantId: s.fx.baseId,
+        kind: "sync",
+        state: "open",
         label: "x",
-        cards: [],
-        heldBack: 1,
-        status: "open",
+        openedAt: 1,
+        activityAt: 1,
+        messageCount: 0,
+        collectorUnread: false,
+        crewUnread: false,
         lastUpdated: 0,
+        subject: { variantId: s.fx.baseId, platform: "bsc" },
+        detail: { cards: [], heldBack: 1 },
       }),
     );
     for (const requestId of ["", " ", "not-an-id", "%00", "j57".repeat(40), reportId]) {

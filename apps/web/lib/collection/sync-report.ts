@@ -6,12 +6,14 @@
  * collector fixes themselves (a price, a condition, a photo, their eBay
  * settings); the rest live in NB's shared catalog or in how NB reads the
  * platform, so only the admin team can fix them. Only that second kind is
- * reportable, and a failed sync is not a report at all (NB tries it again on
- * the next sync).
+ * reportable. NEO-720: a failed sync is reportable too (the report names
+ * NB's failure sentence and may name no card).
  *
  * Env-free: the dashboard decides whether to offer "Report" with this, and
  * `convex/syncReports.ts` decides what a report copies with the same rule.
  */
+
+import { PLATFORM_NAME } from "../marketplace/listing-copy";
 
 /**
  * Reasons only the admin team can fix: the card's link, its sheet row, what
@@ -62,6 +64,61 @@ export const MAX_SYNC_REPORT_GROUP = 100;
  * most this far: `alsoReportedBy` equal to it reads "20+".
  */
 export const SYNC_REPORT_GROUP_COUNT_CAP = 20;
+
+/** The reasons a sync holds a card back, as `listingProblemReasonValidator` lists them. */
+export type HeldBackReason =
+  | "noLink"
+  | "sharedLink"
+  | "numberMismatch"
+  | "noPrice"
+  | "priceTooHigh"
+  | "noCondition"
+  | "graded"
+  | "notOnSheet"
+  | "rejected"
+  | "missingAspect"
+  | "noPhoto"
+  | "setupIncomplete"
+  | "noLeague"
+  | "titleTooLong";
+
+/**
+ * NEO-720 — the sentence a held-back card carries in a request's Sync status
+ * (`syncReports.myStatus`), said the way the dashboard's Sync status says it
+ * (`app/collection/final/inventory/listing/copy.ts` `problemSentence(…, false,
+ * platform, "dashboard")`). A hand copy, because a Convex module cannot import
+ * from `app/`: KEEP IN STEP with that file (a test pins the two equal).
+ */
+export function heldBackSentence(
+  problem: { reason: HeldBackReason; detail?: string },
+  platform: "bsc" | "ebay",
+): string {
+  const name = PLATFORM_NAME[platform];
+  const detail = problem.detail?.trim();
+  const titleCap = platform === "ebay" ? "over the 80-character limit for listings" : "too long to list";
+  if (problem.reason === "missingAspect" && detail) {
+    return `${name} wants this card's ${detail}, and we don't have it yet, so it's held back.`;
+  }
+  const base: Record<HeldBackReason, string> = {
+    noLink: `${name} has no match for this card yet, so there's nowhere to list it.`,
+    sharedLink: `Its ${name} link points at another card too. We won't guess which one is yours.`,
+    numberMismatch: `${name} numbers this card differently. We held it back so the wrong card can't list.`,
+    noPrice: "No price yet. Set a common price above, or a minimum price on the card.",
+    priceTooHigh: platform === "bsc" ? `Priced over $999, the most ${name} takes.` : `Priced over the most ${name} takes.`,
+    noCondition: "A copy has no condition. Pick one on the card.",
+    graded: "Graded cards don't list here yet. Raw copies only for now.",
+    notOnSheet: `${name} doesn't show this card for this set, so it can't list there.`,
+    rejected: `${name} turned this one down.`,
+    missingAspect: `${name} wants a card detail we don't have yet, so it's held back.`,
+    noPhoto: `${name} listings need a photo. Add one to a copy of this card and it goes up.`,
+    setupIncomplete: `Finish your ${name} setup in Profile → Credentials → ${name} and this one goes up.`,
+    noLeague: `${name} listings need a league, and this card doesn't have one yet. Report it and our crew sets it.`,
+    titleTooLong: `Its title is ${titleCap}, and we won't chop it. Once we shorten it on our end, it goes up on the next sync.`,
+  };
+  const sentence = base[problem.reason];
+  if (problem.reason === "rejected" && detail) return `${sentence} ${/[.!?]$/.test(detail) ? detail : `${detail}.`}`;
+  return sentence;
+}
 
 /**
  * The detail a report keeps for one held-back card: what the platform said

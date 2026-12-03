@@ -91,6 +91,7 @@ import {
   type PlannedBscPut,
 } from "./lib/bscSheetPlan";
 import { ensureBscSellerIdFetch } from "./bscSellerId";
+import { settleAwaitingRequests } from "./requests";
 import {
   closeBscSellerSession,
   isBscSellerId,
@@ -848,6 +849,8 @@ export const finishVariant = internalMutation({
         conditionsPushed: [...pushed],
         lastUpdated: now,
       });
+      // NEO-720: a Mark-fixed request on this set lands when this clean finish holds none of its cards (never throws).
+      await settleAwaitingRequests(ctx, { ownerId: args.ownerId, variantId: args.variantId, platform: args.platform });
     } else {
       await ctx.db.patch(record._id, {
         ...progress,

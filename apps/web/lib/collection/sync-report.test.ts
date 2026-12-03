@@ -1,10 +1,12 @@
 import { describe, expect, test } from "vitest";
+import { problemSentence } from "../../app/collection/final/inventory/listing/copy";
 import { listingProblemReasonValidator } from "../../convex/schema";
 import {
   MAX_SYNC_REPORT_CARDS,
   MAX_SYNC_REPORT_DETAIL,
   REPORTABLE_SYNC_REASONS,
   hasReportableCard,
+  heldBackSentence,
   isReportableSyncReason,
   reportableProblems,
   syncReportDetail,
@@ -67,5 +69,18 @@ describe("reportableProblems", () => {
   test("NEO-569: a noLeague card is copied, with no detail", () => {
     const out = reportableProblems([{ cardId: "a", reason: "noLeague", detail: "ignored" }, { cardId: "b", reason: "noPhoto" }]);
     expect(out).toEqual({ cards: [{ cardId: "a", reason: "noLeague" }], heldBack: 1 });
+  });
+});
+
+describe("heldBackSentence (NEO-720)", () => {
+  // The Sync status in a request thread says each reason the way the dashboard's Sync status does.
+  test.each(["bsc", "ebay"] as const)("is the dashboard's sentence for every reason on %s", (platform) => {
+    for (const reason of ALL_REASONS) {
+      for (const detail of [undefined, "Year Manufactured", "It was blurry"]) {
+        expect(heldBackSentence({ reason, ...(detail !== undefined ? { detail } : {}) }, platform)).toBe(
+          problemSentence({ reason, ...(detail !== undefined ? { detail } : {}) }, false, platform, "dashboard"),
+        );
+      }
+    }
   });
 });

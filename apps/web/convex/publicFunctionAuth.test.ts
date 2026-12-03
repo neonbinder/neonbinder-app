@@ -3911,7 +3911,7 @@ describe("NEO-520: the eBay order seed is locked like the other testing seeds", 
 describe("NEO-536: sync reports are the caller's own, and closing them is admin-gated", () => {
   const NOT_AN_ID = "not-an-id";
   const SIGNED_IN_GATED: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
-    ["syncReports.mine", (t) => t.query(api.syncReports.mine, {})],
+    ["syncReports.myStatus", (t) => t.query(api.syncReports.myStatus, { id: NOT_AN_ID })],
     ["crewDesk.mine", (t) => t.query(api.crewDesk.mine, {})],
   ];
 
@@ -3973,15 +3973,19 @@ describe("NEO-536: sync reports are the caller's own, and closing them is admin-
         conditionsPushed: [],
         lastUpdated: 0,
       });
-      const reportId = await ctx.db.insert("syncReports", {
+      const reportId = await ctx.db.insert("requests", {
         ownerId: "user",
-        platform: "bsc",
-        variantId,
+        kind: "sync",
+        state: "open",
         label: "1996 Playoff Contenders",
-        cards: [{ cardId, reason: "noLink" }],
-        heldBack: 1,
-        status: "open",
+        openedAt: 1,
+        activityAt: 1,
+        messageCount: 0,
+        collectorUnread: false,
+        crewUnread: false,
         lastUpdated: 0,
+        subject: { variantId, platform: "bsc" },
+        detail: { cards: [{ cardId, reason: "noLink" }], heldBack: 1 },
       });
       return { variantId, reportId };
     });
@@ -3994,25 +3998,27 @@ describe("NEO-536: sync reports are the caller's own, and closing them is admin-
       /Not authenticated/,
     );
     await expect(t.mutation(api.syncReports.withdraw, { id: ids.reportId })).rejects.toThrow(/Not authenticated/);
-    const rows = await t.run((ctx) => ctx.db.query("syncReports").collect());
-    expect(rows.map((r) => [r._id, r.status])).toEqual([[ids.reportId, "open"]]);
+    const rows = await t.run((ctx) => ctx.db.query("requests").collect());
+    expect(rows.map((r) => [r._id, r.state])).toEqual([[ids.reportId, "open"]]);
   });
 
   test("close rejects anonymous and signed-in non-admin callers (the reporter included) and leaves the report open", async () => {
     const t = convexTest(schema, modules);
     const ids = await seed(t);
     const close = (c: ReturnType<typeof convexTest>) =>
-      c.mutation(api.syncReports.close, { id: ids.reportId, outcome: "notABug", note: "no" });
+      c.mutation(api.requests.crewClose, { id: ids.reportId, resolution: "notABug", body: "no" });
     await expect(close(t)).rejects.toThrow(/Not authenticated/);
     await expect(close(t.withIdentity(SIGNED_IN))).rejects.toThrow(/Admin access required/);
-    const rows = await t.run((ctx) => ctx.db.query("syncReports").collect());
-    expect(rows.map((r) => r.status)).toEqual(["open"]);
+    const rows = await t.run((ctx) => ctx.db.query("requests").collect());
+    expect(rows.map((r) => r.state)).toEqual(["open"]);
   });
 
   test("the collector-facing returns never carry who closed a report", () => {
     const src = readFileSync(join(__dirname, "syncReports.ts"), "utf8");
-    const mineValidator = src.slice(src.indexOf("export const mySyncReportValidator"), src.indexOf("export const syncReportQueueItemValidator"));
-    expect(mineValidator).not.toContain("closedBy");
+    const statusValidator = src.slice(src.indexOf("export const syncStatusViewValidator"), src.indexOf("export type SyncStatusView"));
+    expect(statusValidator).toContain("lastRunFailed");
+    expect(statusValidator).not.toContain("closedBy");
+    expect(statusValidator).not.toContain("ownerId");
     const crewDesk = readFileSync(join(__dirname, "crewDesk.ts"), "utf8");
     expect(crewDesk).not.toContain("closedBy");
     expect(crewDesk).not.toContain("ownerId: v.");
