@@ -128,6 +128,16 @@ describe("Sync on sets the crew fixed", () => {
     expect(screen.queryByRole("button", { name: /Report to our crew/ })).toBeNull();
   });
 
+  it("a clean sync after a stillHeld clears the tile: the latch holds only Sync-to-see", async () => {
+    const { rerender } = draw(1, SYNC_TO_SEE);
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    rerender(tree(1, () => ({ requestId: "req-5", awaiting: "stillHeld" as const })));
+    expect(screen.getByText(/Still held back after your sync\./)).toBeTruthy();
+    rerender(tree(1, () => null));
+    expect(screen.queryByText(/Still held back after your sync\./)).toBeNull();
+    expect(screen.queryByText(/Our crew fixed it\. Sync to see it land\./)).toBeNull();
+  });
+
   it("a live stillHeld is shown as is, not replaced by the kept tile", async () => {
     const { rerender } = draw(1, SYNC_TO_SEE);
     await waitFor(() => expect(lines()).toHaveLength(1));

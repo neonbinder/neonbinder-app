@@ -66,8 +66,10 @@ type FixedLatch = Map<string, { requestId: string; awaiting: AskAwaiting }>;
 /**
  * A set whose report the crew marked fixed and that waits on a sync: no new Report, a Sync instead.
  * The hold list is read once, so when the sync lands and the live awaiting state clears, the set would
- * flip back to "Report to our crew" and unmount the Sync under the collector. The latch keeps the last
- * awaiting state for this mount; a reopened request (an open report) still wins over it.
+ * flip back to "Report to our crew" and unmount the Sync under the collector. The latch exists so the
+ * Sync button pressed on a fixed set doesn't unmount when that sync lands, so it keeps only
+ * `syncToSee` for this mount; any other live state (`stillHeld`) clears it and is shown as is. A
+ * reopened request (an open report) still wins over it.
  */
 function fixedOf(
   crew: Crew | null,
@@ -78,7 +80,8 @@ function fixedOf(
   const key = `${set.variantId}:${set.marketplace}`;
   const live = crew.awaitingOf(set.variantId, set.marketplace);
   if (live) {
-    latch.set(key, live);
+    if (live.awaiting === "syncToSee") latch.set(key, live);
+    else latch.delete(key);
     return live;
   }
   return latch.get(key) ?? null;
