@@ -9,8 +9,15 @@
 // request" lands on it (opened in a new tab, so the dialog stays for "I have
 // it"), waiting on our crew. After the approval the list row says "Added" and
 // the thread shows the crew's note from "Our crew", with nothing left to
-// withdraw. On a phone the thread takes the list's place, with "Back to
-// requests"; on desktop browser Back steps out of the thread.
+// withdraw. The thread's status pill reads "Waiting on our crew", then
+// "Added", and the added thread links "See it in your binder" to the card's
+// checklist in the collection (Back returns to the thread). On a phone the
+// thread takes the list's place, with "Back to requests"; on desktop browser
+// Back steps out of the thread.
+//
+// The admin enters Card Requests at `?status=waiting`, a URL that names a view:
+// the bare page lands on Sync reports when only sync reports hold an unread
+// message, which other workers decide on a shared deployment.
 //
 // One account plays both parts: the worker's account is the collector who asks
 // (through /collection > Checklists > "Request a card") and the admin who
@@ -121,6 +128,8 @@ test(
     await expect(tabThread.getByRole("button", { name: "Close request", exact: true })).toBeVisible();
     await expect(tabThread.getByRole("button", { name: `Withdraw ${label}`, exact: true })).toBeVisible();
     await expect(tabThread.getByRole("textbox", { name: "Reply to our crew" })).toBeVisible();
+    // The thread's status pill: nobody from the crew has written.
+    await expect(tabThread.getByText("Waiting on our crew", { exact: true })).toBeVisible();
     await expectAccessible(tab, { label: "Request thread, waiting, from Open request" });
     const tabList = tab.getByRole("region", { name: "Your requests" });
     const tabBack = tab.getByRole("button", { name: "Back to requests", exact: true });
@@ -144,8 +153,9 @@ test(
     await expect(page.getByRole("status").filter({ hasText: new RegExp(`#${escapeRe(number)}.*to Main`) })).toBeVisible();
 
     // --- The admin adds it and approves ------------------------------------------
-    await page.goto("/admin/card-requests");
+    await page.goto("/admin/card-requests?status=waiting");
     await expect(page.getByRole("heading", { level: 2, name: "Card Requests" })).toBeVisible();
+    await expect(page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: "Waiting", exact: true })).toBeChecked();
     const queued = page
       .getByRole("region", { name: "Requests" })
       .getByRole("button", { name: new RegExp(`^Card: ${escapeRe(label)}`) });
@@ -213,7 +223,18 @@ test(
     await expect(thread.getByText("Sending reopens it for our crew", { exact: true })).toBeVisible();
     await expect(thread.getByRole("button", { name: "Close request", exact: true })).toHaveCount(0);
     await expect(thread.getByRole("button", { name: /^(Withdraw|Remove) / })).toHaveCount(0);
+    await expect(thread.getByText("Added", { exact: true })).toBeVisible();
+    const seeIt = thread.getByRole("link", { name: "See it in your binder", exact: true });
+    await expect(seeIt).toBeVisible();
     await expectAccessible(page, { label: "Request thread, added" });
+
+    // "See it in your binder" opens the added card's checklist in the collection; Back returns to the thread.
+    await seeIt.click();
+    await expect(page).toHaveURL(/\/collection\?(.*&)?tab=checklists/);
+    await expect(checklist.getByRole("button", { name: `Details for ${short}`, exact: true })).toBeVisible();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/requests\?(.*&)?request=/);
+    await expect(thread.getByRole("heading", { level: 2, name: label, exact: true })).toBeVisible();
 
     // Back steps out of the thread to the list: on a phone through Back to
     // requests (one step back, as the browser's), on desktop the browser's Back.

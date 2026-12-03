@@ -208,7 +208,7 @@
 - [Dashboard title via The Chase](patterns_dashboard_title_via_the_chase.md) — Want the row; Chase link name is the title
 - [NPB PDF spec](patterns_npb_pdf_spec_manager_stint_and_drawer_chips.md) — NEO-715 namesakes in a hand-made sport, MGR gap/prefill handles, admin stint read-back
 - [Hold a Convex action](patterns_hold_a_convex_action_to_stage_a_client_race.md) — NEO-718 client race on cue; Set Up rail skipped names
-- [Request-thread specs](patterns_request_thread_specs_second_tab_crew.md) — NEO-720 crew in 2nd tab, live proofs, hop needed per testing mutation
+- [Request-thread specs](patterns_request_thread_specs_second_tab_crew.md) — NEO-720 crew 2nd tab, live proofs; ?status=waiting; row by set name; phone hides chips
 - [Second press throttle](patterns_second_press_throttle_on_a_per_attempt_set.md) — 1st press stamps nothing; real noLeague hold; thread Sync
 - [Sync status read once; two set labels](patterns_dashboard_sync_status_read_once_and_report_labels.md) — reload for Sync status; panel vs server label; href before click
 - [Request-thread plants](patterns_request_thread_plants.md) — NEO-720 plant sites; server-refused client plant; reason-less close reds a step early

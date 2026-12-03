@@ -12,5 +12,9 @@ Request-thread specs (NEO-720, `/requests`, sync reports) play crew and collecto
 **How to apply:**
 - A thread opened while a crew message arrives may stay unread (markRead runs on mount only); `page.reload()` the thread before asserting a row without "New reply", so the spec holds whichever way the product treats arrivals.
 - A Convex testing mutation (e.g. `seedMyTestSyncFinish`) is unreachable from a spec until `/testing/seed-dashboard` (or another hop page) maps a URL param to it: no `evaluate`, no client. Check the hop page before writing the step; if missing, report it as a gap for the owner of the page.
-- The Admin tab's unread count is shared by every admin (all workers' reports): assert only its presence (`/^\d+\+? unread$/`); the per-report proof is the "New message" tag on the row filtered by the collector's minted note (the row quotes the first collector message).
+- The Admin tab's unread count is shared by every admin (all workers' reports): assert only its presence (`/^\d+\+? unread$/`); the per-report proof is the "New message" tag on the row. Filter the report row by the per-attempt set's single-token name, not the note: the row quotes the collector's NEWEST message, so a note filter breaks after a reopen (assert the quote, “<note>”, where it changes).
+- Enter Card Requests at `/admin/card-requests?status=waiting` (or `?kind=sync`): the bare page replaces itself with `?kind=sync` when only sync reports hold an unread message, which other workers decide in CI.
+- On /requests a phone shows the thread alone: the "Show" chips are hidden while a thread is open, so assert a link's `show=` by URL on both and the lit chip only on desktop.
+- An empty `role="alert"` with `empty:hidden` leaves the accessibility tree: "cleared" is `toHaveCount(0)`, not `toHaveText("")`.
+- Page-wide negatives ("Sync to see it land." count 0) catch earlier attempts' rows on the same worker account (plant runs leave fixed-awaiting reports); scope them to this attempt's row or Sync status article.
 - Report specs need a per-attempt hand-made set (`rtc`, `fsr`, `nlg` in SET-REGISTRY): a crew close settles every open report on (variant, platform).

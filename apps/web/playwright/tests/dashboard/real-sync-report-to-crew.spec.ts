@@ -13,8 +13,23 @@
 // closed thread reopens it ("Sent. It's open again."), the crew sees "New
 // message" and the Admin tab's count, and the collector closes it again (Keep it
 // open first). The old `?ask=mine` link lands on /requests. On Card Requests
-// the "Show" chips live in the URL: the bare page is Waiting, Sync reports pushes
-// `?kind=sync`, a row pushes `open=`, and Back steps off each in turn.
+// the "Show" chips live in the URL: Waiting (`?status=waiting`), Sync reports
+// pushes `?kind=sync`, a row pushes `open=`, and Back steps off each in turn.
+//
+// The audit round's UI (NEO-720): the thread wears a status pill beside its
+// marketplace chip (Waiting on our crew, Your move, Fixed); the dashboard row is
+// one link whose `show=` lights the chip that holds it (open, newReply, closed),
+// with a pill when it is closed or waits on the crew; Sync status, for a set the
+// crew fixed, says "Our crew fixed it. Sync to see it land." with the set's Sync
+// button in place of the report link, and, once a sync still held it, "Reply to
+// tell the crew." to the closed thread; the crew's review has one reply box with
+// Not a bug and Mark fixed beside Send; the report list quotes the collector's
+// newest message.
+//
+// The spec enters Card Requests at `?status=waiting`, a URL that names a view: the
+// bare page lands on Sync reports when only sync reports hold an unread message,
+// which other workers' reports decide on a shared deployment (that landing is the
+// unit test `page.test.tsx`).
 //
 // No @smoke tag, like its sibling real-sync-status-and-sale (the signed-in
 // dashboard writers that make a box are not in the fast subset). Desktop and
@@ -94,6 +109,9 @@ const REPORTED = "Reported. Our crew's on it.";
 const WITHDRAW_ON_ROW = /^Withdraw report for /;
 const SYNC_TO_SEE = "Sync to see it land.";
 const STILL_HELD = "Still held back after your sync. Reply to tell the crew.";
+const FIXED_ON_SYNC_STATUS = "Our crew fixed it. Sync to see it land.";
+const FIXED_IN_THREAD = "Fixed. Sync to see it land.";
+const WAITING = "Waiting on our crew";
 const NO_ONES_TURN = "Nothing waiting on our crew.";
 
 /** The seeded sync, finished now: still holding the card ("held") or listing it ("clean"). */
@@ -312,7 +330,9 @@ test(
     // The report's own panel: the reported card, still held back, and Withdraw (no crew message yet).
     const reported = thread.getByRole("list", { name: "Reported cards" }).getByRole("listitem").filter({ hasText: card.short });
     await expect(reported).toContainText("Still held back");
-    await expect(thread.getByText("1 of 1 still held back as of your last sync.", { exact: true })).toBeVisible();
+    await expect(thread.getByText("1 card still held back as of your last sync.", { exact: true })).toBeVisible();
+    // The thread's status pill, beside its marketplace chip: the collector wrote last.
+    await expect(thread.getByText(WAITING, { exact: true })).toBeVisible();
     const withdrawInThread = thread.getByRole("button", { name: "Withdraw report", exact: true });
     await expect(withdrawInThread).toBeVisible();
     await expect(thread.getByRole("button", { name: "Close request", exact: true })).toBeVisible();
@@ -351,31 +371,41 @@ test(
     await expect(row).toBeVisible();
     await expect(row.getByRole("button", { name: WITHDRAW_ON_ROW })).toBeVisible();
     await expect(row.getByText("New reply", { exact: true })).toHaveCount(0);
+    // One link per row, to the chip that holds it: an open request with nothing new waits on the crew.
+    const rowLink = row.getByRole("link");
+    await expect(rowLink).toHaveAttribute("href", /^\/requests\?request=[^&]+&show=open$/);
+    await expect(rowLink).toHaveAccessibleName(/, open request, asked /);
+    await expect(row.getByText(WAITING, { exact: true })).toBeVisible();
     await expectAccessible(page, { label: "Dashboard, a set reported to the crew" });
 
     // --- The crew, in a second tab: a plain reply on the report ------------------
     const crew = await context.newPage();
     const crewShow = crew.getByRole("radiogroup", { name: "Show" });
     const reports = crew.getByRole("region", { name: "Reports", exact: true });
-    // The collector's note is the row's quote: it singles out this attempt's report among every collector's.
-    const reportRow = reports.getByRole("button").filter({ hasText: setLabel }).filter({ hasText: note });
+    // The set is per attempt, so its single-token name singles out this report among every collector's; the row
+    // quotes the collector's newest message (asserted where it changes).
+    const reportRow = reports.getByRole("button").filter({ hasText: setName });
     const review = crew.getByRole("region", { name: "Review", exact: true });
-    const reviewHeading = review.getByRole("heading", { level: 3, name: `Sync report: ${setLabel}`, exact: true });
+    // The review is the request's thread: its own h2 names the report.
+    const reviewHeading = review.getByRole("heading", { level: 2, name: setLabel, exact: true });
     const waitingChip = crewShow.getByRole("radio", { name: "Waiting", exact: true });
     const syncChip = crewShow.getByRole("radio", { name: "Sync reports", exact: true });
     const KIND_SYNC = /[?&]kind=sync(&|$)/;
     const OPEN_ITEM = /[?&]open=[^&]+/;
-    // Card Requests through its chips: the bare page is Waiting, and Sync reports is a view of its own (`?kind=sync`).
+    const WAITING_VIEW = /\/admin\/card-requests\?status=waiting$/;
+    // Card Requests through its chips: Waiting by its own URL (see the header), and Sync reports a view of its own (`?kind=sync`).
     const openReview = async () => {
-      await crew.goto("/admin/card-requests");
+      await crew.goto("/admin/card-requests?status=waiting");
       await expect(waitingChip).toBeChecked();
+      await expect(crew).toHaveURL(WAITING_VIEW);
       await syncChip.click();
       await expect(crew).toHaveURL(KIND_SYNC);
       await expect(syncChip).toBeChecked();
       await expect(reportRow).toBeVisible();
     };
     await openReview();
-    // The collector's note is a message the crew has not opened.
+    // The collector's note is a message the crew has not opened, and the row quotes it.
+    await expect(reportRow).toContainText(`“${note}”`);
     await expect(reportRow.getByText("New message", { exact: true })).toBeVisible();
     await reportRow.click();
     await expect(crew).toHaveURL(OPEN_ITEM);
@@ -393,7 +423,7 @@ test(
     await expect(reportRow).toBeVisible();
     await crew.goBack();
     await expect(crew).not.toHaveURL(KIND_SYNC);
-    await expect(crew).toHaveURL(/\/admin\/card-requests$/);
+    await expect(crew).toHaveURL(WAITING_VIEW);
     await expect(waitingChip).toBeChecked();
     await expect(review.getByText("Pick a request to review it.", { exact: true })).toBeVisible();
     // Through the chip and the row again, to answer it.
@@ -402,9 +432,15 @@ test(
     await reportRow.click();
     await expect(crew).toHaveURL(OPEN_ITEM);
     await expect(reviewHeading).toBeVisible();
-    // A report no other collector has open offers no "Also send to …" box.
+    // One box under the messages: Send, Mark fixed and Not a bug all act on its words. Its placeholder is plainly
+    // an example, and there is no separate note box.
     const replyField = review.getByRole("textbox", { name: "Reply to the collector", exact: true });
     await expect(replyField).toBeVisible();
+    await expect(replyField).toHaveAttribute("placeholder", /^e\.g\. /);
+    await expect(review.getByRole("textbox")).toHaveCount(1);
+    await expect(review.getByRole("button", { name: "Mark fixed", exact: true })).toBeVisible();
+    await expect(review.getByRole("button", { name: "Not a bug", exact: true })).toBeVisible();
+    // A report no other collector has open offers no "Also send to …" box.
     await expect(review.getByRole("checkbox", { name: /^Also send to the / })).toHaveCount(0);
     await replyField.fill(crewReply);
     await review.getByRole("button", { name: "Send", exact: true }).click();
@@ -416,6 +452,9 @@ test(
     await expect(row.getByText("New reply", { exact: true })).toBeVisible();
     await expect(row.getByText(`Our crew: ${crewReply}`, { exact: true })).toBeVisible();
     await expect(row.getByRole("button", { name: WITHDRAW_ON_ROW })).toHaveCount(0);
+    // Unread, the row links to the New reply chip; the crew wrote last, so it no longer waits on them.
+    await expect(rowLink).toHaveAttribute("href", /^\/requests\?request=[^&]+&show=newReply$/);
+    await expect(row.getByText(WAITING, { exact: true })).toHaveCount(0);
     // The badge lit, scanned where it stands: the desktop's tabs, or the phone's menu row with the menu open.
     await onNavLink(page, isMobile, "Requests", async (link, around) => {
       await expect(link).toHaveAccessibleDescription("1 unread");
@@ -432,6 +471,12 @@ test(
     await expect(page).toHaveURL(/\/requests\?(.*&)?request=[^&]+/);
     await expect(heading).toBeVisible();
     await expect(messages.getByRole("listitem").filter({ hasText: crewReply })).toContainText("Our crew");
+    // The row's link named the New reply chip: lit beside the thread on a desktop (a phone shows the thread alone).
+    await expect(page).toHaveURL(/[?&]show=newReply(&|$)/);
+    if (!isMobile) await expect(show.getByRole("radio", { name: "New reply", exact: true })).toBeChecked();
+    // The crew wrote last: the thread's pill says it is the collector's move.
+    await expect(thread.getByText("Your move", { exact: true })).toBeVisible();
+    await expect(thread.getByText(WAITING, { exact: true })).toHaveCount(0);
     // The crew has written, so the report can no longer be withdrawn.
     await expect(reported).toBeVisible();
     await expect(withdrawInThread).toHaveCount(0);
@@ -441,19 +486,27 @@ test(
     await expect(row).toBeVisible();
     await expect(row.getByText("New reply", { exact: true })).toHaveCount(0);
     await expect(row.getByText(`Our crew: ${crewReply}`, { exact: true })).toHaveCount(0);
+    // Read, and the crew wrote last: the Open chip, and still no "Waiting on our crew" (it is the collector's move).
+    await expect(rowLink).toHaveAttribute("href", /^\/requests\?request=[^&]+&show=open$/);
+    await expect(row.getByText(WAITING, { exact: true })).toHaveCount(0);
 
     // --- Mark fixed lands live on the open thread --------------------------------
     await row.getByRole("link").click();
     await expect(heading).toBeVisible();
-    // Not a bug needs a note: refused without one.
+    // Not a bug needs a note: refused without one (the empty-box refusal is the not-a-bug spec's).
     await review.getByRole("button", { name: "Not a bug", exact: true }).click();
     await expect(review.getByRole("alert").filter({ hasText: "Add a note saying why it isn't a bug." })).toBeVisible();
     await expect(review.getByRole("button", { name: "Mark fixed", exact: true })).toBeVisible();
-    await review.getByRole("textbox", { name: "Note to the collector", exact: true }).fill(fixNote);
+    await replyField.fill(fixNote);
     await review.getByRole("button", { name: "Mark fixed", exact: true }).click();
     await expect(review.getByRole("status").filter({ hasText: "Marked fixed." })).toBeVisible();
     written.open = false;
+    // The box was the note: Mark fixed took its words.
+    await expect(replyField).toHaveValue("");
     await expect(thread.getByRole("status").filter({ hasText: "New message from our crew." })).toBeVisible();
+    // The thread's panel leads with the fix, and its pill reads Fixed.
+    await expect(thread.getByText(FIXED_IN_THREAD, { exact: true })).toBeVisible();
+    await expect(thread.getByText("Fixed", { exact: true })).toBeVisible();
     await expect(messages.getByRole("listitem").filter({ hasText: "Our crew closed this · Fixed" })).toBeVisible();
     await expect(messages.getByRole("listitem").filter({ hasText: fixNote })).toContainText("Our crew");
     await expect(thread.getByPlaceholder("Reply to reopen")).toBeVisible();
@@ -471,6 +524,16 @@ test(
     await expect(row.getByText(SYNC_TO_SEE, { exact: true })).toBeVisible();
     await expect(row.getByText(`Our crew: ${fixNote}`, { exact: true })).toBeVisible();
     await expect(row.getByText("New reply", { exact: true })).toHaveCount(0);
+    // Closed and read: the row wears the Fixed pill and links to the Closed chip.
+    await expect(row.getByText("Fixed", { exact: true })).toBeVisible();
+    await expect(rowLink).toHaveAttribute("href", /^\/requests\?request=[^&]+&show=closed$/);
+    await expect(rowLink).toHaveAccessibleName(/, closed request, asked /);
+    // Sync status: the fix line and the set's own Sync in place of the report link; the crew's job is done, so the
+    // lead no longer says it is on them.
+    await expect(set).toContainText(FIXED_ON_SYNC_STATUS);
+    await expect(set.getByRole("button", { name: `Sync ${setLabel}`, exact: true })).toBeVisible();
+    await expect(set.getByRole("link", { name: `Reported, see thread for ${setLabel} on ${BSC}`, exact: true })).toHaveCount(0);
+    await expect(set.getByText("On our crew, not you.")).toHaveCount(0);
     await expectAccessible(page, { label: "Dashboard, a fixed report waiting on a sync" });
 
     // A sync that still holds the card back (the hop runs in the crew's tab; the collector's dashboard follows live).
@@ -478,13 +541,30 @@ test(
     await expect(crew).toHaveURL(/\/dashboard$/);
     await expect(row.getByText(STILL_HELD, { exact: true })).toBeVisible();
     await expect(row.getByText(SYNC_TO_SEE, { exact: true })).toHaveCount(0);
+    // Sync status says so too, with the way to tell the crew: the closed thread, on the Closed chip.
+    const replyToCrew = set.getByRole("link", { name: `Reply to tell the crew. about ${setLabel} on ${BSC}`, exact: true });
+    await expect(set).toContainText("Still held back after your sync.");
+    await expect(replyToCrew).toBeVisible();
+    await expect(set).not.toContainText(FIXED_ON_SYNC_STATUS);
     await expectAccessible(page, { label: "Dashboard, a fixed report still held back after a sync" });
+    await replyToCrew.click();
+    await expect(page).toHaveURL(/\/requests\?(.*&)?request=[^&]+/);
+    await expect(page).toHaveURL(/[?&]show=closed(&|$)/);
+    await expect(heading).toBeVisible();
+    // The Closed chip, lit beside the thread on a desktop (a phone shows the thread alone).
+    if (!isMobile) await expect(show.getByRole("radio", { name: "Closed", exact: true })).toBeChecked();
+    await page.goBack();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await expect(row.getByText(STILL_HELD, { exact: true })).toBeVisible();
 
-    // A sync that lists it: the row leaves.
+    // A sync that lists it: the row leaves. The set's article is this attempt's (single-token name), on screen now.
+    const setArticles = page.getByRole("region", { name: "Sync status" }).getByRole("article").filter({ hasText: setName });
+    await expect(setArticles).not.toHaveCount(0);
     await crew.goto(finishSync("clean"));
     await expect(crew).toHaveURL(/\/dashboard$/);
     await expect(row).toHaveCount(0);
-    await expect(page.getByText(STILL_HELD)).toHaveCount(0);
+    // This attempt's set only: an earlier attempt's report on the same account is not this spec's to judge.
+    await expect(set.getByText("Still held back after your sync.")).toHaveCount(0);
     await expect(greeting).toBeVisible();
 
     // --- The collector replies on the closed thread: it reopens ---------------------
@@ -514,9 +594,11 @@ test(
     // The crew's unread count is on the Admin tab (it counts every collector's, so only its presence is this report's).
     await onNavLink(page, isMobile, "Admin", (link) => expect(link).toHaveAccessibleDescription(/^\d+\+? unread$/));
 
-    // --- The crew sees "New message" on the reopened report --------------------------
+    // --- The crew sees "New message" on the reopened report, quoting the collector's newest words ---
     await openReview();
     await expect(reportRow.getByText("New message", { exact: true })).toBeVisible();
+    await expect(reportRow).toContainText(`“${reopenNote}”`);
+    await expect(reportRow).not.toContainText(`“${note}”`);
     await expectAccessible(crew, { label: "Card Requests, a reopened report with a new message" });
     await reportRow.click();
     await expect(review.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: reopenNote })).toContainText("Collector");
@@ -545,8 +627,9 @@ test(
     await page.goto("/testing/seed-dashboard?clear=1");
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(greeting).toBeVisible();
-    // This attempt's sets only: another spec's real sync record on the same account is not this spec's to judge.
-    await expect(page.getByRole("region", { name: "Sync status" }).getByRole("article").filter({ hasText: setLabel })).toHaveCount(0);
+    // This attempt's sets only (proved on screen before the clean finish): another spec's real sync record on the
+    // same account is not this spec's to judge.
+    await expect(setArticles).toHaveCount(0);
     await page.goto("/inventory?tab=checklists");
     const again = await drillToCollectorChecklist(page, ownChecklist(setName));
     await again.getByRole("button", { name: `Details for ${card.short}`, exact: true }).click();

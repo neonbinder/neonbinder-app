@@ -7,7 +7,9 @@
 // carries "Open request", which lands on the report's thread at /requests
 // (Withdraw offered there, the crew not having written yet); Back steps to the
 // panel and then the dashboard, which both link the thread ("Reported, see
-// thread"), and "With our crew" lists the report. The report is then withdrawn
+// thread"), and "With our crew" lists the report (one link to the Open chip,
+// `show=open`, wearing "Waiting on our crew"; the thread wears the same status
+// pill). The report is then withdrawn
 // from its thread through the confirm: group "Withdraw this report?", focus on
 // "Keep it" (which backs out), then "Withdraw" (the thread says it is gone).
 // Withdraw shows only before any crew message: its absence after one is
@@ -265,6 +267,8 @@ test(
     await expect(reportedCard).toContainText("eBay listings need a league, and this card doesn't have one yet.");
     const withdrawInThread = thread.getByRole("button", { name: WITHDRAW_IN_THREAD, exact: true });
     await expect(withdrawInThread).toBeVisible();
+    // The thread's status pill, beside its marketplace chip: the collector wrote last.
+    await expect(thread.getByText("Waiting on our crew", { exact: true })).toBeVisible();
     await expectAccessible(page, { label: "Requests, a no-league report's thread" });
 
     // Back returns to the dashboard with the card's panel open (the panel lives in the URL); it now links the thread.
@@ -288,6 +292,9 @@ test(
       .filter({ hasText: setLabel })
       .filter({ hasText: "eBay" });
     await expect(mine).toBeVisible();
+    // One link per row, to the chip that holds it: open, nothing new, the crew yet to write.
+    await expect(mine.getByRole("link")).toHaveAttribute("href", /^\/requests\?request=[^&]+&show=open$/);
+    await expect(mine.getByText("Waiting on our crew", { exact: true })).toBeVisible();
 
     // --- Withdraw the report from its thread, through the confirm (the crew's side is proved by real-sync-report-to-crew) ---
     await mine.getByRole("link").click();

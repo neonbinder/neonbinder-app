@@ -3,7 +3,11 @@
 // bug" and the reason) and a "Not a bug" pill under Closed on /requests; the
 // dashboard row says "New reply" with the crew's words until the thread is
 // opened, then leaves, and never says "Sync to see it land.": unlike Mark fixed,
-// Not a bug waits on no sync.
+// Not a bug waits on no sync. In the crew's review the one reply box is the
+// reason: Not a bug pressed with it empty is refused ("Add a note saying why it
+// isn't a bug. The collector reads it.", the box marked invalid and focused).
+// The collector's thread and the unread dashboard row both wear the "Not a bug"
+// pill, and the row links to the New reply chip (`show=newReply`).
 //
 // The report is on the eBay set, held for a title over eBay's 80 characters
 // (`syncHeld=titleTooLong`, NEO-535: NB's own hold, on our crew, so it offers
@@ -245,14 +249,39 @@ test(
     const crew = await context.newPage();
     await crew.goto("/admin/card-requests?kind=sync");
     await expect(crew.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: "Sync reports", exact: true })).toBeChecked();
-    // The collector's note is the row's quote: it singles out this attempt's report among every collector's.
-    const reportRow = crew.getByRole("region", { name: "Reports", exact: true }).getByRole("button").filter({ hasText: setLabel }).filter({ hasText: note });
+    // The set is per attempt, so its single-token name singles out this report among every collector's; the row
+    // quotes the collector's newest message.
+    const reportRow = crew.getByRole("region", { name: "Reports", exact: true }).getByRole("button").filter({ hasText: setName });
+    await expect(reportRow).toContainText(`“${note}”`);
     await reportRow.click();
     await expect(crew).toHaveURL(/[?&]open=[^&]+/);
     const review = crew.getByRole("region", { name: "Review", exact: true });
-    await expect(review.getByRole("heading", { level: 3, name: `Sync report: ${setLabel}`, exact: true })).toBeVisible();
-    await review.getByRole("textbox", { name: "Note to the collector", exact: true }).fill(reason);
-    await review.getByRole("button", { name: "Not a bug", exact: true }).click();
+    // The review is the request's thread: its own h2 names the report.
+    await expect(review.getByRole("heading", { level: 2, name: setLabel, exact: true })).toBeVisible();
+    // One box under the messages, with Not a bug and Mark fixed beside Send; no separate note box.
+    const replyField = review.getByRole("textbox", { name: "Reply to the collector", exact: true });
+    await expect(replyField).toBeVisible();
+    await expect(review.getByRole("textbox")).toHaveCount(1);
+    await expect(replyField).toHaveAttribute("placeholder", /^e\.g\. /);
+    // Not a bug with the box empty: refused on the box itself, which takes the keyboard and is described by the refusal.
+    const notABug = review.getByRole("button", { name: "Not a bug", exact: true });
+    await notABug.click();
+    const refusal = "Add a note saying why it isn't a bug. The collector reads it.";
+    await expect(review.getByRole("alert")).toHaveText(refusal);
+    await expect(replyField).toBeFocused();
+    await expect(replyField).toHaveAttribute("aria-invalid", "true");
+    await expect(replyField).toHaveAccessibleDescription(new RegExp(`${escapeRe(refusal)}$`));
+    // Nothing closed: still open, both close actions there.
+    await expect(review.getByRole("status").filter({ hasText: "Closed as not a bug." })).toHaveCount(0);
+    await expect(review.getByRole("button", { name: "Mark fixed", exact: true })).toBeVisible();
+    await expectAccessible(crew, { label: "Card Requests, Not a bug refused without a note" });
+    // The reason clears the refusal as it is typed; then Not a bug closes it.
+    await replyField.fill(reason);
+    await expect(replyField).toHaveValue(reason);
+    // Emptied, the alert hides itself (out of the accessibility tree).
+    await expect(review.getByRole("alert")).toHaveCount(0);
+    await expect(replyField).not.toHaveAttribute("aria-invalid", "true");
+    await notABug.click();
     await expect(review.getByRole("status").filter({ hasText: "Closed as not a bug." })).toBeVisible();
     written.open = false;
     await expect(review.getByRole("button", { name: "Mark fixed", exact: true })).toHaveCount(0);
@@ -262,6 +291,11 @@ test(
     await expect(row.getByText("New reply", { exact: true })).toBeVisible();
     await expect(row.getByText(`Our crew: ${reason}`, { exact: true })).toBeVisible();
     await expect(row.getByText(SYNC_TO_SEE, { exact: true })).toHaveCount(0);
+    // Closed and unread: the Not a bug pill, and the one link goes to the New reply chip.
+    await expect(row.getByText("Not a bug", { exact: true })).toBeVisible();
+    await expect(row.getByRole("link")).toHaveAttribute("href", /^\/requests\?request=[^&]+&show=newReply$/);
+    await expect(row.getByRole("link")).toHaveAccessibleName(/, closed request, asked /);
+    await expectAccessible(page, { label: "Dashboard, a crew row closed as not a bug, unread" });
 
     // --- Opening the thread: closed as Not a bug, with the reason ------------------
     await row.getByRole("link").click();
@@ -276,17 +310,26 @@ test(
     await expect(thread.getByPlaceholder("Reply to reopen")).toBeVisible();
     await expect(thread.getByRole("button", { name: "Close request", exact: true })).toHaveCount(0);
     // Not a bug waits on no sync: the card is still held back, and the thread is closed all the same.
-    await expect(thread.getByText("1 of 1 still held back as of your last sync.", { exact: true })).toBeVisible();
+    await expect(thread.getByText("1 card still held back as of your last sync.", { exact: true })).toBeVisible();
+    // The thread's status pill, and no fix line: Not a bug waits on no sync.
+    await expect(thread.getByText("Not a bug", { exact: true })).toBeVisible();
+    await expect(thread.getByText("Fixed. Sync to see it land.", { exact: true })).toHaveCount(0);
     await expectAccessible(page, { label: "Requests, a thread the crew closed as not a bug" });
 
     // --- Back on the dashboard, read: the row has left -----------------------------
     await page.goBack();
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(greeting).toBeVisible();
-    // The set is still on Sync status (its card still held back); only the crew row has gone.
+    // The set is still on Sync status (its card still held back), offering Report again (no fix line); only the crew
+    // row has gone.
     await expect(set).toBeVisible();
+    await expect(set).not.toContainText("Our crew fixed it.");
+    // This attempt's set articles (every marketplace the seed held it on), on screen: the clear below takes them.
+    const setArticles = page.getByRole("region", { name: "Sync status" }).getByRole("article").filter({ hasText: setLabel });
+    await expect(setArticles).not.toHaveCount(0);
     await expect(row).toHaveCount(0);
-    await expect(page.getByText(SYNC_TO_SEE, { exact: true })).toHaveCount(0);
+    // This attempt's set only: an earlier attempt's fixed report on the same account is not this spec's to judge.
+    await expect(set.getByText(/Sync to see it land\./)).toHaveCount(0);
 
     // --- /requests, Closed: the row with the "Not a bug" pill ----------------------
     await page.goto("/requests");
@@ -301,8 +344,9 @@ test(
     await page.goto("/testing/seed-dashboard?clear=1");
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(greeting).toBeVisible();
-    // This attempt's sets only: another spec's real sync record on the same account is not this spec's to judge.
-    await expect(page.getByRole("region", { name: "Sync status" }).getByRole("article").filter({ hasText: setLabel })).toHaveCount(0);
+    // This attempt's sets only (proved on screen above): another spec's real sync record on the same account is not
+    // this spec's to judge.
+    await expect(setArticles).toHaveCount(0);
     await page.goto("/inventory?tab=checklists");
     const again = await drillToCollectorChecklist(page, ownChecklist(setName));
     await again.getByRole("button", { name: `Details for ${card.short}`, exact: true }).click();

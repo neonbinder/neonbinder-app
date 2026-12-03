@@ -28,9 +28,11 @@
 //      panel, where the league is picked ("Saved League"); Back to the review,
 //      Mark fixed with a note.
 //   6. The collector's dashboard row reads "Our crew: <note>" and "Sync to see it
-//      land."; the row opens the thread at /requests, which now has no Withdraw
-//      (the crew has written) and says "1 of 1 still held back as of your last
-//      sync.".
+//      land."; Sync status, in place of the report link, says "Our crew fixed
+//      it. Sync to see it land." with the set's own Sync button. The row opens
+//      the thread at /requests, which now has no Withdraw (the crew has written),
+//      wears the Fixed pill, leads with "Fixed. Sync to see it land." and says
+//      "1 card still held back as of your last sync.".
 //   7. Sync, pressed in the thread: "Syncing <set> now." on the Requests page's
 //      status line, and "See what's syncing" under it leads to Sync status, where
 //      the run is followed to rest ("1 listed", nothing held back). Back to the
@@ -481,15 +483,18 @@ test(
     // --- 5. The crew, in a second tab: the league in the card's panel, then Mark fixed ----------------------
     const crew = await context.newPage();
     const reports = crew.getByRole("region", { name: "Reports", exact: true });
-    // The collector's note is the row's quote: it singles out this attempt's report among every collector's.
-    const reportRow = reports.getByRole("button").filter({ hasText: label }).filter({ hasText: note });
+    // The set is per attempt, so its single-token name singles out this report among every collector's; the row
+    // quotes the collector's newest message.
+    const reportRow = reports.getByRole("button").filter({ hasText: set });
     const review = crew.getByRole("region", { name: "Review", exact: true });
-    const reviewHeading = review.getByRole("heading", { level: 3, name: `Sync report: ${label}`, exact: true });
+    // The review is the request's thread: its own h2 names the report.
+    const reviewHeading = review.getByRole("heading", { level: 2, name: label, exact: true });
     // A full page load, so the launch gate applies.
     await crew.goto("/admin/card-requests?kind=sync");
     await expect(crew.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: "Sync reports", exact: true })).toBeChecked({
       timeout: LAUNCH_GATE,
     });
+    await expect(reportRow).toContainText(`“${note}”`);
     await reportRow.click();
     await expect(crew).toHaveURL(/[?&]open=[^&]+/);
     await expect(reviewHeading).toBeVisible();
@@ -519,7 +524,8 @@ test(
     await crew.goBack();
     await expect(crew).toHaveURL(/\/admin\/card-requests\?(.*&)?open=[^&]+/);
     await expect(reviewHeading).toBeVisible();
-    await review.getByRole("textbox", { name: "Note to the collector", exact: true }).fill(fixNote);
+    // The one reply box is Mark fixed's note.
+    await review.getByRole("textbox", { name: "Reply to the collector", exact: true }).fill(fixNote);
     await review.getByRole("button", { name: "Mark fixed", exact: true }).click();
     await expect(review.getByRole("status").filter({ hasText: "Marked fixed." })).toBeVisible();
     written.open = false;
@@ -528,6 +534,12 @@ test(
     // --- 6. The collector's dashboard, live: "Sync to see it land.", then the thread ------------------------
     await expect(askRow.getByText(`Our crew: ${fixNote}`, { exact: true })).toBeVisible();
     await expect(askRow.getByText(SYNC_TO_SEE, { exact: true })).toBeVisible();
+    // Sync status, live: the fix line and the set's own Sync in place of the report link; the crew's part is done, so
+    // the lead no longer says it is on them.
+    await expect(ebaySet).toContainText("Our crew fixed it. Sync to see it land.");
+    await expect(ebaySet.getByRole("button", { name: `Sync ${label}`, exact: true })).toBeVisible();
+    await expect(ebaySet.getByRole("link", { name: `Reported, see thread for ${label} on ${EBAY}`, exact: true })).toHaveCount(0);
+    await expect(ebaySet.getByText("On our crew, not you.")).toHaveCount(0);
     await expectAccessible(page, { label: "Dashboard, a fixed no-league report waiting on a sync" });
     await askRow.getByRole("link").click();
     await expect(page).toHaveURL(/\/requests\?(.*&)?request=[^&]+/);
@@ -543,7 +555,10 @@ test(
     const reportedCard = thread.getByRole("list", { name: "Reported cards" }).getByRole("listitem").filter({ hasText: `#${NUM}` });
     await expect(reportedCard).toContainText(THREAD_REASON);
     await expect(reportedCard.getByText("Still held back", { exact: true })).toBeVisible();
-    await expect(thread.getByText("1 of 1 still held back as of your last sync.", { exact: true })).toBeVisible();
+    await expect(thread.getByText("1 card still held back as of your last sync.", { exact: true })).toBeVisible();
+    // Marked fixed and no sync since: the panel leads with the fix, and the thread's pill reads Fixed.
+    await expect(thread.getByText("Fixed. Sync to see it land.", { exact: true })).toBeVisible();
+    await expect(thread.getByText("Fixed", { exact: true })).toBeVisible();
     const threadSync = thread.getByRole("button", { name: `Sync ${label}`, exact: true });
     await expect(threadSync).toBeVisible();
     await expect(threadSync).not.toHaveAttribute("aria-disabled", "true");
@@ -560,7 +575,7 @@ test(
     const seeSyncing = thread.getByRole("link", { name: "See what's syncing", exact: true });
     await expect(seeSyncing).toBeVisible();
     await seeSyncing.click();
-    await expect(page).toHaveURL(/[?&]tab=sync/);
+    await expect(page).toHaveURL(/\/inventory\?tab=sync/);
     await expect(platform.getByRole("heading", { level: 2, name: EBAY, exact: true })).toBeVisible();
     const listing = syncRun(platform, SET_LABEL, EBAY);
     // Walked one step at a time until the press's queued card is gone and the platform is idle.
@@ -577,6 +592,8 @@ test(
     await expect(reportedCard.getByText("Still held back", { exact: true })).toHaveCount(0);
     await expect(thread.getByText("The reported card is listed.", { exact: true })).toBeVisible();
     await expect(thread.getByText(/still held back as of your last sync\.$/)).toHaveCount(0);
+    // The sync landed the fix: the panel no longer waits on one.
+    await expect(thread.getByText("Fixed. Sync to see it land.", { exact: true })).toHaveCount(0);
     await expectAccessible(page, { label: "Requests, a reported card listed by the thread's Sync" });
 
     // Back to the dashboard: the sync landed the card, so the row has left.
@@ -584,7 +601,9 @@ test(
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(greeting).toBeVisible();
     await expect(askRow).toHaveCount(0);
-    await expect(page.getByText(SYNC_TO_SEE, { exact: true })).toHaveCount(0);
+    // This attempt's set only (an earlier attempt's fixed report on the same account is not this spec's to judge): no
+    // fix line waits on a sync, whether its article still stands or has gone with the hold.
+    await expect(ebaySet.getByText(/Sync to see it land\./)).toHaveCount(0);
 
     // --- 8. Tidy up through the product: the copy and its photo, the price, the box, eBay ----------------
     await page.goto("/inventory?tab=checklists");

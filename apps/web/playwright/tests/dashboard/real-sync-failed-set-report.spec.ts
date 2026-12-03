@@ -4,6 +4,10 @@
 // review on Card Requests both show the failure sentence; the crew's Mark fixed
 // arrives live on the open thread and leaves the dashboard row at "Sync to see it
 // land."; a later sync that finishes clean takes the row (and the failure) away.
+// The thread's status pill reads "Waiting on our crew", then "Fixed"; once fixed,
+// the dashboard's Sync status says "Our crew fixed it. Sync to see it land." with
+// the set's Sync button, and the crew row wears the Fixed pill and links to the
+// Closed chip (`show=closed`).
 // The held-back crew reasons, replies and reopening are proved by
 // `real-sync-report-to-crew`, which this spec does not repeat.
 //
@@ -242,6 +246,8 @@ test(
     await expect(messages.getByRole("listitem").filter({ hasText: note })).toContainText("You");
     // No crew message yet: the report can still be withdrawn.
     await expect(thread.getByRole("button", { name: "Withdraw report", exact: true })).toBeVisible();
+    // The thread's status pill: the collector wrote last.
+    await expect(thread.getByText("Waiting on our crew", { exact: true })).toBeVisible();
     if (isMobile) {
       // One pane: the thread stands where the list was, with the way back to it.
       await expect(requestsList(page)).toBeHidden();
@@ -257,16 +263,20 @@ test(
     const crew = await context.newPage();
     await crew.goto("/admin/card-requests?kind=sync");
     await expect(crew.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: "Sync reports", exact: true })).toBeChecked();
-    // The collector's note is the row's quote: it singles out this attempt's report among every collector's.
-    const reportRow = crew.getByRole("region", { name: "Reports", exact: true }).getByRole("button").filter({ hasText: setLabel }).filter({ hasText: note });
+    // The set is per attempt, so its single-token name singles out this report among every collector's (the
+    // BuySportsCards one: the row leads with its marketplace); the row quotes the collector's newest message.
+    const reportRow = crew.getByRole("region", { name: "Reports", exact: true }).getByRole("button").filter({ hasText: `${BSC}: ` }).filter({ hasText: setName });
     await expect(reportRow).toContainText("Sync failed");
+    await expect(reportRow).toContainText(`“${note}”`);
     await reportRow.click();
     const review = crew.getByRole("region", { name: "Review", exact: true });
-    await expect(review.getByRole("heading", { level: 3, name: `Sync report: ${setLabel}`, exact: true })).toBeVisible();
+    // The review is the request's thread: its own h2 names the report.
+    await expect(review.getByRole("heading", { level: 2, name: setLabel, exact: true })).toBeVisible();
     await expect(review.getByText(TEST_FAILURE, { exact: true })).toBeVisible();
     await expect(review.getByRole("link", { name: "Open their Sync status", exact: true })).toBeVisible();
     await expectAccessible(crew, { label: "Card Requests, a failed-sync report open for review" });
-    await review.getByRole("textbox", { name: "Note to the collector", exact: true }).fill(fixNote);
+    // The one reply box is Mark fixed's note.
+    await review.getByRole("textbox", { name: "Reply to the collector", exact: true }).fill(fixNote);
     await review.getByRole("button", { name: "Mark fixed", exact: true }).click();
     await expect(review.getByRole("status").filter({ hasText: "Marked fixed." })).toBeVisible();
     written.open = false;
@@ -276,6 +286,8 @@ test(
     await expect(messages.getByRole("listitem").filter({ hasText: "Our crew closed this · Fixed" })).toBeVisible();
     await expect(messages.getByRole("listitem").filter({ hasText: fixNote })).toContainText("Our crew");
     await expect(thread.getByRole("button", { name: "Withdraw report", exact: true })).toHaveCount(0);
+    await expect(thread.getByText("Fixed", { exact: true })).toBeVisible();
+    await expect(thread.getByText("Waiting on our crew", { exact: true })).toHaveCount(0);
 
     // --- The dashboard: "Sync to see it land." until a sync finishes clean -------------
     // A fresh open of the thread reads the fix note, so the row carries no "New reply" into the sync step.
@@ -293,26 +305,37 @@ test(
     await expect(row.getByText("Sync to see it land.", { exact: true })).toBeVisible();
     await expect(row.getByText(`Our crew: ${fixNote}`, { exact: true })).toBeVisible();
     await expect(row.getByText("New reply", { exact: true })).toHaveCount(0);
+    // Closed and read: the Fixed pill, and the one link goes to the Closed chip.
+    await expect(row.getByText("Fixed", { exact: true })).toBeVisible();
+    await expect(row.getByRole("link")).toHaveAttribute("href", /^\/requests\?request=[^&]+&show=closed$/);
+    // Sync status: the fix line and the set's own Sync in place of the report link.
+    await expect(set).toContainText("Our crew fixed it. Sync to see it land.");
+    await expect(set.getByRole("button", { name: `Sync ${setLabel}`, exact: true })).toBeVisible();
+    await expect(set.getByRole("link", { name: `Reported, see thread for ${setLabel} on ${BSC}`, exact: true })).toHaveCount(0);
     await expectAccessible(page, { label: "Dashboard, a fixed failed-sync report waiting on a sync" });
 
     // A sync that finishes clean (the hop runs in the crew's tab): the row leaves the collector's dashboard live (the
     // crew desk is a subscription). Sync status is read once per visit (`useDashboardServer` `useSyncAlertsRaw`, NEO-392),
-    // so the failure is gone on the collector's next load of the dashboard.
+    // so the failure is gone on the collector's next load of the dashboard. This attempt's set articles (one per
+    // marketplace the seed failed) are on screen now, so their absence below is not a dead page's.
+    const setArticles = page.getByRole("region", { name: "Sync status" }).getByRole("article").filter({ hasText: setLabel });
+    await expect(setArticles).not.toHaveCount(0);
     await crew.goto("/testing/seed-dashboard?syncFinish=clean");
     await expect(crew).toHaveURL(/\/dashboard$/);
     await expect(row).toHaveCount(0);
     await crew.close();
     await page.reload();
     await expect(greeting).toBeVisible();
-    await expect(page.getByRole("region", { name: "Sync status" }).getByRole("article").filter({ hasText: setLabel })).toHaveCount(0);
+    await expect(setArticles).toHaveCount(0);
     await expect(page.getByText(TEST_FAILURE)).toHaveCount(0);
 
     // --- Clear the seeds, then cleanup through the UI: remove the copy, delete the box ---
     await page.goto("/testing/seed-dashboard?clear=1");
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(greeting).toBeVisible();
-    // This attempt's sets only: another spec's real sync record on the same account is not this spec's to judge.
-    await expect(page.getByRole("region", { name: "Sync status" }).getByRole("article").filter({ hasText: setLabel })).toHaveCount(0);
+    // This attempt's sets only (proved on screen before the clean finish): another spec's real sync record on the
+    // same account is not this spec's to judge.
+    await expect(setArticles).toHaveCount(0);
     await page.goto("/inventory?tab=checklists");
     const again = await drillToCollectorChecklist(page, ownChecklist(setName));
     await again.getByRole("button", { name: `Details for ${card.short}`, exact: true }).click();

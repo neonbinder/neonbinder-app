@@ -83,8 +83,11 @@ test(
     await expect(page.getByRole("status").filter({ hasText: new RegExp(`#${escapeRe(number)}.*to Main`) })).toBeVisible();
 
     // --- The admin declines it, with a note --------------------------------------
-    await page.goto("/admin/card-requests");
+    // Card Requests by a URL that names Waiting: the bare page lands on Sync reports when only sync reports hold an
+    // unread message, which other workers decide on a shared deployment.
+    await page.goto("/admin/card-requests?status=waiting");
     await expect(page.getByRole("heading", { level: 2, name: "Card Requests" })).toBeVisible();
+    await expect(page.getByRole("radiogroup", { name: "Show" }).getByRole("radio", { name: "Waiting", exact: true })).toBeChecked();
     const label = `2024 ${setName} ${checklistName} #${number} ${player}`;
     await page
       .getByRole("region", { name: "Requests" })
@@ -191,6 +194,8 @@ test(
     await expect(replyBox).toHaveAttribute("placeholder", "Reply to reopen");
     const reopensLine = thread.getByText("Sending reopens it for our crew", { exact: true });
     await expect(reopensLine).toBeVisible();
+    // The thread's status pill says how it closed.
+    await expect(thread.getByText("Declined", { exact: true })).toBeVisible();
     await expectAccessible(page, { label: "Request thread, declined" });
 
     // --- The collector replies: the request is open again ----------------------
@@ -203,6 +208,9 @@ test(
     await expect(thread.getByRole("button", { name: "Close request", exact: true })).toBeVisible();
     await expect(thread.getByRole("button", { name: `Withdraw ${label}`, exact: true })).toBeVisible();
     await expect(reopensLine).toHaveCount(0);
+    // Open again, the collector writing last: the pill waits on the crew.
+    await expect(thread.getByText("Waiting on our crew", { exact: true })).toBeVisible();
+    await expect(thread.getByText("Declined", { exact: true })).toHaveCount(0);
     await expectAccessible(page, { label: "Request thread, reopened by a reply" });
 
     // --- The crew sees a new message on Waiting, and declines again -------------
