@@ -27,22 +27,34 @@
 //   skeleton in place of the old "Syncing Inserts" card while it loads) offers "Make its own set from
 //   checklist section: BALLPARK STARS". Back reopens Map Base with BASE CARDS picked, and stays there: arriving by Back never
 //   saves or moves on.
+// - Next STOPS on Reconcile parallels while a parallel section is pending (NEO-724, Jason
+//   2026-12-03: a Reconcile step is "Checked only when 0 pending"). The Parallel type holds a
+//   hand-made row, so rows alone would check the step; before the checklist nothing is pending and
+//   the rail reads "Reconcile parallels, done" (the positive half), and once BASE CARDS RED is in
+//   the checklist it reads "not done". Forward to Reconcile inserts, BALLPARK STARS made its own set
+//   and saved: the save's Next goes on to Reconcile parallels (URL, tab title, its group's heading,
+//   BASE CARDS RED offered in Pending) and says nothing (an ordinary one-step Next), where a step
+//   checked by its row would have been passed over to Group Parallels.
 //
 // Planted breaks (NEO-718): `addChecklistVariantTypes` cut from `fetchOptions` reds at the rail's
 // "Reconcile inserts , not done"; the driver's remembered arrival cut (enter() returning while the
-// call is out) reds at the same line.
+// call is out) reds at the same line. NEO-724: the pending condition dropped from the parallels mark
+// in set-up/page.tsx `deriveMarks` reds at the rail's "Reconcile parallels , not done" on Fetch; the
+// same condition dropped from Next's own read only (`refreshDone`) reds at the save's landing on
+// step=parallels.
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `sui`): ONE hand-made set per attempt, `sui<token>`, under
-// `E2E Test Sport <worker>` › 2026 › `Topps` (drillToCustomSet, R9), with a `Parallel` type and
-// then a `Base` type made by hand (no Insert type: `buildTwoTidyRowsInSetUp` makes one, so it is
-// not used here). No marketplace id anywhere beneath it, so every wait is our own work (7 s, R5).
+// `E2E Test Sport <worker>` › 2026 › `Topps` (drillToCustomSet, R9), with a `Parallel` type holding
+// one hand-made parallel, `suipar<token>`, and then a `Base` type made by hand (no Insert type:
+// `buildTwoTidyRowsInSetUp` makes one, so it is not used here). No marketplace id anywhere beneath it, so every wait is our own work (7 s, R5).
 // The checklist is pasted in the wizard and KEPT: `BASE CARDS` (#1, #2), its parallel `BASE CARDS
 // RED` (#1, #2) and the insert `BALLPARK STARS` (#BS-1, #BS-2), players minted from the attempt
-// token in a sport with no lookup. The fetch adds the `Inserts` type; Map Base links BASE CARDS.
-// Nothing is built and nothing is deleted: the set, its types, its checklist and its run are this
+// token in a sport with no lookup. The fetch adds the `Inserts` type; Map Base links BASE CARDS;
+// Reconcile inserts makes BALLPARK STARS its own insert. Nothing is built and nothing is deleted: the set, its types, its checklist and its run are this
 // attempt's alone, read by no other spec. Re-runnable without a re-seed.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
+  addCustomEntry,
   columnOption,
   columnSelection,
   customSport,
@@ -52,7 +64,7 @@ import {
   setBuilderReady,
 } from "../../support/set-builder";
 import { setChecklistPanel } from "../../support/published-checklist";
-import { setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
+import { setUpFooter, setUpNext, setUpStepHeading } from "../../support/set-up-wizard";
 import { holdConvexAction } from "../../support/convex-action-hold";
 
 test(
@@ -83,6 +95,9 @@ test(
 
     // ══ THE SET: a Parallel type, then the Base; no Insert type (R9) ══
     await drillToCustomSet(page, env, { set: SET, variantType: "Parallel" });
+    // One hand-made parallel: the Reconcile parallels step has a row, so only the pending rule can
+    // leave it unchecked (NEO-724).
+    await addCustomEntry(page, "Parallels", `suipar${env.ATTEMPT_TOKEN}`, { confirm: "required" });
     await drillToCustom(page, { sport: customSport(env), year: "2026", manufacturer: "Topps", set: SET });
     await selectOrCreate(page, "Variant Types", "Base", { via: "list", confirm: "required" });
     await expect(columnSelection(page, "Variant Types", "Base")).toBeVisible();
@@ -112,11 +127,13 @@ test(
     // The opening call reached the server and was answered (before any checklist): its answer is held.
     await expect.poll(() => hold.holding(), { message: "the opening fetchOptions was answered and held" }).toBe(true);
 
-    // Negative control: no Insert type yet, so its two steps are skipped; Parallel is there.
+    // Negative control: no Insert type yet, so its two steps are skipped; Parallel is there. With no
+    // checklist nothing is pending, and the Parallel type has its row, so Reconcile parallels is
+    // checked (NEO-724: rows, and 0 pending).
     await openRail("Checklist");
     await expect(railStep("Reconcile inserts")).toHaveAccessibleName(SKIPPED("Reconcile inserts"));
     await expect(railStep("Group Parallels")).toHaveAccessibleName(SKIPPED("Group Parallels"));
-    await expect(railStep("Reconcile parallels")).toHaveAccessibleName(NOT_DONE("Reconcile parallels"));
+    await expect(railStep("Reconcile parallels")).toHaveAccessibleName(/^Reconcile parallels\s*, done$/);
 
     await setChecklistPanel(page).getByRole("button", { name: "Paste one instead" }).click();
     const preview = page.getByRole("dialog", { name: "Checklist preview" });
@@ -141,7 +158,8 @@ test(
     // The opening call ends. The arrival it hid is run now, reads the checklist and adds Inserts.
     hold.release();
     await expect(fetchHeadline("Nothing to fetch")).toBeVisible();
-    // Live, no reload: the rail redraws from the set's types.
+    // Live, no reload: the rail redraws from the set's types. Reconcile parallels is no longer
+    // checked: the checklist's BASE CARDS RED (and BALLPARK STARS) are pending there now.
     await expect(railStep("Reconcile inserts")).toHaveAccessibleName(NOT_DONE("Reconcile inserts"));
     await expect(railStep("Group Parallels")).toHaveAccessibleName(NOT_DONE("Group Parallels"));
     await expect(railStep("Reconcile parallels")).toHaveAccessibleName(NOT_DONE("Reconcile parallels"));
@@ -175,5 +193,29 @@ test(
     await expectAccessible(page, { label: "Set Up wizard: Map Base, reopened by Back" });
     await expect(page).toHaveURL(/[?&]step=base(&|$)/);
     await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
+
+    // ══ 5. NEXT STOPS ON RECONCILE PARALLELS WHILE A PARALLEL SECTION IS PENDING (NEO-724) ══
+    // Forward to Reconcile inserts; BALLPARK STARS becomes its own set and the footer's Save goes on.
+    // Reconcile parallels has its row but BASE CARDS RED is pending, so it is not checked and the save's
+    // Next lands there (a step checked by its row alone would be passed over to Group Parallels).
+    await page.goForward();
+    await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
+    await reconcile
+      .getByRole("button", { name: `Make its own set from checklist section: ${INSERT_SECTION}`, exact: true })
+      .click();
+    const save = setUpFooter(page).getByRole("button", { name: /^Save \d+ sets?$/ });
+    await expect(save).toHaveText("Save 1 set");
+    await save.click();
+    // Next reads the pending count before it moves (one query round trip): auto-waiting asserts.
+    const reconcileParallels = page.getByRole("group", { name: "Reconcile Parallels", exact: true });
+    await expect(reconcileParallels.getByRole("heading", { name: "Reconcile Parallels", exact: true, level: 2 })).toBeVisible();
+    await expect(page).toHaveURL(/[?&]step=parallels(&|$)/);
+    await expect(page).toHaveTitle(/Set up a set · Reconcile parallels/);
+    // The pending section that held it: BASE CARDS RED is offered in Pending.
+    await expect(
+      reconcileParallels.getByRole("button", { name: "Make its own set from checklist section: BASE CARDS RED", exact: true }),
+    ).toBeVisible();
+    // An ordinary one-step Next: the shell's skip line says nothing (paired with the heading above).
+    await expect(page.getByRole("status").filter({ hasText: /^Skipped|^Base set linked/ })).toHaveCount(0);
   },
 );

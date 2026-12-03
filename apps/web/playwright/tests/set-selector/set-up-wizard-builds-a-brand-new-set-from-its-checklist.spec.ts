@@ -161,6 +161,8 @@ test(
     await stepHeading("Checklist").click();
     await page.keyboard.press("Home");
     const onChecklist = await footerGapAtScreenBottom("Checklist", next());
+    // ...and the card's own bottom edge at the end of the page, as on Fetch and Attributes below.
+    await cardGapAtPageEnd("Checklist");
 
     // Enter presses Next from anywhere Enter means nothing else: the step's heading.
     await expect(stepHeading("Checklist")).toBeFocused();

@@ -130,6 +130,8 @@ test(
     await pendingToggle.click();
     await expect(pendingToggle).toHaveAttribute("aria-expanded", "true");
     await expect(alreadyMapped.first()).toBeVisible();
+    // The opened empty fold, its columns drawn with nothing in them (NEO-724).
+    await expectAccessible(page, { label: "Set Up wizard: Reconcile inserts, Pending (0) opened" });
     await pendingToggle.click();
     await expect(pendingToggle).toHaveAttribute("aria-expanded", "false");
     await expect(alreadyMapped).toHaveCount(0);
