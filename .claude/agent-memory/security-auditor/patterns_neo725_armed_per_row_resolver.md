@@ -22,3 +22,13 @@ time-stop resumes from the page's own cursor, not continueCursor, (4) returns
 project ids/names only, never the server-only external id, (5) a keyword pin in
 publicFunctionAuth.test.ts like the reset-batch list (often missing: note it).
 Related: [[neo304-armed-subtree-wipe]], [[public-function-auth-registry]].
+
+**Widening a capped read for a one-off (NEO-725 delta):** replacing a
+merged-to-8 helper with a per-leg `take(bound)` helper held when (a) "full" =
+ANY leg returned `bound` rows, checked before the per-row gets, and maps to a
+skip (fail closed); (b) the page size was re-derived from the new per-row
+worst case. Check bytes as well as documents: the page comment budgets
+documents only, and a player row with full teamYears/aliases arrays makes the
+byte limit the tighter one. A query over the limit throws (no write), so it is
+an operability note, not exposure. An exported helper taking `bound` as a bare
+argument has no internal clamp; fine while its only callers are internal.

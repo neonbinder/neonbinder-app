@@ -1096,7 +1096,9 @@ const AGE_RULE_MAX_PAGE = 50;
  * Rows per page the action asks for. NEO-725: 10, down from 25. A row may now
  * read up to about 1,000 documents (see `AGE_RULE_NAMESAKE_BOUND`) plus about
  * 40 of its own, so 10 rows stay near 10,400 documents, under the 16,384 a
- * query may read; 25 could reach about 26,000.
+ * query may read; 25 could reach about 26,000. Bytes read can bind first
+ * (a player row carries up to 64 teamYears and 32 aliases); an over-limit
+ * page throws and writes nothing, so lower the bound if a run ever hits it.
  */
 const AGE_RULE_PAGE_SIZE = 10;
 /** How long the action works before it hands back a cursor (Convex stops one at 10 minutes). */

@@ -474,6 +474,9 @@ export async function allNamesakePlayers(
   sportId: Id<"selectorOptions">,
   bound: number,
 ): Promise<{ players: Array<Doc<"players">>; full: boolean }> {
+  if (!Number.isInteger(bound) || bound < 1 || bound > 200) {
+    throw new Error("allNamesakePlayers: bound must be an integer from 1 to 200.");
+  }
   const [byName, memberRows, aliasRows] = await Promise.all([
     ctx.db
       .query("players")
