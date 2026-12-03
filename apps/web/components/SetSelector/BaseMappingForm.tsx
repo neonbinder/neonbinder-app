@@ -180,8 +180,10 @@ type BaseMappingFormProps = {
    * picker was confirmed and the row now holds a mapping; "dismissed" — the
    * operator pressed Close on the recovery panel and the row is still
    * unmapped, so the parent should stop auto-prompting for this selection.
+   * NEO-724: `detail.auto` says the picker saved its own pre-picks
+   * (`autoConfirm`) and the operator pressed nothing; absent otherwise.
    */
-  onClose: (reason: "mapped" | "dismissed") => void;
+  onClose: (reason: "mapped" | "dismissed", detail?: { auto?: boolean }) => void;
   /**
    * NEO-681 — handed to the Base picker: `"embedded"` shows it inline in a
    * wizard step. Default `"modal"`.
@@ -192,6 +194,12 @@ type BaseMappingFormProps = {
    * wizard's Back / Next) draws them in place of the picker's own.
    */
   renderFooter?: RenderDialogFooter;
+  /**
+   * NEO-724 — handed to the Base picker (`BaseSetPicker.autoConfirm`): save the
+   * picker's own lone pre-picks without waiting for the host's Next. Honoured
+   * in `initial` mode, until the first confirm of any kind.
+   */
+  autoConfirm?: boolean;
 };
 
 // Captures the Base variantType's SL/BSC platform mapping by reusing the
@@ -217,6 +225,7 @@ export default function BaseMappingForm({
   onClose,
   presentation,
   renderFooter,
+  autoConfirm = false,
 }: BaseMappingFormProps) {
   const fetchRawOptions = useAction(api.setReconciliation.fetchRawOptions);
   const setPlatformData = useMutation(
@@ -260,6 +269,8 @@ export default function BaseMappingForm({
     "cancelled" | "failed" | "nothing" | "error" | null
   >(null);
   const triggered = useRef(false);
+  // Spent by the first confirm, so a Retry after a refusal never confirms by itself.
+  const [autoConfirmArmed, setAutoConfirmArmed] = useState(autoConfirm);
 
   const sportValue = ancestorChain?.find((a) => a.level === "sport")?.value;
   const yearValue = ancestorChain?.find((a) => a.level === "year")?.value;
@@ -458,11 +469,17 @@ export default function BaseMappingForm({
     String(variantTypeId),
   );
 
-  const handlePickerConfirm = async (selected: {
-    sl?: PlatformItem;
-    bsc?: PlatformItem;
-    checklistSectionKeys?: string[];
-  }) => {
+  const handlePickerConfirm = async (
+    selected: {
+      sl?: PlatformItem;
+      bsc?: PlatformItem;
+      checklistSectionKeys?: string[];
+    },
+    meta?: { auto?: boolean },
+  ) => {
+    setAutoConfirmArmed(false);
+    // Said to the host only when the picker confirmed on its own (the wizard announces it).
+    const mapped = () => (meta?.auto ? onClose("mapped", { auto: true }) : onClose("mapped"));
     // Exactly what was picked. No implicit set-slug substitution: the set
     // listing is a candidate row in the dialog now, so if it is what should be
     // linked, it was chosen.
@@ -486,7 +503,7 @@ export default function BaseMappingForm({
     if (picksUnchanged(selected, currentLinks, pickerChecklist?.linkedKeys)) {
       setStaleNotice(null);
       setPickerOpen(false);
-      onClose("mapped");
+      mapped();
       return;
     }
     const checklistSectionKeys =
@@ -502,7 +519,7 @@ export default function BaseMappingForm({
         if ((selected.checklistSectionKeys?.length ?? 0) > 0) {
           setStaleNotice(null);
           setPickerOpen(false);
-          onClose("mapped");
+          mapped();
         }
         return;
       }
@@ -532,7 +549,7 @@ export default function BaseMappingForm({
     }
     setStaleNotice(null);
     setPickerOpen(false);
-    onClose("mapped");
+    mapped();
   };
 
   useEffect(() => {
@@ -572,7 +589,15 @@ export default function BaseMappingForm({
           </div>
           <div className="flex gap-2">
             {messageKind !== "nothing" && (
-              <NeonButton onClick={doSync}>Retry</NeonButton>
+              <NeonButton
+                onClick={() => {
+                  // A Retry is the operator's own call: it never confirms by itself.
+                  setAutoConfirmArmed(false);
+                  void doSync();
+                }}
+              >
+                Retry
+              </NeonButton>
             )}
             <NeonButton variant="negative" onClick={() => onClose("dismissed")}>
               Close
@@ -586,7 +611,9 @@ export default function BaseMappingForm({
           isOpen={pickerOpen}
           presentation={presentation}
           renderFooter={renderFooter}
+          autoConfirm={autoConfirmArmed}
           onClose={() => {
+            setAutoConfirmArmed(false);
             setPickerOpen(false);
             setStaleNotice(null);
             setMessageKind("cancelled");

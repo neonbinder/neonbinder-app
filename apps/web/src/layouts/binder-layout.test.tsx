@@ -67,6 +67,15 @@ describe("BinderLayout's width", () => {
     expect(builder().className).toContain("max-w-6xl");
   });
 
+  it("leaves the 208px scroll headroom off the Set Up wizard, whose card fills the screen, and on every other page (NEO-724)", () => {
+    const headroom = () => document.querySelector("main > div[aria-hidden='true']");
+    renderAt("/admin/set-builder/set-up?set=abc&step=base");
+    expect(headroom()).toBeNull();
+    cleanup();
+    renderAt("/admin/set-builder");
+    expect(headroom()?.className).toContain("h-[208px]");
+  });
+
   it.each(["/inventory?tab=sales", "/collection?tab=pick"])("keeps the 6xl column on %s", (url) => {
     const frame = renderAt(url);
     expect(frame().className).toContain("max-w-6xl");

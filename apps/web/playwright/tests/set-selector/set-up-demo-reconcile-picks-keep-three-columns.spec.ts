@@ -1,7 +1,8 @@
 // ONE FEATURE (R1, NEO-716): on Reconcile Inserts, with three columns to pick from (BSC, SportLots,
 // the checklist), the operator takes ONE pick per column, keeps fewer than all of them as one set
 // with "Keep picks as one set", or makes a set at once by picking every column; and Ready, stacked
-// over Pending, starts folded behind its "Ready (N)" toggle.
+// over Pending, starts folded behind its "Ready (N)" toggle, while the empty Pending below it is folded
+// to a "Pending (0)" toggle until an item comes back to it (NEO-724).
 //
 // WHERE: the logged-out demo at /demo/set-up?step=inserts. It mounts the real ReconciliationModal
 // inline (presentation "embedded", as the wizard's step does) with all three sources, every insert
@@ -10,6 +11,10 @@
 //
 // R2, what proves each claim (all perceivable):
 // - Fold: the toggle's `aria-expanded` and the "Filter NeonBinder sets" box hidden, then shown.
+// - Empty Pending folded (NEO-724): its heading reads "Pending (0)" and holds a toggle with
+//   `aria-expanded="false"`; the explainer is hidden and (lg up) the three column regions are gone; on
+//   desktop, with Ready folded too, the toggle is in the viewport (both headers sit at the top). The
+//   first Ready set removed un-folds it: a plain heading (no button) and the three regions back.
 // - A pick: the row's `aria-pressed`, and the Ready rows' "Add <pick> to this set, <set>" buttons
 //   (the attach offer exists only while something is picked).
 // - Two picks short of every column: the "Picked items" group naming both, Ready's count unchanged.
@@ -101,12 +106,26 @@ test(
     await expect(readyToggle).toHaveAttribute("aria-expanded", "false");
     await expect(readyFilter).toBeHidden();
     await expect(removeSet(RETRO.title)).toBeHidden();
-    // ...while Pending, below it, is on screen (the negatives above are on a live page).
-    await expect(pendingHeading).toBeVisible();
+    // ...and Pending, below it, is empty (every insert is paired), so it is folded too (NEO-724): its
+    // heading is a "Pending (0)" toggle and its columns and explainer are hidden.
+    const pendingToggle = pendingHeading.getByRole("button", { name: "Pending (0)", exact: true });
+    await expect(pendingHeading).toHaveAccessibleName("Pending (0)");
+    await expect(pendingToggle).toBeVisible();
+    await expect(pendingToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByText(/^Pick one from each column to make a set/)).toBeHidden();
     if (!isMobile) {
       for (const c of ["BSC", "SL", "Checklist"] as const) {
-        await expect(page.getByRole("region", { name: REGION[c] })).toBeVisible();
+        await expect(page.getByRole("region", { name: REGION[c] })).toHaveCount(0);
       }
+      // Both folded, both headers sit at the top of the step: Pending's is on screen without a scroll,
+      // right under Ready's (a folded Ready no longer stretches over the box and pushes it down).
+      // Measured 2026-12-03 at the desktop project's size: 22 px; a stretched Ready put it 353 px down.
+      await expect(pendingToggle).toBeInViewport();
+      const readyBox = (await readyToggle.boundingBox())!;
+      const pendingBox = (await pendingToggle.boundingBox())!;
+      const gap = pendingBox.y - (readyBox.y + readyBox.height);
+      expect(gap, `Pending's header ${gap}px under Ready's`).toBeGreaterThanOrEqual(0);
+      expect(gap, `Pending's header ${gap}px under Ready's`).toBeLessThan(48);
     }
 
     // ── Unfold it (the shared helper requires the toggle) ──
@@ -120,9 +139,19 @@ test(
     const pending0 = await count(pendingHeading);
 
     // ── Fill Pending: three Ready sets sent back, three rows each ──
-    for (const i of [RETRO, HEROES, REPORTS]) {
+    for (const [n, i] of [RETRO, HEROES, REPORTS].entries()) {
       await removeSet(i.title).click();
       await expect(removeSet(i.title)).toHaveCount(0);
+      if (n === 0) {
+        // The first item back un-folds Pending: the plain heading returns and the columns show.
+        await expect(pendingHeading).toHaveAccessibleName(`Pending (${pending0 + 3})`);
+        await expect(pendingHeading.getByRole("button")).toHaveCount(0);
+        if (!isMobile) {
+          for (const c of ["BSC", "SL", "Checklist"] as const) {
+            await expect(page.getByRole("region", { name: REGION[c] })).toBeVisible();
+          }
+        }
+      }
       const rows = rowsOf(i);
       await expect(rows.bsc).toBeVisible();
       await expect(rows.sl).toBeVisible();

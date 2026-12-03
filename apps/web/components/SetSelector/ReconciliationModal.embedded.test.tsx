@@ -94,6 +94,213 @@ describe("ReconciliationModal — embedded in a wizard step", () => {
   });
 });
 
+describe("ReconciliationModal — Ready's initial fold (NEO-724)", () => {
+  const SAVED_ROW = {
+    existingId: "row1" as never,
+    value: "Dugout Collection",
+    platformData: { bsc: ["dcap-series-1"], sportlots: [] },
+  };
+
+  function renderSaved(readyInitiallyOpen?: boolean) {
+    render(
+      <Theme>
+        <ReconciliationModal
+          isOpen
+          onClose={vi.fn()}
+          onConfirm={vi.fn().mockResolvedValue(undefined)}
+          level="insert"
+          initialData={{ autoMatched: [], unmatchedBsc: [BSC_S1], unmatchedSl: [], slCandidates: [] }}
+          existingRows={[SAVED_ROW]}
+          presentation="embedded"
+          readyInitiallyOpen={readyInitiallyOpen}
+        />
+      </Theme>,
+    );
+  }
+
+  test("folds Ready by default (NEO-716)", () => {
+    renderSaved();
+    const toggle = screen.getByRole("button", { name: /^Ready \(/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  });
+
+  test("readyInitiallyOpen opens Ready on the saved sets, listing them", () => {
+    renderSaved(true);
+    const toggle = screen.getByRole("button", { name: /^Ready \(/ });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(screen.getByLabelText("Remove set Dugout Collection")).toBeTruthy();
+  });
+});
+
+describe("ReconciliationModal — an empty Pending folds to its header (NEO-724)", () => {
+  const SAVED_ROW = {
+    existingId: "row1" as never,
+    value: "Dugout Collection",
+    platformData: { bsc: ["dcap-series-1"], sportlots: [] },
+  };
+
+  function renderPending(unmatchedBsc: PlatformItem[], presentation: "embedded" | "modal" = "embedded") {
+    render(
+      <Theme>
+        <ReconciliationModal
+          isOpen
+          onClose={vi.fn()}
+          onConfirm={vi.fn().mockResolvedValue(undefined)}
+          level="insert"
+          initialData={{ autoMatched: [], unmatchedBsc, unmatchedSl: [], slCandidates: [] }}
+          existingRows={[SAVED_ROW]}
+          presentation={presentation}
+        />
+      </Theme>,
+    );
+  }
+
+  test("nothing pending: the header stays, its columns are folded, and the header opens them", () => {
+    renderPending([BSC_S1]);
+    const toggle = screen.getByRole("button", { name: "Pending (0)" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const body = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+    expect(body?.hasAttribute("hidden")).toBe(true);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(body?.hasAttribute("hidden")).toBe(false);
+  });
+
+  test("something pending: Pending is a plain heading, open as before", () => {
+    renderPending([BSC_S1, { value: "Other Insert", platformValue: "other-1" }]);
+    expect(screen.queryByRole("button", { name: /^Pending \(/ })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Pending (1)" })).toBeTruthy();
+  });
+
+  test("the popup keeps its Pending as it was", () => {
+    renderPending([BSC_S1], "modal");
+    expect(screen.queryByRole("button", { name: /^Pending \(/ })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Pending (0)" })).toBeTruthy();
+  });
+
+  test("both folded: Ready sits at its natural height, it does not stretch over the box", () => {
+    renderPending([BSC_S1]);
+    const readyToggle = screen.getByRole("button", { name: /^Ready \(/ });
+    expect(readyToggle.getAttribute("aria-expanded")).toBe("false");
+    const ready = readyToggle.closest("h3")!.parentElement!;
+    expect(ready.className).toContain("lg:flex-none");
+    expect(ready.className).not.toContain("lg:flex-1");
+  });
+
+  test("Pending folded, Ready open: Ready takes the room", () => {
+    renderPending([BSC_S1]);
+    fireEvent.click(screen.getByRole("button", { name: /^Ready \(/ }));
+    const ready = screen.getByRole("button", { name: /^Ready \(/ }).closest("h3")!.parentElement!;
+    expect(ready.className).toContain("lg:flex-1");
+    expect(ready.className).not.toContain("lg:flex-none");
+  });
+
+  test("Pending open: Ready is capped at half, folded or not", () => {
+    renderPending([BSC_S1]);
+    fireEvent.click(screen.getByRole("button", { name: "Pending (0)" }));
+    const readyToggle = screen.getByRole("button", { name: /^Ready \(/ });
+    const ready = readyToggle.closest("h3")!.parentElement!;
+    expect(ready.className).toContain("lg:max-h-[50%]");
+    fireEvent.click(readyToggle);
+    expect(ready.className).toContain("lg:max-h-[50%]");
+  });
+});
+
+describe("ReconciliationModal — Pending's fold keeps focus and re-folds (NEO-724 a11y)", () => {
+  const flushFrame = () =>
+    act(async () => {
+      await new Promise<void>((r) => requestAnimationFrame(() => r()));
+    });
+  const removeSet = () => fireEvent.click(screen.getByRole("button", { name: /^Remove set/ }));
+
+  test("a pairing that commits after refocusColumn's frame still lands focus on the header toggle", async () => {
+    // The frame fires before the commit: refocusColumn does nothing, so the effect on the fold must.
+    vi.stubGlobal("requestAnimationFrame", () => 0);
+    try {
+      renderEmbedded(hostFooter);
+      const handle = screen.getByText(BSC_S1.value).closest(".cursor-grab") as HTMLElement;
+      handle.focus();
+      promotePair();
+      await act(async () => {});
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Pending (0)" }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  test("a Pending that starts folded does not take focus on mount, nor when the operator folds it", () => {
+    render(
+      <Theme>
+        <ReconciliationModal
+          isOpen
+          onClose={vi.fn()}
+          onConfirm={vi.fn().mockResolvedValue(undefined)}
+          level="insert"
+          initialData={{ autoMatched: [], unmatchedBsc: [], unmatchedSl: [], slCandidates: [] }}
+          presentation="embedded"
+        />
+      </Theme>,
+    );
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: /Reconcile/ }));
+    const toggle = screen.getByRole("button", { name: "Pending (0)" });
+    fireEvent.click(toggle);
+    toggle.focus();
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(toggle);
+  });
+
+  test("an item returning after the operator opened Pending (0) folds the next empty state again", async () => {
+    renderEmbedded(hostFooter);
+    promotePair();
+    await flushFrame();
+    fireEvent.click(screen.getByRole("button", { name: "Pending (0)" }));
+    expect(screen.getByRole("button", { name: "Pending (0)" }).getAttribute("aria-expanded")).toBe("true");
+
+    openReady();
+    removeSet();
+    expect(screen.getByRole("heading", { name: /^Pending \(2\)/ })).toBeTruthy();
+
+    promotePair();
+    await flushFrame();
+    const toggle = screen.getByRole("button", { name: "Pending (0)" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(document.getElementById(toggle.getAttribute("aria-controls") ?? "")?.hasAttribute("hidden")).toBe(true);
+  });
+
+  test("an item appearing while the toggle has focus moves focus to the Pending heading, not the body", async () => {
+    renderEmbedded(hostFooter);
+    promotePair();
+    await flushFrame();
+    openReady();
+    const toggle = screen.getByRole("button", { name: "Pending (0)" });
+    toggle.focus();
+    expect(document.activeElement).toBe(toggle);
+    removeSet();
+    await flushFrame();
+    const heading = screen.getByRole("heading", { name: /^Pending \(2\)/ });
+    expect(document.activeElement).toBe(heading);
+  });
+
+  test("the popup never folds Pending: no toggle appears when the last pair is made", async () => {
+    render(
+      <Theme>
+        <ReconciliationModal
+          isOpen
+          onClose={vi.fn()}
+          onConfirm={vi.fn().mockResolvedValue(undefined)}
+          level="insert"
+          initialData={{ autoMatched: [], unmatchedBsc: [BSC_S1], unmatchedSl: [SL_COMBINED], slCandidates: [] }}
+        />
+      </Theme>,
+    );
+    promotePair();
+    await flushFrame();
+    expect(screen.queryByRole("button", { name: /^Pending \(/ })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Pending (0)" })).toBeTruthy();
+  });
+});
+
 describe("ReconciliationModal — heading and layout", () => {
   test("embedded: the step's own heading size and inset, with no popup padding or empty footer rule", () => {
     renderEmbedded(hostFooter);
@@ -460,13 +667,13 @@ describe("ReconciliationModal — selecting moves focus only when its element is
     focusSpy.mockRestore();
   });
 
-  test("a column left with no rows hands focus to its search box", async () => {
+  test("the last pending row leaving hands focus to Pending's header (the folded columns' search box is not there)", async () => {
     renderEmbedded(hostFooter);
     const handle = screen.getByText(BSC_S1.value).closest(".cursor-grab") as HTMLElement;
     handle.focus();
     promotePair();
     await flushFrame();
-    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Filter BSC items" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Pending (0)" }));
   });
 });
 
@@ -824,8 +1031,8 @@ describe("ReconciliationModal — a drop holds focus's place only when the drag 
       await keyboardDrag(handle, Array(16).fill("ArrowRight"));
       await flushFrame();
       expect(screen.getByRole("heading", { name: /^Ready \(1\)/ })).toBeTruthy();
-      // BSC has no rows left: its search box takes the place.
-      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Filter BSC items" }));
+      // Nothing is left pending, so Pending is folded to its header and the header takes the place.
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Pending (0)" }));
     } finally {
       restore();
     }

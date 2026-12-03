@@ -103,12 +103,17 @@ export default function BinderLayout({
             min-width:auto pins main to its widest child, the document scrolls
             horizontally, and a deep column slides under the fixed nav (NEO-63). */}
         <main className="flex-1 min-w-0 lg:pr-[170px]">
-          <div className={`${wide ? "max-w-[1600px]" : "max-w-6xl"} mx-auto p-6`}>
+          {/* No bottom padding on the Set Up wizard (NEO-724): the wizard's own shell leaves the same
+              gap under its card as above it, so the footer (Back / Next) sits at the same place on
+              every step, and a step that fits makes a page that does not scroll. */}
+          <div className={`${wide ? "max-w-[1600px]" : "max-w-6xl"} mx-auto ${isSetUpPage(pathname) ? "px-6 pt-6" : "p-6"}`}>
             <Outlet />
           </div>
           {/* Scroll headroom — read the SCROLL HEADROOM note on this component
-              before changing or deleting this. */}
-          <div aria-hidden="true" className="h-[208px]" />
+              before changing or deleting this. Not on the Set Up wizard (NEO-724): its card fills
+              the screen and its footer sticks to the bottom, so the spacer only made a page that
+              scrolled with nothing to scroll to. */}
+          {!isSetUpPage(pathname) && <div aria-hidden="true" className="h-[208px]" />}
         </main>
         <BinderTabs items={navItems} counts={counts} />
         {mobileMenuOpen && <MobileNav items={navItems} counts={counts} onClose={closeMobileMenu} />}

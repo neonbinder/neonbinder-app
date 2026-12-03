@@ -9,7 +9,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import FetchLedger, { fetchHeading, fetchedLineCount, type FetchLedgerLine } from "./FetchLedger";
 import { FooterHostProvider, StepFooter } from "./footer-host";
-import { STEP_KEYS, nextStepKey, previousStepKey } from "./steps";
+import { STEP_KEYS, nextStepKey, previousStepKey, type StepKey } from "./steps";
 import { ChoiceChip } from "./ui";
 
 describe("step order", () => {
@@ -20,6 +20,23 @@ describe("step order", () => {
     expect(nextStepKey("parallels", { group: "Not in this set" })).toBe("attributes");
     expect(previousStepKey("parallels", skipped)).toBe("base");
     expect(previousStepKey("attributes", skipped)).toBe("parallels");
+  });
+
+  it("goes past the steps the rail shows checked, to the first that still needs the admin (NEO-724)", () => {
+    const done = new Set<StepKey>(["checklist", "fetch", "base", "parallels"]);
+    expect(nextStepKey("checklist", {}, done)).toBe("inserts");
+    expect(nextStepKey("inserts", {}, done)).toBe("group");
+    // A checked step that is also skipped is passed once, not twice.
+    expect(nextStepKey("inserts", { group: "Not in this set" }, done)).toBe("attributes");
+  });
+
+  it("lands on Build when every following step is checked, and never on the step it leaves", () => {
+    const all = new Set<StepKey>(STEP_KEYS);
+    expect(nextStepKey("checklist", {}, all)).toBe("build");
+    expect(nextStepKey("attributes", {}, all)).toBe("build");
+    expect(nextStepKey("build", {}, all)).toBeNull();
+    // The leaving step's own mark is irrelevant: it is not after itself.
+    expect(nextStepKey("base", {}, new Set<StepKey>(["base"]))).toBe("inserts");
   });
 
   it("ends at Build and starts at Checklist", () => {

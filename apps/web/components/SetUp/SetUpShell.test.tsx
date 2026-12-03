@@ -4,10 +4,12 @@
  */
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { useEffect, useState } from "react";
-import { MemoryRouter } from "react-router";
+import { MemoryRouter, useNavigate } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import SetUpShell from "./SetUpShell";
-import { setUpDocumentTitle } from "./steps";
+import { fireEvent } from "@testing-library/react";
+import { StepFooter } from "./footer-host";
+import SetUpShell, { NEXT_BUSY_AFTER_MS, useSetUpSteps } from "./SetUpShell";
+import { setUpDocumentTitle, type StepKey } from "./steps";
 
 function LateStep({ after, withButton }: { after: number; withButton?: boolean }) {
   const [shown, setShown] = useState(false);
@@ -70,6 +72,22 @@ describe("Set Up shell focus", () => {
   });
 });
 
+describe("Set Up shell card height (NEO-724)", () => {
+  it("makes the card at least as tall as the room below its top edge once mounted", () => {
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue({ top: 132, bottom: 132, left: 0, right: 0, width: 0, height: 0, x: 0, y: 132, toJSON: () => ({}) });
+    try {
+      const { container } = renderShell(<h2>Now</h2>);
+      const card = container.querySelector<HTMLElement>(".overflow-clip");
+      expect(card).not.toBeNull();
+      expect(card?.style.minHeight).toBe("calc(100dvh - 132px)");
+    } finally {
+      rect.mockRestore();
+    }
+  });
+});
+
 describe("Set Up shell structure", () => {
   it("is page content: the title is an h2 under the Admin h1, and the shell adds no main of its own", () => {
     renderShell(<h2>Now</h2>);
@@ -78,6 +96,18 @@ describe("Set Up shell structure", () => {
     expect(screen.queryByRole("main")).toBeNull();
     // The step list is its one navigation.
     expect(screen.getAllByRole("navigation").map((n) => n.getAttribute("aria-label"))).toEqual(["Set up steps"]);
+  });
+
+  it("makes the card a region named by the title, for the real wizard (h2) and the demo (h1) alike (NEO-724)", () => {
+    const { container, unmount } = renderShell(<h2>Now</h2>);
+    const region = screen.getByRole("region", { name: "Set up Chrome" });
+    expect(region).toBe(container.querySelector(".overflow-clip"));
+    expect(region.getAttribute("aria-labelledby")).toBe(screen.getByRole("heading", { name: "Set up Chrome" }).id);
+    expect(region.contains(screen.getByRole("navigation", { name: "Set up steps" }))).toBe(true);
+    unmount();
+    renderShell(<h2>Now</h2>, null, 1);
+    expect(screen.getByRole("region", { name: "Set up Chrome" }).contains(screen.getByRole("heading", { level: 1 }))).toBe(true);
+    expect(screen.getAllByRole("region")).toHaveLength(1);
   });
 
   it("is the page's h1 when it is a page of its own (the demo)", () => {
@@ -131,6 +161,19 @@ describe("Set Up shell: what sticks to the bottom of the screen (NEO-716)", () =
     expect(root.style.getPropertyValue("--wizard-footer-h")).toBe("");
   });
 
+  it("leaves the same gap under the card as above it, and floats the footer that far off the screen's bottom, page colour beneath (NEO-724)", () => {
+    const { container } = renderShell(<h2>Now</h2>, <a href="/admin/set-builder">Back to the Set Builder</a>);
+    const wrapper = screen.getByRole("link", { name: "Back to the Set Builder" }).closest(".space-y-3");
+    // `space-y-3` is the gap above the card (0.75rem); the bottom padding is the same step.
+    expect(wrapper?.className).toContain("pb-3");
+    // The footer's slot: its own padding is the gap under the footer, painted in the page colour and
+    // taken out of the layout, so the card still ends flush with the footer at rest.
+    const slot = container.querySelector(".sticky");
+    expect(slot?.className).toContain("pb-3");
+    expect(slot?.className).toContain("-mb-3");
+    expect(slot?.className).toContain("bg-surface");
+  });
+
   it("keeps a focused control clear of the footer AND of the picks bar while it shows, and restores the page's own padding", () => {
     root.style.scrollPaddingBottom = "3px";
     const { unmount } = renderShell(<h2>Now</h2>);
@@ -152,3 +195,154 @@ describe("setUpDocumentTitle", () => {
   });
 });
 
+
+describe("Set Up shell: what Next did, said once (NEO-724)", () => {
+  function Wizard({ done }: { done: ReadonlySet<StepKey> }) {
+    const steps = useSetUpSteps({ skipped: {}, done });
+    const navigate = useNavigate();
+    return (
+      <SetUpShell
+        title="Set up Chrome"
+        current={steps.current}
+        index={steps.index}
+        go={steps.go}
+        searchFor={steps.searchFor}
+        done={done}
+        skipped={{}}
+      >
+        <h2>{steps.current}</h2>
+        <button type="button" onClick={() => steps.go.next()}>
+          Go next
+        </button>
+        <button type="button" onClick={() => steps.go.next({ linkedBase: true })}>
+          Go next, base linked
+        </button>
+        <button type="button" onClick={() => navigate(-1)}>
+          Browser back
+        </button>
+        <button type="button" onClick={() => navigate(1)}>
+          Browser forward
+        </button>
+      </SetUpShell>
+    );
+  }
+  // The chrome's own "Step n of 8" is a status too; this one is the visually hidden one.
+  const hidden = () => screen.getAllByRole("status").filter((el) => el.className.includes("sr-only"));
+  const status = () => hidden()[0];
+  const renderWizard = (step: StepKey, done: StepKey[]) =>
+    render(
+      <MemoryRouter initialEntries={[`/?step=${step}`]}>
+        <Wizard done={new Set(done)} />
+      </MemoryRouter>,
+    );
+
+  it("is one polite, visually hidden status that is there, empty, before anything happens", () => {
+    renderWizard("checklist", ["fetch"]);
+    expect(hidden()).toHaveLength(1);
+    expect(status().textContent).toBe("");
+    expect(status().getAttribute("aria-live")).toBe("polite");
+    expect(status().className).toContain("sr-only");
+  });
+
+  it("says which checked steps Next passed over, and stays through the step change", () => {
+    renderWizard("checklist", ["fetch"]);
+    fireEvent.click(screen.getByRole("button", { name: "Go next" }));
+    expect(screen.getByRole("heading", { name: "base" })).toBeTruthy();
+    expect(status().textContent).toBe("Skipped Fetch from marketplaces, already done.");
+  });
+
+  it("says nothing for an ordinary Next, and clears what it said before", () => {
+    renderWizard("checklist", ["fetch"]);
+    fireEvent.click(screen.getByRole("button", { name: "Go next" }));
+    expect(status().textContent).not.toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Go next" }));
+    expect(status().textContent).toBe("");
+  });
+
+  it("says Map Base saved itself, and does not repeat it on a browser Back or Forward", () => {
+    renderWizard("base", []);
+    fireEvent.click(screen.getByRole("button", { name: "Go next, base linked" }));
+    expect(status().textContent).toBe("Base set linked. Moved on to Reconcile inserts.");
+    fireEvent.click(screen.getByRole("button", { name: "Browser back" }));
+    expect(status().textContent).toBe("");
+    fireEvent.click(screen.getByRole("button", { name: "Browser forward" }));
+    expect(status().textContent).toBe("");
+  });
+});
+
+describe("Set Up shell: Next while a slow read is under way (NEO-724, WCAG 4.1.3)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function Wizard({ refreshDone }: { refreshDone?: () => Promise<ReadonlySet<StepKey>> }) {
+    const steps = useSetUpSteps({ skipped: {}, done: new Set<StepKey>(), refreshDone });
+    return (
+      <SetUpShell
+        title="Set up Chrome"
+        current={steps.current}
+        index={steps.index}
+        go={steps.go}
+        searchFor={steps.searchFor}
+        done={new Set()}
+        skipped={{}}
+        nextBusy={steps.nextBusy}
+      >
+        <h2>{steps.current}</h2>
+        <StepFooter nextLabel="Next" onNext={steps.go.next} />
+      </SetUpShell>
+    );
+  }
+  const next = () => screen.getByRole("button", { name: "Next" });
+
+  it("marks Next aria-busy and aria-disabled only after the delay, keeps its name, and ignores presses", async () => {
+    vi.useFakeTimers();
+    let release: (marks: ReadonlySet<StepKey>) => void = () => {};
+    const refreshDone = vi.fn(() => new Promise<ReadonlySet<StepKey>>((resolve) => (release = resolve)));
+    render(
+      <MemoryRouter initialEntries={["/?step=fetch"]}>
+        <Wizard refreshDone={refreshDone} />
+      </MemoryRouter>,
+    );
+    expect(next().getAttribute("aria-busy")).toBeNull();
+    expect(next().getAttribute("aria-disabled")).toBeNull();
+
+    act(() => next().focus());
+    fireEvent.click(next());
+    act(() => {
+      vi.advanceTimersByTime(NEXT_BUSY_AFTER_MS - 1);
+    });
+    expect(next().getAttribute("aria-busy")).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(1);
+    });
+    expect(next().getAttribute("aria-busy")).toBe("true");
+    expect(next().getAttribute("aria-disabled")).toBe("true");
+    // Not native `disabled`: focus stays where it was, and the name is unchanged.
+    expect(next().hasAttribute("disabled")).toBe(false);
+    expect(document.activeElement).toBe(next());
+    fireEvent.click(next());
+    fireEvent.keyDown(window, { key: "Enter" });
+    expect(refreshDone).toHaveBeenCalledTimes(1);
+
+    await act(async () => release(new Set()));
+    expect(screen.getByRole("heading", { name: "base" })).toBeTruthy();
+    expect(next().getAttribute("aria-busy")).toBeNull();
+    expect(next().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("never marks Next busy when there is no refreshDone (the demo)", () => {
+    vi.useFakeTimers();
+    render(
+      <MemoryRouter initialEntries={["/?step=fetch"]}>
+        <Wizard />
+      </MemoryRouter>,
+    );
+    fireEvent.click(next());
+    act(() => {
+      vi.advanceTimersByTime(NEXT_BUSY_AFTER_MS * 3);
+    });
+    expect(next().getAttribute("aria-busy")).toBeNull();
+    expect(next().getAttribute("aria-disabled")).toBeNull();
+  });
+});

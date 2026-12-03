@@ -1,6 +1,6 @@
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
-import { useQuery } from "convex/react";
+import { useConvex, useQuery } from "convex/react";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import SetUpShell, { useSetUpSteps } from "@/components/SetUp/SetUpShell";
@@ -66,6 +66,36 @@ function SetUpRoute() {
   return <Wizard key={set} setId={set as Id<"selectorOptions">} />;
 }
 
+type ReconcilePending = { inserts: number; parallels: number };
+
+/** What the rail's marks are read from, besides the pending count. */
+interface MarksInputs {
+  passed: ReadonlySet<StepKey>;
+  checklist: unknown;
+  fetchStatus: { lines: { kind: string; status: string }[] } | undefined;
+  baseMapped: boolean;
+  insertRows: readonly unknown[] | undefined;
+  parallelRows: readonly unknown[] | undefined;
+  jobs: readonly { status: string }[] | undefined;
+}
+
+function deriveMarks(inputs: MarksInputs, pending: ReconcilePending | undefined): Set<StepKey> {
+  const { passed, checklist, fetchStatus, baseMapped, insertRows, parallelRows, jobs } = inputs;
+  const marks = new Set<StepKey>(passed);
+  if (checklist) marks.add("checklist");
+  const lines = (fetchStatus?.lines ?? []).filter((line) => line.kind === "checklist");
+  if (lines.length > 0 && lines.every((line) => line.status === "ok" || line.status === "failed")) marks.add("fetch");
+  if (baseMapped) marks.add("base");
+  // The two Reconcile steps (Jason, 2026-12-03: checked only at 0 pending): rows, or the admin has
+  // been past, AND nothing pending. Where the admin has been never overrides a pending section.
+  marks.delete("inserts");
+  marks.delete("parallels");
+  if ((passed.has("inserts") || (insertRows && insertRows.length > 0)) && pending?.inserts === 0) marks.add("inserts");
+  if ((passed.has("parallels") || (parallelRows && parallelRows.length > 0)) && pending?.parallels === 0) marks.add("parallels");
+  if (jobs && jobs.length > 0 && jobs.every((job) => job.status === "built" || job.status === "skipped")) marks.add("build");
+  return marks;
+}
+
 function Notice({ children }: { children: string }) {
   return (
     <div className="max-w-xl space-y-4 text-sm text-ink-2">
@@ -104,6 +134,27 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
     facts.parallelType ? { level: "insert", parentId: facts.parallelType._id } : "skip",
   );
 
+  // NEO-724 (Jason, 2026-12-03): Reconcile counts as checked only with nothing pending. The checklist
+  // sections the step's Pending list would hold, from the set's own rows. A heavy read (the set's types,
+  // sections and links), so it is read on demand, never subscribed (NEO-392): when the wizard opens, on
+  // every step change, when a Reconcile step's rows change length, and right before Next picks its target.
+  // Undefined (loading, or the read failed) counts as not checked.
+  const convex = useConvex();
+  const [pending, setPending] = useState<ReconcilePending | undefined>(undefined);
+  const pendingRun = useRef(0);
+  const readPending = useCallback(async (): Promise<ReconcilePending | undefined> => {
+    const run = ++pendingRun.current;
+    let result: ReconcilePending | undefined;
+    try {
+      result = await convex.query(api.setReconciliation.reconcilePending, { setId });
+    } catch {
+      result = undefined;
+    }
+    // A later read owns the state; this one only hands its own answer to the caller.
+    if (run === pendingRun.current) setPending(result);
+    return result;
+  }, [convex, setId]);
+
   const hasInsertType = !!facts.insertType;
   const hasParallelType = !!facts.parallelType;
   const skipped = useMemo<SkippedSteps>(
@@ -115,20 +166,29 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
   );
 
   const { passed, markPassed } = usePassedSteps(setId);
-  const { current, index, go, searchFor } = useSetUpSteps({ skipped, onNext: markPassed, keep: KEEP });
 
   // Marks read live from the set's own rows, on top of where the admin has been.
-  const done = useMemo(() => {
-    const marks = new Set<StepKey>(passed);
-    if (checklist) marks.add("checklist");
-    const lines = (fetchStatus?.lines ?? []).filter((line) => line.kind === "checklist");
-    if (lines.length > 0 && lines.every((line) => line.status === "ok" || line.status === "failed")) marks.add("fetch");
-    if (facts.baseMapped) marks.add("base");
-    if (insertRows && insertRows.length > 0) marks.add("inserts");
-    if (parallelRows && parallelRows.length > 0) marks.add("parallels");
-    if (jobs && jobs.length > 0 && jobs.every((job) => job.status === "built" || job.status === "skipped")) marks.add("build");
-    return marks;
-  }, [passed, checklist, fetchStatus, facts.baseMapped, insertRows, parallelRows, jobs]);
+  const marksInputs = useMemo<MarksInputs>(
+    () => ({ passed, checklist, fetchStatus, baseMapped: facts.baseMapped, insertRows, parallelRows, jobs }),
+    [passed, checklist, fetchStatus, facts.baseMapped, insertRows, parallelRows, jobs],
+  );
+  const done = useMemo(() => deriveMarks(marksInputs, pending), [marksInputs, pending]);
+
+  // Next reads the marks with a count taken after the step it leaves finished its own save.
+  const marksNow = useRef(marksInputs);
+  useEffect(() => {
+    marksNow.current = marksInputs;
+  }, [marksInputs]);
+  const refreshDone = useCallback(async () => deriveMarks(marksNow.current, await readPending()), [readPending]);
+
+  // NEO-724: Next goes past the steps the rail shows checked, so the hook reads the same marks.
+  const { current, index, go, searchFor, nextBusy } = useSetUpSteps({ skipped, done, onNext: markPassed, refreshDone, keep: KEEP });
+
+  const insertCount = insertRows?.length;
+  const parallelCount = parallelRows?.length;
+  useEffect(() => {
+    void readPending();
+  }, [readPending, current, insertCount, parallelCount]);
 
   if (!facts.ready || eligibility === undefined) {
     return <div className="p-6 text-center text-sm text-ink-3">Loading…</div>;
@@ -152,6 +212,7 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
       searchFor={searchFor}
       done={done}
       skipped={skipped}
+      nextBusy={nextBusy}
       topBar={
         <Link
           to={facts.builderPath}
