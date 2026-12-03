@@ -142,6 +142,24 @@ describe("RequestsList rows and chips", () => {
     expect(LIST_COPY.emptyNewReply).toBe("No new replies.");
   });
 
+  it("the empty line is its own status, and nothing around the list is a live region", () => {
+    answers.set("requests:mine", { rows: [], chips: [] });
+    const { container } = render(
+      <RequestsList show="closed" kind={null} openId={null} onShow={() => {}} onKind={() => {}} onOpen={() => {}} />,
+    );
+    expect(screen.getByRole("status").textContent).toBe("No closed requests yet.");
+    expect(container.querySelector("[aria-live]")).toBeNull();
+  });
+
+  it("the rows' list is not live", () => {
+    answers.set("requests:mine", { rows: [sync()], chips: [] });
+    const { container } = render(
+      <RequestsList show="open" kind={null} openId={null} onShow={() => {}} onKind={() => {}} onOpen={() => {}} />,
+    );
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(container.querySelector("[aria-live]")).toBeNull();
+  });
+
   it("says it is loading while the read settles, with no empty text", () => {
     show();
     expect(screen.getByRole("status").getAttribute("aria-busy")).toBe("true");

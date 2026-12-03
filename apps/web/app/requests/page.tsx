@@ -1,5 +1,5 @@
 import { useQuery } from "convex/react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router";
 import NoticeLine, { NoticeSpokenContext } from "@/app/collection/prototypes/p1/notice";
 import { CARD_PARAM, QUERY_PARAM } from "@/app/collection/final/checklistParams";
@@ -133,6 +133,9 @@ function RequestsScreen() {
     }
   }, [open, openId, requestParam, params, setParams, location.state]);
 
+  // `?show=` and `?kind=` replace on purpose: an arrow key moves a radio's
+  // selection (and fires this), so a push would leave one history entry per
+  // keypress and Back would be a chore.
   const setView = (key: string, value: string | null) => {
     const next = new URLSearchParams(params);
     if (value) next.set(key, value);
@@ -140,8 +143,19 @@ function RequestsScreen() {
     setParams(next, { replace: true, state: location.state });
   };
 
+  // Set when the collector opens a thread from the list: the heading takes the
+  // keyboard once, when that thread has loaded (WCAG 2.4.3). A fresh load or a
+  // deep link leaves it null, so the page opens where the browser puts focus.
+  const focusOnOpen = useRef<string | null>(null);
+  const headingRef = useCallback((el: HTMLHeadingElement | null) => {
+    if (!el || focusOnOpen.current === null) return;
+    focusOnOpen.current = null;
+    el.focus();
+  }, []);
+
   const openThread = (id: string) => {
     if (id === requestParam) return;
+    focusOnOpen.current = id;
     const next = new URLSearchParams(params);
     next.set(REQUEST_PARAM, id);
     setGoneId(null);
@@ -150,6 +164,7 @@ function RequestsScreen() {
   // Opened from the list: one step back is the list. Opened from a link (the
   // dashboard's, a pasted one): drop the thread in place.
   const backToList = () => {
+    focusOnOpen.current = null;
     setGoneId(null);
     if ((location.state as OpenState)?.fromList && requestParam !== null) {
       void navigate(-1);
@@ -166,6 +181,7 @@ function RequestsScreen() {
   useEffect(() => {
     const closed = wasOpen.current && openId === null;
     wasOpen.current = openId !== null;
+    if (openId === null) focusOnOpen.current = null;
     if (closed) listRef.current?.focus();
   }, [openId]);
 
@@ -210,7 +226,7 @@ function RequestsScreen() {
                   {REQUESTS_COPY.back}
                 </NeonButton>
               </div>
-              <RequestThread side="collector" id={openId} panel={panel} />
+              <RequestThread side="collector" id={openId} panel={panel} headingRef={headingRef} />
             </div>
           ) : (
             <p className="text-sm text-ink-3">{REQUESTS_COPY.pick}</p>

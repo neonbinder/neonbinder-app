@@ -52,6 +52,13 @@ describe("CardSetPanel", () => {
     expect(screen.getByRole("group", { name: "Remove A card?" })).toBeTruthy();
   });
 
+  it("keeps its alert mounted and empty, so a refusal is announced when it arrives", () => {
+    render(<CardSetPanel id="r1" />);
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe("");
+    expect(alert.className).toContain("empty:hidden");
+  });
+
   it("shows nothing for a request that is not in the list", () => {
     const { container } = render(<CardSetPanel id="nope" />);
     expect(container.textContent).toBe("");

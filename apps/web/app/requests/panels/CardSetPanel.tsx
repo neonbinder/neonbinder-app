@@ -121,11 +121,10 @@ function Panel({ request: r }: { request: Mine }) {
             </NeonButton>
           </div>
         ))}
-      {problem && (
-        <p role="alert" className="text-sm text-neon-pink-text">
-          {problem}
-        </p>
-      )}
+      {/* Mounted from the start so it is announced; empty, it hides itself. */}
+      <p role="alert" className="text-sm text-neon-pink-text empty:hidden">
+        {problem}
+      </p>
     </div>
   );
 }
@@ -219,11 +218,9 @@ function Leftover({ id, label, onFiled }: { id: Id<"privateCards">; label: strin
           </NeonButton>
         </div>
       )}
-      {problem && (
-        <p role="alert" className="text-sm text-neon-pink-text">
-          {problem}
-        </p>
-      )}
+      <p role="alert" className="text-sm text-neon-pink-text empty:hidden">
+        {problem}
+      </p>
     </li>
   );
 }

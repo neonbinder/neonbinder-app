@@ -107,14 +107,14 @@ export function RequestsList({
           onChange={(next) => onKind(parseKind(next))}
         />
       )}
-      <div aria-live="polite">
+      <div>
         {data === undefined ? (
           <div role="status" aria-busy="true">
             <span className="sr-only">{LIST_COPY.loading}</span>
             <SkeletonBars rows={3} />
           </div>
         ) : data.rows.length === 0 ? (
-          <p className="text-sm text-ink-2">
+          <p role="status" className="text-sm text-ink-2">
             {show === "newReply" ? LIST_COPY.emptyNewReply : show === "open" ? LIST_COPY.emptyOpen : LIST_COPY.emptyClosed}
           </p>
         ) : (

@@ -25,7 +25,15 @@ vi.mock("@/app/collection/final/statusLine", () => ({
   useFloatingClearance: () => {},
 }));
 vi.mock("@/app/collection/prototypes/p1/notice", () => ({ default: () => null, NoticeSpokenContext: { Provider: ({ children }: { children: React.ReactNode }) => <>{children}</> } }));
-vi.mock("./RequestThread", () => ({ RequestThread: ({ id, panel }: { id: string; panel?: React.ReactNode }) => <div>Thread {id}{panel}</div> }));
+vi.mock("./RequestThread", () => ({
+  RequestThread: ({ id, panel, headingRef }: { id: string; panel?: React.ReactNode; headingRef?: (el: HTMLHeadingElement | null) => void }) => (
+    <div>
+      <h2 ref={headingRef} tabIndex={-1}>Heading {id}</h2>
+      Thread {id}
+      {panel}
+    </div>
+  ),
+}));
 vi.mock("./panels/SyncPanel", () => ({ SyncPanel: ({ id }: { id: string }) => <p>Sync panel {id}</p> }));
 vi.mock("./panels/CardSetPanel", () => ({ CardSetPanel: ({ id }: { id: string }) => <p>Card panel {id}</p> }));
 
@@ -172,6 +180,29 @@ describe("opening a thread", () => {
     expect(url()).toBe("/requests?show=closed");
     fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
     expect(url()).toBe("/before");
+  });
+});
+
+describe("focus when a thread opens", () => {
+  it("a row press takes the keyboard to the thread's heading, once", () => {
+    renderAt("/requests");
+    fireEvent.click(screen.getByRole("button", { name: /Label r2/ }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Heading r2" }));
+  });
+
+  it("a fresh load or a pasted link leaves focus alone", () => {
+    renderAt("/requests?show=open&request=r1");
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("opening another row moves it again, and Back to the list still hands it to the list", () => {
+    renderAt("/requests");
+    fireEvent.click(screen.getByRole("button", { name: /Label r1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Label r2/ }));
+    expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Heading r2" }));
+    fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
+    fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
+    expect(document.activeElement).toBe(screen.getByRole("region", { name: "Your requests" }));
   });
 });
 

@@ -10,6 +10,15 @@ import { REQUEST_COPY } from "@/lib/requests/copy";
 import type { RequestEvent, RequestResolution, RequestSide } from "@/lib/requests/types";
 import { eventLine, messageTime, senderWord, THREAD_COPY, type ThreadSide } from "./threadCopy";
 
+/** A callback ref the page hands down to take the keyboard to the heading when a thread opens. */
+type HeadingRef = (el: HTMLHeadingElement | null) => void;
+
+/** Said, politely, when the other side writes while the thread is open. Keyed by the reader's side. */
+export const NEW_MESSAGE_COPY: Record<ThreadSide, string> = {
+  collector: "New message from our crew.",
+  crew: "New message from the collector.",
+};
+
 interface ThreadMessage {
   _id: string;
   from: RequestSide;
@@ -40,15 +49,17 @@ export function RequestThread({
   panel,
   onClosed,
   alsoGroupLabel,
+  headingRef,
 }: {
   side: ThreadSide;
   id: string;
   panel?: ReactNode;
   onClosed?: () => void;
   alsoGroupLabel?: string;
+  headingRef?: HeadingRef;
 }) {
   // Keyed, so a draft, a confirm or a status line never follows the reader to the next thread.
-  return <Thread key={`${side}:${id}`} side={side} id={id} panel={panel} onClosed={onClosed} alsoGroupLabel={alsoGroupLabel} />;
+  return <Thread key={`${side}:${id}`} side={side} id={id} panel={panel} onClosed={onClosed} alsoGroupLabel={alsoGroupLabel} headingRef={headingRef} />;
 }
 
 function Thread({
@@ -57,12 +68,14 @@ function Thread({
   panel,
   onClosed,
   alsoGroupLabel,
+  headingRef,
 }: {
   side: ThreadSide;
   id: string;
   panel?: ReactNode;
   onClosed?: () => void;
   alsoGroupLabel?: string;
+  headingRef?: HeadingRef;
 }) {
   const collectorData = useQuery(api.requests.thread, side === "collector" ? { id } : "skip");
   const crewData = useQuery(api.requests.crewThread, side === "crew" ? { id } : "skip");
@@ -110,6 +123,7 @@ function Thread({
       panel={panel}
       onClosed={onClosed}
       alsoGroupLabel={alsoGroupLabel}
+      headingRef={headingRef}
     />
   );
 }
@@ -125,6 +139,7 @@ function Open({
   panel,
   onClosed,
   alsoGroupLabel,
+  headingRef,
 }: {
   side: ThreadSide;
   id: string;
@@ -136,6 +151,7 @@ function Open({
   panel?: ReactNode;
   onClosed?: () => void;
   alsoGroupLabel?: string;
+  headingRef?: HeadingRef;
 }) {
   const collectorReply = useMutation(api.requests.reply);
   const crewReply = useMutation(api.requests.crewReply);
@@ -152,6 +168,7 @@ function Open({
   const keepButton = useRef<HTMLButtonElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const questionId = useId();
+  const headingId = useId();
   // The keyboard follows the question: onto "Keep it open", and back to the ask when kept.
   const opened = useRef(false);
   useEffect(() => {
@@ -159,6 +176,22 @@ function Open({
     else if (opened.current) closeButton.current?.focus();
     opened.current = confirming;
   }, [confirming]);
+
+  // A message from the other side that shows up after the first load is said
+  // aloud, once; the list itself is not a live region. Sending clears it so the
+  // next arrival changes the text and is said again.
+  const seen = useRef<Set<string> | null>(null);
+  const [arrived, setArrived] = useState("");
+  useEffect(() => {
+    if (seen.current === null) {
+      seen.current = new Set(messages.map((m) => m._id));
+      return;
+    }
+    const known = seen.current;
+    const fresh = messages.filter((m) => !known.has(m._id));
+    for (const m of fresh) known.add(m._id);
+    if (fresh.some((m) => m.from !== side)) setArrived(NEW_MESSAGE_COPY[side]);
+  }, [messages, side]);
 
   const send = async () => {
     if (busy) return;
@@ -181,6 +214,7 @@ function Open({
         setAlsoGroup(false);
       }
       setDraft("");
+      setArrived("");
       field.current?.focus();
     } catch (err) {
       setProblem(writeErrorMessage(err));
@@ -196,6 +230,8 @@ function Open({
     setNote("");
     try {
       await closeRequest({ id });
+      // Focus stays on the reply box below, so the confirm's restore must not run.
+      opened.current = false;
       setConfirming(false);
       setNote(THREAD_COPY.closed);
       // The Close button is gone now; the reply box is where the keyboard goes on.
@@ -209,10 +245,17 @@ function Open({
   };
 
   return (
-    <section aria-label="Request" className="flex min-w-0 flex-col gap-4">
+    <section aria-labelledby={headingId} className="flex min-w-0 flex-col gap-4">
       <header className="flex flex-wrap items-start gap-2">
         <div className="min-w-0 flex-1">
-          <h2 className="text-base font-semibold text-ink [overflow-wrap:anywhere]">{label}</h2>
+          <h2
+            id={headingId}
+            ref={headingRef}
+            tabIndex={-1}
+            className="text-base font-semibold text-ink [overflow-wrap:anywhere] focus:outline-none"
+          >
+            {label}
+          </h2>
           {platform && (
             <span className="mt-1 inline-block rounded-full border border-rule-strong px-2 py-0.5 text-xs text-ink-2">
               {platform}
@@ -270,6 +313,9 @@ function Open({
 
       <div className="space-y-2">
         {truncated && <p className="text-xs text-ink-3">{THREAD_COPY.truncated}</p>}
+        <p role="status" className="sr-only">
+          {arrived}
+        </p>
         <ol aria-label="Messages" className="space-y-2">
           {messages.map((m) => (
             <Message key={m._id} reader={side} message={m} />
