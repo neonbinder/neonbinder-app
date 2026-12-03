@@ -1624,3 +1624,174 @@ describe("the load epoch boundary is inclusive (_creationTime >= loadStartedAt)"
     expect(after.results[0]).toMatchObject({ status: "would-adopt", playerId: p });
   });
 });
+
+describe("NEO-725 age at the stint", () => {
+  // Jason, 2026-12-03: "if the year of their birth is not at last 15 years
+  // before the stint then it cannot be that player and if that leaves nobody
+  // in NB as a possible match then automatically create a new player".
+
+  test("every candidate too young: would-create in the preview, created on the write", async () => {
+    const t = convexTest(schema, modules);
+    armed();
+    const f = await fixture(t);
+    const a = await seedPlayer(t, f.sportId, "Chris Young", { birthYear: 2005 });
+    const b = await seedPlayer(t, f.sportId, "Chris Young", { birthYear: 2008 });
+    const e = await epoch();
+    const rows: RowIn[] = [
+      { key: "a", name: "Chris Young", stints: [{ teamId: f.padres, fromYear: 1988 }] },
+    ];
+    const seen = await preview(t, e, rows);
+    expect(seen.results[0].status).toBe("would-create");
+    expect(await allPlayers(t)).toHaveLength(2);
+
+    const out = await load(t, e, rows);
+    expect(out.results[0].status).toBe("created");
+    const rowsNow = await allPlayers(t);
+    expect(rowsNow).toHaveLength(3);
+    const fresh = rowsNow.find((r) => r._id !== a && r._id !== b)!;
+    expect(fresh.teamYears).toEqual([{ teamId: f.padres, fromYear: 1988 }]);
+    expect((await playerRow(t, a))!.teamYears).toBeUndefined();
+    expect((await playerRow(t, b))!.teamYears).toBeUndefined();
+  });
+
+  test("one too young and one possible: only the possible one is reported", async () => {
+    const t = convexTest(schema, modules);
+    armed();
+    const f = await fixture(t);
+    const young = await seedPlayer(t, f.sportId, "Chris Young", { birthYear: 2005 });
+    const old = await seedPlayer(t, f.sportId, "Chris Young", { birthYear: 1965 });
+    const e = await epoch();
+    // An undated row used to be ambiguous between the two.
+    const out = await load(t, e, [
+      { key: "a", name: "Chris Young", stints: [{ teamId: f.padres, fromYear: 1988 }] },
+    ]);
+    expect(out.results[0]).toMatchObject({
+      status: "held",
+      birthYearCheck: "incoming-undated",
+      candidateBirthYear: 1965,
+    });
+    expect(out.results[0].candidates?.map((c) => c.id)).toEqual([old]);
+    expect(out.results[0].candidates?.map((c) => c.id)).not.toContain(young);
+    expect(await allPlayers(t)).toHaveLength(2);
+  });
+
+  test("a dated row whose rivals are too young adopts the one possible player", async () => {
+    const t = convexTest(schema, modules);
+    armed();
+    const f = await fixture(t);
+    await seedPlayer(t, f.sportId, "Chris Young", { birthYear: 2005 });
+    const old = await seedPlayer(t, f.sportId, "Chris Young", { birthYear: 1965 });
+    const e = await epoch();
+    const out = await load(t, e, [
+      {
+        key: "a",
+        name: "Chris Young",
+        birthYear: 1965,
+        stints: [{ teamId: f.padres, fromYear: 1988 }],
+      },
+    ]);
+    expect(out.results[0]).toMatchObject({ status: "adopted", playerId: old });
+  });
+
+  test("an undated candidate stays: it is the only one left, or ambiguous with a second undated", async () => {
+    const t = convexTest(schema, modules);
+    armed();
+    const f = await fixture(t);
+    const undated = await seedPlayer(t, f.sportId, "Chris Young");
+    await seedPlayer(t, f.sportId, "Chris Young", { birthYear: 2005 });
+    const e = await epoch();
+    const stints = [{ teamId: f.padres, fromYear: 1988 }];
+    const one = await load(t, e, [{ key: "a", name: "Chris Young", birthYear: 1970, stints }]);
+    expect(one.results[0]).toMatchObject({ status: "held", birthYearCheck: "candidate-undated" });
+    expect(one.results[0].candidates?.map((c) => c.id)).toEqual([undated]);
+
+    const second = await seedPlayer(t, f.sportId, "Chris Young");
+    const two = await load(t, e, [{ key: "b", name: "Chris Young", birthYear: 1970, stints }]);
+    expect(two.results[0].status).toBe("ambiguous");
+    expect(two.results[0].candidates?.map((c) => c.id).sort()).toEqual([undated, second].sort());
+    expect(await allPlayers(t)).toHaveLength(3);
+  });
+
+  test("a full scan whose visible candidates are all ruled out stays ambiguous", async () => {
+    const t = convexTest(schema, modules);
+    armed();
+    const f = await fixture(t);
+    for (let i = 0; i < PLAYER_AMBIGUITY_SCAN_LIMIT; i++) {
+      await seedPlayer(t, f.sportId, "Chris Young", { birthYear: 2005 + i });
+    }
+    const e = await epoch();
+    const out = await load(t, e, [
+      { key: "a", name: "Chris Young", stints: [{ teamId: f.padres, fromYear: 1988 }] },
+    ]);
+    expect(out.results[0].status).toBe("ambiguous");
+    expect(out.results[0].playerId).toBeNull();
+    expect(await allPlayers(t)).toHaveLength(PLAYER_AMBIGUITY_SCAN_LIMIT);
+  });
+
+  test("a multi-stint row is judged by its earliest stint", async () => {
+    const t = convexTest(schema, modules);
+    armed();
+    const f = await fixture(t);
+    // Born 1980: old enough for 1995 (15 years), too young for 1988.
+    const p = await seedPlayer(t, f.sportId, "Chris Young", { birthYear: 1980 });
+    const e = await epoch();
+    const late = await load(t, e, [
+      { key: "a", name: "Chris Young", stints: [{ teamId: f.padres, fromYear: 1995 }] },
+    ]);
+    expect(late.results[0]).toMatchObject({ status: "held", birthYearCheck: "incoming-undated" });
+    expect(late.results[0].candidates?.map((c) => c.id)).toEqual([p]);
+
+    const both = await load(t, e, [
+      {
+        key: "b",
+        name: "Chris Young",
+        stints: [
+          { teamId: f.padres, fromYear: 1995 },
+          { teamId: f.cubs, fromYear: 1988 },
+        ],
+      },
+    ]);
+    expect(both.results[0].status).toBe("created");
+    expect(both.results[0].playerId).not.toBe(p);
+  });
+
+  test("a row with no dated stint is unchanged", async () => {
+    const t = convexTest(schema, modules);
+    armed();
+    const f = await fixture(t);
+    const p = await seedPlayer(t, f.sportId, "Chris Young", { birthYear: 2005 });
+    const e = await epoch();
+    const out = await load(t, e, [
+      { key: "a", name: "Chris Young", stints: [{ teamId: f.padres }] },
+      { key: "b", name: "Chris Young" },
+    ]);
+    for (const r of out.results) {
+      expect(r).toMatchObject({ status: "held", birthYearCheck: "incoming-undated" });
+      expect(r.candidates?.map((c) => c.id)).toEqual([p]);
+    }
+    expect(await allPlayers(t)).toHaveLength(1);
+  });
+
+  test("an operator adopt decision on a too-young player is still honoured", async () => {
+    const t = convexTest(schema, modules);
+    armed();
+    const f = await fixture(t);
+    const p = await seedPlayer(t, f.sportId, "Chris Young", { birthYear: 2005 });
+    const e = await epoch();
+    const out = await load(t, e, [
+      {
+        key: "a",
+        name: "Chris Young",
+        decision: { adopt: p },
+        stints: [{ teamId: f.padres, fromYear: 1988 }],
+      },
+    ]);
+    expect(out.results[0]).toMatchObject({
+      status: "adopted",
+      playerId: p,
+      matchedBy: "decision",
+    });
+    expect((await playerRow(t, p))!.teamYears).toEqual([{ teamId: f.padres, fromYear: 1988 }]);
+    expect(await allPlayers(t)).toHaveLength(1);
+  });
+});
