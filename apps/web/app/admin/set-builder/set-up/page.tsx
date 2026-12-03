@@ -104,6 +104,10 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
     facts.parallelType ? { level: "insert", parentId: facts.parallelType._id } : "skip",
   );
 
+  // NEO-724 (Jason, 2026-12-03): Reconcile counts as checked only with nothing pending. The checklist
+  // sections the step's Pending list would hold, read live from the set's own rows.
+  const pending = useQuery(api.setReconciliation.reconcilePending, { setId });
+
   const hasInsertType = !!facts.insertType;
   const hasParallelType = !!facts.parallelType;
   const skipped = useMemo<SkippedSteps>(
@@ -123,11 +127,15 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
     const lines = (fetchStatus?.lines ?? []).filter((line) => line.kind === "checklist");
     if (lines.length > 0 && lines.every((line) => line.status === "ok" || line.status === "failed")) marks.add("fetch");
     if (facts.baseMapped) marks.add("base");
-    if (insertRows && insertRows.length > 0) marks.add("inserts");
-    if (parallelRows && parallelRows.length > 0) marks.add("parallels");
+    // The two Reconcile steps (Jason, 2026-12-03: checked only at 0 pending): rows, or the admin has
+    // been past, AND nothing pending. Where the admin has been never overrides a pending section.
+    marks.delete("inserts");
+    marks.delete("parallels");
+    if ((passed.has("inserts") || (insertRows && insertRows.length > 0)) && pending?.inserts === 0) marks.add("inserts");
+    if ((passed.has("parallels") || (parallelRows && parallelRows.length > 0)) && pending?.parallels === 0) marks.add("parallels");
     if (jobs && jobs.length > 0 && jobs.every((job) => job.status === "built" || job.status === "skipped")) marks.add("build");
     return marks;
-  }, [passed, checklist, fetchStatus, facts.baseMapped, insertRows, parallelRows, jobs]);
+  }, [passed, checklist, fetchStatus, facts.baseMapped, insertRows, parallelRows, pending, jobs]);
 
   // NEO-724: Next goes past the steps the rail shows checked, so the hook reads the same marks.
   const { current, index, go, searchFor } = useSetUpSteps({ skipped, done, onNext: markPassed, keep: KEEP });

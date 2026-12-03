@@ -2200,6 +2200,9 @@ function ReconciliationDialog({
    * (or the picks bar's Keep / Clear) is gone, and with `onlyIfDropped` does
    * nothing while the focused element is still there.
    */
+  // NEO-724: with nothing left pending the wizard folds Pending to its header, so a column's search box
+  // is not there to take focus; the header's toggle does.
+  const pendingToggleRef = useRef<HTMLButtonElement | null>(null);
   const refocusColumn = useCallback(
     (source: SourceKey, index: number, onlyIfDropped = false) => {
       requestAnimationFrame(() => {
@@ -2217,7 +2220,7 @@ function ReconciliationDialog({
             ? buttons[Math.min(index, buttons.length - 1)]
             : filterRefs[source].current;
         // preventScroll: the next row sits where the pressed one was, so nothing moves.
-        next?.focus({ preventScroll: true });
+        (next && !next.closest("[hidden]") ? next : pendingToggleRef.current)?.focus({ preventScroll: true });
       });
     },
     [filterRefs],
@@ -2707,6 +2710,10 @@ function ReconciliationDialog({
   const [readyOpen, setReadyOpen] = useState(readyInitiallyOpen);
   const readyBodyId = useId();
   const readyHintId = useId();
+  // NEO-724: inline in the wizard, a Pending with nothing in it folds to its header so Ready takes the
+  // room; the header opens it again (the "already mapped" reveal lives in there). Local state only.
+  const [pendingOpen, setPendingOpen] = useState(false);
+  const pendingBodyId = useId();
   const readyCollapsible = presentation === "embedded";
   const readyCollapsed = readyCollapsible && !readyOpen;
   const readyHeldHint = readyCollapsed && pickedItems.length > 0;
@@ -2744,6 +2751,8 @@ function ReconciliationDialog({
     (n, source) => n + state.pending[source.key].length,
     0,
   );
+  const pendingFoldable = presentation === "embedded" && pendingCount === 0;
+  const pendingFolded = pendingFoldable && !pendingOpen;
 
   const renderPendingColumn = (source: SourceDescriptor) => {
     const key = source.key;
@@ -3448,7 +3457,9 @@ function ReconciliationDialog({
             <div
               className={
                 embedded
-                  ? "lg:flex lg:min-h-0 lg:flex-none lg:flex-col lg:max-h-[50%]"
+                  ? `lg:flex lg:min-h-0 lg:flex-col ${
+                      pendingFolded ? "lg:flex-1" : "lg:flex-none lg:max-h-[50%]"
+                    }`
                   : undefined
               }
             >
@@ -3574,7 +3585,11 @@ function ReconciliationDialog({
                 explainer and live lines stay at the top; each source column below scrolls
                 its own list, so it is neither a region nor a tab stop. */}
             <div
-              className={embedded ? "lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-hidden" : undefined}
+              className={
+                embedded
+                  ? `lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden ${pendingFolded ? "lg:flex-none" : "lg:flex-1"}`
+                  : undefined
+              }
             >
               {/* NEO-716: the heading and its line on the left; on the right the picks
                   bar, in a box that is always there (even empty) so showing it never
@@ -3588,9 +3603,28 @@ function ReconciliationDialog({
                     tabIndex={-1}
                     className="scroll-mt-2 rounded-sm text-sm font-medium text-ink-2 mb-1 focus-outline"
                   >
-                    Pending ({pendingCount})
+                    {pendingFoldable ? (
+                      <button
+                        ref={pendingToggleRef}
+                        type="button"
+                        aria-expanded={pendingOpen}
+                        aria-controls={pendingBodyId}
+                        onClick={() => setPendingOpen((open) => !open)}
+                        className="hit-area-24 inline-flex items-center gap-1 rounded-sm hover:text-ink focus-outline"
+                      >
+                        <ChevronRightIcon
+                          aria-hidden="true"
+                          className={`h-3.5 w-3.5 shrink-0 motion-safe:transition-transform ${
+                            pendingOpen ? "rotate-90" : ""
+                          }`}
+                        />
+                        Pending ({pendingCount})
+                      </button>
+                    ) : (
+                      <>Pending ({pendingCount})</>
+                    )}
                   </h3>
-                  <p className="text-xs text-ink-3 mb-2">
+                  <p hidden={pendingFolded} className="text-xs text-ink-3 mb-2">
                     {embedded
                       ? "Pick one from each column to make a set, or open Ready and drag one onto a set there. Anything left here is not saved."
                       : "Pick one from each column to make a set, or drag one onto a set above to add it there. Anything left here is not saved."}
@@ -3598,7 +3632,7 @@ function ReconciliationDialog({
                   {/* NEO-716 (a11y): what a pick, a clear, a set made or a set added said, once. */}
                   <LiveLine text={spoken} />
                 </div>
-                {!stickyPicksBar && (
+                {!stickyPicksBar && !pendingFolded && (
                   <div className="mb-2 flex min-h-14 min-w-0 flex-[0_1_32rem] items-start justify-end">
                     {picksBar}
                   </div>
@@ -3625,6 +3659,8 @@ function ReconciliationDialog({
                   dialog each column was ~170px, and a row's "Make its own
                   set" button left the item name one letter wide. */}
               <div
+                id={pendingBodyId}
+                hidden={pendingFolded}
                 ref={pendingGridRef}
                 className={`grid ${PENDING_GRID_COLS[shownSources.length] ?? "grid-cols-2"} max-sm:grid-cols-1 gap-4 ${
                   scrollingPanes ? "min-h-0 flex-1" : ""
@@ -3632,7 +3668,7 @@ function ReconciliationDialog({
               >
                 {shownSources.map((source) => renderPendingColumn(source))}
               </div>
-              {stickyPicksBar && picksBar && (
+              {stickyPicksBar && !pendingFolded && picksBar && (
                 <div
                   ref={setPicksBarEl}
                   className="sticky bottom-[var(--wizard-footer-h,4.5rem)] z-[5] mt-2 border-t border-rule-strong bg-raised-deep py-2 md:bottom-0"

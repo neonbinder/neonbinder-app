@@ -996,7 +996,8 @@ export default function VariantForm({
         <EmbeddedReconcileLoading
           groupRef={loadingGroupRef}
           title={variantTypeValue ? `Reconcile ${variantsLabel}` : null}
-          note={`Fetching ${variantsLabel.toLowerCase()} for ${setNameValue || "..."} from all connected platforms...`}
+          // NEO-724: no marketplace claim (a set with no links fetches from none), and no names before they load.
+          note={variantTypeValue ? `Loading ${variantsLabel.toLowerCase()}…` : "Loading…"}
           waitKey={waitKey}
           waiting={loading && !showReconciliation}
         />

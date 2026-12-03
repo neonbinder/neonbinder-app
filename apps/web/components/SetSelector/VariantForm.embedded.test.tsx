@@ -289,7 +289,7 @@ describe("VariantForm embedded: loading and focus", () => {
     // NEO-724: a skeleton in the shape of Reconcile, not the bare "Syncing" card.
     expect(screen.getByRole("heading", { name: "Reconcile Inserts" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: /^Syncing / })).toBeNull();
-    expect(screen.getByText("Fetching inserts for Donruss from all connected platforms...")).toBeTruthy();
+    expect(screen.getByText("Loading inserts…")).toBeTruthy();
 
     await act(async () => {
       finish(fetchResult({ sections: [section("FUTURE STARS")], skippedSides: ["bsc", "sportlots"] }));
@@ -311,7 +311,7 @@ describe("VariantForm embedded: loading and focus", () => {
     const group = await screen.findByRole("group", { name: "Reconcile Inserts" });
     expect(group.textContent).not.toContain("Loading…");
     expect(group.querySelectorAll('[aria-hidden="true"]').length).toBeGreaterThan(0);
-    expect(within(group).getByText(/^Fetching inserts for Donruss/)).toBeTruthy();
+    expect(within(group).getByText(/^Loading inserts/)).toBeTruthy();
     expect(screen.queryByRole("heading", { name: /^Syncing / })).toBeNull();
     // The heading takes the focus the Syncing card dropped.
     expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Reconcile Inserts" }));

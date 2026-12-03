@@ -132,6 +132,53 @@ describe("ReconciliationModal — Ready's initial fold (NEO-724)", () => {
   });
 });
 
+describe("ReconciliationModal — an empty Pending folds to its header (NEO-724)", () => {
+  const SAVED_ROW = {
+    existingId: "row1" as never,
+    value: "Dugout Collection",
+    platformData: { bsc: ["dcap-series-1"], sportlots: [] },
+  };
+
+  function renderPending(unmatchedBsc: PlatformItem[], presentation: "embedded" | "modal" = "embedded") {
+    render(
+      <Theme>
+        <ReconciliationModal
+          isOpen
+          onClose={vi.fn()}
+          onConfirm={vi.fn().mockResolvedValue(undefined)}
+          level="insert"
+          initialData={{ autoMatched: [], unmatchedBsc, unmatchedSl: [], slCandidates: [] }}
+          existingRows={[SAVED_ROW]}
+          presentation={presentation}
+        />
+      </Theme>,
+    );
+  }
+
+  test("nothing pending: the header stays, its columns are folded, and the header opens them", () => {
+    renderPending([BSC_S1]);
+    const toggle = screen.getByRole("button", { name: "Pending (0)" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const body = document.getElementById(toggle.getAttribute("aria-controls") ?? "");
+    expect(body?.hasAttribute("hidden")).toBe(true);
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(body?.hasAttribute("hidden")).toBe(false);
+  });
+
+  test("something pending: Pending is a plain heading, open as before", () => {
+    renderPending([BSC_S1, { value: "Other Insert", platformValue: "other-1" }]);
+    expect(screen.queryByRole("button", { name: /^Pending \(/ })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Pending (1)" })).toBeTruthy();
+  });
+
+  test("the popup keeps its Pending as it was", () => {
+    renderPending([BSC_S1], "modal");
+    expect(screen.queryByRole("button", { name: /^Pending \(/ })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Pending (0)" })).toBeTruthy();
+  });
+});
+
 describe("ReconciliationModal — heading and layout", () => {
   test("embedded: the step's own heading size and inset, with no popup padding or empty footer rule", () => {
     renderEmbedded(hostFooter);
@@ -498,13 +545,13 @@ describe("ReconciliationModal — selecting moves focus only when its element is
     focusSpy.mockRestore();
   });
 
-  test("a column left with no rows hands focus to its search box", async () => {
+  test("the last pending row leaving hands focus to Pending's header (the folded columns' search box is not there)", async () => {
     renderEmbedded(hostFooter);
     const handle = screen.getByText(BSC_S1.value).closest(".cursor-grab") as HTMLElement;
     handle.focus();
     promotePair();
     await flushFrame();
-    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Filter BSC items" }));
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Pending (0)" }));
   });
 });
 
@@ -862,8 +909,8 @@ describe("ReconciliationModal — a drop holds focus's place only when the drag 
       await keyboardDrag(handle, Array(16).fill("ArrowRight"));
       await flushFrame();
       expect(screen.getByRole("heading", { name: /^Ready \(1\)/ })).toBeTruthy();
-      // BSC has no rows left: its search box takes the place.
-      expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Filter BSC items" }));
+      // Nothing is left pending, so Pending is folded to its header and the header takes the place.
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Pending (0)" }));
     } finally {
       restore();
     }

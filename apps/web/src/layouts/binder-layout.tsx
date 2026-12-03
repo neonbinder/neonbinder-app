@@ -84,8 +84,10 @@ export default function BinderLayout({
             <Outlet />
           </div>
           {/* Scroll headroom — read the SCROLL HEADROOM note on this component
-              before changing or deleting this. */}
-          <div aria-hidden="true" className="h-[208px]" />
+              before changing or deleting this. Not on the Set Up wizard (NEO-724): its card fills
+              the screen and its footer sticks to the bottom, so the spacer only made a page that
+              scrolled with nothing to scroll to. */}
+          {!isSetUpPage(pathname) && <div aria-hidden="true" className="h-[208px]" />}
         </main>
         <BinderTabs items={navItems} />
         {mobileMenuOpen && <MobileNav items={navItems} onClose={closeMobileMenu} />}

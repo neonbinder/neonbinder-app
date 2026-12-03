@@ -55,4 +55,18 @@ describe("useFillViewport", () => {
     unmount();
     expect(card.style.minHeight).toBe("");
   });
+
+  it("takes off what sits below the card (the page's bottom padding, a spacer), read with the card a screen tall", () => {
+    // The document is 1,400px tall with the card a screen tall and ends 24px below the card's bottom edge.
+    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+      () => ({ top: 120, bottom: 1376 }) as DOMRect,
+    );
+    vi.spyOn(document.documentElement, "scrollHeight", "get").mockReturnValue(1400);
+    vi.stubGlobal("ResizeObserver", class {
+      observe() {}
+      disconnect() {}
+    });
+    render(<Card />);
+    expect(screen.getByRole("region", { name: "Card" }).style.minHeight).toBe("calc(100dvh - 120px - 24px)");
+  });
 });

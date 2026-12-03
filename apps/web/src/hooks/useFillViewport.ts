@@ -11,19 +11,26 @@ import { useLayoutEffect } from "react";
  * window or the page's height changes (anything above the card growing or shrinking moves the page's
  * height). The unit is `dvh`, so a phone's collapsing address bar is the browser's to follow.
  *
+ * What sits below the card (the page's bottom padding, a spacer, a footer) is measured too and taken
+ * off, so a card whose content fits makes a page that fits: the document is exactly one screen tall
+ * and does not scroll. It is read with the card a full screen tall, which makes the document taller
+ * than the screen, so a short page's own height never hides how much room is below the card.
+ *
  * Written straight to the element's style, not through state: the value follows layout and nothing
  * else on screen depends on it.
  */
 export function useFillViewport(el: HTMLElement | null) {
   useLayoutEffect(() => {
     if (!el) return;
-    let last = "";
     const measure = () => {
       const top = Math.max(0, Math.floor(el.getBoundingClientRect().top + window.scrollY));
-      const next = `calc(100dvh - ${top}px)`;
-      if (next === last) return;
-      last = next;
-      el.style.minHeight = next;
+      // The probe: a full-screen card, so the document is taller than the screen and its height less
+      // the card's bottom edge is what sits after the card, whatever the content's own height.
+      el.style.minHeight = "100dvh";
+      const bottom = el.getBoundingClientRect().bottom + window.scrollY;
+      const after = Math.ceil(document.documentElement.scrollHeight - bottom);
+      const below = Number.isFinite(after) ? Math.max(0, after) : 0;
+      el.style.minHeight = `calc(100dvh - ${top}px${below > 0 ? ` - ${below}px` : ""})`;
     };
     measure();
     const resized = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(measure);
