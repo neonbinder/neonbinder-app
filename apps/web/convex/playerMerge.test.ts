@@ -625,10 +625,19 @@ describe("mergeStep: finish", () => {
       const w = await world(t);
       await patchPlayer(t, w.keep, { externalIds: keepIds });
       await patchPlayer(t, w.away, { externalIds: awayIds });
+      const cardId = await addCard(t, w, { number: "1", players: [{ id: w.away, name: "E. Bradfield" }] });
       const p = (await preview(t, w))!;
       expect(p.refusal).toMatch(text);
+      if ("mlbamId" in keepIds) expect(JSON.stringify(p)).not.toMatch(/70000[12]/);
       for (const phase of ["cards", "finish"] as const) {
-        await expect(step(t, w, p.fingerprint, phase)).rejects.toThrow(text);
+        const err = await step(t, w, p.fingerprint, phase).then(
+          () => null,
+          (e: unknown) => e as Error,
+        );
+        expect(err?.message).toMatch(text);
+        if ("mlbamId" in keepIds) expect(err!.message).not.toMatch(/70000[12]/);
+        // No card link moved: the card still names the merged-away player.
+        expect((await get(t, cardId))!.playerIds).toEqual([w.away]);
       }
       expect(await player(t, w.away)).not.toBeNull();
       expect((await player(t, w.keep))!.externalIds).toEqual(keepIds);
