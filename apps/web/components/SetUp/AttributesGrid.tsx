@@ -447,11 +447,13 @@ function RoleStripe({ role, className }: { role: VariantRole | null; className: 
 /**
  * A view-only fold of a row's parallels (Base, or an insert with parallels). It holds nothing but
  * its own open state, in the grid: no mutation, no URL, no storage. The visible words are the
- * chevron and the count; the name says what it does and to which row.
+ * chevron and the count; the name says what it does and to which row. In `all` mode (the Whole
+ * set row's) the words are "all" and it folds every row's parallels at once.
  */
 function ParallelsToggle({
   name,
   count,
+  all,
   collapsed,
   controls,
   roomy,
@@ -459,25 +461,28 @@ function ParallelsToggle({
 }: {
   name: string;
   count: number;
+  /** Folds every row's parallels, not one row's: the visible text is "all" in place of the count. */
+  all?: boolean;
   collapsed: boolean;
-  /** The element the parallel rows sit in, where they share one (the table). */
+  /** The element(s) the parallel rows sit in, where they share one (the table); ids, space separated. */
   controls?: string;
   /** A finger-sized target (the phone's cards). */
   roomy?: boolean;
   onToggle: () => void;
 }) {
   const Chevron = collapsed ? ChevronRightIcon : ChevronDownIcon;
+  const verb = collapsed ? "Show" : "Hide";
   return (
     <button
       type="button"
       aria-expanded={!collapsed}
       aria-controls={controls}
-      aria-label={`${collapsed ? "Show" : "Hide"} ${plural(count, "parallel")} of ${name}`}
+      aria-label={all ? `${verb} all parallels` : `${verb} ${plural(count, "parallel")} of ${name}`}
       onClick={onToggle}
       className={`inline-flex shrink-0 items-center gap-0.5 rounded border border-rule px-1 py-0.5 text-xs text-ink-2 hover:bg-hover-raised focus-outline ${roomy ? "min-h-11 min-w-11 justify-center" : "min-h-6 min-w-6 justify-center"}`}
     >
       <Chevron aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-      <span className="tabular-nums">{count.toLocaleString("en-US")}</span>
+      <span className="tabular-nums">{all ? "all" : count.toLocaleString("en-US")}</span>
     </button>
   );
 }
@@ -528,8 +533,9 @@ export default function AttributesGrid({
   const setParallelTitles = useMutation(api.selectorOptions.setSelectorOptionParallelsNameThemselves);
   const setFormat = useMutation(api.autographFormat.setAutographFormat);
   const [editing, setEditing] = useState<Id<"selectorOptions"> | null>(null);
-  // The rows whose parallels are folded away. A view only: never saved, never in the URL.
-  const [folded, setFolded] = useState<ReadonlySet<Id<"selectorOptions">>>(() => new Set());
+  // The rows whose parallels are open: every row starts collapsed, rows that load later included.
+  // A view only: never saved, never in the URL.
+  const [expanded, setExpanded] = useState<ReadonlySet<Id<"selectorOptions">>>(() => new Set());
   const foldId = useId();
   const openerRef = useRef<HTMLElement | null>(null);
 
@@ -672,15 +678,30 @@ export default function AttributesGrid({
   const editingName = editingRow ? (editingRow.isSet ? "the whole set" : editingRow.option.value) : "this row";
 
   const toggleFold = (id: Id<"selectorOptions">) =>
-    setFolded((prev) => {
+    setExpanded((prev) => {
       const next = new Set(prev);
       if (!next.delete(id)) next.add(id);
       return next;
     });
-  const isFolded = (row: GridRow) => folded.has(row.option._id);
+  const isFolded = (row: GridRow) => !expanded.has(row.option._id);
   const runId = (parentId: Id<"selectorOptions">) => `${foldId}-parallels-${parentId}`;
+  // Every row with parallels beneath it: what the Whole set row's "all" toggle opens and closes.
+  const foldableIds = rows.filter((row) => row.parallelCount > 0).map((row) => row.option._id);
+  const allOpen = foldableIds.length > 0 && foldableIds.every((id) => expanded.has(id));
+  // Open all, unless all are already open; then close all.
+  const toggleAll = () => setExpanded(allOpen ? new Set() : new Set(foldableIds));
   const toggleOf = (row: GridRow, controls?: string, roomy?: boolean) =>
-    row.parallelCount > 0 ? (
+    row.isSet && foldableIds.length > 0 ? (
+      <ParallelsToggle
+        name="the whole set"
+        count={foldableIds.length}
+        all
+        collapsed={!allOpen}
+        controls={controls === undefined ? undefined : foldableIds.map(runId).join(" ")}
+        roomy={roomy}
+        onToggle={toggleAll}
+      />
+    ) : row.parallelCount > 0 ? (
       <ParallelsToggle
         name={row.option.value}
         count={row.parallelCount}
@@ -705,7 +726,7 @@ export default function AttributesGrid({
             return (
               <li
                 key={row.option._id}
-                hidden={!!row.parentId && folded.has(row.parentId)}
+                hidden={!!row.parentId && !expanded.has(row.parentId)}
                 className={`relative rounded-md border border-rule p-3 ${row.isSet ? "bg-chip" : ""} ${row.depth === 1 ? "ml-3" : ""}`}
               >
                 <RoleStripe role={row.role} className="inset-y-2 left-0 w-1.5" />
@@ -765,7 +786,7 @@ export default function AttributesGrid({
                 <tbody
                   key={run.rows[0].option._id}
                   id={run.parentId ? runId(run.parentId) : undefined}
-                  hidden={!!run.parentId && folded.has(run.parentId)}
+                  hidden={!!run.parentId && !expanded.has(run.parentId)}
                 >
                   {run.rows.map((row) => (
                     <tr key={row.option._id} className={row.isSet ? "bg-chip" : "hover:bg-row-hover"}>

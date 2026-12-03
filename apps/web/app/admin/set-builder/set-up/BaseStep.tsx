@@ -14,8 +14,9 @@ import type { SetUpStepProps } from "./step-types";
  * on. A Base that is already mapped opens the same form in re-map mode (the
  * "Currently mapped" notice, the Base's linked checklist sections ticked), so the
  * admin sees what is mapped instead of a bare summary. The footer reads "Next"
- * while the picks match the current mapping (nothing is written) and "Re-map
- * Base Set" once a pick differs.
+ * for a first map and a re-map alike (NEO-724, consistency with the rest of the
+ * flow); nothing is written while the picks match the current mapping, and a
+ * visually hidden status says whether Next keeps the mapping or links the picks.
  */
 export default function BaseStep(props: SetUpStepProps & { driver: SetUpFetchDriver }) {
   const { facts, go } = props;

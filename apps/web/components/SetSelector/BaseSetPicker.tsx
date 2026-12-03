@@ -162,7 +162,8 @@ type BaseSetPickerProps = {
   remapNotice?: BaseRemapNotice;
   /**
    * NEO-708 — the marketplace ids the Base holds now, so the picker can tell
-   * a confirm that changes nothing (its embedded footer then reads "Next").
+   * a confirm that changes nothing (no write; it closes mapped) and to word
+   * the wizard's screen-reader status.
    */
   currentLinks?: BaseCurrentLinks;
   /**
@@ -837,13 +838,14 @@ export default function BaseSetPicker({
         // finished, and `base-mapping-cancel-recovers.yaml` uses it as the
         // picker's loaded signal.
         "Loading…"
-      : isRemap
-        ? // NEO-708 — in the wizard, a re-map whose picks are what the Base
-          // holds now just moves on: "Next" until a pick changes.
-          embedded && picksAreCurrent
-          ? "Next"
-          : "Re-map Base Set"
-        : "Confirm Base Set";
+      : embedded
+        ? // NEO-724 — in the wizard the footer reads "Next" for the first map
+          // and for a re-map alike, for consistency with the rest of the flow.
+          // The popup keeps "Re-map Base Set" / "Confirm Base Set".
+          "Next"
+        : isRemap
+          ? "Re-map Base Set"
+          : "Confirm Base Set";
 
   return (
     <DialogFrame
@@ -1278,13 +1280,14 @@ export default function BaseSetPicker({
                   ? "Loading marketplace options…"
                   : hasPick
                     ? embedded && isRemap
-                      ? // NEO-708 — the footer's Next / Re-map Base Set flip is
-                        // a label change a screen reader would not hear.
+                      ? // NEO-708 — whether Next keeps the mapping or re-links
+                        // it is not visible on the button (NEO-724: the label
+                        // is always "Next" here), so a screen reader is told.
                         // Visually hidden: no always-on helper text.
                         <span className="sr-only">
                           {picksAreCurrent
                             ? "Next will keep the current mapping."
-                            : "Re-map Base Set will link these picks."}
+                            : "Next will link these picks."}
                         </span>
                       : ""
                     : checklist

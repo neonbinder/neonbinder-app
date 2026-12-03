@@ -642,8 +642,10 @@ describe("BaseMappingForm — cancel-recovery fix (NEO-71-74)", () => {
       ),
     });
 
+    // NEO-724: the footer reads "Next" from the first paint, so the form being ready (the pick made,
+    // the Base's current mapping read) is the status's word that Next keeps the mapping.
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Wizard next: Next" })).toBeTruthy();
+      expect(screen.getByText("Next will keep the current mapping.")).toBeTruthy();
     });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Wizard next: Next" }));
