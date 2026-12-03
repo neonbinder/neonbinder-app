@@ -551,6 +551,12 @@
   .tab-hue-purple { --tab-hue: var(--neon-purple); --tab-ink: var(--neon-purple-text); --tab-glow: 0 0 12px 2px rgba(164, 74, 255, 0.4), inset 0 0 8px rgba(164, 74, 255, 0.1); }
   .tab-hue-orange { --tab-hue: var(--neon-orange); --tab-ink: var(--neon-orange-text); --tab-glow: 0 0 12px 2px rgba(255, 158, 0, 0.4), inset 0 0 8px rgba(255, 158, 0, 0.1); }
   .tab-hue-teal { --tab-hue: var(--neon-teal); --tab-ink: var(--neon-teal-text); --tab-glow: 0 0 12px 2px rgba(0, 229, 192, 0.4), inset 0 0 8px rgba(0, 229, 192, 0.1); }
+  /* Requests: built from the amber pick roles, no neon of its own. The edge
+   * (light) and the glow (dark) are the rule hue; the lit ink is the pick's own
+   * ink, pale amber in dark and deep amber in light, so it reads in both modes.
+   * The count's fill is that ink too (the rule hue is too dark for black text),
+   * with the page ground as its text: 4.5:1 or better in both modes. */
+  .tab-hue-amber { --tab-hue: var(--pick-amber-rule); --tab-ink: var(--pick-amber-ink); --tab-badge: var(--pick-amber-ink); --tab-badge-ink: var(--surface); --tab-glow: 0 0 12px 2px color-mix(in oklab, var(--pick-amber-rule) 40%, transparent), inset 0 0 8px color-mix(in oklab, var(--pick-amber-rule) 10%, transparent); }
 
   /* The right-edge tab. The lit tab is the one NavLink marks aria-current.
    * Dark: the lit tab glows in its hue. Light: every tab wears a 4px edge in
@@ -590,6 +596,28 @@
   }
   [data-theme="light"] .binder-row[aria-current="page"] {
     box-shadow: inset 4px 0 0 var(--tab-hue);
+  }
+
+  /* The unread count beside a tab's label (and a menu row's): the tab's hue as
+   * the fill with the black ink every neon fill carries, so it reads on a
+   * resting tab, a lit one and a menu row alike. */
+  .tab-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    /* Pulls in from the row's 12px gap to 8px: on a 170px tab "Requests" and
+     * "99+" otherwise run into the right padding. */
+    margin-left: -0.25rem;
+    min-width: 1.25rem;
+    height: 1.25rem;
+    padding: 0 0.3125rem;
+    border-radius: 9999px;
+    background-color: var(--tab-badge, var(--tab-hue));
+    color: var(--tab-badge-ink, var(--on-neon-green));
+    font-size: 0.75rem;
+    font-weight: 600;
+    line-height: 1;
   }
 }
 

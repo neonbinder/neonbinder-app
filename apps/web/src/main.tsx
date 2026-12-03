@@ -104,6 +104,8 @@ const PrintShipping = lazy(() => import("@/app/print/shipping/page"));
 const PrintBlackoutLabel = lazy(() => import("@/app/print/shipping/blackout/page"));
 const PrintSpineLabel = lazy(() => import("@/app/print/spine-label/page"));
 const Inventory = lazy(loadInventory);
+// NEO-720 — the collector's requests to the crew and the crew's replies.
+const Requests = lazy(() => import("@/app/requests/page"));
 
 // NEO-350 — the collection demo and its five reference prototypes are
 // lazy-loaded: ~300 fake cards, their art and their CSS stay out of the main
@@ -279,6 +281,8 @@ const SentryErrorBoundary = Sentry.withErrorBoundary(
               <Route path="/collection/4" element={<Deferred><CollectionPrototype4 /></Deferred>} />
               <Route path="/collection/5" element={<Deferred><CollectionPrototype5 /></Deferred>} />
               <Route path="/inventory" element={<Deferred><Inventory /></Deferred>} />
+              {/* NEO-720 — its own binder tab; ?request=<id> opens one thread. */}
+              <Route path="/requests" element={<Deferred><Requests /></Deferred>} />
               {/* /placeholders was the NEO-170 stopgap intake. NEO-152 replaced
                   it with the real thing at /print/placeholders, so the old path
                   redirects rather than 404s: it was never in the nav, but it is

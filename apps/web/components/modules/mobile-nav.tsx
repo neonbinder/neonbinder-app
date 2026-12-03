@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { NavLink, useLocation } from "react-router";
 import { XMarkIcon } from "@heroicons/react/24/outline";
 import { inertBackground } from "@/lib/dom/inert-background";
-import { useVisibleNavItems, type NavItem } from "./binder-tabs";
+import { NavCountBadge, useNavBadge, useVisibleNavItems, type NavCounts, type NavItem } from "./binder-tabs";
 
 /** Shared with the header toggle's `aria-controls`. */
 export const MOBILE_NAV_ID = "mobile-nav";
@@ -12,6 +12,8 @@ interface MobileNavProps {
   onClose: () => void;
   /** The tabs to list; left out, the signed-in shell's (see `BinderTabs`). */
   items?: NavItem[];
+  /** The unread counts the shell subscribed to (NEO-720); the demo passes none. */
+  counts?: NavCounts;
 }
 
 /**
@@ -35,7 +37,7 @@ interface MobileNavProps {
  * Portalled to `<body>` so `inertBackground` can make the app root inert
  * without taking the dialog with it.
  */
-export default function MobileNav({ onClose, items: given }: MobileNavProps) {
+export default function MobileNav({ onClose, items: given, counts }: MobileNavProps) {
   const location = useLocation();
   const initialPathname = useRef(location.pathname);
   const visible = useVisibleNavItems();
@@ -124,21 +126,29 @@ export default function MobileNav({ onClose, items: given }: MobileNavProps) {
         </div>
         <nav aria-label="Main" className="flex-1 overflow-y-auto p-4 flex flex-col gap-2">
           {items.map((item) => (
-            <NavLink
-              key={item.path}
-              to={item.path}
-              end={item.end}
-              // `binder-row` (app/theme.css) colours the row and lights the
-              // current one (aria-current) in its tab's hue.
-              className={`binder-row ${item.hueClass} flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-200 focus-outline`}
-            >
-              <item.icon className="w-5 h-5 shrink-0" aria-hidden="true" />
-              <span className="text-sm font-medium">{item.label}</span>
-            </NavLink>
+            <MenuRow key={item.path} item={item} counts={counts} />
           ))}
         </nav>
       </div>
     </div>,
     document.body,
+  );
+}
+
+function MenuRow({ item, counts }: { item: NavItem; counts: NavCounts | undefined }) {
+  const badge = useNavBadge(item, counts);
+  return (
+    <NavLink
+      to={item.path}
+      end={item.end}
+      aria-describedby={badge.text ? badge.id : undefined}
+      // `binder-row` (app/theme.css) colours the row and lights the
+      // current one (aria-current) in its tab's hue.
+      className={`binder-row ${item.hueClass} flex items-center gap-3 px-4 py-3 rounded-lg transition-all duration-200 focus-outline`}
+    >
+      <item.icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+      <span className="text-sm font-medium">{item.label}</span>
+      {badge.text && <NavCountBadge id={badge.id} text={badge.text} />}
+    </NavLink>
   );
 }

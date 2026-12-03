@@ -1,12 +1,13 @@
 import { SignedIn, SignedOut, SignInButton, UserButton } from "@clerk/clerk-react";
 import { useAuth } from "@clerk/clerk-react";
-import { useRef, type ReactNode } from "react";
+import { useId, useRef, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import { Bars3Icon, KeyIcon, XMarkIcon } from "@heroicons/react/24/outline";
 import { BrandMark } from "@/components/primitives/BrandMark";
 import { useStickyHeaderHeight } from "@/src/hooks/useStickyHeaderHeight";
 import NeonButton from "./NeonButton";
 import { MOBILE_NAV_ID } from "./mobile-nav";
+import { hasUnread, type NavCounts } from "./binder-tabs";
 
 interface BinderHeaderProps {
   isMobileMenuOpen: boolean;
@@ -17,15 +18,24 @@ interface BinderHeaderProps {
    * own Sign up button (NEO-464).
    */
   actions?: ReactNode;
+  /**
+   * The unread counts the shell subscribed to (NEO-720). Either above zero
+   * puts a dot on the menu toggle, so a phone sees there is news without
+   * opening the menu. The demo passes none.
+   */
+  counts?: NavCounts;
 }
 
 export default function BinderHeader({
   isMobileMenuOpen,
   onMobileMenuToggle,
   actions,
+  counts,
 }: BinderHeaderProps) {
   const { isSignedIn, signOut } = useAuth();
   const navigate = useNavigate();
+  const unread = hasUnread(counts);
+  const dotId = useId();
   // Bars that stick under this one read its height from `--nb-header-h`.
   const headerRef = useRef<HTMLElement>(null);
   useStickyHeaderHeight(headerRef);
@@ -106,16 +116,29 @@ export default function BinderHeader({
         <button
           type="button"
           onClick={onMobileMenuToggle}
-          className="lg:hidden min-h-11 min-w-11 inline-flex items-center justify-center rounded-md text-ink-3 hover:text-ink hover:bg-hover focus-outline transition-colors"
+          className="relative lg:hidden min-h-11 min-w-11 inline-flex items-center justify-center rounded-md text-ink-3 hover:text-ink hover:bg-hover focus-outline transition-colors"
           aria-label="Open menu"
           aria-expanded={isMobileMenuOpen}
           aria-controls={isMobileMenuOpen ? MOBILE_NAV_ID : undefined}
           aria-haspopup="dialog"
+          aria-describedby={unread && !isMobileMenuOpen ? dotId : undefined}
         >
           {isMobileMenuOpen ? (
             <XMarkIcon className="w-6 h-6" aria-hidden="true" />
           ) : (
             <Bars3Icon className="w-6 h-6" aria-hidden="true" />
+          )}
+          {/* A dot, not a number: the menu rows say how many. Hidden from the
+              name ("Open menu" is what specs and screen readers find); the
+              toggle describes itself by it instead. Gone while the menu is open. */}
+          {unread && !isMobileMenuOpen && (
+            <span
+              id={dotId}
+              aria-hidden="true"
+              className="absolute right-1.5 top-1.5 size-2.5 rounded-full bg-pick-amber-rule ring-2 ring-surface"
+            >
+              <span className="sr-only">Unread messages</span>
+            </span>
           )}
         </button>
       </div>

@@ -164,11 +164,12 @@ The ESLint rule `theme/no-raw-palette` bans, in `app/`, `components/`, `src/` an
 - **Show-Sign Pink** (`neon-pink`): negative. Backing out (Cancel, Close, Stop, Sign out), taking something away (Delete, Remove, Discard, Abort, Clear, an irreversible confirm, a destructive menu item or × on a chip), and an error (an invalid field's note, counter and box: see Components, Error; every inline error message and error banner is the pink `notice-danger-*` family, see Notices). Never a decorative accent. (A Tilt Red for destructive was tried in NEO-356 and dropped: Jason, 2026-10-23, "the red has really lost the Neon vibe".)
 - **Marquee Cyan** (`neon-blue`): secondary buttons, the Collection tab, the light mode's offset shadow.
 - **Hazard Yellow** (`neon-yellow`): Inventory; also warnings.
-- **Admin Amber** (`neon-orange`): Admin and other gated features.
+- **Admin Orange** (`neon-orange`): Admin and other gated features.
+- **Requests Amber** (`pick-amber`, no neon fill of its own): the Requests tab, `tab-hue-amber`, built from the amber pick roles (`pick-amber-rule` for the edge and glow, `pick-amber-ink` for the lit ink), so it reads in both modes without a new palette entry. Only the Requests tab and its mobile row wear it.
 - **Label Teal** (`neon-teal`): Print Shop, shipping and labels.
 - **Profile Violet** (`neon-purple`): Profile, and the tertiary button.
 
-Each hue plays three roles: the fill (`bg-neon-X`, borders, rings), the hue as text on the page (`text-neon-X-text`), and the ink on the fill (`text-on-neon-X`, black in both modes). In dark the text is the fill itself, except two hues lifted a touch so they reach 4.5:1 on a graphite card: violet #B56BFF (the fill is under 4.5:1) and pink #FF40A3 (the fill is 4.27:1). In light every hue is deepened to 4.5:1 on white (green #007A3B, pink #C40068, cyan #006DA6, yellow #7A6400, amber #9A4D00, teal #007060, violet #7A2BD9). A neon fill under the pointer is `bg-neon-X-hover`.
+Each hue plays three roles: the fill (`bg-neon-X`, borders, rings), the hue as text on the page (`text-neon-X-text`), and the ink on the fill (`text-on-neon-X`, black in both modes). In dark the text is the fill itself, except two hues lifted a touch so they reach 4.5:1 on a graphite card: violet #B56BFF (the fill is under 4.5:1) and pink #FF40A3 (the fill is 4.27:1). In light every hue is deepened to 4.5:1 on white (green #007A3B, pink #C40068, cyan #006DA6, yellow #7A6400, orange #9A4D00, teal #007060, violet #7A2BD9). A neon fill under the pointer is `bg-neon-X-hover`.
 
 ### Surfaces, lines and ink
 
@@ -248,7 +249,7 @@ A notice ink also stands alone as text on a dialog's `raised-deep` ground, with 
 
 **The Text Is Not The Fill Rule.** Neon used as text is `text-neon-X-text`, never `text-neon-X`. In dark they match (violet aside); in light the fill is under 2:1 on white.
 
-**The One Hue Per Section Rule.** A section's colour is fixed by its tab (Dashboard green, Collection cyan, Inventory yellow, Admin amber, Print Shop teal, Profile violet). It governs the section's identity: its tab, its headings, its emphasis. Don't borrow another section's hue for that.
+**The One Hue Per Section Rule.** A section's colour is fixed by its tab (Dashboard green, Collection cyan, Inventory yellow, Requests amber, Admin orange, Print Shop teal, Profile violet). It governs the section's identity: its tab, its headings, its emphasis. Don't borrow another section's hue for that.
 
 **The Own Hue Per Tool Rule.** Inside a section, a set of sibling tools shown side by side (the Print Shop index, the landing page's feature cards) gives each tool's icon, and its hover edge, its own neon hue, no two alike where the set allows. That is the one place a section shows hues other than its own, because there the colour tells the tools apart rather than saying where you are. Pink (negative: cancel and destructive) is never an icon hue. Where a tool appears in two such sets it takes the same hue in both where it can: Spine Labels are orange on the Print Shop index and on the landing page.
 
@@ -360,7 +361,7 @@ Crisp, solid and few. One neon fill per decision. Every action button is `NeonBu
 - **Internal Padding:** 16px; 32px on marketing panels.
 
 ### Navigation: Binder Index Tabs (signature)
-The right-edge vertical tab stack is the binder metaphor made literal. Each tab is an icon plus a `text-base` label in `ink-3` at rest. Every tab is 170px wide; a resting tab sits 10px past the right edge and the active one slides fully out (hover pulls a resting tab out 6px), so the movement is a transform, never a width change. The active tab takes its section hue for text; in dark it sits on `raised-deep` and glows, in light every tab carries a 4px edge in its hue and the lit one 6px with a soft drop. Below 1024px the same destinations live in a slide-in panel from the right (0.24s, expo ease-out; a 0.15s fade under reduced motion).
+The right-edge vertical tab stack is the binder metaphor made literal. Each tab is an icon plus a `text-base` label in `ink-3` at rest. Every tab is 170px wide; a resting tab sits 10px past the right edge and the active one slides fully out (hover pulls a resting tab out 6px), so the movement is a transform, never a width change. The active tab takes its section hue for text; in dark it sits on `raised-deep` and glows, in light every tab carries a 4px edge in its hue and the lit one 6px with a soft drop. A tab can carry an unread count (`tab-count`, NEO-720): text beside the label in a small pill, the tab's hue as the fill with black ink (Requests' amber is too dark for black, so its pill is the lit-ink amber with the page ground as text). The link's name stays its label, and the count is its `aria-describedby` ("3 unread", "99+ unread"); only Requests (the collector's count) and Admin (the crew's, admins only) carry one. On a phone the same count sits on the menu row, and the menu toggle gets a dot while either count is above zero. Below 1024px the same destinations live in a slide-in panel from the right (0.24s, expo ease-out; a 0.15s fade under reduced motion).
 
 ### Header and Wordmark
 The sticky header carries the brand mark and Neon wordmark at left and account actions at right, with sign-out as a Show-Sign Pink button (leaving, not destroying). The pulling logo appears on the public hero only, where it switches on once like a neon sign (dark, two flickers, lit, then it holds). It never loops, and under reduced motion it is simply lit.

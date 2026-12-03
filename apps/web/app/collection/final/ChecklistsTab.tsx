@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
 import { MagnifyingGlassIcon } from "@heroicons/react/20/solid";
-import { useSearchParams } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { Input } from "@/components/primitives/Input";
 import { DRILL_ROW_ATTR } from "../prototypes/p1/StaticColumn";
 import { FOCUS } from "../prototypes/p1/ui";
@@ -30,7 +30,7 @@ import {
 import type { Card, CardId, Suggestion } from "./data/types";
 import { QuickEntryProvider } from "./inventory/QuickEntry";
 import TargetBoxPicker from "./inventory/TargetBoxPicker";
-import { useReplaceParams, useSetScope } from "./mode";
+import { useSetScope } from "./mode";
 import RequestCardDialog from "./RequestCardDialog";
 import RequestsDialog, { type RequestsTab } from "./requests/RequestsDialog";
 
@@ -124,31 +124,21 @@ function ChecklistsView({
   // Requests are a collection-side thing: "I have it" files the card in a binder.
   const canRequest = capabilities.cardRequests && (real ? !inventory : !!demo);
 
-  // NEO-536 — `?ask=mine` (the dashboard's link) opens My requests; closing
-  // the dialog takes the param off with a replace, so Back never reopens it.
-  // Opened by the link, nothing on the page opened it, so the dialog has
-  // nowhere to hand the keyboard back to: the checklist's heading takes it
-  // (the search box when no checklist is open), never the page's top.
+  // NEO-536 / NEO-720 — `?ask=mine` was the old link to the collector's
+  // requests; they live on /requests now, so an old link or bookmark lands
+  // there. A replace, so Back never bounces off this page.
   const [params] = useSearchParams();
-  const replaceParams = useReplaceParams();
-  const askedMine = params.get(ASK_PARAM) === ASK_MINE && real && canRequest;
-  // What's open: the collector's own pick, else the link's ask.
-  const asking: RequestsTab | null = requesting ?? (askedMine ? "mine" : null);
-  const landAfterLink = useRef(false);
-  const closeRequests = useCallback(() => {
-    if (requesting === null) landAfterLink.current = true;
-    setRequesting(null);
-    replaceParams((p) => p.delete(ASK_PARAM));
-  }, [replaceParams, requesting]);
+  const navigate = useNavigate();
+  const askedMine = params.get(ASK_PARAM) === ASK_MINE && real;
+  useEffect(() => {
+    if (askedMine) void navigate("/requests", { replace: true });
+  }, [askedMine, navigate]);
+  const asking: RequestsTab | null = requesting;
+  const closeRequests = useCallback(() => setRequesting(null), []);
 
   const checklistHeading = useRef<HTMLHeadingElement>(null);
   const entityHeading = useRef<HTMLHeadingElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    if (asking || !landAfterLink.current) return;
-    landAfterLink.current = false;
-    (checklistHeading.current ?? searchInput.current)?.focus();
-  }, [asking]);
   const entityKey = entity ? `${entity.kind}:${entity.id}` : "";
   useEffect(() => {
     const want = arrivalRef.current;
@@ -277,7 +267,12 @@ function ChecklistsView({
           (real ? (
             <p className="text-xs text-ink-3">
               Can&apos;t find it? {askLink("Request a card")} · {askLink("Request a set", "set")} ·{" "}
-              {askLink("My requests", "mine")}
+              <Link
+                to="/requests"
+                className={`rounded-sm text-neon-blue-text underline underline-offset-2 hover:text-ink ${FOCUS}`}
+              >
+                My requests
+              </Link>
             </p>
           ) : (
             <p className="text-xs text-ink-3">{askLink("Can't find it? Ask us to add it")}</p>

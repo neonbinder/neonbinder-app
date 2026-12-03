@@ -15,6 +15,7 @@ vi.mock("@clerk/clerk-react", () => ({
 }));
 
 import MobileNav from "./mobile-nav";
+import type { NavCounts } from "./binder-tabs";
 
 function Harness() {
   const [open, setOpen] = useState(false);
@@ -26,6 +27,12 @@ function Harness() {
       {open && <MobileNav onClose={() => setOpen(false)} />}
     </MemoryRouter>
   );
+}
+
+/** What a control's aria-describedby points at, as text. */
+function described(el: HTMLElement): string | undefined {
+  const id = el.getAttribute("aria-describedby");
+  return id ? document.getElementById(id)?.textContent ?? undefined : undefined;
 }
 
 function openMenu() {
@@ -73,5 +80,28 @@ describe("MobileNav", () => {
 
     fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
     expect(document.activeElement).toBe(last);
+  });
+});
+
+describe("MobileNav count badges (NEO-720)", () => {
+  function openWith(counts: NavCounts) {
+    render(
+      <MemoryRouter initialEntries={["/collection"]}>
+        <MobileNav onClose={() => {}} counts={counts} />
+      </MemoryRouter>,
+    );
+  }
+
+  it("shows the unread count on the Requests row without changing its name", () => {
+    openWith({ requests: { unread: 5, more: false } });
+    const row = screen.getByRole("link", { name: "Requests" });
+    expect(row.textContent).toContain("5");
+    expect(described(row)).toBe("5 unread");
+    expect(screen.getByRole("link", { name: "Collection" }).getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("reads 99+ past the cap, and nothing at zero", () => {
+    openWith({ requests: { unread: 99, more: true } });
+    expect(described(screen.getByRole("link", { name: "Requests" }))).toBe("99+ unread");
   });
 });

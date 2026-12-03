@@ -370,6 +370,7 @@ function renderAt(start: string, store = makeStore()) {
                 </>
               }
             />
+            <Route path="/requests" element={<LocationProbe />} />
           </Routes>
         </CollectionStoreContext.Provider>
       </MemoryRouter>
@@ -1616,34 +1617,15 @@ describe("the Sales tab (NEO-370)", () => {
   });
 });
 
-describe("?ask=mine (NEO-536)", () => {
-  it("opens My requests on arrival, and closing takes the param off without a Back step", () => {
+describe("?ask=mine (NEO-536, NEO-720)", () => {
+  it("forwards to /requests, replacing the entry, and opens no dialog", () => {
     renderAt("/collection?tab=checklists&ask=mine");
-    const dialog = screen.getByRole("dialog", { name: "Can't find it?" });
-    within(dialog).getByText("Opened on mine");
-    fireEvent.click(within(dialog).getByRole("button", { name: "Close requests" }));
     expect(screen.queryByRole("dialog", { name: "Can't find it?" })).toBeNull();
-    expect(pageUrl()).toBe("/collection?tab=checklists");
+    expect(pageUrl()).toBe("/requests");
   });
 
-  it("closing a link-opened My requests hands the keyboard to the search box when no checklist is open", async () => {
-    renderAt("/collection?tab=checklists&ask=mine");
-    const dialog = screen.getByRole("dialog", { name: "Can't find it?" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Close requests" }));
-    await waitFor(() => expect(document.activeElement).toBe(searchBox()));
-  });
-
-  it("closing a link-opened My requests over an open checklist hands the keyboard to its heading", async () => {
-    renderAt(`/collection?tab=checklists&set=${SET.id}&type=vt-base&ask=mine`);
-    const dialog = screen.getByRole("dialog", { name: "Can't find it?" });
-    fireEvent.click(within(dialog).getByRole("button", { name: "Close requests" }));
-    await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole("heading", { level: 3, name: "2024 Topps Chrome Base" })),
-    );
-  });
-
-  it("leaves it shut on the inventory side, where requests don't live", () => {
+  it("forwards from the inventory side too", () => {
     renderAt("/inventory?tab=checklists&ask=mine");
-    expect(screen.queryByRole("dialog", { name: "Can't find it?" })).toBeNull();
+    expect(pageUrl()).toBe("/requests");
   });
 });

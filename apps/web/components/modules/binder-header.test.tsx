@@ -52,11 +52,18 @@ vi.mock("@clerk/clerk-react", () => {
 });
 
 import BinderHeader from "./binder-header";
+import type { NavCounts } from "./binder-tabs";
 
-function renderHeader() {
+/** What a control's aria-describedby points at, as text. */
+function described(el: HTMLElement): string | undefined {
+  const id = el.getAttribute("aria-describedby");
+  return id ? document.getElementById(id)?.textContent ?? undefined : undefined;
+}
+
+function renderHeader(counts?: NavCounts, open = false) {
   render(
     <MemoryRouter>
-      <BinderHeader isMobileMenuOpen={false} onMobileMenuToggle={() => {}} />
+      <BinderHeader isMobileMenuOpen={open} onMobileMenuToggle={() => {}} counts={counts} />
     </MemoryRouter>,
   );
 }
@@ -76,5 +83,29 @@ describe("BinderHeader account menu", () => {
       .getByRole("link", { name: "API Keys" })
       .querySelector("svg");
     expect(icon?.getAttribute("aria-hidden")).toBe("true");
+  });
+});
+
+describe("BinderHeader menu toggle dot (NEO-720)", () => {
+  it("has no dot with nothing unread", () => {
+    renderHeader({ requests: { unread: 0, more: false } });
+    const toggle = screen.getByRole("button", { name: "Open menu" });
+    expect(toggle.getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("shows a dot, outside the toggle's name, when the collector's count is above zero", () => {
+    renderHeader({ requests: { unread: 2, more: false } });
+    const toggle = screen.getByRole("button", { name: "Open menu" });
+    expect(described(toggle)).toBe("Unread messages");
+  });
+
+  it("shows it for the crew's count alone", () => {
+    renderHeader({ crew: { unread: 1, more: false } });
+    expect(described(screen.getByRole("button", { name: "Open menu" }))).toBe("Unread messages");
+  });
+
+  it("is gone while the menu is open: the rows carry the counts", () => {
+    renderHeader({ requests: { unread: 2, more: false } }, true);
+    expect(screen.getByRole("button", { name: "Open menu" }).getAttribute("aria-describedby")).toBeNull();
   });
 });

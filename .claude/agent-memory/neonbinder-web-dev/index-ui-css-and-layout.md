@@ -42,3 +42,4 @@ Radix, Tailwind, theming, sticky/scroll layout, wrapping, Clerk appearance and d
 - [Mirror backdrop textarea highlight](reference_mirror_backdrop_textarea_highlight.md) — colour a slice of a textarea: transparent field over aria-hidden mirror; head as CSS content
 - [TeamPicker chip wraps, never truncates](reference_teampicker_chip_wraps_not_truncates.md) — max-w-full + min-w-0 wrap-anywhere; trigger wraps first; ancestors need min-w-0
 - [Page-sticky bar needs no scroller and a tall parent](reference_page_sticky_needs_no_scroller_and_a_tall_parent.md) — overflow-auto ancestor kills it; park at pane end; footer offset via var; Playwright click scrolls
+- [Nav count badge stays out of the link name](reference_nav_count_badge_inside_link_stays_out_of_the_name.md) — aria-hidden pill + aria-describedby; amber rule fails black ink, use pick-amber-ink + surface; 7 tabs fit 1024x600
