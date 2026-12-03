@@ -192,6 +192,7 @@ import type * as lib_pickLines from "../lib/pickLines.js";
 import type * as lib_placeTeam from "../lib/placeTeam.js";
 import type * as lib_placeholderObjects from "../lib/placeholderObjects.js";
 import type * as lib_placeholderRefusals from "../lib/placeholderRefusals.js";
+import type * as lib_playerMergePlan from "../lib/playerMergePlan.js";
 import type * as lib_preprocessBaseline from "../lib/preprocessBaseline.js";
 import type * as lib_preprocessWarmup from "../lib/preprocessWarmup.js";
 import type * as lib_publishedChecklistCheck from "../lib/publishedChecklistCheck.js";
@@ -503,6 +504,7 @@ declare const fullApi: ApiFromModules<{
   "lib/placeTeam": typeof lib_placeTeam;
   "lib/placeholderObjects": typeof lib_placeholderObjects;
   "lib/placeholderRefusals": typeof lib_placeholderRefusals;
+  "lib/playerMergePlan": typeof lib_playerMergePlan;
   "lib/preprocessBaseline": typeof lib_preprocessBaseline;
   "lib/preprocessWarmup": typeof lib_preprocessWarmup;
   "lib/publishedChecklistCheck": typeof lib_publishedChecklistCheck;
