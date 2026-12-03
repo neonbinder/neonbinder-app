@@ -12077,7 +12077,8 @@ export const resetCollectionWantsBatch = internalMutation({
  * Internal: drain NEO-361's request tables, looped by `runSetBuilderReset`
  * after the copies (a copy may name a private card) and BEFORE the selector
  * rows a private card names. Private cards first (their photos with them),
- * then private sets, then the requests. Every collector's, across every
+ * then private sets, then (NEO-720) the unified requests' threads and the
+ * requests, then the legacy requests. Every collector's, across every
  * account; armed like every batch here.
  */
 export const resetCardRequestsBatch = internalMutation({
@@ -12104,6 +12105,19 @@ export const resetCardRequestsBatch = internalMutation({
       for (const row of sets) await ctx.db.delete(row._id);
       left -= sets.length;
       deleted += sets.length;
+    }
+    // NEO-720 — the unified requests: their threads first, then the requests.
+    if (left > 0) {
+      const messages = await ctx.db.query("requestMessages").take(left);
+      for (const row of messages) await ctx.db.delete(row._id);
+      left -= messages.length;
+      deleted += messages.length;
+    }
+    if (left > 0) {
+      const unified = await ctx.db.query("requests").take(left);
+      for (const row of unified) await ctx.db.delete(row._id);
+      left -= unified.length;
+      deleted += unified.length;
     }
     if (left > 0) {
       const requests = await ctx.db.query("cardRequests").take(left);

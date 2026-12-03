@@ -48,6 +48,7 @@ import { addOne, applyCopyChanges, defaultConditionOf, getOrCreateMain } from ".
 import { ListingGate } from "./listingGate";
 import { intakePhotoFailureValidator, listingPlatformValidator, listingProblemReasonValidator } from "./schema";
 import { DRAIN_LEASE_MS } from "./listingDrain";
+import { settleAwaitingRequests } from "./requests";
 import { LISTING_PLATFORMS, listingStateOf, listsAnywhere, listsOnMarketplaces, newToken, pushesCounts } from "./listingOutbox";
 import { VISIT_GAP_MS } from "./dashboard";
 import type { ActionCtx } from "./_generated/server";
@@ -202,6 +203,7 @@ const resetCountsFields = {
   collectionCopies: v.number(),
   collectionWants: v.number(),
   // NEO-361: the caller's requests, with their private cards and sets.
+  // NEO-720: the caller's `requests` and their threads fold in here too.
   cardRequests: v.number(),
   collectionContainers: v.number(),
   collectionBuildingSets: v.number(),
@@ -358,6 +360,22 @@ export const resetMyTestStateRows = internalMutation({
     for (const row of cardRequests) {
       await ctx.db.delete(row._id);
     }
+    // NEO-720 — the caller's requests and their threads (messages first), folded
+    // into the same count as the legacy requests above.
+    const requestMessages = await ctx.db
+      .query("requestMessages")
+      .withIndex("by_owner_from_at", (q) => q.eq("ownerId", userId))
+      .collect();
+    for (const row of requestMessages) {
+      await ctx.db.delete(row._id);
+    }
+    const requests = await ctx.db
+      .query("requests")
+      .withIndex("by_owner_kind_state_activity", (q) => q.eq("ownerId", userId))
+      .collect();
+    for (const row of requests) {
+      await ctx.db.delete(row._id);
+    }
 
     const collectionContainers = await ctx.db
       .query("collectionContainers")
@@ -445,7 +463,7 @@ export const resetMyTestStateRows = internalMutation({
       prizePool: prizePool.length,
       collectionCopies: collectionCopies.length,
       collectionWants: collectionWants.length,
-      cardRequests: cardRequests.length,
+      cardRequests: cardRequests.length + requests.length + requestMessages.length,
       collectionContainers: collectionContainers.length,
       collectionBuildingSets: collectionBuildingSets.length,
       variantCommonPrices: variantCommonPrices.length,
@@ -2999,10 +3017,20 @@ export const seedMyTestSync = mutation({
 });
 
 /**
- * NEO-720 — finishes the caller's seeded sync records "now", the way a real
- * run's `listingDrain.finishVariant` would, so a spec can walk a Mark-fixed
- * request to "landed" or "still held" without a drain (a seeded sync bypasses
- * `finishVariant`). STUB: the body lands in the next commit.
+ * NEO-720 — finishes the caller's SEEDED sync records "now", as a real run's
+ * `listingDrain.finishVariant` would, so a spec can walk a Mark-fixed request
+ * to "landed" or "still held" without a drain (a seeded sync bypasses
+ * `finishVariant`, so the seed calls the same settle helper itself). Acts on
+ * the records `seedMyTestSync` wrote and no real one: a record is touched only
+ * while `isUntouchedTestSyncRecord` holds, and keeps the mark on `lastError`,
+ * so `clearMyTestDashboardSeeds` still removes it.
+ *   clean   a finished clean run: idle, no problems. Settles.
+ *   held    a finished run that still holds a card back: idle, the record's
+ *           problems kept (or one card, with `held` as its reason, from the
+ *           caller's newest copy when the record has none). Settles.
+ *   failed  a failed run: error, the record's problems kept. Nothing settles.
+ * `lastRunAt` is now, so the run counts as started after any earlier fix.
+ * Safety as `seedMyTestSale`: production refuses it; caller only.
  */
 export const seedMyTestSyncFinish = mutation({
   args: {
@@ -3019,8 +3047,69 @@ export const seedMyTestSyncFinish = mutation({
       }),
     ),
   }),
-  handler: async () => {
-    throw new Error("NEO-720 stub");
+  handler: async (ctx, args) => {
+    if (!process.env.TESTING_RESET_SECRET) {
+      throw new Error("Test sync seeding is not enabled on this deployment");
+    }
+    const userId = await getCurrentUserId(ctx);
+    if (!userId) {
+      throw new Error("Not authenticated");
+    }
+    const now = Date.now();
+    const platforms = [];
+    for (const platform of args.platform ? [args.platform] : LISTING_PLATFORMS) {
+      const records = await ctx.db
+        .query("marketplaceListingSyncs")
+        .withIndex("by_owner_platform_run", (q) => q.eq("ownerId", userId).eq("platform", platform))
+        .order("desc")
+        .take(200);
+      let finished = 0;
+      const notes: string[] = [];
+      for (const record of records) {
+        if (!isUntouchedTestSyncRecord(record)) continue;
+        if (args.outcome === "failed") {
+          await ctx.db.patch(record._id, {
+            status: "error",
+            lastRunAt: now,
+            lastError: `${TEST_SYNC_MARK}The marketplace didn't answer, so this set didn't sync. NB tries again on the next sync.`,
+            lastUpdated: now,
+          });
+        } else if (args.outcome === "clean") {
+          await ctx.db.patch(record._id, {
+            status: "idle",
+            lastRunAt: now,
+            lastError: `${TEST_SYNC_MARK}A later sync went through.`,
+            problems: [],
+            problemsTotal: 0,
+            lastUpdated: now,
+          });
+        } else {
+          let problems = record.problems;
+          if (problems.length === 0) {
+            const copy = await seedCopyOf(ctx, userId);
+            if (!copy || copy.variantId !== record.variantId) {
+              notes.push("no held card: the record names none and your newest copy is in another set");
+              continue;
+            }
+            problems = [{ cardId: copy.cardId, reason: args.held ?? "noPrice" }];
+          }
+          await ctx.db.patch(record._id, {
+            status: "idle",
+            lastRunAt: now,
+            lastError: `${TEST_SYNC_MARK}This set synced and held a card back.`,
+            problems,
+            problemsTotal: problems.length,
+            lastUpdated: now,
+          });
+        }
+        if (args.outcome !== "failed") {
+          await settleAwaitingRequests(ctx, { ownerId: userId, variantId: record.variantId, platform });
+        }
+        finished += 1;
+      }
+      platforms.push({ platform, finished, ...(notes.length > 0 ? { note: notes.join("; ") } : {}) });
+    }
+    return { platforms };
   },
 });
 
