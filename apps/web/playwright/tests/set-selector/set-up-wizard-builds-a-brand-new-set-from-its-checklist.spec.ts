@@ -19,7 +19,9 @@
 // R2: each step is proved by its own heading as it opens (the shell focuses it, so Enter from there
 // is the keyboard path), each held Next by its accessible state before the press, Map Base's own save
 // by the wizard landing past it (URL step=attributes) with no press and the rail's "Map Base, done",
-// the skipped steps by the step that lands after Map Base, the build by the ledger's own headline and row, and the
+// the skipped steps by the step that lands after Map Base, the shell's sr-only status saying what
+// Next did ("Base set linked. Moved on to Attributes."; "Skipped Fetch from marketplaces and Map
+// Base, already done."; nothing after Back or an ordinary Next), the build by the ledger's own headline and row, and the
 // cards by the Set Builder's checklist rows. Browser Back walks the steps one at a time (the step is
 // in the URL): Back from Fetch reopens Checklist, Forward returns.
 //
@@ -57,6 +59,8 @@ test(
     const footer = page.getByRole("group", { name: "Wizard actions" });
     const next = (name = "Next") => footer.getByRole("button", { name, exact: true });
     const stepHeading = (name: string) => page.getByRole("heading", { name, exact: true, level: 2 });
+    // NEO-724: the shell's sr-only polite status, set only when Next did more than move one step.
+    const skipNote = page.getByRole("status").filter({ hasText: /^Skipped|^Base set linked/ });
 
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
@@ -129,6 +133,9 @@ test(
     await expect(attributes).toBeVisible();
     await expect(page).toHaveURL(/[?&]step=attributes(&|$)/);
     await expect(attributes).toBeFocused();
+    // Said to a screen reader (NEO-724): the save, and where it went. The steps it went past are
+    // skipped (not in this set), not checked, so it "moved on" rather than "skipped to".
+    await expect(skipNote).toHaveText("Base set linked. Moved on to Attributes.");
     // The rail: on a phone it is behind a disclosure naming the step.
     const rail = page.getByRole("navigation", { name: "Set up steps" });
     const railStep = (label: string) => rail.getByRole("link", { name: new RegExp(`^${label}\\s*,`) });
@@ -155,6 +162,8 @@ test(
     const baseSection = mapBase.getByRole("option", { name: "Checklist base section: BASE CARDS" });
     await footer.getByRole("button", { name: "Back", exact: true }).click();
     await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
+    // Back says nothing: the note is cleared (paired with the heading above).
+    await expect(skipNote).toHaveCount(0);
     // Inline in the step the picker is a group named for the step (the popup keeps "Select Base Set").
     await expect(page.getByRole("dialog", { name: "Select Base Set" })).toHaveCount(0);
     await expect(baseSection).toHaveAttribute("aria-selected", "true");
@@ -180,6 +189,8 @@ test(
     await next("Next").click();
     await expect(attributes).toBeVisible();
     await expect(attributes).toBeFocused();
+    // An ordinary Next (one step, no save of its own) says nothing.
+    await expect(skipNote).toHaveCount(0);
 
     // ══ NEXT GOES PAST A CHECKED STEP (NEO-724, Jason: "if the step has a green checkmark in the left
     // panel then it would be skipped"): Back one rail step at a time to Checklist, then Next lands on
@@ -198,6 +209,8 @@ test(
     await expect(attributes).toBeVisible();
     await expect(page).toHaveURL(/[?&]step=attributes(&|$)/);
     await expect(stepHeading("Fetch from marketplaces")).toHaveCount(0);
+    // Said to a screen reader (NEO-724): the checked steps Next went past, by name.
+    await expect(skipNote).toHaveText("Skipped Fetch from marketplaces and Map Base, already done.");
 
     // NEO-710 (Jason): Release Date, Total Cards and Card prefix are not useful in the grid's body; they
     // live in the drawer only, and Print run (the default for new cards) takes their place. A cell is
