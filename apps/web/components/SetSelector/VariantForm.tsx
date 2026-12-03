@@ -1170,7 +1170,7 @@ function EmbeddedReconcileLoading({
   return (
     <div ref={groupRef} tabIndex={-1} role="group" aria-label={title ?? "Reconcile"} className="space-y-4 focus:outline-none">
       {title ? (
-        <h2 ref={headingRef} tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus-outline">
+        <h2 ref={headingRef} tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus:outline-none">
           {title}
         </h2>
       ) : (

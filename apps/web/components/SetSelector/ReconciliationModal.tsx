@@ -3355,7 +3355,7 @@ function ReconciliationDialog({
             ref={headingRef}
             // NEO-681: inline, the heading is where focus lands when the step opens.
             tabIndex={embedded ? -1 : undefined}
-            className={`${embedded ? "text-lg w-fit rounded-sm focus-outline" : "text-xl"} font-semibold text-ink`}
+            className={`${embedded ? "text-lg w-fit rounded-sm focus:outline-none" : "text-xl"} font-semibold text-ink`}
           >
             Reconcile {levelLabel}
           </h2>

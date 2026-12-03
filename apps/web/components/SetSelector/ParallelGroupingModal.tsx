@@ -1632,7 +1632,8 @@ export default function ParallelGroupingModal({
               id="parallel-grouping-heading"
               ref={headingRef}
               // NEO-308 — the parked-focus target (see `headingRef`), so it
-              // needs a visible ring of its own (WCAG 2.4.7).
+              // needs a visible ring of its own (WCAG 2.4.7) in the popup. Inline in
+              // the wizard it takes focus on step arrival, so it draws none.
               tabIndex={-1}
               className={`${embedded ? "text-lg w-fit" : "text-xl"} font-semibold text-ink rounded-sm focus-outline`}
             >
