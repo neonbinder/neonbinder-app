@@ -65,6 +65,7 @@ import { refreshedListingDescription } from "./cardDescriptionRefresh";
 import {
   cameoIdsOf,
   cardSecondaryPlayerLinkPage,
+  deleteOrphanCameoLink,
   dropCameosNowPrimary,
   setCardSecondaryPlayers,
   withoutPrimaryCameos,
@@ -200,17 +201,49 @@ async function labelOf(
   return label;
 }
 
-async function countOf(
-  ctx: Pick<QueryCtx, "db">,
-  playerId: Id<"players">,
-): Promise<{ cardCount: number; cardCountCapped: boolean; cameoCount: number; cameoCountCapped: boolean }> {
+type LinkIds = { cardIds: Array<Id<"cardChecklist">>; cameoIds: Array<Id<"cardChecklist">> };
+
+/** The card ids of up to `MERGE_COUNT_CAP + 1` index rows each, so a count can say "capped". */
+async function linkIdsOf(ctx: Pick<QueryCtx, "db">, playerId: Id<"players">): Promise<LinkIds> {
   const cards = await cardPlayerLinkPage(ctx, playerId, null, MERGE_COUNT_CAP + 1);
   const cameos = await cardSecondaryPlayerLinkPage(ctx, playerId, null, MERGE_COUNT_CAP + 1);
   return {
-    cardCount: Math.min(cards.length, MERGE_COUNT_CAP),
-    cardCountCapped: cards.length > MERGE_COUNT_CAP,
-    cameoCount: Math.min(cameos.length, MERGE_COUNT_CAP),
-    cameoCountCapped: cameos.length > MERGE_COUNT_CAP,
+    cardIds: cards.map((row) => row.cardChecklistId),
+    cameoIds: cameos.map((row) => row.cardChecklistId),
+  };
+}
+
+type Counts = {
+  cardCount: number;
+  cardCountCapped: boolean;
+  cameoCount: number;
+  cameoCountCapped: boolean;
+};
+
+function countOf(links: LinkIds): Counts {
+  return {
+    cardCount: Math.min(links.cardIds.length, MERGE_COUNT_CAP),
+    cardCountCapped: links.cardIds.length > MERGE_COUNT_CAP,
+    cameoCount: Math.min(links.cameoIds.length, MERGE_COUNT_CAP),
+    cameoCountCapped: links.cameoIds.length > MERGE_COUNT_CAP,
+  };
+}
+
+/**
+ * The combined count: distinct cards, since a card that carries both players
+ * ends up with the kept one once. A side that was cut at the cap makes the
+ * union a lower bound, so the count is capped too.
+ */
+function unionCountOf(keep: LinkIds, merge: LinkIds): Counts {
+  const distinct = (a: ReadonlyArray<string>, b: ReadonlyArray<string>) => new Set([...a, ...b]).size;
+  const cut = (ids: ReadonlyArray<string>) => ids.length > MERGE_COUNT_CAP;
+  const cards = distinct(keep.cardIds, merge.cardIds);
+  const cameos = distinct(keep.cameoIds, merge.cameoIds);
+  return {
+    cardCount: Math.min(cards, MERGE_COUNT_CAP),
+    cardCountCapped: cut(keep.cardIds) || cut(merge.cardIds) || cards > MERGE_COUNT_CAP,
+    cameoCount: Math.min(cameos, MERGE_COUNT_CAP),
+    cameoCountCapped: cut(keep.cameoIds) || cut(merge.cameoIds) || cameos > MERGE_COUNT_CAP,
   };
 }
 
@@ -247,9 +280,12 @@ export const mergePreview = query({
       return out;
     };
 
+    const keepLinks = await linkIdsOf(ctx, keep._id);
+    const mergeLinks = await linkIdsOf(ctx, merge._id);
     const sideOf = async (
       row: Doc<"players">,
       extra: ReadonlyArray<Id<"selectorOptions">>,
+      links: LinkIds,
     ): Promise<typeof sideValidator.type> => ({
       id: row._id,
       name: row.name,
@@ -262,11 +298,11 @@ export const mergePreview = query({
       isHallOfFame: row.isHallOfFame === true,
       aliases: row.aliases ?? [],
       stints: await stintsOf(row.teamYears ?? []),
-      ...(await countOf(ctx, row._id)),
+      ...countOf(links),
     });
 
-    const keepSide = await sideOf(keep, facts.keepExtra);
-    const mergeSide = await sideOf(merge, facts.mergeExtra);
+    const keepSide = await sideOf(keep, facts.keepExtra, keepLinks);
+    const mergeSide = await sideOf(merge, facts.mergeExtra, mergeLinks);
     const result: typeof sideValidator.type = {
       id: keep._id,
       name: keep.name,
@@ -279,14 +315,7 @@ export const mergePreview = query({
       isHallOfFame: plan.result.isHallOfFame === true,
       aliases: plan.result.aliases,
       stints: await stintsOf(plan.result.teamYears),
-      cardCount: Math.min(keepSide.cardCount + mergeSide.cardCount, MERGE_COUNT_CAP),
-      cardCountCapped:
-        keepSide.cardCountCapped || mergeSide.cardCountCapped || keepSide.cardCount + mergeSide.cardCount > MERGE_COUNT_CAP,
-      cameoCount: Math.min(keepSide.cameoCount + mergeSide.cameoCount, MERGE_COUNT_CAP),
-      cameoCountCapped:
-        keepSide.cameoCountCapped ||
-        mergeSide.cameoCountCapped ||
-        keepSide.cameoCount + mergeSide.cameoCount > MERGE_COUNT_CAP,
+      ...unionCountOf(keepLinks, mergeLinks),
     };
     return {
       keep: keepSide,
@@ -457,8 +486,9 @@ export async function mergeCameosStep(
     const card = await ctx.db.get(link.cardChecklistId);
     if (!card) {
       // The row names a card that is gone (removeCardRow takes both together,
-      // so this is residue); it would hold the loop here for good.
-      await ctx.db.delete(link._id);
+      // so this is residue); it would hold the loop here for good. The owner
+      // of the table removes it.
+      await deleteOrphanCameoLink(ctx, link._id);
       continue;
     }
     if (await moveCardCameo(ctx, card, keepId, mergeId, userId, share)) moved += 1;

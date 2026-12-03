@@ -27,9 +27,11 @@ import { stintRange } from "@/lib/players/stint-range";
  * Keyboard and focus follow `MlbUndoLink`'s dialog contract, for the same
  * reason: Escape cancels, focus opens on the first safe control (the picker),
  * Tab is trapped and the page behind goes `inert`, and focus returns to what
- * opened the dialog. The preview step parks focus on the title, so the first
- * thing a screen reader hears is what is about to happen and the first Tab
- * lands on the swap, never on the destructive button. While the merge runs
+ * opened the dialog. The preview step parks focus on the title, which already
+ * reads the final question ("Merge X into Y?", from the names known the moment
+ * the pair is picked), so the first thing a screen reader hears is what is
+ * about to happen. The next Tab lands on the scrollable preview group, then the
+ * swap, never on the destructive button. While the merge runs
  * every control stays focusable but refuses the press (`aria-disabled`), so
  * focus is never dropped to <body>.
  */
@@ -166,6 +168,9 @@ export default function PlayerMergeDialog({
   const [pair, setPair] = useState<{
     keepId: Id<"players">;
     mergeId: Id<"players">;
+    /** Known the moment the pair is, so the title reads its final text at once. */
+    keepName: string;
+    mergeName: string;
   } | null>(null);
   const [query, setQuery] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
@@ -178,19 +183,22 @@ export default function PlayerMergeDialog({
   const [preview, setPreview] = useState<MergePreview | null | undefined>(undefined);
   const previewToken = useRef(0);
   const [running, setRunning] = useState(false);
-  const [progress, setProgress] = useState("");
+  const [progress, setProgress] = useState<{ phase: string; count?: string }>({ phase: "" });
   const [error, setError] = useState<string | null>(null);
 
   const mergeStep = useMutation(api.playerMerge.mergeStep);
   const convex = useConvex();
 
-  const showPair = async (next: { keepId: Id<"players">; mergeId: Id<"players"> }) => {
+  const showPair = async (next: NonNullable<typeof pair>) => {
     const token = ++previewToken.current;
     setPair(next);
     setPreview(undefined);
     setError(null);
     try {
-      const answer = await convex.query(api.playerMerge.mergePreview, next);
+      const answer = await convex.query(api.playerMerge.mergePreview, {
+        keepId: next.keepId,
+        mergeId: next.mergeId,
+      });
       if (token === previewToken.current) setPreview(answer);
     } catch (e) {
       if (token !== previewToken.current) return;
@@ -254,15 +262,19 @@ export default function PlayerMergeDialog({
       for (;;) {
         setProgress(
           phase === "cards"
-            ? `Moving cards… ${movedCards.toLocaleString("en-US")}${
-                shown.merge.cardCountCapped
-                  ? ""
-                  : ` of ${shown.merge.cardCount.toLocaleString("en-US")}`
-              }`
-            : PHASE_STATUS[phase],
+            ? {
+                phase: "Moving cards…",
+                count: `${movedCards.toLocaleString("en-US")}${
+                  shown.merge.cardCountCapped
+                    ? ""
+                    : ` of ${shown.merge.cardCount.toLocaleString("en-US")}`
+                }`,
+              }
+            : { phase: PHASE_STATUS[phase] },
         );
         const result: MergeStepResult = await mergeStep({
-          ...pair,
+          keepId: pair.keepId,
+          mergeId: pair.mergeId,
           fingerprint: shown.fingerprint,
           phase,
           cursor,
@@ -298,7 +310,7 @@ export default function PlayerMergeDialog({
         ),
       );
       setRunning(false);
-      setProgress("");
+      setProgress({ phase: "" });
     }
   };
 
@@ -317,9 +329,14 @@ export default function PlayerMergeDialog({
 
   const title = !pair
     ? `Merge ${playerName} into another player`
-    : preview
-      ? `Merge ${preview.merge.name} into ${preview.keep.name}?`
-      : "Merge players";
+    : `Merge ${preview?.merge.name ?? pair.mergeName} into ${preview?.keep.name ?? pair.keepName}?`;
+
+  const refusalId = `${titleId}-refusal`;
+  // The one status region: the comparison while it loads, then the phase of the
+  // run. The moved count is the visible tail only (aria-hidden), so the region
+  // changes for assistive tech once per phase, never once per page of cards.
+  const statusPhase =
+    progress.phase || (pair !== null && preview === undefined ? "Comparing the two players…" : "");
 
   const swapLabel =
     preview &&
@@ -367,7 +384,12 @@ export default function PlayerMergeDialog({
             }
             descriptionBelow
             onSelect={(row) => {
-              void showPair({ keepId: row._id, mergeId: playerId });
+              void showPair({
+                keepId: row._id,
+                mergeId: playerId,
+                keepName: row.name,
+                mergeName: playerName,
+              });
             }}
             label="Player to keep"
             placeholder="Search players…"
@@ -382,11 +404,6 @@ export default function PlayerMergeDialog({
           aria-label="Merge preview"
           className="min-h-0 flex-1 space-y-5 overflow-y-auto rounded-sm px-5 pb-4 focus-outline"
         >
-          {preview === undefined && (
-            <p role="status" className="text-sm text-ink-2">
-              Comparing the two players…
-            </p>
-          )}
           {preview === null && !error && (
             <p role="alert" className="text-sm text-neon-pink-text">
               One of these players is gone, so there is nothing to merge.
@@ -406,7 +423,12 @@ export default function PlayerMergeDialog({
                 aria-disabled={running ? true : undefined}
                 onClick={() => {
                   if (running) return;
-                  void showPair({ keepId: pair.mergeId, mergeId: pair.keepId });
+                  void showPair({
+                    keepId: pair.mergeId,
+                    mergeId: pair.keepId,
+                    keepName: pair.mergeName,
+                    mergeName: pair.keepName,
+                  });
                 }}
               >
                 {swapLabel}
@@ -447,10 +469,16 @@ export default function PlayerMergeDialog({
       <div className="shrink-0 space-y-3 border-t border-rule px-5 pt-4 pb-5">
         {/* Always mounted, so the region exists before the first line lands. */}
         <p role="status" className="text-sm text-ink-2 wrap-anywhere empty:hidden">
-          {progress}
+          {statusPhase}
+          {progress.count !== undefined && (
+            <>
+              {" "}
+              <span aria-hidden="true">{progress.count}</span>
+            </>
+          )}
         </p>
         {preview && preview.refusal !== undefined && (
-          <p role="alert" className="text-sm text-neon-pink-text wrap-anywhere">
+          <p id={refusalId} role="alert" className="text-sm text-neon-pink-text wrap-anywhere">
             {preview.refusal}
           </p>
         )}
@@ -470,6 +498,7 @@ export default function PlayerMergeDialog({
               type="button"
               variant="negative"
               aria-disabled={running || preview.refusal !== undefined ? true : undefined}
+              aria-describedby={preview.refusal !== undefined ? refusalId : undefined}
               onClick={() => void confirm()}
             >
               {running ? "Merging…" : "Yes, merge"}

@@ -440,6 +440,28 @@ describe("NEO-212: the entity review + player management surface is admin-gated"
         return t.mutation(api.mlbSyncSuggestions.undoMlbLink, { playerId, expect: { stints: [] } });
       },
     ],
+    // NEO-726 (Merge into…): the preview and the paged merge, both admin-only.
+    // Two player rows are seeded because the id validators run before the handler.
+    [
+      "playerMerge.mergePreview",
+      async (t, sportId) => {
+        const ids = await t.run(async (ctx) => ({
+          keepId: await ctx.db.insert("players", { name: "Quill Ferrent", nameNormalized: "ferrent quill", sportId, lastUpdated: 1 }),
+          mergeId: await ctx.db.insert("players", { name: "Q Ferrent", nameNormalized: "ferrent q", sportId, lastUpdated: 1 }),
+        }));
+        return t.query(api.playerMerge.mergePreview, ids);
+      },
+    ],
+    [
+      "playerMerge.mergeStep",
+      async (t, sportId) => {
+        const ids = await t.run(async (ctx) => ({
+          keepId: await ctx.db.insert("players", { name: "Quill Ferrent", nameNormalized: "ferrent quill", sportId, lastUpdated: 1 }),
+          mergeId: await ctx.db.insert("players", { name: "Q Ferrent", nameNormalized: "ferrent q", sportId, lastUpdated: 1 }),
+        }));
+        return t.mutation(api.playerMerge.mergeStep, { ...ids, fingerprint: "none", phase: "cards", cursor: null });
+      },
+    ],
   ];
 
   test.each(ADMIN_GATED)("%s rejects an anonymous caller", async (_name, call) => {

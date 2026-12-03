@@ -32,6 +32,7 @@ import {
   mergeCardsStep,
 } from "./playerMerge";
 import { syncCardPlayerLinks } from "./cardPlayerLinks";
+import { deleteOrphanCameoLink } from "./cardSecondaryPlayers";
 import { syncPlayerAliases, syncPlayerSports } from "./players";
 import { generateListingDescription } from "./features/generateListing";
 import { listingInputsForStoredCard } from "./storedCardTitle";
@@ -329,6 +330,25 @@ describe("mergeStep: cards", () => {
     const out = await step(t, w, p.fingerprint, "cameos");
     expect(out).toEqual({ status: "working", next: { phase: "binders", cursor: null }, moved: 0 });
     expect(await rows(t, "cardSecondaryPlayerLinks")).toEqual([]);
+  });
+
+  test("deleteOrphanCameoLink removes a row only when its card is gone", async () => {
+    const t = newT();
+    const w = await world(t);
+    const live = await addCard(t, w, { number: "1", players: [{ id: w.other, name: "V" }], cameos: [w.away] });
+    const gone = await addCard(t, w, { number: "2", players: [{ id: w.other, name: "V" }], cameos: [w.away] });
+    await t.run((ctx) => ctx.db.delete(gone));
+    const [liveRow, goneRow] = [
+      (await rows(t, "cardSecondaryPlayerLinks")).find((l) => l.cardChecklistId === live)!,
+      (await rows(t, "cardSecondaryPlayerLinks")).find((l) => l.cardChecklistId === gone)!,
+    ];
+    const outcomes = await t.run(async (ctx) => [
+      await deleteOrphanCameoLink(ctx, liveRow._id),
+      await deleteOrphanCameoLink(ctx, goneRow._id),
+      await deleteOrphanCameoLink(ctx, goneRow._id),
+    ]);
+    expect(outcomes).toEqual([false, true, false]);
+    expect((await rows(t, "cardSecondaryPlayerLinks")).map((l) => l.cardChecklistId)).toEqual([live]);
   });
 
   test("a rerun after a partial run resumes: cards already moved are not touched again", async () => {
@@ -840,7 +860,8 @@ describe("mergePreview", () => {
       birthYear: 2001,
       aliases: ["Quique", BRAD_OLD],
       extraSports: ["Football"],
-      cardCount: 3,
+      // Card 2 carries both players: it counts once.
+      cardCount: 2,
       cameoCount: 1,
     });
     expect(p.result.stints).toHaveLength(1);
@@ -869,6 +890,41 @@ describe("mergePreview", () => {
     expect((await preview(t, w))!.fingerprint).toBe(a);
     await patchPlayer(t, w.keep, { birthYear: 2001 });
     expect((await preview(t, w))!.fingerprint).not.toBe(a);
+  });
+
+  test("the combined count is distinct cards: a card carrying both players counts once, as a card and as a cameo", async () => {
+    const t = newT();
+    const w = await world(t);
+    await addCard(t, w, { number: "1", players: [{ id: w.away, name: BRAD_OLD }] });
+    await addCard(t, w, { number: "2", players: [{ id: w.away, name: BRAD_OLD }, { id: w.keep, name: BRAD }] });
+    await addCard(t, w, { number: "3", players: [{ id: w.keep, name: BRAD }] });
+    await addCard(t, w, { number: "4", players: [{ id: w.other, name: "V" }], cameos: [w.away, w.keep] });
+    await addCard(t, w, { number: "5", players: [{ id: w.other, name: "V" }], cameos: [w.away] });
+    const p = (await preview(t, w))!;
+    expect(p.keep).toMatchObject({ cardCount: 2, cameoCount: 1 });
+    expect(p.merge).toMatchObject({ cardCount: 2, cameoCount: 2 });
+    expect(p.result).toMatchObject({ cardCount: 3, cardCountCapped: false, cameoCount: 2, cameoCountCapped: false });
+  });
+
+  test("the combined count keeps the cap and its flag", async () => {
+    const t = newT();
+    const w = await world(t);
+    const ids = await t.run(async (ctx) => {
+      const out: Id<"cardChecklist">[] = [];
+      for (let i = 0; i < 1001; i++) {
+        out.push(await insertTestCard(ctx, {
+          selectorOptionId: w.base, cardNumber: String(i + 10), cardName: `Card ${i}`, platformData: {}, sortOrder: i, lastUpdated: 1,
+        } as never));
+      }
+      for (const cardChecklistId of out) {
+        await ctx.db.insert("cardPlayerLinks", { cardChecklistId, playerId: w.away, sportId: w.sport });
+      }
+      return out;
+    });
+    expect(ids).toHaveLength(1001);
+    const p = (await preview(t, w))!;
+    expect(p.result.cardCount).toBe(1000);
+    expect(p.result.cardCountCapped).toBe(true);
   });
 
   test("a count past the cap is shown as the cap, flagged", async () => {

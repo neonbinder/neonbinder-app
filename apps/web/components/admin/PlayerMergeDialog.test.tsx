@@ -272,6 +272,23 @@ describe("PlayerMergeDialog preview", () => {
     expect(screen.queryByRole("button", { name: "Yes, merge" })).toBeNull();
   });
 
+  it("reads the final question as the title before the preview loads, in the always-there status", async () => {
+    const pending = deferred<unknown>();
+    previewQuery.mockReturnValue(pending.promise);
+    openDialog();
+    await pickOther().catch(() => undefined);
+    const title = await screen.findByRole("heading", {
+      name: "Merge Ken Griffey into Ken Griffey Jr.?",
+    });
+    await waitFor(() => expect(document.activeElement).toBe(title));
+    expect(status()).toBe("Comparing the two players…");
+    await act(async () => pending.resolve(previewOf()));
+    await waitFor(() => expect(status()).toBe(""));
+    expect(screen.getByRole("heading", { name: "Merge Ken Griffey into Ken Griffey Jr.?" })).toBe(
+      title,
+    );
+  });
+
   it("lists the merged-away player's cards under What moves", async () => {
     await openToPreview(
       previewOf({ merge: side({ name: "Ken Griffey", cardCount: 12 }) }),
@@ -378,6 +395,10 @@ describe("PlayerMergeDialog swap", () => {
     fireEvent.click(screen.getByRole("button", { name: /instead/ }));
     expect(await screen.findByText("Comparing the two players…")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Yes, merge" })).toBeNull();
+    // The swapped title is already final while the new preview loads.
+    expect(
+      screen.getByRole("heading", { name: "Merge Ken Griffey Jr. into Ken Griffey?" }),
+    ).toBeTruthy();
   });
 });
 
@@ -393,6 +414,18 @@ describe("PlayerMergeDialog refusal", () => {
     expect(yes.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(yes);
     expect(mergeStepMutation).not.toHaveBeenCalled();
+  });
+
+  it("points Yes, merge at the refusal, so its reason is read with the button", async () => {
+    await openToPreview(previewOf({ refusal: "These two are both linked to MLB." }));
+    const refusal = screen.getByRole("alert");
+    expect(refusal.id).not.toBe("");
+    expect(yesMerge().getAttribute("aria-describedby")).toBe(refusal.id);
+  });
+
+  it("gives Yes, merge no description when nothing refuses", async () => {
+    await openToPreview();
+    expect(yesMerge().hasAttribute("aria-describedby")).toBe(false);
   });
 
   it("drops the no-undo line when the merge is refused", async () => {
@@ -458,6 +491,26 @@ describe("PlayerMergeDialog merge loop", () => {
     await waitFor(() => expect(status()).toContain("Finishing up…"));
     await act(async () => gates[5].resolve(MERGED));
     await waitFor(() => expect(onMerged).toHaveBeenCalled());
+  });
+
+  it("announces phases only: the moved count is aria-hidden, the phase text is not", async () => {
+    await openToPreview(previewOf({ merge: side({ name: "Ken Griffey", cardCount: 10 }) }));
+    const gates = [deferred<unknown>(), deferred<unknown>()];
+    gates.forEach((g) => mergeStepMutation.mockReturnValueOnce(g.promise));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, merge" }));
+    await waitFor(() => expect(status()).toContain("Moving cards… 0 of 10"));
+    const region = screen.getByText(/Moving cards…/, { selector: "p" });
+    const spoken = () => {
+      const copy = region.cloneNode(true) as HTMLElement;
+      copy.querySelectorAll('[aria-hidden="true"]').forEach((el) => el.remove());
+      return copy.textContent?.trim();
+    };
+    expect(spoken()).toBe("Moving cards…");
+    await act(async () => gates[0].resolve(stepMoved(4, { phase: "cards", cursor: "c1" })));
+    await waitFor(() => expect(status()).toContain("Moving cards… 4 of 10"));
+    expect(spoken()).toBe("Moving cards…");
+    expect(region.querySelector('[aria-hidden="true"]')?.textContent).toBe("4 of 10");
+    await act(async () => gates[1].resolve(MERGED));
   });
 
   it("shows the finishing line before the last answer", async () => {
