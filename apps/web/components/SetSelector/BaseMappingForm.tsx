@@ -192,6 +192,12 @@ type BaseMappingFormProps = {
    * wizard's Back / Next) draws them in place of the picker's own.
    */
   renderFooter?: RenderDialogFooter;
+  /**
+   * NEO-724 — handed to the Base picker (`BaseSetPicker.autoConfirm`): save the
+   * picker's own lone pre-picks without waiting for the host's Next. Honoured
+   * in `initial` mode, until the first confirm of any kind.
+   */
+  autoConfirm?: boolean;
 };
 
 // Captures the Base variantType's SL/BSC platform mapping by reusing the
@@ -217,6 +223,7 @@ export default function BaseMappingForm({
   onClose,
   presentation,
   renderFooter,
+  autoConfirm = false,
 }: BaseMappingFormProps) {
   const fetchRawOptions = useAction(api.setReconciliation.fetchRawOptions);
   const setPlatformData = useMutation(
@@ -260,6 +267,8 @@ export default function BaseMappingForm({
     "cancelled" | "failed" | "nothing" | "error" | null
   >(null);
   const triggered = useRef(false);
+  // Spent by the first confirm, so a Retry after a refusal never confirms by itself.
+  const [autoConfirmArmed, setAutoConfirmArmed] = useState(autoConfirm);
 
   const sportValue = ancestorChain?.find((a) => a.level === "sport")?.value;
   const yearValue = ancestorChain?.find((a) => a.level === "year")?.value;
@@ -463,6 +472,7 @@ export default function BaseMappingForm({
     bsc?: PlatformItem;
     checklistSectionKeys?: string[];
   }) => {
+    setAutoConfirmArmed(false);
     // Exactly what was picked. No implicit set-slug substitution: the set
     // listing is a candidate row in the dialog now, so if it is what should be
     // linked, it was chosen.
@@ -586,6 +596,7 @@ export default function BaseMappingForm({
           isOpen={pickerOpen}
           presentation={presentation}
           renderFooter={renderFooter}
+          autoConfirm={autoConfirmArmed}
           onClose={() => {
             setPickerOpen(false);
             setStaleNotice(null);

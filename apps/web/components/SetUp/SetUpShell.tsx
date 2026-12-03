@@ -14,6 +14,7 @@ import {
   stepLabel,
   type SkippedSteps,
   type StepGo,
+  type StepNavState,
   type StepKey,
 } from "./steps";
 
@@ -49,10 +50,17 @@ const HEADING_WAIT_MS = 1000;
  */
 export function useSetUpSteps({
   skipped,
+  done,
   onNext,
   keep = NO_KEEP,
 }: {
   skipped: SkippedSteps;
+  /**
+   * NEO-724 — the rail's green marks. Next goes past a checked step, to the
+   * first one that still needs the admin (or to Build when none does). Left
+   * out (the demo), Next goes to the following step as before.
+   */
+  done?: ReadonlySet<StepKey>;
   /** Runs when Next leaves a step (the demo and the real wizard mark it done). */
   onNext?: (leaving: StepKey) => void;
   keep?: readonly string[];
@@ -76,17 +84,25 @@ export function useSetUpSteps({
     [params, keep],
   );
 
+  // Read when Next is pressed, not when the step rendered: a step's own save (Map Base's confirm) can
+  // finish seconds after its render, and the marks it moves must be the ones Next reads.
+  const doneNow = useRef(done);
+  useEffect(() => {
+    doneNow.current = done;
+  }, [done]);
+
   const go = useMemo<StepGo>(
     () => ({
       next: () => {
         onNext?.(current);
-        const next = nextStepKey(current, skipped);
-        if (next) navigate({ search: searchFor(next) }, { state: { from: current } });
+        const next = nextStepKey(current, skipped, doneNow.current);
+        const state: StepNavState = { from: current, advance: true };
+        if (next) navigate({ search: searchFor(next) }, { state });
       },
       back: () => {
         const before = previousStepKey(current, skipped);
         if (!before) return;
-        const from = (location.state as { from?: StepKey } | null)?.from;
+        const from = (location.state as StepNavState | null)?.from;
         if (from === before) navigate(-1);
         else navigate({ search: searchFor(before) }, { replace: true });
       },

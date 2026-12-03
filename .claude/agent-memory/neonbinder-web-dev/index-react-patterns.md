@@ -48,3 +48,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Session-only release is a row-view seam](pattern_session_only_release_is_a_row_view_seam.md) — viewCards copy without the flag; holds/asks read live rows; count = membership flips; ChoiceChip toggles
 - [Pill put-back reads the full title, not the label](reference_pill_putback_reads_the_full_title_not_the_label.md) — variation "Gold" -> "Variation: Gold", "&" glue; live set-name preview must pass the typed box too
 - [View filter needs a pin and a touched set](pattern_view_filter_hides_rows_needs_pin_and_touched_set.md) — focused row pinned via focus/blur capture; operator-touched keys kept; announce from onChange only
+- [Arrival-by-Next marker must be consumed](reference_arrival_by_next_marker_must_be_consumed.md) — history-state flag survives Back/refresh; latch at mount, replace state; marks via ref

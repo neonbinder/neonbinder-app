@@ -115,7 +115,6 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
   );
 
   const { passed, markPassed } = usePassedSteps(setId);
-  const { current, index, go, searchFor } = useSetUpSteps({ skipped, onNext: markPassed, keep: KEEP });
 
   // Marks read live from the set's own rows, on top of where the admin has been.
   const done = useMemo(() => {
@@ -129,6 +128,9 @@ function Wizard({ setId }: { setId: Id<"selectorOptions"> }) {
     if (jobs && jobs.length > 0 && jobs.every((job) => job.status === "built" || job.status === "skipped")) marks.add("build");
     return marks;
   }, [passed, checklist, fetchStatus, facts.baseMapped, insertRows, parallelRows, jobs]);
+
+  // NEO-724: Next goes past the steps the rail shows checked, so the hook reads the same marks.
+  const { current, index, go, searchFor } = useSetUpSteps({ skipped, done, onNext: markPassed, keep: KEEP });
 
   if (!facts.ready || eligibility === undefined) {
     return <div className="p-6 text-center text-sm text-ink-3">Loading…</div>;

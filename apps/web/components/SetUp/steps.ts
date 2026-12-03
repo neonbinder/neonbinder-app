@@ -38,12 +38,38 @@ export function stepLabel(key: StepKey): string {
 /** The steps that are skipped over, each with what the rail says about it. */
 export type SkippedSteps = Partial<Record<StepKey, string>>;
 
-/** The next step Next goes to, past any skipped one; null at the end. */
-export function nextStepKey(key: StepKey, skipped: SkippedSteps): StepKey | null {
-  for (let i = STEP_KEYS.indexOf(key) + 1; i < STEP_KEYS.length; i += 1) {
+/**
+ * The next step Next goes to (NEO-724): the first following step that is not
+ * skipped and not checked (`done`, the rail's green marks); when every
+ * following step is checked, the last one (Build). Null at the end. The step
+ * Next leaves is never the target, whatever its own mark says.
+ */
+export function nextStepKey(
+  key: StepKey,
+  skipped: SkippedSteps,
+  done: ReadonlySet<StepKey> = NO_DONE,
+): StepKey | null {
+  const after = STEP_KEYS.indexOf(key) + 1;
+  for (let i = after; i < STEP_KEYS.length; i += 1) {
+    if (!skipped[STEP_KEYS[i]] && !done.has(STEP_KEYS[i])) return STEP_KEYS[i];
+  }
+  for (let i = STEP_KEYS.length - 1; i >= after; i -= 1) {
     if (!skipped[STEP_KEYS[i]]) return STEP_KEYS[i];
   }
   return null;
+}
+
+const NO_DONE: ReadonlySet<StepKey> = new Set();
+
+/**
+ * What Next leaves in the history entry it pushes. `from` lets Back pop
+ * instead of pushing; `advance` says the admin arrived by Next, so Map Base
+ * may save and skip a lone pre-picked set (NEO-724). Map Base clears it as it
+ * reads it, so a Back, a refresh or a rail link never repeats it.
+ */
+export interface StepNavState {
+  from?: StepKey;
+  advance?: boolean;
 }
 
 /** The step Back goes to, past any skipped one; null at the start. */

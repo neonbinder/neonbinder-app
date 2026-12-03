@@ -214,6 +214,15 @@ type BaseSetPickerProps = {
    * unchanged.
    */
   renderFooter?: RenderDialogFooter;
+  /**
+   * NEO-724 — the wizard's Next reached this step and the Base is unmapped:
+   * once the options have loaded, if every marketplace that offers sets has
+   * its one pre-picked set, nothing the operator touched, and no cards ride
+   * on the Base's current links, the picker confirms those picks itself, once,
+   * exactly as the host's Next would. Anything else (two candidates and no
+   * pre-pick on a side, a refusal) leaves the picker for the operator.
+   */
+  autoConfirm?: boolean;
 };
 
 /**
@@ -413,6 +422,7 @@ export default function BaseSetPicker({
   checklist,
   presentation = "modal",
   renderFooter,
+  autoConfirm = false,
 }: BaseSetPickerProps) {
   // NEO-681: inline in a wizard step the picker takes the step's own inset, heading size and name.
   const embedded = presentation === "embedded";
@@ -636,6 +646,24 @@ export default function BaseSetPicker({
       setConfirming(false);
     }
   };
+
+  // NEO-724 — see `autoConfirm`. Latched, so a refusal never confirms again.
+  const autoConfirmFired = useRef(false);
+  // Runs after every render on purpose: it reads the pre-pick state the effects above settle, and the latch keeps it to one confirm.
+  useEffect(() => {
+    if (!autoConfirm || autoConfirmFired.current) return;
+    if (!isOpen || loading || confirming || mode !== "initial") return;
+    if (userPicked || userPickedBsc || userPickedChecklist) return;
+    // The cards-at-stake sentence is what the picker shows before a re-point; with it, the operator decides.
+    if (!remapNotice || !currentLinks || (remapNotice.totalCards > 0 && !picksAreCurrent)) return;
+    // Every side that offers sets has its pre-pick (a side with none offered has nothing to decide).
+    if (sortedSlOptions.length > 0 && !selectedSl) return;
+    if (bscCandidates.length > 0 && !selectedBsc) return;
+    if (!hasPick) return;
+    autoConfirmFired.current = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the host's own confirm, started once (latched) when the pre-picks settle
+    void doConfirm();
+  });
 
   /** The ticked keys with `key` toggled (or forced on). */
   const toggledKeys = (key: string, forceOn = false): string[] =>
