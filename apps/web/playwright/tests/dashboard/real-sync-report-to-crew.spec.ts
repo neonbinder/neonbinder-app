@@ -434,7 +434,7 @@ test(
     await expect(reviewHeading).toBeVisible();
     // One box under the messages: Send, Mark fixed and Not a bug all act on its words. Its placeholder is plainly
     // an example, and there is no separate note box.
-    const replyField = review.getByRole("textbox", { name: "Reply to the collector", exact: true });
+    const replyField = review.getByRole("textbox", { name: "Reply or closing note", exact: true });
     await expect(replyField).toBeVisible();
     await expect(replyField).toHaveAttribute("placeholder", /^e\.g\. /);
     await expect(review.getByRole("textbox")).toHaveCount(1);

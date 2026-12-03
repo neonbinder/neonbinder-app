@@ -259,7 +259,7 @@ test(
     // The review is the request's thread: its own h2 names the report.
     await expect(review.getByRole("heading", { level: 2, name: setLabel, exact: true })).toBeVisible();
     // One box under the messages, with Not a bug and Mark fixed beside Send; no separate note box.
-    const replyField = review.getByRole("textbox", { name: "Reply to the collector", exact: true });
+    const replyField = review.getByRole("textbox", { name: "Reply or closing note", exact: true });
     await expect(replyField).toBeVisible();
     await expect(review.getByRole("textbox")).toHaveCount(1);
     await expect(replyField).toHaveAttribute("placeholder", /^e\.g\. /);

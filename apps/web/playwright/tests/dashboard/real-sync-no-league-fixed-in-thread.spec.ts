@@ -525,7 +525,7 @@ test(
     await expect(crew).toHaveURL(/\/admin\/card-requests\?(.*&)?open=[^&]+/);
     await expect(reviewHeading).toBeVisible();
     // The one reply box is Mark fixed's note.
-    await review.getByRole("textbox", { name: "Reply to the collector", exact: true }).fill(fixNote);
+    await review.getByRole("textbox", { name: "Reply or closing note", exact: true }).fill(fixNote);
     await review.getByRole("button", { name: "Mark fixed", exact: true }).click();
     await expect(review.getByRole("status").filter({ hasText: "Marked fixed." })).toBeVisible();
     written.open = false;

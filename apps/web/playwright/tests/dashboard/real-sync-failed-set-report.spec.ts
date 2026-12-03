@@ -276,7 +276,7 @@ test(
     await expect(review.getByRole("link", { name: "Open their Sync status", exact: true })).toBeVisible();
     await expectAccessible(crew, { label: "Card Requests, a failed-sync report open for review" });
     // The one reply box is Mark fixed's note.
-    await review.getByRole("textbox", { name: "Reply to the collector", exact: true }).fill(fixNote);
+    await review.getByRole("textbox", { name: "Reply or closing note", exact: true }).fill(fixNote);
     await review.getByRole("button", { name: "Mark fixed", exact: true }).click();
     await expect(review.getByRole("status").filter({ hasText: "Marked fixed." })).toBeVisible();
     written.open = false;
