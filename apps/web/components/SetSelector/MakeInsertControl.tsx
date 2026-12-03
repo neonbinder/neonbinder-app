@@ -64,6 +64,12 @@ export const makeInsertCopy = {
   newInsert: (name: string) => `New insert: ${name}`,
   newInsertUnavailable: "New insert",
   namedChoice: "New insert named…",
+  /**
+   * NEO-729, DRAFT copy pending sign-off: a BSC-linked parallel keeps its BSC
+   * link, so only a new insert, or an insert with no BSC link yet, can hold it.
+   */
+  holdsBsc: "Already has a BSC link.",
+  keepsBsc: "Keeps its BSC link, so it can only be an insert.",
   nameLabel: "New insert name",
   underLegend: (insert: string) => `Under ${insert} as`,
   underFilter: "Find a parallel",
@@ -224,6 +230,9 @@ function MakeInsertDialog({
     chosenTarget ? { rowId, targetSetId: chosenTarget } : "skip",
   );
   const detailOk = detail?.ok ? detail : null;
+  // NEO-729 — a BSC-linked parallel: only a new insert, or the insert itself
+  // of one with no BSC link, can take its BSC ids (the server refuses the rest).
+  const bscAxis = targets?.ok === true && targets.bscAxis === true;
   // Something under this set's Insert type already holds the link: NO
   // landing here is valid, new or existing (the server refuses them all).
   const blockedByLink = detailOk?.holdsLinkReason;
@@ -273,7 +282,7 @@ function MakeInsertDialog({
   // one can be named; else the parallel the refusal points at.
   const defaultUnder =
     insertDetailOk && !underBlocked
-      ? insertDetailOk.sameAsInsertSelf
+      ? bscAxis || insertDetailOk.sameAsInsertSelf
         ? SELF
         : insertDetailOk.newParallelName !== undefined
           ? NEW_PARALLEL
@@ -322,14 +331,20 @@ function MakeInsertDialog({
         created: true,
         loss: detailOk.newLoses,
       };
-    } else if (naming && namedOk) {
+    } else if (!bscAxis && naming && namedOk) {
       plan = {
         landing: { kind: "newInsertNamed", name: trimmedName },
         segments: [...head, namedOk.insertName, namedOk.parallelName],
         created: true,
         loss: detailOk.newLoses,
       };
-    } else if (chosenInsert && !chosenInsert.holdsLink && insertDetailOk && !underBlocked) {
+    } else if (
+      chosenInsert &&
+      !chosenInsert.holdsLink &&
+      !(bscAxis && chosenInsert.holdsBsc) &&
+      insertDetailOk &&
+      !underBlocked
+    ) {
       const insertHead = [...head, insertDetailOk.insertValue];
       if (chosenUnder === SELF) {
         plan = {
@@ -338,14 +353,18 @@ function MakeInsertDialog({
           created: false,
           loss: insertDetailOk.joinLoses,
         };
-      } else if (chosenUnder === NEW_PARALLEL && insertDetailOk.newParallelName !== undefined) {
+      } else if (
+        !bscAxis &&
+        chosenUnder === NEW_PARALLEL &&
+        insertDetailOk.newParallelName !== undefined
+      ) {
         plan = {
           landing: { kind: "newParallel", insertId: chosenInsert._id },
           segments: [...insertHead, insertDetailOk.newParallelName],
           created: true,
           loss: insertDetailOk.newLoses,
         };
-      } else if (chosenParallel && !chosenParallel.holdsLink) {
+      } else if (!bscAxis && chosenParallel && !chosenParallel.holdsLink) {
         plan = {
           landing: { kind: "joinParallel", parallelId: chosenParallel._id },
           segments: [...insertHead, chosenParallel.value],
@@ -364,7 +383,11 @@ function MakeInsertDialog({
   const whereFolded =
     whereFoldedByPick &&
     !blockedByLink &&
-    (naming || (chosenInsert !== undefined && !chosenInsert.holdsLink && !insertRefused));
+    (naming ||
+      (chosenInsert !== undefined &&
+        !chosenInsert.holdsLink &&
+        !(bscAxis && chosenInsert.holdsBsc) &&
+        !insertRefused));
   // Focus follows the next question; when that question turned out not to
   // exist (a refused set or insert), the list whose answer failed keeps it.
   const focusList =
@@ -412,14 +435,22 @@ function MakeInsertDialog({
           id: i._id,
           label: i.value,
           ariaLabel: `Add to ${i.value}`,
-          ...(blockedByLink ? { unavailable: blockedByLink } : {}),
+          ...(blockedByLink
+            ? { unavailable: blockedByLink }
+            : bscAxis && i.holdsBsc
+              ? { unavailable: makeInsertCopy.holdsBsc }
+              : {}),
         })),
         {
           id: NAMED,
           label: makeInsertCopy.namedChoice,
           ariaLabel: makeInsertCopy.namedChoice,
           tag: makeInsertCopy.newTag,
-          ...(blockedByLink ? { unavailable: blockedByLink } : {}),
+          ...(blockedByLink
+            ? { unavailable: blockedByLink }
+            : bscAxis
+              ? { unavailable: makeInsertCopy.keepsBsc }
+              : {}),
         },
       ]
     : [];
@@ -433,7 +464,7 @@ function MakeInsertDialog({
           tag: makeInsertCopy.joinsTag,
           ...(underBlocked ? { unavailable: underBlocked } : {}),
         },
-        insertDetailOk.newParallelName !== undefined && !underBlocked
+        insertDetailOk.newParallelName !== undefined && !underBlocked && !bscAxis
           ? {
               id: NEW_PARALLEL,
               label: makeInsertCopy.newParallel(insertDetailOk.newParallelName),
@@ -444,7 +475,9 @@ function MakeInsertDialog({
               id: NEW_PARALLEL,
               label: makeInsertCopy.newParallelUnavailable,
               ariaLabel: makeInsertCopy.newParallelUnavailable,
-              unavailable: underBlocked ?? insertDetailOk.newParallelRefusal,
+              unavailable:
+                underBlocked ??
+                (bscAxis ? makeInsertCopy.keepsBsc : insertDetailOk.newParallelRefusal),
             },
         ...insertDetailOk.parallels.map((p) => ({
           id: p._id,
@@ -452,7 +485,11 @@ function MakeInsertDialog({
           ariaLabel: `Add to ${p.value}`,
           // A parallel holding a moving link blocks the whole Insert type
           // (the server's tree-wide rule), so `underBlocked` covers it.
-          ...(underBlocked ? { unavailable: underBlocked } : {}),
+          ...(underBlocked
+            ? { unavailable: underBlocked }
+            : bscAxis
+              ? { unavailable: makeInsertCopy.keepsBsc }
+              : {}),
         })),
       ]
     : [];

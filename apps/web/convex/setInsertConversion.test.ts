@@ -33,6 +33,7 @@ import {
 } from "./setInsertConversion";
 import { insertTestCard } from "../lib/testing/card-row";
 import { teamRowFields } from "./lib/teamRow";
+import { ownsBscVariantAxis, resolveBscFacetFilters } from "./bscFacets";
 
 const modules = (
   import.meta as unknown as {
@@ -1494,3 +1495,369 @@ describe.each<"noTeam" | "team">(["noTeam", "team"])(
     });
   },
 );
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-729 — a BSC-linked parallel that is really an insert
+// ───────────────────────────────────────────────────────────────────────────
+
+describe("NEO-729: a BSC-linked row under the Parallel type becomes an insert and keeps BSC's parallel filter", () => {
+  /**
+   * What the Parallels reconcile writes: an insert-level row under the set's
+   * Parallel type, its BSC id on a slot (primary b3, so a card's `src` has to
+   * be REMAPPED, not coincide), one operator extra id, and a SportLots link.
+   */
+  async function bscParallel(
+    t: T,
+    parentId: RowId,
+    value = "Refractor",
+    extra: Partial<Row> = {},
+  ): Promise<RowId> {
+    return insertRow(t, {
+      level: "insert",
+      value,
+      parentId,
+      platformData: {
+        bsc: { b3: "bsc-refractor", b5: "bsc-refractor-2" },
+        sportlots: { s0: "SL-REFRACTOR" },
+      },
+      platformLabels: {
+        bsc: { b3: "Refractor" },
+        sportlots: { s0: "Bowman Refractor" },
+      },
+      platformFacets: { bsc: { b5: "variantName" } },
+      primaryPlatformId: { bsc: "b3", sportlots: "s0" },
+      platformSlotSeq: { bsc: 6, sportlots: 1 },
+      features: { cardType: "Parallel", season: "2026" },
+      ...extra,
+    });
+  }
+
+  async function chainTo(t: T, leafId: RowId): Promise<Row[]> {
+    return t.run(async (ctx) => {
+      const chain: Row[] = [];
+      let cursor: RowId | undefined = leafId;
+      while (cursor) {
+        const row: Row | null = await ctx.db.get(cursor);
+        if (!row) break;
+        chain.unshift(row);
+        cursor = row.parentId;
+      }
+      return chain;
+    });
+  }
+
+  async function landedRow(t: T, insertTypeId: RowId, value: string): Promise<Row> {
+    const row = (await childrenAt(t, "insert", insertTypeId)).find((r) => r.value === value);
+    if (!row) throw new Error(`no ${value} under the Insert type`);
+    return row;
+  }
+
+  test("a BSC-linked row under the Parallel type is offered; one under the Insert type, or with parallels under it, is not", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seed(t);
+    const row = await bscParallel(t, ids.parallelTypeId);
+    const withKids = await bscParallel(t, ids.parallelTypeId, "Gold Refractor");
+    await insertRow(t, { level: "parallel", value: "Blue", parentId: withKids });
+    const eligible = async (rowId: RowId) =>
+      (
+        await t
+          .withIdentity(ADMIN)
+          .query(api.setInsertConversion.getMakeInsertEligibility, { rowId })
+      ).eligible;
+    expect(await eligible(row)).toBe(true);
+    expect(await eligible(withKids)).toBe(false);
+    expect(await eligible(ids.autosId)).toBe(false);
+
+    const targets = await t
+      .withIdentity(ADMIN)
+      .query(api.setInsertConversion.getMakeInsertTargets, { rowId: row });
+    expect(targets).toMatchObject({ ok: true, bscAxis: true, suggestedSetId: ids.bowmanId });
+    const plain = await slRow(t, ids.parallelTypeId, "Plain", [{ id: "SL-P", label: "Plain" }]);
+    expect(
+      await t.withIdentity(ADMIN).query(api.setInsertConversion.getMakeInsertTargets, {
+        rowId: plain,
+      }),
+    ).toMatchObject({ ok: true, bscAxis: false });
+  });
+
+  test("newInsert: the row is an insert with its BSC ids, tagged, and resolves to variant=parallel + its variantName", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seed(t);
+    const row = await bscParallel(t, ids.parallelTypeId);
+    const parallelTypeBefore = await get(t, ids.parallelTypeId);
+    const [c1, c2] = await addCards(t, row, [
+      { n: "1", bsc: { ref: "b-1", src: "b3" }, sl: { ref: "#1", src: "s0" } },
+      { n: "2", bsc: { ref: "b-2", src: "b5" } },
+    ]);
+
+    const result = await convert(t, row, ids.insertTypeId, { kind: "newInsert" });
+
+    expect(result).toMatchObject({ created: true, landedValue: "Refractor" });
+    const dest = await landedRow(t, ids.insertTypeId, "Refractor");
+    expect(result.path.map((p) => p._id)).toEqual([ids.bowmanId, ids.insertTypeId, dest._id]);
+    expect(dest.level).toBe("insert");
+    expect(dest.platformData.bsc).toEqual({
+      b0: "bsc-refractor",
+      b1: "bsc-refractor-2",
+      b2: "parallel",
+    });
+    expect(dest.platformFacets?.bsc).toEqual({
+      b0: "variantName",
+      b1: "variantName",
+      b2: "variant",
+    });
+    expect(dest.primaryPlatformId?.bsc).toBe("b0");
+    expect(dest.platformLabels?.bsc).toEqual({ b0: "Refractor" });
+    expect(dest.platformData.sportlots).toEqual({ s0: "SL-REFRACTOR" });
+    expect(ownsBscVariantAxis(dest)).toBe(true);
+
+    // BSC's parallel filter: the row's own `variant` beats the Insert type's.
+    const plan = resolveBscFacetFilters(await chainTo(t, dest._id));
+    expect(plan.filters.variant).toEqual(["parallel"]);
+    expect(plan.filters.variantName).toEqual(["bsc-refractor", "bsc-refractor-2"]);
+    expect(plan.filters.setName).toEqual(["bowman"]);
+
+    // Each card follows its own slot, on both sides.
+    expect((await card(t, c1))!).toMatchObject({
+      selectorOptionId: dest._id,
+      platformData: { bsc: { ref: "b-1", src: "b0" }, sportlots: { ref: "#1", src: "s0" } },
+    });
+    expect((await card(t, c2))!.platformData).toEqual({ bsc: { ref: "b-2", src: "b1" } });
+    expect(await get(t, row)).toBeNull();
+    expect((await get(t, ids.parallelTypeId))!.children).not.toContain(row);
+    // The Parallels type (the axis) is never touched.
+    expect(await get(t, ids.parallelTypeId)).toEqual({
+      ...parallelTypeBefore,
+      children: parallelTypeBefore!.children.filter((c) => c !== row),
+    });
+    expect(await covered(t, ids.brandId)).toContain("SL-REFRACTOR");
+  });
+
+  test("a BSC row with no SportLots link still converts (invariant 6) and is named from its NB name", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seed(t);
+    const row = await bscParallel(t, ids.parallelTypeId, "Bowman Prism", {
+      platformData: { bsc: { b0: "bsc-prism" } },
+      platformLabels: { bsc: { b0: "Prism" } },
+      platformFacets: undefined,
+      primaryPlatformId: undefined,
+      platformSlotSeq: { bsc: 1 },
+    });
+    await convert(t, row, ids.insertTypeId, { kind: "newInsert" });
+    const dest = await landedRow(t, ids.insertTypeId, "Prism");
+    expect(dest.platformData).toEqual({ bsc: { b0: "bsc-prism", b1: "parallel" } });
+    expect(dest.platformFacets?.bsc).toEqual({ b0: "variantName", b1: "variant" });
+    expect(resolveBscFacetFilters(await chainTo(t, dest._id)).filters).toMatchObject({
+      variant: ["parallel"],
+      variantName: ["bsc-prism"],
+    });
+  });
+
+  test("joinInsert onto an insert with no BSC link: the ids and both tags land on it, its other data stays", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seed(t);
+    const row = await bscParallel(t, ids.parallelTypeId);
+    const hand = await slRow(t, ids.insertTypeId, "Refractors", [{ id: "SL-REFS", label: "Refractors" }], {
+      level: "insert",
+      metadata: { cardNumberPrefix: "RF-" },
+    });
+    const [c1] = await addCards(t, row, [{ n: "1", bsc: { ref: "b-1", src: "b3" } }]);
+
+    const result = await convert(t, row, ids.insertTypeId, { kind: "joinInsert", insertId: hand });
+
+    expect(result).toMatchObject({ created: false, landedValue: "Refractors" });
+    const dest = (await get(t, hand))!;
+    expect(dest.platformData.bsc).toEqual({
+      b0: "bsc-refractor",
+      b1: "bsc-refractor-2",
+      b2: "parallel",
+    });
+    expect(dest.platformFacets?.bsc).toEqual({
+      b0: "variantName",
+      b1: "variantName",
+      b2: "variant",
+    });
+    expect(dest.primaryPlatformId?.bsc).toBe("b0");
+    expect(dest.platformData.sportlots).toEqual({ s0: "SL-REFS", s1: "SL-REFRACTOR" });
+    expect(dest.metadata).toEqual({ cardNumberPrefix: "RF-" });
+    expect((await card(t, c1))!.platformData.bsc).toEqual({ ref: "b-1", src: "b0" });
+    expect(resolveBscFacetFilters(await chainTo(t, hand)).filters.variant).toEqual(["parallel"]);
+  });
+
+  test("joinInsert onto an insert that already holds a BSC id is refused and writes nothing", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seed(t);
+    const row = await bscParallel(t, ids.parallelTypeId);
+    await addCards(t, row, [{ n: "1", bsc: { ref: "b-1", src: "b3" } }]);
+    await expectRefusal(
+      t,
+      () => convert(t, row, ids.insertTypeId, { kind: "joinInsert", insertId: ids.autosId }),
+      insertConversionRefusal.insertHoldsBsc("All-America Game Autos"),
+    );
+  });
+
+  test("the detail read marks which inserts hold a BSC id", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seed(t);
+    const row = await bscParallel(t, ids.parallelTypeId);
+    const hand = await slRow(t, ids.insertTypeId, "Refractors", [{ id: "SL-REFS", label: "Refractors" }]);
+    const detail = await t
+      .withIdentity(ADMIN)
+      .query(api.setInsertConversion.getMakeInsertTargetDetail, {
+        rowId: row,
+        targetSetId: ids.bowmanId,
+      });
+    if (!detail.ok) throw new Error(detail.reason);
+    expect(Object.fromEntries(detail.inserts.map((i) => [i.value, i.holdsBsc]))).toEqual({
+      "All-America Game Autos": true,
+      Refractors: false,
+    });
+    expect(hand).toBeTruthy();
+  });
+
+  test("a parallel landing, a typed insert or a join onto a parallel is refused: the BSC ids have no place there", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seed(t);
+    const row = await bscParallel(t, ids.parallelTypeId);
+    const refused = insertConversionRefusal.bscLanding("Refractor");
+    await expectRefusal(
+      t,
+      () => convert(t, row, ids.insertTypeId, { kind: "newParallel", insertId: ids.autosId }),
+      refused,
+    );
+    await expectRefusal(
+      t,
+      () => convert(t, row, ids.insertTypeId, { kind: "joinParallel", parallelId: ids.goldId }),
+      refused,
+    );
+    await expectRefusal(
+      t,
+      () => convert(t, row, ids.insertTypeId, { kind: "newInsertNamed", name: "Refs" }),
+      refused,
+    );
+  });
+
+  test("still refused as before: not a Parallel-type row, an open review, a taken name, a non-admin", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seed(t);
+    await expectRefusal(
+      t,
+      () => convert(t, ids.autosId, ids.insertTypeId, { kind: "newInsert" }),
+      insertConversionRefusal.onBscRow("All-America Game Autos"),
+    );
+    const row = await bscParallel(t, ids.parallelTypeId, "All-America Game Autos", {
+      platformData: { bsc: { b0: "bsc-aa" } },
+      platformLabels: undefined,
+      platformFacets: undefined,
+      primaryPlatformId: undefined,
+      platformSlotSeq: { bsc: 1 },
+    });
+    await expectRefusal(
+      t,
+      () => convert(t, row, ids.insertTypeId, { kind: "newInsert" }),
+      insertConversionRefusal.insertNameTaken("Bowman", "All-America Game Autos"),
+    );
+    await expect(
+      t.withIdentity(SIGNED_IN).mutation(api.setInsertConversion.convertToInsert, {
+        rowId: row,
+        targetInsertTypeId: ids.insertTypeId,
+        landing: { kind: "newInsert" },
+      }),
+    ).rejects.toThrow();
+    const reviewed = await bscParallel(t, ids.parallelTypeId, "Reviewed");
+    await t.run(async (ctx) =>
+      ctx.db.insert("checklistCandidates", {
+        selectorOptionId: reviewed,
+        batchId: "batch-neo729",
+        createdByUserId: "another_admin",
+        cardNumber: "1",
+        cardName: "Card 1",
+        platformData: {},
+        bucket: "matched",
+        stem: "1",
+        status: "ready",
+        lastUpdated: SENTINEL,
+      }),
+    );
+    await expectRefusal(
+      t,
+      () => convert(t, reviewed, ids.insertTypeId, { kind: "newInsert" }),
+      insertConversionRefusal.reviewOpen("Reviewed"),
+    );
+  });
+
+  test("the axis is validated by loadBscAxisRow: another set's Insert type, a Parallel type with no BSC variant id", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seed(t);
+    const row = await bscParallel(t, ids.parallelTypeId);
+    // Bowman Chrome gets an Insert type; its own Parallel type is the bare one.
+    const chromeInsertType = await insertRow(t, {
+      level: "variantType",
+      value: "Insert",
+      parentId: ids.chromeId,
+      ...roleType("insert"),
+    });
+    await expectRefusal(
+      t,
+      () => convert(t, row, chromeInsertType, { kind: "newInsert" }),
+      "The parallel mapping has to come from this set's own Parallel type.",
+    );
+    // The same refusal reaches the dialog's read.
+    const detail = await t
+      .withIdentity(ADMIN)
+      .query(api.setInsertConversion.getMakeInsertTargetDetail, {
+        rowId: row,
+        targetSetId: ids.chromeId,
+      });
+    expect(detail).toEqual({
+      ok: false,
+      reason: "The parallel mapping has to come from this set's own Parallel type.",
+    });
+
+    // Its own Parallel type has lost its BSC `variant` slot.
+    await t.run(async (ctx) =>
+      ctx.db.patch(ids.parallelTypeId, { platformData: {}, platformFacets: undefined }),
+    );
+    await expectRefusal(
+      t,
+      () => convert(t, row, ids.insertTypeId, { kind: "newInsert" }),
+      "This set's Parallel type has no BuySportsCards parallel link to copy.",
+    );
+  });
+
+  test("parity: a row with no BSC link converts exactly as before — no BSC slot, tag or primary", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seed(t);
+    const rowId = await slRow(t, ids.parallelTypeId, "All-America Game Autos Red Ink", [RED_INK]);
+    const result = await convert(t, rowId, ids.insertTypeId, { kind: "newInsert" });
+    const dest = await landedRow(t, ids.insertTypeId, result.landedValue);
+    expect(dest.platformData).toEqual({ sportlots: { s0: RED_INK.id } });
+    expect(dest.platformFacets).toBeUndefined();
+    expect(dest.primaryPlatformId).toBeUndefined();
+    expect(ownsBscVariantAxis(dest)).toBe(false);
+  });
+
+  test("a later Inserts re-sync leaves the moved row's link and tags alone", async () => {
+    const t = convexTest(schema, modules);
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const ids = await seed(t);
+    const row = await bscParallel(t, ids.parallelTypeId);
+    await convert(t, row, ids.insertTypeId, { kind: "newInsert" });
+    const before = await landedRow(t, ids.insertTypeId, "Refractor");
+
+    // The Insert fetch lists some other insert only: the primary is "stale" to
+    // every level-wide refresh, which must skip a row with its own `variant`.
+    const res = await t
+      .withIdentity(ADMIN)
+      .mutation(api.setReconciliation.storeReconciledOptions, {
+        level: "insert",
+        parentId: ids.insertTypeId,
+        coveredSides: ["bsc"],
+        returnedIds: { bsc: ["chrome"] },
+        reconciledItems: [{ value: "Chrome", platformData: { bsc: "chrome" }, metadata: undefined }],
+      });
+
+    expect(res.unlinked).toEqual([]);
+    expect(await landedRow(t, ids.insertTypeId, "Refractor")).toEqual(before);
+  });
+});

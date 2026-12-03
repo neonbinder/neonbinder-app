@@ -840,3 +840,93 @@ describe("MakeInsertControl — keyboard, focus and refusals", () => {
     }
   });
 });
+
+describe("MakeInsertControl — a BSC-linked parallel (NEO-729)", () => {
+  beforeEach(() => {
+    targets = { ...(targets as object), bscAxis: true };
+    details["s-bowman"] = bowmanDetail({
+      inserts: [
+        {
+          _id: "i-aag",
+          value: "All-America Game Autos",
+          holdsLink: false,
+          holdsBsc: true,
+          loses: NO_LOSS,
+        },
+        { _id: "i-prospects", value: "Prospects", holdsLink: false, holdsBsc: false, loses: NO_LOSS },
+      ],
+    });
+  });
+
+  it("a new insert is still the preselected landing and sends { kind: newInsert }", async () => {
+    renderControl();
+    open();
+    await confirm();
+    expect(mockConvert).toHaveBeenCalledWith({
+      rowId: ROW_ID,
+      targetInsertTypeId: "it-bowman",
+      landing: { kind: "newInsert" },
+    });
+  });
+
+  it("an insert that already holds a BSC id, and a typed insert, can't be picked and say why", () => {
+    renderControl();
+    open();
+    const holder = screen.getByRole("radio", { name: "Add to All-America Game Autos" });
+    expect(holder.getAttribute("aria-disabled")).toBe("true");
+    expect(holder.getAttribute("title")).toBe(makeInsertCopy.holdsBsc);
+    const named = screen.getByRole("radio", { name: makeInsertCopy.namedChoice });
+    expect(named.getAttribute("aria-disabled")).toBe("true");
+    expect(named.getAttribute("title")).toBe(makeInsertCopy.keepsBsc);
+    expect(
+      screen.getByRole("radio", { name: "Add to Prospects" }).getAttribute("aria-disabled"),
+    ).toBeNull();
+  });
+
+  it("an insert with no BSC link offers only “The insert itself”, preselected, and sends { kind: joinInsert }", async () => {
+    insertDetails["i-prospects"] = aagDetail({
+      insertValue: "Prospects",
+      parallels: [{ _id: "p-x", value: "Blue Ink", holdsLink: false, loses: NO_LOSS }],
+    });
+    mockConvert.mockResolvedValue({
+      path: [
+        { _id: "s-bowman", level: "setName", value: "Bowman" },
+        { _id: "it-bowman", level: "variantType", value: "Insert" },
+        { _id: "i-prospects", level: "insert", value: "Prospects" },
+      ],
+      landedValue: "Prospects",
+      created: false,
+      targetSetValue: "Bowman",
+    });
+    renderControl();
+    open();
+    fireEvent.click(screen.getByRole("radio", { name: "Add to Prospects" }));
+    expect(
+      screen.getByRole("radio", { name: makeInsertCopy.insertItself }).getAttribute("aria-checked"),
+    ).toBe("true");
+    for (const name of [makeInsertCopy.newParallelUnavailable, "Add to Blue Ink"]) {
+      const choice = screen.getByRole("radio", { name });
+      expect(choice.getAttribute("aria-disabled")).toBe("true");
+      expect(choice.getAttribute("title")).toBe(makeInsertCopy.keepsBsc);
+    }
+    await confirm(makeInsertCopy.confirmJoin("Prospects"));
+    expect(mockConvert).toHaveBeenCalledWith({
+      rowId: ROW_ID,
+      targetInsertTypeId: "it-bowman",
+      landing: { kind: "joinInsert", insertId: "i-prospects" },
+    });
+  });
+
+  it("a row with no BSC link is unchanged: its new parallel and typed insert stay choosable", () => {
+    targets = { ...(targets as object), bscAxis: false };
+    renderControl();
+    open();
+    expect(
+      screen.getByRole("radio", { name: makeInsertCopy.namedChoice }).getAttribute("aria-disabled"),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Add to All-America Game Autos" }));
+    expect(
+      screen.getByRole("radio", { name: makeInsertCopy.newParallel("Red Ink") }).getAttribute("aria-checked"),
+    ).toBe("true");
+  });
+});

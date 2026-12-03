@@ -15,10 +15,20 @@
  *  - S2, a row: an `insert`-level row under a variant type of any role,
  *    carrying no BSC link and with nothing under it. It is emptied and
  *    deleted.
+ *  - S2b (NEO-729), a BSC-linked row filed directly under the set's Parallel
+ *    type, with nothing under it. BSC lists some inserts as parallels; NB
+ *    files them where they belong and keeps the BSC mapping. Only
+ *    `newInsert` and `joinInsert` (onto an insert with no BSC link) apply.
+ *    The BSC ids ride with the SportLots ones onto the landing row, and in
+ *    the same write the landing gets `withBscAxisFrom(row, parallelType)`
+ *    (its primary BSC id tagged `variantName`, the Parallel type's `variant`
+ *    ids copied on), so BSC's parallel filter still resolves
+ *    (`resolveBscFacetFilters`). The Parallel type is validated with
+ *    `loadBscAxisRow`, which also refuses a target in another set.
  *
  * A marketplace link is not required on either: a row with no marketplace
- * ids behaves exactly like one with them (product invariant 6). A BSC link
- * holds a row where it is, because BSC's own hierarchy put it there.
+ * ids behaves exactly like one with them (product invariant 6). Any other
+ * BSC-linked row stays where BSC's own hierarchy put it.
  *
  * ## Landings (the `landing` argument)
  *
@@ -70,7 +80,17 @@ import {
   teamDefaultOf,
 } from "./lib/selectorTeams";
 import { newRowSubtreeCounts } from "./cardCounts";
-import { allocateSlots, initialSlots, slotIds } from "./platformSlots";
+import {
+  allocateSlots,
+  initialSlots,
+  primarySlot,
+  slotEntries,
+  slotFacet,
+  slotIds,
+} from "./platformSlots";
+import type { PlatformFacetShape } from "./platformSlots";
+import { withBscAxisFrom } from "./bscFacets";
+import { loadBscAxisRow } from "./setReconciliation";
 import { deleteEmptySelectorOptionRow } from "./selectorOptions";
 import {
   checkCustomSelectorValue,
@@ -138,6 +158,10 @@ export const insertConversionRefusal = {
     "Only a set, or an insert or parallel filed straight under a set, can move here.",
   onBsc: (set: string) => `BSC lists “${set}” as a set, so it stays a set.`,
   onBscRow: (row: string) => `BSC lists “${row}” where it is, so it stays there.`,
+  bscLanding: (row: string) =>
+    `“${row}” keeps its BSC link, so it can only become a new insert or join an insert with no BSC link yet.`,
+  insertHoldsBsc: (insert: string) =>
+    `“${insert}” already has a BSC link. Pick an insert without one, or a new insert.`,
   noBase: (set: string) => `“${set}” has no Base to move.`,
   moreThanBase: (set: string) =>
     `“${set}” has more than a Base under it. Clear out its other variant types first.`,
@@ -210,6 +234,11 @@ type InsertSource = {
   label: string;
   /** Operator-typed data the move carries onto a new row. */
   data: SourceData;
+  /**
+   * NEO-729 — S2b: a BSC-linked row under the set's Parallel type. Its BSC
+   * links move with it and the landing keeps the Parallel type's BSC filter.
+   */
+  bscAxis: boolean;
 };
 
 type Refused = { ok: false; reason: string };
@@ -240,6 +269,7 @@ async function readInsertConversionSource(
       ownType: null,
       label: namingLabel(rows, s1.set.value),
       data: sourceDataOf(s1.set, s1.base),
+      bscAxis: false,
     };
   }
 
@@ -252,7 +282,12 @@ async function readInsertConversionSource(
   if (!set || set.level !== "setName" || !brand || brand.level !== "manufacturer") {
     return notEligible;
   }
-  if (slotIds(row, "bsc").length > 0) {
+  const bscLinked = slotIds(row, "bsc").length > 0;
+  // NEO-729 — BSC lists some inserts under its Parallel type. A BSC-linked
+  // row sitting directly under the set's Parallel type may become an insert;
+  // every other BSC-linked row stays where BSC put it.
+  const bscAxis = bscLinked && variantTypeKind(type) === "parallel";
+  if (bscLinked && !bscAxis) {
     return { ok: false, reason: insertConversionRefusal.onBscRow(row.value) };
   }
   if ((await childrenOf(ctx, row._id, 1)).length > 0) {
@@ -268,6 +303,7 @@ async function readInsertConversionSource(
     ownType: type,
     label: namingLabel([row], row.value),
     data: sourceDataOfRow(row),
+    bscAxis,
   };
 }
 
@@ -296,7 +332,34 @@ function checkTargetSet(source: InsertSource, targetSet: Row | null): string | n
   return null;
 }
 
-type Target = { targetSet: Row; insertType: Row };
+type Target = {
+  targetSet: Row;
+  insertType: Row;
+  /** NEO-729 — the Parallel type whose BSC `variant` ids a BSC-linked source keeps; null otherwise. */
+  axis: Row | null;
+};
+
+/**
+ * NEO-729 — for a BSC-linked source, the set's own Parallel type, validated
+ * by `loadBscAxisRow` (the Insert type is the set's, the axis is the same
+ * set's Parallel type and carries a BSC `variant` id). Its sentences become
+ * the refusal. Any other source has no axis.
+ */
+async function axisOf(
+  ctx: { db: QueryCtx["db"] },
+  source: InsertSource,
+  insertType: Row,
+): Promise<Refused | { ok: true; axis: Row | null }> {
+  if (!source.bscAxis || !source.ownType) return { ok: true, axis: null };
+  try {
+    return { ok: true, axis: await loadBscAxisRow(ctx, insertType, source.ownType._id) };
+  } catch (e) {
+    if (e instanceof ConvexError && typeof e.data === "string") {
+      return { ok: false, reason: e.data };
+    }
+    throw e;
+  }
+}
 
 /** For the queries: the set the operator picked, and its Insert type. */
 async function resolveTargetSet(
@@ -311,7 +374,9 @@ async function resolveTargetSet(
   if (!insertType) {
     return { ok: false, reason: insertConversionRefusal.noInsertTypeYet(targetSet!.value) };
   }
-  return { ok: true, targetSet: targetSet!, insertType };
+  const axis = await axisOf(ctx, source, insertType);
+  if (!axis.ok) return axis;
+  return { ok: true, targetSet: targetSet!, insertType, axis: axis.axis };
 }
 
 /** For the mutation: the Insert type the client sent, re-checked by kind. */
@@ -333,7 +398,9 @@ async function resolveTargetType(
       reason: insertConversionRefusal.notInsertType(insertType.value, targetSet!.value),
     };
   }
-  return { ok: true, targetSet: targetSet!, insertType };
+  const axis = await axisOf(ctx, source, insertType);
+  if (!axis.ok) return axis;
+  return { ok: true, targetSet: targetSet!, insertType, axis: axis.axis };
 }
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -621,6 +688,8 @@ export const getMakeInsertTargets = query({
       ownSetValue: v.optional(v.string()),
       /** S2: the variant type the row sits under now ("Parallel", "Insert"…). */
       ownTypeValue: v.optional(v.string()),
+      /** NEO-729: BSC-linked parallel — only a new insert, or an insert with no BSC link. */
+      bscAxis: v.boolean(),
       cardCount: v.number(),
       /** Distinct SportLots links that move — 0 is a real answer (invariant 6). */
       linkCount: v.number(),
@@ -683,6 +752,7 @@ export const getMakeInsertTargets = query({
       brandValue: source.brand.value,
       ...(source.ownSet ? { ownSetId: source.ownSet._id, ownSetValue: source.ownSet.value } : {}),
       ...(source.ownType ? { ownTypeValue: source.ownType.value } : {}),
+      bscAxis: source.bscAxis,
       cardCount: await sourceCardCount(ctx, source),
       linkCount: movingIds(source).size,
       targets,
@@ -699,6 +769,8 @@ const destinationValidator = v.object({
   holdsLink: v.boolean(),
   /** What landing on THIS row would leave behind. */
   loses: lossValidator,
+  /** NEO-729: THIS row already holds a BSC id. Only for a BSC-linked source's insert list. */
+  holdsBsc: v.optional(v.boolean()),
 });
 
 /** What `getMakeInsertTargetDetail` answers; mirrors its validator. */
@@ -709,7 +781,13 @@ type TargetDetail =
       targetSetValue: string;
       insertTypeId: RowId;
       insertTypeValue: string;
-      inserts: Array<{ _id: RowId; value: string; holdsLink: boolean; loses: ConversionLoss }>;
+      inserts: Array<{
+        _id: RowId;
+        value: string;
+        holdsLink: boolean;
+        loses: ConversionLoss;
+        holdsBsc?: boolean;
+      }>;
       holdsLinkReason?: string;
       newLoses: ConversionLoss;
       newInsertName?: string;
@@ -778,6 +856,7 @@ export const getMakeInsertTargetDetail = query({
           holdsMoving(i, moving) ||
           (tree.parallelsOf.get(i._id) ?? []).some((p) => holdsMoving(p, moving)),
         loses: lossOnto(source.data, i),
+        ...(source.bscAxis ? { holdsBsc: slotIds(i, "bsc").length > 0 } : {}),
       })),
       ...(block ? { holdsLinkReason: block } : {}),
       newLoses: lossOnto(source.data, null),
@@ -807,7 +886,13 @@ async function resolveInsert(
   }
   const target = await resolveTargetType(ctx, source, insert.parentId);
   if (!target.ok) return target;
-  return { ok: true, insert, targetSet: target.targetSet, insertType: target.insertType };
+  return {
+    ok: true,
+    insert,
+    targetSet: target.targetSet,
+    insertType: target.insertType,
+    axis: target.axis,
+  };
 }
 
 /** What `getMakeInsertInsertDetail` answers; mirrors its validator. */
@@ -961,9 +1046,15 @@ async function insertChildRow(
     data: SourceData | null;
     adminUserId: string;
     now: number;
+    /** NEO-729 — the BSC links the row is born with, and the axis to keep. */
+    bsc?: BscCarry;
   },
-): Promise<{ row: Row; slotById: Record<string, string> }> {
-  const { level, value, parent, links, data, adminUserId, now } = args;
+): Promise<{
+  row: Row;
+  slotById: Record<string, string>;
+  bscSlotById: Record<string, string>;
+}> {
+  const { level, value, parent, links, data, adminUserId, now, bsc } = args;
   const flags = derivedVariantFlags(level, parent);
   const features = {
     // NEO-345: never the parent's node-only keys (autographFormat); the
@@ -981,16 +1072,39 @@ async function insertChildRow(
   const metadata = {
     ...(data?.cardNumberPrefix !== undefined ? { cardNumberPrefix: data.cardNumberPrefix } : {}),
   };
-  const alloc = initialSlots({
-    sportlots: links.map((l) => ({ id: l.id, label: l.label })),
-  });
+  const sportlots = links.map((l) => ({ id: l.id, label: l.label }));
+  const alloc = bsc
+    ? allocateSlots(
+        { platformData: {}, platformSlotSeq: {} },
+        { sportlots, bsc: bsc.links.map(bscAddition) },
+      )
+    : initialSlots({ sportlots });
+  // NEO-729 — born with the BSC ids, its primary tagged `variantName` and the
+  // Parallel type's `variant` ids copied on, in the one insert.
+  const bscState = bsc
+    ? withBscAxisFrom(
+        {
+          platformData: alloc.platformData,
+          platformLabels: alloc.platformLabels,
+          platformFacets: alloc.platformFacets,
+          platformSlotSeq: alloc.platformSlotSeq,
+          primaryPlatformId: { bsc: alloc.slotByIdBySide.bsc[bsc.links[0].id] },
+        },
+        bsc.axis,
+      )
+    : undefined;
+  const slots = bscState ?? alloc;
   const id = await ctx.db.insert("selectorOptions", {
     ...newRowSubtreeCounts(level),
     level,
     value,
-    platformData: alloc.platformData,
-    platformLabels: alloc.platformLabels,
-    platformSlotSeq: alloc.platformSlotSeq,
+    platformData: slots.platformData,
+    platformLabels: slots.platformLabels,
+    ...(bsc && Object.keys(slots.platformFacets.bsc ?? {}).length > 0
+      ? { platformFacets: slots.platformFacets }
+      : {}),
+    ...(bsc ? { primaryPlatformId: { bsc: alloc.slotByIdBySide.bsc[bsc.links[0].id] } } : {}),
+    platformSlotSeq: slots.platformSlotSeq,
     parentId: parent._id,
     children: [],
     createdByUserId: adminUserId,
@@ -1001,7 +1115,48 @@ async function insertChildRow(
   });
   const freshParent = (await ctx.db.get(parent._id))!;
   await ctx.db.patch(parent._id, { children: unionChildren(freshParent.children, [id]) });
-  return { row: (await ctx.db.get(id))!, slotById: alloc.slotByIdBySide.sportlots };
+  return {
+    row: (await ctx.db.get(id))!,
+    slotById: alloc.slotByIdBySide.sportlots,
+    bscSlotById: alloc.slotByIdBySide.bsc,
+  };
+}
+
+/**
+ * NEO-729 — the BSC links a BSC-linked parallel carries, primary first, each
+ * with the slot it leaves, its label (only when it has one) and its facet.
+ */
+type BscMovingLink = {
+  slot: string;
+  id: string;
+  label?: string;
+  facet?: ReturnType<typeof slotFacet>;
+};
+
+type BscCarry = { links: BscMovingLink[]; axis: Row };
+
+function bscLinksOf(row: Row): BscMovingLink[] {
+  const primary = primarySlot(row, "bsc");
+  return slotEntries(row, "bsc")
+    .sort((a, b) => (a.slot === primary ? -1 : b.slot === primary ? 1 : 0))
+    .map(({ slot, id }) => {
+      const label = row.platformLabels?.bsc?.[slot];
+      const facet = slotFacet(row, "bsc", slot);
+      return {
+        slot,
+        id,
+        ...(label !== undefined ? { label } : {}),
+        ...(facet !== undefined ? { facet } : {}),
+      };
+    });
+}
+
+function bscAddition(l: BscMovingLink) {
+  return {
+    id: l.id,
+    ...(l.label !== undefined ? { label: l.label } : {}),
+    ...(l.facet !== undefined ? { facet: l.facet } : {}),
+  };
 }
 
 /** The moving links onto an existing row, BSC side untouched. */
@@ -1010,17 +1165,46 @@ async function joinRow(
   dest: Row,
   links: ReadonlyArray<MovingLink>,
   now: number,
-): Promise<Record<string, string>> {
+  /** NEO-729 — a BSC-linked parallel joining a row that holds no BSC id. */
+  bsc?: BscCarry,
+): Promise<{ sportlots: Record<string, string>; bsc: Record<string, string> }> {
   const alloc = allocateSlots(dest, {
     sportlots: links.map((l) => ({ id: l.id, label: l.label })),
+    ...(bsc ? { bsc: bsc.links.map(bscAddition) } : {}),
   });
+  if (!bsc) {
+    await ctx.db.patch(dest._id, {
+      platformData: alloc.platformData,
+      platformLabels: alloc.platformLabels,
+      platformSlotSeq: alloc.platformSlotSeq,
+      lastUpdated: now,
+    });
+    return { sportlots: alloc.slotByIdBySide.sportlots, bsc: alloc.slotByIdBySide.bsc };
+  }
+  const primaryPlatformId = {
+    ...(dest.primaryPlatformId ?? {}),
+    bsc: alloc.slotByIdBySide.bsc[bsc.links[0].id],
+  };
+  const slots =
+    withBscAxisFrom(
+      {
+        platformData: alloc.platformData,
+        platformLabels: alloc.platformLabels,
+        platformFacets: alloc.platformFacets,
+        platformSlotSeq: alloc.platformSlotSeq,
+        primaryPlatformId,
+      },
+      bsc.axis,
+    ) ?? alloc;
   await ctx.db.patch(dest._id, {
-    platformData: alloc.platformData,
-    platformLabels: alloc.platformLabels,
-    platformSlotSeq: alloc.platformSlotSeq,
+    platformData: slots.platformData,
+    platformLabels: slots.platformLabels,
+    platformFacets: slots.platformFacets as PlatformFacetShape,
+    primaryPlatformId,
+    platformSlotSeq: slots.platformSlotSeq,
     lastUpdated: now,
   });
-  return alloc.slotByIdBySide.sportlots;
+  return { sportlots: alloc.slotByIdBySide.sportlots, bsc: alloc.slotByIdBySide.bsc };
 }
 
 const landingValidator = v.union(
@@ -1082,6 +1266,15 @@ export const convertToInsert = mutation({
     if (!target.ok) throw new ConvexError(target.reason);
     const { targetSet, insertType } = target;
     const rowValue = source.row.value;
+    // NEO-729 — a BSC-linked parallel keeps its BSC ids and the Parallel
+    // type's filter; only these two landings can hold them.
+    if (source.bscAxis && args.landing.kind !== "newInsert" && args.landing.kind !== "joinInsert") {
+      throw new ConvexError(insertConversionRefusal.bscLanding(rowValue));
+    }
+    const bscCarry: BscCarry | undefined =
+      source.bscAxis && target.axis
+        ? { links: bscLinksOf(source.row), axis: target.axis }
+        : undefined;
 
     for (const row of source.rows) {
       if (await hasOpenReview(ctx, row._id)) {
@@ -1136,6 +1329,7 @@ export const convertToInsert = mutation({
     let dest: Row;
     let created: boolean;
     let slotById: Record<string, string>;
+    let bscSlotById: Record<string, string> = {};
     let loss: ConversionLoss;
 
     const pickInsert = (insertId: RowId): Row => {
@@ -1159,9 +1353,11 @@ export const convertToInsert = mutation({
           data: source.data,
           adminUserId,
           now,
+          bsc: bscCarry,
         });
         dest = made.row;
         slotById = made.slotById;
+        bscSlotById = made.bscSlotById;
         created = true;
         loss = lossOnto(source.data, null);
         path.push(step(dest));
@@ -1174,8 +1370,13 @@ export const convertToInsert = mutation({
         if (await hasOpenReview(ctx, insert._id)) {
           throw new ConvexError(insertConversionRefusal.reviewOpen(insert.value));
         }
+        if (bscCarry && slotIds(insert, "bsc").length > 0) {
+          throw new ConvexError(insertConversionRefusal.insertHoldsBsc(insert.value));
+        }
         loss = lossOnto(source.data, insert);
-        slotById = await joinRow(ctx, insert, links, now);
+        const joined = await joinRow(ctx, insert, links, now, bscCarry);
+        slotById = joined.sportlots;
+        bscSlotById = joined.bsc;
         dest = insert;
         created = false;
         path.push(step(insert));
@@ -1213,7 +1414,7 @@ export const convertToInsert = mutation({
           throw new ConvexError(insertConversionRefusal.reviewOpen(parallel.value));
         }
         loss = lossOnto(source.data, parallel);
-        slotById = await joinRow(ctx, parallel, links, now);
+        slotById = (await joinRow(ctx, parallel, links, now)).sportlots;
         dest = parallel;
         created = false;
         path.push(step(insert), step(parallel));
@@ -1260,10 +1461,19 @@ export const convertToInsert = mutation({
         const destSlot = slotById[l.id];
         if (destSlot) map.set(l.slot, destSlot);
       }
-      // BSC: the source carries no BSC slot (guarded), so every BSC `src` on
-      // these cards is already dangling and is cleared, ref kept.
+      // BSC: a source with no BSC slot (guarded) leaves every BSC `src` on its
+      // cards dangling, so it is cleared, ref kept. NEO-729: a BSC-linked
+      // parallel's cards follow their own BSC slot like the SportLots ones.
+      const bscMap = new Map<string, string>();
+      for (const l of bscCarry?.links ?? []) {
+        const destSlot = bscSlotById[l.id];
+        if (destSlot) bscMap.set(l.slot, destSlot);
+      }
       for (const card of cardsByRow.get(row._id) ?? []) {
-        moves.push({ card, slotMap: { sportlots: map } });
+        moves.push({
+          card,
+          slotMap: bscCarry ? { sportlots: map, bsc: bscMap } : { sportlots: map },
+        });
       }
     }
     await moveCards(ctx, dest._id, moves, now);
@@ -1294,6 +1504,7 @@ export const convertToInsert = mutation({
         destId: dest._id,
         created,
         links: links.length,
+        bscLinks: bscCarry?.links.length ?? 0,
         cards: cardTotal,
         guests: guestLinks.length,
         // Operator-typed fields the deleted rows carried that the destination
