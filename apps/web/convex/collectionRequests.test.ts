@@ -603,3 +603,86 @@ describe("NEO-720: a decision is a crew message that closes the thread", () => {
     ]);
   });
 });
+
+describe("NEO-720: refusals that read a gone or foreign request the same way", () => {
+  /** Deletes the request row and hands back its id, the way a cleared request reads. */
+  const deleteRequest = async (s: S, requestId: Id<"requests">) => {
+    await s.t.run((ctx) => ctx.db.delete(requestId));
+  };
+  /** A real sync request (a different kind of row in the same table). */
+  const syncRequest = (s: S) =>
+    s.t.run((ctx) =>
+      ctx.db.insert("requests", {
+        ownerId: ME.subject,
+        kind: "sync",
+        state: "open",
+        label: "x",
+        openedAt: 1,
+        activityAt: 1,
+        messageCount: 0,
+        collectorUnread: false,
+        crewUnread: false,
+        lastUpdated: 0,
+        subject: { variantId: s.fx.baseId, platform: "bsc" },
+        detail: { cards: [], heldBack: 1 },
+      }),
+    );
+
+  test("an admin decline or approveCard of a deleted request is refused as not there", async () => {
+    const s = await setup();
+    const { requestId } = await askBase(s);
+    await deleteRequest(s, requestId);
+    await expect(s.admin.mutation(api.collectionRequests.decline, { requestId })).rejects.toThrow(
+      /isn't there anymore/,
+    );
+    await expect(
+      s.admin.mutation(api.collectionRequests.approveCard, { requestId, cardId: s.fx.gooden1 }),
+    ).rejects.toThrow(/isn't there anymore/);
+  });
+
+  test("an admin decline or approveCard of a sync request is refused as not there", async () => {
+    const s = await setup();
+    const requestId = await syncRequest(s);
+    const before = await s.t.run((ctx) => ctx.db.get(requestId));
+    await expect(s.admin.mutation(api.collectionRequests.decline, { requestId })).rejects.toThrow(
+      /isn't there anymore/,
+    );
+    await expect(
+      s.admin.mutation(api.collectionRequests.approveCard, { requestId, cardId: s.fx.gooden1 }),
+    ).rejects.toThrow(/isn't there anymore/);
+    expect(await s.t.run((ctx) => ctx.db.get(requestId))).toEqual(before);
+  });
+
+  test("the owner withdrawing their own sync request is refused and the row is left untouched", async () => {
+    const s = await setup();
+    const requestId = await syncRequest(s);
+    const before = await s.t.run((ctx) => ctx.db.get(requestId));
+    expect(before).not.toBeNull();
+    await expect(s.me.mutation(api.collectionRequests.withdraw, { requestId })).rejects.toThrow(
+      /isn't one of yours/,
+    );
+    expect(await s.t.run((ctx) => ctx.db.get(requestId))).toEqual(before);
+  });
+
+  test("withdrawing a deleted request is refused with the same data as another collector's request", async () => {
+    const s = await setup();
+    const { requestId } = await askBase(s);
+    const foreign = await s.them.mutation(api.collectionRequests.withdraw, { requestId }).catch((e) => e);
+    await deleteRequest(s, requestId);
+    const gone = await s.me.mutation(api.collectionRequests.withdraw, { requestId }).catch((e) => e);
+    expect(String(gone)).toMatch(/isn't one of yours/);
+    expect(String(foreign)).toMatch(/isn't one of yours/);
+    expect(gone.data).toBeDefined();
+    expect(gone.data).toEqual(foreign.data);
+  });
+
+  test("reading a private card whose request row is gone returns the card and does not throw", async () => {
+    const s = await setup();
+    const { requestId, privateCardId } = await askBase(s);
+    await deleteRequest(s, requestId);
+    const [card] = await s.me.query(api.collectionRequests.privateCards, { ids: [privateCardId] });
+    expect(card).toMatchObject({ cardNumber: "7", player: "Mike Piazza" });
+    // Current behaviour: a request that is gone reads as declined.
+    expect(card?.status).toBe("declined");
+  });
+});
