@@ -12,7 +12,9 @@
 // tell the crew."; a clean one takes the row away. The collector's reply on the
 // closed thread reopens it ("Sent. It's open again."), the crew sees "New
 // message" and the Admin tab's count, and the collector closes it again (Keep it
-// open first). The old `?ask=mine` link lands on /requests.
+// open first). The old `?ask=mine` link lands on /requests. On Card Requests
+// the "Show" chips live in the URL: the bare page is Waiting, Sync reports pushes
+// `?kind=sync`, a row pushes `open=`, and Back steps off each in turn.
 //
 // No @smoke tag, like its sibling real-sync-status-and-sale (the signed-in
 // dashboard writers that make a box are not in the fast subset). Desktop and
@@ -33,7 +35,13 @@
 // crew works in a second tab of the same session (`crew`), which is also where
 // the seed hops run while the collector's tab watches the dashboard update live.
 // The collector-only view (no "From collectors", no review) is covered by the
-// unit tests (`CrewDesk.test.tsx`, `syncReports.test.ts`).
+// unit tests (`CrewDesk.test.tsx`, `syncReports.test.ts`). For the same reason
+// (one collector account per worker, and E2E cannot make a second collector) the
+// spec proves only that a report no other collector has open offers no "Also send
+// to …" box; the positive fan-out, a crew reply ticked to reach every collector
+// with the set open, is proven by the unit test `convex/requests.test.ts` ›
+// "crewReply and crewClose" › "a group reply goes to every open request on the set
+// and platform, and only those".
 //
 // A SET OF ITS OWN (NEO-592). An admin's close settles every open report on the
 // same variant and platform, whoever sent it, so a report on a shared variant
@@ -91,12 +99,12 @@ const NO_ONES_TURN = "Nothing waiting on our crew.";
 /** The seeded sync, finished now: still holding the card ("held") or listing it ("clean"). */
 const finishSync = (outcome: "held" | "clean") => `/testing/seed-dashboard?syncFinish=${outcome}`;
 
-/** The BuySportsCards set on the dashboard's Sync status, by its heading ("<set> on BuySportsCards"). */
-const bscSet = (page: Page) =>
+/** This attempt's set on BuySportsCards on the dashboard's Sync status, by its heading ("<set label> on BuySportsCards"). */
+const bscSet = (page: Page, setName: string) =>
   page
     .getByRole("region", { name: "Sync status" })
     .getByRole("article")
-    .filter({ has: page.getByRole("heading", { level: 3, name: / on BuySportsCards$/ }) });
+    .filter({ has: page.getByRole("heading", { level: 3, name: new RegExp(`${escapeRe(setName)}.* on BuySportsCards$`) }) });
 
 /** The report's row under the dashboard's "With our crew". */
 const crewRow = (page: Page, label: string) =>
@@ -115,15 +123,24 @@ const requestRow = (page: Page, label: string) =>
 /** The Requests page's thread pane. */
 const threadPane = (page: Page) => page.getByRole("region", { name: "Thread", exact: true });
 
-/** A tab's link in the main nav: the right-hand tabs on a desktop, the menu's row on a phone (opened and closed around `check`). */
-async function onNavLink(page: Page, isMobile: boolean, name: "Requests" | "Admin", check: (link: Locator) => Promise<void>) {
+/**
+ * A tab's link in the main nav: the right-hand tabs on a desktop, the menu's row on a phone (opened and closed around
+ * `check`). `check` also gets where the link stands (the nav on a desktop, the open menu on a phone), for an axe scan.
+ */
+async function onNavLink(
+  page: Page,
+  isMobile: boolean,
+  name: "Requests" | "Admin",
+  check: (link: Locator, around: Locator) => Promise<void>,
+) {
   if (!isMobile) {
-    await check(page.getByRole("navigation", { name: "Main" }).getByRole("link", { name, exact: true }));
+    const nav = page.getByRole("navigation", { name: "Main" });
+    await check(nav.getByRole("link", { name, exact: true }), nav);
     return;
   }
   await page.getByRole("button", { name: "Open menu", exact: true }).click();
   const menu = page.getByRole("dialog", { name: "Menu" });
-  await check(menu.getByRole("navigation", { name: "Main" }).getByRole("link", { name, exact: true }));
+  await check(menu.getByRole("navigation", { name: "Main" }).getByRole("link", { name, exact: true }), menu);
   await menu.getByRole("button", { name: "Close menu", exact: true }).click();
   await expect(menu).toBeHidden();
 }
@@ -255,7 +272,7 @@ test(
     await page.goto("/testing/seed-dashboard?syncHeld=sharedLink");
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(greeting).toBeVisible();
-    const set = bscSet(page);
+    const set = bscSet(page, setName);
     await expect(set).toBeVisible();
     await expect(set.getByText("On our crew, not you.")).toBeVisible();
     const reportButton = set.getByRole("button", { name: /^Report to our crew about .+ on BuySportsCards$/ });
@@ -343,20 +360,48 @@ test(
     // The collector's note is the row's quote: it singles out this attempt's report among every collector's.
     const reportRow = reports.getByRole("button").filter({ hasText: setLabel }).filter({ hasText: note });
     const review = crew.getByRole("region", { name: "Review", exact: true });
+    const reviewHeading = review.getByRole("heading", { level: 3, name: `Sync report: ${setLabel}`, exact: true });
+    const waitingChip = crewShow.getByRole("radio", { name: "Waiting", exact: true });
+    const syncChip = crewShow.getByRole("radio", { name: "Sync reports", exact: true });
+    const KIND_SYNC = /[?&]kind=sync(&|$)/;
+    const OPEN_ITEM = /[?&]open=[^&]+/;
+    // Card Requests through its chips: the bare page is Waiting, and Sync reports is a view of its own (`?kind=sync`).
     const openReview = async () => {
-      await crew.goto("/admin/card-requests?kind=sync");
-      await expect(crewShow.getByRole("radio", { name: "Sync reports", exact: true })).toBeChecked();
+      await crew.goto("/admin/card-requests");
+      await expect(waitingChip).toBeChecked();
+      await syncChip.click();
+      await expect(crew).toHaveURL(KIND_SYNC);
+      await expect(syncChip).toBeChecked();
       await expect(reportRow).toBeVisible();
     };
     await openReview();
     // The collector's note is a message the crew has not opened.
     await expect(reportRow.getByText("New message", { exact: true })).toBeVisible();
     await reportRow.click();
-    await expect(crew).toHaveURL(/[?&]open=[^&]+/);
-    await expect(review.getByRole("heading", { level: 3, name: `Sync report: ${setLabel}`, exact: true })).toBeVisible();
+    await expect(crew).toHaveURL(OPEN_ITEM);
+    await expect(reviewHeading).toBeVisible();
     await expect(review.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: note })).toContainText("Collector");
     // Opened, it is read: the tag leaves the row.
     await expect(reportRow.getByText("New message", { exact: true })).toHaveCount(0);
+    // Back steps one view at a time: off the open report to the Sync reports list, then off the chip to Waiting.
+    await crew.goBack();
+    await expect(crew).not.toHaveURL(/[?&]open=/);
+    await expect(crew).toHaveURL(KIND_SYNC);
+    await expect(review.getByText("Pick a report to review it.", { exact: true })).toBeVisible();
+    await expect(reviewHeading).toHaveCount(0);
+    await expect(syncChip).toBeChecked();
+    await expect(reportRow).toBeVisible();
+    await crew.goBack();
+    await expect(crew).not.toHaveURL(KIND_SYNC);
+    await expect(crew).toHaveURL(/\/admin\/card-requests$/);
+    await expect(waitingChip).toBeChecked();
+    await expect(review.getByText("Pick a request to review it.", { exact: true })).toBeVisible();
+    // Through the chip and the row again, to answer it.
+    await syncChip.click();
+    await expect(crew).toHaveURL(KIND_SYNC);
+    await reportRow.click();
+    await expect(crew).toHaveURL(OPEN_ITEM);
+    await expect(reviewHeading).toBeVisible();
     // A report no other collector has open offers no "Also send to …" box.
     const replyField = review.getByRole("textbox", { name: "Reply to the collector", exact: true });
     await expect(replyField).toBeVisible();
@@ -371,7 +416,11 @@ test(
     await expect(row.getByText("New reply", { exact: true })).toBeVisible();
     await expect(row.getByText(`Our crew: ${crewReply}`, { exact: true })).toBeVisible();
     await expect(row.getByRole("button", { name: WITHDRAW_ON_ROW })).toHaveCount(0);
-    await onNavLink(page, isMobile, "Requests", (link) => expect(link).toHaveAccessibleDescription("1 unread"));
+    // The badge lit, scanned where it stands: the desktop's tabs, or the phone's menu row with the menu open.
+    await onNavLink(page, isMobile, "Requests", async (link, around) => {
+      await expect(link).toHaveAccessibleDescription("1 unread");
+      await expectAccessible(page, { within: around, label: isMobile ? "Menu, Requests with 1 unread (phone)" : "Main nav, Requests with 1 unread" });
+    });
     if (isMobile) {
       // The phone's menu toggle carries a dot while anything is unread.
       await expect(page.getByRole("button", { name: "Open menu", exact: true })).toHaveAccessibleDescription("Unread messages");

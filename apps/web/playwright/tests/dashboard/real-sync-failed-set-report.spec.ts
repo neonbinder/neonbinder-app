@@ -75,12 +75,12 @@ const NO_ONES_TURN = "Nothing waiting on our crew.";
 /** NB's own sentence for the seeded failure (`seedMyTestSync`, marked "(Test) "): what the report carries. */
 const TEST_FAILURE = "(Test) The marketplace didn't answer, so this set didn't sync. NB tries again on the next sync.";
 
-/** The BuySportsCards set on the dashboard's Sync status, by its heading ("<set> on BuySportsCards"). */
-const bscSet = (page: Page) =>
+/** This attempt's set on BuySportsCards on the dashboard's Sync status, by its heading ("<set label> on BuySportsCards"). */
+const bscSet = (page: Page, setName: string) =>
   page
     .getByRole("region", { name: "Sync status" })
     .getByRole("article")
-    .filter({ has: page.getByRole("heading", { level: 3, name: / on BuySportsCards$/ }) });
+    .filter({ has: page.getByRole("heading", { level: 3, name: new RegExp(`${escapeRe(setName)}.* on BuySportsCards$`) }) });
 
 /** The Requests page's list ("Requests") and its row for the report. */
 const requestsList = (page: Page) => page.getByRole("list", { name: "Requests", exact: true });
@@ -204,7 +204,7 @@ test(
     await page.goto("/testing/seed-dashboard?syncError=1");
     await expect(page).toHaveURL(/\/dashboard$/);
     await expect(greeting).toBeVisible();
-    const set = bscSet(page);
+    const set = bscSet(page, setName);
     await expect(set).toBeVisible();
     await expect(set.getByText(TEST_FAILURE, { exact: true })).toBeVisible();
     const reportButton = set.getByRole("button", { name: /^Report to our crew about .+ on BuySportsCards$/ });
