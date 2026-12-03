@@ -5,10 +5,12 @@
  * shown as it says it, and a closed report with nothing to press. The server
  * half is syncReports.test.ts.
  *
- * NEO-720: the review holds the request's thread (`RequestThread`, stood in for
- * here: it has its own tests) with the close actions as its panel, the close
- * is `requests.crewClose`, and the thread's Reply carries the "also send to the
- * others" checkbox when others reported the set.
+ * NEO-720: the review is the request's thread (`RequestThread`, the real one)
+ * with the report as its panel and one reply box below the timeline: Send,
+ * Mark fixed and Not a bug sit beside it and the box's words are the close
+ * note. The close is `requests.crewClose`, and the box carries the "also send
+ * to the others" checkbox when others reported the set. The thread's heading
+ * is the review's heading.
  */
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
@@ -23,22 +25,14 @@ vi.mock("convex/react", async () => {
     useQuery: (ref: never, args: unknown) => (args === "skip" ? undefined : answers.get(getFunctionName(ref))),
     useMutation: (ref: never) => async (args: unknown) => {
       const name = getFunctionName(ref);
-      calls.push({ name, args });
+      // Opening the thread marks it read; that is the thread's own business.
+      if (name !== "requests:crewMarkRead") calls.push({ name, args });
       const answer = answers.get(name);
       return typeof answer === "function" ? answer(args) : answer;
     },
   };
 });
 
-const threadProps = vi.hoisted(() => [] as { side: string; id: string; alsoGroupLabel?: string }[]);
-vi.mock("@/app/requests/RequestThread", () => ({
-  RequestThread: (props: { side: string; id: string; panel?: ReactNode; alsoGroupLabel?: string }) => {
-    threadProps.push({ side: props.side, id: props.id, alsoGroupLabel: props.alsoGroupLabel });
-    return <section aria-label="Thread">{props.panel}</section>;
-  },
-}));
-
-import type { ReactNode } from "react";
 import SyncReportReview, { NOT_A_BUG_NEEDS_A_NOTE } from "./SyncReportReview";
 import { ALSO_REPORTED_INK, syncReportWhen } from "./syncReportCopy";
 
@@ -66,10 +60,26 @@ function review(over: Record<string, unknown> = {}) {
   };
 }
 
+const thread = (over: { state?: "open" | "closed"; messages?: unknown[]; alsoReportedBy?: number } = {}) => ({
+  request: {
+    _id: "sr1",
+    kind: "sync",
+    state: over.state ?? "open",
+    label: "2024 Topps Chrome Base",
+    subject: { variantId: "v1", platform: "ebay" },
+  },
+  messages: over.messages ?? [],
+  truncated: false,
+  alsoReportedBy: over.alsoReportedBy ?? 3,
+});
+
 const CHAIN = ["sp", "yr", "br", "st", "base"].map((id) => ({ _id: id }));
 
-/** With others on the set (the fixture's 3), the close note goes to all of them, and the field says so. */
-const TO_EVERYONE = "Note to every collector who reported this set";
+/** The one box under the timeline: a reply, and the note a close carries. */
+const BOX = "Reply to the collector";
+/** With others on the set (the fixture's 3), a close note goes to all of them, and the hint says so. */
+const TO_EVERYONE_HINT =
+  "Mark fixed and Not a bug send this note to 4 collectors. Each sees their own cards above it. Optional for Mark fixed. Not a bug needs one.";
 const ids = (el: Element) => (el.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
 const describedBy = (el: Element) => ids(el).map((id) => document.getElementById(id)?.textContent);
 
@@ -83,8 +93,10 @@ function show(onDone = () => {}) {
 
 beforeEach(() => {
   calls.length = 0;
-  threadProps.length = 0;
   answers.clear();
+  answers.set("requests:crewThread", thread());
+  answers.set("requests:crewMarkRead", null);
+  answers.set("requests:crewReply", null);
   answers.set("syncReports:review", review());
   answers.set("selectorOptions:getAncestorChain", CHAIN);
   answers.set("requests:crewClose", { closed: 4 });
@@ -94,7 +106,9 @@ afterEach(cleanup);
 describe("SyncReportReview", () => {
   it("shows the held cards with NB's reason, the sync's detail marked as eBay's, and the rest", () => {
     show();
-    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 3, name: "Sync report: 2024 Topps Chrome Base" }));
+    // One heading: the thread's own, which takes the keyboard when the review opens.
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "2024 Topps Chrome Base" }));
+    expect(screen.queryByRole("heading", { name: /^Sync report:/ })).toBeNull();
     const cards = screen.getByRole("list", { name: "Held back on eBay" });
     const [ohtani, judge] = within(cards).getAllByRole("listitem");
     expect(ohtani.textContent).toContain("#1");
@@ -142,7 +156,7 @@ describe("SyncReportReview", () => {
   it("marks it fixed, with the note when there is one, and lands on the outcome", async () => {
     const onDone = vi.fn();
     show(onDone);
-    fireEvent.change(screen.getByLabelText(TO_EVERYONE), { target: { value: "  Relinked both.  " } });
+    fireEvent.change(screen.getByLabelText(BOX), { target: { value: "  Relinked both.  " } });
     fireEvent.click(screen.getByRole("button", { name: "Mark fixed" }));
     await waitFor(() =>
       expect(calls).toEqual([{ name: "requests:crewClose", args: { id: "sr1", resolution: "fixed", body: "Relinked both." } }]),
@@ -163,8 +177,8 @@ describe("SyncReportReview", () => {
 
   it("won't send Not a bug without a note: it says why and puts the keyboard in the note", () => {
     show();
-    const note = screen.getByLabelText(TO_EVERYONE);
-    const helper = "Goes to 4 collectors. Each sees their own cards above it. Optional for Mark fixed. Not a bug needs one.";
+    const note = screen.getByLabelText(BOX);
+    const helper = TO_EVERYONE_HINT;
     expect(describedBy(note)).toEqual([helper]);
     fireEvent.change(note, { target: { value: "   " } });
     fireEvent.click(screen.getByRole("button", { name: "Not a bug" }));
@@ -181,12 +195,12 @@ describe("SyncReportReview", () => {
     expect(describedBy(note)).toEqual([helper]);
   });
 
-  it("with nobody else on the set, the note is to the one collector, and the helper says so", () => {
+  it("with nobody else on the set, the note is to the one collector, and the hint says so", () => {
     answers.set("syncReports:review", review({ alsoReportedBy: 0 }));
+    answers.set("requests:crewThread", thread({ alsoReportedBy: 0 }));
     show();
-    const note = screen.getByLabelText("Note to the collector");
+    const note = screen.getByLabelText(BOX);
     expect(describedBy(note)).toEqual(["Optional for Mark fixed. Not a bug needs one: they read it."]);
-    expect(screen.queryByLabelText(TO_EVERYONE)).toBeNull();
   });
 
   it("says 20 or more at the server's count cap", () => {
@@ -198,7 +212,7 @@ describe("SyncReportReview", () => {
   it("closes as Not a bug with the note", async () => {
     answers.set("requests:crewClose", { closed: 1 });
     show();
-    fireEvent.change(screen.getByLabelText(TO_EVERYONE), {
+    fireEvent.change(screen.getByLabelText(BOX), {
       target: { value: "eBay needs the team; add it on the card." },
     });
     fireEvent.click(screen.getByRole("button", { name: "Not a bug" }));
@@ -232,8 +246,8 @@ describe("SyncReportReview", () => {
     screen.getByText("Not a bug");
     expect(screen.queryByRole("button", { name: "Mark fixed" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Not a bug" })).toBeNull();
-    expect(screen.queryByLabelText("Note to the collector")).toBeNull();
-    expect(screen.queryByLabelText(TO_EVERYONE)).toBeNull();
+    // The box stays for a reply (which reopens it); only the close buttons and their hint go.
+    expect(screen.getByLabelText(BOX).getAttribute("aria-describedby")).toBeNull();
   });
 
   it("one the collector closed themselves says so", () => {
@@ -243,29 +257,63 @@ describe("SyncReportReview", () => {
     expect(screen.queryByRole("button", { name: "Mark fixed" })).toBeNull();
   });
 
-  it("sits the request's thread under the report, as the crew, with the Mark fixed note's helper and placeholder", () => {
+  it("is the crew's thread: the report under its heading, one box below the timeline with an example that is plainly not text", () => {
     show();
-    expect(threadProps.at(-1)).toMatchObject({ side: "crew", id: "sr1" });
-    const note = screen.getByLabelText(TO_EVERYONE);
-    expect(note.getAttribute("placeholder")).toBe("Relinked the card to the right listing. Sync again and it goes up.");
-    expect(note.getAttribute("placeholder")).not.toMatch(/#\d/);
+    const note = screen.getByLabelText(BOX);
+    expect(note.getAttribute("placeholder")).toBe("e.g. Relinked the card to the right listing. Sync again and it goes up.");
+    // The report sits between the heading and the messages; the box comes after the timeline.
+    const heading = screen.getByRole("heading", { level: 2, name: "2024 Topps Chrome Base" });
+    const held = screen.getByRole("list", { name: "Held back on eBay" });
+    const messages = screen.getByRole("list", { name: "Messages" });
+    expect(heading.compareDocumentPosition(held) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(held.compareDocumentPosition(messages) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(messages.compareDocumentPosition(note) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("the thread's Reply offers the others who reported the set, and nothing when nobody did", () => {
+  it("Send, Mark fixed and Not a bug are one form beside the one box; there is no second reply box", () => {
     show();
-    expect(threadProps.at(-1)?.alsoGroupLabel).toBe("Also send to the 3 other collectors who reported this set");
-    cleanup();
-    answers.set("syncReports:review", review({ alsoReportedBy: 1 }));
+    const form = screen.getByLabelText(BOX).closest("form")!;
+    for (const name of ["Send", "Mark fixed", "Not a bug"]) expect(within(form).getByRole("button", { name })).toBeTruthy();
+    expect(screen.getAllByRole("textbox")).toHaveLength(1);
+  });
+
+  it("Send replies with the box's words and leaves the report open", async () => {
     show();
-    expect(threadProps.at(-1)?.alsoGroupLabel).toBe("Also send to the 1 other collector who reported this set");
-    cleanup();
-    answers.set("syncReports:review", review({ alsoReportedBy: 20 }));
+    fireEvent.change(screen.getByLabelText(BOX), { target: { value: " Looking at it. " } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(calls.some((c) => c.name === "requests:crewReply")).toBe(true));
+    expect(calls.filter((c) => c.name === "requests:crewClose")).toEqual([]);
+    await screen.findByText("Sent.");
+    expect(screen.getByRole("button", { name: "Mark fixed" })).toBeTruthy();
+  });
+
+  it("a close clears a stale Sent. beside the box", async () => {
     show();
-    expect(threadProps.at(-1)?.alsoGroupLabel).toBe("Also send to the 20 or more other collectors who reported this set");
-    cleanup();
+    fireEvent.change(screen.getByLabelText(BOX), { target: { value: "On it." } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await screen.findByText("Sent.");
+    fireEvent.change(screen.getByLabelText(BOX), { target: { value: "Relinked." } });
+    fireEvent.click(screen.getByRole("button", { name: "Mark fixed" }));
+    await screen.findByText("Marked fixed. 4 reports on this set closed with it.");
+    expect(screen.queryByText("Sent.")).toBeNull();
+    // The words went with the close; the box is empty.
+    expect((screen.getByLabelText(BOX) as HTMLTextAreaElement).value).toBe("");
+  });
+
+  it("the box offers the others who reported the set, and nothing when nobody did", () => {
+    const label = (n: number) =>
+      n === 1
+        ? "Also send to the 1 other collector who reported this set"
+        : `Also send to the ${n === 20 ? "20 or more" : n} other collectors who reported this set`;
+    for (const n of [3, 1, 20]) {
+      answers.set("syncReports:review", review({ alsoReportedBy: n }));
+      show();
+      expect(screen.getByRole("checkbox", { name: label(n) })).toBeTruthy();
+      cleanup();
+    }
     answers.set("syncReports:review", review({ alsoReportedBy: 0 }));
     show();
-    expect(threadProps.at(-1)?.alsoGroupLabel).toBeUndefined();
+    expect(screen.queryByRole("checkbox")).toBeNull();
   });
 
   it("a failed sync shows NB's sentence above the links, with no held-cards heading when none were named", () => {

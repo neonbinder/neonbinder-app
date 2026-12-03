@@ -796,16 +796,22 @@ describe("queue and review", () => {
     expect((await s.admin.query(api.syncReports.review, { id: old }))!.alsoReportedBy).toBe(1);
   });
 
-  test("the crew's open list shows the collector's first message as the report's note; a report with none shows none", async () => {
+  test("the crew's open list quotes the collector's newest message, past a crew reply; a report with none shows none", async () => {
     const s = await setup();
     await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
     await record(s, { platform: "ebay", problems: [{ cardId: s.fx.gooden1, reason: "noLeague" }] });
     const withNote = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "  it won't list " });
     await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "a later thought" });
     const bare = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay" });
-    const out = await s.admin.query(api.requests.queue, { view: "open", kind: "listings" });
-    const byId = new Map(out.rows.map((r) => [r._id as string, r]));
-    expect(byId.get(withNote.id)?.note).toBe("it won't list");
+    const quoted = async () => {
+      const out = await s.admin.query(api.requests.queue, { view: "open", kind: "listings" });
+      return new Map(out.rows.map((r) => [r._id as string, r]));
+    };
+    expect((await quoted()).get(withNote.id)?.note).toBe("a later thought");
+    // The crew writing last does not hide what the collector last said.
+    await s.admin.mutation(api.requests.crewReply, { id: withNote.id, body: "On it." });
+    const byId = await quoted();
+    expect(byId.get(withNote.id)?.note).toBe("a later thought");
     expect(byId.get(bare.id)).toBeDefined();
     expect(byId.get(bare.id)).not.toHaveProperty("note");
   });

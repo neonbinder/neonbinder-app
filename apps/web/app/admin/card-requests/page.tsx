@@ -70,7 +70,10 @@ type OpenState = { fromList?: boolean } | null;
  * with the kind's own actions in it. The sync list is one row per collector's
  * request ("+N reported" says how many others have the same set open); a row
  * whose collector wrote last says "New message" and comes first. Closing one
- * as Fixed or Not a bug closes every open report on that set.
+ * as Fixed or Not a bug closes every open report on that set. Opened bare, the
+ * page lands on the chip that holds a message the crew has not opened (Sync
+ * reports when only they have one; Waiting otherwise), replacing the bare entry;
+ * a URL that names a view or an item always wins.
  *
  * The view lives in the URL so Back works: each "Show" chip (`?status=`,
  * `?kind=sync`) is a view of its own and pushes an entry, as a tab does, and
@@ -92,6 +95,23 @@ export default function AdminCardRequestsPage() {
   const view = viewOf(params);
   const openId = params.get("open")?.trim() || null;
   const sync = view.kind === "sync";
+
+  // A bare URL lands on the chip that holds a message the crew has not opened: Waiting unless only the
+  // sync reports have one. Read once, until it answers or the admin picks a chip; then the URL says it.
+  const bare = params.toString() === "";
+  const [landed, setLanded] = useState<"sync" | "stay" | null>(null);
+  const unread = useQuery(api.requests.queue, bare && landed === null ? { view: "open" } : "skip");
+  if (landed === null && unread) {
+    const fresh = unread.rows.filter((r) => r.crewUnread);
+    setLanded(fresh.length > 0 && fresh.every((r) => r.kind === "sync") ? "sync" : "stay");
+  }
+  // Once: the router hands back a new `setParams` on every URL change, and a later bare URL is the admin's own pick.
+  const replaced = useRef(false);
+  useEffect(() => {
+    if (landed !== "sync" || replaced.current) return;
+    replaced.current = true;
+    setParams(paramsOf({ kind: SYNC_KIND }), { replace: true });
+  }, [landed, setParams]);
 
   const requests = useQuery(api.collectionRequests.queue, view.kind === "requests" ? { status: view.status } : "skip");
   // The open requests whose collector wrote last: the "New message" rows, card and set requests apart from listing reports.
@@ -116,6 +136,7 @@ export default function AdminCardRequestsPage() {
 
   // A chip is a view of its own: it pushes, so Back steps back to the last one.
   const showView = (next: View) => {
+    setLanded((was) => was ?? "stay");
     if (chipOf(next) === chipOf(view) && openId === null) return;
     setParams(paramsOf(next));
   };

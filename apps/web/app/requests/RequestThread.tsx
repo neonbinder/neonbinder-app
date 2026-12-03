@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "convex/react";
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import NeonButton from "@/components/modules/NeonButton";
 import { Checkbox } from "@/components/primitives/Checkbox";
 import { Textarea } from "@/components/primitives/Textarea";
@@ -8,6 +8,7 @@ import { writeErrorMessage } from "@/app/collection/final/data/store";
 import { PLATFORM_NAME } from "@/lib/marketplace/listing-copy";
 import { REQUEST_COPY } from "@/lib/requests/copy";
 import type { RequestEvent, RequestResolution, RequestSide } from "@/lib/requests/types";
+import { statusPill } from "./statusPill";
 import { eventLine, messageTime, senderWord, THREAD_COPY, type ThreadSide } from "./threadCopy";
 
 /** A callback ref the page hands down to take the keyboard to the heading when a thread opens. */
@@ -18,6 +19,29 @@ export const NEW_MESSAGE_COPY: Record<ThreadSide, string> = {
   collector: "New message from our crew.",
   crew: "New message from the collector.",
 };
+
+/**
+ * What a crew action in the composer can read and do. It acts on the words in
+ * the reply box: `run` holds the thread busy while `task` goes, clears a stale
+ * "Sent." and shows a refusal in the thread's own alert; `refuse` answers a
+ * missing note on the box itself; `clear` empties the box after the action used it.
+ */
+export interface ComposerControls {
+  draft: string;
+  busy: boolean;
+  run: (task: () => Promise<void>) => Promise<void>;
+  refuse: (message: string) => void;
+  clear: () => void;
+}
+
+const ComposerContext = createContext<ComposerControls | null>(null);
+
+/** The reply box's controls, for a button passed as `composerActions`. */
+export function useComposer(): ComposerControls {
+  const controls = useContext(ComposerContext);
+  if (!controls) throw new Error("useComposer is for the buttons a thread's composerActions renders.");
+  return controls;
+}
 
 interface ThreadMessage {
   _id: string;
@@ -41,7 +65,10 @@ interface ThreadMessage {
  * `onClosed` is called after the collector closes the request. On the crew
  * side, `alsoGroupLabel` adds an unchecked checkbox under the reply box that
  * sends the same words to every other collector's open request on the set
- * (`crewReply`'s `alsoGroup`).
+ * (`crewReply`'s `alsoGroup`). `composerActions` puts a kind's own buttons
+ * beside Send (the sync review's Mark fixed and Not a bug), acting on the
+ * words in the one box; `composerHint` is the line under the box that says
+ * what those words do, `placeholder` an example that is plainly not real text.
  */
 export function RequestThread({
   side,
@@ -50,6 +77,9 @@ export function RequestThread({
   onClosed,
   alsoGroupLabel,
   headingRef,
+  composerActions,
+  composerHint,
+  placeholder,
 }: {
   side: ThreadSide;
   id: string;
@@ -57,9 +87,25 @@ export function RequestThread({
   onClosed?: () => void;
   alsoGroupLabel?: string;
   headingRef?: HeadingRef;
+  composerActions?: ReactNode;
+  composerHint?: string;
+  placeholder?: string;
 }) {
   // Keyed, so a draft, a confirm or a status line never follows the reader to the next thread.
-  return <Thread key={`${side}:${id}`} side={side} id={id} panel={panel} onClosed={onClosed} alsoGroupLabel={alsoGroupLabel} headingRef={headingRef} />;
+  return (
+    <Thread
+      key={`${side}:${id}`}
+      side={side}
+      id={id}
+      panel={panel}
+      onClosed={onClosed}
+      alsoGroupLabel={alsoGroupLabel}
+      headingRef={headingRef}
+      composerActions={composerActions}
+      composerHint={composerHint}
+      placeholder={placeholder}
+    />
+  );
 }
 
 function Thread({
@@ -69,6 +115,9 @@ function Thread({
   onClosed,
   alsoGroupLabel,
   headingRef,
+  composerActions,
+  composerHint,
+  placeholder,
 }: {
   side: ThreadSide;
   id: string;
@@ -76,6 +125,9 @@ function Thread({
   onClosed?: () => void;
   alsoGroupLabel?: string;
   headingRef?: HeadingRef;
+  composerActions?: ReactNode;
+  composerHint?: string;
+  placeholder?: string;
 }) {
   const collectorData = useQuery(api.requests.thread, side === "collector" ? { id } : "skip");
   const crewData = useQuery(api.requests.crewThread, side === "crew" ? { id } : "skip");
@@ -117,6 +169,8 @@ function Thread({
       id={id}
       label={request.label}
       platform={platform}
+      // The collector's own list words it: "Your move", "Fixed", "Closed"; the crew's review shows its own outcome.
+      status={side === "collector" ? statusPill(request) : undefined}
       closed={request.state === "closed"}
       messages={messages}
       truncated={truncated}
@@ -124,6 +178,9 @@ function Thread({
       onClosed={onClosed}
       alsoGroupLabel={alsoGroupLabel}
       headingRef={headingRef}
+      composerActions={composerActions}
+      composerHint={composerHint}
+      placeholder={placeholder}
     />
   );
 }
@@ -133,6 +190,7 @@ function Open({
   id,
   label,
   platform,
+  status,
   closed,
   messages,
   truncated,
@@ -140,11 +198,15 @@ function Open({
   onClosed,
   alsoGroupLabel,
   headingRef,
+  composerActions,
+  composerHint,
+  placeholder,
 }: {
   side: ThreadSide;
   id: string;
   label: string;
   platform: string | undefined;
+  status: { word: string; cls: string } | undefined;
   closed: boolean;
   messages: ThreadMessage[];
   truncated: boolean;
@@ -152,6 +214,9 @@ function Open({
   onClosed?: () => void;
   alsoGroupLabel?: string;
   headingRef?: HeadingRef;
+  composerActions?: ReactNode;
+  composerHint?: string;
+  placeholder?: string;
 }) {
   const collectorReply = useMutation(api.requests.reply);
   const crewReply = useMutation(api.requests.crewReply);
@@ -162,7 +227,11 @@ function Open({
   const [alsoGroup, setAlsoGroup] = useState(false);
   const [note, setNote] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
+  // The box was left empty for an action that needs words: it says so, and the alert describes it.
+  const [needsWords, setNeedsWords] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
+  const hintId = useId();
+  const problemId = useId();
 
   const [confirming, setConfirming] = useState(false);
   const keepButton = useRef<HTMLButtonElement>(null);
@@ -198,11 +267,13 @@ function Open({
     const body = draft.trim();
     if (!body) {
       setNote("");
+      setNeedsWords(false);
       setProblem(REQUEST_COPY.bodyEmpty);
       return;
     }
     setBusy(true);
     setProblem(null);
+    setNeedsWords(false);
     setNote("");
     try {
       if (side === "collector") {
@@ -221,6 +292,36 @@ function Open({
     } finally {
       setBusy(false);
     }
+  };
+
+  const controls: ComposerControls = {
+    draft,
+    busy,
+    run: async (task) => {
+      if (busy) return;
+      setBusy(true);
+      setProblem(null);
+      setNeedsWords(false);
+      // A stale "Sent." never reads as this action's result.
+      setNote("");
+      try {
+        await task();
+      } catch (err) {
+        setProblem(writeErrorMessage(err));
+      } finally {
+        setBusy(false);
+      }
+    },
+    refuse: (message) => {
+      setNote("");
+      setNeedsWords(true);
+      setProblem(message);
+      field.current?.focus();
+    },
+    clear: () => {
+      setDraft("");
+      setNote("");
+    },
   };
 
   const close = async () => {
@@ -256,10 +357,13 @@ function Open({
           >
             {label}
           </h2>
-          {platform && (
-            <span className="mt-1 inline-block rounded-full border border-rule-strong px-2 py-0.5 text-xs text-ink-2">
-              {platform}
-            </span>
+          {(platform || status) && (
+            <p className="mt-1 flex flex-wrap items-center gap-1.5">
+              {platform && (
+                <span className="shrink-0 rounded-full border border-rule-strong px-2 py-0.5 text-xs text-ink-2">{platform}</span>
+              )}
+              {status && <span className={`shrink-0 rounded-full border px-2 py-0.5 text-xs ${status.cls}`}>{status.word}</span>}
+            </p>
           )}
         </div>
         {side === "collector" && !closed && !confirming && (
@@ -333,24 +437,40 @@ function Open({
         <Textarea
           ref={field}
           label={THREAD_COPY.replyLabel[side]}
-          placeholder={closed ? THREAD_COPY.closedPlaceholder : undefined}
+          placeholder={closed ? THREAD_COPY.closedPlaceholder : placeholder}
           value={draft}
-          onChange={(e) => setDraft(e.target.value)}
+          aria-invalid={needsWords || undefined}
+          aria-describedby={[composerHint ? hintId : undefined, needsWords ? problemId : undefined].filter(Boolean).join(" ") || undefined}
+          onChange={(e) => {
+            setDraft(e.target.value);
+            if (needsWords && e.target.value.trim()) {
+              setNeedsWords(false);
+              setProblem(null);
+            }
+          }}
         />
+        {composerHint && (
+          <p id={hintId} className="text-sm text-ink-3">
+            {composerHint}
+          </p>
+        )}
         {side === "crew" && alsoGroupLabel && (
           <Checkbox label={alsoGroupLabel} checked={alsoGroup} onChange={(e) => setAlsoGroup(e.target.checked)} />
         )}
         <div className="flex flex-col items-end gap-1">
-          <NeonButton type="submit" variant="primary" aria-disabled={busy || undefined}>
-            {busy ? THREAD_COPY.sending : THREAD_COPY.send}
-          </NeonButton>
+          <div className="flex flex-wrap justify-end gap-2">
+            {composerActions && <ComposerContext.Provider value={controls}>{composerActions}</ComposerContext.Provider>}
+            <NeonButton type="submit" variant="primary" aria-disabled={busy || undefined}>
+              {busy ? THREAD_COPY.sending : THREAD_COPY.send}
+            </NeonButton>
+          </div>
           {closed && <p className="text-xs text-ink-3">{THREAD_COPY.reopensFor[side]}</p>}
         </div>
         {/* Both mounted from the start so each is announced; empty, each hides itself. */}
         <p role="status" className="text-sm text-neon-green-text empty:hidden">
           {note}
         </p>
-        <p role="alert" className="text-sm text-neon-pink-text empty:hidden">
+        <p id={problemId} role="alert" className="text-sm text-neon-pink-text empty:hidden">
           {problem}
         </p>
       </form>
@@ -369,7 +489,12 @@ function Message({ reader, message: m }: { reader: ThreadSide; message: ThreadMe
         </li>
       )}
       {m.body && (
-        <li className="space-y-1 rounded-md border border-rule-strong px-3 py-2">
+        <li
+          className={`space-y-1 rounded-md border border-rule-strong px-3 py-2 ${
+            // The other side's words (relative to the reader) carry a rule in the Requests tab's amber, on a raised ground.
+            m.from !== reader ? "border-l-[3px] border-l-pick-amber-rule bg-raised" : ""
+          }`}
+        >
           <p className="text-xs text-ink-3">
             <span className="text-sm font-semibold text-ink">{sender}</span>{" "}
             <time dateTime={new Date(m.at).toISOString()}>{messageTime(m.at)}</time>

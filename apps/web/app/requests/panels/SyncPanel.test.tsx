@@ -21,7 +21,11 @@ vi.mock("convex/react", async () => {
 });
 vi.mock("@/app/collection/final/data/store", () => ({ writeErrorMessage: () => "Something went wrong." }));
 vi.mock("@/app/collection/final/inventory/listing/SyncButton", () => ({
-  default: ({ variantId, title }: { variantId: string; title: string }) => <button type="button">Sync {title} ({variantId})</button>,
+  default: ({ variantId, title, prominent }: { variantId: string; title: string; prominent?: boolean }) => (
+    <button type="button" data-prominent={prominent ? "yes" : undefined}>
+      Sync {title} ({variantId})
+    </button>
+  ),
 }));
 
 import { SyncPanel } from "./SyncPanel";
@@ -59,6 +63,32 @@ describe("SyncPanel", () => {
     expect(rows[0].textContent).toMatch(/^#87 · Ann Ace · Gold · .+Listed$/);
     expect(rows[1].textContent).toMatch(/^#88 · Bo Bat · .+Still held back$/);
     expect(screen.getByRole("button", { name: "Sync 2024 Topps Chrome (v1)" })).toBeTruthy();
+  });
+
+  it("makes Sync the panel's prominent action", () => {
+    answers.set("syncReports:myStatus", status());
+    render(<SyncPanel id="r1" />);
+    expect(screen.getByRole("button", { name: /^Sync / }).getAttribute("data-prominent")).toBe("yes");
+  });
+
+  it("leads with \"Fixed. Sync to see it land.\" while a fixed request waits on a sync", () => {
+    answers.set("syncReports:myStatus", status());
+    answers.set("requests:thread", { request: { kind: "sync", state: "closed", crewReplied: true, awaiting: "syncToSee" }, messages: [], truncated: false });
+    render(<SyncPanel id="r1" />);
+    const lead = screen.getByText("Fixed. Sync to see it land.");
+    // First in the panel, ahead of the summary.
+    expect(lead.compareDocumentPosition(screen.getByText("1 of 2 still held back as of your last sync.")) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("says nothing of the fix once a sync has run since, or while the request is open", () => {
+    answers.set("syncReports:myStatus", status());
+    answers.set("requests:thread", { request: { kind: "sync", state: "closed", crewReplied: true, awaiting: "stillHeld" }, messages: [], truncated: false });
+    const first = render(<SyncPanel id="r1" />);
+    expect(screen.queryByText("Fixed. Sync to see it land.")).toBeNull();
+    first.unmount();
+    render(<SyncPanel id="r1" />);
+    answers.set("requests:thread", open());
+    expect(screen.queryByText("Fixed. Sync to see it land.")).toBeNull();
   });
 
   it("shows the failure sentence on a failed sync", () => {
@@ -101,7 +131,7 @@ describe("SyncPanel", () => {
       [[card("a", "listed"), card("b", "listed")], "Both reported cards are listed."],
       [[card("a", "listed"), card("b", "listed"), card("c", "listed")], "All 3 reported cards are listed."],
       [[card("a", "held"), card("b", "listed"), card("c", "held")], "2 of 3 still held back as of your last sync."],
-      [[card("a", "held")], "1 of 1 still held back as of your last sync."],
+      [[card("a", "held")], "1 card still held back as of your last sync."],
     ];
     for (const [cards, line] of words) {
       answers.set("syncReports:myStatus", status({ cards }));

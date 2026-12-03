@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "convex/react";
 import type { FunctionReturnType } from "convex/server";
 import { useEffect, useId, useRef, useState } from "react";
+import { Link } from "react-router";
 import NeonButton from "@/components/modules/NeonButton";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -10,11 +11,20 @@ import { writeErrorMessage } from "@/app/collection/final/data/store";
 
 type Mine = FunctionReturnType<typeof api.collectionRequests.mine>[number];
 
+/** Where an added request's card or set opens in the collection: ids only, the same URL a search jump writes. */
+function collectionHref(r: Mine): string | null {
+  if (r.status !== "added") return null;
+  if (r.kind === "card" && r.addedCardId) return `/collection?${new URLSearchParams({ tab: "checklists", card: r.addedCardId })}`;
+  if (r.kind === "set" && r.addedSetId) return `/collection?${new URLSearchParams({ tab: "checklists", set: r.addedSetId })}`;
+  return null;
+}
+
 /**
  * NEO-361, moved onto the request thread by NEO-720 — a card or set request's
  * own panel: the leftovers of an added set to file by hand, and Withdraw
  * (waiting) or Remove (declined), which deletes the cards it made and every
- * copy of them behind a confirm that says how many. The collector's notes and
+ * copy of them behind a confirm that says how many; and, once it is added, a
+ * link to the card or set in the collection. The collector's notes and
  * the crew's note read as messages in the thread, so they are not repeated here.
  */
 export function CardSetPanel({ id }: { id: string }) {
@@ -67,12 +77,18 @@ function Panel({ request: r }: { request: Mine }) {
   };
 
   const declined = r.status === "declined" || r.status === "closed";
-  // An added request with nothing left to file has nothing to show.
-  if (!leftovers && r.status === "added") return null;
+  const seeIt = collectionHref(r);
+  // An added request with nothing left to file and nowhere to open it has nothing to show.
+  if (!leftovers && !seeIt && r.status === "added") return null;
 
   return (
     <div className="space-y-2 rounded-md border border-rule-strong px-3 py-2">
       {declined && <p className="text-xs text-ink-3">It stays in your collection, just for you.</p>}
+      {seeIt && (
+        <Link to={seeIt} className="inline-block rounded-sm text-sm text-neon-blue-text underline underline-offset-2 focus-outline">
+          See it in your binder
+        </Link>
+      )}
       {leftovers && <Leftovers privateSetId={r.privateSetId!} count={r.cards} />}
       {r.status !== "added" &&
         (confirming ? (

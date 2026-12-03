@@ -548,7 +548,7 @@ export const adminRowValidator = v.object({
   failed: v.optional(v.boolean()),
   /** Sync only: other collectors with this set open too, counted to the group cap. */
   alsoReportedBy: v.optional(v.number()),
-  /** Sync only, on the open queue: the collector's first message on the thread (their note), when there is one. */
+  /** Sync only, on the open queue: the collector's newest message on the thread, when there is one. */
   note: v.optional(v.string()),
 });
 
@@ -619,21 +619,21 @@ function collectorRequestOf(r: RequestDoc, awaiting: RequestAwaiting | undefined
   }
 }
 
-/** Messages a row's opening-note read looks through (the note is the thread's first message). */
-const OPENING_NOTE_SCAN = 3;
+/** Messages a row's latest-note read looks through, newest first (crew replies sit between the collector's words). */
+const LATEST_NOTE_SCAN = 5;
 
 /**
- * The collector's first message body on a thread, or undefined: one bounded
- * read, oldest first, at most `OPENING_NOTE_SCAN` messages. The crew's list
- * shows it under a report as main always has.
+ * The collector's newest message body on a thread, or undefined: one bounded
+ * read, newest first, at most `LATEST_NOTE_SCAN` messages. The crew's list
+ * quotes it under a report, so a row says what the collector last wrote.
  */
-async function openingNoteOf(ctx: ReadCtx, requestId: Id<"requests">): Promise<string | undefined> {
-  const first = await ctx.db
+async function latestNoteOf(ctx: ReadCtx, requestId: Id<"requests">): Promise<string | undefined> {
+  const latest = await ctx.db
     .query("requestMessages")
     .withIndex("by_request_at", (q) => q.eq("requestId", requestId))
-    .order("asc")
-    .take(OPENING_NOTE_SCAN);
-  return first.find((m) => m.from === "collector" && m.body !== undefined)?.body;
+    .order("desc")
+    .take(LATEST_NOTE_SCAN);
+  return latest.find((m) => m.from === "collector" && m.body !== undefined)?.body;
 }
 
 function adminRowOf(
@@ -866,7 +866,7 @@ export const queue = query({
         adminRowOf(
           r,
           r.kind === "sync" ? Math.min((inGroup.get(groupKeyOf(r)) ?? 1) - 1, SYNC_REPORT_GROUP_COUNT_CAP) : undefined,
-          r.kind === "sync" ? await openingNoteOf(ctx, r._id) : undefined,
+          r.kind === "sync" ? await latestNoteOf(ctx, r._id) : undefined,
         ),
       );
     }

@@ -71,12 +71,16 @@ export interface PanelCard {
   state: "listed" | "held";
 }
 
-/** "Both reported cards are listed." / "1 of 2 still held back as of your last sync." / the failed-run line. Null: nothing to say. */
+/** "Both reported cards are listed." / "1 card still held back as of your last sync." / "1 of 2 still held back as of your last sync." / the failed-run line. Null: nothing to say. */
 export function syncSummary(cards: readonly PanelCard[], lastRunFailed: boolean): string | null {
   if (lastRunFailed) return "Last sync didn't finish. Try again, or reply here.";
   if (cards.length === 0) return null;
   const held = cards.filter((c) => c.state === "held").length;
-  if (held > 0) return `${held} of ${cards.length} still held back as of your last sync.`;
+  if (held > 0) {
+    return cards.length === 1
+      ? "1 card still held back as of your last sync."
+      : `${held} of ${cards.length} still held back as of your last sync.`;
+  }
   if (cards.length === 1) return "The reported card is listed.";
   if (cards.length === 2) return "Both reported cards are listed.";
   return `All ${cards.length} reported cards are listed.`;
@@ -95,6 +99,8 @@ export function cardRowText(card: PanelCard, reasonWords: string): string {
 }
 
 export const SYNC_PANEL_COPY = {
+  /** Leads the panel while a Mark-fixed request waits on the collector's next sync. */
+  fixedSyncToSee: "Fixed. Sync to see it land.",
   listed: "Listed",
   held: "Still held back",
   cardsLabel: "Reported cards",

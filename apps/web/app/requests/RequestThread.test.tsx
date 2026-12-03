@@ -28,7 +28,7 @@ vi.mock("@/app/collection/final/data/store", () => ({
   writeErrorMessage: (e: unknown) => (e instanceof Error ? e.message : "Something went wrong."),
 }));
 
-import { NEW_MESSAGE_COPY, RequestThread } from "./RequestThread";
+import { NEW_MESSAGE_COPY, RequestThread, useComposer } from "./RequestThread";
 import { eventLine, senderWord, syncSummary } from "./threadCopy";
 
 const AT = Date.UTC(2026, 11, 2, 21, 5);
@@ -68,13 +68,89 @@ describe("thread words", () => {
     expect(syncSummary([card("listed"), card("listed")], false)).toBe("Both reported cards are listed.");
     expect(syncSummary([card("listed")], false)).toBe("The reported card is listed.");
     expect(syncSummary([card("held"), card("listed")], false)).toBe("1 of 2 still held back as of your last sync.");
-    expect(syncSummary([card("held")], false)).toBe("1 of 1 still held back as of your last sync.");
+    expect(syncSummary([card("held")], false)).toBe("1 card still held back as of your last sync.");
+    expect(syncSummary([card("held"), card("held")], false)).toBe("2 of 2 still held back as of your last sync.");
     expect(syncSummary([], true)).toBe("Last sync didn't finish. Try again, or reply here.");
     expect(syncSummary([], false)).toBeNull();
   });
 });
 
 describe("RequestThread", () => {
+  it("shows where the request stands beside the marketplace chip, in the list's own words", () => {
+    const withRequest = (over: Record<string, unknown>) => {
+      const t = thread();
+      answers.set("requests:thread", { ...t, request: { ...t.request, ...over } });
+    };
+    withRequest({ state: "open", lastMessageFrom: "crew" });
+    const first = render(<RequestThread side="collector" id="r1" />);
+    expect(screen.getByText("BuySportsCards")).toBeTruthy();
+    expect(screen.getByText("Your move")).toBeTruthy();
+    first.unmount();
+    withRequest({ state: "closed", resolution: "fixed" });
+    const second = render(<RequestThread side="collector" id="r1" />);
+    expect(screen.getByText("Fixed")).toBeTruthy();
+    second.unmount();
+    withRequest({ state: "closed" });
+    render(<RequestThread side="collector" id="r1" />);
+    expect(screen.getByText("Closed")).toBeTruthy();
+  });
+
+  it("marks the other side's messages for whoever is reading, with a class only", () => {
+    answers.set(
+      "requests:thread",
+      thread({
+        messages: [
+          { _id: "m1", from: "collector", body: "It never lists", at: AT },
+          { _id: "m2", from: "crew", body: "Fixed the link", at: AT + 1 },
+        ],
+      }),
+    );
+    const mine = render(<RequestThread side="collector" id="r1" />);
+    const mark = (text: string) => screen.getByText(text).closest("li")!.className.includes("border-l-");
+    expect([mark("It never lists"), mark("Fixed the link")]).toEqual([false, true]);
+    mine.unmount();
+    answers.set(
+      "requests:crewThread",
+      { ...thread({ messages: [{ _id: "m1", from: "collector", body: "It never lists", at: AT }, { _id: "m2", from: "crew", body: "Fixed the link", at: AT + 1 }] }), alsoReportedBy: 0 },
+    );
+    render(<RequestThread side="crew" id="r1" />);
+    expect([mark("It never lists"), mark("Fixed the link")]).toEqual([true, false]);
+  });
+
+  it("puts a kind's buttons beside Send, acting on the one box; a refusal marks the box and a run clears a stale Sent.", async () => {
+    answers.set("requests:crewThread", { ...thread(), alsoReportedBy: 0 });
+    answers.set("requests:crewReply", null);
+    function Act() {
+      const c = useComposer();
+      return (
+        <button
+          type="button"
+          onClick={() => (c.draft.trim() ? void c.run(async () => c.clear()) : c.refuse("Say something first."))}
+        >
+          Do it
+        </button>
+      );
+    }
+    render(<RequestThread side="crew" id="r1" composerActions={<Act />} composerHint="What this does." placeholder="e.g. Hi" />);
+    const box = screen.getByRole("textbox", { name: "Reply to the collector" }) as HTMLTextAreaElement;
+    expect(box.placeholder).toBe("e.g. Hi");
+    expect(document.getElementById(box.getAttribute("aria-describedby")!)?.textContent).toBe("What this does.");
+    const form = box.closest("form")!;
+    expect(within(form).getByRole("button", { name: "Do it" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Do it" }));
+    expect(screen.getByRole("alert").textContent).toBe("Say something first.");
+    expect(box.getAttribute("aria-invalid")).toBe("true");
+    expect(document.activeElement).toBe(box);
+    fireEvent.change(box, { target: { value: "x" } });
+    expect(box.getAttribute("aria-invalid")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(note().textContent).toBe("Sent."));
+    fireEvent.change(box, { target: { value: "y" } });
+    fireEvent.click(screen.getByRole("button", { name: "Do it" }));
+    await waitFor(() => expect(box.value).toBe(""));
+    expect(note().textContent).toBe("");
+  });
+
   it("marks the thread read once, and lists the timeline in the collector's words", async () => {
     answers.set(
       "requests:thread",

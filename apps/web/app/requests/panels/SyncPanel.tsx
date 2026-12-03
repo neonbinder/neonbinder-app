@@ -18,21 +18,22 @@ export function SyncPanel({ id }: { id: string }) {
   const thread = useQuery(api.requests.thread, { id });
   const request = thread?.request;
   const canWithdraw = request !== undefined && request.state === "open" && !request.crewReplied;
+  // Marked fixed and no finished sync since: the next sync is what shows the cards landing.
+  const fixedAwaitingSync = request?.kind === "sync" && request.awaiting === "syncToSee";
   if (!status) return null;
 
   const summary = syncSummary(status.cards, status.lastRunFailed);
   return (
     <div className="space-y-3 rounded-md border border-rule-strong px-3 py-2">
-      <div className="flex flex-wrap items-start gap-2">
-        <div className="min-w-0 flex-1 space-y-1 [overflow-wrap:anywhere]">
-          {summary && <p className="text-sm text-ink">{summary}</p>}
-          {status.failure && <p className="text-sm text-ink-2">{status.failure}</p>}
-          {status.lastFinishedAt !== undefined && (
-            <p className="text-xs text-ink-3">{lastSyncedLine(status.lastFinishedAt)}</p>
-          )}
-        </div>
-        <SyncButton variantId={status.variantId} title={status.label} />
+      <div className="space-y-1 [overflow-wrap:anywhere]">
+        {fixedAwaitingSync && <p className="text-sm font-semibold text-neon-green-text">{SYNC_PANEL_COPY.fixedSyncToSee}</p>}
+        {summary && <p className="text-sm text-ink">{summary}</p>}
+        {status.failure && <p className="text-sm text-ink-2">{status.failure}</p>}
+        {status.lastFinishedAt !== undefined && (
+          <p className="text-xs text-ink-3">{lastSyncedLine(status.lastFinishedAt)}</p>
+        )}
       </div>
+      <SyncButton variantId={status.variantId} title={status.label} prominent />
       {status.cards.length > 0 && (
         <ul aria-label={SYNC_PANEL_COPY.cardsLabel} className="space-y-1">
           {status.cards.map((c) => (

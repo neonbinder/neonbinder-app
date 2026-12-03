@@ -164,8 +164,8 @@ describe("Card Requests in the URL", () => {
     show(["/admin/card-requests?kind=sync"]);
     fireEvent.click(within(reports()).getByRole("button", { name: /^BuySportsCards: 2024 Topps Chrome Base/ }));
     expect(url()).toBe("/admin/card-requests?kind=sync&open=sr1");
-    expect(within(screen.getByRole("region", { name: "Review" })).getByRole("heading", { level: 3 }).textContent).toBe(
-      "Sync report: 2024 Topps Chrome Base",
+    expect(within(screen.getByRole("region", { name: "Review" })).getByRole("heading", { level: 2 }).textContent).toBe(
+      "2024 Topps Chrome Base",
     );
     back();
     expect(url()).toBe("/admin/card-requests?kind=sync");
@@ -220,7 +220,7 @@ describe("Card Requests in the URL", () => {
     show(["/admin/card-requests?kind=sync&open=sr1"]);
     expect(within(chips()).getByRole("radio", { name: "Sync reports", checked: true })).toBeTruthy();
     expect(queries).toContainEqual({ name: "syncReports:review", args: { id: "sr1" } });
-    expect(screen.getByRole("heading", { level: 3, name: "Sync report: 2024 Topps Chrome Base" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "2024 Topps Chrome Base" })).toBeTruthy();
   });
 
   it("an unknown status reads as Waiting", () => {
@@ -265,6 +265,53 @@ describe("Card Requests in the URL", () => {
     await waitFor(() => expect(url()).toBe("/admin/card-requests?kind=sync"));
     back();
     expect(url()).toBe("/before");
+  });
+});
+
+describe("landing on the chip that holds the unread item", () => {
+  /** The unread read the bare page makes (no `kind`) answers with these rows; the chips' own reads stay as the fixtures. */
+  const unread = (rows: unknown[]) =>
+    answers.set("requests:queue", (args: unknown) =>
+      (args as { kind?: string }).kind === undefined ? { rows, more: false } : { rows: [], more: false },
+    );
+  const UNREAD_SYNC = { ...REPORT, crewUnread: true };
+  const UNREAD_CARD = { ...REPORT, _id: "cr1", kind: "card", crewUnread: true };
+
+  it("a bare URL replaces itself with Sync reports when only they hold an unread message", async () => {
+    unread([UNREAD_SYNC]);
+    show(["/before", "/admin/card-requests"]);
+    await waitFor(() => expect(url()).toBe("/admin/card-requests?kind=sync"));
+    expect(within(chips()).getByRole("radio", { name: "Sync reports", checked: true })).toBeTruthy();
+    // A replace: Back goes to where the admin came from, not to the bare page.
+    back();
+    expect(url()).toBe("/before");
+  });
+
+  it("stays on Waiting when a card or set request holds an unread message, or nothing does", () => {
+    unread([UNREAD_SYNC, UNREAD_CARD]);
+    show(["/admin/card-requests"]);
+    expect(url()).toBe("/admin/card-requests");
+    expect(within(chips()).getByRole("radio", { name: "Waiting", checked: true })).toBeTruthy();
+    cleanup();
+    unread([{ ...REPORT, crewUnread: false }]);
+    show(["/admin/card-requests"]);
+    expect(url()).toBe("/admin/card-requests");
+  });
+
+  it("a URL that names a view or an item wins, and asks nothing about unread", () => {
+    unread([UNREAD_SYNC]);
+    show(["/admin/card-requests?status=added"]);
+    expect(url()).toBe("/admin/card-requests?status=added");
+    expect(queries).not.toContainEqual({ name: "requests:queue", args: { view: "open" } });
+  });
+
+  it("picking Waiting afterwards stays on Waiting", async () => {
+    unread([UNREAD_SYNC]);
+    show(["/admin/card-requests"]);
+    await waitFor(() => expect(url()).toBe("/admin/card-requests?kind=sync"));
+    filter("Waiting");
+    await waitFor(() => expect(url()).toBe("/admin/card-requests"));
+    expect(within(chips()).getByRole("radio", { name: "Waiting", checked: true })).toBeTruthy();
   });
 });
 

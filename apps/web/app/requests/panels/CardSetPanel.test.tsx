@@ -2,7 +2,8 @@
  * NEO-720 — a card or set request's panel on its thread: Withdraw behind the
  * confirm that says what goes with it.
  */
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls = vi.hoisted(() => [] as { name: string; args: unknown }[]);
@@ -50,6 +51,33 @@ describe("CardSetPanel", () => {
     expect(screen.queryByRole("button", { name: "Withdraw A card" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Remove A card" }));
     expect(screen.getByRole("group", { name: "Remove A card?" })).toBeTruthy();
+  });
+
+  it("an added card request links to the card in the collection", () => {
+    answers.set("collectionRequests:mine", [
+      { _id: "r4", kind: "card", status: "added", label: "A card", copies: 1, cards: 0, addedCardId: "card9" },
+    ]);
+    render(<MemoryRouter><CardSetPanel id="r4" /></MemoryRouter>);
+    expect(screen.getByRole("link", { name: "See it in your binder" }).getAttribute("href")).toBe("/collection?tab=checklists&card=card9");
+    expect(screen.queryByRole("button", { name: /Withdraw|Remove/ })).toBeNull();
+  });
+
+  it("an added set request links to the set, with its leftovers still below", () => {
+    answers.set("collectionRequests:mine", [
+      { _id: "r5", kind: "set", status: "added", label: "A set", copies: 1, cards: 2, privateSetId: "ps1", addedSetId: "set7" },
+    ]);
+    answers.set("collectionRequests:privateSetCards", []);
+    render(<MemoryRouter><CardSetPanel id="r5" /></MemoryRouter>);
+    expect(screen.getByRole("link", { name: "See it in your binder" }).getAttribute("href")).toBe("/collection?tab=checklists&set=set7");
+  });
+
+  it("a waiting or declined request has no See it link, and an added one with no id has nothing at all", () => {
+    render(<MemoryRouter><CardSetPanel id="r1" /></MemoryRouter>);
+    expect(screen.queryByRole("link")).toBeNull();
+    cleanup();
+    answers.set("collectionRequests:mine", [{ _id: "r6", kind: "card", status: "added", label: "A card", copies: 0, cards: 0 }]);
+    const { container } = render(<MemoryRouter><CardSetPanel id="r6" /></MemoryRouter>);
+    expect(container.textContent).toBe("");
   });
 
   it("keeps its alert mounted and empty, so a refusal is announced when it arrives", () => {
