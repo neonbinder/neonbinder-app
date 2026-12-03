@@ -1336,3 +1336,43 @@ describe("attachedSidesOf — the insert/parallel leaf gate (NEO-312)", () => {
     expect(attachedSidesOf(chain)).toEqual(["bsc", "sportlots"]);
   });
 });
+
+describe("a BSC parallel filed as an insert (NEO-729)", () => {
+  // The Insert type carries variant=insert; the moved row overrides it with the
+  // Parallels type's variant id, copied beside its own variantName.
+  const insertType = row("variantType", {
+    value: "Insert",
+    bsc: { b0: "insert" },
+    facets: { b0: "variant" },
+  });
+  const movedInsert = row("insert", {
+    value: "Anime Kanji",
+    bsc: { b0: "anime-kanji", b1: "parallel" },
+    facets: { b0: "variantName", b1: "variant" },
+  });
+  const chain = [linkedSport, linkedYear, linkedSetName, insertType, movedInsert];
+
+  test("the checklist gate resolves BSC for the moved insert, with its own leaf gate", () => {
+    const out = resolvableSides(chain, { bscScope: "checklist", leafGate: true });
+    expect(out.bsc.resolvable).toBe(true);
+    expect(resolveBscFacetFilters(chain).filters.variant).toEqual(["parallel"]);
+  });
+
+  test("the leaf owns its BSC source and BSC is attached", () => {
+    expect(leafOwnsSource(movedInsert, "bsc")).toBe(true);
+    expect(attachedSidesOf(chain)).toEqual(["bsc"]);
+  });
+
+  test("a refractor grouped under it (insert ancestor dropped) resolves from its own two tags", () => {
+    const refractor = row("parallel", {
+      value: "Kanji Refractor",
+      bsc: { b0: "kanji-refractor", b1: "parallel" },
+      facets: { b0: "variantName", b1: "variant" },
+    });
+    const judged = [linkedSport, linkedYear, linkedSetName, insertType, refractor];
+    expect(
+      resolvableSides(judged, { bscScope: "checklist", leafGate: true }).bsc.resolvable,
+    ).toBe(true);
+    expect(attachedSidesOf([...judged.slice(0, 4), movedInsert, refractor])).toEqual(["bsc"]);
+  });
+});

@@ -163,12 +163,18 @@ async function seedSet(t: T) {
   };
 }
 
-async function store(t: T, parentId: Id_, lines: Array<{ value: string; bsc: string }>) {
+async function store(
+  t: T,
+  parentId: Id_,
+  lines: Array<{ value: string; bsc: string }>,
+  bscAxisFrom?: Id_,
+) {
   const res = await t
     .withIdentity(ADMIN)
     .mutation(api.setReconciliation.storeReconciledOptions, {
       level: "insert",
       parentId,
+      ...(bscAxisFrom ? { bscAxisFrom } : {}),
       reconciledItems: lines.map((l) => ({
         value: l.value,
         platformData: { bsc: l.bsc },
@@ -357,6 +363,53 @@ describe("the Fetch step's key equals the key the build sends (R1)", () => {
     expectOneKey(built, fetchStep);
     // The insert's own id (variantName) is not in what the build sent.
     expect(built[0].variantName).toEqual(["gold"]);
+  });
+
+  test("NEO-729: a BSC parallel filed as an insert sends the request the Parallel type's Fetch step keyed", async () => {
+    const t = convexTest(schema, modules);
+    const { insertType, parallelType } = await seedSet(t);
+    // The Fetch step keys the line on the PARALLEL type's chain: variant=parallel.
+    const fetchStep = await fetchStepKey(t, parallelType, "anime-kanji");
+    const idOf = await store(
+      t,
+      insertType,
+      [{ value: "Anime Kanji", bsc: "anime-kanji" }],
+      parallelType,
+    );
+
+    const requests = await sentBy(() => fetchChecklist(t, idOf("Anime Kanji")));
+    expectOneKey(requests, fetchStep);
+    expect(requests[0].variant).toEqual(["parallel"]);
+    expect(requests[0].variantName).toEqual(["anime-kanji"]);
+    // And it is not the insert request an untagged insert would send.
+    expect(fetchStep).not.toBe(await fetchStepKey(t, insertType, "anime-kanji"));
+  });
+
+  test("NEO-729: a refractor of a moved insert, filed the same way then grouped, builds with its own variant=parallel request", async () => {
+    const t = convexTest(schema, modules);
+    const { insertType, parallelType } = await seedSet(t);
+    const fetchStep = await fetchStepKey(t, parallelType, "kanji-refractor");
+    const idOf = await store(
+      t,
+      insertType,
+      [
+        { value: "Anime Kanji", bsc: "anime-kanji" },
+        { value: "Kanji Refractor", bsc: "kanji-refractor" },
+      ],
+      parallelType,
+    );
+    const [kanji, refractor] = [idOf("Anime Kanji"), idOf("Kanji Refractor")];
+    await group(t, insertType, [{ insertId: refractor, targetInsertId: kanji }]);
+    await giveCards(t, kanji);
+
+    const row = await t.run(async (ctx) => ctx.db.get(refractor));
+    expect(row?.level).toBe("parallel");
+    expect(row?.platformFacets).toEqual({ bsc: { b0: "variantName", b1: "variant" } });
+
+    const built = await sentBy(() => build(t, refractor));
+    expectOneKey(built, fetchStep);
+    expect(built[0].variant).toEqual(["parallel"]);
+    expectOneKey(await sentBy(() => fetchChecklist(t, refractor)), fetchStep);
   });
 
   test("a parallel and its insert are different requests, so never one entry", async () => {
