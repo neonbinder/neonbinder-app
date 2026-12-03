@@ -23,7 +23,13 @@ vi.mock("@clerk/clerk-react", () => ({
   }),
 }));
 
-import BinderTabs, { NAV_ITEMS } from "./binder-tabs";
+import BinderTabs, { NAV_ITEMS, navCountText, type NavCounts } from "./binder-tabs";
+
+/** What a control's aria-describedby points at, as text. */
+function described(el: HTMLElement): string | undefined {
+  const id = el.getAttribute("aria-describedby");
+  return id ? document.getElementById(id)?.textContent ?? undefined : undefined;
+}
 
 // The first tab has no offset, and the browser normalises its "-0px" to "0px".
 const staircase = (count: number) =>
@@ -31,10 +37,10 @@ const staircase = (count: number) =>
     index === 0 ? "margin-right: 0px;" : `margin-right: -${index * 6}px;`,
   );
 
-function renderTabs() {
+function renderTabs(counts?: NavCounts) {
   render(
     <MemoryRouter initialEntries={["/dashboard"]}>
-      <BinderTabs />
+      <BinderTabs counts={counts} />
     </MemoryRouter>,
   );
   return screen.getByRole("navigation").querySelectorAll("a");
@@ -100,5 +106,58 @@ describe("BinderTabs", () => {
     expect(hrefs).toContain("/print");
     expect(hrefs).not.toContain("/labels");
     expect(hrefs).not.toContain("/qr-code");
+  });
+
+  it("puts Requests between Inventory and Admin, in its own amber hue (NEO-720)", () => {
+    const labels = NAV_ITEMS.map((item) => item.label);
+    expect(labels.slice(labels.indexOf("Inventory"), labels.indexOf("Admin") + 1)).toEqual([
+      "Inventory",
+      "Requests",
+      "Admin",
+    ]);
+    const requests = NAV_ITEMS.find((item) => item.label === "Requests");
+    expect(requests?.path).toBe("/requests");
+    expect(requests?.hueClass).toBe("tab-hue-amber");
+    role = undefined;
+    renderTabs();
+    expect(screen.getByRole("link", { name: "Requests" }).getAttribute("href")).toBe("/requests");
+  });
+
+  describe("count badges (NEO-720)", () => {
+    it("shows the collector's count beside Requests and the crew's beside Admin, in the link's description not its name", () => {
+      renderTabs({ requests: { unread: 3, more: false }, crew: { unread: 12, more: false } });
+      const requests = screen.getByRole("link", { name: "Requests" });
+      const admin = screen.getByRole("link", { name: "Admin" });
+      expect(requests.textContent).toContain("3");
+      expect(admin.textContent).toContain("12");
+      expect(described(requests)).toBe("3 unread");
+      expect(described(admin)).toBe("12 unread");
+    });
+
+    it("reads 99+ past the cap", () => {
+      renderTabs({ requests: { unread: 99, more: true } });
+      expect(described(screen.getByRole("link", { name: "Requests" }))).toBe("99+ unread");
+    });
+
+    it("gives Collection and Inventory no badge, and no description for a zero count", () => {
+      renderTabs({ requests: { unread: 0, more: false }, crew: { unread: 4, more: false } });
+      expect(screen.getByRole("link", { name: "Requests" }).getAttribute("aria-describedby")).toBeNull();
+      expect(screen.getByRole("link", { name: "Collection" }).getAttribute("aria-describedby")).toBeNull();
+      expect(screen.getByRole("link", { name: "Inventory" }).getAttribute("aria-describedby")).toBeNull();
+    });
+
+    it("never shows the crew's count to a non-admin (the layout subscribes for admins only)", () => {
+      role = undefined;
+      renderTabs({ requests: { unread: 2, more: false } });
+      expect(screen.queryByRole("link", { name: "Admin" })).toBeNull();
+      expect(described(screen.getByRole("link", { name: "Requests" }))).toBe("2 unread");
+    });
+
+    it("reads nothing for no count", () => {
+      expect(navCountText(undefined)).toBeNull();
+      expect(navCountText({ unread: 0, more: false })).toBeNull();
+      expect(navCountText({ unread: 7, more: false })).toBe("7");
+      expect(navCountText({ unread: 99, more: true })).toBe("99+");
+    });
   });
 });

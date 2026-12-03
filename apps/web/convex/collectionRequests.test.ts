@@ -97,7 +97,6 @@ describe("requestCard", () => {
         kind: "card",
         status: "waiting",
         label: "2024 Topps Chrome #7 Mike Piazza",
-        notes: "gold foil",
         privateCardId,
         copies: 0,
         cards: 1,
@@ -114,7 +113,10 @@ describe("requestCard", () => {
       privateSet: null,
     });
     const request = await s.t.run((ctx) => ctx.db.get(requestId));
-    expect(request?.searched).toBe("piazza 7");
+    expect(request).toMatchObject({ kind: "card", state: "open", subject: { privateCardId }, detail: { searched: "piazza 7" } });
+    // The note is the thread's first message, from the collector.
+    const thread = await s.me.query(api.requests.thread, { id: requestId });
+    expect(thread?.messages.map((m) => [m.from, m.body])).toEqual([["collector", "gold foil"]]);
   });
 
   test("a checklist that isn't listed is typed, and lands in the label", async () => {
@@ -131,7 +133,7 @@ describe("requestCard", () => {
     await expect(askBase(s, { player: "  " })).rejects.toThrow(/Add the player/);
     await expect(askBase(s, { variantId: undefined })).rejects.toThrow(/Pick the checklist/);
     await expect(askBase(s, { setId: s.fx.set86Id })).rejects.toThrow(/isn't in this set/);
-    expect(await s.t.run((ctx) => ctx.db.query("cardRequests").collect())).toEqual([]);
+    expect(await s.t.run((ctx) => ctx.db.query("requests").collect())).toEqual([]);
     expect(await s.t.run((ctx) => ctx.db.query("privateCards").collect())).toEqual([]);
   });
 
@@ -225,7 +227,11 @@ describe("decline", () => {
     const { requestId, privateCardId } = await askBase(s);
     await s.admin.mutation(api.collectionRequests.decline, { requestId, note: "Not a licensed issue" });
     const [mine] = await s.me.query(api.collectionRequests.mine, {});
-    expect(mine).toMatchObject({ status: "declined", decisionNote: "Not a licensed issue" });
+    expect(mine).toMatchObject({ status: "declined" });
+    // The decision is a crew message that closes the request: the collector reads the note on the thread.
+    const thread = await s.me.query(api.requests.thread, { id: requestId });
+    expect(thread?.request).toMatchObject({ state: "closed", resolution: "declined", closedBy: "crew", unread: true });
+    expect(thread?.messages.at(-1)).toMatchObject({ from: "crew", event: "closed", resolution: "declined", body: "Not a licensed issue" });
     await s.me.mutation(api.collection.addHave, { cardId: privateCardId });
     const [card] = await s.me.query(api.collectionRequests.privateCards, { ids: [privateCardId] });
     expect(card?.status).toBe("declined");
@@ -233,6 +239,55 @@ describe("decline", () => {
     await expect(s.admin.mutation(api.collectionRequests.decline, { requestId })).rejects.toThrow(
       /isn't waiting/,
     );
+  });
+});
+
+describe("NEO-720: the collector closing and reopening their own request", () => {
+  test("a collector close reads Closed, never declined, on every status this module derives; the crew's Declined view lists crew declines only", async () => {
+    const s = await setup();
+    const { requestId, privateCardId } = await askBase(s);
+    await s.me.mutation(api.requests.close, { id: requestId });
+    const [mine] = await s.me.query(api.collectionRequests.mine, {});
+    expect(mine).toMatchObject({ _id: requestId, status: "closed" });
+    const [card] = await s.me.query(api.collectionRequests.privateCards, { ids: [privateCardId] });
+    expect(card?.status).toBe("closed");
+    expect((await s.admin.query(api.collectionRequests.review, { requestId }))?.status).toBe("closed");
+    expect((await s.admin.query(api.collectionRequests.review, { requestId }))?.privateCard?.status).toBe("closed");
+    const row = await s.t.run((ctx) => ctx.db.get(requestId));
+    expect(row).toMatchObject({ state: "closed", closedBy: "collector" });
+    expect(row?.resolution).toBeUndefined();
+    // Not waiting, not declined: the crew's queues name neither.
+    expect(await s.admin.query(api.collectionRequests.queue, {})).toHaveLength(0);
+    expect(await s.admin.query(api.collectionRequests.queue, { status: "declined" })).toHaveLength(0);
+    expect(await s.admin.query(api.collectionRequests.waitingCount, {})).toBe(0);
+
+    // A crew decline on another request still lists there.
+    const other = await askBase(s, {}, s.them);
+    await s.admin.mutation(api.collectionRequests.decline, { requestId: other.requestId });
+    expect((await s.admin.query(api.collectionRequests.queue, { status: "declined" })).map((q) => q._id)).toEqual([other.requestId]);
+    expect((await s.admin.query(api.collectionRequests.queue, { status: "declined" }))[0].status).toBe("declined");
+  });
+
+  test("a reopened card request stays in the crew's open queue and count, whatever its earlier resolution", async () => {
+    const s = await setup();
+    const declined = await askBase(s);
+    const added = await askBase(s, { cardNumber: "#8", player: "Someone Else" });
+    await s.admin.mutation(api.collectionRequests.decline, { requestId: declined.requestId });
+    await s.admin.mutation(api.collectionRequests.approveCard, { requestId: added.requestId, cardId: s.fx.gooden1 });
+    expect(await s.admin.query(api.collectionRequests.waitingCount, {})).toBe(0);
+
+    await s.me.mutation(api.requests.reply, { id: declined.requestId, body: "Any news?" });
+    await s.me.mutation(api.requests.reply, { id: added.requestId, body: "It's not the right card." });
+
+    const queue = await s.admin.query(api.collectionRequests.queue, {});
+    expect(queue.map((q) => [q._id, q.status, q.previousResolution])).toEqual([
+      [declined.requestId, "waiting", "declined"],
+      [added.requestId, "added", "added"],
+    ]);
+    expect(await s.admin.query(api.collectionRequests.waitingCount, {})).toBe(2);
+    // Open again, so neither is in the closed views.
+    expect(await s.admin.query(api.collectionRequests.queue, { status: "declined" })).toHaveLength(0);
+    expect(await s.admin.query(api.collectionRequests.queue, { status: "added" })).toHaveLength(0);
   });
 });
 
@@ -266,7 +321,10 @@ describe("approveCard", () => {
     });
     expect(await s.t.run((ctx) => ctx.db.get(privateCardId))).toBeNull();
     const [mine] = await s.me.query(api.collectionRequests.mine, {});
-    expect(mine).toMatchObject({ status: "added", addedCardId: newCard, decisionNote: "Added!", cards: 0 });
+    expect(mine).toMatchObject({ status: "added", addedCardId: newCard, cards: 0 });
+    const thread = await s.me.query(api.requests.thread, { id: requestId });
+    expect(thread?.request).toMatchObject({ state: "closed", resolution: "added", subject: {}, detail: { addedCardId: newCard } });
+    expect(thread?.messages.at(-1)).toMatchObject({ from: "crew", event: "closed", resolution: "added", body: "Added!" });
     expect(await tallyOf(s)).toMatchObject({ copies: 1, lines: 1, distinctCards: 1 });
     const completion = await s.me.query(api.collection.setCompletion, { setId: s.fx.setId });
     expect(completion.ownedAll).toBe(1);
@@ -494,19 +552,109 @@ describe("review", () => {
   test("review: a malformed id, or another table's id, reads as not there rather than throwing", async () => {
     const s = await setup();
     const reportId = await s.t.run((ctx) =>
-      ctx.db.insert("syncReports", {
+      ctx.db.insert("requests", {
         ownerId: ME.subject,
-        platform: "bsc",
-        variantId: s.fx.baseId,
+        kind: "sync",
+        state: "open",
         label: "x",
-        cards: [],
-        heldBack: 1,
-        status: "open",
+        openedAt: 1,
+        activityAt: 1,
+        messageCount: 0,
+        collectorUnread: false,
+        crewUnread: false,
         lastUpdated: 0,
+        subject: { variantId: s.fx.baseId, platform: "bsc" },
+        detail: { cards: [], heldBack: 1 },
       }),
     );
     for (const requestId of ["", " ", "not-an-id", "%00", "j57".repeat(40), reportId]) {
       expect(await s.admin.query(api.collectionRequests.review, { requestId })).toBeNull();
     }
+  });
+});
+
+describe("NEO-720: a decision is a crew message that closes the thread", () => {
+  test("approveCard closes with resolution added and the note as a crew message the collector has unread; no note posts a bodyless close", async () => {
+    const s = await setup();
+    const withNote = await askBase(s);
+    const noNote = await askBase(s, { cardNumber: "#8", player: "Someone Else" });
+    await s.admin.mutation(api.collectionRequests.approveCard, { requestId: withNote.requestId, cardId: s.fx.gooden1, note: "  Added as #1.  " });
+    await s.admin.mutation(api.collectionRequests.approveCard, { requestId: noNote.requestId, cardId: s.fx.gooden1 });
+
+    const a = await s.me.query(api.requests.thread, { id: withNote.requestId });
+    expect(a?.request).toMatchObject({ state: "closed", resolution: "added", closedBy: "crew", unread: true });
+    expect(a?.messages.at(-1)).toMatchObject({ from: "crew", event: "closed", resolution: "added", body: "Added as #1." });
+    const b = await s.me.query(api.requests.thread, { id: noNote.requestId });
+    expect(b?.request).toMatchObject({ state: "closed", resolution: "added", unread: false });
+    expect(b?.messages.at(-1)?.body).toBeUndefined();
+    expect(JSON.stringify([a, b])).not.toContain(ADMIN.subject);
+  });
+
+  test("approveSet closes the same way, and a decision on an already closed request is made in place, with no reopen between", async () => {
+    const s = await setup();
+    const { requestId } = await s.me.mutation(api.collectionRequests.requestSet, { sportId: s.fx.sportId, year: "1986", brand: "Topps", name: "Topps Traded" });
+    await s.admin.mutation(api.collectionRequests.decline, { requestId, note: "Not yet." });
+    await s.admin.mutation(api.collectionRequests.approveSet, { requestId, setId: s.fx.setId, note: "Changed our minds." });
+    const thread = await s.me.query(api.requests.thread, { id: requestId });
+    expect(thread?.request).toMatchObject({ state: "closed", resolution: "added" });
+    expect(thread?.messages.map((m) => [m.from, m.event, m.resolution, m.body])).toEqual([
+      ["crew", "closed", "declined", "Not yet."],
+      ["crew", "closed", "added", "Changed our minds."],
+    ]);
+  });
+});
+
+describe("NEO-720: a legacy cardRequests id resolves through migratedTo", () => {
+  /** A request whose private card still names a legacy row that the backfill has (or has not) moved. */
+  async function legacyFor(s: S, moved: boolean) {
+    const { requestId, privateCardId } = await askBase(s);
+    const legacyId = await s.t.run((ctx) =>
+      ctx.db.insert("cardRequests", {
+        ownerId: ME.subject, kind: "card", status: "waiting", label: "x", lastUpdated: 0, ...(moved ? { migratedTo: requestId } : {}),
+      }),
+    );
+    await s.t.run((ctx) => ctx.db.patch(privateCardId, { requestId: legacyId }));
+    return { requestId, privateCardId, legacyId };
+  }
+
+  test("a moved legacy id works for the collector's withdraw and the crew's decline and approve", async () => {
+    const s = await setup();
+    const a = await legacyFor(s, true);
+    await s.admin.mutation(api.collectionRequests.decline, { requestId: a.legacyId, note: "No." });
+    expect((await s.t.run((ctx) => ctx.db.get(a.requestId)))?.resolution).toBe("declined");
+    await s.admin.mutation(api.collectionRequests.approveCard, { requestId: a.legacyId, cardId: s.fx.gooden1 });
+    expect((await s.t.run((ctx) => ctx.db.get(a.requestId)))?.resolution).toBe("added");
+
+    const b = await legacyFor(s, true);
+    await expect(s.me.mutation(api.collectionRequests.withdraw, { requestId: b.legacyId })).resolves.toMatchObject({ cards: 1 });
+    expect(await s.t.run((ctx) => ctx.db.get(b.requestId))).toBeNull();
+  });
+
+  test("a read through a moved legacy id says the request's own status; an unmoved one never throws", async () => {
+    const s = await setup();
+    const moved = await legacyFor(s, true);
+    await s.admin.mutation(api.collectionRequests.decline, { requestId: moved.requestId });
+    const [m] = await s.me.query(api.collectionRequests.privateCards, { ids: [moved.privateCardId] });
+    expect(m?.status).toBe("declined");
+    const unmoved = await legacyFor(s, false);
+    await expect(s.me.query(api.collectionRequests.privateCards, { ids: [unmoved.privateCardId] })).resolves.toHaveLength(1);
+  });
+
+  test("an unmoved legacy id, and another collector's moved id, refuse a write with the same code and words", async () => {
+    const s = await setup();
+    const unmoved = await legacyFor(s, false);
+    const unmovedRefusal = await s.me
+      .mutation(api.collectionRequests.withdraw, { requestId: unmoved.legacyId })
+      .then(() => null, (e: unknown) => e);
+    const moved = await legacyFor(s, true);
+    const foreignRefusal = await s.them
+      .mutation(api.collectionRequests.withdraw, { requestId: moved.legacyId })
+      .then(() => null, (e: unknown) => e);
+    expect(unmovedRefusal).not.toBeNull();
+    expect(foreignRefusal).not.toBeNull();
+    expect((unmovedRefusal as { data?: unknown }).data).toEqual((foreignRefusal as { data?: unknown }).data);
+    expect(String((foreignRefusal as Error).message)).toMatch(/isn't one of yours/);
+    await expect(s.admin.mutation(api.collectionRequests.decline, { requestId: unmoved.legacyId })).rejects.toThrow(/isn't there anymore/);
+    expect(await s.t.run((ctx) => ctx.db.get(moved.requestId))).not.toBeNull();
   });
 });

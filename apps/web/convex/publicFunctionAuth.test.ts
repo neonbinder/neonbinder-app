@@ -920,6 +920,18 @@ describe("NEO-214: the Set Builder admin panel and its client-callable functions
     expect(src).not.toContain(`export const ${fn} = mutation(`);
   });
 
+  test.each([
+    // NEO-725 — the armed age-rule resolver: a write and the action that
+    // drives it, both identity-less (a scheduled run has no identity).
+    ["applyIdentityAgeRuleOne", "internalMutation"],
+    ["resolveIdentitiesRuledOutByAge", "internalAction"],
+  ])("%s (mlbSyncSuggestions) is declared %s, not public", (fn, keyword) => {
+    const src = readFileSync(join(__dirname, "mlbSyncSuggestions.ts"), "utf8");
+    expect(src).toContain(`export const ${fn} = ${keyword}({`);
+    const publicKeyword = keyword === "internalMutation" ? "mutation" : "action";
+    expect(src).not.toContain(`export const ${fn} = ${publicKeyword}(`);
+  });
+
   test("wipeLegacyBaseChildren is gone", () => {
     // A public `mutation` with `requireAdmin` and NO env gate that deleted
     // every insert/parallel under every "Base" variantType across the whole
@@ -3288,6 +3300,7 @@ describe("NEO-464 testing dashboard seeds — testing deployments only, signed i
     ["testing.seedMyTestSale", (t) => t.mutation(api.testing.seedMyTestSale, {})],
     ["testing.seedMyTestSync", (t) => t.mutation(api.testing.seedMyTestSync, { pending: true, error: true })],
     ["testing.clearMyTestDashboardSeeds", (t) => t.mutation(api.testing.clearMyTestDashboardSeeds, {})],
+    ["testing.seedMyTestSyncFinish", (t) => t.mutation(api.testing.seedMyTestSyncFinish, { outcome: "clean" })],
   ];
   test.each(CALLS)("%s is refused in production and to an anonymous caller", async (_name, call) => {
     const saved = process.env.TESTING_RESET_SECRET;
@@ -3932,9 +3945,25 @@ describe("NEO-520: the eBay order seed is locked like the other testing seeds", 
  */
 describe("NEO-536: sync reports are the caller's own, and closing them is admin-gated", () => {
   const NOT_AN_ID = "not-an-id";
+  /**
+   * A write that passes its identity gate on a malformed id refuses as "not
+   * found" (a ConvexError); that is the signed-in answer, not a gate failure.
+   * Anything else (Not authenticated, Admin access required) rethrows.
+   */
+  const refusedAsNotFound = (e: unknown) => {
+    if (e instanceof Error && /Not authenticated|Admin access required/.test(e.message)) throw e;
+    return null;
+  };
   const SIGNED_IN_GATED: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
-    ["syncReports.mine", (t) => t.query(api.syncReports.mine, {})],
+    ["syncReports.myStatus", (t) => t.query(api.syncReports.myStatus, { id: NOT_AN_ID })],
     ["crewDesk.mine", (t) => t.query(api.crewDesk.mine, {})],
+    // NEO-720: the request engine's collector half, owner-scoped (requests.test.ts).
+    ["requests.mine", (t) => t.query(api.requests.mine, { show: "open" })],
+    ["requests.thread", (t) => t.query(api.requests.thread, { id: NOT_AN_ID })],
+    ["requests.counts", (t) => t.query(api.requests.counts, {})],
+    ["requests.reply", (t) => t.mutation(api.requests.reply, { id: NOT_AN_ID, body: "x" }).catch(refusedAsNotFound)],
+    ["requests.close", (t) => t.mutation(api.requests.close, { id: NOT_AN_ID }).catch(refusedAsNotFound)],
+    ["requests.markRead", (t) => t.mutation(api.requests.markRead, { id: NOT_AN_ID })],
   ];
 
   test.each(SIGNED_IN_GATED)("%s rejects an anonymous caller", async (_name, call) => {
@@ -3951,6 +3980,16 @@ describe("NEO-536: sync reports are the caller's own, and closing them is admin-
     ["syncReports.queue", (t) => t.query(api.syncReports.queue, {})],
     ["syncReports.review", (t) => t.query(api.syncReports.review, { id: NOT_AN_ID })],
     ["crewDesk.waiting", (t) => t.query(api.crewDesk.waiting, {})],
+    // NEO-720: the request engine's crew half.
+    ["requests.queue", (t) => t.query(api.requests.queue, { view: "open" })],
+    ["requests.crewThread", (t) => t.query(api.requests.crewThread, { id: NOT_AN_ID })],
+    ["requests.crewCounts", (t) => t.query(api.requests.crewCounts, {})],
+    ["requests.crewMarkRead", (t) => t.mutation(api.requests.crewMarkRead, { id: NOT_AN_ID })],
+    ["requests.crewReply", (t) => t.mutation(api.requests.crewReply, { id: NOT_AN_ID, body: "x" }).catch(refusedAsNotFound)],
+    [
+      "requests.crewClose",
+      (t) => t.mutation(api.requests.crewClose, { id: NOT_AN_ID, resolution: "fixed" }).catch(refusedAsNotFound),
+    ],
   ];
 
   test.each(ADMIN_READS)("%s rejects anonymous and signed-in non-admin callers, and answers an admin", async (_name, call) => {
@@ -3995,15 +4034,19 @@ describe("NEO-536: sync reports are the caller's own, and closing them is admin-
         conditionsPushed: [],
         lastUpdated: 0,
       });
-      const reportId = await ctx.db.insert("syncReports", {
+      const reportId = await ctx.db.insert("requests", {
         ownerId: "user",
-        platform: "bsc",
-        variantId,
+        kind: "sync",
+        state: "open",
         label: "1996 Playoff Contenders",
-        cards: [{ cardId, reason: "noLink" }],
-        heldBack: 1,
-        status: "open",
+        openedAt: 1,
+        activityAt: 1,
+        messageCount: 0,
+        collectorUnread: false,
+        crewUnread: false,
         lastUpdated: 0,
+        subject: { variantId, platform: "bsc" },
+        detail: { cards: [{ cardId, reason: "noLink" }], heldBack: 1 },
       });
       return { variantId, reportId };
     });
@@ -4016,25 +4059,27 @@ describe("NEO-536: sync reports are the caller's own, and closing them is admin-
       /Not authenticated/,
     );
     await expect(t.mutation(api.syncReports.withdraw, { id: ids.reportId })).rejects.toThrow(/Not authenticated/);
-    const rows = await t.run((ctx) => ctx.db.query("syncReports").collect());
-    expect(rows.map((r) => [r._id, r.status])).toEqual([[ids.reportId, "open"]]);
+    const rows = await t.run((ctx) => ctx.db.query("requests").collect());
+    expect(rows.map((r) => [r._id, r.state])).toEqual([[ids.reportId, "open"]]);
   });
 
   test("close rejects anonymous and signed-in non-admin callers (the reporter included) and leaves the report open", async () => {
     const t = convexTest(schema, modules);
     const ids = await seed(t);
     const close = (c: ReturnType<typeof convexTest>) =>
-      c.mutation(api.syncReports.close, { id: ids.reportId, outcome: "notABug", note: "no" });
+      c.mutation(api.requests.crewClose, { id: ids.reportId, resolution: "notABug", body: "no" });
     await expect(close(t)).rejects.toThrow(/Not authenticated/);
     await expect(close(t.withIdentity(SIGNED_IN))).rejects.toThrow(/Admin access required/);
-    const rows = await t.run((ctx) => ctx.db.query("syncReports").collect());
-    expect(rows.map((r) => r.status)).toEqual(["open"]);
+    const rows = await t.run((ctx) => ctx.db.query("requests").collect());
+    expect(rows.map((r) => r.state)).toEqual(["open"]);
   });
 
   test("the collector-facing returns never carry who closed a report", () => {
     const src = readFileSync(join(__dirname, "syncReports.ts"), "utf8");
-    const mineValidator = src.slice(src.indexOf("export const mySyncReportValidator"), src.indexOf("export const syncReportQueueItemValidator"));
-    expect(mineValidator).not.toContain("closedBy");
+    const statusValidator = src.slice(src.indexOf("export const syncStatusViewValidator"), src.indexOf("export type SyncStatusView"));
+    expect(statusValidator).toContain("lastRunFailed");
+    expect(statusValidator).not.toContain("closedBy");
+    expect(statusValidator).not.toContain("ownerId");
     const crewDesk = readFileSync(join(__dirname, "crewDesk.ts"), "utf8");
     expect(crewDesk).not.toContain("closedBy");
     expect(crewDesk).not.toContain("ownerId: v.");
@@ -4697,6 +4742,7 @@ describe("NEO-681: the Set Up wizard's public functions are admin-gated", () => 
     ["setUp.retry", (t, s) => t.mutation(api.setUp.retry, { jobId: s.jobId })],
     ["setUp.skip", (t, s) => t.mutation(api.setUp.skip, { jobId: s.jobId })],
     ["setUp.jobs", (t, s) => t.query(api.setUp.jobs, { setId: s.setId })],
+    ["setReconciliation.reconcilePending", (t, s) => t.query(api.setReconciliation.reconcilePending, { setId: s.setId })],
   ];
 
   test.each(calls)("%s rejects an anonymous caller", async (_name, call) => {

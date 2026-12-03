@@ -1,18 +1,17 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { Link } from "react-router";
 import Overlay from "../../prototypes/p1/Overlay";
 import { FOCUS } from "../../prototypes/p1/ui";
 import type { Drill } from "../catalog/drill";
 import type { Card } from "../data/types";
-import MyRequests from "./MyRequests";
 import RequestCardForm from "./RequestCardForm";
 import RequestSetForm from "./RequestSetForm";
 
-export type RequestsTab = "card" | "set" | "mine";
+export type RequestsTab = "card" | "set";
 
 const TABS: { id: RequestsTab; label: string }[] = [
   { id: "card", label: "Request a card" },
   { id: "set", label: "Request a set" },
-  { id: "mine", label: "My requests" },
 ];
 
 /**
@@ -23,7 +22,9 @@ const TABS: { id: RequestsTab; label: string }[] = [
  *   collector already asked for).
  * - Request a set: a set NB doesn't have. Our crew builds it; collectors
  *   never do.
- * - My requests: where each one stands, the crew's note, and withdraw.
+ *
+ * NEO-720: where each one stands, the crew's replies and withdraw live on
+ * /requests; "My requests" in the tab row is a link there.
  *
  * Whatever is asked for is the collector's to own right away, privately,
  * while it waits and after a decline. An approve moves their copies onto the
@@ -50,7 +51,7 @@ export default function RequestsDialog({
   const [tab, setTab] = useState<RequestsTab>(initialTab);
   // A set request's "Add a card from it" opens the card form on that set.
   const [privateSetId, setPrivateSetId] = useState<string | null>(null);
-  const tabRefs = useRef<Record<RequestsTab, HTMLButtonElement | null>>({ card: null, set: null, mine: null });
+  const tabRefs = useRef<Record<RequestsTab, HTMLButtonElement | null>>({ card: null, set: null });
   // "Add a card from it" leaves the set tab under the keyboard: land on the card tab.
   const [landOnCard, setLandOnCard] = useState(0);
   useEffect(() => {
@@ -86,7 +87,8 @@ export default function RequestsDialog({
           )}
         </div>
 
-        <div role="tablist" aria-label="Requests" className="flex flex-wrap gap-1 border-b border-rule-strong" onKeyDown={onTabKey}>
+        <div className="flex flex-wrap items-end justify-between gap-x-3 border-b border-rule-strong">
+        <div role="tablist" aria-label="Requests" className="flex flex-wrap gap-1" onKeyDown={onTabKey}>
           {TABS.map((t) => (
             <button
               key={t.id}
@@ -108,9 +110,16 @@ export default function RequestsDialog({
             </button>
           ))}
         </div>
+        <Link
+          to="/requests"
+          className={`mb-1 inline-flex min-h-11 items-center rounded-sm px-1 text-sm font-medium text-neon-blue-text underline underline-offset-2 hover:text-ink sm:min-h-9 ${FOCUS}`}
+        >
+          My requests
+        </Link>
+        </div>
 
         {/* Every panel stays mounted (hidden when not shown), so a half-typed
-            form survives a look at My requests. */}
+            form survives a switch between the two. */}
         <div role="tabpanel" id={`${tabsId}-card-panel`} aria-labelledby={`${tabsId}-card`} hidden={tab !== "card"}>
           <RequestCardForm
             key={privateSetId ?? "catalog"}
@@ -133,14 +142,6 @@ export default function RequestsDialog({
               setLandOnCard((n) => n + 1);
             }}
           />
-        </div>
-        <div
-          role="tabpanel"
-          id={`${tabsId}-mine-panel`}
-          aria-labelledby={`${tabsId}-mine`}
-          hidden={tab !== "mine"}
-        >
-          {tab === "mine" && <MyRequests />}
         </div>
       </div>
     </Overlay>

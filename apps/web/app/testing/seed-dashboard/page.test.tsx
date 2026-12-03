@@ -1,6 +1,38 @@
-import { describe, expect, it } from "vitest";
+import { render, screen, waitFor } from "@testing-library/react";
+import { MemoryRouter, Route, Routes, useLocation } from "react-router";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { listingProblemReasonValidator } from "@/convex/schema";
-import { SYNC_HELD_REASONS, seedRedirect, seedsAsked, syncReadout } from "./page";
+
+const mocks = vi.hoisted(() => ({
+  seedSale: vi.fn(),
+  seedSync: vi.fn(),
+  finishSync: vi.fn(),
+  clearSeeds: vi.fn(),
+}));
+
+vi.mock("@/convex/_generated/api", () => ({
+  api: {
+    testing: {
+      seedMyTestSale: "seedMyTestSale",
+      seedMyTestSync: "seedMyTestSync",
+      seedMyTestSyncFinish: "seedMyTestSyncFinish",
+      clearMyTestDashboardSeeds: "clearMyTestDashboardSeeds",
+    },
+  },
+}));
+
+vi.mock("convex/react", () => ({
+  useConvexAuth: () => ({ isAuthenticated: true, isLoading: false }),
+  useMutation: (ref: string) =>
+    ({
+      seedMyTestSale: mocks.seedSale,
+      seedMyTestSync: mocks.seedSync,
+      seedMyTestSyncFinish: mocks.finishSync,
+      clearMyTestDashboardSeeds: mocks.clearSeeds,
+    })[ref],
+}));
+
+import TestingSeedDashboardPage, { SYNC_HELD_REASONS, seedRedirect, seedsAsked, syncReadout } from "./page";
 
 const ask = (query: string) => seedsAsked(new URLSearchParams(query));
 
@@ -101,5 +133,56 @@ describe("NEO-536: syncHeld asks for a held set", () => {
 
   it("the readout names a held set", () => {
     expect(syncReadout([{ platform: "bsc", pending: false, error: false, held: true }])).toEqual(["sync on bsc: held set"]);
+  });
+});
+
+describe("NEO-720: syncFinish finishes the seeded sync", () => {
+  it("a known outcome is its own ask, no sale; an unknown one is no ask", () => {
+    expect(ask("syncFinish=held")).toEqual({
+      clear: false,
+      sale: false,
+      syncPending: false,
+      syncError: false,
+      syncRecovered: false,
+      syncFinish: "held",
+    });
+    expect(ask("syncFinish=bogus")).toEqual({ clear: false, sale: true, syncPending: false, syncError: false, syncRecovered: false });
+    expect(ask("clear=1&syncFinish=clean").syncFinish).toBeUndefined();
+  });
+});
+
+function ShowWhere() {
+  const location = useLocation();
+  return <div>landed {location.pathname + location.search}</div>;
+}
+
+describe("NEO-720: ?syncFinish= on the page", () => {
+  beforeEach(() => {
+    vi.stubEnv("VITE_CLERK_TESTING_ENABLED", "true");
+    mocks.seedSale = vi.fn(async () => ({ orderNo: "1", platform: "x", matched: true }));
+    mocks.seedSync = vi.fn(async () => ({ platforms: [] }));
+    mocks.clearSeeds = vi.fn(async () => ({ sales: 0, queued: 0, records: 0 }));
+    mocks.finishSync = vi.fn(async () => ({
+      platforms: [
+        { platform: "bsc", finished: 1 },
+        { platform: "ebay", finished: 0, note: "n" },
+      ],
+    }));
+  });
+
+  it("?syncFinish=held finishes both marketplaces held, seeds no sale, and redirects", async () => {
+    render(
+      <MemoryRouter initialEntries={["/testing/seed-dashboard?syncFinish=held&redirect=/inventory"]}>
+        <Routes>
+          <Route path="/testing/seed-dashboard" element={<TestingSeedDashboardPage />} />
+          <Route path="*" element={<ShowWhere />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await waitFor(() => expect(screen.getByText("landed /inventory")).not.toBeNull());
+    expect(mocks.finishSync).toHaveBeenCalledTimes(1);
+    expect(mocks.finishSync).toHaveBeenCalledWith({ outcome: "held" });
+    expect(mocks.seedSale).not.toHaveBeenCalled();
+    expect(mocks.seedSync).not.toHaveBeenCalled();
   });
 });

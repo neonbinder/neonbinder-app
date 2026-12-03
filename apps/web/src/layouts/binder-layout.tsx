@@ -1,10 +1,31 @@
-import { useState, useCallback, type ReactNode } from "react";
+import { useState, useCallback, useMemo, type ReactNode } from "react";
+import { useConvexAuth, useQuery } from "convex/react";
 import { Outlet, useLocation } from "react-router";
+import { api } from "@/convex/_generated/api";
+import { useIsAdmin } from "@/src/hooks/useIsAdmin";
 import BinderHeader from "@/components/modules/binder-header";
-import BinderTabs, { type NavItem } from "@/components/modules/binder-tabs";
+import BinderTabs, { type NavCounts, type NavItem } from "@/components/modules/binder-tabs";
 import MobileNav from "@/components/modules/mobile-nav";
 import { isPickListPage } from "@/src/hooks/usePickDensity";
 import { isSetUpPage } from "@/components/SetUp/steps";
+
+/**
+ * NEO-720 — the unread counts the tabs, the menu rows and the toggle's dot
+ * show: the collector's own (Requests) and, for an admin, the crew's (Admin).
+ * Subscribed for a signed-in shell only: the dashboard demo passes its own tabs
+ * and has no one to count for, so it reads nothing.
+ */
+function useNavCounts(enabled: boolean): NavCounts {
+  const { isAuthenticated } = useConvexAuth();
+  const { isAdmin, isLoaded } = useIsAdmin();
+  const live = enabled && isAuthenticated;
+  const requests = useQuery(api.requests.counts, live ? {} : "skip");
+  const crew = useQuery(api.requests.crewCounts, live && isLoaded && isAdmin ? {} : "skip");
+  return useMemo(
+    () => ({ ...(requests ? { requests } : {}), ...(crew ? { crew } : {}) }),
+    [requests, crew],
+  );
+}
 
 /**
  * SCROLL HEADROOM — 208px of empty, non-interactive space below every page in
@@ -56,6 +77,7 @@ export default function BinderLayout({
   headerActions?: ReactNode;
 } = {}) {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const counts = useNavCounts(navItems === undefined);
 
   const closeMobileMenu = useCallback(() => setMobileMenuOpen(false), []);
   // The Pick List's table takes the wide page whatever the row size, signed in and
@@ -71,6 +93,7 @@ export default function BinderLayout({
         isMobileMenuOpen={mobileMenuOpen}
         onMobileMenuToggle={() => setMobileMenuOpen((prev) => !prev)}
         actions={headerActions}
+        counts={counts}
       />
       <div className="flex flex-1 relative">
         {/* min-w-0 lets this flex item shrink below its content's min-content
@@ -80,15 +103,20 @@ export default function BinderLayout({
             min-width:auto pins main to its widest child, the document scrolls
             horizontally, and a deep column slides under the fixed nav (NEO-63). */}
         <main className="flex-1 min-w-0 lg:pr-[170px]">
-          <div className={`${wide ? "max-w-[1600px]" : "max-w-6xl"} mx-auto p-6`}>
+          {/* No bottom padding on the Set Up wizard (NEO-724): the wizard's own shell leaves the same
+              gap under its card as above it, so the footer (Back / Next) sits at the same place on
+              every step, and a step that fits makes a page that does not scroll. */}
+          <div className={`${wide ? "max-w-[1600px]" : "max-w-6xl"} mx-auto ${isSetUpPage(pathname) ? "px-6 pt-6" : "p-6"}`}>
             <Outlet />
           </div>
           {/* Scroll headroom — read the SCROLL HEADROOM note on this component
-              before changing or deleting this. */}
-          <div aria-hidden="true" className="h-[208px]" />
+              before changing or deleting this. Not on the Set Up wizard (NEO-724): its card fills
+              the screen and its footer sticks to the bottom, so the spacer only made a page that
+              scrolled with nothing to scroll to. */}
+          {!isSetUpPage(pathname) && <div aria-hidden="true" className="h-[208px]" />}
         </main>
-        <BinderTabs items={navItems} />
-        {mobileMenuOpen && <MobileNav items={navItems} onClose={closeMobileMenu} />}
+        <BinderTabs items={navItems} counts={counts} />
+        {mobileMenuOpen && <MobileNav items={navItems} counts={counts} onClose={closeMobileMenu} />}
       </div>
     </div>
   );

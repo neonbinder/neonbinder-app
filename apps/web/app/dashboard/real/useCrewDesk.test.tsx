@@ -13,9 +13,9 @@ import { crewFixOf, syncStatusOf } from "./useRealDashboard";
 
 type Raw = Record<string, unknown>;
 const mineOf = (raw: Raw): CrewMineRaw =>
-  ({ requests: [], requestsTotal: 0, reports: [], reportsTotal: 0, reportedKeys: [], ...raw }) as CrewMineRaw;
+  ({ requests: [], requestsTotal: 0, reports: [], reportsTotal: 0, reportedKeys: [], requestKeys: [], notices: [], noticesMore: 0, ...raw }) as unknown as CrewMineRaw;
 const waitingOf = (raw: Raw): CrewWaitingRaw =>
-  ({ requests: [], requestsMore: false, reports: [], reportsMore: false, ...raw }) as CrewWaitingRaw;
+  ({ requests: [], requestsMore: false, reports: [], reportsMore: false, ...raw }) as unknown as CrewWaitingRaw;
 
 const request = (id: string, at: number, kind: "card" | "set" = "card") => ({ _id: id, kind, label: `Request ${id}`, requestedAt: at });
 const report = (id: string, at: number, variantId = `v-${id}`, platform: "bsc" | "ebay" = "ebay") => ({
@@ -25,6 +25,18 @@ const report = (id: string, at: number, variantId = `v-${id}`, platform: "bsc" |
   variantId,
   heldBack: 2,
   reportedAt: at,
+  crewReplied: false,
+});
+const notice = (id: string, over: Raw = {}) => ({
+  _id: id,
+  kind: "sync",
+  state: "open",
+  label: `Report ${id}`,
+  platform: "ebay",
+  openedAt: 5,
+  unread: false,
+  crewReplied: false,
+  ...over,
 });
 
 describe("crewDeskOf", () => {
@@ -43,19 +55,57 @@ describe("crewDeskOf", () => {
       ["b", "set"],
     ]);
     expect(desk.mine[1].platform).toBe("ebay");
+    expect(desk.mineOpen).toBe(7);
     expect(desk.mineMore).toBe(3 + 1);
     expect(desk.waiting).toBeNull();
     expect(desk.waitingMore).toBe(false);
   });
 
-  it("an admin's waiting asks, oldest first, with whether more wait", () => {
+  it("an unread open ask carries its notice's words; one past the few named still shows, and the more count follows", () => {
+    const desk = crewDeskOf(
+      mineOf({
+        reports: [report("r", 20)],
+        reportsTotal: 3,
+        notices: [
+          notice("r", { unread: true, crewReplied: true, crewText: "On it." }),
+          notice("late", { unread: true, openedAt: 1 }),
+        ],
+      }),
+      undefined,
+    )!;
+    expect(desk.mine.map((a) => a.id)).toEqual(["r", "late"]);
+    expect(desk.mine[0]).toMatchObject({ unread: true, crewReplied: true, crewText: "On it." });
+    expect(desk.mineOpen).toBe(3);
+    expect(desk.mineMore).toBe(1);
+  });
+
+  it("a closed request with news is a row of its own, closed, with where a fixed report waits; closed ones past the few count as more", () => {
+    const desk = crewDeskOf(
+      mineOf({
+        notices: [notice("fixed", { state: "closed", awaiting: "syncToSee", crewText: "Fixed it.", crewReplied: true })],
+        noticesMore: 2,
+      }),
+      undefined,
+    )!;
+    expect(desk.mine).toHaveLength(1);
+    expect(desk.mine[0]).toMatchObject({ id: "fixed", kind: "report", platform: "ebay", closed: true, awaiting: "syncToSee", crewText: "Fixed it." });
+    expect(desk.mineOpen).toBe(0);
+    expect(desk.mineMore).toBe(2);
+  });
+
+  it("an admin's waiting asks: a collector's unopened message first, then oldest first, with whether more wait", () => {
     const desk = crewDeskOf(
       mineOf({}),
-      waitingOf({ requests: [request("a", 30)], reports: [{ ...report("r", 10), alsoReportedBy: 4 }], reportsMore: true }),
+      waitingOf({
+        requests: [{ ...request("a", 30), crewUnread: false }],
+        reports: [{ ...report("r", 10), alsoReportedBy: 4, crewUnread: false }, { ...report("u", 50), alsoReportedBy: 0, crewUnread: true }],
+        reportsMore: true,
+      }),
     )!;
-    expect(desk.waiting!.map((a) => a.id)).toEqual(["r", "a"]);
-    expect(desk.waiting![0].alsoReportedBy).toBe(4);
-    expect(desk.waiting![1].alsoReportedBy).toBeUndefined();
+    expect(desk.waiting!.map((a) => a.id)).toEqual(["u", "r", "a"]);
+    expect(desk.waiting![0].unread).toBe(true);
+    expect(desk.waiting![1].alsoReportedBy).toBe(4);
+    expect(desk.waiting![2].alsoReportedBy).toBeUndefined();
     // The collector's own report rows carry no count.
     expect(crewDeskOf(mineOf({ reports: [report("m", 1)] }), undefined)!.mine[0]).not.toHaveProperty("alsoReportedBy");
     expect(desk.waitingMore).toBe(true);
@@ -63,19 +113,19 @@ describe("crewDeskOf", () => {
 });
 
 describe("reportedKeysOf", () => {
-  it("names each open report's set on its marketplace, from every open report, not only the rows shown", () => {
+  it("names each open report's set on its marketplace, with its request, from every open report, not only the rows shown", () => {
     const keys = reportedKeysOf(
       mineOf({
         reports: [report("r", 1, "v1", "ebay")],
         reportedKeys: [
-          { variantId: "v1", platform: "ebay" },
-          { variantId: "v-old", platform: "bsc" },
+          { variantId: "v1", platform: "ebay", requestId: "req-1", state: "open" },
+          { variantId: "v-old", platform: "bsc", requestId: "req-2", state: "open" },
         ],
       }),
     );
-    expect(keys.has(reportKey("v1", "ebay"))).toBe(true);
+    expect(keys.get(reportKey("v1", "ebay"))).toBe("req-1");
     // An older report past the shown rows still reads Reported.
-    expect(keys.has(reportKey("v-old", "bsc"))).toBe(true);
+    expect(keys.get(reportKey("v-old", "bsc"))).toBe("req-2");
     expect(keys.has(reportKey("v1", "bsc"))).toBe(false);
     expect(reportedKeysOf(undefined).size).toBe(0);
   });
@@ -106,8 +156,10 @@ describe("which held-back sets the crew fixes", () => {
     expect(crewFixOf({ failed: false, cards: [card("titleTooLong"), card("noPrice")] })).toEqual({ crewFix: "some" });
   });
 
-  it("never a set whose last sync failed", () => {
+  it("a set whose last sync failed gets no crewFix (the Report is offered on it by its failure sentence)", () => {
     expect(crewFixOf({ failed: true, cards: [card("noLink")] })).toEqual({});
+    expect(crewFixOf({ failed: false, cards: [card("noLink")] })).toEqual({ crewFix: "all" });
+    expect(crewFixOf({ failed: true, cards: [] })).toEqual({});
   });
 
   it("the sync status carries the set's id and who fixes it", () => {

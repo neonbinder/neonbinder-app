@@ -64,3 +64,24 @@ export const ALSO_REPORTED_INK = "text-neon-blue-text";
 export function heldBackWords(n: number): string {
   return `${n} ${n === 1 ? "card" : "cards"} held back`;
 }
+
+/** What a report names: "3 cards held back", "Sync failed", or both: "3 cards held back, sync failed". */
+export function reportSummary(heldBack: number, failed: boolean): string {
+  if (heldBack > 0) return failed ? `${heldBackWords(heldBack)}, sync failed` : heldBackWords(heldBack);
+  return failed ? "Sync failed" : heldBackWords(0);
+}
+
+/** "5" others, or "20 or more" at the server's count cap, for the reply checkbox. */
+export function otherCollectors(n: number): string {
+  return `${othersCount(n)} other ${n === 1 ? "collector" : "collectors"}`;
+}
+
+/** The checkbox under a crew reply on a sync thread: send the same words to the others who reported the set. */
+export function alsoGroupLabel(n: number): string | undefined {
+  return n > 0 ? `Also send to the ${otherCollectors(n)} who reported this set` : undefined;
+}
+
+/** How many collectors a Mark fixed or Not a bug note reaches, this one included: "3", or "21 or more" past the cap. */
+export function collectorsReached(alsoReportedBy: number): string {
+  return alsoReportedBy >= SYNC_REPORT_GROUP_COUNT_CAP ? `${SYNC_REPORT_GROUP_COUNT_CAP + 1} or more` : String(alsoReportedBy + 1);
+}

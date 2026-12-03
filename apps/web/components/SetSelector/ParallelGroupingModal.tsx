@@ -44,6 +44,7 @@ import { useOverflowing } from "../../src/hooks/useOverflowing";
 import { keyboardAwareCollision } from "../../lib/dnd/keyboard-aware-collision";
 import { userFacingMessage } from "../../lib/errors/user-facing-message";
 import { chunkGroupingPlan } from "../../convex/parallelGroupingPlan";
+import { cardsText } from "../SetUp/FetchLedger";
 
 /** "1 pending move" / "2 pending moves". */
 function plural(n: number, noun: string): string {
@@ -401,6 +402,7 @@ const DraggableRow = memo(function DraggableRow({
   onNavKey,
   onReject,
   onJump,
+  cardCount,
 }: {
   info: RowInfo;
   isSuggested: boolean;
@@ -414,8 +416,11 @@ const DraggableRow = memo(function DraggableRow({
   onReject?: (rowId: RowId) => void;
   /** NEO-472 — the "has parallels" tag: bring this row's box into view. */
   onJump?: (rowId: RowId) => void;
+  /** NEO-724 — how many cards the row has, when the host knows; nothing is drawn without it. */
+  cardCount?: number;
 }) {
   const nameId = useId();
+  const countId = useId();
   const {
     attributes,
     listeners,
@@ -520,6 +525,7 @@ const DraggableRow = memo(function DraggableRow({
         onKeyDown={(e) => onNavKey(info._id, e, "name")}
         disabled={!isMovable}
         aria-pressed={isSelected}
+        aria-describedby={cardCount !== undefined ? countId : undefined}
         className={`flex-1 text-left pl-1 pr-3 py-2 flex items-center gap-2 ${
           isMovable ? "cursor-pointer" : "cursor-default"
         } disabled:opacity-100`}
@@ -538,6 +544,14 @@ const DraggableRow = memo(function DraggableRow({
           </span>
         )}
       </button>
+      {/* NEO-724 — a quiet card count, a sibling of the name button (so the
+          button's accessible name stays the row's name). Never wraps: the name
+          beside it does the wrapping. */}
+      {cardCount !== undefined && (
+        <span id={countId} className="shrink-0 self-center pr-3 text-xs tabular-nums text-ink-3">
+          {cardsText(cardCount)}
+        </span>
+      )}
       {/* NEO-472 — the "has parallels" tag is its own button now, a sibling
           of the name button rather than inside it (a button in a button is
           hidden from the accessibility tree). Same chip, same place; the
@@ -813,6 +827,12 @@ type ParallelGroupingModalProps = {
    * cancel do is unchanged.
    */
   renderFooter?: RenderDialogFooter;
+  /**
+   * NEO-724 — each row's card count by row id, from the Fetch step's counts
+   * (the wizard's Group Parallels step passes them). A row with no entry shows
+   * no count; without this prop (the Set Builder popup) no row shows one.
+   */
+  cardCounts?: ReadonlyMap<string, number>;
 };
 
 export default function ParallelGroupingModal({
@@ -821,6 +841,7 @@ export default function ParallelGroupingModal({
   variantTypeId,
   presentation = "modal",
   renderFooter,
+  cardCounts,
 }: ParallelGroupingModalProps) {
   // NEO-681: inline in a wizard step the dialog takes the step's own inset and heading size.
   const embedded = presentation === "embedded";
@@ -1525,6 +1546,7 @@ export default function ParallelGroupingModal({
       onNavKey={handleNavKey}
       onReject={rejectable ? handleReject : undefined}
       onJump={jumpable ? handleJump : undefined}
+      cardCount={cardCounts?.get(info._id)}
     />
   );
 
@@ -1610,7 +1632,8 @@ export default function ParallelGroupingModal({
               id="parallel-grouping-heading"
               ref={headingRef}
               // NEO-308 — the parked-focus target (see `headingRef`), so it
-              // needs a visible ring of its own (WCAG 2.4.7).
+              // needs a visible ring of its own (WCAG 2.4.7) in the popup. Inline in
+              // the wizard it takes focus on step arrival, so it draws none.
               tabIndex={-1}
               className={`${embedded ? "text-lg w-fit" : "text-xl"} font-semibold text-ink rounded-sm focus-outline`}
             >

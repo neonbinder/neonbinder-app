@@ -182,6 +182,13 @@ export default function PrivacyPage() {
                 price. We don&apos;t store the buyer&apos;s name, address, email or phone number.
               </P>
             </Sub>
+            <Sub title="Requests to our crew">
+              <P>
+                When you ask us to add a card or a set, or report cards a sync held back, we keep what you
+                write, any photos you attach and our crew&apos;s replies, so the conversation is there when
+                you come back. Only you and NeonBinder&apos;s admins can read it.
+              </P>
+            </Sub>
             <Sub title="Card photos">
               <P>
                 Photos you add to your copies go from your browser straight to Cloudflare R2, a storage

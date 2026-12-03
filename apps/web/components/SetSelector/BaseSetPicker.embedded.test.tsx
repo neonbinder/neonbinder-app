@@ -83,7 +83,7 @@ describe("BaseSetPicker — embedded in a wizard step", () => {
   it("does not trap Tab", () => {
     renderPicker({ presentation: "embedded" });
     const cancel = screen.getByRole("button", { name: "Cancel" });
-    const confirm = screen.getByRole("button", { name: "Confirm Base Set" });
+    const confirm = screen.getByRole("button", { name: "Next" });
     confirm.focus();
     // Past the last control, the browser decides: nothing wraps it back.
     expect(fireEvent.keyDown(confirm, { key: "Tab" })).toBe(true);
@@ -100,9 +100,7 @@ describe("BaseSetPicker — renderFooter", () => {
     expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Confirm Base Set" })).toBeNull();
     expect(screen.getByRole("button", { name: "Wizard back" })).toBeTruthy();
-    expect(
-      screen.getByRole("button", { name: "Wizard next: Confirm Base Set" }),
-    ).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Wizard next: Next" })).toBeTruthy();
   });
 
   it("hands over the dialog's own state: label, and canConfirm follows the pick", () => {
@@ -113,7 +111,7 @@ describe("BaseSetPicker — renderFooter", () => {
       slOptions: [{ value: "Something Else", platformValue: "x" }],
     });
     const next = screen.getByRole("button", {
-      name: "Wizard next: Confirm Base Set",
+      name: "Wizard next: Next",
     }) as HTMLButtonElement;
     expect(next.disabled).toBe(true);
 
@@ -131,7 +129,7 @@ describe("BaseSetPicker — renderFooter", () => {
     );
     renderPicker({ presentation: "embedded", renderFooter: hostFooter, onConfirm });
 
-    const next = screen.getByRole("button", { name: "Wizard next: Confirm Base Set" });
+    const next = screen.getByRole("button", { name: "Wizard next: Next" });
     await act(async () => {
       fireEvent.click(next);
     });
@@ -150,7 +148,7 @@ describe("BaseSetPicker — renderFooter", () => {
       finish();
     });
     expect(
-      screen.getByRole("button", { name: "Wizard next: Confirm Base Set" }),
+      screen.getByRole("button", { name: "Wizard next: Next" }),
     ).toBeTruthy();
   });
 
@@ -186,7 +184,7 @@ describe("BaseSetPicker — renderFooter", () => {
   });
 });
 
-describe("BaseSetPicker — the wizard's re-map footer (NEO-708)", () => {
+describe("BaseSetPicker — the wizard's re-map footer (NEO-708, NEO-724)", () => {
   const TWO_SL = [
     { value: "Topps Chrome", platformValue: "tc" },
     { value: "Topps Chrome Update", platformValue: "tcu" },
@@ -203,24 +201,25 @@ describe("BaseSetPicker — the wizard's re-map footer (NEO-708)", () => {
   const footerBtn = (label: string) =>
     screen.getByRole("button", { name: `Wizard next: ${label}` });
 
-  it("reads Next while the picks are what the Base holds, Re-map Base Set once one differs, Next again when reverted", () => {
+  it("reads Next whether the picks are what the Base holds or differ from it (NEO-724)", () => {
     remap();
     expect(footerBtn("Next")).toBeTruthy();
 
     fireEvent.click(screen.getByRole("option", { name: /Topps Chrome Update/ }));
-    expect(footerBtn("Re-map Base Set")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Wizard next: Next" })).toBeNull();
+    expect(footerBtn("Next")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Wizard next: Re-map Base Set" })).toBeNull();
 
     fireEvent.click(screen.getByRole("option", { name: /Topps Chrome(?! Update)/ }));
     expect(footerBtn("Next")).toBeTruthy();
   });
 
-  it("reads Re-map Base Set when the Base holds a different set than the pick", () => {
+  it("reads Next when the Base holds a different set than the pick", () => {
     remap({ currentLinks: { slId: "something-else" } });
-    expect(footerBtn("Re-map Base Set")).toBeTruthy();
+    expect(footerBtn("Next")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Wizard next: Re-map Base Set" })).toBeNull();
   });
 
-  it("checklist sections count: a changed tick reads Re-map Base Set", () => {
+  it("checklist sections count for the status, not the label: a changed tick still reads Next", () => {
     remap({
       slOptions: [],
       currentLinks: {},
@@ -233,11 +232,13 @@ describe("BaseSetPicker — the wizard's re-map footer (NEO-708)", () => {
       },
     });
     expect(footerBtn("Next")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Next will keep the current mapping.");
     fireEvent.click(screen.getByRole("option", { name: /Base Rated Prospects/ }));
-    expect(footerBtn("Re-map Base Set")).toBeTruthy();
+    expect(footerBtn("Next")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Next will link these picks.");
   });
 
-  it("the popup keeps Re-map Base Set whatever the picks, and an initial map keeps Confirm Base Set", () => {
+  it("the popup keeps Re-map Base Set / Confirm Base Set, and the wizard reads Next for a first map too", () => {
     const { unmount } = renderPicker({
       mode: "remap",
       slOptions: TWO_SL,
@@ -246,11 +247,16 @@ describe("BaseSetPicker — the wizard's re-map footer (NEO-708)", () => {
     expect(screen.getByRole("button", { name: "Re-map Base Set" })).toBeTruthy();
     unmount();
 
+    const popupInitial = renderPicker({ mode: "initial" });
+    expect(screen.getByRole("button", { name: "Confirm Base Set" })).toBeTruthy();
+    popupInitial.unmount();
+
     remap({ mode: "initial" });
-    expect(footerBtn("Confirm Base Set")).toBeTruthy();
+    expect(footerBtn("Next")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Wizard next: Confirm Base Set" })).toBeNull();
   });
 
-  it("reads Next for a BSC candidate equal to the held BSC id, Re-map Base Set when it is not", () => {
+  it("reads Next for a BSC candidate equal to the held BSC id and for one that is not", () => {
     const { unmount } = remap({
       slOptions: [],
       bscOptions: [{ value: "Topps Chrome", platformValue: "tc-bsc" }],
@@ -266,7 +272,8 @@ describe("BaseSetPicker — the wizard's re-map footer (NEO-708)", () => {
       currentLinks: { bscId: "some-other-slug" },
     });
     fireEvent.click(screen.getByLabelText("BSC base candidate: Topps Chrome"));
-    expect(footerBtn("Re-map Base Set")).toBeTruthy();
+    expect(footerBtn("Next")).toBeTruthy();
+    expect(screen.getByRole("status").textContent).toBe("Next will link these picks.");
   });
 
   it("pressing Next hands the unchanged picks to the confirm", async () => {
@@ -361,16 +368,20 @@ describe("BaseSetPicker — the wizard's re-map footer (NEO-708)", () => {
     expect(status().querySelector(".sr-only")).not.toBeNull();
 
     fireEvent.click(screen.getByRole("option", { name: /Topps Chrome Update/ }));
-    expect(status().textContent).toBe("Re-map Base Set will link these picks.");
+    expect(status().textContent).toBe("Next will link these picks.");
 
     fireEvent.click(screen.getByRole("option", { name: /Topps Chrome(?! Update)/ }));
     expect(status().textContent).toBe("Next will keep the current mapping.");
   });
 
-  it("no announcement outside the wizard re-map: initial map and the popup stay empty", () => {
+  it("a first map in the wizard says, visually hidden, that Next links the picks", () => {
     const { unmount } = remap({ mode: "initial" });
-    expect(screen.getByRole("status").textContent).toBe("");
+    expect(screen.getByRole("status").textContent).toBe("Next will link these picks.");
+    expect(screen.getByRole("status").querySelector(".sr-only")).not.toBeNull();
     unmount();
+  });
+
+  it("no announcement outside the wizard: the popup stays empty", () => {
 
     renderPicker({ mode: "remap", slOptions: TWO_SL, currentLinks: { slId: "tc" } });
     expect(screen.getByRole("status").textContent).toBe("");

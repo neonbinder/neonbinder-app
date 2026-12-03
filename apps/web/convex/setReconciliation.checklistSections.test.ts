@@ -20,6 +20,7 @@ import type { Id } from "./_generated/dataModel";
 import {
   buildRawOptionsChecklist,
   matchChecklistSections,
+  pendingChecklistSectionCount,
   type ChecklistTarget,
   type VariantSyncChecklistContext,
 } from "./setReconciliation";
@@ -540,5 +541,36 @@ describe("matchChecklistSections: bounded pass 3 (NEO-496 security audit)", () =
     expect(result.candidates).toEqual([
       { sectionKey: "abc", candidates: [{ target: bscItem("bsc-a"), confidence: 1 - 0.7 }] },
     ]);
+  });
+});
+
+describe("pendingChecklistSectionCount (NEO-724: Reconcile counts as checked only at 0 pending)", () => {
+  test("Parallels lists every unlinked section, as the wizard's Reconcile does", () => {
+    // base and base rated prospects are linked at the Base; the other four wait.
+    expect(pendingChecklistSectionCount(context())).toBe(4);
+  });
+
+  test("Inserts lists the sections of kind other only", () => {
+    expect(pendingChecklistSectionCount(context({ kind: "insert" }))).toBe(2);
+  });
+
+  test("a section a saved row already takes (its name) is placed, not pending", () => {
+    const withRow = context({
+      kind: "insert",
+      siblings: [{ _id: rowId("r-gold"), value: "Gold", labels: [], bscIds: [], slIds: [] }],
+    });
+    expect(pendingChecklistSectionCount(withRow)).toBe(1);
+  });
+
+  test("a section a row links leaves Pending", () => {
+    const linked = context({
+      kind: "insert",
+      links: [
+        ...context().links,
+        { selectorOptionId: rowId("r-gold"), sectionKey: "gold" },
+        { selectorOptionId: rowId("r-bp"), sectionKey: "donruss ballpark stars signatures" },
+      ],
+    });
+    expect(pendingChecklistSectionCount(linked)).toBe(0);
   });
 });

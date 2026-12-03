@@ -2,10 +2,12 @@
 // one sitting. From the set's own row in the Set Builder, "Set up this set" opens the wizard on its
 // first step; one Next in one fixed footer (or Enter, from anywhere Enter means nothing else) walks
 // every step: Checklist (the set's official checklist, pasted here), Fetch from marketplaces (a set
-// with no marketplace id has nothing to ask), Map Base (the checklist's BASE CARDS section
-// preselected as the Base), the two Reconcile steps and Group Parallels skipped (the set has no
-// Insert or Parallel type), Attributes (NEO-710: no Release Date, Total Cards or Card prefix column
-// any more, those live in the drawer only; the Base's "Print run" set to 25, the default for its new
+// with no marketplace id has nothing to ask), Map Base (NEO-724: reached by Next with its one
+// pre-pick, the checklist's BASE CARDS section, it saves that pick itself and goes on; revisited by
+// Back it saves nothing and its button reads "Next"), the two Reconcile steps and Group Parallels
+// skipped (the set has no Insert or Parallel type), Next from a step going past every step the rail
+// shows checked (Checklist's Next lands on Attributes once Fetch and Map Base are done),
+// Attributes (NEO-710: no Release Date, Total Cards or Card prefix column any more, those live in the drawer only; the Base's "Print run" set to 25, the default for its new
 // cards, with no Print run cell on the whole set; an empty "Set name in titles" fills its
 // placeholder in as text on focus, and leaving it untouched saves nothing), then "Build it", which
 // opens the Build step at once. The Build step's ledger runs the Base's build in this tab and
@@ -15,10 +17,22 @@
 // (a run whose every job is built has nothing to continue, and the set is no longer new).
 //
 // R2: each step is proved by its own heading as it opens (the shell focuses it, so Enter from there
-// is the keyboard path), each held Next by its accessible state before the press, the skipped steps
-// by the step that lands after Map Base, the build by the ledger's own headline and row, and the
-// cards by the Set Builder's checklist rows. Browser Back walks the steps one at a time (the step is
-// in the URL): Back from Fetch reopens Checklist, Forward returns.
+// is the keyboard path), each held Next by its accessible state before the press, Map Base's own save
+// by the wizard landing past it (URL step=attributes) with no press and the rail's "Map Base, done",
+// the skipped steps by the step that lands after Map Base, the shell's sr-only status saying what
+// Next did ("Base set linked. Moved on to Attributes."; "Skipped Fetch from marketplaces and Map
+// Base, already done."; nothing after Back or an ordinary Next), the build by the ledger's own headline and row, and the
+// cards by the Set Builder's checklist rows. The footer's place (NEO-724: the card fills the screen
+// whatever the step's length, and Jason: "put the same amount of padding below the Set Up component
+// as there is above it so that it doesn't actually touch the bottom") by measured boxes against the
+// viewport: the gap above the card (the "Back to the Set Builder" link's bottom to the top of the
+// card, the region named by the wizard's title) is the gap from the footer's bottom edge to the
+// screen's bottom within 2px, at the top of the page, on Checklist, on short Fetch and on
+// Attributes, with the footers' and primary buttons' bottoms equal within 1px; and at the end of the
+// page on Fetch (which fits a phone's screen) and Attributes, the card's own bottom edge is that gap
+// above the screen's bottom too (so the card, not only its sticky footer, stops short of the
+// bottom). Browser Back walks the steps one at a time (the step is in the URL): Back from Fetch
+// reopens Checklist, Forward returns.
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `sua`): ONE hand-made set per attempt, `sua<token>`, under
 // the REAL `Baseball` › 2024 › `Topps` (the cards link the catalogue's players, so a real sport),
@@ -29,6 +43,7 @@
 // are COMMITTED by the build, read back and DELETED at the end, so no catalogue player is left with
 // a card on this set; the set, its Base, its checklist and its finished run stand (per attempt,
 // read by no other spec). Re-runnable without a re-seed.
+import type { Locator } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import {
   columnOption,
@@ -48,12 +63,62 @@ const CARDS = [
 test(
   "Set Up wizard — Next and Enter walk a brand-new hand-made set from its pasted checklist through every step to Build, and the build makes its cards (NEO-681)",
   { tag: ["@set-selector"] },
-  async ({ page, signIn, env }) => {
+  async ({ page, signIn, env, isMobile }) => {
     const SET = `sua${env.ATTEMPT_TOKEN}`;
     const target = { sport: "Baseball", year: "2024", manufacturer: "Topps", set: SET } as const;
     const footer = page.getByRole("group", { name: "Wizard actions" });
     const next = (name = "Next") => footer.getByRole("button", { name, exact: true });
     const stepHeading = (name: string) => page.getByRole("heading", { name, exact: true, level: 2 });
+    // NEO-724: the shell's sr-only polite status, set only when Next did more than move one step.
+    const skipNote = page.getByRole("status").filter({ hasText: /^Skipped|^Base set linked/ });
+    // NEO-724: the gap under the wizard is the gap above it. Both are measured: above, from the
+    // "Back to the Set Builder" link's bottom edge to the card's top (the card is the region named by
+    // the wizard's title, "Set up <year> <set>"; the Fetch and Build ledgers are regions too, so never
+    // a bare region); below, from the footer's bottom edge to the screen's bottom (sticky on a tall
+    // step; on one that fits, the card ends the gap up and the footer 1px inside its border). The
+    // card's own bottom edge is checked against the gap at the end of the page (cardGapAtPageEnd).
+    // footerGapAtScreenBottom returns the footer's and its primary button's bottom edges, to compare steps.
+    const card = page.getByRole("region", { name: `Set up ${target.year} ${SET}`, exact: true });
+    const backToBuilder = page.getByRole("link", { name: "Back to the Set Builder", exact: true });
+    const topOf = async (what: Locator) => (await what.boundingBox())?.y ?? Number.NaN;
+    const bottomOf = async (what: Locator) => {
+      const box = await what.boundingBox();
+      return box ? box.y + box.height : Number.NaN;
+    };
+    const gapAboveCard = async () => (await topOf(card)) - (await bottomOf(backToBuilder));
+    const footerGapAtScreenBottom = async (step: string, primary: Locator) => {
+      await expect(card).toBeVisible();
+      await expect(backToBuilder).toBeVisible();
+      const screenBottom = page.viewportSize()!.height;
+      // Polled: the page settles its scroll (Home) and the card's height (measured on layout).
+      // Polled as the distance between the two gaps, both ways: a footer flush with the screen's
+      // bottom (gap 0) and a card that stops at its content (a large gap) both fail. NaN (a box
+      // gone) never passes.
+      await expect
+        .poll(async () => Math.abs(screenBottom - (await bottomOf(footer)) - (await gapAboveCard())), {
+          message: `on ${step}, px between the footer's gap to the screen's bottom (${screenBottom}px) and the gap above the card`,
+        })
+        .toBeLessThanOrEqual(2);
+      // The gap is a gap: the card does not touch the line above it (so, by the poll, nor the bottom).
+      expect(await gapAboveCard(), `on ${step}, px from "Back to the Set Builder" to the card`).toBeGreaterThan(2);
+      await expect(primary).toBeInViewport();
+      return { footer: await bottomOf(footer), button: await bottomOf(primary) };
+    };
+    // The card's own bottom edge, at the end of the page: on a step that fits the screen (Fetch on a
+    // phone) that is where it already is; on one taller than the screen (every desktop step, whose
+    // rail alone outgrows the 1024-wide screen, and Attributes) the end of the page brings it into
+    // view. Either way it stops the gap above it short of the screen's bottom, so the card itself,
+    // not only its sticky footer, never touches the bottom. Ends back at the top (Home).
+    const cardGapAtPageEnd = async (step: string) => {
+      const screenBottom = page.viewportSize()!.height;
+      await page.keyboard.press("End");
+      await expect
+        .poll(async () => Math.abs(screenBottom - (await bottomOf(card)) - (await gapAboveCard())), {
+          message: `on ${step}, at the end of the page, px between the card's gap to the screen's bottom (${screenBottom}px) and the gap above it`,
+        })
+        .toBeLessThanOrEqual(2);
+      await page.keyboard.press("Home");
+    };
 
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
@@ -90,8 +155,17 @@ test(
     await expect(page.getByText("Checklist saved: 1 section, 2 cards.").first()).toBeVisible();
     await expect(next()).not.toHaveAttribute("aria-disabled", "true");
 
-    // Enter presses Next from anywhere Enter means nothing else: the step's heading.
+    // ══ THE FOOTER SITS AS FAR ABOVE THE SCREEN'S BOTTOM AS THE CARD SITS BELOW ITS LINK (NEO-724) ══ measured at the top of the page (Home)
+    // on Checklist here, on Fetch (a short step: a card that stopped at its content would leave the
+    // footer well above the bottom) and on Attributes below; all three must match.
     await stepHeading("Checklist").click();
+    await page.keyboard.press("Home");
+    const onChecklist = await footerGapAtScreenBottom("Checklist", next());
+    // ...and the card's own bottom edge at the end of the page, as on Fetch and Attributes below.
+    await cardGapAtPageEnd("Checklist");
+
+    // Enter presses Next from anywhere Enter means nothing else: the step's heading.
+    await expect(stepHeading("Checklist")).toBeFocused();
     await page.keyboard.press("Enter");
 
     // ══ 2. FETCH FROM MARKETPLACES: nothing to ask ══
@@ -114,58 +188,114 @@ test(
     await expect(stepHeading("Fetch from marketplaces")).toBeVisible();
     await expect(nothingToFetch).toBeVisible();
     await expect(stepHeading("Fetch from marketplaces")).toBeFocused();
+    // Fetch is short ("Nothing to fetch" and one line; on a phone it fits the screen): the card still
+    // reaches the gap above the screen's bottom, so the footer and its Next sit where Checklist's did,
+    // and at the end of the page the card itself ends that gap short of the bottom.
+    await page.keyboard.press("Home");
+    const onFetch = await footerGapAtScreenBottom("Fetch", next());
+    await cardGapAtPageEnd("Fetch");
+    expect(Math.abs(onFetch.footer - onChecklist.footer), "the footer's bottom, Fetch vs Checklist").toBeLessThanOrEqual(1);
+    expect(Math.abs(onFetch.button - onChecklist.button), "Next's bottom, Fetch vs Checklist").toBeLessThanOrEqual(1);
+    await expect(stepHeading("Fetch from marketplaces")).toBeFocused();
     await page.keyboard.press("Enter");
 
-    // ══ 3. MAP BASE: the checklist's BASE CARDS preselected ══
-    // Inline in the step the picker is a group named for the step, under the step's own h2 (the Set
-    // Builder's popup keeps its dialog title "Select Base Set").
+    // ══ 3. MAP BASE SAVES ITSELF (NEO-724, Jason: "Yes, save and skip"): reached by Next with the Base
+    // unmapped, the picker's one pre-pick (the checklist's BASE CARDS; neither marketplace is asked, the
+    // set has no link) is linked with no press, and the wizard goes on to the next step that needs the
+    // admin. No Insert or Parallel type, so the two Reconcile steps and Group Parallels are skipped and
+    // it lands on Attributes. The only way past an unmapped Map Base without a press is its own save
+    // closing "mapped", so the URL past step=base is the save's proof; the rail marks Map Base done.
+    const attributes = stepHeading("Attributes");
+    await expect(attributes).toBeVisible();
+    await expect(page).toHaveURL(/[?&]step=attributes(&|$)/);
+    await expect(attributes).toBeFocused();
+    // Said to a screen reader (NEO-724): the save, and where it went. The steps it went past are
+    // skipped (not in this set), not checked, so it "moved on" rather than "skipped to".
+    await expect(skipNote).toHaveText("Base set linked. Moved on to Attributes.");
+    // ══ ...AND IN THE SAME PLACE ON A LONGER STEP (NEO-724, Jason: "even if we don't need all the
+    // space we should go full height so that the next button is consistently in the same place") ══
+    // Attributes, at the top of the page: the footer is the gap above the screen's bottom again, and its
+    // primary button ("Build it" here, "Next" on Fetch) is where Fetch's Next was.
+    await page.keyboard.press("Home");
+    const onAttributes = await footerGapAtScreenBottom("Attributes", next("Build it"));
+    await cardGapAtPageEnd("Attributes");
+    expect(Math.abs(onAttributes.footer - onFetch.footer), "the footer's bottom, Attributes vs Fetch").toBeLessThanOrEqual(1);
+    expect(Math.abs(onAttributes.button - onFetch.button), "the primary button's bottom, Attributes vs Fetch").toBeLessThanOrEqual(1);
+    // The rail: on a phone it is behind a disclosure naming the step.
+    const rail = page.getByRole("navigation", { name: "Set up steps" });
+    const railStep = (label: string) => rail.getByRole("link", { name: new RegExp(`^${label}\\s*,`) });
+    if (isMobile) {
+      const disclosure = page.getByRole("button", { name: /^Attributes · \d of 8$/ });
+      await disclosure.click();
+      await expect(disclosure).toHaveAttribute("aria-expanded", "true");
+    }
+    await expect(railStep("Map Base")).toHaveAccessibleName(/^Map Base\s*, done$/);
+    await expect(railStep("Fetch from marketplaces")).toHaveAccessibleName(/^Fetch from marketplaces\s*, done$/);
+    await expect(railStep("Attributes")).toHaveAccessibleName(/^Attributes\s*, not done$/);
+
+    // ══ 3 again. MAP BASE, REVISITED BY BACK: never saves by itself (NEO-724), and shows what it holds
+    // (NEO-708): the footer's Back (past the skipped steps) reopens the mapping form itself, never a bare
+    // "Base is mapped." summary, with the section the Base now links ticked. A checklist-only Base has
+    // no marketplace id on any side, so the form is in its first-map mode; in the wizard its button reads
+    // "Next" all the same (NEO-724: "Confirm Base Set" / "Re-map Base Set" are the Set Builder popup's).
+    // The step stays put while the operator looks: the URL is still step=base after the picker has
+    // loaded its pick and the page has been checked. The pick is the operator's to work: untick the one
+    // section and Next is held, tick it back and it is usable; Next with the pick unchanged writes
+    // nothing and goes on to Attributes again. The checklist has one section, all base-like, so there is
+    // no "Show all checklist sections" box to show.
     const mapBase = page.getByRole("group", { name: "Map Base", exact: true });
-    await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
-    await expect(page.getByRole("dialog", { name: "Select Base Set" })).toHaveCount(0);
     const baseSection = mapBase.getByRole("option", { name: "Checklist base section: BASE CARDS" });
+    await footer.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
+    // Back says nothing: the note is cleared (paired with the heading above).
+    await expect(skipNote).toHaveCount(0);
+    // Inline in the step the picker is a group named for the step (the popup keeps "Select Base Set").
+    await expect(page.getByRole("dialog", { name: "Select Base Set" })).toHaveCount(0);
     await expect(baseSection).toHaveAttribute("aria-selected", "true");
     // Neither marketplace is asked: the set has no link to either.
     await expect(page.getByText(`BSC wasn't asked: ${SET} has no BSC link.`)).toBeVisible();
-    // The hosted picker's own confirm is the footer's one primary button.
-    await expect(next("Confirm Base Set")).not.toHaveAttribute("aria-disabled", "true");
-    await expectAccessible(page, { label: "Set Up wizard: Map Base" });
-    await next("Confirm Base Set").click();
-
-    // ══ 4-6 skipped: no Insert or Parallel type, so Confirm lands on Attributes ══
-    const attributes = stepHeading("Attributes");
-    await expect(attributes).toBeVisible();
-    await expect(attributes).toBeFocused();
-
-    // ══ 3 again. MAP BASE, REVISITED (NEO-708): the footer's Back (past the skipped steps) reopens
-    // the mapping form itself, never a bare "Base is mapped." summary, with the section the Base now
-    // links ticked. A checklist-only Base has no marketplace id on any side, so the wizard counts it
-    // as not yet mapped: the form is in its first-map mode and its button still reads "Confirm Base
-    // Set" (the re-map mode's "Next" / "Re-map Base Set" needs marketplace ids, which a hand-made
-    // set never carries, R7a). The pick is the operator's to work: untick the one section and
-    // Confirm is held, tick it back and it is usable; Confirm with the pick unchanged writes nothing
-    // and goes on to Attributes again. The checklist has one section, all base-like, so there is no
-    // "Show all checklist sections" box to show.
-    await footer.getByRole("button", { name: "Back", exact: true }).click();
-    await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
-    await expect(page).toHaveURL(/[?&]step=base(&|$)/);
-    await expect(baseSection).toHaveAttribute("aria-selected", "true");
     await expect(page.getByText("Base is mapped.", { exact: true })).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Re-map Base", exact: true })).toHaveCount(0);
     await expect(mapBase.getByRole("checkbox", { name: /^Show all checklist sections/ })).toHaveCount(0);
-    await expect(next("Confirm Base Set")).not.toHaveAttribute("aria-disabled", "true");
-    await expect(next("Next")).toHaveCount(0);
+    await expect(next("Next")).not.toHaveAttribute("aria-disabled", "true");
+    await expect(next("Confirm Base Set")).toHaveCount(0);
     await expect(next("Re-map Base Set")).toHaveCount(0);
     await expectAccessible(page, { label: "Set Up wizard: Map Base, revisited" });
+    // Still here: arriving by Back saved nothing and moved nowhere.
+    await expect(page).toHaveURL(/[?&]step=base(&|$)/);
+    await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
     await baseSection.click();
     await expect(baseSection).toHaveAttribute("aria-selected", "false");
-    await expect(next("Confirm Base Set")).toHaveAttribute("aria-disabled", "true");
+    await expect(next("Next")).toHaveAttribute("aria-disabled", "true");
     await expect(footer.getByText("Pick a set to go on.", { exact: true })).toBeVisible();
     await baseSection.click();
     await expect(baseSection).toHaveAttribute("aria-selected", "true");
-    await expect(next("Confirm Base Set")).not.toHaveAttribute("aria-disabled", "true");
-    await next("Confirm Base Set").click();
+    await expect(next("Next")).not.toHaveAttribute("aria-disabled", "true");
+    await next("Next").click();
     await expect(attributes).toBeVisible();
     await expect(attributes).toBeFocused();
+    // An ordinary Next (one step, no save of its own) says nothing.
+    await expect(skipNote).toHaveCount(0);
+
+    // ══ NEXT GOES PAST A CHECKED STEP (NEO-724, Jason: "if the step has a green checkmark in the left
+    // panel then it would be skipped"): Back one rail step at a time to Checklist, then Next lands on
+    // Attributes again, past Fetch and Map Base, both checked. (Fetch is the proof: it never moves on by
+    // itself, so a Next that stopped at the first following step would leave Fetch on screen.) ══
+    await footer.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]step=base(&|$)/);
+    await expect(mapBase.getByRole("heading", { name: "Map Base", exact: true, level: 2 })).toBeVisible();
+    await footer.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(stepHeading("Fetch from marketplaces")).toBeVisible();
+    await expect(page).toHaveURL(/[?&]step=fetch(&|$)/);
+    await footer.getByRole("button", { name: "Back", exact: true }).click();
+    await expect(stepHeading("Checklist")).toBeVisible();
+    await expect(next()).not.toHaveAttribute("aria-disabled", "true");
+    await next().click();
+    await expect(attributes).toBeVisible();
+    await expect(page).toHaveURL(/[?&]step=attributes(&|$)/);
+    await expect(stepHeading("Fetch from marketplaces")).toHaveCount(0);
+    // Said to a screen reader (NEO-724): the checked steps Next went past, by name.
+    await expect(skipNote).toHaveText("Skipped Fetch from marketplaces and Map Base, already done.");
 
     // NEO-710 (Jason): Release Date, Total Cards and Card prefix are not useful in the grid's body; they
     // live in the drawer only, and Print run (the default for new cards) takes their place. A cell is

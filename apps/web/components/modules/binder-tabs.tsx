@@ -1,14 +1,60 @@
-import { useMemo } from "react";
+import { useId, useMemo } from "react";
 import { NavLink } from "react-router";
 import {
   HomeIcon,
   RectangleStackIcon,
   ArchiveBoxIcon,
+  ChatBubbleLeftRightIcon,
   PrinterIcon,
   UserIcon,
   WrenchScrewdriverIcon,
 } from "@heroicons/react/24/outline";
 import { useIsAdmin } from "@/src/hooks/useIsAdmin";
+
+/** The counts a nav item can show. */
+export type NavBadgeKey = "requests" | "crew";
+
+/** One unread count; `more` is set past the engine's cap ("99+"). */
+export interface NavCount {
+  unread: number;
+  more: boolean;
+}
+
+export type NavCounts = Partial<Record<NavBadgeKey, NavCount>>;
+
+/** What a badge reads, or null when there is nothing to show. */
+export function navCountText(count: NavCount | undefined): string | null {
+  if (!count) return null;
+  if (count.more) return "99+";
+  return count.unread > 0 ? String(count.unread) : null;
+}
+
+/** Whether any count is above zero (the menu toggle's dot). */
+export function hasUnread(counts: NavCounts | undefined): boolean {
+  return !!counts && Object.values(counts).some((c) => navCountText(c) !== null);
+}
+
+/**
+ * NEO-720 — the unread count beside a tab's (or menu row's) label. Text, not
+ * a bare number: the link's own name stays "Requests" (the badge is hidden
+ * from it) and `aria-describedby` on the link reads "3 unread" as its
+ * description. The caller passes the `id` it points at.
+ */
+export function NavCountBadge({ id, text }: { id: string; text: string }) {
+  return (
+    <span id={id} aria-hidden="true" className="tab-count">
+      {text}
+      <span className="sr-only"> unread</span>
+    </span>
+  );
+}
+
+/** A nav item's badge text and the id the link describes itself by; both null with no count. */
+export function useNavBadge(item: NavItem, counts: NavCounts | undefined) {
+  const id = useId();
+  const text = item.badge ? navCountText(counts?.[item.badge]) : null;
+  return { id, text };
+}
 
 export interface NavItem {
   label: string;
@@ -21,6 +67,12 @@ export interface NavItem {
    */
   hueClass: string;
   requiresAdmin?: boolean;
+  /**
+   * Which unread count this tab carries, read from the `counts` the shell
+   * passes (NEO-720): `requests` is the collector's own, `crew` the crew's.
+   * Left out, the tab has no badge.
+   */
+  badge?: NavBadgeKey;
   /**
    * Match the path exactly, not as a prefix: a tab on `/demo` must
    * not stay lit on `/demo/inventory`. Default: prefix match.
@@ -48,6 +100,16 @@ export const NAV_ITEMS: NavItem[] = [
     hueClass: "tab-hue-yellow",
   },
   {
+    // NEO-720 — collectors' requests to the crew, with the crew's replies.
+    // Amber is built from the amber pick roles (app/theme.css), since orange
+    // is Admin's.
+    label: "Requests",
+    path: "/requests",
+    icon: ChatBubbleLeftRightIcon,
+    hueClass: "tab-hue-amber",
+    badge: "requests",
+  },
+  {
     // NEO-155 — one tab for every admin tool. This was "Set Builder" →
     // /set-selector, and that page had become where anything admin-only
     // landed (NEO-147's team colors worklist was the tipping point). Set
@@ -60,6 +122,7 @@ export const NAV_ITEMS: NavItem[] = [
     icon: WrenchScrewdriverIcon,
     hueClass: "tab-hue-orange",
     requiresAdmin: true,
+    badge: "crew",
   },
   {
     // NEO-145 — one tab for every print tool. This replaced separate "QR Code"
@@ -112,33 +175,42 @@ const STAGGER_STEP_PX = 6;
 
 /**
  * `items` replaces the signed-in list (the dashboard demo passes its own
- * tabs, NEO-464); left out, the tabs are the signed-in shell's.
+ * tabs, NEO-464); left out, the tabs are the signed-in shell's. `counts` are
+ * the unread counts the shell subscribed to (NEO-720); the demo passes none.
  */
-export default function BinderTabs({ items: given }: { items?: NavItem[] }) {
+export default function BinderTabs({ items: given, counts }: { items?: NavItem[]; counts?: NavCounts }) {
   const visible = useVisibleNavItems();
   const items = given ?? visible;
   return (
     <nav aria-label="Main" className="fixed right-0 top-1/2 -translate-y-1/2 z-30 hidden lg:flex flex-col gap-2">
       {items.map((item, index) => (
-        <NavLink
-          key={item.path}
-          to={item.path}
-          end={item.end}
-          className={({ isActive }) =>
-            `binder-tab ${item.hueClass} flex items-center gap-3 rounded-l-xl cursor-pointer
-            transition-[transform,background-color,color,box-shadow] duration-200 ease-out
-            motion-reduce:transition-colors focus-outline
-            py-4 pl-4 pr-5 w-[170px]
-            ${isActive ? "translate-x-0" : "translate-x-[10px] hover:translate-x-[4px]"}`
-          }
-          style={{ marginRight: `-${index * STAGGER_STEP_PX}px` }}
-        >
-          <item.icon className="w-6 h-6 shrink-0" />
-          <span className="text-base font-medium">
-            {item.label}
-          </span>
-        </NavLink>
+        <Tab key={item.path} item={item} index={index} counts={counts} />
       ))}
     </nav>
+  );
+}
+
+function Tab({ item, index, counts }: { item: NavItem; index: number; counts: NavCounts | undefined }) {
+  const badge = useNavBadge(item, counts);
+  return (
+    <NavLink
+      to={item.path}
+      end={item.end}
+      aria-describedby={badge.text ? badge.id : undefined}
+      className={({ isActive }) =>
+        `binder-tab ${item.hueClass} flex items-center gap-3 rounded-l-xl cursor-pointer
+        transition-[transform,background-color,color,box-shadow] duration-200 ease-out
+        motion-reduce:transition-colors focus-outline
+        py-4 pl-4 pr-5 w-[170px]
+        ${isActive ? "translate-x-0" : "translate-x-[10px] hover:translate-x-[4px]"}`
+      }
+      style={{ marginRight: `-${index * STAGGER_STEP_PX}px` }}
+    >
+      <item.icon className="w-6 h-6 shrink-0" />
+      <span className="text-base font-medium">
+        {item.label}
+      </span>
+      {badge.text && <NavCountBadge id={badge.id} text={badge.text} />}
+    </NavLink>
   );
 }

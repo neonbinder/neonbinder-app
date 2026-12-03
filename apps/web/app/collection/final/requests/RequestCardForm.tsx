@@ -1,11 +1,12 @@
 import { useMutation, useQuery } from "convex/react";
 import { useId, useRef, useState, type FormEvent } from "react";
+import { Link } from "react-router";
 import NeonButton from "@/components/modules/NeonButton";
 import { Input } from "@/components/primitives/Input";
 import { Textarea } from "@/components/primitives/Textarea";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
-import { LABEL, SELECT_PANEL } from "../../prototypes/p1/ui";
+import { FOCUS, LABEL, SELECT_PANEL } from "../../prototypes/p1/ui";
 import { DrillOptions } from "../catalog/DrillOptions";
 import { brandColumnPick, brandColumnTitle, brandFieldLabel, type Drill } from "../catalog/drill";
 import { useCard, useDrill, writeErrorMessage } from "../data/store";
@@ -58,7 +59,7 @@ export default function RequestCardForm({
   const [held, setHeld] = useState<HeldPhotos>({});
   const [problem, setProblem] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState<{ id: string; label: string } | null>(null);
+  const [sent, setSent] = useState<{ id: string; label: string; requestId?: string } | null>(null);
   const [invalid, setInvalid] = useState<string | null>(null);
   const formRef = useRef<HTMLFormElement>(null);
   const alertId = useId();
@@ -164,7 +165,7 @@ export default function RequestCardForm({
           ...(searched.trim() ? { searched: searched.trim() } : {}),
           ...common,
         });
-        setSent({ id: r.privateCardId, label });
+        setSent({ id: r.privateCardId, label, requestId: r.requestId });
       } else {
         const r = await addPrivateCard({
           privateSetId: privateSet as Id<"privateSets">,
@@ -355,7 +356,7 @@ export default function RequestCardForm({
         {problem ?? ""}
       </p>
       {/* Mounted before anything is sent, so the news is announced. */}
-      <div role="status">{sent && <Sent key={sent.id} id={sent.id} label={sent.label} onHave={onHave} />}</div>
+      <div role="status">{sent && <Sent key={sent.id} id={sent.id} label={sent.label} requestId={sent.requestId} onHave={onHave} />}</div>
       <div className="flex justify-end">
         {/* aria-disabled, not disabled: the keyboard stays on the button while it sends. */}
         <NeonButton type="submit" variant="primary" aria-disabled={sending || undefined}>
@@ -367,13 +368,32 @@ export default function RequestCardForm({
 }
 
 /** What a send says, with "I have it" once the new card has loaded. */
-function Sent({ id, label, onHave }: { id: string; label: string; onHave: (card: Card) => void }) {
+function Sent({
+  id,
+  label,
+  requestId,
+  onHave,
+}: {
+  id: string;
+  label: string;
+  /** The request the send opened; a card added to a set already asked for opens none. */
+  requestId?: string;
+  onHave: (card: Card) => void;
+}) {
   const card = useCard(id);
   return (
     <div className="flex flex-wrap items-center gap-3 rounded-md border border-neon-green/50 p-3 text-sm">
       <p className="min-w-0 flex-1 text-ink">
         Sent {label}. It&apos;s yours to file now, and it&apos;s in My requests.
       </p>
+      {requestId && (
+        <Link
+          to={`/requests?request=${requestId}`}
+          className={`rounded-sm text-sm font-medium text-neon-blue-text underline underline-offset-2 hover:text-ink ${FOCUS}`}
+        >
+          Open request
+        </Link>
+      )}
       <NeonButton type="button" variant="secondary" outline disabled={!card} onClick={() => card && onHave(card)}>
         I have it
       </NeonButton>

@@ -1020,6 +1020,84 @@ describe("roster identity (D8)", () => {
   });
 });
 
+describe("roster identity: age at the stint (NEO-725)", () => {
+  // Jason, 2026-12-03: "if the year of their birth is not at last 15 years
+  // before the stint then it cannot be that player and if that leaves nobody
+  // in NB as a possible match then automatically create a new player".
+
+  /** One roster row written by hand for a past season (the history run's shape). */
+  async function applyRow(t: T, season: number, teamId: Id<"teams">, personId: number, fullName: string) {
+    return t.mutation(internal.mlbSyncWrites.applyRoster, {
+      plan: false,
+      season,
+      teamId,
+      loadStartedAt: Date.now(),
+      rows: [{ personId, fullName, rehab: false }],
+      releases: [],
+    });
+  }
+
+  test("a 1988 roster person with no birth date is created with his stint when every NB namesake was born after 1973", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedWorld(t);
+    installMlb();
+    await night(t);
+    const lanterns = (await teamBy(t, 900001))!;
+    const young = await seedPlayer(t, sportId, "Corwin Pennywhistle", { birthYear: 2005 });
+    // The 2008 namesake is already linked to another MLB person.
+    const younger = await seedPlayer(t, sportId, "Corwin Pennywhistle", { birthYear: 2008, mlbamId: 777002 });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await applyRow(t, 1988, lanterns._id, 910500, "Corwin Pennywhistle");
+    const made = await playerBy(t, 910500);
+    expect(made).toBeDefined();
+    expect(made?._id).not.toBe(young);
+    expect(made?._id).not.toBe(younger);
+    expect(made?.teamYears).toEqual([{ teamId: lanterns._id, fromYear: 1988, toYear: 1988 }]);
+    expect((await players(t)).filter((p) => p.name === "Corwin Pennywhistle")).toHaveLength(3);
+    // Neither namesake was touched, and nobody was asked.
+    expect((await t.run((ctx) => ctx.db.get(young)))?.externalIds).toBeUndefined();
+    expect((await t.run((ctx) => ctx.db.get(young)))?.teamYears).toBeUndefined();
+    expect((await t.run((ctx) => ctx.db.get(younger)))?.externalIds?.mlbamId).toBe(777002);
+    expect((await suggestions(t)).filter((r) => r.kind === "playerIdentity")).toEqual([]);
+  });
+
+  test("a namesake born in 1970 is still a candidate for a 1988 stint: the one possible player is linked, not duplicated", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedWorld(t);
+    installMlb();
+    await night(t);
+    const lanterns = (await teamBy(t, 900001))!;
+    const tooYoung = await seedPlayer(t, sportId, "Corwin Pennywhistle", { birthYear: 2005 });
+    const possible = await seedPlayer(t, sportId, "Corwin Pennywhistle", { birthYear: 1970 });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await applyRow(t, 1988, lanterns._id, 910500, "Corwin Pennywhistle");
+    // The lone possible namesake is the one the link rule (D8) adopts.
+    expect((await playerBy(t, 910500))?._id).toBe(possible);
+    expect((await players(t)).filter((p) => p.name === "Corwin Pennywhistle")).toHaveLength(2);
+    expect((await t.run((ctx) => ctx.db.get(tooYoung)))?.externalIds).toBeUndefined();
+    expect((await suggestions(t)).filter((r) => r.kind === "playerIdentity")).toEqual([]);
+  });
+
+  test("a draft pick has no stint, so his namesakes are never ruled out by age", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId } = await seedWorld(t);
+    installMlb();
+    await night(t);
+    // 910303 is a pick with no birth date and no stint.
+    await seedPlayer(t, sportId, "Dorian Pellmoor", { birthYear: 2005 });
+    await seedPlayer(t, sportId, "Dorian Pellmoor", { birthYear: 2008 });
+    installMlb({ drafts: { "2026": draftFixture["2026"], "2027": draftFixture["2027"] } });
+    await night(t);
+    expect(await playerBy(t, 910303)).toBeUndefined();
+    expect((await players(t)).filter((p) => p.name === "Dorian Pellmoor")).toHaveLength(2);
+    const ask = (await suggestions(t)).filter(
+      (r) => r.kind === "playerIdentity" && r.mlbamId === 910303,
+    );
+    expect(ask).toHaveLength(1);
+    expect(ask[0]).toMatchObject({ reason: "nameTie" });
+  });
+});
+
 describe("roster identity by team (NEO-701)", () => {
   /** A club MLB's world knows (a major-league team) that is not on any fixture roster. */
   const FOREIGN = 777001;

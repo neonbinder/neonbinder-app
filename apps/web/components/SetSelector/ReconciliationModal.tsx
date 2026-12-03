@@ -373,6 +373,11 @@ type ReconciliationModalProps = {
    */
   showAllChecklistInitially?: boolean;
   /**
+   * NEO-724 (Jason, 2026-12-03) — inline in a wizard, open with the Ready section unfolded,
+   * so the sets a build just stored are listed for editing. Default off: NEO-716 folds Ready.
+   */
+  readyInitiallyOpen?: boolean;
+  /**
    * NEO-681 — a host that owns the buttons (a wizard's Back / Next) draws them
    * here, in place of this dialog's own Cancel and Save. The save error and
    * the title-clash status beside them stay. What confirm and cancel do is
@@ -1168,6 +1173,7 @@ function ReconciliationDialog({
   hiddenSources = NO_HIDDEN,
   presentation = "modal",
   showAllChecklistInitially = false,
+  readyInitiallyOpen = false,
   renderFooter,
   client,
 }: ReconciliationModalProps & { client: BaseMatchClient | null }) {
@@ -2194,8 +2200,26 @@ function ReconciliationDialog({
    * (or the picks bar's Keep / Clear) is gone, and with `onlyIfDropped` does
    * nothing while the focused element is still there.
    */
+  // NEO-724: with nothing left pending the wizard folds Pending to its header, so a column's search box
+  // is not there to take focus; the header's toggle does.
+  const pendingToggleRef = useRef<HTMLButtonElement | null>(null);
+  // Set when the toggle unmounts while it holds focus (an item came back to Pending); see the effect below.
+  const pendingToggleHadFocusRef = useRef(false);
+  // A callback ref, because its cleanup runs while the node is still in the document, so focus can be read.
+  const setPendingToggle = useCallback((node: HTMLButtonElement | null) => {
+    pendingToggleRef.current = node;
+    if (!node) return;
+    return () => {
+      if (document.activeElement === node) pendingToggleHadFocusRef.current = true;
+      pendingToggleRef.current = null;
+    };
+  }, []);
+  // Whether focus sat in Pending's columns when the last select / pair ran (before its commit). The fold
+  // effect only moves focus for a focus the columns lost, never one that was elsewhere (NEO-716).
+  const focusWasInPendingRef = useRef(false);
   const refocusColumn = useCallback(
     (source: SourceKey, index: number, onlyIfDropped = false) => {
+      focusWasInPendingRef.current = !!pendingGridRef.current?.contains(document.activeElement);
       requestAnimationFrame(() => {
         // Only when the focused control went away with its row: anywhere else the
         // operator put focus there, and nothing here moves it.
@@ -2211,7 +2235,7 @@ function ReconciliationDialog({
             ? buttons[Math.min(index, buttons.length - 1)]
             : filterRefs[source].current;
         // preventScroll: the next row sits where the pressed one was, so nothing moves.
-        next?.focus({ preventScroll: true });
+        (next && !next.closest("[hidden]") ? next : pendingToggleRef.current)?.focus({ preventScroll: true });
       });
     },
     [filterRefs],
@@ -2697,10 +2721,14 @@ function ReconciliationDialog({
   }, [picksBarEl, mdUp]);
   // NEO-716: inline in the wizard, at every width, the Ready header folds its body away. It starts folded
   // (Jason: "ready should be collapsed by default as I expect that it is rare to want to see whats in it").
-  // Local state only.
-  const [readyOpen, setReadyOpen] = useState(false);
+  // NEO-724: unless the host asks for it open. Local state only.
+  const [readyOpen, setReadyOpen] = useState(readyInitiallyOpen);
   const readyBodyId = useId();
   const readyHintId = useId();
+  // NEO-724: inline in the wizard, a Pending with nothing in it folds to its header so Ready takes the
+  // room; the header opens it again (the "already mapped" reveal lives in there). Local state only.
+  const [pendingOpen, setPendingOpen] = useState(false);
+  const pendingBodyId = useId();
   const readyCollapsible = presentation === "embedded";
   const readyCollapsed = readyCollapsible && !readyOpen;
   const readyHeldHint = readyCollapsed && pickedItems.length > 0;
@@ -2720,6 +2748,47 @@ function ReconciliationDialog({
     return () => clearTimeout(timer);
   }, [readyFlash]);
 
+  const pendingCount = sources.reduce(
+    (n, source) => n + state.pending[source.key].length,
+    0,
+  );
+  const pendingFoldable = presentation === "embedded" && pendingCount === 0;
+  const pendingFolded = pendingFoldable && !pendingOpen;
+  // NEO-724 (a11y): an item came back to Pending after the operator opened the empty one, so the next
+  // empty state folds again. Adjusted during render, like `readySeen` above.
+  if (pendingCount > 0 && pendingOpen) setPendingOpen(false);
+  // NEO-724 (2.4.3, a11y): a pairing's commit can land after `refocusColumn`'s one frame, leaving focus in
+  // the columns that just hid. When Pending folds after a select / pair that began with focus in its
+  // columns (not on mount, not on the operator's own click, which leaves focus on the toggle), a focus
+  // that has nowhere to be goes to the toggle.
+  const wasPendingFolded = useRef(pendingFolded);
+  // Every commit: the flag belongs to the commit that follows the click, so a stale one never outlives it.
+  useEffect(() => {
+    const was = wasPendingFolded.current;
+    wasPendingFolded.current = pendingFolded;
+    const lost = focusWasInPendingRef.current;
+    focusWasInPendingRef.current = false;
+    if (!pendingFolded || was || !lost) return;
+    const active = document.activeElement;
+    if (!active || active === document.body || !active.isConnected || active.closest("[hidden]")) {
+      pendingToggleRef.current?.focus({ preventScroll: true });
+    }
+  });
+  // NEO-724 (2.4.3, a11y): an item appearing while the toggle has focus swaps the toggle for a plain
+  // heading; focus goes to that heading rather than dropping to the body.
+  useEffect(() => {
+    if (pendingFoldable) {
+      pendingToggleHadFocusRef.current = false;
+      return;
+    }
+    if (!pendingToggleHadFocusRef.current) return;
+    pendingToggleHadFocusRef.current = false;
+    const active = document.activeElement;
+    if (!active || active === document.body || !active.isConnected) {
+      pendingHeadingRef.current?.focus({ preventScroll: true });
+    }
+  }, [pendingFoldable]);
+
   if (!isOpen) return null;
 
   const readyHeadingText = `Ready (${filteredReady.length}${
@@ -2734,10 +2803,6 @@ function ReconciliationDialog({
         : level);
 
   const saveCount = state.ready.length;
-  const pendingCount = sources.reduce(
-    (n, source) => n + state.pending[source.key].length,
-    0,
-  );
 
   const renderPendingColumn = (source: SourceDescriptor) => {
     const key = source.key;
@@ -3349,7 +3414,7 @@ function ReconciliationDialog({
             ref={headingRef}
             // NEO-681: inline, the heading is where focus lands when the step opens.
             tabIndex={embedded ? -1 : undefined}
-            className={`${embedded ? "text-lg w-fit rounded-sm focus-outline" : "text-xl"} font-semibold text-ink`}
+            className={`${embedded ? "text-lg w-fit rounded-sm focus:outline-none" : "text-xl"} font-semibold text-ink`}
           >
             Reconcile {levelLabel}
           </h2>
@@ -3442,7 +3507,15 @@ function ReconciliationDialog({
             <div
               className={
                 embedded
-                  ? "lg:flex lg:min-h-0 lg:flex-none lg:flex-col lg:max-h-[50%]"
+                  ? // NEO-724: a folded Pending hands Ready the room, but only when Ready is open to use
+                    // it; with both folded each header sits at its natural height at the top.
+                    `lg:flex lg:min-h-0 lg:flex-col ${
+                      pendingFolded
+                        ? readyCollapsed
+                          ? "lg:flex-none"
+                          : "lg:flex-1"
+                        : "lg:flex-none lg:max-h-[50%]"
+                    }`
                   : undefined
               }
             >
@@ -3568,7 +3641,11 @@ function ReconciliationDialog({
                 explainer and live lines stay at the top; each source column below scrolls
                 its own list, so it is neither a region nor a tab stop. */}
             <div
-              className={embedded ? "lg:flex lg:min-h-0 lg:flex-1 lg:flex-col lg:overflow-hidden" : undefined}
+              className={
+                embedded
+                  ? `lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden ${pendingFolded ? "lg:flex-none" : "lg:flex-1"}`
+                  : undefined
+              }
             >
               {/* NEO-716: the heading and its line on the left; on the right the picks
                   bar, in a box that is always there (even empty) so showing it never
@@ -3582,9 +3659,28 @@ function ReconciliationDialog({
                     tabIndex={-1}
                     className="scroll-mt-2 rounded-sm text-sm font-medium text-ink-2 mb-1 focus-outline"
                   >
-                    Pending ({pendingCount})
+                    {pendingFoldable ? (
+                      <button
+                        ref={setPendingToggle}
+                        type="button"
+                        aria-expanded={pendingOpen}
+                        aria-controls={pendingBodyId}
+                        onClick={() => setPendingOpen((open) => !open)}
+                        className="hit-area-24 inline-flex items-center gap-1 rounded-sm hover:text-ink focus-outline"
+                      >
+                        <ChevronRightIcon
+                          aria-hidden="true"
+                          className={`h-3.5 w-3.5 shrink-0 motion-safe:transition-transform ${
+                            pendingOpen ? "rotate-90" : ""
+                          }`}
+                        />
+                        Pending ({pendingCount})
+                      </button>
+                    ) : (
+                      <>Pending ({pendingCount})</>
+                    )}
                   </h3>
-                  <p className="text-xs text-ink-3 mb-2">
+                  <p hidden={pendingFolded} className="text-xs text-ink-3 mb-2">
                     {embedded
                       ? "Pick one from each column to make a set, or open Ready and drag one onto a set there. Anything left here is not saved."
                       : "Pick one from each column to make a set, or drag one onto a set above to add it there. Anything left here is not saved."}
@@ -3592,7 +3688,7 @@ function ReconciliationDialog({
                   {/* NEO-716 (a11y): what a pick, a clear, a set made or a set added said, once. */}
                   <LiveLine text={spoken} />
                 </div>
-                {!stickyPicksBar && (
+                {!stickyPicksBar && !pendingFolded && (
                   <div className="mb-2 flex min-h-14 min-w-0 flex-[0_1_32rem] items-start justify-end">
                     {picksBar}
                   </div>
@@ -3619,6 +3715,8 @@ function ReconciliationDialog({
                   dialog each column was ~170px, and a row's "Make its own
                   set" button left the item name one letter wide. */}
               <div
+                id={pendingBodyId}
+                hidden={pendingFolded}
                 ref={pendingGridRef}
                 className={`grid ${PENDING_GRID_COLS[shownSources.length] ?? "grid-cols-2"} max-sm:grid-cols-1 gap-4 ${
                   scrollingPanes ? "min-h-0 flex-1" : ""
@@ -3626,7 +3724,7 @@ function ReconciliationDialog({
               >
                 {shownSources.map((source) => renderPendingColumn(source))}
               </div>
-              {stickyPicksBar && picksBar && (
+              {stickyPicksBar && !pendingFolded && picksBar && (
                 <div
                   ref={setPicksBarEl}
                   className="sticky bottom-[var(--wizard-footer-h,4.5rem)] z-[5] mt-2 border-t border-rule-strong bg-raised-deep py-2 md:bottom-0"

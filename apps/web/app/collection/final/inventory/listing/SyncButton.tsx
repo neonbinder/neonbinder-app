@@ -30,11 +30,20 @@ import { SyncStatusLink } from "./ListingGate";
  *
  * Hidden in a store with no listing (the demo).
  */
-export default function SyncButton({ variantId, title }: { variantId: VariantId; title: string }) {
+export default function SyncButton({
+  variantId,
+  title,
+  prominent = false,
+}: {
+  variantId: VariantId;
+  title: string;
+  /** The panel's main action (a request thread's): the full-size primary button, left-aligned. */
+  prominent?: boolean;
+}) {
   const listing = useListing();
   if (!listing) return null;
   // Keyed by the set: a press on one set never shows its link on the next.
-  return <Sync key={variantId} listing={listing} variantId={variantId} title={title} />;
+  return <Sync key={variantId} listing={listing} variantId={variantId} title={title} prominent={prominent} />;
 }
 
 /** True when the collector lists on at least one platform. */
@@ -54,7 +63,17 @@ export function syncToast(title: string, result: SyncVariantResult): string {
   return `Nothing in ${title} links to a marketplace you list on, so there's nothing to sync.`;
 }
 
-function Sync({ listing, variantId, title }: { listing: ListingExtension; variantId: VariantId; title: string }) {
+function Sync({
+  listing,
+  variantId,
+  title,
+  prominent,
+}: {
+  listing: ListingExtension;
+  variantId: VariantId;
+  title: string;
+  prominent: boolean;
+}) {
   const api = usePageApi();
   const settings = listing.useSettings();
   const syncing = listing.useGate(null, null)?.syncing === true;
@@ -90,12 +109,12 @@ function Sync({ listing, variantId, title }: { listing: ListingExtension; varian
   };
 
   return (
-    <div className="flex shrink-0 flex-col items-end">
+    <div className={`flex shrink-0 flex-col ${prominent ? "items-start" : "items-end"}`}>
       <NeonButton
         type="button"
-        size="1"
-        variant="secondary"
-        outline
+        size={prominent ? "2" : "1"}
+        variant={prominent ? "primary" : "secondary"}
+        outline={!prominent}
         onClick={press}
         aria-label={`Sync ${title}`}
         aria-disabled={inert || undefined}

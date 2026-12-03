@@ -1,7 +1,7 @@
 /**
  * NEO-536 — a collector's report of a held-back set (`syncReports.ts`) and
  * the dashboard's "with the crew" reads (`crewDesk.ts`), on the collection
- * fixture catalog.
+ * fixture catalog. NEO-720: a report is a `requests` row of kind `sync`.
  */
 
 import { convexTest } from "convex-test";
@@ -11,12 +11,15 @@ import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { listedCleanlySince, SYNC_REPORT_QUEUE_SCAN } from "./syncReports";
+import type { Doc } from "./_generated/dataModel";
 import { CREW_DESK_REPORT_SCAN, CREW_DESK_SHOWN, CREW_DESK_WAITING } from "./crewDesk";
+import { MAX_COLLECTOR_MESSAGES_PER_HOUR, MAX_COLLECTOR_THREAD_MESSAGES } from "../lib/requests/limits";
 import {
   MAX_OPEN_SYNC_REPORTS,
   MAX_SYNC_REPORT_CARDS,
   MAX_SYNC_REPORT_DETAIL,
   SYNC_REPORT_GROUP_COUNT_CAP,
+  heldBackSentence,
 } from "../lib/collection/sync-report";
 
 const modules = (import.meta as unknown as {
@@ -40,6 +43,7 @@ type Reason =
   | "missingAspect"
   | "noPhoto"
   | "setupIncomplete"
+  | "noLeague"
   | "titleTooLong";
 
 async function setup() {
@@ -57,6 +61,7 @@ function record(
     variantId?: Id<"selectorOptions">;
     status?: "idle" | "running" | "error";
     lastRunAt?: number;
+    lastError?: string;
     problems?: Array<{ cardId?: Id<"cardChecklist">; reason: Reason; detail?: string }>;
     problemsTotal?: number;
   } = {},
@@ -68,6 +73,7 @@ function record(
       platform: o.platform ?? "bsc",
       status: o.status ?? "idle",
       lastRunAt: o.lastRunAt ?? 1000,
+      ...(o.lastError !== undefined ? { lastError: o.lastError } : {}),
       problems: o.problems ?? [],
       ...(o.problemsTotal !== undefined ? { problemsTotal: o.problemsTotal } : {}),
       conditionsPushed: [],
@@ -76,7 +82,45 @@ function record(
   );
 }
 
-const allReports = (s: S) => s.t.run((ctx) => ctx.db.query("syncReports").collect());
+type SyncRow = Extract<Doc<"requests">, { kind: "sync" }>;
+
+const allReports = async (s: S): Promise<SyncRow[]> =>
+  (await s.t.run((ctx) => ctx.db.query("requests").collect())).filter((r): r is SyncRow => r.kind === "sync");
+const messagesOf = (s: S, requestId: Id<"requests">) =>
+  s.t.run((ctx) =>
+    ctx.db
+      .query("requestMessages")
+      .withIndex("by_request_at", (q) => q.eq("requestId", requestId))
+      .collect(),
+  );
+
+/** Strictly increasing `openedAt` for rows written straight in, so "oldest first" is the write order. */
+let tick = 1_700_000_000_000;
+const common = (ownerId: string, label: string) => {
+  const at = (tick += 1000);
+  return {
+    ownerId,
+    label,
+    state: "open" as const,
+    openedAt: at,
+    activityAt: at,
+    messageCount: 0,
+    collectorUnread: false,
+    crewUnread: false,
+    lastUpdated: at,
+  };
+};
+/** An open report of `ownerId`'s on one set and platform, written straight in. */
+function openReport(s: S, ownerId: string, variantId: Id<"selectorOptions">, platform: "bsc" | "ebay", label?: string) {
+  return s.t.run((ctx) =>
+    ctx.db.insert("requests", {
+      ...common(ownerId, label ?? `${variantId} ${platform}`),
+      kind: "sync",
+      subject: { variantId, platform },
+      detail: { cards: [], heldBack: 1 },
+    }),
+  );
+}
 
 describe("report", () => {
   test("copies only the reportable reasons from the caller's own record; the detail only for rejected and missingAspect, cut to 200", async () => {
@@ -99,19 +143,22 @@ describe("report", () => {
     expect(out.already).toBe(false);
     const [row] = await allReports(s);
     expect(row).toMatchObject({
+      _id: out.id,
       ownerId: ME.subject,
-      platform: "bsc",
-      variantId: s.fx.baseId,
+      kind: "sync",
       label: "2024 Topps Chrome",
-      heldBack: 3,
-      note: "look please",
-      status: "open",
+      state: "open",
+      subject: { variantId: s.fx.baseId, platform: "bsc" },
+      detail: { heldBack: 3 },
     });
-    expect(row.cards).toEqual([
+    expect(row.detail.failure).toBeUndefined();
+    expect(row.detail.cards).toEqual([
       { cardId: s.fx.strawberry2, reason: "noLink" },
       { cardId: s.fx.gooden1, reason: "rejected", detail: long.slice(0, MAX_SYNC_REPORT_DETAIL) },
       { cardId: s.fx.gooden1Sliding, reason: "missingAspect", detail: "Year Manufactured" },
     ]);
+    // The note is the thread's first message, from the collector.
+    expect((await messagesOf(s, out.id)).map((m) => [m.from, m.body])).toEqual([["collector", "look please"]]);
   });
 
   test("NEO-535: a title too long to list is the crew's to shorten, so a set holding only that is reportable; it keeps no detail", async () => {
@@ -126,8 +173,8 @@ describe("report", () => {
     });
     const out = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay" });
     const [row] = await allReports(s);
-    expect(row).toMatchObject({ platform: "ebay", heldBack: 1 });
-    expect(row.cards).toEqual([{ cardId: s.fx.gooden1, reason: "titleTooLong" }]);
+    expect(row).toMatchObject({ subject: { platform: "ebay" }, detail: { heldBack: 1 } });
+    expect(row.detail.cards).toEqual([{ cardId: s.fx.gooden1, reason: "titleTooLong" }]);
 
     const review = await s.admin.query(api.syncReports.review, { id: out.id });
     expect(review!.cards).toEqual([
@@ -142,28 +189,39 @@ describe("report", () => {
     });
     await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
     const [row] = await allReports(s);
-    expect(row.cards).toHaveLength(MAX_SYNC_REPORT_CARDS);
-    expect(row.heldBack).toBe(MAX_SYNC_REPORT_CARDS + 7);
+    expect(row.detail.cards).toHaveLength(MAX_SYNC_REPORT_CARDS);
+    expect(row.detail.heldBack).toBe(MAX_SYNC_REPORT_CARDS + 7);
   });
 
-  test("a sync that didn't finish says Neon Binder retries it on its own, and when to report", async () => {
+  test("NEO-720: a sync that didn't finish is reportable, with NB's failure sentence; the cards may be none", async () => {
     const s = await setup();
-    await record(s, { status: "error", problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
-    await expect(s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" })).rejects.toThrow(
-      "That set's last sync didn't finish, and Neon Binder tries it again on its own. If cards are still held back after that, report it then.",
-    );
+    await record(s, { status: "error", lastError: "We couldn't read the sheet this time.", problems: [] });
+    const out = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
+    const [row] = await allReports(s);
+    expect(row.detail).toEqual({ cards: [], heldBack: 0, failure: "We couldn't read the sheet this time." });
+    // The admin's review says it, and the queue marks the set as failed.
+    expect((await s.admin.query(api.syncReports.review, { id: out.id }))).toMatchObject({
+      failure: "We couldn't read the sheet this time.",
+      heldBack: 0,
+      cards: [],
+    });
+    expect((await s.admin.query(api.syncReports.queue, {})).reports[0]).toMatchObject({ failed: true });
   });
 
-  test("refuses with no record (another collector's record is not mine), a failed sync, or nothing reportable", async () => {
+  test("a failed sync that also holds a reportable card reports both", async () => {
+    const s = await setup();
+    await record(s, { status: "error", lastError: "Sheet unreadable.", problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
+    const [row] = await allReports(s);
+    expect(row.detail).toMatchObject({ heldBack: 1, failure: "Sheet unreadable." });
+    expect(row.detail.cards).toEqual([{ cardId: s.fx.gooden1, reason: "noLink" }]);
+  });
+
+  test("refuses with no record (another collector's record is not mine), or a set that neither failed nor holds a reportable card", async () => {
     const s = await setup();
     await record(s, { ownerId: THEM.subject, problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
     await expect(s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" })).rejects.toThrow(
       /hasn't synced there yet/,
-    );
-
-    await record(s, { status: "error", problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
-    await expect(s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" })).rejects.toThrow(
-      /didn't finish/,
     );
 
     await record(s, {
@@ -193,7 +251,7 @@ describe("report", () => {
     expect(await allReports(s)).toEqual([]);
   });
 
-  test("a second report of the same open set refreshes it; a left-out note keeps the note, a blank one clears it", async () => {
+  test("a second report of the same open set refreshes it; a note is one more message, a blank one none", async () => {
     const s = await setup();
     const rec = await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
     const first = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "first" });
@@ -207,72 +265,230 @@ describe("report", () => {
     );
     const again = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
     expect(again).toEqual({ id: first.id, already: true });
-    let [row] = await allReports(s);
-    expect(row).toMatchObject({ heldBack: 2, note: "first" });
-    expect(row.cards.map((c) => c.cardId)).toEqual([s.fx.gooden1, s.fx.strawberry2]);
+    const [row] = await allReports(s);
+    expect(row.detail.heldBack).toBe(2);
+    expect(row.detail.cards.map((c) => c.cardId)).toEqual([s.fx.gooden1, s.fx.strawberry2]);
+    expect(await messagesOf(s, first.id)).toHaveLength(1);
 
     await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "  " });
-    [row] = await allReports(s);
-    expect(row.note).toBeUndefined();
+    expect(await messagesOf(s, first.id)).toHaveLength(1);
+    await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "second" });
+    expect((await messagesOf(s, first.id)).map((m) => m.body)).toEqual(["first", "second"]);
     expect(await allReports(s)).toHaveLength(1);
   });
 
-  test("a report sent again with nothing new writes nothing; a changed note or card list does", async () => {
+  test("a report sent again with nothing new writes nothing; a changed card list or failure does", async () => {
     const s = await setup();
     const rec = await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "missingAspect", detail: "Team" }] });
-    const first = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "same" });
+    const first = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
     // Stamp a known time, so any write shows.
-    await s.t.run((ctx) => ctx.db.patch(first.id, { lastUpdated: 7 }));
-    const lastUpdated = async () => (await allReports(s))[0].lastUpdated;
+    await s.t.run((ctx) => ctx.db.patch(first.id, { lastUpdated: 7, activityAt: 7 }));
+    const times = async () => {
+      const [row] = await allReports(s);
+      return [row.lastUpdated, row.activityAt];
+    };
 
-    // The same note, and a left-out one (which keeps it): nothing to write.
-    expect(await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: " same " })).toEqual({
-      id: first.id,
-      already: true,
-    });
     expect(await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" })).toEqual({
       id: first.id,
       already: true,
     });
-    expect(await lastUpdated()).toBe(7);
+    expect(await times()).toEqual([7, 7]);
 
-    // A new note is a change.
-    await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "different" });
-    expect(await lastUpdated()).toBeGreaterThan(7);
-
-    // So is a changed detail on the same card.
-    await s.t.run((ctx) => ctx.db.patch(first.id, { lastUpdated: 7 }));
+    // A changed detail on the same card is a change.
     await s.t.run((ctx) =>
       ctx.db.patch(rec, { problems: [{ cardId: s.fx.gooden1, reason: "missingAspect", detail: "Year Manufactured" }] }),
     );
     await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
-    expect(await lastUpdated()).toBeGreaterThan(7);
-    expect((await allReports(s))[0].cards).toEqual([{ cardId: s.fx.gooden1, reason: "missingAspect", detail: "Year Manufactured" }]);
+    expect((await times())[0]).toBeGreaterThan(7);
+    expect((await allReports(s))[0].detail.cards).toEqual([{ cardId: s.fx.gooden1, reason: "missingAspect", detail: "Year Manufactured" }]);
+
+    // So is a failure the report did not carry.
+    await s.t.run((ctx) => ctx.db.patch(first.id, { lastUpdated: 7, activityAt: 7 }));
+    await s.t.run((ctx) => ctx.db.patch(rec, { status: "error", lastError: "Sheet unreadable." }));
+    await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
+    expect((await times())[0]).toBeGreaterThan(7);
+    expect((await allReports(s))[0].detail.failure).toBe("Sheet unreadable.");
   });
 
-  test("a closed report does not stop a new one", async () => {
+  test("a closed report is refreshed and its thread reopened, not a second request", async () => {
     const s = await setup();
     await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
     const first = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
-    await s.admin.mutation(api.syncReports.close, { id: first.id, outcome: "fixed" });
-    const second = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
-    expect(second.already).toBe(false);
-    expect(second.id).not.toBe(first.id);
+    await s.admin.mutation(api.requests.crewClose, { id: first.id, resolution: "fixed", body: "Fixed it." });
+    let [row] = await allReports(s);
+    expect(row).toMatchObject({ state: "closed", resolution: "fixed", awaitingSync: true });
+
+    const second = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "still held" });
+    expect(second).toEqual({ id: first.id, already: false });
+    [row] = await allReports(s);
+    expect(row).toMatchObject({ state: "open", resolution: "fixed", crewUnread: true });
+    expect(row.awaitingSync).toBeUndefined();
+    expect(row.closedAt).toBeUndefined();
+    expect(await allReports(s)).toHaveLength(1);
+    const msgs = await messagesOf(s, first.id);
+    expect(msgs.map((m) => [m.from, m.event, m.body])).toEqual([
+      ["crew", "closed", "Fixed it."],
+      ["collector", "reopened", "still held"],
+    ]);
+
+    // With no note it reopens too, as an event alone.
+    await s.admin.mutation(api.requests.crewClose, { id: first.id, resolution: "notABug", body: "Not ours." });
+    await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
+    [row] = await allReports(s);
+    expect(row.state).toBe("open");
+    expect((await messagesOf(s, first.id)).at(-1)).toMatchObject({ from: "collector", event: "reopened" });
   });
 
-  test(`caps open reports at ${MAX_OPEN_SYNC_REPORTS} per collector`, async () => {
+  test("NEO-720: a closed report whose thread is full still refreshes and reopens; only the note is refused", async () => {
+    const s = await setup();
+    const rec = await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const first = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
+    await s.admin.mutation(api.requests.crewClose, { id: first.id, resolution: "fixed", body: "Fixed it." });
+    await s.t.run((ctx) => ctx.db.patch(first.id, { messageCount: MAX_COLLECTOR_THREAD_MESSAGES }));
+    await s.t.run((ctx) =>
+      ctx.db.patch(rec, {
+        problems: [
+          { cardId: s.fx.gooden1, reason: "noLink" },
+          { cardId: s.fx.strawberry2, reason: "sharedLink" },
+        ],
+      }),
+    );
+    const before = (await messagesOf(s, first.id)).length;
+
+    const out = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "still held" });
+    expect(out).toEqual({ id: first.id, already: false, noteAdded: false, noteRefused: "full" });
+    const [row] = await allReports(s);
+    expect(row).toMatchObject({ state: "open", crewUnread: false });
+    expect(row.detail.heldBack).toBe(2);
+    const msgs = await messagesOf(s, first.id);
+    expect(msgs).toHaveLength(before + 1);
+    expect(msgs.at(-1)).toMatchObject({ from: "collector", event: "reopened" });
+    expect(msgs.at(-1)?.body).toBeUndefined();
+
+    // With room on the thread the note lands as before.
+    await s.admin.mutation(api.requests.crewClose, { id: first.id, resolution: "fixed", body: "Again." });
+    await s.t.run((ctx) => ctx.db.patch(first.id, { messageCount: 3 }));
+    expect(await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "still held" })).toEqual({
+      id: first.id,
+      already: false,
+    });
+  });
+
+  test("NEO-720: an open report whose thread is full still refreshes its snapshot; only a different note is refused", async () => {
+    const s = await setup();
+    const rec = await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const first = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "first" });
+    await s.t.run((ctx) => ctx.db.patch(first.id, { messageCount: MAX_COLLECTOR_THREAD_MESSAGES }));
+    await s.t.run((ctx) =>
+      ctx.db.patch(rec, {
+        problems: [
+          { cardId: s.fx.gooden1, reason: "noLink" },
+          { cardId: s.fx.strawberry2, reason: "sharedLink" },
+        ],
+      }),
+    );
+    const before = (await messagesOf(s, first.id)).length;
+
+    const out = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "different" });
+    expect(out).toEqual({ id: first.id, already: true, noteAdded: false, noteRefused: "full" });
+    const [row] = await allReports(s);
+    expect(row.detail.heldBack).toBe(2);
+    expect(await messagesOf(s, first.id)).toHaveLength(before);
+
+    // The note already there is not a refusal: nothing new was asked of the thread.
+    expect(await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "first" })).toEqual({
+      id: first.id,
+      already: true,
+    });
+  });
+
+  test("NEO-720: the same note again on an open report posts no new message; a different one does", async () => {
+    const s = await setup();
+    const rec = await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const first = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "  look please " });
+    await s.t.run((ctx) => ctx.db.patch(rec, { problems: [{ cardId: s.fx.gooden1, reason: "sharedLink" }] }));
+    // The crew answers in between: the newest COLLECTOR message is still the note.
+    await s.admin.mutation(api.requests.crewReply, { id: first.id, body: "On it." });
+    expect(await messagesOf(s, first.id)).toHaveLength(2);
+
+    await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "look please" });
+    expect((await messagesOf(s, first.id)).map((m) => m.body)).toEqual(["look please", "On it."]);
+    // The snapshot is still refreshed.
+    expect((await allReports(s))[0].detail.cards.map((c) => c.reason)).toEqual(["sharedLink"]);
+
+    await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "different now" });
+    expect((await messagesOf(s, first.id)).map((m) => m.body)).toEqual(["look please", "On it.", "different now"]);
+  });
+
+  test("NEO-720: the hourly cap lets a brand-new report's opening note through; a re-report's note is a reply and meets it", async () => {
+    const s = await setup();
+    const rec = await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    await record(s, { platform: "ebay", problems: [{ cardId: s.fx.gooden1, reason: "noLeague" }] });
+    const first = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "one" });
+    // Thirty collector messages in the last hour, as replies would make.
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < MAX_COLLECTOR_MESSAGES_PER_HOUR; i += 1) {
+        await ctx.db.insert("requestMessages", { requestId: first.id, ownerId: ME.subject, from: "collector", body: `m${i}`, at: Date.now() });
+      }
+    });
+    await expect(s.me.mutation(api.requests.reply, { id: first.id, body: "one more" })).rejects.toThrow(/slow down/);
+
+    // A new report's opening note lands past the cap (and counts toward it).
+    const second = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay", note: "opening" });
+    expect((await messagesOf(s, second.id)).map((m) => m.body)).toEqual(["opening"]);
+    // A re-report's note is refused, the snapshot still refreshes.
+    await s.t.run((ctx) => ctx.db.patch(rec, { problems: [{ cardId: s.fx.gooden1, reason: "sharedLink" }] }));
+    const refreshed = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "refresh" });
+    expect(refreshed).toEqual({ id: first.id, already: true, noteAdded: false, noteRefused: "slowDown" });
+    expect((await messagesOf(s, first.id)).map((m) => m.body)).not.toContain("refresh");
+    expect((await allReports(s)).find((r) => r._id === first.id)?.detail.cards.map((c) => c.reason)).toEqual(["sharedLink"]);
+  });
+
+  test("NEO-720: alternating two notes on an open report stops at the hourly cap; the snapshot still refreshes", async () => {
+    const s = await setup();
+    const rec = await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const first = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "a" });
+    // The opening note was message 1 of the 30; each different note is one more.
+    for (let i = 1; i < MAX_COLLECTOR_MESSAGES_PER_HOUR; i += 1) {
+      const out = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: i % 2 ? "b" : "a" });
+      expect(out).toEqual({ id: first.id, already: true });
+    }
+    expect(await messagesOf(s, first.id)).toHaveLength(MAX_COLLECTOR_MESSAGES_PER_HOUR);
+
+    await s.t.run((ctx) => ctx.db.patch(rec, { problems: [{ cardId: s.fx.gooden1, reason: "sharedLink" }] }));
+    // The 29th message was "b", so "a" is the next different note.
+    const over = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "a" });
+    expect(over).toEqual({ id: first.id, already: true, noteAdded: false, noteRefused: "slowDown" });
+    expect(await messagesOf(s, first.id)).toHaveLength(MAX_COLLECTOR_MESSAGES_PER_HOUR);
+    expect((await allReports(s))[0].detail.cards.map((c) => c.reason)).toEqual(["sharedLink"]);
+  });
+
+  test("NEO-720: a closed report past the hourly cap still refreshes and reopens; only the note is refused", async () => {
+    const s = await setup();
+    await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const first = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "one" });
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < MAX_COLLECTOR_MESSAGES_PER_HOUR; i += 1) {
+        await ctx.db.insert("requestMessages", { requestId: first.id, ownerId: ME.subject, from: "collector", body: `m${i}`, at: Date.now() });
+      }
+    });
+    await s.admin.mutation(api.requests.crewClose, { id: first.id, resolution: "fixed", body: "Done." });
+    const out = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "back again" });
+    expect(out).toEqual({ id: first.id, already: false, noteAdded: false, noteRefused: "slowDown" });
+    expect((await allReports(s))[0]).toMatchObject({ state: "open" });
+    expect((await messagesOf(s, first.id)).at(-1)).toMatchObject({ from: "collector", event: "reopened" });
+    expect((await messagesOf(s, first.id)).at(-1)?.body).toBeUndefined();
+  });
+
+  test(`caps open reports at ${MAX_OPEN_SYNC_REPORTS} per collector, a reopen included`, async () => {
     const s = await setup();
     await s.t.run(async (ctx) => {
       for (let i = 0; i < MAX_OPEN_SYNC_REPORTS; i++) {
-        await ctx.db.insert("syncReports", {
-          ownerId: ME.subject,
-          platform: "bsc",
-          variantId: s.fx.goldId,
-          label: `Set ${i}`,
-          cards: [],
-          heldBack: 1,
-          status: "open",
-          lastUpdated: 0,
+        await ctx.db.insert("requests", {
+          ...common(ME.subject, `Set ${i}`),
+          kind: "sync",
+          subject: { variantId: s.fx.goldId, platform: "bsc" },
+          detail: { cards: [], heldBack: 1 },
         });
       }
     });
@@ -280,6 +496,23 @@ describe("report", () => {
     await expect(s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay" })).rejects.toThrow(
       new RegExp(`${MAX_OPEN_SYNC_REPORTS} reports open`),
     );
+    // A closed report of mine on the set reopens into the same cap.
+    const closed = await s.t.run((ctx) =>
+      ctx.db.insert("requests", {
+        ...common(ME.subject, "closed"),
+        kind: "sync",
+        state: "closed",
+        resolution: "fixed",
+        closedBy: "crew",
+        closedAt: 5,
+        subject: { variantId: s.fx.baseId, platform: "ebay" },
+        detail: { cards: [], heldBack: 1 },
+      }),
+    );
+    await expect(s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay" })).rejects.toThrow(
+      new RegExp(`${MAX_OPEN_SYNC_REPORTS} reports open`),
+    );
+    expect((await s.t.run((ctx) => ctx.db.get(closed)))!.state).toBe("closed");
     // Someone else is not capped by mine.
     await record(s, { ownerId: THEM.subject, platform: "ebay", problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
     await expect(s.them.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay" })).resolves.toMatchObject({
@@ -289,25 +522,73 @@ describe("report", () => {
 });
 
 describe("withdraw", () => {
-  test("deletes the caller's own open report; another collector's reads as not found; a closed one stays", async () => {
+  test("deletes the caller's own report and its messages; another collector's reads as not found", async () => {
     const s = await setup();
     await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
-    await record(s, { platform: "ebay", problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
-    const mine = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
-    const closed = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay" });
-    await s.admin.mutation(api.syncReports.close, { id: closed.id, outcome: "fixed" });
+    const mine = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "help" });
 
     await expect(s.them.mutation(api.syncReports.withdraw, { id: mine.id })).rejects.toThrow(/isn't one of yours/);
     await expect(s.t.mutation(api.syncReports.withdraw, { id: mine.id })).rejects.toThrow(/Not authenticated/);
-    await expect(s.me.mutation(api.syncReports.withdraw, { id: closed.id })).rejects.toThrow(/closed that report already/);
-    expect(await allReports(s)).toHaveLength(2);
+    expect(await allReports(s)).toHaveLength(1);
 
     await s.me.mutation(api.syncReports.withdraw, { id: mine.id });
-    expect((await allReports(s)).map((r) => r._id)).toEqual([closed.id]);
+    expect(await allReports(s)).toEqual([]);
+    expect(await s.t.run((ctx) => ctx.db.query("requestMessages").collect())).toEqual([]);
+  });
+
+  test("deletes a thread longer than one page of messages, every one of them", async () => {
+    const s = await setup();
+    await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const mine = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "help" });
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < 600; i += 1) {
+        await ctx.db.insert("requestMessages", { requestId: mine.id, ownerId: ME.subject, from: "collector", event: "reopened", at: Date.now() + i });
+      }
+    });
+    await s.me.mutation(api.syncReports.withdraw, { id: mine.id });
+    expect(await allReports(s)).toEqual([]);
+    expect(await s.t.run((ctx) => ctx.db.query("requestMessages").collect())).toEqual([]);
+  });
+
+  test("refuses a thread past the safe bound and deletes nothing", async () => {
+    const s = await setup();
+    await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const mine = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "help" });
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < 1000; i += 1) {
+        await ctx.db.insert("requestMessages", { requestId: mine.id, ownerId: ME.subject, from: "collector", event: "reopened", at: Date.now() + i });
+      }
+    });
+    await expect(s.me.mutation(api.syncReports.withdraw, { id: mine.id })).rejects.toThrow(/too long to withdraw/);
+    expect(await allReports(s)).toHaveLength(1);
+    expect(await messagesOf(s, mine.id)).toHaveLength(1001);
+  });
+
+  test("is refused once the crew has posted, a reply or a close", async () => {
+    const s = await setup();
+    await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    await record(s, { platform: "ebay", problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const replied = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
+    const closed = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay" });
+    await s.admin.mutation(api.requests.crewReply, { id: replied.id, body: "On it." });
+    await s.admin.mutation(api.requests.crewClose, { id: closed.id, resolution: "fixed" });
+
+    for (const id of [replied.id, closed.id]) {
+      await expect(s.me.mutation(api.syncReports.withdraw, { id })).rejects.toThrow(/crew has answered/);
+    }
+    expect(await allReports(s)).toHaveLength(2);
+  });
+
+  test("another kind of request is not a report to withdraw", async () => {
+    const s = await setup();
+    const cardRequest = await s.t.run((ctx) =>
+      ctx.db.insert("requests", { ...common(ME.subject, "card"), kind: "card", subject: {}, detail: {} }),
+    );
+    await expect(s.me.mutation(api.syncReports.withdraw, { id: cardRequest })).rejects.toThrow(/isn't one of yours/);
   });
 });
 
-describe("close", () => {
+describe("closing is the engine's: Mark fixed and Not a bug settle the whole group", () => {
   async function twoReports(s: S) {
     await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
     await record(s, { ownerId: THEM.subject, problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
@@ -322,61 +603,149 @@ describe("close", () => {
   test("is admin-only and writes nothing for anyone else", async () => {
     const s = await setup();
     const ids = await twoReports(s);
-    await expect(s.t.mutation(api.syncReports.close, { id: ids.mine, outcome: "fixed" })).rejects.toThrow(/Not authenticated/);
-    await expect(s.me.mutation(api.syncReports.close, { id: ids.mine, outcome: "fixed" })).rejects.toThrow(
+    await expect(s.t.mutation(api.requests.crewClose, { id: ids.mine, resolution: "fixed" })).rejects.toThrow(/Not authenticated/);
+    await expect(s.me.mutation(api.requests.crewClose, { id: ids.mine, resolution: "fixed" })).rejects.toThrow(
       /Admin access required/,
     );
-    expect((await allReports(s)).map((r) => r.status)).toEqual(["open", "open", "open"]);
+    expect((await allReports(s)).map((r) => r.state)).toEqual(["open", "open", "open"]);
   });
 
   test("closes every open report on the set and platform, whoever sent it, and nothing else", async () => {
     const s = await setup();
     const ids = await twoReports(s);
-    expect(await s.admin.mutation(api.syncReports.close, { id: ids.theirs, outcome: "fixed" })).toEqual({ closed: 2 });
-    const rows = await allReports(s);
-    const by = new Map(rows.map((r) => [r._id, r]));
+    expect(await s.admin.mutation(api.requests.crewClose, { id: ids.theirs, resolution: "fixed" })).toEqual({ closed: 2 });
+    const by = new Map((await allReports(s)).map((r) => [r._id, r]));
     for (const id of [ids.mine, ids.theirs]) {
-      expect(by.get(id)).toMatchObject({ status: "fixed", closedBy: ADMIN.subject });
+      expect(by.get(id)).toMatchObject({ state: "closed", resolution: "fixed", closedBy: "crew", closedById: ADMIN.subject, awaitingSync: true });
       expect(by.get(id)!.closedAt).toBeTypeOf("number");
-      expect(by.get(id)!.closeNote).toBeUndefined();
     }
-    expect(by.get(ids.other)!.status).toBe("open");
-    await expect(s.admin.mutation(api.syncReports.close, { id: ids.mine, outcome: "fixed" })).rejects.toThrow(/closed already/);
+    expect(by.get(ids.other)!.state).toBe("open");
+    await expect(s.admin.mutation(api.requests.crewClose, { id: ids.mine, resolution: "fixed" })).rejects.toThrow(/closed already/);
   });
 
   test("Not a bug needs a note, and the collector reads it (never who closed it)", async () => {
     const s = await setup();
     const ids = await twoReports(s);
-    await expect(s.admin.mutation(api.syncReports.close, { id: ids.mine, outcome: "notABug" })).rejects.toThrow(/Add a note/);
-    await expect(s.admin.mutation(api.syncReports.close, { id: ids.mine, outcome: "notABug", note: "   " })).rejects.toThrow(
-      /Add a note/,
-    );
-    await expect(
-      s.admin.mutation(api.syncReports.close, { id: ids.mine, outcome: "notABug", note: "z".repeat(501) }),
-    ).rejects.toThrow(/too long/);
-    expect((await allReports(s)).every((r) => r.status === "open")).toBe(true);
+    await expect(s.admin.mutation(api.requests.crewClose, { id: ids.mine, resolution: "notABug" })).rejects.toThrow(/Add a note/);
+    expect((await allReports(s)).every((r) => r.state === "open")).toBe(true);
 
-    await s.admin.mutation(api.syncReports.close, { id: ids.mine, outcome: "notABug", note: " That card isn't on their sheet. " });
-    const mine = await s.me.query(api.syncReports.mine, {});
-    const closed = mine.find((r) => r._id === ids.mine)!;
-    expect(closed).toMatchObject({ status: "notABug", closeNote: "That card isn't on their sheet." });
-    expect(closed).not.toHaveProperty("closedBy");
-    expect((await s.them.query(api.syncReports.mine, {}))[0]).toMatchObject({ status: "notABug" });
+    await s.admin.mutation(api.requests.crewClose, { id: ids.mine, resolution: "notABug", body: " That card isn't on their sheet. " });
+    const thread = await s.me.query(api.requests.thread, { id: ids.mine });
+    expect(thread!.request).toMatchObject({ state: "closed", resolution: "notABug", closedBy: "crew" });
+    expect(thread!.messages.at(-1)).toMatchObject({ from: "crew", event: "closed", body: "That card isn't on their sheet." });
+    expect(JSON.stringify(thread)).not.toContain(ADMIN.subject);
+    expect(await allReports(s).then((rows) => rows.find((r) => r._id === ids.mine)!.awaitingSync)).toBeUndefined();
   });
 });
 
-describe("mine", () => {
-  test("the caller's reports of every status, newest first; nobody else's", async () => {
+describe("myStatus", () => {
+  test("each reported card by number, player and parallel or insert, live from the caller's own sync record", async () => {
     const s = await setup();
-    await s.t.run(async (ctx) => {
-      const base = { platform: "bsc" as const, variantId: s.fx.baseId, cards: [], heldBack: 1, lastUpdated: 0 };
-      await ctx.db.insert("syncReports", { ...base, ownerId: ME.subject, label: "closed late", status: "fixed", closedAt: Date.now() + 10_000 });
-      await ctx.db.insert("syncReports", { ...base, ownerId: ME.subject, label: "open", status: "open" });
-      await ctx.db.insert("syncReports", { ...base, ownerId: ME.subject, label: "closed early", status: "notABug", closedAt: 1, closeNote: "why" });
-      await ctx.db.insert("syncReports", { ...base, ownerId: THEM.subject, label: "theirs", status: "open" });
+    const rec = await record(s, {
+      variantId: s.fx.goldId,
+      lastRunAt: 2000,
+      problems: [
+        { cardId: s.fx.gold1, reason: "noLink" },
+        // Held back, but the collector's own to fix: never in the report.
+        { cardId: s.fx.futureStar, reason: "noPrice" },
+      ],
     });
-    expect((await s.me.query(api.syncReports.mine, {})).map((r) => r.label)).toEqual(["closed late", "open", "closed early"]);
-    await expect(s.t.query(api.syncReports.mine, {})).rejects.toThrow(/Not authenticated/);
+    await s.t.run((ctx) => ctx.db.patch(rec, { lastSuccessAt: 2000 }));
+    // Mine reports one card on the set; the other collector's record is not read.
+    await record(s, { ownerId: THEM.subject, variantId: s.fx.goldId, problems: [] });
+    const r = await s.me.mutation(api.syncReports.report, { variantId: s.fx.goldId, platform: "bsc" });
+
+    const held = await s.me.query(api.syncReports.myStatus, { id: r.id });
+    expect(held).toMatchObject({
+      variantId: s.fx.goldId,
+      platform: "bsc",
+      lastFinishedAt: 2000,
+      lastRunFailed: false,
+    });
+    expect(held!.cards).toEqual([
+      {
+        key: s.fx.gold1,
+        number: "1",
+        player: "Dwight Gooden",
+        variation: "Gold Refractor",
+        reason: "BuySportsCards has no match for this card yet, so there's nowhere to list it.",
+        state: "held",
+      },
+    ]);
+    expect(held!.failure).toBeUndefined();
+    expect(held!.awaiting).toBeUndefined();
+
+    // A later sync no longer holds it back: listed.
+    await s.t.run((ctx) => ctx.db.patch(rec, { lastRunAt: 3000, lastSuccessAt: 3000, problems: [] }));
+    const listed = await s.me.query(api.syncReports.myStatus, { id: r.id });
+    expect(listed!.cards[0].state).toBe("listed");
+    expect(listed!.lastFinishedAt).toBe(3000);
+  });
+
+  test("NEO-720: the thread says noLeague without the Report prompt (the card is reported already); the dashboard's words are unchanged", async () => {
+    const s = await setup();
+    await record(s, { platform: "ebay", problems: [{ cardId: s.fx.gooden1, reason: "noLeague" }] });
+    const r = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay" });
+    const held = await s.me.query(api.syncReports.myStatus, { id: r.id });
+    expect(held!.cards[0].reason).toBe("eBay listings need a league, and this card doesn't have one yet.");
+    expect(held!.cards[0].reason).not.toMatch(/report/i);
+    expect(heldBackSentence({ reason: "noLeague" }, "ebay")).toBe(
+      "eBay listings need a league, and this card doesn't have one yet. Report it and our crew sets it.",
+    );
+  });
+
+  test("a base card has no variation; a held-back list cut at the writer's cap never says listed", async () => {
+    const s = await setup();
+    const rec = await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const r = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
+    await s.t.run((ctx) => ctx.db.patch(rec, { problems: [], problemsTotal: 5 }));
+    const out = await s.me.query(api.syncReports.myStatus, { id: r.id });
+    expect(out!.cards).toHaveLength(1);
+    expect(out!.cards[0]).not.toHaveProperty("variation");
+    expect(out!.cards[0].state).toBe("held");
+  });
+
+  test("a failed last run says so, with NB's sentence; a card gone from NB is left out", async () => {
+    const s = await setup();
+    const rec = await record(s, {
+      problems: [
+        { cardId: s.fx.gooden1, reason: "noLink" },
+        { cardId: s.fx.strawberry2, reason: "noLink" },
+      ],
+    });
+    const r = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
+    await s.t.run((ctx) => ctx.db.patch(rec, { status: "error", lastError: "We couldn't read the sheet." }));
+    await s.t.run((ctx) => ctx.db.delete(s.fx.strawberry2));
+    const out = await s.me.query(api.syncReports.myStatus, { id: r.id });
+    expect(out).toMatchObject({ lastRunFailed: true, failure: "We couldn't read the sheet." });
+    expect(out!.cards.map((c) => c.key)).toEqual([s.fx.gooden1]);
+  });
+
+  test("a Mark-fixed report says where it waits: a sync to see it land, or still held after one", async () => {
+    const s = await setup();
+    const rec = await record(s, { lastRunAt: 1000, problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const r = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
+    await s.admin.mutation(api.requests.crewClose, { id: r.id, resolution: "fixed" });
+    const fixedAt = (await allReports(s))[0].closedAt!;
+    expect((await s.me.query(api.syncReports.myStatus, { id: r.id }))!.awaiting).toBe("syncToSee");
+    // A clean finish after the fix that still holds the card: still held.
+    await s.t.run((ctx) => ctx.db.patch(rec, { lastRunAt: fixedAt + 10 }));
+    expect((await s.me.query(api.syncReports.myStatus, { id: r.id }))!.awaiting).toBe("stillHeld");
+  });
+
+  test("the caller's own only: a foreign, malformed, gone or card-request id reads as null; signed out is refused", async () => {
+    const s = await setup();
+    await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const r = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
+    const cardRequest = await s.t.run((ctx) =>
+      ctx.db.insert("requests", { ...common(ME.subject, "card"), kind: "card", subject: {}, detail: {} }),
+    );
+    expect(await s.them.query(api.syncReports.myStatus, { id: r.id })).toBeNull();
+    expect(await s.admin.query(api.syncReports.myStatus, { id: r.id })).toBeNull();
+    for (const id of ["", "not-an-id", cardRequest]) expect(await s.me.query(api.syncReports.myStatus, { id })).toBeNull();
+    await s.me.mutation(api.syncReports.withdraw, { id: r.id });
+    expect(await s.me.query(api.syncReports.myStatus, { id: r.id })).toBeNull();
+    await expect(s.t.query(api.syncReports.myStatus, { id: r.id })).rejects.toThrow(/Not authenticated/);
   });
 });
 
@@ -394,9 +763,9 @@ describe("queue and review", () => {
     await expect(s.me.query(api.syncReports.queue, {})).rejects.toThrow(/Admin access required/);
     const out = await s.admin.query(api.syncReports.queue, {});
     expect(out.more).toBe(false);
-    expect(out.reports.map((r) => [r._id, r.platform, r.alsoReportedBy, r.note])).toEqual([
-      [first.id, "bsc", 1, "help"],
-      [gold.id, "ebay", 0, undefined],
+    expect(out.reports.map((r) => [r._id, r.platform, r.alsoReportedBy])).toEqual([
+      [first.id, "bsc", 1],
+      [gold.id, "ebay", 0],
     ]);
     expect(JSON.stringify(out)).not.toContain(ME.subject);
     expect(JSON.stringify(out)).not.toContain(THEM.subject);
@@ -405,45 +774,19 @@ describe("queue and review", () => {
   test(`queue: reads at most ${SYNC_REPORT_QUEUE_SCAN} + 1 open reports and counts each set among them; past that, "more"`, async () => {
     const s = await setup();
     // The oldest set, then enough reports on a second set to run past the scan.
-    const old = await s.t.run((ctx) =>
-      ctx.db.insert("syncReports", {
-        ownerId: ME.subject,
-        platform: "bsc",
-        variantId: s.fx.goldId,
-        label: "gold",
-        cards: [],
-        heldBack: 1,
-        status: "open",
-        lastUpdated: 0,
-      }),
-    );
+    const old = await openReport(s, ME.subject, s.fx.goldId, "bsc", "gold");
     await s.t.run(async (ctx) => {
       for (let i = 0; i < SYNC_REPORT_QUEUE_SCAN + 2; i++) {
-        await ctx.db.insert("syncReports", {
-          ownerId: `collector_${i}`,
-          platform: "bsc",
-          variantId: s.fx.baseId,
-          label: "base",
-          cards: [],
-          heldBack: 1,
-          status: "open",
-          lastUpdated: 0,
+        await ctx.db.insert("requests", {
+          ...common(`collector_${i}`, "base"),
+          kind: "sync",
+          subject: { variantId: s.fx.baseId, platform: "bsc" },
+          detail: { cards: [], heldBack: 1 },
         });
       }
     });
     // Newest of all, on the oldest set: past the scan, so not counted here (the review counts it).
-    await s.t.run((ctx) =>
-      ctx.db.insert("syncReports", {
-        ownerId: THEM.subject,
-        platform: "bsc",
-        variantId: s.fx.goldId,
-        label: "gold",
-        cards: [],
-        heldBack: 1,
-        status: "open",
-        lastUpdated: 0,
-      }),
-    );
+    await openReport(s, THEM.subject, s.fx.goldId, "bsc", "gold");
     const out = await s.admin.query(api.syncReports.queue, {});
     expect(out.more).toBe(true);
     expect(out.reports.map((r) => [r.label, r.alsoReportedBy])).toEqual([
@@ -453,12 +796,59 @@ describe("queue and review", () => {
     expect((await s.admin.query(api.syncReports.review, { id: old }))!.alsoReportedBy).toBe(1);
   });
 
+  test("the crew's open list quotes the collector's newest message, past a crew reply; a report with none shows none", async () => {
+    const s = await setup();
+    await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    await record(s, { platform: "ebay", problems: [{ cardId: s.fx.gooden1, reason: "noLeague" }] });
+    const withNote = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "  it won't list " });
+    await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "a later thought" });
+    const bare = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay" });
+    const quoted = async () => {
+      const out = await s.admin.query(api.requests.queue, { view: "open", kind: "listings" });
+      return new Map(out.rows.map((r) => [r._id as string, r]));
+    };
+    expect((await quoted()).get(withNote.id)?.note).toBe("a later thought");
+    // The crew writing last does not hide what the collector last said.
+    await s.admin.mutation(api.requests.crewReply, { id: withNote.id, body: "On it." });
+    const byId = await quoted();
+    expect(byId.get(withNote.id)?.note).toBe("a later thought");
+    expect(byId.get(bare.id)).toBeDefined();
+    expect(byId.get(bare.id)).not.toHaveProperty("note");
+  });
+
+  test("queue note: the collector's note is quoted only while it is among the newest 5 messages; the newest collector message wins", async () => {
+    const s = await setup();
+    const held = [{ cardId: s.fx.gooden1, reason: "noLink" as const }];
+    await record(s, { problems: held });
+    const mk = async (variantId: Id<"selectorOptions">) => (await s.me.mutation(api.syncReports.report, { variantId, platform: "bsc" })).id;
+    const crewOnly = await mk(s.fx.baseId);
+    await record(s, { variantId: s.fx.goldId, problems: held });
+    const withCrew = await mk(s.fx.goldId);
+    let at = 2_000_000_000_000;
+    const post = (id: Id<"requests">, from: "collector" | "crew", body: string) =>
+      s.t.run((ctx) => ctx.db.insert("requestMessages", { requestId: id, ownerId: ME.subject, from, body, at: (at += 1000) }));
+    const noteOf = async (id: Id<"requests">) =>
+      (await s.admin.query(api.requests.queue, { view: "open", kind: "listings" })).rows.find((r) => r._id === id)?.note;
+    // Collector note, then 5 crew replies: it is the 6th newest, out of reach.
+    await post(crewOnly, "collector", "buried");
+    for (let i = 0; i < 5; i++) await post(crewOnly, "crew", `crew ${i}`);
+    expect(await noteOf(crewOnly)).toBeUndefined();
+    // Collector note, then 4 crew replies: it is the 5th newest, still quoted.
+    await post(withCrew, "collector", "old note");
+    await post(withCrew, "collector", "newest note");
+    for (let i = 0; i < 4; i++) await post(withCrew, "crew", `crew ${i}`);
+    expect(await noteOf(withCrew)).toBe("newest note");
+  });
+
   test("review: a malformed id, or another table's id, reads as not there rather than throwing", async () => {
     const s = await setup();
-    const requestId = await s.t.run((ctx) =>
+    const cardRequest = await s.t.run((ctx) =>
+      ctx.db.insert("requests", { ...common(ME.subject, "card"), kind: "card", subject: {}, detail: {} }),
+    );
+    const legacy = await s.t.run((ctx) =>
       ctx.db.insert("cardRequests", { ownerId: ME.subject, kind: "card", status: "waiting", label: "x", lastUpdated: 0 }),
     );
-    for (const id of ["", " ", "not-an-id", "%00", "j57".repeat(40), requestId]) {
+    for (const id of ["", " ", "not-an-id", "%00", "j57".repeat(40), legacy, cardRequest]) {
       expect(await s.admin.query(api.syncReports.review, { id })).toBeNull();
     }
   });
@@ -478,7 +868,7 @@ describe("queue and review", () => {
     const out = await s.admin.query(api.syncReports.review, { id: r.id });
     expect(out).toMatchObject({
       _id: r.id,
-      status: "open",
+      state: "open",
       label: "2024 Topps Chrome",
       ownerId: ME.subject,
       heldBack: 2,
@@ -503,7 +893,7 @@ describe("queue and review", () => {
     );
     expect((await s.admin.query(api.syncReports.review, { id: r.id }))!.listedCleanlySince).toBe(5000);
     // It stays open: nothing closes on its own.
-    expect((await allReports(s))[0].status).toBe("open");
+    expect((await allReports(s))[0].state).toBe("open");
   });
 });
 
@@ -524,21 +914,19 @@ describe("listedCleanlySince (pure)", () => {
 });
 
 describe("crewDesk", () => {
+  /** Open card and set requests written straight in, alternating kinds, oldest first. */
   async function requests(s: S, ownerId: string, n: number, status: "waiting" | "added" | "declined" = "waiting") {
     await s.t.run(async (ctx) => {
       for (let i = 0; i < n; i++) {
-        await ctx.db.insert("cardRequests", {
-          ownerId,
-          kind: i % 2 === 0 ? "card" : "set",
-          status,
-          label: `${ownerId} ${status} ${i}`,
-          lastUpdated: i,
-        });
+        const base = { ...common(ownerId, `${ownerId} ${status} ${i}`), ...(status === "waiting" ? {} : { state: "closed" as const }) };
+        const resolution = status === "waiting" ? {} : { resolution: status };
+        if (i % 2 === 0) await ctx.db.insert("requests", { ...base, ...resolution, kind: "card", subject: {}, detail: {} });
+        else await ctx.db.insert("requests", { ...base, ...resolution, kind: "set", subject: {}, detail: {} });
       }
     });
   }
 
-  test("mine: only the caller's waiting requests and open reports, newest first, capped with totals", async () => {
+  test("mine: only the caller's open requests and open reports, newest first, capped with totals", async () => {
     const s = await setup();
     await requests(s, ME.subject, CREW_DESK_SHOWN + 2);
     await requests(s, ME.subject, 2, "declined");
@@ -547,11 +935,11 @@ describe("crewDesk", () => {
     await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
     await record(s, { platform: "ebay", problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
     await record(s, { ownerId: THEM.subject, problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
-    await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
+    const bsc = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
     const ebay = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay" });
     await s.them.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
-    // Closed: not on the dashboard.
-    await s.admin.mutation(api.syncReports.close, { id: ebay.id, outcome: "fixed" });
+    // Closed: not on the dashboard's open asks.
+    await s.admin.mutation(api.requests.crewClose, { id: ebay.id, resolution: "fixed" });
 
     await expect(s.t.query(api.crewDesk.mine, {})).rejects.toThrow(/Not authenticated/);
     const out = await s.me.query(api.crewDesk.mine, {});
@@ -562,24 +950,90 @@ describe("crewDesk", () => {
     expect(out.reportsTotal).toBe(1);
     expect(out.reports.map((r) => [r.platform, r.label, r.heldBack])).toEqual([["bsc", "2024 Topps Chrome", 1]]);
     // Only the open one is a reported set; never theirs, never a closed one.
-    expect(out.reportedKeys).toEqual([{ variantId: s.fx.baseId, platform: "bsc" }]);
+    expect(out.reportedKeys).toEqual([{ variantId: s.fx.baseId, platform: "bsc", requestId: bsc.id, state: "open" }]);
+    // The newest request on each set, in either state, so a closed one still links.
+    expect(out.requestKeys).toEqual([
+      { variantId: s.fx.baseId, platform: "bsc", requestId: bsc.id, state: "open" },
+      { variantId: s.fx.baseId, platform: "ebay", requestId: ebay.id, state: "closed" },
+    ]);
   });
 
-  /** An open report of `ownerId`'s on one set and platform, written straight in. */
-  function openReport(s: S, ownerId: string, variantId: Id<"selectorOptions">, platform: "bsc" | "ebay") {
-    return s.t.run((ctx) =>
-      ctx.db.insert("syncReports", {
-        ownerId,
-        platform,
-        variantId,
-        label: `${variantId} ${platform}`,
-        cards: [],
-        heldBack: 1,
-        status: "open",
-        lastUpdated: 0,
-      }),
-    );
-  }
+  test("mine: notices name a request with an unopened crew reply (open or closed) and a fixed report waiting on a sync, with the crew's words", async () => {
+    const s = await setup();
+    await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    await record(s, { platform: "ebay", problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const bsc = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
+    const ebay = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay" });
+
+    // Nothing from the crew yet: no notice, Withdraw still possible.
+    let out = await s.me.query(api.crewDesk.mine, {});
+    expect(out.notices).toEqual([]);
+    expect(out.reports.every((r) => r.crewReplied === false)).toBe(true);
+
+    // A plain reply on the open bsc report; Mark fixed (with words) on ebay.
+    await s.admin.mutation(api.requests.crewReply, { id: bsc.id, body: "Looking at it." });
+    await s.admin.mutation(api.requests.crewClose, { id: ebay.id, resolution: "fixed", body: "League's set." });
+    out = await s.me.query(api.crewDesk.mine, {});
+    const byId = new Map(out.notices.map((n) => [n._id, n]));
+    expect(byId.get(bsc.id)).toMatchObject({
+      state: "open",
+      unread: true,
+      crewReplied: true,
+      crewText: "Looking at it.",
+    });
+    expect(byId.get(bsc.id)?.awaiting).toBeUndefined();
+    expect(byId.get(ebay.id)).toMatchObject({
+      state: "closed",
+      platform: "ebay",
+      unread: true,
+      awaiting: "syncToSee",
+      crewText: "League's set.",
+    });
+    expect(out.reports.find((r) => r._id === bsc.id)?.crewReplied).toBe(true);
+    expect(out.noticesMore).toBe(0);
+
+    // Opening both: the plain reply's notice goes; the fixed report keeps waiting on a sync, with its words.
+    await s.me.mutation(api.requests.markRead, { id: bsc.id });
+    await s.me.mutation(api.requests.markRead, { id: ebay.id });
+    out = await s.me.query(api.crewDesk.mine, {});
+    expect(out.notices.map((n) => [n._id, n.unread, n.awaiting, n.crewText])).toEqual([
+      [ebay.id, false, "syncToSee", "League's set."],
+    ]);
+
+    // Never another collector's.
+    expect((await s.them.query(api.crewDesk.mine, {})).notices).toEqual([]);
+  });
+
+  test("mine: a Not a bug close is a closed row only while unopened, and the crew's words come whole", async () => {
+    const s = await setup();
+    await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const r = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
+    const words = `${"x".repeat(1500)} the end`;
+    await s.admin.mutation(api.requests.crewClose, { id: r.id, resolution: "notABug", body: words });
+    let out = await s.me.query(api.crewDesk.mine, {});
+    expect(out.reportsTotal).toBe(0);
+    expect(out.notices).toHaveLength(1);
+    expect(out.notices[0]).toMatchObject({ state: "closed", unread: true });
+    expect(out.notices[0].awaiting).toBeUndefined();
+    expect(out.notices[0].crewText).toBe(words);
+    await s.me.mutation(api.requests.markRead, { id: r.id });
+    out = await s.me.query(api.crewDesk.mine, {});
+    expect(out.notices).toEqual([]);
+  });
+
+  test(`mine: closed notices past ${CREW_DESK_SHOWN} are counted, not listed`, async () => {
+    const s = await setup();
+    const sets = [s.fx.baseId, s.fx.futureStarsId, s.fx.goldId, s.fx.setId, s.fx.year1986Id];
+    for (const variantId of sets) {
+      for (const platform of ["bsc", "ebay"] as const) {
+        const id = await openReport(s, ME.subject, variantId, platform);
+        await s.admin.mutation(api.requests.crewClose, { id, resolution: "notABug", body: "No." });
+      }
+    }
+    const out = await s.me.query(api.crewDesk.mine, {});
+    expect(out.notices).toHaveLength(CREW_DESK_SHOWN);
+    expect(out.noticesMore).toBe(sets.length * 2 - CREW_DESK_SHOWN);
+  });
 
   test(`mine: reportedKeys names every open report, past the ${CREW_DESK_SHOWN} rows shown`, async () => {
     const s = await setup();
@@ -624,7 +1078,7 @@ describe("crewDesk", () => {
     const s = await setup();
     await requests(s, ME.subject, CREW_DESK_WAITING + 2);
     const sets = [s.fx.baseId, s.fx.futureStarsId, s.fx.goldId, s.fx.setId, s.fx.year1986Id];
-    const oldest: Id<"syncReports">[] = [];
+    const oldest: Id<"requests">[] = [];
     for (const variantId of sets) {
       for (const platform of ["bsc", "ebay"] as const) {
         oldest.push(await openReport(s, ME.subject, variantId, platform));
@@ -639,6 +1093,32 @@ describe("crewDesk", () => {
     expect(out.reports.map((r) => r._id)).toEqual(oldest.slice(0, CREW_DESK_WAITING));
     expect(out.reports.every((r) => r.alsoReportedBy === 1)).toBe(true);
     expect(out.reportsMore).toBe(true);
+  });
+
+  test("waiting: an unread request newer than the oldest few still reaches the list, requests and reports alike", async () => {
+    const s = await setup();
+    await requests(s, ME.subject, CREW_DESK_WAITING + 4);
+    const newest = (await s.t.run((ctx) => ctx.db.query("requests").collect())).sort((a, b) => b.openedAt - a.openedAt)[0];
+    await s.t.run((ctx) => ctx.db.patch(newest._id, { crewUnread: true }));
+    const sets = [s.fx.baseId, s.fx.futureStarsId, s.fx.goldId, s.fx.setId, s.fx.year1986Id];
+    const reports: Id<"requests">[] = [];
+    for (const variantId of sets) {
+      for (const platform of ["bsc", "ebay"] as const) reports.push(await openReport(s, ME.subject, variantId, platform));
+    }
+    const lastReport = reports[reports.length - 1];
+    await s.t.run((ctx) => ctx.db.patch(lastReport, { crewUnread: true }));
+
+    const out = await s.admin.query(api.crewDesk.waiting, {});
+    const row = out.requests.find((r) => r._id === newest._id);
+    expect(row?.crewUnread).toBe(true);
+    expect(out.requests).toHaveLength(CREW_DESK_WAITING);
+    expect(out.requestsMore).toBe(true);
+    const shown = out.reports.find((r) => r._id === lastReport);
+    expect(shown?.crewUnread).toBe(true);
+    expect(out.reports).toHaveLength(CREW_DESK_WAITING);
+    // Still oldest first.
+    expect(out.requests.map((r) => r.requestedAt)).toEqual([...out.requests.map((r) => r.requestedAt)].sort((a, b) => a - b));
+    expect(out.reports.map((r) => r.reportedAt)).toEqual([...out.reports.map((r) => r.reportedAt)].sort((a, b) => a - b));
   });
 
   test(`waiting: exactly ${CREW_DESK_WAITING} of each is not "more"`, async () => {
@@ -679,8 +1159,8 @@ describe("crewDesk", () => {
     const out = await s.admin.query(api.crewDesk.waiting, {});
     expect(out.requests.map((r) => r.label)).toEqual([
       `${ME.subject} waiting 0`,
-      `${THEM.subject} waiting 0`,
       `${ME.subject} waiting 1`,
+      `${THEM.subject} waiting 0`,
     ]);
     expect(out.reports.map((r) => [r._id, r.alsoReportedBy])).toEqual([[first.id, 1]]);
     expect(out.requestsMore).toBe(false);

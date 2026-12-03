@@ -42,6 +42,11 @@ export interface WizardFooterProps {
   onNext: () => void;
   /** Held on a real blocker (say why in `reason`) or while the action runs. */
   held?: boolean;
+  /**
+   * The press is in flight and slow (NEO-724, WCAG 4.1.3): Next is `aria-busy` and `aria-disabled`, and
+   * a press does nothing. Unlike `held` it names no reason: the action is under way.
+   */
+  busy?: boolean;
   /** One short line beside the button: why it is held. */
   reason?: ReactNode;
   /** Focus target for the primary button. */
@@ -58,6 +63,7 @@ export default function WizardFooter({
   nextLabel,
   onNext,
   held = false,
+  busy = false,
   reason,
   nextRef,
   skip,
@@ -92,12 +98,13 @@ export default function WizardFooter({
         <NeonButton
           ref={nextRef}
           variant="primary"
-          aria-disabled={held || undefined}
+          aria-disabled={held || busy || undefined}
+          aria-busy={busy || undefined}
           aria-describedby={held && reason ? reasonId : undefined}
           onClick={() => {
-            if (!held) onNext();
+            if (!held && !busy) onNext();
           }}
-          className={`shrink-0 max-sm:min-h-11 ${held ? "opacity-60" : ""}`}
+          className={`shrink-0 max-sm:min-h-11 ${held || busy ? "opacity-60" : ""}`}
         >
           {nextLabel}
         </NeonButton>

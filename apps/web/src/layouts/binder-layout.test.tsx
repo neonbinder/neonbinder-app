@@ -14,6 +14,10 @@ vi.mock("@/components/modules/binder-header", () => ({ default: () => null }));
 vi.mock("@/components/modules/binder-tabs", () => ({ default: () => null }));
 vi.mock("@/components/modules/mobile-nav", () => ({ default: () => null }));
 
+// The counts: signed in, not an admin, nothing to read (the width is all this tests).
+vi.mock("convex/react", () => ({ useConvexAuth: () => ({ isAuthenticated: false }), useQuery: () => undefined }));
+vi.mock("@clerk/clerk-react", () => ({ useUser: () => ({ user: null, isLoaded: true }) }));
+
 import BinderLayout from "./binder-layout";
 
 function renderAt(url: string) {
@@ -61,6 +65,15 @@ describe("BinderLayout's width", () => {
     cleanup();
     const builder = renderAt("/admin/set-builder");
     expect(builder().className).toContain("max-w-6xl");
+  });
+
+  it("leaves the 208px scroll headroom off the Set Up wizard, whose card fills the screen, and on every other page (NEO-724)", () => {
+    const headroom = () => document.querySelector("main > div[aria-hidden='true']");
+    renderAt("/admin/set-builder/set-up?set=abc&step=base");
+    expect(headroom()).toBeNull();
+    cleanup();
+    renderAt("/admin/set-builder");
+    expect(headroom()?.className).toContain("h-[208px]");
   });
 
   it.each(["/inventory?tab=sales", "/collection?tab=pick"])("keeps the 6xl column on %s", (url) => {

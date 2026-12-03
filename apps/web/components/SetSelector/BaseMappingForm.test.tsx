@@ -642,8 +642,10 @@ describe("BaseMappingForm — cancel-recovery fix (NEO-71-74)", () => {
       ),
     });
 
+    // NEO-724: the footer reads "Next" from the first paint, so the form being ready (the pick made,
+    // the Base's current mapping read) is the status's word that Next keeps the mapping.
     await waitFor(() => {
-      expect(screen.getByRole("button", { name: "Wizard next: Next" })).toBeTruthy();
+      expect(screen.getByText("Next will keep the current mapping.")).toBeTruthy();
     });
     await act(async () => {
       fireEvent.click(screen.getByRole("button", { name: "Wizard next: Next" }));
@@ -939,5 +941,98 @@ describe("BaseMappingForm — re-map with unchanged picks (NEO-708)", () => {
     });
     expect(mockSetPlatformData).not.toHaveBeenCalled();
     expect(onClose).toHaveBeenCalledWith("mapped");
+  });
+});
+
+describe("BaseMappingForm — autoConfirm, the wizard's Next landing on an unmapped Base (NEO-724)", () => {
+  const ROW = { _id: "vt-id", level: "variantType", value: "Base", lastUpdated: 5, platformData: {} };
+  const TC = { value: "2024 Topps Chrome", platformValue: "tc2024" };
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    currentChain = makeChain();
+    currentRow = ROW;
+    currentCounts = { bsc: {}, sportlots: {}, total: 0 };
+    mockSetPlatformData.mockResolvedValue(undefined);
+  });
+
+  it("saves the lone pre-picked set exactly as Next would, and closes mapped", async () => {
+    mockFetchRawOptions.mockResolvedValue({ success: true, bscOptions: [], slOptions: [TC] });
+    const { onClose } = renderForm({ autoConfirm: true });
+    // Said as an automatic save, so the wizard can announce it.
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith("mapped", { auto: true }));
+    expect(mockSetPlatformData).toHaveBeenCalledTimes(1);
+    expect(mockSetPlatformData).toHaveBeenCalledWith({
+      variantTypeId: VARIANT_TYPE_ID,
+      platformData: { sportlots: "tc2024", sportlotsDisplay: "2024 Topps Chrome" },
+      baseVersion: 5,
+    });
+  });
+
+  it("a Retry after a failed fetch never saves by itself", async () => {
+    mockFetchRawOptions
+      .mockResolvedValueOnce({ success: false, errors: [{ platform: "bsc", message: "down" }] })
+      .mockResolvedValue({ success: true, bscOptions: [], slOptions: [TC] });
+    const { onClose } = renderForm({ autoConfirm: true });
+    await waitFor(() => expect(screen.getByText("Retry")).toBeTruthy());
+    await act(async () => {
+      fireEvent.click(screen.getByText("Retry"));
+    });
+    await waitForPickerLoaded();
+    expect(mockSetPlatformData).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("a Retry after the picker was closed never saves by itself", async () => {
+    mockFetchRawOptions
+      .mockResolvedValueOnce({ success: true, bscOptions: [], slOptions: [TC, { ...TC, platformValue: "tc2024b" }] })
+      .mockResolvedValue({ success: true, bscOptions: [], slOptions: [TC] });
+    const { onClose } = renderForm({ autoConfirm: true });
+    await waitForPickerLoaded();
+    await act(async () => {
+      fireEvent.click(screen.getByText("Cancel"));
+    });
+    await waitFor(() => expect(screen.getByText("Retry")).toBeTruthy());
+    await act(async () => {
+      fireEvent.click(screen.getByText("Retry"));
+    });
+    await waitForPickerLoaded();
+    expect(mockSetPlatformData).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("stops on two candidates that both fit: nothing saved, the picker stays", async () => {
+    mockFetchRawOptions.mockResolvedValue({
+      success: true,
+      bscOptions: [],
+      slOptions: [TC, { ...TC, platformValue: "tc2024b" }],
+    });
+    const { onClose } = renderForm({ autoConfirm: true });
+    await waitForPickerLoaded();
+    expect(mockSetPlatformData).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+    expect(screen.getByText("Select Base Set")).toBeTruthy();
+  });
+
+  it("does nothing without autoConfirm, even for a lone pre-pick", async () => {
+    mockFetchRawOptions.mockResolvedValue({ success: true, bscOptions: [], slOptions: [TC] });
+    const { onClose } = renderForm();
+    await waitForPickerLoaded();
+    expect(mockSetPlatformData).not.toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it("stops on a refused write and never confirms again by itself, not even on Retry", async () => {
+    mockFetchRawOptions.mockResolvedValue({ success: true, bscOptions: [], slOptions: [TC] });
+    mockSetPlatformData.mockRejectedValue(new Error("refused"));
+    const { onClose } = renderForm({ autoConfirm: true });
+    await waitFor(() => expect(mockSetPlatformData).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.getByText("Retry")).toBeTruthy());
+    await act(async () => {
+      fireEvent.click(screen.getByText("Retry"));
+    });
+    await waitForPickerLoaded();
+    expect(mockSetPlatformData).toHaveBeenCalledTimes(1);
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
