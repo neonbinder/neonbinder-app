@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } fr
 import { CheckIcon, ChevronDownIcon, ClockIcon, MinusCircleIcon } from "@heroicons/react/24/outline";
 import WizardChrome from "@/components/SetSelector/WizardChrome";
 import { useWizardEnter } from "@/components/SetSelector/WizardFooter";
+import { useFillViewport } from "@/src/hooks/useFillViewport";
 import { PICKS_BAR_HEIGHT_VAR, WIZARD_FOOTER_HEIGHT_VAR, usePublishedHeight } from "@/src/hooks/usePublishedHeight";
 import { FooterHostProvider } from "./footer-host";
 import {
@@ -26,9 +27,11 @@ import {
  *
  * It is page content, nothing more: the real wizard sits inside the app's
  * shell (header, nav, the Admin section's tabs), and the demo wraps it in its
- * own page. The card grows with its step and the page scrolls; the footer is
- * the card's own bottom edge, sticky to the bottom of the viewport while the
- * card is taller than the screen.
+ * own page. The card is always at least as tall as the screen leaves room for
+ * (NEO-724), so a short step and a long one put the footer, and its Next, in
+ * the same place; a long step grows the card and the page scrolls. The footer
+ * is the card's own bottom edge, sticky to the bottom of the viewport while
+ * the card is taller than the screen.
  *
  * Shared by the real wizard and its demo, which differ only in the link line
  * above the card, the title, which steps are done or skipped, and what each
@@ -150,6 +153,7 @@ export default function SetUpShell({
   children,
 }: SetUpShellProps) {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
+  const [card, setCard] = useState<HTMLElement | null>(null);
   const enter = useRef<(() => void) | null>(null);
   const setEnter = useCallback((press: (() => void) | null) => {
     enter.current = press;
@@ -214,6 +218,10 @@ export default function SetUpShell({
   // its real height, for whatever sticks just above it (Reconcile's picks bar reads `--wizard-footer-h`).
   usePublishedHeight(slot, WIZARD_FOOTER_HEIGHT_VAR);
 
+  // NEO-724 — the card reaches the bottom of the screen on every step, so the footer (Back / Next)
+  // does not move between a short step and a long one.
+  useFillViewport(card);
+
   // Keep a focused control clear of what sticks to the bottom (SC 2.4.11): the footer, and while
   // Reconcile's picks bar sticks to the screen beside it (below md; it publishes its height then,
   // and it is 0 otherwise) the bar too. 5rem + 1rem is the footer's usual height before it is measured.
@@ -237,7 +245,7 @@ export default function SetUpShell({
 
         {/* overflow-clip, not hidden: the footer sticks inside this card, and a
             hidden box would become the scroller it sticks to. */}
-        <div className="flex flex-col overflow-clip rounded-lg border border-rule-strong bg-raised-deep/60 shadow-offset">
+        <div ref={setCard} className="flex flex-col overflow-clip rounded-lg border border-rule-strong bg-raised-deep/60 shadow-offset">
         <WizardChrome
           title={title}
           subtitle={`Step ${index + 1} of ${STEPS.length}`}
@@ -246,7 +254,7 @@ export default function SetUpShell({
           headingLevel={headingLevel}
         />
 
-        <div className="flex flex-col md:flex-row">
+        <div className="flex flex-1 flex-col md:flex-row">
           {/* Phone: one line, a disclosure for the rest. */}
           <div className="border-b border-rule md:hidden">
             <button
