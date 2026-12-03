@@ -30,6 +30,7 @@ import { keyboardAwareCollision } from "@/lib/dnd/keyboard-aware-collision";
 import { countReconciliationEdits } from "./reconciliation-edits";
 import { Input } from "../primitives/Input";
 import { Checkbox } from "../primitives/Checkbox";
+import { ChoiceList, type Choice } from "./SetShapeDialog";
 import type { Id } from "../../convex/_generated/dataModel";
 import { isEditableTarget } from "../../lib/dom/is-editable-target";
 import HeldElsewhereNote from "./HeldElsewhereNote";
@@ -164,7 +165,28 @@ export type ReconciledResult = {
      * links changed here and were known to begin with.
      */
     checklistSectionKeys?: string[];
+    /**
+     * NEO-729 — where the operator filed this still-unsaved set, when the
+     * caller passed `insertPlacement`: as a NEW insert, or into one of the
+     * existing inserts with no BSC link. Absent means "a parallel", the
+     * dialog's own level. Dialog state only; the caller does the move.
+     */
+    placement?: Placement;
   }>;
+};
+
+/** NEO-729 — see `ReconciledResult.items[].placement`. */
+export type Placement =
+  | { kind: "newInsert" }
+  | { kind: "joinInsert"; insertId: Id<"selectorOptions"> };
+
+/**
+ * NEO-729 — what the placement control offers: the set's Insert type and the
+ * inserts under it that carry no BSC link (the only ones a set can join).
+ */
+export type InsertPlacementOptions = {
+  insertTypeId: Id<"selectorOptions">;
+  inserts: Array<{ id: Id<"selectorOptions">; title: string }>;
 };
 
 /**
@@ -366,6 +388,13 @@ type ReconciliationModalProps = {
    * Default `"modal"`.
    */
   presentation?: DialogPresentation;
+  /**
+   * NEO-729 — when passed, every unsaved Ready set offers where it is filed:
+   * a parallel (the default), a new insert, or an existing insert with no BSC
+   * link. Absent (the demo, every other caller) shows nothing and changes
+   * nothing.
+   */
+  insertPlacement?: InsertPlacementOptions;
   /**
    * NEO-681 (Jason, 2026-11-26) — open with "Show all checklist sections"
    * already ticked, so a wizard step lists every pending section. Default off:
@@ -817,6 +846,7 @@ function ReadySetRow({
   clashMessageId,
   attachRefused,
   unaskedSources = [],
+  placement,
 }: {
   set: ReadySet;
   /** The dialog's sources, in column order: the order of the row's chips. */
@@ -862,6 +892,15 @@ function ReadySetRow({
    * its items; for a side nobody asked, that note would be noise.
    */
   unaskedSources?: readonly SourceKey[];
+  /**
+   * NEO-729 — present only on an unsaved set when the dialog was handed
+   * `insertPlacement`: where this set is filed (`value` undefined = a parallel).
+   */
+  placement?: {
+    inserts: InsertPlacementOptions["inserts"];
+    value: Placement | undefined;
+    onChange: (next: Placement | undefined) => void;
+  };
 }) {
   const [expanded, setExpanded] = useState(false);
   // The row's OWN line; the footer's sentence ids are never reused here.
@@ -1058,6 +1097,15 @@ function ReadySetRow({
         </button>
       </div>
 
+      {placement && (
+        <PlacementControl
+          label={label}
+          inserts={placement.inserts}
+          value={placement.value}
+          onChange={placement.onChange}
+        />
+      )}
+
       {onAttachClick && (
         <NeonButton
           type="button"
@@ -1086,6 +1134,115 @@ function ReadySetRow({
           onChange={onUpdateMetadata}
         />
       )}
+    </div>
+  );
+}
+
+// ===== PLACEMENT CONTROL (NEO-729) =====
+
+const PLACE_AS_PARALLEL = "__place_parallel__";
+const PLACE_AS_NEW_INSERT = "__place_new_insert__";
+
+/** DRAFT copy — pending sign-off (NEO-729). */
+export const PLACEMENT_COPY = {
+  legend: "File as",
+  parallel: "Parallel",
+  newInsert: "New insert",
+  /** Starts with the visible word "Change" (WCAG 2.5.3). */
+  change: (label: string) => `Change where ${label} is filed`,
+  filter: (label: string) => `Find an insert for ${label}`,
+  asParallel: (label: string) => `File ${label} as a parallel`,
+  asNewInsert: (label: string) => `File ${label} as a new insert`,
+  toInsert: (label: string, insert: string) => `Add ${label} to insert ${insert}`,
+};
+
+/**
+ * Where one unsaved Ready set is filed: a parallel (the default), a new
+ * insert, or an existing insert with no BSC link. One folded line
+ * ("File as: Parallel" and `Change`) that unfolds into the same filterable
+ * radio list the Make-insert dialog uses. Enter or a click chooses and folds;
+ * the arrow keys browse; Escape folds without leaving the dialog.
+ */
+function PlacementControl({
+  label,
+  inserts,
+  value,
+  onChange,
+}: {
+  label: string;
+  inserts: InsertPlacementOptions["inserts"];
+  value: Placement | undefined;
+  onChange: (next: Placement | undefined) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [wantsFocus, setWantsFocus] = useState(false);
+  const choices = useMemo<Choice[]>(
+    () => [
+      {
+        id: PLACE_AS_PARALLEL,
+        label: PLACEMENT_COPY.parallel,
+        ariaLabel: PLACEMENT_COPY.asParallel(label),
+      },
+      {
+        id: PLACE_AS_NEW_INSERT,
+        label: PLACEMENT_COPY.newInsert,
+        ariaLabel: PLACEMENT_COPY.asNewInsert(label),
+      },
+      ...inserts.map((insert) => ({
+        id: insert.id as string,
+        label: insert.title,
+        ariaLabel: PLACEMENT_COPY.toInsert(label, insert.title),
+      })),
+    ],
+    [label, inserts],
+  );
+  const selectedId =
+    value === undefined
+      ? PLACE_AS_PARALLEL
+      : value.kind === "newInsert"
+        ? PLACE_AS_NEW_INSERT
+        : value.insertId;
+  const select = (id: string) => {
+    onChange(
+      id === PLACE_AS_PARALLEL
+        ? undefined
+        : id === PLACE_AS_NEW_INSERT
+          ? { kind: "newInsert" }
+          : { kind: "joinInsert", insertId: id as Id<"selectorOptions"> },
+    );
+  };
+  const fold = () => {
+    setExpanded(false);
+    setWantsFocus(true);
+  };
+  return (
+    <div
+      className="mt-2"
+      onKeyDown={(event) => {
+        // The dialog treats a bare Escape as "discard everything": here it
+        // only closes the list.
+        if (event.key !== "Escape" || !expanded) return;
+        event.preventDefault();
+        event.stopPropagation();
+        fold();
+      }}
+    >
+      <ChoiceList
+        legend={PLACEMENT_COPY.legend}
+        choices={choices}
+        selectedId={selectedId}
+        onSelect={select}
+        onPick={fold}
+        filterLabel={PLACEMENT_COPY.filter(label)}
+        collapsed={!expanded}
+        changeLabel={PLACEMENT_COPY.change(label)}
+        onExpand={() => {
+          setExpanded(true);
+          setWantsFocus(true);
+        }}
+        takeFocus={wantsFocus}
+        onTookFocus={() => setWantsFocus(false)}
+      />
     </div>
   );
 }
@@ -1172,6 +1329,7 @@ function ReconciliationDialog({
   skippedSides = NO_SIDES,
   hiddenSources = NO_HIDDEN,
   presentation = "modal",
+  insertPlacement,
   showAllChecklistInitially = false,
   readyInitiallyOpen = false,
   renderFooter,
@@ -1559,6 +1717,9 @@ function ReconciliationDialog({
   const [storedPicks, setPicks] = useState<Picks>({});
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  // NEO-729 — where each unsaved set is filed, by the set's key. Absent is
+  // "a parallel". Dialog state only: never stored, never in the URL.
+  const [placements, setPlacements] = useState<Record<string, Placement>>({});
   /**
    * NEO-220 — is the "throw this session away?" confirm on screen?
    *
@@ -2592,6 +2753,13 @@ function ReconciliationDialog({
             ? { identityOnly: true as const }
             : {}),
           ...(checklistSectionKeys !== undefined ? { checklistSectionKeys } : {}),
+          // NEO-729 — only a set that is still unsaved, and only when the
+          // caller offered the control.
+          ...(insertPlacement !== undefined &&
+          set.existingId === undefined &&
+          placements[set.key] !== undefined
+            ? { placement: placements[set.key] }
+            : {}),
         };
       });
 
@@ -2601,7 +2769,16 @@ function ReconciliationDialog({
     } finally {
       setConfirming(false);
     }
-  }, [state, onConfirm, saveBlockedByTitles, sources, hasChecklist, savedChecklistKeys]);
+  }, [
+    state,
+    onConfirm,
+    saveBlockedByTitles,
+    sources,
+    hasChecklist,
+    savedChecklistKeys,
+    insertPlacement,
+    placements,
+  ]);
 
   /**
    * NEO-220 — how much of this session a dismissal would throw away.
@@ -3629,6 +3806,19 @@ function ReconciliationDialog({
                     }
                     onDraftChange={(draft) => handleTitleDraft(set.key, draft)}
                     clashMessageId={clashMessageIdByKey.get(set.key)}
+                    placement={
+                      insertPlacement !== undefined && set.existingId === undefined
+                        ? {
+                            inserts: insertPlacement.inserts,
+                            value: placements[set.key],
+                            onChange: (next) =>
+                              setPlacements((prev) => {
+                                const { [set.key]: _gone, ...rest } = prev;
+                                return next === undefined ? rest : { ...rest, [set.key]: next };
+                              }),
+                          }
+                        : undefined
+                    }
                   />
                 ))
               )}

@@ -1,0 +1,205 @@
+/**
+ * NEO-729 — the placement control on an unsaved Ready set: a parallel (the
+ * default), a new insert, or an existing insert with no BSC link. Offered only
+ * when the caller passes `insertPlacement`; the choice rides on the result item
+ * as `placement` and is dialog state, nothing else.
+ */
+
+import { describe, expect, test, vi } from "vitest";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import ReconciliationModal, {
+  type InsertPlacementOptions,
+  type PlatformItem,
+} from "./ReconciliationModal";
+import type { Id } from "../../convex/_generated/dataModel";
+
+const BSC_A: PlatformItem = { value: "Refractor", platformValue: "bsc-refractor" };
+const BSC_B: PlatformItem = { value: "Gold Wave", platformValue: "bsc-gold-wave" };
+
+const INSERT_TYPE = "vtInsert" as Id<"selectorOptions">;
+const PLACEMENT: InsertPlacementOptions = {
+  insertTypeId: INSERT_TYPE,
+  inserts: [
+    { id: "insMojo" as Id<"selectorOptions">, title: "Mojo" },
+    { id: "insSpeckle" as Id<"selectorOptions">, title: "Speckle" },
+  ],
+};
+
+type InitialData = Parameters<typeof ReconciliationModal>[0]["initialData"];
+
+/** Two BSC sets, both pending; pairing each alone makes it a Ready set. */
+const twoPending = (): InitialData => ({
+  autoMatched: [],
+  unmatchedBsc: [BSC_A, BSC_B],
+  unmatchedSl: [],
+  slCandidates: [],
+});
+
+function renderModal(
+  insertPlacement: InsertPlacementOptions | undefined,
+  initialData: InitialData = twoPending(),
+  existingRows?: Parameters<typeof ReconciliationModal>[0]["existingRows"],
+) {
+  const onConfirm = vi.fn().mockResolvedValue(undefined);
+  render(
+    <ReconciliationModal
+      isOpen
+      onClose={vi.fn()}
+      onConfirm={onConfirm}
+      level="insert"
+      initialData={initialData}
+      insertPlacement={insertPlacement}
+      existingRows={existingRows}
+    />,
+  );
+  return { onConfirm };
+}
+
+/** Make a Ready set out of one pending BSC item: select it, then "Make its own set". */
+function makeSet(label: string) {
+  fireEvent.click(screen.getByLabelText(`Make its own set: ${label}`));
+}
+
+async function confirmedItems(onConfirm: ReturnType<typeof vi.fn>) {
+  fireEvent.click(screen.getByText(/Save \d+ sets?/));
+  await waitFor(() => expect(onConfirm).toHaveBeenCalled());
+  return onConfirm.mock.calls[0][0].items as Array<{
+    value: string;
+    placement?: unknown;
+    existingId?: string;
+  }>;
+}
+
+describe("ReconciliationModal — placement control (NEO-729)", () => {
+  test("is absent without the insertPlacement prop (the demo and every other caller)", () => {
+    renderModal(undefined);
+    makeSet("Refractor");
+    expect(screen.queryByText("File as: Parallel")).toBeNull();
+    expect(screen.queryByRole("button", { name: /is filed/ })).toBeNull();
+  });
+
+  test("an unsaved set shows one folded line, defaulting to Parallel", () => {
+    renderModal(PLACEMENT);
+    makeSet("Refractor");
+    expect(screen.getByText("File as: Parallel")).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Change where Refractor is filed" }),
+    ).toBeTruthy();
+    // Folded: the list is not on screen yet.
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+  });
+
+  test("the default sends no placement", async () => {
+    const { onConfirm } = renderModal(PLACEMENT);
+    makeSet("Refractor");
+    const items = await confirmedItems(onConfirm);
+    expect(items).toHaveLength(1);
+    expect("placement" in items[0]).toBe(false);
+  });
+
+  test("Change opens a list with accessible names for each choice, Parallel checked", () => {
+    renderModal(PLACEMENT);
+    makeSet("Refractor");
+    fireEvent.click(screen.getByRole("button", { name: "Change where Refractor is filed" }));
+
+    const group = screen.getByRole("radiogroup");
+    expect(
+      within(group)
+        .getAllByRole("radio")
+        .map((r) => [r.getAttribute("aria-label"), r.getAttribute("aria-checked")]),
+    ).toEqual([
+      ["File Refractor as a parallel", "true"],
+      ["File Refractor as a new insert", "false"],
+      ["Add Refractor to insert Mojo", "false"],
+      ["Add Refractor to insert Speckle", "false"],
+    ]);
+  });
+
+  test("choosing New insert puts it on the result item and folds the list", async () => {
+    const { onConfirm } = renderModal(PLACEMENT);
+    makeSet("Refractor");
+    fireEvent.click(screen.getByRole("button", { name: "Change where Refractor is filed" }));
+    fireEvent.click(screen.getByRole("radio", { name: "File Refractor as a new insert" }));
+
+    expect(screen.getByText("File as: New insert")).toBeTruthy();
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    // Focus returns to Change, not to <body>.
+    expect(document.activeElement).toBe(
+      screen.getByRole("button", { name: "Change where Refractor is filed" }),
+    );
+
+    const items = await confirmedItems(onConfirm);
+    expect(items[0].placement).toEqual({ kind: "newInsert" });
+  });
+
+  test("choosing an existing insert sends joinInsert with that insert's id", async () => {
+    const { onConfirm } = renderModal(PLACEMENT);
+    makeSet("Refractor");
+    fireEvent.click(screen.getByRole("button", { name: "Change where Refractor is filed" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Add Refractor to insert Speckle" }));
+
+    expect(screen.getByText("File as: Speckle")).toBeTruthy();
+    const items = await confirmedItems(onConfirm);
+    expect(items[0].placement).toEqual({ kind: "joinInsert", insertId: "insSpeckle" });
+  });
+
+  test("the arrow keys browse and Enter chooses; Escape folds without closing the dialog", async () => {
+    const onClose = vi.fn();
+    const onConfirm = vi.fn().mockResolvedValue(undefined);
+    render(
+      <ReconciliationModal
+        isOpen
+        onClose={onClose}
+        onConfirm={onConfirm}
+        level="insert"
+        initialData={twoPending()}
+        insertPlacement={PLACEMENT}
+      />,
+    );
+    makeSet("Refractor");
+    fireEvent.click(screen.getByRole("button", { name: "Change where Refractor is filed" }));
+    const parallel = screen.getByRole("radio", { name: "File Refractor as a parallel" });
+    parallel.focus();
+    fireEvent.keyDown(parallel, { key: "ArrowDown" });
+    expect(
+      screen.getByRole("radio", { name: "File Refractor as a new insert" }).getAttribute("aria-checked"),
+    ).toBe("true");
+
+    fireEvent.keyDown(screen.getByRole("radio", { name: "File Refractor as a new insert" }), {
+      key: "Escape",
+    });
+    expect(screen.queryByRole("radiogroup")).toBeNull();
+    expect(onClose).not.toHaveBeenCalled();
+    // The choice made while browsing stands.
+    expect(screen.getByText("File as: New insert")).toBeTruthy();
+  });
+
+  test("each set has its own choice", async () => {
+    const { onConfirm } = renderModal(PLACEMENT);
+    makeSet("Refractor");
+    makeSet("Gold Wave");
+    fireEvent.click(screen.getByRole("button", { name: "Change where Gold Wave is filed" }));
+    fireEvent.click(screen.getByRole("radio", { name: "File Gold Wave as a new insert" }));
+
+    const items = await confirmedItems(onConfirm);
+    const byValue = Object.fromEntries(items.map((i) => [i.value, i]));
+    expect("placement" in byValue["Refractor"]).toBe(false);
+    expect(byValue["Gold Wave"].placement).toEqual({ kind: "newInsert" });
+  });
+
+  test("a saved set (it has an existingId) is not offered the control", () => {
+    renderModal(
+      PLACEMENT,
+      { autoMatched: [], unmatchedBsc: [], unmatchedSl: [], slCandidates: [] },
+      [
+        {
+          existingId: "row1" as Id<"selectorOptions">,
+          value: "Saved Parallel",
+          platformData: { bsc: ["bsc-saved"] },
+        },
+      ],
+    );
+    expect(screen.getByLabelText("NeonBinder set name for Saved Parallel")).toBeTruthy();
+    expect(screen.queryByText(/^File as:/)).toBeNull();
+  });
+});
