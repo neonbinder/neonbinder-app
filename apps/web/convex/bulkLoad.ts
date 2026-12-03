@@ -305,6 +305,7 @@ import {
 import { sortTeamYears } from "../lib/players/team-tenure";
 import { MIN_BIRTH_YEAR, maxBirthYear } from "../lib/players/career-years";
 import { nameFragmentTokens } from "../lib/players/name-fragment";
+import { earliestStintSeason, ruledOutAtSeason } from "../lib/players/stint-age";
 
 // ---------------------------------------------------------------------------
 // Bounds
@@ -3361,6 +3362,13 @@ export const previewPlayerStints = internalQuery({
  * A scan that came back full (`PLAYER_AMBIGUITY_SCAN_LIMIT` rows) may be
  * hiding the man, so it is always `ambiguous` and never forks.
  *
+ * NEO-725 — before the table, a candidate born less than 15 years before the
+ * row's earliest dated stint is dropped (Jason, 2026-12-03: "if the year of
+ * their birth is not at last 15 years before the stint then it cannot be that
+ * player and if that leaves nobody in NB as a possible match then
+ * automatically create a new player"). A full scan is never filtered: it may
+ * be hiding the man, so it stays `ambiguous` with every candidate listed.
+ *
  * ## Twins: two keys that are one person
  *
  * A roster can list one man twice (a transfer, a spelling variant). The second
@@ -3634,6 +3642,13 @@ type RosterIdentity =
  *  - two or more are settled by the one that fits, candidates holding another
  *    MLB id left out of the pick.
  * The create, forked and scan-full outcomes do not change.
+ *
+ * NEO-725 — the caller drops candidates too young for the row's earliest
+ * stint before calling (Jason, 2026-12-03: "if the year of their birth is not
+ * at last 15 years before the stint then it cannot be that player and if that
+ * leaves nobody in NB as a possible match then automatically create a new
+ * player"); an empty list is already `create`. A full scan is never filtered,
+ * so `scanFull` still sees the whole list and stays `ambiguous`.
  */
 function decideRosterIdentity(
   candidates: ReadonlyArray<RosterCandidate>,
@@ -3992,6 +4007,17 @@ export async function loadRosterPlayers(
       }));
       for (const sim of wouldCreate) {
         if (sim.answersTo.has(nameNormalized)) candidates.push(sim);
+      }
+      // NEO-725 — a candidate born less than 15 years before the row's earliest
+      // stint cannot be this player. A full scan is never filtered: it may be
+      // hiding the man, so it stays ambiguous with every candidate listed.
+      const stintSeason = earliestStintSeason(stints);
+      if (stintSeason !== undefined && found.length < PLAYER_AMBIGUITY_SCAN_LIMIT) {
+        for (let i = candidates.length - 1; i >= 0; i--) {
+          if (ruledOutAtSeason(candidates[i].birthYear, stintSeason)) {
+            candidates.splice(i, 1);
+          }
+        }
       }
       // NEO-701 — the team test: a candidate fits when every MLB-world team in
       // its stints is a club MLB lists for him. One holding another MLB id is

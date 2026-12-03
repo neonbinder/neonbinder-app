@@ -19,14 +19,22 @@
  * `mlbamId` on a `playerIdentity` row is SERVER-ONLY. Every public return here
  * is projected field by field and none carries it, nor any `externalIds`.
  */
-import { ConvexError, v } from "convex/values";
-import { internalMutation, mutation, query } from "./_generated/server";
+import { ConvexError, v, type Infer } from "convex/values";
+import {
+  internalAction,
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+} from "./_generated/server";
+import { internal } from "./_generated/api";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
 import {
   capIdentityCandidates,
   isStorableSuggestion,
+  MAX_IDENTITY_CANDIDATES,
   overlappingPlayingStints,
   PLAYER_SUGGESTION_KINDS,
   suggestionStillHolds,
@@ -41,6 +49,7 @@ import { applyBackOrBridge, classifyStint } from "./lib/mlbSync/stints";
 import { isLinkSeasonStint, planUndoLink } from "./lib/mlbSync/undoLink";
 import { baseballSportId, findBaseballSportId } from "./lib/mlbSync/sportRow";
 import { MIN_BIRTH_YEAR } from "../lib/players/career-years";
+import { ruledOutAtSeason } from "../lib/players/stint-age";
 import { MAX_PARENT_CLUBS } from "./lib/parentClubs";
 import { teamFullName } from "../lib/teams/team-name";
 import { sortTeamYears } from "../lib/players/team-tenure";
@@ -52,6 +61,7 @@ import {
   MAX_PLAYER_TEAM_YEARS,
   normalizePlayerAliasList,
   normalizePlayerName,
+  PLAYER_AMBIGUITY_SCAN_LIMIT,
   playerBelongsToSport,
   sameNamePlayers,
   syncPlayerAliases,
@@ -966,6 +976,341 @@ export const dismiss = mutation({
         break;
     }
     return { status: "dismissed" as const };
+  },
+});
+
+// -- NEO-725: identity questions the age rule answers ------------------------
+
+/*
+ * Jason, 2026-12-03, verbatim: "for each of these players in question if the
+ * year of their birth is not at last 15 years before the stint then it cannot
+ * be that player and if that leaves nobody in NB as a possible match then
+ * automatically create a new player and take them out of the list of questions
+ * to answer".
+ *
+ * The roster loader now applies the rule to new questions
+ * (`bulkLoad.loadRosterPlayers`, `lib/players/stint-age`). This is the one-off
+ * that clears the questions already open: a dry run lists them, an armed run
+ * answers each with "A new player" through `approvePlayerIdentity`, the same
+ * path an operator's click takes.
+ */
+
+/** Why a row is not answered by the age rule. */
+const AGE_RULE_SKIP_REASONS = [
+  "stale",
+  "idHeldTwice",
+  "holderOutsideSport",
+  "noStint",
+  "listFull",
+  "idNowHeld",
+  "candidateUndated",
+  "candidatePossible",
+] as const;
+
+type AgeRuleSkip = (typeof AGE_RULE_SKIP_REASONS)[number];
+
+const ageRuleSkipValidator = v.union(
+  v.literal("stale"),
+  v.literal("idHeldTwice"),
+  v.literal("holderOutsideSport"),
+  v.literal("noStint"),
+  v.literal("listFull"),
+  v.literal("idNowHeld"),
+  v.literal("candidateUndated"),
+  v.literal("candidatePossible"),
+);
+
+type IdentityRow = Extract<SuggestionRow, { kind: "playerIdentity" }>;
+
+export type AgeRuleVerdict =
+  | { kind: "eligible"; candidateBirthYears: number[] }
+  | { kind: "skip"; why: AgeRuleSkip };
+
+const skipped = (why: AgeRuleSkip): AgeRuleVerdict => ({ kind: "skip", why });
+
+/**
+ * Does the age rule leave nobody in NB as a possible match for this row, read
+ * live? Eligible only when every candidate (the row's target and other players
+ * plus every player answering to MLB's name now) is dated and was born less
+ * than `MIN_AGE_AT_STINT` years before the row's season. An undated candidate
+ * is never ruled out (unknown is not a claim), so it keeps the row asked.
+ * `sportId` is the baseball sport row; a caller scanning many rows passes it
+ * to read it once.
+ */
+export async function ageRuleVerdict(
+  ctx: QueryCtx | MutationCtx,
+  row: IdentityRow,
+  target: Doc<"teams"> | Doc<"players"> | null,
+  sportId?: Id<"selectorOptions">,
+): Promise<AgeRuleVerdict> {
+  if (target === null || !(await holdsLive(ctx, row, target))) return skipped("stale");
+  if (row.reason !== "nameTie" && row.reason !== "holdsOtherId") return skipped(row.reason);
+  // "A new player" writes a stint only for a roster row (`approvePlayerIdentity`).
+  if (row.rosterTeamId === undefined || row.source === "draft") return skipped("noStint");
+  if (row.otherPlayerIds.length >= MAX_IDENTITY_CANDIDATES) return skipped("listFull");
+  if ((await mlbamHolders(ctx, row.mlbamId)).length > 0) return skipped("idNowHeld");
+
+  const namesake = await sameNamePlayers(
+    ctx,
+    normalizePlayerName(row.mlbName),
+    sportId ?? (await baseballSportId(ctx)),
+  );
+  if (namesake.length >= PLAYER_AMBIGUITY_SCAN_LIMIT) return skipped("listFull");
+
+  const candidates = new Map<Id<"players">, Doc<"players">>();
+  candidates.set((target as Doc<"players">)._id, target as Doc<"players">);
+  for (const id of row.otherPlayerIds) {
+    if (candidates.has(id)) continue;
+    const player = await ctx.db.get(id);
+    if (player !== null) candidates.set(id, player);
+  }
+  for (const player of namesake) {
+    if (!candidates.has(player._id)) candidates.set(player._id, player);
+  }
+
+  const candidateBirthYears: number[] = [];
+  for (const player of candidates.values()) {
+    if (player.birthYear === undefined) return skipped("candidateUndated");
+    candidateBirthYears.push(player.birthYear);
+  }
+  if (candidateBirthYears.some((year) => !ruledOutAtSeason(year, row.season))) {
+    return skipped("candidatePossible");
+  }
+  return { kind: "eligible", candidateBirthYears };
+}
+
+/** The most rows one dry-run/apply page reads (each reads about 40 documents). */
+const AGE_RULE_MAX_PAGE = 50;
+/** Rows per page the action asks for. */
+const AGE_RULE_PAGE_SIZE = 25;
+/** How long the action works before it hands back a cursor (Convex stops one at 10 minutes). */
+const AGE_RULE_TIME_BUDGET_MS = 8 * 60 * 1000;
+/** Eligible rows a dry run lists. */
+const AGE_RULE_SAMPLE_SIZE = 25;
+/** What the apply run must be told, word for word. */
+const AGE_RULE_CONFIRM = "RESOLVE AGE-RULED IDENTITIES";
+
+const ageRuleEligibleValidator = v.object({
+  suggestionId: v.id("mlbSyncSuggestions"),
+  mlbName: v.string(),
+  season: v.number(),
+  candidateBirthYears: v.array(v.number()),
+});
+
+type AgeRuleEligible = Infer<typeof ageRuleEligibleValidator>;
+
+/**
+ * One page of the age-rule dry run: which identity rows the rule answers and,
+ * for the rest, why not. Reads only, and never returns the MLB id.
+ */
+export const identityAgeRulePage = internalQuery({
+  args: { cursor: v.union(v.string(), v.null()), numItems: v.number() },
+  returns: v.object({
+    eligible: v.array(ageRuleEligibleValidator),
+    skipped: v.record(v.string(), v.number()),
+    isDone: v.boolean(),
+    continueCursor: v.string(),
+  }),
+  handler: async (ctx, args) => {
+    if (
+      !Number.isInteger(args.numItems) ||
+      args.numItems < 1 ||
+      args.numItems > AGE_RULE_MAX_PAGE
+    ) {
+      throw new ConvexError(`numItems must be a whole number from 1 to ${AGE_RULE_MAX_PAGE}.`);
+    }
+    const page = await ctx.db
+      .query("mlbSyncSuggestions")
+      .withIndex("by_kind", (q) => q.eq("kind", "playerIdentity"))
+      .paginate({ cursor: args.cursor, numItems: args.numItems });
+    const eligible: AgeRuleEligible[] = [];
+    const counts: Record<string, number> = {};
+    const sportId = page.page.length > 0 ? await baseballSportId(ctx) : undefined;
+    for (const row of page.page) {
+      if (row.kind !== "playerIdentity") continue;
+      const verdict = await ageRuleVerdict(ctx, row, await readTarget(ctx, row), sportId);
+      if (verdict.kind === "eligible") {
+        eligible.push({
+          suggestionId: row._id,
+          mlbName: row.mlbName,
+          season: row.season,
+          candidateBirthYears: verdict.candidateBirthYears,
+        });
+      } else {
+        counts[verdict.why] = (counts[verdict.why] ?? 0) + 1;
+      }
+    }
+    return {
+      eligible,
+      skipped: counts,
+      isDone: page.isDone,
+      continueCursor: page.continueCursor,
+    };
+  },
+});
+
+const ageRuleOneResultValidator = v.union(
+  v.object({ status: v.literal("created"), playerId: v.id("players") }),
+  v.object({ status: v.literal("skipped"), why: ageRuleSkipValidator }),
+);
+
+type AgeRuleOneResult = Infer<typeof ageRuleOneResultValidator>;
+
+/**
+ * Answer one identity question with "A new player", after re-reading the row
+ * and re-running the verdict in this transaction (a namesake or an id may have
+ * landed since the dry run). Armed per deployment by ALLOW_IDENTITY_AGE_RESOLVE.
+ */
+export const applyIdentityAgeRuleOne = internalMutation({
+  args: { suggestionId: v.id("mlbSyncSuggestions") },
+  returns: ageRuleOneResultValidator,
+  handler: async (ctx, args): Promise<AgeRuleOneResult> => {
+    if (process.env.ALLOW_IDENTITY_AGE_RESOLVE !== "true") {
+      throw new ConvexError(
+        "Resolving identities by the age rule is off: set ALLOW_IDENTITY_AGE_RESOLVE=true on this deployment first. Nothing was changed.",
+      );
+    }
+    const row = await ctx.db.get(args.suggestionId);
+    if (row === null || row.kind !== "playerIdentity") {
+      return { status: "skipped" as const, why: "stale" as const };
+    }
+    const target = await readTarget(ctx, row);
+    const verdict = await ageRuleVerdict(ctx, row, target);
+    if (verdict.kind === "skip") return { status: "skipped" as const, why: verdict.why };
+    const playerId = await approvePlayerIdentity(ctx, row, target as Doc<"players">, "new");
+    return { status: "created" as const, playerId };
+  },
+});
+
+const ageRuleRunValidator = v.object({
+  mode: v.union(v.literal("dryRun"), v.literal("apply")),
+  /** Identity rows examined by this call. */
+  scanned: v.number(),
+  /** Rows the age rule answers (dry run: would; apply: found before the writes). */
+  eligible: v.number(),
+  /** Rows left asked, by why. */
+  skipped: v.record(v.string(), v.number()),
+  /** Dry run: the first rows the rule answers. */
+  sample: v.optional(v.array(ageRuleEligibleValidator)),
+  /** Apply: players created. */
+  created: v.optional(v.number()),
+  /** Apply: rows the mutation re-checked and left asked, by why. */
+  skippedAtApply: v.optional(v.record(v.string(), v.number())),
+  /** Apply: rows whose mutation threw (the rest of the run goes on). */
+  failed: v.optional(
+    v.array(v.object({ suggestionId: v.id("mlbSyncSuggestions"), message: v.string() })),
+  ),
+  isDone: v.boolean(),
+  /** Present when the run stopped for time: pass it back as `cursor`. */
+  cursor: v.optional(v.string()),
+});
+
+/**
+ * NEO-725 — answer every open identity question the age rule settles.
+ *
+ * No `confirm` is a dry run: nothing is written. With `confirm` equal to
+ * "RESOLVE AGE-RULED IDENTITIES" and ALLOW_IDENTITY_AGE_RESOLVE=true on the
+ * deployment, each eligible row is answered with "A new player" in its own
+ * transaction; a row that throws is listed and the run goes on. A second run
+ * finds nothing left to do. About 8 minutes in, the call stops and returns a
+ * `cursor` to resume from (totals cover this call only).
+ */
+export const resolveIdentitiesRuledOutByAge = internalAction({
+  args: { confirm: v.optional(v.string()), cursor: v.optional(v.string()) },
+  returns: ageRuleRunValidator,
+  handler: async (ctx, args): Promise<Infer<typeof ageRuleRunValidator>> => {
+    const apply = args.confirm !== undefined;
+    if (apply) {
+      if (args.confirm !== AGE_RULE_CONFIRM) {
+        throw new ConvexError(
+          `To apply, pass confirm "${AGE_RULE_CONFIRM}" exactly. Leave it out for a dry run. Nothing was changed.`,
+        );
+      }
+      if (process.env.ALLOW_IDENTITY_AGE_RESOLVE !== "true") {
+        throw new ConvexError(
+          "Resolving identities by the age rule is off: set ALLOW_IDENTITY_AGE_RESOLVE=true on this deployment first. Nothing was changed.",
+        );
+      }
+    }
+
+    const startedAt = Date.now();
+    const timeUp = () => Date.now() - startedAt >= AGE_RULE_TIME_BUDGET_MS;
+    const skippedTotals: Record<string, number> = {};
+    const skippedAtApply: Record<string, number> = {};
+    const sample: AgeRuleEligible[] = [];
+    const failed: Array<{ suggestionId: Id<"mlbSyncSuggestions">; message: string }> = [];
+    let scanned = 0;
+    let eligibleCount = 0;
+    let created = 0;
+    let cursor: string | null = args.cursor ?? null;
+    let isDone = false;
+
+    while (true) {
+      const pageCursor: string | null = cursor;
+      const page: {
+        eligible: AgeRuleEligible[];
+        skipped: Record<string, number>;
+        isDone: boolean;
+        continueCursor: string;
+      } = await ctx.runQuery(internal.mlbSyncSuggestions.identityAgeRulePage, {
+        cursor: pageCursor,
+        numItems: AGE_RULE_PAGE_SIZE,
+      });
+      let stoppedMidPage = false;
+      for (const row of page.eligible) {
+        if (apply && timeUp()) {
+          stoppedMidPage = true;
+          break;
+        }
+        scanned += 1;
+        eligibleCount += 1;
+        if (!apply) {
+          if (sample.length < AGE_RULE_SAMPLE_SIZE) sample.push(row);
+          continue;
+        }
+        try {
+          const result: AgeRuleOneResult = await ctx.runMutation(
+            internal.mlbSyncSuggestions.applyIdentityAgeRuleOne,
+            { suggestionId: row.suggestionId },
+          );
+          if (result.status === "created") created += 1;
+          else skippedAtApply[result.why] = (skippedAtApply[result.why] ?? 0) + 1;
+        } catch (error) {
+          failed.push({
+            suggestionId: row.suggestionId,
+            message: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+      if (stoppedMidPage) {
+        // The page is read again on resume; the rows already answered are gone,
+        // and the rows left asked are counted then, not now.
+        cursor = pageCursor;
+        break;
+      }
+      for (const [why, n] of Object.entries(page.skipped)) {
+        skippedTotals[why] = (skippedTotals[why] ?? 0) + n;
+        scanned += n;
+      }
+      cursor = page.continueCursor;
+      if (page.isDone) {
+        isDone = true;
+        break;
+      }
+      if (timeUp()) break;
+    }
+
+    return {
+      mode: apply ? ("apply" as const) : ("dryRun" as const),
+      scanned,
+      eligible: eligibleCount,
+      skipped: skippedTotals,
+      ...(apply
+        ? { created, skippedAtApply, failed }
+        : { sample }),
+      isDone,
+      ...(!isDone && cursor !== null ? { cursor } : {}),
+    };
   },
 });
 
