@@ -1712,7 +1712,7 @@ describe("NEO-725 age at the stint", () => {
     expect(await allPlayers(t)).toHaveLength(3);
   });
 
-  test("a full scan whose visible candidates are all ruled out stays ambiguous", async () => {
+  test("a full scan is never filtered: it stays ambiguous and lists its candidates", async () => {
     const t = convexTest(schema, modules);
     armed();
     const f = await fixture(t);
@@ -1725,6 +1725,7 @@ describe("NEO-725 age at the stint", () => {
     ]);
     expect(out.results[0].status).toBe("ambiguous");
     expect(out.results[0].playerId).toBeNull();
+    expect(out.results[0].candidates).toHaveLength(PLAYER_AMBIGUITY_SCAN_LIMIT);
     expect(await allPlayers(t)).toHaveLength(PLAYER_AMBIGUITY_SCAN_LIMIT);
   });
 

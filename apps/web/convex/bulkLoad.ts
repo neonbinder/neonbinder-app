@@ -3366,8 +3366,8 @@ export const previewPlayerStints = internalQuery({
  * row's earliest dated stint is dropped (Jason, 2026-12-03: "if the year of
  * their birth is not at last 15 years before the stint then it cannot be that
  * player and if that leaves nobody in NB as a possible match then
- * automatically create a new player"). The scan-full test still reads the
- * unfiltered scan.
+ * automatically create a new player"). A full scan is never filtered: it may
+ * be hiding the man, so it stays `ambiguous` with every candidate listed.
  *
  * ## Twins: two keys that are one person
  *
@@ -3647,9 +3647,8 @@ type RosterIdentity =
  * stint before calling (Jason, 2026-12-03: "if the year of their birth is not
  * at last 15 years before the stint then it cannot be that player and if that
  * leaves nobody in NB as a possible match then automatically create a new
- * player"); an empty list is already `create`, except that `scanFull` (read
- * from the unfiltered scan) is now tested before the empty list, so a full
- * scan the filter emptied stays `ambiguous`.
+ * player"); an empty list is already `create`. A full scan is never filtered,
+ * so `scanFull` still sees the whole list and stays `ambiguous`.
  */
 function decideRosterIdentity(
   candidates: ReadonlyArray<RosterCandidate>,
@@ -3657,10 +3656,9 @@ function decideRosterIdentity(
   scanFull: boolean,
   useTeams = false,
 ): RosterIdentity {
-  // A full scan may be hiding the man; only a human can rule on that.
-  // NEO-725 — checked first: the age filter can empty a full scan's list.
-  if (scanFull) return { kind: "ambiguous" };
   if (candidates.length === 0) return { kind: "create", forked: false };
+  // A full scan may be hiding the man; only a human can rule on that.
+  if (scanFull) return { kind: "ambiguous" };
   const adoptEligible = (eligible: ReadonlyArray<RosterCandidate>): RosterIdentity => {
     if (!useTeams) return { kind: "adopt", candidate: eligible[0] };
     if (eligible.some((c) => c.player === null)) {
@@ -4011,10 +4009,10 @@ export async function loadRosterPlayers(
         if (sim.answersTo.has(nameNormalized)) candidates.push(sim);
       }
       // NEO-725 — a candidate born less than 15 years before the row's earliest
-      // stint cannot be this player. `found.length` (the scan-full test below)
-      // is read from the unfiltered scan on purpose.
+      // stint cannot be this player. A full scan is never filtered: it may be
+      // hiding the man, so it stays ambiguous with every candidate listed.
       const stintSeason = earliestStintSeason(stints);
-      if (stintSeason !== undefined) {
+      if (stintSeason !== undefined && found.length < PLAYER_AMBIGUITY_SCAN_LIMIT) {
         for (let i = candidates.length - 1; i >= 0; i--) {
           if (ruledOutAtSeason(candidates[i].birthYear, stintSeason)) {
             candidates.splice(i, 1);
