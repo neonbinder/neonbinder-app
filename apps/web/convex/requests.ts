@@ -153,8 +153,14 @@ export async function createRequest(ctx: MutationCtx, input: NewRequest): Promis
       id = await ctx.db.insert("requests", { ...common, kind: "set", subject: input.subject, detail: input.detail });
       break;
   }
-  if (note !== undefined) await postMessage(ctx, { id, by: { side: "collector" }, body: note });
+  // An opening note is part of sending the request: the hourly cap is for thread replies.
+  if (note !== undefined) await postMessage(ctx, { id, by: { side: "collector" }, body: note, openingNote: true });
   return id;
+}
+
+/** Whether a thread takes no more collector messages (read off `messageCount`, as `postMessage` does). */
+export function threadIsFull(request: Pick<RequestDoc, "messageCount">): boolean {
+  return request.messageCount >= MAX_COLLECTOR_THREAD_MESSAGES;
 }
 
 /**
@@ -168,7 +174,9 @@ export async function createRequest(ctx: MutationCtx, input: NewRequest): Promis
  * A collector post with a body counts against the thread cap
  * (`MAX_COLLECTOR_THREAD_MESSAGES`, read off `messageCount`) and the owner's
  * hourly cap; crew posts and events always land, so a group close never
- * half-applies on one full thread.
+ * half-applies on one full thread. The hourly cap is for thread replies: an
+ * `openingNote` (the note sent with a new request, or with a re-report) skips
+ * it, since the open-request caps already guard creation.
  */
 export async function postMessage(
   ctx: MutationCtx,
@@ -179,6 +187,8 @@ export async function postMessage(
     event?: "closed" | "reopened";
     /** With event "closed" only. */
     resolution?: RequestResolution;
+    /** The note that goes with sending (or re-sending) a request, not a reply on its thread: no hourly cap. */
+    openingNote?: boolean;
   },
 ): Promise<{ messageId: Id<"requestMessages">; reopened: boolean }> {
   const request = await ctx.db.get(args.id);
@@ -191,14 +201,16 @@ export async function postMessage(
   const now = Date.now();
 
   if (from === "collector" && body !== undefined) {
-    if (request.messageCount >= MAX_COLLECTOR_THREAD_MESSAGES) refuse(REQUEST_ERRORS.limit, REQUEST_COPY.threadFull);
-    const lastHour = await ctx.db
-      .query("requestMessages")
-      .withIndex("by_owner_from_at", (q) =>
-        q.eq("ownerId", request.ownerId).eq("from", "collector").gt("at", now - HOUR_MS),
-      )
-      .take(MAX_COLLECTOR_MESSAGES_PER_HOUR);
-    if (lastHour.length >= MAX_COLLECTOR_MESSAGES_PER_HOUR) refuse(REQUEST_ERRORS.slowDown, REQUEST_COPY.slowDown);
+    if (threadIsFull(request)) refuse(REQUEST_ERRORS.limit, REQUEST_COPY.threadFull);
+    if (args.openingNote !== true) {
+      const lastHour = await ctx.db
+        .query("requestMessages")
+        .withIndex("by_owner_from_at", (q) =>
+          q.eq("ownerId", request.ownerId).eq("from", "collector").gt("at", now - HOUR_MS),
+        )
+        .take(MAX_COLLECTOR_MESSAGES_PER_HOUR);
+      if (lastHour.length >= MAX_COLLECTOR_MESSAGES_PER_HOUR) refuse(REQUEST_ERRORS.slowDown, REQUEST_COPY.slowDown);
+    }
   }
 
   const event = closing ? "closed" : reopening ? "reopened" : undefined;

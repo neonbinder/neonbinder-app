@@ -38,8 +38,9 @@
  * collector's note is the thread's first message; an approval or a decline
  * closes the request with its resolution (`added`, `declined`) and posts the
  * decision note as a crew message. The words this module still says are the
- * request's status: waiting (open), added, declined (closed, or a reopened
- * one the crew has not decided again counts as waiting).
+ * request's status: waiting (open, a reopened one included), added, declined
+ * (a crew decline), closed (the collector closed it: no resolution, never
+ * "declined").
  */
 
 import { v } from "convex/values";
@@ -75,13 +76,24 @@ import {
   setRefValidator,
   variantRefValidator,
 } from "./lib/catalogView";
-import { cardRequestKindValidator, cardRequestStatusValidator } from "./schema";
+import { cardRequestKindValidator, cardRequestStatusValidator, catalogResolutionValidator } from "./schema";
 import { closeRequest, createRequest, postMessage, resolveRequestId } from "./requests";
 import { deleteRequestWithMessages } from "./syncReports";
 
 /** A card or set request (the engine's sync reports are not this module's). */
 type RequestRow = Exclude<Doc<"requests">, { kind: "sync" }>;
-type RequestStatus = typeof cardRequestStatusValidator.type;
+/**
+ * A request's status as this module's readers see it: `waiting`, `added`,
+ * `declined` (the crew's decisions, as before) and, NEO-720, `closed` (the
+ * collector closed their own request: no resolution, never "declined").
+ */
+export const requestStatusValidator = v.union(
+  v.literal("waiting"),
+  v.literal("added"),
+  v.literal("declined"),
+  v.literal("closed"),
+);
+type RequestStatus = typeof requestStatusValidator.type;
 type PrivateCardRow = Doc<"privateCards">;
 type PrivateSetRow = Doc<"privateSets">;
 
@@ -136,7 +148,7 @@ export const privateSetValidator = v.object({
   _id: v.id("privateSets"),
   /** NEO-720: a legacy `cardRequests` id until the backfill re-points it (PR2 narrows to `requests`). */
   requestId: v.union(v.id("cardRequests"), v.id("requests")),
-  status: cardRequestStatusValidator,
+  status: requestStatusValidator,
   sport: v.union(pathNodeValidator, v.null()),
   year: v.string(),
   brand: v.string(),
@@ -153,7 +165,7 @@ export const privateCardValidator = v.object({
   _id: v.id("privateCards"),
   /** NEO-720: as `privateSetValidator.requestId`. */
   requestId: v.union(v.id("cardRequests"), v.id("requests")),
-  status: cardRequestStatusValidator,
+  status: requestStatusValidator,
   cardNumber: v.string(),
   player: v.string(),
   variantName: v.optional(v.string()),
@@ -172,7 +184,7 @@ export const privateCardValidator = v.object({
 export const myRequestValidator = v.object({
   _id: v.id("requests"),
   kind: cardRequestKindValidator,
-  status: cardRequestStatusValidator,
+  status: requestStatusValidator,
   label: v.string(),
   decidedAt: v.optional(v.number()),
   requestedAt: v.number(),
@@ -190,11 +202,17 @@ export const myRequestValidator = v.object({
 export const queueItemValidator = v.object({
   _id: v.id("requests"),
   kind: cardRequestKindValidator,
-  status: cardRequestStatusValidator,
+  status: requestStatusValidator,
   label: v.string(),
   ownerId: v.string(),
   requestedAt: v.number(),
   hasPhotos: v.boolean(),
+  /**
+   * An open request the crew decided before, reopened by the collector's new
+   * message: how it was decided then (its `status` reads the same for
+   * `added`). Context for the row; the queue lists it as open.
+   */
+  previousResolution: v.optional(catalogResolutionValidator),
 });
 
 /** A request id from a client: the engine's, or a legacy one the backfill maps (`resolveRequestId`). */
@@ -262,12 +280,14 @@ async function checkPhoto(
 /**
  * Where a request stands, in this module's words: `added` once the crew added
  * it (it keeps that through a reopen: the card is NB's now), else `waiting`
- * while it is open, else `declined` (a decline, or one the collector closed:
- * what it made stays privately theirs).
+ * while it is open, else `declined` for a crew decline, else `closed`: the
+ * collector closed it themselves, which is no decision (what it made stays
+ * privately theirs either way).
  */
 function statusOf(request: Pick<RequestRow, "state" | "resolution">): RequestStatus {
   if (request.resolution === "added") return "added";
-  return request.state === "open" ? "waiting" : "declined";
+  if (request.state === "open") return "waiting";
+  return request.resolution === "declined" ? "declined" : "closed";
 }
 
 /** The private card a card request made (none once an approval moved it onto the NB card). */
@@ -905,8 +925,9 @@ export const fileAs = mutation({
 
 /**
  * The caller's card and set requests, newest first, with what a withdraw
- * would remove. A request added to the catalog reads `added`; one closed
- * without being added reads `declined` (its private card stays theirs).
+ * would remove. A request added to the catalog reads `added`; one the crew
+ * declined reads `declined`; one the collector closed reads `closed` (the
+ * private card stays theirs either way).
  */
 export const mine = query({
   args: {},
@@ -1040,7 +1061,11 @@ export const fileCandidates = query({
 // Admin review
 // ───────────────────────────────────────────────────────────────────────────
 
-/** Waiting requests (open, not already added), oldest first: card and set together, `MAX_REQUEST_LIST` of each at most. */
+/**
+ * Open requests, oldest first: card and set together, `MAX_REQUEST_LIST` of
+ * each at most. Whatever an open request's earlier resolution (a reopened
+ * added or declined one included): the crew has a new message to read.
+ */
 async function waitingRequests(ctx: Pick<QueryCtx, "db">): Promise<RequestRow[]> {
   const found: RequestRow[] = [];
   for (const kind of ["card", "set"] as const) {
@@ -1048,13 +1073,13 @@ async function waitingRequests(ctx: Pick<QueryCtx, "db">): Promise<RequestRow[]>
       .query("requests")
       .withIndex("by_kind_state_opened", (q) => q.eq("kind", kind).eq("state", "open"))
       .take(MAX_REQUEST_LIST);
-    found.push(...rows.filter((r): r is RequestRow => r.kind !== "sync" && statusOf(r) === "waiting"));
+    found.push(...rows.filter((r): r is RequestRow => r.kind !== "sync"));
   }
   found.sort((a, b) => a.openedAt - b.openedAt);
   return found;
 }
 
-/** Waiting requests, for the admin nav's count. Capped at `MAX_REQUEST_LIST` (read "200+"). */
+/** Open requests, for the admin nav's count. Capped at `MAX_REQUEST_LIST` (read "200+"). */
 export const waitingCount = query({
   args: {},
   returns: v.number(),
@@ -1101,6 +1126,7 @@ export const queue = query({
         ownerId: row.ownerId,
         requestedAt: row.openedAt,
         hasPhotos: Boolean(card?.frontImageId || card?.backImageId),
+        ...(row.state === "open" && row.resolution !== undefined ? { previousResolution: row.resolution } : {}),
       });
     }
     return out;
@@ -1121,7 +1147,7 @@ export const review = query({
     v.object({
       _id: v.id("requests"),
       kind: cardRequestKindValidator,
-      status: cardRequestStatusValidator,
+      status: requestStatusValidator,
       label: v.string(),
       ownerId: v.string(),
       requestedAt: v.number(),

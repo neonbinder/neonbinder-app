@@ -13,11 +13,13 @@ import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { listedCleanlySince, SYNC_REPORT_QUEUE_SCAN } from "./syncReports";
 import type { Doc } from "./_generated/dataModel";
 import { CREW_DESK_REPORT_SCAN, CREW_DESK_SHOWN, CREW_DESK_WAITING } from "./crewDesk";
+import { MAX_COLLECTOR_MESSAGES_PER_HOUR, MAX_COLLECTOR_THREAD_MESSAGES } from "../lib/requests/limits";
 import {
   MAX_OPEN_SYNC_REPORTS,
   MAX_SYNC_REPORT_CARDS,
   MAX_SYNC_REPORT_DETAIL,
   SYNC_REPORT_GROUP_COUNT_CAP,
+  heldBackSentence,
 } from "../lib/collection/sync-report";
 
 const modules = (import.meta as unknown as {
@@ -337,6 +339,83 @@ describe("report", () => {
     expect((await messagesOf(s, first.id)).at(-1)).toMatchObject({ from: "collector", event: "reopened" });
   });
 
+  test("NEO-720: a closed report whose thread is full still refreshes and reopens; only the note is refused", async () => {
+    const s = await setup();
+    const rec = await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const first = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc" });
+    await s.admin.mutation(api.requests.crewClose, { id: first.id, resolution: "fixed", body: "Fixed it." });
+    await s.t.run((ctx) => ctx.db.patch(first.id, { messageCount: MAX_COLLECTOR_THREAD_MESSAGES }));
+    await s.t.run((ctx) =>
+      ctx.db.patch(rec, {
+        problems: [
+          { cardId: s.fx.gooden1, reason: "noLink" },
+          { cardId: s.fx.strawberry2, reason: "sharedLink" },
+        ],
+      }),
+    );
+    const before = (await messagesOf(s, first.id)).length;
+
+    const out = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "still held" });
+    expect(out).toEqual({ id: first.id, already: false, noteAdded: false });
+    const [row] = await allReports(s);
+    expect(row).toMatchObject({ state: "open", crewUnread: false });
+    expect(row.detail.heldBack).toBe(2);
+    const msgs = await messagesOf(s, first.id);
+    expect(msgs).toHaveLength(before + 1);
+    expect(msgs.at(-1)).toMatchObject({ from: "collector", event: "reopened" });
+    expect(msgs.at(-1)?.body).toBeUndefined();
+
+    // With room on the thread the note lands as before.
+    await s.admin.mutation(api.requests.crewClose, { id: first.id, resolution: "fixed", body: "Again." });
+    await s.t.run((ctx) => ctx.db.patch(first.id, { messageCount: 3 }));
+    expect(await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "still held" })).toEqual({
+      id: first.id,
+      already: false,
+    });
+  });
+
+  test("NEO-720: the same note again on an open report posts no new message; a different one does", async () => {
+    const s = await setup();
+    const rec = await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    const first = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "  look please " });
+    await s.t.run((ctx) => ctx.db.patch(rec, { problems: [{ cardId: s.fx.gooden1, reason: "sharedLink" }] }));
+    // The crew answers in between: the newest COLLECTOR message is still the note.
+    await s.admin.mutation(api.requests.crewReply, { id: first.id, body: "On it." });
+    expect(await messagesOf(s, first.id)).toHaveLength(2);
+
+    await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "look please" });
+    expect((await messagesOf(s, first.id)).map((m) => m.body)).toEqual(["look please", "On it."]);
+    // The snapshot is still refreshed.
+    expect((await allReports(s))[0].detail.cards.map((c) => c.reason)).toEqual(["sharedLink"]);
+
+    await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "different now" });
+    expect((await messagesOf(s, first.id)).map((m) => m.body)).toEqual(["look please", "On it.", "different now"]);
+  });
+
+  test("NEO-720: the hourly cap is for thread replies; a report's opening note and a re-report's note ignore it", async () => {
+    const s = await setup();
+    await record(s, { problems: [{ cardId: s.fx.gooden1, reason: "noLink" }] });
+    await record(s, { platform: "ebay", problems: [{ cardId: s.fx.gooden1, reason: "noLeague" }] });
+    const first = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "bsc", note: "one" });
+    // Thirty collector messages in the last hour, as replies would make.
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < MAX_COLLECTOR_MESSAGES_PER_HOUR; i += 1) {
+        await ctx.db.insert("requestMessages", { requestId: first.id, ownerId: ME.subject, from: "collector", body: `m${i}`, at: Date.now() });
+      }
+    });
+    await expect(s.me.mutation(api.requests.reply, { id: first.id, body: "one more" })).rejects.toThrow(/slow down/);
+
+    // A new report's opening note and a refresh's note land past the cap.
+    const second = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay", note: "opening" });
+    expect((await messagesOf(s, second.id)).map((m) => m.body)).toEqual(["opening"]);
+    await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay", note: "refresh" });
+    expect((await messagesOf(s, second.id)).map((m) => m.body)).toEqual(["opening", "refresh"]);
+    // And a closed one reopened with a note.
+    await s.admin.mutation(api.requests.crewClose, { id: second.id, resolution: "fixed", body: "Done." });
+    await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay", note: "back again" });
+    expect((await messagesOf(s, second.id)).at(-1)).toMatchObject({ from: "collector", event: "reopened", body: "back again" });
+  });
+
   test(`caps open reports at ${MAX_OPEN_SYNC_REPORTS} per collector, a reopen included`, async () => {
     const s = await setup();
     await s.t.run(async (ctx) => {
@@ -509,6 +588,18 @@ describe("myStatus", () => {
     const listed = await s.me.query(api.syncReports.myStatus, { id: r.id });
     expect(listed!.cards[0].state).toBe("listed");
     expect(listed!.lastFinishedAt).toBe(3000);
+  });
+
+  test("NEO-720: the thread says noLeague without the Report prompt (the card is reported already); the dashboard's words are unchanged", async () => {
+    const s = await setup();
+    await record(s, { platform: "ebay", problems: [{ cardId: s.fx.gooden1, reason: "noLeague" }] });
+    const r = await s.me.mutation(api.syncReports.report, { variantId: s.fx.baseId, platform: "ebay" });
+    const held = await s.me.query(api.syncReports.myStatus, { id: r.id });
+    expect(held!.cards[0].reason).toBe("eBay listings need a league, and this card doesn't have one yet.");
+    expect(held!.cards[0].reason).not.toMatch(/report/i);
+    expect(heldBackSentence({ reason: "noLeague" }, "ebay")).toBe(
+      "eBay listings need a league, and this card doesn't have one yet. Report it and our crew sets it.",
+    );
   });
 
   test("a base card has no variation; a held-back list cut at the writer's cap never says listed", async () => {

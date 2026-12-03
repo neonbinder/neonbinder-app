@@ -242,6 +242,55 @@ describe("decline", () => {
   });
 });
 
+describe("NEO-720: the collector closing and reopening their own request", () => {
+  test("a collector close reads Closed, never declined, on every status this module derives; the crew's Declined view lists crew declines only", async () => {
+    const s = await setup();
+    const { requestId, privateCardId } = await askBase(s);
+    await s.me.mutation(api.requests.close, { id: requestId });
+    const [mine] = await s.me.query(api.collectionRequests.mine, {});
+    expect(mine).toMatchObject({ _id: requestId, status: "closed" });
+    const [card] = await s.me.query(api.collectionRequests.privateCards, { ids: [privateCardId] });
+    expect(card?.status).toBe("closed");
+    expect((await s.admin.query(api.collectionRequests.review, { requestId }))?.status).toBe("closed");
+    expect((await s.admin.query(api.collectionRequests.review, { requestId }))?.privateCard?.status).toBe("closed");
+    const row = await s.t.run((ctx) => ctx.db.get(requestId));
+    expect(row).toMatchObject({ state: "closed", closedBy: "collector" });
+    expect(row?.resolution).toBeUndefined();
+    // Not waiting, not declined: the crew's queues name neither.
+    expect(await s.admin.query(api.collectionRequests.queue, {})).toHaveLength(0);
+    expect(await s.admin.query(api.collectionRequests.queue, { status: "declined" })).toHaveLength(0);
+    expect(await s.admin.query(api.collectionRequests.waitingCount, {})).toBe(0);
+
+    // A crew decline on another request still lists there.
+    const other = await askBase(s, {}, s.them);
+    await s.admin.mutation(api.collectionRequests.decline, { requestId: other.requestId });
+    expect((await s.admin.query(api.collectionRequests.queue, { status: "declined" })).map((q) => q._id)).toEqual([other.requestId]);
+    expect((await s.admin.query(api.collectionRequests.queue, { status: "declined" }))[0].status).toBe("declined");
+  });
+
+  test("a reopened card request stays in the crew's open queue and count, whatever its earlier resolution", async () => {
+    const s = await setup();
+    const declined = await askBase(s);
+    const added = await askBase(s, { cardNumber: "#8", player: "Someone Else" });
+    await s.admin.mutation(api.collectionRequests.decline, { requestId: declined.requestId });
+    await s.admin.mutation(api.collectionRequests.approveCard, { requestId: added.requestId, cardId: s.fx.gooden1 });
+    expect(await s.admin.query(api.collectionRequests.waitingCount, {})).toBe(0);
+
+    await s.me.mutation(api.requests.reply, { id: declined.requestId, body: "Any news?" });
+    await s.me.mutation(api.requests.reply, { id: added.requestId, body: "It's not the right card." });
+
+    const queue = await s.admin.query(api.collectionRequests.queue, {});
+    expect(queue.map((q) => [q._id, q.status, q.previousResolution])).toEqual([
+      [declined.requestId, "waiting", "declined"],
+      [added.requestId, "added", "added"],
+    ]);
+    expect(await s.admin.query(api.collectionRequests.waitingCount, {})).toBe(2);
+    // Open again, so neither is in the closed views.
+    expect(await s.admin.query(api.collectionRequests.queue, { status: "declined" })).toHaveLength(0);
+    expect(await s.admin.query(api.collectionRequests.queue, { status: "added" })).toHaveLength(0);
+  });
+});
+
 describe("approveCard", () => {
   test("moves every copy onto the NB card in place and drops the private card", async () => {
     const s = await setup();

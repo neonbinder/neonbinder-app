@@ -83,4 +83,19 @@ describe("heldBackSentence (NEO-720)", () => {
       }
     }
   });
+
+  // The thread's report is already sent, so no reason there tells the collector to report it.
+  test.each(["bsc", "ebay"] as const)("the thread's words are the dashboard's, minus the Report prompt, on %s", (platform) => {
+    for (const reason of ALL_REASONS) {
+      const dashboard = heldBackSentence({ reason }, platform);
+      const thread = heldBackSentence({ reason }, platform, "thread");
+      expect(thread).not.toMatch(/report/i);
+      if (reason === "noLeague") {
+        expect(dashboard).toMatch(/Report it and our crew sets it\./);
+        expect(thread).toBe(dashboard.replace(" Report it and our crew sets it.", ""));
+      } else {
+        expect(thread).toBe(dashboard);
+      }
+    }
+  });
 });

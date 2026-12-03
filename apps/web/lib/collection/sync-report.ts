@@ -88,10 +88,16 @@ export type HeldBackReason =
  * (`app/collection/final/inventory/listing/copy.ts` `problemSentence(…, false,
  * platform, "dashboard")`). A hand copy, because a Convex module cannot import
  * from `app/`: KEEP IN STEP with that file (a test pins the two equal).
+ *
+ * `where` is the surface: "dashboard" (the default) is the dashboard's words,
+ * which send the collector to Report a crew-only reason; "thread" is the
+ * request's own Sync status, where the card is already reported, so that
+ * clause is dropped (`noLeague` only: no other reason says it).
  */
 export function heldBackSentence(
   problem: { reason: HeldBackReason; detail?: string },
   platform: "bsc" | "ebay",
+  where: "dashboard" | "thread" = "dashboard",
 ): string {
   const name = PLATFORM_NAME[platform];
   const detail = problem.detail?.trim();
@@ -112,7 +118,10 @@ export function heldBackSentence(
     missingAspect: `${name} wants a card detail we don't have yet, so it's held back.`,
     noPhoto: `${name} listings need a photo. Add one to a copy of this card and it goes up.`,
     setupIncomplete: `Finish your ${name} setup in Profile → Credentials → ${name} and this one goes up.`,
-    noLeague: `${name} listings need a league, and this card doesn't have one yet. Report it and our crew sets it.`,
+    noLeague:
+      where === "thread"
+        ? `${name} listings need a league, and this card doesn't have one yet.`
+        : `${name} listings need a league, and this card doesn't have one yet. Report it and our crew sets it.`,
     titleTooLong: `Its title is ${titleCap}, and we won't chop it. Once we shorten it on our end, it goes up on the next sync.`,
   };
   const sentence = base[problem.reason];

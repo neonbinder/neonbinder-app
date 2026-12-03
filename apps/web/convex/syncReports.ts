@@ -50,8 +50,10 @@ import {
   openSyncGroup,
   postMessage,
   reopen,
+  threadIsFull,
   type SyncDetail,
 } from "./requests";
+import { MAX_THREAD_READ } from "../lib/requests/limits";
 import {
   MAX_OPEN_SYNC_REPORTS,
   MAX_SYNC_REPORT_NOTE,
@@ -190,6 +192,21 @@ async function ownSyncRequest(ctx: Ctx, ownerId: string, raw: string): Promise<S
   return row && row.kind === "sync" && row.ownerId === ownerId ? row : null;
 }
 
+/**
+ * The body of the newest message the collector wrote on a thread (an event
+ * with no body is not one), or undefined. Reads newest first and stops at the
+ * first hit, at most `MAX_THREAD_READ` messages deep.
+ */
+async function newestCollectorBody(ctx: Ctx, requestId: Id<"requests">): Promise<string | undefined> {
+  let read = 0;
+  for await (const m of ctx.db.query("requestMessages").withIndex("by_request_at", (q) => q.eq("requestId", requestId)).order("desc")) {
+    if (m.from === "collector" && m.body !== undefined) return m.body.trim();
+    read += 1;
+    if (read >= MAX_THREAD_READ) break;
+  }
+  return undefined;
+}
+
 /** Delete a request and every message on its thread (the one way a request leaves for good). */
 export async function deleteRequestWithMessages(ctx: MutationCtx, id: Id<"requests">): Promise<void> {
   const messages = await ctx.db
@@ -230,7 +247,11 @@ export function listedCleanlySince(
  * card (NEO-720). The caller's newest request on the same set and platform is
  * refreshed instead: an open one in place (`already: true`; a refresh that
  * changes nothing writes nothing), a closed one reopened with the new
- * snapshot (`already: false`). A `note` is a message on the thread. At most
+ * snapshot (`already: false`). A `note` is a message on the thread; the same
+ * note again (the newest collector message's, trimmed) on an open report adds
+ * none. A note never rolls a report back: a closed thread already full takes
+ * the new snapshot and reopens with no note (`noteAdded: false`). The note is
+ * the report's own, so the hourly reply cap does not apply to it. At most
  * `MAX_OPEN_SYNC_REPORTS` open per collector.
  */
 export const report = mutation({
@@ -239,7 +260,12 @@ export const report = mutation({
     platform: listingPlatformValidator,
     note: v.optional(v.string()),
   },
-  returns: v.object({ id: v.id("requests"), already: v.boolean() }),
+  returns: v.object({
+    id: v.id("requests"),
+    already: v.boolean(),
+    /** Present, false, only when a note was sent and the thread was too full to take it. */
+    noteAdded: v.optional(v.literal(false)),
+  }),
   handler: async (ctx, args) => {
     const ownerId = await requireSignedIn(ctx);
     const note = cleanNote(args.note);
@@ -266,7 +292,10 @@ export const report = mutation({
         failure === newest.detail.failure &&
         sameCards(cards, newest.detail.cards);
       if (!same) await ctx.db.patch(newest._id, { detail, activityAt: now, lastUpdated: now });
-      if (note !== undefined) await postMessage(ctx, { id: newest._id, by: { side: "collector" }, body: note });
+      // The same note again is the note already there, not a new message.
+      if (note !== undefined && note !== (await newestCollectorBody(ctx, newest._id))) {
+        await postMessage(ctx, { id: newest._id, by: { side: "collector" }, body: note, openingNote: true });
+      }
       return { id: newest._id, already: true };
     }
     const mineOpen = await ctx.db
@@ -281,10 +310,12 @@ export const report = mutation({
     }
     if (newest) {
       // Closed: refresh its snapshot and reopen the same thread (a note reopens it by itself).
+      // A full thread refuses only the note: the report still lands, reopened with no body.
       await ctx.db.patch(newest._id, { detail, activityAt: now, lastUpdated: now });
-      if (note !== undefined) await postMessage(ctx, { id: newest._id, by: { side: "collector" }, body: note });
+      const noteFits = note !== undefined && !threadIsFull(newest);
+      if (noteFits) await postMessage(ctx, { id: newest._id, by: { side: "collector" }, body: note, openingNote: true });
       else await reopen(ctx, { id: newest._id, by: { side: "collector" } });
-      return { id: newest._id, already: false };
+      return { id: newest._id, already: false, ...(note !== undefined && !noteFits ? { noteAdded: false as const } : {}) };
     }
     const label = await new ListingLabels(ctx, { brand: true }).setLabel(args.variantId);
     const id = await createRequest(ctx, {
@@ -357,7 +388,7 @@ export const myStatus = query({
         ...(card.cardNo ? { number: card.cardNo } : {}),
         ...(card.cardLabel !== undefined ? { player: card.cardLabel } : {}),
         ...(variation ? { variation } : {}),
-        reason: heldBackSentence({ reason: c.reason, ...(c.detail !== undefined ? { detail: c.detail } : {}) }, platform),
+        reason: heldBackSentence({ reason: c.reason, ...(c.detail !== undefined ? { detail: c.detail } : {}) }, platform, "thread"),
         state: record !== null && !cut && !held.has(c.cardId as string) ? ("listed" as const) : ("held" as const),
       });
     }
