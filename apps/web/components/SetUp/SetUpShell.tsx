@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useLocation, useNavigate, useNavigationType, useSearchParams } from "react-router";
 import { CheckIcon, ChevronDownIcon, ClockIcon, MinusCircleIcon } from "@heroicons/react/24/outline";
 import WizardChrome from "@/components/SetSelector/WizardChrome";
@@ -199,6 +199,7 @@ export default function SetUpShell({
 }: SetUpShellProps) {
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   const [card, setCard] = useState<HTMLElement | null>(null);
+  const titleId = useId();
   const enter = useRef<(() => void) | null>(null);
   const setEnter = useCallback((press: (() => void) | null) => {
     enter.current = press;
@@ -293,9 +294,17 @@ export default function SetUpShell({
 
         {/* overflow-clip, not hidden: the footer sticks inside this card, and a
             hidden box would become the scroller it sticks to. */}
-        <div ref={setCard} className="flex flex-col overflow-clip rounded-lg border border-rule-strong bg-raised-deep/60 shadow-offset">
+        {/* A named region, so the card is a landmark a screen reader (and a spec) can find and measure:
+            its name is the title ("Set up 2026 Bowman Chrome"). */}
+        <div
+          ref={setCard}
+          role="region"
+          aria-labelledby={titleId}
+          className="flex flex-col overflow-clip rounded-lg border border-rule-strong bg-raised-deep/60 shadow-offset"
+        >
         <WizardChrome
           title={title}
+          titleId={titleId}
           subtitle={`Step ${index + 1} of ${STEPS.length}`}
           done={doneCount}
           planned={STEPS.length}

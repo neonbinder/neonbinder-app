@@ -97,6 +97,18 @@ describe("Set Up shell structure", () => {
     expect(screen.getAllByRole("navigation").map((n) => n.getAttribute("aria-label"))).toEqual(["Set up steps"]);
   });
 
+  it("makes the card a region named by the title, for the real wizard (h2) and the demo (h1) alike (NEO-724)", () => {
+    const { container, unmount } = renderShell(<h2>Now</h2>);
+    const region = screen.getByRole("region", { name: "Set up Chrome" });
+    expect(region).toBe(container.querySelector(".overflow-clip"));
+    expect(region.getAttribute("aria-labelledby")).toBe(screen.getByRole("heading", { name: "Set up Chrome" }).id);
+    expect(region.contains(screen.getByRole("navigation", { name: "Set up steps" }))).toBe(true);
+    unmount();
+    renderShell(<h2>Now</h2>, null, 1);
+    expect(screen.getByRole("region", { name: "Set up Chrome" }).contains(screen.getByRole("heading", { level: 1 }))).toBe(true);
+    expect(screen.getAllByRole("region")).toHaveLength(1);
+  });
+
   it("is the page's h1 when it is a page of its own (the demo)", () => {
     renderShell(<h2>Now</h2>, null, 1);
     expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual(["Set up Chrome"]);
