@@ -3266,6 +3266,7 @@ describe("NEO-464 testing dashboard seeds — testing deployments only, signed i
     ["testing.seedMyTestSale", (t) => t.mutation(api.testing.seedMyTestSale, {})],
     ["testing.seedMyTestSync", (t) => t.mutation(api.testing.seedMyTestSync, { pending: true, error: true })],
     ["testing.clearMyTestDashboardSeeds", (t) => t.mutation(api.testing.clearMyTestDashboardSeeds, {})],
+    ["testing.seedMyTestSyncFinish", (t) => t.mutation(api.testing.seedMyTestSyncFinish, { outcome: "clean" })],
   ];
   test.each(CALLS)("%s is refused in production and to an anonymous caller", async (_name, call) => {
     const saved = process.env.TESTING_RESET_SECRET;
@@ -3910,9 +3911,25 @@ describe("NEO-520: the eBay order seed is locked like the other testing seeds", 
  */
 describe("NEO-536: sync reports are the caller's own, and closing them is admin-gated", () => {
   const NOT_AN_ID = "not-an-id";
+  /**
+   * A write that passes its identity gate on a malformed id refuses as "not
+   * found" (a ConvexError); that is the signed-in answer, not a gate failure.
+   * Anything else (Not authenticated, Admin access required) rethrows.
+   */
+  const refusedAsNotFound = (e: unknown) => {
+    if (e instanceof Error && /Not authenticated|Admin access required/.test(e.message)) throw e;
+    return null;
+  };
   const SIGNED_IN_GATED: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
     ["syncReports.myStatus", (t) => t.query(api.syncReports.myStatus, { id: NOT_AN_ID })],
     ["crewDesk.mine", (t) => t.query(api.crewDesk.mine, {})],
+    // NEO-720: the request engine's collector half, owner-scoped (requests.test.ts).
+    ["requests.mine", (t) => t.query(api.requests.mine, { show: "open" })],
+    ["requests.thread", (t) => t.query(api.requests.thread, { id: NOT_AN_ID })],
+    ["requests.counts", (t) => t.query(api.requests.counts, {})],
+    ["requests.reply", (t) => t.mutation(api.requests.reply, { id: NOT_AN_ID, body: "x" }).catch(refusedAsNotFound)],
+    ["requests.close", (t) => t.mutation(api.requests.close, { id: NOT_AN_ID }).catch(refusedAsNotFound)],
+    ["requests.markRead", (t) => t.mutation(api.requests.markRead, { id: NOT_AN_ID })],
   ];
 
   test.each(SIGNED_IN_GATED)("%s rejects an anonymous caller", async (_name, call) => {
@@ -3929,6 +3946,16 @@ describe("NEO-536: sync reports are the caller's own, and closing them is admin-
     ["syncReports.queue", (t) => t.query(api.syncReports.queue, {})],
     ["syncReports.review", (t) => t.query(api.syncReports.review, { id: NOT_AN_ID })],
     ["crewDesk.waiting", (t) => t.query(api.crewDesk.waiting, {})],
+    // NEO-720: the request engine's crew half.
+    ["requests.queue", (t) => t.query(api.requests.queue, { view: "open" })],
+    ["requests.crewThread", (t) => t.query(api.requests.crewThread, { id: NOT_AN_ID })],
+    ["requests.crewCounts", (t) => t.query(api.requests.crewCounts, {})],
+    ["requests.crewMarkRead", (t) => t.mutation(api.requests.crewMarkRead, { id: NOT_AN_ID })],
+    ["requests.crewReply", (t) => t.mutation(api.requests.crewReply, { id: NOT_AN_ID, body: "x" }).catch(refusedAsNotFound)],
+    [
+      "requests.crewClose",
+      (t) => t.mutation(api.requests.crewClose, { id: NOT_AN_ID, resolution: "fixed" }).catch(refusedAsNotFound),
+    ],
   ];
 
   test.each(ADMIN_READS)("%s rejects anonymous and signed-in non-admin callers, and answers an admin", async (_name, call) => {

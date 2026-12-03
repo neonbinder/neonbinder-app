@@ -572,3 +572,81 @@ describe("review", () => {
     }
   });
 });
+
+describe("NEO-720: a decision is a crew message that closes the thread", () => {
+  test("approveCard closes with resolution added and the note as a crew message the collector has unread; no note posts a bodyless close", async () => {
+    const s = await setup();
+    const withNote = await askBase(s);
+    const noNote = await askBase(s, { cardNumber: "#8", player: "Someone Else" });
+    await s.admin.mutation(api.collectionRequests.approveCard, { requestId: withNote.requestId, cardId: s.fx.gooden1, note: "  Added as #1.  " });
+    await s.admin.mutation(api.collectionRequests.approveCard, { requestId: noNote.requestId, cardId: s.fx.gooden1 });
+
+    const a = await s.me.query(api.requests.thread, { id: withNote.requestId });
+    expect(a?.request).toMatchObject({ state: "closed", resolution: "added", closedBy: "crew", unread: true });
+    expect(a?.messages.at(-1)).toMatchObject({ from: "crew", event: "closed", resolution: "added", body: "Added as #1." });
+    const b = await s.me.query(api.requests.thread, { id: noNote.requestId });
+    expect(b?.request).toMatchObject({ state: "closed", resolution: "added", unread: false });
+    expect(b?.messages.at(-1)?.body).toBeUndefined();
+    expect(JSON.stringify([a, b])).not.toContain(ADMIN.subject);
+  });
+
+  test("approveSet closes the same way, and a decision on an already closed request is made in place, with no reopen between", async () => {
+    const s = await setup();
+    const { requestId } = await s.me.mutation(api.collectionRequests.requestSet, { sportId: s.fx.sportId, year: "1986", brand: "Topps", name: "Topps Traded" });
+    await s.admin.mutation(api.collectionRequests.decline, { requestId, note: "Not yet." });
+    await s.admin.mutation(api.collectionRequests.approveSet, { requestId, setId: s.fx.setId, note: "Changed our minds." });
+    const thread = await s.me.query(api.requests.thread, { id: requestId });
+    expect(thread?.request).toMatchObject({ state: "closed", resolution: "added" });
+    expect(thread?.messages.map((m) => [m.from, m.event, m.resolution, m.body])).toEqual([
+      ["crew", "closed", "declined", "Not yet."],
+      ["crew", "closed", "added", "Changed our minds."],
+    ]);
+  });
+});
+
+describe("NEO-720: a legacy cardRequests id resolves through migratedTo", () => {
+  /** A request whose private card still names a legacy row that the backfill has (or has not) moved. */
+  async function legacyFor(s: S, moved: boolean) {
+    const { requestId, privateCardId } = await askBase(s);
+    const legacyId = await s.t.run((ctx) =>
+      ctx.db.insert("cardRequests", {
+        ownerId: ME.subject, kind: "card", status: "waiting", label: "x", lastUpdated: 0, ...(moved ? { migratedTo: requestId } : {}),
+      }),
+    );
+    await s.t.run((ctx) => ctx.db.patch(privateCardId, { requestId: legacyId }));
+    return { requestId, privateCardId, legacyId };
+  }
+
+  test("a moved legacy id works for the collector's withdraw and the crew's decline and approve", async () => {
+    const s = await setup();
+    const a = await legacyFor(s, true);
+    await s.admin.mutation(api.collectionRequests.decline, { requestId: a.legacyId, note: "No." });
+    expect((await s.t.run((ctx) => ctx.db.get(a.requestId)))?.resolution).toBe("declined");
+    await s.admin.mutation(api.collectionRequests.approveCard, { requestId: a.legacyId, cardId: s.fx.gooden1 });
+    expect((await s.t.run((ctx) => ctx.db.get(a.requestId)))?.resolution).toBe("added");
+
+    const b = await legacyFor(s, true);
+    await expect(s.me.mutation(api.collectionRequests.withdraw, { requestId: b.legacyId })).resolves.toMatchObject({ cards: 1 });
+    expect(await s.t.run((ctx) => ctx.db.get(b.requestId))).toBeNull();
+  });
+
+  test("a read through a moved legacy id says the request's own status; an unmoved one never throws", async () => {
+    const s = await setup();
+    const moved = await legacyFor(s, true);
+    await s.admin.mutation(api.collectionRequests.decline, { requestId: moved.requestId });
+    const [m] = await s.me.query(api.collectionRequests.privateCards, { ids: [moved.privateCardId] });
+    expect(m?.status).toBe("declined");
+    const unmoved = await legacyFor(s, false);
+    await expect(s.me.query(api.collectionRequests.privateCards, { ids: [unmoved.privateCardId] })).resolves.toHaveLength(1);
+  });
+
+  test("an unmoved legacy id refuses a write as moving, and another collector's moved id still reads as not theirs", async () => {
+    const s = await setup();
+    const unmoved = await legacyFor(s, false);
+    await expect(s.me.mutation(api.collectionRequests.withdraw, { requestId: unmoved.legacyId })).rejects.toThrow(/being moved/);
+    await expect(s.admin.mutation(api.collectionRequests.decline, { requestId: unmoved.legacyId })).rejects.toThrow(/being moved/);
+    const moved = await legacyFor(s, true);
+    await expect(s.them.mutation(api.collectionRequests.withdraw, { requestId: moved.legacyId })).rejects.toThrow(/isn't one of yours/);
+    expect(await s.t.run((ctx) => ctx.db.get(moved.requestId))).not.toBeNull();
+  });
+});
