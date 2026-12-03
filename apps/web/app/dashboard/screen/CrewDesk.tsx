@@ -216,7 +216,7 @@ function MyAsk({ ask, onWithdrawing, onWithdrawn }: { ask: CrewAsk } & WithdrawE
           {pill && <span className={`${PILL} ${pill.cls}`}>{pill.word}</span>}
           {ask.unread && <UnreadTag word="New reply" />}
           <span className="sr-only">
-            , {ask.closed ? "closed" : "open"} request, asked {syncReportWhen(ask.at)}
+            , {ask.closed ? "closed" : "open"} request, asked {syncReportWhen(ask.at)}.
           </span>
           <AskNews ask={ask} />
         </Link>

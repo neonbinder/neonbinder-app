@@ -5,7 +5,7 @@ import { isReportableSyncReason } from "@/lib/collection/sync-report";
 import type { HeldBackCard, SyncProblemSet, SyncStatusData } from "../fake-data";
 import { MARKETPLACES } from "../dash-labels";
 import { CardTitle, count, MarketBadge, sideHref, Thumb } from "./bits";
-import { askThreadHref, useCrew, type AskAwaiting } from "./crew";
+import { askThreadHref, useCrew, type AskAwaiting, type Crew } from "./crew";
 import { heldOf, PanelLink } from "./panelLink";
 import ReportToCrew from "./ReportToCrew";
 import { useOpen } from "./useOpen";
@@ -54,6 +54,18 @@ const FRAME_RULE = {
 
 /** The checklist's Sync button, with the page API it speaks through: loaded only when a fixed set is on screen. */
 const SyncAction = lazy(() => import("./SyncAction"));
+/** The one status line and redirect those buttons share, mounted once above the list. */
+const SyncActionHost = lazy(() => import("./SyncAction").then((m) => ({ default: m.SyncActionHost })));
+
+/** The room a Sync button takes, held while its chunk loads so the line doesn't shift when it lands. */
+const SYNC_BUTTON_ROOM = "inline-block h-6 w-[4.5rem] shrink-0 max-sm:h-11";
+
+/** A set whose report the crew marked fixed and that waits on a sync: no new Report, a Sync instead. */
+function fixedOf(crew: Crew | null, set: SyncProblemSet): { requestId: string; awaiting: AskAwaiting } | null {
+  return crew && set.variantId && !crew.openReportOf(set.variantId, set.marketplace)
+    ? crew.awaitingOf(set.variantId, set.marketplace)
+    : null;
+}
 
 /** A link on its own line: a 44px target on a phone, its text height beside the heading on wider screens. */
 const SYNC_LINK =
@@ -62,6 +74,9 @@ const SYNC_LINK =
 export default function SyncStatus({ status }: { status: SyncStatusData }) {
   const { pathname } = useLocation();
   const trouble = status.problems.length > 0;
+  const crew = useCrew();
+  // One status line and one ?tab=sync redirect for every fixed set's Sync, however many there are.
+  const anyFixed = status.problems.some((set) => fixedOf(crew, set)?.awaiting === "syncToSee");
   return (
     <section
       aria-labelledby="cb-sync-heading"
@@ -76,6 +91,11 @@ export default function SyncStatus({ status }: { status: SyncStatusData }) {
         </Link>
       </div>
 
+      {anyFixed && (
+        <Suspense fallback={null}>
+          <SyncActionHost />
+        </Suspense>
+      )}
       {trouble && (
         <ul className="mt-4 flex flex-col gap-5">
           {status.problems.map((set) => (
@@ -137,10 +157,7 @@ function ProblemSet({ set, pathname }: { set: SyncProblemSet; pathname: string }
   const crew = useCrew();
   const market = MARKETPLACES[set.marketplace].name;
   // A set whose report the crew marked fixed and that waits on a sync: no new Report, a Sync instead.
-  const fixed =
-    crew && set.variantId && !crew.openReportOf(set.variantId, set.marketplace)
-      ? crew.awaitingOf(set.variantId, set.marketplace)
-      : null;
+  const fixed = fixedOf(crew, set);
   const headingId = `${set.id}-heading`;
   const [all, toggle] = useOpen(set.id);
   const cards = heldOrder(set.cards);
@@ -307,7 +324,7 @@ function FixedByCrew({
           </span>
         </span>
       </p>
-      <Suspense fallback={null}>
+      <Suspense fallback={<span aria-hidden="true" className={SYNC_BUTTON_ROOM} />}>
         <SyncAction variantId={variantId} title={set.setLabel} />
       </Suspense>
     </div>

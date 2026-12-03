@@ -156,19 +156,33 @@ function RequestsScreen() {
   // Picking a kind chip that the open thread's request is not under closes the
   // thread (a replace, like the chip itself), so the list and the thread never
   // disagree. The keyboard stays on the chips: the arrow key that moved it is
-  // still being pressed (`skipListFocus`).
+  // still being pressed (`skipListFocus`). A pick made before the open request
+  // has loaded waits for it (`pickedWhileLoading`) and closes then.
   const skipListFocus = useRef(false);
+  const pickedWhileLoading = useRef(false);
+  const outsideChip = (chip: RequestChip | null) =>
+    !!chip && !!open && REQUEST_KINDS[open.request.kind].chip !== chip;
   const pickKind = (next: RequestChip | null) => {
     const params2 = new URLSearchParams(params);
     if (next) params2.set(KIND_PARAM, next);
     else params2.delete(KIND_PARAM);
-    if (next && requestParam !== null && open && REQUEST_KINDS[open.request.kind].chip !== next) {
+    if (next && requestParam !== null && open === undefined) pickedWhileLoading.current = true;
+    if (requestParam !== null && outsideChip(next)) {
       params2.delete(REQUEST_PARAM);
       skipListFocus.current = true;
       setGoneId(null);
     }
     setParams(params2, { replace: true, state: location.state });
   };
+  useEffect(() => {
+    if (!pickedWhileLoading.current || open === undefined) return;
+    pickedWhileLoading.current = false;
+    if (requestParam === null || !outsideChip(kind)) return;
+    skipListFocus.current = true;
+    const next = new URLSearchParams(params);
+    next.delete(REQUEST_PARAM);
+    setParams(next, { replace: true, state: location.state });
+  });
 
   // Set when the collector opens a thread from the list: the heading takes the
   // keyboard once, when that thread has loaded (WCAG 2.4.3). A fresh load or a

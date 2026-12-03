@@ -298,6 +298,25 @@ describe("landing on the chip that holds the unread item", () => {
     expect(url()).toBe("/admin/card-requests");
   });
 
+  it("a bare URL holds the list until the landing is decided, then shows the chip it landed on", () => {
+    // Nothing answers the unread read yet: no Waiting list to jump away from.
+    answers.set("requests:queue", (args: unknown) => ((args as { kind?: string }).kind === undefined ? undefined : { rows: [], more: false }));
+    show(["/admin/card-requests"]);
+    expect(within(screen.getByRole("region", { name: "Requests" })).getByText("Loading…")).toBeTruthy();
+    expect(screen.queryByText(REQUEST.label)).toBeNull();
+    expect(screen.queryByText("Nothing waiting. Nice.")).toBeNull();
+    cleanup();
+    unread([UNREAD_CARD]);
+    show(["/admin/card-requests"]);
+    expect(screen.getByText(REQUEST.label)).toBeTruthy();
+  });
+
+  it("a URL that names a view shows its list at once, before any unread read could answer", () => {
+    answers.set("requests:queue", (args: unknown) => ((args as { kind?: string }).kind === undefined ? undefined : { rows: [], more: false }));
+    show(["/admin/card-requests?status=added"]);
+    expect(screen.getByText(REQUEST.label)).toBeTruthy();
+  });
+
   it("a URL that names a view or an item wins, and asks nothing about unread", () => {
     unread([UNREAD_SYNC]);
     show(["/admin/card-requests?status=added"]);

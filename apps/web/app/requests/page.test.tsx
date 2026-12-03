@@ -199,6 +199,27 @@ describe("a kind chip the open thread is not under", () => {
     expect(url()).toBe("/before");
   });
 
+  it("a pick made before the open request has loaded closes the thread once it has, if it is not under that chip", () => {
+    answers.delete("requests:thread");
+    const view = renderAt("/before", "/requests?show=open&request=r1");
+    fireEvent.click(screen.getByRole("radio", { name: "Cards & sets" }));
+    // Not known yet: nothing is closed on a guess.
+    expect(url()).toBe("/requests?show=open&request=r1&kind=catalog");
+    answers.set("requests:thread", THREAD());
+    view.rerender(tree(["/before", "/requests?show=open&request=r1"]));
+    expect(url()).toBe("/requests?show=open&kind=catalog");
+    expect(screen.queryByText(/Thread r1/)).toBeNull();
+  });
+
+  it("a pick made before it loaded keeps a thread the chip holds", () => {
+    answers.delete("requests:thread");
+    const view = renderAt("/requests?show=open&request=r1");
+    fireEvent.click(screen.getByRole("radio", { name: "Sync reports" }));
+    answers.set("requests:thread", THREAD());
+    view.rerender(tree(["/requests?show=open&request=r1"]));
+    expect(url()).toBe("/requests?show=open&request=r1&kind=listings");
+  });
+
   it("keeps a thread the chip holds, and one when All is picked", () => {
     renderAt("/requests?show=open&request=r1");
     fireEvent.click(screen.getByRole("radio", { name: "Sync reports" }));

@@ -221,6 +221,7 @@ export default function SyncReportReview({ reportId, onDone }: { reportId: strin
         id={r._id}
         panel={panel}
         headingRef={headingRef}
+        replyLabel="Reply or closing note"
         placeholder="e.g. Relinked the card to the right listing. Sync again and it goes up."
         {...(composerActions ? { composerActions } : {})}
         {...(hint ? { composerHint: hint } : {})}

@@ -76,7 +76,7 @@ const thread = (over: { state?: "open" | "closed"; messages?: unknown[]; alsoRep
 const CHAIN = ["sp", "yr", "br", "st", "base"].map((id) => ({ _id: id }));
 
 /** The one box under the timeline: a reply, and the note a close carries. */
-const BOX = "Reply to the collector";
+const BOX = "Reply or closing note";
 /** With others on the set (the fixture's 3), a close note goes to all of them, and the hint says so. */
 const TO_EVERYONE_HINT =
   "Mark fixed and Not a bug send this note to 4 collectors. Each sees their own cards above it. Optional for Mark fixed. Not a bug needs one.";

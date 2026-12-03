@@ -85,7 +85,7 @@ function Panel({ request: r }: { request: Mine }) {
     <div className="space-y-2 rounded-md border border-rule-strong px-3 py-2">
       {declined && <p className="text-xs text-ink-3">It stays in your collection, just for you.</p>}
       {seeIt && (
-        <Link to={seeIt} className="inline-block rounded-sm text-sm text-neon-blue-text underline underline-offset-2 focus-outline">
+        <Link to={seeIt} className="inline-flex min-h-6 items-center rounded-sm text-sm text-neon-blue-text max-sm:min-h-11 underline underline-offset-2 focus-outline">
           See it in your binder
         </Link>
       )}

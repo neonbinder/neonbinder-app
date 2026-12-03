@@ -424,4 +424,38 @@ describe("RequestThread", () => {
     await waitFor(() => expect(screen.getByRole("alert").textContent).not.toBe(""));
     expect((screen.getByRole("checkbox") as HTMLInputElement).checked).toBe(true);
   });
+  it("a kind's button running says Sending… on nothing: only a send does, and every button waits while either runs", async () => {
+    answers.set("requests:crewThread", { ...thread(), alsoReportedBy: 0 });
+    let finish: () => void = () => {};
+    answers.set("requests:crewReply", () => new Promise<null>((resolve) => (finish = () => resolve(null))));
+    let release: () => void = () => {};
+    function Act() {
+      const c = useComposer();
+      return (
+        <button type="button" onClick={() => void c.run(() => new Promise<void>((resolve) => (release = resolve)))}>
+          Do it
+        </button>
+      );
+    }
+    render(<RequestThread side="crew" id="r1" composerActions={<Act />} />);
+    fireEvent.click(screen.getByRole("button", { name: "Do it" }));
+    // The action holds every button, and Send keeps its own word.
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" }).getAttribute("aria-disabled")).toBe("true"));
+    expect(screen.queryByRole("button", { name: "Sending…" })).toBeNull();
+    release();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" }).getAttribute("aria-disabled")).toBeNull());
+    // A send says Sending…, and holds the kind's button too.
+    fireEvent.change(screen.getByRole("textbox", { name: "Reply to the collector" }), { target: { value: "Hi" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sending…" }).getAttribute("aria-disabled")).toBe("true"));
+    finish();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeTruthy());
+  });
+
+  it("a thread can name its reply box for what it does; the default names the other side", () => {
+    answers.set("requests:crewThread", { ...thread(), alsoReportedBy: 0 });
+    render(<RequestThread side="crew" id="r1" replyLabel="Reply or closing note" />);
+    expect(screen.getByRole("textbox", { name: "Reply or closing note" })).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Reply to the collector" })).toBeNull();
+  });
 });

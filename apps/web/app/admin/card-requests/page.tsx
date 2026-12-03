@@ -72,8 +72,9 @@ type OpenState = { fromList?: boolean } | null;
  * whose collector wrote last says "New message" and comes first. Closing one
  * as Fixed or Not a bug closes every open report on that set. Opened bare, the
  * page lands on the chip that holds a message the crew has not opened (Sync
- * reports when only they have one; Waiting otherwise), replacing the bare entry;
- * a URL that names a view or an item always wins.
+ * reports when only they have one; Waiting otherwise), replacing the bare entry
+ * and holding the list ("Loading…") until it is decided; a URL that names a
+ * view or an item always wins and shows at once.
  *
  * The view lives in the URL so Back works: each "Show" chip (`?status=`,
  * `?kind=sync`) is a view of its own and pushes an entry, as a tab does, and
@@ -100,6 +101,8 @@ export default function AdminCardRequestsPage() {
   // sync reports have one. Read once, until it answers or the admin picks a chip; then the URL says it.
   const bare = params.toString() === "";
   const [landed, setLanded] = useState<"sync" | "stay" | null>(null);
+  // The list waits for that decision, so it never shows Waiting and then jumps; a URL with params shows at once.
+  const deciding = bare && landed !== "stay";
   const unread = useQuery(api.requests.queue, bare && landed === null ? { view: "open" } : "skip");
   if (landed === null && unread) {
     const fresh = unread.rows.filter((r) => r.crewUnread);
@@ -136,7 +139,7 @@ export default function AdminCardRequestsPage() {
 
   // A chip is a view of its own: it pushes, so Back steps back to the last one.
   const showView = (next: View) => {
-    setLanded((was) => was ?? "stay");
+    setLanded("stay");
     if (chipOf(next) === chipOf(view) && openId === null) return;
     setParams(paramsOf(next));
   };
@@ -200,7 +203,9 @@ export default function AdminCardRequestsPage() {
           aria-label={sync ? "Reports" : "Requests"}
           className="min-w-0 space-y-2 rounded-md focus-outline"
         >
-          {view.kind === "requests" ? (
+          {deciding ? (
+            <p className="text-sm text-ink-3">Loading…</p>
+          ) : view.kind === "requests" ? (
             requests === undefined ? (
               <p className="text-sm text-ink-3">Loading…</p>
             ) : requests.length === 0 ? (

@@ -18,7 +18,7 @@
  * (`requests.mine`) instead. NB data only.
  */
 
-import { v } from "convex/values";
+import { v, type Infer } from "convex/values";
 import type { Doc, Id } from "./_generated/dataModel";
 import { query, type QueryCtx } from "./_generated/server";
 import { requireAdmin, requireSignedIn } from "./auth";
@@ -127,6 +127,7 @@ const awaitingKeyValidator = v.object({
   requestId: v.id("requests"),
   awaiting: v.union(v.literal("syncToSee"), v.literal("stillHeld")),
 });
+type AwaitingKey = Infer<typeof awaitingKeyValidator>;
 
 /** One set and platform the caller has an open report on, and that report. */
 const reportedKeyValidator = v.object({
@@ -167,7 +168,10 @@ export const mine = query({
     reportedKeys: v.array(reportedKeyValidator),
     requestKeys: v.array(requestKeyValidator),
     notices: v.array(noticeValidator),
-    /** Every Mark-fixed report waiting on a sync, by set and platform (not only the shown notices), so Sync status can say so. */
+    /**
+     * Mark-fixed reports waiting on a sync, one per set and platform (the newest), not only the shown notices, so Sync
+     * status can say so. Read bounded at `MAX_OPEN_SYNC_REPORTS`, in the index's order (by set and platform, not recency).
+     */
     awaitingKeys: v.array(awaitingKeyValidator),
     /** Closed notices past `CREW_DESK_SHOWN` (the open ones are in `requests` and `reports`). */
     noticesMore: v.number(),
@@ -260,8 +264,10 @@ async function crewTextOf(ctx: QueryCtx, requestId: Id<"requests">): Promise<str
 /**
  * The requests with something for the collector to act on, whatever their
  * state: those with an unopened crew message (the newest `CREW_DESK_UNREAD_SCAN`)
- * and Mark-fixed sync reports still waiting on a sync (`awaitingSync`, at most
- * `MAX_OPEN_SYNC_REPORTS`). Open ones overlay their row in `requests` or
+ * and Mark-fixed sync reports still waiting on a sync (`awaitingSync`: at most
+ * `MAX_OPEN_SYNC_REPORTS`, read in the index's order, which is by set and
+ * platform, not by recency, so past that bound which ones are read is not
+ * "newest first"). Open ones overlay their row in `requests` or
  * `reports`; closed ones are rows of their own, the newest `CREW_DESK_SHOWN`
  * (`noticesMore`: the rest).
  */
@@ -282,19 +288,22 @@ async function noticesOf(ctx: QueryCtx, ownerId: string) {
   const closed = all.filter((r) => r.state === "closed");
   // Where each waiting report stands: one indexed read apiece, bounded by the `awaiting` take above.
   const standing = new Map<string, RequestAwaiting | undefined>();
-  const awaitingKeys = [];
+  // One key per set and platform: when two waiting reports share one, the newest stands.
+  const keyed = new Map<string, { key: AwaitingKey; openedAt: number }>();
   for (const r of awaiting) {
     const state = await awaitingOf(ctx, r);
     standing.set(r._id, state);
     if (state !== undefined && r.kind === "sync") {
-      awaitingKeys.push({
-        variantId: r.subject.variantId,
-        platform: r.subject.platform,
-        requestId: r._id,
-        awaiting: state,
+      const id = `${r.subject.variantId}|${r.subject.platform}`;
+      const held = keyed.get(id);
+      if (held && held.openedAt >= r.openedAt) continue;
+      keyed.set(id, {
+        openedAt: r.openedAt,
+        key: { variantId: r.subject.variantId, platform: r.subject.platform, requestId: r._id, awaiting: state },
       });
     }
   }
+  const awaitingKeys = [...keyed.values()].map((k) => k.key);
   const notices = [];
   for (const r of [...open, ...closed.slice(0, CREW_DESK_SHOWN)]) {
     const state = standing.has(r._id) ? standing.get(r._id) : await awaitingOf(ctx, r);

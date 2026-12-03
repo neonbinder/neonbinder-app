@@ -248,6 +248,21 @@ describe("crewDesk.mine", () => {
     expect(out.awaitingKeys.find((k) => k.variantId === noRun)).toMatchObject({ requestId: ids.noRun, awaiting: "syncToSee" });
   });
 
+  test("two Mark-fixed reports on one set and platform give one awaiting key: the newest", async () => {
+    const s = await setup();
+    const older = await closedSync(s, ME.subject, s.fx.baseId, "bsc", { fixedAt: 100 });
+    const newer = await closedSync(s, ME.subject, s.fx.baseId, "bsc", { fixedAt: 100 });
+    await closedSync(s, ME.subject, s.fx.baseId, "ebay", { fixedAt: 100 });
+    const out = await s.me.query(api.crewDesk.mine, {});
+    const bsc = out.awaitingKeys.filter((k) => k.variantId === s.fx.baseId && k.platform === "bsc");
+    expect(bsc.map((k) => k.requestId)).toEqual([newer]);
+    expect(bsc.map((k) => k.requestId)).not.toContain(older);
+    // The other platform on the same set is its own key.
+    expect(out.awaitingKeys).toHaveLength(2);
+    // Both reports are still notices: only the key is one per set and platform.
+    expect(out.notices.map((n) => n._id)).toEqual(expect.arrayContaining([older, newer]));
+  });
+
   test("another collector's unread and awaiting requests never reach a notice", async () => {
     const s = await setup();
     const theirs = await catalog(s, THEM.subject, "card", { collectorUnread: true });

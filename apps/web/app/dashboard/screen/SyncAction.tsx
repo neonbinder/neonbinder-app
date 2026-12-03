@@ -17,14 +17,44 @@ import { checklistsQuery, suggestionTarget } from "./CardPanelHost";
  * one is open), so this brings what the button speaks through: a status line
  * for the toast, the way to Checklists.
  *
- * "See what's syncing" under the button is a view link (`?tab=sync` on the
- * page it is on). Sync status lives on Inventory, so this sends it there, in
- * place of the entry the link pushed, so Back returns to the dashboard.
+ * Two parts, one chunk. `SyncActionHost` is mounted ONCE above the Sync status
+ * list, however many sets are fixed: it holds the one status line (so one
+ * toast, never one per set) and the one `?tab=sync` redirect. Each fixed set's
+ * `SyncAction` is only the button, speaking through the host's page API.
  *
- * Loaded only when such a set is on screen (`SyncStatus` lazies it), never in
- * the logged-out demo.
+ * "See what's syncing" under the button is a view link (`?tab=sync` on the
+ * page it is on). Sync status lives on Inventory, so the host sends it there,
+ * in place of the entry the link pushed, so Back returns to the dashboard.
+ *
+ * Loaded only when such a set is on screen (`SyncStatus` lazies both), never
+ * in the logged-out demo.
  */
-export default function SyncAction({ variantId, title }: { variantId: string; title: string }) {
+
+/** The mounted host's page API; the buttons read it when they speak, never at render. */
+let hostApi: PageApi | null = null;
+
+function host(): PageApi {
+  if (!hostApi) throw new Error("SyncAction: no SyncActionHost is mounted above it.");
+  return hostApi;
+}
+
+/** What a button hands the store: every call goes to the one host's status line. */
+const delegate: PageApi = {
+  openCard: (cardId, opts) => host().openCard(cardId, opts),
+  goToChecklists: (target) => host().goToChecklists(target),
+  openSuggestion: (s) => host().openSuggestion(s),
+  notify: (message, undo) => host().notify(message, undo),
+  inform: (message) => host().inform(message),
+  undoLast: () => host().undoLast(),
+  run: (write, message) => host().run(write, message),
+  beginWrite: () => {
+    const begin = host().beginWrite;
+    if (!begin) throw new Error("SyncAction: the host gives no beginWrite.");
+    return begin();
+  },
+};
+
+export function SyncActionHost() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const [params] = useSearchParams();
@@ -48,16 +78,32 @@ export default function SyncAction({ variantId, title }: { variantId: string; ti
     run: line.run,
     beginWrite: line.beginWrite,
   };
+  // Every commit hands the buttons the page API this render built.
+  useEffect(() => {
+    hostApi = pageApi;
+  });
+  useEffect(
+    () => () => {
+      hostApi = null;
+    },
+    [],
+  );
   return (
-    <PageApiContext.Provider value={pageApi}>
-      <NoticeSpokenContext.Provider value={line.spoken}>
-        <CollectionModeProvider mode="app" surface="inventory">
-          <SideProvider value="inventory">
-            <SyncButton variantId={variantId} title={title} />
-          </SideProvider>
-        </CollectionModeProvider>
-        <NoticeLine notice={line.notice} onUndo={line.undo} onDismiss={line.dismiss} floating />
-      </NoticeSpokenContext.Provider>
+    <NoticeSpokenContext.Provider value={line.spoken}>
+      <NoticeLine notice={line.notice} onUndo={line.undo} onDismiss={line.dismiss} floating />
+    </NoticeSpokenContext.Provider>
+  );
+}
+
+/** One fixed set's Sync button. */
+export default function SyncAction({ variantId, title }: { variantId: string; title: string }) {
+  return (
+    <PageApiContext.Provider value={delegate}>
+      <CollectionModeProvider mode="app" surface="inventory">
+        <SideProvider value="inventory">
+          <SyncButton variantId={variantId} title={title} />
+        </SideProvider>
+      </CollectionModeProvider>
     </PageApiContext.Provider>
   );
 }

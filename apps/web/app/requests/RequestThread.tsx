@@ -68,7 +68,8 @@ interface ThreadMessage {
  * (`crewReply`'s `alsoGroup`). `composerActions` puts a kind's own buttons
  * beside Send (the sync review's Mark fixed and Not a bug), acting on the
  * words in the one box; `composerHint` is the line under the box that says
- * what those words do, `placeholder` an example that is plainly not real text.
+ * what those words do, `placeholder` an example that is plainly not real text,
+ * `replyLabel` the box's name when it does more than reply.
  */
 export function RequestThread({
   side,
@@ -80,6 +81,7 @@ export function RequestThread({
   composerActions,
   composerHint,
   placeholder,
+  replyLabel,
 }: {
   side: ThreadSide;
   id: string;
@@ -90,6 +92,7 @@ export function RequestThread({
   composerActions?: ReactNode;
   composerHint?: string;
   placeholder?: string;
+  replyLabel?: string;
 }) {
   // Keyed, so a draft, a confirm or a status line never follows the reader to the next thread.
   return (
@@ -104,6 +107,7 @@ export function RequestThread({
       composerActions={composerActions}
       composerHint={composerHint}
       placeholder={placeholder}
+      replyLabel={replyLabel}
     />
   );
 }
@@ -118,6 +122,7 @@ function Thread({
   composerActions,
   composerHint,
   placeholder,
+  replyLabel,
 }: {
   side: ThreadSide;
   id: string;
@@ -128,6 +133,7 @@ function Thread({
   composerActions?: ReactNode;
   composerHint?: string;
   placeholder?: string;
+  replyLabel?: string;
 }) {
   const collectorData = useQuery(api.requests.thread, side === "collector" ? { id } : "skip");
   const crewData = useQuery(api.requests.crewThread, side === "crew" ? { id } : "skip");
@@ -181,6 +187,7 @@ function Thread({
       composerActions={composerActions}
       composerHint={composerHint}
       placeholder={placeholder}
+      replyLabel={replyLabel}
     />
   );
 }
@@ -201,6 +208,7 @@ function Open({
   composerActions,
   composerHint,
   placeholder,
+  replyLabel,
 }: {
   side: ThreadSide;
   id: string;
@@ -217,13 +225,16 @@ function Open({
   composerActions?: ReactNode;
   composerHint?: string;
   placeholder?: string;
+  replyLabel?: string;
 }) {
   const collectorReply = useMutation(api.requests.reply);
   const crewReply = useMutation(api.requests.crewReply);
   const closeRequest = useMutation(api.requests.close);
 
   const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState(false);
+  // Which thing is running: only a send turns the Send label to "Sending…"; any of them holds the thread busy.
+  const [busyWith, setBusyWith] = useState<"send" | "action" | "close" | null>(null);
+  const busy = busyWith !== null;
   const [alsoGroup, setAlsoGroup] = useState(false);
   const [note, setNote] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
@@ -271,7 +282,7 @@ function Open({
       setProblem(REQUEST_COPY.bodyEmpty);
       return;
     }
-    setBusy(true);
+    setBusyWith("send");
     setProblem(null);
     setNeedsWords(false);
     setNote("");
@@ -290,7 +301,7 @@ function Open({
     } catch (err) {
       setProblem(writeErrorMessage(err));
     } finally {
-      setBusy(false);
+      setBusyWith(null);
     }
   };
 
@@ -299,7 +310,7 @@ function Open({
     busy,
     run: async (task) => {
       if (busy) return;
-      setBusy(true);
+      setBusyWith("action");
       setProblem(null);
       setNeedsWords(false);
       // A stale "Sent." never reads as this action's result.
@@ -309,7 +320,7 @@ function Open({
       } catch (err) {
         setProblem(writeErrorMessage(err));
       } finally {
-        setBusy(false);
+        setBusyWith(null);
       }
     },
     refuse: (message) => {
@@ -326,7 +337,7 @@ function Open({
 
   const close = async () => {
     if (busy) return;
-    setBusy(true);
+    setBusyWith("close");
     setProblem(null);
     setNote("");
     try {
@@ -341,7 +352,7 @@ function Open({
     } catch (err) {
       setProblem(writeErrorMessage(err));
     } finally {
-      setBusy(false);
+      setBusyWith(null);
     }
   };
 
@@ -436,7 +447,7 @@ function Open({
       >
         <Textarea
           ref={field}
-          label={THREAD_COPY.replyLabel[side]}
+          label={replyLabel ?? THREAD_COPY.replyLabel[side]}
           placeholder={closed ? THREAD_COPY.closedPlaceholder : placeholder}
           value={draft}
           aria-invalid={needsWords || undefined}
@@ -461,7 +472,7 @@ function Open({
           <div className="flex flex-wrap justify-end gap-2">
             {composerActions && <ComposerContext.Provider value={controls}>{composerActions}</ComposerContext.Provider>}
             <NeonButton type="submit" variant="primary" aria-disabled={busy || undefined}>
-              {busy ? THREAD_COPY.sending : THREAD_COPY.send}
+              {busyWith === "send" ? THREAD_COPY.sending : THREAD_COPY.send}
             </NeonButton>
           </div>
           {closed && <p className="text-xs text-ink-3">{THREAD_COPY.reopensFor[side]}</p>}
