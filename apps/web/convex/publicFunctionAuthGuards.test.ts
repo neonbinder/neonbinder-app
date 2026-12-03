@@ -1927,3 +1927,140 @@ describe("NEO-694 — a refused tidyLookups write persists and schedules nothing
     expect(await scheduledCount(c.t)).toBe(0);
   });
 });
+
+// NEO-726 — merging a duplicate player into the one to keep. Both calls are
+// admin-only; a refused call moves no card and deletes no player, and an
+// admin's preview says THAT a player is linked to MLB, never which MLB player.
+describe("NEO-726 — a refused player-merge call persists nothing; the preview ships no MLB id", () => {
+  const SEEDED_MLB = 900726;
+
+  async function mergeWorld() {
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const ids = await t.run(async (ctx) => {
+      const keep = await ctx.db.insert("players", {
+        name: "Quill Ferrent",
+        nameNormalized: "ferrent quill",
+        sportId,
+        birthYear: 2001,
+        lastUpdated: 1,
+      });
+      const merge = await ctx.db.insert("players", {
+        name: "Quill Ferrent Jr.",
+        nameNormalized: "ferrent jr quill",
+        sportId,
+        birthYear: 2002,
+        externalIds: { mlbamId: SEEDED_MLB },
+        lastUpdated: 1,
+      });
+      const cardId = await insertTestCard(ctx, {
+        selectorOptionId: sportId,
+        cardNumber: "1",
+        cardName: "Quill Ferrent",
+        platformData: {},
+        sortOrder: 1,
+        lastUpdated: 1,
+        playerIds: [merge],
+        playerLinks: [{ playerId: merge, nameOnCard: "Quill Ferrent" }],
+      });
+      await ctx.db.insert("cardPlayerLinks", { cardChecklistId: cardId, playerId: merge, sportId });
+      return { keep, merge, cardId };
+    });
+    return { t, sportId, ...ids };
+  }
+  type MergeWorld = Awaited<ReturnType<typeof mergeWorld>>;
+
+  const snapshot = (w: MergeWorld) =>
+    w.t.run(async (ctx) => ({
+      players: await ctx.db.query("players").collect(),
+      cards: await ctx.db.query("cardChecklist").collect(),
+      links: await ctx.db.query("cardPlayerLinks").collect(),
+    }));
+
+  const calls: Array<[string, (w: MergeWorld, t: MergeWorld["t"]) => Promise<unknown>]> = [
+    [
+      "playerMerge.mergePreview",
+      (w, t) => t.query(api.playerMerge.mergePreview, { keepId: w.keep, mergeId: w.merge }),
+    ],
+    [
+      "playerMerge.mergeStep (cards)",
+      (w, t) =>
+        t.mutation(api.playerMerge.mergeStep, {
+          keepId: w.keep,
+          mergeId: w.merge,
+          fingerprint: "any",
+          phase: "cards",
+          cursor: null,
+        }),
+    ],
+    [
+      "playerMerge.mergeStep (finish)",
+      (w, t) =>
+        t.mutation(api.playerMerge.mergeStep, {
+          keepId: w.keep,
+          mergeId: w.merge,
+          fingerprint: "any",
+          phase: "finish",
+          cursor: null,
+        }),
+    ],
+  ];
+
+  test("the fixture is not vacuous: an admin's preview reads both rows and a step moves the card", async () => {
+    const w = await mergeWorld();
+    const admin = w.t.withIdentity(ADMIN);
+    const preview = await admin.query(api.playerMerge.mergePreview, { keepId: w.keep, mergeId: w.merge });
+    expect(preview).toMatchObject({
+      keep: { name: "Quill Ferrent", cardCount: 0 },
+      merge: { name: "Quill Ferrent Jr.", cardCount: 1, linkedToMlb: true },
+    });
+    const before = await snapshot(w);
+    await admin.mutation(api.playerMerge.mergeStep, {
+      keepId: w.keep,
+      mergeId: w.merge,
+      fingerprint: preview!.fingerprint,
+      phase: "cards",
+      cursor: null,
+    });
+    expect(await snapshot(w)).not.toEqual(before);
+    expect((await w.t.run((ctx) => ctx.db.get(w.cardId)))?.playerIds).toEqual([w.keep]);
+  });
+
+  for (const [who, identity] of [
+    ["an anonymous caller", undefined],
+    ["a signed-in non-admin", MEMBER],
+  ] as const) {
+    test.each(calls)(`%s refuses ${who} and changes nothing`, async (_name, call) => {
+      const w = await mergeWorld();
+      const before = await snapshot(w);
+      const caller = (identity ? w.t.withIdentity(identity) : w.t) as MergeWorld["t"];
+      await expect(call(w, caller)).rejects.toThrow(identity ? /admin access required/i : /not authenticated/i);
+      expect(await snapshot(w)).toEqual(before);
+      expect(await scheduledCount(w.t)).toBe(0);
+    });
+  }
+
+  test("an admin's preview carries neither the MLB id key nor its value", async () => {
+    const w = await mergeWorld();
+    const preview = await w.t
+      .withIdentity(ADMIN)
+      .query(api.playerMerge.mergePreview, { keepId: w.keep, mergeId: w.merge });
+    // Not vacuous: the merged-away row carries the link the pin must cover.
+    expect(preview?.merge.linkedToMlb).toBe(true);
+    const everything = JSON.stringify(preview);
+    expect(everything).not.toContain("mlbamId");
+    expect(everything).not.toContain("externalIds");
+    expect(everything).not.toContain(String(SEEDED_MLB));
+  });
+
+  test("playerMerge's public surface is exactly the preview and the step, each calling requireAdmin first", () => {
+    const src = readFileSync(join(__dirname, "playerMerge.ts"), "utf8");
+    const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
+    expect(publicFns.sort()).toEqual(["mergePreview", "mergeStep"]);
+    for (const name of publicFns) {
+      const at = src.indexOf(`export const ${name} = `);
+      const handler = src.indexOf("handler: async (ctx", at);
+      expect(src.slice(handler, handler + 200)).toMatch(/await requireAdmin\(ctx\)/);
+    }
+  });
+});

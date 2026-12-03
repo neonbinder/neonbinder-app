@@ -653,6 +653,53 @@ export async function clearSuggestion(
 }
 
 /**
+ * NEO-726 — a merged-away player's own open questions (all four player kinds)
+ * deleted. Returns how many rows went.
+ */
+export async function clearSuggestionsForPlayer(
+  ctx: MutationCtx,
+  playerId: Id<"players">,
+): Promise<number> {
+  let deleted = 0;
+  for (const kind of PLAYER_SUGGESTION_KINDS) {
+    deleted += await clearSuggestion(ctx, playerId, kind);
+  }
+  return deleted;
+}
+
+/** NEO-726 — identity rows read per retarget page. */
+const IDENTITY_RETARGET_PAGE = 100;
+
+/**
+ * NEO-726 — one page of the "Who is this?" questions, the merged-away player's
+ * id swapped for the kept player's wherever another question lists them as a
+ * candidate (`otherPlayerIds`). A swap that lands on the question's own player
+ * is dropped, and a candidate listed twice keeps its first place. Page through
+ * with the returned cursor until `isDone`.
+ */
+export async function retargetIdentityCandidatesPage(
+  ctx: MutationCtx,
+  from: Id<"players">,
+  to: Id<"players">,
+  cursor: string | null,
+): Promise<{ changed: number; isDone: boolean; continueCursor: string }> {
+  const page = await ctx.db
+    .query("mlbSyncSuggestions")
+    .withIndex("by_kind", (q) => q.eq("kind", "playerIdentity"))
+    .paginate({ cursor, numItems: IDENTITY_RETARGET_PAGE });
+  let changed = 0;
+  for (const row of page.page) {
+    if (row.kind !== "playerIdentity" || !row.otherPlayerIds.includes(from)) continue;
+    const others = [...new Set(row.otherPlayerIds.map((id) => (id === from ? to : id)))].filter(
+      (id) => id !== row.targetId,
+    );
+    await ctx.db.patch(row._id, { otherPlayerIds: others });
+    changed += 1;
+  }
+  return { changed, isDone: page.isDone, continueCursor: page.continueCursor };
+}
+
+/**
  * The nightly re-verify sweep, one page: delete every row
  * `suggestionStillHolds` says is resolved (a missing target never holds).
  * Page through with the returned cursor until `isDone`.

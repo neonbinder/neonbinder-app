@@ -252,6 +252,7 @@ import type * as placeholderStream from "../placeholderStream.js";
 import type * as placeholderWatchdog from "../placeholderWatchdog.js";
 import type * as platformLevels from "../platformLevels.js";
 import type * as platformSlots from "../platformSlots.js";
+import type * as playerMerge from "../playerMerge.js";
 import type * as players from "../players.js";
 import type * as postage from "../postage.js";
 import type * as posthog from "../posthog.js";
@@ -562,6 +563,7 @@ declare const fullApi: ApiFromModules<{
   placeholderWatchdog: typeof placeholderWatchdog;
   platformLevels: typeof platformLevels;
   platformSlots: typeof platformSlots;
+  playerMerge: typeof playerMerge;
   players: typeof players;
   postage: typeof postage;
   posthog: typeof posthog;
