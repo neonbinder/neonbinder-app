@@ -298,6 +298,53 @@ describe("crewDesk.mine", () => {
   });
 });
 
+describe("crewDesk.mine: who wrote last, and how a closed notice ended", () => {
+  const setLast = (s: S, id: Id<"requests">, from: "collector" | "crew") =>
+    s.t.run((ctx) => ctx.db.patch(id, { lastMessageFrom: from }));
+
+  test("a request, a report and a notice each carry lastMessageFrom, collector or crew", async () => {
+    const s = await setup();
+    const request = await catalog(s, ME.subject, "card");
+    const report = await sync(s, ME.subject, s.fx.baseId, "bsc");
+    const notice = await sync(s, ME.subject, s.fx.goldId, "ebay", { collectorUnread: true });
+    await setLast(s, request, "collector");
+    await setLast(s, report, "crew");
+    await setLast(s, notice, "crew");
+    let out = await s.me.query(api.crewDesk.mine, {});
+    expect(out.requests.find((r) => r._id === request)?.lastMessageFrom).toBe("collector");
+    expect(out.reports.find((r) => r._id === report)?.lastMessageFrom).toBe("crew");
+    expect(out.notices.find((r) => r._id === notice)?.lastMessageFrom).toBe("crew");
+    await setLast(s, request, "crew");
+    await setLast(s, report, "collector");
+    await setLast(s, notice, "collector");
+    out = await s.me.query(api.crewDesk.mine, {});
+    expect(out.requests.find((r) => r._id === request)?.lastMessageFrom).toBe("crew");
+    expect(out.reports.find((r) => r._id === report)?.lastMessageFrom).toBe("collector");
+    expect(out.notices.find((r) => r._id === notice)?.lastMessageFrom).toBe("collector");
+  });
+
+  test("a row with no message has no lastMessageFrom key at all", async () => {
+    const s = await setup();
+    await catalog(s, ME.subject, "card");
+    await sync(s, ME.subject, s.fx.baseId, "bsc");
+    await sync(s, ME.subject, s.fx.goldId, "ebay", { collectorUnread: true });
+    const out = await s.me.query(api.crewDesk.mine, {});
+    for (const row of [...out.requests, ...out.reports, ...out.notices]) expect(row).not.toHaveProperty("lastMessageFrom");
+  });
+
+  test("closed notices carry resolution fixed or notABug; an open one has no resolution key", async () => {
+    const s = await setup();
+    const fixed = await closedSync(s, ME.subject, s.fx.baseId, "bsc", { fixedAt: tick, unread: true });
+    const notABug = await closedSync(s, ME.subject, s.fx.goldId, "ebay", { unread: true });
+    const open = await sync(s, ME.subject, s.fx.goldId, "bsc", { collectorUnread: true });
+    const out = await s.me.query(api.crewDesk.mine, {});
+    const byId = new Map(out.notices.map((n) => [n._id, n]));
+    expect(byId.get(fixed)?.resolution).toBe("fixed");
+    expect(byId.get(notABug)?.resolution).toBe("notABug");
+    expect(byId.get(open)).not.toHaveProperty("resolution");
+  });
+});
+
 describe("crewDesk.waiting", () => {
   test("is admin-only, and empty with nothing open", async () => {
     const s = await setup();
@@ -335,6 +382,21 @@ describe("crewDesk.waiting", () => {
     expect(ids).toContain(unreadSet);
     expect(ids).not.toContain(plain[CREW_DESK_WAITING - 1]);
     expect(out.requests.map((r) => r.requestedAt)).toEqual([...out.requests.map((r) => r.requestedAt)].sort((a, b) => a - b));
+  });
+
+  test("waiting rows leave lastMessageFrom out, even where the row has one (the admin's own flag is crewUnread)", async () => {
+    const s = await setup();
+    const request = await catalog(s, ME.subject, "card");
+    const report = await sync(s, ME.subject, s.fx.baseId, "bsc");
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(request, { lastMessageFrom: "collector" });
+      await ctx.db.patch(report, { lastMessageFrom: "collector" });
+    });
+    const out = await s.admin.query(api.crewDesk.waiting, {});
+    expect(out.requests).toHaveLength(1);
+    expect(out.reports).toHaveLength(1);
+    expect(out.requests[0]).not.toHaveProperty("lastMessageFrom");
+    expect(out.reports[0]).not.toHaveProperty("lastMessageFrom");
   });
 
   test("a report row carries failed only when the report names a failed sync", async () => {

@@ -816,6 +816,30 @@ describe("queue and review", () => {
     expect(byId.get(bare.id)).not.toHaveProperty("note");
   });
 
+  test("queue note: the collector's note is quoted only while it is among the newest 5 messages; the newest collector message wins", async () => {
+    const s = await setup();
+    const held = [{ cardId: s.fx.gooden1, reason: "noLink" as const }];
+    await record(s, { problems: held });
+    const mk = async (variantId: Id<"selectorOptions">) => (await s.me.mutation(api.syncReports.report, { variantId, platform: "bsc" })).id;
+    const crewOnly = await mk(s.fx.baseId);
+    await record(s, { variantId: s.fx.goldId, problems: held });
+    const withCrew = await mk(s.fx.goldId);
+    let at = 2_000_000_000_000;
+    const post = (id: Id<"requests">, from: "collector" | "crew", body: string) =>
+      s.t.run((ctx) => ctx.db.insert("requestMessages", { requestId: id, ownerId: ME.subject, from, body, at: (at += 1000) }));
+    const noteOf = async (id: Id<"requests">) =>
+      (await s.admin.query(api.requests.queue, { view: "open", kind: "listings" })).rows.find((r) => r._id === id)?.note;
+    // Collector note, then 5 crew replies: it is the 6th newest, out of reach.
+    await post(crewOnly, "collector", "buried");
+    for (let i = 0; i < 5; i++) await post(crewOnly, "crew", `crew ${i}`);
+    expect(await noteOf(crewOnly)).toBeUndefined();
+    // Collector note, then 4 crew replies: it is the 5th newest, still quoted.
+    await post(withCrew, "collector", "old note");
+    await post(withCrew, "collector", "newest note");
+    for (let i = 0; i < 4; i++) await post(withCrew, "crew", `crew ${i}`);
+    expect(await noteOf(withCrew)).toBe("newest note");
+  });
+
   test("review: a malformed id, or another table's id, reads as not there rather than throwing", async () => {
     const s = await setup();
     const cardRequest = await s.t.run((ctx) =>
