@@ -28,3 +28,12 @@ request; crew posts are uncapped, so a long thread can orphan messages on withdr
 Legacy-id resolver refuses "moving" for gone/unmigrated but not-found for a
 foreign migrated id: a tiny existence oracle behind unguessable ids (note only).
 See [[patterns_testing_endpoint_gate]] for the TESTING_RESET_SECRET seed gate.
+
+Delta (latest-note preview, awaitingKeys): an asc `take(n)` message scan only
+re-runs a subscribed query on early inserts; switching it to `desc` puts the
+range head in the read set, so every new message on any listed thread re-runs
+the list. Harmless when the parent row is already patched per message (it is
+here: lastMessageFrom/activityAt), but check that before approving the flip.
+Hoisting a per-notice lookup to "every awaiting row" multiplies doc reads by the
+take cap (6 -> 50 listing-sync docs, each up to 200 problems) on a per-collector
+subscribed query: bounded, note-level, but it is the number to watch.
