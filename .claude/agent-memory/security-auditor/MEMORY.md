@@ -169,3 +169,4 @@
 - [Fixture PDF metadata scan](fixture-pdf-metadata-scan.md) — zlib-decompress streams in python; XMP too; a later strip leaves the blob in earlier branch commits
 - [Neo719 trust the link](patterns_neo719_trust_the_link.md) — guard removal: ref sole key, swapped refs in one variant list; stale doc claims; return-field drop safe
 - [Neo720 request threads](patterns_neo720_request_threads.md) — owner scoping held; openingNote exemption re-entered by re-report/withdraw loops bypasses hourly cap
+- [Neo725 armed per-row resolver](patterns_neo725_armed_per_row_resolver.md) — action pager + per-row mutation re-checks flag and verdict; keyword pin often missing

@@ -898,6 +898,18 @@ describe("NEO-214: the Set Builder admin panel and its client-callable functions
     expect(src).not.toContain(`export const ${fn} = mutation(`);
   });
 
+  test.each([
+    // NEO-725 — the armed age-rule resolver: a write and the action that
+    // drives it, both identity-less (a scheduled run has no identity).
+    ["applyIdentityAgeRuleOne", "internalMutation"],
+    ["resolveIdentitiesRuledOutByAge", "internalAction"],
+  ])("%s (mlbSyncSuggestions) is declared %s, not public", (fn, keyword) => {
+    const src = readFileSync(join(__dirname, "mlbSyncSuggestions.ts"), "utf8");
+    expect(src).toContain(`export const ${fn} = ${keyword}({`);
+    const publicKeyword = keyword === "internalMutation" ? "mutation" : "action";
+    expect(src).not.toContain(`export const ${fn} = ${publicKeyword}(`);
+  });
+
   test("wipeLegacyBaseChildren is gone", () => {
     // A public `mutation` with `requireAdmin` and NO env gate that deleted
     // every insert/parallel under every "Base" variantType across the whole
