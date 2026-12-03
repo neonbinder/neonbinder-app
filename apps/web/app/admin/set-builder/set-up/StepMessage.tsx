@@ -13,7 +13,7 @@ export default function StepMessage({
 }) {
   return (
     <div className="space-y-4">
-      <h2 tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus-outline">
+      <h2 tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus:outline-none">
         {heading}
       </h2>
       <p className="text-sm text-ink-2">{message}</p>

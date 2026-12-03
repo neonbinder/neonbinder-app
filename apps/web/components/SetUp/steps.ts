@@ -38,12 +38,56 @@ export function stepLabel(key: StepKey): string {
 /** The steps that are skipped over, each with what the rail says about it. */
 export type SkippedSteps = Partial<Record<StepKey, string>>;
 
-/** The next step Next goes to, past any skipped one; null at the end. */
-export function nextStepKey(key: StepKey, skipped: SkippedSteps): StepKey | null {
-  for (let i = STEP_KEYS.indexOf(key) + 1; i < STEP_KEYS.length; i += 1) {
+/**
+ * The next step Next goes to (NEO-724): the first following step that is not
+ * skipped and not checked (`done`, the rail's green marks); when every
+ * following step is checked, the last one (Build). Null at the end. The step
+ * Next leaves is never the target, whatever its own mark says.
+ */
+export function nextStepKey(
+  key: StepKey,
+  skipped: SkippedSteps,
+  done: ReadonlySet<StepKey> = NO_DONE,
+): StepKey | null {
+  const after = STEP_KEYS.indexOf(key) + 1;
+  for (let i = after; i < STEP_KEYS.length; i += 1) {
+    if (!skipped[STEP_KEYS[i]] && !done.has(STEP_KEYS[i])) return STEP_KEYS[i];
+  }
+  for (let i = STEP_KEYS.length - 1; i >= after; i -= 1) {
     if (!skipped[STEP_KEYS[i]]) return STEP_KEYS[i];
   }
   return null;
+}
+
+const NO_DONE: ReadonlySet<StepKey> = new Set();
+
+/**
+ * What Next leaves in the history entry it pushes. `from` lets Back pop
+ * instead of pushing; `advance` says the admin arrived by Next, so Map Base
+ * may save and skip a lone pre-picked set (NEO-724). Map Base clears it as it
+ * reads it, so a Back, a refresh or a rail link never repeats it.
+ */
+export interface StepNavState {
+  from?: StepKey;
+  advance?: boolean;
+  /** What the shell's live region says on arrival (`nextAnnouncement`); only a Next that passed over something sets it. */
+  announce?: string;
+}
+
+/**
+ * NEO-724 — what a screen reader is told when Next did more than move one step:
+ * it passed over steps the rail shows checked, and/or Map Base saved its own
+ * pick. Null when it did neither, so an ordinary Next says nothing.
+ */
+export function nextAnnouncement(from: StepKey, to: StepKey, done: ReadonlySet<StepKey>, linkedBase: boolean): string | null {
+  const passed = STEP_KEYS.slice(STEP_KEYS.indexOf(from) + 1, STEP_KEYS.indexOf(to)).filter((k) => done.has(k));
+  if (!linkedBase && passed.length === 0) return null;
+  const names = passed.map(stepLabel);
+  const list = names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}` : names[0];
+  if (linkedBase) {
+    return passed.length > 0 ? `Base set linked. Skipped to ${stepLabel(to)}.` : `Base set linked. Moved on to ${stepLabel(to)}.`;
+  }
+  return `Skipped ${list}, already done.`;
 }
 
 /** The step Back goes to, past any skipped one; null at the start. */
@@ -56,8 +100,11 @@ export function previousStepKey(key: StepKey, skipped: SkippedSteps): StepKey | 
 
 /** How a step moves the wizard. */
 export interface StepGo {
-  /** Marks the step done and opens the next one. */
-  next: () => void;
+  /**
+   * Marks the step done and opens the next one. `linkedBase` (NEO-724): Map Base
+   * saved its own pick on the way, which the live region says.
+   */
+  next: (opts?: { linkedBase?: boolean }) => void;
   back: () => void;
   to: (step: StepKey) => void;
 }

@@ -111,7 +111,7 @@ export default function FetchStep({ setId, facts, go, driver }: SetUpStepProps &
 
   return (
     <div className="space-y-4">
-      <h2 tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus-outline">
+      <h2 tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus:outline-none">
         Fetch from marketplaces
       </h2>
       {needsRetry && (

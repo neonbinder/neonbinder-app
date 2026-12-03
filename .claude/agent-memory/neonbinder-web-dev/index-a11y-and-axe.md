@@ -47,3 +47,5 @@ Accessible names, focus handling, live regions, dialogs, axe false reds and cont
 - [Armed focus ref must outlive the settle](reference_focus_armed_ref_must_outlive_the_settle.md) — write settles before the reactive plan arrives; stay armed until the target mounts
 - [Hosted form close vs saved signal](reference_hosted_form_close_vs_saved_signal.md) — confirm()/onDone cannot tell save from cancel; watch the footer unmount; constant chip word + aria-pressed; ChoiceRadioGroup
 - [Embedded swap: focus and hidden descriptions](reference_embedded_swap_focus_and_hidden_descriptions.md) — card→dialog swap drops focus to body; describedby a hidden span; no vi.mock in loops
+- [Busy flag derived from location.key](reference_busy_flag_derived_from_location_key.md) — async wizard Next busy state = busyAt === location.key; carried via FooterHost, never go; error rejection stays unhandled
+- [Fold focus flag is per commit](reference_fold_focus_flag_is_per_commit.md) — record focus-inside in the handler, consume+clear in a no-deps effect; stub rAF to test the effect alone

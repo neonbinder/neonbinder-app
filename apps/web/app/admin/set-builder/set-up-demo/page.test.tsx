@@ -104,7 +104,8 @@ describe("Set Up demo on the shared shell", () => {
       expect(children.length).toBeGreaterThan(0);
       for (const child of children) expect(list.textContent).toContain(`${child.name}: Skipped`);
       expect(list.textContent).not.toContain(`${ROW_BY_ID.get("prospects")!.name}: Skipped`);
-      expect(screen.getByRole("region").textContent).toContain(`${children.length + 1} skipped`);
+      // The build ledger is the region that holds the results list (the wizard card is a region too, NEO-724).
+      expect(list.closest("section")?.textContent).toContain(`${children.length + 1} skipped`);
     } finally {
       window.sessionStorage.clear();
     }

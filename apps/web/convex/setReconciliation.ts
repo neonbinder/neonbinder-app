@@ -1,5 +1,5 @@
-import { action, internalQuery, mutation } from "./_generated/server";
-import type { ActionCtx } from "./_generated/server";
+import { action, internalQuery, mutation, query } from "./_generated/server";
+import type { ActionCtx, DatabaseReader } from "./_generated/server";
 import { ConvexError, v, type Infer } from "convex/values";
 import { api, internal } from "./_generated/api";
 import { Id } from "./_generated/dataModel";
@@ -759,76 +759,106 @@ const variantSyncChecklistContextValidator = v.object({
     });
 export type VariantSyncChecklistContext = Infer<typeof variantSyncChecklistContextValidator>;
 
-export const variantSyncChecklistContext = internalQuery({
-  args: { variantTypeId: v.id("selectorOptions") },
-  returns: v.union(v.null(), variantSyncChecklistContextValidator),
-  handler: async (ctx, args): Promise<VariantSyncChecklistContext | null> => {
-    const type = await ctx.db.get(args.variantTypeId);
-    if (!type || type.level !== "variantType" || !type.parentId) return null;
-    const set = await ctx.db.get(type.parentId);
-    if (!set || set.level !== "setName") return null;
-    const ready = await readyChecklistForSet(ctx.db, set._id);
-    if (!ready) return null;
+/**
+ * NEO-724 — reads of the set that do not depend on which variant type is asked about. A caller
+ * building several contexts for one set (`reconcilePending`) passes one object; the first context
+ * fills it and the rest reuse it, so the set's variant types, links and sections are read once.
+ */
+export type SetContextReads = {
+  /** The set the reads belong to; the first context fills it, and a context for another set throws. */
+  setId?: Id<"selectorOptions">;
+  types?: Doc<"selectorOptions">[];
+  links?: Doc<"publishedChecklistLinks">[];
+  sections?: Doc<"publishedChecklistSections">[];
+};
 
-    // The set's names as a publisher prints them on a section's front:
-    // "Topps Chrome", "2026 Topps Chrome". NB values only.
-    let year: string | undefined;
-    let cursor = set.parentId;
-    for (let depth = 0; cursor && depth < 4; depth++) {
-      const node = await ctx.db.get(cursor);
-      if (!node) break;
-      if (node.level === "year") {
-        year = node.value;
-        break;
-      }
-      cursor = node.parentId;
+/** The context read, shared with `reconcilePending` so the count and the sync read one thing. */
+export async function readVariantSyncChecklistContext(
+  db: DatabaseReader,
+  variantTypeId: Id<"selectorOptions">,
+  shared: SetContextReads = {},
+): Promise<VariantSyncChecklistContext | null> {
+  const type = await db.get(variantTypeId);
+  if (!type || type.level !== "variantType" || !type.parentId) return null;
+  const set = await db.get(type.parentId);
+  if (!set || set.level !== "setName") return null;
+  // A shared read holds one set's rows; another set's variant type must never be answered from them.
+  if (shared.setId !== undefined && shared.setId !== set._id) {
+    throw new Error("SetContextReads belongs to another set");
+  }
+  shared.setId = set._id;
+  const ready = await readyChecklistForSet(db, set._id);
+  if (!ready) return null;
+
+  // The set's names as a publisher prints them on a section's front:
+  // "Topps Chrome", "2026 Topps Chrome". NB values only.
+  let year: string | undefined;
+  let cursor = set.parentId;
+  for (let depth = 0; cursor && depth < 4; depth++) {
+    const node = await db.get(cursor);
+    if (!node) break;
+    if (node.level === "year") {
+      year = node.value;
+      break;
     }
-    const setNames = [set.value, ...(year ? [`${year} ${set.value}`] : [])];
+    cursor = node.parentId;
+  }
+  const setNames = [set.value, ...(year ? [`${year} ${set.value}`] : [])];
 
-    const sections = await ctx.db
+  const sections =
+    shared.sections ??
+    (shared.sections = await db
       .query("publishedChecklistSections")
       .withIndex("by_checklist_and_ordinal", (q) => q.eq("checklistId", ready._id))
-      .take(MAX_SECTIONS);
-    const links = await linksUnderSet(ctx.db, set._id);
-    const types = await ctx.db
+      .take(MAX_SECTIONS));
+  const links = shared.links ?? (shared.links = await linksUnderSet(db, set._id));
+  const types =
+    shared.types ??
+    (shared.types = await db
       .query("selectorOptions")
       .withIndex("by_level_and_parent", (q) =>
         q.eq("level", "variantType").eq("parentId", set._id),
       )
-      .take(MAX_VARIANT_TYPES_READ);
-    const siblings = await ctx.db
-      .query("selectorOptions")
-      .withIndex("by_level_and_parent", (q) =>
-        q.eq("level", "insert").eq("parentId", type._id),
-      )
-      .take(MAX_CHECKLIST_SIBLINGS);
+      .take(MAX_VARIANT_TYPES_READ));
+  const siblings = await db
+    .query("selectorOptions")
+    .withIndex("by_level_and_parent", (q) =>
+      q.eq("level", "insert").eq("parentId", type._id),
+    )
+    .take(MAX_CHECKLIST_SIBLINGS);
 
-    return {
-      checklistId: ready._id,
-      variantTypeId: type._id,
-      kind: variantTypeKind(type) ?? null,
-      setNames,
-      sections: sections.map((s) => ({
-        sectionKey: s.sectionKey,
-        name: s.name,
-        rowCount: s.rowCount,
-        ...(s.firstNumber !== undefined ? { firstNumber: s.firstNumber } : {}),
-        ...(s.lastNumber !== undefined ? { lastNumber: s.lastNumber } : {}),
-      })),
-      links: links.map((l) => ({ selectorOptionId: l.selectorOptionId, sectionKey: l.sectionKey })),
-      baseRowIds: types.filter((t) => variantTypeKind(t) === "base").map((t) => t._id),
-      siblings: siblings.map((row) => ({
-        _id: row._id,
-        value: row.value,
-        labels: [
-          ...Object.values(row.platformLabels?.bsc ?? {}),
-          ...Object.values(row.platformLabels?.sportlots ?? {}),
-        ].filter((label): label is string => typeof label === "string"),
-        bscIds: slotIds(row, "bsc"),
-        slIds: slotIds(row, "sportlots"),
-      })),
-    };
-  },
+  return {
+    checklistId: ready._id,
+    variantTypeId: type._id,
+    kind: variantTypeKind(type) ?? null,
+    setNames,
+    sections: sections.map((s) => ({
+      sectionKey: s.sectionKey,
+      name: s.name,
+      rowCount: s.rowCount,
+      ...(s.firstNumber !== undefined ? { firstNumber: s.firstNumber } : {}),
+      ...(s.lastNumber !== undefined ? { lastNumber: s.lastNumber } : {}),
+    })),
+    links: links.map((l) => ({ selectorOptionId: l.selectorOptionId, sectionKey: l.sectionKey })),
+    baseRowIds: types.filter((t) => variantTypeKind(t) === "base").map((t) => t._id),
+    siblings: siblings.map((row) => ({
+      _id: row._id,
+      value: row.value,
+      labels: [
+        ...Object.values(row.platformLabels?.bsc ?? {}),
+        ...Object.values(row.platformLabels?.sportlots ?? {}),
+      ].filter((label): label is string => typeof label === "string"),
+      bscIds: slotIds(row, "bsc"),
+      slIds: slotIds(row, "sportlots"),
+    })),
+  };
+}
+
+export const variantSyncChecklistContext = internalQuery({
+  args: { variantTypeId: v.id("selectorOptions") },
+  returns: v.union(v.null(), variantSyncChecklistContextValidator),
+  handler: async (ctx, args): Promise<VariantSyncChecklistContext | null> =>
+    readVariantSyncChecklistContext(ctx.db, args.variantTypeId),
 });
 
 
@@ -1213,6 +1243,60 @@ export function buildRawOptionsChecklist(
     ...matched,
   };
 }
+
+/**
+ * NEO-724 (Jason, 2026-12-03: "Checked only when 0 pending") — how many checklist
+ * sections the Reconcile step's Pending list holds for this variant type, from the
+ * set's own rows alone. The same `buildRawOptionsChecklist` the sync builds its
+ * `checklist` with, so the sections (every one no row links) and the matches (a
+ * section a saved row already takes) are production's; the wizard opens Reconcile
+ * under a Parallel type with every section listed (`showAllChecklistInitially`) and
+ * under an Insert type on the sections of kind "other" (`checklistScope`).
+ *
+ * What it cannot see: the marketplaces' side of Pending (a fetched set nobody kept
+ * is not stored) and a section the sync would match to a fetched marketplace set.
+ * Exported for its test.
+ */
+export function pendingChecklistSectionCount(context: VariantSyncChecklistContext): number {
+  const checklist = buildRawOptionsChecklist(context, {
+    autoMatched: [],
+    unmatchedBsc: [],
+    unmatchedSl: [],
+  });
+  const placed = new Set(checklist.matches.map((match) => match.sectionKey));
+  const scope = context.kind === "insert" ? "other" : null;
+  return checklist.sections.filter(
+    (section) => !placed.has(section.sectionKey) && (scope === null || section.kind === scope),
+  ).length;
+}
+
+/**
+ * NEO-724 — the Set Up wizard's rail asks, per Reconcile step, how many checklist
+ * sections are still pending (`pendingChecklistSectionCount`). Two numbers, admin only.
+ * A set with no ready checklist, or without that variant type, has none.
+ */
+export const reconcilePending = query({
+  args: { setId: v.id("selectorOptions") },
+  returns: v.object({ inserts: v.number(), parallels: v.number() }),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const types = await ctx.db
+      .query("selectorOptions")
+      .withIndex("by_level_and_parent", (q) =>
+        q.eq("level", "variantType").eq("parentId", args.setId),
+      )
+      .take(MAX_VARIANT_TYPES_READ);
+    // The set's types, links and sections are read once and shared by both kinds' contexts.
+    const shared: SetContextReads = { setId: args.setId, types };
+    const countFor = async (kind: "insert" | "parallel"): Promise<number> => {
+      const type = types.find((row) => variantTypeKind(row) === kind);
+      if (!type) return 0;
+      const context = await readVariantSyncChecklistContext(ctx.db, type._id, shared);
+      return context ? pendingChecklistSectionCount(context) : 0;
+    };
+    return { inserts: await countFor("insert"), parallels: await countFor("parallel") };
+  },
+});
 
 export const fetchRawOptions = action({
   args: {

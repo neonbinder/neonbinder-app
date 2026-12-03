@@ -115,16 +115,11 @@ test(
     await press();
     await expect(setUpStepHeading(page, "Fetch from marketplaces")).toBeVisible();
     await press();
-    await expect(
-      page.getByRole("group", { name: "Map Base", exact: true }).getByRole("option", {
-        name: "Checklist base section: BASE CARDS",
-      }),
-    ).toHaveAttribute("aria-selected", "true");
-    await press("Confirm Base Set");
-    // Reconcile inserts (the hosted Inserts form, whose own heading it shows; no marketplace, nothing
-    // to reconcile) and Group Parallels: nothing to change (the inserts are hand-made).
-    await expect(setUpStepHeading(page, "Syncing Inserts")).toBeVisible();
-    await press();
+    // NEO-724: Map Base, reached by Next, saves its one pre-pick (BASE CARDS) itself and goes on, and
+    // Next goes past every step the rail shows checked: Reconcile inserts is (the Insert type holds the
+    // host), Reconcile parallels is skipped (no Parallel type), so it lands on Group Parallels, where
+    // there is nothing to change (the inserts are hand-made).
+    await expect(page).toHaveURL(/[?&]step=group(&|$)/);
     await expect(page.getByRole("heading", { name: "Group Parallels" }).first()).toBeVisible();
     await press();
     await expect(setUpStepHeading(page, "Attributes")).toBeVisible();

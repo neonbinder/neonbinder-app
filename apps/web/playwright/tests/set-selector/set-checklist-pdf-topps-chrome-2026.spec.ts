@@ -47,8 +47,12 @@
 //   6. Back through the picks to the set. NEO-708: the set is still brand new (one Base, no
 //      card), so its row opens the Set Up wizard, whose Map Base step meets the Base mapped in 2
 //      and opens in re-map mode: "Currently mapped: BSC — …", BASE CARDS ticked, the footer "Next"
-//      while the picks are the mapping and "Re-map Base Set" once one differs; Next moves on and
-//      Back returns. Then clean up: Remove checklist.
+//      throughout (NEO-724), its screen-reader status saying whether Next keeps the mapping or links
+//      the changed picks; Next moves on to the first following step the rail does not show checked
+//      (NEO-724, Jason 2026-12-03: a Reconcile step is checked only with 0 pending; the token
+//      section's set was deleted in 4, so that section is pending again and Reconcile inserts is
+//      not done: Next stops there) and Back returns.
+//      Then clean up: Remove checklist.
 //
 // FIXTURE (SET-REGISTRY.md -> "Baseball -> 2026 -> Topps Chrome"): Baseball >
 // 2026 > All Brands > Topps Chrome (brand "Unknown"). SOLE WRITER of that set's
@@ -427,10 +431,11 @@ test(
       // that counts, so the wizard reads it as mapped (the step list says "done") and its Map Base step
       // opens the mapping form itself in re-map mode: never the old bare "Base is mapped." summary or
       // its "Re-map Base" button. The form says what the Base is mapped to now, ticks the checklist
-      // section the Base links, and its footer reads "Next" while the picks are that mapping; a changed
-      // pick turns it into "Re-map Base Set" (a status says so for a screen reader, and the impact
-      // sentence appears), putting the pick back turns it into "Next" again, and Next moves on with the
-      // mapping as it was. Opening the wizard begins the set's run (NEO-691), so the row then reads
+      // section the Base links, and its footer reads "Next" (NEO-724: always, in the wizard); a
+      // visually hidden status says "Next will keep the current mapping." while the picks are that
+      // mapping and "Next will link these picks." once one changes (and the impact sentence appears),
+      // putting the pick back restores the first, and Next moves on with the mapping as it was. A rail
+      // link is not an arrival by Next, so nothing here saves by itself (NEO-724). Opening the wizard begins the set's run (NEO-691), so the row then reads
       // "Continue set up" (a write this spec owns; the run-start reset is its cleanup, SET-REGISTRY.md).
       // Live SportLots is unmeasured on this set (the registry's row): the Base would need an SL id too.
       const setUpDoor = page.getByRole("link", { name: "Set up this set", exact: true });
@@ -452,7 +457,7 @@ test(
       const footerButton = (name: string) => wizardFooter.getByRole("button", { name, exact: true });
       const pickStatus = mapBase
         .getByRole("status")
-        .filter({ hasText: /^(Next will keep the current mapping\.|Re-map Base Set will link these picks\.)$/ });
+        .filter({ hasText: /^(Next will keep the current mapping\.|Next will link these picks\.)$/ });
       const impact = mapBase.getByText("No cards are linked through the current mapping yet.", { exact: true });
       const currentlyMapped = mapBase.getByText(/^Currently mapped: BSC — \S.*$/);
       const baseCards = mapBase.getByRole("option", { name: "Checklist base section: BASE CARDS", exact: true });
@@ -478,9 +483,9 @@ test(
       // A changed pick: BASE CARDS off (BSC's base stays picked, so the form still has a pick).
       await baseCards.click();
       await expect(baseCards).toHaveAttribute("aria-selected", "false");
-      await expect(footerButton("Re-map Base Set")).toBeEnabled();
-      await expect(footerButton("Next")).toHaveCount(0);
-      await expect(pickStatus).toHaveText("Re-map Base Set will link these picks.");
+      await expect(footerButton("Next")).toBeEnabled();
+      await expect(footerButton("Re-map Base Set")).toHaveCount(0);
+      await expect(pickStatus).toHaveText("Next will link these picks.");
       await expect(impact).toBeVisible();
       await expect(currentlyMapped).toBeVisible();
       await expectAccessible(page, { label: "Set Up wizard: Map Base on a mapped Base, a pick changed" });
@@ -488,8 +493,24 @@ test(
       await baseCards.click();
       await expectPicksAsMapped();
 
-      // Next advances with the picks as mapped (no-write is pinned by the unit tests) and moves on to the next step the set has, Reconcile inserts.
+      // Next advances with the picks as mapped (no-write is pinned by the unit tests) to the first
+      // following step the rail does not show checked (NEO-724). Reconcile inserts has rows (saved in 3)
+      // but is NOT checked: the token section's set was deleted in 4, so that checklist section is
+      // pending again, and a Reconcile step is checked only with 0 pending (Jason, 2026-12-03). So Next
+      // stops on Reconcile inserts. (Reconcile parallels: the synced Parallel type holds no row.)
+      if (isMobile) {
+        const steps = page.getByRole("button", { name: /^Map Base · 3 of \d+$/ });
+        await steps.click();
+        await expect(steps).toHaveAttribute("aria-expanded", "true");
+      }
+      await expect(
+        page.getByRole("navigation", { name: "Set up steps" }).getByRole("link", { name: /^Reconcile inserts\s*,/ }),
+      ).toHaveAccessibleName(/^Reconcile inserts\s*, not done$/);
+      await expect(
+        page.getByRole("navigation", { name: "Set up steps" }).getByRole("link", { name: /^Reconcile parallels\s*,/ }),
+      ).toHaveAccessibleName(/^Reconcile parallels\s*, not done$/);
       await footerButton("Next").click();
+      // Next reads the pending count before it moves (one query round trip): auto-waiting asserts.
       await expect(page).toHaveURL(/[?&]step=inserts(&|$)/);
       await expect(page).toHaveTitle(/Set up a set · Reconcile inserts/);
       await expect(mapBase).toHaveCount(0);

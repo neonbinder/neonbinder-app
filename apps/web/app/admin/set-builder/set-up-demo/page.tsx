@@ -69,7 +69,7 @@ function Wizard({ demo }: { demo: ReturnType<typeof createDemo> }) {
   // brings the page frame the real wizard gets from the app.
   return (
     <div className="min-h-dvh bg-surface text-ink">
-      <main className="mx-auto max-w-7xl px-3 py-3 sm:px-6">
+      <main className="mx-auto max-w-7xl px-3 pt-3 sm:px-6">
         <SetUpShell
           title={`Set up ${SET_NAME}`}
           current={current}

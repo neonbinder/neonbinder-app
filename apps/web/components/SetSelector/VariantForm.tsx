@@ -5,6 +5,7 @@ import type { GenericId } from "convex/values";
 import NeonButton from "../modules/NeonButton";
 import type { DialogPresentation, RenderDialogFooter } from "../modules/DialogFrame";
 import { WaitingOnMarketplaceRun } from "../modules/WaitingOnMarketplace";
+import { LoadingNote, SkeletonBars } from "@/app/collection/final/catalog/Skeleton";
 import { mintWaitKey } from "@/lib/marketplace/wait-key";
 import { primarySlot, slotEntries, slotIds, slotLabel } from "../../convex/platformSlots";
 import { variantTypeKind } from "../../convex/variantRole";
@@ -167,6 +168,13 @@ export default function VariantForm({
   const [message, setMessage] = useState<string | null>(null);
   const [showReconciliation, setShowReconciliation] = useState(false);
   const [reconciliationData, setReconciliationData] = useState<RawOptionsResult | null>(null);
+  // NEO-724 — wizard only: a clean single-platform store opens Reconcile on the rows it just
+  // stored (Ready unfolded), so the operator can edit names the marketplace gave. `listAfterStore`
+  // says why Reconcile is open; `storedIds` are the marketplace ids the store wrote, which the
+  // dialog waits on (it snapshots its rows once, on open).
+  const [listAfterStore, setListAfterStore] = useState(false);
+  // `message` is the sentence the plain (non-wizard) path shows, kept for the fallback below.
+  const [storedIds, setStoredIds] = useState<{ bsc: string[]; sportlots: string[]; message: string } | null>(null);
   // NEO-211 (plan D): rows whose marketplace link the store just detached
   // because that side was reached and no longer lists them. The rows themselves
   // survive — this is the only place the admin is told it happened.
@@ -326,6 +334,8 @@ export default function VariantForm({
     setHeldTotal(0);
     setBrandHeldSkipped([]);
     setStoreHolds(null);
+    setListAfterStore(false);
+    setStoredIds(null);
     const key = mintWaitKey();
     setWaitKey(key);
     try {
@@ -550,7 +560,7 @@ export default function VariantForm({
         // NEO-325: with what was sent, so a withheld twin is named by its id.
         const holds = storeHoldsOf(stored, items);
         setStoreHolds(holds);
-        setMessage(
+        const outcome =
           // NEO-296 — the count is the SERVER'S (`optionsCount`: rows now
           // linked), never `items.length`. The old sentence counted what was
           // SENT, so a truncated store told the operator a number nothing had
@@ -565,8 +575,9 @@ export default function VariantForm({
           converged
             ? `Stored ${stored.optionsCount ?? items.length} variants (single platform)`
             : (stored.message ??
-              "Some variants were not stored. Run the sync again to store the rest."),
-        );
+              "Some variants were not stored. Run the sync again to store the rest.");
+        setMessage(outcome);
+
         // A detach the operator has not seen is a silent data change. Hold the
         // panel open so the notice renders; they close it themselves. Same for
         // an unfinished store — closing would take the only account of it.
@@ -583,7 +594,24 @@ export default function VariantForm({
           brandSkipped.length === 0 &&
           holds === null
         ) {
-          onDone?.();
+          if (embedded) {
+            // NEO-724 (Jason, 2026-12-03): the wizard lists what was stored, as a
+            // multi-platform build does, "so the user can see the inserts that were
+            // built" and edit odd marketplace names. Reconcile opens on the stored rows.
+            setStoredIds({
+              bsc: items.flatMap((i) => (i.platformData.bsc ? [i.platformData.bsc] : [])),
+              sportlots: items.flatMap((i) =>
+                i.platformData.sportlots ? [i.platformData.sportlots] : [],
+              ),
+              message: outcome,
+            });
+            setReconciliationData(result);
+            setListAfterStore(true);
+            setShowReconciliation(true);
+            setMessage(null);
+          } else {
+            onDone?.();
+          }
         }
       }
     } catch (error) {
@@ -765,13 +793,60 @@ export default function VariantForm({
     }
   }, [unlinked]);
 
+  // NEO-724: the store's ids not yet in the saved-rows query, once that query has answered. A render
+  // behind is normal; one that stays missing (an id the store linked somewhere this query does not
+  // list) must not hold the skeleton and Next, so after a moment the step falls back to the plain
+  // "Stored N variants" panel, as before the list-after-store.
+  const storedRowsMissing =
+    listAfterStore &&
+    !!storedIds &&
+    existingVariantRows !== undefined &&
+    !storedIdsSeeded(storedIds, existingVariantRows);
+  const onDoneRef = useRef(onDone);
+  useEffect(() => {
+    onDoneRef.current = onDone;
+  }, [onDone]);
+  // The fallback unmounts the loading block, which may hold focus, and mounts the panel with no focus
+  // move of its own (onDone does nothing here and the shell's heading focus keys on the step). So the
+  // panel takes focus once it is drawn, but only if focus was on the body or inside that block.
+  const loadingGroupRef = useRef<HTMLDivElement | null>(null);
+  const parkFocusOnPanel = useRef(false);
+  useEffect(() => {
+    if (!parkFocusOnPanel.current) return;
+    parkFocusOnPanel.current = false;
+    panelRef.current?.focus({ preventScroll: true });
+  }, [showReconciliation, listAfterStore]);
+  useEffect(() => {
+    if (!storedRowsMissing || !storedIds) return;
+    const fallBack = window.setTimeout(() => {
+      const active = document.activeElement;
+      parkFocusOnPanel.current =
+        !active || active === document.body || !!loadingGroupRef.current?.contains(active);
+      setShowReconciliation(false);
+      setListAfterStore(false);
+      setMessage(storedIds.message);
+      setStoredIds(null);
+      onDoneRef.current?.();
+    }, STORED_ROWS_WAIT_MS);
+    return () => window.clearTimeout(fallBack);
+  }, [storedRowsMissing, storedIds]);
+
   // NEO-681: Reconcile is wanted but not drawable yet (its fetch result or the rows it
   // reads are still arriving). In the wizard the step says so instead of showing nothing.
   const reconcileReady =
     showReconciliation &&
     !!reconciliationData &&
     existingVariantRows !== undefined &&
-    insertTree !== undefined;
+    insertTree !== undefined &&
+    // NEO-724: the dialog snapshots the saved rows once, on open, so after a store it waits
+    // until the query shows every id the store wrote.
+    (!listAfterStore ||
+      !storedIds ||
+      storedIdsSeeded(storedIds, existingVariantRows));
+  // NEO-724: the wizard's two waits — the first sync, and Reconcile's own data — show one
+  // loading block in the shape of what is coming, in place of the "Syncing" card.
+  const reconcileLoading =
+    embedded && ((!settled && !showReconciliation) || (showReconciliation && !reconcileReady));
   const busy = embedded && (loading || !settled || (showReconciliation && !reconcileReady));
   useEffect(() => {
     onBusyChange?.(busy);
@@ -781,7 +856,7 @@ export default function VariantForm({
     <>
       {/* NEO-681: in the wizard the Reconcile dialog is the step's own heading, so the
           "Syncing" card steps aside once it is on screen. The Set Builder keeps it. */}
-      {!(embedded && showReconciliation) && (
+      {!(embedded && showReconciliation) && !reconcileLoading && (
       <div
         ref={panelRef}
         tabIndex={-1}
@@ -917,8 +992,15 @@ export default function VariantForm({
       </div>
       )}
 
-      {embedded && showReconciliation && !reconcileReady && (
-        <EmbeddedReconcileLoading title={`Reconcile ${variantsLabel}`} />
+      {reconcileLoading && (
+        <EmbeddedReconcileLoading
+          groupRef={loadingGroupRef}
+          title={variantTypeValue ? `Reconcile ${variantsLabel}` : null}
+          // NEO-724: no marketplace claim (a set with no links fetches from none), and no names before they load.
+          note={variantTypeValue ? `Loading ${variantsLabel.toLowerCase()}…` : "Loading…"}
+          waitKey={waitKey}
+          waiting={loading && !showReconciliation}
+        />
       )}
 
       {reconcileReady && reconciliationData && (
@@ -929,9 +1011,11 @@ export default function VariantForm({
           // pending checklist section, as if "Show all checklist sections" were ticked.
           showAllChecklistInitially={embedded && variantKind === "parallel"}
           renderFooter={renderFooter}
+          readyInitiallyOpen={listAfterStore}
           onClose={() => {
             setSaveError(null);
             setShowReconciliation(false);
+            setListAfterStore(false);
             onDone?.();
           }}
           onConfirm={handleReconciliationConfirm}
@@ -952,6 +1036,7 @@ export default function VariantForm({
             // a two-sided reconcile is what the operator expects. NEO-496: a
             // dialog the checklist opened was never going to be a store.
             reconciliationData.twinIds &&
+            !listAfterStore &&
             !checklistOpened(reconciliationData) &&
             (reconciliationData.bscOptions.length === 0 ||
               reconciliationData.slOptions.length === 0)
@@ -1037,23 +1122,77 @@ export default function VariantForm({
   );
 }
 
+/** NEO-724 — how long the step waits for the saved-rows query to show a stored id before it stops waiting. */
+const STORED_ROWS_WAIT_MS = 3000;
+
+/** NEO-724 — has the saved-rows query caught up with every marketplace id the store wrote? */
+function storedIdsSeeded(
+  stored: { bsc: string[]; sportlots: string[] },
+  rows: ReadonlyArray<Parameters<typeof slotIds>[0]>,
+): boolean {
+  const have = {
+    bsc: new Set(rows.flatMap((r) => slotIds(r, "bsc"))),
+    sportlots: new Set(rows.flatMap((r) => slotIds(r, "sportlots"))),
+  };
+  return (
+    stored.bsc.every((id) => have.bsc.has(id)) &&
+    stored.sportlots.every((id) => have.sportlots.has(id))
+  );
+}
+
 /**
- * NEO-681 — the wizard's Reconcile step while its data arrives: the step's
- * heading and "Loading…" where the dialog will be, so the area is never blank.
- * It takes focus when the "Syncing" card it replaces dropped it to the body.
+ * NEO-681 / NEO-724 — the wizard's Reconcile step while it waits (the first sync, then
+ * Reconcile's own data): the step's heading (a bar until the variant type resolves), grey
+ * bars in the shape of the Ready and Pending sections, a screen-reader line, and the
+ * marketplace wait line. It takes focus when the "Syncing" card it replaced dropped it.
  */
-function EmbeddedReconcileLoading({ title }: { title: string }) {
+function EmbeddedReconcileLoading({
+  groupRef,
+  title,
+  note,
+  waitKey,
+  waiting,
+}: {
+  groupRef: React.RefObject<HTMLDivElement | null>;
+  title: string | null;
+  note: string;
+  waitKey: string | null;
+  waiting: boolean;
+}) {
   const headingRef = useRef<HTMLHeadingElement | null>(null);
+  // The panel this replaced held focus and is gone, so focus is on the page body. The heading takes it
+  // once it exists; until then (a bar stands in for it) the group itself does, so it never sits on the body.
   useEffect(() => {
     const active = document.activeElement;
-    if (!active || active === document.body) headingRef.current?.focus({ preventScroll: true });
-  }, []);
+    if (!active || active === document.body || active === groupRef.current) {
+      (headingRef.current ?? groupRef.current)?.focus({ preventScroll: true });
+    }
+  }, [title, groupRef]);
   return (
-    <div role="group" aria-label={title} className="space-y-4">
-      <h2 ref={headingRef} tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus-outline">
-        {title}
-      </h2>
-      <p className="text-sm text-ink-3">Loading…</p>
+    <div ref={groupRef} tabIndex={-1} role="group" aria-label={title ?? "Reconcile"} className="space-y-4 focus:outline-none">
+      {title ? (
+        <h2 ref={headingRef} tabIndex={-1} className="w-fit rounded-sm text-lg font-semibold text-ink focus:outline-none">
+          {title}
+        </h2>
+      ) : (
+        <span aria-hidden="true" className="block h-7 w-48 rounded bg-rule motion-safe:animate-pulse" />
+      )}
+      <LoadingNote>{note}</LoadingNote>
+      <WaitingOnMarketplaceRun
+        runKey={waitKey}
+        active={waiting}
+        marketplace="BuySportsCards"
+      />
+      <div className="space-y-6">
+        <section className="space-y-3">
+          <span aria-hidden="true" className="block h-4 w-24 rounded bg-rule motion-safe:animate-pulse" />
+          <SkeletonBars rows={3} />
+        </section>
+        <section className="space-y-3">
+          <span aria-hidden="true" className="block h-4 w-28 rounded bg-rule motion-safe:animate-pulse" />
+          <SkeletonBars rows={5} />
+        </section>
+      </div>
     </div>
   );
 }

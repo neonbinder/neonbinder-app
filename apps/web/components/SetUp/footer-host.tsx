@@ -31,6 +31,8 @@ interface FooterHostBase {
   slot: HTMLElement | null;
   goBack: (() => void) | null;
   setEnter: (press: (() => void) | null) => void;
+  /** NEO-724 — the wizard's Next is waiting on a slow read: the footer's Next is `aria-busy`. */
+  nextBusy?: boolean;
 }
 
 interface FooterHostValue extends FooterHostBase {
@@ -60,10 +62,10 @@ export function FooterHostProvider({
   }, []);
   // The highest rank wins; among equals, the latest to mount.
   const activeId = claims.reduce<Claim | null>((best, c) => (!best || c.rank >= best.rank ? c : best), null)?.id ?? null;
-  const { slot, goBack, setEnter } = value;
+  const { slot, goBack, setEnter, nextBusy } = value;
   const merged = useMemo<FooterHostValue>(
-    () => ({ slot, goBack, setEnter, activeId, claim }),
-    [slot, goBack, setEnter, activeId, claim],
+    () => ({ slot, goBack, setEnter, nextBusy, activeId, claim }),
+    [slot, goBack, setEnter, nextBusy, activeId, claim],
   );
   return <FooterHostContext.Provider value={merged}>{children}</FooterHostContext.Provider>;
 }
@@ -123,6 +125,7 @@ export function StepFooter({
       nextLabel={nextLabel}
       onNext={onNext}
       held={held}
+      busy={host.nextBusy}
       reason={reason}
       nextRef={nextRef}
       skip={skip}

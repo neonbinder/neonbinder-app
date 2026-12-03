@@ -138,6 +138,9 @@ type BaseSetPickerProps = {
      * whether that changed anything.
      */
     checklistSectionKeys?: string[];
+  }, meta?: {
+    /** NEO-724 — the picker confirmed its own pre-picks (`autoConfirm`); the operator pressed nothing. */
+    auto?: boolean;
   }) => Promise<void>;
   slOptions: PlatformItem[];
   bscOptions?: PlatformItem[];
@@ -162,7 +165,8 @@ type BaseSetPickerProps = {
   remapNotice?: BaseRemapNotice;
   /**
    * NEO-708 — the marketplace ids the Base holds now, so the picker can tell
-   * a confirm that changes nothing (its embedded footer then reads "Next").
+   * a confirm that changes nothing (no write; it closes mapped) and to word
+   * the wizard's screen-reader status.
    */
   currentLinks?: BaseCurrentLinks;
   /**
@@ -213,6 +217,15 @@ type BaseSetPickerProps = {
    * unchanged.
    */
   renderFooter?: RenderDialogFooter;
+  /**
+   * NEO-724 — the wizard's Next reached this step and the Base is unmapped:
+   * once the options have loaded, if every marketplace that offers sets has
+   * its one pre-picked set, nothing the operator touched, and no cards ride
+   * on the Base's current links, the picker confirms those picks itself, once,
+   * exactly as the host's Next would. Anything else (two candidates and no
+   * pre-pick on a side, a refusal) leaves the picker for the operator.
+   */
+  autoConfirm?: boolean;
 };
 
 /**
@@ -412,6 +425,7 @@ export default function BaseSetPicker({
   checklist,
   presentation = "modal",
   renderFooter,
+  autoConfirm = false,
 }: BaseSetPickerProps) {
   // NEO-681: inline in a wizard step the picker takes the step's own inset, heading size and name.
   const embedded = presentation === "embedded";
@@ -618,7 +632,7 @@ export default function BaseSetPicker({
     sl?: PlatformItem;
     bsc?: PlatformItem;
     checklist?: string[];
-  }) => {
+  }, auto = false) => {
     const sl = override && "sl" in override ? override.sl : selectedSl;
     const bsc = override && "bsc" in override ? override.bsc : selectedBsc;
     const keys = override?.checklist ?? checklistKeys;
@@ -626,15 +640,38 @@ export default function BaseSetPicker({
     if (confirming || loading) return;
     setConfirming(true);
     try {
-      await onConfirm({
+      const picks = {
         sl,
         bsc,
         ...(checklist ? { checklistSectionKeys: keys } : {}),
-      });
+      };
+      // The second argument exists only for the picker's own confirm, so a host's call keeps its one-argument shape.
+      if (auto) await onConfirm(picks, { auto: true });
+      else await onConfirm(picks);
     } finally {
       setConfirming(false);
     }
   };
+
+  // NEO-724 — see `autoConfirm`. Latched, so a refusal never confirms again.
+  const autoConfirmFired = useRef(false);
+  // Runs after every render on purpose: it reads the pre-pick state the effects above settle, and the latch keeps it to one confirm.
+  useEffect(() => {
+    if (!autoConfirm || autoConfirmFired.current) return;
+    if (!isOpen || loading || confirming || mode !== "initial") return;
+    if (userPicked || userPickedBsc || userPickedChecklist) return;
+    // The cards-at-stake sentence is what the picker shows before a re-point; with it, the operator decides.
+    if (!remapNotice || !currentLinks || (remapNotice.totalCards > 0 && !picksAreCurrent)) return;
+    // Every side that offers sets has its pre-pick (a side with none offered has nothing to decide).
+    if (sortedSlOptions.length > 0 && !selectedSl) return;
+    if (bscCandidates.length > 0 && !selectedBsc) return;
+    // A checklist that offers sections with none pre-ticked is a question for the operator, not a pre-pick.
+    if (checklistSections.length > 0 && checklistKeys.length === 0) return;
+    if (!hasPick) return;
+    autoConfirmFired.current = true;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the host's own confirm, started once (latched) when the pre-picks settle
+    void doConfirm(undefined, true);
+  });
 
   /** The ticked keys with `key` toggled (or forced on). */
   const toggledKeys = (key: string, forceOn = false): string[] =>
@@ -837,13 +874,14 @@ export default function BaseSetPicker({
         // finished, and `base-mapping-cancel-recovers.yaml` uses it as the
         // picker's loaded signal.
         "Loading…"
-      : isRemap
-        ? // NEO-708 — in the wizard, a re-map whose picks are what the Base
-          // holds now just moves on: "Next" until a pick changes.
-          embedded && picksAreCurrent
-          ? "Next"
-          : "Re-map Base Set"
-        : "Confirm Base Set";
+      : embedded
+        ? // NEO-724 — in the wizard the footer reads "Next" for the first map
+          // and for a re-map alike, for consistency with the rest of the flow.
+          // The popup keeps "Re-map Base Set" / "Confirm Base Set".
+          "Next"
+        : isRemap
+          ? "Re-map Base Set"
+          : "Confirm Base Set";
 
   return (
     <DialogFrame
@@ -1277,14 +1315,16 @@ export default function BaseSetPicker({
                 {loading
                   ? "Loading marketplace options…"
                   : hasPick
-                    ? embedded && isRemap
-                      ? // NEO-708 — the footer's Next / Re-map Base Set flip is
-                        // a label change a screen reader would not hear.
+                    ? embedded
+                      ? // NEO-708 — whether Next keeps the mapping or re-links
+                        // it is not visible on the button (NEO-724: the label
+                        // is always "Next" here), so a screen reader is told;
+                        // a first map reads the same "link" sentence.
                         // Visually hidden: no always-on helper text.
                         <span className="sr-only">
-                          {picksAreCurrent
+                          {isRemap && picksAreCurrent
                             ? "Next will keep the current mapping."
-                            : "Re-map Base Set will link these picks."}
+                            : "Next will link these picks."}
                         </span>
                       : ""
                     : checklist
