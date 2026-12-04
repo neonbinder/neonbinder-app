@@ -46,6 +46,16 @@
 //   autographs, the Oversized). Chosen, it folds to "File as: part of insert Base Cards Spotlight" (Change's
 //   description), and the row's `NeonBinder set name for <set>` turns read-only, showing Spotlight's
 //   title. Filed there, no Orange Refractor row exists and Spotlight carries its BSC link.
+// - Counts and tags in the wizard's Reconcile (Jason, 2026-12-04): the Ready chip for `BASE CARDS
+//   GOLD` shows its drawn "Checklist" tag and "2 cards"; the pending Spotlight and Shimmer rows are
+//   described by "2 cards", and their "Checklist" tag is visually hidden (a 1 px box) while it still
+//   begins the row's name.
+// - "Move all to Inserts" (Jason, 2026-12-04), in that second Reconcile Parallels: the Base check sets
+//   aside the six "1991 … Anniversary" sets the filter leaves (the Orange Refractor and five Chrome
+//   refractors). Folded, no Move all; opened, it shows (axe reads it). The Orange Refractor is made its
+//   own set from inside the group, then Move all files the other five as new inserts ("5 sets moved
+//   to Inserts", said in a status), and leaves the Orange Refractor a parallel. Saved, the five sit
+//   under Insert and not under Parallel.
 //
 // FIXTURE (R7a, SET-REGISTRY.md: "Baseball → 2026 → Topps › Topps Update"): a REAL set, because the
 // feature is a BSC link kept on an NB insert, and a hand-made set never carries a marketplace id. This
@@ -92,6 +102,15 @@ const ORANGE = `${AUTOS} Orange Refractor`;
 const OVERSIZED = "1991 Topps Baseball 35th Anniversary Oversized";
 /** A pasted Base parallel no marketplace lists: filed as a new insert, so the set has an insert with no BSC link. */
 const SPOTLIGHT_SECTION = "BASE CARDS SPOTLIGHT";
+/** The pasted Gold section, auto-paired with BSC's Gold. */
+const GOLD_SECTION = "BASE CARDS GOLD";
+/**
+ * BSC's 1991 Chrome refractors (not the autographs'): every one fails the Base check (another set's
+ * cards), so they sit in "N that don't match the Base" and "Move all to Inserts" files them.
+ */
+const CHROME_REFRACTORS = ["Black", "Blue", "Gold", "Purple"]
+  .map((colour) => `1991 Topps Baseball 35th Anniversary Chrome ${colour} Refractor`)
+  .concat("1991 Topps Baseball 35th Anniversary Chrome SuperFractor");
 /** A second one, left pending, so the checklist keeps every Parallels sync a two-source Reconcile. */
 const SHIMMER_SECTION = "BASE CARDS SHIMMER";
 /** The NB title Reconcile gives the Spotlight section (a checklist's capitals, title-cased). */
@@ -164,6 +183,31 @@ test(
     // BASE CARDS GOLD rides on BSC's Gold: a Ready set, unsaved.
     await expandReady(reconcile);
     await expect(reconcile.getByRole("textbox", { name: `NeonBinder set name for ${GOLD}`, exact: true })).toBeVisible();
+
+    // ══ 3a. CARD COUNTS AND TAGS in the wizard's Reconcile (Jason, 2026-12-04: "show the count of
+    // cards on every variant component through Reconcile Inserts, Reconcile Parallels and Group
+    // Parallels"; "we don't need the BSC/Checklist tag on each variant component because the label is
+    // at the top of the column") ══
+    // A pasted section's count is its own rows (two each), so it is known before any Fetch line lands;
+    // a BSC set's count waits on the background Fetch, so none is asserted here.
+    // The Ready chip keeps its visible tag, and shows its count.
+    const goldChip = reconcile.getByText(new RegExp(`^Checklist\\s*${GOLD_SECTION}\\s*2 cards`));
+    await expect(goldChip).toBeVisible();
+    const chipTag = goldChip.getByText("Checklist", { exact: true });
+    await expect(chipTag).toBeVisible();
+    // A drawn tag: wider than the 1 px box a visually hidden one keeps.
+    expect((await chipTag.boundingBox())?.width ?? 0).toBeGreaterThan(1);
+    // A column row: the count beside it, read as its description; its tag is visually hidden and
+    // still begins its accessible name (the column heading says "Checklist" for sighted users).
+    for (const section of [SPOTLIGHT_SECTION, SHIMMER_SECTION]) {
+      const row = reconcile.getByRole("button", { name: `Checklist ${section}`, exact: true });
+      await expect(row).toBeVisible();
+      await expect(row).toHaveAccessibleDescription(/^2 cards(\s|$)/);
+      const rowTag = row.getByText("Checklist", { exact: true });
+      await expect(rowTag).toHaveCount(1);
+      // R2: the hidden tag is measured, paired with the chip's drawn one above.
+      expect((await rowTag.boundingBox())?.width ?? 0).toBeLessThanOrEqual(1);
+    }
 
     // BSC's autographs and the refractor, made their own sets from BSC's Pending list. The Base check
     // (NEO-325) has no Base cards to compare with here, so it sets nothing aside: both stay listed.
@@ -436,11 +480,51 @@ test(
     await openParallelsReconcile("the Set Builder's second Parallels sync");
     const bscFilter = modal.getByRole("textbox", { name: "Filter BSC items", exact: true });
     await bscFilter.fill("1991 Topps Baseball 35th Anniversary");
-    const ownOrange = modal.getByRole("button", { name: `Make its own set: ${ORANGE}`, exact: true });
-    await expect(ownOrange).toBeVisible();
+
+    // ══ 10a. MOVE ALL TO INSERTS (Jason, 2026-12-04: "add a "Move all to Inserts" button ... only
+    // visible when you expand the "N don't match base" link. It only moves the ones left under "don't
+    // match base". If the user clicked "make a set" on one then it would no longer be effected by the
+    // move all button") ══
+    // The Base check (NEO-325) asks about the filtered sets first. The six this filter leaves (the
+    // Orange Refractor and the five Chrome refractors) all fail it (another set's cards), so the six
+    // are set aside, folded. R5 / BSC rule 1: the dialog's "Waiting on BuySportsCards" line covers its
+    // reads. The rest of the column is still being checked; nothing below waits on it.
+    const setAside = (n: number) => modal.getByRole("button", { name: `${n} that don't match the Base, BSC`, exact: true });
+    await expectAfterMarketplace(page, setAside(6), { platform: "BuySportsCards", what: "the Base check of the filtered sets" });
     // The Oversized is an Insert now: the Parallels sync does not offer it again.
     await expect(modal.getByRole("button", { name: `Make its own set: ${OVERSIZED}`, exact: true })).toHaveCount(0);
+    // "Move all to Inserts", or "Move all N to Inserts" once the check has set aside sets this filter
+    // hides (both are the product's words; which one depends on how far the column's check has got).
+    const moveAll = modal.getByRole("button", { name: /^Move all (\d+ )?to Inserts, BSC sets?$/ });
+    await expect(setAside(6)).toHaveAttribute("aria-expanded", "false");
+    // Folded, no Move all (R2: paired with the folded toggle above).
+    await expect(moveAll).toHaveCount(0);
+    await setAside(6).click();
+    await expect(setAside(6)).toHaveAttribute("aria-expanded", "true");
+    await expect(moveAll).toBeVisible();
+    await expect(moveAll).toHaveText(/^Move all (6 )?to Inserts$/);
+    // The Orange Refractor is made its own set from inside the group: Move all leaves it alone.
+    const ownOrange = modal.getByRole("button", { name: `Make its own set: ${ORANGE}`, exact: true });
     await ownOrange.click();
+    await expect(ownOrange).toHaveCount(0);
+    await expect(setAside(5)).toHaveAttribute("aria-expanded", "true");
+    await expect(moveAll).toHaveText(/^Move all (5 )?to Inserts$/);
+    for (const name of CHROME_REFRACTORS) {
+      await expect(modal.getByRole("button", { name: `Make its own set: ${name}`, exact: true })).toBeVisible();
+    }
+    await expectAccessible(page, { within: modal, label: "Set Builder Reconcile Parallels, don't-match group open with Move all" });
+    await moveAll.click();
+    // Said once to a screen reader (the button went with the emptied group); the next key clears it.
+    await expect(modal.getByRole("status").filter({ hasText: /moved to Inserts$/ })).toHaveText("5 sets moved to Inserts");
+    await expect(modal.getByRole("button", { name: /that don't match the Base, BSC$/ })).toHaveCount(0);
+    // Each of the five is its own Ready set, filed as a new insert.
+    for (const name of CHROME_REFRACTORS) {
+      await expect(modal.getByRole("textbox", { name: `NeonBinder set name for ${name}`, exact: true })).toHaveValue(name);
+      await expect(modalChange(name)).toHaveAccessibleDescription("File as: New insert");
+    }
+    await expect(modal.getByText("File as: New insert", { exact: true })).toHaveCount(5);
+    // The one made its own set first is still a parallel: Move all did not reach it.
+    await expect(modalChange(ORANGE)).toHaveAccessibleDescription("File as: Parallel");
     const orangeTitle = modal.getByRole("textbox", { name: `NeonBinder set name for ${ORANGE}`, exact: true });
     await expect(orangeTitle).toHaveValue(ORANGE);
     await expect(orangeTitle).toBeEditable();
@@ -465,14 +549,21 @@ test(
     // Joined, the set saves under the insert's title: the name field shows it, read-only.
     await expect(orangeTitle).toHaveValue(SPOTLIGHT);
     await expect(orangeTitle).not.toBeEditable();
-    await modal.getByRole("button", { name: "Save 2 sets", exact: true }).click();
+    // Gold, the Orange Refractor and the five moved sets.
+    await modal.getByRole("button", { name: "Save 7 sets", exact: true }).click();
     await expect(modal).toBeHidden();
     // It landed in Spotlight: no Orange Refractor row anywhere, and Spotlight carries its BSC link.
-    await columnSearch(page, "Parallels").fill(ORANGE);
+    // The five moved sets are not Parallels either.
+    await columnSearch(page, "Parallels").fill("1991 Topps Baseball 35th Anniversary");
     await expect(columnOption(page, "Parallels", ORANGE)).toHaveCount(0);
+    for (const name of CHROME_REFRACTORS) await expect(columnOption(page, "Parallels", name)).toHaveCount(0);
+    await columnSearch(page, "Parallels").clear();
+    await expect(columnOption(page, "Parallels", GOLD)).toBeVisible();
     await page.goBack();
     await columnOption(page, "Variant Types", "Insert").click();
     await expect(columnOption(page, "Inserts", SPOTLIGHT)).toBeVisible();
+    // Move all filed each of the five as its own insert.
+    for (const name of CHROME_REFRACTORS) await expect(columnOption(page, "Inserts", name)).toBeVisible();
     await columnSearch(page, "Inserts").fill(ORANGE);
     await expect(columnOption(page, "Inserts", ORANGE)).toHaveCount(0);
     await columnSearch(page, "Inserts").fill(SPOTLIGHT);
