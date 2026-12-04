@@ -418,6 +418,7 @@ test(
     for (const held of [AUTOS, OVERSIZED]) {
       await expect(orangeChoices.getByRole("radio", { name: `Add ${ORANGE} to insert ${held}`, exact: true })).toHaveCount(0);
     }
+    await expectAccessible(page, { within: modal, label: "Set Builder Reconcile Parallels, File as with an insert to join" });
     await toSpotlight.click();
     await expect(orangeChoices).toHaveCount(0);
     await expect(modal.getByText(`File as: ${SPOTLIGHT}`, { exact: true })).toBeVisible();
