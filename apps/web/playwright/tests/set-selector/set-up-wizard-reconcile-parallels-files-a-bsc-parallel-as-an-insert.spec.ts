@@ -1,8 +1,9 @@
 // ONE FEATURE (R1, NEO-729; Jason, 2026-12-03: "BSC has a bunch of these inserts listed as parallels
 // instead of inserts. I want them in the right place in NB because NB trusts our data as correct, but
-// we also need to be able to map it so that it falls into the parallel filter in BSC."): on the Set Up
-// wizard's Reconcile parallels step, a BuySportsCards "parallel" that is really an insert is filed as
-// a new insert, and it stays linked to BSC's PARALLEL filter, so its checklist fetch reads its cards.
+// we also need to be able to map it so that it falls into the parallel filter in BSC."): a
+// BuySportsCards "parallel" that is really an insert is filed as an insert (from the Set Up wizard's
+// Reconcile parallels step, from the Set Builder's own Reconcile, or moved later by "Make insert of…"),
+// and it stays linked to BSC's PARALLEL filter, so its checklist fetch reads its cards.
 //
 // R2:
 // - The control: every unsaved Ready set reads "File as: Parallel" with its own `Change where <set> is
@@ -22,20 +23,44 @@
 //   or a wrong filter, `variant=insert`, answers no card: the fetch would keep the checklist's rows
 //   alone and say so) and every card carries its BSC source.
 // - Back steps through the URL at the step changes the spec makes.
+// - The Set Builder's own Reconcile Parallels (the modal, not the wizard) offers the same control: the
+//   checklist's pending `BASE CARDS SPOTLIGHT`, made its own set, unfolds to two radios (every insert
+//   holds a BSC link, so none is offered to join; axe reads it unfolded) and is filed as a new insert;
+//   BSC's Oversized is saved as a Parallel beside it. Spotlight lands under Insert, not Parallel.
+// - "Make insert of…" on that saved BSC-linked parallel (Jason, 2026-12-03: it "moves already-saved
+//   BSC-linked parallels, keeping the filter; joining is only for inserts with no BSC link"): the set
+//   is its own, settled; the visible reason "Already has a BSC link. Keeps its BSC link, so it can only
+//   be an insert."; "New insert named…" (a parallel of a new insert) and the autographs (an insert
+//   holding a BSC id) are unavailable, each saying why; joining Spotlight offers only "The insert
+//   itself", "New parallel" unavailable. axe reads the dialog. New insert it is: the Oversized lands
+//   under Insert, and its fetch saves BSC's 16 cards (its parallel filter survived the move).
+// - Filing into an existing insert: a second Reconcile Parallels no longer offers the moved Oversized;
+//   BSC's Orange Refractor, made its own set, is offered `Add … to insert Base Cards Spotlight` and
+//   never the inserts holding a BSC link (the autographs, the Oversized). Filed there, no Orange
+//   Refractor row exists and Spotlight carries its BSC link.
 //
 // FIXTURE (R7a, SET-REGISTRY.md: "Baseball → 2026 → Topps › Topps Update"): a REAL set, because the
 // feature is a BSC link kept on an NB insert, and a hand-made set never carries a marketplace id. This
 // spec is its SOLE WRITER and is FRESH-ONLY: the door must read "Set up this set" (a re-run on the same
-// seed fails there by name: re-seed first). It writes the set's pasted checklist (BASE CARDS and BASE
-// CARDS GOLD, two real Base cards each), the Base mapping, the Parallel `Gold`, the two filed inserts,
-// the grouping and the 76 committed cards. Nothing is removed: the next seed is its cleanup. BSC is the
-// fake (NEO-552); its recordings hold the set's lists, the Base check's reads, and the autographs'
-// results. The autographs' 76 rows are captured from BSC (`capture-bsc-checklist-teams.mjs`), so no
-// card is asked of BSC one by one.
+// seed fails there by name: re-seed first). It writes the set's pasted checklist (BASE CARDS, BASE CARDS
+// GOLD and two sections no marketplace lists, SPOTLIGHT and SHIMMER, two real Base cards each), the Base
+// mapping, the Parallel `Gold`, the filed inserts, the grouping, the 76 and 16 committed cards, and the
+// Set Builder writes above (SET-REGISTRY.md lists them). Nothing is removed: the next seed is its
+// cleanup. BSC is the fake (NEO-552); its recordings hold the set's lists, the Base check's reads, and
+// the autographs' and the Oversized's results. Both card lists are captured from BSC
+// (`capture-bsc-checklist-teams.mjs`), so no card is asked of BSC one by one.
 //
 // Desktop and mobile: the same steps and names; on a phone the rail is behind the step disclosure.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { columnOption, columnSearch, drillToSet, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
+import {
+  columnOption,
+  columnSearch,
+  drillToSet,
+  openAttributesPanel,
+  setBuilderReady,
+  syncChecklistButton,
+} from "../../support/set-builder";
+import { expectAfterMarketplace } from "../../support/marketplace-wait";
 import {
   CHECKLISTS,
   savedLine,
@@ -53,6 +78,16 @@ const AUTOS = "1991 Topps Baseball 35th Anniversary Chrome Autographs";
 const REFRACTOR = `${AUTOS} Red Refractor`;
 /** A real Base parallel, auto-paired with the checklist's BASE CARDS GOLD: it stays a parallel. */
 const GOLD = "Gold";
+/** Another autographs refractor BSC files as a parallel: joined to an insert with no BSC link. */
+const ORANGE = `${AUTOS} Orange Refractor`;
+/** BSC's 16-card "parallel" that is an insert too: saved as a parallel, then moved by "Make insert of…". */
+const OVERSIZED = "1991 Topps Baseball 35th Anniversary Oversized";
+/** A pasted Base parallel no marketplace lists: filed as a new insert, so the set has an insert with no BSC link. */
+const SPOTLIGHT_SECTION = "BASE CARDS SPOTLIGHT";
+/** A second one, left pending, so the checklist keeps every Parallels sync a two-source Reconcile. */
+const SHIMMER_SECTION = "BASE CARDS SHIMMER";
+/** The NB title Reconcile gives the Spotlight section (a checklist's capitals, title-cased). */
+const SPOTLIGHT = "Base Cards Spotlight";
 
 /** Two real Base cards, and the same two as the Gold parallel: the checklist the wizard is given. */
 const CHECKLIST = [
@@ -60,6 +95,12 @@ const CHECKLIST = [
   "US13 Danny Jansen - Texas Rangers",
   "US100 Andrew McCutchen - Texas Rangers",
   "BASE CARDS GOLD",
+  "US13 Danny Jansen - Texas Rangers",
+  "US100 Andrew McCutchen - Texas Rangers",
+  SPOTLIGHT_SECTION,
+  "US13 Danny Jansen - Texas Rangers",
+  "US100 Andrew McCutchen - Texas Rangers",
+  SHIMMER_SECTION,
   "US13 Danny Jansen - Texas Rangers",
   "US100 Andrew McCutchen - Texas Rangers",
   "",
@@ -96,8 +137,8 @@ test(
     await setChecklistPanel(page).getByRole("button", { name: "Paste one instead" }).click();
     const preview = page.getByRole("dialog", { name: "Checklist preview" });
     await preview.getByRole("textbox", { name: "Paste the set's checklist" }).fill(CHECKLIST);
-    await expect(preview.getByText("2 sections", { exact: true })).toBeVisible();
-    await expect(preview.getByText("4 cards", { exact: true })).toBeVisible();
+    await expect(preview.getByText("4 sections", { exact: true })).toBeVisible();
+    await expect(preview.getByText("8 cards", { exact: true })).toBeVisible();
     await preview.getByRole("button", { name: "Save checklist" }).click();
     await expect(preview).toBeHidden();
     await expect(setUpNext(page)).not.toHaveAttribute("aria-disabled", "true");
@@ -249,5 +290,151 @@ test(
     // Any one saved card wears its BSC source: BSC's own name for the set.
     await expect(page.getByTitle(`BSC source: ${AUTOS}`, { exact: true }).first()).toBeVisible();
     await expect(page.getByText(`Attributes for ${AUTOS} (Insert)`, { exact: true })).toBeVisible();
+
+    // ══ 8. THE SET BUILDER'S OWN RECONCILE: a Pending set filed as a new insert ══
+    // The Parallels sync reads BSC and the checklist (Spotlight and Shimmer are still pending), so
+    // the Reconcile dialog opens, and every unsaved Ready set offers where it is filed.
+    const syncParallels = page.getByRole("button", { name: "Sync Parallels", exact: true });
+    const modal = page.getByRole("dialog", { name: "Reconcile Parallels", exact: true });
+    const openParallelsReconcile = async (what: string) => {
+      await drillToSet(page, env, TARGET);
+      await columnOption(page, "Variant Types", "Parallel").click();
+      await syncParallels.click();
+      // R5 / BSC rule 1: the Parallels column's "Waiting on BuySportsCards" line covers the read.
+      await expectAfterMarketplace(page, modal, { platform: "BuySportsCards", what });
+    };
+    const modalChange = (name: string) => modal.getByRole("button", { name: `Change where ${name} is filed`, exact: true });
+    const modalFileAs = (name: string) => modal.getByRole("radiogroup", { name: `File as, ${name}`, exact: true });
+    // The dialog's Ready list is always open (the wizard's folds; `expandReady` is the wizard's).
+
+    await openParallelsReconcile("the Set Builder's Parallels sync");
+    await modal
+      .getByRole("button", { name: `Make its own set from checklist section: ${SPOTLIGHT_SECTION}`, exact: true })
+      .click();
+    await modal.getByRole("textbox", { name: "Filter BSC items", exact: true }).fill(OVERSIZED);
+    await modal.getByRole("button", { name: `Make its own set: ${OVERSIZED}`, exact: true }).click();
+    await expect(modal.getByRole("textbox", { name: `NeonBinder set name for ${SPOTLIGHT}`, exact: true })).toHaveValue(SPOTLIGHT);
+    await expect(modal.getByRole("textbox", { name: `NeonBinder set name for ${OVERSIZED}`, exact: true })).toHaveValue(OVERSIZED);
+    await modalChange(SPOTLIGHT).click();
+    const spotlightChoices = modalFileAs(SPOTLIGHT);
+    // Every insert under the set's Insert type holds a BSC link, so none is offered to join.
+    await expect(spotlightChoices.getByRole("radio")).toHaveCount(2);
+    await expect(spotlightChoices.getByRole("radio", { name: `File ${SPOTLIGHT} as a parallel`, exact: true })).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    await expect(spotlightChoices.getByRole("radio", { name: `Add ${SPOTLIGHT} to insert ${AUTOS}`, exact: true })).toHaveCount(0);
+    await expectAccessible(page, { within: modal, label: "Set Builder Reconcile Parallels, File as unfolded" });
+    await spotlightChoices.getByRole("radio", { name: `File ${SPOTLIGHT} as a new insert`, exact: true }).click();
+    await expect(spotlightChoices).toHaveCount(0);
+    await expect(modalChange(SPOTLIGHT)).toBeFocused();
+    await expect(modal.getByText("File as: New insert", { exact: true })).toHaveCount(1);
+    await expect(modal.getByText("File as: Parallel", { exact: true })).toHaveCount(1);
+    // Gold (saved by the wizard) is the third Ready set.
+    await modal.getByRole("button", { name: "Save 3 sets", exact: true }).click();
+    await expect(modal).toBeHidden();
+    // Spotlight is an Insert now, with no BSC link; the Oversized is a Parallel, linked to BSC.
+    await expect(columnOption(page, "Parallels", OVERSIZED)).toBeVisible();
+    await columnSearch(page, "Parallels").fill(SPOTLIGHT);
+    await expect(columnOption(page, "Parallels", SPOTLIGHT)).toHaveCount(0);
+    await page.goBack();
+    await columnOption(page, "Variant Types", "Insert").click();
+    await expect(columnOption(page, "Inserts", SPOTLIGHT)).toBeVisible();
+
+    // ══ 9. MAKE INSERT OF… a saved BSC-linked parallel: only an insert can hold its BSC link ══
+    await drillToSet(page, env, TARGET);
+    await columnOption(page, "Variant Types", "Parallel").click();
+    await columnOption(page, "Parallels", OVERSIZED).click();
+    await expect(page.getByText(`Attributes for ${OVERSIZED}`)).toBeVisible();
+    await openAttributesPanel(page);
+    await expect(page.getByLabel(`${OVERSIZED} is attached as a BSC variant`, { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Make insert of…", exact: true }).click();
+    const makeInsert = page.getByRole("dialog", { name: `Make “${OVERSIZED}” an insert`, exact: true });
+    await expect(makeInsert).toBeVisible();
+    // Its BSC link keeps it in its own set: the one set, settled.
+    await expect(makeInsert.getByText("Insert of: Topps Update", { exact: true })).toBeVisible();
+    // Why the other choices are out, said on screen: an insert with a BSC link cannot take a second.
+    await expect(
+      makeInsert.getByText("Already has a BSC link. Keeps its BSC link, so it can only be an insert.", { exact: true }),
+    ).toBeVisible();
+    const newInsert = makeInsert.getByRole("radio", { name: `New insert: ${OVERSIZED}`, exact: true });
+    await expect(newInsert).toHaveAttribute("aria-checked", "true");
+    const named = makeInsert.getByRole("radio", { name: "New insert named…", exact: true });
+    await expect(named).toHaveAttribute("aria-disabled", "true");
+    await expect(named).toHaveAccessibleDescription("Keeps its BSC link, so it can only be an insert.");
+    const addToAutos = makeInsert.getByRole("radio", { name: `Add to ${AUTOS}`, exact: true });
+    await expect(addToAutos).toHaveAttribute("aria-disabled", "true");
+    await expect(addToAutos).toHaveAccessibleDescription("Already has a BSC link.");
+    // An insert with no BSC link is open to it, but only as the insert itself: no parallel under it.
+    await makeInsert.getByRole("radio", { name: `Add to ${SPOTLIGHT}`, exact: true }).click();
+    await expect(makeInsert.getByText(`Where it goes: ${SPOTLIGHT}`, { exact: true })).toBeVisible();
+    await expect(makeInsert.getByRole("radio", { name: "The insert itself", exact: true })).toHaveAttribute("aria-checked", "true");
+    const newParallel = makeInsert.getByRole("radio", { name: "New parallel", exact: true });
+    await expect(newParallel).toHaveAttribute("aria-disabled", "true");
+    await expect(newParallel).toHaveAccessibleDescription("Keeps its BSC link, so it can only be an insert.");
+    await expect(makeInsert.getByText("Keeps its BSC link, so it can only be an insert.", { exact: true })).toBeVisible();
+    await expect(makeInsert.getByRole("button", { name: `Add it to ${SPOTLIGHT}`, exact: true })).toBeVisible();
+    await expectAccessible(page, { within: makeInsert, label: "Make insert of a BSC-linked parallel, an insert with no BSC link chosen" });
+    // New insert it is.
+    await makeInsert.getByRole("button", { name: "Change where it goes", exact: true }).click();
+    await newInsert.click();
+    await expect(newInsert).toHaveAttribute("aria-checked", "true");
+    await expect(makeInsert.getByRole("radio", { name: "The insert itself", exact: true })).toHaveCount(0);
+    await makeInsert.getByRole("button", { name: "Make it an insert", exact: true }).click();
+    await expect(makeInsert).toBeHidden();
+    await expect(
+      page.getByText(`“${OVERSIZED}” now lives at Topps Update › Insert › ${OVERSIZED}.`, { exact: true }).first(),
+    ).toBeVisible();
+    // It sits under Insert now, its BSC link with it, and its fetch reads BSC's parallel filter.
+    await expect(page.getByText(`Attributes for ${OVERSIZED} (Insert)`, { exact: true })).toBeVisible();
+    await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
+    const oversizedFacts = await usePublishersChecklist(page, CHECKLISTS.toppsUpdate2026Oversized1991);
+    await syncChecklistButton(page).click();
+    await settleChecklistFetch(page, env, { facts: oversizedFacts, what: `${OVERSIZED}'s fetch` });
+    const oversizedSaved = savedLine(page, oversizedFacts.rows);
+    if (await settleWalkAfterCommit(page, oversizedSaved)) await saveForLater(page);
+    // All 16 came back from BSC under its parallel filter and paired with the checklist's rows.
+    await expect(oversizedSaved).toContainText(
+      /^Saved 16 cards\. BSC and your checklist agreed on every one, so Match Cards sat this one out\./,
+    );
+    await expect(page.getByRole("heading", { name: "Cards (16)", exact: true })).toBeVisible();
+    await expect(page.getByTitle(`BSC source: ${OVERSIZED}`, { exact: true }).first()).toBeVisible();
+
+    // ══ 10. FILE INTO AN EXISTING INSERT: only one with no BSC link is offered ══
+    await openParallelsReconcile("the Set Builder's second Parallels sync");
+    const bscFilter = modal.getByRole("textbox", { name: "Filter BSC items", exact: true });
+    await bscFilter.fill("1991 Topps Baseball 35th Anniversary");
+    const ownOrange = modal.getByRole("button", { name: `Make its own set: ${ORANGE}`, exact: true });
+    await expect(ownOrange).toBeVisible();
+    // The Oversized is an Insert now: the Parallels sync does not offer it again.
+    await expect(modal.getByRole("button", { name: `Make its own set: ${OVERSIZED}`, exact: true })).toHaveCount(0);
+    await ownOrange.click();
+    await modalChange(ORANGE).click();
+    const orangeChoices = modalFileAs(ORANGE);
+    await expect(orangeChoices.getByRole("radio")).toHaveCount(3);
+    const toSpotlight = orangeChoices.getByRole("radio", { name: `Add ${ORANGE} to insert ${SPOTLIGHT}`, exact: true });
+    await expect(toSpotlight).toHaveAttribute("aria-checked", "false");
+    // The inserts holding a BSC link are not offered.
+    for (const held of [AUTOS, OVERSIZED]) {
+      await expect(orangeChoices.getByRole("radio", { name: `Add ${ORANGE} to insert ${held}`, exact: true })).toHaveCount(0);
+    }
+    await toSpotlight.click();
+    await expect(orangeChoices).toHaveCount(0);
+    await expect(modal.getByText(`File as: ${SPOTLIGHT}`, { exact: true })).toBeVisible();
+    await modal.getByRole("button", { name: "Save 2 sets", exact: true }).click();
+    await expect(modal).toBeHidden();
+    // It landed in Spotlight: no Orange Refractor row anywhere, and Spotlight carries its BSC link.
+    await columnSearch(page, "Parallels").fill(ORANGE);
+    await expect(columnOption(page, "Parallels", ORANGE)).toHaveCount(0);
+    await page.goBack();
+    await columnOption(page, "Variant Types", "Insert").click();
+    await expect(columnOption(page, "Inserts", SPOTLIGHT)).toBeVisible();
+    await columnSearch(page, "Inserts").fill(ORANGE);
+    await expect(columnOption(page, "Inserts", ORANGE)).toHaveCount(0);
+    await columnSearch(page, "Inserts").fill(SPOTLIGHT);
+    await columnOption(page, "Inserts", SPOTLIGHT).click();
+    await expect(page.getByText(`Attributes for ${SPOTLIGHT} (Insert)`, { exact: true })).toBeVisible();
+    await openAttributesPanel(page);
+    await expect(page.getByLabel(`${ORANGE} is attached as a BSC variant`, { exact: true })).toBeVisible();
   },
 );

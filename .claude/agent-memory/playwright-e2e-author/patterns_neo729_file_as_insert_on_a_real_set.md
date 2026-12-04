@@ -1,6 +1,6 @@
 ---
 name: patterns_neo729_file_as_insert_on_a_real_set
-description: NEO-729 "File as" in wizard Reconcile parallels on a real BSC set: why a checklist section is needed, handles, rail past Fetch, the unlink and filter plants, probing BSC facets for a fixture
+description: NEO-729 "File as" (wizard and Set Builder Reconcile) and Make insert of… on a BSC-linked parallel, on a real BSC set: keeping Reconcile two-source, handles, modal vs wizard differences, plants scoped to the modal, probing BSC facets
 metadata:
   type: project
 ---
@@ -34,3 +34,22 @@ planted request.
 **Fixture search:** BSC's public shop search with `size: 1` returns `aggregations.variant` and
 `aggregations.variantName` per set; scanning a year's sets for "parallel names with colour children
 and a count unlike Base" took ~10 min for 340 sets. See [[compare-a-publisher-checklist-with-bsc-facets]].
+
+**Set Builder Reconcile (the modal) vs the wizard:** the modal's Ready list has no fold toggle
+(`expandReady` is the wizard's), and its Save counts every Ready set, saved ones too ("Save 3 sets" with
+the wizard's Gold beside two new ones). A Parallels sync opens the modal only while a base-child
+checklist section is pending: paste one section no marketplace lists (`BASE CARDS <WORD>`, same cards as
+the base) for each Set Builder sync you need, or the sync auto-stores BSC's parallels with no dialog.
+A checklist section made its own set is titled by `checklistSetTitle` ("BASE CARDS SPOTLIGHT" -> "Base
+Cards Spotlight"); its button is `Make its own set from checklist section: <SECTION>`.
+
+**Make insert of… on a BSC-linked parallel:** only its own set ("Insert of: <set>" folded); reasons as
+one visible `<p>` and per radio as `title` (read with `toHaveAccessibleDescription`), unavailable radios
+`aria-disabled="true"`. The parallel's link is perceivable in the open attributes panel as
+`getByLabel("<label> is attached as a BSC variant")`. A small BSC "parallel" (16 cards) makes the fetch
+proof cheap: find one with the facet probe below and capture it.
+
+**Plants on VariantForm reach the wizard first** (it embeds the same form): scope the break with the
+form's `embedded` flag (`&& embedded` / `|| !embedded`) so the Set Builder's own assertions are the
+ones that go red. A plant without `--expect` does NOT re-seed when the spec last ran in the other
+project: run `e2e-run.mjs seed`, then plant with `--expect`.
