@@ -695,8 +695,9 @@ function DraggableItem({
     opacity: isDragging ? 0.4 : 1,
   };
 
+  // The column's own heading says which source this is, so a row shows no
+  // badge; its accessible name still begins with the source ("BSC <name>").
   const platformLabel = source.badge;
-  const platformColor = TONE_CLASSES[source.tone].badge;
 
   // NEO-716: the name always gets at least 9rem; in a column too narrow for that beside the
   // button, the row wraps and the button sits under the name (never a one-letter-wide name).
@@ -732,11 +733,7 @@ function DraggableItem({
         className="flex-[1_1_9rem] min-w-0 self-stretch flex items-start gap-2 px-3 py-2 rounded-lg cursor-grab active:cursor-grabbing focus-outline focus-visible:outline-offset-[-2px]"
       >
         {status && <RunGlyph kind={status.kind} tones={CHECK_GLYPH_TONE} />}
-        <span
-          className={`text-[10px] px-1.5 py-0.5 rounded border ${platformColor} shrink-0 mt-0.5`}
-        >
-          {platformLabel}
-        </span>
+        <span className="sr-only">{platformLabel}</span>
         <span className="text-ink-2 break-words min-w-0">{name}</span>
         {status && <span className="sr-only">{`, ${status.srText}`}</span>}
       </div>

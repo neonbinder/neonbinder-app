@@ -215,7 +215,12 @@ const keepAll = (side: "SportLots" | "BSC") =>
   screen.getByRole("button", {
     name: new RegExp(`^Keep all( \\d+)?, ${side} sets?$`),
   }) as HTMLButtonElement;
-const srStatusIn = (row: HTMLElement) => row.querySelector(".sr-only")?.textContent ?? "";
+// The row's status words: the sr-only span that follows the name (", matches the Base").
+// The source prefix ("BSC") is sr-only too, and comes first.
+const srStatusIn = (row: HTMLElement) =>
+  [...row.querySelectorAll(".sr-only")]
+    .map((el) => el.textContent ?? "")
+    .find((text) => text.startsWith(",")) ?? "";
 
 async function savedItems(onConfirm: ReturnType<typeof vi.fn>) {
   fireEvent.click(screen.getByText(/^Save \d+ sets?$/));
