@@ -120,6 +120,9 @@ async function renderModal(insertPlacement: InsertPlacementOptions | null = PLAC
 const toggle = () => screen.getByRole("button", { name: /that don't match the Base, SportLots$/ });
 const moveAll = (name = "Move all to Inserts, SportLots sets") =>
   screen.queryByRole("button", { name });
+// The footer's own sr-only status, just before the title-clash one.
+const movedNote = (regions: HTMLElement[]) =>
+  regions.find((r) => r.classList.contains("sr-only") && r.nextElementSibling?.className.includes("text-neon-pink-text"))!;
 const ownSet = (label: string) => screen.queryByLabelText(`Make its own set: ${label}`);
 const filter = () => screen.getByLabelText("Search SportLots items") as HTMLInputElement;
 
@@ -239,6 +242,34 @@ describe("Move all to Inserts (NEO-729)", () => {
     fireEvent.click(moveAll()!);
     await flushFrame();
     expect(document.activeElement).toBe(filter());
+  });
+
+  test("says what it did in its own status region, before focus moves", async () => {
+    await renderModal();
+    fireEvent.click(toggle());
+    const regions = screen.getAllByRole("status");
+    const spoken = movedNote(regions);
+    expect(spoken.textContent).toBe("");
+    fireEvent.click(moveAll()!);
+    // Set with the dispatch: before the frame that moves focus has run.
+    expect(spoken.textContent).toBe("3 sets moved to Inserts");
+    expect(document.activeElement).not.toBe(filter());
+    await flushFrame();
+    expect(document.activeElement).toBe(filter());
+    // Apart from the footer's title-clash status.
+    expect(regions.filter((r) => r !== spoken).every((r) => !r.textContent?.includes("moved"))).toBe(true);
+    // The next press clears it.
+    fireEvent.pointerDown(filter());
+    expect(spoken.textContent).toBe("");
+  });
+
+  test("says '1 set' for one", async () => {
+    await renderModal();
+    fireEvent.click(toggle());
+    fireEvent.change(filter(), { target: { value: "two" } });
+    fireEvent.click(moveAll("Move all 1 to Inserts, SportLots set")!);
+    const spoken = movedNote(screen.getAllByRole("status"));
+    expect(spoken.textContent).toBe("1 set moved to Inserts");
   });
 
   test("its words come from BASE_MATCH_COPY", () => {

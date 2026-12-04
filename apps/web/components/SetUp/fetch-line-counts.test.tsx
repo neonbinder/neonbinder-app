@@ -8,6 +8,7 @@ import { fetchLineCounts, type FetchCountLine } from "./fetch-line-counts";
 
 const line = (over: Partial<FetchCountLine>): FetchCountLine => ({
   side: "bsc",
+  kind: "checklist",
   status: "ok",
   platformValue: "b1",
   variantTypeId: "vtInserts",
@@ -37,6 +38,19 @@ describe("fetchLineCounts", () => {
       "vtInserts",
     );
     expect([...counts.keys()]).toEqual(["bsc:ok"]);
+  });
+
+  test("an options line is ignored, even one that carries an id and a count", () => {
+    const counts = fetchLineCounts(
+      [
+        line({ kind: "options", platformValue: "b1", rowCount: 99 }),
+        line({ kind: "options", platformValue: "b2", rowCount: 5 }),
+        line({ kind: "checklist", platformValue: "b2", rowCount: 8 }),
+      ],
+      "vtInserts",
+    );
+    expect(counts.has("bsc:b1")).toBe(false);
+    expect(counts.get("bsc:b2")).toBe(8);
   });
 
   test("a line with no row count or no id gives nothing", () => {

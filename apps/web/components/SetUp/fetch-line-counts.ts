@@ -11,6 +11,8 @@
 
 export interface FetchCountLine {
   side: "bsc" | "sportlots";
+  /** Only a checklist line counts cards; an options line (the set list) carries none. */
+  kind: "checklist" | "options";
   status: string;
   platformValue?: string;
   variantTypeId?: string;
@@ -24,7 +26,7 @@ export function fetchLineCounts(
   // key -> variant type (or "" for a line with none) -> summed rowCount
   const byKey = new Map<string, Map<string, number>>();
   for (const line of lines) {
-    if (line.status !== "ok" || line.platformValue === undefined || line.rowCount === undefined) continue;
+    if (line.kind !== "checklist" || line.status !== "ok" || line.platformValue === undefined || line.rowCount === undefined) continue;
     const key = `${line.side}:${line.platformValue}`;
     const type = line.variantTypeId ?? "";
     const types = byKey.get(key) ?? new Map<string, number>();

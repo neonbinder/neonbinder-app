@@ -203,11 +203,11 @@ describe("Reconcile step while the form is still loading", () => {
 describe("Reconcile step card counts (NEO-729)", () => {
   it("hands the form each marketplace set's count from the fetch lines, this type's first", () => {
     hoisted.lines = [
-      { side: "bsc", status: "ok", platformValue: "b1", variantTypeId: "vt1", rowCount: 30 },
-      { side: "bsc", status: "ok", platformValue: "b1", variantTypeId: "vt1", rowCount: 12 },
-      { side: "bsc", status: "ok", platformValue: "b1", variantTypeId: "vtOther", rowCount: 99 },
-      { side: "sportlots", status: "ok", platformValue: "s1", variantTypeId: "vtOther", rowCount: 8 },
-      { side: "sportlots", status: "failed", platformValue: "s2", variantTypeId: "vt1", rowCount: 5 },
+      { side: "bsc", kind: "checklist", status: "ok", platformValue: "b1", variantTypeId: "vt1", rowCount: 30 },
+      { side: "bsc", kind: "checklist", status: "ok", platformValue: "b1", variantTypeId: "vt1", rowCount: 12 },
+      { side: "bsc", kind: "checklist", status: "ok", platformValue: "b1", variantTypeId: "vtOther", rowCount: 99 },
+      { side: "sportlots", kind: "checklist", status: "ok", platformValue: "s1", variantTypeId: "vtOther", rowCount: 8 },
+      { side: "sportlots", kind: "checklist", status: "failed", platformValue: "s2", variantTypeId: "vt1", rowCount: 5 },
     ];
     renderStep();
     expect(Object.fromEntries(hoisted.cardCounts ?? [])).toEqual({ "bsc:b1": 42, "sportlots:s1": 8 });

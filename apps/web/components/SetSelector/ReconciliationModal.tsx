@@ -1799,6 +1799,21 @@ function ReconciliationDialog({
   // NEO-729 — where each unsaved set is filed, by the set's key. Absent is
   // "a parallel". Dialog state only: never stored, never in the URL.
   const [placements, setPlacements] = useState<Record<string, Placement>>({});
+  // NEO-729 — what "Move all to Inserts" just did, spoken once (WCAG 4.1.3: the
+  // list it empties takes the pressed button with it, and focus moves on). Its own
+  // always-mounted status region in the footer, apart from the title-clash one.
+  // The next press, key or status clears it.
+  const [movedNote, setMovedNote] = useState("");
+  useEffect(() => {
+    if (!movedNote) return;
+    const clear = () => setMovedNote("");
+    document.addEventListener("pointerdown", clear, true);
+    document.addEventListener("keydown", clear, true);
+    return () => {
+      document.removeEventListener("pointerdown", clear, true);
+      document.removeEventListener("keydown", clear, true);
+    };
+  }, [movedNote]);
   /**
    * NEO-220 — is the "throw this session away?" confirm on screen?
    *
@@ -3179,6 +3194,8 @@ function ReconciliationDialog({
         return next;
       });
       setPicks({});
+      // Spoken now, in the same batch as the dispatch and before the focus move.
+      setMovedNote(`${plural(columnMismatched.length, "set")} moved to Inserts`);
       // The list this emptied took the focused button with it.
       requestAnimationFrame(() => filterRefs[key].current?.focus());
     };
@@ -4105,6 +4122,11 @@ function ReconciliationDialog({
           {/* NEO-325 — why Save is unavailable, said beside it. Always
               mounted so the region exists before a clash fills it (polite:
               it appears as the operator types). Empty, it takes no room. */}
+          {/* NEO-729 — "Move all to Inserts" spoken, never shown. Separate from the
+              title-clash status below so a clash never rewrites it. */}
+          <div role="status" className="sr-only">
+            {movedNote}
+          </div>
           <div
             role="status"
             className="max-w-md text-right text-sm text-neon-pink-text space-y-1"
