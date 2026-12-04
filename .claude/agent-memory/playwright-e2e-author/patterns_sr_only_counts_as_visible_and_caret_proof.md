@@ -31,3 +31,11 @@ names as "Name , print run 1", not "Name, print run 1" (NEO-714 paste
 preview). Match it with a regex (`^Name ?, print run 1$`), and read the
 aria-hidden visible token separately with `getByText(..., { exact: true })`
 (text locators ignore aria-hidden).
+
+Proving a tag went sr-only (NEO-729 Reconcile rows): measure it. Locate the
+tag by text inside the row's handle and assert
+`(await tag.boundingBox())?.width ?? 0` is `<= 1`, paired with a drawn twin
+(the Ready chip's tag) at `> 1`. A plant that drew the tag again went red
+(58 px). Locate a chip whose spans concatenate with no spaces by a regex with
+`\s*` between the pieces (`/^Checklist\s*BASE CARDS GOLD\s*2 cards/`): the
+deepest element holding all of them is the chip.
