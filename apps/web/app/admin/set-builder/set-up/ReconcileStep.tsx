@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type MutableRefObject } from "react";
+import { useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
 import VariantForm from "@/components/SetSelector/VariantForm";
 import { StepFooter } from "@/components/SetUp/footer-host";
 import { PANE_STEP_HEIGHT } from "@/components/SetUp/ui";
+import { fetchLineCounts } from "@/components/SetUp/fetch-line-counts";
 import StepMessage from "./StepMessage";
 import type { SetUpStepProps } from "./step-types";
 
@@ -21,24 +24,33 @@ export default function ReconcileStep({
   which,
   ...props
 }: SetUpStepProps & { which: "inserts" | "parallels" }) {
-  const { facts, go } = props;
+  const { setId, facts, go } = props;
   const type = which === "inserts" ? facts.insertType : facts.parallelType;
   const label = which === "inserts" ? "Inserts" : "Parallels";
   if (!type) {
     return <StepMessage heading={`Reconcile ${label.toLowerCase()}`} message={`This set has no ${label}.`} go={go} />;
   }
-  return <ReconcileBody key={type._id} variantTypeId={type._id} go={go} />;
+  return <ReconcileBody key={type._id} setId={setId} variantTypeId={type._id} go={go} />;
 }
 
 function ReconcileBody({
+  setId,
   variantTypeId,
   go,
 }: {
+  setId: SetUpStepProps["setId"];
   variantTypeId: NonNullable<SetUpStepProps["facts"]["insertType"]>["_id"];
   go: SetUpStepProps["go"];
 }) {
   // The sync or Reconcile's data is still arriving: Next waits (the footer below says why).
   const [busy, setBusy] = useState(false);
+  // NEO-729: each marketplace set's card count, from the Fetch step's lines (the query the wizard
+  // page already subscribes to, same arguments). A set with no count draws none.
+  const fetched = useQuery(api.marketplaceFetchCache.statusForSet, { setId });
+  const cardCounts = useMemo(
+    () => fetchLineCounts(fetched?.lines ?? [], variantTypeId),
+    [fetched, variantTypeId],
+  );
   // Which button asked decides where the dialog's close leads.
   const intent = useRef<"next" | "back" | null>(null);
   // A press on one of the form's own buttons (Close, Cancel) in the same event.
@@ -72,6 +84,7 @@ function ReconcileBody({
         onDone={onDone}
         presentation="embedded"
         onBusyChange={setBusy}
+        cardCounts={cardCounts}
         renderFooter={(actions) => (
           <>
             <SaveWatch busy={actions.busy} intent={intent} saved={saved} />

@@ -18,6 +18,7 @@ import {
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import NeonButton from "../modules/NeonButton";
+import { cardsText } from "../SetUp/FetchLedger";
 import { ConfirmDialog } from "../modules/confirm-dialog";
 import DialogFrame, {
   DialogFooterSlot,
@@ -234,7 +235,7 @@ export type ReconcileChecklist = {
    */
   rowLinks?: Array<{
     rowId: Id<"selectorOptions">;
-    sections: Array<{ sectionKey: string; name: string }>;
+    sections: Array<{ sectionKey: string; name: string; rowCount?: number }>;
   }>;
 };
 
@@ -395,6 +396,14 @@ type ReconciliationModalProps = {
    * nothing.
    */
   insertPlacement?: InsertPlacementOptions;
+  /**
+   * NEO-729 (Jason, 2026-12-04) — how many cards each item has, so every row
+   * and Ready chip can show it: `"bsc:<id>"` / `"sportlots:<id>"` for a
+   * marketplace set (its platform id); a checklist section's own `rowCount`
+   * is read from `checklist`. Passed only by the wizard. Absent, no count is
+   * drawn anywhere. An item with no entry draws nothing.
+   */
+  cardCounts?: ReadonlyMap<string, number>;
   /**
    * NEO-681 (Jason, 2026-11-26) — open with "Show all checklist sections"
    * already ticked, so a wizard step lists every pending section. Default off:
@@ -651,6 +660,7 @@ function DraggableItem({
   action,
   status,
   describedBy,
+  count,
 }: {
   id: string;
   /** The row's visible name — `<ItemName>`, so a twin carries its id. */
@@ -678,7 +688,14 @@ function DraggableItem({
    * dnd-kit's own drag instructions, which it is merged with.
    */
   describedBy?: string;
+  /**
+   * NEO-729 — how many cards the item has, when the host knows (the wizard).
+   * A quiet figure beside the row, a SIBLING of the handle so the handle's name
+   * stays the row's name; the handle is described by it. Unknown draws nothing.
+   */
+  count?: number;
 }) {
+  const countId = useId();
   const {
     attributes,
     listeners,
@@ -723,9 +740,9 @@ function DraggableItem({
         {...attributes}
         {...listeners}
         aria-describedby={
-          describedBy
-            ? [describedBy, attributes["aria-describedby"]].filter(Boolean).join(" ")
-            : attributes["aria-describedby"]
+          [describedBy, count !== undefined ? countId : undefined, attributes["aria-describedby"]]
+            .filter(Boolean)
+            .join(" ") || undefined
         }
         // NEO-716 (a11y): a row that can be picked says whether it is.
         aria-pressed={onClick ? Boolean(isSelected) : undefined}
@@ -737,7 +754,21 @@ function DraggableItem({
         <span className="text-ink-2 break-words min-w-0">{name}</span>
         {status && <span className="sr-only">{`, ${status.srText}`}</span>}
       </div>
-      {action && <div className="ml-auto shrink-0 py-1.5 pr-1.5">{action}</div>}
+      {count !== undefined && (
+        <span
+          id={countId}
+          className="ml-auto shrink-0 self-center py-1.5 pr-3 text-xs tabular-nums text-ink-3"
+        >
+          {cardsText(count)}
+        </span>
+      )}
+      {action && (
+        <div
+          className={`${count === undefined ? "ml-auto " : ""}shrink-0 py-1.5 pr-1.5`}
+        >
+          {action}
+        </div>
+      )}
     </div>
   );
 }
@@ -843,6 +874,7 @@ function ReadySetRow({
   clashMessageId,
   attachRefused,
   unaskedSources = [],
+  countOf,
   placement,
 }: {
   set: ReadySet;
@@ -889,6 +921,11 @@ function ReadySetRow({
    * its items; for a side nobody asked, that note would be noise.
    */
   unaskedSources?: readonly SourceKey[];
+  /**
+   * NEO-729 — a chip's card count, when the dialog was handed `cardCounts`;
+   * undefined for an item with none, which draws nothing.
+   */
+  countOf?: (source: SourceKey, platformValue: string) => number | undefined;
   /**
    * NEO-729 — present only on an unsaved set when the dialog was handed
    * `insertPlacement`: where this set is filed (`value` undefined = a parallel).
@@ -962,6 +999,14 @@ function ReadySetRow({
           suffixClassName="text-[10px] font-normal tabular-nums"
         />
       </span>
+      {(() => {
+        const count = countOf?.(source.key, item.platformValue);
+        return count === undefined ? null : (
+          <span className="shrink-0 text-[10px] font-normal tabular-nums">
+            {cardsText(count)}
+          </span>
+        );
+      })()}
       <button
         type="button"
         onClick={() => onDetach(source.key, item.platformValue)}
@@ -1362,6 +1407,7 @@ function ReconciliationDialog({
   hiddenSources = NO_HIDDEN,
   presentation = "modal",
   insertPlacement,
+  cardCounts,
   showAllChecklistInitially = false,
   readyInitiallyOpen = false,
   renderFooter,
@@ -1865,6 +1911,28 @@ function ReconciliationDialog({
     [checklist],
   );
   const checklistScope = checklist?.scope ?? "all";
+  // NEO-729 — card counts, only when the host handed `cardCounts` (the wizard). A marketplace
+  // set's count is looked up by its platform id; a checklist section carries its own.
+  const sectionCountByKey = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const section of checklist?.sections ?? []) {
+      if (section.rowCount !== undefined) counts.set(section.sectionKey, section.rowCount);
+    }
+    for (const link of checklist?.rowLinks ?? []) {
+      for (const section of link.sections) {
+        if (section.rowCount !== undefined && !counts.has(section.sectionKey)) {
+          counts.set(section.sectionKey, section.rowCount);
+        }
+      }
+    }
+    return counts;
+  }, [checklist]);
+  const countOf = (source: SourceKey, platformValue: string): number | undefined => {
+    if (!cardCounts) return undefined;
+    return source === "checklist"
+      ? sectionCountByKey.get(platformValue)
+      : cardCounts.get(`${source}:${platformValue}`);
+  };
   const [readyFilter, setReadyFilter] = useState<string>("");
   // Reveal items that some NB set already maps. NOT a sharing concept —
   // mapping never consumed anything, this just keeps the default list short
@@ -3173,6 +3241,7 @@ function ReconciliationDialog({
           }
           status={statusOf(item)}
           describedBy={reasonId}
+          count={countOf(key, item.platformValue)}
           action={
             <NeonButton
               type="button"
@@ -3456,6 +3525,7 @@ function ReconciliationDialog({
                 onClick={(event) =>
             handlePendingClick(key, item.platformValue, event.currentTarget)
           }
+                count={countOf(key, item.platformValue)}
               />
               {/* gray-400: gray-500 on the gray-900 panel is 3.67:1. */}
               <p className="text-[11px] text-ink-3 mt-0.5 px-1 truncate">
@@ -3815,6 +3885,7 @@ function ReconciliationDialog({
                     set={set}
                     sources={sources}
                     unaskedSources={unaskedSources}
+                    countOf={cardCounts ? countOf : undefined}
                     label={readyLabelOf(set)}
                     showMetadata={showMetadata}
                     dups={dups}

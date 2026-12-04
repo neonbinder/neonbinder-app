@@ -137,6 +137,7 @@ export default function VariantForm({
   presentation,
   renderFooter,
   onBusyChange,
+  cardCounts,
 }: {
   variantTypeId: GenericId<"selectorOptions">;
   onDone?: () => void;
@@ -155,6 +156,12 @@ export default function VariantForm({
    * the sync has not settled, or Reconcile is waiting on its data. Embedded only.
    */
   onBusyChange?: (busy: boolean) => void;
+  /**
+   * NEO-729 — handed to the Reconcile dialog: the card count of each
+   * marketplace set (`"bsc:<id>"` / `"sportlots:<id>"`), shown on its row.
+   * Only the wizard passes it; absent, the dialog draws no counts.
+   */
+  cardCounts?: ReadonlyMap<string, number>;
 }) {
   const fetchRawOptions = useAction(api.setReconciliation.fetchRawOptions);
   const storeReconciledOptions = useMutation(api.setReconciliation.storeReconciledOptions);
@@ -1090,6 +1097,7 @@ export default function VariantForm({
           // pending checklist section, as if "Show all checklist sections" were ticked.
           showAllChecklistInitially={embedded && variantKind === "parallel"}
           renderFooter={renderFooter}
+          cardCounts={cardCounts}
           readyInitiallyOpen={listAfterStore}
           onClose={() => {
             setSaveError(null);
