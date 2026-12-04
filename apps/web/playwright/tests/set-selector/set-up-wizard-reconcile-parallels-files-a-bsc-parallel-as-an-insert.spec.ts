@@ -49,7 +49,12 @@
 // - Counts and tags in the wizard's Reconcile (Jason, 2026-12-04): the Ready chip for `BASE CARDS
 //   GOLD` shows its drawn "Checklist" tag and "2 cards"; the pending Spotlight and Shimmer rows are
 //   described by "2 cards", and their "Checklist" tag is visually hidden (a 1 px box) while it still
-//   begins the row's name.
+//   begins the row's name. In Reconcile inserts a BSC row's "BSC" tag is hidden the same way. Back in
+//   Reconcile parallels, the Base check sets BSC's Orange Refractor aside; opened, the group offers
+//   Move all (as in the Set Builder), and the Orange Refractor is described by "76 cards", its Fetch
+//   line's count (the wizard's Base check kept that line at step 3). (Group Parallels counts its rows
+//   from the same lines, but its two sets' lines, BSC parallels near the end of a ~300-line Fetch, are
+//   not in by then.)
 // - "Move all to Inserts" (Jason, 2026-12-04), in that second Reconcile Parallels: the Base check sets
 //   aside the six "1991 … Anniversary" sets the filter leaves (the Orange Refractor and five Chrome
 //   refractors). Folded, no Move all; opened, it shows (axe reads it). The Orange Refractor is made its
@@ -74,6 +79,7 @@ import {
   columnOption,
   columnSearch,
   drillToSet,
+  escapeRe,
   openAttributesPanel,
   setBuilderReady,
   syncChecklistButton,
@@ -113,6 +119,8 @@ const CHROME_REFRACTORS = ["Black", "Blue", "Gold", "Purple"]
   .concat("1991 Topps Baseball 35th Anniversary Chrome SuperFractor");
 /** A second one, left pending, so the checklist keeps every Parallels sync a two-source Reconcile. */
 const SHIMMER_SECTION = "BASE CARDS SHIMMER";
+/** BSC's first Insert by name (the first row of Reconcile inserts' BSC column, once filtered). */
+const FIRST_INSERT = "1952 Rookie Variation Autographs";
 /** The NB title Reconcile gives the Spotlight section (a checklist's capitals, title-cased). */
 const SPOTLIGHT = "Base Cards Spotlight";
 
@@ -210,7 +218,9 @@ test(
     }
 
     // BSC's autographs and the refractor, made their own sets from BSC's Pending list. The Base check
-    // (NEO-325) has no Base cards to compare with here, so it sets nothing aside: both stay listed.
+    // (NEO-325) is on, but in the wizard its reads queue behind the background Fetch's (it reads "0 of
+    // N" with no waiting line), so these clicks come before it has judged either set: nothing is set
+    // aside yet, and both are still listed.
     await reconcile.getByRole("textbox", { name: "Filter BSC items", exact: true }).fill(AUTOS);
     for (const name of [AUTOS, REFRACTOR]) {
       const own = reconcile.getByRole("button", { name: `Make its own set: ${name}`, exact: true });
@@ -275,6 +285,22 @@ test(
     for (const name of [AUTOS, REFRACTOR]) {
       await expect(inserts.getByRole("textbox", { name: `NeonBinder set name for ${name}`, exact: true })).toHaveValue(name);
     }
+    // ══ 5a. THE COLUMN TAG in Reconcile inserts (Jason, 2026-12-04, as 3a): a BSC row's "BSC" tag is
+    // visually hidden (the column heading says BSC) and still begins its name. Its count is the same
+    // path as 3a and 5b (ReconcileStep -> VariantForm -> the row's description), keyed on this step's
+    // Insert type, but no BSC insert's line is in by now: the background Fetch asks one line at a time
+    // (the Base, then ~225 Inserts by name), and in the measured run this one, its first Insert line,
+    // landed only after the whole spec had reached this step and failed here. So no count is asserted
+    // on this step; 5b proves a BSC count.
+    const insertsFilter = inserts.getByRole("textbox", { name: "Filter BSC items", exact: true });
+    await insertsFilter.fill(FIRST_INSERT);
+    const firstInsert = inserts.getByRole("button", { name: `BSC ${FIRST_INSERT}`, exact: true });
+    await expect(firstInsert).toBeVisible();
+    const bscTag = firstInsert.getByText("BSC", { exact: true });
+    await expect(bscTag).toHaveCount(1);
+    // R2: measured, as 3a's hidden "Checklist" tag (a drawn one is wider than 1 px).
+    expect((await bscTag.boundingBox())?.width ?? 0).toBeLessThanOrEqual(1);
+    await insertsFilter.clear();
     // Inserts offer no "File as" (the control is the Parallels step's).
     await expect(inserts.getByRole("button", { name: /^Change where .* is filed$/ })).toHaveCount(0);
     const saveInserts = setUpFooter(page).getByRole("button", { name: "Save 2 sets", exact: true });
@@ -292,7 +318,30 @@ test(
     // The filed sets are not offered as parallels again (they are BSC-linked Inserts now).
     await parallelsAgain.getByRole("textbox", { name: "Filter BSC items", exact: true }).fill(AUTOS);
     await expect(parallelsAgain.getByRole("button", { name: `Make its own set: ${REFRACTOR}`, exact: true })).toHaveCount(0);
-    await expect(parallelsAgain.getByRole("button", { name: `Make its own set: ${AUTOS} Orange Refractor`, exact: true })).toBeVisible();
+
+    // ══ 5b. A BSC SET'S CARD COUNT, and Move all, in the wizard (Jason, 2026-12-04, as 3a and 10a) ══
+    // The count is read from the set's Fetch lines (statusForSet). In the wizard the Base check (NEO-325)
+    // asks BSC for the filtered sets' cards through those same lines and keeps them (NEO-681): the
+    // Orange Refractor's line was asked when step 3 typed this filter (measured: kept 12.6 s into the
+    // run, during step 3). On this second visit the check reads that kept line, so its verdict lands:
+    // the Orange Refractor, the one pending set this filter leaves, fails it (another set's cards) and
+    // is set aside. R5 / BSC rule 1: a "Waiting on BuySportsCards" line, if one shows, is credited.
+    const setAsideAgain = parallelsAgain.getByRole("button", { name: "1 that don't match the Base, BSC", exact: true });
+    await expectAfterMarketplace(page, setAsideAgain, { platform: "BuySportsCards", what: "the wizard's Base check of the Orange Refractor" });
+    await expect(setAsideAgain).toHaveAttribute("aria-expanded", "false");
+    await setAsideAgain.click();
+    await expect(setAsideAgain).toHaveAttribute("aria-expanded", "true");
+    // Opened in the wizard too, the group offers Move all (presence only: 10a uses it, in the Set Builder).
+    await expect(
+      parallelsAgain.getByRole("button", { name: /^Move all (\d+ )?to Inserts, BSC sets?$/ }),
+    ).toBeVisible();
+    await expect(parallelsAgain.getByRole("button", { name: `Make its own set: ${ORANGE}`, exact: true })).toBeVisible();
+    // Its row (named "BSC <set> , doesn't match the Base") is described by the check's reason, then its
+    // count: BSC's 76 cards (the recording's), from the kept line. The reason quotes the check's own
+    // figure as "76 cards," (a comma follows), so only the count matches "76 cards" then a space or the
+    // end. The standard 7 s: the line is already kept, so the count is a re-render (BSC rule 2).
+    const orangeRow = parallelsAgain.getByRole("button", { name: new RegExp(`^BSC ${escapeRe(ORANGE)}\\s*(,|$)`) });
+    await expect(orangeRow).toHaveAccessibleDescription(/(^|\s)76 cards(\s|$)/);
     await goToStep("Reconcile parallels", "Group Parallels");
     await expect(page).toHaveURL(/[?&]step=group(&|$)/);
 
