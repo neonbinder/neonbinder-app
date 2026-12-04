@@ -44209,6 +44209,1334 @@ exports[`golden — CSV fixtures > 2026-topps-insert-profiles.csv: leaf and set 
 }
 `;
 
+exports[`golden — CSV fixtures > 2026-topps-update-1991-topps-baseball-35th-anniversary-chrome-autographs.csv: leaf and set parses > leaf parse 1`] = `
+{
+  "format": "csv",
+  "rows": [
+    {
+      "number": "U91C-1",
+      "players": [
+        "Konnor Griffin",
+      ],
+      "teams": [
+        "Pittsburgh Pirates",
+      ],
+    },
+    {
+      "number": "U91C-2",
+      "players": [
+        "JJ Wetherholt",
+      ],
+      "teams": [
+        "St. Louis Cardinals",
+      ],
+    },
+    {
+      "number": "U91C-3",
+      "players": [
+        "Kevin McGonigle",
+      ],
+      "teams": [
+        "Detroit Tigers",
+      ],
+    },
+    {
+      "number": "U91C-4",
+      "players": [
+        "TJ Rumfield",
+      ],
+      "teams": [
+        "Colorado Rockies",
+      ],
+    },
+    {
+      "number": "U91C-5",
+      "players": [
+        "Carson Benge",
+      ],
+      "teams": [
+        "New York Mets",
+      ],
+    },
+    {
+      "number": "U91C-6",
+      "players": [
+        "Travis Bazzana",
+      ],
+      "teams": [
+        "Cleveland Guardians",
+      ],
+    },
+    {
+      "number": "U91C-7",
+      "players": [
+        "Noah Schultz",
+      ],
+      "teams": [
+        "Chicago White Sox",
+      ],
+    },
+    {
+      "number": "U91C-8",
+      "players": [
+        "George Klassen",
+      ],
+      "teams": [
+        "Los Angeles Angels",
+      ],
+    },
+    {
+      "number": "U91C-9",
+      "players": [
+        "Mike Trout",
+      ],
+      "teams": [
+        "Los Angeles Angels",
+      ],
+    },
+    {
+      "number": "U91C-10",
+      "players": [
+        "Jose Soriano",
+      ],
+      "teams": [
+        "Los Angeles Angels",
+      ],
+    },
+    {
+      "number": "U91C-11",
+      "players": [
+        "Jose Fernandez",
+      ],
+      "teams": [
+        "Arizona Diamondbacks",
+      ],
+    },
+    {
+      "number": "U91C-12",
+      "players": [
+        "Ozzie Albies",
+      ],
+      "teams": [
+        "Atlanta Braves",
+      ],
+    },
+    {
+      "number": "U91C-15",
+      "players": [
+        "Shea Langeliers",
+      ],
+      "teams": [
+        "Athletics",
+      ],
+    },
+    {
+      "number": "U91C-16",
+      "players": [
+        "Ronald Acuna Jr.",
+      ],
+      "teams": [
+        "Atlanta Braves",
+      ],
+    },
+    {
+      "number": "U91C-19",
+      "players": [
+        "Alex Bregman",
+      ],
+      "teams": [
+        "Chicago Cubs",
+      ],
+    },
+    {
+      "number": "U91C-20",
+      "players": [
+        "Sam Antonacci",
+      ],
+      "teams": [
+        "Chicago White Sox",
+      ],
+    },
+    {
+      "number": "U91C-21",
+      "players": [
+        "Munetaka Murakami",
+      ],
+      "teams": [
+        "Chicago White Sox",
+      ],
+    },
+    {
+      "number": "U91C-23",
+      "players": [
+        "Chase DeLauter",
+      ],
+      "teams": [
+        "Cleveland Guardians",
+      ],
+    },
+    {
+      "number": "U91C-24",
+      "players": [
+        "Barry Bonds",
+      ],
+      "teams": [
+        "Pittsburgh Pirates",
+      ],
+    },
+    {
+      "number": "U91C-26",
+      "players": [
+        "Chase Burns",
+      ],
+      "teams": [
+        "Cincinnati Reds",
+      ],
+    },
+    {
+      "number": "U91C-27",
+      "players": [
+        "Roman Anthony",
+      ],
+      "teams": [
+        "Boston Red Sox",
+      ],
+    },
+    {
+      "number": "U91C-28",
+      "players": [
+        "Hao-Yu Lee",
+      ],
+      "teams": [
+        "Detroit Tigers",
+      ],
+    },
+    {
+      "number": "U91C-30",
+      "players": [
+        "Tatsuya Imai",
+      ],
+      "teams": [
+        "Houston Astros",
+      ],
+    },
+    {
+      "number": "U91C-31",
+      "players": [
+        "Ryan Ward",
+      ],
+      "teams": [
+        "Los Angeles Dodgers",
+      ],
+    },
+    {
+      "number": "U91C-32",
+      "players": [
+        "Connor Prielipp",
+      ],
+      "teams": [
+        "Minnesota Twins",
+      ],
+    },
+    {
+      "number": "U91C-33",
+      "players": [
+        "Owen Caissie",
+      ],
+      "teams": [
+        "Miami Marlins",
+      ],
+    },
+    {
+      "number": "U91C-34",
+      "players": [
+        "Deyvison De Los Santos",
+      ],
+      "teams": [
+        "Miami Marlins",
+      ],
+    },
+    {
+      "number": "U91C-35",
+      "players": [
+        "Jeferson Quero",
+      ],
+      "teams": [
+        "Milwaukee Brewers",
+      ],
+    },
+    {
+      "number": "U91C-36",
+      "players": [
+        "Justin Crawford",
+      ],
+      "teams": [
+        "Philadelphia Phillies",
+      ],
+    },
+    {
+      "number": "U91C-37",
+      "players": [
+        "Andrew Painter",
+      ],
+      "teams": [
+        "Philadelphia Phillies",
+      ],
+    },
+    {
+      "number": "U91C-38",
+      "players": [
+        "Jacob Melton",
+      ],
+      "teams": [
+        "Tampa Bay Rays",
+      ],
+    },
+    {
+      "number": "U91C-39",
+      "players": [
+        "Kazuma Okamoto",
+      ],
+      "teams": [
+        "Toronto Blue Jays",
+      ],
+    },
+    {
+      "number": "U91C-40",
+      "players": [
+        "Joe Mack",
+      ],
+      "teams": [
+        "Miami Marlins",
+      ],
+    },
+    {
+      "number": "U91C-42",
+      "players": [
+        "Elmer Rodriguez",
+      ],
+      "teams": [
+        "New York Yankees",
+      ],
+    },
+    {
+      "number": "U91C-43",
+      "players": [
+        "Yohendrick Pinango",
+      ],
+      "teams": [
+        "Toronto Blue Jays",
+      ],
+    },
+    {
+      "number": "U91C-44",
+      "players": [
+        "Andrew McCutchen",
+      ],
+      "teams": [
+        "Texas Rangers",
+      ],
+    },
+    {
+      "number": "U91C-45",
+      "players": [
+        "Sung-Mun Song",
+      ],
+      "teams": [
+        "San Diego Padres",
+      ],
+    },
+    {
+      "number": "U91C-46",
+      "players": [
+        "Trey Yesavage",
+      ],
+      "teams": [
+        "Toronto Blue Jays",
+      ],
+    },
+    {
+      "number": "U91C-47",
+      "players": [
+        "Jordan Walker",
+      ],
+      "teams": [
+        "St. Louis Cardinals",
+      ],
+    },
+    {
+      "number": "U91C-48",
+      "players": [
+        "Carter Jensen",
+      ],
+      "teams": [
+        "Kansas City Royals",
+      ],
+    },
+    {
+      "number": "U91C-49",
+      "players": [
+        "Bobby Witt Jr.",
+      ],
+      "teams": [
+        "Kansas City Royals",
+      ],
+    },
+    {
+      "number": "U91C-50",
+      "players": [
+        "Aaron Judge",
+      ],
+      "teams": [
+        "New York Yankees",
+      ],
+    },
+    {
+      "number": "U91C-51",
+      "players": [
+        "Shohei Ohtani",
+      ],
+      "teams": [
+        "Los Angeles Dodgers",
+      ],
+    },
+    {
+      "number": "U91C-54",
+      "players": [
+        "Jose Canseco",
+      ],
+      "teams": [
+        "Oakland Athletics",
+      ],
+    },
+    {
+      "number": "U91C-55",
+      "players": [
+        "Nico Hoerner",
+      ],
+      "teams": [
+        "Chicago Cubs",
+      ],
+    },
+    {
+      "number": "U91C-57",
+      "players": [
+        "Freddie Freeman",
+      ],
+      "teams": [
+        "Los Angeles Dodgers",
+      ],
+    },
+    {
+      "number": "U91C-58",
+      "players": [
+        "Yoshinobu Yamamoto",
+      ],
+      "teams": [
+        "Los Angeles Dodgers",
+      ],
+    },
+    {
+      "number": "U91C-60",
+      "players": [
+        "Kyle Tucker",
+      ],
+      "teams": [
+        "Los Angeles Dodgers",
+      ],
+    },
+    {
+      "number": "U91C-62",
+      "players": [
+        "Paul Skenes",
+      ],
+      "teams": [
+        "Pittsburgh Pirates",
+      ],
+    },
+    {
+      "number": "U91C-63",
+      "players": [
+        "Bubba Chandler",
+      ],
+      "teams": [
+        "Pittsburgh Pirates",
+      ],
+    },
+    {
+      "number": "U91C-65",
+      "players": [
+        "Max Fried",
+      ],
+      "teams": [
+        "New York Yankees",
+      ],
+    },
+    {
+      "number": "U91C-66",
+      "players": [
+        "Mason Miller",
+      ],
+      "teams": [
+        "San Diego Padres",
+      ],
+    },
+    {
+      "number": "U91C-67",
+      "players": [
+        "Bryce Eldridge",
+      ],
+      "teams": [
+        "San Francisco Giants",
+      ],
+    },
+    {
+      "number": "U91C-71",
+      "players": [
+        "Rickey Henderson",
+      ],
+      "teams": [
+        "Oakland Athletics",
+      ],
+    },
+    {
+      "number": "U91C-72",
+      "players": [
+        "CJ Abrams",
+      ],
+      "teams": [
+        "Washington Nationals",
+      ],
+    },
+    {
+      "number": "U91C-74",
+      "players": [
+        "Jonathan Aranda",
+      ],
+      "teams": [
+        "Tampa Bay Rays",
+      ],
+    },
+    {
+      "number": "U91C-75",
+      "players": [
+        "Tom Glavine",
+      ],
+      "teams": [
+        "Atlanta Braves",
+      ],
+    },
+    {
+      "number": "U91C-76",
+      "players": [
+        "Greg Maddux",
+      ],
+      "teams": [
+        "Atlanta Braves",
+      ],
+    },
+    {
+      "number": "U91C-77",
+      "players": [
+        "Dale Murphy",
+      ],
+      "teams": [
+        "Atlanta Braves",
+      ],
+    },
+    {
+      "number": "U91C-78",
+      "players": [
+        "Roger Clemens",
+      ],
+      "teams": [
+        "Boston Red Sox",
+      ],
+    },
+    {
+      "number": "U91C-80",
+      "players": [
+        "Nolan Ryan",
+      ],
+      "teams": [
+        "California Angels",
+      ],
+    },
+    {
+      "number": "U91C-81",
+      "players": [
+        "Vinnie Pasquantino",
+      ],
+      "teams": [
+        "Kansas City Royals",
+      ],
+    },
+    {
+      "number": "U91C-82",
+      "players": [
+        "Brice Turang",
+      ],
+      "teams": [
+        "Milwaukee Brewers",
+      ],
+    },
+    {
+      "number": "U91C-83",
+      "players": [
+        "Freddy Peralta",
+      ],
+      "teams": [
+        "New York Mets",
+      ],
+    },
+    {
+      "number": "U91C-85",
+      "players": [
+        "David Wright",
+      ],
+      "teams": [
+        "New York Mets",
+      ],
+    },
+    {
+      "number": "U91C-86",
+      "players": [
+        "Gerrit Cole",
+      ],
+      "teams": [
+        "New York Yankees",
+      ],
+    },
+    {
+      "number": "U91C-87",
+      "players": [
+        "Cody Bellinger",
+      ],
+      "teams": [
+        "New York Yankees",
+      ],
+    },
+    {
+      "number": "U91C-89",
+      "players": [
+        "Bryan Woo",
+      ],
+      "teams": [
+        "Seattle Mariners",
+      ],
+    },
+    {
+      "number": "U91C-90",
+      "players": [
+        "Randy Arozarena",
+      ],
+      "teams": [
+        "Seattle Mariners",
+      ],
+    },
+    {
+      "number": "U91C-91",
+      "players": [
+        "Yadier Molina",
+      ],
+      "teams": [
+        "St. Louis Cardinals",
+      ],
+    },
+    {
+      "number": "U91C-93",
+      "players": [
+        "Juan Brito",
+      ],
+      "teams": [
+        "Cleveland Guardians",
+      ],
+    },
+    {
+      "number": "U91C-94",
+      "players": [
+        "Felix Reyes",
+      ],
+      "teams": [
+        "Philadelphia Phillies",
+      ],
+    },
+    {
+      "number": "U91C-95",
+      "players": [
+        "Kendry Rojas",
+      ],
+      "teams": [
+        "Minnesota Twins",
+      ],
+    },
+    {
+      "number": "U91C-96",
+      "players": [
+        "Chase Utley",
+      ],
+      "teams": [
+        "Philadelphia Phillies",
+      ],
+    },
+    {
+      "number": "U91C-99",
+      "players": [
+        "Walbert Urena",
+      ],
+      "teams": [
+        "Los Angeles Angels",
+      ],
+    },
+    {
+      "number": "U91C-100",
+      "players": [
+        "Jake Bennett",
+      ],
+      "teams": [
+        "Boston Red Sox",
+      ],
+    },
+  ],
+  "skipped": [],
+}
+`;
+
+exports[`golden — CSV fixtures > 2026-topps-update-1991-topps-baseball-35th-anniversary-chrome-autographs.csv: leaf and set parses > set parse 1`] = `
+{
+  "format": "csv",
+  "rowCount": 0,
+  "sections": [],
+  "skipped": [
+    {
+      "line": 2,
+      "reason": "Not under any section heading",
+      "text": "U91C-1,Konnor Griffin,Pittsburgh Pirates",
+    },
+    {
+      "line": 3,
+      "reason": "Not under any section heading",
+      "text": "U91C-2,JJ Wetherholt,St. Louis Cardinals",
+    },
+    {
+      "line": 4,
+      "reason": "Not under any section heading",
+      "text": "U91C-3,Kevin McGonigle,Detroit Tigers",
+    },
+    {
+      "line": 5,
+      "reason": "Not under any section heading",
+      "text": "U91C-4,TJ Rumfield,Colorado Rockies",
+    },
+    {
+      "line": 6,
+      "reason": "Not under any section heading",
+      "text": "U91C-5,Carson Benge,New York Mets",
+    },
+    {
+      "line": 7,
+      "reason": "Not under any section heading",
+      "text": "U91C-6,Travis Bazzana,Cleveland Guardians",
+    },
+    {
+      "line": 8,
+      "reason": "Not under any section heading",
+      "text": "U91C-7,Noah Schultz,Chicago White Sox",
+    },
+    {
+      "line": 9,
+      "reason": "Not under any section heading",
+      "text": "U91C-8,George Klassen,Los Angeles Angels",
+    },
+    {
+      "line": 10,
+      "reason": "Not under any section heading",
+      "text": "U91C-9,Mike Trout,Los Angeles Angels",
+    },
+    {
+      "line": 11,
+      "reason": "Not under any section heading",
+      "text": "U91C-10,Jose Soriano,Los Angeles Angels",
+    },
+    {
+      "line": 12,
+      "reason": "Not under any section heading",
+      "text": "U91C-11,Jose Fernandez,Arizona Diamondbacks",
+    },
+    {
+      "line": 13,
+      "reason": "Not under any section heading",
+      "text": "U91C-12,Ozzie Albies,Atlanta Braves",
+    },
+    {
+      "line": 14,
+      "reason": "Not under any section heading",
+      "text": "U91C-15,Shea Langeliers,Athletics",
+    },
+    {
+      "line": 15,
+      "reason": "Not under any section heading",
+      "text": "U91C-16,Ronald Acuna Jr.,Atlanta Braves",
+    },
+    {
+      "line": 16,
+      "reason": "Not under any section heading",
+      "text": "U91C-19,Alex Bregman,Chicago Cubs",
+    },
+    {
+      "line": 17,
+      "reason": "Not under any section heading",
+      "text": "U91C-20,Sam Antonacci,Chicago White Sox",
+    },
+    {
+      "line": 18,
+      "reason": "Not under any section heading",
+      "text": "U91C-21,Munetaka Murakami,Chicago White Sox",
+    },
+    {
+      "line": 19,
+      "reason": "Not under any section heading",
+      "text": "U91C-23,Chase DeLauter,Cleveland Guardians",
+    },
+    {
+      "line": 20,
+      "reason": "Not under any section heading",
+      "text": "U91C-24,Barry Bonds,Pittsburgh Pirates",
+    },
+    {
+      "line": 21,
+      "reason": "Not under any section heading",
+      "text": "U91C-26,Chase Burns,Cincinnati Reds",
+    },
+    {
+      "line": 22,
+      "reason": "Not under any section heading",
+      "text": "U91C-27,Roman Anthony,Boston Red Sox",
+    },
+    {
+      "line": 23,
+      "reason": "Not under any section heading",
+      "text": "U91C-28,Hao-Yu Lee,Detroit Tigers",
+    },
+    {
+      "line": 24,
+      "reason": "Not under any section heading",
+      "text": "U91C-30,Tatsuya Imai,Houston Astros",
+    },
+    {
+      "line": 25,
+      "reason": "Not under any section heading",
+      "text": "U91C-31,Ryan Ward,Los Angeles Dodgers",
+    },
+    {
+      "line": 26,
+      "reason": "Not under any section heading",
+      "text": "U91C-32,Connor Prielipp,Minnesota Twins",
+    },
+    {
+      "line": 27,
+      "reason": "Not under any section heading",
+      "text": "U91C-33,Owen Caissie,Miami Marlins",
+    },
+    {
+      "line": 28,
+      "reason": "Not under any section heading",
+      "text": "U91C-34,Deyvison De Los Santos,Miami Marlins",
+    },
+    {
+      "line": 29,
+      "reason": "Not under any section heading",
+      "text": "U91C-35,Jeferson Quero,Milwaukee Brewers",
+    },
+    {
+      "line": 30,
+      "reason": "Not under any section heading",
+      "text": "U91C-36,Justin Crawford,Philadelphia Phillies",
+    },
+    {
+      "line": 31,
+      "reason": "Not under any section heading",
+      "text": "U91C-37,Andrew Painter,Philadelphia Phillies",
+    },
+    {
+      "line": 32,
+      "reason": "Not under any section heading",
+      "text": "U91C-38,Jacob Melton,Tampa Bay Rays",
+    },
+    {
+      "line": 33,
+      "reason": "Not under any section heading",
+      "text": "U91C-39,Kazuma Okamoto,Toronto Blue Jays",
+    },
+    {
+      "line": 34,
+      "reason": "Not under any section heading",
+      "text": "U91C-40,Joe Mack,Miami Marlins",
+    },
+    {
+      "line": 35,
+      "reason": "Not under any section heading",
+      "text": "U91C-42,Elmer Rodriguez,New York Yankees",
+    },
+    {
+      "line": 36,
+      "reason": "Not under any section heading",
+      "text": "U91C-43,Yohendrick Pinango,Toronto Blue Jays",
+    },
+    {
+      "line": 37,
+      "reason": "Not under any section heading",
+      "text": "U91C-44,Andrew McCutchen,Texas Rangers",
+    },
+    {
+      "line": 38,
+      "reason": "Not under any section heading",
+      "text": "U91C-45,Sung-Mun Song,San Diego Padres",
+    },
+    {
+      "line": 39,
+      "reason": "Not under any section heading",
+      "text": "U91C-46,Trey Yesavage,Toronto Blue Jays",
+    },
+    {
+      "line": 40,
+      "reason": "Not under any section heading",
+      "text": "U91C-47,Jordan Walker,St. Louis Cardinals",
+    },
+    {
+      "line": 41,
+      "reason": "Not under any section heading",
+      "text": "U91C-48,Carter Jensen,Kansas City Royals",
+    },
+    {
+      "line": 42,
+      "reason": "Not under any section heading",
+      "text": "U91C-49,Bobby Witt Jr.,Kansas City Royals",
+    },
+    {
+      "line": 43,
+      "reason": "Not under any section heading",
+      "text": "U91C-50,Aaron Judge,New York Yankees",
+    },
+    {
+      "line": 44,
+      "reason": "Not under any section heading",
+      "text": "U91C-51,Shohei Ohtani,Los Angeles Dodgers",
+    },
+    {
+      "line": 45,
+      "reason": "Not under any section heading",
+      "text": "U91C-54,Jose Canseco,Oakland Athletics",
+    },
+    {
+      "line": 46,
+      "reason": "Not under any section heading",
+      "text": "U91C-55,Nico Hoerner,Chicago Cubs",
+    },
+    {
+      "line": 47,
+      "reason": "Not under any section heading",
+      "text": "U91C-57,Freddie Freeman,Los Angeles Dodgers",
+    },
+    {
+      "line": 48,
+      "reason": "Not under any section heading",
+      "text": "U91C-58,Yoshinobu Yamamoto,Los Angeles Dodgers",
+    },
+    {
+      "line": 49,
+      "reason": "Not under any section heading",
+      "text": "U91C-60,Kyle Tucker,Los Angeles Dodgers",
+    },
+    {
+      "line": 50,
+      "reason": "Not under any section heading",
+      "text": "U91C-62,Paul Skenes,Pittsburgh Pirates",
+    },
+    {
+      "line": 51,
+      "reason": "Not under any section heading",
+      "text": "U91C-63,Bubba Chandler,Pittsburgh Pirates",
+    },
+    {
+      "line": 52,
+      "reason": "Not under any section heading",
+      "text": "U91C-65,Max Fried,New York Yankees",
+    },
+    {
+      "line": 53,
+      "reason": "Not under any section heading",
+      "text": "U91C-66,Mason Miller,San Diego Padres",
+    },
+    {
+      "line": 54,
+      "reason": "Not under any section heading",
+      "text": "U91C-67,Bryce Eldridge,San Francisco Giants",
+    },
+    {
+      "line": 55,
+      "reason": "Not under any section heading",
+      "text": "U91C-71,Rickey Henderson,Oakland Athletics",
+    },
+    {
+      "line": 56,
+      "reason": "Not under any section heading",
+      "text": "U91C-72,CJ Abrams,Washington Nationals",
+    },
+    {
+      "line": 57,
+      "reason": "Not under any section heading",
+      "text": "U91C-74,Jonathan Aranda,Tampa Bay Rays",
+    },
+    {
+      "line": 58,
+      "reason": "Not under any section heading",
+      "text": "U91C-75,Tom Glavine,Atlanta Braves",
+    },
+    {
+      "line": 59,
+      "reason": "Not under any section heading",
+      "text": "U91C-76,Greg Maddux,Atlanta Braves",
+    },
+    {
+      "line": 60,
+      "reason": "Not under any section heading",
+      "text": "U91C-77,Dale Murphy,Atlanta Braves",
+    },
+    {
+      "line": 61,
+      "reason": "Not under any section heading",
+      "text": "U91C-78,Roger Clemens,Boston Red Sox",
+    },
+    {
+      "line": 62,
+      "reason": "Not under any section heading",
+      "text": "U91C-80,Nolan Ryan,California Angels",
+    },
+    {
+      "line": 63,
+      "reason": "Not under any section heading",
+      "text": "U91C-81,Vinnie Pasquantino,Kansas City Royals",
+    },
+    {
+      "line": 64,
+      "reason": "Not under any section heading",
+      "text": "U91C-82,Brice Turang,Milwaukee Brewers",
+    },
+    {
+      "line": 65,
+      "reason": "Not under any section heading",
+      "text": "U91C-83,Freddy Peralta,New York Mets",
+    },
+    {
+      "line": 66,
+      "reason": "Not under any section heading",
+      "text": "U91C-85,David Wright,New York Mets",
+    },
+    {
+      "line": 67,
+      "reason": "Not under any section heading",
+      "text": "U91C-86,Gerrit Cole,New York Yankees",
+    },
+    {
+      "line": 68,
+      "reason": "Not under any section heading",
+      "text": "U91C-87,Cody Bellinger,New York Yankees",
+    },
+    {
+      "line": 69,
+      "reason": "Not under any section heading",
+      "text": "U91C-89,Bryan Woo,Seattle Mariners",
+    },
+    {
+      "line": 70,
+      "reason": "Not under any section heading",
+      "text": "U91C-90,Randy Arozarena,Seattle Mariners",
+    },
+    {
+      "line": 71,
+      "reason": "Not under any section heading",
+      "text": "U91C-91,Yadier Molina,St. Louis Cardinals",
+    },
+    {
+      "line": 72,
+      "reason": "Not under any section heading",
+      "text": "U91C-93,Juan Brito,Cleveland Guardians",
+    },
+    {
+      "line": 73,
+      "reason": "Not under any section heading",
+      "text": "U91C-94,Felix Reyes,Philadelphia Phillies",
+    },
+    {
+      "line": 74,
+      "reason": "Not under any section heading",
+      "text": "U91C-95,Kendry Rojas,Minnesota Twins",
+    },
+    {
+      "line": 75,
+      "reason": "Not under any section heading",
+      "text": "U91C-96,Chase Utley,Philadelphia Phillies",
+    },
+    {
+      "line": 76,
+      "reason": "Not under any section heading",
+      "text": "U91C-99,Walbert Urena,Los Angeles Angels",
+    },
+    {
+      "line": 77,
+      "reason": "Not under any section heading",
+      "text": "U91C-100,Jake Bennett,Boston Red Sox",
+    },
+  ],
+  "skippedSections": [],
+}
+`;
+
+exports[`golden — CSV fixtures > 2026-topps-update-1991-topps-baseball-35th-anniversary-oversized.csv: leaf and set parses > leaf parse 1`] = `
+{
+  "format": "csv",
+  "rows": [
+    {
+      "number": "U91O-1",
+      "players": [
+        "Konnor Griffin",
+      ],
+      "teams": [
+        "Pittsburgh Pirates",
+      ],
+    },
+    {
+      "number": "U91O-2",
+      "players": [
+        "JJ Wetherholt",
+      ],
+      "teams": [
+        "St. Louis Cardinals",
+      ],
+    },
+    {
+      "number": "U91O-3",
+      "players": [
+        "Kevin McGonigle",
+      ],
+      "teams": [
+        "Detroit Tigers",
+      ],
+    },
+    {
+      "number": "U91O-4",
+      "players": [
+        "Carson Benge",
+      ],
+      "teams": [
+        "New York Mets",
+      ],
+    },
+    {
+      "number": "U91O-5",
+      "players": [
+        "Justin Crawford",
+      ],
+      "teams": [
+        "Philadelphia Phillies",
+      ],
+    },
+    {
+      "number": "U91O-6",
+      "players": [
+        "Andrew Painter",
+      ],
+      "teams": [
+        "Philadelphia Phillies",
+      ],
+    },
+    {
+      "number": "U91O-7",
+      "players": [
+        "Travis Bazzana",
+      ],
+      "teams": [
+        "Cleveland Guardians",
+      ],
+    },
+    {
+      "number": "U91O-8",
+      "players": [
+        "Kazuma Okamoto",
+      ],
+      "teams": [
+        "Toronto Blue Jays",
+      ],
+    },
+    {
+      "number": "U91O-9",
+      "players": [
+        "Munetaka Murakami",
+      ],
+      "teams": [
+        "Chicago White Sox",
+      ],
+    },
+    {
+      "number": "U91O-10",
+      "players": [
+        "Roman Anthony",
+      ],
+      "teams": [
+        "Boston Red Sox",
+      ],
+    },
+    {
+      "number": "U91O-11",
+      "players": [
+        "Shohei Ohtani",
+      ],
+      "teams": [
+        "Los Angeles Dodgers",
+      ],
+    },
+    {
+      "number": "U91O-12",
+      "players": [
+        "Aaron Judge",
+      ],
+      "teams": [
+        "New York Yankees",
+      ],
+    },
+    {
+      "number": "U91O-13",
+      "players": [
+        "Paul Skenes",
+      ],
+      "teams": [
+        "Pittsburgh Pirates",
+      ],
+    },
+    {
+      "number": "U91O-14",
+      "players": [
+        "Bobby Witt Jr.",
+      ],
+      "teams": [
+        "Kansas City Royals",
+      ],
+    },
+    {
+      "number": "U91O-15",
+      "players": [
+        "Mike Trout",
+      ],
+      "teams": [
+        "Los Angeles Angels",
+      ],
+    },
+    {
+      "number": "U91O-16",
+      "players": [
+        "Ronald Acuna Jr.",
+      ],
+      "teams": [
+        "Atlanta Braves",
+      ],
+    },
+  ],
+  "skipped": [],
+}
+`;
+
+exports[`golden — CSV fixtures > 2026-topps-update-1991-topps-baseball-35th-anniversary-oversized.csv: leaf and set parses > set parse 1`] = `
+{
+  "format": "csv",
+  "rowCount": 0,
+  "sections": [],
+  "skipped": [
+    {
+      "line": 2,
+      "reason": "Not under any section heading",
+      "text": "U91O-1,Konnor Griffin,Pittsburgh Pirates",
+    },
+    {
+      "line": 3,
+      "reason": "Not under any section heading",
+      "text": "U91O-2,JJ Wetherholt,St. Louis Cardinals",
+    },
+    {
+      "line": 4,
+      "reason": "Not under any section heading",
+      "text": "U91O-3,Kevin McGonigle,Detroit Tigers",
+    },
+    {
+      "line": 5,
+      "reason": "Not under any section heading",
+      "text": "U91O-4,Carson Benge,New York Mets",
+    },
+    {
+      "line": 6,
+      "reason": "Not under any section heading",
+      "text": "U91O-5,Justin Crawford,Philadelphia Phillies",
+    },
+    {
+      "line": 7,
+      "reason": "Not under any section heading",
+      "text": "U91O-6,Andrew Painter,Philadelphia Phillies",
+    },
+    {
+      "line": 8,
+      "reason": "Not under any section heading",
+      "text": "U91O-7,Travis Bazzana,Cleveland Guardians",
+    },
+    {
+      "line": 9,
+      "reason": "Not under any section heading",
+      "text": "U91O-8,Kazuma Okamoto,Toronto Blue Jays",
+    },
+    {
+      "line": 10,
+      "reason": "Not under any section heading",
+      "text": "U91O-9,Munetaka Murakami,Chicago White Sox",
+    },
+    {
+      "line": 11,
+      "reason": "Not under any section heading",
+      "text": "U91O-10,Roman Anthony,Boston Red Sox",
+    },
+    {
+      "line": 12,
+      "reason": "Not under any section heading",
+      "text": "U91O-11,Shohei Ohtani,Los Angeles Dodgers",
+    },
+    {
+      "line": 13,
+      "reason": "Not under any section heading",
+      "text": "U91O-12,Aaron Judge,New York Yankees",
+    },
+    {
+      "line": 14,
+      "reason": "Not under any section heading",
+      "text": "U91O-13,Paul Skenes,Pittsburgh Pirates",
+    },
+    {
+      "line": 15,
+      "reason": "Not under any section heading",
+      "text": "U91O-14,Bobby Witt Jr.,Kansas City Royals",
+    },
+    {
+      "line": 16,
+      "reason": "Not under any section heading",
+      "text": "U91O-15,Mike Trout,Los Angeles Angels",
+    },
+    {
+      "line": 17,
+      "reason": "Not under any section heading",
+      "text": "U91O-16,Ronald Acuna Jr.,Atlanta Braves",
+    },
+  ],
+  "skippedSections": [],
+}
+`;
+
 exports[`golden — CSV fixtures > prospect-team-cells.csv: leaf and set parses > leaf parse 1`] = `
 {
   "format": "csv",
