@@ -2499,6 +2499,24 @@ Pulse Premier; 2026 is the year.)
 | measured | own deployment, SportLots paused, 2026-11-25: 7-9 s desktop and mobile, fresh and adopted |
 | live SportLots | **unmeasured**: SportLots is paused everywhere the suite runs. With it live the brand and the Parallels column may also carry SportLots rows |
 
+### Baseball → 2026 → Topps › Topps Update — the NEO-729 BSC-parallel-filed-as-an-insert fixture (rule 1: served by the fake BSC, recorded for this spec)
+
+One flow, `set-up-wizard-reconcile-parallels-files-a-bsc-parallel-as-an-insert`, **sole writer** and
+**fresh-only** (the door must read "Set up this set"; a second run on one seed fails there by name:
+re-seed first). Nothing removes what it writes: the next seed is its cleanup. Jason, 2026-12-03: "BSC
+has a bunch of these inserts listed as parallels instead of inserts." BSC lists Topps Update's "1991
+Topps Baseball 35th Anniversary Chrome Autographs" (76 cards, `U91C-1`..`U91C-76`) and its
+refractors under `variant=parallel`; Base is 352 cards and the real Base parallels 350.
+
+| | |
+| -- | -- |
+| the drill | `drillToSet` Baseball > 2026 > Topps > `Topps Update` (the seed's year-wide 2026 Sets sync lists it under the known-brands `Topps`). Its Variant Types sync from BSC on first use: Base, Insert, Parallel, Promo |
+| the checklist | pasted in the wizard: `BASE CARDS` and `BASE CARDS GOLD`, each US13 Danny Jansen and US100 Andrew McCutchen (Texas Rangers, BSC's own). GOLD is the pending section that makes Reconcile parallels a two-source dialog (BSC + checklist), so its sets stay unsaved in Ready. The Base is mapped from BSC when the wizard opens, so `BASE CARDS` stays pending under Parallels and the Inserts save's Next stops there |
+| writes | the set's checklist; the Base mapping; the Parallel `Gold` (with `BASE CARDS GOLD`); the autographs and `… Red Refractor` filed as NEW INSERTS under `Insert` (BSC's parallel filter kept on each); the Inserts store re-run (Save 2 sets); the refractor grouped under the autographs (the step's own suggestion); the autographs' 76 cards committed from the uploaded capture below. The Tidy Up walk opens (every card's autograph format is unknown) and is left by Save for later |
+| recorded reads | the set's filters, its insert and parallel lists, Base results, the autographs' results under `variant=parallel`, and the Base check's first-page reads for some parallels. The wizard's background Fetch (one results read per line, 57 lines) and the rest of the Base check's reads are NOT all recorded: the spec waits on neither (it leaves Fetch by the rail, and with no Base cards the check sets nothing aside), so they show only on the miss list |
+| measured | own deployment, SportLots paused, 2026-12-03: the test body 24-28 s desktop, 26 s mobile; every wait inside the 7 s budget (no BSC wait needs more on the fake) |
+| live SportLots | **unmeasured**: SportLots is paused everywhere the suite runs |
+
 ### Three-source Match Cards — WRITTEN, PAUSED UNTIL SPORTLOTS RESUMES (NEO-490)
 
 `tests/set-selector/checklist-three-sources-link-rows-to-matched-and-unmatched-cards.spec.ts`
@@ -3811,6 +3829,7 @@ open), whole 2014 Topps Football (the paused branch edits it) and Future Stars' 
 | `2026-football-bowman-base` | Football > 2026 > Bowman > Base | 200 | 200 | `inventory-bsc-listing-2026-bowman-chrome-prefix` (its Base build) |
 | `2014-football-topps-base` | Football > 2014 > Topps > Base | 554 | 554 (card #88, `2014 NFLPA Rookie Premiere`, says `No Team`, hand-set 2026-11-11) | `checklist-team-leader-cards-pair-and-the-walk-settles-the-checklist-team-claims`. With SportLots paused the spec uploads it edited in memory (`usePublishersChecklist`'s `ChecklistEdits`): `#6a` says `No Team` and `#38a` `Prospect (Dallas Baptist)` (the only registered set whose BSC bulk answer carries a team), `9a` is renumbered `9` and `9b` dropped (Julius Thomas, BSC's #9a and #9b, share the one row by its stem), and `95` is split into `95a` and `95b` "(Photo Variation)" (Kyle Long, BSC's one #95, pairs 95a; 95b is created as its variation). Still 554 rows, 554 answered, 0 BSC calls; the file on disk is unchanged |
 | `1995-hockey-oklahoma-city-blazers-chl-base` | Hockey > 1995 > Oklahoma City Blazers CHL | 18 | 18 | the new `checklist-published-upload-skips-bsc-and-asks-on-the-sources-disagree-tile` (below) |
+| `2026-topps-update-1991-topps-baseball-35th-anniversary-chrome-autographs` | Baseball > 2026 > Topps > Topps Update > Insert > 1991 Topps Baseball 35th Anniversary Chrome Autographs (BSC files it as a parallel; see its section above) | 76 | 76 | `set-up-wizard-reconcile-parallels-files-a-bsc-parallel-as-an-insert` (captured 2026-12-03, 0 429s; skips Match Cards) |
 | `2024-topps-chrome-base` | Baseball > 2024 > Topps > Topps Chrome > Base (the seed's anchor) | 334 (335 cards; **card #300's row is left OUT**, so one card, Julio Rodriguez, is still asked of BSC live) | 334 | `setup` (the seed's Base fetch, D8 amended; NEO-591: it also proves the bare-stem rule here: row `300b` pairs only BSC's `#300b`, never "all versions" with the base `#300`, which waits in "BSC only (1)" and is kept); #300's live lookup is the one `checklist-bsc-team-enrichment` proves. Re-capture with `--omit-number 300`. The seed asserts its result line and fails by name on a "Checklist says otherwise" step |
 | `2024-topps-chrome-insert-future-stars` | Baseball > 2024 > Topps > Topps Chrome > Insert > Future Stars (the seed's anchor) | 20 (`FS-1`..`FS-20`) | 20 | `setup` (the seed's Future Stars fetch: no `card-listing` call; the seller listing specs read the set it builds) |
 | `1995-hockey-roanoke-express-echl-base` | Hockey > 1995 > Unknown (All Brands) > Roanoke Express ECHL > Base | 25, every number `NNO` (each pairs by player: the 25 players are each on one card and one row) | 25 | none uploaded whole: the source of the next file (uploading all 25 left the spec nothing to pre-fill, see "Deliberately not moved") |

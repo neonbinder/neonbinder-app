@@ -217,3 +217,4 @@
 - [Sync status read once; two set labels](patterns_dashboard_sync_status_read_once_and_report_labels.md) — reload for Sync status; panel vs server label; href before click
 - [Request-thread plants](patterns_request_thread_plants.md) — NEO-720 plant sites; server-refused client plant; reason-less close reds a step early
 - [Requests Kind chips, dashboard Sync](patterns_requests_kind_chips_and_dashboard_sync_press.md) — NEO-720 two kinds needed, focus lost on pick, bare admin URL, landing press
+- [NEO-729 File as insert](patterns_neo729_file_as_insert_on_a_real_set.md) — unsaved Ready needs a checklist section; handles; rail past Fetch; plants
