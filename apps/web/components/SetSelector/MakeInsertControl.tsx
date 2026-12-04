@@ -65,11 +65,17 @@ export const makeInsertCopy = {
   newInsertUnavailable: "New insert",
   namedChoice: "New insert named…",
   /**
-   * NEO-729, DRAFT copy pending sign-off: a BSC-linked parallel keeps its BSC
-   * link, so only a new insert, or an insert with no BSC link yet, can hold it.
+   * NEO-729: a BSC-linked parallel keeps its BSC link, so only a new insert,
+   * or an insert with no BSC link yet, can hold it. Each unavailable choice
+   * says why under its own row; the one sentence about the moving set follows
+   * the last list.
    */
-  holdsBsc: "Already has a BSC link.",
-  keepsBsc: "Keeps its BSC link, so it can only be an insert.",
+  holdsBsc: "Already linked to BSC",
+  makesParallel: "Would make it a parallel",
+  keepsBsc: (row: string) =>
+    `“${row}” keeps its BSC link: it moves as its own insert, or joins an insert with no BSC link.`,
+  /** The named-insert choice, greyed out for a BSC-linked set: it files a parallel. */
+  namedChoiceParallel: "Parallel of a new insert…",
   nameLabel: "New insert name",
   underLegend: (insert: string) => `Under ${insert} as`,
   underFilter: "Find a parallel",
@@ -216,6 +222,7 @@ function MakeInsertDialog({
   const targetReasonId = useId();
   const whereReasonId = useId();
   const underReasonId = useId();
+  const bscNoteId = useId();
   const nameReasonId = useId();
   const leftBehindId = useId();
 
@@ -257,16 +264,6 @@ function MakeInsertDialog({
     ? (blockedByLink ??
       (detailOk.newInsertName === undefined ? detailOk.newInsertRefusal : undefined))
     : undefined;
-  // NEO-729 — why the BSC-linked row's other choices are unavailable, said
-  // visibly (and through the list's describedBy) only when one actually is.
-  const whereBscReason =
-    detailOk && bscAxis && !blockedByLink
-      ? [
-          ...(detailOk.inserts.some((i) => i.holdsBsc) ? [makeInsertCopy.holdsBsc] : []),
-          makeInsertCopy.keepsBsc,
-        ].join(" ")
-      : undefined;
-
   // ── 2b. a new insert the operator names ───────────────────────────────
   const naming = chosenWhere === NAMED;
   const trimmedName = typedName.trim();
@@ -304,21 +301,21 @@ function MakeInsertDialog({
       : null;
   const chosenUnder = under ?? defaultUnder;
   const chosenParallel = insertDetailOk?.parallels.find((p) => p._id === chosenUnder);
-  const underReason = chosenInsert
+  // The paragraph under the list: the insert's own refusal, or the link that
+  // blocks every landing. A refused "New parallel" says its reason on its own
+  // row instead (and a BSC-linked row's says why every parallel is out).
+  const underParagraph = chosenInsert
     ? insertDetail !== undefined && !insertDetail.ok
       ? insertDetail.reason
       : insertDetailOk
-        ? (underBlocked ??
-          (insertDetailOk.newParallelName === undefined
-            ? insertDetailOk.newParallelRefusal
-            : undefined))
+        ? underBlocked
         : undefined
     : undefined;
-  // NEO-729 — every parallel choice of a BSC-linked row is unavailable
-  // (its BSC link keeps it an insert), unless the insert is blocked outright.
-  const underBscReason =
-    insertDetailOk && bscAxis && !underBlocked ? makeInsertCopy.keepsBsc : undefined;
-  const underNote = [underReason, underBscReason].filter(Boolean).join(" ") || undefined;
+  const underRowReason =
+    insertDetailOk && !underBlocked && !bscAxis && insertDetailOk.newParallelName === undefined
+      ? insertDetailOk.newParallelRefusal
+      : undefined;
+  const underReason = underParagraph ?? underRowReason;
 
   // ── the landing the choices add up to, and where it lands ─────────────
   type Plan = {
@@ -407,11 +404,15 @@ function MakeInsertDialog({
         !chosenInsert.holdsLink &&
         !(bscAxis && chosenInsert.holdsBsc) &&
         !insertRefused));
-  // The BSC note speaks of choices that are on screen: not while the list is
-  // folded to the one line the operator picked.
-  const whereNote =
-    [whereReason, whereFolded ? undefined : whereBscReason].filter(Boolean).join(" ") ||
-    undefined;
+  // The one sentence about the moving set (BSC-linked rows only), said once:
+  // under the last list on screen. The paragraph above each list is the link
+  // that blocks it, if any; a single refused choice says its reason on its row.
+  const bscNoteUnder = bscAxis && insertDetailOk !== null && !underBlocked;
+  const bscNoteWhere =
+    bscAxis && detailOk !== null && !blockedByLink && !bscNoteUnder && !whereFolded;
+  const whereParagraph = blockedByLink;
+  const describedByIds = (...ids: Array<string | false | undefined>) =>
+    ids.filter(Boolean).join(" ") || undefined;
   // Focus follows the next question; when that question turned out not to
   // exist (a refused set or insert), the list whose answer failed keeps it.
   const focusList =
@@ -454,6 +455,8 @@ function MakeInsertDialog({
               label: makeInsertCopy.newInsertUnavailable,
               ariaLabel: makeInsertCopy.newInsertUnavailable,
               unavailable: blockedByLink ?? detailOk.newInsertRefusal,
+              // Said on this row; the paragraph below is only the blocking link.
+              ...(blockedByLink ? {} : { reasonId: whereReasonId }),
             },
         ...detailOk.inserts.map((i) => ({
           id: i._id,
@@ -465,17 +468,23 @@ function MakeInsertDialog({
               ? { unavailable: makeInsertCopy.holdsBsc }
               : {}),
         })),
-        {
-          id: NAMED,
-          label: makeInsertCopy.namedChoice,
-          ariaLabel: makeInsertCopy.namedChoice,
-          tag: makeInsertCopy.newTag,
-          ...(blockedByLink
-            ? { unavailable: blockedByLink }
-            : bscAxis
-              ? { unavailable: makeInsertCopy.keepsBsc }
-              : {}),
-        },
+        // A BSC-linked row cannot take this: a named insert holds it as a
+        // parallel. Greyed out, it says so in its label.
+        bscAxis
+          ? {
+              id: NAMED,
+              label: makeInsertCopy.namedChoiceParallel,
+              ariaLabel: makeInsertCopy.namedChoiceParallel,
+              tag: makeInsertCopy.newTag,
+              unavailable: blockedByLink ?? makeInsertCopy.makesParallel,
+            }
+          : {
+              id: NAMED,
+              label: makeInsertCopy.namedChoice,
+              ariaLabel: makeInsertCopy.namedChoice,
+              tag: makeInsertCopy.newTag,
+              ...(blockedByLink ? { unavailable: blockedByLink } : {}),
+            },
       ]
     : [];
 
@@ -501,7 +510,8 @@ function MakeInsertDialog({
               ariaLabel: makeInsertCopy.newParallelUnavailable,
               unavailable:
                 underBlocked ??
-                (bscAxis ? makeInsertCopy.keepsBsc : insertDetailOk.newParallelRefusal),
+                (bscAxis ? makeInsertCopy.makesParallel : insertDetailOk.newParallelRefusal),
+              ...(underBlocked || bscAxis ? {} : { reasonId: underReasonId }),
             },
         ...insertDetailOk.parallels.map((p) => ({
           id: p._id,
@@ -512,7 +522,7 @@ function MakeInsertDialog({
           ...(underBlocked
             ? { unavailable: underBlocked }
             : bscAxis
-              ? { unavailable: makeInsertCopy.keepsBsc }
+              ? { unavailable: makeInsertCopy.makesParallel }
               : {}),
         })),
       ]
@@ -633,7 +643,10 @@ function MakeInsertDialog({
             onSelect={pickWhere}
             onPick={commitWhere}
             filterLabel={makeInsertCopy.whereFilter}
-            describedBy={whereNote ? whereReasonId : undefined}
+            describedBy={describedByIds(
+              whereReason && whereReasonId,
+              bscNoteWhere && bscNoteId,
+            )}
             collapsed={whereFolded}
             changeLabel={makeInsertCopy.changeWhere}
             onExpand={() => {
@@ -644,9 +657,14 @@ function MakeInsertDialog({
             onTookFocus={tookFocus}
           />
         )}
-        {whereNote && (
+        {whereParagraph && (
           <p id={whereReasonId} className="text-sm text-ink-2">
-            {whereNote}
+            {whereParagraph}
+          </p>
+        )}
+        {bscNoteWhere && (
+          <p id={bscNoteId} className="text-sm text-ink-2">
+            {makeInsertCopy.keepsBsc(rowValue)}
           </p>
         )}
         {naming && (
@@ -692,15 +710,23 @@ function MakeInsertDialog({
               setUnder(id);
             }}
             filterLabel={makeInsertCopy.underFilter}
-            describedBy={underNote ? underReasonId : undefined}
+            describedBy={describedByIds(
+              underReason && underReasonId,
+              bscNoteUnder && bscNoteId,
+            )}
             // The last question: never folded.
             takeFocus={focusList === "under"}
             onTookFocus={tookFocus}
           />
         )}
-        {underNote && (
+        {underParagraph && (
           <p id={underReasonId} className="text-sm text-ink-2">
-            {underNote}
+            {underParagraph}
+          </p>
+        )}
+        {bscNoteUnder && (
+          <p id={bscNoteId} className="text-sm text-ink-2">
+            {makeInsertCopy.keepsBsc(rowValue)}
           </p>
         )}
         {leftBehind.length > 0 && (
@@ -722,6 +748,7 @@ function MakeInsertDialog({
           : []),
         ...(nameReason ? [nameReasonId] : []),
         ...(underReason ? [underReasonId] : []),
+        ...(bscNoteWhere || bscNoteUnder ? [bscNoteId] : []),
       ];
 
   const asParallel =

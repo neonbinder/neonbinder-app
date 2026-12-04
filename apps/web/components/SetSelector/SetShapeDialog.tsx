@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useEffect,
   useId,
   useLayoutEffect,
@@ -285,10 +286,23 @@ export type Choice = {
   label: string;
   /** The accessible name — says what pressing it does. */
   ariaLabel: string;
-  /** Unavailable, with the reason shown beside it. */
+  /**
+   * Unavailable, with the reason shown under its own row and tied to it by
+   * `aria-describedby`. When every choice in a list is unavailable for the
+   * same reason the rows stay quiet: the owner's one note says it.
+   */
   unavailable?: string;
   /** A short tag after the label ("new"). */
   tag?: string;
+  /** The words for this choice on the folded line, when they differ from `label`. */
+  foldedLabel?: string;
+  /** What the filter box matches, when it should not be the whole `label`. */
+  filterText?: string;
+  /**
+   * The id carried by this row's visible reason, for an owner whose confirm
+   * is described by that reason (it then has no note of its own to repeat it).
+   */
+  reasonId?: string;
 };
 
 /** Lists longer than this get a filter box. */
@@ -377,12 +391,13 @@ export function ChoiceList({
   onTookFocus?: () => void;
 }) {
   const legendId = useId();
+  const reasonBaseId = useId();
   const groupRef = useRef<HTMLDivElement | null>(null);
   const changeRef = useRef<HTMLButtonElement | null>(null);
   const [filter, setFilter] = useState("");
   const q = filter.trim().toLowerCase();
   const shown = q
-    ? choices.filter((c) => c.label.toLowerCase().includes(q))
+    ? choices.filter((c) => (c.filterText ?? c.label).toLowerCase().includes(q))
     : choices;
   const available = shown.filter((c) => c.unavailable === undefined);
   // The one Tab stop: the checked radio when it is shown, else the first
@@ -395,6 +410,11 @@ export function ChoiceList({
     available[0]?.id ??
     shown[0]?.id;
   const chosen = choices.find((c) => c.id === selectedId);
+  // Two or more rows, all unavailable for one and the same reason: the owner's
+  // note says it once, so no row repeats it.
+  const sameReasonEverywhere =
+    choices.length > 1 &&
+    choices.every((c) => c.unavailable !== undefined && c.unavailable === choices[0].unavailable);
   const folded = collapsed === true && chosen !== undefined && onExpand !== undefined;
 
   const focusChoice = (id: string) => {
@@ -448,7 +468,7 @@ export function ChoiceList({
             ✓
           </span>
           {/* One text node, so the whole answer is one match for a flow. */}
-          <span className="min-w-0 break-words">{`${legend}: ${chosen.label}`}</span>
+          <span className="min-w-0 break-words">{`${legend}: ${chosen.foldedLabel ?? chosen.label}`}</span>
         </p>
         <button
           ref={changeRef}
@@ -503,44 +523,58 @@ export function ChoiceList({
         {shown.map((choice) => {
           const checked = choice.id === selectedId;
           const unavailable = choice.unavailable !== undefined;
+          // The reason sits under its own row, outside the button, and the
+          // button points at it. Said once by the owner's note instead when
+          // every row shares it.
+          const reasonShown = unavailable && !sameReasonEverywhere;
+          const reasonId =
+            choice.reasonId ?? `${reasonBaseId}-${choices.indexOf(choice)}`;
           return (
-            <button
-              key={choice.id}
-              type="button"
-              role="radio"
-              data-choice={choice.id}
-              {...(autofocusId === choice.id ? { "data-autofocus": true } : {})}
-              aria-label={choice.ariaLabel}
-              aria-checked={checked}
-              aria-disabled={unavailable || undefined}
-              tabIndex={choice.id === tabStopId ? 0 : -1}
-              title={choice.unavailable}
-              onClick={() => {
-                if (!unavailable) pick(choice.id);
-              }}
-              onKeyDown={(event) =>
-                activateOnEnter(event, () => pick(choice.id), unavailable)
-              }
-              // py-1.5 keeps each row at WCAG 2.5.8's 24px minimum.
-              className={`flex items-baseline justify-between gap-2 rounded border px-2 py-1.5 text-left text-sm focus-outline ${
-                checked
-                  ? "border-neon-green-text text-neon-green-text"
-                  : "border-transparent text-ink-2 hover:border-control"
-              } ${unavailable ? "cursor-not-allowed opacity-60" : ""}`}
-            >
-              <span className="flex items-baseline gap-1">
-                {/* 1.4.1 — the checked state is not colour alone. A sibling
-                    of the label, never inside it, so the label's own text
-                    (what a flow matches) is unchanged. */}
-                {checked && <span aria-hidden="true">✓</span>}
-                <span>{choice.label}</span>
-              </span>
-              {(choice.tag || unavailable) && (
-                <span className="shrink-0 text-xs text-ink-3">
-                  {unavailable ? "unavailable" : choice.tag}
+            <Fragment key={choice.id}>
+              <button
+                type="button"
+                role="radio"
+                data-choice={choice.id}
+                {...(autofocusId === choice.id ? { "data-autofocus": true } : {})}
+                aria-label={choice.ariaLabel}
+                aria-checked={checked}
+                aria-disabled={unavailable || undefined}
+                aria-describedby={reasonShown ? reasonId : undefined}
+                tabIndex={choice.id === tabStopId ? 0 : -1}
+                // A tooltip only where no visible reason carries the words.
+                title={reasonShown ? undefined : choice.unavailable}
+                onClick={() => {
+                  if (!unavailable) pick(choice.id);
+                }}
+                onKeyDown={(event) =>
+                  activateOnEnter(event, () => pick(choice.id), unavailable)
+                }
+                // py-1.5 keeps each row at WCAG 2.5.8's 24px minimum.
+                className={`flex items-baseline justify-between gap-2 rounded border px-2 py-1.5 text-left text-sm focus-outline ${
+                  checked
+                    ? "border-neon-green-text text-neon-green-text"
+                    : "border-transparent text-ink-2 hover:border-control"
+                } ${unavailable ? "cursor-not-allowed opacity-60" : ""}`}
+              >
+                <span className="flex items-baseline gap-1">
+                  {/* 1.4.1 — the checked state is not colour alone. A sibling
+                      of the label, never inside it, so the label's own text
+                      (what a flow matches) is unchanged. */}
+                  {checked && <span aria-hidden="true">✓</span>}
+                  <span>{choice.label}</span>
                 </span>
+                {(choice.tag || (unavailable && !reasonShown)) && (
+                  <span className="shrink-0 text-xs text-ink-3">
+                    {unavailable ? "unavailable" : choice.tag}
+                  </span>
+                )}
+              </button>
+              {reasonShown && (
+                <p id={reasonId} className="-mt-0.5 px-2 pb-1 text-xs text-ink-2">
+                  {choice.unavailable}
+                </p>
               )}
-            </button>
+            </Fragment>
           );
         })}
       </div>

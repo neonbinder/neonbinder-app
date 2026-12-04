@@ -231,7 +231,9 @@ describe("MakeParallelControl — the dialog", () => {
     expect(screen.getByRole("radio", { name: "Add to Blue" }).getAttribute("aria-checked")).toBe("true");
     const unavailable = screen.getByRole("radio", { name: makeParallelCopy.newChoiceUnavailable });
     expect(unavailable.getAttribute("aria-disabled")).toBe("true");
-    expect(unavailable.getAttribute("title")).toContain("already has a “Blue” parallel");
+    // Said once, under the greyed row, and the row points at it.
+    expect(describedText(unavailable)).toContain("already has a “Blue” parallel");
+    expect(screen.getAllByText(/already has a “Blue” parallel/)).toHaveLength(1);
   });
 
   it("a parallel already holding the link cannot be picked, and nothing valid means no confirm", async () => {

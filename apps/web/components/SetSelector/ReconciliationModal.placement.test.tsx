@@ -110,9 +110,36 @@ describe("ReconciliationModal — placement control (NEO-729)", () => {
     ).toEqual([
       ["File Refractor as a parallel", "true"],
       ["File Refractor as a new insert", "false"],
-      ["Add Refractor to insert Mojo", "false"],
-      ["Add Refractor to insert Speckle", "false"],
+      ["Add to insert Mojo, Refractor", "false"],
+      ["Add to insert Speckle, Refractor", "false"],
     ]);
+  });
+
+  test("the join choice reads as joining: visible text, and a name that contains it", () => {
+    renderModal(PLACEMENT);
+    makeSet("Refractor");
+    fireEvent.click(screen.getByRole("button", { name: "Change where Refractor is filed" }));
+    const mojo = screen.getByRole("radio", { name: "Add to insert Mojo, Refractor" });
+    expect(mojo.textContent).toContain("Add to insert Mojo");
+    // WCAG 2.5.3: the accessible name contains the visible text.
+    expect(mojo.getAttribute("aria-label")?.toLowerCase()).toContain(
+      "add to insert mojo",
+    );
+  });
+
+  test("unfolding scrolls the group into view at the nearest edge", () => {
+    const scrollIntoView = vi.fn();
+    const original = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = scrollIntoView;
+    try {
+      renderModal(PLACEMENT);
+      makeSet("Refractor");
+      scrollIntoView.mockClear();
+      fireEvent.click(screen.getByRole("button", { name: "Change where Refractor is filed" }));
+      expect(scrollIntoView).toHaveBeenCalledWith(expect.objectContaining({ block: "nearest" }));
+    } finally {
+      Element.prototype.scrollIntoView = original;
+    }
   });
 
   test("C3: each set's radiogroup is named with its set, the visible legend still reads File as", () => {
@@ -159,9 +186,9 @@ describe("ReconciliationModal — placement control (NEO-729)", () => {
     const { onConfirm } = renderModal(PLACEMENT);
     makeSet("Refractor");
     fireEvent.click(screen.getByRole("button", { name: "Change where Refractor is filed" }));
-    fireEvent.click(screen.getByRole("radio", { name: "Add Refractor to insert Speckle" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Add to insert Speckle, Refractor" }));
 
-    expect(screen.getByText("File as: Speckle")).toBeTruthy();
+    expect(screen.getByText("File as: part of insert Speckle")).toBeTruthy();
     const items = await confirmedItems(onConfirm);
     expect(items[0].placement).toEqual({ kind: "joinInsert", insertId: "insSpeckle" });
   });

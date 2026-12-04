@@ -188,3 +188,109 @@ describe("ChoiceList — folding", () => {
     expect(onTookFocus).toHaveBeenCalled();
   });
 });
+
+describe("ChoiceList — unavailable choices", () => {
+  const base = {
+    legend: "Where it goes",
+    selectedId: null,
+    onSelect: vi.fn(),
+    filterLabel: "Find one",
+  };
+
+  it("says each unavailable row's reason under that row, tied to it by aria-describedby", () => {
+    const choices: Choice[] = [
+      { id: "a", label: "Alpha", ariaLabel: "Add to Alpha" },
+      { id: "b", label: "Beta", ariaLabel: "Add to Beta", unavailable: "Already linked" },
+      { id: "c", label: "Gamma", ariaLabel: "Add to Gamma", unavailable: "Would make it a parallel" },
+    ];
+    render(<ChoiceList {...base} choices={choices} />);
+    const beta = screen.getByRole("radio", { name: "Add to Beta" });
+    const gamma = screen.getByRole("radio", { name: "Add to Gamma" });
+    expect(beta.getAttribute("aria-disabled")).toBe("true");
+    const reason = screen.getByText("Already linked");
+    expect(beta.nextElementSibling).toBe(reason);
+    expect(beta.getAttribute("aria-describedby")).toBe(reason.id);
+    expect(gamma.getAttribute("aria-describedby")).toBe(screen.getByText("Would make it a parallel").id);
+    // Not repeated as a tooltip or as the word "unavailable".
+    expect(beta.getAttribute("title")).toBeNull();
+    expect(screen.queryByText("unavailable")).toBeNull();
+    expect(screen.getByRole("radio", { name: "Add to Alpha" }).getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("an owner-supplied reasonId lands on the row's reason", () => {
+    const choices: Choice[] = [
+      { id: "a", label: "Alpha", ariaLabel: "Add to Alpha" },
+      { id: "b", label: "Beta", ariaLabel: "Add to Beta", unavailable: "Name taken", reasonId: "mine" },
+    ];
+    render(<ChoiceList {...base} choices={choices} />);
+    expect(screen.getByText("Name taken").id).toBe("mine");
+    expect(screen.getByRole("radio", { name: "Add to Beta" }).getAttribute("aria-describedby")).toBe("mine");
+  });
+
+  it("when every row is unavailable for one reason it is left to the owner's note, and stays a tooltip", () => {
+    const choices: Choice[] = [
+      { id: "a", label: "Alpha", ariaLabel: "Add to Alpha", unavailable: "Already holds the link" },
+      { id: "b", label: "Beta", ariaLabel: "Add to Beta", unavailable: "Already holds the link" },
+    ];
+    render(<ChoiceList {...base} choices={choices} />);
+    expect(screen.queryByText("Already holds the link")).toBeNull();
+    const alpha = screen.getByRole("radio", { name: "Add to Alpha" });
+    expect(alpha.getAttribute("title")).toBe("Already holds the link");
+    expect(alpha.getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("a lone unavailable row still says why", () => {
+    render(
+      <ChoiceList
+        {...base}
+        choices={[{ id: "a", label: "Alpha", ariaLabel: "Add to Alpha", unavailable: "Nothing here yet" }]}
+      />,
+    );
+    expect(screen.getByText("Nothing here yet")).toBeTruthy();
+  });
+});
+
+describe("ChoiceList — folded and filter words", () => {
+  const choices: Choice[] = [
+    { id: "a", label: "Parallel", ariaLabel: "File X as a parallel" },
+    {
+      id: "b",
+      label: "Add to insert Mojo",
+      foldedLabel: "part of insert Mojo",
+      filterText: "Mojo",
+      ariaLabel: "Add to insert Mojo, X",
+    },
+  ];
+
+  it("the folded line uses foldedLabel when a choice has one", () => {
+    render(
+      <ChoiceList
+        legend="File as"
+        choices={choices}
+        selectedId="b"
+        onSelect={vi.fn()}
+        filterLabel="Find"
+        collapsed
+        onExpand={vi.fn()}
+        changeLabel="Change"
+      />,
+    );
+    expect(screen.getByText("File as: part of insert Mojo")).toBeTruthy();
+  });
+
+  it("the filter matches filterText instead of the visible label", () => {
+    const many: Choice[] = [
+      ...choices,
+      ...Array.from({ length: 12 }, (_, i) => ({
+        id: `x${i}`,
+        label: `Filler ${i}`,
+        ariaLabel: `Filler ${i}`,
+      })),
+    ];
+    render(<ChoiceList legend="File as" choices={many} selectedId="a" onSelect={vi.fn()} filterLabel="Find" />);
+    fireEvent.change(screen.getByRole("searchbox", { name: "Find" }), { target: { value: "add to" } });
+    expect(screen.queryByRole("radio", { name: "Add to insert Mojo, X" })).toBeNull();
+    fireEvent.change(screen.getByRole("searchbox", { name: "Find" }), { target: { value: "mojo" } });
+    expect(screen.getByRole("radio", { name: "Add to insert Mojo, X" })).toBeTruthy();
+  });
+});

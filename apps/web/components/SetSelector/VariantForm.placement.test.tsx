@@ -162,7 +162,7 @@ describe("VariantForm — filing a BSC parallel as an insert (NEO-729)", () => {
   it("joining an existing insert sends that insert's id and its own title", async () => {
     insertRows = [{ _id: "insMojo", level: "insert", value: "Mojo", platformData: {} }];
     await renderForm();
-    await fileAs("Refractor", "Add Refractor to insert Mojo");
+    await fileAs("Refractor", "Add to insert Mojo, Refractor");
     await press(/Save 2 sets/);
 
     await waitFor(() => expect(mockStore).toHaveBeenCalledTimes(2));
@@ -186,8 +186,8 @@ describe("VariantForm — filing a BSC parallel as an insert (NEO-729)", () => {
     ];
     await renderForm();
     fireEvent.click(await screen.findByRole("button", { name: "Change where Refractor is filed" }));
-    expect(screen.getByRole("radio", { name: "Add Refractor to insert Mojo" })).toBeTruthy();
-    expect(screen.queryByRole("radio", { name: "Add Refractor to insert Linked" })).toBeNull();
+    expect(screen.getByRole("radio", { name: "Add to insert Mojo, Refractor" })).toBeTruthy();
+    expect(screen.queryByRole("radio", { name: "Add to insert Linked, Refractor" })).toBeNull();
   });
 
   it("with nothing filed as an insert, it stores once, exactly as before", async () => {

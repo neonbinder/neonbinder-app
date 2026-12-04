@@ -323,7 +323,10 @@ describe("MakeInsertControl — the three lists", () => {
     );
     const unavailable = screen.getByRole("radio", { name: makeInsertCopy.newInsertUnavailable });
     expect(unavailable.getAttribute("aria-disabled")).toBe("true");
-    expect(unavailable.getAttribute("title")).toBe(reason);
+    // The reason sits under its own greyed row and the row points at it.
+    expect(describedText(unavailable)).toBe(reason);
+    expect(screen.getAllByText(reason)).toHaveLength(1);
+    expect(unavailable.nextElementSibling?.textContent).toBe(reason);
     expect(
       describedText(screen.getByRole("radiogroup", { name: makeInsertCopy.whereLegend })),
     ).toContain(reason);
@@ -869,30 +872,35 @@ describe("MakeInsertControl — a BSC-linked parallel (NEO-729)", () => {
     });
   });
 
-  it("an insert that already holds a BSC id, and a typed insert, can't be picked and say why", () => {
+  it("an insert that already holds a BSC id, and a typed insert, can't be picked and say why on their own rows", () => {
     renderControl();
     open();
     const holder = screen.getByRole("radio", { name: "Add to All-America Game Autos" });
     expect(holder.getAttribute("aria-disabled")).toBe("true");
-    expect(holder.getAttribute("title")).toBe(makeInsertCopy.holdsBsc);
-    const named = screen.getByRole("radio", { name: makeInsertCopy.namedChoice });
+    expect(describedText(holder)).toBe(makeInsertCopy.holdsBsc);
+    expect(holder.nextElementSibling?.textContent).toBe(makeInsertCopy.holdsBsc);
+    // Greyed out, the typed insert says what it would do: file a parallel.
+    expect(screen.queryByRole("radio", { name: makeInsertCopy.namedChoice })).toBeNull();
+    const named = screen.getByRole("radio", { name: makeInsertCopy.namedChoiceParallel });
     expect(named.getAttribute("aria-disabled")).toBe("true");
-    expect(named.getAttribute("title")).toBe(makeInsertCopy.keepsBsc);
+    expect(describedText(named)).toBe(makeInsertCopy.makesParallel);
+    expect(named.nextElementSibling?.textContent).toBe(makeInsertCopy.makesParallel);
     expect(
       screen.getByRole("radio", { name: "Add to Prospects" }).getAttribute("aria-disabled"),
     ).toBeNull();
   });
 
-  it("C1: the BSC reasons are visible and carried by the lists' describedBy, with title kept as extra", () => {
+  it("C1: one sentence about the moving set, once, tied to the list; no reason is shared across rows", () => {
     renderControl();
     open();
-    const where = describedText(screen.getByRole("radiogroup", { name: makeInsertCopy.whereLegend }));
-    expect(where).toContain(makeInsertCopy.holdsBsc);
-    expect(where).toContain(makeInsertCopy.keepsBsc);
-    expect(screen.getByText(new RegExp(makeInsertCopy.holdsBsc.replace(".", "\\.")))).toBeTruthy();
+    const sentence = makeInsertCopy.keepsBsc(ROW);
+    expect(screen.getAllByText(sentence)).toHaveLength(1);
     expect(
-      screen.getByRole("radio", { name: makeInsertCopy.namedChoice }).getAttribute("title"),
-    ).toBe(makeInsertCopy.keepsBsc);
+      describedText(screen.getByRole("radiogroup", { name: makeInsertCopy.whereLegend })),
+    ).toContain(sentence);
+    // Each row's reason is its own: nothing reads as being about the set.
+    expect(screen.getAllByText(makeInsertCopy.holdsBsc)).toHaveLength(1);
+    expect(screen.getAllByText(makeInsertCopy.makesParallel)).toHaveLength(1);
   });
 
   it("C1: with no insert holding a BSC id the holds reason is not shown", () => {
@@ -903,12 +911,11 @@ describe("MakeInsertControl — a BSC-linked parallel (NEO-729)", () => {
     });
     renderControl();
     open();
-    const where = describedText(screen.getByRole("radiogroup", { name: makeInsertCopy.whereLegend }));
-    expect(where).not.toContain(makeInsertCopy.holdsBsc);
-    expect(where).toContain(makeInsertCopy.keepsBsc);
+    expect(screen.queryByText(makeInsertCopy.holdsBsc)).toBeNull();
+    expect(screen.getByText(makeInsertCopy.keepsBsc(ROW))).toBeTruthy();
   });
 
-  it("C1: under an insert, the keeps-BSC reason is carried by the parallels list", () => {
+  it("C1: under an insert, the parallels each say why and the sentence moves under that list", () => {
     insertDetails["i-prospects"] = aagDetail({
       insertValue: "Prospects",
       parallels: [{ _id: "p-x", value: "Blue Ink", holdsLink: false, loses: NO_LOSS }],
@@ -916,10 +923,14 @@ describe("MakeInsertControl — a BSC-linked parallel (NEO-729)", () => {
     renderControl();
     open();
     fireEvent.click(screen.getByRole("radio", { name: "Add to Prospects" }));
-    const under = describedText(
-      screen.getByRole("radiogroup", { name: makeInsertCopy.underLegend("Prospects") }),
-    );
-    expect(under).toContain(makeInsertCopy.keepsBsc);
+    const underGroup = screen.getByRole("radiogroup", {
+      name: makeInsertCopy.underLegend("Prospects"),
+    });
+    expect(describedText(underGroup)).toContain(makeInsertCopy.keepsBsc(ROW));
+    expect(screen.getAllByText(makeInsertCopy.keepsBsc(ROW))).toHaveLength(1);
+    for (const name of [makeInsertCopy.newParallelUnavailable, "Add to Blue Ink"]) {
+      expect(describedText(screen.getByRole("radio", { name }))).toBe(makeInsertCopy.makesParallel);
+    }
   });
 
   it("C2: never preselects an existing insert that already holds a BSC id", () => {
@@ -963,7 +974,7 @@ describe("MakeInsertControl — a BSC-linked parallel (NEO-729)", () => {
     for (const name of [makeInsertCopy.newParallelUnavailable, "Add to Blue Ink"]) {
       const choice = screen.getByRole("radio", { name });
       expect(choice.getAttribute("aria-disabled")).toBe("true");
-      expect(choice.getAttribute("title")).toBe(makeInsertCopy.keepsBsc);
+      expect(describedText(choice)).toBe(makeInsertCopy.makesParallel);
     }
     await confirm(makeInsertCopy.confirmJoin("Prospects"));
     expect(mockConvert).toHaveBeenCalledWith({

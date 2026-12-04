@@ -1143,7 +1143,6 @@ function ReadySetRow({
 const PLACE_AS_PARALLEL = "__place_parallel__";
 const PLACE_AS_NEW_INSERT = "__place_new_insert__";
 
-/** DRAFT copy — pending sign-off (NEO-729). */
 export const PLACEMENT_COPY = {
   legend: "File as",
   parallel: "Parallel",
@@ -1155,7 +1154,12 @@ export const PLACEMENT_COPY = {
   filter: (label: string) => `Find an insert for ${label}`,
   asParallel: (label: string) => `File ${label} as a parallel`,
   asNewInsert: (label: string) => `File ${label} as a new insert`,
-  toInsert: (label: string, insert: string) => `Add ${label} to insert ${insert}`,
+  /** The visible words on the choice that joins an existing insert. */
+  joinInsert: (insert: string) => `Add to insert ${insert}`,
+  /** The same choice on the folded line: it joins the insert, it does not rename the set. */
+  joinedInsert: (insert: string) => `part of insert ${insert}`,
+  /** Starts with the visible words (WCAG 2.5.3), then names the set. */
+  toInsert: (label: string, insert: string) => `Add to insert ${insert}, ${label}`,
 };
 
 /**
@@ -1178,6 +1182,20 @@ function PlacementControl({
 }) {
   const [expanded, setExpanded] = useState(false);
   const [wantsFocus, setWantsFocus] = useState(false);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  // Unfolding grows the row inside the Ready list's short scroll box: bring
+  // the group into view (nearest edge, no jump when it already is). Focus
+  // moves as it did; this only scrolls.
+  useEffect(() => {
+    if (!expanded) return;
+    const reduced =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    wrapperRef.current?.scrollIntoView?.({
+      block: "nearest",
+      behavior: reduced ? "auto" : "smooth",
+    });
+  }, [expanded]);
   const choices = useMemo<Choice[]>(
     () => [
       {
@@ -1192,7 +1210,10 @@ function PlacementControl({
       },
       ...inserts.map((insert) => ({
         id: insert.id as string,
-        label: insert.title,
+        label: PLACEMENT_COPY.joinInsert(insert.title),
+        foldedLabel: PLACEMENT_COPY.joinedInsert(insert.title),
+        // The filter finds an insert by its title, as it always has.
+        filterText: insert.title,
         ariaLabel: PLACEMENT_COPY.toInsert(label, insert.title),
       })),
     ],
@@ -1219,6 +1240,7 @@ function PlacementControl({
   };
   return (
     <div
+      ref={wrapperRef}
       className="mt-2"
       onKeyDown={(event) => {
         // The dialog treats a bare Escape as "discard everything": here it
