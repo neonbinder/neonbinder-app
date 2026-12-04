@@ -1,5 +1,4 @@
 import {
-  Fragment,
   useEffect,
   useId,
   useLayoutEffect,
@@ -357,6 +356,7 @@ export function ChoiceList({
   filterLabel,
   groupLabel,
   describedBy,
+  reasonSaidOnce,
   collapsed,
   changeLabel,
   onExpand,
@@ -382,6 +382,12 @@ export function ChoiceList({
   groupLabel?: string;
   /** Ids of text explaining why choices here are unavailable. */
   describedBy?: string;
+  /**
+   * A reason the owner says once, in its own note: unavailable rows whose
+   * reason is exactly this show no line of their own. Ignored unless two or
+   * more rows carry it.
+   */
+  reasonSaidOnce?: string;
   /** Show the answer on one line. Ignored while nothing (shown) is chosen. */
   collapsed?: boolean;
   /** `Change`'s accessible name; it must start with "Change" (2.5.3). */
@@ -392,6 +398,7 @@ export function ChoiceList({
 }) {
   const legendId = useId();
   const reasonBaseId = useId();
+  const foldedId = useId();
   const groupRef = useRef<HTMLDivElement | null>(null);
   const changeRef = useRef<HTMLButtonElement | null>(null);
   const [filter, setFilter] = useState("");
@@ -415,6 +422,14 @@ export function ChoiceList({
   const sameReasonEverywhere =
     choices.length > 1 &&
     choices.every((c) => c.unavailable !== undefined && c.unavailable === choices[0].unavailable);
+  // The owner's note says this reason once, over two or more rows.
+  const saidOnce =
+    reasonSaidOnce !== undefined &&
+    choices.filter((c) => c.unavailable === reasonSaidOnce).length > 1;
+  const reasonRows = (c: Choice) =>
+    c.unavailable !== undefined &&
+    !sameReasonEverywhere &&
+    !(saidOnce && c.unavailable === reasonSaidOnce);
   const folded = collapsed === true && chosen !== undefined && onExpand !== undefined;
 
   const focusChoice = (id: string) => {
@@ -462,7 +477,7 @@ export function ChoiceList({
   if (folded && chosen && onExpand) {
     return (
       <div className="flex items-center justify-between gap-3 rounded bg-hover/70 py-1 pl-2 pr-1 text-sm">
-        <p className="flex min-w-0 items-baseline gap-1.5 text-ink-2">
+        <p id={foldedId} className="flex min-w-0 items-baseline gap-1.5 text-ink-2">
           {/* The checked radio's mark, carried onto the line it folded to. */}
           <span aria-hidden="true" className="text-neon-green-text">
             ✓
@@ -475,10 +490,12 @@ export function ChoiceList({
           type="button"
           data-change
           aria-label={changeLabel}
+          // The chosen answer, read when focus comes back to this button.
+          aria-describedby={foldedId}
           onClick={onExpand}
           onKeyDown={(event) => activateOnEnter(event, onExpand)}
-          // min-h-6: WCAG 2.5.8's 24px target.
-          className="min-h-6 shrink-0 rounded px-2 text-xs font-medium text-neon-blue-text hover:underline focus-outline"
+          // min-h-6: WCAG 2.5.8's 24px target; a thumb-sized one on a phone.
+          className="min-h-6 shrink-0 max-sm:min-h-11 rounded px-2 text-xs font-medium text-neon-blue-text hover:underline focus-outline"
         >
           {CHANGE_LABEL}
         </button>
@@ -515,7 +532,8 @@ export function ChoiceList({
         aria-label={groupLabel}
         aria-describedby={describedBy}
         onKeyDown={onKeyDown}
-        className="max-h-40 overflow-y-auto flex flex-col gap-0.5 rounded border border-control p-1"
+        // A reason line adds a row's height: the list gets room for it.
+        className={`${shown.some(reasonRows) ? "max-h-56" : "max-h-40"} overflow-y-auto flex flex-col gap-0.5 rounded border border-control p-1`}
       >
         {shown.length === 0 && choices.length <= CHOICE_FILTER_THRESHOLD && (
           <p className="px-2 py-1.5 text-xs text-ink-3">{filterCountText(0)}</p>
@@ -526,11 +544,22 @@ export function ChoiceList({
           // The reason sits under its own row, outside the button, and the
           // button points at it. Said once by the owner's note instead when
           // every row shares it.
-          const reasonShown = unavailable && !sameReasonEverywhere;
+          const reasonShown = reasonRows(choice);
           const reasonId =
             choice.reasonId ?? `${reasonBaseId}-${choices.indexOf(choice)}`;
           return (
-            <Fragment key={choice.id}>
+            // One block per row: border, button and its reason line together,
+            // so a reason reads as the caption of its own row.
+            <div
+              key={choice.id}
+              className={`rounded border ${
+                checked
+                  ? "border-neon-green-text"
+                  : reasonShown
+                    ? "border-control"
+                    : "border-transparent hover:border-control"
+              }`}
+            >
               <button
                 type="button"
                 role="radio"
@@ -549,11 +578,10 @@ export function ChoiceList({
                 onKeyDown={(event) =>
                   activateOnEnter(event, () => pick(choice.id), unavailable)
                 }
-                // py-1.5 keeps each row at WCAG 2.5.8's 24px minimum.
-                className={`flex items-baseline justify-between gap-2 rounded border px-2 py-1.5 text-left text-sm focus-outline ${
-                  checked
-                    ? "border-neon-green-text text-neon-green-text"
-                    : "border-transparent text-ink-2 hover:border-control"
+                // py-1.5 keeps each row at WCAG 2.5.8's 24px minimum; min-h-11
+                // is the phone's thumb-sized target.
+                className={`flex w-full items-baseline justify-between gap-2 rounded px-2 py-1.5 text-left text-sm focus-outline max-sm:min-h-11 max-sm:items-center ${
+                  checked ? "text-neon-green-text" : "text-ink-2"
                 } ${unavailable ? "cursor-not-allowed opacity-60" : ""}`}
               >
                 <span className="flex items-baseline gap-1">
@@ -570,11 +598,13 @@ export function ChoiceList({
                 )}
               </button>
               {reasonShown && (
-                <p id={reasonId} className="-mt-0.5 px-2 pb-1 text-xs text-ink-2">
+                // Inside the row's block, under the label's first letter; italic
+                // and small, full-strength ink (no opacity: 4.5:1).
+                <p id={reasonId} className="px-2 pb-1.5 text-xs italic text-ink-2">
                   {choice.unavailable}
                 </p>
               )}
-            </Fragment>
+            </div>
           );
         })}
       </div>

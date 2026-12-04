@@ -928,8 +928,15 @@ describe("MakeInsertControl — a BSC-linked parallel (NEO-729)", () => {
     });
     expect(describedText(underGroup)).toContain(makeInsertCopy.keepsBsc(ROW));
     expect(screen.getAllByText(makeInsertCopy.keepsBsc(ROW))).toHaveLength(1);
+    // Every row but "The insert itself" would make it a parallel: said once,
+    // beside the sentence, and on no row of its own.
+    expect(describedText(underGroup)).toContain(makeInsertCopy.allMakeParallel);
+    expect(screen.getAllByText(makeInsertCopy.allMakeParallel)).toHaveLength(1);
+    expect(screen.queryByText(makeInsertCopy.makesParallel)).toBeNull();
     for (const name of [makeInsertCopy.newParallelUnavailable, "Add to Blue Ink"]) {
-      expect(describedText(screen.getByRole("radio", { name }))).toBe(makeInsertCopy.makesParallel);
+      const choice = screen.getByRole("radio", { name });
+      expect(choice.getAttribute("aria-disabled")).toBe("true");
+      expect(choice.getAttribute("aria-describedby")).toBeNull();
     }
   });
 
@@ -974,8 +981,9 @@ describe("MakeInsertControl — a BSC-linked parallel (NEO-729)", () => {
     for (const name of [makeInsertCopy.newParallelUnavailable, "Add to Blue Ink"]) {
       const choice = screen.getByRole("radio", { name });
       expect(choice.getAttribute("aria-disabled")).toBe("true");
-      expect(describedText(choice)).toBe(makeInsertCopy.makesParallel);
+      expect(choice.getAttribute("aria-describedby")).toBeNull();
     }
+    expect(screen.getAllByText(makeInsertCopy.allMakeParallel)).toHaveLength(1);
     await confirm(makeInsertCopy.confirmJoin("Prospects"));
     expect(mockConvert).toHaveBeenCalledWith({
       rowId: ROW_ID,

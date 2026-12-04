@@ -74,6 +74,8 @@ export const makeInsertCopy = {
   makesParallel: "Would make it a parallel",
   keepsBsc: (row: string) =>
     `“${row}” keeps its BSC link: it moves as its own insert, or joins an insert with no BSC link.`,
+  /** Said once after `keepsBsc` when two or more rows would each make it a parallel. */
+  allMakeParallel: "Unavailable ones would make it a parallel.",
   /** The named-insert choice, greyed out for a BSC-linked set: it files a parallel. */
   namedChoiceParallel: "Parallel of a new insert…",
   nameLabel: "New insert name",
@@ -528,6 +530,12 @@ function MakeInsertDialog({
       ]
     : [];
 
+  // The Under list's rows that would each make it a parallel: one sentence by
+  // `keepsBsc` says it for all of them, so no row repeats it.
+  const parallelsSaidOnce =
+    bscNoteUnder &&
+    underChoices.filter((c) => c.unavailable === makeInsertCopy.makesParallel).length > 1;
+
   const targetFolded =
     !targetExpanded &&
     chosenTarget !== null &&
@@ -714,6 +722,7 @@ function MakeInsertDialog({
               underReason && underReasonId,
               bscNoteUnder && bscNoteId,
             )}
+            reasonSaidOnce={parallelsSaidOnce ? makeInsertCopy.makesParallel : undefined}
             // The last question: never folded.
             takeFocus={focusList === "under"}
             onTookFocus={tookFocus}
@@ -727,6 +736,7 @@ function MakeInsertDialog({
         {bscNoteUnder && (
           <p id={bscNoteId} className="text-sm text-ink-2">
             {makeInsertCopy.keepsBsc(rowValue)}
+            {parallelsSaidOnce && <span> {makeInsertCopy.allMakeParallel}</span>}
           </p>
         )}
         {leftBehind.length > 0 && (

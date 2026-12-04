@@ -915,6 +915,13 @@ function ReadySetRow({
   // It is not hypothetical here: a real reconcile can hold a dozen-plus sets.
   // `key` is stable and never reused, so seeding from props is safe.
   const [titleDraft, setTitleDraft] = useState(set.title);
+  // Joining an existing insert saves under that insert's title, so the field
+  // shows it, read-only; the typed draft waits for the operator to switch back.
+  const placed = placement?.value;
+  const joinedInsert =
+    placed?.kind === "joinInsert"
+      ? placement?.inserts.find((i) => i.id === placed.insertId)
+      : undefined;
   // Enter and Escape act in place and leave focus in the field: blurring it
   // dropped focus to <body>, outside this aria-modal dialog. A later blur
   // (Tab, a click away) still commits, and finds nothing left to do.
@@ -1001,16 +1008,17 @@ function ReadySetRow({
         <Input
           bare
           type="text"
-          value={titleDraft}
+          value={joinedInsert ? joinedInsert.title : titleDraft}
+          readOnly={joinedInsert !== undefined}
           onChange={(e) => {
             setTitleDraft(e.target.value);
             onDraftChange?.(e.target.value);
           }}
-          onBlur={commitTitle}
+          onBlur={joinedInsert ? undefined : commitTitle}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
-              commitTitle();
+              if (!joinedInsert) commitTitle();
             } else if (e.key === "Escape") {
               e.preventDefault();
               // NEO-220 (D8): Escape here reverts the title and nothing else.
@@ -1018,6 +1026,7 @@ function ReadySetRow({
               // whole reconciliation", so abandoning one rename would have
               // thrown away every set on the screen.
               e.stopPropagation();
+              if (joinedInsert) return;
               setTitleDraft(set.title);
               onDraftChange?.(null);
             }
@@ -1033,9 +1042,9 @@ function ReadySetRow({
           aria-describedby={
             clashMessageId ? `${clashLineId} ${clashMessageId}` : undefined
           }
-          className={`flex-1 min-w-0 max-sm:basis-full sm:order-1 px-2 py-1 text-sm font-medium text-ink bg-raised-deep/60 border rounded focus:border-selection ${
-            clashMessageId ? "border-neon-pink-text" : "border-rule-strong"
-          }`}
+          className={`flex-1 min-w-0 max-sm:basis-full sm:order-1 px-2 py-1 text-sm font-medium bg-raised-deep/60 border rounded focus:border-selection ${
+            joinedInsert ? "text-ink-2" : "text-ink"
+          } ${clashMessageId ? "border-neon-pink-text" : "border-rule-strong"}`}
         />
       {clashMessageId && (
         <p
@@ -1152,8 +1161,9 @@ export const PLACEMENT_COPY = {
   /** Starts with the visible legend "File as" (WCAG 2.5.3), then names the set. */
   group: (label: string) => `File as, ${label}`,
   filter: (label: string) => `Find an insert for ${label}`,
-  asParallel: (label: string) => `File ${label} as a parallel`,
-  asNewInsert: (label: string) => `File ${label} as a new insert`,
+  /** Starts with the visible word (WCAG 2.5.3), then names the set. */
+  asParallel: (label: string) => `Parallel, ${label}`,
+  asNewInsert: (label: string) => `New insert, ${label}`,
   /** The visible words on the choice that joins an existing insert. */
   joinInsert: (insert: string) => `Add to insert ${insert}`,
   /** The same choice on the folded line: it joins the insert, it does not rename the set. */

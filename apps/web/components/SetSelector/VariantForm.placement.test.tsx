@@ -137,7 +137,7 @@ beforeEach(() => {
 describe("VariantForm — filing a BSC parallel as an insert (NEO-729)", () => {
   it("stores the placed set first under the Insert type, then the rest under Parallels", async () => {
     await renderForm();
-    await fileAs("Gold Wave", "File Gold Wave as a new insert");
+    await fileAs("Gold Wave", "New insert, Gold Wave");
     await press(/Save 2 sets/);
 
     await waitFor(() => expect(mockStore).toHaveBeenCalledTimes(2));
@@ -225,7 +225,7 @@ describe("VariantForm — filing a BSC parallel as an insert (NEO-729)", () => {
   it("a failed placed store keeps the dialog open and never runs the second store", async () => {
     mockStore.mockRejectedValueOnce(new Error("refused"));
     const { onDone } = await renderForm();
-    await fileAs("Gold Wave", "File Gold Wave as a new insert");
+    await fileAs("Gold Wave", "New insert, Gold Wave");
     await press(/Save 2 sets/);
 
     const alert = await screen.findByRole("alert");
@@ -239,7 +239,7 @@ describe("VariantForm — filing a BSC parallel as an insert (NEO-729)", () => {
     mockStore.mockResolvedValueOnce({ success: true, unlinked: [] });
     mockStore.mockRejectedValueOnce(new Error("refused"));
     const { onDone } = await renderForm();
-    await fileAs("Gold Wave", "File Gold Wave as a new insert");
+    await fileAs("Gold Wave", "New insert, Gold Wave");
     await press(/Save 2 sets/);
 
     const alert = await screen.findByRole("alert");
@@ -267,7 +267,7 @@ describe("VariantForm — filing a BSC parallel as an insert (NEO-729)", () => {
     });
     mockStore.mockResolvedValueOnce({ success: true, unlinked: [], optionsCount: 1 });
     const { onDone } = await renderForm();
-    await fileAs("Gold Wave", "File Gold Wave as a new insert");
+    await fileAs("Gold Wave", "New insert, Gold Wave");
     await press(/Save 2 sets/);
 
     await waitFor(() => expect(mockStore).toHaveBeenCalledTimes(2));
@@ -288,7 +288,7 @@ describe("VariantForm — filing a BSC parallel as an insert (NEO-729)", () => {
     });
     mockStore.mockResolvedValueOnce({ success: true, unlinked: [], optionsCount: 2 });
     await renderForm();
-    await fileAs("Gold Wave", "File Gold Wave as a new insert");
+    await fileAs("Gold Wave", "New insert, Gold Wave");
     await press(/Save 2 sets/);
 
     expect(await screen.findByText("Saved 7 sets.")).toBeTruthy();

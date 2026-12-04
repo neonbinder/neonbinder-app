@@ -108,8 +108,8 @@ describe("ReconciliationModal — placement control (NEO-729)", () => {
         .getAllByRole("radio")
         .map((r) => [r.getAttribute("aria-label"), r.getAttribute("aria-checked")]),
     ).toEqual([
-      ["File Refractor as a parallel", "true"],
-      ["File Refractor as a new insert", "false"],
+      ["Parallel, Refractor", "true"],
+      ["New insert, Refractor", "false"],
       ["Add to insert Mojo, Refractor", "false"],
       ["Add to insert Speckle, Refractor", "false"],
     ]);
@@ -158,7 +158,7 @@ describe("ReconciliationModal — placement control (NEO-729)", () => {
     renderModal(PLACEMENT);
     makeSet("Refractor");
     fireEvent.click(screen.getByRole("button", { name: "Change where Refractor is filed" }));
-    fireEvent.click(screen.getByRole("radio", { name: "File Refractor as a new insert" }));
+    fireEvent.click(screen.getByRole("radio", { name: "New insert, Refractor" }));
 
     fireEvent.click(screen.getByText("Cancel"));
     // The promote (1) and where it is filed (1).
@@ -169,7 +169,7 @@ describe("ReconciliationModal — placement control (NEO-729)", () => {
     const { onConfirm } = renderModal(PLACEMENT);
     makeSet("Refractor");
     fireEvent.click(screen.getByRole("button", { name: "Change where Refractor is filed" }));
-    fireEvent.click(screen.getByRole("radio", { name: "File Refractor as a new insert" }));
+    fireEvent.click(screen.getByRole("radio", { name: "New insert, Refractor" }));
 
     expect(screen.getByText("File as: New insert")).toBeTruthy();
     expect(screen.queryByRole("radiogroup")).toBeNull();
@@ -193,6 +193,35 @@ describe("ReconciliationModal — placement control (NEO-729)", () => {
     expect(items[0].placement).toEqual({ kind: "joinInsert", insertId: "insSpeckle" });
   });
 
+  test("the folded line is the Change button's description", () => {
+    renderModal(PLACEMENT);
+    makeSet("Refractor");
+    const change = screen.getByRole("button", { name: "Change where Refractor is filed" });
+    const line = screen.getByText("File as: Parallel").closest("p");
+    expect(line?.id).toBeTruthy();
+    expect(change.getAttribute("aria-describedby")).toBe(line?.id);
+  });
+
+  test("joining an insert shows that insert's title read-only; switching back restores the field and what was typed", () => {
+    renderModal(PLACEMENT);
+    makeSet("Refractor");
+    const title = () =>
+      screen.getByLabelText(/^NeonBinder set name for /) as HTMLInputElement;
+    fireEvent.change(title(), { target: { value: "Refractor Rainbow" } });
+    fireEvent.blur(title());
+    expect(title().readOnly).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "Change where Refractor Rainbow is filed" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Add to insert Speckle, Refractor Rainbow" }));
+    expect(title().readOnly).toBe(true);
+    expect(title().value).toBe("Speckle");
+
+    fireEvent.click(screen.getByRole("button", { name: "Change where Refractor Rainbow is filed" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Parallel, Refractor Rainbow" }));
+    expect(title().readOnly).toBe(false);
+    expect(title().value).toBe("Refractor Rainbow");
+  });
+
   test("the arrow keys browse and Enter chooses; Escape folds without closing the dialog", async () => {
     const onClose = vi.fn();
     const onConfirm = vi.fn().mockResolvedValue(undefined);
@@ -208,14 +237,14 @@ describe("ReconciliationModal — placement control (NEO-729)", () => {
     );
     makeSet("Refractor");
     fireEvent.click(screen.getByRole("button", { name: "Change where Refractor is filed" }));
-    const parallel = screen.getByRole("radio", { name: "File Refractor as a parallel" });
+    const parallel = screen.getByRole("radio", { name: "Parallel, Refractor" });
     parallel.focus();
     fireEvent.keyDown(parallel, { key: "ArrowDown" });
     expect(
-      screen.getByRole("radio", { name: "File Refractor as a new insert" }).getAttribute("aria-checked"),
+      screen.getByRole("radio", { name: "New insert, Refractor" }).getAttribute("aria-checked"),
     ).toBe("true");
 
-    fireEvent.keyDown(screen.getByRole("radio", { name: "File Refractor as a new insert" }), {
+    fireEvent.keyDown(screen.getByRole("radio", { name: "New insert, Refractor" }), {
       key: "Escape",
     });
     expect(screen.queryByRole("radiogroup")).toBeNull();
@@ -229,7 +258,7 @@ describe("ReconciliationModal — placement control (NEO-729)", () => {
     makeSet("Refractor");
     makeSet("Gold Wave");
     fireEvent.click(screen.getByRole("button", { name: "Change where Gold Wave is filed" }));
-    fireEvent.click(screen.getByRole("radio", { name: "File Gold Wave as a new insert" }));
+    fireEvent.click(screen.getByRole("radio", { name: "New insert, Gold Wave" }));
 
     const items = await confirmedItems(onConfirm);
     const byValue = Object.fromEntries(items.map((i) => [i.value, i]));

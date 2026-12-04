@@ -239,6 +239,32 @@ describe("ChoiceList — unavailable choices", () => {
     expect(alpha.getAttribute("aria-describedby")).toBeNull();
   });
 
+  it("a reason the owner says once is left off the rows that carry it, when two or more do", () => {
+    const choices: Choice[] = [
+      { id: "a", label: "Alpha", ariaLabel: "Add to Alpha" },
+      { id: "b", label: "Beta", ariaLabel: "Add to Beta", unavailable: "Would make it a parallel" },
+      { id: "c", label: "Gamma", ariaLabel: "Add to Gamma", unavailable: "Would make it a parallel" },
+      { id: "d", label: "Delta", ariaLabel: "Add to Delta", unavailable: "Already linked" },
+    ];
+    render(<ChoiceList {...base} choices={choices} reasonSaidOnce="Would make it a parallel" />);
+    expect(screen.queryByText("Would make it a parallel")).toBeNull();
+    expect(screen.getByText("Already linked")).toBeTruthy();
+    expect(screen.getByRole("radio", { name: "Add to Beta" }).getAttribute("aria-describedby")).toBeNull();
+    expect(screen.getAllByText("unavailable")).toHaveLength(2);
+  });
+
+  it("a reason line sits inside its row's block, under the radio, as a caption", () => {
+    const choices: Choice[] = [
+      { id: "a", label: "Alpha", ariaLabel: "Add to Alpha" },
+      { id: "b", label: "Beta", ariaLabel: "Add to Beta", unavailable: "Already linked" },
+    ];
+    render(<ChoiceList {...base} choices={choices} />);
+    const beta = screen.getByRole("radio", { name: "Add to Beta" });
+    const reason = screen.getByText("Already linked");
+    expect(reason.parentElement).toBe(beta.parentElement);
+    expect(reason.className).not.toMatch(/opacity/);
+  });
+
   it("a lone unavailable row still says why", () => {
     render(
       <ChoiceList
@@ -252,7 +278,7 @@ describe("ChoiceList — unavailable choices", () => {
 
 describe("ChoiceList — folded and filter words", () => {
   const choices: Choice[] = [
-    { id: "a", label: "Parallel", ariaLabel: "File X as a parallel" },
+    { id: "a", label: "Parallel", ariaLabel: "Parallel, X" },
     {
       id: "b",
       label: "Add to insert Mojo",
