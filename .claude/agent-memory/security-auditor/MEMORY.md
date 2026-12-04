@@ -171,3 +171,4 @@
 - [Neo726 player merge](patterns_neo726_player_merge.md) — first players-row delete: index-based safety; delete-by-_id slips name pins
 - [Neo720 request threads](patterns_neo720_request_threads.md) — owner scoping held; openingNote exemption re-entered by re-report/withdraw loops bypasses hourly cap
 - [Neo725 armed per-row resolver](patterns_neo725_armed_per_row_resolver.md) — action pager + per-row mutation re-checks flag and verdict; keyword pin often missing
+- [Neo729 bsc axis copy source](patterns_neo729_bsc_axis_copy_source.md) — copy-slots-from-row arg: one guard binds source to parent scope; bind `level` too
