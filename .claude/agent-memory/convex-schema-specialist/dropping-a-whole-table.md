@@ -44,3 +44,8 @@ stop writing and delete the schema block in ONE PR. With
   See [[schema-pins-text-scan-vs-export-walk]].
 - Workpool 0.4.15 catches a missing onComplete (`complete.js`), so queued
   pool items whose functions were deleted fail once and drain.
+
+**After a migrating backfill (NEO-720, 2026-12-03):**
+- **Orphaned user text.** The orphan legacy tables still hold user text, such as collectors' notes, after the new path deletes its own copy. A withdraw in the new path therefore leaves the old copy behind. Plan a prod dashboard delete of the orphan tables after the drop ships.
+- **Stale fixtures pass silently.** convex-test validates nothing on a table missing from the schema, so fixtures that insert into the dropped table still pass without testing anything. Port each one to the new table, or delete it.
+- **Narrowing a pointer union.** A union pointer, `v.union(v.id("legacy"), v.id("new"))`, can narrow in the same PR as the drop once prod reads zero legacy ids. Any other deployment still holding a legacy id refuses the push until it is reset with the old code.

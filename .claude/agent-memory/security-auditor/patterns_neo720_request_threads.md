@@ -37,3 +37,13 @@ here: lastMessageFrom/activityAt), but check that before approving the flip.
 Hoisting a per-notice lookup to "every awaiting row" multiplies doc reads by the
 take cap (6 -> 50 listing-sync docs, each up to 200 problems) on a per-collector
 subscribed query: bounded, note-level, but it is the number to watch.
+
+Delta (PR2, legacy-table drop + id narrowing): replacing a legacy-id resolver
+with a direct `ctx.db.get` is safe when the owner and kind predicates sit after
+the get in the same helper (they did); the union-to-`v.id(new)` arg narrowing
+moves malformed/legacy ids to an argument-validation error, which is no oracle.
+Two things to ask on any table drop: (1) a dropped Convex table keeps its rows
+until cleared, so a withdraw that used to delete user text no longer reaches the
+legacy copy: require the clear as a rollout step; (2) a deleted test that pinned
+a refusal (here the anti-oracle "same words" test) may have been the only pin on
+a predicate that survives, so check a current-id equivalent still exists.

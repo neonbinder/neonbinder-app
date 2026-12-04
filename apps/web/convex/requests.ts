@@ -408,25 +408,6 @@ export async function awaitingOf(ctx: ReadCtx, request: RequestDoc): Promise<Req
   return awaitingStateOf(record, request.closedAt);
 }
 
-/**
- * A `privateCards.requestId` / `privateSets.requestId` as a `requests` id,
- * whichever table it still names (PR1 only; PR2 deletes this). Null for a
- * legacy id the backfill has not moved yet, one that is gone, or a malformed
- * one: a caller refuses all of them exactly as it refuses another owner's
- * request, so a write never tells a collector whether someone else's legacy
- * id exists.
- */
-export async function resolveRequestId(
-  ctx: ReadCtx,
-  raw: Id<"cardRequests"> | Id<"requests">,
-): Promise<Id<"requests"> | null> {
-  const current = ctx.db.normalizeId("requests", raw);
-  if (current) return current;
-  const legacyId = ctx.db.normalizeId("cardRequests", raw);
-  const legacy = legacyId ? await ctx.db.get(legacyId) : null;
-  return legacy?.migratedTo ?? null;
-}
-
 // ── Shared reads ───────────────────────────────────────────────────────────
 
 /** The caller's request by a client-sent id; null for a malformed, gone or foreign one (all read alike). */

@@ -203,7 +203,7 @@ const resetCountsFields = {
   collectionCopies: v.number(),
   collectionWants: v.number(),
   // NEO-361: the caller's requests, with their private cards and sets.
-  // NEO-720: the caller's `requests` and their threads fold in here too.
+  // NEO-720: the caller's `requests` (every kind, sync included) and their threads.
   cardRequests: v.number(),
   collectionContainers: v.number(),
   collectionBuildingSets: v.number(),
@@ -211,7 +211,6 @@ const resetCountsFields = {
   variantCommonPrices: v.number(),
   // NEO-370: the caller's marketplace listing rows, all four tables
   // (outbox, per-variant syncs, per-platform states, sales) summed.
-  // NEO-536: the caller's sync reports fold in here too.
   marketplaceListing: v.number(),
 };
 
@@ -353,15 +352,7 @@ export const resetMyTestStateRows = internalMutation({
     for (const row of privateSets) {
       await ctx.db.delete(row._id);
     }
-    const cardRequests = await ctx.db
-      .query("cardRequests")
-      .withIndex("by_owner", (q) => q.eq("ownerId", userId))
-      .collect();
-    for (const row of cardRequests) {
-      await ctx.db.delete(row._id);
-    }
-    // NEO-720 — the caller's requests and their threads (messages first), folded
-    // into the same count as the legacy requests above.
+    // NEO-720 — the caller's requests and their threads (messages first).
     const requestMessages = await ctx.db
       .query("requestMessages")
       .withIndex("by_owner_from_at", (q) => q.eq("ownerId", userId))
@@ -440,11 +431,6 @@ export const resetMyTestStateRows = internalMutation({
       .query("ebaySellerSettings")
       .withIndex("by_owner", (q) => q.eq("ownerId", userId))
       .collect();
-    // NEO-536 — the caller's sync reports, every status (prefix owner).
-    const syncReports = await ctx.db
-      .query("syncReports")
-      .withIndex("by_owner_status_closed", (q) => q.eq("ownerId", userId))
-      .collect();
     for (const row of [
       ...listingOutbox,
       ...listingSyncs,
@@ -452,7 +438,6 @@ export const resetMyTestStateRows = internalMutation({
       ...sales,
       ...listingLinks,
       ...ebaySettings,
-      ...syncReports,
     ]) {
       await ctx.db.delete(row._id);
     }
@@ -463,7 +448,7 @@ export const resetMyTestStateRows = internalMutation({
       prizePool: prizePool.length,
       collectionCopies: collectionCopies.length,
       collectionWants: collectionWants.length,
-      cardRequests: cardRequests.length + requests.length + requestMessages.length,
+      cardRequests: requests.length + requestMessages.length,
       collectionContainers: collectionContainers.length,
       collectionBuildingSets: collectionBuildingSets.length,
       variantCommonPrices: variantCommonPrices.length,
@@ -473,8 +458,7 @@ export const resetMyTestStateRows = internalMutation({
         listingStates.length +
         sales.length +
         listingLinks.length +
-        ebaySettings.length +
-        syncReports.length,
+        ebaySettings.length,
     };
   },
 });

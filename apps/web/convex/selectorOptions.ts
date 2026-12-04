@@ -12077,9 +12077,8 @@ export const resetCollectionWantsBatch = internalMutation({
  * Internal: drain NEO-361's request tables, looped by `runSetBuilderReset`
  * after the copies (a copy may name a private card) and BEFORE the selector
  * rows a private card names. Private cards first (their photos with them),
- * then private sets, then (NEO-720) the unified requests' threads and the
- * requests, then the legacy requests. Every collector's, across every
- * account; armed like every batch here.
+ * then private sets, then (NEO-720) the requests' threads and the requests.
+ * Every collector's, across every account; armed like every batch here.
  */
 export const resetCardRequestsBatch = internalMutation({
   args: {},
@@ -12106,7 +12105,7 @@ export const resetCardRequestsBatch = internalMutation({
       left -= sets.length;
       deleted += sets.length;
     }
-    // NEO-720 — the unified requests: their threads first, then the requests.
+    // NEO-720 — the requests: their threads first, then the requests.
     if (left > 0) {
       const messages = await ctx.db.query("requestMessages").take(left);
       for (const row of messages) await ctx.db.delete(row._id);
@@ -12118,12 +12117,6 @@ export const resetCardRequestsBatch = internalMutation({
       for (const row of unified) await ctx.db.delete(row._id);
       left -= unified.length;
       deleted += unified.length;
-    }
-    if (left > 0) {
-      const requests = await ctx.db.query("cardRequests").take(left);
-      for (const row of requests) await ctx.db.delete(row._id);
-      left -= requests.length;
-      deleted += requests.length;
     }
     return { deleted, hasMore: left === 0 };
   },
@@ -12218,8 +12211,7 @@ export const resetVariantCommonPricesBatch = internalMutation({
  * Internal: drain the NEO-370 listing tables, looped by `runSetBuilderReset`
  * BEFORE the selector rows and cards they name: `listingOutbox`, then
  * `marketplaceListingSyncs`, `marketplaceListingStates`, the NEO-415 eBay
- * link rows (`marketplaceListingLinks`), the NEO-536 sync reports
- * (`syncReports`, which name a variant and cards) and `marketplaceSales`,
+ * link rows (`marketplaceListingLinks`) and `marketplaceSales`,
  * filling one batch across them (the
  * `resetIntakeRunsBatch` shape). Sales take a smaller share because a sale
  * carries its items array. Every collector's, across every account; armed
@@ -12242,8 +12234,6 @@ export const resetMarketplaceListingBatch = internalMutation({
       "marketplaceListingStates",
       // NEO-415 — NB's eBay link rows name a card.
       "marketplaceListingLinks",
-      // NEO-536 — a collector's sync report names a variant and its cards.
-      "syncReports",
     ] as const) {
       if (room <= 0) break;
       const rows = await ctx.db.query(table).take(room);

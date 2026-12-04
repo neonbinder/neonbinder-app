@@ -77,7 +77,7 @@ import {
   variantRefValidator,
 } from "./lib/catalogView";
 import { cardRequestKindValidator, cardRequestStatusValidator, catalogResolutionValidator } from "./schema";
-import { closeRequest, createRequest, postMessage, resolveRequestId } from "./requests";
+import { closeRequest, createRequest, postMessage } from "./requests";
 import { deleteRequestWithMessages } from "./syncReports";
 
 /** A card or set request (the engine's sync reports are not this module's). */
@@ -146,8 +146,7 @@ const CARD_BEARING = new Set(["variantType", "insert", "parallel"]);
 /** A requested set, as its owner (or an admin) reads it. */
 export const privateSetValidator = v.object({
   _id: v.id("privateSets"),
-  /** NEO-720: a legacy `cardRequests` id until the backfill re-points it (PR2 narrows to `requests`). */
-  requestId: v.union(v.id("cardRequests"), v.id("requests")),
+  requestId: v.id("requests"),
   status: requestStatusValidator,
   sport: v.union(pathNodeValidator, v.null()),
   year: v.string(),
@@ -163,8 +162,7 @@ export const privateSetValidator = v.object({
  */
 export const privateCardValidator = v.object({
   _id: v.id("privateCards"),
-  /** NEO-720: as `privateSetValidator.requestId`. */
-  requestId: v.union(v.id("cardRequests"), v.id("requests")),
+  requestId: v.id("requests"),
   status: requestStatusValidator,
   cardNumber: v.string(),
   player: v.string(),
@@ -215,8 +213,8 @@ export const queueItemValidator = v.object({
   previousResolution: v.optional(catalogResolutionValidator),
 });
 
-/** A request id from a client: the engine's, or a legacy one the backfill maps (`resolveRequestId`). */
-const requestRefValidator = v.union(v.id("requests"), v.id("cardRequests"));
+/** A request id from a client. */
+const requestRefValidator = v.id("requests");
 
 const photoArgs = {
   frontImageId: v.optional(v.id("_storage")),
@@ -306,23 +304,12 @@ function addedSetIdOf(request: RequestRow): Id<"selectorOptions"> | undefined {
 }
 
 /**
- * The request a private card or set names (`requestId`), as a read sees it: a
- * legacy `cardRequests` id goes through the row the backfill made from it.
- * Null when it is gone or not moved yet (a read never refuses: the collection
- * screen hydrates private cards, and an unmoved one reads "declined" for the
- * minutes until the backfill runs).
+ * The request a private card or set names (`requestId`), as a read sees it.
+ * Null when it is gone (a read never refuses: the collection screen hydrates
+ * private cards).
  */
-async function requestNamedBy(
-  ctx: Pick<QueryCtx, "db">,
-  raw: Id<"cardRequests"> | Id<"requests">,
-): Promise<RequestRow | null> {
-  let id = ctx.db.normalizeId("requests", raw);
-  if (!id) {
-    const legacyId = ctx.db.normalizeId("cardRequests", raw);
-    const legacy = legacyId ? await ctx.db.get(legacyId) : null;
-    id = legacy?.migratedTo ?? null;
-  }
-  const row = id ? await ctx.db.get(id) : null;
+async function requestNamedBy(ctx: Pick<QueryCtx, "db">, requestId: Id<"requests">): Promise<RequestRow | null> {
+  const row = await ctx.db.get(requestId);
   return row && row.kind !== "sync" ? row : null;
 }
 
@@ -330,11 +317,10 @@ async function requestNamedBy(
 async function ownRequest(
   ctx: MutationCtx,
   ownerId: string,
-  requestId: Id<"cardRequests"> | Id<"requests">,
+  requestId: Id<"requests">,
 ): Promise<RequestRow> {
-  const id = await resolveRequestId(ctx, requestId);
-  const row = id ? await ctx.db.get(id) : null;
-  // An unmoved or gone legacy id reads exactly like another owner's request.
+  const row = await ctx.db.get(requestId);
+  // A gone request reads exactly like another owner's request.
   if (!row || row.kind === "sync" || row.ownerId !== ownerId) {
     refuse(COLLECTION_ERRORS.notFound, "That request isn't one of yours.");
   }
@@ -342,9 +328,8 @@ async function ownRequest(
 }
 
 /** Any request, for an admin, or a not-found refusal. */
-async function anyRequest(ctx: MutationCtx, requestId: Id<"cardRequests"> | Id<"requests">): Promise<RequestRow> {
-  const id = await resolveRequestId(ctx, requestId);
-  const row = id ? await ctx.db.get(id) : null;
+async function anyRequest(ctx: MutationCtx, requestId: Id<"requests">): Promise<RequestRow> {
+  const row = await ctx.db.get(requestId);
   if (!row || row.kind === "sync") refuse(COLLECTION_ERRORS.notFound, "That request isn't there anymore.");
   return row;
 }
