@@ -19,6 +19,15 @@ Do not weaken the red assertion to get past it. Instead:
 4. Still plant a real break for the assertion you changed (the normal proof), and
    report the bug with the fix you validated.
 
+**Fresh-only specs (NEO-729):** a plant run is not recorded as a run, so the tool
+does not know the seed is spent: a second plant right after one fails at the
+fresh-only door. Run `e2e-run seed`, then the fix plant with the unmatchable
+`--expect` and `--project both` (it re-seeds between desktop and mobile). Order
+that saves a run: (1) plain run shows the product red; (2) one plant with the fix
+AND the real break together (no `--expect` re-seeds) proves the red and that
+everything before it passes on the fixed product; (3) `seed`, then the fix-only
+plant on both projects for the green tail.
+
 **Why:** NEO-645, a quick-add mutation built the born title without the card's
 name while the drawer's Regenerate had it; the spec's sibling read-back went red
 there and the walk half was otherwise unvalidated.

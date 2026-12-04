@@ -9,7 +9,7 @@
 // - The control: every unsaved Ready set reads "File as: Parallel" with its own `Change where <set> is
 //   filed`; unfolded, the group "File as, <set>" offers `File <set> as a parallel` (checked) and
 //   `File <set> as a new insert` (the set's Insert type holds no insert with no BSC link yet, so no
-//   "Add <set> to insert …" radio). Choosing folds it to "File as: New insert". axe reads it unfolded.
+//   `Add to insert …, <set>` radio). Choosing folds it to "File as: New insert". axe reads it unfolded.
 // - Filing: BSC's "1991 Topps Baseball 35th Anniversary Chrome Autographs" and one of its refractors
 //   are made their own sets from BSC's Pending list and filed as new inserts; the checklist's
 //   `BASE CARDS GOLD` rides on BSC's "Gold", left as a parallel. "Save 3 sets" files the two under
@@ -29,15 +29,19 @@
 //   BSC's Oversized is saved as a Parallel beside it. Spotlight lands under Insert, not Parallel.
 // - "Make insert of…" on that saved BSC-linked parallel (Jason, 2026-12-03: it "moves already-saved
 //   BSC-linked parallels, keeping the filter; joining is only for inserts with no BSC link"): the set
-//   is its own, settled; the visible reason "Already has a BSC link. Keeps its BSC link, so it can only
-//   be an insert."; "New insert named…" (a parallel of a new insert) and the autographs (an insert
-//   holding a BSC id) are unavailable, each saying why; joining Spotlight offers only "The insert
-//   itself", "New parallel" unavailable. axe reads the dialog. New insert it is: the Oversized lands
+//   is its own, settled; one visible sentence under the list says why (`“<set>” keeps its BSC link: it
+//   moves as its own insert, or joins an insert with no BSC link.`, the list's description), and each
+//   greyed row says its own reason on a line under it (its accessible description), with no
+//   "unavailable" tag and no tooltip: the autographs (an insert holding a BSC id) "Already linked to
+//   BSC", "Parallel of a new insert…" (no longer "New insert named…") "Would make it a parallel".
+//   Joining Spotlight offers only "The insert itself", "New parallel" greyed with "Would make it a
+//   parallel", and the sentence moves under that list. axe reads the dialog. New insert it is: the Oversized lands
 //   under Insert, and its fetch saves BSC's 16 cards (its parallel filter survived the move).
 // - Filing into an existing insert: a second Reconcile Parallels no longer offers the moved Oversized;
-//   BSC's Orange Refractor, made its own set, is offered `Add … to insert Base Cards Spotlight` and
-//   never the inserts holding a BSC link (the autographs, the Oversized). Filed there, no Orange
-//   Refractor row exists and Spotlight carries its BSC link.
+//   BSC's Orange Refractor, made its own set, is offered `Add to insert Base Cards Spotlight, …` (its
+//   visible words "Add to insert Base Cards Spotlight") and never the inserts holding a BSC link (the
+//   autographs, the Oversized). Chosen, it folds to "File as: part of insert Base Cards Spotlight".
+//   Filed there, no Orange Refractor row exists and Spotlight carries its BSC link.
 //
 // FIXTURE (R7a, SET-REGISTRY.md: "Baseball → 2026 → Topps › Topps Update"): a REAL set, because the
 // feature is a BSC link kept on an NB insert, and a hand-made set never carries a marketplace id. This
@@ -323,7 +327,7 @@ test(
       "aria-checked",
       "true",
     );
-    await expect(spotlightChoices.getByRole("radio", { name: `Add ${SPOTLIGHT} to insert ${AUTOS}`, exact: true })).toHaveCount(0);
+    await expect(spotlightChoices.getByRole("radio", { name: `Add to insert ${AUTOS}, ${SPOTLIGHT}`, exact: true })).toHaveCount(0);
     await expectAccessible(page, { within: modal, label: "Set Builder Reconcile Parallels, File as unfolded" });
     await spotlightChoices.getByRole("radio", { name: `File ${SPOTLIGHT} as a new insert`, exact: true }).click();
     await expect(spotlightChoices).toHaveCount(0);
@@ -353,26 +357,41 @@ test(
     await expect(makeInsert).toBeVisible();
     // Its BSC link keeps it in its own set: the one set, settled.
     await expect(makeInsert.getByText("Insert of: Topps Update", { exact: true })).toBeVisible();
-    // Why the other choices are out, said on screen: an insert with a BSC link cannot take a second.
-    await expect(
-      makeInsert.getByText("Already has a BSC link. Keeps its BSC link, so it can only be an insert.", { exact: true }),
-    ).toBeVisible();
-    const newInsert = makeInsert.getByRole("radio", { name: `New insert: ${OVERSIZED}`, exact: true });
+    // Why the other choices are out, said on screen: one sentence about the moving set, under the list
+    // and carried as its description; the old shared reason is gone (R2: paired with the sentence).
+    const keepsBsc = `“${OVERSIZED}” keeps its BSC link: it moves as its own insert, or joins an insert with no BSC link.`;
+    const where = makeInsert.getByRole("radiogroup", { name: "Where it goes", exact: true });
+    await expect(makeInsert.getByText(keepsBsc, { exact: true })).toBeVisible();
+    await expect(where).toHaveAccessibleDescription(keepsBsc);
+    await expect(makeInsert.getByText(/Keeps its BSC link, so it can only be an insert|Already has a BSC link/)).toHaveCount(0);
+    const newInsert = where.getByRole("radio", { name: `New insert: ${OVERSIZED}`, exact: true });
     await expect(newInsert).toHaveAttribute("aria-checked", "true");
-    const named = makeInsert.getByRole("radio", { name: "New insert named…", exact: true });
+    // Each greyed row says its own reason on a line under it, tied to it as its description.
+    const named = where.getByRole("radio", { name: "Parallel of a new insert…", exact: true });
     await expect(named).toHaveAttribute("aria-disabled", "true");
-    await expect(named).toHaveAccessibleDescription("Keeps its BSC link, so it can only be an insert.");
-    const addToAutos = makeInsert.getByRole("radio", { name: `Add to ${AUTOS}`, exact: true });
+    await expect(named).toHaveAccessibleDescription("Would make it a parallel");
+    await expect(where.getByRole("radio", { name: "New insert named…", exact: true })).toHaveCount(0);
+    const addToAutos = where.getByRole("radio", { name: `Add to ${AUTOS}`, exact: true });
     await expect(addToAutos).toHaveAttribute("aria-disabled", "true");
-    await expect(addToAutos).toHaveAccessibleDescription("Already has a BSC link.");
+    await expect(addToAutos).toHaveAccessibleDescription("Already linked to BSC");
+    await expect(where.getByText("Already linked to BSC", { exact: true })).toBeVisible();
+    await expect(where.getByText("Would make it a parallel", { exact: true })).toBeVisible();
+    // The visible lines replace the "unavailable" tag and the tooltip (R2: paired with the lines above).
+    await expect(makeInsert.getByText("unavailable", { exact: true })).toHaveCount(0);
+    await expect(makeInsert.getByTitle(/^(Already linked to BSC|Would make it a parallel)$/)).toHaveCount(0);
     // An insert with no BSC link is open to it, but only as the insert itself: no parallel under it.
-    await makeInsert.getByRole("radio", { name: `Add to ${SPOTLIGHT}`, exact: true }).click();
+    await where.getByRole("radio", { name: `Add to ${SPOTLIGHT}`, exact: true }).click();
     await expect(makeInsert.getByText(`Where it goes: ${SPOTLIGHT}`, { exact: true })).toBeVisible();
-    await expect(makeInsert.getByRole("radio", { name: "The insert itself", exact: true })).toHaveAttribute("aria-checked", "true");
-    const newParallel = makeInsert.getByRole("radio", { name: "New parallel", exact: true });
+    const under = makeInsert.getByRole("radiogroup", { name: `Under ${SPOTLIGHT} as`, exact: true });
+    await expect(under.getByRole("radio", { name: "The insert itself", exact: true })).toHaveAttribute("aria-checked", "true");
+    const newParallel = under.getByRole("radio", { name: "New parallel", exact: true });
     await expect(newParallel).toHaveAttribute("aria-disabled", "true");
-    await expect(newParallel).toHaveAccessibleDescription("Keeps its BSC link, so it can only be an insert.");
-    await expect(makeInsert.getByText("Keeps its BSC link, so it can only be an insert.", { exact: true })).toBeVisible();
+    await expect(newParallel).toHaveAccessibleDescription("Would make it a parallel");
+    await expect(under.getByText("Would make it a parallel", { exact: true })).toBeVisible();
+    // The sentence moves under the last list: said once, and that list's description now.
+    await expect(makeInsert.getByText(keepsBsc, { exact: true })).toHaveCount(1);
+    await expect(under).toHaveAccessibleDescription(keepsBsc);
+    await expect(makeInsert.getByText("unavailable", { exact: true })).toHaveCount(0);
     await expect(makeInsert.getByRole("button", { name: `Add it to ${SPOTLIGHT}`, exact: true })).toBeVisible();
     await expectAccessible(page, { within: makeInsert, label: "Make insert of a BSC-linked parallel, an insert with no BSC link chosen" });
     // New insert it is.
@@ -412,16 +431,20 @@ test(
     await modalChange(ORANGE).click();
     const orangeChoices = modalFileAs(ORANGE);
     await expect(orangeChoices.getByRole("radio")).toHaveCount(3);
-    const toSpotlight = orangeChoices.getByRole("radio", { name: `Add ${ORANGE} to insert ${SPOTLIGHT}`, exact: true });
+    const toSpotlight = orangeChoices.getByRole("radio", { name: `Add to insert ${SPOTLIGHT}, ${ORANGE}`, exact: true });
     await expect(toSpotlight).toHaveAttribute("aria-checked", "false");
+    // Its visible words lead its name (WCAG 2.5.3): it says it joins the insert.
+    await expect(toSpotlight).toHaveText(`Add to insert ${SPOTLIGHT}`);
     // The inserts holding a BSC link are not offered.
     for (const held of [AUTOS, OVERSIZED]) {
-      await expect(orangeChoices.getByRole("radio", { name: `Add ${ORANGE} to insert ${held}`, exact: true })).toHaveCount(0);
+      await expect(orangeChoices.getByRole("radio", { name: `Add to insert ${held}, ${ORANGE}`, exact: true })).toHaveCount(0);
     }
     await expectAccessible(page, { within: modal, label: "Set Builder Reconcile Parallels, File as with an insert to join" });
     await toSpotlight.click();
     await expect(orangeChoices).toHaveCount(0);
-    await expect(modal.getByText(`File as: ${SPOTLIGHT}`, { exact: true })).toBeVisible();
+    // The folded line says it joins the insert; it never reads as a rename to the insert's title.
+    await expect(modal.getByText(`File as: part of insert ${SPOTLIGHT}`, { exact: true })).toBeVisible();
+    await expect(modal.getByText(`File as: ${SPOTLIGHT}`, { exact: true })).toHaveCount(0);
     await modal.getByRole("button", { name: "Save 2 sets", exact: true }).click();
     await expect(modal).toBeHidden();
     // It landed in Spotlight: no Orange Refractor row anywhere, and Spotlight carries its BSC link.

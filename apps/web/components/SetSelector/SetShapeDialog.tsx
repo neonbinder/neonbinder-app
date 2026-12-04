@@ -565,7 +565,7 @@ export function ChoiceList({
                 </span>
                 {(choice.tag || (unavailable && !reasonShown)) && (
                   <span className="shrink-0 text-xs text-ink-3">
-                    {unavailable ? "unavailable" : choice.tag}
+                    {unavailable && !reasonShown ? "unavailable" : choice.tag}
                   </span>
                 )}
               </button>
