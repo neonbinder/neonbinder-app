@@ -34,3 +34,4 @@
 - [Phone shots via headless Playwright](phone-width-screenshots-via-headless-playwright.md) — resize_window may not shrink; script iPhone 13 via /testing/sign-in
 - [Next-skips-checked-steps checks](next-skips-checked-steps-checks.md) — rail check may be optimistic (one insert = done); pending sections skipped; sr-only skip note; Back lands
 - [Request thread review checks](request-thread-review-checks.md) — clear needs listed not just synced; fan-out notes no numbers; Withdraw vs Close; re-report reopens; one inbox
+- [Fake BSC unrecorded = 'sign in' error](fake-bsc-unrecorded-reads-look-like-sign-in-failures.md) — 501 unrecorded shows as sign-in failure; verify filters via convex logs
