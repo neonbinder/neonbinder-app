@@ -233,6 +233,23 @@ export async function cleanRule(ctx: Ctx, raw: Rule): Promise<Rule> {
   return rule;
 }
 
+/**
+ * NEO-726 — the rule with one player's id swapped for another's in every
+ * `player` line (negated lines too), repeats dropped, first kept. Pure. The
+ * same object comes back when no line names `from`, so a caller can tell by
+ * identity whether anything changed.
+ */
+export function replacePlayerInRule(rule: Rule, from: Id<"players">, to: Id<"players">): Rule {
+  let changed = false;
+  const terms = rule.terms.map((term) => {
+    const test = term.test;
+    if (test.kind !== "player" || !test.playerIds.includes(from)) return term;
+    changed = true;
+    return { ...term, test: { ...test, playerIds: dedupe(test.playerIds.map((id) => (id === from ? to : id))) } };
+  });
+  return changed ? { ...rule, terms } : rule;
+}
+
 export const ruleNameValidator = v.object({ id: v.string(), name: v.string() });
 
 /**

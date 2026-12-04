@@ -143,7 +143,7 @@
 - [Name lookup status](patterns_name_lookup_status_and_same_name_fixtures.md) — one namesake links, two stop
 - [NNO walk, chips](patterns_walk_on_nno_cards_and_team_chips.md) — face name is the identity
 - [Walk planted breaks](patterns_walk_helper_planted_breaks.md) — plants and red sites for the helpers
-- [StrictMode masks single-run effect bugs](patterns_strictmode_masks_single_invocation_effect_bugs.md) — local dev double effects hide a write a later effect undoes; CI prod build sticks
+- [StrictMode masks single-run effect bugs](patterns_strictmode_masks_single_invocation_effect_bugs.md) — dev double effects hide CI bugs, or redden a parent focus hand-off (NEO-726)
 - [Local prod build + sign-in](patterns_local_production_build_with_testing_sign_in.md) — vite preview lacks /api/auth/testing; hook it in
 - [Players row: sport + year](patterns_players_admin_row_needs_sport_and_born_year.md) — cross-sport namesakes; scope row regex by sport
 - [Confirm-to-Saved chain](patterns_confirm_to_saved_chain_timing.md) — 7 s window: pairs+resolve+commit; setHistory batches at 1 s on a loaded deploy

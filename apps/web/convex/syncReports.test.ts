@@ -845,10 +845,18 @@ describe("queue and review", () => {
     const cardRequest = await s.t.run((ctx) =>
       ctx.db.insert("requests", { ...common(ME.subject, "card"), kind: "card", subject: {}, detail: {} }),
     );
-    const legacy = await s.t.run((ctx) =>
-      ctx.db.insert("cardRequests", { ownerId: ME.subject, kind: "card", status: "waiting", label: "x", lastUpdated: 0 }),
+    const privateCard = await s.t.run((ctx) =>
+      ctx.db.insert("privateCards", {
+        ownerId: ME.subject,
+        requestId: cardRequest,
+        setId: s.fx.setId,
+        variantId: s.fx.baseId,
+        cardNumber: "9",
+        player: "X",
+        lastUpdated: 0,
+      }),
     );
-    for (const id of ["", " ", "not-an-id", "%00", "j57".repeat(40), legacy, cardRequest]) {
+    for (const id of ["", " ", "not-an-id", "%00", "j57".repeat(40), privateCard, cardRequest]) {
       expect(await s.admin.query(api.syncReports.review, { id })).toBeNull();
     }
   });

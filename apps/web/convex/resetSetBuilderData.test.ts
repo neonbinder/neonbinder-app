@@ -625,7 +625,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
     ["resetSelectorSyncStatusBatch", "selectorSyncStatus"],
     ["resetCollectionCopiesBatch", "collectionCopies"],
     ["resetCollectionWantsBatch", "collectionWants"],
-    ["resetCardRequestsBatch", "cardRequests"],
+    ["resetCardRequestsBatch", "requests"],
     ["resetCollectionContainersBatch", "collectionContainers"],
     ["resetCollectionBuildingSetsBatch", "collectionBuildingSets"],
     ["resetVariantCommonPricesBatch", "variantCommonPrices"],
@@ -1257,7 +1257,6 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
     // NEO-361 — card requests and the private cards and sets they made.
     "privateCards",
     "privateSets",
-    "cardRequests",
     // NEO-720 — the unified requests (subject.variantId, detail.addedSetId).
     "requests",
     // NEO-378 — a collector's common price names a variant row.
@@ -1267,8 +1266,6 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
     // NEO-370 — the listing outbox and per-variant sync records name a variant.
     "listingOutbox",
     "marketplaceListingSyncs",
-    // NEO-536 — a collector's sync report names a variant and its cards.
-    "syncReports",
     // NEO-509 — a sale line's description names a sport row (listed.sportId).
     "marketplaceSales",
     "cardPlayerLinks",
@@ -1304,11 +1301,18 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
     const { sportId } = await seedEveryDrainedTable(t);
     // NEO-361 — one request with the private set and card it made.
     await t.run(async (ctx) => {
-      const requestId = await ctx.db.insert("cardRequests", {
+      const requestId = await ctx.db.insert("requests", {
         ownerId: "user",
         kind: "set",
-        status: "waiting",
+        state: "open",
         label: "1986 Topps Traded",
+        openedAt: 0,
+        activityAt: 0,
+        messageCount: 0,
+        collectorUnread: false,
+        crewUnread: false,
+        subject: {},
+        detail: {},
         lastUpdated: 0,
       });
       const privateSetId = await ctx.db.insert("privateSets", {
@@ -1482,15 +1486,20 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
         conditionsPushed: [],
         lastUpdated: 0,
       });
-      // NEO-536 — a collector's report of that variant, naming the card.
-      await ctx.db.insert("syncReports", {
+      // NEO-536 / NEO-720 — a collector's report of that variant, naming the
+      // card: a sync request, drained with the other requests.
+      await ctx.db.insert("requests", {
         ownerId: "user",
-        platform: "bsc",
-        variantId: card.selectorOptionId,
+        kind: "sync",
+        state: "open",
         label: "Reset set",
-        cards: [{ cardId: card._id, reason: "noLink" }],
-        heldBack: 1,
-        status: "open",
+        openedAt: 0,
+        activityAt: 0,
+        messageCount: 0,
+        collectorUnread: false,
+        crewUnread: false,
+        subject: { variantId: card.selectorOptionId, platform: "bsc" },
+        detail: { cards: [{ cardId: card._id, reason: "noLink" }], heldBack: 1 },
         lastUpdated: 0,
       });
       await ctx.db.insert("marketplaceListingStates", {
@@ -1607,8 +1616,8 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       selectorSyncStatusDeleted: 3,
       collectionCopiesDeleted: 10,
       collectionWantsDeleted: 0,
-      // NEO-720: + the unified request and its one message.
-      cardRequestsDeleted: 5,
+      // NEO-720: the private card and set, three requests (set, set, sync) and the one message.
+      cardRequestsDeleted: 6,
       // NEO-401: the container, its 2 stored fits and their state row.
       collectionContainersDeleted: 4,
       collectionBuildingSetsDeleted: 11,
@@ -1616,8 +1625,8 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       intakeRunsDeleted: 2,
       // NEO-427: the job, its image, its pair, and the pair the intake match names.
       placeholderJobsDeleted: 4,
-      // NEO-370: outbox, sync record, state, sale; NEO-415: the eBay link row; NEO-536: the sync report.
-      marketplaceListingDeleted: 6,
+      // NEO-370: outbox, sync record, state, sale; NEO-415: the eBay link row.
+      marketplaceListingDeleted: 5,
       publishedChecklistLinksDeleted: 12,
       publishedChecklistChunksDeleted: 25,
       publishedChecklistSectionsDeleted: 13,

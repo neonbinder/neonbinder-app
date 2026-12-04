@@ -65,3 +65,4 @@ Entity-review, Tidy Up and walk flows, team/player resolution, card titles and d
 - [Default-on filter hides rows specs read](reference_default_on_filter_hides_rows_specs_read.md) — NEO-717: sweep unit + Playwright by dialog; one untick helper; share the skip predicate per row
 - [Checklist claim to chip: ~25 copy sites](reference_checklist_claim_to_chip_route_has_about_25_copy_sites.md) — grep prospect AND isProspect; reuse isRookie; mergePair/Unlink recompute it; only round trips prove copies
 - [One rule, two questions: derive per role](reference_one_rule_two_questions_derive_per_role.md) — call deriveCareerPairs twice with a swapped skip set; no client reads careerContext; Tidy remounts per card
+- [Pins a new card-player writer trips](reference_pins_that_a_new_card_player_writer_trips.md) — cameo-field text pin, link-delete helpers, teamYears read pin; routes around each

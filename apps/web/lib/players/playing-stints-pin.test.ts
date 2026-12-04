@@ -302,6 +302,9 @@ const CLASSIFIED: ReadonlyArray<Classified> = [
 const INTEGRITY_FILES: ReadonlyArray<RegExp> = [
   /^convex\/mlbSync[A-Za-z]*\.ts$/,
   /^convex\/mlbPlayerSplit\.ts$/,
+  // NEO-726: a merge carries every stint of both players (managing included).
+  /^convex\/playerMerge\.ts$/,
+  /^convex\/lib\/playerMergePlan\.ts$/,
   /^convex\/lib\/mlbSync\//,
 ];
 

@@ -15,7 +15,11 @@ import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import { normalizeTeamName } from "./teams";
 import { normalizePlayerName } from "./players";
-import { upsertSuggestion, type MlbSyncSuggestionDraft } from "./mlbSyncSuggestions";
+import {
+  AGE_RULE_NAMESAKE_BOUND,
+  upsertSuggestion,
+  type MlbSyncSuggestionDraft,
+} from "./mlbSyncSuggestions";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -64,6 +68,30 @@ const seedPlayer = (
       lastUpdated: 1_700_000_000_000,
     }),
   );
+
+/** `count` more players answering to `name`, each born `birthYear`, in one transaction. */
+const seedNamesakes = (
+  t: T,
+  sportId: Id<"selectorOptions">,
+  name: string,
+  count: number,
+  birthYear: number,
+) =>
+  t.run(async (ctx) => {
+    const ids: Id<"players">[] = [];
+    for (let i = 0; i < count; i++) {
+      ids.push(
+        await ctx.db.insert("players", {
+          name,
+          nameNormalized: normalizePlayerName(name),
+          sportId,
+          birthYear,
+          lastUpdated: 1_700_000_000_000,
+        }),
+      );
+    }
+    return ids;
+  });
 
 type IdentityDraft = Extract<MlbSyncSuggestionDraft, { kind: "playerIdentity" }>;
 const raise = (
@@ -169,9 +197,9 @@ async function world(t: T) {
     rosterTeamId: teamId,
   });
 
-  // listFull: the live scan came back full.
+  // listFull: the live scan came back full (a leg at the bound).
   const lone = await seedPlayer(t, sportId, "Zephyr Moss", { birthYear: 2012 });
-  for (let i = 0; i < 7; i++) await seedPlayer(t, sportId, "Zephyr Moss", { birthYear: 2012 });
+  await seedNamesakes(t, sportId, "Zephyr Moss", AGE_RULE_NAMESAKE_BOUND - 1, 2012);
   await raise(t, lone, { mlbamId: 7710, mlbName: "Zephyr Moss", rosterTeamId: teamId });
 
   // stale: somebody took the id after the row was raised.
@@ -368,5 +396,134 @@ describe("the boundary", () => {
     const rows: Doc<"mlbSyncSuggestions">[] = await rowsOf(t);
     expect(await run(t)).toMatchObject({ eligible: 0, skipped: { candidatePossible: 1 } });
     expect(await rowsOf(t)).toEqual(rows);
+  });
+});
+
+describe("every namesake (NEO-725)", () => {
+  test("ten namesakes, all born too late, are answered with a new player", async () => {
+    vi.stubEnv("ALLOW_IDENTITY_AGE_RESOLVE", "true");
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const teamId = await seedTeam(t, sportId);
+    const lead = await seedPlayer(t, sportId, "Hollis Brandt", { birthYear: 2012 });
+    await seedNamesakes(t, sportId, "Hollis Brandt", 9, 2013);
+    await raise(t, lead, { mlbamId: 3001, mlbName: "Hollis Brandt", rosterTeamId: teamId });
+
+    expect(await run(t)).toMatchObject({ eligible: 1, skipped: {} });
+    const out = await run(t, { confirm: CONFIRM });
+    expect(out).toMatchObject({ eligible: 1, created: 1, failed: [], skippedAtApply: {} });
+    const [made] = await byMlbam(t, 3001);
+    expect(made).toMatchObject({ name: "Hollis Brandt", teamYears: [{ teamId, fromYear: S, toYear: S }] });
+    expect(await playersOf(t)).toHaveLength(11);
+  });
+
+  test("ten namesakes with one who may be the player keep the row asked", async () => {
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const teamId = await seedTeam(t, sportId);
+    const lead = await seedPlayer(t, sportId, "Ivo Marchetti", { birthYear: 2012 });
+    await seedNamesakes(t, sportId, "Ivo Marchetti", 8, 2013);
+    // The tenth, past the old cap of 8, is the one who passes.
+    await seedNamesakes(t, sportId, "Ivo Marchetti", 1, 1990);
+    await raise(t, lead, { mlbamId: 3002, mlbName: "Ivo Marchetti", rosterTeamId: teamId });
+    const rows = await rowsOf(t);
+
+    expect(await run(t)).toMatchObject({ eligible: 0, skipped: { candidatePossible: 1 } });
+    expect(await rowsOf(t)).toEqual(rows);
+  });
+
+  test("an alias namesake past the first 8 is counted", async () => {
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const teamId = await seedTeam(t, sportId);
+    const lead = await seedPlayer(t, sportId, "Jory Valdis", { birthYear: 2012 });
+    await seedNamesakes(t, sportId, "Jory Valdis", 9, 2013);
+    const aliased = await seedPlayer(t, sportId, "Jorge Valdes", { birthYear: 1990 });
+    await t.run(async (ctx) =>
+      ctx.db.insert("playerAliases", {
+        playerId: aliased,
+        sportId,
+        aliasNormalized: normalizePlayerName("Jory Valdis"),
+      }),
+    );
+    await raise(t, lead, { mlbamId: 3003, mlbName: "Jory Valdis", rosterTeamId: teamId });
+    expect(await run(t)).toMatchObject({ eligible: 0, skipped: { candidatePossible: 1 } });
+
+    // Born too late, the same alias namesake is counted and ruled out.
+    await t.run(async (ctx) => ctx.db.patch(aliased, { birthYear: 2014 }));
+    const out = await run(t);
+    expect(out).toMatchObject({ eligible: 1, skipped: {} });
+    expect([...(out.sample?.[0]?.candidateBirthYears ?? [])].sort()).toEqual([
+      2012, 2013, 2013, 2013, 2013, 2013, 2013, 2013, 2013, 2013, 2014,
+    ]);
+  });
+
+  test("a playerSports namesake whose home sport differs is counted", async () => {
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const hockey = await seedSport(t, "Hockey");
+    const teamId = await seedTeam(t, sportId);
+    const lead = await seedPlayer(t, sportId, "Kit Aldaine", { birthYear: 2012 });
+    await seedNamesakes(t, sportId, "Kit Aldaine", 9, 2013);
+    const both = await seedPlayer(t, hockey, "Kit Aldaine", { birthYear: 1990 });
+    await t.run(async (ctx) =>
+      ctx.db.insert("playerSports", {
+        playerId: both,
+        sportId,
+        nameNormalized: normalizePlayerName("Kit Aldaine"),
+      }),
+    );
+    await raise(t, lead, { mlbamId: 3004, mlbName: "Kit Aldaine", rosterTeamId: teamId });
+    expect(await run(t)).toMatchObject({ eligible: 0, skipped: { candidatePossible: 1 } });
+  });
+
+  test("a leg at the bound is listFull, whichever leg it is", async () => {
+    const t = convexTest(schema, modules);
+    const sportId = await seedSport(t);
+    const hockey = await seedSport(t, "Hockey");
+    const teamId = await seedTeam(t, sportId);
+    const name = "Lenore Pike";
+    const lead = await seedPlayer(t, sportId, name, { birthYear: 2012 });
+    await raise(t, lead, { mlbamId: 3005, mlbName: name, rosterTeamId: teamId });
+    expect(await run(t)).toMatchObject({ eligible: 1 });
+
+    // One short of the bound on the alias leg: still read in full, still eligible.
+    const aliased = await seedPlayer(t, sportId, "Lenora Pyke", { birthYear: 2013 });
+    await t.run(async (ctx) => {
+      for (let i = 0; i < AGE_RULE_NAMESAKE_BOUND - 1; i++) {
+        await ctx.db.insert("playerAliases", {
+          playerId: aliased,
+          sportId,
+          aliasNormalized: normalizePlayerName(name),
+        });
+      }
+    });
+    expect(await run(t)).toMatchObject({ eligible: 1, skipped: {} });
+
+    // The alias leg reaches the bound.
+    await t.run(async (ctx) =>
+      ctx.db.insert("playerAliases", {
+        playerId: aliased,
+        sportId,
+        aliasNormalized: normalizePlayerName(name),
+      }),
+    );
+    expect(await run(t)).toMatchObject({ eligible: 0, skipped: { listFull: 1 } });
+
+    // The membership leg reaches the bound (a fresh name, so the legs are independent).
+    const name2 = "Marlo Quist";
+    const lead2 = await seedPlayer(t, sportId, name2, { birthYear: 2012 });
+    await raise(t, lead2, { mlbamId: 3006, mlbName: name2, rosterTeamId: teamId });
+    const both = await seedPlayer(t, hockey, name2, { birthYear: 2013 });
+    await t.run(async (ctx) => {
+      for (let i = 0; i < AGE_RULE_NAMESAKE_BOUND; i++) {
+        await ctx.db.insert("playerSports", {
+          playerId: both,
+          sportId,
+          nameNormalized: normalizePlayerName(name2),
+        });
+      }
+    });
+    expect(await run(t)).toMatchObject({ eligible: 0, skipped: { listFull: 2 } });
   });
 });
