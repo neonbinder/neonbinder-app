@@ -384,6 +384,29 @@ function promoteGroup(
   };
 }
 
+/** An item listed twice becomes one set, not two (first listing wins). */
+function distinctSoloItems(items: readonly PlatformItem[]): PlatformItem[] {
+  const seen = new Set<string>();
+  return items.filter((i) => {
+    if (seen.has(i.platformValue)) return false;
+    seen.add(i.platformValue);
+    return true;
+  });
+}
+
+/**
+ * The Ready keys `PROMOTE_SOLO_MANY` gives `items`, in order, one per distinct
+ * item: drawn from the state's never-rewound `seq`. The reducer and any caller
+ * that must know the keys before the dispatch (NEO-729 "Move all to Inserts"
+ * filing each new set) both read them here, so the two cannot drift.
+ */
+export function soloKeysFor(
+  state: Pick<ReconciliationState, "seq">,
+  items: readonly PlatformItem[],
+): string[] {
+  return distinctSoloItems(items).map((_, n) => `set-${state.seq + n}`);
+}
+
 /** The dialog's reducer: every action, for every source. */
 export function reconcileSources(
   state: ReconciliationState,
@@ -420,15 +443,12 @@ export function reconcileSources(
       // one-sided mapping, keys drawn from the same never-rewound `seq` — but
       // one pass. An item listed twice becomes one set, not two.
       const { source } = action;
-      const seen = new Set<string>();
-      const items = action.items.filter((i) => {
-        if (seen.has(i.platformValue)) return false;
-        seen.add(i.platformValue);
-        return true;
-      });
+      const items = distinctSoloItems(action.items);
       if (items.length === 0) return state;
+      const keys = soloKeysFor(state, action.items);
+      const seen = new Set(items.map((i) => i.platformValue));
       const created: ReadySet[] = items.map((item, n) => ({
-        key: `set-${state.seq + n}`,
+        key: keys[n],
         title: defaultTitleOf(source, item),
         links: linksOf({ source, item }),
         confidence: 0,

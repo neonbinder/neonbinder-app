@@ -200,6 +200,18 @@ export const BASE_MATCH_COPY = {
     shown === null
       ? `Keep all, ${sideName} sets`
       : `Keep all ${shown}, ${sideName} ${shown === 1 ? "set" : "sets"}`,
+  /**
+   * NEO-729 — the button inside the opened "don't match the Base" group that
+   * files every set left there as a new insert. Visible words first, then the
+   * column (WCAG 2.5.3), as Keep all: "Move all N to Inserts" when the search
+   * narrows the group.
+   */
+  moveAllText: (shown: number | null) =>
+    shown === null ? "Move all to Inserts" : `Move all ${shown} to Inserts`,
+  moveAllName: (shown: number | null, sideName: string) =>
+    shown === null
+      ? `Move all to Inserts, ${sideName} sets`
+      : `Move all ${shown} to Inserts, ${sideName} ${shown === 1 ? "set" : "sets"}`,
   /** Keep all's description clause for what it leaves out. */
   keepAllLeftOut: (checking: number, mismatched: number) => {
     const parts: string[] = [];

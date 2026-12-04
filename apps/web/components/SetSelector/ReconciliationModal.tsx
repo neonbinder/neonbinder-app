@@ -96,6 +96,7 @@ import {
   type SourceTone,
   type SourcedItem,
   defaultTitleOf,
+  soloKeysFor,
 } from "./reconciliation-sources";
 
 // ===== TYPES =====
@@ -3158,6 +3159,29 @@ function ReconciliationDialog({
       // The list this emptied took the focused button with it.
       requestAnimationFrame(() => filterRefs[key].current?.focus());
     };
+    // NEO-729 (Jason, 2026-12-04) — "Move all to Inserts": only what the opened group
+    // still lists (what the search shows of the sets set aside; a row already made
+    // its own set is out of Pending). Each becomes its own set filed as a new insert.
+    const mismatchedTotal = checksOn
+      ? scopedPending[key].filter((i) => isMismatch(checkOf(key, i.platformValue))).length
+      : 0;
+    const moveAllShown =
+      columnMismatched.length !== mismatchedTotal && columnMismatched.length > 0
+        ? columnMismatched.length
+        : null;
+    const moveAllToInserts = () => {
+      if (columnMismatched.length === 0) return;
+      const keys = soloKeysFor(state, columnMismatched);
+      dispatch({ type: "PROMOTE_SOLO_MANY", source: key, items: columnMismatched });
+      setPlacements((prev) => {
+        const next = { ...prev };
+        for (const setKey of keys) next[setKey] = { kind: "newInsert" };
+        return next;
+      });
+      setPicks({});
+      // The list this emptied took the focused button with it.
+      requestAnimationFrame(() => filterRefs[key].current?.focus());
+    };
     // Already-mapped items, revealed on request. Mapping never consumed them —
     // this toggle only keeps the default list to what still needs attention.
     const mapped = showMapped[key]
@@ -3509,6 +3533,19 @@ function ReconciliationDialog({
               aria-labelledby={toggleTextId}
               className="space-y-1.5 border-l-2 border-notice-warn-rule pl-2 pb-1"
             >
+              {insertPlacement !== undefined && (
+                <NeonButton
+                  type="button"
+                  variant="primary"
+                  outline
+                  size="1"
+                  onClick={moveAllToInserts}
+                  aria-label={BASE_MATCH_COPY.moveAllName(moveAllShown, sideName)}
+                  className={OWN_SET_BUTTON}
+                >
+                  {BASE_MATCH_COPY.moveAllText(moveAllShown)}
+                </NeonButton>
+              )}
               {columnMismatched.map((item, index) => pendingRow(item, index))}
             </div>
           )}
