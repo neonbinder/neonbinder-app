@@ -703,18 +703,22 @@ export const getMakeInsertTargets = query({
     const source = await readInsertConversionSource(ctx, args.rowId);
     if (!source.ok) return { ok: false as const, reason: source.reason };
 
-    const sets = await ctx.db
-      .query("selectorOptions")
-      .withIndex("by_level_and_parent", (q) =>
-        q.eq("level", "setName").eq("parentId", source.brand._id),
-      )
-      .take(MAX_TARGET_SETS + 2);
     // NEO-729 — a BSC-linked source keeps its BSC parallel link, copied from
-    // its own set's Parallels type, so only its own set is a target.
+    // its own set's Parallels type, so only its own set is a target. It is read
+    // directly (fail closed when absent), never filtered out of the capped
+    // brand read, where it could sit past the cap.
+    const sets = source.bscAxis
+      ? source.ownSet
+        ? [source.ownSet]
+        : []
+      : await ctx.db
+          .query("selectorOptions")
+          .withIndex("by_level_and_parent", (q) =>
+            q.eq("level", "setName").eq("parentId", source.brand._id),
+          )
+          .take(MAX_TARGET_SETS + 2);
     const candidates = sets.filter(
-      (s) =>
-        (source.kind === "row" || s._id !== source.row._id) &&
-        (!source.bscAxis || s._id === source.ownSet?._id),
+      (s) => source.kind === "row" || s._id !== source.row._id,
     );
     const truncated = candidates.length > MAX_TARGET_SETS;
     const listed = candidates

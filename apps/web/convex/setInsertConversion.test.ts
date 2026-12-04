@@ -25,7 +25,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
-import { MAX_CARDS_PER_MOVE, sourceDataOfRow } from "./setShapeMove";
+import { MAX_CARDS_PER_MOVE, MAX_TARGET_SETS, sourceDataOfRow } from "./setShapeMove";
 import {
   MAX_INSERT_TREE_ROWS,
   MAX_VARIANT_TYPES_PER_SET,
@@ -1581,6 +1581,46 @@ describe("NEO-729: a BSC-linked row under the Parallel type becomes an insert an
         rowId: plain,
       }),
     ).toMatchObject({ ok: true, bscAxis: false });
+  });
+
+  test("a BSC-linked row's own set is listed even when it sits past MAX_TARGET_SETS in the brand's sets", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seed(t);
+    // More sets than the cap, all created BEFORE the row's own set, so the
+    // capped brand read (by creation order) never reaches it.
+    await t.run(async (ctx) => {
+      for (let i = 0; i < MAX_TARGET_SETS + 3; i++) {
+        await ctx.db.insert("selectorOptions", {
+          level: "setName",
+          value: `Filler ${i}`,
+          parentId: ids.brandId,
+          platformData: {},
+          children: [],
+          lastUpdated: SENTINEL,
+        });
+      }
+    });
+    const lateSetId = await insertRow(t, {
+      level: "setName",
+      value: "Bowman Late",
+      parentId: ids.brandId,
+    });
+    const lateParallelTypeId = await insertRow(t, {
+      level: "variantType",
+      value: "Parallel",
+      parentId: lateSetId,
+      ...roleType("parallel"),
+    });
+    const row = await bscParallel(t, lateParallelTypeId);
+
+    const targets = await t
+      .withIdentity(ADMIN)
+      .query(api.setInsertConversion.getMakeInsertTargets, { rowId: row });
+
+    if (!targets.ok) throw new Error("unreachable");
+    expect(targets.bscAxis).toBe(true);
+    expect(targets.targets.map((x) => x.setId)).toEqual([lateSetId]);
+    expect(targets.truncated).toBe(false);
   });
 
   test("newInsert: the row is an insert with its BSC ids, tagged, and resolves to variant=parallel + its variantName", async () => {
