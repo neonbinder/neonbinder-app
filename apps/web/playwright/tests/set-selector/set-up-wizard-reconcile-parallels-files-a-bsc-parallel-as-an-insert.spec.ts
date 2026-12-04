@@ -7,9 +7,10 @@
 //
 // R2:
 // - The control: every unsaved Ready set reads "File as: Parallel" with its own `Change where <set> is
-//   filed`; unfolded, the group "File as, <set>" offers `File <set> as a parallel` (checked) and
-//   `File <set> as a new insert` (the set's Insert type holds no insert with no BSC link yet, so no
-//   `Add to insert …, <set>` radio). Choosing folds it to "File as: New insert". axe reads it unfolded.
+//   filed`, described by that folded line; unfolded, the group "File as, <set>" offers `Parallel, <set>`
+//   (checked) and `New insert, <set>` (the set's Insert type holds no insert with no BSC link yet, so no
+//   `Add to insert …, <set>` radio). Choosing folds it to "File as: New insert", and Change, focused
+//   again, is described by the new line. axe reads it unfolded.
 // - Filing: BSC's "1991 Topps Baseball 35th Anniversary Chrome Autographs" and one of its refractors
 //   are made their own sets from BSC's Pending list and filed as new inserts; the checklist's
 //   `BASE CARDS GOLD` rides on BSC's "Gold", left as a parallel. "Save 3 sets" files the two under
@@ -35,13 +36,16 @@
 //   "unavailable" tag and no tooltip: the autographs (an insert holding a BSC id) "Already linked to
 //   BSC", "Parallel of a new insert…" (no longer "New insert named…") "Would make it a parallel".
 //   Joining Spotlight offers only "The insert itself", "New parallel" greyed with "Would make it a
-//   parallel", and the sentence moves under that list. axe reads the dialog. New insert it is: the Oversized lands
-//   under Insert, and its fetch saves BSC's 16 cards (its parallel filter survived the move).
+//   parallel" (Spotlight has no parallel yet, so it is the one row that would make it a parallel and
+//   keeps its own line; the "said once" sentence for two or more such rows is absent), and the sentence
+//   moves under that list. axe reads the dialog. New insert it is: the Oversized lands under Insert,
+//   and its fetch saves BSC's 16 cards (its parallel filter survived the move).
 // - Filing into an existing insert: a second Reconcile Parallels no longer offers the moved Oversized;
 //   BSC's Orange Refractor, made its own set, is offered `Add to insert Base Cards Spotlight, …` (its
 //   visible words "Add to insert Base Cards Spotlight") and never the inserts holding a BSC link (the
-//   autographs, the Oversized). Chosen, it folds to "File as: part of insert Base Cards Spotlight".
-//   Filed there, no Orange Refractor row exists and Spotlight carries its BSC link.
+//   autographs, the Oversized). Chosen, it folds to "File as: part of insert Base Cards Spotlight" (Change's
+//   description), and the row's `NeonBinder set name for <set>` turns read-only, showing Spotlight's
+//   title. Filed there, no Orange Refractor row exists and Spotlight carries its BSC link.
 //
 // FIXTURE (R7a, SET-REGISTRY.md: "Baseball → 2026 → Topps › Topps Update"): a REAL set, because the
 // feature is a BSC link kept on an NB insert, and a hand-made set never carries a marketplace id. This
@@ -176,34 +180,38 @@ test(
     const change = (name: string) => reconcile.getByRole("button", { name: `Change where ${name} is filed`, exact: true });
     const fileAs = (name: string) => reconcile.getByRole("radiogroup", { name: `File as, ${name}`, exact: true });
     for (const name of [GOLD, AUTOS, REFRACTOR]) await expect(change(name)).toBeVisible();
+    // Change is described by the answer it folds (read when focus comes back to it).
+    await expect(change(AUTOS)).toHaveAccessibleDescription("File as: Parallel");
 
     await change(AUTOS).click();
     const autosChoices = fileAs(AUTOS);
     await expect(autosChoices).toBeVisible();
     await expect(autosChoices.getByRole("radio")).toHaveCount(2);
-    await expect(autosChoices.getByRole("radio", { name: `File ${AUTOS} as a parallel`, exact: true })).toHaveAttribute("aria-checked", "true");
-    const asInsert = autosChoices.getByRole("radio", { name: `File ${AUTOS} as a new insert`, exact: true });
+    await expect(autosChoices.getByRole("radio", { name: `Parallel, ${AUTOS}`, exact: true })).toHaveAttribute("aria-checked", "true");
+    const asInsert = autosChoices.getByRole("radio", { name: `New insert, ${AUTOS}`, exact: true });
     await expect(asInsert).toHaveAttribute("aria-checked", "false");
     // Focus moves into the list on open (the checked radio is the one Tab stop).
-    await expect(autosChoices.getByRole("radio", { name: `File ${AUTOS} as a parallel`, exact: true })).toBeFocused();
+    await expect(autosChoices.getByRole("radio", { name: `Parallel, ${AUTOS}`, exact: true })).toBeFocused();
     await expectAccessible(page, { label: "Set Up wizard: Reconcile parallels, File as unfolded" });
     await asInsert.click();
     await expect(autosChoices).toHaveCount(0);
     await expect(change(AUTOS)).toBeFocused();
+    await expect(change(AUTOS)).toHaveAccessibleDescription("File as: New insert");
 
     // The refractor by keyboard: Enter opens, an arrow moves, Enter chooses and folds.
     await change(REFRACTOR).focus();
     await page.keyboard.press("Enter");
     const refractorChoices = fileAs(REFRACTOR);
-    await expect(refractorChoices.getByRole("radio", { name: `File ${REFRACTOR} as a parallel`, exact: true })).toBeFocused();
+    await expect(refractorChoices.getByRole("radio", { name: `Parallel, ${REFRACTOR}`, exact: true })).toBeFocused();
     await page.keyboard.press("ArrowDown");
-    await expect(refractorChoices.getByRole("radio", { name: `File ${REFRACTOR} as a new insert`, exact: true })).toHaveAttribute(
+    await expect(refractorChoices.getByRole("radio", { name: `New insert, ${REFRACTOR}`, exact: true })).toHaveAttribute(
       "aria-checked",
       "true",
     );
     await page.keyboard.press("Enter");
     await expect(refractorChoices).toHaveCount(0);
     await expect(change(REFRACTOR)).toBeFocused();
+    await expect(change(REFRACTOR)).toHaveAccessibleDescription("File as: New insert");
 
     await expect(reconcile.getByText("File as: New insert", { exact: true })).toHaveCount(2);
     await expect(reconcile.getByText("File as: Parallel", { exact: true })).toHaveCount(1);
@@ -323,15 +331,16 @@ test(
     const spotlightChoices = modalFileAs(SPOTLIGHT);
     // Every insert under the set's Insert type holds a BSC link, so none is offered to join.
     await expect(spotlightChoices.getByRole("radio")).toHaveCount(2);
-    await expect(spotlightChoices.getByRole("radio", { name: `File ${SPOTLIGHT} as a parallel`, exact: true })).toHaveAttribute(
+    await expect(spotlightChoices.getByRole("radio", { name: `Parallel, ${SPOTLIGHT}`, exact: true })).toHaveAttribute(
       "aria-checked",
       "true",
     );
     await expect(spotlightChoices.getByRole("radio", { name: `Add to insert ${AUTOS}, ${SPOTLIGHT}`, exact: true })).toHaveCount(0);
     await expectAccessible(page, { within: modal, label: "Set Builder Reconcile Parallels, File as unfolded" });
-    await spotlightChoices.getByRole("radio", { name: `File ${SPOTLIGHT} as a new insert`, exact: true }).click();
+    await spotlightChoices.getByRole("radio", { name: `New insert, ${SPOTLIGHT}`, exact: true }).click();
     await expect(spotlightChoices).toHaveCount(0);
     await expect(modalChange(SPOTLIGHT)).toBeFocused();
+    await expect(modalChange(SPOTLIGHT)).toHaveAccessibleDescription("File as: New insert");
     await expect(modal.getByText("File as: New insert", { exact: true })).toHaveCount(1);
     await expect(modal.getByText("File as: Parallel", { exact: true })).toHaveCount(1);
     // Gold (saved by the wizard) is the third Ready set.
@@ -386,11 +395,15 @@ test(
     await expect(under.getByRole("radio", { name: "The insert itself", exact: true })).toHaveAttribute("aria-checked", "true");
     const newParallel = under.getByRole("radio", { name: "New parallel", exact: true });
     await expect(newParallel).toHaveAttribute("aria-disabled", "true");
+    // Spotlight has no parallel yet, so "New parallel" is the one row that would make it a parallel:
+    // it keeps its own line (two or more such rows would share one sentence under the list instead).
     await expect(newParallel).toHaveAccessibleDescription("Would make it a parallel");
     await expect(under.getByText("Would make it a parallel", { exact: true })).toBeVisible();
-    // The sentence moves under the last list: said once, and that list's description now.
+    // The sentence moves under the last list: said once, and that list's description now, with no
+    // "said once" second sentence (R2: absence paired with the exact description and the row's line).
     await expect(makeInsert.getByText(keepsBsc, { exact: true })).toHaveCount(1);
     await expect(under).toHaveAccessibleDescription(keepsBsc);
+    await expect(makeInsert.getByText("Unavailable ones would make it a parallel.")).toHaveCount(0);
     await expect(makeInsert.getByText("unavailable", { exact: true })).toHaveCount(0);
     await expect(makeInsert.getByRole("button", { name: `Add it to ${SPOTLIGHT}`, exact: true })).toBeVisible();
     await expectAccessible(page, { within: makeInsert, label: "Make insert of a BSC-linked parallel, an insert with no BSC link chosen" });
@@ -428,6 +441,9 @@ test(
     // The Oversized is an Insert now: the Parallels sync does not offer it again.
     await expect(modal.getByRole("button", { name: `Make its own set: ${OVERSIZED}`, exact: true })).toHaveCount(0);
     await ownOrange.click();
+    const orangeTitle = modal.getByRole("textbox", { name: `NeonBinder set name for ${ORANGE}`, exact: true });
+    await expect(orangeTitle).toHaveValue(ORANGE);
+    await expect(orangeTitle).toBeEditable();
     await modalChange(ORANGE).click();
     const orangeChoices = modalFileAs(ORANGE);
     await expect(orangeChoices.getByRole("radio")).toHaveCount(3);
@@ -445,6 +461,10 @@ test(
     // The folded line says it joins the insert; it never reads as a rename to the insert's title.
     await expect(modal.getByText(`File as: part of insert ${SPOTLIGHT}`, { exact: true })).toBeVisible();
     await expect(modal.getByText(`File as: ${SPOTLIGHT}`, { exact: true })).toHaveCount(0);
+    await expect(modalChange(ORANGE)).toHaveAccessibleDescription(`File as: part of insert ${SPOTLIGHT}`);
+    // Joined, the set saves under the insert's title: the name field shows it, read-only.
+    await expect(orangeTitle).toHaveValue(SPOTLIGHT);
+    await expect(orangeTitle).not.toBeEditable();
     await modal.getByRole("button", { name: "Save 2 sets", exact: true }).click();
     await expect(modal).toBeHidden();
     // It landed in Spotlight: no Orange Refractor row anywhere, and Spotlight carries its BSC link.
