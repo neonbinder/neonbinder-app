@@ -47,3 +47,14 @@ until cleared, so a withdraw that used to delete user text no longer reaches the
 legacy copy: require the clear as a rollout step; (2) a deleted test that pinned
 a refusal (here the anti-oracle "same words" test) may have been the only pin on
 a predicate that survives, so check a current-id equivalent still exists.
+
+Delta (NEO-381 background thread note): a helper-only flag on `postMessage`
+(`keepClosed`) that skips reopen-on-reply is safe while no public args validator
+carries it: grep the flag across convex/ and confirm every caller passes a literal
+from an internal* path. A background note posts as `crew` with a stored admin id
+(no "system" side); that is fine for exposure because collector projections never
+carry `authorId`, but it reads as that admin's words in the crew view. The poster
+must check the request still exists first: `postMessage` throws on a gone request,
+which would roll back the internal mutation (a render commit) it runs inside.
+"Post once when the last sibling row settles" is exactly-once only because both
+settles read and write the same index range (OCC serializes them).
