@@ -1218,25 +1218,55 @@ export const serveCatalogPhoto = httpAction(async (ctx, request) => {
 /**
  * Hourly (scheduled by `copyPhotos.sweepCopyPhotos`): delete pending rows
  * never finished, replaced rows past Undo's hour, and failed renders, with
- * their files (and a "Request a card" upload a pending row still held).
+ * their files (and a "Request a card" upload a pending row still held). As a
+ * backstop it also deletes `submitted` rows whose request is gone or no
+ * longer open (closing a photo request deletes them; this catches any path
+ * that did not). `after` is the `since` cursor of that walk, set only by the
+ * sweep's own continuation.
  */
 export const sweepCatalogPhotos = internalMutation({
-  args: {},
-  returns: v.object({ pending: v.number(), replaced: v.number(), failed: v.number() }),
-  handler: async (ctx) => {
+  args: { after: v.optional(v.number()) },
+  returns: v.object({ pending: v.number(), replaced: v.number(), failed: v.number(), orphaned: v.number() }),
+  handler: async (ctx, args) => {
     const cutoff = Date.now() - CATALOG_PHOTO_HOLD_MS;
     const stale = async (status: "pending" | "replaced" | "failed") =>
       await ctx.db
         .query("catalogCardPhotos")
         .withIndex("by_status_and_since", (q) => q.eq("status", status).lt("since", cutoff))
         .take(SWEEP_BATCH);
-    const pending = await stale("pending");
-    const replaced = await stale("replaced");
-    const failed = await stale("failed");
-    await deleteCatalogPhotoRows(ctx, [...pending, ...replaced, ...failed]);
+    const pending = args.after === undefined ? await stale("pending") : [];
+    const replaced = args.after === undefined ? await stale("replaced") : [];
+    const failed = args.after === undefined ? await stale("failed") : [];
+    const submitted = await ctx.db
+      .query("catalogCardPhotos")
+      .withIndex("by_status_and_since", (q) =>
+        args.after === undefined ? q.eq("status", "submitted") : q.eq("status", "submitted").gt("since", args.after),
+      )
+      .take(SWEEP_BATCH);
+    const orphaned: Row[] = [];
+    const openRequests = new Map<Id<"requests">, boolean>();
+    for (const row of submitted) {
+      if (row.requestId === undefined) {
+        orphaned.push(row);
+        continue;
+      }
+      let open = openRequests.get(row.requestId);
+      if (open === undefined) {
+        const request = await ctx.db.get(row.requestId);
+        open = request !== null && request.state === "open";
+        openRequests.set(row.requestId, open);
+      }
+      if (!open) orphaned.push(row);
+    }
+    await deleteCatalogPhotoRows(ctx, [...pending, ...replaced, ...failed, ...orphaned]);
     if ([pending, replaced, failed].some((rows) => rows.length === SWEEP_BATCH)) {
       await ctx.scheduler.runAfter(0, internal.catalogPhotos.sweepCatalogPhotos, {});
     }
-    return { pending: pending.length, replaced: replaced.length, failed: failed.length };
+    if (submitted.length === SWEEP_BATCH) {
+      await ctx.scheduler.runAfter(0, internal.catalogPhotos.sweepCatalogPhotos, {
+        after: submitted[submitted.length - 1].since,
+      });
+    }
+    return { pending: pending.length, replaced: replaced.length, failed: failed.length, orphaned: orphaned.length };
   },
 });

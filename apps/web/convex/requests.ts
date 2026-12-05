@@ -67,6 +67,7 @@ import {
 } from "../lib/requests/limits";
 import type { RequestAwaiting, RequestChip, RequestKind, RequestResolution, RequestSide } from "../lib/requests/types";
 import { afterMessage } from "./requestNotifications";
+import { deleteCatalogPhotoRows } from "./lib/catalogPhotoRows";
 
 type Platform = Doc<"marketplaceListingSyncs">["platform"];
 type ReadCtx = Pick<QueryCtx, "db">;
@@ -225,10 +226,10 @@ export async function postMessage(
   const body = cleanBody(args.body);
   const from: RequestSide = args.by.side;
   const closing = args.event === "closed";
-  // NEO-381 — a declined photo suggestion's files are gone, so the
-  // collector's reply on it posts but never reopens it (they suggest again
-  // instead). Every other kind reopens as before.
-  const staysClosed = request.kind === "photo" && request.resolution === "declined" && from === "collector";
+  // NEO-381 — a declined photo suggestion's files are gone, so a reply on it
+  // (collector's or crew's) posts but never reopens it (the collector suggests
+  // again instead). Every other kind reopens as before.
+  const staysClosed = request.kind === "photo" && request.resolution === "declined";
   const reopening =
     request.state === "closed" && !closing && !staysClosed && (body !== undefined || args.event === "reopened");
   if (body === undefined && !closing && !reopening) refuse(REQUEST_ERRORS.invalid, REQUEST_COPY.bodyEmpty);
@@ -283,6 +284,21 @@ export async function postMessage(
       : {}),
   });
 
+  // NEO-381 — a closed photo request leaves no files behind. Approve has made
+  // its ready rows live and dropped the failed ones, and decline has deleted
+  // its rows, so for them this finds nothing; any other close (the thread's
+  // close, a collector close) deletes what is still pending or submitted.
+  if (closing && request.kind === "photo") {
+    const rows = await ctx.db
+      .query("catalogCardPhotos")
+      .withIndex("by_request", (q) => q.eq("requestId", request._id))
+      .take(PHOTO_REQUEST_ROWS_CAP);
+    await deleteCatalogPhotoRows(
+      ctx,
+      rows.filter((row) => row.status !== "live"),
+    );
+  }
+
   if (body !== undefined) {
     try {
       await afterMessage(ctx, { requestId: request._id, messageId, to: from === "collector" ? "crew" : "collector" });
@@ -293,6 +309,9 @@ export async function postMessage(
   }
   return { messageId, reopened: reopening };
 }
+
+/** Rows one photo request holds at most (a front and a back, a few spare). */
+const PHOTO_REQUEST_ROWS_CAP = 10;
 
 /**
  * Closes one open request. A crew close carries a `resolution` the kind
