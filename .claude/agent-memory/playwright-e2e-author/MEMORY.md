@@ -221,3 +221,4 @@
 - [NEO-729 File as insert](patterns_neo729_file_as_insert_on_a_real_set.md) — two-source Reconcile via unlisted sections; modal vs wizard; Make insert BSC handles; embedded-scoped plants
 - [ChoiceList Change, said-once](patterns_choicelist_change_description_and_said_once_reason.md) — NEO-729 Change described by folded line; 2+ rows share a reason; readonly joined title
 - [Stock photo specs](patterns_stock_photo_specs_neo381.md) — NEO-381: public Up for Trade tile is the proof; size=catalog = preview-only
+- [Card-request stock photo](patterns_card_request_stock_photo_fixture.md) — NEO-381 ≥500 px fixture, copy has no photo so Up for Trade shows stock
