@@ -62,10 +62,12 @@ export async function expectHeldPhotoViewOnly(page: Page, panel: Locator, side: 
  * user's browser downloads (the same fetch as `expectPhotoServed`). A tile's
  * frame keeps its 5:7 shape whatever the photo inside, so nothing on the page
  * says "this photo is landscape"; the saved file does. Reads the size from the
- * file's own header (JPEG, WebP or PNG).
+ * file's own header (JPEG, WebP or PNG). A copy photo (`/copy-photo/`) or,
+ * NEO-381, a catalog card's stock photo or a suggestion of one
+ * (`/catalog-photo/`): both are a token and a size, served the same way.
  */
 export async function servedPhotoSize(page: Page, shown: Locator, attribute: "src" | "href"): Promise<{ w: number; h: number }> {
-  await expect(shown).toHaveAttribute(attribute, /\/copy-photo\/[0-9a-f]{32}\/(thumb|image)$/);
+  await expect(shown).toHaveAttribute(attribute, /\/(copy|catalog)-photo\/[0-9a-f]{32}\/(thumb|image)$/);
   const address = await shown.getAttribute(attribute);
   expect(address, `a ${attribute} to fetch`).not.toBeNull();
   const response = await page.request.get(new URL(address!, page.url()).toString());
