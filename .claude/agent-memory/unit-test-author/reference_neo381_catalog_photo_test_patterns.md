@@ -21,3 +21,13 @@ metadata:
 - Files: `convex/catalogPhotos.test.ts`, `convex/lib/imageDimensions.test.ts` (headers built byte by
   byte, every-truncation loops), component tests route `useQuery/useMutation/useAction` by
   `getFunctionName` (see [[reference_reactive_field_editing_in_tests]]).
+- **R2 PUT failure in a stubbed fetch: answer 403, not 500.** The signing client (aws4fetch) retries a
+  5xx with backoff, so a 500 stub times the test out at 5 s.
+- **Modal key isolation, tested for real:** mount the real host (CardDetailPanel's `document` keydown,
+  or a div running the real `useTidyKeys`) around the real field, stub only the viewer as a
+  `createPortal` to body (as `Overlay` is), and pair each "key goes nowhere" with a control that the same
+  key outside the viewer still lands. A crop-box stub must be an SVG `<g role="application" tabIndex={0}>`
+  (a div trips jsx-a11y/no-noninteractive-tabindex).
+- **Ticket cap vs row cap:** a submit -> withdraw -> commitRender(ticketId) loop proves a ticket outlives
+  its row; without the commit the in-flight cap (4) trips first.
+- **Mutant runner:** a python list of (file, exact old, new, test file, -t pattern), sha1-guarded restore.
