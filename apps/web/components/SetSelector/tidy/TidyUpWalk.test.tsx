@@ -7,7 +7,7 @@
  */
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createElement, useEffect, useRef, useState } from "react";
-import { MemoryRouter, Router, parsePath, useLocation, useNavigationType, useSearchParams, type Location, type To } from "react-router";
+import { MemoryRouter, Router, parsePath, useLocation, useNavigate, useNavigationType, useSearchParams, type Location, type To } from "react-router";
 import { ConvexError } from "convex/values";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -304,8 +304,18 @@ const barPercent = () => bar().getAttribute("aria-valuenow");
 const title = () => screen.getByRole("heading", { name: "Tidy up 2024 Topps Chrome" });
 const blueTitleNow = () => title().className.includes("text-neon-blue-text");
 
+/** The test's handle on the router's history (a browser Back or Forward: `go(-1)`, `go(1)`). */
+let goHistory: ((delta: number) => void) | null = null;
+
 function UrlProbe() {
   const location = useLocation();
+  const navigate = useNavigate();
+  useEffect(() => {
+    goHistory = (delta) => navigate(delta);
+    return () => {
+      goHistory = null;
+    };
+  }, [navigate]);
   return <output data-testid="url">{location.search}</output>;
 }
 
@@ -2171,15 +2181,20 @@ describe("NEO-737 adversarial: races around the step-past", () => {
     expect(url()).toBe("?tidy=b");
   });
 
-  it("the card settling in the same act as Save & next lands on the next card once, without skipping the one after", async () => {
+  it("the card settling in the same act as a Save & next press stays (the press is a hand on it); the next press moves once, without skipping the one after", async () => {
     const a = blue("a", "1");
     const c = pink("c", "3");
     const d = pink("d", "4");
     const view = await onB([a, pink("b", "2"), c, d]);
+    // The press lands on the button as it was drawn (Save was not pressable on a pink card): nothing is saved.
     act(() => {
       view.rerenderCards([a, whole("b", "2"), c, d]);
       save();
     });
+    await nextFrame();
+    await nextFrame();
+    expect(url()).toBe("?tidy=b");
+    save();
     await waitFor(() => expect(url()).toBe("?tidy=c"));
     await nextFrame();
     await nextFrame();
@@ -2219,6 +2234,165 @@ describe("NEO-737 adversarial: races around the step-past", () => {
     act(() => window.history.back());
     await nextFrame();
     expect(url()).not.toBe("?tidy=b");
+  });
+});
+
+describe("NEO-737 parity audit: the step-past follows production", () => {
+  const whole = (id: string, number: string) =>
+    ({ _id: id, cardNumber: number, cardName: "Mike Trout", playerIds: ["p1"], teamOnCardIds: ["t1"] }) as unknown as CardChecklistRow;
+  const save = () => fireEvent.click(button("Save & next (Enter)"));
+  const skeletonUp = () => document.querySelector('[aria-busy="true"]') !== null;
+
+  async function onB(rows: CardChecklistRow[], opts: { sportId?: string } = { sportId: "sport-1" }) {
+    const view = mount(rows, opts);
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    save();
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    return view;
+  }
+
+  it("1. a held card under the skeleton that settles is replaced even though it was touched earlier", async () => {
+    const a = blue("a", "1");
+    const b = pink("b", "2");
+    const c = pink("c", "3");
+    const view = await onB([a, b, c]);
+    // The operator put a hand on b (the footer Back pressed on it) and went back to a.
+    fireEvent.pointerDown(button("Back"));
+    fireEvent.click(button("Back"));
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    await screen.findByTestId("tile-player");
+    // Save & next on a picks b, held for an Apply to all in flight: the skeleton.
+    fireEvent.click(button("Apply to card b"));
+    save();
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    expect(skeletonUp()).toBe(true);
+    act(() => view.rerenderCards([a, whole("b", "2"), c]));
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
+  });
+
+  it("2. an inline part open on the card being left does not mark the next card touched", async () => {
+    const a = blue("a", "1");
+    const c = pink("c", "3");
+    const view = mount([a, pink("b", "2"), c], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    fireEvent.click(button("Open the editor"));
+    await screen.findByText("Editor open");
+    save();
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    act(() => view.rerenderCards([a, whole("b", "2"), c]));
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
+  });
+
+  it("3. a click with no pointerdown or keydown before it (Voice Control) marks the card touched", async () => {
+    const a = blue("a", "1");
+    const c = pink("c", "3");
+    const view = await onB([a, pink("b", "2"), c]);
+    fireEvent.click(button("Player control"));
+    act(() => view.rerenderCards([a, whole("b", "2"), c]));
+    await nextFrame();
+    expect(url()).toBe("?tidy=b");
+  });
+
+  it("3. an input event inside the panel marks the card touched", async () => {
+    const a = blue("a", "1");
+    const c = pink("c", "3");
+    const view = await onB([a, pink("b", "2"), c]);
+    fireEvent.input(button("Player control"));
+    act(() => view.rerenderCards([a, whole("b", "2"), c]));
+    await nextFrame();
+    expect(url()).toBe("?tidy=b");
+  });
+
+  it("4. an answer that lands after Skip moved on does not mark the next card touched", async () => {
+    playerControl = "edit";
+    let land!: () => void;
+    saveNames.mockImplementationOnce(() => new Promise<void>((resolve) => (land = resolve)));
+    const a = pink("a", "1");
+    const c = pink("c", "3");
+    const view = mount([a, pink("b", "2"), c], { sportId: "sport-1" });
+    fireEvent.click(await screen.findByRole("button", { name: "Edit names" }));
+    const field = screen.getByRole("textbox", { name: "Names on this card" }) as HTMLTextAreaElement;
+    await nextFrame();
+    fireEvent.change(field, { target: { value: "Jack McKeon" } });
+    // The names are being written; the operator skips on before the server answers.
+    await act(async () => field.blur());
+    await waitFor(() => expect(saveNames).toHaveBeenCalled());
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    await act(async () => land());
+    await nextFrame();
+    act(() => view.rerenderCards([a, whole("b", "2"), c]));
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
+  });
+
+  it("5. a browser Forward onto the card the walk moved to is not a forward arrival", async () => {
+    const a = blue("a", "1");
+    const c = pink("c", "3");
+    const view = await onB([a, pink("b", "2"), c]);
+    act(() => goHistory?.(-1));
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    await screen.findByTestId("tile-player");
+    act(() => goHistory?.(1));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await screen.findByTestId("tile-player");
+    act(() => view.rerenderCards([a, whole("b", "2"), c]));
+    await nextFrame();
+    expect(url()).toBe("?tidy=b");
+  });
+
+  it("6. 'Card #N deleted.' is still said when the walk steps past the card the Delete landed on", async () => {
+    const b = pink("b", "2");
+    const c = pink("c", "3");
+    const view = mount([pink("a", "1"), b, c], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    // Frames wait for the test, so the step lands before the frame that would say the line.
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    try {
+      fireEvent.click(button("Delete card"));
+      fireEvent.click(button("Confirm delete"));
+      await waitFor(() => expect(url()).toBe("?tidy=b"));
+      await screen.findByTestId("tile-player");
+      act(() => view.rerenderCards([whole("b", "2"), c]));
+      await waitFor(() => expect(url()).toBe("?tidy=c"));
+      await act(async () => {
+        vi.advanceTimersByTime(100);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    await screen.findByTestId("tile-player");
+    expect((await screen.findAllByRole("status")).some((n) => n.textContent?.includes("Card #1 deleted."))).toBe(true);
+  });
+
+  it("6. a 'Linked X to Y.' held for a card that was stepped past is never said for the next one", async () => {
+    const a = blue("a", "1");
+    const b = pink("b", "2", { pendingPlayerNames: ["Max Muncy"] });
+    const c = pink("c", "3");
+    const view = mount([a, b, c], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await waitFor(() => expect(enqueue).toHaveBeenCalled());
+    await nextFrame();
+    fireEvent.click(button("No team on this card"));
+    linkOnOpen.mockClear();
+    linkOnOpen.mockImplementationOnce(async () => {
+      // The name links and b is whole by the time the call returns: b is stepped past under the skeleton.
+      act(() => view.rerenderCards([a, whole("b", "2"), c]));
+      return [{ printed: "Max Muncy", player: "Max Muncy" }];
+    });
+    save();
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    expect((await screen.findAllByRole("status")).some((n) => n.textContent?.includes("Linked Max Muncy"))).toBe(false);
   });
 });
 

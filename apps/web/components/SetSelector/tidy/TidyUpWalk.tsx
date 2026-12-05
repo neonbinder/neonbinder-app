@@ -440,8 +440,12 @@ function WalkDialog({
   // NEO-737: the card the walk itself last moved FORWARD to (a pick, Save & next, Skip, the first
   // card, the probe's step). `key` is the router entry it was set at, as the probe's is: a move the
   // walk did not make (Back, a pasted link) leaves it nothing to stand on.
-  const [forward, setForward] = useState<{ id: string; key: string } | null>(null);
+  // `arrived`: the walk's own move has committed (the card on screen is `id`). Any later render on
+  // another card clears it, so a browser Forward back onto `id` is not a forward arrival.
+  const [forward, setForward] = useState<{ id: string; key: string; arrived: boolean } | null>(null);
   if (forward !== null && entryKey !== forward.key && currentId !== forward.id) setForward(null);
+  else if (forward !== null && !forward.arrived && currentId === forward.id) setForward({ ...forward, arrived: true });
+  else if (forward !== null && forward.arrived && currentId !== forward.id) setForward(null);
   const arrivedForward = forward !== null && forward.id === currentId;
   // NEO-737: cards the operator has put a hand on this sitting (in memory only). Marked by an
   // input inside the panel, an answer, an open inline part and an armed Delete (below).
@@ -478,6 +482,21 @@ function WalkDialog({
   // Declared here (not beside their handlers) because the one step-off effect below reads them.
   const [saving, setSaving] = useState(false);
   const [armed, setArmed] = useState(false);
+  // A delete's sentence, held until the walk reaches the card it belongs to.
+  const [cardDeletedPending, setCardDeletedPending] = useState<{
+    forId: string | null;
+    deletedId: string;
+    line: string;
+    /** NEO-737: the card the line was held for, when the walk stepped past it to `forId`. */
+    from?: string;
+  } | null>(null);
+  // NEO-737: cards the walk stepped past, until one is on screen again. A link line for one of
+  // them is not said for the card that follows.
+  const steppedPast = useRef<Set<string>>(new Set());
+  // Before the step effect below, so a card that arrives already settled is marked after this clears it.
+  useEffect(() => {
+    if (currentId) steppedPast.current.delete(currentId);
+  }, [currentId]);
   const inlineOpen = useInlineStackOpen();
   const needsResolve =
     careerGapsReady &&
@@ -497,7 +516,7 @@ function WalkDialog({
     if (firstTarget) {
       // The first card is a forward arrival (NEO-737). Same transition as the replace.
       startTransition(() => {
-        setForward({ id: firstTarget, key: entryKey });
+        setForward({ id: firstTarget, key: entryKey, arrived: false });
         showCard(firstTarget);
       });
     } else showDone();
@@ -549,7 +568,7 @@ function WalkDialog({
       }
       // At once, whatever the card is being held for: a held card is shown as a skeleton (below).
       if (pick.kind === "held") setProbe({ ids: [pick.id], key: entryKey });
-      setForward({ id: pick.id, key: entryKey });
+      setForward({ id: pick.id, key: entryKey, arrived: false });
       goToCard(pick.id, fromId);
     },
     [openPassed, trail, order, goToCard, finish, holdOf, entryKey],
@@ -640,8 +659,13 @@ function WalkDialog({
 
   // An open inline part (a search, the New Team form, a title edit) or an armed Delete is the
   // operator's, and stays so for the sitting. Before the step effect, so a commit marks first.
+  // Only for the card this effect last ran on: the inline-stack count drops in the unmount cleanup,
+  // so the commit that moves on to the next card still reads the old card's part as open.
+  const markedOn = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (currentId && (inlineOpen || armed)) touched.current.add(currentId);
+    const same = markedOn.current === currentId;
+    markedOn.current = currentId;
+    if (currentId && same && (inlineOpen || armed)) touched.current.add(currentId);
   }, [currentId, inlineOpen, armed]);
   // NEO-737: the one place the walk steps off a card that has nothing left to do (the probe's step,
   // generalised). Jason, 2026-12-05: "If something got resolved before we go here (this is
@@ -667,8 +691,11 @@ function WalkDialog({
     if (currentId === undefined || !(probing || arrivedForward)) return;
     if (!settled || heldNow !== null) return;
     if (saving || afterSave !== null || deleting !== null || !careerGapsReady) return;
-    if (reviewing.includes(currentId)) return;
-    if (touched.current.has(currentId) || memory.hasOperatorWork(currentId)) return;
+    // A held card under the skeleton is replaced whatever happened to it before (production); the
+    // guards are for a card that is drawn.
+    if (!probing && (reviewing.includes(currentId) || touched.current.has(currentId) || memory.hasOperatorWork(currentId))) {
+      return;
+    }
     const sitting = withPassed({ passed: openPassed, trail, reviewing: [] }, currentId);
     const next = nextCardId(order, sitting, currentId);
     const step = `${currentId}>${next ?? TIDY_DONE}`;
@@ -679,14 +706,21 @@ function WalkDialog({
     // The skeleton stays until the replace has committed: the card being left is never drawn.
     // (The next card's own turn clears it, or the end screen's: no card to stand on.)
     // One transition for the state and the replace (router navigation is a transition).
+    steppedPast.current.add(currentId);
+    // What was held for this card is not said for the next one.
+    memory.takeLinkNote(currentId);
     startTransition(() => {
       setTrail(gone);
+      // "Card #N deleted." was held for this card: it is said for the card that is shown instead.
+      setCardDeletedPending((pending) =>
+        pending && pending.forId === currentId ? { ...pending, forId: next, from: currentId } : pending,
+      );
       if (next === null) {
         showDone();
         return;
       }
       setProbe({ ids: [...(probe?.ids ?? []), next], key: entryKey });
-      setForward({ id: next, key: entryKey });
+      setForward({ id: next, key: entryKey, arrived: false });
       replaceCard(next);
     });
   }, [
@@ -772,12 +806,6 @@ function WalkDialog({
   // is gone by the next frame, so the line lives here, mounted for the whole
   // sitting (a change to a live region already in the page is announced).
   const [announcement, setAnnouncement] = useState("");
-  // A delete's sentence, held until the walk reaches the card it belongs to.
-  const [cardDeletedPending, setCardDeletedPending] = useState<{
-    forId: string | null;
-    deletedId: string;
-    line: string;
-  } | null>(null);
   const [deleteFailed, setDeleteFailed] = useState<string | null>(null);
   const [refocusDelete, setRefocusDelete] = useState(0);
   // A guest row visiting from another product is unlinked on the checklist, not deleted here.
@@ -836,7 +864,7 @@ function WalkDialog({
       setDeleting(null);
       // The card after a delete is a forward arrival too (NEO-737): if it settles untouched it is stepped past.
       if (next) {
-        setForward({ id: next, key: entryKey });
+        setForward({ id: next, key: entryKey, arrived: false });
         replaceCard(next);
       } else showDone();
     });
@@ -1010,17 +1038,24 @@ function WalkDialog({
   // NEO-737: the operator has put a hand on the card on screen. Any input inside the panel counts
   // (a write reaches `onAnswered` only after the server answers, by which time the card may
   // already have settled from that very write); a skeleton is not a card, so it is never marked.
+  // The card the last input was made on: an answer that lands after the walk moved on is that
+  // card's, never the next one's.
+  const lastInputCard = useRef<string | null>(null);
   const noteTouched = useCallback(() => {
     const open = memory.openCardId();
-    if (open && !skeletonRef.current) touched.current.add(open);
+    if (open && !skeletonRef.current) {
+      touched.current.add(open);
+      lastInputCard.current = open;
+    }
   }, [memory]);
   const onAnswered = useCallback((message?: string, options?: AnsweredOptions) => {
-    noteTouched();
+    const open = memory.openCardId();
+    if (open && open === lastInputCard.current && !skeletonRef.current) touched.current.add(open);
     // An answer is a write: the cards after this one are looked at again before they are shown.
     memory.noteWrite();
     if (!options?.keepFocus) setAnswerTick((t) => t + 1);
     if (message) setAnnouncement(message);
-  }, [memory, noteTouched]);
+  }, [memory]);
   // Names linked on open ADD to what is being said (a delete's line may be
   // mid-announcement); every other answer replaces it.
   const onLinked = useCallback((message: string) => {
@@ -1041,8 +1076,11 @@ function WalkDialog({
     if (note) onLinkedRef.current(note);
   }, [skeleton, currentId, memory]);
   // Said for a card on screen; one linked under the skeleton waits for it to be shown (or is never said).
-  const sayLinked = (message: string) =>
-    skeleton && currentId ? memory.addLinkNote(currentId, message) : onLinked(message);
+  const sayLinked = (message: string) => {
+    if (currentId && steppedPast.current.has(currentId)) return;
+    if (skeleton && currentId) memory.addLinkNote(currentId, message);
+    else onLinked(message);
+  };
   useLinkOnOpen(memory, current, sayLinked);
   // NEO-694: the open pass. Jason: "queue up all of the look ups as soon as we open
   // Tidy Up". Every pink card is linked and its names queued, in walk order, once the facts are in.
@@ -1110,7 +1148,8 @@ function WalkDialog({
     cardDeletedPending &&
     currentId &&
     currentId !== cardDeletedPending.deletedId &&
-    currentId !== cardDeletedPending.forId
+    currentId !== cardDeletedPending.forId &&
+    currentId !== cardDeletedPending.from
   ) {
     setCardDeletedPending(null);
   }
@@ -1203,7 +1242,14 @@ function WalkDialog({
           scrimRef={dialogRef}
           panelRef={panelRef}
           scrimProps={{ onKeyDown }}
-          panelProps={{ tabIndex: -1, onPointerDownCapture: noteTouched, onKeyDownCapture: noteTouched }}
+          panelProps={{
+            tabIndex: -1,
+            onPointerDownCapture: noteTouched,
+            onKeyDownCapture: noteTouched,
+            // Voice Control and AXPress click with no pointer or key first; text arrives as an input event.
+            onClickCapture: noteTouched,
+            onInputCapture: noteTouched,
+          }}
         >
             <WizardChrome
               titleId={titleId}
