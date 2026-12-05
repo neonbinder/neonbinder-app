@@ -2235,6 +2235,68 @@ describe("NEO-737 adversarial: races around the step-past", () => {
     await nextFrame();
     expect(url()).not.toBe("?tidy=b");
   });
+
+  describe("a settled, untouched card is not stepped past while its own save is in flight", () => {
+    /**
+     * Save & next by the Enter shortcut dispatched on the dialog's scrim: the key never passes the
+     * panel's capture handlers, so (unlike a click on the button) it is not a hand on the card.
+     */
+    const pressEnter = () => {
+      const scrim = document.querySelector(".tidy-walk")?.parentElement;
+      if (!scrim) throw new Error("no dialog scrim");
+      fireEvent.keyDown(scrim, { key: "Enter" });
+    };
+
+    /** b is shown, forward-arrived and untouched, with a career gap its save will write. */
+    async function onGapB() {
+      const rows = [blue("a", "1"), gapCard("b", "2"), pink("c", "3"), pink("d", "4")];
+      const view = mount(rows, { sportId: "sport-1", careerGaps: gapsFor("b"), careerGapsReady: true });
+      await screen.findByTestId("tile-player");
+      await nextFrame();
+      save();
+      await waitFor(() => expect(url()).toBe("?tidy=b"));
+      await screen.findByTestId("tile-player");
+      await nextFrame();
+      return view;
+    }
+
+    it("a save pending on the card holds the step; when it lands the save's own advance moves once", async () => {
+      const view = await onGapB();
+      let land!: () => void;
+      saveCard.mockImplementationOnce(() => new Promise((resolve) => (land = () => resolve({ keys: [] }))));
+      pressEnter();
+      await waitFor(() => expect(saveCard).toHaveBeenLastCalledWith({ cardId: "b", gaps: [GAP] }));
+      // The write has not landed, and the card already reads as settled.
+      view.rerenderWith({ careerGaps: new Map(), careerGapsReady: true });
+      await nextFrame();
+      await nextFrame();
+      expect(url()).toBe("?tidy=b");
+      await act(async () => land());
+      await waitFor(() => expect(url()).toBe("?tidy=c"));
+      await nextFrame();
+      await nextFrame();
+      expect(url()).toBe("?tidy=c");
+    });
+
+    it("a save waiting on the career gaps holds the step; once they answer the walk moves once", async () => {
+      const view = await onGapB();
+      let land!: () => void;
+      saveCard.mockImplementationOnce(() => new Promise((resolve) => (land = () => resolve({ keys: [] }))));
+      pressEnter();
+      await waitFor(() => expect(saveCard).toHaveBeenLastCalledWith({ cardId: "b", gaps: [GAP] }));
+      // The gaps are being asked again while the write lands: the card is settled but not yet decided.
+      view.rerenderWith({ careerGaps: new Map(), careerGapsReady: false });
+      await act(async () => land());
+      await nextFrame();
+      await nextFrame();
+      expect(url()).toBe("?tidy=b");
+      view.rerenderWith({ careerGaps: new Map(), careerGapsReady: true });
+      await waitFor(() => expect(url()).toBe("?tidy=c"));
+      await nextFrame();
+      await nextFrame();
+      expect(url()).toBe("?tidy=c");
+    });
+  });
 });
 
 describe("NEO-737 parity audit: the step-past follows production", () => {
