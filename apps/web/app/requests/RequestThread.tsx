@@ -9,7 +9,7 @@ import { PLATFORM_NAME } from "@/lib/marketplace/listing-copy";
 import { REQUEST_COPY } from "@/lib/requests/copy";
 import type { RequestEvent, RequestResolution, RequestSide } from "@/lib/requests/types";
 import { statusPill } from "./statusPill";
-import { eventLine, messageTime, senderWord, THREAD_COPY, type ThreadSide } from "./threadCopy";
+import { eventLine, messageTime, PHOTO_THREAD_COPY, senderWord, THREAD_COPY, type ThreadSide } from "./threadCopy";
 
 /** A callback ref the page hands down to take the keyboard to the heading when a thread opens. */
 type HeadingRef = (el: HTMLHeadingElement | null) => void;
@@ -178,6 +178,7 @@ function Thread({
       // The collector's own list words it: "Your move", "Fixed", "Closed"; the crew's review shows its own outcome.
       status={side === "collector" ? statusPill(request) : undefined}
       closed={request.state === "closed"}
+      photo={request.kind === "photo"}
       messages={messages}
       truncated={truncated}
       panel={panel}
@@ -199,6 +200,7 @@ function Open({
   platform,
   status,
   closed,
+  photo,
   messages,
   truncated,
   panel,
@@ -216,6 +218,8 @@ function Open({
   platform: string | undefined;
   status: { word: string; cls: string } | undefined;
   closed: boolean;
+  /** A photo suggestion: a reply never reopens it. */
+  photo: boolean;
   messages: ThreadMessage[];
   truncated: boolean;
   panel?: ReactNode;
@@ -345,7 +349,7 @@ function Open({
       // Focus stays on the reply box below, so the confirm's restore must not run.
       opened.current = false;
       setConfirming(false);
-      setNote(THREAD_COPY.closed);
+      setNote(photo ? PHOTO_THREAD_COPY.closed : THREAD_COPY.closed);
       // The Close button is gone now; the reply box is where the keyboard goes on.
       field.current?.focus();
       onClosed?.();
@@ -404,7 +408,7 @@ function Open({
           }}
         >
           <p id={questionId} className="text-sm text-ink">
-            {THREAD_COPY.closeQuestion}
+            {photo ? PHOTO_THREAD_COPY.closeQuestion : THREAD_COPY.closeQuestion}
           </p>
           <div className="flex flex-wrap justify-end gap-2">
             <NeonButton
@@ -448,7 +452,7 @@ function Open({
         <Textarea
           ref={field}
           label={replyLabel ?? THREAD_COPY.replyLabel[side]}
-          placeholder={closed ? THREAD_COPY.closedPlaceholder : placeholder}
+          placeholder={closed && !photo ? THREAD_COPY.closedPlaceholder : placeholder}
           value={draft}
           aria-invalid={needsWords || undefined}
           aria-describedby={[composerHint ? hintId : undefined, needsWords ? problemId : undefined].filter(Boolean).join(" ") || undefined}
@@ -475,7 +479,11 @@ function Open({
               {busyWith === "send" ? THREAD_COPY.sending : THREAD_COPY.send}
             </NeonButton>
           </div>
-          {closed && <p className="text-xs text-ink-3">{THREAD_COPY.reopensFor[side]}</p>}
+          {closed && (
+            <p className="text-xs text-ink-3">
+              {photo ? PHOTO_THREAD_COPY.staysClosed[side] : THREAD_COPY.reopensFor[side]}
+            </p>
+          )}
         </div>
         {/* Both mounted from the start so each is announced; empty, each hides itself. */}
         <p role="status" className="text-sm text-neon-green-text empty:hidden">

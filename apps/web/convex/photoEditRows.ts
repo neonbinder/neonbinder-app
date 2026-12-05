@@ -118,14 +118,20 @@ export const PHOTO_EDIT_COPY = {
  * suggested side, `queueCardRequestPhotos` per "Request a card" photo), so
  * the cap holds whatever happens to the row after (a withdraw, a close).
  */
-export async function takeRenderTicket(ctx: MutationCtx, ownerId: string, now: number): Promise<Id<"photoEditTickets">> {
+export async function takeRenderTicket(
+  ctx: MutationCtx,
+  ownerId: string,
+  now: number,
+  /** The refusal sentences; a photo edit's by default, a stock-photo suggestion passes its own. */
+  copy: { tooManyRenders: string; tooManyInFlight: string } = PHOTO_EDIT_COPY,
+): Promise<Id<"photoEditTickets">> {
   const recent = await ctx.db
     .query("photoEditTickets")
     .withIndex("by_owner_and_created", (q) => q.eq("ownerId", ownerId).gt("createdAt", now - PHOTO_EDIT_TICKET_WINDOW_MS))
     .take(MAX_PHOTO_EDIT_RENDERS_PER_HOUR);
-  if (recent.length >= MAX_PHOTO_EDIT_RENDERS_PER_HOUR) refuse(COLLECTION_ERRORS.limit, PHOTO_EDIT_COPY.tooManyRenders);
+  if (recent.length >= MAX_PHOTO_EDIT_RENDERS_PER_HOUR) refuse(COLLECTION_ERRORS.limit, copy.tooManyRenders);
   const inFlight = recent.filter((t) => t.settledAt === undefined && now - t.createdAt < PHOTO_EDIT_RENDER_STALE_MS);
-  if (inFlight.length >= MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT) refuse(COLLECTION_ERRORS.limit, PHOTO_EDIT_COPY.tooManyInFlight);
+  if (inFlight.length >= MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT) refuse(COLLECTION_ERRORS.limit, copy.tooManyInFlight);
   return await ctx.db.insert("photoEditTickets", { ownerId, createdAt: now });
 }
 

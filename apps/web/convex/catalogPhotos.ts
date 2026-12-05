@@ -124,6 +124,11 @@ export const CATALOG_PHOTO_COPY = {
   noCopyPhoto: "Add a photo of your copy first, then suggest it.",
   alreadySuggested: "You've already suggested a photo for this card. It's with our crew.",
   tooManyOpen: `You have ${MAX_OPEN_PHOTO_SUGGESTIONS} photo suggestions open. Withdraw some first.`,
+  /** Refusals from the shared render ticket, worded for sending photos (an edit's say "photo edits"). */
+  ticketCap: {
+    tooManyRenders: "You've sent a lot of photos this hour. Try again in a bit.",
+    tooManyInFlight: "Hang tight, a few of your photos are still being made. Try again once they land.",
+  },
   suggestCap: "That's a lot of photo suggestions for one hour. Try again a little later.",
   notYourRequest: "That request isn't one of yours.",
   requestGone: "That request isn't there anymore.",
@@ -910,7 +915,7 @@ export async function queueCardRequestPhotos(
     const meta = await ctx.db.system.get(photo.storageId);
     if (!meta) continue;
     // The admin's render ticket: the same per-person rate and in-flight limits as an edit's.
-    const ticketId = await takeRenderTicket(ctx, args.adminId, now);
+    const ticketId = await takeRenderTicket(ctx, args.adminId, now, CATALOG_PHOTO_COPY.ticketCap);
     const token = newToken();
     const photoId = await ctx.db.insert("catalogCardPhotos", {
       cardId: args.cardId,
@@ -986,7 +991,7 @@ export const submit = mutation({
     // One render ticket per side (security audit): a withdraw or a close deletes
     // the rows `recentOf` counts, never the tickets, so the cap survives both.
     const tickets: Array<Id<"photoEditTickets">> = [];
-    for (let i = 0; i < photos.length; i++) tickets.push(await takeRenderTicket(ctx, ownerId, now));
+    for (let i = 0; i < photos.length; i++) tickets.push(await takeRenderTicket(ctx, ownerId, now, CATALOG_PHOTO_COPY.ticketCap));
     const requestId = await createRequest(ctx, {
       kind: "photo",
       ownerId,
