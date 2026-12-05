@@ -154,8 +154,9 @@ export async function cameoOfferFor(ctx: ReadCtx, card: Card): Promise<CameoOffe
  *
  * Match Cards shows no name pills for such a card: the question is Tidy Up's
  * cameo button, not a pick between two names. Read at fetch by
- * `markCameoShapedConflicts`, which builds the values exactly as the stored
- * disagreement will be built (the BSC-versus-SportLots roster included), so the
+ * `markCameoShapedConflicts`, which builds the values from the checklist
+ * conflict alone, exactly what the commit stores and this button reads (the
+ * BSC-versus-SportLots roster is settled in the dialog and never stored), so the
  * dialog holds a plain boolean and runs no player lookup of its own. The set
  * has no stored card yet, so there are no own players to exclude.
  *
