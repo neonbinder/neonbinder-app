@@ -21,6 +21,7 @@ import { printCard, seedTidyWorld, WORLD_NOW, addTeam } from "../lib/testing/tid
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import { insertTestCard } from "../lib/testing/card-row";
 import { FactReader } from "./binderRules";
+import { CONTEXT_MAX_STINTS_PER_PLAYER } from "./tidyCards";
 import { newFillReadCache, planFillOnAnswer } from "./teamFillOnAnswer";
 import { cardTeamKeysFor, computeCoverage, stintsWithKeys } from "./lib/careerCoverageFacts";
 import { careerCoversCardTeam } from "./lib/careerCoverage";
@@ -175,6 +176,35 @@ describe("a manager stint counts like a playing stint", () => {
     ]);
     expect(player.stintsMore).toBe(false);
     expect(player).not.toHaveProperty("managerStints");
+  });
+
+  test("the card context caps playing and managing stints together, flags the rest, and keeps the manager label", async () => {
+    const t = fresh();
+    const over = CONTEXT_MAX_STINTS_PER_PLAYER + 4;
+    const cardId = await t.run(async (ctx) => {
+      const w = await seedTidyWorld(ctx);
+      // Alternate playing (even index) and managing (odd index), one year each.
+      const career: Stint[] = Array.from({ length: over }, (_, i) => ({
+        teamId: i % 2 === 0 ? w.padres : w.mets,
+        fromYear: 1990 + i,
+        toYear: 1990 + i,
+        ...(i % 2 === 1 ? { role: "manager" as const } : {}),
+      }));
+      const player = await addPlayer(ctx, w.sport, "Ted Skipper", career);
+      const id = await printCard(ctx, w, { number: "1" });
+      await ctx.db.patch(id, { playerIds: [player] });
+      return id;
+    });
+    const context = await t.withIdentity(ADMIN).query(api.tidyCards.cardContext, { cardId });
+    const [player] = context!.players;
+    expect(player.stints).toHaveLength(CONTEXT_MAX_STINTS_PER_PLAYER);
+    expect(player.stintsMore).toBe(true);
+    const managers = player.stints.filter((s) => s.role === "manager");
+    expect(managers).toHaveLength(CONTEXT_MAX_STINTS_PER_PLAYER / 2);
+    expect(managers.every((s) => s.teamName === "New York Mets")).toBe(true);
+    expect(player.stints.filter((s) => s.role === undefined)).toHaveLength(
+      CONTEXT_MAX_STINTS_PER_PLAYER / 2,
+    );
   });
 
   test("a same-name player's span and card-year narrowing: a manager year makes a man active", async () => {
