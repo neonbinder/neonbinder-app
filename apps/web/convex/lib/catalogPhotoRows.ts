@@ -89,23 +89,27 @@ export async function deleteCatalogPhotoRows(ctx: MutationCtx, rows: readonly Ca
   await ctx.scheduler.runAfter(0, internal.copyPhotos.deleteObjects, { keys });
 }
 
-/** Rows one card holds at most in any status (two live, a few replaced, collectors' suggestions). */
-const CARD_ROWS_CAP = 200;
+/** Rows one card delete drops in its own transaction; a continuation takes the rest. */
+export const CARD_ROWS_CAP = 200;
 
 /**
- * A catalog card is being deleted (`cardRowDelete.removeCardRow`): every one
- * of its stock photo rows goes, any status, with its files. Returns the ids.
+ * A catalog card is being deleted (`cardRowDelete.removeCardRow`): its stock
+ * photo rows go, any status, with their files, up to `CARD_ROWS_CAP` here.
+ * `hasMore` says rows are left: the caller schedules
+ * `catalogPhotos.sweepPhotosOfDeletedCard`, which pages through the rest.
  */
 export async function dropCardCatalogPhotos(
   ctx: MutationCtx,
   cardId: Id<"cardChecklist">,
-): Promise<Array<Id<"catalogCardPhotos">>> {
+): Promise<{ ids: Array<Id<"catalogCardPhotos">>; hasMore: boolean }> {
   const rows = await ctx.db
     .query("catalogCardPhotos")
     .withIndex("by_card_and_status", (q) => q.eq("cardId", cardId))
-    .take(CARD_ROWS_CAP);
+    .take(CARD_ROWS_CAP + 1);
+  const hasMore = rows.length > CARD_ROWS_CAP;
+  if (hasMore) rows.length = CARD_ROWS_CAP;
   await deleteCatalogPhotoRows(ctx, rows);
-  return rows.map((row) => row._id);
+  return { ids: rows.map((row) => row._id), hasMore };
 }
 
 /** One batch of every stock photo row, any status (the global reset). */

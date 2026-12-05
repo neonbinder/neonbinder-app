@@ -226,10 +226,11 @@ export async function postMessage(
   const body = cleanBody(args.body);
   const from: RequestSide = args.by.side;
   const closing = args.event === "closed";
-  // NEO-381 — a declined photo suggestion's files are gone, so a reply on it
-  // (collector's or crew's) posts but never reopens it (the collector suggests
-  // again instead). Every other kind reopens as before.
-  const staysClosed = request.kind === "photo" && request.resolution === "declined";
+  // NEO-381 — a closed photo suggestion (declined, added, or closed by the
+  // collector) never reopens: its files are gone or the card's now, so a reply
+  // on it (collector's or crew's) posts but leaves it closed (the collector
+  // suggests again instead). Card and set requests reopen as before.
+  const staysClosed = request.kind === "photo";
   const reopening =
     request.state === "closed" && !closing && !staysClosed && (body !== undefined || args.event === "reopened");
   if (body === undefined && !closing && !reopening) refuse(REQUEST_ERRORS.invalid, REQUEST_COPY.bodyEmpty);

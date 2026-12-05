@@ -2143,8 +2143,9 @@ export function CardDetailFields({
       {has("images") && (
         <CatalogPhotosField
           cardId={card._id}
-          label={`#${card.cardNumber} ${card.cardName}`.trim()}
+          label={[card.cardNumber && `#${card.cardNumber}`, card.cardName].filter(Boolean).join(" ")}
           legacy={card.imageUrls}
+          legacyAlt={card.cardName}
         />
       )}
     </div>

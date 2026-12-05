@@ -1901,8 +1901,9 @@ def derive_copy_photos_route(
 #               two sizes base64-encoded, since they go to R2, which this
 #               service holds no key for. Never classifies.
 #
-# Both take an optional `size` (`copy` 1600 px, the default, or `catalog`
-# 1000 px, NEO-381) and make the sizes with `app.copy_photos` (that cap / 360 px,
+# The bytes form takes an optional `size` (`copy` 1600 px, the default, or
+# `catalog` 1000 px, NEO-381); the scan form is always `copy`. Both make the
+# sizes with `app.copy_photos` (that cap / 360 px,
 # never enlarged, the same byte caps and quality steps), carrying the
 # source's ICC profile and pixel density.
 
@@ -1976,7 +1977,6 @@ class RenderEditScanRequest(BaseModel):
     edit: PhotoEditModel
     version: int = Field(ge=1, le=layout.MAX_EDIT_VERSION, strict=True)
     classify: bool = False
-    size: RenderSize = "copy"
 
 
 class RenderedPhoto(BaseModel):
@@ -2318,7 +2318,7 @@ def _render_edit_scan(request: RenderEditScanRequest) -> RenderEditResponse | JS
         )
 
     try:
-        rendered = _render(upright, request.edit.to_edit(), keep_crop=True, size=request.size)
+        rendered = _render(upright, request.edit.to_edit(), keep_crop=True)
     except _RenderFailedError as failure:
         return failure.response
     assert rendered.crop_bytes is not None  # keep_crop=True

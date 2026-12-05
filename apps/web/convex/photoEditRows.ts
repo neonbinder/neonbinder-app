@@ -113,8 +113,12 @@ export const PHOTO_EDIT_COPY = {
  * window, is refused. A ticket whose render was lost (a crashed action never
  * settles it) stops counting as in flight once it goes stale, so a collector
  * is never stuck behind it; it still counts toward the hour.
+ *
+ * NEO-381 — a stock photo render takes one too (`catalogPhotos.submit` per
+ * suggested side, `queueCardRequestPhotos` per "Request a card" photo), so
+ * the cap holds whatever happens to the row after (a withdraw, a close).
  */
-async function takeRenderTicket(ctx: MutationCtx, ownerId: string, now: number): Promise<Id<"photoEditTickets">> {
+export async function takeRenderTicket(ctx: MutationCtx, ownerId: string, now: number): Promise<Id<"photoEditTickets">> {
   const recent = await ctx.db
     .query("photoEditTickets")
     .withIndex("by_owner_and_created", (q) => q.eq("ownerId", ownerId).gt("createdAt", now - PHOTO_EDIT_TICKET_WINDOW_MS))
@@ -126,7 +130,7 @@ async function takeRenderTicket(ctx: MutationCtx, ownerId: string, now: number):
 }
 
 /** The render this ticket stood for has committed or failed. */
-async function settleTicket(ctx: MutationCtx, ticketId: Id<"photoEditTickets"> | undefined): Promise<void> {
+export async function settleTicket(ctx: MutationCtx, ticketId: Id<"photoEditTickets"> | undefined): Promise<void> {
   if (!ticketId) return;
   const ticket = await ctx.db.get(ticketId);
   if (ticket && ticket.settledAt === undefined) await ctx.db.patch(ticket._id, { settledAt: Date.now() });

@@ -41,6 +41,8 @@ export default function LivePhotoPairField({
   heading,
   help,
   initialError,
+  loading,
+  emptyText,
   onOpen,
   previewKeyOf,
   className,
@@ -56,6 +58,10 @@ export default function LivePhotoPairField({
   help?: string;
   /** Shown when the field opens: a photo that failed on the way in. */
   initialError?: string;
+  /** The photos are still loading: the box is busy and Add waits (`PhotoPairBox`). */
+  loading?: boolean;
+  /** An empty side's words for a screen reader (`PhotoPairBox`). */
+  emptyText?: (side: PhotoPairSide) => string;
   onOpen: (side: PhotoPairSide, from: HTMLElement) => void;
   previewKeyOf?: (side: PhotoPairSide) => string;
   className?: string;
@@ -97,6 +103,8 @@ export default function LivePhotoPairField({
       busy={busy}
       status={status}
       error={error}
+      loading={loading}
+      emptyText={emptyText}
       onOpen={onOpen}
       previewKeyOf={previewKeyOf}
       className={className}

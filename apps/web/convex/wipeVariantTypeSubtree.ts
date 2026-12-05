@@ -1206,12 +1206,13 @@ export const wipeCardsPage = internalMutation({
       // the also-pictured index read and (NEO-381) the stock photo read
       // included; each want swept costs 3 (its delete, its owner's Want List
       // read and patch); scheduling the continuation costs 1; each stock
-      // photo row costs 2 (its delete and an upload check) and scheduling
-      // their files' delete 1.
+      // photo row costs 2 (its delete and an upload check), scheduling
+      // their files' delete 1, and scheduling the rest's continuation 1.
       ops +=
         10 +
         2 * removed.catalogPhotoIds.length +
         (removed.catalogPhotoIds.length > 0 ? 1 : 0) +
+        (removed.catalogPhotoSweepScheduled ? 1 : 0) +
         removed.crossListingIds.length +
         removed.playerLinkIds.length +
         removed.teamLinkIds.length +

@@ -29,12 +29,18 @@ export default function PhotoReview({ requestId, onDone }: { requestId: string; 
   const heading = useRef<HTMLHeadingElement>(null);
   const suggestedId = useId();
   const currentId = useId();
+  /** Why Approve waits, or that it no longer does: Approve's description. */
+  const approveStateId = useId();
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
 
   const loaded = r !== undefined;
+  const making = !!r && r.sides.some((s) => s.status === "pending");
+  // A side seen being made in this session, so its arrival can be said.
+  const [sawMaking, setSawMaking] = useState(false);
+  if (making && !sawMaking) setSawMaking(true);
   useEffect(() => {
     if (loaded) heading.current?.focus();
   }, [loaded]);
@@ -47,8 +53,14 @@ export default function PhotoReview({ requestId, onDone }: { requestId: string; 
   if (r === undefined) return <p className="text-sm text-ink-3">Loading…</p>;
   if (r === null) return <p className="text-sm text-ink-3">That request isn&apos;t there anymore.</p>;
 
-  const making = r.sides.some((s) => s.status === "pending");
   const ready = r.sides.filter((s) => s.status === "submitted").length;
+  const approveState = making
+    ? "Still making their photo…"
+    : ready === 0
+      ? "Their photo didn't come out."
+      : sawMaking
+        ? "Ready to approve."
+        : "";
   const waiting = r.status === "waiting";
   const noteArg = note.trim() ? { note: note.trim() } : {};
 
@@ -99,6 +111,7 @@ export default function PhotoReview({ requestId, onDone }: { requestId: string; 
               type="button"
               variant="primary"
               aria-disabled={busy || making || ready === 0 || undefined}
+              aria-describedby={approveStateId}
               onClick={() =>
                 !making &&
                 ready > 0 &&
@@ -113,6 +126,10 @@ export default function PhotoReview({ requestId, onDone }: { requestId: string; 
               Approve
             </NeonButton>
           </div>
+          {/* Mounted with the buttons, so a screen reader hears Approve's wait end. */}
+          <p id={approveStateId} role="status" className="text-right text-xs text-ink-3">
+            {approveState}
+          </p>
         </div>
       )}
 

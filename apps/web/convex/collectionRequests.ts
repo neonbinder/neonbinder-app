@@ -143,6 +143,13 @@ const MAX_NOTES = 2000;
 const MAX_SEARCHED = 200;
 const MAX_DECISION_NOTE = 500;
 
+/**
+ * NEO-381 — what the collector reads in their thread when their card
+ * request's photo became the catalog card's stock photo (`approveCard`,
+ * `useAsStockPhoto`). Flagged for copy sign-off.
+ */
+export const STOCK_PHOTO_CONSENT_LINE = "Your photo is now this card's stock photo for everyone.";
+
 const CARD_BEARING = new Set(["variantType", "insert", "parallel"]);
 
 // ───────────────────────────────────────────────────────────────────────────
@@ -1264,7 +1271,9 @@ export const approveCard = mutation({
       detail: { ...request.detail, addedCardId: args.cardId },
       lastUpdated: Date.now(),
     });
-    await decide(ctx, request, adminId, "added", note);
+    // The collector is told their photo is now everyone's to see, after the crew's own note.
+    const body = stockPhotos ? [note, STOCK_PHOTO_CONSENT_LINE].filter(Boolean).join("\n\n") : note;
+    await decide(ctx, request, adminId, "added", body);
     return { moved, ...(stockPhotos !== undefined ? { stockPhotos } : {}) };
   },
 });

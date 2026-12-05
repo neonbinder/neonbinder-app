@@ -736,21 +736,3 @@ class TestSize:
         for size in ("copy", "catalog"):
             _image, thumb = self._sizes(self._bytes((1143, 1600), size).json())
             assert max(thumb) == 360
-
-    def test_the_scan_form_takes_size_too(self, fake_gcs):
-        _seed_original(fake_gcs, _jpeg(_quadrants((1143, 1600))))
-
-        response = _post_scan(_scan_body(size="catalog"))
-
-        assert response.status_code == 200, response.text
-        body = response.json()
-        assert (body["image"]["width"], body["image"]["height"]) == (714, 1000)
-        assert (body["thumb"]["width"], body["thumb"]["height"]) == (257, 360)
-
-    def test_the_scan_form_refuses_an_unknown_size(self, fake_gcs):
-        _seed_original(fake_gcs, _jpeg(_quadrants((1143, 1600))))
-
-        response = _post_scan(_scan_body(size="huge"))
-
-        assert response.status_code == 422
-        assert response.json()["error_code"] == "INVALID_EDIT"

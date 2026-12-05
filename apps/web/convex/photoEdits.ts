@@ -684,7 +684,7 @@ export const renderCatalogPhoto = internalAction({
       if (args.purpose === "edit") {
         await ctx.runMutation(internal.photoEditRows.failCatalogEdit, { photoId: args.photoId, error, ...ticket });
       } else {
-        await ctx.runMutation(internal.catalogPhotos.failRender, { photoId: args.photoId });
+        await ctx.runMutation(internal.catalogPhotos.failRender, { photoId: args.photoId, ...ticket });
       }
     };
     const config = r2Config();
@@ -755,12 +755,14 @@ export const renderCatalogPhoto = internalAction({
           ...ticket,
         });
       } else {
-        const kept: boolean = await ctx.runMutation(internal.catalogPhotos.commitRender, files);
+        const kept: boolean = await ctx.runMutation(internal.catalogPhotos.commitRender, { ...files, ...ticket });
         // Withdrawn, declined or swept while it rendered: nothing owns these files.
         if (!kept) for (const key of written) await deleteObject(config, key).catch(() => {});
       }
     } catch (err) {
       console.warn(`[renderCatalogPhoto] ${args.photoId}: ${messageOf(err)}`);
+      // Best effort: no row ever names files a failed render wrote (security audit).
+      for (const key of written) await deleteObject(config, key).catch(() => {});
       await fail(failureWords(err, PHOTO_EDIT_COPY.renderFailed));
     }
     return null;

@@ -876,15 +876,6 @@
             "title": "Job Id",
             "type": "string"
           },
-          "size": {
-            "default": "copy",
-            "enum": [
-              "copy",
-              "catalog"
-            ],
-            "title": "Size",
-            "type": "string"
-          },
           "user_id": {
             "description": "The Clerk subject id that owns the job.",
             "title": "User Id",

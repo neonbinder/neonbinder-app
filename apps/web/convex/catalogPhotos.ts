@@ -46,7 +46,8 @@ import { action, httpAction, internalMutation, internalQuery, mutation, query } 
 import { internal } from "./_generated/api";
 import { requireAdmin, requireSignedIn } from "./auth";
 import { COLLECTION_ERRORS, cleanText, refuse } from "./collection";
-import { MAX_COPY_PHOTO_BYTES, MAX_COPY_THUMB_BYTES } from "./copyPhotos";
+import { COPY_PHOTO_THUMB_EDGE, MAX_COPY_PHOTO_BYTES, MAX_COPY_THUMB_BYTES } from "./copyPhotos";
+import { settleTicket, takeRenderTicket } from "./photoEditRows";
 import { closeRequest, createRequest, postMessage } from "./requests";
 import { deleteRequestWithMessages } from "./syncReports";
 import { CatalogReader, catalogCardWithPathValidator, setLabel } from "./lib/catalogView";
@@ -59,6 +60,7 @@ import {
   catalogPhotoObjectKey,
   catalogPhotoUrlsOf,
   deleteCatalogPhotoRows,
+  dropCardCatalogPhotos,
   liveCatalogPhotosOf,
 } from "./lib/catalogPhotoRows";
 import { imageDimensions, longEdgeOf } from "./lib/imageDimensions";
@@ -85,8 +87,12 @@ export const MAX_CATALOG_FOR_CARDS = 100;
 const SWEEP_BATCH = 100;
 /** A decision note's length. */
 const MAX_DECISION_NOTE = 500;
-/** How long a signed upload URL works. */
-const UPLOAD_URL_TTL_SECONDS = 5 * 60;
+/**
+ * How long a signed upload URL works: two minutes, shorter than a copy
+ * photo's, since the browser has both files made before it asks (security
+ * audit, NEO-381). Narrows the window to swap a file in after `finishUpload`'s reads.
+ */
+const UPLOAD_URL_TTL_SECONDS = 2 * 60;
 /** How long a signed read URL works (the redirect makes a fresh one each load). */
 const READ_URL_TTL_SECONDS = 60 * 60;
 /** A token: 32 lowercase hex characters (`newToken`). */
@@ -467,7 +473,8 @@ export const commitUpload = internalMutation({
 /**
  * Admin: finish a stock photo upload once both files are in. Checks R2 holds
  * each at its signed size and type, then reads the image's header: it must be
- * the type it was signed as and 500 to 1000 px on its long edge. Then the
+ * the type it was signed as and 500 to 1000 px on its long edge; and the
+ * thumb's: the same type, at most 360 px on its long edge. Then the
  * photo goes live on its side (the old one waits an hour for Undo).
  */
 export const finishUpload = action({
@@ -504,6 +511,14 @@ export const finishUpload = action({
     if (!size || size.format !== expected) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.unreadable);
     const problem = catalogSizeProblem(size);
     if (problem) refuse(COLLECTION_ERRORS.invalid, problem);
+    // The thumb's header too: the same type, and no more than a thumb's 360 px on its long edge.
+    const thumbRead = await getObjectBytes(config, catalogPhotoObjectKey(pending.token, "thumb", pending.contentType), {
+      maxBytes: MAX_COPY_THUMB_BYTES,
+    });
+    if (thumbRead.kind !== "ok") refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.notUploaded);
+    const thumbSize = imageDimensions(thumbRead.bytes);
+    if (!thumbSize || thumbSize.format !== expected) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.unreadable);
+    if (longEdgeOf(thumbSize) > COPY_PHOTO_THUMB_EDGE) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.tooLarge);
     await ctx.runMutation(internal.catalogPhotos.commitUpload, {
       adminId,
       photoId: args.photoId,
@@ -543,6 +558,8 @@ export const undoRemove = mutation({
     await requireAdmin(ctx);
     const row = await ctx.db.get(args.photoId);
     if (!row || row.status !== "replaced") refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.cantUndo);
+    // Undo's hour is checked here, not left to the sweep (which runs hourly, so up to two hours late).
+    if (Date.now() - row.since > CATALOG_PHOTO_HOLD_MS) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.cantUndo);
     await requireCard(ctx, row.cardId);
     if ((await liveCatalogPhotosOf(ctx, row.cardId)).some((r) => r.side === row.side)) {
       refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.sideTaken);
@@ -568,10 +585,16 @@ export const undoReplace = mutation({
     const row = await ctx.db.get(args.photoId);
     if (!row || row.status !== "live" || !row.replacesPhotoId) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.cantUndo);
     const previous = await ctx.db.get(row.replacesPhotoId);
-    if (!previous || previous.status !== "replaced" || previous.cardId !== row.cardId) {
+    const now = Date.now();
+    // Undo's hour is checked here, not left to the sweep (which runs hourly, so up to two hours late).
+    if (
+      !previous ||
+      previous.status !== "replaced" ||
+      previous.cardId !== row.cardId ||
+      now - previous.since > CATALOG_PHOTO_HOLD_MS
+    ) {
       refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.cantUndo);
     }
-    const now = Date.now();
     await ctx.db.patch(row._id, { status: "replaced", since: now, replacesPhotoId: undefined });
     await ctx.db.patch(previous._id, { status: "live", side: row.side, since: now });
     return null;
@@ -809,9 +832,12 @@ export const commitRender = internalMutation({
     thumbBytes: v.number(),
     width: v.number(),
     height: v.number(),
+    /** The render ticket (`photoEditTickets`) this settles. */
+    ticketId: v.optional(v.id("photoEditTickets")),
   },
   returns: v.boolean(),
   handler: async (ctx, args) => {
+    await settleTicket(ctx, args.ticketId);
     const row = await ctx.db.get(args.photoId);
     if (!row || row.status !== "pending" || (row.source !== "suggestion" && row.source !== "cardRequest")) return false;
     const files = {
@@ -838,9 +864,10 @@ export const commitRender = internalMutation({
 
 /** The render failed: the row is `failed` (swept within the hour), and a "Request a card" upload goes now. */
 export const failRender = internalMutation({
-  args: { photoId: v.id("catalogCardPhotos") },
+  args: { photoId: v.id("catalogCardPhotos"), ticketId: v.optional(v.id("photoEditTickets")) },
   returns: v.null(),
   handler: async (ctx, args) => {
+    await settleTicket(ctx, args.ticketId);
     const row = await ctx.db.get(args.photoId);
     if (!row || row.status !== "pending" || (row.source !== "suggestion" && row.source !== "cardRequest")) return null;
     if (row.fromStorageId && (await ctx.db.system.get(row.fromStorageId))) await ctx.storage.delete(row.fromStorageId);
@@ -882,12 +909,14 @@ export async function queueCardRequestPhotos(
   for (const photo of args.photos) {
     const meta = await ctx.db.system.get(photo.storageId);
     if (!meta) continue;
+    // The admin's render ticket: the same per-person rate and in-flight limits as an edit's.
+    const ticketId = await takeRenderTicket(ctx, args.adminId, now);
     const token = newToken();
     const photoId = await ctx.db.insert("catalogCardPhotos", {
       cardId: args.cardId,
       side: photo.side,
       token,
-      // Placeholders until the render reports its files (`commitRender`).
+      // Placeholders until the render reports its files (`commitRender`); the render always writes JPEG.
       contentType: "image/jpeg",
       imageBytes: 0,
       thumbBytes: 0,
@@ -902,6 +931,7 @@ export async function queueCardRequestPhotos(
       token,
       purpose: "add",
       from: { kind: "storage", storageId: photo.storageId, contentType: meta.contentType ?? "" },
+      ticketId,
     });
     queued += 1;
   }
@@ -953,6 +983,10 @@ export const submit = mutation({
     if (recent + photos.length > MAX_CATALOG_SUGGESTIONS_PER_HOUR) {
       refuse(COLLECTION_ERRORS.limit, CATALOG_PHOTO_COPY.suggestCap);
     }
+    // One render ticket per side (security audit): a withdraw or a close deletes
+    // the rows `recentOf` counts, never the tickets, so the cap survives both.
+    const tickets: Array<Id<"photoEditTickets">> = [];
+    for (let i = 0; i < photos.length; i++) tickets.push(await takeRenderTicket(ctx, ownerId, now));
     const requestId = await createRequest(ctx, {
       kind: "photo",
       ownerId,
@@ -961,14 +995,14 @@ export const submit = mutation({
       detail: { sides: photos.map((p) => p.side) },
       ...(args.note !== undefined ? { note: args.note } : {}),
     });
-    for (const photo of photos) {
+    for (const [i, photo] of photos.entries()) {
       const token = newToken();
       const photoId = await ctx.db.insert("catalogCardPhotos", {
         cardId,
         side: photo.side,
         token,
-        // Placeholders until the render reports its files (`commitRender`).
-        contentType: photo.contentType,
+        // Placeholders until the render reports its files (`commitRender`); the render always writes JPEG.
+        contentType: "image/jpeg",
         imageBytes: 0,
         thumbBytes: 0,
         status: "pending",
@@ -982,6 +1016,7 @@ export const submit = mutation({
         token,
         purpose: "add",
         from: { kind: "copy", token: photo.token, contentType: photo.contentType },
+        ticketId: tickets[i],
       });
     }
     return { requestId };
@@ -1216,12 +1251,29 @@ export const serveCatalogPhoto = httpAction(async (ctx, request) => {
 // ───────────────────────────────────────────────────────────────────────────
 
 /**
+ * A deleted card's stock photo rows past what its delete dropped
+ * (`cardRowDelete.removeCardRow`, `dropCardCatalogPhotos`): one page, with
+ * their files, then itself again while rows are left.
+ */
+export const sweepPhotosOfDeletedCard = internalMutation({
+  args: { cardId: v.id("cardChecklist") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const dropped = await dropCardCatalogPhotos(ctx, args.cardId);
+    if (dropped.hasMore) {
+      await ctx.scheduler.runAfter(0, internal.catalogPhotos.sweepPhotosOfDeletedCard, { cardId: args.cardId });
+    }
+    return null;
+  },
+});
+
+/**
  * Hourly (scheduled by `copyPhotos.sweepCopyPhotos`): delete pending rows
  * never finished, replaced rows past Undo's hour, and failed renders, with
  * their files (and a "Request a card" upload a pending row still held). As a
  * backstop it also deletes `submitted` rows whose request is gone or no
- * longer open (closing a photo request deletes them; this catches any path
- * that did not). `after` is the `since` cursor of that walk, set only by the
+ * longer open, or whose card is gone (closing a photo request and deleting a
+ * card delete them; this catches any path that did not). `after` is the `since` cursor of that walk, set only by the
  * sweep's own continuation.
  */
 export const sweepCatalogPhotos = internalMutation({
@@ -1245,8 +1297,15 @@ export const sweepCatalogPhotos = internalMutation({
       .take(SWEEP_BATCH);
     const orphaned: Row[] = [];
     const openRequests = new Map<Id<"requests">, boolean>();
+    const cardsThere = new Map<Id<"cardChecklist">, boolean>();
     for (const row of submitted) {
-      if (row.requestId === undefined) {
+      // A row whose card is gone (security audit): nothing can approve it.
+      let cardThere = cardsThere.get(row.cardId);
+      if (cardThere === undefined) {
+        cardThere = (await ctx.db.get(row.cardId)) !== null;
+        cardsThere.set(row.cardId, cardThere);
+      }
+      if (!cardThere || row.requestId === undefined) {
         orphaned.push(row);
         continue;
       }

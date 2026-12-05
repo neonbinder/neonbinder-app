@@ -83,6 +83,8 @@ export default function PhotoPairBox({
   status,
   error,
   ownAlert = true,
+  loading = false,
+  emptyText,
   onOpen,
   previewKeyOf,
   className = "mt-4",
@@ -109,6 +111,10 @@ export default function PhotoPairBox({
   error: string | null;
   /** False when the form has its own alert and `onRefuse` goes there: nothing would ever be said in this one. */
   ownAlert?: boolean;
+  /** The photos are still loading: the box says it is busy, and Add waits until they are in. */
+  loading?: boolean;
+  /** An empty side's words for a screen reader. Absent: "No {side} photo yet". */
+  emptyText?: (side: PhotoPairSide) => string;
   /** A photo's tile opens the card photo viewer on that side (NEO-481); `from` gets focus back. */
   onOpen: (side: PhotoPairSide, from: HTMLElement) => void;
   /** A side's key in the viewer's preview memory, so a tile shows an edit still rendering. */
@@ -129,6 +135,8 @@ export default function PhotoPairBox({
   const helpId = useId();
   /** A tile's pending-edit words, its button's description (the aria-label hides them). */
   const tileStateId = useId();
+  /** The status line, Undo's description: what the write it takes back was. */
+  const statusId = useId();
   const [over, setOver] = useState<PhotoPairSide | "box" | null>(null);
   const inputs = useRef<Record<PhotoPairSide, HTMLInputElement | null>>({ front: null, back: null });
   const addRefs = useRef<Record<PhotoPairSide, HTMLButtonElement | null>>({ front: null, back: null });
@@ -210,6 +218,7 @@ export default function PhotoPairBox({
     <section
       aria-labelledby={headingId}
       aria-describedby={help ? helpId : undefined}
+      aria-busy={loading || undefined}
       onDragOver={(e) => dragOver(e, "box")}
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null);
@@ -276,7 +285,7 @@ export default function PhotoPairBox({
                   }`}
                 >
                   <PhotoIcon aria-hidden className="h-8 w-8" />
-                  <span className="sr-only">No {side} photo yet</span>
+                  <span className="sr-only">{emptyText ? emptyText(side) : `No ${side} photo yet`}</span>
                 </div>
               )}
               <input
@@ -303,10 +312,10 @@ export default function PhotoPairBox({
                   }}
                   type="button"
                   className={`${QUIET_BUTTON} ${DIMMED} max-sm:min-h-11`}
-                  aria-disabled={busy || undefined}
+                  aria-disabled={busy || loading || undefined}
                   data-copy-photo-add={side}
                   onClick={() => {
-                    if (!busy) inputs.current[side]?.click();
+                    if (!busy && !loading) inputs.current[side]?.click();
                   }}
                 >
                   {shown ? `Replace ${side}` : `Add ${side}`}
@@ -344,7 +353,7 @@ export default function PhotoPairBox({
           {extra}
         </div>
       )}
-      <p className="mt-2 text-xs text-ink-3" role="status">
+      <p id={statusId} className="mt-2 text-xs text-ink-3" role="status">
         {status}
         {PHOTO_SIDES.filter((side) => photos?.[side]?.pending?.status === "failed").map((side) => (
           <span key={side} className="block text-notice-warn-ink">
@@ -358,6 +367,7 @@ export default function PhotoPairBox({
           type="button"
           className={`${QUIET_BUTTON} ${DIMMED} mt-1 max-sm:min-h-11`}
           aria-disabled={busy || undefined}
+          aria-describedby={statusId}
           onClick={() => {
             if (busy) return;
             // The button goes with the write it undoes: the side's Add / Replace takes the keyboard first.

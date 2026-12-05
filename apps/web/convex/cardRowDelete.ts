@@ -19,7 +19,9 @@
  *      List count moved with it; any past that are swept by a scheduled
  *      continuation (`collectionWants.sweepWantsOfDeletedCard`);
  *   7. its stock photos (NEO-381, `catalogCardPhotos`), any status, with their
- *      R2 files (deleted in the background);
+ *      R2 files (deleted in the background). Up to `CARD_ROWS_CAP` go in the
+ *      caller's transaction; any past that are dropped by a scheduled
+ *      continuation (`catalogPhotos.sweepPhotosOfDeletedCard`);
  *   8. the row itself;
  *   9. its row's card counts go down, and the subtree counts of every row
  *      above it (`CardCountLedger`; the caller flushes).
@@ -228,6 +230,8 @@ export type RemovedCardRow = {
   wantSweepScheduled: boolean;
   /** NEO-381 — the card's stock photo rows (their files' delete is scheduled when there are any). */
   catalogPhotoIds: Array<Id<"catalogCardPhotos">>;
+  /** NEO-381 — true when more stock photo rows were left to the scheduled continuation. */
+  catalogPhotoSweepScheduled: boolean;
 };
 
 /**
@@ -264,8 +268,11 @@ export async function removeCardRow(
       cardId: card._id,
     });
   }
-  // 7. its stock photos and their files (NEO-381)
-  const catalogPhotoIds = await dropCardCatalogPhotos(ctx, card._id);
+  // 7. its stock photos and their files (NEO-381); a continuation takes any past the cap
+  const catalogPhotos = await dropCardCatalogPhotos(ctx, card._id);
+  if (catalogPhotos.hasMore) {
+    await ctx.scheduler.runAfter(0, internal.catalogPhotos.sweepPhotosOfDeletedCard, { cardId: card._id });
+  }
   // 8. the card
   await ctx.db.delete(card._id);
   // 9. its row's count, and (NEO-358) its row's chain remembered while the
@@ -280,6 +287,7 @@ export async function removeCardRow(
     secondaryLinkIds,
     wantIds: wants.wantIds,
     wantSweepScheduled: wants.hasMore,
-    catalogPhotoIds,
+    catalogPhotoIds: catalogPhotos.ids,
+    catalogPhotoSweepScheduled: catalogPhotos.hasMore,
   };
 }

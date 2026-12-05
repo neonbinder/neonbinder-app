@@ -64,6 +64,7 @@ export default function CatalogPhotosField({
   cardId,
   label,
   legacy,
+  legacyAlt,
   className = "",
 }: {
   cardId: CardId;
@@ -74,6 +75,8 @@ export default function CatalogPhotosField({
    * while the card has no stock photo, never edited here.
    */
   legacy?: { front?: string; back?: string };
+  /** What the old `imageUrls` are of, for their alt text ("{legacyAlt} front"): the card's name, as before NEO-381. */
+  legacyAlt?: string;
   className?: string;
 }) {
   const photos = useStockPhotos(cardId);
@@ -154,14 +157,14 @@ export default function CatalogPhotosField({
           {legacyFront && (
             <img
               src={legacyFront}
-              alt={`${label} front`}
+              alt={`${legacyAlt ?? label} front`}
               className="h-40 w-auto rounded border border-rule-strong bg-raised-deep object-contain"
             />
           )}
           {legacyBack && (
             <img
               src={legacyBack}
-              alt={`${label} back`}
+              alt={`${legacyAlt ?? label} back`}
               className="h-40 w-auto rounded border border-rule-strong bg-raised-deep object-contain"
             />
           )}
@@ -175,11 +178,17 @@ export default function CatalogPhotosField({
         accept={STOCK_PHOTO_ACCEPT}
         heading="Stock photos"
         className=""
+        loading={photos === undefined}
+        // Beside the old imageUrls, an empty tile says it is the stock photo that is missing.
+        emptyText={showLegacy ? (side) => `No stock ${side} photo yet` : undefined}
         onOpen={viewer.open}
         previewKeyOf={(side) => catalogPreviewKey(cardId, side)}
       />
       {viewer.side && (
-        <CatalogPhotoViewer cardId={cardId} label={label} photos={photos} side={viewer.side} onClose={viewer.close} />
+        // A modal's keys are its own: never the walk's Enter or the drawer's arrows behind it.
+        <div onKeyDown={(e) => e.stopPropagation()}>
+          <CatalogPhotoViewer cardId={cardId} label={label} photos={photos} side={viewer.side} onClose={viewer.close} />
+        </div>
       )}
     </div>
   );
