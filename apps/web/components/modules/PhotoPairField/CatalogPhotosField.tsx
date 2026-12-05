@@ -33,7 +33,7 @@ type CardId = Id<"cardChecklist">;
 type StockEntry = FunctionReturnType<typeof api.catalogPhotos.forCards>[number];
 
 /** What a stock photo may be picked from: the server stores JPEG (or WebP), and the browser makes the JPEG. */
-const STOCK_PHOTO_ACCEPT = "image/jpeg,image/png,image/webp,image/heic,image/heif";
+export const STOCK_PHOTO_ACCEPT = "image/jpeg,image/png,image/webp,image/heic,image/heif";
 
 function stockSideOf(entry: StockEntry, side: PhotoPairSide): PhotoPairPhoto | undefined {
   const photo = entry[side];
@@ -60,36 +60,26 @@ export function useStockPhotos(cardId: CardId): PhotoPair | undefined {
   return useMemo(() => (rows === undefined ? undefined : stockPairOf(rows.find((r) => r.cardId === cardId))), [rows, cardId]);
 }
 
-export default function CatalogPhotosField({
-  cardId,
-  label,
-  legacy,
-  legacyAlt,
-  className = "",
-}: {
-  cardId: CardId;
-  /** What the photos are of ("#38b Mike Trout"), for their names and the viewer's heading. */
-  label: string;
-  /**
-   * The card's old `imageUrls`, which nothing writes any more: shown read-only
-   * while the card has no stock photo, never edited here.
-   */
-  legacy?: { front?: string; back?: string };
-  /** What the old `imageUrls` are of, for their alt text ("{legacyAlt} front"): the card's name, as before NEO-381. */
-  legacyAlt?: string;
-  className?: string;
-}) {
-  const photos = useStockPhotos(cardId);
+/**
+ * Where a catalog card's stock photos are written: a put resizes to
+ * `CATALOG_PHOTO_LONG_EDGE` and goes up through `catalogPhotos.startUpload` /
+ * `finishUpload` (a replace answers with its undo); remove and swap go
+ * through their mutations. The box uses all three; Tidy Up's card face uses
+ * the put (NEO-381), so both upload one way.
+ *
+ * `photos` is the pair as it stands (`useStockPhotos`): a put on a side that
+ * has a photo is a replace.
+ */
+export function useCatalogPhotoTarget(cardId: CardId, photos: PhotoPair | undefined): PhotoPairTarget {
   const startUpload = useAction(api.catalogPhotos.startUpload);
   const finishUpload = useAction(api.catalogPhotos.finishUpload);
   const remove = useMutation(api.catalogPhotos.remove);
   const undoRemove = useMutation(api.catalogPhotos.undoRemove);
   const undoReplace = useMutation(api.catalogPhotos.undoReplace);
   const swap = useMutation(api.catalogPhotos.swap);
-  const viewer = usePhotoViewer();
 
   // Built every render, so a write sees the pair as it stands when it starts.
-  const target: PhotoPairTarget = {
+  return {
     async put(side, file) {
       // A put on a side that has a photo is a replace, and can be undone.
       const replacing = !!photos?.[side];
@@ -144,6 +134,30 @@ export default function CatalogPhotosField({
       await swap({ cardId });
     },
   };
+}
+
+export default function CatalogPhotosField({
+  cardId,
+  label,
+  legacy,
+  legacyAlt,
+  className = "",
+}: {
+  cardId: CardId;
+  /** What the photos are of ("#38b Mike Trout"), for their names and the viewer's heading. */
+  label: string;
+  /**
+   * The card's old `imageUrls`, which nothing writes any more: shown read-only
+   * while the card has no stock photo, never edited here.
+   */
+  legacy?: { front?: string; back?: string };
+  /** What the old `imageUrls` are of, for their alt text ("{legacyAlt} front"): the card's name, as before NEO-381. */
+  legacyAlt?: string;
+  className?: string;
+}) {
+  const photos = useStockPhotos(cardId);
+  const target = useCatalogPhotoTarget(cardId, photos);
+  const viewer = usePhotoViewer();
 
   const hasStock = !!(photos?.front || photos?.back);
   const legacyFront = legacy?.front;

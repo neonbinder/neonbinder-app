@@ -1,6 +1,7 @@
 /**
- * NEO-645 — the drawn card at the top of the walk: display only, drawn from
- * the row until `cardContext` lands, then from its names.
+ * NEO-645 — the drawn card at the top of the walk, drawn from the row until
+ * `cardContext` lands, then from its names. NEO-381: it is the button that
+ * uploads a stock photo (`TidyCardFace.upload.test.tsx` drives the upload).
  */
 import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,7 +13,9 @@ import type { TidyCardContext, TidyRow } from "./tile-types";
 const stock = vi.hoisted(() => ({ current: undefined as unknown }));
 vi.mock("@/components/modules/PhotoPairField/CatalogPhotosField", () => ({
   default: () => null,
+  STOCK_PHOTO_ACCEPT: "image/jpeg",
   useStockPhotos: () => stock.current,
+  useCatalogPhotoTarget: () => ({ put: vi.fn(), remove: vi.fn(), swap: vi.fn() }),
 }));
 
 const row = {
@@ -45,10 +48,15 @@ describe("TidyCardFace", () => {
     expect(label).toContain("38b");
   });
 
-  it("draws nothing to click: no controls, no upload", () => {
+  it("is one button, named for its upload, with the card's picture still inside it", () => {
+    stock.current = {};
     render(<TidyCardFace row={row} context={context} />);
-    expect(screen.queryAllByRole("button")).toHaveLength(0);
-    expect(document.querySelector("input[type=file]")).toBeNull();
+    const button = screen.getByRole("button");
+    expect(button.getAttribute("aria-label")).toBe("Upload a new front stock photo for card #38b");
+    const face = screen.getByRole("img");
+    expect(button.contains(face)).toBe(true);
+    expect(face.getAttribute("aria-label")).toContain("Michael Trout");
+    stock.current = undefined;
   });
 });
 

@@ -29,6 +29,19 @@ export interface PhotoPairTarget {
   swap(): Promise<void>;
 }
 
+/**
+ * What a put says in a status line while it runs, and once it is done. A
+ * replace that can be taken back (`undoable`) says "replaced". Shared with Tidy
+ * Up's card face (NEO-381), which saves a stock photo the same way.
+ */
+export function putWords(sides: readonly PhotoPairSide[]): { doing: string; done: (undoable: boolean) => string } {
+  return {
+    doing: `Saving the ${sides.join(" and ")} photo${sides.length > 1 ? "s" : ""}…`,
+    done: (undoable) =>
+      sides.length > 1 ? "Front and back photos saved." : `${SIDE_WORD[sides[0]]} photo ${undoable ? "replaced" : "saved"}.`,
+  };
+}
+
 /** Runs one write in the box: says `doing`, then `done`, or the error. */
 export type PhotoPairRun = (doing: string, done: string, work: () => Promise<void>) => void;
 
@@ -118,14 +131,9 @@ export default function LivePhotoPairField({
           : null
       }
       onPut={(picked) => {
-        const words = picked.map((p) => p.side).join(" and ");
         const undos: PhotoPairUndoFn[] = [];
-        const saved = () =>
-          picked.length > 1
-            ? "Front and back photos saved."
-            : // A replace that can be taken back says so.
-              `${SIDE_WORD[picked[0].side]} photo ${undos.length > 0 ? "replaced" : "saved"}.`;
-        void run(`Saving the ${words} photo${picked.length > 1 ? "s" : ""}…`, saved, async () => {
+        const words = putWords(picked.map((p) => p.side));
+        void run(words.doing, () => words.done(undos.length > 0), async () => {
           for (const p of picked) {
             const back = await target.put(p.side, p.file);
             if (back) undos.push(back);
