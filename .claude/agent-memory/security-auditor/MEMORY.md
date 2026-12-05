@@ -172,3 +172,4 @@
 - [Neo720 request threads](patterns_neo720_request_threads.md) — owner scoping held; openingNote exemption re-entered by re-report/withdraw loops bypasses hourly cap
 - [Neo725 armed per-row resolver](patterns_neo725_armed_per_row_resolver.md) — action pager + per-row mutation re-checks flag and verdict; keyword pin often missing
 - [Neo729 bsc axis copy source](patterns_neo729_bsc_axis_copy_source.md) — copy-slots-from-row arg: one guard binds source to parent scope; bind `level` too
+- [Rate cap from deletable rows](patterns_rate_cap_counted_from_deletable_rows.md) — row-count cap resets if a public withdraw deletes rows; use a ticket ledger
