@@ -4509,13 +4509,26 @@ export default function CardPairingModal({
       // what the card saves as, and the answer to the wizard's question about
       // the same player. After the answers, which is where a hand link's
       // disagreement arrives.
-      if (state.namePicks.size > 0) {
+      //
+      // NEO-736: Confirm accepts the preselected name, as it does a number. A
+      // row whose name pills were shown and never clicked is read as if the
+      // checked pill had been clicked, so a name the operator already saw here
+      // is not asked again in Tidy Up. Rows with no pills keep today's path.
+      const confirmedPicks = new Map(state.namePicks);
+      for (const m of state.matched) {
+        const key = candidateKey(m.card);
+        if (confirmedPicks.has(key)) continue;
+        const shown = nameChoiceOf(state, m);
+        if (shown?.hasChecklist) confirmedPicks.set(key, shown.chosen);
+      }
+      if (confirmedPicks.size > 0) {
+        const pickState = { ...state, namePicks: confirmedPicks };
         const pairs = new Map(state.matched.map((m) => [candidateKey(m.card), m]));
         cards = cards.map((card) => {
           const key = candidateKey(card);
           const pair = pairs.get(key);
-          if (!pair || !state.namePicks.has(key)) return card;
-          const name = settledNameOf(state, pair);
+          if (!pair || !confirmedPicks.has(key)) return card;
+          const name = settledNameOf(pickState, pair);
           if (name === undefined) return card;
           return settlePlayersByName({ ...card, cardName: name }, name);
         });

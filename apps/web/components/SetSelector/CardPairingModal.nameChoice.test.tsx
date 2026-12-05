@@ -141,13 +141,28 @@ describe("a hand link between a marketplace card and a checklist row that names 
     expect(confirmed(picked.onConfirm)[0].checklistConflict).toBeUndefined();
   });
 
-  test("an untouched row keeps the disagreement for the wizard to ask", async () => {
+  // NEO-736: Match Cards owns the name question. Confirm accepts the preselected
+  // name, as it does a number, so Tidy Up never asks about a name already seen.
+  test("an untouched row confirms with the preselected name: nothing is left to ask", async () => {
     const { onConfirm } = mount(daxWorld());
     linkDax();
+    expect(checkedName()).toEqual([DAX]);
     await confirm();
     const [card] = confirmed(onConfirm);
     expect(card.cardName).toBe(DAX);
-    expect(card.checklistConflict?.players).toEqual({ marketplace: [DAX], checklist: [MAX] });
+    expect(card.players).toEqual([DAX]);
+    expect(card.checklistConflict?.players).toBeUndefined();
+    expect(card.checklistConflict).toBeUndefined();
+  });
+
+  test("an untouched row whose preselected pill moved with the arrow keys confirms that name", async () => {
+    const { onConfirm } = mount(daxWorld());
+    linkDax();
+    fireEvent.keyDown(pill(DAX), { key: "ArrowRight" });
+    await confirm();
+    const [card] = confirmed(onConfirm);
+    expect(card.cardName).toBe(MAX);
+    expect(card.checklistConflict).toBeUndefined();
   });
 
   test("clicking the preselected name is an answer too: the card keeps Dax and nothing is asked", async () => {
@@ -179,6 +194,28 @@ describe("a hand link between a marketplace card and a checklist row that names 
     await confirm();
     const [card] = confirmed(onConfirm);
     expect(card.players).toEqual([MAX]);
+    expect(card.checklistConflict).toEqual({
+      teams: { marketplace: ["Mets"], checklist: ["Yankees"] },
+    });
+  });
+
+  test("an untouched row's teams disagreement still waits for the wizard", async () => {
+    const { onConfirm } = mount({
+      ...daxWorld(),
+      resolve: vi.fn(async (pairs: ChecklistPairRequest[]) =>
+        pairs.map((p) => ({
+          cardKey: p.cardKey,
+          checklistConflict: {
+            ...players(p.card.players, p.row.players),
+            teams: { marketplace: ["Mets"], checklist: ["Yankees"] },
+          },
+        })),
+      ),
+    });
+    linkDax();
+    await confirm();
+    const [card] = confirmed(onConfirm);
+    expect(card.cardName).toBe(DAX);
     expect(card.checklistConflict).toEqual({
       teams: { marketplace: ["Mets"], checklist: ["Yankees"] },
     });
