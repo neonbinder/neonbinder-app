@@ -357,7 +357,7 @@ export const relinkCandidates = query({
     );
     const covers = new Map<string, boolean>();
     for (const player of namesakes) {
-      const stints = await stintsWithKeys(ctx, player.teamYears, memo, args.role);
+      const stints = await stintsWithKeys(ctx, player.teamYears, memo);
       covers.set(
         player._id as string,
         setYear !== null && careerCoversCardTeam(stints, cardKeys, setYear),

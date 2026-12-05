@@ -80,7 +80,6 @@ import { hasAttribute } from "./lib/cardAttributes";
 import { computeCoverage } from "./lib/careerCoverageFacts";
 import { appendCareerStintsImpl, createCardYearTeamCache, matchedAliasFor } from "./players";
 import { assertCareerStintYears, maxCareerYear } from "../lib/players/career-years";
-import { playingStints } from "../lib/players/team-tenure";
 import { queueRetitledCardNow } from "./listingTitleRequeue";
 import { cameoOfferFor, cameoOfferValidator } from "./tidyCameo";
 import { listingInputsForStoredCard } from "./storedCardTitle";
@@ -131,35 +130,22 @@ export const contextPlayerValidator = v.object({
   birthYear: v.optional(v.number()),
   isHallOfFame: v.optional(v.boolean()),
   sportId: v.id("selectorOptions"),
+  /**
+   * The player's career, playing and managing alike (NEO-738: a managing stint
+   * counts exactly like a playing one). `role: "manager"` marks a managing
+   * stint so the career row can label it, as admin Career history does.
+   */
   stints: v.array(
     v.object({
       teamId: v.id("teams"),
       teamName: v.string(),
       fromYear: v.optional(v.number()),
       toYear: v.optional(v.number()),
+      role: v.optional(v.literal("manager")),
     }),
   ),
   /** The player has more stints than `stints` holds. */
   stintsMore: v.boolean(),
-  /**
-   * NEO-678 — the player's MANAGING stints, for the career row's chips only
-   * (labelled "Manager", as admin Career history labels them). No rule reads
-   * them: every rule reads `stints`, the playing career. Absent when there are
-   * none. They share `CONTEXT_MAX_STINTS_PER_PLAYER` with `stints` (playing
-   * first), so the read stays as bounded as before.
-   */
-  managerStints: v.optional(
-    v.array(
-      v.object({
-        teamId: v.id("teams"),
-        teamName: v.string(),
-        fromYear: v.optional(v.number()),
-        toYear: v.optional(v.number()),
-      }),
-    ),
-  ),
-  /** The player has more managing stints than `managerStints` holds. */
-  managerStintsMore: v.optional(v.boolean()),
   /**
    * NEO-680: the saved alias this card's printed name matched, when the link
    * was made through an alias rather than the player's own name. Derived live
@@ -277,8 +263,8 @@ export const cardContext = query({
       const linkedByAlias = nameOnCard
         ? matchedAliasFor(player, normalizeEntityName(nameOnCard))
         : undefined;
-      // NEO-678 — the card's career context is the playing career.
-      const career = playingStints(player.teamYears);
+      // NEO-738 — the whole career: a managing stint counts like a playing one.
+      const career = player.teamYears ?? [];
       const stints = [];
       for (const s of career.slice(0, CONTEXT_MAX_STINTS_PER_PLAYER)) {
         const name = await teamName(s.teamId);
@@ -288,20 +274,7 @@ export const cardContext = query({
           teamName: name,
           ...(s.fromYear !== undefined ? { fromYear: s.fromYear } : {}),
           ...(s.toYear !== undefined ? { toYear: s.toYear } : {}),
-        });
-      }
-      // NEO-678 — managing stints, display only (the career row's chips).
-      const managing = (player.teamYears ?? []).filter((s) => s.role === "manager");
-      const managerStints = [];
-      const managerRoom = Math.max(0, CONTEXT_MAX_STINTS_PER_PLAYER - career.length);
-      for (const s of managing.slice(0, managerRoom)) {
-        const name = await teamName(s.teamId);
-        if (name === null) continue;
-        managerStints.push({
-          teamId: s.teamId,
-          teamName: name,
-          ...(s.fromYear !== undefined ? { fromYear: s.fromYear } : {}),
-          ...(s.toYear !== undefined ? { toYear: s.toYear } : {}),
+          ...(s.role === "manager" ? { role: "manager" as const } : {}),
         });
       }
       players.push({
@@ -314,8 +287,6 @@ export const cardContext = query({
         sportId: player.sportId,
         stints,
         stintsMore: career.length > CONTEXT_MAX_STINTS_PER_PLAYER,
-        ...(managerStints.length > 0 ? { managerStints } : {}),
-        ...(managing.length > managerRoom ? { managerStintsMore: true } : {}),
       });
     }
 
