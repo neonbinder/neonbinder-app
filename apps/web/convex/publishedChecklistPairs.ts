@@ -43,7 +43,6 @@ import { checklistConflictValidator } from "./schema";
 import {
   MAX_PUBLISHED_CHECKLIST_ROWS,
   checkPublishedChecklist,
-  markCameoShapedConflicts,
   publishedChecklistRowValidator,
   resolveChecklistCommaTexts,
   resolveChecklistPlaceSets,
@@ -209,13 +208,6 @@ export const applyPublishedChecklistPairs = action({
         ...(applied.isManager ? { isManager: true as const } : {}),
       };
     });
-    // NEO-736 — a players disagreement the Tidy Up cameo button would offer is
-    // marked, exactly as the fetch marks the pairs it made.
-    await markCameoShapedConflicts(
-      ctx,
-      args.selectorOptionId,
-      answers.flatMap((a) => (a.checklistConflict ? [a.checklistConflict] : [])),
-    );
     // Counts and timing only — never a name.
     console.log(
       JSON.stringify({

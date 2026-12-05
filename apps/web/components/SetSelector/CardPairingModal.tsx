@@ -4544,12 +4544,15 @@ export default function CardPairingModal({
       // checked (their click, else the preselect), whichever sources the pills
       // came from, so a name already seen here is never asked again in Tidy Up.
       // A difference the cameo button would offer showed no pills and goes to
-      // Tidy Up as it is. Rows with no pills keep today's path.
+      // Tidy Up as it is. That is read from the pair the dialog DISPLAYED
+      // (`pair.card`), never from the card after the server's answer: a hand
+      // link's pills were shown, so what the operator saw is what settles.
+      // Rows with no pills keep today's path.
       const pairs = new Map(state.matched.map((m) => [candidateKey(m.card), m]));
       cards = cards.map((card) => {
         const key = candidateKey(card);
         const pair = pairs.get(key);
-        if (!pair || card.checklistConflict?.players?.cameoShaped) return card;
+        if (!pair || pair.card.checklistConflict?.players?.cameoShaped) return card;
         const name = confirmedNameOf(state, pair, !!card.checklistConflict?.players);
         if (name === undefined) return card;
         return settlePlayersByName({ ...card, cardName: name }, name);

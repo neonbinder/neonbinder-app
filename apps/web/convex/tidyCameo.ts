@@ -147,15 +147,17 @@ export async function cameoOfferFor(ctx: ReadCtx, card: Card): Promise<CameoOffe
 }
 
 /**
- * NEO-736 — which of these players disagreements (marketplace's names against
- * the checklist's, as `compareChecklistRow` sends them) the Tidy Up cameo
- * button would offer, by `cameoOfferForValues`. Answers in the order asked.
+ * NEO-736 — which of these players disagreements (the two single-name values a
+ * card's sources leave, in the order `buildDisagreements` makes them) the Tidy
+ * Up cameo button would offer, by `cameoOfferForValues`. Answers in the order
+ * asked.
  *
  * Match Cards shows no name pills for such a card: the question is Tidy Up's
- * cameo button, not a pick between two names. Read at fetch (and for a hand
- * link) by `markCameoShapedConflicts`, so the dialog holds a plain boolean and
- * runs no player lookup of its own. The set has no stored card yet, so there
- * are no own players to exclude.
+ * cameo button, not a pick between two names. Read at fetch by
+ * `markCameoShapedConflicts`, which builds the values exactly as the stored
+ * disagreement will be built (the BSC-versus-SportLots roster included), so the
+ * dialog holds a plain boolean and runs no player lookup of its own. The set
+ * has no stored card yet, so there are no own players to exclude.
  *
  * Internal; bounded by `MAX_CAMEO_SHAPED_PAIRS` (the caller batches).
  */
@@ -163,9 +165,7 @@ export const MAX_CAMEO_SHAPED_PAIRS = 40;
 export const cameoShapedForSet = internalQuery({
   args: {
     selectorOptionId: v.id("selectorOptions"),
-    pairs: v.array(
-      v.object({ marketplace: v.array(v.string()), checklist: v.array(v.string()) }),
-    ),
+    pairs: v.array(v.object({ first: v.array(v.string()), second: v.array(v.string()) })),
   },
   returns: v.array(v.boolean()),
   handler: async (ctx, args) => {
@@ -178,8 +178,7 @@ export const cameoShapedForSet = internalQuery({
     const out: boolean[] = [];
     for (const pair of args.pairs) {
       out.push(
-        (await cameoOfferForValues(ctx, sportId, [pair.marketplace, pair.checklist], none)) !==
-          null,
+        (await cameoOfferForValues(ctx, sportId, [pair.first, pair.second], none)) !== null,
       );
     }
     return out;

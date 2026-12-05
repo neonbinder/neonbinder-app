@@ -561,4 +561,56 @@ describe("a difference the Tidy Up cameo button would offer", () => {
     expandMatched();
     expect(pillNames()).toEqual([TITLE, `${LINDOR} · your checklist`]);
   });
+
+  // A hand link shows its pills (the pair has no server answer yet), so what the
+  // operator saw settles at Confirm, whatever the answer then says about it.
+  describe("a hand link", () => {
+    const world = (answerMarksCameo: boolean) => ({
+      unmatchedBsc: [bscCard("OV-CAMEO", TITLE)],
+      checklistOnly: [rowCard("NNO", LINDOR, 0)],
+      resolve: vi.fn(async (pairs: ChecklistPairRequest[]) =>
+        pairs.map((p) => ({
+          cardKey: p.cardKey,
+          checklistConflict: {
+            players: {
+              marketplace: p.card.players,
+              checklist: p.row.players,
+              ...(answerMarksCameo ? { cameoShaped: true as const } : {}),
+            },
+          },
+        })),
+      ),
+    });
+    const link = () => {
+      fireEvent.click(screen.getByLabelText(new RegExp(`^Select .*${LINDOR}`)));
+      fireEvent.click(screen.getByLabelText(`Link selected checklist row to #OV-CAMEO ${TITLE}`));
+      expandMatched();
+    };
+
+    test.each([true, false])(
+      "untouched pills settle at Confirm: no players disagreement is left (answer marked: %s)",
+      async (marked) => {
+        const { onConfirm } = mount(world(marked));
+        link();
+        expect(pillNames()).toEqual([TITLE, `${LINDOR} · your checklist`]);
+        await confirm();
+        const [card] = confirmed(onConfirm);
+        expect(card.cardName).toBe(TITLE);
+        expect(card.checklistConflict?.players).toBeUndefined();
+      },
+    );
+
+    test.each([true, false])(
+      "a clicked pill settles at Confirm as the operator's pick (answer marked: %s)",
+      async (marked) => {
+        const { onConfirm } = mount(world(marked));
+        link();
+        fireEvent.click(pill(`${LINDOR} · your checklist`, "#OV-CAMEO"));
+        await confirm();
+        const [card] = confirmed(onConfirm);
+        expect(card.cardName).toBe(LINDOR);
+        expect(card.checklistConflict?.players).toBeUndefined();
+      },
+    );
+  });
 });
