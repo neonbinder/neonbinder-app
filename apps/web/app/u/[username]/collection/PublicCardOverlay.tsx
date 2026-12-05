@@ -10,6 +10,23 @@ import type { Card } from "@/app/collection/final/data/types";
 import NeonButton from "@/components/modules/NeonButton";
 import { useOverflows } from "@/src/hooks/useOverflows";
 
+/**
+ * NEO-381 — the small "Stock photo" tag on the corner of a stock photo (the
+ * public tile and the top loader), so it never passes for the collector's own
+ * picture at a glance. A neutral chip; hidden from a screen reader, which
+ * already hears "Stock photo" in the picture's name and its caption.
+ */
+export function StockPhotoChip() {
+  return (
+    <span
+      aria-hidden="true"
+      className="pointer-events-none absolute right-1.5 top-1.5 rounded bg-chip px-1.5 py-0.5 text-xs font-semibold text-ink shadow"
+    >
+      Stock photo
+    </span>
+  );
+}
+
 export type PublicCopy = FunctionReturnType<typeof api.publicCollection.binderCopies>["page"][number];
 
 export function grade(copy: PublicCopy): string | null {
@@ -109,6 +126,7 @@ export default function PublicCardOverlay({
               <>
                 <img src={photo.thumbUrl} alt="" className="nb-toploader-photo" />
                 <img src={photo.imageUrl} alt={stock ? `Stock photo of ${side}` : side} decoding="async" className="nb-toploader-photo" />
+                {stock && <StockPhotoChip />}
               </>
             ) : (
               <CardFace model={card} size="fill" />

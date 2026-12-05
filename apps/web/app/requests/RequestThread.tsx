@@ -69,7 +69,12 @@ interface ThreadMessage {
  * beside Send (the sync review's Mark fixed and Not a bug), acting on the
  * words in the one box; `composerHint` is the line under the box that says
  * what those words do, `placeholder` an example that is plainly not real text,
- * `replyLabel` the box's name when it does more than reply.
+ * `replyLabel` the box's name when it does more than reply. `goneText`
+ * words the line a thread that has gone leaves (NEO-381: a photo suggestion
+ * just withdrawn); absent, it is `THREAD_COPY.gone`.
+ *
+ * NEO-381 — on a photo suggestion the collector's way out is the panel's
+ * Withdraw, so the thread offers no Close request there.
  */
 export function RequestThread({
   side,
@@ -82,6 +87,7 @@ export function RequestThread({
   composerHint,
   placeholder,
   replyLabel,
+  goneText,
 }: {
   side: ThreadSide;
   id: string;
@@ -93,6 +99,7 @@ export function RequestThread({
   composerHint?: string;
   placeholder?: string;
   replyLabel?: string;
+  goneText?: string;
 }) {
   // Keyed, so a draft, a confirm or a status line never follows the reader to the next thread.
   return (
@@ -108,6 +115,7 @@ export function RequestThread({
       composerHint={composerHint}
       placeholder={placeholder}
       replyLabel={replyLabel}
+      goneText={goneText}
     />
   );
 }
@@ -123,6 +131,7 @@ function Thread({
   composerHint,
   placeholder,
   replyLabel,
+  goneText,
 }: {
   side: ThreadSide;
   id: string;
@@ -134,6 +143,7 @@ function Thread({
   composerHint?: string;
   placeholder?: string;
   replyLabel?: string;
+  goneText?: string;
 }) {
   const collectorData = useQuery(api.requests.thread, side === "collector" ? { id } : "skip");
   const crewData = useQuery(api.requests.crewThread, side === "crew" ? { id } : "skip");
@@ -162,7 +172,7 @@ function Thread({
   if (data === null) {
     return (
       <p ref={goneLine} tabIndex={-1} role="status" className="rounded-md text-sm text-ink-2 focus-outline">
-        {THREAD_COPY.gone}
+        {goneText ?? THREAD_COPY.gone}
       </p>
     );
   }
@@ -349,7 +359,7 @@ function Open({
       // Focus stays on the reply box below, so the confirm's restore must not run.
       opened.current = false;
       setConfirming(false);
-      setNote(photo ? PHOTO_THREAD_COPY.closed : THREAD_COPY.closed);
+      setNote(THREAD_COPY.closed);
       // The Close button is gone now; the reply box is where the keyboard goes on.
       field.current?.focus();
       onClosed?.();
@@ -381,7 +391,7 @@ function Open({
             </p>
           )}
         </div>
-        {side === "collector" && !closed && !confirming && (
+        {side === "collector" && !closed && !photo && !confirming && (
           <NeonButton
             ref={closeButton}
             type="button"
@@ -408,7 +418,7 @@ function Open({
           }}
         >
           <p id={questionId} className="text-sm text-ink">
-            {photo ? PHOTO_THREAD_COPY.closeQuestion : THREAD_COPY.closeQuestion}
+            {THREAD_COPY.closeQuestion}
           </p>
           <div className="flex flex-wrap justify-end gap-2">
             <NeonButton

@@ -10,14 +10,14 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
-import { MAX_PHOTO_UPLOADS_PER_HOUR, PHOTO_UPLOAD_TTL_MS, STOCK_PHOTO_CONSENT_LINE } from "./collectionRequests";
+import { MAX_PHOTO_UPLOADS_PER_HOUR, PHOTO_UPLOAD_TTL_MS, stockPhotoConsentLine } from "./collectionRequests";
 import { MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT, MAX_PHOTO_EDIT_RENDERS_PER_HOUR } from "./lib/photoEdit";
 import { PHOTO_EDIT_COPY } from "./photoEditRows";
 import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { insertTestCard } from "../lib/testing/card-row";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
-import { CATALOG_PHOTO_COPY, MAX_CATALOG_CARD_REQUEST_PHOTOS_PER_HOUR } from "./catalogPhotos";
+import { CATALOG_PHOTO_COPY, MAX_CATALOG_CARD_REQUEST_PHOTOS_PER_HOUR, stockPhotoFailedLine, stockPhotoMadeLine } from "./catalogPhotos";
 import type { Id } from "./_generated/dataModel";
 
 /**
@@ -885,7 +885,7 @@ describe("NEO-381: approveCard's \"Also use as the stock photo\"", () => {
     expect(await stockRows(s)).toEqual([]);
   });
 
-  test("the decision message tells the collector their photo is now the stock photo, after the crew's note", async () => {
+  test("the decision message tells the collector their photos are being made into the stock photo, after the crew's note", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout"] });
     try {
       const s = await setup();
@@ -893,7 +893,7 @@ describe("NEO-381: approveCard's \"Also use as the stock photo\"", () => {
       expect(await lastMessage(s, requestId)).toMatchObject({
         event: "closed",
         resolution: "added",
-        body: `Added, thanks!\n\n${STOCK_PHOTO_CONSENT_LINE}`,
+        body: "Added, thanks!\n\nYour photos are being made into this card's stock photo for everyone.",
       });
       await cancelScheduled(s.t as never);
     } finally {
@@ -906,7 +906,95 @@ describe("NEO-381: approveCard's \"Also use as the stock photo\"", () => {
     try {
       const s = await setup();
       const { requestId } = await approveWithPhotos(s);
-      expect((await lastMessage(s, requestId))?.body).toBe(STOCK_PHOTO_CONSENT_LINE);
+      expect((await lastMessage(s, requestId))?.body).toBe(stockPhotoConsentLine(2));
+      await cancelScheduled(s.t as never);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("one side queued: the consent line is singular", () => {
+    expect(stockPhotoConsentLine(1)).toBe("Your photo is being made into this card's stock photo for everyone.");
+  });
+
+  const rendered = (photoId: Id<"catalogCardPhotos">) => ({
+    photoId,
+    contentType: "image/jpeg" as const,
+    imageBytes: 1000,
+    thumbBytes: 100,
+    width: 700,
+    height: 1000,
+  });
+  const messagesOf = async (s: S, requestId: Id<"requests">) =>
+    (await s.t.run((ctx) => ctx.db.query("requestMessages").collect())).filter((m) => m.requestId === requestId);
+
+  test("once every side has rendered, the thread hears how it came out, once, and the request stays closed", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const s = await setup();
+      const { requestId } = await approveWithPhotos(s);
+      const rows = await stockRows(s);
+      expect(rows.map((r) => r.requestId)).toEqual([requestId, requestId]);
+      const before = (await messagesOf(s, requestId)).length;
+      await s.t.mutation(internal.catalogPhotos.commitRender, rendered(rows[0]._id));
+      // The other side is still being made: nothing yet.
+      expect(await messagesOf(s, requestId)).toHaveLength(before);
+      await s.t.mutation(internal.catalogPhotos.failRender, { photoId: rows[1]._id });
+      const after = await messagesOf(s, requestId);
+      expect(after).toHaveLength(before + 1);
+      expect(after.at(-1)).toMatchObject({ from: "crew", authorId: ADMIN.subject, body: stockPhotoMadeLine(1) });
+      expect(after.at(-1)?.event).toBeUndefined();
+      const request = await s.t.run((ctx) => ctx.db.get(requestId));
+      expect(request).toMatchObject({ state: "closed", resolution: "added", collectorUnread: true });
+      await cancelScheduled(s.t as never);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("both sides made: the thread says the photos are the stock photo now", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const s = await setup();
+      const { requestId } = await approveWithPhotos(s);
+      for (const row of await stockRows(s)) await s.t.mutation(internal.catalogPhotos.commitRender, rendered(row._id));
+      expect((await lastMessage(s, requestId))?.body).toBe("Your photos are now this card's stock photo.");
+      await cancelScheduled(s.t as never);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("every side failed: the thread says it didn't come out and the card keeps its current picture", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const s = await setup();
+      const { requestId } = await approveWithPhotos(s);
+      for (const row of await stockRows(s)) await s.t.mutation(internal.catalogPhotos.failRender, { photoId: row._id });
+      expect((await lastMessage(s, requestId))?.body).toBe(stockPhotoFailedLine(2));
+      expect(stockPhotoFailedLine(1)).toBe(
+        "Your photo didn't come out as a stock photo, so the card keeps its current picture for now.",
+      );
+      expect((await s.t.run((ctx) => ctx.db.get(requestId)))?.state).toBe("closed");
+      await cancelScheduled(s.t as never);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a render that settles after its request is gone posts nothing and still lands", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const s = await setup();
+      const { requestId } = await approveWithPhotos(s);
+      const rows = await stockRows(s);
+      await s.t.run(async (ctx) => {
+        for (const m of await ctx.db.query("requestMessages").collect()) await ctx.db.delete(m._id);
+        await ctx.db.delete(requestId);
+      });
+      for (const row of rows) await s.t.mutation(internal.catalogPhotos.commitRender, rendered(row._id));
+      expect((await stockRows(s)).map((r) => r.status)).toEqual(["live", "live"]);
+      expect(await s.t.run((ctx) => ctx.db.query("requestMessages").collect())).toEqual([]);
       await cancelScheduled(s.t as never);
     } finally {
       vi.useRealTimers();
@@ -927,7 +1015,7 @@ describe("NEO-381: approveCard's \"Also use as the stock photo\"", () => {
     ).toMatchObject({ stockPhotos: 0 });
     expect((await lastMessage(s, bare.requestId))?.body).toBe("Added");
     const all = await s.t.run((ctx) => ctx.db.query("requestMessages").collect());
-    expect(JSON.stringify(all)).not.toContain(STOCK_PHOTO_CONSENT_LINE);
+    expect(JSON.stringify(all)).not.toContain("stock photo");
   });
 
   test("past the admin's hourly cap the whole approval is refused and nothing moves", async () => {

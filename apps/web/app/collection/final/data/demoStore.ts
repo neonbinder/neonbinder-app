@@ -1362,7 +1362,8 @@ function useDemoCopyPhotos(
   const [suggested, setSuggested] = useState<ReadonlySet<CardId>>(new Set());
   const useSuggestion = useCallback(
     (cardId: CardId | null): PhotoSuggestion | null | undefined =>
-      cardId === null ? undefined : suggested.has(cardId) ? { requestId: `demo-photo-${cardId}` } : null,
+      // No request behind it: the demo has no Requests page to open.
+      cardId === null ? undefined : suggested.has(cardId) ? {} : null,
     [suggested],
   );
   const suggestPhotos = useCallback(async (copy: Copy) => {

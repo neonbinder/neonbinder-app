@@ -486,16 +486,24 @@ describe("a photo suggestion's thread never promises a reopen (NEO-381)", () => 
     expect(screen.queryByText("Sending reopens it for the collector")).toBeNull();
   });
 
-  it("the close confirm says a reply won't reopen it, and so does the line after", async () => {
+  it("open, the collector has no Close request: the panel's Withdraw is the one way out", () => {
     answers.set("requests:thread", thread({ kind: "photo" }));
-    answers.set("requests:close", null);
     render(<RequestThread side="collector" id="r1" />);
-    fireEvent.click(screen.getByRole("button", { name: "Close request" }));
-    const group = screen.getByRole("group", { name: "Close this request?" });
-    expect(within(group).getByText("Close it? A reply won't reopen it.")).toBeTruthy();
-    expect(within(group).queryByText(/reply anytime to reopen/)).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "Close it" }));
-    await waitFor(() => expect(screen.getByText("Closed. A reply won't reopen it.")).toBeTruthy());
+    expect(screen.queryByRole("button", { name: "Close request" })).toBeNull();
+    // A card request's collector keeps theirs.
+    cleanup();
+    answers.set("requests:thread", thread({ kind: "card" }));
+    render(<RequestThread side="collector" id="r1" />);
+    expect(screen.getByRole("button", { name: "Close request" })).toBeTruthy();
+  });
+
+  it("a thread that has gone says the line it was given, else the default", () => {
+    answers.set("requests:thread", null);
+    render(<RequestThread side="collector" id="r1" goneText="Pulled back. Your copy keeps its photo." />);
+    expect(screen.getByRole("status").textContent).toBe("Pulled back. Your copy keeps its photo.");
+    cleanup();
+    render(<RequestThread side="collector" id="r1" />);
+    expect(screen.getByRole("status").textContent).toBe("That request isn't here anymore.");
   });
 
   it("open, a photo thread shows no closed-thread line at all", () => {

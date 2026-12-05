@@ -74,6 +74,12 @@ export interface PhotoSideSource {
 export interface PhotoSource {
   /** What the photos are of, for the heading: "Front of <label>". */
   label: string;
+  /**
+   * NEO-381 — these photos never had an original scan (a stock photo), so a
+   * `stored` start is simply how they edit: the viewer says nothing about a
+   * scan being gone.
+   */
+  neverScanned?: boolean;
   front?: PhotoSideSource;
   back?: PhotoSideSource;
 }

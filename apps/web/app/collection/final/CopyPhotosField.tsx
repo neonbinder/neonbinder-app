@@ -23,6 +23,7 @@
  */
 
 import { useEffect, useId, useRef, useState } from "react";
+import { Link } from "react-router";
 import { COPY_PHOTO_ACCEPT } from "@/lib/collection/copy-photo-resize";
 import CardPhotoViewer from "@/components/modules/CardPhotoViewer/CardPhotoViewer";
 import { CardPhoto } from "@/components/modules/CardPhotoViewer/EditedPhoto";
@@ -175,7 +176,13 @@ export default function CopyPhotosField({
       extra={
         canSuggest && ext.suggestPhotos && suggestion !== undefined
           ? ({ busy, run }) => (
-              <SuggestForCatalog suggestion={suggestion} busy={busy} run={run} suggest={() => ext.suggestPhotos!(copy)} />
+              <SuggestForCatalog
+                suggestion={suggestion}
+                sides={(photos?.front ? 1 : 0) + (photos?.back ? 1 : 0)}
+                busy={busy}
+                run={run}
+                suggest={() => ext.suggestPhotos!(copy)}
+              />
             )
           : undefined
       }
@@ -192,34 +199,46 @@ const noSuggestion = (_cardId: CardId | null): PhotoSuggestion | null | undefine
 
 /**
  * NEO-381 — the quiet Suggest button in a catalog card's copy box, or, once
- * the collector has a suggestion open for the card, a note that it is with the
- * crew. The send says itself in the box's status line.
+ * the collector has a suggestion open for the card, a link to that request's
+ * thread (plain words where there is no request to open: the demo). The send
+ * says itself in the box's status line, "it" for one side, "them" for two.
  */
 function SuggestForCatalog({
   suggestion,
+  sides,
   busy,
   run,
   suggest,
 }: {
   suggestion: PhotoSuggestion | null;
+  /** The photos on the copy, which Suggest sends: 1 or 2. */
+  sides: number;
   busy: boolean;
   run: PhotoPairRun;
   suggest: () => Promise<void>;
 }) {
   // The button goes when the suggestion lands; if it had the keyboard, the note takes it (never the page).
   const hadFocus = useRef(false);
+  const takeFocus = (el: HTMLElement | null) => {
+    if (el && hadFocus.current) {
+      hadFocus.current = false;
+      el.focus();
+    }
+  };
+  if (suggestion?.requestId) {
+    return (
+      <Link
+        ref={takeFocus}
+        to={`/requests?${new URLSearchParams({ request: suggestion.requestId })}`}
+        className="inline-flex items-center rounded-sm px-2 py-1 text-xs text-neon-blue-text underline underline-offset-2 focus-outline max-sm:min-h-11"
+      >
+        Suggested for the catalog, see your request
+      </Link>
+    );
+  }
   if (suggestion) {
     return (
-      <span
-        tabIndex={-1}
-        className="rounded-sm px-2 py-1 text-xs text-ink-3 focus-outline"
-        ref={(el) => {
-          if (el && hadFocus.current) {
-            hadFocus.current = false;
-            el.focus();
-          }
-        }}
-      >
+      <span tabIndex={-1} className="rounded-sm px-2 py-1 text-xs text-ink-3 focus-outline" ref={takeFocus}>
         Suggested for the catalog
       </span>
     );
@@ -237,7 +256,11 @@ function SuggestForCatalog({
       aria-disabled={busy || undefined}
       onClick={() => {
         if (busy) return;
-        run("Sending your photos to our crew…", "Sent! Our crew will give them a look.", suggest);
+        run(
+          `Sending your ${sides === 1 ? "photo" : "photos"} to our crew…`,
+          `Sent! Our crew will give ${sides === 1 ? "it" : "them"} a look.`,
+          suggest,
+        );
       }}
     >
       Suggest for the catalog

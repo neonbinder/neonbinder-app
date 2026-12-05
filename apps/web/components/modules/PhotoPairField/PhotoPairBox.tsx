@@ -278,6 +278,9 @@ export default function PhotoPairBox({
                     chipId={`${tileStateId}-${side}`}
                   />
                 </button>
+              ) : loading ? (
+                // Still loading: a quiet tile, and no "No … photo yet" until we know (the box is aria-busy).
+                <div aria-hidden="true" className="mt-1 aspect-[5/7] w-full rounded-sm bg-rule motion-safe:animate-pulse" />
               ) : (
                 <div
                   className={`mt-1 flex aspect-[5/7] w-full items-center justify-center rounded-sm border border-dashed text-ink-3 ${

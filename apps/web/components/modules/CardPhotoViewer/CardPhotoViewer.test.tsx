@@ -127,6 +127,14 @@ describe("opening", () => {
     expect(within(again.dialog).queryByText(VIEWER_WORDS.storedMode)).toBeNull();
   });
 
+  it("a stock photo (never scanned) edits from its stored file with no word about a scan being gone", async () => {
+    const front = side();
+    const { dialog } = open({ label: "a card", neverScanned: true, front });
+    await waitFor(() => expect(front.load).toHaveBeenCalled());
+    await within(dialog).findByRole("button", { name: "Crop by hand" });
+    expect(within(dialog).queryByText(VIEWER_WORDS.storedMode)).toBeNull();
+  });
+
   it("a failed read says so and reads again only when asked", async () => {
     const load = vi.fn().mockRejectedValueOnce(new Error("nope")).mockResolvedValue(STORED);
     const front = side({ load });

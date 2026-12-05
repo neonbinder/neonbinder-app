@@ -219,6 +219,11 @@ export async function postMessage(
     resolution?: RequestResolution;
     /** The note that goes with creating a request, not a reply on an existing thread: no hourly cap. */
     openingNote?: boolean;
+    /**
+     * NEO-381 — a note on a decided request that leaves it closed (a stock
+     * photo render's outcome on an added card request), never a reopen.
+     */
+    keepClosed?: boolean;
   },
 ): Promise<{ messageId: Id<"requestMessages">; reopened: boolean }> {
   const request = await ctx.db.get(args.id);
@@ -230,7 +235,7 @@ export async function postMessage(
   // collector) never reopens: its files are gone or the card's now, so a reply
   // on it (collector's or crew's) posts but leaves it closed (the collector
   // suggests again instead). Card and set requests reopen as before.
-  const staysClosed = request.kind === "photo";
+  const staysClosed = request.kind === "photo" || args.keepClosed === true;
   const reopening =
     request.state === "closed" && !closing && !staysClosed && (body !== undefined || args.event === "reopened");
   if (body === undefined && !closing && !reopening) refuse(REQUEST_ERRORS.invalid, REQUEST_COPY.bodyEmpty);

@@ -3,12 +3,14 @@
  * (`CopyPhotosField`). It shows only on a catalog card's copy (a private
  * card's copy has no variant), only with at least one photo, and only once the
  * store says the collector has no suggestion open for the card (`null`); while
- * that read loads (`undefined`) nothing shows, and with one open the box says
- * it was suggested. A store that can't suggest never shows it.
+ * that read loads (`undefined`) nothing shows, and with one open the box links
+ * to its request (plain words in the demo, which has none). A store that
+ * can't suggest never shows it.
  */
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import CopyPhotosField from "./CopyPhotosField";
 import type { CopyPhotosExtension } from "./data/store";
 import type { CardId, Copy, CopyPhotos, PhotoSuggestion } from "./data/types";
@@ -41,7 +43,11 @@ function extWith(over: Partial<CopyPhotosExtension> = {}) {
 }
 
 function renderBox(copy: Copy, photos: CopyPhotos | undefined, ext: CopyPhotosExtension) {
-  render(<CopyPhotosField copy={copy} line="Raw, Mint" photos={photos} ext={ext} />);
+  render(
+    <MemoryRouter>
+      <CopyPhotosField copy={copy} line="Raw, Mint" photos={photos} ext={ext} />
+    </MemoryRouter>,
+  );
   return screen.getByRole("region", { name: /Photos/ });
 }
 const suggestButton = (box: HTMLElement) => within(box).queryByRole("button", { name: "Suggest for the catalog" });
@@ -83,12 +89,21 @@ describe("when Suggest shows", () => {
     expect(within(box).queryByText("Suggested for the catalog")).toBeNull();
   });
 
-  it("with a suggestion open for the card: no button, the box says it was suggested", () => {
+  it("with a suggestion open for the card: no button, the box links to the request", () => {
     const { ext, suggestion } = extWith();
     suggestion.current = { requestId: "request_1" };
     const box = renderBox(CATALOG_COPY, FRONT, ext);
     expect(suggestButton(box)).toBeNull();
+    const link = within(box).getByRole("link", { name: "Suggested for the catalog, see your request" });
+    expect(link.getAttribute("href")).toBe("/requests?request=request_1");
+  });
+
+  it("a suggestion with no request to open (the demo): plain words, no link", () => {
+    const { ext, suggestion } = extWith();
+    suggestion.current = {};
+    const box = renderBox(CATALOG_COPY, FRONT, ext);
     expect(within(box).getByText("Suggested for the catalog")).toBeTruthy();
+    expect(within(box).queryByRole("link", { name: /Suggested for the catalog/ })).toBeNull();
   });
 
   it("a store that can't suggest (the demo before it learned) never shows it", () => {
@@ -98,12 +113,30 @@ describe("when Suggest shows", () => {
 });
 
 describe("sending", () => {
-  it("Suggest sends the line and says so in the box's status line", async () => {
+  it("Suggest sends the line and says so in the box's status line: one side is \"it\"", async () => {
     const { ext } = extWith();
     const box = renderBox(CATALOG_COPY, FRONT, ext);
     fireEvent.click(suggestButton(box)!);
-    await waitFor(() => expect(within(box).getByRole("status").textContent).toBe("Sent! Our crew will give them a look."));
+    await waitFor(() => expect(within(box).getByRole("status").textContent).toBe("Sent! Our crew will give it a look."));
     expect(ext.suggestPhotos).toHaveBeenCalledWith(CATALOG_COPY);
+  });
+
+  it("both sides sent: \"them\"", async () => {
+    const { ext } = extWith();
+    const box = renderBox(CATALOG_COPY, { ...FRONT, ...BACK }, ext);
+    fireEvent.click(suggestButton(box)!);
+    await waitFor(() => expect(within(box).getByRole("status").textContent).toBe("Sent! Our crew will give them a look."));
+  });
+
+  it("while it sends, one side says \"photo\", two say \"photos\"", async () => {
+    const { ext } = extWith({ suggestPhotos: vi.fn(() => new Promise<void>(() => {})) });
+    let box = renderBox(CATALOG_COPY, FRONT, ext);
+    fireEvent.click(suggestButton(box)!);
+    await waitFor(() => expect(within(box).getByRole("status").textContent).toBe("Sending your photo to our crew…"));
+    cleanup();
+    box = renderBox(CATALOG_COPY, { ...FRONT, ...BACK }, ext);
+    fireEvent.click(suggestButton(box)!);
+    await waitFor(() => expect(within(box).getByRole("status").textContent).toBe("Sending your photos to our crew…"));
   });
 
   it("a refusal shows in the box's alert", async () => {

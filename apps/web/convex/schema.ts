@@ -5407,7 +5407,9 @@ export default defineSchema({
     since: v.number(),
     source: catalogPhotoSourceValidator,
     addedBy: v.string(),
-    // A `suggestion` row's `photo` request. Absent on every other source.
+    // A `suggestion` row's `photo` request, or a `cardRequest` row's card
+    // request (NEO-381: its render's outcome is posted on that thread).
+    // Absent on every other source.
     requestId: v.optional(v.id("requests")),
     // On a `pending` edit row only: the edit being rendered, or why it failed.
     pendingEdit: v.optional(pendingPhotoEditValidator),

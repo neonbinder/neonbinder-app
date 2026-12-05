@@ -140,6 +140,19 @@ export const CATALOG_PHOTO_COPY = {
   cardRequestCap: "That's a lot of stock photos for one hour. Approve without them, or try again a little later.",
 } as const;
 
+/**
+ * NEO-381 — what the collector reads on their card request's thread once the
+ * stock photo render settles (every side it queued has landed or failed).
+ * `sides` is how many sides it made, or (failed) how many it tried.
+ * Flagged for copy sign-off.
+ */
+export function stockPhotoMadeLine(sides: number): string {
+  return sides === 1 ? "Your photo is now this card's stock photo." : "Your photos are now this card's stock photo.";
+}
+export function stockPhotoFailedLine(sides: number): string {
+  return `${sides === 1 ? "Your photo didn't" : "Your photos didn't"} come out as a stock photo, so the card keeps its current picture for now.`;
+}
+
 const contentTypeValidator = v.union(v.literal("image/jpeg"), v.literal("image/webp"));
 
 /** One side's live stock photo, as an admin's screen reads it. */
@@ -315,6 +328,28 @@ async function rowsOfRequest(ctx: Pick<QueryCtx, "db">, requestId: Id<"requests"
     .query("catalogCardPhotos")
     .withIndex("by_request", (q) => q.eq("requestId", requestId))
     .take(REQUEST_ROWS_CAP);
+}
+
+/**
+ * NEO-381 — a "Request a card" photo's render settled (`commitRender`,
+ * `failRender`). Once no side of that approval is still being made, the
+ * collector's thread gets one note saying how it came out, posted as the
+ * admin who approved it, and the decided request stays closed. A request
+ * that is gone (or not a card request) gets nothing.
+ */
+async function tellCardRequestOutcome(ctx: MutationCtx, row: Row): Promise<void> {
+  if (row.source !== "cardRequest" || row.requestId === undefined) return;
+  const rows = (await rowsOfRequest(ctx, row.requestId)).filter((r) => r.source === "cardRequest");
+  if (rows.some((r) => r.status === "pending")) return;
+  const request = await ctx.db.get(row.requestId);
+  if (!request || request.kind !== "card") return;
+  const made = rows.filter((r) => r.status === "live" || r.status === "replaced").length;
+  await postMessage(ctx, {
+    id: request._id,
+    by: { side: "crew", authorId: row.addedBy },
+    body: made > 0 ? stockPhotoMadeLine(made) : stockPhotoFailedLine(rows.length),
+    keepClosed: true,
+  });
 }
 
 function suggestedOut(row: Row): Infer<typeof suggestedSideValidator> {
@@ -863,11 +898,15 @@ export const commitRender = internalMutation({
     }
     if (row.fromStorageId && (await ctx.db.system.get(row.fromStorageId))) await ctx.storage.delete(row.fromStorageId);
     await goLive(ctx, row, now, { ...files, fromStorageId: undefined });
+    await tellCardRequestOutcome(ctx, row);
     return true;
   },
 });
 
-/** The render failed: the row is `failed` (swept within the hour), and a "Request a card" upload goes now. */
+/**
+ * The render failed: the row is `failed` (swept within the hour), and a
+ * "Request a card" upload goes now (and its thread hears how it came out).
+ */
 export const failRender = internalMutation({
   args: { photoId: v.id("catalogCardPhotos"), ticketId: v.optional(v.id("photoEditTickets")) },
   returns: v.null(),
@@ -877,6 +916,7 @@ export const failRender = internalMutation({
     if (!row || row.status !== "pending" || (row.source !== "suggestion" && row.source !== "cardRequest")) return null;
     if (row.fromStorageId && (await ctx.db.system.get(row.fromStorageId))) await ctx.storage.delete(row.fromStorageId);
     await ctx.db.patch(row._id, { status: "failed", since: Date.now(), fromStorageId: undefined });
+    await tellCardRequestOutcome(ctx, row);
     return null;
   },
 });
@@ -887,12 +927,16 @@ export const failRender = internalMutation({
  * the NB card, rendered to the catalog size in the background, then live on
  * its side. The caller must NOT delete these uploads: the render reads them,
  * and its commit, its failure or the sweep deletes them. Returns the sides
- * queued. Nothing about the choice is stored (invariant 9).
+ * queued. Nothing about the choice is stored (invariant 9). Each row names
+ * the card request (`requestId`) so the render can tell its thread how it
+ * came out (`tellCardRequestOutcome`).
  */
 export async function queueCardRequestPhotos(
   ctx: MutationCtx,
   args: {
     adminId: string;
+    /** The card request being approved, whose thread hears the outcome. */
+    requestId: Id<"requests">;
     cardId: Id<"cardChecklist">;
     photos: ReadonlyArray<{ side: Side; storageId: Id<"_storage"> }>;
   },
@@ -929,6 +973,7 @@ export async function queueCardRequestPhotos(
       since: now,
       source: "cardRequest",
       addedBy: args.adminId,
+      requestId: args.requestId,
       fromStorageId: photo.storageId,
     });
     await ctx.scheduler.runAfter(0, internal.photoEdits.renderCatalogPhoto, {

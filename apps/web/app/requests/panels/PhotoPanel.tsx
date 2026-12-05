@@ -5,7 +5,7 @@ import NeonButton from "@/components/modules/NeonButton";
 import { api } from "@/convex/_generated/api";
 import { SkeletonBars } from "@/app/collection/final/catalog/Skeleton";
 import { writeErrorMessage } from "@/app/collection/final/data/store";
-import { SuggestedSides } from "./SuggestedPhotos";
+import { everySideFailed, SuggestedSides } from "./SuggestedPhotos";
 
 /**
  * NEO-381 — a stock photo suggestion's own panel on the collector's thread:
@@ -14,8 +14,12 @@ import { SuggestedSides } from "./SuggestedPhotos";
  * waits, behind a confirm. The crew's note reads as a message in the thread
  * and the status as the thread's pill, so neither is repeated here. A
  * declined suggestion's files are gone; their copy's own photo never moves.
+ * A waiting one whose every side failed says what to do next.
+ *
+ * `onWithdrawing` is told as Withdraw goes out (true) and if it is refused
+ * (false), so the page can word the thread's gone line for a withdrawal.
  */
-export function PhotoPanel({ id }: { id: string }) {
+export function PhotoPanel({ id, onWithdrawing }: { id: string; onWithdrawing?: (withdrawing: boolean) => void }) {
   const s = useQuery(api.catalogPhotos.suggestion, { requestId: id });
   const withdraw = useMutation(api.catalogPhotos.withdraw);
   const [confirming, setConfirming] = useState(false);
@@ -41,8 +45,11 @@ export function PhotoPanel({ id }: { id: string }) {
     setProblem(null);
     try {
       // The request goes with it; the thread around this panel says so and takes the keyboard.
+      // Said before the write: the thread hears it is gone before the write's answer lands.
+      onWithdrawing?.(true);
       await withdraw({ requestId: s.requestId });
     } catch (err) {
+      onWithdrawing?.(false);
       setProblem(writeErrorMessage(err));
       setBusy(false);
     }
@@ -58,6 +65,9 @@ export function PhotoPanel({ id }: { id: string }) {
       ) : (
         s.status === "declined" && <p className="text-xs text-ink-3">Your copy keeps its photo.</p>
       )}
+      {s.status === "waiting" && everySideFailed(s.sides) && (
+        <p className="text-sm text-ink-2">This one didn&apos;t come out on our end. Withdraw it and suggest again.</p>
+      )}
       {seeIt && (
         <Link
           to={seeIt}
@@ -72,7 +82,7 @@ export function PhotoPanel({ id }: { id: string }) {
             role="group"
             aria-label="Withdraw this photo suggestion?"
             aria-describedby={warningId}
-            className="space-y-2 rounded-md border border-neon-pink/50 p-2"
+            className="space-y-2 rounded-md border border-notice-danger-rule p-2"
             onKeyDown={(e) => {
               if (e.key !== "Escape") return;
               // Escape answers the question, never the dialog behind it.
@@ -89,12 +99,19 @@ export function PhotoPanel({ id }: { id: string }) {
                 type="button"
                 variant="secondary"
                 outline
+                className="max-sm:min-h-11"
                 onClick={() => !busy && setConfirming(false)}
                 aria-disabled={busy || undefined}
               >
                 Keep it
               </NeonButton>
-              <NeonButton type="button" variant="negative" onClick={() => void run()} aria-disabled={busy || undefined}>
+              <NeonButton
+                type="button"
+                variant="negative"
+                className="max-sm:min-h-11"
+                onClick={() => void run()}
+                aria-disabled={busy || undefined}
+              >
                 {busy ? "Withdrawing…" : "Withdraw"}
               </NeonButton>
             </div>
@@ -106,6 +123,7 @@ export function PhotoPanel({ id }: { id: string }) {
               type="button"
               variant="negative"
               outline
+              className="max-sm:min-h-11"
               aria-label="Withdraw photo suggestion"
               onClick={() => setConfirming(true)}
             >

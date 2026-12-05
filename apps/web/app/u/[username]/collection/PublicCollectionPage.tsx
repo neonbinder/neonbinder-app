@@ -17,7 +17,7 @@ import NeonButton from "@/components/modules/NeonButton";
 import { USERNAME_RE } from "@/lib/collection/share-links";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import { useOverflows } from "@/src/hooks/useOverflows";
-import PublicCardOverlay, { grade, type PublicCopy } from "./PublicCardOverlay";
+import PublicCardOverlay, { grade, StockPhotoChip, type PublicCopy } from "./PublicCardOverlay";
 
 /**
  * NEO-360 — the public share pages: a binder, the Want List, Up for Trade and
@@ -198,7 +198,7 @@ function CardTile({ item, tags = true }: { item: Listed; tags?: boolean }) {
           href={photo.imageUrl}
           target="_blank"
           rel="noopener noreferrer"
-          className="block rounded-md focus-outline"
+          className="relative block rounded-md focus-outline"
           aria-label={`${stock ? "Stock photo" : "Photo"} of ${label}, full size (opens a new tab)`}
         >
           <img
@@ -208,6 +208,7 @@ function CardTile({ item, tags = true }: { item: Listed; tags?: boolean }) {
             decoding="async"
             className="aspect-[5/7] w-full rounded-md border border-rule bg-sheet object-contain"
           />
+          {stock && <StockPhotoChip />}
         </a>
       ) : card ? (
         <CardFace model={card} size="fill" />

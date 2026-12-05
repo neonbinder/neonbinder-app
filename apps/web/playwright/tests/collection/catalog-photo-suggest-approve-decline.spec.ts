@@ -3,13 +3,15 @@
 //
 // The collector owns two cards of a hand-made set. On each copy line's Edit
 // form they add a front photo and press "Suggest for the catalog": the box says
-// it is sent and the button becomes "Suggested for the catalog". The first copy
+// it is sent and the button becomes a link, "Suggested for the catalog, see
+// your request". The first copy
 // is also flagged Up for trade, so it shows on their public Up for Trade page.
 //
-// In /requests the collector writes on the first suggestion's thread, and on
-// the second's opens the close confirm (a photo request's own words) and keeps
-// it open, then withdraws it behind its confirm: "Keep it" takes the keyboard
-// and gives it back, Withdraw takes the request away, and the copy's Edit box
+// In /requests (each suggestion's row named "Photo: ...") the collector writes
+// on the first suggestion's thread. The second's has no Close request (its
+// panel's Withdraw is the one way out); they withdraw it behind its confirm:
+// "Keep it" takes the keyboard and gives it back, Withdraw takes the request
+// away ("Pulled back. Your copy keeps its photo."), and the copy's Edit box
 // offers Suggest again. They suggest card 2 again.
 //
 // The admin (the same account) sees both waiting in /admin/card-requests, and
@@ -18,7 +20,7 @@
 // the stock size (the preprocess service's `size=catalog` render), and Approve
 // waits for it (aria-disabled, described by its status line). Approved, the
 // review says it is the card's stock photo now. The second suggestion is
-// declined with a note; its files are deleted.
+// declined with a note, behind Decline's inline confirm; its files are deleted.
 //
 // The stock photo reaches the collector: on the public Up for Trade page the
 // first copy's tile is their own photo ("Photo of ..."). They suggest card 1
@@ -152,9 +154,10 @@ test(
       await expect(button).toBeVisible();
       if (axe) await expectAccessible(page, { within: line.drawer, label: "Copy photo box with Suggest for the catalog" });
       await button.click();
-      await expect(line.box.getByRole("status")).toHaveText("Sent! Our crew will give them a look.");
-      // The button gives way to a note while the suggestion is with the crew.
-      await expect(line.box.getByText("Suggested for the catalog", { exact: true })).toBeVisible();
+      // One side sent (a front), so "it".
+      await expect(line.box.getByRole("status")).toHaveText("Sent! Our crew will give it a look.");
+      // The button gives way to a link to the request while the suggestion is with the crew.
+      await expect(line.box.getByRole("link", { name: "Suggested for the catalog, see your request", exact: true })).toBeVisible();
       await expect(button).toHaveCount(0);
       if (axe) await expectAccessible(page, { within: line.drawer, label: "Copy photo box, suggested for the catalog" });
     };
@@ -197,8 +200,9 @@ test(
     const requestList = yours.getByRole("list", { name: "Requests" });
     /** A request's own label: the set, the checklist, the number and the card's name. */
     const labelOf = (card: { number: string; name: string }) => `2024 ${escapeRe(setName)} .*#${card.number} ${escapeRe(card.name)}`;
+    // The list names a photo suggestion as the crew's queue does: "Photo: <label>".
     const requestRow = (card: { number: string; name: string }) =>
-      requestList.getByRole("button", { name: new RegExp(`^${labelOf(card)}`) });
+      requestList.getByRole("button", { name: new RegExp(`^Photo: ${labelOf(card)}`) });
     const threadOf = (card: { number: string; name: string }) => {
       const region = page.getByRole("region", { name: new RegExp(`^${labelOf(card)}$`) });
       return { region, heading: region.getByRole("heading", { level: 2, name: new RegExp(`^${labelOf(card)}$`) }) };
@@ -222,17 +226,8 @@ test(
     await requestRow(declined).click();
     const firstTry = threadOf(declined);
     await expect(firstTry.heading).toBeFocused();
-    // Closing a photo request is final: its confirm says a reply won't reopen it. Kept open here.
-    const closeRequest = firstTry.region.getByRole("button", { name: "Close request", exact: true });
-    await closeRequest.click();
-    const closeConfirm = firstTry.region.getByRole("group", { name: "Close this request?", exact: true });
-    await expect(closeConfirm).toHaveAccessibleDescription("Close it? A reply won't reopen it.");
-    await expect(closeConfirm.getByText("Close it? A reply won't reopen it.", { exact: true })).toBeVisible();
-    const keepOpen = closeConfirm.getByRole("button", { name: "Keep it open", exact: true });
-    await expect(keepOpen).toBeFocused();
-    await keepOpen.click();
-    await expect(closeConfirm).toHaveCount(0);
-    await expect(closeRequest).toBeFocused();
+    // A photo suggestion's one way out is its panel's Withdraw: the thread offers no Close request.
+    await expect(firstTry.region.getByRole("button", { name: "Close request", exact: true })).toHaveCount(0);
 
     // Withdraw, behind its confirm: "Keep it" takes the keyboard, and hands it back.
     const withdrawAsk = firstTry.region.getByRole("button", { name: "Withdraw photo suggestion", exact: true });
@@ -247,13 +242,13 @@ test(
     await keepIt.click();
     await expect(withdrawConfirm).toHaveCount(0);
     await expect(withdrawAsk).toBeFocused();
-    // Withdrawn: the request goes, thread and all, and the keyboard lands on the line that says so.
+    // Withdrawn: the request goes, thread and all, and the keyboard lands on the line that says it was pulled back.
     await withdrawAsk.click();
     await withdrawConfirm.getByRole("button", { name: "Withdraw", exact: true }).click();
     const gone = page
       .getByRole("region", { name: "Thread", exact: true })
       .getByRole("status")
-      .filter({ hasText: /^That request isn't here anymore\.$/ });
+      .filter({ hasText: /^Pulled back\. Your copy keeps its photo\.$/ });
     await expect(gone).toBeFocused();
     await expect(page).not.toHaveURL(/[?&]request=/);
     await expect(firstTry.region).toHaveCount(0);
@@ -337,7 +332,15 @@ test(
     await expect(reviewHeading(declined)).toBeFocused();
     const declinedLabel = ((await reviewHeading(declined).textContent()) ?? "").replace(/^Photo: /, "");
     await review.getByLabel("Note to the collector (optional)").fill(crewNote);
+    // Decline asks first, inline: Keep takes the keyboard, Escape keeps, the pink Decline goes ahead.
     await review.getByRole("button", { name: "Decline", exact: true }).click();
+    const declineConfirm = review.getByRole("group", { name: "Decline and delete their photo?", exact: true });
+    await expect(declineConfirm.getByRole("button", { name: "Keep", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(declineConfirm).toHaveCount(0);
+    await expect(review.getByRole("button", { name: "Decline", exact: true })).toBeFocused();
+    await review.getByRole("button", { name: "Decline", exact: true }).click();
+    await declineConfirm.getByRole("button", { name: "Decline", exact: true }).click();
     await expect(review.getByRole("status").filter({ hasText: "Declined. Their photo stays on their copy." })).toBeVisible();
     await expect(suggested.getByText("Deleted when it was declined.", { exact: true })).toBeVisible();
     await expect(review.getByRole("button", { name: "Decline", exact: true })).toHaveCount(0);
@@ -384,6 +387,10 @@ test(
       await expect(stockNow.getByText("None yet.", { exact: true })).toHaveCount(0);
       await expectAccessible(page, { label: "Photo suggestion review, a card that has a stock photo" });
       await review.getByRole("button", { name: "Decline", exact: true }).click();
+      await review
+        .getByRole("group", { name: "Decline and delete their photo?", exact: true })
+        .getByRole("button", { name: "Decline", exact: true })
+        .click();
       await expect(review.getByRole("status").filter({ hasText: "Declined. Their photo stays on their copy." })).toBeVisible();
       // Declining the new one leaves the live stock photo where it was.
       await expect(stockFrontNow).toBeVisible();
@@ -410,7 +417,9 @@ test(
       await expect(stockTile).toBeVisible();
       await expect(ownTile).toHaveCount(0);
       const tile = visitor.getByRole("listitem").filter({ has: stockTile });
-      await expect(tile.getByText("Stock photo", { exact: true })).toBeVisible();
+      // Marked twice: a chip on the picture's corner, and the line under it.
+      await expect(stockTile.getByText("Stock photo", { exact: true })).toBeVisible();
+      await expect(tile.getByText("Stock photo", { exact: true })).toHaveCount(2);
       await expectAccessible(visitor, { label: "Public Up for Trade, a copy showing the card's stock photo" });
     } finally {
       await visitorContext.close();
@@ -435,7 +444,7 @@ test(
     await expect(page.getByRole("heading", { level: 1, name: "Requests", exact: true })).toBeVisible();
     // The decline's note is a new reply, so the page opens on New reply.
     await expect(show.getByRole("radio", { name: "New reply", checked: true })).toBeVisible();
-    const row = yours.getByRole("list", { name: "Requests" }).getByRole("button", { name: new RegExp(`^${escapeRe(declinedLabel)}`) });
+    const row = yours.getByRole("list", { name: "Requests" }).getByRole("button", { name: new RegExp(`^Photo: ${escapeRe(declinedLabel)}`) });
     await expect(row.getByText("Declined", { exact: true })).toBeVisible();
     await expect(row.getByText("New reply", { exact: true })).toBeVisible();
     await row.click();
@@ -472,7 +481,7 @@ test(
     await stepOutOfThread(page, isMobile, thread, yours);
     await show.getByRole("radio", { name: "Closed" }).click();
     // Card 1 has two closed suggestions: the approved one and the second, declined.
-    const keptRows = yours.getByRole("list", { name: "Requests" }).getByRole("button", { name: new RegExp(`^${escapeRe(keptLabel)}`) });
+    const keptRows = yours.getByRole("list", { name: "Requests" }).getByRole("button", { name: new RegExp(`^Photo: ${escapeRe(keptLabel)}`) });
     await expect(keptRows.filter({ has: page.getByText("Declined", { exact: true }) })).toBeVisible();
     const keptRow = keptRows.filter({ has: page.getByText("Added", { exact: true }) });
     await expect(keptRow).toBeVisible();

@@ -1,8 +1,9 @@
 /**
  * NEO-381 — the crew's review of one stock photo suggestion
  * (`PhotoReview`): Approve waits (aria-disabled, with the reason as its
- * description) while a side is still being made, and when none came out;
- * Approve and Decline each land on an outcome line; a request the collector
+ * description) while a side is still being made, and when none came out
+ * (then its line says the collector can suggest again); Decline asks first,
+ * inline; Approve and Decline each land on an outcome line; a request the collector
  * closed has nothing to decide. The server half is catalogPhotos.test.ts.
  */
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -93,7 +94,7 @@ describe("Approve waits on the render", () => {
     const button = approveButton();
     expect(button.getAttribute("aria-disabled")).toBe("true");
     expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe(
-      "Their photo didn't come out.",
+      "Their photo didn't come out. Decline it and they can suggest again.",
     );
     expect(screen.getByRole("button", { name: "Decline" }).getAttribute("aria-disabled")).toBeNull();
   });
@@ -124,7 +125,7 @@ describe("Approve's status line", () => {
     const button = approveButton();
     expect(button.getAttribute("aria-disabled")).toBe("true");
     expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe(
-      "Their photo didn't come out.",
+      "Their photo didn't come out. Decline it and they can suggest again.",
     );
   });
 });
@@ -147,13 +148,44 @@ describe("the outcome lines", () => {
     expect(await screen.findByText("Added. It's the card's stock photo now.")).toBeTruthy();
   });
 
-  it("Decline, with no note sent when the note is blank", async () => {
+  it("Decline asks first, then declines with no note sent when the note is blank", async () => {
     answers.set("catalogPhotos:review", review([side("front", "submitted")]));
     answers.set("catalogPhotos:decline", null);
     show();
     fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    const confirm = screen.getByRole("group", { name: "Decline and delete their photo?" });
+    expect(calls).toEqual([]);
+    fireEvent.click(within(confirm).getByRole("button", { name: "Decline" }));
     expect(await screen.findByText("Declined. Their photo stays on their copy.")).toBeTruthy();
     expect(calls).toEqual([{ name: "catalogPhotos:decline", args: { requestId: "r1" } }]);
+  });
+
+  it("Decline's confirm: Keep takes the keyboard, Escape keeps and hands it back to Decline", async () => {
+    answers.set("catalogPhotos:review", review([side("front", "submitted")]));
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    const confirm = screen.getByRole("group", { name: "Decline and delete their photo?" });
+    const keep = within(confirm).getByRole("button", { name: "Keep" });
+    await waitFor(() => expect(document.activeElement).toBe(keep));
+    // The ask and Approve give way while the question is open: one Decline on screen.
+    expect(screen.getAllByRole("button", { name: "Decline" })).toHaveLength(1);
+    fireEvent.keyDown(keep, { key: "Escape" });
+    expect(screen.queryByRole("group", { name: "Decline and delete their photo?" })).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Decline" })));
+    expect(calls).toEqual([]);
+    // Keep does the same.
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    fireEvent.click(within(screen.getByRole("group", { name: "Decline and delete their photo?" })).getByRole("button", { name: "Keep" }));
+    expect(screen.queryByRole("group", { name: "Decline and delete their photo?" })).toBeNull();
+    expect(calls).toEqual([]);
+  });
+
+  it("the alert is empty and hidden until something is refused", () => {
+    answers.set("catalogPhotos:review", review([side("front", "submitted")]));
+    show();
+    const alert = screen.getByRole("alert");
+    expect(alert.childNodes).toHaveLength(0);
+    expect(alert.className).toContain("empty:hidden");
   });
 
   it("a refusal shows in the alert and leaves the buttons", async () => {

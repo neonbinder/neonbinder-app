@@ -186,6 +186,16 @@ describe("while the photos load", () => {
       clicks.mockRestore();
     }
   });
+
+  it("shows quiet tiles, never \"No … photo yet\", until the photos are in", () => {
+    forCards = undefined;
+    const { rerender } = render(<CatalogPhotosField cardId={CARD} label="#38 Mike Trout" />);
+    const box = screen.getByRole("region", { name: /Stock photos/ });
+    expect(within(box).queryByText(/photo yet/)).toBeNull();
+    forCards = [];
+    rerender(<CatalogPhotosField cardId={CARD} label="#38 Mike Trout" />);
+    expect(within(box).getByText("No front photo yet")).toBeTruthy();
+  });
 });
 
 describe("the empty tiles' words", () => {

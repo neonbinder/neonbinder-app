@@ -6,9 +6,10 @@
 // and files a copy at once ("I have it"). The admin (the same account) opens
 // the request in /admin/card-requests: it has photos, so the review offers the
 // checkbox "Also use as the stock photo", unticked. Ticked, "Add and approve"
-// adds the card, moves the copy onto it, and the outcome says "Their photo goes
-// on as its stock photo." (one side sent). In /requests the crew's message ends
-// "Your photo is now this card's stock photo for everyone." The photo is made
+// adds the card, moves the copy onto it, and the outcome says "Their photo is
+// being made into its stock photo." (one side sent). In /requests the crew's
+// message ends "Your photo is being made into this card's stock photo for
+// everyone." (the render posts how it came out as a later note). The photo is made
 // at the stock size in the background; once it lands, the card's face in the
 // collector's drawer is described "Stock photo" (the copy has no photo of its
 // own: the request's photo belonged to the private card, which the approval
@@ -170,7 +171,7 @@ test(
     // One side was sent, so "photo", singular.
     await expect(
       review.getByRole("status").filter({
-        hasText: `Added ${short} to Base. One line of their copies moved onto it. Their photo goes on as its stock photo.`,
+        hasText: `Added ${short} to Base. One line of their copies moved onto it. Their photo is being made into its stock photo.`,
       }),
     ).toBeVisible();
     await expect(asStock).toHaveCount(0);
@@ -195,10 +196,10 @@ test(
     const crewMessage = thread
       .getByRole("list", { name: "Messages" })
       .getByRole("listitem")
-      .filter({ hasText: "Your photo is now this card's stock photo for everyone." });
+      .filter({ hasText: "Your photo is being made into this card's stock photo for everyone." });
     await expect(crewMessage.getByText("Our crew", { exact: true })).toBeVisible();
     await expect(crewMessage).toHaveText(
-      new RegExp(`${escapeRe(crewNote)}\\s+Your photo is now this card's stock photo for everyone\\.$`),
+      new RegExp(`${escapeRe(crewNote)}\\s+Your photo is being made into this card's stock photo for everyone\\.$`),
     );
     await expectAccessible(page, { label: "Request thread, the stock photo consent line" });
     await stepOutOfThread(page, isMobile, thread, yours);
@@ -267,7 +268,9 @@ test(
       await expect(stockTile).toBeVisible();
       // Never passed off as the collector's own photo of this copy.
       await expect(ownTile).toHaveCount(0);
-      await expect(visitor.getByRole("listitem").filter({ has: stockTile }).getByText("Stock photo", { exact: true })).toBeVisible();
+      // Marked twice: a chip on the picture's corner, and the line under it.
+      await expect(stockTile.getByText("Stock photo", { exact: true })).toBeVisible();
+      await expect(visitor.getByRole("listitem").filter({ has: stockTile }).getByText("Stock photo", { exact: true })).toHaveCount(2);
       // Made at the stock size (`size=catalog`): 1000 px on its long side, from a 1400 px photo.
       const made = await servedPhotoSize(visitor, stockTile, "href", "catalog");
       expect(Math.max(made.w, made.h), "the stock photo is made at the stock size").toBe(1000);

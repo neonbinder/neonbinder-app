@@ -145,10 +145,14 @@ const MAX_DECISION_NOTE = 500;
 
 /**
  * NEO-381 — what the collector reads in their thread when their card
- * request's photo became the catalog card's stock photo (`approveCard`,
- * `useAsStockPhoto`). Flagged for copy sign-off.
+ * request's photo is queued to become the catalog card's stock photo
+ * (`approveCard`, `useAsStockPhoto`). The render has not run yet, so it says
+ * so; the render posts how it came out (`catalogPhotos.tellCardRequestOutcome`).
+ * `sides` is how many sides were queued. Flagged for copy sign-off.
  */
-export const STOCK_PHOTO_CONSENT_LINE = "Your photo is now this card's stock photo for everyone.";
+export function stockPhotoConsentLine(sides: number): string {
+  return `${sides === 1 ? "Your photo is" : "Your photos are"} being made into this card's stock photo for everyone.`;
+}
 
 const CARD_BEARING = new Set(["variantType", "insert", "parallel"]);
 
@@ -1260,7 +1264,7 @@ export const approveCard = mutation({
       if (args.useAsStockPhoto === true) {
         if (card.frontImageId) photos.push({ side: "front", storageId: card.frontImageId });
         if (card.backImageId) photos.push({ side: "back", storageId: card.backImageId });
-        stockPhotos = await queueCardRequestPhotos(ctx, { adminId, cardId: args.cardId, photos });
+        stockPhotos = await queueCardRequestPhotos(ctx, { adminId, requestId: request._id, cardId: args.cardId, photos });
       }
       await discardPrivateCard(ctx, card, photos.length > 0);
     } else if (!(await ctx.db.get(args.cardId))) {
@@ -1272,7 +1276,7 @@ export const approveCard = mutation({
       lastUpdated: Date.now(),
     });
     // The collector is told their photo is now everyone's to see, after the crew's own note.
-    const body = stockPhotos ? [note, STOCK_PHOTO_CONSENT_LINE].filter(Boolean).join("\n\n") : note;
+    const body = stockPhotos ? [note, stockPhotoConsentLine(stockPhotos)].filter(Boolean).join("\n\n") : note;
     await decide(ctx, request, adminId, "added", body);
     return { moved, ...(stockPhotos !== undefined ? { stockPhotos } : {}) };
   },

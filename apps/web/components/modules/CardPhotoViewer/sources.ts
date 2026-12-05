@@ -144,5 +144,6 @@ export function catalogPhotoSource(
       dismissFailure: () => calls.dismiss(s),
     };
   };
-  return { label, front: side("front"), back: side("back") };
+  // A stock photo is only ever its stored file: no scan to say is gone.
+  return { label, neverScanned: true, front: side("front"), back: side("back") };
 }

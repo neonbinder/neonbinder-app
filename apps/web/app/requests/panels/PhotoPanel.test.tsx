@@ -37,10 +37,10 @@ function suggestion(over: Record<string, unknown> = {}) {
     ...over,
   };
 }
-const show = () =>
+const show = (onWithdrawing?: (withdrawing: boolean) => void) =>
   render(
     <MemoryRouter>
-      <PhotoPanel id="r1" />
+      <PhotoPanel id="r1" onWithdrawing={onWithdrawing} />
     </MemoryRouter>,
   );
 const ask = () => screen.getByRole("button", { name: "Withdraw photo suggestion" });
@@ -81,22 +81,36 @@ describe("the withdraw confirm", () => {
     expect(calls).toEqual([]);
   });
 
-  it("the confirm's Withdraw sends it", async () => {
-    show();
+  it("the confirm's Withdraw sends it, and tells the page first", async () => {
+    const told = vi.fn((withdrawing: boolean) => {
+      // Told before the write goes out, so the thread's gone line is already worded.
+      if (withdrawing) expect(calls).toEqual([]);
+    });
+    show(told);
     fireEvent.click(ask());
     fireEvent.click(screen.getByRole("button", { name: "Withdraw" }));
     await waitFor(() => expect(calls).toEqual([{ name: "catalogPhotos:withdraw", args: { requestId: "r1" } }]));
+    expect(told.mock.calls).toEqual([[true]]);
+  });
+
+  it("the confirm's edge is the danger rule", () => {
+    show();
+    fireEvent.click(ask());
+    expect(confirmGroup()!.className).toContain("border-notice-danger-rule");
   });
 
   it("a refusal shows in the alert and the confirm stays to try again", async () => {
     answers.set("catalogPhotos:withdraw", () => {
       throw new Error("That photo is the card's stock photo now, so there's nothing to withdraw.");
     });
-    show();
+    const told = vi.fn();
+    show(told);
     fireEvent.click(ask());
     fireEvent.click(screen.getByRole("button", { name: "Withdraw" }));
     await waitFor(() => expect(screen.getByRole("alert").textContent).toMatch(/nothing to withdraw/));
     expect(screen.getByRole("button", { name: "Withdraw" }).getAttribute("aria-disabled")).toBeNull();
+    // Refused: the page hears it is not going after all.
+    expect(told.mock.calls).toEqual([[true], [false]]);
   });
 });
 
@@ -113,6 +127,28 @@ describe("what the panel offers", () => {
     expect(screen.getByRole("link", { name: "See it in your binder" }).getAttribute("href")).toBe(
       "/collection?tab=checklists&card=c1",
     );
+  });
+
+  it("a waiting one whose every side failed says what to do next", () => {
+    answers.set("catalogPhotos:suggestion", suggestion({ sides: [{ photoId: "p1", side: "front", status: "failed" }] }));
+    show();
+    expect(screen.getByText("This one didn't come out on our end. Withdraw it and suggest again.")).toBeTruthy();
+    // Not closed for them: Withdraw is still the way.
+    expect(ask()).toBeTruthy();
+  });
+
+  it("no next step while any side came out or is still being made", () => {
+    answers.set(
+      "catalogPhotos:suggestion",
+      suggestion({
+        sides: [
+          { photoId: "p1", side: "front", status: "failed" },
+          { photoId: "p2", side: "back", status: "pending" },
+        ],
+      }),
+    );
+    show();
+    expect(screen.queryByText(/didn't come out on our end/)).toBeNull();
   });
 
   it("a declined one says the copy keeps its photo", () => {

@@ -238,7 +238,7 @@ describe("NEO-381: \"Also use as the stock photo\"", () => {
       ]),
     );
     expect(
-      await screen.findByText("Added. One line of their copies moved onto it. Their photos go on as its stock photo."),
+      await screen.findByText("Added. One line of their copies moved onto it. Their photos are being made into its stock photo."),
     ).toBeTruthy();
   });
 
@@ -249,7 +249,7 @@ describe("NEO-381: \"Also use as the stock photo\"", () => {
     fireEvent.click(box()!);
     approveAsGold();
     expect(
-      await screen.findByText("Added. 2 lines of their copies moved onto it. Their photo goes on as its stock photo."),
+      await screen.findByText("Added. 2 lines of their copies moved onto it. Their photo is being made into its stock photo."),
     ).toBeTruthy();
   });
 });

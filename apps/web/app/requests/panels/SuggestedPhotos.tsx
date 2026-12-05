@@ -21,7 +21,7 @@ interface ShownPhoto {
  * link is never 0 px wide while its image loads. `object-contain` letterboxes
  * a photo that isn't card-shaped.
  */
-const FRAME = "flex aspect-[5/7] h-48 overflow-hidden rounded border bg-raised-deep";
+const FRAME = "flex aspect-[5/7] h-48 max-sm:h-40 overflow-hidden rounded border bg-raised-deep";
 const IMAGE = "h-full w-full object-contain text-xs text-ink-3";
 
 const SIDE_WORD = { front: "Front", back: "Back" } as const;
@@ -58,7 +58,7 @@ export function PhotoFrame({
         </a>
       ) : state === "making" ? (
         <div className={`${FRAME} ${edge} flex-col items-center justify-center gap-2 border-dashed p-3 text-center`}>
-          <ArrowPathIcon aria-hidden="true" className="h-6 w-6 text-neon-blue-text motion-safe:animate-spin" />
+          <ArrowPathIcon aria-hidden="true" className="h-6 w-6 text-neon-blue-text animate-spin" />
           <span className="text-xs text-ink-2">
             <span className="sr-only">{alt}: </span>Making it…
           </span>
@@ -89,6 +89,11 @@ export function sideState(s: SuggestedSide): "ready" | "making" | "failed" | "go
   if (s.status === "pending") return "making";
   if (s.status === "failed") return "failed";
   return s.imageUrl && s.thumbUrl ? "ready" : "gone";
+}
+
+/** Every side the suggestion sent failed to render: nothing left for the crew to approve. */
+export function everySideFailed(sides: readonly SuggestedSide[]): boolean {
+  return sides.length > 0 && sides.every((s) => s.status === "failed");
 }
 
 /** A suggestion's sides in their frames, front first (the server sorts them). */

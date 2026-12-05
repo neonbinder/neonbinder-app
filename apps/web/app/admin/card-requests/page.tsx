@@ -214,7 +214,7 @@ export default function AdminCardRequestsPage() {
         <p className="text-sm text-ink-3">
           {sync
             ? "Sets collectors reported as held back or failing to sync. Closing one closes every report on that set."
-            : "Cards and sets collectors asked us to add. Until we do, each one is theirs alone."}
+            : "Cards, sets and photos collectors asked us to add."}
         </p>
       </div>
 

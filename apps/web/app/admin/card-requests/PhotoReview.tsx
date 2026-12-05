@@ -18,7 +18,9 @@ import { PhotoFrame, SuggestedSides } from "@/app/requests/panels/SuggestedPhoto
  * A side is made in the background after the collector sends it. While one
  * is still being made, Approve waits (`stillMaking` on the server too). A
  * side that didn't come out is shown as such; Approve takes the sides that
- * did, and with none left only Decline is live. Every photo opens full size in
+ * did, and with none left only Decline is live (its line says the collector
+ * can suggest again). Decline asks first, inline, as the collector's Withdraw
+ * does: Keep takes the keyboard, Escape keeps. Every photo opens full size in
  * a new tab, as a card request's photos do.
  */
 export default function PhotoReview({ requestId, onDone }: { requestId: string; onDone: () => void }) {
@@ -35,6 +37,17 @@ export default function PhotoReview({ requestId, onDone }: { requestId: string; 
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
+  // Decline's inline confirm. The keyboard follows the question: onto Keep, and back to Decline when kept.
+  const [confirmingDecline, setConfirmingDecline] = useState(false);
+  const keepButton = useRef<HTMLButtonElement>(null);
+  const declineAsk = useRef<HTMLButtonElement>(null);
+  const declineQuestionId = useId();
+  const askedDecline = useRef(false);
+  useEffect(() => {
+    if (confirmingDecline) keepButton.current?.focus();
+    else if (askedDecline.current) declineAsk.current?.focus();
+    askedDecline.current = confirmingDecline;
+  }, [confirmingDecline]);
 
   const loaded = r !== undefined;
   const making = !!r && r.sides.some((s) => s.status === "pending");
@@ -57,7 +70,7 @@ export default function PhotoReview({ requestId, onDone }: { requestId: string; 
   const approveState = making
     ? "Still making their photo…"
     : ready === 0
-      ? "Their photo didn't come out."
+      ? "Their photo didn't come out. Decline it and they can suggest again."
       : sawMaking
         ? "Ready to approve."
         : "";
@@ -92,40 +105,85 @@ export default function PhotoReview({ requestId, onDone }: { requestId: string; 
             value={note}
             onChange={(e) => setNote(e.target.value)}
           />
-          <div className="flex flex-wrap justify-end gap-2">
-            <NeonButton
-              type="button"
-              variant="negative"
-              outline
-              aria-disabled={busy || undefined}
-              onClick={() =>
-                void act(async () => {
-                  await decline({ requestId: r.requestId, ...noteArg });
-                  return "Declined. Their photo stays on their copy.";
-                })
-              }
+          {confirmingDecline ? (
+            <div
+              role="group"
+              aria-label="Decline and delete their photo?"
+              aria-describedby={declineQuestionId}
+              className="space-y-2 rounded-md border border-notice-danger-rule p-2"
+              onKeyDown={(e) => {
+                if (e.key !== "Escape") return;
+                // Escape answers the question, never the page around it.
+                e.preventDefault();
+                if (!busy) setConfirmingDecline(false);
+              }}
             >
-              Decline
-            </NeonButton>
-            <NeonButton
-              type="button"
-              variant="primary"
-              aria-disabled={busy || making || ready === 0 || undefined}
-              aria-describedby={approveStateId}
-              onClick={() =>
-                !making &&
-                ready > 0 &&
-                void act(async () => {
-                  const { sides } = await approve({ requestId: r.requestId, ...noteArg });
-                  return sides === 1
-                    ? "Added. It's the card's stock photo now."
-                    : "Added. Both sides are the card's stock photo now.";
-                })
-              }
-            >
-              Approve
-            </NeonButton>
-          </div>
+              <p id={declineQuestionId} className="text-sm text-ink">
+                Decline and delete their photo?
+              </p>
+              <div className="flex flex-wrap justify-end gap-2">
+                <NeonButton
+                  ref={keepButton}
+                  type="button"
+                  variant="secondary"
+                  outline
+                  className="max-sm:min-h-11"
+                  aria-disabled={busy || undefined}
+                  onClick={() => !busy && setConfirmingDecline(false)}
+                >
+                  Keep
+                </NeonButton>
+                <NeonButton
+                  type="button"
+                  variant="negative"
+                  className="max-sm:min-h-11"
+                  aria-disabled={busy || undefined}
+                  onClick={() =>
+                    void act(async () => {
+                      await decline({ requestId: r.requestId, ...noteArg });
+                      // Decided: the confirm goes with the buttons, and the outcome takes the keyboard.
+                      askedDecline.current = false;
+                      setConfirmingDecline(false);
+                      return "Declined. Their photo stays on their copy.";
+                    })
+                  }
+                >
+                  {busy ? "Declining…" : "Decline"}
+                </NeonButton>
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-wrap justify-end gap-2">
+              <NeonButton
+                ref={declineAsk}
+                type="button"
+                variant="negative"
+                outline
+                aria-disabled={busy || undefined}
+                onClick={() => !busy && setConfirmingDecline(true)}
+              >
+                Decline
+              </NeonButton>
+              <NeonButton
+                type="button"
+                variant="primary"
+                aria-disabled={busy || making || ready === 0 || undefined}
+                aria-describedby={approveStateId}
+                onClick={() =>
+                  !making &&
+                  ready > 0 &&
+                  void act(async () => {
+                    const { sides } = await approve({ requestId: r.requestId, ...noteArg });
+                    return sides === 1
+                      ? "Added. It's the card's stock photo now."
+                      : "Added. Both sides are the card's stock photo now.";
+                  })
+                }
+              >
+                Approve
+              </NeonButton>
+            </div>
+          )}
           {/* Mounted with the buttons, so a screen reader hears Approve's wait end. */}
           <p id={approveStateId} role="status" className="text-right text-xs text-ink-3">
             {approveState}
@@ -137,8 +195,9 @@ export default function PhotoReview({ requestId, onDone }: { requestId: string; 
         <p className="text-sm text-ink-2">The collector closed this request. Nothing left to decide.</p>
       )}
 
-      <p role="alert" className="min-h-[1.25rem] text-sm text-neon-pink-text">
-        {problem ?? ""}
+      {/* Mounted from the start so it is announced; empty, it hides itself. */}
+      <p role="alert" className="text-sm text-neon-pink-text empty:hidden">
+        {problem}
       </p>
       {/* Mounted from the start, so the outcome is announced. */}
       <div role="status" ref={outcome} tabIndex={-1} className="rounded-md focus-outline">
@@ -165,12 +224,13 @@ export default function PhotoReview({ requestId, onDone }: { requestId: string; 
           Photo: {r.label}
         </h3>
         <p className="text-xs text-ink-3">
-          Suggested {new Date(r.requestedAt).toLocaleString()}
+          Suggested {new Date(r.requestedAt).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
           {r.card === null ? " · that card isn't in the catalog anymore" : ""}
         </p>
       </div>
 
-      <div className="flex flex-wrap gap-x-8 gap-y-5">
+      {/* Side by side on a phone too: the suggestion beside the stock photo it would replace. */}
+      <div className="flex flex-wrap gap-x-4 gap-y-5 sm:gap-x-8">
         <section aria-labelledby={suggestedId} className="space-y-2">
           <h4 id={suggestedId} className="text-sm font-semibold text-ink-2">
             {r.status === "added" ? "Their photo, now the stock photo" : "Suggested"}

@@ -89,7 +89,7 @@ export default function RequestReview({
   const hasPhotos = r.kind === "card" && !!card && !!(card.frontImageUrl || card.backImageUrl);
   const stockArg = hasPhotos && useAsStock ? { useAsStockPhoto: true } : {};
   const stockLine = (stockPhotos: number | undefined) =>
-    stockPhotos ? ` ${stockPhotos === 1 ? "Their photo goes" : "Their photos go"} on as its stock photo.` : "";
+    stockPhotos ? ` ${stockPhotos === 1 ? "Their photo is" : "Their photos are"} being made into its stock photo.` : "";
 
   const act = async (what: () => Promise<string>) => {
     if (busy) return;

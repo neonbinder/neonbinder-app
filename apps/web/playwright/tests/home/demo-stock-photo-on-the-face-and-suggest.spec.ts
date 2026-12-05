@@ -9,7 +9,7 @@
 // card's name and describes what it draws: "Stock photo". The visitor edits one
 // of the copies and adds a front photo: the face now draws their own photo
 // ("Photo"), so the stock photo stands in only while no copy has one. Then
-// Suggest for the catalog: the box says "Sent! Our crew will give them a look."
+// Suggest for the catalog: the box says "Sent! Our crew will give it a look."
 // and the button becomes "Suggested for the catalog", which takes the keyboard.
 // Browser Back closes the drawer (it rides on the URL).
 //
@@ -63,7 +63,7 @@ test(
     const suggest = form.getByRole("button", { name: "Suggest for the catalog", exact: true, disabled: false });
     await expect(suggest).toBeVisible();
     await suggest.click();
-    await expect(panel.getByRole("status")).toHaveText("Sent! Our crew will give them a look.");
+    await expect(panel.getByRole("status")).toHaveText("Sent! Our crew will give it a look.");
     const suggested = form.getByText("Suggested for the catalog", { exact: true });
     await expect(suggested).toBeVisible();
     // The button went with the send; the note took the keyboard, never the page.

@@ -138,7 +138,11 @@ function RequestRow({ row, open, onOpen }: { row: Row; open: boolean; onOpen: (i
           open ? "border-neon-blue bg-raised" : "border-rule-strong hover:border-neon-blue"
         }`}
       >
-        <span className="block text-sm text-ink">{row.label}</span>
+        <span className="block text-sm text-ink">
+          {/* NEO-381 — a photo suggestion is named as the crew's queue names it. */}
+          {row.kind === "photo" && <span className="text-ink-3">Photo: </span>}
+          {row.label}
+        </span>
         <span className="mt-1 flex flex-wrap items-center gap-1.5">
           {marketplace && (
             <span className={`${PILL} border-rule-strong text-ink-2`}>
