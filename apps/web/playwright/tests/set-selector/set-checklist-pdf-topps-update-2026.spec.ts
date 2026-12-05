@@ -116,7 +116,7 @@ const rcToggle = (drawer: Locator) =>
 test(
   "Set checklist — a PDF with a Rookie tag column and numbers glued to names reads all 3,848 cards in 98 sections, and a tagged card is built with RC (NEO-734)",
   { tag: ["@set-selector"] },
-  async ({ page, signIn, env }) => {
+  async ({ page, signIn, env, isMobile }) => {
     const T = env.ATTEMPT_TOKEN;
     const SET = `tut${T}`;
     const target = { sport: `tus${T}`, year: "2026", manufacturer: "Topps", set: SET };
@@ -187,6 +187,14 @@ test(
     // ══ 3. THE CARDS, in their drawers ══
     // US1: the tag column's Rookie, on a line whose number is glued to the name.
     const rookie = await openCardDrawer(page, ROOKIE);
+    if (isMobile) {
+      // The drawer is a full-width sheet on a phone, a side panel on a desktop.
+      const viewport = page.viewportSize();
+      const box = await rookie.boundingBox();
+      expect(viewport, "the project sets a viewport").not.toBeNull();
+      expect(box, "the drawer is laid out").not.toBeNull();
+      expect(box!.width, "on a phone the drawer takes the screen's width").toBeGreaterThanOrEqual(viewport!.width * 0.9);
+    }
     await expect(rcToggle(rookie)).toHaveAttribute("aria-pressed", "true");
     await expectAccessible(page, { within: rookie, label: "Card drawer of a Rookie-tagged card read from a PDF" });
     await closeCardDrawer(page, rookie);
