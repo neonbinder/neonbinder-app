@@ -1894,6 +1894,10 @@ function pdfColumnAnchors(records: readonly ChecklistCellRecord[]) {
   const byPage = new Map<number, [number[], number[], number[]]>();
   for (const record of records) {
     if (record.cells.length !== 3 || !record.xs || record.xs.length !== 3) continue;
+    // NEO-734: a line ending in the tag column ("255 Byron Buxton | Team |
+    // Rookie") has its cells shifted a column, so its second cell is not
+    // where the name column starts. It places no column.
+    if (isRookieTagCell(record.cells[2])) continue;
     const page = record.page ?? 0;
     let lists = byPage.get(page);
     if (!lists) byPage.set(page, (lists = [[], [], []]));
@@ -2453,9 +2457,22 @@ function readPdfLine(
 ): CellsRead {
   const last = record.cells[record.cells.length - 1];
   if (record.cells.length < 3 || !isRookieTagCell(last)) return readPdfCells(record, anchors, setYear);
-  const read = readPdfCells({ ...record, cells: record.cells.slice(0, -1) }, anchors, setYear);
+  const read = readPdfCells(
+    { ...record, cells: record.cells.slice(0, -1), xs: record.xs?.slice(0, -1) },
+    anchors,
+    setYear,
+  );
   return "row" in read ? { ...read, row: { ...read.row, rookie: true as const } } : read;
 }
+
+/**
+ * NEO-734: how far left of the name column (in PDF points) a cell must start
+ * to be read as a glued number and name. In the Topps Update file a glued cell
+ * starts 9.5 to 33 points left of the name column (x 90 to 114 against
+ * 123.6), a name at the column starts on it; 2 points keeps a cell that only
+ * sits a hair left of the column (rounding, kerning) from being split.
+ */
+const GLUED_NUMBER_MARGIN = 2;
 
 function readPdfCells(
   record: ChecklistCellRecord,
@@ -2469,13 +2486,17 @@ function readPdfCells(
   const [first, second] = cells;
   if (!isNno(first) && cleanNumber(first) === null) {
     // The number glued to the front of the name cell (NEO-734): only a cell
-    // known to start left of the name column, where a glued number sits. A name
-    // that starts at the column ("1982 Topps Cal Ripken …") has no number
-    // before it.
-    const x = record.xs?.[0];
+    // known to start clearly left of the name column (`GLUED_NUMBER_MARGIN`),
+    // where a glued number sits. A name that starts at the column ("1982 Topps
+    // Cal Ripken …") has no number before it. A position counts only when the
+    // line has one x per cell.
+    const x = record.xs?.length === cells.length ? record.xs[0] : undefined;
     const nameColumn = anchors[1];
     const startsBeforeName =
-      x !== undefined && nameColumn !== null && nameColumn !== undefined && x < nameColumn;
+      x !== undefined &&
+      nameColumn !== null &&
+      nameColumn !== undefined &&
+      x < nameColumn - GLUED_NUMBER_MARGIN;
     const glued = startsBeforeName ? splitLeadingNumber(first, setYear) : null;
     if (glued) return rowFromColumns(POSITIONAL, [glued.number, glued.name, second], setYear, "free");
     // No number: a card printed without one (Topps' "FANATICS AUTHENTICS").
