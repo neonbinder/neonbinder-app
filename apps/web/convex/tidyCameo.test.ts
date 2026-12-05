@@ -589,31 +589,33 @@ describe("cameoShapedForSet: the same rule, on a disagreement still in Match Car
     expect(several.checklistConflict.players).not.toHaveProperty("cameoShaped");
   });
 
-  // Tidy Up's button reads the stored entry, which `buildDisagreements` makes
-  // from BSC's, SportLots' and the checklist's names: three values offer nothing.
-  test("BSC one name, SportLots another, the checklist a third: not marked, it keeps its pills", async () => {
+  // Tidy Up's button reads `[checklistConflict.marketplace, checklist]` only: the
+  // commit never stores the BSC-versus-SportLots roster, so it is not a value.
+  test("BSC and SportLots rosters differ: the checklist conflict alone decides the mark", async () => {
     const t = newT();
     const { w } = await setup(t);
     const platformData = { bsc: { ref: "b" }, sportlots: { ref: "s" } };
-    const three = fetched(
+    const rosterDiffers = fetched(
       "5",
       { marketplace: [CPC], checklist: [LINDOR] },
       { playersConflict: { bsc: [CPC], sportlots: ["Other CPC"] }, platformData },
     );
-    // The same card without the SportLots roster is the two-value cameo shape.
-    const two = fetched("6", { marketplace: [CPC], checklist: [LINDOR] }, { platformData });
-    // BSC and SportLots disagree, but the checklist names one of them: two values.
-    const folded = fetched(
+    const noRoster = fetched("6", { marketplace: [CPC], checklist: [LINDOR] }, { platformData });
+    const rosterFolded = fetched(
       "7",
       { marketplace: [CPC], checklist: [LINDOR] },
       { playersConflict: { bsc: [CPC], sportlots: [LINDOR] }, platformData },
     );
     const asked: number[] = [];
-    await markCameoShapedConflicts(runQueryOn(t, asked), w.set, [three, two, folded]);
-    expect(asked).toEqual([2]);
-    expect(three.checklistConflict.players).not.toHaveProperty("cameoShaped");
-    expect(two.checklistConflict.players).toMatchObject({ cameoShaped: true });
-    expect(folded.checklistConflict.players).toMatchObject({ cameoShaped: true });
+    await markCameoShapedConflicts(runQueryOn(t, asked), w.set, [
+      rosterDiffers,
+      noRoster,
+      rosterFolded,
+    ]);
+    expect(asked).toEqual([3]);
+    expect(rosterDiffers.checklistConflict.players).toMatchObject({ cameoShaped: true });
+    expect(noRoster.checklistConflict.players).toMatchObject({ cameoShaped: true });
+    expect(rosterFolded.checklistConflict.players).toMatchObject({ cameoShaped: true });
   });
 
   test("a lookup that fails marks nothing and logs one line without a name", async () => {

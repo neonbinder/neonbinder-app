@@ -16960,10 +16960,11 @@ export async function resolveChecklistPlaceSets(
  * NEO-736 — stamp `cameoShaped` on every players disagreement the Tidy Up cameo
  * button would offer, by the same rule (`tidyCameo.cameoOfferForValues`, read
  * through `tidyCameo.cameoShapedForSet`) and on the same values: the card's
- * disagreement is built by `buildDisagreements`, exactly as the commit stores
- * it, so the BSC-versus-SportLots roster counts as a value (three values offer
- * nothing, and the card keeps its pills). Match Cards shows no name pills for
- * a stamped card, so the dialog needs only this boolean, not a player lookup.
+ * disagreement is built by `buildDisagreements` from the checklist conflict
+ * alone (`[checklistConflict.marketplace, checklist]`), the values the commit
+ * stores and Tidy Up's button reads; the BSC-versus-SportLots roster is not
+ * one of them. Match Cards shows no name pills for a stamped card, so the
+ * dialog needs only this boolean, not a player lookup.
  * Used by `fetchCardChecklist` step 3c.
  *
  * Only a disagreement of one name against one name can be a cameo, so only
@@ -16981,7 +16982,6 @@ export async function markCameoShapedConflicts(
   cards: ReadonlyArray<{
     cardNumber: string;
     platformData?: { bsc?: unknown; sportlots?: unknown };
-    playersConflict?: { bsc: string[]; sportlots: string[] };
     checklistConflict?: {
       players?: {
         marketplace: string[];
@@ -17010,14 +17010,14 @@ export async function markCameoShapedConflicts(
       const entry = buildDisagreements(
         {
           cardNumber: card.cardNumber,
-          ...(card.playersConflict ? { playersConflict: card.playersConflict } : {}),
           checklistConflict: { players },
         },
         marketplaceSources,
       ).find((e) => e.field === "players");
       values = entry ? entry.values.map((o) => o.value) : [];
     } catch {
-      // The commit refuses such a card too (a name or entry too long to keep).
+      // A name or entry too long to keep: the card is left unmarked and shows
+      // its pills (fail-safe, as for a failed batch).
       unreadable++;
       continue;
     }
