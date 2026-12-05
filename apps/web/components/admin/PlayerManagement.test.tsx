@@ -1887,6 +1887,207 @@ describe("PlayerManagement — the detail panel", () => {
       expect(managerBox().checked).toBe(false);
     });
 
+    it("Cancel hands focus to the edited row's button, not the page", () => {
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      editRow("Seattle Mariners · 1989–1999");
+      const cancel = screen.getByRole("button", { name: "Cancel" });
+      cancel.focus();
+      fireEvent.click(cancel);
+
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Seattle Mariners · 1989–1999" }),
+      );
+    });
+
+    it("Escape in either year field cancels the edit and restores focus", () => {
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      for (const field of [fromField, toField]) {
+        editRow("Seattle Mariners · 2009–present");
+        fireEvent.change(toField(), { target: { value: "2012" } });
+        fireEvent.keyDown(field(), { key: "Escape" });
+
+        expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+        expect(screen.getByRole("button", { name: "Add stint" })).toBeTruthy();
+        expect(fromField().value).toBe("");
+        expect(toField().value).toBe("");
+        expect(careerRows()).toEqual([
+          "Seattle Mariners · 1989–1999",
+          "Seattle Mariners · 2009–present",
+        ]);
+        expect(document.activeElement).toBe(
+          screen.getByRole("button", { name: "Seattle Mariners · 2009–present" }),
+        );
+      }
+    });
+
+    it("Escape does nothing while adding", () => {
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      fireEvent.change(fromField(), { target: { value: "2020" } });
+      fireEvent.keyDown(fromField(), { key: "Escape" });
+
+      expect(fromField().value).toBe("2020");
+    });
+
+    it("announces which stint is being edited, and stops when the edit ends", () => {
+      render(<PlayerManagement />);
+      selectGriffey();
+      const said = () =>
+        screen
+          .getAllByRole("status")
+          .map((el) => el.textContent)
+          .filter((t) => t?.startsWith("Editing "));
+
+      expect(said()).toEqual([]);
+
+      editRow("Seattle Mariners · 1989–1999");
+      expect(said()).toEqual(["Editing Seattle Mariners stint"]);
+      fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+      expect(said()).toEqual([]);
+
+      editRow("Seattle Mariners · 1989–1999");
+      expect(said()).toEqual(["Editing Seattle Mariners stint"]);
+      fireEvent.click(screen.getByRole("button", { name: "Update stint" }));
+      expect(said()).toEqual([]);
+
+      editRow("Seattle Mariners · 2009–present");
+      fireEvent.click(screen.getByLabelText("Remove Seattle Mariners 2009 stint"));
+      expect(said()).toEqual([]);
+    });
+
+    it("describes every stint button by one line that does not touch its name", () => {
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      const hint = "Loads this stint into the form below to edit it";
+      const buttons = [
+        screen.getByRole("button", { name: "Seattle Mariners · 1989–1999" }),
+        screen.getByRole("button", { name: "Seattle Mariners · 2009–present" }),
+      ];
+      const ids = buttons.map((b) => b.getAttribute("aria-describedby"));
+      expect(ids[0]).toBeTruthy();
+      expect(ids[1]).toBe(ids[0]);
+      expect(document.getElementById(ids[0] as string)?.textContent).toBe(hint);
+    });
+
+    it("marks the edited row with a rule as well as the wash, without shifting the others", () => {
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      const rowOf = (name: string) =>
+        screen.getByRole("button", { name }).closest("li") as HTMLElement;
+      expect(rowOf("Seattle Mariners · 1989–1999").className).toContain(
+        "border-transparent",
+      );
+      editRow("Seattle Mariners · 1989–1999");
+      expect(rowOf("Seattle Mariners · 1989–1999").className).toContain(
+        "border-neon-blue-text",
+      );
+      for (const name of [
+        "Seattle Mariners · 1989–1999",
+        "Seattle Mariners · 2009–present",
+      ]) {
+        expect(rowOf(name).className).toContain("border-l-2");
+      }
+    });
+
+    it("selecting another player mid-edit empties the row and ends the edit", () => {
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      editRow("Seattle Mariners · 1989–1999");
+      fireEvent.click(screen.getByRole("button", { name: /Mike Trout/ }));
+
+      expect(fromField().value).toBe("");
+      expect(toField().value).toBe("");
+      expect(managerBox().checked).toBe(false);
+      expect(screen.getByRole("button", { name: "Add stint" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Update stint" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+      expect(screen.queryByText(/^Editing /)).toBeNull();
+    });
+
+    it("a re-seed of the live row mid-edit ends the edit", () => {
+      // The row grows a stint under the open panel (the NEO-235 enrichment
+      // path); the draft was untouched, so it adopts the row, and the index the
+      // edit held no longer names the same stint.
+      const { rerender } = render(<PlayerManagement />);
+      selectGriffey();
+
+      editRow("Seattle Mariners · 1989–1999");
+      PLAYERS_BY_ID["p-griffey"] = {
+        ...GRIFFEY,
+        teamYears: [
+          { teamId: "t-reds", fromYear: 1980, toYear: 1985 },
+          ...GRIFFEY.teamYears,
+        ],
+      };
+      rerender(<PlayerManagement />);
+
+      expect(careerRows()).toEqual([
+        "Cincinnati Reds · 1980–1985",
+        "Seattle Mariners · 1989–1999",
+        "Seattle Mariners · 2009–present",
+      ]);
+      expect(fromField().value).toBe("");
+      expect(toField().value).toBe("");
+      expect(screen.getByRole("button", { name: "Add stint" })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+      expect(screen.queryByText(/^Editing /)).toBeNull();
+      expect(
+        screen
+          .getByRole("list", { name: "Career history" })
+          .querySelector("[aria-current]"),
+      ).toBeNull();
+    });
+
+    it("an undated stint loaded for editing refuses Update until it has a start year", () => {
+      const withUndated = {
+        ...GRIFFEY,
+        teamYears: [{ teamId: "t-mariners" }, ...GRIFFEY.teamYears],
+      };
+      management = { players: [withUndated], totalCount: 1, truncated: false };
+      PLAYERS_BY_ID["p-griffey"] = withUndated;
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      editRow("Seattle Mariners · years unknown");
+      expect(fromField().value).toBe("");
+      fireEvent.click(screen.getByRole("button", { name: "Update stint" }));
+
+      expect(screen.getByRole("alert").textContent).toBe(
+        "Pick a team and a whole start year.",
+      );
+      // Still editing, nothing replaced.
+      expect(screen.getByRole("button", { name: "Update stint" })).toBeTruthy();
+      expect(careerRows()).toContain("Seattle Mariners · years unknown");
+    });
+
+    it("Update can flip the Manager box to change the stint's role", async () => {
+      render(<PlayerManagement />);
+      selectGriffey();
+
+      editRow("Seattle Mariners · 1989–1999");
+      fireEvent.click(managerBox());
+      fireEvent.click(screen.getByRole("button", { name: "Update stint" }));
+
+      expect(careerRows()).toEqual([
+        "Seattle Mariners · 1989–1999 · Manager",
+        "Seattle Mariners · 2009–present",
+      ]);
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(mockSavePlayerFields).toHaveBeenCalledTimes(1));
+      expect(mockSavePlayerFields.mock.calls[0][0].teamYears).toEqual([
+        { teamId: "t-mariners", fromYear: 1989, toYear: 1999, role: "manager" },
+        { teamId: "t-mariners", fromYear: 2009 },
+      ]);
+    });
+
     it("removing the stint under edit ends the edit", () => {
       render(<PlayerManagement />);
       selectGriffey();

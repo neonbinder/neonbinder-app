@@ -195,6 +195,11 @@ const SEARCH_DEBOUNCE_MS = 200;
  */
 const NEAR_MATCH_DEBOUNCE_MS = 300;
 
+/** A stint row's React key, and how focus finds the row again (NEO-735). */
+function stintRowKey(stint: Stint): string {
+  return `${stint.teamId}-${stint.fromYear}-${stint.role ?? "player"}`;
+}
+
 /**
  * `fromYear` ascending, open-ended stint last among stints starting the same
  * year — the same ordering `convex/players.ts#sortTeamYears` persists. Repeated
@@ -1546,6 +1551,15 @@ function PlayerDetail({
    * or end the edit.
    */
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
+  /**
+   * NEO-735 (a11y) — where focus goes when an edit ends. The stint rows by their
+   * list key (team, start year, role) rather than by index, and the "Add stint"
+   * button as the fallback.
+   */
+  const stintButtonRefs = useRef(new Map<string, HTMLButtonElement>());
+  const addStintButtonRef = useRef<HTMLButtonElement>(null);
+  /** The one sr-only line every stint row button is described by. */
+  const stintEditHintId = useId();
   const [stintError, setStintError] = useState<string | null>(null);
   const [nameTakenId, setNameTakenId] = useState<Id<"players"> | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -1842,6 +1856,14 @@ function PlayerDetail({
   /** "Cancel": leave the edit, the stint untouched, the add row empty again. */
   const cancelEditStint = () => {
     setStintError(null);
+    // NEO-735 (a11y) — "Cancel" unmounts itself, so focus would drop to the
+    // page. Hand it to the row that was being edited (still mounted: the stint
+    // is untouched), or to "Add stint".
+    const edited = editingIndex === null ? undefined : stints[editingIndex];
+    const rowButton = edited
+      ? stintButtonRefs.current.get(stintRowKey(edited))
+      : undefined;
+    (rowButton ?? addStintButtonRef.current)?.focus();
     setEditingIndex(null);
     clearPendingStint();
   };
@@ -1865,6 +1887,12 @@ function PlayerDetail({
    * those arrive later, and any ancestor that honours `defaultPrevented`.
    */
   const handleStintYearKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    // NEO-735 (a11y) — Escape is "Cancel" while a stint is being edited.
+    if (e.key === "Escape" && editingIndex !== null) {
+      e.preventDefault();
+      cancelEditStint();
+      return;
+    }
     if (e.key !== "Enter") return;
     e.preventDefault();
     if (checkPendingStint().stint) addStint();
@@ -2329,6 +2357,11 @@ function PlayerDetail({
             thing in this section the popover can never cover. */}
         <h3 className="text-base font-semibold">Career history</h3>
 
+        {/* NEO-735 (a11y) — what a stint row does, read after its name. */}
+        <span id={stintEditHintId} className="sr-only">
+          Loads this stint into the form below to edit it
+        </span>
+
         {stints.length === 0 ? (
           <p className="rounded-md border border-dashed border-rule px-3 py-2 text-sm text-ink-3">
             No stints recorded yet.
@@ -2340,9 +2373,14 @@ function PlayerDetail({
           >
             {stints.map((stint, index) => (
               <li
-                key={`${stint.teamId}-${stint.fromYear}-${stint.role ?? "player"}`}
-                className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-1 text-sm text-ink-2${
-                  editingIndex === index ? " bg-neon-blue/10" : ""
+                key={stintRowKey(stint)}
+                // NEO-735 (a11y) — the edited row carries a left rule as well as
+                // the wash: a 10% tint is under 3:1, the rule is not. Every row
+                // holds the same transparent border so none shifts.
+                className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-l-2 px-3 py-1 text-sm text-ink-2 ${
+                  editingIndex === index
+                    ? "border-neon-blue-text bg-neon-blue/10"
+                    : "border-transparent"
                 }`}
               >
                 {/* NEO-735 (Jason, 2026-12-05) — the stint row is a way to EDIT the
@@ -2363,8 +2401,14 @@ function PlayerDetail({
                     fails on a phone; a long team name was also clipped there. */}
                 <button
                   type="button"
+                  ref={(el) => {
+                    const key = stintRowKey(stint);
+                    if (el) stintButtonRefs.current.set(key, el);
+                    else stintButtonRefs.current.delete(key);
+                  }}
                   onClick={() => startEditStint(index)}
                   title={`Edit ${teamName(stint.teamId)} stint`}
+                  aria-describedby={stintEditHintId}
                   aria-current={editingIndex === index ? "true" : undefined}
                   className="inline-flex min-h-6 min-w-0 items-center justify-self-start rounded-sm text-left text-neon-blue-text underline underline-offset-2 transition-colors wrap-anywhere hover:decoration-2 focus-outline"
                 >
@@ -2474,7 +2518,12 @@ function PlayerDetail({
               Manager
             </Checkbox>
 
-            <NeonButton type="button" variant="secondary" onClick={addStint}>
+            <NeonButton
+              ref={addStintButtonRef}
+              type="button"
+              variant="secondary"
+              onClick={addStint}
+            >
               {editingIndex === null ? "Add stint" : "Update stint"}
             </NeonButton>
             {editingIndex !== null && (
@@ -2489,6 +2538,16 @@ function PlayerDetail({
             )}
           </div>
         </div>
+
+        {/* NEO-735 (a11y) — always mounted so the announcement is heard; its
+            text comes from `editingIndex`, so every path that ends an edit
+            (Update, Cancel, a re-seed, a player switch, removing the stint)
+            clears it. */}
+        <p role="status" className="sr-only">
+          {editingIndex !== null && stints[editingIndex]
+            ? `Editing ${teamName(stints[editingIndex].teamId)} stint`
+            : ""}
+        </p>
 
         {stintError && (
           <p role="alert" className="text-sm text-neon-pink-text">
