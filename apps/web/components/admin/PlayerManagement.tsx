@@ -2379,8 +2379,8 @@ function PlayerDetail({
                 // holds the same transparent border so none shifts.
                 className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 border-l-2 px-3 py-1 text-sm text-ink-2 ${
                   editingIndex === index
-                    ? "border-neon-blue-text bg-neon-blue/10"
-                    : "border-transparent"
+                    ? "border-l-neon-blue-text bg-neon-blue/10"
+                    : "border-l-transparent"
                 }`}
               >
                 {/* NEO-735 (Jason, 2026-12-05) — the stint row is a way to EDIT the

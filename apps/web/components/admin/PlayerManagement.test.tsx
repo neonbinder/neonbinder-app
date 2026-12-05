@@ -1982,11 +1982,11 @@ describe("PlayerManagement — the detail panel", () => {
       const rowOf = (name: string) =>
         screen.getByRole("button", { name }).closest("li") as HTMLElement;
       expect(rowOf("Seattle Mariners · 1989–1999").className).toContain(
-        "border-transparent",
+        "border-l-transparent",
       );
       editRow("Seattle Mariners · 1989–1999");
       expect(rowOf("Seattle Mariners · 1989–1999").className).toContain(
-        "border-neon-blue-text",
+        "border-l-neon-blue-text",
       );
       for (const name of [
         "Seattle Mariners · 1989–1999",
