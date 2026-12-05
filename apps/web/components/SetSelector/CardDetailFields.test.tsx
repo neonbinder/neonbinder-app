@@ -11,7 +11,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // NEO-381: the stock photo field reads Convex on its own; its own tests cover it.
 vi.mock("@/components/modules/PhotoPairField/CatalogPhotosField", () => ({
-  default: () => <div aria-label="Stock photos (stub)" />,
+  // The props it is handed, so the label it shows the photos under can be read (NEO-381).
+  default: ({ label, legacyAlt }: { label: string; legacyAlt?: string }) => (
+    <div aria-label="Stock photos (stub)" data-label={label} data-legacy-alt={legacyAlt} />
+  ),
   useStockPhotos: () => undefined,
 }));
 vi.mock("../../convex/_generated/api", () => ({
@@ -166,5 +169,32 @@ describe("CardDetailPanel still renders every section (NEO-645 regression)", () 
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Done editing card" })).toBeTruthy();
     expect(screen.getByLabelText("Previous card")).toBeTruthy();
+  });
+});
+
+describe("the stock photos' label (NEO-381)", () => {
+  function photosFor(over: Partial<CardDetailCard>) {
+    function One() {
+      const status = useFieldToast();
+      return <CardDetailFields card={{ ...card, ...over }} ancestorChain={chain} sections={["images"]} status={status} />;
+    }
+    render(<One />);
+    return screen.getByLabelText("Stock photos (stub)");
+  }
+
+  it("is the number and the name", () => {
+    const field = photosFor({ cardNumber: "38b", cardName: "Mike Trout" });
+    expect(field.getAttribute("data-label")).toBe("#38b Mike Trout");
+    expect(field.getAttribute("data-legacy-alt")).toBe("Mike Trout");
+  });
+
+  it("with no card number has no leading #", () => {
+    const field = photosFor({ cardNumber: "", cardName: "Mike Trout" });
+    expect(field.getAttribute("data-label")).toBe("Mike Trout");
+  });
+
+  it("with no name is the number alone, with no trailing space", () => {
+    const field = photosFor({ cardNumber: "38", cardName: "" });
+    expect(field.getAttribute("data-label")).toBe("#38");
   });
 });

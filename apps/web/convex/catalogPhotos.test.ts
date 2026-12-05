@@ -25,7 +25,9 @@ import {
   MAX_CATALOG_UPLOADS_PER_HOUR,
   catalogSizeProblem,
 } from "./catalogPhotos";
-import { CATALOG_PHOTO_HOLD_MS, catalogPhotoObjectKey } from "./lib/catalogPhotoRows";
+import { CARD_ROWS_CAP, CATALOG_PHOTO_HOLD_MS, catalogPhotoObjectKey } from "./lib/catalogPhotoRows";
+import { MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT, MAX_PHOTO_EDIT_RENDERS_PER_HOUR } from "./lib/photoEdit";
+import { PHOTO_EDIT_COPY } from "./photoEditRows";
 import { imageDimensions } from "./lib/imageDimensions";
 import { removeCardRow } from "./cardRowDelete";
 import { createCardCountLedger } from "./cardCounts";
@@ -312,7 +314,13 @@ describe("finishUpload reads the stored header (R2 stubbed)", () => {
     return out;
   }
 
-  async function finishWith(image: Uint8Array, declaredType = "image/jpeg", thumbBytes: Uint8Array = jpegOf(257, 360, 60)) {
+  async function finishWith(
+    image: Uint8Array,
+    declaredType = "image/jpeg",
+    thumbBytes: Uint8Array = jpegOf(257, 360, 60),
+    /** The thumb GET's status (its HEAD still answers 200). */
+    thumbGetStatus = 200,
+  ) {
     for (const [k, val] of Object.entries(R2_ENV)) vi.stubEnv(k, val);
     const s = await setup();
     const thumb = thumbBytes.byteLength;
@@ -333,6 +341,7 @@ describe("finishUpload reads the stored header (R2 stubbed)", () => {
       if (request.method === "HEAD") {
         return new Response(null, { status: 200, headers: { "content-length": String(length), "content-type": declaredType } });
       }
+      if (isThumb && thumbGetStatus !== 200) return new Response(null, { status: thumbGetStatus });
       return new Response(isThumb ? thumbBytes : image, {
         status: 200,
         headers: { "content-length": String(length), "content-type": declaredType },
@@ -382,6 +391,30 @@ describe("finishUpload reads the stored header (R2 stubbed)", () => {
     expect((await rowOf(s, photoId))?.status).toBe("pending");
   });
 
+  test("a thumb in another format than the photo (a WebP header under a JPEG) is refused as unreadable", async () => {
+    const le24 = (n: number) => [n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff];
+    const ascii = (t: string) => [...t].map((c) => c.charCodeAt(0));
+    const payload = [0, 0, 0, 0, ...le24(252 - 1), ...le24(360 - 1)];
+    const body = [...ascii("WEBP"), ...ascii("VP8X"), payload.length, 0, 0, 0, ...payload];
+    const webpThumb = Uint8Array.from([...ascii("RIFF"), body.length & 0xff, body.length >> 8, 0, 0, ...body]);
+    expect(imageDimensions(webpThumb)).toEqual({ format: "webp", width: 252, height: 360 });
+    const { s, photoId, result } = await finishWith(jpegOf(700, 1000), "image/jpeg", webpThumb);
+    expect(String(result)).toContain("couldn't read that photo");
+    expect((await rowOf(s, photoId))?.status).toBe("pending");
+  });
+
+  test("a thumb that can't be read back from R2 is refused as not uploaded", async () => {
+    const { s, photoId, result } = await finishWith(jpegOf(700, 1000), "image/jpeg", jpegOf(257, 360, 60), 404);
+    expect(String(result)).toContain("didn't finish uploading");
+    expect((await rowOf(s, photoId))?.status).toBe("pending");
+  });
+
+  test("a thumb exactly 360 px on its long edge is taken", async () => {
+    const { s, photoId, result } = await finishWith(jpegOf(700, 1000), "image/jpeg", jpegOf(360, 252, 60));
+    expect(result).toBeNull();
+    expect((await rowOf(s, photoId))?.status).toBe("live");
+  });
+
   test("a stored type that isn't the signed one is refused before the bytes are read", async () => {
     const { s, photoId, result, methods } = await finishWith(jpegOf(700, 1000), "image/png");
     expect(String(result)).toContain("didn't finish uploading");
@@ -420,6 +453,31 @@ describe("remove, undo and swap", () => {
     const photoId = await insertStock(s, s.fx.gooden1, "front", { status: "replaced", since: Date.now() - CATALOG_PHOTO_HOLD_MS - 1 });
     await s.t.mutation(internal.catalogPhotos.sweepCatalogPhotos, {});
     await expect(s.admin.mutation(api.catalogPhotos.undoRemove, { photoId })).rejects.toThrow(/can't be undone/);
+  });
+
+  test("undoRemove is refused past the hour even before the sweep runs, and the row is left as it was", async () => {
+    const s = await setup();
+    const since = Date.now() - CATALOG_PHOTO_HOLD_MS - 1000;
+    const photoId = await insertStock(s, s.fx.gooden1, "front", { status: "replaced", since });
+    await expect(s.admin.mutation(api.catalogPhotos.undoRemove, { photoId })).rejects.toThrow(CATALOG_PHOTO_COPY.cantUndo);
+    expect(await rowOf(s, photoId)).toMatchObject({ status: "replaced", since });
+  });
+
+  test("undoRemove still works near the end of the hour", async () => {
+    const s = await setup();
+    const photoId = await insertStock(s, s.fx.gooden1, "front", { status: "replaced", since: Date.now() - CATALOG_PHOTO_HOLD_MS + 60_000 });
+    await s.admin.mutation(api.catalogPhotos.undoRemove, { photoId });
+    expect((await rowOf(s, photoId))?.status).toBe("live");
+  });
+
+  test("undoReplace is refused once the replaced photo is past the hour, even before the sweep; nothing moves", async () => {
+    const s = await setup();
+    const first = await upload(s, s.fx.gooden1, "front");
+    const second = await upload(s, s.fx.gooden1, "front");
+    await s.t.run((ctx) => ctx.db.patch(first, { since: Date.now() - CATALOG_PHOTO_HOLD_MS - 1000 }));
+    await expect(s.admin.mutation(api.catalogPhotos.undoReplace, { photoId: second })).rejects.toThrow(CATALOG_PHOTO_COPY.cantUndo);
+    expect((await rowOf(s, first))?.status).toBe("replaced");
+    expect(await rowOf(s, second)).toMatchObject({ status: "live", replacesPhotoId: first });
   });
 
   test("undoReplace puts the replaced photo back and retires the new one; it runs once", async () => {
@@ -622,6 +680,122 @@ describe("submit", () => {
   });
 });
 
+describe("submit: render tickets (the cap survives a withdraw or a close)", () => {
+  const tickets = (s: S) => s.t.run((ctx) => ctx.db.query("photoEditTickets").collect());
+  /** The ticket the queued render of `photoId` carries. */
+  const ticketOf = async (s: S, photoId: Id<"catalogCardPhotos">) =>
+    ((await renders(s)).find((f) => (f.args[0] as { photoId: string }).photoId === photoId)!.args[0] as {
+      ticketId: Id<"photoEditTickets">;
+    }).ticketId;
+
+  test("each side takes a ticket in the collector's name, carried to its render", async () => {
+    const s = await setup();
+    const copyId = await photographedCopy(s, s.fx.gooden1);
+    await s.me.mutation(api.catalogPhotos.submit, { copyId });
+    const taken = await tickets(s);
+    expect(taken.map((t) => [t.ownerId, t.settledAt])).toEqual([
+      [ME.subject, undefined],
+      [ME.subject, undefined],
+    ]);
+    const carried = (await renders(s)).map((f) => (f.args[0] as { ticketId?: string }).ticketId);
+    expect(carried.sort()).toEqual(taken.map((t) => t._id).sort());
+  });
+
+  test("the render's commit settles its ticket, and so does a commit for a withdrawn row", async () => {
+    const s = await setup();
+    const copyId = await photographedCopy(s, s.fx.gooden1, ["front"]);
+    const { requestId } = await s.me.mutation(api.catalogPhotos.submit, { copyId });
+    const [row] = await rows(s);
+    const ticketId = await ticketOf(s, row._id);
+    await s.me.mutation(api.catalogPhotos.withdraw, { requestId });
+    expect(await s.t.mutation(internal.catalogPhotos.commitRender, { ...rendered(row._id), ticketId })).toBe(false);
+    expect((await tickets(s))[0].settledAt).toEqual(expect.any(Number));
+  });
+
+  test("a submit -> withdraw loop, each render landing, hits the hourly render cap though no row is left", async () => {
+    const s = await setup();
+    const copyId = await photographedCopy(s, s.fx.gooden1, ["front"]);
+    for (let i = 0; i < MAX_PHOTO_EDIT_RENDERS_PER_HOUR; i++) {
+      const { requestId } = await s.me.mutation(api.catalogPhotos.submit, { copyId });
+      const [row] = await rows(s);
+      const ticketId = await ticketOf(s, row._id);
+      await s.me.mutation(api.catalogPhotos.withdraw, { requestId });
+      await s.t.mutation(internal.catalogPhotos.commitRender, { ...rendered(row._id), ticketId });
+    }
+    // The row-counted suggestion cap sees nothing: every row went with its withdraw.
+    expect(await rows(s)).toEqual([]);
+    const refused = await s.me.mutation(api.catalogPhotos.submit, { copyId }).catch((e: unknown) => e);
+    // In a photo's words, never a photo edit's.
+    expect(String(refused)).toContain("You've sent a lot of photos this hour. Try again in a bit.");
+    expect(String(refused)).not.toContain(PHOTO_EDIT_COPY.tooManyRenders);
+    expect(await rows(s)).toEqual([]);
+    expect(await tickets(s)).toHaveLength(MAX_PHOTO_EDIT_RENDERS_PER_HOUR);
+  });
+
+  test("withdrawn or closed suggestions whose renders haven't landed hit the in-flight cap; nothing is written", async () => {
+    const s = await setup();
+    const copyId = await photographedCopy(s, s.fx.gooden1, ["front"]);
+    for (let i = 0; i < MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT; i++) {
+      const { requestId } = await s.me.mutation(api.catalogPhotos.submit, { copyId });
+      if (i % 2 === 0) await s.me.mutation(api.catalogPhotos.withdraw, { requestId });
+      else await s.me.mutation(api.requests.close, { id: requestId });
+    }
+    expect(await rows(s)).toEqual([]);
+    const requestsBefore = await s.t.run((ctx) => ctx.db.query("requests").collect());
+    await expect(s.me.mutation(api.catalogPhotos.submit, { copyId })).rejects.toThrow(
+      CATALOG_PHOTO_COPY.ticketCap.tooManyInFlight,
+    );
+    expect(await rows(s)).toEqual([]);
+    expect(await s.t.run((ctx) => ctx.db.query("requests").collect())).toEqual(requestsBefore);
+  });
+
+  test("a two-sided suggestion that would take the last ticket and one more is refused whole", async () => {
+    const s = await setup();
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT - 1; i++) {
+        await ctx.db.insert("photoEditTickets", { ownerId: ME.subject, createdAt: Date.now() });
+      }
+    });
+    const copyId = await photographedCopy(s, s.fx.gooden1);
+    await expect(s.me.mutation(api.catalogPhotos.submit, { copyId })).rejects.toThrow(
+      CATALOG_PHOTO_COPY.ticketCap.tooManyInFlight,
+    );
+    expect(await rows(s)).toEqual([]);
+    expect(await tickets(s)).toHaveLength(MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT - 1);
+    expect(await s.t.run((ctx) => ctx.db.query("requests").collect())).toEqual([]);
+  });
+
+  test("another person's tickets don't count against the collector", async () => {
+    const s = await setup();
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < MAX_PHOTO_EDIT_RENDERS_PER_HOUR; i++) {
+        await ctx.db.insert("photoEditTickets", { ownerId: THEM.subject, createdAt: Date.now() });
+      }
+    });
+    const copyId = await photographedCopy(s, s.fx.gooden1);
+    await expect(s.me.mutation(api.catalogPhotos.submit, { copyId })).resolves.toBeTruthy();
+  });
+
+  test("a suggested row's placeholder type is JPEG (what the render writes), whatever the copy photo was", async () => {
+    const s = await setup();
+    const { copyId } = await s.me.mutation(api.collection.addLineItem, { cardId: s.fx.gooden1, details: { quantity: 1 } });
+    const { photoId } = await s.t.mutation(internal.copyPhotos.reserveUpload, {
+      ownerId: ME.subject,
+      copyId,
+      side: "front",
+      contentType: "image/webp",
+      imageBytes: 300_000,
+      thumbBytes: 20_000,
+    });
+    await s.t.mutation(internal.copyPhotos.commitUpload, { ownerId: ME.subject, photoId });
+    await s.me.mutation(api.catalogPhotos.submit, { copyId });
+    const [row] = await rows(s);
+    expect(row.contentType).toBe("image/jpeg");
+    const [render] = await renders(s);
+    expect((render.args[0] as { from: { contentType: string } }).from.contentType).toBe("image/webp");
+  });
+});
+
 describe("renders", () => {
   test("a suggestion's render lands it as submitted, with its size", async () => {
     const s = await setup();
@@ -812,6 +986,20 @@ describe("the sweep", () => {
     expect(await rowOf(s, noRequest)).toBeNull();
   });
 
+  test("deletes a submitted row whose card is gone, even with its request still open, with its files", async () => {
+    const s = await setup();
+    const keep = await suggestAndRender(s, await photographedCopy(s, s.fx.gooden1, ["front"]));
+    const gone = await suggestAndRender(s, await photographedCopy(s, s.fx.strawberry2, ["front"]));
+    const token = (await rowOf(s, gone.photoIds[0]))!.token;
+    await s.t.run((ctx) => ctx.db.delete(s.fx.strawberry2));
+    expect((await s.t.run((ctx) => ctx.db.get(gone.requestId)))?.state).toBe("open");
+    const swept = await s.t.mutation(internal.catalogPhotos.sweepCatalogPhotos, {});
+    expect(swept.orphaned).toBe(1);
+    expect(await rowOf(s, gone.photoIds[0])).toBeNull();
+    expect((await rowOf(s, keep.photoIds[0]))?.status).toBe("submitted");
+    expect(await deletedKeys(s)).toContain(catalogPhotoObjectKey(token, "image", "image/jpeg"));
+  });
+
   test("a stale pending card-request row takes its upload with it", async () => {
     const s = await setup();
     const storageId = await s.t.run((ctx) => ctx.storage.store(new Blob(["x"], { type: "image/jpeg" })));
@@ -950,6 +1138,62 @@ describe("a card's delete takes its stock photos (cardRowDelete.removeCardRow)",
     for (const id of mine) expect(await rowOf(s, id)).toBeNull();
     expect(await rowOf(s, other)).not.toBeNull();
     expect(await deletedKeys(s)).toHaveLength(10);
+  });
+
+  /** `n` replaced rows on strawberry2, written straight in. */
+  const manyRows = (s: S, n: number) =>
+    s.t.run(async (ctx) => {
+      for (let i = 0; i < n; i++) {
+        await ctx.db.insert("catalogCardPhotos", {
+          cardId: s.fx.strawberry2,
+          side: "front",
+          token: newToken(),
+          contentType: "image/jpeg",
+          imageBytes: 1,
+          thumbBytes: 1,
+          status: "replaced",
+          since: Date.now(),
+          source: "upload",
+          addedBy: ADMIN.subject,
+        });
+      }
+    });
+  const sweepsQueued = async (s: S) =>
+    (await scheduled(s)).filter((f) => f.name === "catalogPhotos:sweepPhotosOfDeletedCard" && f.state.kind === "pending");
+  const removeStrawberry = (s: S) =>
+    s.t.run(async (ctx) => removeCardRow(ctx as never, (await ctx.db.get(s.fx.strawberry2))!, createCardCountLedger()));
+  const cardRows = async (s: S) => (await rows(s)).filter((r) => r.cardId === s.fx.strawberry2);
+
+  test(`exactly ${CARD_ROWS_CAP} rows all go in the delete, with no continuation`, async () => {
+    const s = await setup();
+    await manyRows(s, CARD_ROWS_CAP);
+    const removed = await removeStrawberry(s);
+    expect(removed.catalogPhotoIds).toHaveLength(CARD_ROWS_CAP);
+    expect(removed.catalogPhotoSweepScheduled).toBe(false);
+    expect(await cardRows(s)).toEqual([]);
+    expect(await sweepsQueued(s)).toEqual([]);
+  });
+
+  test(`past ${CARD_ROWS_CAP} rows the rest go by a continuation that pages itself until none are left`, async () => {
+    const s = await setup();
+    await manyRows(s, 2 * CARD_ROWS_CAP + 1);
+    const other = await insertStock(s, s.fx.gooden1, "front");
+    const removed = await removeStrawberry(s);
+    expect(removed.catalogPhotoIds).toHaveLength(CARD_ROWS_CAP);
+    expect(removed.catalogPhotoSweepScheduled).toBe(true);
+    expect(await cardRows(s)).toHaveLength(CARD_ROWS_CAP + 1);
+    const [first] = await sweepsQueued(s);
+    expect(first.args[0]).toEqual({ cardId: s.fx.strawberry2 });
+    // Run each page by hand, as the scheduler would.
+    await s.t.mutation(internal.catalogPhotos.sweepPhotosOfDeletedCard, { cardId: s.fx.strawberry2 });
+    expect(await cardRows(s)).toHaveLength(1);
+    expect(await sweepsQueued(s)).toHaveLength(2);
+    await s.t.mutation(internal.catalogPhotos.sweepPhotosOfDeletedCard, { cardId: s.fx.strawberry2 });
+    expect(await cardRows(s)).toEqual([]);
+    expect(await sweepsQueued(s)).toHaveLength(2);
+    expect(await rowOf(s, other)).not.toBeNull();
+    // Every row's two files were queued for delete.
+    expect(await deletedKeys(s)).toHaveLength(2 * (2 * CARD_ROWS_CAP + 1));
   });
 
   test("a card with no stock photo schedules no file delete", async () => {

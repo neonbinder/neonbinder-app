@@ -99,6 +99,36 @@ describe("Approve waits on the render", () => {
   });
 });
 
+describe("Approve's status line", () => {
+  it("is a live status region, so the wait's end is heard", () => {
+    answers.set("catalogPhotos:review", review([side("front", "pending")]));
+    show();
+    const line = document.getElementById(approveButton().getAttribute("aria-describedby")!);
+    expect(line?.getAttribute("role")).toBe("status");
+    expect(line?.textContent).toBe("Still making their photo…");
+  });
+
+  it("says nothing when the photo was ready from the start (no wait was seen to end)", () => {
+    answers.set("catalogPhotos:review", review([side("front", "submitted")]));
+    show();
+    const line = document.getElementById(approveButton().getAttribute("aria-describedby")!);
+    expect(line).not.toBeNull();
+    expect(line?.textContent).toBe("");
+  });
+
+  it("goes from making, to Their photo didn't come out, when the only side fails", () => {
+    answers.set("catalogPhotos:review", review([side("front", "pending")]));
+    const { rerender } = show();
+    answers.set("catalogPhotos:review", review([side("front", "failed")]));
+    rerender(<PhotoReview requestId="r1" onDone={() => {}} />);
+    const button = approveButton();
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe(
+      "Their photo didn't come out.",
+    );
+  });
+});
+
 describe("the outcome lines", () => {
   it("Approve of two sides, with the note", async () => {
     answers.set("catalogPhotos:review", review([side("front", "submitted"), side("back", "submitted")]));

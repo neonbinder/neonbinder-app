@@ -152,3 +152,66 @@ describe("legacy imageUrls", () => {
     expect(screen.queryByRole("img", { name: "Mike Trout front" })).toBeNull();
   });
 });
+
+describe("Undo's description", () => {
+  it("Undo is described by the status line, which says what it takes back", async () => {
+    const box = renderField();
+    fireEvent.click(within(box).getByRole("button", { name: "Remove front" }));
+    const undo = await waitFor(() => within(box).getByRole("button", { name: "Undo" }));
+    const described = document.getElementById(undo.getAttribute("aria-describedby") ?? "");
+    expect(described).toBe(statusOf(box));
+    expect(described?.textContent).toBe("Front photo removed.");
+  });
+});
+
+describe("while the photos load", () => {
+  it("the box is busy and Add waits; a click opens no file picker. Once loaded, neither", async () => {
+    forCards = undefined;
+    const clicks = vi.spyOn(HTMLInputElement.prototype, "click").mockImplementation(() => {});
+    try {
+      const { rerender } = render(<CatalogPhotosField cardId={CARD} label="#38 Mike Trout" />);
+      const box = screen.getByRole("region", { name: /Stock photos/ });
+      expect(box.getAttribute("aria-busy")).toBe("true");
+      const add = within(box).getByRole("button", { name: "Add front" });
+      expect(add.getAttribute("aria-disabled")).toBe("true");
+      fireEvent.click(add);
+      expect(clicks).not.toHaveBeenCalled();
+      forCards = [];
+      rerender(<CatalogPhotosField cardId={CARD} label="#38 Mike Trout" />);
+      expect(box.getAttribute("aria-busy")).toBeNull();
+      expect(within(box).getByRole("button", { name: "Add front" }).getAttribute("aria-disabled")).toBeNull();
+      fireEvent.click(within(box).getByRole("button", { name: "Add front" }));
+      expect(clicks).toHaveBeenCalledTimes(1);
+    } finally {
+      clicks.mockRestore();
+    }
+  });
+});
+
+describe("the empty tiles' words", () => {
+  it("beside the old scans, an empty side says it is the stock photo that is missing", () => {
+    forCards = [];
+    render(
+      <CatalogPhotosField
+        cardId={CARD}
+        label="#38 Mike Trout"
+        legacy={{ front: "https://old/front.jpg", back: "https://old/back.jpg" }}
+        legacyAlt="Mike Trout"
+      />,
+    );
+    const box = screen.getByRole("region", { name: /Stock photos/ });
+    expect(within(box).getByText("No stock front photo yet")).toBeTruthy();
+    expect(within(box).getByText("No stock back photo yet")).toBeTruthy();
+    // The old scans are named for the card, not the label with its number.
+    expect(screen.getByRole("img", { name: "Mike Trout front" })).toBeTruthy();
+    expect(screen.getByRole("img", { name: "Mike Trout back" })).toBeTruthy();
+  });
+
+  it("with no old scans, an empty side reads as before", () => {
+    forCards = [];
+    render(<CatalogPhotosField cardId={CARD} label="#38 Mike Trout" />);
+    const box = screen.getByRole("region", { name: /Stock photos/ });
+    expect(within(box).getByText("No front photo yet")).toBeTruthy();
+    expect(within(box).queryByText(/No stock/)).toBeNull();
+  });
+});

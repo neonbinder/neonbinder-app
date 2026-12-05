@@ -947,10 +947,38 @@ describe("NEO-381: photo suggestions on the thread", () => {
     expect((await row(s, id))?.state).toBe("open");
   });
 
-  test("an added photo request is not held closed by the declined rule", async () => {
+  test("an added photo request stays closed on a collector's reply: no photo request reopens", async () => {
     const s = await setup();
     const id = await insertPhoto(s, { ...declined, resolution: "added" });
-    expect(await s.me.mutation(api.requests.reply, { id, body: "Thanks!" })).toEqual({ reopened: true });
+    expect(await s.me.mutation(api.requests.reply, { id, body: "Thanks!" })).toEqual({ reopened: false });
+    expect(await row(s, id)).toMatchObject({ state: "closed", resolution: "added", crewUnread: true });
+    expect((await messagesOf(s, id)).map((m) => [m.from, m.event, m.body])).toEqual([["collector", undefined, "Thanks!"]]);
+  });
+
+  test("an added photo request stays closed on a crew reply too", async () => {
+    const s = await setup();
+    const id = await insertPhoto(s, { ...declined, resolution: "added" });
+    await s.admin.mutation(api.requests.crewReply, { id, body: "Looks great." });
+    expect(await row(s, id)).toMatchObject({ state: "closed", resolution: "added", collectorUnread: true });
+    expect((await messagesOf(s, id)).map((m) => m.event)).toEqual([undefined]);
+  });
+
+  test("a photo request the collector closed (no resolution) stays closed on their reply", async () => {
+    const s = await setup();
+    const id = await insertPhoto(s);
+    await s.me.mutation(api.requests.close, { id });
+    expect(await s.me.mutation(api.requests.reply, { id, body: "Oops, meant to keep it." })).toEqual({ reopened: false });
+    const after = await row(s, id);
+    expect(after).toMatchObject({ state: "closed", closedBy: "collector" });
+    expect(after?.resolution).toBeUndefined();
+    expect((await messagesOf(s, id)).map((m) => m.event)).toEqual(["closed", undefined]);
+  });
+
+  test("an added card request still reopens on a reply, as before", async () => {
+    const s = await setup();
+    const id = await insertCard(s, { ...declined, resolution: "added" });
+    expect(await s.me.mutation(api.requests.reply, { id, body: "One more question." })).toEqual({ reopened: true });
+    expect((await row(s, id))?.state).toBe("open");
   });
 
   test("the collector closing their photo request deletes its non-live rows and their files; a live side stays", async () => {

@@ -10,12 +10,14 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
-import { MAX_PHOTO_UPLOADS_PER_HOUR, PHOTO_UPLOAD_TTL_MS } from "./collectionRequests";
+import { MAX_PHOTO_UPLOADS_PER_HOUR, PHOTO_UPLOAD_TTL_MS, STOCK_PHOTO_CONSENT_LINE } from "./collectionRequests";
+import { MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT, MAX_PHOTO_EDIT_RENDERS_PER_HOUR } from "./lib/photoEdit";
+import { PHOTO_EDIT_COPY } from "./photoEditRows";
 import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { insertTestCard } from "../lib/testing/card-row";
 import { cancelScheduled } from "../lib/testing/drain-scheduled";
-import { MAX_CATALOG_CARD_REQUEST_PHOTOS_PER_HOUR } from "./catalogPhotos";
+import { CATALOG_PHOTO_COPY, MAX_CATALOG_CARD_REQUEST_PHOTOS_PER_HOUR } from "./catalogPhotos";
 import type { Id } from "./_generated/dataModel";
 
 /**
@@ -780,6 +782,152 @@ describe("NEO-381: approveCard's \"Also use as the stock photo\"", () => {
       stockPhotos: 0,
     });
     expect(await stockRows(s)).toEqual([]);
+  });
+
+  /** Approve with the choice on, with renders kept queued (fake setTimeout); returns what the run left. */
+  async function approveWithPhotos(s: S, note?: string) {
+    const { requestId, cardId } = await photographedRequest(s);
+    const out = await s.admin.mutation(api.collectionRequests.approveCard, {
+      requestId,
+      cardId,
+      useAsStockPhoto: true,
+      ...(note !== undefined ? { note } : {}),
+    });
+    return { requestId, cardId, out };
+  }
+  const tickets = (s: S) => s.t.run((ctx) => ctx.db.query("photoEditTickets").collect());
+  const lastMessage = async (s: S, requestId: Id<"requests">) =>
+    (await s.t.run((ctx) => ctx.db.query("requestMessages").collect())).filter((m) => m.requestId === requestId).at(-1);
+
+  test("each queued photo takes one render ticket in the admin's name, carried to its render", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const s = await setup();
+      const { out } = await approveWithPhotos(s);
+      expect(out.stockPhotos).toBe(2);
+      const taken = await tickets(s);
+      expect(taken.map((t) => [t.ownerId, t.settledAt])).toEqual([
+        [ADMIN.subject, undefined],
+        [ADMIN.subject, undefined],
+      ]);
+      const renders = (await s.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).filter((f) =>
+        f.name.includes("renderCatalogPhoto"),
+      );
+      expect(renders.map((f) => (f.args[0] as { ticketId?: string }).ticketId).sort()).toEqual(taken.map((t) => t._id).sort());
+      await cancelScheduled(s.t as never);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("the render's commit, or its failure, settles its ticket", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const s = await setup();
+      await approveWithPhotos(s);
+      const rows = await stockRows(s);
+      const renders = (await s.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).filter((f) =>
+        f.name.includes("renderCatalogPhoto"),
+      );
+      const ticketOf = (photoId: string) =>
+        (renders.find((f) => (f.args[0] as { photoId: string }).photoId === photoId)!.args[0] as { ticketId: Id<"photoEditTickets"> })
+          .ticketId;
+      await s.t.mutation(internal.catalogPhotos.commitRender, {
+        photoId: rows[0]._id,
+        contentType: "image/jpeg",
+        imageBytes: 1000,
+        thumbBytes: 100,
+        width: 700,
+        height: 1000,
+        ticketId: ticketOf(rows[0]._id),
+      });
+      await s.t.mutation(internal.catalogPhotos.failRender, { photoId: rows[1]._id, ticketId: ticketOf(rows[1]._id) });
+      for (const t of await tickets(s)) expect(t.settledAt).toEqual(expect.any(Number));
+      await cancelScheduled(s.t as never);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("with the admin's renders already in flight, the whole approval is refused and nothing moves", async () => {
+    const s = await setup();
+    const { requestId, privateCardId, cardId, front } = await photographedRequest(s);
+    // Three unsettled tickets: the second photo's would be the fifth in flight.
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT - 1; i++) {
+        await ctx.db.insert("photoEditTickets", { ownerId: ADMIN.subject, createdAt: Date.now() });
+      }
+    });
+    await expect(
+      s.admin.mutation(api.collectionRequests.approveCard, { requestId, cardId, useAsStockPhoto: true }),
+    ).rejects.toThrow(CATALOG_PHOTO_COPY.ticketCap.tooManyInFlight);
+    expect(await s.t.run((ctx) => ctx.db.get(privateCardId))).not.toBeNull();
+    expect(await stored(s, front)).not.toBeNull();
+    expect(await stockRows(s)).toEqual([]);
+    expect(await tickets(s)).toHaveLength(MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT - 1);
+    expect((await s.t.run((ctx) => ctx.db.get(requestId)))?.state).toBe("open");
+  });
+
+  test("an admin past an hour's renders is refused in a photo's words, not a photo edit's; nothing moves", async () => {
+    const s = await setup();
+    const { requestId, privateCardId, cardId } = await photographedRequest(s);
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < MAX_PHOTO_EDIT_RENDERS_PER_HOUR; i++) {
+        await ctx.db.insert("photoEditTickets", { ownerId: ADMIN.subject, createdAt: Date.now() - 10 * 60 * 1000, settledAt: Date.now() });
+      }
+    });
+    const refused = await s.admin
+      .mutation(api.collectionRequests.approveCard, { requestId, cardId, useAsStockPhoto: true })
+      .catch((e: unknown) => e);
+    expect(String(refused)).toContain("You've sent a lot of photos this hour. Try again in a bit.");
+    expect(String(refused)).not.toContain(PHOTO_EDIT_COPY.tooManyRenders);
+    expect(await s.t.run((ctx) => ctx.db.get(privateCardId))).not.toBeNull();
+    expect(await stockRows(s)).toEqual([]);
+  });
+
+  test("the decision message tells the collector their photo is now the stock photo, after the crew's note", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const s = await setup();
+      const { requestId } = await approveWithPhotos(s, "Added, thanks!");
+      expect(await lastMessage(s, requestId)).toMatchObject({
+        event: "closed",
+        resolution: "added",
+        body: `Added, thanks!\n\n${STOCK_PHOTO_CONSENT_LINE}`,
+      });
+      await cancelScheduled(s.t as never);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("with no crew note, the consent line is the whole message", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const s = await setup();
+      const { requestId } = await approveWithPhotos(s);
+      expect((await lastMessage(s, requestId))?.body).toBe(STOCK_PHOTO_CONSENT_LINE);
+      await cancelScheduled(s.t as never);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("no consent line when no stock photo was queued: choice off, or a request with no photos", async () => {
+    const s = await setup();
+    const off = await photographedRequest(s);
+    await s.admin.mutation(api.collectionRequests.approveCard, { requestId: off.requestId, cardId: off.cardId, note: "Added" });
+    expect((await lastMessage(s, off.requestId))?.body).toBe("Added");
+    const bare = await askBase(s, {}, s.them);
+    const cardId = await s.t.run((ctx) =>
+      insertTestCard(ctx, { selectorOptionId: s.fx.baseId, cardNumber: "8", cardName: "Gary Carter", platformData: {}, sortOrder: 10, lastUpdated: 1 }),
+    );
+    expect(
+      await s.admin.mutation(api.collectionRequests.approveCard, { requestId: bare.requestId, cardId, useAsStockPhoto: true, note: "Added" }),
+    ).toMatchObject({ stockPhotos: 0 });
+    expect((await lastMessage(s, bare.requestId))?.body).toBe("Added");
+    const all = await s.t.run((ctx) => ctx.db.query("requestMessages").collect());
+    expect(JSON.stringify(all)).not.toContain(STOCK_PHOTO_CONSENT_LINE);
   });
 
   test("past the admin's hourly cap the whole approval is refused and nothing moves", async () => {
