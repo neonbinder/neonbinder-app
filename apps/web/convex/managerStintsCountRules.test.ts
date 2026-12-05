@@ -366,7 +366,9 @@ describe("a manager stint counts like a playing stint", () => {
     expect(out).toEqual(["Mets", "Padres"]);
   });
 
-  test("a player picker's chips include the managing stint", async () => {
+  // Display, not a career rule: the picker's "who is this now" chips stay the
+  // playing career, so the managing stint is left out of them.
+  test("a player picker's chips leave the managing stint out (display, not a rule)", async () => {
     const t = fresh();
     await t.run(async (ctx) => {
       const w = await seedTidyWorld(ctx);
@@ -374,10 +376,7 @@ describe("a manager stint counts like a playing stint", () => {
     });
     const hits = await t.withIdentity(ADMIN).query(api.players.search, { query: "Ted Skipper" });
     expect(hits.map((hit) => hit.stints.map((s) => [s.label, s.fromYear, s.toYear]).sort())).toEqual([
-      [
-        ["New York Mets", 2024, 2024],
-        ["San Diego Padres", 2020, 2026],
-      ],
+      [["San Diego Padres", 2020, 2026]],
     ]);
   });
 });

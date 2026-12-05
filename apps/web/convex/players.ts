@@ -3086,8 +3086,11 @@ export const search = query({
       // then by start year. What a picker shows is "who is this now".
       // NEO-285 — an undated stint (a college, years unknown) is the least
       // "now" thing a career holds, so it ranks after every dated one.
-      // NEO-738 — the picker's "who is this now" chips are the whole career.
-      const recent = [...(doc.teamYears ?? [])]
+      // NEO-738 — display, not a career rule: the "who is this now" chips stay
+      // the playing career (as NEO-678 had them). The filter makes the copy,
+      // so the stored doc stays unsorted.
+      const recent = (doc.teamYears ?? [])
+        .filter((s) => s.role !== "manager")
         .sort((a, b) => {
           if (a.fromYear === undefined || b.fromYear === undefined) {
             if (a.fromYear === b.fromYear) return 0;
