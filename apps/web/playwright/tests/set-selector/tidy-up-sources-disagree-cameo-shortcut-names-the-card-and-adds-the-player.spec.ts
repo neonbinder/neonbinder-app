@@ -28,7 +28,9 @@
 //      and each is blue for a career gap (no stint with the new club; read live, J5/J6), and the
 //      other 15 names are unknown to NB (pink). The pill reopens the walk; every card but #17 is skipped
 //      (nothing written).
-//   3. #17's Sources disagree tile is pink and offers, besides a "Use" per source, the shortcut
+//   3. #17's Sources disagree tile is pink, so Save & next is held and the footer reads "1 to fix
+//      before this card can save. …" (NEO-736: the walk holds what Match Cards left to it). It
+//      offers, besides a "Use" per source, the shortcut
 //      "“Scorch”, Gretzky as a cameo" (axe on that tile). "Type another…" opens "Type the player
 //      name yourself" and Esc closes that field (not the walk), writing nothing (moved here from
 //      the OKC Blazers checklist spec, whose names now settle in Match Cards). One click: the tile stops being pink
@@ -36,7 +38,7 @@
 //      disagreement entry and the walk keeps only this sitting's pick, NEO-656 J4), the Player
 //      tile shows "Scorch is not a player." and a "Cameo Wayne
 //      Gretzky" row, and no "Player Wayne Gretzky" row; the Listing title tile shows the rebuilt
-//      title. Save & next is usable (nothing is left pink on the card) and moves on; Back returns to
+//      title. Save & next is usable (nothing is left pink on the card, the held line is gone) and moves on; Back returns to
 //      #17 with the cameo still on it and no Sources disagree tile (the card keeps only the result).
 //   4. Save for later: the pill drops by #17, to "17 need you, 15 to fix" (a cameo is not the
 //      card's player, so #17 has no career gap).
@@ -79,6 +81,7 @@ import { openOneMarketplaceSetBase, setBuilderReady, syncChecklistButton } from 
 import {
   createTeamOnOpenRow,
   expectCardSettled,
+  mustFixLine,
   needsYouPill,
   openTidyWalk,
   pinkTile,
@@ -191,7 +194,10 @@ test(
     // Beside the plain picks, which stay offered.
     await expect(disagree.getByRole("button", { name: `Use “${MASCOT}”`, exact: true })).toBeVisible();
     await expect(disagree.getByRole("button", { name: `Use “${PLAYER}”`, exact: true })).toBeVisible();
+    // NEO-736: Match Cards left this difference to the walk, so the walk holds the card on it:
+    // Save & next is held, and the footer says why (the disagreement is #17's one pink tile).
     await expect(tidyFooterButton(page, "saveAndNext")).toBeDisabled();
+    await expect(mustFixLine(page)).toHaveText(/^1 to fix before this card can save\. /);
     await expectAccessible(page, { within: disagree, label: "Sources disagree tile with the cameo shortcut" });
     // "Type another…" opens a field of its own; Esc closes the field (not the walk) and writes nothing.
     const typeAnother = disagree.getByRole("button", { name: "Type another… player name", exact: true });
@@ -226,7 +232,9 @@ test(
     await expect(tidyTile(page, "Listing title").getByText(TITLE, { exact: true })).toBeVisible();
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, the cameo shortcut taken" });
 
-    // Nothing on #17 is pink any more: Save & next takes it and moves on.
+    // Nothing on #17 is pink any more: the held line is gone and Save & next takes it and moves on.
+    await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
+    await expect(mustFixLine(page)).toHaveCount(0);
     await saveAndNext(page);
     await expect(walk.getByText(/^#17 · /)).toHaveCount(0);
     // Back returns to #17, its cameo still on it.

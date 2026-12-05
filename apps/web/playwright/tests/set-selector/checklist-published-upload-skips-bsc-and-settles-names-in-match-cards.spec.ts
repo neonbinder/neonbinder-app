@@ -29,12 +29,19 @@
 //      "Number for #6" picker and no Unlink on it. #2 and #4 sit in Matched, each
 //      with one name picker ("Name for #2": BSC's spelling preselected, the
 //      checklist's "· your checklist"), and the Matched toggle counts the two.
-//      NEO-736: the operator picks the checklist's spelling on #2 and leaves #4 on
-//      BSC's preselect. The helper keeps the card and leaves the rows.
+//      NEO-736: the operator picks the checklist's spelling on #2. On #4 he takes the
+//      hand-link path: the chip's Unlink sends the card to Keeping and its row back to
+//      the column, and "Link selected checklist row" pairs them again by hand, which
+//      shows the same two pills with BSC's spelling preselected; he leaves it there.
+//      (#6 cannot take this path: both its rows name the card's own player, so a hand
+//      link shows no pills, and its rows' invented team is step 4's proof. The
+//      server-paired untouched preselect is proved by checklist-published-numbers-
+//      differ-…'s #SIG-RL.) The helper keeps the card and leaves the rows.
 //   3. NEO-645: Confirm SAVES the cards ("Saved N cards."), then the walk opens (the
 //      names wait on players). NEO-736: no card shows a "Sources disagree" tile: #2
-//      carries the checklist's spelling, #4 BSC's (its Player row reads BSC's name
-//      and never the checklist's). Every card is skipped (its names are not this
+//      carries the checklist's spelling, #4 BSC's preselect from its hand link (its
+//      Player row reads BSC's name and never the checklist's; step 4 reads its Card
+//      name back). Every card is skipped (its names are not this
 //      spec's), so the end screen counts them skipped. (The pink players tile's
 //      own checks, its axe pass and "Type another…" with Esc, live in the cameo
 //      spec now: tidy-up-sources-disagree-cameo-shortcut-…, whose cameo-shaped
@@ -414,7 +421,39 @@ test(
         .getByRole("radiogroup", { name: "Name for #4", exact: true })
         .getByRole("radio", { name: `${four.player} — use this name for #4`, exact: true }),
     ).toBeChecked();
-    await expectAccessible(page, { within: matchCards, label: "Match Cards with BSC and a pasted checklist, the checklist's name picked on #2" });
+    // NEO-736, the hand-link path: the operator unlinks #4's server pair (the chip's Unlink: a
+    // one-marketplace card goes to Keeping, its row back to the checklist's column) and links the
+    // same row to it by hand. The pair is a hand link now, and its name pills are shown again,
+    // BSC's spelling preselected. Left untouched, Confirm settles #4 to that preselect (step 3:
+    // no Sources disagree tile; step 4: the saved Card name).
+    const unlinkFour = matchCards.getByRole("button", { name: /^Unlink card #4 .* from checklist row #4 / });
+    await unlinkFour.click();
+    await expect(matchCards.getByRole("heading", { name: "Keeping (1)", exact: true })).toBeVisible();
+    await expect(matchCards.getByRole("group", { name: "Name conflict on #4", exact: true })).toHaveCount(0);
+    await matchCards.getByRole("radio", { name: new RegExp(`^Select #4 ${escapeRe(typoFour)}\\b`) }).click();
+    await matchCards
+      .getByRole("button", { name: /^Link selected checklist row to #4 / })
+      .click();
+    await expect(
+      matchCards.getByRole("status").filter({ hasText: /^Linked checklist row 4 to #4 / }),
+    ).toHaveText(/^Linked checklist row 4 to #4 .+\. Moved to Matched\. /);
+    await expect(matchCards.getByRole("heading", { name: "Keeping (0)", exact: true })).toBeVisible();
+    await expect(
+      matchCards.getByRole("radio", { name: new RegExp(`^Select #4 ${escapeRe(typoFour)}\\b`) }),
+    ).toHaveCount(0);
+    const fourByHand = matchCards.getByRole("group", { name: "Name conflict on #4", exact: true });
+    // The hand link's own chip, whose Unlink names the card and the row.
+    await expect(unlinkFour).toBeVisible();
+    const fourNames = fourByHand.getByRole("radiogroup", { name: "Name for #4", exact: true });
+    await expect(fourNames.getByRole("radio")).toHaveCount(2);
+    await expect(fourNames.getByRole("radio", { name: `${four.player} — use this name for #4`, exact: true })).toBeChecked();
+    await expect(
+      fourNames.getByRole("radio", { name: `${typoFour} · your checklist — use this name for #4`, exact: true }),
+    ).not.toBeChecked();
+    await expectAccessible(page, {
+      within: matchCards,
+      label: "Match Cards with BSC and a pasted checklist, the checklist's name picked on #2 and #4 linked by hand",
+    });
     // Keeps the card no row could be pinned to (#6), leaves its two rows, and confirms.
     await confirmChecklistMatchCards(page, { what: "the Oklahoma City Blazers fetch" });
 
@@ -568,6 +607,8 @@ test(
       await search.fill(picked);
       await editCardButton(page, n).click();
       await expect(cardTitle).toHaveValue(new RegExp(`\\b${escapeRe(titled)} #${n}\\b`));
+      // NEO-736: #4's hand link saved the pill Match Cards had checked, BSC's preselect.
+      if (n === "4") await expect(cardName).toHaveValue(four.player);
       await expect(builtFrom.filter({ hasText: titled })).toHaveCount(1);
       await expect(builtFrom.filter({ hasText: other })).toHaveCount(0);
       await drawer.getByRole("button", { name: "Done editing card" }).click();
