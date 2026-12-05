@@ -3,15 +3,24 @@
 // a back (real card scans, resized in the browser to the stock size before they
 // go up), open the front in the card photo viewer and turn it a quarter (a new
 // file lands in the background, landscape where it was portrait), then Remove
-// the front and Undo the remove: the same photo comes back. Then the card is
-// deleted, stock photos and all.
+// the front and Undo the remove: the same photo comes back. Replace the back and
+// Undo the replace: the old back comes back. Swap front and back: the two tiles
+// trade files. Then Tidy Up (the walk the operator tidies a set in): its drawn
+// card shows the stock photo (described "Stock photo"), and the same box under
+// "More about this card" > "Card fields" replaces the back and undoes it there
+// too. Then the card is deleted, stock photos and all.
 //
-// Where a collector sees the stock photo: the in-app card face draws it with
-// the same accessible name as the drawn card (no perceivable difference, a
-// product gap reported with NEO-381), so this spec proves the stock photo on
-// the set builder's own tile and file. The collector-facing proof (a copy with
-// no photo of its own showing the card's stock photo, marked "Stock photo") is
-// the public Up for Trade tile in catalog-photo-suggest-approve-decline.
+// Where the stock photo shows: every in-app card face keeps the card's name and
+// carries an accessible description of what it draws ("Stock photo", "Photo" or
+// "Drawn card"), so the Tidy Up face is proven by `getByRole("img", { name,
+// description: "Stock photo" })`. The collector-facing proofs are the public Up
+// for Trade tile (catalog-photo-suggest-approve-decline) and the demo drawer
+// (home/demo-stock-photo-on-the-face-and-suggest).
+//
+// Tidy Up opens on this one-card set: a hand-added card with no team is pink
+// ("no team on this card yet", as in tidy-up-delete-card-*), so the pill reads
+// "1 needs you, 1 to fix". The walk is left by browser Back (opening it pushed
+// its address), back to the checklist with the pill as it was.
 //
 // Fixture: `public/placeholder-fixtures/` (1000x1400 drawn card scans, read
 // through `placeholderScans`): over the 500 px floor, resized to 1000 px on
@@ -26,7 +35,8 @@
 // no player). Its stock photos are written, turned, removed and put back, then
 // the card is DELETED through the UI (the delete takes its stock photos with
 // it). The set stands, per attempt. No seeded or shared card ever gets a stock
-// photo: one there would change what every other worker sees.
+// photo: one there would change what every other worker sees. The walk only
+// replaces the back and puts it back; it answers no tile, so the card stays pink.
 //
 // R5: every admin action and our own writes get 7 s. The only longer wait is
 // the turned file landing, EDIT_LANDS (support/photo-viewer.ts, Jason
@@ -37,9 +47,10 @@ import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtu
 import { EDIT_LANDED, EDIT_LANDS, photoViewer, servedPhotoSize } from "../../support/photo-viewer";
 import { placeholderScans } from "../../support/placeholder-intake";
 import { drillToCustom, setBuilderReady } from "../../support/set-builder";
+import { needsYouPill, openTidyWalk, tidyTile, tidyUpName, tidyWalk } from "../../support/tidy-walk";
 
 test(
-  "Stock photos: an admin adds a card's front and back in the set builder, turns the front, and Undo brings back a removed front",
+  "Stock photos: an admin adds, turns, removes, replaces and swaps a card's stock photos in the set builder and Tidy Up, with Undo, and the Tidy Up card shows them",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
     const T = env.ATTEMPT_TOKEN;
@@ -48,7 +59,10 @@ test(
     const cardName = `Stock${T}`;
     // What the box calls the photos: "#<number> <card name>".
     const label = `#${number} ${cardName}`;
-    const [frontScan, backScan] = placeholderScans("placeholder-fixtures");
+    // Six 1000x1400 scans: a front and a back to add, a back to replace with in
+    // the panel, another in the walk (each a different file, so a replace is a new file).
+    const [frontScan, backScan, panelReplaceScan, walkReplaceScan] = placeholderScans("placeholder-fixtures");
+    const stockThumb = /\/catalog-photo\/[0-9a-f]{32}\/thumb$/;
 
     // --- A set of our own, holding one card ------------------------------------
     await signIn("/set-selector");
@@ -99,7 +113,7 @@ test(
     const viewerPicture = viewer.getByRole("img", { name: `Front of ${label}`, exact: true });
     // As stored: portrait, resized in the browser to 1000 px on its long side
     // (CATALOG_PHOTO_LONG_EDGE). The precondition the turn changes (R2).
-    const asAdded = await servedPhotoSize(page, viewerPicture, "src");
+    const asAdded = await servedPhotoSize(page, viewerPicture, "src", "catalog");
     expect(asAdded.h, "the stored front is portrait, 1000 px tall").toBe(1000);
     expect(asAdded.w).toBeLessThan(asAdded.h);
     const addedSrc = await viewerPicture.getAttribute("src");
@@ -113,7 +127,7 @@ test(
     // The render: the PIPELINE exception (EDIT_LANDS, see the header).
     await expect(viewer.getByRole("status").filter({ hasText: EDIT_LANDED })).toBeVisible({ timeout: EDIT_LANDS });
     await expect(viewerPicture).not.toHaveAttribute("src", addedSrc ?? "");
-    const turned = await servedPhotoSize(page, viewerPicture, "src");
+    const turned = await servedPhotoSize(page, viewerPicture, "src", "catalog");
     expect(turned, "the turned front is the stored one a quarter round").toEqual({ w: asAdded.h, h: asAdded.w });
     await expectAccessible(page, { within: viewer, label: "Card photo viewer, a turned stock front landed" });
     // Escape closes only the viewer: the card panel stays, focus back on the tile.
@@ -121,7 +135,7 @@ test(
     await expect(viewer).toBeHidden();
     await expect(cardNameField).toBeVisible();
     await expect(frontTile).toBeFocused();
-    const turnedThumb = await servedPhotoSize(page, frontPicture, "src");
+    const turnedThumb = await servedPhotoSize(page, frontPicture, "src", "catalog");
     expect(turnedThumb.w, "the tile shows the turned file").toBeGreaterThan(turnedThumb.h);
     const turnedSrc = await frontPicture.getAttribute("src");
 
@@ -142,9 +156,76 @@ test(
     // Undo goes with the write it took back.
     await expect(undo).toHaveCount(0);
 
-    // --- Clean up: the card goes, stock photos and all ---------------------------
+    // --- Replace the back, then Undo: the old back comes back -------------------
+    const backTile = box.getByRole("button", { name: `Open back of ${label}`, exact: true });
+    const backPicture = backTile.getByRole("img", { name: `Back of ${label}`, exact: true });
+    await expect(backPicture).toHaveAttribute("src", stockThumb);
+    const addedBackSrc = await backPicture.getAttribute("src");
+    expect(addedBackSrc, "the added back's file").not.toBeNull();
+    await expect(box.getByRole("button", { name: "Replace back", exact: true, disabled: false })).toBeVisible();
+    await box.getByLabel("Back photo file", { exact: true }).setInputFiles(panelReplaceScan);
+    await expect(status).toHaveText("Back photo replaced.");
+    // A new file on the back; the front is untouched (R2: both sides after the write).
+    await expect(backPicture).toHaveAttribute("src", stockThumb);
+    await expect(backPicture).not.toHaveAttribute("src", addedBackSrc!);
+    await expect(frontPicture).toHaveAttribute("src", turnedSrc ?? "");
+    await expect(undo).toBeVisible();
+    await expect(undo).toHaveAccessibleDescription("Back photo replaced.");
+    await undo.click();
+    await expect(status).toHaveText("Back photo is back.");
+    await expect(backPicture).toHaveAttribute("src", addedBackSrc!);
+    await expect(undo).toHaveCount(0);
+
+    // --- Swap front and back: the two tiles trade files --------------------------
+    await box.getByRole("button", { name: "Swap front and back", exact: true }).click();
+    await expect(status).toHaveText("Front and back swapped.");
+    await expect(frontPicture).toHaveAttribute("src", addedBackSrc!);
+    await expect(backPicture).toHaveAttribute("src", turnedSrc ?? "");
+    // A swap has no Undo (UI contract: "no Undo after Swap"); swapping again is the way back.
+    await expect(undo).toHaveCount(0);
+    await expectAccessible(page, { within: drawer, label: "Set builder card panel, stock front and back swapped" });
     await page.getByRole("button", { name: "Done editing card" }).click();
     await expect(cardNameField).toBeHidden();
+
+    // --- Tidy Up: the drawn card shows the stock photo; the box is under Card fields ---
+    // One hand-added card with no team: pink, so the pill offers the walk.
+    await expect(needsYouPill(page)).toHaveText("1 needs you, 1 to fix");
+    await openTidyWalk(page, { title: tidyUpName({ year: "2024", set: setName }) });
+    const walk = tidyWalk(page);
+    // The face keeps the card's name and says what it draws: the stock photo, not the drawn card.
+    await expect(
+      walk.getByRole("img", { name: `Card #${number}, ${cardName}`, exact: true, description: "Stock photo" }),
+    ).toBeVisible();
+    const more = tidyTile(page, "More about this card");
+    await more.getByRole("button", { name: "Card fields", exact: true, expanded: false }).click();
+    await expect(more.getByRole("button", { name: "Card fields", exact: true, expanded: true })).toBeVisible();
+    const walkBox = more.getByRole("region", { name: `Stock photos of ${label}`, exact: true });
+    await expect(walkBox.getByRole("heading", { level: 3, name: `Stock photos of ${label}`, exact: true })).toBeVisible();
+    const walkBack = walkBox
+      .getByRole("button", { name: `Open back of ${label}`, exact: true })
+      .getByRole("img", { name: `Back of ${label}`, exact: true });
+    // The swap's back (the turned front) is what the walk shows.
+    await expect(walkBack).toHaveAttribute("src", turnedSrc ?? "");
+    await expect(walkBox.getByRole("button", { name: "Replace back", exact: true, disabled: false })).toBeVisible();
+    await walkBox.getByLabel("Back photo file", { exact: true }).setInputFiles(walkReplaceScan);
+    const walkStatus = walkBox.getByRole("status");
+    await expect(walkStatus).toHaveText("Back photo replaced.");
+    await expect(walkBack).toHaveAttribute("src", stockThumb);
+    await expect(walkBack).not.toHaveAttribute("src", turnedSrc ?? "");
+    const walkUndo = walkBox.getByRole("button", { name: "Undo", exact: true });
+    await expect(walkUndo).toHaveAccessibleDescription("Back photo replaced.");
+    await expectAccessible(page, { within: walk, label: "Tidy Up walk, Card fields open on stock photos with Undo" });
+    await walkUndo.click();
+    await expect(walkStatus).toHaveText("Back photo is back.");
+    await expect(walkBack).toHaveAttribute("src", turnedSrc ?? "");
+    await expect(walkUndo).toHaveCount(0);
+    // Back leaves the walk (opening it pushed its address): the checklist, the card still pink.
+    await page.goBack();
+    await expect(walk).toBeHidden();
+    await expect(page).not.toHaveURL(/[?&]tidy=/);
+    await expect(needsYouPill(page)).toHaveText("1 needs you, 1 to fix");
+
+    // --- Clean up: the card goes, stock photos and all ---------------------------
     await deleteCardButton(page, number).click();
     await expect(page.getByText("Confirm?")).toBeVisible();
     await confirmDeleteCardButton(page, number).click();

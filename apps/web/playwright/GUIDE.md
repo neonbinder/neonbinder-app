@@ -373,7 +373,8 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   (the dialog "Front of <label>"), `expectHeldPhotoViewOnly` (a picked,
   unsaved photo opens view-only; runs the axe check), `servedPhotoSize` (a
   photo's pixel size from the file the browser downloads: a tile keeps its 5:7
-  frame, so orientation is proven by the file), and `EDIT_LANDS`, the one
+  frame, so orientation is proven by the file; its `kind`, `"copy"` or
+  `"catalog"`, pins which store the address must name, NEO-381), and `EDIT_LANDS`, the one
   signed-off longer wait for an edited photo to land (Jason, 2026-11-10).
 - `support/pick-list.ts`: the Pick List (NEO-500), one set of handles for the
   public demo and the signed-in list: `pickList(page)` (region, table, views,
