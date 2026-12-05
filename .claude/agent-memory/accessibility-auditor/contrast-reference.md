@@ -274,3 +274,9 @@ are #ffffff, ink-3 #57516e, pink-text #c40068, green-text #007a3b.
 
 Pink error text on dark `bg-raised` clears 4.5:1 by only 0.05. Any tint or opacity
 over it fails.
+
+## `bg-chip text-ink` (neutral chip, e.g. StockPhotoChip; NEO-381, 2026-12-05)
+
+Dark: white on --chip oklch(37.3% 0.034 259.733) (~gray-700 #364153) ≈ 10.1:1.
+Light: #18122b on #e8eaf2 ≈ 15:1. Both pass 1.4.3 at text-xs. Over a photo the
+chip's own fill is the ground, so the photo behind it does not matter.

@@ -62,3 +62,4 @@
 - [Set Up wizard shell NEO-681](set-up-wizard-shell-neo681.md) — heading focus vs async steps, footer remount, ChoiceChip target/label, sticky col focus
 - [Pick-blue chip and green row contrast NEO-681](pick-blue-chip-and-green-suggested-row-contrast.md) — measured pairs, chipClass scope, status-before-focus-rAF race
 - [Modal viewer keys leak to host NEO-381](modal-viewer-keys-leak-to-host-neo381.md) — viewer under Tidy walk/CardDetailPanel: Enter saves walk, arrows move drawer; wrap with stopPropagation
+- [Inline confirm name echo NEO-381](inline-confirm-group-name-echo.md) — group label = describedby read twice; empty:hidden alert ok; plain animate-spin is house
