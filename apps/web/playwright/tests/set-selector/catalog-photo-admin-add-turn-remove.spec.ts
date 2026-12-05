@@ -8,7 +8,12 @@
 // trade files. Then Tidy Up (the walk the operator tidies a set in): its drawn
 // card shows the stock photo (described "Stock photo"), and the same box under
 // "More about this card" > "Card fields" replaces the back and undoes it there
-// too. Then the card is deleted, stock photos and all.
+// too. The drawn card is itself the upload button: with both photos removed in
+// the box it draws the card ("Drawn card"), a click opens the file picker and
+// the pick becomes the stock front ("Front photo saved."), shown on the face
+// and in the box; a second pick replaces it ("Front photo replaced."). Enter on
+// the face opens the picker too, never Save & next. Then the card is deleted,
+// stock photos and all.
 //
 // Where the stock photo shows: every in-app card face keeps the card's name and
 // carries an accessible description of what it draws ("Stock photo", "Photo" or
@@ -19,8 +24,11 @@
 //
 // Tidy Up opens on this one-card set: a hand-added card with no team is pink
 // ("no team on this card yet", as in tidy-up-delete-card-*), so the pill reads
-// "1 needs you, 1 to fix". The walk is left by browser Back (opening it pushed
-// its address), back to the checklist with the pill as it was.
+// "1 needs you, 1 to fix". For the Enter proof the card must be able to save
+// (R2: on a pink card Enter never saves, so "it did not move" would prove
+// nothing): the Team tile is answered "No team on this card" and Save & next is
+// live first. The walk is left by browser Back (opening it pushed its address),
+// back to the checklist.
 //
 // Fixture: `public/placeholder-fixtures/` (1000x1400 drawn card scans, read
 // through `placeholderScans`): over the 500 px floor, resized to 1000 px on
@@ -35,19 +43,29 @@
 // no player). Its stock photos are written, turned, removed and put back, then
 // the card is DELETED through the UI (the delete takes its stock photos with
 // it). The set stands, per attempt. No seeded or shared card ever gets a stock
-// photo: one there would change what every other worker sees. The walk only
-// replaces the back and puts it back; it answers no tile, so the card stays pink.
+// photo: one there would change what every other worker sees. The walk replaces
+// the back and puts it back, removes both photos, adds and replaces a front
+// through the face, and answers the Team tile "No team on this card".
 //
 // R5: every admin action and our own writes get 7 s. The only longer wait is
 // the turned file landing, EDIT_LANDS (support/photo-viewer.ts, Jason
 // 2026-11-10: the render on the preprocess service's fast instance, the same
 // `callRenderEditBytes` call a copy photo's turn makes).
-import { addCardViaForm, confirmDeleteCardButton, deleteCardButton, editCardButton } from "../../support/cards";
+import { addCardViaForm, confirmDeleteCardButton, deleteCardButton, editCardButton, escapeRe } from "../../support/cards";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { EDIT_LANDED, EDIT_LANDS, photoViewer, servedPhotoSize } from "../../support/photo-viewer";
 import { placeholderScans } from "../../support/placeholder-intake";
 import { drillToCustom, setBuilderReady } from "../../support/set-builder";
-import { needsYouPill, openTidyWalk, tidyTile, tidyUpName, tidyWalk } from "../../support/tidy-walk";
+import {
+  answerPinkTeamTiles,
+  needsYouPill,
+  openTidyWalk,
+  tidyCardIdentity,
+  tidyFooterButton,
+  tidyTile,
+  tidyUpName,
+  tidyWalk,
+} from "../../support/tidy-walk";
 
 test(
   "Stock photos: an admin adds, turns, removes, replaces and swaps a card's stock photos in the set builder and Tidy Up, with Undo, and the Tidy Up card shows them",
@@ -60,8 +78,10 @@ test(
     // What the box calls the photos: "#<number> <card name>".
     const label = `#${number} ${cardName}`;
     // Six 1000x1400 scans: a front and a back to add, a back to replace with in
-    // the panel, another in the walk (each a different file, so a replace is a new file).
-    const [frontScan, backScan, panelReplaceScan, walkReplaceScan] = placeholderScans("placeholder-fixtures");
+    // the panel, another in the walk, then a front to add through the walk's
+    // card face and one to replace it with (each a different file, so a replace is a new file).
+    const [frontScan, backScan, panelReplaceScan, walkReplaceScan, faceAddScan, faceReplaceScan] =
+      placeholderScans("placeholder-fixtures");
     const stockThumb = /\/catalog-photo\/[0-9a-f]{32}\/thumb$/;
 
     // --- A set of our own, holding one card ------------------------------------
@@ -219,11 +239,80 @@ test(
     await expect(walkStatus).toHaveText("Back photo is back.");
     await expect(walkBack).toHaveAttribute("src", turnedSrc ?? "");
     await expect(walkUndo).toHaveCount(0);
-    // Back leaves the walk (opening it pushed its address): the checklist, the card still pink.
+
+    // --- The face is the upload button: empty the card, then add through it ------
+    const faceName = `Card #${number}, ${cardName}`;
+    const faceButton = (side: "front" | "back") =>
+      walk.getByRole("button", { name: `Upload a new ${side} stock photo for card #${number}`, exact: true });
+    const faceShows = (side: "front" | "back", description: "Stock photo" | "Drawn card") =>
+      faceButton(side).getByRole("img", { name: faceName, exact: true, description });
+    const walkFront = walkBox
+      .getByRole("button", { name: `Open front of ${label}`, exact: true })
+      .getByRole("img", { name: `Front of ${label}`, exact: true });
+    // The face shows the front while there is one; with only a back it shows, and uploads to, the back.
+    await expect(faceShows("front", "Stock photo")).toBeVisible();
+    await walkBox.getByRole("button", { name: "Remove front", exact: true }).click();
+    await expect(walkStatus).toHaveText("Front photo removed.");
+    await expect(faceShows("back", "Stock photo")).toBeVisible();
+    await walkBox.getByRole("button", { name: "Remove back", exact: true }).click();
+    await expect(walkStatus).toHaveText("Back photo removed.");
+    // No photo at all: the face draws the card and takes a front.
+    const face = faceButton("front");
+    await expect(faceShows("front", "Drawn card")).toBeVisible();
+    await expect(walkBox.getByText("No front photo yet", { exact: true })).toBeAttached();
+    // A click on the face opens the file picker; the pick is the upload.
+    const addPicker = page.waitForEvent("filechooser", { timeout: 7_000 });
+    await face.click();
+    await (await addPicker).setFiles(faceAddScan);
+    // The face's own line, found by what it says (GUIDE: duplicated live regions);
+    // the box's line still says what the box did last.
+    const faceSaid = (words: string) => walk.getByRole("status").filter({ hasText: new RegExp(`^${escapeRe(words)}$`) });
+    await expect(faceSaid("Front photo saved.")).toBeVisible();
+    await expect(walkStatus).toHaveText("Back photo removed.");
+    await expect(faceShows("front", "Stock photo")).toBeVisible();
+    // The box under Card fields shows the new photo: a new stock file (neither
+    // photo the box held before), the face's portrait scan.
+    await expect(walkFront).toHaveAttribute("src", stockThumb);
+    await expect(walkFront).not.toHaveAttribute("src", turnedSrc ?? "");
+    await expect(walkFront).not.toHaveAttribute("src", addedBackSrc!);
+    const faceAdded = await servedPhotoSize(page, walkFront, "src", "catalog");
+    expect(faceAdded.w, "the box shows the face's upload, portrait").toBeLessThan(faceAdded.h);
+    const faceAddedSrc = await walkFront.getAttribute("src");
+    expect(faceAddedSrc, "the face's upload has a file").not.toBeNull();
+    await expect(walk.getByRole("button", { name: `Upload a new front stock photo for card #${number}`, exact: true, disabled: false })).toBeVisible();
+    await expectAccessible(page, { within: walk, label: "Tidy Up walk, a stock front uploaded through the card face" });
+
+    // --- A second pick through the face replaces the front -----------------------
+    const replacePicker = page.waitForEvent("filechooser", { timeout: 7_000 });
+    await face.click();
+    await (await replacePicker).setFiles(faceReplaceScan);
+    await expect(faceSaid("Front photo replaced.")).toBeVisible();
+    await expect(walkFront).toHaveAttribute("src", stockThumb);
+    await expect(walkFront).not.toHaveAttribute("src", faceAddedSrc!);
+    await expect(faceShows("front", "Stock photo")).toBeVisible();
+
+    // --- Enter on the face is the face's: the picker opens, the walk stays -------
+    // Precondition (R2): the card can save, so Enter outside a control WOULD be Save & next.
+    await answerPinkTeamTiles(page, { noTeam: "noTeamOnCard" });
+    await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
+    const cardLines = await tidyCardIdentity(page).allTextContents();
+    expect(cardLines, "the open card's header").toContain(`#${number}`);
+    const onCard = page.url();
+    await face.focus();
+    const enterPicker = page.waitForEvent("filechooser", { timeout: 7_000 });
+    await page.keyboard.press("Enter");
+    await enterPicker;
+    await expect(tidyCardIdentity(page)).toHaveText(cardLines);
+    await expect(page).toHaveURL(onCard);
+    await expect(faceShows("front", "Stock photo")).toBeVisible();
+    await expect(tidyFooterButton(page, "done")).toHaveCount(0);
+
+    // Back leaves the walk (opening it pushed its address): the checklist.
     await page.goBack();
     await expect(walk).toBeHidden();
     await expect(page).not.toHaveURL(/[?&]tidy=/);
-    await expect(needsYouPill(page)).toHaveText("1 needs you, 1 to fix");
+    await expect(editCardButton(page, number)).toBeVisible();
+    await expect(needsYouPill(page)).toHaveCount(0);
 
     // --- Clean up: the card goes, stock photos and all ---------------------------
     await deleteCardButton(page, number).click();

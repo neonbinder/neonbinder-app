@@ -223,3 +223,4 @@
 - [Stock photo specs](patterns_stock_photo_specs_neo381.md) — NEO-381: face description "Stock photo"; servedPhotoSize kind; size=catalog = preview-only
 - [Card-request stock photo](patterns_card_request_stock_photo_fixture.md) — NEO-381 ≥500 px fixture, copy has no photo so Up for Trade shows stock
 - [NEO-381 catalog photo specs](patterns_catalog_photo_specs_neo381.md) — face descriptions (anchor ^Photo$), playerless card names, crew desk unread-first, withdraw/close confirms
+- [Upload button filechooser](patterns_upload_button_filechooser_and_thumb_size.md) — waitForEvent picker; Enter proof needs a savable card; thumbs 360 px
