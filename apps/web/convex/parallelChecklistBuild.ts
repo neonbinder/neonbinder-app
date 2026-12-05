@@ -170,6 +170,7 @@ import { newCardLeagueCache } from "./cardLeague";
 import { bornCardAttributes, deriveOwnLevelFeatures } from "./features/deriveCardFeatures";
 import { withoutParallelOwnedTraitChips } from "./lib/cardAttributes";
 import { classifyAdapterError } from "./observability";
+import { hasLiveCatalogPhoto } from "./lib/catalogPhotoRows";
 import { isValidWaitKey } from "./lib/marketplaceWaitWriter";
 import {
   failureFromMessage,
@@ -938,8 +939,19 @@ async function reviewLooksLive(
   return candidate !== null && candidate._creationTime >= cutoff;
 }
 
-function hasScans(card: Doc<"cardChecklist">): boolean {
-  return !!(card.imageUrls?.front || card.imageUrls?.back);
+/**
+ * A card holding photos an operator put there: the legacy scans
+ * (`imageUrls`), or (NEO-381) a live stock photo. One indexed read for the
+ * second.
+ */
+async function hasScans(ctx: { db: QueryCtx["db"] }, card: Doc<"cardChecklist">): Promise<boolean> {
+  if (card.imageUrls?.front || card.imageUrls?.back) return true;
+  return await hasLiveCatalogPhoto(ctx, card._id);
+}
+
+async function anyHasScans(ctx: { db: QueryCtx["db"] }, cards: ReadonlyArray<Doc<"cardChecklist">>): Promise<boolean> {
+  for (const card of cards) if (await hasScans(ctx, card)) return true;
+  return false;
 }
 
 async function isCrossListingHome(
@@ -1185,7 +1197,7 @@ export const getParallelsForBuild = query({
         await reviewLooksLive(ctx, parallel._id, Date.now() - REVIEW_ACTIVE_WINDOW_MS)
       ) {
         blocked = BLOCKED_REVIEW_OPEN;
-      } else if (cards.some(hasScans)) {
+      } else if (await anyHasScans(ctx, cards)) {
         blocked = BLOCKED_SCANS;
       } else {
         for (const card of cards) {
@@ -1396,7 +1408,7 @@ export const checkParallelBuildBlocksPage = internalQuery({
       if (card.platformData?.bsc?.ref) linked.bsc++;
       if (card.platformData?.sportlots?.ref) linked.sportlots++;
       if (blockedReason) continue;
-      if (hasScans(card)) blockedReason = BLOCKED_SCANS;
+      if (await hasScans(ctx, card)) blockedReason = BLOCKED_SCANS;
       else if (await isCrossListingHome(ctx, card._id)) {
         blockedReason = BLOCKED_CROSS_LISTED;
       } else if (await cardIsCollected(ctx, card._id)) {
@@ -1695,7 +1707,7 @@ export const deleteParallelCardsPage = internalMutation({
       page.map((card) => card._id),
     );
     for (const card of page) {
-      if (hasScans(card)) {
+      if (await hasScans(ctx, card)) {
         return { deleted: 0, done: true, blockedReason: BLOCKED_SCANS, refs: empty };
       }
       if (collected.has(card._id)) {

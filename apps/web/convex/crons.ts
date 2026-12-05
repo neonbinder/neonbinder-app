@@ -106,6 +106,8 @@ crons.interval(
  * NEO-377 — delete copy-photo uploads never finished and a removed copy's
  * photos never undone, once an hour old, with their R2 objects. Hourly for
  * the same reason as the request-photo sweep. See `sweepCopyPhotos`.
+ * NEO-381 — it then schedules the catalog stock photo sweep
+ * (`catalogPhotos.sweepCatalogPhotos`); no cron of its own.
  */
 crons.interval(
   "sweep stale copy photos",

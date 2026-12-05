@@ -18,8 +18,10 @@
  *      `WANT_SWEEP_BATCH` go in the caller's transaction, each owner's Want
  *      List count moved with it; any past that are swept by a scheduled
  *      continuation (`collectionWants.sweepWantsOfDeletedCard`);
- *   7. the row itself;
- *   8. its row's card counts go down, and the subtree counts of every row
+ *   7. its stock photos (NEO-381, `catalogCardPhotos`), any status, with their
+ *      R2 files (deleted in the background);
+ *   8. the row itself;
+ *   9. its row's card counts go down, and the subtree counts of every row
  *      above it (`CardCountLedger`; the caller flushes).
  *
  * Callers that delete a PAGE of cards ask `collectedCardIds` for the whole page
@@ -45,6 +47,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import { deleteCardPlayerLinks } from "./cardPlayerLinks";
 import { deleteCardTeamLinks } from "./cardTeamLinks";
 import { deleteCardSecondaryPlayerLinks } from "./cardSecondaryPlayers";
+import { dropCardCatalogPhotos } from "./lib/catalogPhotoRows";
 import type { CardCountLedger } from "./cardCounts";
 import { collectedCardRefusal, type CollectorCount } from "../lib/collection/collectors";
 
@@ -223,6 +226,8 @@ export type RemovedCardRow = {
   wantIds: Array<Id<"collectionWants">>;
   /** NEO-359 — true when more wants were left to the scheduled continuation. */
   wantSweepScheduled: boolean;
+  /** NEO-381 — the card's stock photo rows (their files' delete is scheduled when there are any). */
+  catalogPhotoIds: Array<Id<"catalogCardPhotos">>;
 };
 
 /**
@@ -259,9 +264,11 @@ export async function removeCardRow(
       cardId: card._id,
     });
   }
-  // 7. the card
+  // 7. its stock photos and their files (NEO-381)
+  const catalogPhotoIds = await dropCardCatalogPhotos(ctx, card._id);
+  // 8. the card
   await ctx.db.delete(card._id);
-  // 8. its row's count, and (NEO-358) its row's chain remembered while the
+  // 9. its row's count, and (NEO-358) its row's chain remembered while the
   //    row still exists, so the subtree counts above it still move if the
   //    caller ends the emptied row before it flushes.
   ledger.removeCard(card);
@@ -273,5 +280,6 @@ export async function removeCardRow(
     secondaryLinkIds,
     wantIds: wants.wantIds,
     wantSweepScheduled: wants.hasMore,
+    catalogPhotoIds,
   };
 }

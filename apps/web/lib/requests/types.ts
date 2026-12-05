@@ -7,7 +7,7 @@
  */
 
 /** What a request is about. A later kind widens this, the schema's `requestKindValidator` and `kinds.ts`. */
-export type RequestKind = "sync" | "card" | "set";
+export type RequestKind = "sync" | "card" | "set" | "photo";
 
 /** `open` until either side closes it; any reply on a closed one reopens it. */
 export type RequestState = "open" | "closed";
@@ -17,7 +17,7 @@ export type RequestSide = "collector" | "crew";
 
 /** How the crew closed a sync request. */
 export type SyncResolution = "fixed" | "notABug";
-/** How a card or set request was decided. */
+/** How a card, set or photo request was decided. */
 export type CatalogResolution = "added" | "declined";
 /** Every resolution a close can carry. */
 export type RequestResolution = SyncResolution | CatalogResolution;

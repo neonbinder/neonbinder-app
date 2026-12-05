@@ -65,6 +65,7 @@ import { enqueueListingCards, listsOnMarketplaces } from "./listingOutbox";
 import { deleteObject, headObject, r2Config, signedGetUrl, signedPutUrl, type R2HostStyle } from "./lib/r2";
 import { copyPhotoScanValidator, photoEditCropValidator } from "./schema";
 import { MAX_COPY_PHOTO_EDITS_PER_HOUR, PHOTO_EDIT_RENDER_STALE_MS } from "./lib/photoEdit";
+import { liveCatalogPhotoUrls } from "./lib/catalogPhotoRows";
 
 type PhotoRow = Doc<"collectionCopyPhotos">;
 type CopyRow = Doc<"collectionCopies">;
@@ -834,39 +835,62 @@ export const MAX_CARD_PHOTOS = 60;
 const LINES_PER_CARD = 20;
 
 /**
- * The photo that stands for each of some cards in the caller's collection:
- * the first line (oldest) with a front, else the first with a back. A card
- * the caller has no photographed line of is left out; signed out, nothing.
+ * Where a card's photo came from (NEO-381): `own`, a photo of one of the
+ * caller's copies; `catalog`, the card's stock photo.
+ */
+export const cardPhotoSourceValidator = v.union(v.literal("own"), v.literal("catalog"));
+
+/**
+ * The photo that stands for each of some cards: the caller's own first (the
+ * first line, oldest, with a front, else the first with a back), else
+ * (NEO-381) the catalog card's live stock photo. A card with neither is left
+ * out. Signed out, stock photos only. `source` says which it is.
  */
 export const cardPhotos = query({
   args: { cardIds: v.array(v.string()) },
-  returns: v.array(v.object({ cardId: v.string(), front: v.optional(photoUrlsValidator), back: v.optional(photoUrlsValidator) })),
+  returns: v.array(
+    v.object({
+      cardId: v.string(),
+      front: v.optional(photoUrlsValidator),
+      back: v.optional(photoUrlsValidator),
+      source: cardPhotoSourceValidator,
+    }),
+  ),
   handler: async (ctx, args) => {
     const ownerId = await getCurrentUserId(ctx);
-    if (!ownerId) return [];
     if (args.cardIds.length > MAX_CARD_PHOTOS) {
       refuse(COLLECTION_ERRORS.limit, `Ask for at most ${MAX_CARD_PHOTOS} cards at once.`);
     }
-    const out: Array<{ cardId: string; front?: PhotoUrls; back?: PhotoUrls }> = [];
+    const out: Array<{ cardId: string; front?: PhotoUrls; back?: PhotoUrls; source: "own" | "catalog" }> = [];
     for (const cardId of new Set(args.cardIds)) {
       // A catalog card or the caller's own (private) card (NEO-361).
-      const id = ctx.db.normalizeId("cardChecklist", cardId) ?? ctx.db.normalizeId("privateCards", cardId);
+      const catalogId = ctx.db.normalizeId("cardChecklist", cardId);
+      const id = catalogId ?? ctx.db.normalizeId("privateCards", cardId);
       if (!id) continue;
-      const lines = await ctx.db
-        .query("collectionCopies")
-        .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", id))
-        .take(LINES_PER_CARD);
       let pick: { front?: PhotoUrls; back?: PhotoUrls } | null = null;
-      for (const line of lines) {
-        if (!line.hasPhotos) continue;
-        const urls = await photoUrlsOf(ctx, line);
-        if (urls.front) {
-          pick = urls;
-          break;
+      if (ownerId) {
+        const lines = await ctx.db
+          .query("collectionCopies")
+          .withIndex("by_owner_and_card", (q) => q.eq("ownerId", ownerId).eq("cardId", id))
+          .take(LINES_PER_CARD);
+        for (const line of lines) {
+          if (!line.hasPhotos) continue;
+          const urls = await photoUrlsOf(ctx, line);
+          if (urls.front) {
+            pick = urls;
+            break;
+          }
+          if (!pick && urls.back) pick = urls;
         }
-        if (!pick && urls.back) pick = urls;
       }
-      if (pick) out.push({ cardId, ...pick });
+      if (pick) {
+        out.push({ cardId, ...pick, source: "own" });
+        continue;
+      }
+      // NEO-381 — no photo of their own: the catalog card's stock photo.
+      if (!catalogId) continue;
+      const stock = await liveCatalogPhotoUrls(ctx, catalogId);
+      if (stock.front || stock.back) out.push({ cardId, ...stock, source: "catalog" });
     }
     return out;
   },
@@ -929,7 +953,8 @@ export const deleteObjects = internalAction({
 
 /**
  * Hourly: delete pending uploads never finished and removed copies' photos
- * never undone, once over `PHOTO_HOLD_MS` old, with their objects.
+ * never undone, once over `PHOTO_HOLD_MS` old, with their objects. Then
+ * (NEO-381) schedules the stock photo sweep (`catalogPhotos.sweepCatalogPhotos`).
  */
 export const sweepCopyPhotos = internalMutation({
   args: {},
@@ -947,6 +972,11 @@ export const sweepCopyPhotos = internalMutation({
     await deletePhotoRows(ctx, [...pending, ...detached, ...replaced]);
     if ([pending, detached, replaced].some((rows) => rows.length === SWEEP_BATCH)) {
       await ctx.scheduler.runAfter(0, internal.copyPhotos.sweepCopyPhotos, {});
+    } else {
+      // NEO-381 — the catalog's stock photos ride this hourly run, once its
+      // own pages are done: pending, replaced and failed rows over an hour
+      // old, with their files (it pages itself).
+      await ctx.scheduler.runAfter(0, internal.catalogPhotos.sweepCatalogPhotos, {});
     }
     return { pending: pending.length, detached: detached.length, replaced: replaced.length };
   },
