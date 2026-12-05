@@ -690,10 +690,18 @@ function WalkDialog({
     }
     if (currentId === undefined || !(probing || arrivedForward)) return;
     if (!settled || heldNow !== null) return;
-    if (saving || afterSave !== null || deleting !== null || !careerGapsReady) return;
-    // A held card under the skeleton is replaced whatever happened to it before (production); the
-    // guards are for a card that is drawn.
-    if (!probing && (reviewing.includes(currentId) || touched.current.has(currentId) || memory.hasOperatorWork(currentId))) {
+    // A held card under the skeleton is replaced as production replaces it; the guards are for a
+    // card that is drawn.
+    if (
+      !probing &&
+      (saving ||
+        afterSave !== null ||
+        deleting !== null ||
+        !careerGapsReady ||
+        reviewing.includes(currentId) ||
+        touched.current.has(currentId) ||
+        memory.hasOperatorWork(currentId))
+    ) {
       return;
     }
     const sitting = withPassed({ passed: openPassed, trail, reviewing: [] }, currentId);
