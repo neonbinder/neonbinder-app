@@ -97,16 +97,18 @@ export default function TidyCardFace({
   }, [row, context, setName, season, variantName, variantKind]);
 
   // NEO-381 — the stock photo first; the old `imageUrls` (nothing writes them now) behind it.
+  // Both are the catalog card's pictures, never a collector's: the face says "Stock photo".
   const stock = useStockPhotos(row._id);
   const front = row.imageUrls?.front;
   const back = row.imageUrls?.back;
   const photo =
     stock?.front || stock?.back
-      ? stock
+      ? { ...stock, source: "catalog" as const }
       : front || back
         ? {
             ...(front ? { front: { imageUrl: front, thumbUrl: front } } : {}),
             ...(back ? { back: { imageUrl: back, thumbUrl: back } } : {}),
+            source: "catalog" as const,
           }
         : undefined;
 

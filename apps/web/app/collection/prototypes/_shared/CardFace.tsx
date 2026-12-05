@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useId, useState, type CSSProperties, type ReactNode } from "react";
 import {
   cardLabel,
   getSet,
@@ -16,7 +16,7 @@ import {
   playerInitials as initialsOf,
 } from "../../final/data/labels";
 import { useCardImage } from "../../final/data/cardImages";
-import type { CopyPhotos } from "../../final/data/types";
+import type { CardImage } from "../../final/data/types";
 import "./card-face.css";
 
 /**
@@ -30,6 +30,11 @@ import "./card-face.css";
  * (plus "need" when not owned, plus the copy's serial when given); every
  * piece of art inside is aria-hidden. Wrap it in a button or link and that
  * control takes the card's name from it.
+ *
+ * NEO-381: the face also carries an accessible DESCRIPTION saying what the
+ * picture is (`FACE_DESCRIPTION`): a stock photo from the catalog, a photo of
+ * the card, or the drawn stand-in. The name never changes with it, so specs
+ * that find a face by role and name still do.
  *
  * Everything inside scales with the card's own width (container query
  * units), so one component serves a 9-pocket thumbnail and a detail view.
@@ -70,10 +75,18 @@ export interface CardFaceProps {
   /**
    * NEO-377: a real photo to show instead of the drawn card. Left out, a
    * `model` card shows the collector's own photo when the page has one
-   * (`final/data/cardImages`); the drawing is the fallback.
+   * (`final/data/cardImages`); the drawing is the fallback. NEO-381: its
+   * `source` says whether it is a catalog stock photo; absent reads as own.
    */
-  photo?: CopyPhotos;
+  photo?: CardImage;
 }
+
+/** NEO-381 — the face's accessible description: what kind of picture it shows. */
+export const FACE_DESCRIPTION = {
+  catalog: "Stock photo",
+  own: "Photo",
+  drawn: "Drawn card",
+} as const;
 
 /** Proportions used inside the face, in % of the card's width. */
 const cq = (n: number) => `${n}cqw`;
@@ -200,7 +213,9 @@ export default function CardFace({
   photo,
 }: CardFaceProps) {
   const theirs = useCardImage(photo || empty ? undefined : model?.id);
-  const picture = (photo ?? theirs)?.front ?? (photo ?? theirs)?.back;
+  const image = photo ?? theirs;
+  const picture = image?.front ?? image?.back;
+  const descriptionId = useId();
   const face = faceOf(card, model);
   const run = face.printRun === null ? null : face.printRun === 1 ? "1/1" : `/${face.printRun}`;
   const compact = size === "sm";
@@ -234,9 +249,13 @@ export default function CardFace({
       <div
         role="img"
         aria-label={accessibleName}
+        aria-describedby={descriptionId}
         className={`nb-card relative shrink-0 select-none ${className}`}
         style={{ width: WIDTH[size], aspectRatio: "5 / 7", containerType: "inline-size" }}
       >
+        <span id={descriptionId} hidden>
+          {image?.source === "catalog" ? FACE_DESCRIPTION.catalog : FACE_DESCRIPTION.own}
+        </span>
         {/* On a child, so `cqw` measures this card (not an ancestor), as the drawn face does. */}
         <div
           aria-hidden="true"
@@ -291,9 +310,13 @@ export default function CardFace({
     <div
       role="img"
       aria-label={accessibleName}
+      aria-describedby={descriptionId}
       className={`nb-card relative shrink-0 select-none ${className}`}
       style={rootStyle}
     >
+      <span id={descriptionId} hidden>
+        {FACE_DESCRIPTION.drawn}
+      </span>
       <div
         aria-hidden="true"
         className="absolute inset-0 flex"
