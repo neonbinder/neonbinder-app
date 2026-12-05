@@ -109,4 +109,17 @@ describe("countReconciliationEdits", () => {
     // rename 1 + attach 1 + disband k2 1 + promote k3 1
     expect(countReconciliationEdits(before, after)).toBe(4);
   });
+  test("NEO-729: a present set filed as an insert is one edit, whatever else was done to it", () => {
+    const before = st(set("k1", "Refractors"), set("k2", "Gold"));
+    const filed = (key: string, title: string) => ({ ...set(key, title), placed: true });
+    expect(
+      countReconciliationEdits(before, st(filed("k1", "Refractors"), set("k2", "Gold"))),
+    ).toBe(1);
+    // A set filed as a parallel (placed false) adds nothing.
+    expect(
+      countReconciliationEdits(before, st({ ...set("k1", "Refractors"), placed: false }, set("k2", "Gold"))),
+    ).toBe(0);
+    // A disbanded set takes its placement with it: only the disband counts.
+    expect(countReconciliationEdits(before, st(set("k2", "Gold")))).toBe(1);
+  });
 });

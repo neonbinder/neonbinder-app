@@ -38,3 +38,11 @@ only; the new log lines carry ids and counts only.
 parallel-axis marketplace, re-run the four checks above. Store loops fall
 through to insert for unknown outcome kinds (see marketplace-adapter-dev
 memory `store-loops-fall-through-to-insert`).
+
+**Twin check that skips a tagged slot (NEO-729).** `indistinguishableByMarketplaceIds`
+now ignores BSC slots tagged `variant` (the axis copied onto every BSC parallel
+filed as an insert). Safe only while no client door can write that tag on an
+insert/parallel row: `attachPlatformIds` refuses `facet: "variant"` below
+variantType, and the only other writer copies from the same set's Parallels
+type. If a later ticket lets a client tag `variant` on a lower row, the twin
+guard becomes steerable; re-check that refusal first.

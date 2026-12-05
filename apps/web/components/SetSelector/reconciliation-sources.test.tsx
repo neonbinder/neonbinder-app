@@ -28,6 +28,7 @@ import {
   picksMakeSet,
   reconcileSources,
   reconciliationReducer,
+  soloKeysFor,
   type PlatformItem,
   type ReadySet,
   type ReconciliationState,
@@ -336,6 +337,28 @@ describe("PROMOTE_SOLO_MANY", () => {
       items: [it_("a", "BASE"), it_("b", "Inserts")],
     });
     expect(next.ready.map((s) => s.title)).toEqual(["Base", "Inserts"]);
+  });
+});
+
+describe("soloKeysFor (NEO-729)", () => {
+  test("is exactly the keys PROMOTE_SOLO_MANY gives the same items", () => {
+    const items = [it_("a"), it_("b"), it_("a"), it_("c")];
+    const state = emptyState({ seq: 9, pending: pendingOf({ bsc: items }) });
+    const next = reconcileSources(state, { type: "PROMOTE_SOLO_MANY", source: "bsc", items });
+    expect(soloKeysFor(state, items)).toEqual(next.ready.map((s) => s.key));
+    expect(soloKeysFor(state, items)).toEqual(["set-9", "set-10", "set-11"]);
+  });
+
+  test("an empty list has no keys", () => {
+    expect(soloKeysFor(emptyState({ seq: 4 }), [])).toEqual([]);
+  });
+
+  test("reads the state's seq, so keys already used are never handed out again", () => {
+    const once = reconcileSources(
+      emptyState({ seq: 2, pending: pendingOf({ bsc: [it_("a"), it_("b")] }) }),
+      { type: "PROMOTE_SOLO_MANY", source: "bsc", items: [it_("a")] },
+    );
+    expect(soloKeysFor(once, [it_("b")])).toEqual(["set-3"]);
   });
 });
 

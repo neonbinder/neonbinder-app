@@ -982,6 +982,28 @@ describe("indistinguishableByMarketplaceIds (NEO-300)", () => {
     ).toBe(true);
   });
 
+  test("NEO-729 — two BSC-only refractors sharing the copied variant axis id are DISTINGUISHABLE", () => {
+    const refractor = (own: string) =>
+      row(own, own, {
+        platformData: { bsc: { b0: own, b1: "parallel" } },
+        platformFacets: { bsc: { b0: "variantName", b1: "variant" } },
+      });
+    expect(
+      indistinguishableByMarketplaceIds(refractor("kanji"), refractor("gold")),
+    ).toBe(false);
+    // The same own id is still the same set.
+    expect(
+      indistinguishableByMarketplaceIds(refractor("kanji"), refractor("kanji")),
+    ).toBe(true);
+    // Untagged rows still compare every slot, as before.
+    expect(
+      indistinguishableByMarketplaceIds(
+        r({ bsc: { b0: "kanji", b1: "parallel" } }),
+        r({ bsc: { b0: "gold", b1: "parallel" } }),
+      ),
+    ).toBe(true);
+  });
+
   test("the same string on DIFFERENT sides: no common side, not indistinguishable", () => {
     expect(
       indistinguishableByMarketplaceIds(

@@ -526,6 +526,7 @@ import {
   BSC_SOURCE_FACETS,
   PROMOTED_PARALLEL_BSC_FACET,
   bscFacetValidator,
+  ownsBscVariantAxis,
   resolveBscFacetFilters,
   syncWrittenBscFacet,
   untaggedBscSlots,
@@ -3794,6 +3795,18 @@ export const storeSelectorOptions = mutation({
       }
       return w;
     };
+    /**
+     * NEO-729 — does this row carry its own BSC `variant` axis (a BSC parallel
+     * filed as an insert)? Such a row is skipped by this level's BSC refresh
+     * and stale-primary unlink: the fetch here knows only the Insert type's
+     * axis, so it cannot vouch for or against the row's `variantName`.
+     */
+    const ownsAxis = (w: Working) =>
+      ownsBscVariantAxis({
+        level: w.row.level,
+        platformData: w.platformData,
+        platformFacets: w.platformFacets,
+      });
 
     /**
      * NEO-296 — the patch this working row WOULD get, or `{}` for none.
@@ -3954,6 +3967,15 @@ export const storeSelectorOptions = mutation({
         for (const side of PLATFORM_SIDES) {
           const incoming = item.ids[side];
           if (!incoming) continue;
+          // NEO-729 — a row with its own BSC `variant` axis keeps its BSC
+          // primary. A different id is a refused refresh, told through the
+          // LinkBlock path.
+          if (side === "bsc" && ownsAxis(w)) {
+            if (incoming !== primaryId(w, side)) {
+              linkBlocks.push({ reason: "linkHeldElsewhere", holderIds: [row._id] });
+            }
+            continue;
+          }
           // NEO-312 — one link, one row: an id another row already holds is
           // not attached to this (matched) row. Its own links stand; the
           // holder is named to the operator. See `linkBlocker`.
@@ -4010,12 +4032,19 @@ export const storeSelectorOptions = mutation({
         }
 
         if (linkBlocks.length > 0) {
+          // NEO-729 — this row joins the holders, so a block naming the row
+          // itself (a refused refresh on a row with its own BSC axis)
+          // resolves to a holder.
+          const noticeParents = new Map(subtree?.parentsById ?? []);
+          if (parentRowForCopyDown) {
+            noticeParents.set(parentRowForCopyDown._id, parentRowForCopyDown);
+          }
           withheldElsewhereAll.push(
             linkWithheldEntry(
               option.value,
               linkBlocks,
-              subtreeRowsById,
-              subtree?.parentsById ?? new Map(),
+              new Map([...subtreeRowsById, [row._id as string, row]]),
+              noticeParents,
             ),
           );
         }
@@ -4188,6 +4217,9 @@ export const storeSelectorOptions = mutation({
           // nothing for a row with no primary id on the side, which is exactly
           // what a row nobody linked has.
           const w = workingFor(row);
+          // NEO-729 — a row with its own BSC `variant` axis is not in this
+          // level's fetch (BSC lists it under `variant=parallel`): not stale.
+          if (side === "bsc" && ownsAxis(w)) continue;
           const un = unlinkStalePrimary(w, side, plan.returnedIds[side]);
           if (!un) continue;
           w.platformData = un.platformData;

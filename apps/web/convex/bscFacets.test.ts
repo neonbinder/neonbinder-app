@@ -28,6 +28,8 @@ import {
   missingBscChecklistScope,
   legacyBscFacetForLevel,
   chainWithoutInsertAncestors,
+  ownsBscVariantAxis,
+  withBscAxisFrom,
   planBscFanOut,
   resolveBscFacetFilters,
   syncWrittenBscFacet,
@@ -769,5 +771,142 @@ describe("chainWithoutInsertAncestors (NEO-312)", () => {
     const plan = resolveBscFacetFilters(chainWithoutInsertAncestors(chain));
     expect(plan.filters.variantName).toBeUndefined();
     expect(plan.filters.setName).toEqual(["dugout-s1-gold"]);
+  });
+});
+
+describe("a BSC parallel filed as an insert (NEO-729)", () => {
+  /** The Parallels variantType row: its own `variant` slot, labelled. */
+  const PARALLELS_TYPE = {
+    platformData: { bsc: { b0: "parallel" } },
+    platformFacets: { bsc: { b0: "variant" as const } },
+    platformLabels: { bsc: { b0: "Parallels" } },
+  };
+  const INSERT_TYPE = node("variantType", { b0: "insert" }, { b0: "variant" });
+
+  /** What `withBscAxisFrom` makes of a row holding one BSC id. */
+  const moved = () => {
+    const patch = withBscAxisFrom(
+      {
+        platformData: { bsc: { b0: "anime-kanji" } },
+        primaryPlatformId: { bsc: "b0" },
+        platformSlotSeq: { bsc: 1 },
+      },
+      PARALLELS_TYPE,
+    );
+    if (!patch) throw new Error("expected a patch");
+    return patch;
+  };
+  const asNode = (level: string): FacetBearingRow => {
+    const patch = moved();
+    return { level, platformData: patch.platformData, platformFacets: patch.platformFacets };
+  };
+
+  describe("withBscAxisFrom", () => {
+    test("tags the primary variantName and copies the axis' variant slot and label as an extra", () => {
+      const patch = moved();
+      expect(patch.platformData).toEqual({ bsc: { b0: "anime-kanji", b1: "parallel" } });
+      expect(patch.platformFacets).toEqual({ bsc: { b0: "variantName", b1: "variant" } });
+      expect(patch.platformLabels).toEqual({ bsc: { b1: "Parallels" } });
+      expect(patch.platformSlotSeq).toEqual({ bsc: 2 });
+    });
+
+    test("is idempotent: applying it to its own result changes nothing", () => {
+      const once = moved();
+      const twice = withBscAxisFrom(
+        { ...once, primaryPlatformId: { bsc: "b0" } },
+        PARALLELS_TYPE,
+      );
+      expect(twice).toEqual(once);
+    });
+
+    test("copies only the axis' variant-tagged slots, never its other tags", () => {
+      const patch = withBscAxisFrom(
+        { platformData: { bsc: { b0: "x" } }, primaryPlatformId: { bsc: "b0" } },
+        {
+          platformData: { bsc: { b0: "parallel", b1: "bowman" } },
+          platformFacets: { bsc: { b0: "variant", b1: "setName" } },
+        },
+      );
+      expect(patch?.platformData).toEqual({ bsc: { b0: "x", b1: "parallel" } });
+    });
+
+    test("a SportLots slot and the primary pointer are carried, not moved", () => {
+      const patch = withBscAxisFrom(
+        {
+          platformData: { bsc: { b0: "x" }, sportlots: { s0: "sl" } },
+          primaryPlatformId: { bsc: "b0", sportlots: "s0" },
+          platformSlotSeq: { bsc: 1, sportlots: 1 },
+        },
+        PARALLELS_TYPE,
+      );
+      expect(patch?.platformData.sportlots).toEqual({ s0: "sl" });
+      expect(patch?.platformSlotSeq).toEqual({ bsc: 2, sportlots: 1 });
+    });
+
+    test("nothing to do without a BSC primary, or when the axis holds no variant slot", () => {
+      expect(withBscAxisFrom({ platformData: {} }, PARALLELS_TYPE)).toBeUndefined();
+      expect(
+        withBscAxisFrom(
+          { platformData: { bsc: { b0: "x" } } },
+          { platformData: { bsc: { b0: "parallel" } } },
+        ),
+      ).toBeUndefined();
+    });
+
+    test("an axis id equal to the primary's id leaves the primary tagged variantName", () => {
+      const patch = withBscAxisFrom(
+        { platformData: { bsc: { b0: "parallel" } }, primaryPlatformId: { bsc: "b0" } },
+        PARALLELS_TYPE,
+      );
+      expect(patch?.platformFacets.bsc?.b0).toBe("variantName");
+    });
+  });
+
+  describe("ownsBscVariantAxis", () => {
+    test("true for an insert or parallel holding its own variant slot", () => {
+      expect(ownsBscVariantAxis(asNode("insert"))).toBe(true);
+      expect(ownsBscVariantAxis(asNode("parallel"))).toBe(true);
+    });
+
+    test("false for a row with no variant tag: untagged, or tagged variantName or setName only", () => {
+      expect(ownsBscVariantAxis(node("insert", { b0: "x" }))).toBe(false);
+      expect(ownsBscVariantAxis(node("insert", { b0: "x" }, { b0: "variantName" }))).toBe(false);
+      expect(ownsBscVariantAxis(node("setName", { b0: "x" }, { b0: "setName" }))).toBe(false);
+      expect(ownsBscVariantAxis({ level: "insert", platformData: {} })).toBe(false);
+    });
+
+    test("false for a variantType row: its variant tag is the axis itself, not an override", () => {
+      expect(ownsBscVariantAxis(INSERT_TYPE)).toBe(false);
+    });
+  });
+
+  describe("facet resolution", () => {
+    const chainTo = (...below: FacetBearingRow[]): FacetBearingRow[] => [
+      ...SCOPE,
+      INSERT_TYPE,
+      ...below,
+    ];
+
+    test("the moved insert filters on variant=parallel with its own variantName (the Insert type's variant is overridden)", () => {
+      const plan = resolveBscFacetFilters(chainTo(asNode("insert")));
+      expect(plan.filters.variant).toEqual(["parallel"]);
+      expect(plan.filters.variantName).toEqual(["anime-kanji"]);
+      expect(plan.sourceFacet).toBe("variantName");
+    });
+
+    test("an ordinary insert still filters on the Insert type's variant", () => {
+      const plan = resolveBscFacetFilters(
+        chainTo(node("insert", { b0: "chrome" }, { b0: "variantName" })),
+      );
+      expect(plan.filters.variant).toEqual(["insert"]);
+    });
+
+    test("its parallel, with the insert ancestor taken out, keeps variant=parallel from its own tags", () => {
+      const parallel = asNode("parallel");
+      const chain = chainTo(asNode("insert"), parallel);
+      const plan = resolveBscFacetFilters(chainWithoutInsertAncestors(chain));
+      expect(plan.filters.variant).toEqual(["parallel"]);
+      expect(plan.filters.variantName).toEqual(["anime-kanji"]);
+    });
   });
 });

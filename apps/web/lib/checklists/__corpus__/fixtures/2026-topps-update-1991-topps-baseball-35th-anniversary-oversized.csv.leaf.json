@@ -1,0 +1,29 @@
+{
+  "file": "2026-topps-update-1991-topps-baseball-35th-anniversary-oversized.csv",
+  "mode": "leaf",
+  "options": {"setYear":"2026","mode":"leaf"},
+  "read": {"kind":"text"},
+  "parse": {
+    "rows": [
+      {"number":"U91O-1","players":["Konnor Griffin"],"teams":["Pittsburgh Pirates"]},
+      {"number":"U91O-2","players":["JJ Wetherholt"],"teams":["St. Louis Cardinals"]},
+      {"number":"U91O-3","players":["Kevin McGonigle"],"teams":["Detroit Tigers"]},
+      {"number":"U91O-4","players":["Carson Benge"],"teams":["New York Mets"]},
+      {"number":"U91O-5","players":["Justin Crawford"],"teams":["Philadelphia Phillies"]},
+      {"number":"U91O-6","players":["Andrew Painter"],"teams":["Philadelphia Phillies"]},
+      {"number":"U91O-7","players":["Travis Bazzana"],"teams":["Cleveland Guardians"]},
+      {"number":"U91O-8","players":["Kazuma Okamoto"],"teams":["Toronto Blue Jays"]},
+      {"number":"U91O-9","players":["Munetaka Murakami"],"teams":["Chicago White Sox"]},
+      {"number":"U91O-10","players":["Roman Anthony"],"teams":["Boston Red Sox"]},
+      {"number":"U91O-11","players":["Shohei Ohtani"],"teams":["Los Angeles Dodgers"]},
+      {"number":"U91O-12","players":["Aaron Judge"],"teams":["New York Yankees"]},
+      {"number":"U91O-13","players":["Paul Skenes"],"teams":["Pittsburgh Pirates"]},
+      {"number":"U91O-14","players":["Bobby Witt Jr."],"teams":["Kansas City Royals"]},
+      {"number":"U91O-15","players":["Mike Trout"],"teams":["Los Angeles Angels"]},
+      {"number":"U91O-16","players":["Ronald Acuna Jr."],"teams":["Atlanta Braves"]}
+    ],
+    "skipped": [],
+    "format": "csv"
+  },
+  "sections": {"format":"csv","sections":[],"skipped":[],"skippedSections":[],"rowCount":0}
+}

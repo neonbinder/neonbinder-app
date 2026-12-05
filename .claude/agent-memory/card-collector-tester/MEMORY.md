@@ -35,3 +35,4 @@
 - [Merge flow identity checks](merge-flow-identity-checks.md) — fuzzy picker misfire, birth year in same-name copy, two-people signals on top
 - [Next-skips-checked-steps checks](next-skips-checked-steps-checks.md) — rail check may be optimistic (one insert = done); pending sections skipped; sr-only skip note; Back lands
 - [Request thread review checks](request-thread-review-checks.md) — clear needs listed not just synced; fan-out notes no numbers; Withdraw vs Close; re-report reopens; one inbox
+- [Fake BSC unrecorded = 'sign in' error](fake-bsc-unrecorded-reads-look-like-sign-in-failures.md) — 501 unrecorded shows as sign-in failure; verify filters via convex logs

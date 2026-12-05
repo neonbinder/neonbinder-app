@@ -10,7 +10,19 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
 import ReconcileStep from "./ReconcileStep";
 
-const hoisted = vi.hoisted(() => ({ saveOk: true, callsDone: true, hang: false, busy: false }));
+const hoisted = vi.hoisted(() => ({
+  saveOk: true,
+  callsDone: true,
+  hang: false,
+  busy: false,
+  // NEO-729: what the fetch lines subscription answers, and the counts the form was handed.
+  lines: [] as unknown[],
+  cardCounts: undefined as ReadonlyMap<string, number> | undefined,
+}));
+
+vi.mock("convex/react", () => ({
+  useQuery: () => ({ lines: hoisted.lines, truncated: false }),
+}));
 
 vi.mock("@/components/SetUp/footer-host", () => ({
   StepFooter: ({
@@ -55,8 +67,10 @@ vi.mock("@/components/SetSelector/VariantForm", () => ({
     onDone,
     onBusyChange,
     renderFooter,
+    cardCounts,
   }: {
     onDone: () => void;
+    cardCounts?: ReadonlyMap<string, number>;
     onBusyChange?: (busy: boolean) => void;
     renderFooter: (a: {
       confirm: () => void;
@@ -68,6 +82,7 @@ vi.mock("@/components/SetSelector/VariantForm", () => ({
   }) {
     const [open, setOpen] = useState(true);
     const [busy, setBusy] = useState(false);
+    hoisted.cardCounts = cardCounts;
     useEffect(() => {
       onBusyChange?.(hoisted.busy);
     }, [onBusyChange]);
@@ -113,6 +128,8 @@ beforeEach(() => {
   hoisted.callsDone = true;
   hoisted.hang = false;
   hoisted.busy = false;
+  hoisted.lines = [];
+  hoisted.cardCounts = undefined;
   go.next.mockClear();
   go.back.mockClear();
 });
@@ -182,3 +199,22 @@ describe("Reconcile step while the form is still loading", () => {
   });
 });
 
+
+describe("Reconcile step card counts (NEO-729)", () => {
+  it("hands the form each marketplace set's count from the fetch lines, this type's first", () => {
+    hoisted.lines = [
+      { side: "bsc", kind: "checklist", status: "ok", platformValue: "b1", variantTypeId: "vt1", rowCount: 30 },
+      { side: "bsc", kind: "checklist", status: "ok", platformValue: "b1", variantTypeId: "vt1", rowCount: 12 },
+      { side: "bsc", kind: "checklist", status: "ok", platformValue: "b1", variantTypeId: "vtOther", rowCount: 99 },
+      { side: "sportlots", kind: "checklist", status: "ok", platformValue: "s1", variantTypeId: "vtOther", rowCount: 8 },
+      { side: "sportlots", kind: "checklist", status: "failed", platformValue: "s2", variantTypeId: "vt1", rowCount: 5 },
+    ];
+    renderStep();
+    expect(Object.fromEntries(hoisted.cardCounts ?? [])).toEqual({ "bsc:b1": 42, "sportlots:s1": 8 });
+  });
+
+  it("hands an empty map while no line has fetched", () => {
+    renderStep();
+    expect(hoisted.cardCounts?.size).toBe(0);
+  });
+});

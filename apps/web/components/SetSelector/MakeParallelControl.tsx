@@ -240,6 +240,11 @@ function MakeParallelDialog({
               label: makeParallelCopy.newChoiceUnavailable,
               ariaLabel: makeParallelCopy.newChoiceUnavailable,
               unavailable: blockedByLink ?? detailOk.newRefusal,
+              // Said under this row when it is the only one refused (or the
+              // only one there); the paragraph below is the list-wide block.
+              ...(blockedByLink && detailOk.parallels.length > 0
+                ? {}
+                : { reasonId: destinationReasonId }),
             },
         ...detailOk.parallels.map((p) => ({
           id: p._id,
@@ -389,9 +394,9 @@ function MakeParallelDialog({
             onTookFocus={() => setFocusTo(null)}
           />
         )}
-        {destinationReason && (
+        {blockedByLink && (detailOk?.parallels.length ?? 0) > 0 && (
           <p id={destinationReasonId} className="text-sm text-ink-2">
-            {destinationReason}
+            {blockedByLink}
           </p>
         )}
         {leftBehind.length > 0 && (

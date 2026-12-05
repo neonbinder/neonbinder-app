@@ -62,7 +62,12 @@ import { ebayConfigured } from "./lib/ebayEnv";
 import { ebaySetupMissing } from "./lib/ebayListing";
 import { drainEbayOwnerImpl } from "./listingDrainEbay";
 import { copyPhotoObjectKey, MAX_COPY_PHOTO_BYTES } from "./copyPhotos";
-import { planBscFanOut, resolveBscFacetFilters } from "./bscFacets";
+import {
+  chainWithoutInsertAncestors,
+  ownsBscVariantAxis,
+  planBscFanOut,
+  resolveBscFacetFilters,
+} from "./bscFacets";
 import { resolvableSides, type ResolvableRow } from "./marketplaceResolvability";
 import { getObjectBytes, r2Config } from "./lib/r2";
 import { commonPriceCentsOf } from "./listingGate";
@@ -1240,12 +1245,21 @@ export const variantSyncInput = internalQuery({
       });
       cursor = cursor.parentId ? await ctx.db.get(cursor.parentId) : null;
     }
-    const resolution = resolvableSides(chain, { bscScope: "checklist", leafGate: true });
+    // NEO-729 — a parallel under an insert that owns its own BSC parallel axis
+    // (a BSC parallel filed as an insert) is judged and queried with its
+    // insert row taken out, as its checklist build does (`planParallelSides`).
+    // Every other chain is exactly what it was.
+    const bscChain =
+      leaf.level === "parallel" &&
+      chain.some((row) => row.level === "insert" && ownsBscVariantAxis(row))
+        ? chainWithoutInsertAncestors(chain)
+        : chain;
+    const resolution = resolvableSides(bscChain, { bscScope: "checklist", leafGate: true });
     if (!resolution.bsc.resolvable) return { kind: "noScope" };
     const yearRow = chain.find((row) => row.level === "year");
     const era = yearRow?.value !== undefined ? bscEraForYear(yearRow.value) : null;
     if (era === null) return { kind: "noEra" };
-    const { filters } = resolveBscFacetFilters(chain);
+    const { filters } = resolveBscFacetFilters(bscChain);
     const plan = planBscFanOut(filters);
     if (plan.capped) {
       console.warn(

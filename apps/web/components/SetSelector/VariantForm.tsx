@@ -15,6 +15,7 @@ import ReconciliationModal, {
   type MatchedPair,
   type PlatformItem,
   type SlCandidateGroup,
+  type InsertPlacementOptions,
 } from "./ReconciliationModal";
 import SyncDoneNotice from "./SyncDoneNotice";
 import { usePausedPlatforms } from "@/src/hooks/usePausedPlatforms";
@@ -33,6 +34,7 @@ import {
   type UnlinkedEntry,
 } from "./selector-sync-feedback";
 import { storeReconciledUntilDone } from "./store-reconciled-until-done";
+import { bscSourceIds } from "./bsc-source-ids";
 import { reportCaughtError } from "@/lib/observability/report-caught-error";
 import StoreHoldNotices from "./StoreHoldNotices";
 import type { HeldElsewhereEntry } from "../../convex/selectorSyncStore";
@@ -135,6 +137,7 @@ export default function VariantForm({
   presentation,
   renderFooter,
   onBusyChange,
+  cardCounts,
 }: {
   variantTypeId: GenericId<"selectorOptions">;
   onDone?: () => void;
@@ -153,6 +156,12 @@ export default function VariantForm({
    * the sync has not settled, or Reconcile is waiting on its data. Embedded only.
    */
   onBusyChange?: (busy: boolean) => void;
+  /**
+   * NEO-729 — handed to the Reconcile dialog: the card count of each
+   * marketplace set (`"bsc:<id>"` / `"sportlots:<id>"`), shown on its row.
+   * Only the wizard passes it; absent, the dialog draws no counts.
+   */
+  cardCounts?: ReadonlyMap<string, number>;
 }) {
   const fetchRawOptions = useAction(api.setReconciliation.fetchRawOptions);
   const storeReconciledOptions = useMutation(api.setReconciliation.storeReconciledOptions);
@@ -271,6 +280,30 @@ export default function VariantForm({
     api.selectorOptions.getSelectorOptions,
     { level: "insert", parentId: variantTypeId },
   );
+
+  // NEO-729 — the Parallels step offers to file a BSC "parallel" as an INSERT
+  // when the set has an Insert type: the type, then its inserts that carry no
+  // BSC link (the only ones a set can join). Read only for the parallel kind.
+  const setVariantTypes = useQuery(
+    api.selectorOptions.getSelectorOptions,
+    setId && variantKind === "parallel"
+      ? { level: "variantType", parentId: setId }
+      : "skip",
+  );
+  const insertTypeRow = setVariantTypes?.find((r) => variantTypeKind(r) === "insert");
+  const insertTypeRows = useQuery(
+    api.selectorOptions.getSelectorOptions,
+    insertTypeRow ? { level: "insert", parentId: insertTypeRow._id } : "skip",
+  );
+  const insertPlacement: InsertPlacementOptions | undefined =
+    insertTypeRow && insertTypeRows
+      ? {
+          insertTypeId: insertTypeRow._id,
+          inserts: insertTypeRows
+            .filter((r) => slotIds(r, "bsc").length === 0)
+            .map((r) => ({ id: r._id, title: r.value })),
+        }
+      : undefined;
 
   const baseVariant = useQuery(
     api.selectorOptions.getBaseVariantBySet,
@@ -645,7 +678,7 @@ export default function VariantForm({
       : undefined;
     // Clear any previous failure so a retry does not show a stale reason.
     setSaveError(null);
-    const reconciledItems = result.items.map((item) => ({
+    const toStoreItem = (item: ReconciledResult["items"][number]) => ({
       value: item.value,
       platformData: item.platformData,
       // Forwarded so every allocated slot gets the marketplace's own set
@@ -666,9 +699,52 @@ export default function VariantForm({
       ...(item.checklistSectionKeys !== undefined
         ? { checklistSectionKeys: item.checklistSectionKeys }
         : {}),
-    }));
+    });
+    // NEO-729 — sets the operator filed as inserts go first, under the set's
+    // Insert type; everything else is stored under this type exactly as before.
+    const placedItems = result.items.filter((item) => item.placement !== undefined);
+    const reconciledItems = result.items
+      .filter((item) => item.placement === undefined)
+      .map(toStoreItem);
+    let placedHolds: StoreHolds | null = null;
+    // What the placed store itself reported storing; set once it finished.
+    let placedStoredCount: number | undefined;
+    let placedCommitted = false;
     let drained;
     try {
+      if (placedItems.length > 0) {
+        // The modal only offers placement when it was handed `insertPlacement`.
+        if (!insertPlacement) throw new Error("placement without an Insert type");
+        const placedStore = placedItems.map((item) => {
+          const store = toStoreItem(item);
+          const placement = item.placement;
+          if (placement?.kind !== "joinInsert") return store;
+          // Joining an existing insert: that row, under its own title (no rename).
+          const joined = insertPlacement.inserts.find(
+            (insert) => insert.id === placement.insertId,
+          );
+          if (!joined) throw new Error("placement into an insert that is gone");
+          return { ...store, existingId: joined.id, value: joined.title };
+        });
+        // No coveredSides / returnedIds: this call only adds; the unlink pass
+        // belongs to the Parallels store below.
+        const placedDrain = await storeReconciledUntilDone(storeReconciledOptions, {
+          level: "insert",
+          parentId: insertPlacement.insertTypeId,
+          reconciledItems: placedStore,
+          bscAxisFrom: variantTypeId,
+        });
+        if (!placedDrain.converged) {
+          setSaveError(
+            placedDrain.stored.message ??
+              "Some sets were not stored. Press Save to store the rest.",
+          );
+          return;
+        }
+        placedHolds = storeHoldsOf(placedDrain.stored, placedStore);
+        placedStoredCount = placedDrain.stored.optionsCount;
+        placedCommitted = true;
+      }
       // NEO-296 — replayed until the store is finished; see the doSync path.
       drained = await storeReconciledUntilDone(storeReconciledOptions, {
         level: "insert",
@@ -698,8 +774,11 @@ export default function VariantForm({
       // NEO-625: reported, so a save that fails before it leaves the browser
       // (the Convex client refusing an argument) is no longer invisible.
       reportCaughtError(error, { feature: "variant-form", step: "reconcile-save" });
+      // NEO-729 — once the sets filed as inserts are stored, they ARE saved.
       setSaveError(
-        "Couldn't save these sets. Nothing was changed — press Save to try again, or Cancel to close.",
+        placedCommitted
+          ? "Some of these sets are saved. Press Save to finish the rest, or Cancel to close."
+          : "Couldn't save these sets. Nothing was changed — press Save to try again, or Cancel to close.",
       );
       return;
     }
@@ -727,12 +806,19 @@ export default function VariantForm({
     // Likewise anything the store WITHHELD or could not check (StoreHoldNotices):
     // the operator has to act on it, so the panel stays up to carry it.
     const heldAll = mergeServerHeld(modalHeldRows, stored, isGroupedHere);
-    const holds = storeHoldsOf(stored, reconciledItems);
+    const holds = mergeStoreHolds(placedHolds, storeHoldsOf(stored, reconciledItems));
     if (heldAll.extra > 0 || holds !== null) {
       setHeldSkipped(heldAll.extra > 0 ? heldAll.rows : []);
       setHeldTotal(heldAll.extra > 0 ? heldAll.total : 0);
       setStoreHolds(holds);
-      setMessage(savedSetsMessage(stored.optionsCount ?? result.items.length));
+      setMessage(
+        savedSetsMessage(
+          stored.optionsCount !== undefined &&
+            (placedItems.length === 0 || placedStoredCount !== undefined)
+            ? stored.optionsCount + (placedStoredCount ?? 0)
+            : result.items.length,
+        ),
+      );
       return;
     }
     // Same rule as the single-platform path: a silent detach is not acceptable,
@@ -1011,6 +1097,7 @@ export default function VariantForm({
           // pending checklist section, as if "Show all checklist sections" were ticked.
           showAllChecklistInitially={embedded && variantKind === "parallel"}
           renderFooter={renderFooter}
+          cardCounts={cardCounts}
           readyInitiallyOpen={listAfterStore}
           onClose={() => {
             setSaveError(null);
@@ -1020,6 +1107,7 @@ export default function VariantForm({
           }}
           onConfirm={handleReconciliationConfirm}
           saveError={saveError}
+          insertPlacement={insertPlacement}
           level="insert"
           levelLabel={variantsLabel}
           twinIds={reconciliationData.twinIds}
@@ -1111,7 +1199,9 @@ export default function VariantForm({
             value: r.value,
             // The modal speaks marketplace IDs, not slots.
             platformData: {
-              bsc: slotIds(r, "bsc"),
+              // Source ids only: a `variant`-tagged id is the BSC axis a row
+              // was filed under (NEO-729), not a set to map.
+              bsc: bscSourceIds(r, "insert"),
               sportlots: slotIds(r, "sportlots"),
             },
             metadata: r.metadata,
@@ -1120,6 +1210,24 @@ export default function VariantForm({
       )}
     </>
   );
+}
+
+/**
+ * NEO-729 — the notices of the two stores a Parallels save can make (the sets
+ * filed as inserts, then the rest) read as one: lists joined, totals summed.
+ */
+function mergeStoreHolds(a: StoreHolds | null, b: StoreHolds | null): StoreHolds | null {
+  if (!a) return b;
+  if (!b) return a;
+  return {
+    withheld: [...a.withheld, ...b.withheld],
+    withheldTotal: a.withheldTotal + b.withheldTotal,
+    subtreeWalkSkipped: a.subtreeWalkSkipped || b.subtreeWalkSkipped,
+    siblings: [...(a.siblings ?? []), ...(b.siblings ?? [])],
+    siblingsTotal: (a.siblingsTotal ?? 0) + (b.siblingsTotal ?? 0),
+    renames: [...(a.renames ?? []), ...(b.renames ?? [])],
+    renamesTotal: (a.renamesTotal ?? 0) + (b.renamesTotal ?? 0),
+  };
 }
 
 /** NEO-724 — how long the step waits for the saved-rows query to show a stored id before it stops waiting. */

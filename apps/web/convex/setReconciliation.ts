@@ -16,6 +16,8 @@ import {
   primaryId,
   pruneEmptySides,
   setPrimarySlotId,
+  slotEntries,
+  slotFacet,
   type PlatformSide,
 } from "./platformSlots";
 // NEO-211: the shared matcher / rename guard / unlink rule. The same module
@@ -63,8 +65,10 @@ import {
   type RenameRefusedEntry,
 } from "./selectorSyncStore";
 import {
+  ownsBscVariantAxis,
   resolveBscFacetFilters,
   syncWrittenBscFacet,
+  withBscAxisFrom,
 } from "./bscFacets";
 // NEO-291 / NEO-334 — the insert/parallel reading of a row is derived from
 // where it sits (its level and the parent variant type's kind, which is that
@@ -2316,6 +2320,58 @@ async function setIdAtOrAbove(
 }
 
 /**
+ * NEO-729 — the Parallels variant type a BSC-parallel-filed-as-an-insert copies
+ * its BSC `variant` axis from, or a ConvexError sentence when the placement is
+ * not allowed. The one guard for every door that files such a row (this store
+ * and, later, "Make insert of…"): the parent is the set's Insert-kind variant
+ * type, the axis is the SAME set's Parallel-kind variant type (kinds are read
+ * from the titles through `variantTypeKind`, never from a marketplace value),
+ * and the axis holds at least one `variant`-tagged BSC slot to copy.
+ *
+ * `requireVariantSlot: false` skips that last check, for a call in which no
+ * placed item carries a BSC id (those are ordinary inserts and copy nothing).
+ */
+export async function loadBscAxisRow(
+  ctx: { db: { get: (id: Id<"selectorOptions">) => Promise<Doc<"selectorOptions"> | null> } },
+  parent: Doc<"selectorOptions"> | null,
+  axisId: Id<"selectorOptions">,
+  requireVariantSlot = true,
+): Promise<Doc<"selectorOptions">> {
+  if (
+    !parent ||
+    parent.level !== "variantType" ||
+    variantTypeKind(parent) !== "insert"
+  ) {
+    throw new ConvexError(
+      "A parallel can only be filed as an insert under this set's Insert type.",
+    );
+  }
+  const axis = await ctx.db.get(axisId);
+  if (
+    !axis ||
+    axis.level !== "variantType" ||
+    variantTypeKind(axis) !== "parallel" ||
+    !axis.parentId ||
+    axis.parentId !== parent.parentId
+  ) {
+    throw new ConvexError(
+      "The parallel mapping has to come from this set's own Parallel type.",
+    );
+  }
+  if (
+    requireVariantSlot &&
+    !slotEntries(axis, "bsc").some(
+      ({ slot }) => slotFacet(axis, "bsc", slot) === "variant",
+    )
+  ) {
+    throw new ConvexError(
+      "This set's Parallel type has no BuySportsCards parallel link to copy.",
+    );
+  }
+  return axis;
+}
+
+/**
  * NEO-625 — one side of an item's wire `platformLabels`: the marketplace's
  * display name per marketplace id.
  *
@@ -2443,6 +2499,18 @@ export const storeReconciledOptions = mutation({
      * listed on BSC", which is false). Pass the fetch's own id list.
      */
     returnedIds: v.optional(returnedIdsValidator),
+    /**
+     * NEO-729 — the set's Parallels variant type. Present: every item that
+     * carries a BSC id is a BSC "parallel" NB files as an INSERT under this
+     * call's parent (the set's Insert type). Its BSC id is tagged
+     * `variantName` and the Parallels type's `variant`-tagged slots (and
+     * labels) are copied on as extra slots, so BSC still reaches it through
+     * its parallel filter. Refused unless the parent is the set's Insert type,
+     * this is the same set's Parallel type and it holds a `variant`-tagged
+     * BSC slot (`loadBscAxisRow`). An item landing on an existing row that
+     * already holds a BSC id is withheld, never rewritten.
+     */
+    bscAxisFrom: v.optional(v.id("selectorOptions")),
   },
   returns: v.object({
     success: v.boolean(),
@@ -2572,6 +2640,22 @@ export const storeReconciledOptions = mutation({
     // below exactly as `features` is — once, at creation, never onto a row the
     // reconciler merely re-links (see schema.ts `teamIds`).
     const parentTeamDefault = inheritedTeamDefault(parentRowForCopyDown);
+    // NEO-729 — refused before anything is read or written. Only an insert
+    // can be a BSC parallel filed as an insert, so any other level is
+    // refused before the axis row is even read. The Parallels type must hold
+    // a BSC `variant` slot only when a placed item carries a BSC id; a
+    // SportLots-only item is an ordinary insert and copies nothing.
+    if (args.bscAxisFrom && level !== "insert") {
+      throw new ConvexError("Only an insert can take a BSC parallel mapping.");
+    }
+    const bscAxisRow = args.bscAxisFrom
+      ? await loadBscAxisRow(
+          ctx,
+          parentRowForCopyDown,
+          args.bscAxisFrom,
+          reconciledItems.some((item) => wireToIds(item.platformData.bsc).length > 0),
+        )
+      : null;
 
     const existingOptions = await ctx.db
       .query("selectorOptions")
@@ -2830,6 +2914,16 @@ export const storeReconciledOptions = mutation({
       }
       return w;
     };
+    /**
+     * NEO-729 — does this row, as the call has left it, carry its own BSC
+     * `variant` axis? Such a row is skipped by the level-wide BSC refreshes.
+     */
+    const ownsAxis = (w: Working) =>
+      ownsBscVariantAxis({
+        level: w.row.level,
+        platformData: w.platformData,
+        platformFacets: w.platformFacets,
+      });
     /** The clash check's view of sibling names, moving as renames land. */
     const workingSiblings = () =>
       existingOptions.map((r) => ({
@@ -3069,6 +3163,28 @@ export const storeReconciledOptions = mutation({
         const row = byRowId.get(outcome.existingId)!;
         const w = workingFor(row);
 
+        // NEO-729 — a BSC parallel filed as an insert only JOINS a row with no
+        // BSC link (one already carrying its own parallel axis is the same row
+        // on a replay and is left as it is). Any other BSC id on the row is
+        // not touched: the item is withheld and the operator is told which
+        // row it landed on.
+        if (
+          bscAxisRow &&
+          parsed.ids.bsc !== undefined &&
+          slotIds(w, "bsc").length > 0 &&
+          !ownsAxis(w)
+        ) {
+          withheldElsewhereAll.push(
+            linkWithheldEntry(
+              item.value,
+              [{ reason: "linkHeldElsewhere", holderIds: [row._id] }],
+              insertNoticeRows,
+              insertNoticeParents,
+            ),
+          );
+          continue;
+        }
+
         // NEO-211 E — a title edited inside the reconciliation modal renames
         // the row it belongs to. ONLY on a tier-0 match: an id- or name-match
         // is the sync recognising a row, not an operator asking for a new
@@ -3182,6 +3298,15 @@ export const storeReconciledOptions = mutation({
         for (const side of PLATFORM_SIDES) {
           const refreshedId = parsed.ids[side];
           if (!refreshedId) continue;
+          // NEO-729 — a row with its own BSC `variant` axis keeps its BSC
+          // primary: this level's fetch knows only the Insert type's axis. A
+          // different id is a refused refresh, told through the LinkBlock path.
+          if (side === "bsc" && ownsAxis(w)) {
+            if (refreshedId !== primaryId(w, side)) {
+              linkBlocks.push({ reason: "linkHeldElsewhere", holderIds: [row._id] });
+            }
+            continue;
+          }
           // NEO-312 — one link, one row. The item IS this row (a sibling
           // match wins), but an id it carries that another row already holds
           // is not attached here; the row keeps every link it has, and the
@@ -3235,13 +3360,26 @@ export const storeReconciledOptions = mutation({
         }
         w.primaryPlatformId =
           Object.keys(nextPrimary).length > 0 ? nextPrimary : undefined;
+        // NEO-729 — tag the row's BSC primary `variantName` and copy the
+        // Parallels type's `variant` slots on (a no-op when already there).
+        if (bscAxisRow && parsed.ids.bsc !== undefined) {
+          const axisPatch = withBscAxisFrom(w, bscAxisRow);
+          if (axisPatch) {
+            w.platformData = axisPatch.platformData;
+            w.platformLabels = axisPatch.platformLabels;
+            w.platformFacets = axisPatch.platformFacets;
+            w.platformSlotSeq = axisPatch.platformSlotSeq;
+          }
+        }
         if (linkBlocks.length > 0) {
+          // NEO-729 — the sibling maps (a superset of the subtree's), so a
+          // block naming this row itself resolves to a holder.
           withheldElsewhereAll.push(
             linkWithheldEntry(
               item.value,
               linkBlocks,
-              subtreeRowsById,
-              subtree?.parentsById ?? new Map(),
+              insertNoticeRows,
+              insertNoticeParents,
             ),
           );
         }
@@ -3374,24 +3512,45 @@ export const storeReconciledOptions = mutation({
         ...deriveOwnLevelFeatures(level, insertValue, variantFlags),
       };
 
+      // NEO-729 — a BSC parallel filed as an insert: its own id is the
+      // primary and is tagged `variantName`; the Parallels type's `variant`
+      // slots follow as extras.
+      const axisPatch =
+        bscAxisRow && parsed.ids.bsc !== undefined
+          ? withBscAxisFrom(
+              {
+                platformData: alloc.platformData,
+                platformLabels: alloc.platformLabels,
+                platformFacets: insertFacets,
+                platformSlotSeq: alloc.platformSlotSeq,
+                primaryPlatformId: newPrimary,
+              },
+              bscAxisRow,
+            )
+          : undefined;
+      const rowData = axisPatch?.platformData ?? alloc.platformData;
+      const rowLabels = axisPatch?.platformLabels ?? alloc.platformLabels;
+      const rowFacets = axisPatch?.platformFacets ?? insertFacets;
+      const rowSeq = axisPatch?.platformSlotSeq ?? alloc.platformSlotSeq;
+
       const hasLabels =
-        Object.keys(alloc.platformLabels.bsc ?? {}).length > 0 ||
-        Object.keys(alloc.platformLabels.sportlots ?? {}).length > 0;
+        Object.keys(rowLabels.bsc ?? {}).length > 0 ||
+        Object.keys(rowLabels.sportlots ?? {}).length > 0;
 
       const id = await ctx.db.insert("selectorOptions", {
         ...newRowSubtreeCounts(level),
         level,
         value: insertValue,
-        platformData: alloc.platformData,
-        ...(hasLabels ? { platformLabels: alloc.platformLabels } : {}),
-        ...(Object.keys(insertFacets.bsc ?? {}).length > 0
-          ? { platformFacets: insertFacets }
+        platformData: rowData,
+        ...(hasLabels ? { platformLabels: rowLabels } : {}),
+        ...(Object.keys(rowFacets.bsc ?? {}).length > 0
+          ? { platformFacets: rowFacets }
           : {}),
         ...(Object.keys(newPrimary).length > 0
           ? { primaryPlatformId: newPrimary }
           : {}),
-        ...(Object.keys(alloc.platformSlotSeq).length > 0
-          ? { platformSlotSeq: alloc.platformSlotSeq }
+        ...(Object.keys(rowSeq).length > 0
+          ? { platformSlotSeq: rowSeq }
           : {}),
         parentId,
         children: [],
@@ -3426,6 +3585,9 @@ export const storeReconciledOptions = mutation({
           // no-op: `unlinkStalePrimary` returns nothing for a row with no
           // primary id on the side.
           const w = workingFor(row);
+          // NEO-729 — a row with its own BSC `variant` axis is not in this
+          // level's fetch (BSC lists it under `variant=parallel`): not stale.
+          if (side === "bsc" && ownsAxis(w)) continue;
           const un = unlinkStalePrimary(w, side, plan.returnedIds[side]);
           if (!un) continue;
           w.platformData = un.platformData;

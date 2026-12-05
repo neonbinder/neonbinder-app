@@ -18,6 +18,7 @@ import {
 import { useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import NeonButton from "../modules/NeonButton";
+import { cardsText } from "../SetUp/FetchLedger";
 import { ConfirmDialog } from "../modules/confirm-dialog";
 import DialogFrame, {
   DialogFooterSlot,
@@ -30,6 +31,7 @@ import { keyboardAwareCollision } from "@/lib/dnd/keyboard-aware-collision";
 import { countReconciliationEdits } from "./reconciliation-edits";
 import { Input } from "../primitives/Input";
 import { Checkbox } from "../primitives/Checkbox";
+import { ChoiceList, type Choice } from "./SetShapeDialog";
 import type { Id } from "../../convex/_generated/dataModel";
 import { isEditableTarget } from "../../lib/dom/is-editable-target";
 import HeldElsewhereNote from "./HeldElsewhereNote";
@@ -94,6 +96,7 @@ import {
   type SourceTone,
   type SourcedItem,
   defaultTitleOf,
+  soloKeysFor,
 } from "./reconciliation-sources";
 
 // ===== TYPES =====
@@ -164,7 +167,28 @@ export type ReconciledResult = {
      * links changed here and were known to begin with.
      */
     checklistSectionKeys?: string[];
+    /**
+     * NEO-729 — where the operator filed this still-unsaved set, when the
+     * caller passed `insertPlacement`: as a NEW insert, or into one of the
+     * existing inserts with no BSC link. Absent means "a parallel", the
+     * dialog's own level. Dialog state only; the caller does the move.
+     */
+    placement?: Placement;
   }>;
+};
+
+/** NEO-729 — see `ReconciledResult.items[].placement`. */
+export type Placement =
+  | { kind: "newInsert" }
+  | { kind: "joinInsert"; insertId: Id<"selectorOptions"> };
+
+/**
+ * NEO-729 — what the placement control offers: the set's Insert type and the
+ * inserts under it that carry no BSC link (the only ones a set can join).
+ */
+export type InsertPlacementOptions = {
+  insertTypeId: Id<"selectorOptions">;
+  inserts: Array<{ id: Id<"selectorOptions">; title: string }>;
 };
 
 /**
@@ -212,7 +236,7 @@ export type ReconcileChecklist = {
    */
   rowLinks?: Array<{
     rowId: Id<"selectorOptions">;
-    sections: Array<{ sectionKey: string; name: string }>;
+    sections: Array<{ sectionKey: string; name: string; rowCount?: number }>;
   }>;
 };
 
@@ -366,6 +390,21 @@ type ReconciliationModalProps = {
    * Default `"modal"`.
    */
   presentation?: DialogPresentation;
+  /**
+   * NEO-729 — when passed, every unsaved Ready set offers where it is filed:
+   * a parallel (the default), a new insert, or an existing insert with no BSC
+   * link. Absent (the demo, every other caller) shows nothing and changes
+   * nothing.
+   */
+  insertPlacement?: InsertPlacementOptions;
+  /**
+   * NEO-729 (Jason, 2026-12-04) — how many cards each item has, so every row
+   * and Ready chip can show it: `"bsc:<id>"` / `"sportlots:<id>"` for a
+   * marketplace set (its platform id); a checklist section's own `rowCount`
+   * is read from `checklist`. Passed only by the wizard. Absent, no count is
+   * drawn anywhere. An item with no entry draws nothing.
+   */
+  cardCounts?: ReadonlyMap<string, number>;
   /**
    * NEO-681 (Jason, 2026-11-26) — open with "Show all checklist sections"
    * already ticked, so a wizard step lists every pending section. Default off:
@@ -622,6 +661,7 @@ function DraggableItem({
   action,
   status,
   describedBy,
+  count,
 }: {
   id: string;
   /** The row's visible name — `<ItemName>`, so a twin carries its id. */
@@ -649,7 +689,14 @@ function DraggableItem({
    * dnd-kit's own drag instructions, which it is merged with.
    */
   describedBy?: string;
+  /**
+   * NEO-729 — how many cards the item has, when the host knows (the wizard).
+   * A quiet figure beside the row, a SIBLING of the handle so the handle's name
+   * stays the row's name; the handle is described by it. Unknown draws nothing.
+   */
+  count?: number;
 }) {
+  const countId = useId();
   const {
     attributes,
     listeners,
@@ -666,8 +713,9 @@ function DraggableItem({
     opacity: isDragging ? 0.4 : 1,
   };
 
+  // The column's own heading says which source this is, so a row shows no
+  // badge; its accessible name still begins with the source ("BSC <name>").
   const platformLabel = source.badge;
-  const platformColor = TONE_CLASSES[source.tone].badge;
 
   // NEO-716: the name always gets at least 9rem; in a column too narrow for that beside the
   // button, the row wraps and the button sits under the name (never a one-letter-wide name).
@@ -693,9 +741,9 @@ function DraggableItem({
         {...attributes}
         {...listeners}
         aria-describedby={
-          describedBy
-            ? [describedBy, attributes["aria-describedby"]].filter(Boolean).join(" ")
-            : attributes["aria-describedby"]
+          [describedBy, count !== undefined ? countId : undefined, attributes["aria-describedby"]]
+            .filter(Boolean)
+            .join(" ") || undefined
         }
         // NEO-716 (a11y): a row that can be picked says whether it is.
         aria-pressed={onClick ? Boolean(isSelected) : undefined}
@@ -703,15 +751,25 @@ function DraggableItem({
         className="flex-[1_1_9rem] min-w-0 self-stretch flex items-start gap-2 px-3 py-2 rounded-lg cursor-grab active:cursor-grabbing focus-outline focus-visible:outline-offset-[-2px]"
       >
         {status && <RunGlyph kind={status.kind} tones={CHECK_GLYPH_TONE} />}
-        <span
-          className={`text-[10px] px-1.5 py-0.5 rounded border ${platformColor} shrink-0 mt-0.5`}
-        >
-          {platformLabel}
-        </span>
+        <span className="sr-only">{platformLabel}</span>
         <span className="text-ink-2 break-words min-w-0">{name}</span>
         {status && <span className="sr-only">{`, ${status.srText}`}</span>}
       </div>
-      {action && <div className="ml-auto shrink-0 py-1.5 pr-1.5">{action}</div>}
+      {count !== undefined && (
+        <span
+          id={countId}
+          className="ml-auto shrink-0 self-center py-1.5 pr-3 text-xs tabular-nums text-ink-3"
+        >
+          {cardsText(count)}
+        </span>
+      )}
+      {action && (
+        <div
+          className={`${count === undefined ? "ml-auto " : ""}shrink-0 py-1.5 pr-1.5`}
+        >
+          {action}
+        </div>
+      )}
     </div>
   );
 }
@@ -817,6 +875,8 @@ function ReadySetRow({
   clashMessageId,
   attachRefused,
   unaskedSources = [],
+  countOf,
+  placement,
 }: {
   set: ReadySet;
   /** The dialog's sources, in column order: the order of the row's chips. */
@@ -862,6 +922,20 @@ function ReadySetRow({
    * its items; for a side nobody asked, that note would be noise.
    */
   unaskedSources?: readonly SourceKey[];
+  /**
+   * NEO-729 — a chip's card count, when the dialog was handed `cardCounts`;
+   * undefined for an item with none, which draws nothing.
+   */
+  countOf?: (source: SourceKey, platformValue: string) => number | undefined;
+  /**
+   * NEO-729 — present only on an unsaved set when the dialog was handed
+   * `insertPlacement`: where this set is filed (`value` undefined = a parallel).
+   */
+  placement?: {
+    inserts: InsertPlacementOptions["inserts"];
+    value: Placement | undefined;
+    onChange: (next: Placement | undefined) => void;
+  };
 }) {
   const [expanded, setExpanded] = useState(false);
   // The row's OWN line; the footer's sentence ids are never reused here.
@@ -876,6 +950,13 @@ function ReadySetRow({
   // It is not hypothetical here: a real reconcile can hold a dozen-plus sets.
   // `key` is stable and never reused, so seeding from props is safe.
   const [titleDraft, setTitleDraft] = useState(set.title);
+  // Joining an existing insert saves under that insert's title, so the field
+  // shows it, read-only; the typed draft waits for the operator to switch back.
+  const placed = placement?.value;
+  const joinedInsert =
+    placed?.kind === "joinInsert"
+      ? placement?.inserts.find((i) => i.id === placed.insertId)
+      : undefined;
   // Enter and Escape act in place and leave focus in the field: blurring it
   // dropped focus to <body>, outside this aria-modal dialog. A later blur
   // (Tab, a click away) still commits, and finds nothing left to do.
@@ -919,6 +1000,14 @@ function ReadySetRow({
           suffixClassName="text-[10px] font-normal tabular-nums"
         />
       </span>
+      {(() => {
+        const count = countOf?.(source.key, item.platformValue);
+        return count === undefined ? null : (
+          <span className="shrink-0 text-[10px] font-normal tabular-nums">
+            {cardsText(count)}
+          </span>
+        );
+      })()}
       <button
         type="button"
         onClick={() => onDetach(source.key, item.platformValue)}
@@ -962,16 +1051,17 @@ function ReadySetRow({
         <Input
           bare
           type="text"
-          value={titleDraft}
+          value={joinedInsert ? joinedInsert.title : titleDraft}
+          readOnly={joinedInsert !== undefined}
           onChange={(e) => {
             setTitleDraft(e.target.value);
             onDraftChange?.(e.target.value);
           }}
-          onBlur={commitTitle}
+          onBlur={joinedInsert ? undefined : commitTitle}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
-              commitTitle();
+              if (!joinedInsert) commitTitle();
             } else if (e.key === "Escape") {
               e.preventDefault();
               // NEO-220 (D8): Escape here reverts the title and nothing else.
@@ -979,6 +1069,7 @@ function ReadySetRow({
               // whole reconciliation", so abandoning one rename would have
               // thrown away every set on the screen.
               e.stopPropagation();
+              if (joinedInsert) return;
               setTitleDraft(set.title);
               onDraftChange?.(null);
             }
@@ -994,9 +1085,9 @@ function ReadySetRow({
           aria-describedby={
             clashMessageId ? `${clashLineId} ${clashMessageId}` : undefined
           }
-          className={`flex-1 min-w-0 max-sm:basis-full sm:order-1 px-2 py-1 text-sm font-medium text-ink bg-raised-deep/60 border rounded focus:border-selection ${
-            clashMessageId ? "border-neon-pink-text" : "border-rule-strong"
-          }`}
+          className={`flex-1 min-w-0 max-sm:basis-full sm:order-1 px-2 py-1 text-sm font-medium bg-raised-deep/60 border rounded focus:border-selection ${
+            joinedInsert ? "text-ink-2" : "text-ink"
+          } ${clashMessageId ? "border-neon-pink-text" : "border-rule-strong"}`}
         />
       {clashMessageId && (
         <p
@@ -1058,6 +1149,15 @@ function ReadySetRow({
         </button>
       </div>
 
+      {placement && (
+        <PlacementControl
+          label={label}
+          inserts={placement.inserts}
+          value={placement.value}
+          onChange={placement.onChange}
+        />
+      )}
+
       {onAttachClick && (
         <NeonButton
           type="button"
@@ -1086,6 +1186,141 @@ function ReadySetRow({
           onChange={onUpdateMetadata}
         />
       )}
+    </div>
+  );
+}
+
+// ===== PLACEMENT CONTROL (NEO-729) =====
+
+const PLACE_AS_PARALLEL = "__place_parallel__";
+const PLACE_AS_NEW_INSERT = "__place_new_insert__";
+
+export const PLACEMENT_COPY = {
+  legend: "File as",
+  parallel: "Parallel",
+  newInsert: "New insert",
+  /** Starts with the visible word "Change" (WCAG 2.5.3). */
+  change: (label: string) => `Change where ${label} is filed`,
+  /** Starts with the visible legend "File as" (WCAG 2.5.3), then names the set. */
+  group: (label: string) => `File as, ${label}`,
+  filter: (label: string) => `Find an insert for ${label}`,
+  /** Starts with the visible word (WCAG 2.5.3), then names the set. */
+  asParallel: (label: string) => `Parallel, ${label}`,
+  asNewInsert: (label: string) => `New insert, ${label}`,
+  /** The visible words on the choice that joins an existing insert. */
+  joinInsert: (insert: string) => `Add to insert ${insert}`,
+  /** The same choice on the folded line: it joins the insert, it does not rename the set. */
+  joinedInsert: (insert: string) => `part of insert ${insert}`,
+  /** Starts with the visible words (WCAG 2.5.3), then names the set. */
+  toInsert: (label: string, insert: string) => `Add to insert ${insert}, ${label}`,
+};
+
+/**
+ * Where one unsaved Ready set is filed: a parallel (the default), a new
+ * insert, or an existing insert with no BSC link. One folded line
+ * ("File as: Parallel" and `Change`) that unfolds into the same filterable
+ * radio list the Make-insert dialog uses. Enter or a click chooses and folds;
+ * the arrow keys browse; Escape folds without leaving the dialog.
+ */
+function PlacementControl({
+  label,
+  inserts,
+  value,
+  onChange,
+}: {
+  label: string;
+  inserts: InsertPlacementOptions["inserts"];
+  value: Placement | undefined;
+  onChange: (next: Placement | undefined) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const [wantsFocus, setWantsFocus] = useState(false);
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  // Unfolding grows the row inside the Ready list's short scroll box: bring
+  // the group into view (nearest edge, no jump when it already is). Focus
+  // moves as it did; this only scrolls.
+  useEffect(() => {
+    if (!expanded) return;
+    const reduced =
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    wrapperRef.current?.scrollIntoView?.({
+      block: "nearest",
+      behavior: reduced ? "auto" : "smooth",
+    });
+  }, [expanded]);
+  const choices = useMemo<Choice[]>(
+    () => [
+      {
+        id: PLACE_AS_PARALLEL,
+        label: PLACEMENT_COPY.parallel,
+        ariaLabel: PLACEMENT_COPY.asParallel(label),
+      },
+      {
+        id: PLACE_AS_NEW_INSERT,
+        label: PLACEMENT_COPY.newInsert,
+        ariaLabel: PLACEMENT_COPY.asNewInsert(label),
+      },
+      ...inserts.map((insert) => ({
+        id: insert.id as string,
+        label: PLACEMENT_COPY.joinInsert(insert.title),
+        foldedLabel: PLACEMENT_COPY.joinedInsert(insert.title),
+        // The filter finds an insert by its title, as it always has.
+        filterText: insert.title,
+        ariaLabel: PLACEMENT_COPY.toInsert(label, insert.title),
+      })),
+    ],
+    [label, inserts],
+  );
+  const selectedId =
+    value === undefined
+      ? PLACE_AS_PARALLEL
+      : value.kind === "newInsert"
+        ? PLACE_AS_NEW_INSERT
+        : value.insertId;
+  const select = (id: string) => {
+    onChange(
+      id === PLACE_AS_PARALLEL
+        ? undefined
+        : id === PLACE_AS_NEW_INSERT
+          ? { kind: "newInsert" }
+          : { kind: "joinInsert", insertId: id as Id<"selectorOptions"> },
+    );
+  };
+  const fold = () => {
+    setExpanded(false);
+    setWantsFocus(true);
+  };
+  return (
+    <div
+      ref={wrapperRef}
+      className="mt-2"
+      onKeyDown={(event) => {
+        // The dialog treats a bare Escape as "discard everything": here it
+        // only closes the list.
+        if (event.key !== "Escape" || !expanded) return;
+        event.preventDefault();
+        event.stopPropagation();
+        fold();
+      }}
+    >
+      <ChoiceList
+        legend={PLACEMENT_COPY.legend}
+        choices={choices}
+        selectedId={selectedId}
+        onSelect={select}
+        onPick={fold}
+        groupLabel={PLACEMENT_COPY.group(label)}
+        filterLabel={PLACEMENT_COPY.filter(label)}
+        collapsed={!expanded}
+        changeLabel={PLACEMENT_COPY.change(label)}
+        onExpand={() => {
+          setExpanded(true);
+          setWantsFocus(true);
+        }}
+        takeFocus={wantsFocus}
+        onTookFocus={() => setWantsFocus(false)}
+      />
     </div>
   );
 }
@@ -1172,6 +1407,8 @@ function ReconciliationDialog({
   skippedSides = NO_SIDES,
   hiddenSources = NO_HIDDEN,
   presentation = "modal",
+  insertPlacement,
+  cardCounts,
   showAllChecklistInitially = false,
   readyInitiallyOpen = false,
   renderFooter,
@@ -1559,6 +1796,24 @@ function ReconciliationDialog({
   const [storedPicks, setPicks] = useState<Picks>({});
   const [activeDragId, setActiveDragId] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  // NEO-729 — where each unsaved set is filed, by the set's key. Absent is
+  // "a parallel". Dialog state only: never stored, never in the URL.
+  const [placements, setPlacements] = useState<Record<string, Placement>>({});
+  // NEO-729 — what "Move all to Inserts" just did, spoken once (WCAG 4.1.3: the
+  // list it empties takes the pressed button with it, and focus moves on). Its own
+  // always-mounted status region in the footer, apart from the title-clash one.
+  // The next press, key or status clears it.
+  const [movedNote, setMovedNote] = useState("");
+  useEffect(() => {
+    if (!movedNote) return;
+    const clear = () => setMovedNote("");
+    document.addEventListener("pointerdown", clear, true);
+    document.addEventListener("keydown", clear, true);
+    return () => {
+      document.removeEventListener("pointerdown", clear, true);
+      document.removeEventListener("keydown", clear, true);
+    };
+  }, [movedNote]);
   /**
    * NEO-220 — is the "throw this session away?" confirm on screen?
    *
@@ -1672,6 +1927,28 @@ function ReconciliationDialog({
     [checklist],
   );
   const checklistScope = checklist?.scope ?? "all";
+  // NEO-729 — card counts, only when the host handed `cardCounts` (the wizard). A marketplace
+  // set's count is looked up by its platform id; a checklist section carries its own.
+  const sectionCountByKey = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const section of checklist?.sections ?? []) {
+      if (section.rowCount !== undefined) counts.set(section.sectionKey, section.rowCount);
+    }
+    for (const link of checklist?.rowLinks ?? []) {
+      for (const section of link.sections) {
+        if (section.rowCount !== undefined && !counts.has(section.sectionKey)) {
+          counts.set(section.sectionKey, section.rowCount);
+        }
+      }
+    }
+    return counts;
+  }, [checklist]);
+  const countOf = (source: SourceKey, platformValue: string): number | undefined => {
+    if (!cardCounts) return undefined;
+    return source === "checklist"
+      ? sectionCountByKey.get(platformValue)
+      : cardCounts.get(`${source}:${platformValue}`);
+  };
   const [readyFilter, setReadyFilter] = useState<string>("");
   // Reveal items that some NB set already maps. NOT a sharing concept —
   // mapping never consumed anything, this just keeps the default list short
@@ -2592,6 +2869,13 @@ function ReconciliationDialog({
             ? { identityOnly: true as const }
             : {}),
           ...(checklistSectionKeys !== undefined ? { checklistSectionKeys } : {}),
+          // NEO-729 — only a set that is still unsaved, and only when the
+          // caller offered the control.
+          ...(insertPlacement !== undefined &&
+          set.existingId === undefined &&
+          placements[set.key] !== undefined
+            ? { placement: placements[set.key] }
+            : {}),
         };
       });
 
@@ -2601,7 +2885,16 @@ function ReconciliationDialog({
     } finally {
       setConfirming(false);
     }
-  }, [state, onConfirm, saveBlockedByTitles, sources, hasChecklist, savedChecklistKeys]);
+  }, [
+    state,
+    onConfirm,
+    saveBlockedByTitles,
+    sources,
+    hasChecklist,
+    savedChecklistKeys,
+    insertPlacement,
+    placements,
+  ]);
 
   /**
    * NEO-220 — how much of this session a dismissal would throw away.
@@ -2618,11 +2911,17 @@ function ReconciliationDialog({
         key: set.key,
         title: set.title,
         metadata: set.metadata,
+        // NEO-729 — the same rule that decides whether the set's placement
+        // is sent: an unsaved Ready set the control is offered on.
+        placed:
+          insertPlacement !== undefined &&
+          set.existingId === undefined &&
+          placements[set.key] !== undefined,
         ...set.links,
       })),
     });
     return countReconciliationEdits(editView(initialState), editView(state));
-  }, [initialState, state]);
+  }, [initialState, state, insertPlacement, placements]);
 
   /**
    * The single door out. Backdrop click, footer Cancel and root Escape all come
@@ -2875,6 +3174,31 @@ function ReconciliationDialog({
       // The list this emptied took the focused button with it.
       requestAnimationFrame(() => filterRefs[key].current?.focus());
     };
+    // NEO-729 (Jason, 2026-12-04) — "Move all to Inserts": only what the opened group
+    // still lists (what the search shows of the sets set aside; a row already made
+    // its own set is out of Pending). Each becomes its own set filed as a new insert.
+    const mismatchedTotal = checksOn
+      ? scopedPending[key].filter((i) => isMismatch(checkOf(key, i.platformValue))).length
+      : 0;
+    const moveAllShown =
+      columnMismatched.length !== mismatchedTotal && columnMismatched.length > 0
+        ? columnMismatched.length
+        : null;
+    const moveAllToInserts = () => {
+      if (columnMismatched.length === 0) return;
+      const keys = soloKeysFor(state, columnMismatched);
+      dispatch({ type: "PROMOTE_SOLO_MANY", source: key, items: columnMismatched });
+      setPlacements((prev) => {
+        const next = { ...prev };
+        for (const setKey of keys) next[setKey] = { kind: "newInsert" };
+        return next;
+      });
+      setPicks({});
+      // Spoken now, in the same batch as the dispatch and before the focus move.
+      setMovedNote(`${plural(columnMismatched.length, "set")} moved to Inserts`);
+      // The list this emptied took the focused button with it.
+      requestAnimationFrame(() => filterRefs[key].current?.focus());
+    };
     // Already-mapped items, revealed on request. Mapping never consumed them —
     // this toggle only keeps the default list to what still needs attention.
     const mapped = showMapped[key]
@@ -2958,6 +3282,7 @@ function ReconciliationDialog({
           }
           status={statusOf(item)}
           describedBy={reasonId}
+          count={countOf(key, item.platformValue)}
           action={
             <NeonButton
               type="button"
@@ -3225,6 +3550,19 @@ function ReconciliationDialog({
               aria-labelledby={toggleTextId}
               className="space-y-1.5 border-l-2 border-notice-warn-rule pl-2 pb-1"
             >
+              {insertPlacement !== undefined && (
+                <NeonButton
+                  type="button"
+                  variant="primary"
+                  outline
+                  size="1"
+                  onClick={moveAllToInserts}
+                  aria-label={BASE_MATCH_COPY.moveAllName(moveAllShown, sideName)}
+                  className={OWN_SET_BUTTON}
+                >
+                  {BASE_MATCH_COPY.moveAllText(moveAllShown)}
+                </NeonButton>
+              )}
               {columnMismatched.map((item, index) => pendingRow(item, index))}
             </div>
           )}
@@ -3241,6 +3579,7 @@ function ReconciliationDialog({
                 onClick={(event) =>
             handlePendingClick(key, item.platformValue, event.currentTarget)
           }
+                count={countOf(key, item.platformValue)}
               />
               {/* gray-400: gray-500 on the gray-900 panel is 3.67:1. */}
               <p className="text-[11px] text-ink-3 mt-0.5 px-1 truncate">
@@ -3600,6 +3939,7 @@ function ReconciliationDialog({
                     set={set}
                     sources={sources}
                     unaskedSources={unaskedSources}
+                    countOf={cardCounts ? countOf : undefined}
                     label={readyLabelOf(set)}
                     showMetadata={showMetadata}
                     dups={dups}
@@ -3629,6 +3969,19 @@ function ReconciliationDialog({
                     }
                     onDraftChange={(draft) => handleTitleDraft(set.key, draft)}
                     clashMessageId={clashMessageIdByKey.get(set.key)}
+                    placement={
+                      insertPlacement !== undefined && set.existingId === undefined
+                        ? {
+                            inserts: insertPlacement.inserts,
+                            value: placements[set.key],
+                            onChange: (next) =>
+                              setPlacements((prev) => {
+                                const { [set.key]: _gone, ...rest } = prev;
+                                return next === undefined ? rest : { ...rest, [set.key]: next };
+                              }),
+                          }
+                        : undefined
+                    }
                   />
                 ))
               )}
@@ -3769,6 +4122,11 @@ function ReconciliationDialog({
           {/* NEO-325 — why Save is unavailable, said beside it. Always
               mounted so the region exists before a clash fills it (polite:
               it appears as the operator types). Empty, it takes no room. */}
+          {/* NEO-729 — "Move all to Inserts" spoken, never shown. Separate from the
+              title-clash status below so a clash never rewrites it. */}
+          <div role="status" className="sr-only">
+            {movedNote}
+          </div>
           <div
             role="status"
             className="max-w-md text-right text-sm text-neon-pink-text space-y-1"

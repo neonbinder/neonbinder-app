@@ -36,12 +36,15 @@
 
 import { v } from "convex/values";
 import {
+  allocateSlots,
+  primarySlot,
   slotEntries,
   slotFacet,
   slotLabel,
   type PlatformDataShape,
   type PlatformFacetShape,
   type SlotBearingRow,
+  type SlotSeqShape,
 } from "./platformSlots";
 
 /**
@@ -220,6 +223,92 @@ export function withBscFacetTags(
       ...(platformFacets?.bsc ?? {}),
       ...Object.fromEntries(slots.map((slot) => [slot, facet])),
     },
+  };
+}
+
+/**
+ * NEO-729 — the row ITSELF holds a BSC slot tagged `variant`, i.e. it carries
+ * its own BSC variant axis and so overrides the `variant` its Insert type
+ * would have contributed (deepest contributor wins, `resolveBscFacetFilters`).
+ *
+ * BSC lists some inserts under its `variant=parallel` axis. NB files them as
+ * inserts (where they belong) and keeps the BSC mapping by giving the row the
+ * parallel axis' own `variant` id beside its `variantName` id
+ * (`withBscAxisFrom`). Such a row's primary BSC id is a `variantName` that only
+ * means anything WITH that `variant` id, so the level-wide BSC refreshes
+ * (stale-primary unlink, primary refresh) must leave it alone: they know only
+ * the Insert type's `variant=insert` fetch.
+ *
+ * A variantType row is the axis itself, never an owner of one: its `variant`
+ * tag is how its own level sync writes it (`syncWrittenBscFacet`), and those
+ * rows' refreshes keep working as before.
+ */
+export function ownsBscVariantAxis(
+  row: Pick<SlotBearingRow, "platformData" | "platformFacets"> & {
+    level: string;
+  },
+): boolean {
+  if (row.level === "variantType") return false;
+  return slotEntries(row, "bsc").some(
+    ({ slot }) => slotFacet(row, "bsc", slot) === "variant",
+  );
+}
+
+/** The slot state `withBscAxisFrom` hands back, ready to fold into one patch. */
+export type BscAxisPatch = {
+  platformData: PlatformDataShape;
+  platformLabels: {
+    bsc?: Record<string, string>;
+    sportlots?: Record<string, string>;
+  };
+  platformFacets: PlatformFacetShape;
+  platformSlotSeq: SlotSeqShape;
+};
+
+/**
+ * NEO-729 — `row`'s slots with its primary BSC slot tagged `variantName` and
+ * the axis row's (the Parallels variantType's) `variant`-tagged slots, and
+ * their labels, copied on as extra slots tagged `variant`.
+ *
+ * Pure and idempotent: an axis id the row already holds keeps its slot (so a
+ * replay allocates nothing and the result deep-equals what is stored). The
+ * primary slot and `primaryPlatformId` are never moved — the row's own BSC id
+ * stays the primary and the axis ids are always extras. The primary is tagged
+ * LAST, so an axis id that happens to equal the primary's id leaves the
+ * primary `variantName` (the row is then an ordinary insert, never a
+ * mis-scoped one).
+ *
+ * `undefined` when there is nothing to do: the row has no primary BSC slot to
+ * tag, or the axis carries no `variant`-tagged slot.
+ */
+export function withBscAxisFrom(
+  row: SlotBearingRow,
+  axis: Pick<SlotBearingRow, "platformData" | "platformLabels" | "platformFacets">,
+): BscAxisPatch | undefined {
+  const primary = primarySlot(row, "bsc");
+  if (!primary) return undefined;
+  const axisSlots = slotEntries(axis, "bsc").filter(
+    ({ slot }) => slotFacet(axis, "bsc", slot) === "variant",
+  );
+  if (axisSlots.length === 0) return undefined;
+  const alloc = allocateSlots(row, {
+    bsc: axisSlots.map(({ slot, id }) => {
+      const label = axis.platformLabels?.bsc?.[slot];
+      return {
+        id,
+        facet: "variant" as const,
+        ...(label !== undefined && label.trim() ? { label } : {}),
+      };
+    }),
+  });
+  return {
+    platformData: alloc.platformData,
+    platformLabels: alloc.platformLabels,
+    platformFacets: {
+      ...alloc.platformFacets,
+      bsc: { ...(alloc.platformFacets.bsc ?? {}), [primary]: "variantName" },
+    },
+    platformSlotSeq: alloc.platformSlotSeq,
   };
 }
 

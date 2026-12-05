@@ -49,6 +49,8 @@ import {
   detachSlot,
   idForSlot,
   primarySlot,
+  slotEntries,
+  slotFacet,
   MAX_SLOT_LABEL_LENGTH,
   type PlatformDataShape,
   type PlatformFacetShape,
@@ -885,16 +887,24 @@ export function itemsReachPastSiblings(
  * decision. A side only one row is linked on says nothing either way.
  *
  * Ids only: two rows with the same NAME under one insert are two NB rows as
- * far as this is concerned, and a card number is never consulted.
+ * far as this is concerned, and a card number is never consulted. A BSC slot
+ * tagged `variant` is left out of the comparison (NEO-729).
  */
 export function indistinguishableByMarketplaceIds(
   a: SlotBearingRow,
   b: SlotBearingRow,
 ): boolean {
+  // NEO-729 — a `variant`-tagged BSC slot is the copied parallel-filter axis,
+  // shared by every BSC parallel filed as an insert, so it says nothing about
+  // which set a row is. Only the row's own ids are compared.
+  const idsOf = (row: SlotBearingRow, side: PlatformSide): string[] =>
+    slotEntries(row, side)
+      .filter(({ slot }) => slotFacet(row, side, slot) !== "variant")
+      .map(({ id }) => id);
   let commonSides = 0;
   for (const side of PLATFORM_SIDES) {
-    const ours = Object.values(a.platformData?.[side] ?? {});
-    const theirs = new Set(Object.values(b.platformData?.[side] ?? {}));
+    const ours = idsOf(a, side);
+    const theirs = new Set(idsOf(b, side));
     if (ours.length === 0 || theirs.size === 0) continue;
     commonSides++;
     if (!ours.some((id) => theirs.has(id))) return false;

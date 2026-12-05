@@ -323,7 +323,10 @@ describe("MakeInsertControl — the three lists", () => {
     );
     const unavailable = screen.getByRole("radio", { name: makeInsertCopy.newInsertUnavailable });
     expect(unavailable.getAttribute("aria-disabled")).toBe("true");
-    expect(unavailable.getAttribute("title")).toBe(reason);
+    // The reason sits under its own greyed row and the row points at it.
+    expect(describedText(unavailable)).toBe(reason);
+    expect(screen.getAllByText(reason)).toHaveLength(1);
+    expect(unavailable.nextElementSibling?.textContent).toBe(reason);
     expect(
       describedText(screen.getByRole("radiogroup", { name: makeInsertCopy.whereLegend })),
     ).toContain(reason);
@@ -838,5 +841,167 @@ describe("MakeInsertControl — keyboard, focus and refusals", () => {
     ]) {
       expect(screen.getByRole("radio", { name }).getAttribute("id")).toBeNull();
     }
+  });
+});
+
+describe("MakeInsertControl — a BSC-linked parallel (NEO-729)", () => {
+  beforeEach(() => {
+    targets = { ...(targets as object), bscAxis: true };
+    details["s-bowman"] = bowmanDetail({
+      inserts: [
+        {
+          _id: "i-aag",
+          value: "All-America Game Autos",
+          holdsLink: false,
+          holdsBsc: true,
+          loses: NO_LOSS,
+        },
+        { _id: "i-prospects", value: "Prospects", holdsLink: false, holdsBsc: false, loses: NO_LOSS },
+      ],
+    });
+  });
+
+  it("a new insert is still the preselected landing and sends { kind: newInsert }", async () => {
+    renderControl();
+    open();
+    await confirm();
+    expect(mockConvert).toHaveBeenCalledWith({
+      rowId: ROW_ID,
+      targetInsertTypeId: "it-bowman",
+      landing: { kind: "newInsert" },
+    });
+  });
+
+  it("an insert that already holds a BSC id, and a typed insert, can't be picked and say why on their own rows", () => {
+    renderControl();
+    open();
+    const holder = screen.getByRole("radio", { name: "Add to All-America Game Autos" });
+    expect(holder.getAttribute("aria-disabled")).toBe("true");
+    expect(describedText(holder)).toBe(makeInsertCopy.holdsBsc);
+    expect(holder.nextElementSibling?.textContent).toBe(makeInsertCopy.holdsBsc);
+    // Greyed out, the typed insert says what it would do: file a parallel.
+    expect(screen.queryByRole("radio", { name: makeInsertCopy.namedChoice })).toBeNull();
+    const named = screen.getByRole("radio", { name: makeInsertCopy.namedChoiceParallel });
+    expect(named.getAttribute("aria-disabled")).toBe("true");
+    expect(describedText(named)).toBe(makeInsertCopy.makesParallel);
+    expect(named.nextElementSibling?.textContent).toBe(makeInsertCopy.makesParallel);
+    expect(
+      screen.getByRole("radio", { name: "Add to Prospects" }).getAttribute("aria-disabled"),
+    ).toBeNull();
+  });
+
+  it("C1: one sentence about the moving set, once, tied to the list; no reason is shared across rows", () => {
+    renderControl();
+    open();
+    const sentence = makeInsertCopy.keepsBsc(ROW);
+    expect(screen.getAllByText(sentence)).toHaveLength(1);
+    expect(
+      describedText(screen.getByRole("radiogroup", { name: makeInsertCopy.whereLegend })),
+    ).toContain(sentence);
+    // Each row's reason is its own: nothing reads as being about the set.
+    expect(screen.getAllByText(makeInsertCopy.holdsBsc)).toHaveLength(1);
+    expect(screen.getAllByText(makeInsertCopy.makesParallel)).toHaveLength(1);
+  });
+
+  it("C1: with no insert holding a BSC id the holds reason is not shown", () => {
+    details["s-bowman"] = bowmanDetail({
+      inserts: [
+        { _id: "i-prospects", value: "Prospects", holdsLink: false, holdsBsc: false, loses: NO_LOSS },
+      ],
+    });
+    renderControl();
+    open();
+    expect(screen.queryByText(makeInsertCopy.holdsBsc)).toBeNull();
+    expect(screen.getByText(makeInsertCopy.keepsBsc(ROW))).toBeTruthy();
+  });
+
+  it("C1: under an insert, the parallels each say why and the sentence moves under that list", () => {
+    insertDetails["i-prospects"] = aagDetail({
+      insertValue: "Prospects",
+      parallels: [{ _id: "p-x", value: "Blue Ink", holdsLink: false, loses: NO_LOSS }],
+    });
+    renderControl();
+    open();
+    fireEvent.click(screen.getByRole("radio", { name: "Add to Prospects" }));
+    const underGroup = screen.getByRole("radiogroup", {
+      name: makeInsertCopy.underLegend("Prospects"),
+    });
+    expect(describedText(underGroup)).toContain(makeInsertCopy.keepsBsc(ROW));
+    expect(screen.getAllByText(makeInsertCopy.keepsBsc(ROW))).toHaveLength(1);
+    // Every row but "The insert itself" would make it a parallel: said once,
+    // beside the sentence, and on no row of its own.
+    expect(describedText(underGroup)).toContain(makeInsertCopy.allMakeParallel);
+    expect(screen.getAllByText(makeInsertCopy.allMakeParallel)).toHaveLength(1);
+    expect(screen.queryByText(makeInsertCopy.makesParallel)).toBeNull();
+    for (const name of [makeInsertCopy.newParallelUnavailable, "Add to Blue Ink"]) {
+      const choice = screen.getByRole("radio", { name });
+      expect(choice.getAttribute("aria-disabled")).toBe("true");
+      expect(choice.getAttribute("aria-describedby")).toBeNull();
+    }
+  });
+
+  it("C2: never preselects an existing insert that already holds a BSC id", () => {
+    details["s-bowman"] = bowmanDetail({
+      newInsertName: undefined,
+      newInsertRefusal: "No new insert here.",
+      sameAsInsertId: "i-aag",
+      inserts: [
+        { _id: "i-aag", value: "All-America Game Autos", holdsLink: false, holdsBsc: true, loses: NO_LOSS },
+        { _id: "i-prospects", value: "Prospects", holdsLink: false, holdsBsc: false, loses: NO_LOSS },
+      ],
+    });
+    renderControl();
+    open();
+    expect(
+      screen.getByRole("radio", { name: "Add to All-America Game Autos" }).getAttribute("aria-checked"),
+    ).not.toBe("true");
+  });
+
+  it("an insert with no BSC link offers only “The insert itself”, preselected, and sends { kind: joinInsert }", async () => {
+    insertDetails["i-prospects"] = aagDetail({
+      insertValue: "Prospects",
+      parallels: [{ _id: "p-x", value: "Blue Ink", holdsLink: false, loses: NO_LOSS }],
+    });
+    mockConvert.mockResolvedValue({
+      path: [
+        { _id: "s-bowman", level: "setName", value: "Bowman" },
+        { _id: "it-bowman", level: "variantType", value: "Insert" },
+        { _id: "i-prospects", level: "insert", value: "Prospects" },
+      ],
+      landedValue: "Prospects",
+      created: false,
+      targetSetValue: "Bowman",
+    });
+    renderControl();
+    open();
+    fireEvent.click(screen.getByRole("radio", { name: "Add to Prospects" }));
+    expect(
+      screen.getByRole("radio", { name: makeInsertCopy.insertItself }).getAttribute("aria-checked"),
+    ).toBe("true");
+    for (const name of [makeInsertCopy.newParallelUnavailable, "Add to Blue Ink"]) {
+      const choice = screen.getByRole("radio", { name });
+      expect(choice.getAttribute("aria-disabled")).toBe("true");
+      expect(choice.getAttribute("aria-describedby")).toBeNull();
+    }
+    expect(screen.getAllByText(makeInsertCopy.allMakeParallel)).toHaveLength(1);
+    await confirm(makeInsertCopy.confirmJoin("Prospects"));
+    expect(mockConvert).toHaveBeenCalledWith({
+      rowId: ROW_ID,
+      targetInsertTypeId: "it-bowman",
+      landing: { kind: "joinInsert", insertId: "i-prospects" },
+    });
+  });
+
+  it("a row with no BSC link is unchanged: its new parallel and typed insert stay choosable", () => {
+    targets = { ...(targets as object), bscAxis: false };
+    renderControl();
+    open();
+    expect(
+      screen.getByRole("radio", { name: makeInsertCopy.namedChoice }).getAttribute("aria-disabled"),
+    ).toBeNull();
+    fireEvent.click(screen.getByRole("radio", { name: "Add to All-America Game Autos" }));
+    expect(
+      screen.getByRole("radio", { name: makeInsertCopy.newParallel("Red Ink") }).getAttribute("aria-checked"),
+    ).toBe("true");
   });
 });

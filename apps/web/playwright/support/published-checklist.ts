@@ -137,6 +137,18 @@ export const CHECKLISTS = {
    * pairs with the misspelled row by a near name, its score lowered because the numbers differ (NEO-591).
    */
   signatureSeries2026MisspelledLowder: "2026-donruss-insert-retro-1997-donruss-signature-series-autographs-misspelled-lowder",
+  /**
+   * Baseball 2026 Topps Update, BSC's PARALLEL "1991 Topps Baseball 35th Anniversary Chrome
+   * Autographs": all 76 cards (`U91C-1`..`U91C-76`), a team on every row (NEO-729). BSC files this
+   * insert as a parallel; NB files it under Insert, and its fetch reads BSC's parallel filter.
+   */
+  toppsUpdate2026ChromeAutographs1991: "2026-topps-update-1991-topps-baseball-35th-anniversary-chrome-autographs",
+  /**
+   * Baseball 2026 Topps Update, BSC's PARALLEL "1991 Topps Baseball 35th Anniversary Oversized": all 16
+   * cards (`U91O-1`..`U91O-16`), a team on every row (NEO-729). Saved as a parallel, then moved under
+   * Insert by "Make insert of…"; its fetch still reads BSC's parallel filter.
+   */
+  toppsUpdate2026Oversized1991: "2026-topps-update-1991-topps-baseball-35th-anniversary-oversized",
 } as const;
 
 export type ChecklistName = (typeof CHECKLISTS)[keyof typeof CHECKLISTS];
@@ -207,6 +219,9 @@ const MATCH_CARDS: Record<ChecklistName, MatchCardsFact> = {
   "2026-donruss-insert-retro-1997-donruss-signature-series-autographs": opens(true),
   "2026-donruss-insert-retro-1997-donruss-signature-series-autographs-without-lowell": opens(true),
   "2026-donruss-insert-retro-1997-donruss-signature-series-autographs-misspelled-lowder": opens(true),
+  // A capture of BSC's own 76 cards: every row is its card, by number and name.
+  "2026-topps-update-1991-topps-baseball-35th-anniversary-chrome-autographs": opens(false),
+  "2026-topps-update-1991-topps-baseball-35th-anniversary-oversized": opens(false),
 };
 
 /** NEO-640: does this fetch open Match Cards, on this run's SportLots switch? */

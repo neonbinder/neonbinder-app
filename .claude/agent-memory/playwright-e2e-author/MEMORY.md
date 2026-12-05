@@ -179,7 +179,8 @@
 - [No-Base parallel source](patterns_no_base_parallel_source_specs.md) — NEO-673 section names by state, (current)/(source), loading heading, sleeve titles, Pulse Premier
 - [NEO-672 swap pills](patterns_neo672_career_swap_pills.md) — "Swap <gap> for" list; on-card "/" fixture; toast axe; mobile; throw plant: seed first
 - [Player alias box](patterns_player_alias_read_back_and_remember_box.md) — NEO-671 remember box, Aliases read-back; Possible matches via hand-made sport + Josh/Joshua
-- [sr-only is visible to PW](patterns_sr_only_counts_as_visible_and_caret_proof.md) — 1x1 box passes toBeVisible; sr-only joins a name with a space; caret = Backspace
+- [sr-only is visible to PW](patterns_sr_only_counts_as_visible_and_caret_proof.md) — 1x1 box passes toBeVisible; prove hidden by boundingBox <= 1; caret = Backspace
+- [Base check: wait on filtered toggle](patterns_reconcile_base_check_wait_on_filtered_rows.md) — whole-column check overruns 7 s; wizard 2nd visit judges from kept lines; count regex
 - [Stale Vite serves another deployment](stale-vite-points-at-another-deployment.md) — e2e-run reuses Vite by cwd only; compare served Convex URL to .env.local
 - [Set Up wizard specs](patterns_set_up_wizard_specs_and_full_page_axe.md) — NEO-681 door/footer/ledger handles, drill-path return, a failed Build row by hand
 - [Alias-linked Player row](patterns_alias_linked_player_row_neo680.md) — NEO-680 Aliases fixture, note, title; link on open; helpers settle rows by exact name
@@ -217,3 +218,5 @@
 - [Sync status read once; two set labels](patterns_dashboard_sync_status_read_once_and_report_labels.md) — reload for Sync status; panel vs server label; href before click
 - [Request-thread plants](patterns_request_thread_plants.md) — NEO-720 plant sites; server-refused client plant; reason-less close reds a step early
 - [Requests Kind chips, dashboard Sync](patterns_requests_kind_chips_and_dashboard_sync_press.md) — NEO-720 two kinds needed, focus lost on pick, bare admin URL, landing press
+- [NEO-729 File as insert](patterns_neo729_file_as_insert_on_a_real_set.md) — two-source Reconcile via unlisted sections; modal vs wizard; Make insert BSC handles; embedded-scoped plants
+- [ChoiceList Change, said-once](patterns_choicelist_change_description_and_said_once_reason.md) — NEO-729 Change described by folded line; 2+ rows share a reason; readonly joined title

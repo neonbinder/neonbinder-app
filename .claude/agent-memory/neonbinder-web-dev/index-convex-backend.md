@@ -65,3 +65,5 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Generated api.d.ts is tracked](reference_generated_api_dts_is_tracked_new_module_needs_a_line.md) — new convex module needs import + fullApi lines by hand; widen via a derived validator; finish-throw re-throw class
 - [Union table: nested index + wipe pin](reference_union_table_nested_index_and_wipe_pin.md) — kind-per-member defineTable indexes `subject.x`; ids in validator consts dodge the wipe-graph text pin (NEO-720)
 - [Porting a table onto the request engine](reference_porting_a_table_to_the_request_engine.md) — statusOf derived, decide on a closed request, non-throwing id reads, app-copy hand copy + pin (NEO-720)
+- [Level-wide BSC refresh guards exclude variantType](reference_level_wide_marketplace_refresh_guards_exclude_variant_type.md) — a "row owns variant tag" guard is true for every variantType row; put level in the helper; notice map needs siblings
+- [Set-shape conversion is create-then-delete](reference_set_shape_conversion_is_create_then_delete.md) — Make insert/parallel of… never re-parents; links/facets must be carried by hand, row-id-keyed sweeps are lost
