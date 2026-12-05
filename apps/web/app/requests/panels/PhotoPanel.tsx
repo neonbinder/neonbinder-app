@@ -65,8 +65,10 @@ export function PhotoPanel({ id, onWithdrawing }: { id: string; onWithdrawing?: 
       ) : (
         s.status === "declined" && <p className="text-xs text-ink-3">Your copy keeps its photo.</p>
       )}
-      {s.status === "waiting" && everySideFailed(s.sides) && (
-        <p className="text-sm text-ink-2">This one didn&apos;t come out on our end. Withdraw it and suggest again.</p>
+      {s.status === "waiting" && (
+        <p role="status" className="text-sm text-ink-2 empty:hidden">
+          {everySideFailed(s.sides) ? "This one didn't come out on our end. Withdraw it and suggest again." : null}
+        </p>
       )}
       {seeIt && (
         <Link

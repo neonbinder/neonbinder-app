@@ -153,7 +153,7 @@ describe("the outcome lines", () => {
     answers.set("catalogPhotos:decline", null);
     show();
     fireEvent.click(screen.getByRole("button", { name: "Decline" }));
-    const confirm = screen.getByRole("group", { name: "Decline and delete their photo?" });
+    const confirm = screen.getByRole("group", { name: "Decline and delete the suggested photo?" });
     expect(calls).toEqual([]);
     fireEvent.click(within(confirm).getByRole("button", { name: "Decline" }));
     expect(await screen.findByText("Declined. Their photo stays on their copy.")).toBeTruthy();
@@ -164,19 +164,19 @@ describe("the outcome lines", () => {
     answers.set("catalogPhotos:review", review([side("front", "submitted")]));
     show();
     fireEvent.click(screen.getByRole("button", { name: "Decline" }));
-    const confirm = screen.getByRole("group", { name: "Decline and delete their photo?" });
+    const confirm = screen.getByRole("group", { name: "Decline and delete the suggested photo?" });
     const keep = within(confirm).getByRole("button", { name: "Keep" });
     await waitFor(() => expect(document.activeElement).toBe(keep));
     // The ask and Approve give way while the question is open: one Decline on screen.
     expect(screen.getAllByRole("button", { name: "Decline" })).toHaveLength(1);
     fireEvent.keyDown(keep, { key: "Escape" });
-    expect(screen.queryByRole("group", { name: "Decline and delete their photo?" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Decline and delete the suggested photo?" })).toBeNull();
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "Decline" })));
     expect(calls).toEqual([]);
     // Keep does the same.
     fireEvent.click(screen.getByRole("button", { name: "Decline" }));
-    fireEvent.click(within(screen.getByRole("group", { name: "Decline and delete their photo?" })).getByRole("button", { name: "Keep" }));
-    expect(screen.queryByRole("group", { name: "Decline and delete their photo?" })).toBeNull();
+    fireEvent.click(within(screen.getByRole("group", { name: "Decline and delete the suggested photo?" })).getByRole("button", { name: "Keep" }));
+    expect(screen.queryByRole("group", { name: "Decline and delete the suggested photo?" })).toBeNull();
     expect(calls).toEqual([]);
   });
 

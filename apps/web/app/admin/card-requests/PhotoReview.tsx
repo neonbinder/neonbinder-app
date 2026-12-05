@@ -108,8 +108,7 @@ export default function PhotoReview({ requestId, onDone }: { requestId: string; 
           {confirmingDecline ? (
             <div
               role="group"
-              aria-label="Decline and delete their photo?"
-              aria-describedby={declineQuestionId}
+              aria-labelledby={declineQuestionId}
               className="space-y-2 rounded-md border border-notice-danger-rule p-2"
               onKeyDown={(e) => {
                 if (e.key !== "Escape") return;
@@ -119,7 +118,7 @@ export default function PhotoReview({ requestId, onDone }: { requestId: string; 
               }}
             >
               <p id={declineQuestionId} className="text-sm text-ink">
-                Decline and delete their photo?
+                Decline and delete the suggested photo?
               </p>
               <div className="flex flex-wrap justify-end gap-2">
                 <NeonButton
@@ -159,6 +158,7 @@ export default function PhotoReview({ requestId, onDone }: { requestId: string; 
                 type="button"
                 variant="negative"
                 outline
+                className="max-sm:min-h-11"
                 aria-disabled={busy || undefined}
                 onClick={() => !busy && setConfirmingDecline(true)}
               >
@@ -167,6 +167,7 @@ export default function PhotoReview({ requestId, onDone }: { requestId: string; 
               <NeonButton
                 type="button"
                 variant="primary"
+                className="max-sm:min-h-11"
                 aria-disabled={busy || making || ready === 0 || undefined}
                 aria-describedby={approveStateId}
                 onClick={() =>

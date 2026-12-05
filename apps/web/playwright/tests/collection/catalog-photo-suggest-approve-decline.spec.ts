@@ -334,7 +334,7 @@ test(
     await review.getByLabel("Note to the collector (optional)").fill(crewNote);
     // Decline asks first, inline: Keep takes the keyboard, Escape keeps, the pink Decline goes ahead.
     await review.getByRole("button", { name: "Decline", exact: true }).click();
-    const declineConfirm = review.getByRole("group", { name: "Decline and delete their photo?", exact: true });
+    const declineConfirm = review.getByRole("group", { name: "Decline and delete the suggested photo?", exact: true });
     await expect(declineConfirm.getByRole("button", { name: "Keep", exact: true })).toBeFocused();
     await page.keyboard.press("Escape");
     await expect(declineConfirm).toHaveCount(0);
@@ -388,7 +388,7 @@ test(
       await expectAccessible(page, { label: "Photo suggestion review, a card that has a stock photo" });
       await review.getByRole("button", { name: "Decline", exact: true }).click();
       await review
-        .getByRole("group", { name: "Decline and delete their photo?", exact: true })
+        .getByRole("group", { name: "Decline and delete the suggested photo?", exact: true })
         .getByRole("button", { name: "Decline", exact: true })
         .click();
       await expect(review.getByRole("status").filter({ hasText: "Declined. Their photo stays on their copy." })).toBeVisible();
