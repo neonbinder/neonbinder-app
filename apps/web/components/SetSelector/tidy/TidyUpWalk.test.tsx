@@ -1895,11 +1895,13 @@ describe("NEO-694: a card the walk is still looking at is a skeleton, then shown
     expect(url()).toBe("?tidy=b");
   });
 
-  it("never moves the open card on its own: it stays when it becomes whole, and when the call returns", async () => {
+  it("never moves a card the operator has touched: it stays when it becomes whole, and when the call returns", async () => {
     const b = pink("b", "2");
     const c = pink("c", "3");
     const view = mount([pink("a", "1"), b, c], { sportId: "sport-1" });
     await screen.findByTestId("tile-player");
+    // The operator presses Apply to all on this card: a hand on it (NEO-737).
+    fireEvent.pointerDown(button("Apply to card b"));
     fireEvent.click(button("Apply to card b"));
     act(() => view.rerenderCards([whole("a", "1"), b, c]));
     await nextFrame();
@@ -1919,6 +1921,205 @@ describe("NEO-694: a card the walk is still looking at is a skeleton, then shown
     await waitFor(() => expect(url()).toBe("?tidy=b"));
     expect(button("Save & next (Enter)").parentElement!.getAttribute("aria-busy")).toBeNull();
     expect(document.body.textContent).not.toContain("Checking the next card");
+  });
+});
+
+describe("NEO-737: a card that has nothing left to do is skipped, never shown or left on", () => {
+  /** The card is whole: nothing pink, nothing blue. */
+  const whole = (id: string, number: string) =>
+    ({ _id: id, cardNumber: number, cardName: "Mike Trout", playerIds: ["p1"], teamOnCardIds: ["t1"] }) as unknown as CardChecklistRow;
+  const save = () => fireEvent.click(button("Save & next (Enter)"));
+  const skeletonUp = () => document.querySelector('[aria-busy="true"]') !== null;
+
+  /** Save & next off the blue first card, onto b (nothing holds it): b is shown. */
+  async function onB(rows: CardChecklistRow[]) {
+    const view = mount(rows, { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    save();
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    return view;
+  }
+
+  it("steps past a card that settles while it is shown and untouched: a replace, so Back never lands on it", async () => {
+    const a = blue("a", "1");
+    const c = pink("c", "3");
+    const view = await onB([a, pink("b", "2"), c]);
+    act(() => view.rerenderCards([a, whole("b", "2"), c]));
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
+    await screen.findByTestId("tile-player");
+    expect(skeletonUp()).toBe(false);
+    fireEvent.click(button("Back"));
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+  });
+
+  it("goes to the end screen when it settles and no card is left", async () => {
+    const a = blue("a", "1");
+    const view = await onB([a, pink("b", "2")]);
+    act(() => view.rerenderCards([a, whole("b", "2")]));
+    await waitFor(() => expect(url()).toBe("?tidy=done"));
+    await screen.findByRole("button", { name: "Done (Esc)" });
+  });
+
+  it("steps past the first card of the walk when it settles before it is touched", async () => {
+    const view = mount([pink("a", "1"), pink("b", "2")], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    expect(url()).toBe("?tidy=a");
+    act(() => view.rerenderCards([whole("a", "1"), pink("b", "2")]));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+  });
+
+  it("stays on a card the operator has put a hand on (an input in the card), however it settles", async () => {
+    const a = blue("a", "1");
+    const c = pink("c", "3");
+    const view = await onB([a, pink("b", "2"), c]);
+    fireEvent.pointerDown(button("Player control"));
+    act(() => view.rerenderCards([a, whole("b", "2"), c]));
+    await nextFrame();
+    expect(url()).toBe("?tidy=b");
+  });
+
+  it("stays on a card with an answer given on it", async () => {
+    const a = blue("a", "1");
+    const c = pink("c", "3");
+    const view = await onB([a, pink("b", "2"), c]);
+    fireEvent.click(button("No team on this card"));
+    act(() => view.rerenderCards([a, whole("b", "2"), c]));
+    await nextFrame();
+    expect(url()).toBe("?tidy=b");
+  });
+
+  it("stays on a card with an inline part open, and still after it is closed", async () => {
+    const a = blue("a", "1");
+    const c = pink("c", "3");
+    const view = await onB([a, pink("b", "2"), c]);
+    fireEvent.click(button("Open the editor"));
+    await screen.findByText("Editor open");
+    act(() => view.rerenderCards([a, whole("b", "2"), c]));
+    await nextFrame();
+    expect(url()).toBe("?tidy=b");
+    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByText("Editor open")).toBeNull());
+    await nextFrame();
+    expect(url()).toBe("?tidy=b");
+  });
+
+  it("stays on a card with Delete armed", async () => {
+    const a = blue("a", "1");
+    const c = pink("c", "3");
+    const view = await onB([a, pink("b", "2"), c]);
+    fireEvent.click(button("Delete card"));
+    await screen.findByRole("button", { name: "Confirm delete" });
+    act(() => view.rerenderCards([a, whole("b", "2"), c]));
+    await nextFrame();
+    expect(url()).toBe("?tidy=b");
+  });
+
+  it("steps past the card a Delete card lands on when it settles untouched", async () => {
+    const b = pink("b", "2");
+    const c = pink("c", "3");
+    const view = mount([pink("a", "1"), b, c], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    fireEvent.click(button("Delete card"));
+    fireEvent.click(button("Confirm delete"));
+    await waitFor(() => expect(deleteCard).toHaveBeenCalledWith({ id: "a" }));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    act(() => view.rerenderCards([whole("b", "2"), c]));
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
+  });
+
+  it("stays on a card reached by Back, even when it has nothing left", async () => {
+    const a = pink("a", "1");
+    const b = pink("b", "2");
+    const view = mount([a, b], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await screen.findByTestId("tile-player");
+    fireEvent.click(button("Back"));
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    await screen.findByTestId("tile-player");
+    act(() => view.rerenderCards([whole("a", "1"), b]));
+    await nextFrame();
+    expect(url()).toBe("?tidy=a");
+  });
+
+  it("stays on a skipped card offered again by \"Review the N skipped\", even when it has nothing left", async () => {
+    const a = pink("a", "1");
+    const b = pink("b", "2");
+    const view = mount([a, b], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await screen.findByTestId("tile-player");
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=done"));
+    fireEvent.click(await screen.findByRole("button", { name: "Review the 2 skipped" }));
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+    await screen.findByTestId("tile-player");
+    act(() => view.rerenderCards([whole("a", "1"), b]));
+    await nextFrame();
+    expect(url()).toBe("?tidy=a");
+  });
+
+  it("steps past a card that settles after the skeleton's cap has drawn it", async () => {
+    const a = blue("a", "1");
+    const b = pink("b", "2");
+    const c = pink("c", "3");
+    const view = mount([a, b, c], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    fireEvent.click(button("Apply to card b"));
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      save();
+      await act(async () => {});
+      expect(url()).toBe("?tidy=b");
+      expect(skeletonUp()).toBe(true);
+      await act(async () => {
+        vi.advanceTimersByTime(SKELETON_MAX_MS);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    // The cap gave way to the card, still held and still pink.
+    await screen.findByTestId("tile-player");
+    expect(skeletonUp()).toBe(false);
+    expect(url()).toBe("?tidy=b");
+    // Then it settles (the apply lands): it is stepped past, not left on.
+    act(() => view.rerenderCards([a, whole("b", "2"), c]));
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
+    fireEvent.click(button("Back"));
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+  });
+
+  it("does not step while the career gaps are not ready: the answer must be current", async () => {
+    const a = blue("a", "1");
+    const c = pink("c", "3");
+    const view = mount([a, gapCard("b", "2"), c], {
+      sportId: "sport-1",
+      careerGaps: gapsFor("b"),
+      careerGapsReady: true,
+    });
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    save();
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await screen.findByTestId("tile-player");
+    // The gap answers "none" while the question is in flight again: nothing is decided yet.
+    view.rerenderWith({ careerGaps: new Map(), careerGapsReady: false });
+    await nextFrame();
+    expect(url()).toBe("?tidy=b");
+    view.rerenderWith({ careerGaps: new Map(), careerGapsReady: true });
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
   });
 });
 

@@ -1199,3 +1199,24 @@ describe("WalkMemory Edit names (NEO-706)", () => {
     });
   });
 });
+
+describe("WalkMemory hasOperatorWork (NEO-737)", () => {
+  it("is true for a card with an answer, a kept source pick or a name taken back, and only for that card", () => {
+    const m = new WalkMemory();
+    expect(m.hasOperatorWork("c1")).toBe(false);
+    m.rememberAnswer("c1", "player", "A One", { kind: "notEntity", printed: "A One" });
+    expect(m.hasOperatorWork("c1")).toBe(true);
+    expect(m.hasOperatorWork("c10")).toBe(false);
+    m.keepPick("c2", { field: "teams", values: [], picked: ["Padres"], typed: false });
+    expect(m.hasOperatorWork("c2")).toBe(true);
+    m.holdBackFromLink("c3", "player", "B Two");
+    expect(m.hasOperatorWork("c3")).toBe(true);
+  });
+
+  it("goes when the walk leaves the card's answers and picks", () => {
+    const m = new WalkMemory();
+    m.rememberAnswer("c1", "player", "A One", { kind: "notEntity", printed: "A One" });
+    m.leaveCard("c1");
+    expect(m.hasOperatorWork("c1")).toBe(false);
+  });
+});
