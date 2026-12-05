@@ -8,6 +8,7 @@ import ChipGroup from "@/app/collection/final/ChipGroup";
 import { PLATFORM_NAME } from "@/lib/marketplace/listing-copy";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import RequestReview from "./RequestReview";
+import PhotoReview from "./PhotoReview";
 import SyncReportReview from "./SyncReportReview";
 import AlsoReportedTag from "./AlsoReportedTag";
 import UnreadTag from "./UnreadTag";
@@ -51,6 +52,38 @@ function paramsOf(view: View): URLSearchParams {
   if (view.kind === "sync") next.set("kind", SYNC_KIND);
   else if (view.status !== "waiting") next.set("status", view.status);
   return next;
+}
+
+/** What a queue row's title starts with, by its kind. NEO-381 adds a collector's stock photo suggestion. */
+const KIND_WORD = { card: "Card: ", set: "Set: ", photo: "Photo: " } as const;
+
+/**
+ * NEO-381 — the review for one card, set or photo request. The list names
+ * the kind when the item is in it; a link to one it doesn't show (another
+ * chip's, or while the list loads) asks the photo review, which answers null
+ * for a card or set request, and only then draws the card and set review.
+ * Keyed by the request, so the kind it settles on is that request's.
+ */
+function CatalogReview({
+  requestId,
+  listedKind,
+  onDone,
+}: {
+  requestId: string;
+  listedKind: keyof typeof KIND_WORD | undefined;
+  onDone: () => void;
+}) {
+  // Kept once known: a decided request leaves the Waiting list, and its review must stay put with its outcome.
+  const [known, setKnown] = useState(listedKind);
+  const photo = useQuery(api.catalogPhotos.review, (known ?? listedKind) ? "skip" : { requestId });
+  const kind = known ?? listedKind ?? (photo === undefined ? undefined : photo ? "photo" : "card");
+  if (kind !== undefined && known === undefined) setKnown(kind);
+  if (kind === undefined) return <p className="text-sm text-ink-3">Loading…</p>;
+  return kind === "photo" ? (
+    <PhotoReview requestId={requestId} onDone={onDone} />
+  ) : (
+    <RequestReview requestId={requestId} onDone={onDone} />
+  );
 }
 
 /** History state on an entry opened from the bare list, so "Back to the list" can step back to it. */
@@ -221,13 +254,13 @@ export default function AdminCardRequestsPage() {
                       className={itemClass(openId === r._id)}
                     >
                       <span className="block text-sm text-ink">
-                        <span className="text-ink-3">{r.kind === "set" ? "Set: " : "Card: "}</span>
+                        <span className="text-ink-3">{KIND_WORD[r.kind]}</span>
                         {r.label}
                       </span>
                       <span className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-3">
                         <span>
                           {new Date(r.requestedAt).toLocaleDateString()}
-                          {r.hasPhotos ? " · photos" : ""}
+                          {r.hasPhotos && r.kind !== "photo" ? " · photos" : ""}
                           {r.previousResolution ? ` · reopened, was ${r.previousResolution === "added" ? "added" : "declined"}` : ""}
                         </span>
                         {unreadIds.has(r._id) && <UnreadTag word="New message" />}
@@ -280,7 +313,12 @@ export default function AdminCardRequestsPage() {
             sync ? (
               <SyncReportReview key={openId} reportId={openId} onDone={backToList} />
             ) : (
-              <RequestReview key={openId} requestId={openId} onDone={backToList} />
+              <CatalogReview
+                key={openId}
+                requestId={openId}
+                listedKind={requests?.find((r) => r._id === openId)?.kind}
+                onDone={backToList}
+              />
             )
           ) : (
             <p className="text-sm text-ink-3">{sync ? "Pick a report to review it." : "Pick a request to review it."}</p>

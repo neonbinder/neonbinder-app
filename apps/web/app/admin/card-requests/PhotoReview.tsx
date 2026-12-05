@@ -1,0 +1,190 @@
+import { useMutation, useQuery } from "convex/react";
+import { useEffect, useId, useRef, useState } from "react";
+import NeonButton from "@/components/modules/NeonButton";
+import { Textarea } from "@/components/primitives/Textarea";
+import { api } from "@/convex/_generated/api";
+import { writeErrorMessage } from "@/app/collection/final/data/store";
+import { RequestThread } from "@/app/requests/RequestThread";
+import { PhotoFrame, SuggestedSides } from "@/app/requests/panels/SuggestedPhotos";
+
+/**
+ * NEO-381 — one collector's stock photo suggestion, reviewed the way a card
+ * or set request is (`RequestReview`): what they suggested beside the card's
+ * stock photo now (the one approving replaces, side by side), then the
+ * request's thread with the decision as its panel. Approve puts each made
+ * side live on the card; Decline deletes the suggestion, with an optional
+ * note the collector reads in the thread.
+ *
+ * A side is made in the background after the collector sends it. While one
+ * is still being made, Approve waits (`stillMaking` on the server too). A
+ * side that didn't come out is shown as such; Approve takes the sides that
+ * did, and with none left only Decline is live. Every photo opens full size in
+ * a new tab, as a card request's photos do.
+ */
+export default function PhotoReview({ requestId, onDone }: { requestId: string; onDone: () => void }) {
+  const r = useQuery(api.catalogPhotos.review, { requestId });
+  const approve = useMutation(api.catalogPhotos.approve);
+  const decline = useMutation(api.catalogPhotos.decline);
+
+  const heading = useRef<HTMLHeadingElement>(null);
+  const suggestedId = useId();
+  const currentId = useId();
+  const [note, setNote] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+
+  const loaded = r !== undefined;
+  useEffect(() => {
+    if (loaded) heading.current?.focus();
+  }, [loaded]);
+  // The buttons go with the decision: land on the outcome.
+  const outcome = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (done) outcome.current?.focus();
+  }, [done]);
+
+  if (r === undefined) return <p className="text-sm text-ink-3">Loading…</p>;
+  if (r === null) return <p className="text-sm text-ink-3">That request isn&apos;t there anymore.</p>;
+
+  const making = r.sides.some((s) => s.status === "pending");
+  const ready = r.sides.filter((s) => s.status === "submitted").length;
+  const waiting = r.status === "waiting";
+  const noteArg = note.trim() ? { note: note.trim() } : {};
+
+  const act = async (what: () => Promise<string>) => {
+    if (busy) return;
+    setBusy(true);
+    setProblem(null);
+    try {
+      setDone(await what());
+    } catch (err) {
+      setProblem(writeErrorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const current = (["front", "back"] as const).flatMap((side) => {
+    const photo = r.current[side];
+    return photo ? [{ side, photo }] : [];
+  });
+
+  const panel = (
+    <div className="space-y-5">
+      {waiting && (
+        <div className="space-y-3">
+          <Textarea
+            label="Note to the collector (optional)"
+            placeholder="Thanks, that's a sharp scan…"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <div className="flex flex-wrap justify-end gap-2">
+            <NeonButton
+              type="button"
+              variant="negative"
+              outline
+              aria-disabled={busy || undefined}
+              onClick={() =>
+                void act(async () => {
+                  await decline({ requestId: r.requestId, ...noteArg });
+                  return "Declined. Their photo stays on their copy.";
+                })
+              }
+            >
+              Decline
+            </NeonButton>
+            <NeonButton
+              type="button"
+              variant="primary"
+              aria-disabled={busy || making || ready === 0 || undefined}
+              onClick={() =>
+                !making &&
+                ready > 0 &&
+                void act(async () => {
+                  const { sides } = await approve({ requestId: r.requestId, ...noteArg });
+                  return sides === 1
+                    ? "Added. It's the card's stock photo now."
+                    : "Added. Both sides are the card's stock photo now.";
+                })
+              }
+            >
+              Approve
+            </NeonButton>
+          </div>
+        </div>
+      )}
+
+      {r.status === "closed" && (
+        <p className="text-sm text-ink-2">The collector closed this request. Nothing left to decide.</p>
+      )}
+
+      <p role="alert" className="min-h-[1.25rem] text-sm text-neon-pink-text">
+        {problem ?? ""}
+      </p>
+      {/* Mounted from the start, so the outcome is announced. */}
+      <div role="status" ref={outcome} tabIndex={-1} className="rounded-md focus-outline">
+        {done && (
+          <div className="flex flex-wrap items-center gap-3 text-sm text-neon-green-text">
+            <span className="flex-1">{done}</span>
+            <NeonButton type="button" variant="secondary" outline onClick={onDone}>
+              Back to the list
+            </NeonButton>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  return (
+    <div className="space-y-5 rounded-lg bg-raised p-4 shadow-offset">
+      <div className="space-y-1">
+        <h3
+          ref={heading}
+          tabIndex={-1}
+          className="text-lg font-semibold text-ink [overflow-wrap:anywhere] focus:outline-none"
+        >
+          Photo: {r.label}
+        </h3>
+        <p className="text-xs text-ink-3">
+          Suggested {new Date(r.requestedAt).toLocaleString()}
+          {r.card === null ? " · that card isn't in the catalog anymore" : ""}
+        </p>
+      </div>
+
+      <div className="flex flex-wrap gap-x-8 gap-y-5">
+        <section aria-labelledby={suggestedId} className="space-y-2">
+          <h4 id={suggestedId} className="text-sm font-semibold text-ink-2">
+            {r.status === "added" ? "Their photo, now the stock photo" : "Suggested"}
+          </h4>
+          {r.sides.length > 0 ? (
+            <SuggestedSides sides={r.sides} altPrefix="Suggested" label="Suggested sides" accent />
+          ) : (
+            <p className="text-sm text-ink-3">{r.status === "declined" ? "Deleted when it was declined." : "Nothing here."}</p>
+          )}
+        </section>
+        {r.status !== "added" && (
+          <section aria-labelledby={currentId} className="space-y-2">
+            <h4 id={currentId} className="text-sm font-semibold text-ink-2">
+              Stock photo now
+            </h4>
+            {current.length > 0 ? (
+              <ul aria-label="Stock photo sides" className="flex flex-wrap gap-3">
+                {current.map(({ side, photo }) => (
+                  <li key={side}>
+                    <PhotoFrame side={side} alt={`Stock ${side} now`} photo={photo} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-ink-3">None yet.</p>
+            )}
+          </section>
+        )}
+      </div>
+
+      <RequestThread side="crew" id={r.requestId} panel={panel} />
+    </div>
+  );
+}

@@ -20,7 +20,8 @@ import type { Marketplace } from "../dash-labels";
  * failed call comes back as the sentence to show.
  */
 
-export type CrewAskKind = "card" | "set" | "report";
+/** NEO-381 — `photo`: a collector's stock photo suggestion, reviewed on Card Requests like a card request. */
+export type CrewAskKind = "card" | "set" | "photo" | "report";
 
 /** One open ask on one line. */
 export interface CrewAsk {
@@ -124,7 +125,7 @@ export function askShow(ask: Pick<CrewAsk, "closed" | "unread">): AskShow {
 /** Where an admin reviews the asks. */
 export const ADMIN_REQUESTS_HREF = "/admin/card-requests";
 
-/** The admin review of one ask: a card or set request by its id, a sync report on the sync list. */
+/** The admin review of one ask: a card or set request or a photo suggestion by its id, a sync report on the sync list. */
 export function adminAskHref(ask: Pick<CrewAsk, "id" | "kind">): string {
   const query = new URLSearchParams(ask.kind === "report" ? { kind: "sync", open: ask.id } : { open: ask.id });
   return `${ADMIN_REQUESTS_HREF}?${query}`;
@@ -134,6 +135,7 @@ export function adminAskHref(ask: Pick<CrewAsk, "id" | "kind">): string {
 export const ASK_KIND_LABEL: Record<CrewAskKind, string> = {
   card: "Card request",
   set: "Set request",
+  photo: "Photo suggestion",
   report: "Sync report",
 };
 

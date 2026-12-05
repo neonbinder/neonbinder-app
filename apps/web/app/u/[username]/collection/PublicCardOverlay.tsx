@@ -71,6 +71,8 @@ export default function PublicCardOverlay({
   const photo = flipped ? photos.back : (photos?.front ?? photos?.back);
   const label = cardLabel(card);
   const side = flipped || (photos?.back && !photos.front) ? `${label}, the back` : label;
+  // NEO-381: the catalog card's stock photo stands in when the collector took none; it is never this copy.
+  const stock = photos?.source === "catalog";
   const shape = grade(copy) ?? copy.condition;
   const several = copy.quantity > 1;
 
@@ -106,7 +108,7 @@ export default function PublicCardOverlay({
             {photo ? (
               <>
                 <img src={photo.thumbUrl} alt="" className="nb-toploader-photo" />
-                <img src={photo.imageUrl} alt={side} decoding="async" className="nb-toploader-photo" />
+                <img src={photo.imageUrl} alt={stock ? `Stock photo of ${side}` : side} decoding="async" className="nb-toploader-photo" />
               </>
             ) : (
               <CardFace model={card} size="fill" />
@@ -136,6 +138,7 @@ export default function PublicCardOverlay({
             </p>
           )}
           {card.own && <p>Not in the NeonBinder catalog</p>}
+          {photo && stock && <p className="text-ink-3">Stock photo</p>}
           {photo && (
             <p className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
               {canFlip && (

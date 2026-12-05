@@ -16,6 +16,7 @@ import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import { parseKind, parseShow, RequestsList } from "./RequestsList";
 import { RequestThread } from "./RequestThread";
 import { CardSetPanel } from "./panels/CardSetPanel";
+import { PhotoPanel } from "./panels/PhotoPanel";
 import { SyncPanel } from "./panels/SyncPanel";
 
 /** `?request=` is the open thread, `?show=` the status chip, `?kind=` the kind chip. */
@@ -231,7 +232,9 @@ function RequestsScreen() {
     openId && open
       ? open.request.kind === "sync"
         ? <SyncPanel id={openId} />
-        : <CardSetPanel id={openId} />
+        : open.request.kind === "photo"
+          ? <PhotoPanel id={openId} />
+          : <CardSetPanel id={openId} />
       : undefined;
 
   return (

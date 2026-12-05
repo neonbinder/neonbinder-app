@@ -188,6 +188,8 @@ function CardTile({ item, tags = true }: { item: Listed; tags?: boolean }) {
   // NEO-377: the collector's own photo of this copy, when they took one, in
   // place of the drawn card. Full size opens in a new tab.
   const photo = copy?.photos?.front ?? copy?.photos?.back;
+  // NEO-381: with none of their own, the catalog card's stock photo, marked so it never passes for this copy.
+  const stock = copy?.photos?.source === "catalog";
   const label = card ? cardLabel(card) : "this card";
   return (
     <li className="flex flex-col gap-1.5">
@@ -197,7 +199,7 @@ function CardTile({ item, tags = true }: { item: Listed; tags?: boolean }) {
           target="_blank"
           rel="noopener noreferrer"
           className="block rounded-md focus-outline"
-          aria-label={`Photo of ${label}, full size (opens a new tab)`}
+          aria-label={`${stock ? "Stock photo" : "Photo"} of ${label}, full size (opens a new tab)`}
         >
           <img
             src={photo.thumbUrl}
@@ -215,6 +217,7 @@ function CardTile({ item, tags = true }: { item: Listed; tags?: boolean }) {
       <p className="text-xs leading-snug text-ink-2">
         <span className="block font-medium text-ink">{card ? cardLabel(card) : "No longer in the catalog"}</span>
         {card?.own && <span className="block text-ink-3">Not in the NeonBinder catalog</span>}
+        {photo && stock && <span className="block text-ink-3">Stock photo</span>}
         {lines.length > 0 && <span className="block">{lines.join(" · ")}</span>}
         {copy?.photos?.front && copy.photos.back && (
           <a
