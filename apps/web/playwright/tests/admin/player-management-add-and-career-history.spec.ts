@@ -2,8 +2,9 @@
 // Add a player by hand, create two teams from the career editor, swap the held
 // team for the other through "Change team" (NEO-617: a stint holds ONE team),
 // record two stints at that team out of order, edit the pending stint with
-// Enter, tick Hall of Fame by its label text (NEO-682), save, reload: both
-// stints survive in year order and the tick stuck.
+// Enter, edit a stint's end year through its row (NEO-735), tick Hall of Fame
+// by its label text (NEO-682), save, reload: both stints survive in year order,
+// the edited end year included, and the tick stuck.
 //
 // The player is a REAL person whose Baseball lookup the enrichment recording
 // holds as a no-match (support/recorded-names.ts): the add makes no live
@@ -102,10 +103,10 @@ test(
     await fromYear.fill("2010");
     await page.getByLabel(/Stint to year/).fill("2012");
     await page.getByRole("button", { name: "Add stint" }).click();
-    const later = page.getByRole("link", { name: new RegExp(`${team} · 2010–2012`) });
+    const later = page.getByRole("button", { name: new RegExp(`${team} · 2010–2012`) });
     await expect(later).toBeVisible();
     // The stint went to the team that replaced the first, never the first.
-    await expect(page.getByRole("link", { name: new RegExp(replaced) })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: new RegExp(`${replaced} ·`) })).toHaveCount(0);
 
     // Stint 2 at the SAME team: pick it again, then type the years.
     await addTeam.click();
@@ -132,10 +133,27 @@ test(
     await expect(page.getByText(/already has a stint starting in/)).toBeHidden();
 
     // Both stints, in YEAR order (2001 first although 2010 was added first).
-    const earlier = page.getByRole("link", { name: new RegExp(`${team} · 2001–2005`) });
+    const earlier = page.getByRole("button", { name: new RegExp(`${team} · 2001–2005`) });
     await expect(earlier).toBeVisible();
     const stints = page.getByRole("list", { name: "Career history" }).getByRole("listitem");
     await expect(stints).toHaveCount(2);
+
+    // NEO-735: the row's text is a button that edits the stint. It loads the
+    // stint into the add row (years, focus on the start year), "Add stint"
+    // becomes "Update stint", and Enter in a year field updates in place.
+    await earlier.click();
+    await expect(fromYear).toBeFocused();
+    await expect(fromYear).toHaveValue("2001");
+    await expect(toYear).toHaveValue("2005");
+    await expect(page.getByRole("button", { name: "Update stint" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
+    await toYear.fill("2006");
+    await toYear.press("Enter");
+    await expect(page.getByRole("button", { name: "Add stint" })).toBeVisible();
+    await expect(page.getByRole("button", { name: new RegExp(`${team} · 2001–2006`) })).toBeVisible();
+    await expect(page.getByRole("button", { name: new RegExp(`${team} · 2001–2005`) })).toHaveCount(0);
+    await expect(stints).toHaveCount(2);
+    await expect(toYear).toHaveValue("");
 
     // NEO-682: Hall of Fame is ticked by clicking its label text, not the 16px
     // box (the whole row is the target). The Save below must keep it, and the
@@ -145,7 +163,7 @@ test(
     await page.getByText("Hall of Fame", { exact: true }).click();
     await expect(hallOfFame).toBeChecked();
     await expectAccessible(page, { label: "Player Management, career history, Hall of Fame ticked" });
-    await expect(stints.nth(0)).toContainText(`${team} · 2001–2005`);
+    await expect(stints.nth(0)).toContainText(`${team} · 2001–2006`);
     await expect(stints.nth(1)).toContainText(`${team} · 2010–2012`);
 
     await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -160,7 +178,7 @@ test(
     await page.getByRole("button", { name: player }).click();
     const reloaded = page.getByRole("list", { name: "Career history" }).getByRole("listitem");
     await expect(reloaded).toHaveCount(2);
-    await expect(reloaded.nth(0)).toContainText(`${team} · 2001–2005`);
+    await expect(reloaded.nth(0)).toContainText(`${team} · 2001–2006`);
     await expect(reloaded.nth(1)).toContainText(`${team} · 2010–2012`);
     // The Hall of Fame tick was saved with the stints.
     await expect(page.getByRole("checkbox", { name: "Hall of Fame", exact: true })).toBeChecked();

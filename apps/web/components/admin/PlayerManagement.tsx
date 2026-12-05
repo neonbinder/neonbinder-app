@@ -8,7 +8,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from "react";
-import { Link, useSearchParams } from "react-router";
+import { useSearchParams } from "react-router";
 import { useAction, useMutation, useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "@/convex/_generated/api";
@@ -124,7 +124,8 @@ const PLAYER_CARDS_CAP = 200;
 /**
  * NEO-676 — `role` is absent on a playing stint and "manager" on a managing one.
  * The editor round-trips what the row holds, unchanged; NEO-678: "Add stint"
- * sets it when the Manager box is ticked.
+ * sets it when the Manager box is ticked, and NEO-735: editing a stint loads
+ * it back into that row, Manager box included.
  */
 type Stint = {
   teamId: Id<"teams">;
@@ -1538,6 +1539,13 @@ function PlayerDetail({
   const [pendingTo, setPendingTo] = useState("");
   /** NEO-678: the add row's Manager box — the added stint is a managing one. */
   const [pendingManager, setPendingManager] = useState(false);
+  /**
+   * NEO-735 — the index in `stints` of the stint the add row is editing, or
+   * null when the row is adding. An index, not an identity: the list is a local
+   * draft, and the two places that move it (a removal, a re-seed) keep it right
+   * or end the edit.
+   */
+  const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [stintError, setStintError] = useState<string | null>(null);
   const [nameTakenId, setNameTakenId] = useState<Id<"players"> | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -1598,6 +1606,15 @@ function PlayerDetail({
     setBirthYear(row.birthYear === undefined ? "" : String(row.birthYear));
     setAliases((row.aliases ?? []).join(", "));
     setStints(sortStints(row.teamYears ?? []));
+    // NEO-735 — the list under an edit just changed; the edit's index no longer
+    // names the same stint, so the edit ends and the row it held is emptied.
+    if (editingIndex !== null) {
+      setEditingIndex(null);
+      setPendingTeam(null);
+      setPendingFrom("");
+      setPendingTo("");
+      setPendingManager(false);
+    }
     setSeeded({ id: row._id, signature: rowSignature(row) });
     setRowMovedUnderDraft(false);
   };
@@ -1621,6 +1638,7 @@ function PlayerDetail({
     setPendingFrom("");
     setPendingTo("");
     setPendingManager(false);
+    setEditingIndex(null);
     setStintError(null);
     setNameTakenId(null);
     // Otherwise "Saved Ken Griffey Jr." stays on screen under a different
@@ -1645,6 +1663,7 @@ function PlayerDetail({
     setPendingFrom("");
     setPendingTo("");
     setPendingManager(false);
+    setEditingIndex(null);
     setStintError(null);
     setNameTakenId(null);
   };
@@ -1733,8 +1752,9 @@ function PlayerDetail({
     dirty && trimmedName.length > 0 && qidValid && birthYearValid && busy === null;
 
   /**
-   * The pending stint, checked: either the stint "Add stint" would append, or
-   * the refusal it would print instead. One function, so the button and the
+   * The pending stint, checked: either the stint "Add stint" would append (or
+   * "Update stint" would put in place of the one being edited), or the refusal
+   * it would print instead. One function, so the button and the
    * Enter key below cannot disagree about what counts as a valid entry.
    */
   const checkPendingStint = ():
@@ -1758,8 +1778,13 @@ function PlayerDetail({
     if (
       // NEO-676/NEO-678: the role is part of the stint, so a managing stint on
       // the same team-year as a playing one is not a repeat of it.
+      // NEO-735 — the stint being edited is not a repeat of itself.
       stints.some(
-        (s) => s.teamId === pendingTeam && s.fromYear === from && s.role === role,
+        (s, i) =>
+          i !== editingIndex &&
+          s.teamId === pendingTeam &&
+          s.fromYear === from &&
+          s.role === role,
       )
     ) {
       return {
@@ -1776,6 +1801,14 @@ function PlayerDetail({
     };
   };
 
+  const clearPendingStint = () => {
+    setPendingTeam(null);
+    setPendingFrom("");
+    setPendingTo("");
+    setPendingManager(false);
+  };
+
+  /** "Add stint", or "Update stint" while a stint is being edited. */
   const addStint = () => {
     setStintError(null);
     const { stint, problem } = checkPendingStint();
@@ -1783,15 +1816,39 @@ function PlayerDetail({
       setStintError(problem);
       return;
     }
-    setStints(sortStints([...stints, stint]));
-    setPendingTeam(null);
-    setPendingFrom("");
-    setPendingTo("");
-    setPendingManager(false);
+    setStints(
+      sortStints(
+        editingIndex === null
+          ? [...stints, stint]
+          : stints.map((s, i) => (i === editingIndex ? stint : s)),
+      ),
+    );
+    setEditingIndex(null);
+    clearPendingStint();
+  };
+
+  /** NEO-735 — a stint row's text: load that stint into the add row. */
+  const startEditStint = (index: number) => {
+    const stint = stints[index];
+    setStintError(null);
+    setEditingIndex(index);
+    setPendingTeam(stint.teamId);
+    setPendingFrom(stint.fromYear === undefined ? "" : String(stint.fromYear));
+    setPendingTo(stint.toYear === undefined ? "" : String(stint.toYear));
+    setPendingManager(stint.role === "manager");
+    fromYearRef.current?.focus();
+  };
+
+  /** "Cancel": leave the edit, the stint untouched, the add row empty again. */
+  const cancelEditStint = () => {
+    setStintError(null);
+    setEditingIndex(null);
+    clearPendingStint();
   };
 
   /**
-   * NEO-326 — Enter in either stint year field is "Add stint" (Jason,
+   * NEO-326 — Enter in either stint year field is "Add stint", or "Update
+   * stint" while editing (Jason,
    * 2026-10-04), the same as the career-team entry in the checklist wizard:
    * the years are the last thing filled in, so a keyboard operator should not
    * have to Tab to the button.
@@ -1816,6 +1873,14 @@ function PlayerDetail({
   const removeStint = (index: number) => {
     setStints(stints.filter((_, i) => i !== index));
     setStintError(null);
+    // NEO-735 — removing the stint under edit ends the edit; removing one
+    // above it shifts it up a place.
+    if (editingIndex === index) {
+      setEditingIndex(null);
+      clearPendingStint();
+    } else if (editingIndex !== null && index < editingIndex) {
+      setEditingIndex(editingIndex - 1);
+    }
   };
 
   /**
@@ -2276,33 +2341,36 @@ function PlayerDetail({
             {stints.map((stint, index) => (
               <li
                 key={`${stint.teamId}-${stint.fromYear}-${stint.role ?? "player"}`}
-                className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-1 text-sm text-ink-2"
+                className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3 py-1 text-sm text-ink-2${
+                  editingIndex === index ? " bg-neon-blue/10" : ""
+                }`}
               >
-                {/* NEO-235 — the stint row is a way INTO the team.
-                    Correcting a stint usually means the team behind it needs
-                    looking at (wrong colors, no league, a name to fix), and
-                    the only route there was to leave, open Team Management
-                    and retype the name that was already on screen.
+                {/* NEO-735 (Jason, 2026-12-05) — the stint row is a way to EDIT the
+                    stint. It was a link into Team Management (NEO-235), which
+                    nobody used; correcting a stint is the common job, so the
+                    row's text now loads it into the add row below.
 
-                    The whole "{team} · {years}" string is one link, name and
+                    The whole "{team} · {years}" string is one button, name and
                     years together, so the row still reads as a single piece of
                     text: the E2E flow matches that string and anchors a
-                    `below:` assertion on it, and a link wrapping only the name
-                    would split it into two text nodes for both of those. The
-                    visible text IS the accessible name, so no aria-label —
-                    `title` carries the destination for a pointer instead. */}
-                {/* NEO-645 — the link is its own 24px-tall target and its text
-                    wraps. It used to sit in a `truncate` span as a bare line
-                    of text (~20px tall), which axe's target-size rule fails on
-                    a phone; a long team name was also clipped there. */}
-                <Link
-                  to={`/admin/teams?team=${stint.teamId}`}
-                  title={`Open ${teamName(stint.teamId)} in Team Management`}
-                  className="inline-flex min-h-6 min-w-0 items-center justify-self-start rounded-sm text-neon-blue-text underline underline-offset-2 transition-colors wrap-anywhere hover:decoration-2 focus-outline"
+                    `below:` assertion on it, and a button wrapping only the
+                    name would split it into two text nodes for both of those.
+                    The visible text IS the accessible name, so no aria-label;
+                    `title` says what a click does for a pointer. */}
+                {/* NEO-645 — the button is its own 24px-tall target and its
+                    text wraps. It used to sit in a `truncate` span as a bare
+                    line of text (~20px tall), which axe's target-size rule
+                    fails on a phone; a long team name was also clipped there. */}
+                <button
+                  type="button"
+                  onClick={() => startEditStint(index)}
+                  title={`Edit ${teamName(stint.teamId)} stint`}
+                  aria-current={editingIndex === index ? "true" : undefined}
+                  className="inline-flex min-h-6 min-w-0 items-center justify-self-start rounded-sm text-left text-neon-blue-text underline underline-offset-2 transition-colors wrap-anywhere hover:decoration-2 focus-outline"
                 >
                   {teamName(stint.teamId)} · {stintRange(stint)}
                   {stint.role === "manager" ? " · Manager" : ""}
-                </Link>
+                </button>
                 <button
                   type="button"
                   onClick={() => removeStint(index)}
@@ -2407,8 +2475,18 @@ function PlayerDetail({
             </Checkbox>
 
             <NeonButton type="button" variant="secondary" onClick={addStint}>
-              Add stint
+              {editingIndex === null ? "Add stint" : "Update stint"}
             </NeonButton>
+            {editingIndex !== null && (
+              <NeonButton
+                type="button"
+                variant="negative"
+                outline
+                onClick={cancelEditStint}
+              >
+                Cancel
+              </NeonButton>
+            )}
           </div>
         </div>
 
@@ -2623,10 +2701,10 @@ export default function PlayerManagement() {
   //
   // `/admin/players?player=<id>` opens the screen with that player already
   // selected, and every selection writes the id back. The second half is what
-  // the first half is for: the detail panel links each career stint to
-  // `/admin/teams?team=<id>`, and without an id in this screen's own history
-  // entry, Back from there returns to an empty list the operator has to find
-  // their way back through by typing the name again.
+  // the first half is for: a link into another screen (the detail panel used
+  // to link each career stint to `/admin/teams?team=<id>`, NEO-735 removed
+  // that) is only worth following if this screen's own history entry names the
+  // player, so Back returns to them and not to an empty list.
   //
   // The param is followed during RENDER, not in an effect. The effect version
   // sets state on a commit that has already happened, which cascades a second
@@ -2890,9 +2968,9 @@ export default function PlayerManagement() {
     setFocusPlaceholder(false);
     if (!fromAddForm) setAdding(false);
     // Keep the URL in step with the selection, so the player on screen is the
-    // player a reload or a shared link reopens — and so Back from a career
-    // stint's Team Management link comes back to this player rather than to
-    // the bare list. `followParam` is part of writing it, not bookkeeping
+    // player a reload or a shared link reopens — and so Back from another
+    // screen comes back to this player rather than to the bare list.
+    // `followParam` is part of writing it, not bookkeeping
     // after the fact: an id this screen selected itself must never be read
     // back as a fresh link to follow, or the very next render wipes the filter
     // the operator is working under. `replace`, so Back stays an exit from
