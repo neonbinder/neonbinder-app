@@ -92,6 +92,14 @@ whether they do or don't."
 Marketplace refs may be read only inside the sync/adapter boundary, to
 route a marketplace's own update to the row linked to it.
 
+**A checklist file that drives a parser fix joins the corpus.** Any change to
+the checklist reader or parser (`apps/web/lib/checklists/`) made because of a
+real checklist file (PDF, CSV, XLSX) adds that file to
+`apps/web/playwright/fixtures/checklists/` in the same PR, named
+`<year>-<brand>-<set>.<ext>`. The corpus test
+(`parse-published-checklist.corpus.test.ts`, NEO-616) then pins its whole
+parse, and a test beside it asserts the rows the fix is about.
+
 
 ## Code Search & Navigation
 
