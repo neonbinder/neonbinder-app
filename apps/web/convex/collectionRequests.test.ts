@@ -957,3 +957,118 @@ describe("NEO-381: approveCard's \"Also use as the stock photo\"", () => {
     expect((await s.t.run((ctx) => ctx.db.get(requestId)))?.state).toBe("open");
   });
 });
+
+describe("NEO-381: photo suggestions in the admin queue", () => {
+  let at = 1_700_000_000_000;
+  /** A photo suggestion on Gooden #1 written straight in; `closed` decides it. */
+  const photoRequest = (s: S, ownerId: string, closed?: "added" | "declined") =>
+    s.t.run((ctx) => {
+      const when = (at += 1000);
+      return ctx.db.insert("requests", {
+        ownerId,
+        label: `${ownerId} photo`,
+        state: closed ? "closed" : "open",
+        ...(closed ? { resolution: closed, closedAt: when, closedBy: "crew" as const } : {}),
+        openedAt: when,
+        activityAt: when,
+        messageCount: 0,
+        collectorUnread: false,
+        crewUnread: false,
+        lastUpdated: when,
+        kind: "photo",
+        subject: { cardId: s.fx.gooden1 },
+        detail: { sides: ["front"] },
+      });
+    });
+
+  test("an open photo suggestion waits in the queue beside card requests, with hasPhotos", async () => {
+    const s = await setup();
+    const { requestId } = await askBase(s);
+    const photo = await photoRequest(s, THEM.subject);
+    const queue = await s.admin.query(api.collectionRequests.queue, {});
+    expect(queue.map((q) => q._id)).toEqual(expect.arrayContaining([requestId, photo]));
+    expect(queue.find((q) => q._id === photo)).toMatchObject({
+      kind: "photo",
+      status: "waiting",
+      ownerId: THEM.subject,
+      label: `${THEM.subject} photo`,
+      hasPhotos: true,
+    });
+    // A card request without photos still says so.
+    expect(queue.find((q) => q._id === requestId)?.hasPhotos).toBe(false);
+  });
+
+  test("a decided photo suggestion lists under its decision, with hasPhotos, and not as waiting", async () => {
+    const s = await setup();
+    const added = await photoRequest(s, ME.subject, "added");
+    const declined = await photoRequest(s, THEM.subject, "declined");
+    expect(await s.admin.query(api.collectionRequests.queue, {})).toEqual([]);
+    const addedQueue = await s.admin.query(api.collectionRequests.queue, { status: "added" });
+    expect(addedQueue.map((q) => [q._id, q.kind, q.status, q.hasPhotos])).toEqual([[added, "photo", "added", true]]);
+    const declinedQueue = await s.admin.query(api.collectionRequests.queue, { status: "declined" });
+    expect(declinedQueue.map((q) => [q._id, q.kind, q.status, q.hasPhotos])).toEqual([[declined, "photo", "declined", true]]);
+  });
+});
+
+describe("NEO-381: the request-photo sweep and a stock photo render's upload", () => {
+  /** A pending "Request a card" stock row on Gooden #1 that reads `fromStorageId`. */
+  const pendingStockRow = (s: S, fromStorageId: Id<"_storage">) =>
+    s.t.run((ctx) =>
+      ctx.db.insert("catalogCardPhotos", {
+        cardId: s.fx.gooden1,
+        side: "front",
+        token: "f".repeat(32),
+        contentType: "image/jpeg",
+        imageBytes: 0,
+        thumbBytes: 0,
+        status: "pending",
+        since: Date.now(),
+        source: "cardRequest",
+        addedBy: ADMIN.subject,
+        fromStorageId,
+      }),
+    );
+  const stored = (s: S, id: Id<"_storage">) => s.t.run((ctx) => ctx.db.system.get(id));
+
+  test("a stale upload a pending stock row still renders from survives the sweep", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = await setup();
+      const upload = await storePhoto(s, "image/jpeg");
+      await pendingStockRow(s, upload);
+      vi.advanceTimersByTime(PHOTO_UPLOAD_TTL_MS + 1000);
+      expect(await s.t.mutation(internal.collectionRequests.sweepPhotoUploads, {})).toEqual({ tickets: 0, photos: 0 });
+      expect(await stored(s, upload)).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("the same stale upload with no pending stock row reading it is deleted", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = await setup();
+      const upload = await storePhoto(s, "image/jpeg");
+      vi.advanceTimersByTime(PHOTO_UPLOAD_TTL_MS + 1000);
+      expect(await s.t.mutation(internal.collectionRequests.sweepPhotoUploads, {})).toEqual({ tickets: 0, photos: 1 });
+      expect(await stored(s, upload)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a stock row that is no longer pending does not hold its old upload", async () => {
+    vi.useFakeTimers();
+    try {
+      const s = await setup();
+      const upload = await storePhoto(s, "image/jpeg");
+      const row = await pendingStockRow(s, upload);
+      await s.t.run((ctx) => ctx.db.patch(row, { status: "failed" }));
+      vi.advanceTimersByTime(PHOTO_UPLOAD_TTL_MS + 1000);
+      expect(await s.t.mutation(internal.collectionRequests.sweepPhotoUploads, {})).toEqual({ tickets: 0, photos: 1 });
+      expect(await stored(s, upload)).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

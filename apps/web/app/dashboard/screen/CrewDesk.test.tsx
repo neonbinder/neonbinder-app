@@ -774,6 +774,33 @@ describe("the crew section under Sync status", () => {
     expect(screen.queryByRole("region", { name: "With our crew" })).toBeNull();
   });
 
+  it("an admin's photo suggestion reads \"Photo suggestion\" and opens its review on Card Requests (NEO-381)", () => {
+    const desk: CrewDeskData = {
+      ...EMPTY_DESK,
+      waiting: [ask({ id: "photo-1", kind: "photo", label: "1985 Topps #1 Gooden" })],
+    };
+    draw(getDashboard(), crewOf({ desk }));
+    const waiting = screen.getByRole("region", { name: "From collectors" });
+    expect(within(waiting).getByText("Photo suggestion")).toBeTruthy();
+    const link = within(waiting).getByRole("link", { name: /^1985 Topps #1 Gooden/ });
+    expect(link.getAttribute("href")).toBe("/admin/card-requests?open=photo-1");
+    expect(link.textContent).toContain("Photo suggestion");
+  });
+
+  it("a collector's open photo suggestion reads \"Photo suggestion\" and opens its thread, with no Withdraw here (NEO-381)", () => {
+    const desk: CrewDeskData = {
+      ...EMPTY_DESK,
+      mine: [ask({ id: "photo-2", kind: "photo", label: "1985 Topps #1 Gooden" })],
+      mineOpen: 1,
+    };
+    draw(getDashboard(), crewOf({ desk }));
+    const mine = screen.getByRole("region", { name: "With our crew" });
+    expect(within(mine).getByText("Photo suggestion")).toBeTruthy();
+    const link = within(mine).getByRole("link", { name: /^1985 Topps #1 Gooden/ });
+    expect(link.getAttribute("href")).toBe(askThreadHref("photo-2", "open"));
+    expect(within(mine).queryAllByRole("button", { name: /^Withdraw/ })).toHaveLength(0);
+  });
+
   it("two asks of the same name read apart by when each was asked", () => {
     const desk: CrewDeskData = {
       ...EMPTY_DESK,

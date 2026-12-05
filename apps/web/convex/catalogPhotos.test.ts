@@ -25,7 +25,13 @@ import {
   MAX_CATALOG_UPLOADS_PER_HOUR,
   catalogSizeProblem,
 } from "./catalogPhotos";
-import { CARD_ROWS_CAP, CATALOG_PHOTO_HOLD_MS, catalogPhotoObjectKey } from "./lib/catalogPhotoRows";
+import {
+  CARD_ROWS_CAP,
+  CATALOG_PHOTO_HOLD_MS,
+  catalogPhotoObjectKey,
+  drainCatalogPhotos,
+  dropUserSuggestions,
+} from "./lib/catalogPhotoRows";
 import { MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT, MAX_PHOTO_EDIT_RENDERS_PER_HOUR } from "./lib/photoEdit";
 import { PHOTO_EDIT_COPY } from "./photoEditRows";
 import { imageDimensions } from "./lib/imageDimensions";
@@ -1204,5 +1210,138 @@ describe("a card's delete takes its stock photos (cardRowDelete.removeCardRow)",
     });
     expect(removed.catalogPhotoIds).toEqual([]);
     expect(await deletedKeys(s)).toEqual([]);
+  });
+});
+
+describe("the resets (lib/catalogPhotoRows)", () => {
+  const stored = (s: S, id: Id<"_storage">) => s.t.run((ctx) => ctx.db.system.get(id));
+  const tokenOf = async (s: S, id: Id<"catalogCardPhotos">) => (await rowOf(s, id))!.token;
+
+  describe("dropUserSuggestions (the per-account test reset)", () => {
+    test("removes the user's suggestions not taken into the catalog, with their files", async () => {
+      const s = await setup();
+      const upload = await s.t.run((ctx) => ctx.storage.store(new Blob(["x"], { type: "image/jpeg" })));
+      const gone = [
+        await insertStock(s, s.fx.gooden1, "front", { source: "suggestion", addedBy: ME.subject, status: "submitted" }),
+        await insertStock(s, s.fx.gooden1, "back", { source: "suggestion", addedBy: ME.subject, status: "pending", fromStorageId: upload }),
+        await insertStock(s, s.fx.strawberry2, "front", { source: "suggestion", addedBy: ME.subject, status: "failed" }),
+        await insertStock(s, s.fx.strawberry2, "back", { source: "suggestion", addedBy: ME.subject, status: "replaced" }),
+      ];
+      const tokens = await Promise.all(gone.map((id) => tokenOf(s, id)));
+      const dropped = await s.t.run((ctx) => dropUserSuggestions(ctx as never, ME.subject));
+      expect(dropped).toBe(4);
+      for (const id of gone) expect(await rowOf(s, id)).toBeNull();
+      expect(await stored(s, upload)).toBeNull();
+      const keys = await deletedKeys(s);
+      for (const token of tokens) {
+        expect(keys).toContain(catalogPhotoObjectKey(token, "image", "image/jpeg"));
+        expect(keys).toContain(catalogPhotoObjectKey(token, "thumb", "image/jpeg"));
+      }
+    });
+
+    test("keeps the user's approved (live) suggestion, other users' suggestions and the user's other sources", async () => {
+      const s = await setup();
+      const live = await insertStock(s, s.fx.gooden1, "front", { source: "suggestion", addedBy: ME.subject, status: "live" });
+      const theirs = await insertStock(s, s.fx.gooden1, "back", { source: "suggestion", addedBy: THEM.subject, status: "submitted" });
+      const ownUpload = await insertStock(s, s.fx.strawberry2, "front", { source: "upload", addedBy: ME.subject, status: "replaced" });
+      const dropped = await s.t.run((ctx) => dropUserSuggestions(ctx as never, ME.subject));
+      expect(dropped).toBe(0);
+      for (const id of [live, theirs, ownUpload]) expect(await rowOf(s, id)).not.toBeNull();
+      expect(await deletedKeys(s)).toEqual([]);
+    });
+
+    test("the per-account reset (testing.resetMyTestStateRows) runs it", async () => {
+      const s = await setup();
+      const mine = await insertStock(s, s.fx.gooden1, "front", { source: "suggestion", addedBy: ME.subject, status: "submitted" });
+      const live = await insertStock(s, s.fx.gooden1, "back", { source: "suggestion", addedBy: ME.subject, status: "live" });
+      const theirs = await insertStock(s, s.fx.strawberry2, "front", { source: "suggestion", addedBy: THEM.subject, status: "submitted" });
+      vi.stubEnv("TESTING_RESET_SECRET", "test-secret");
+      await s.t.mutation(internal.testing.resetMyTestStateRows, { userId: ME.subject });
+      expect(await rowOf(s, mine)).toBeNull();
+      expect(await rowOf(s, live)).not.toBeNull();
+      expect(await rowOf(s, theirs)).not.toBeNull();
+    });
+  });
+
+  describe("drainCatalogPhotos and selectorOptions.resetCatalogCardPhotosBatch (the global reset)", () => {
+    /** `selectorOptions.ts`'s private `RESET_BATCH_SIZE`, pinned by its consequence below. */
+    const RESET_BATCH = 500;
+    const many = (s: S, n: number, over: Partial<Omit<Row, "_id" | "_creationTime">> = {}) =>
+      s.t.run(async (ctx) => {
+        for (let i = 0; i < n; i++) {
+          await ctx.db.insert("catalogCardPhotos", {
+            cardId: i % 2 === 0 ? s.fx.gooden1 : s.fx.strawberry2,
+            side: "front",
+            token: newToken(),
+            contentType: "image/jpeg",
+            imageBytes: 1,
+            thumbBytes: 1,
+            status: (["live", "pending", "submitted", "replaced", "failed"] as const)[i % 5],
+            since: Date.now(),
+            source: "upload",
+            addedBy: ADMIN.subject,
+            ...over,
+          });
+        }
+      });
+    const drain = (s: S, batch: number) =>
+      s.t.run((ctx) => drainCatalogPhotos(ctx as never, batch));
+    const resetBatch = (s: S) => s.t.mutation(internal.selectorOptions.resetCatalogCardPhotosBatch, {});
+
+    test("drainCatalogPhotos deletes one batch of rows, any status, and queues their files", async () => {
+      const s = await setup();
+      await many(s, 7);
+      expect(await drain(s, 5)).toBe(5);
+      expect(await rows(s)).toHaveLength(2);
+      expect(await deletedKeys(s)).toHaveLength(10);
+      expect(await drain(s, 5)).toBe(2);
+      expect(await rows(s)).toEqual([]);
+      expect(await drain(s, 5)).toBe(0);
+      expect(await deletedKeys(s)).toHaveLength(14);
+    });
+
+    test("drainCatalogPhotos deletes the upload a pending card-request row still held", async () => {
+      const s = await setup();
+      const upload = await s.t.run((ctx) => ctx.storage.store(new Blob(["x"], { type: "image/jpeg" })));
+      await insertStock(s, s.fx.gooden1, "front", { status: "pending", source: "cardRequest", fromStorageId: upload });
+      expect(await drain(s, 5)).toBe(1);
+      expect(await stored(s, upload)).toBeNull();
+    });
+
+    test("the reset batch refuses on an unarmed deployment and deletes nothing", async () => {
+      const s = await setup();
+      await many(s, 1);
+      await expect(resetBatch(s)).rejects.toThrow(/not armed/);
+      expect(await rows(s)).toHaveLength(1);
+    });
+
+    test(`the reset batch with ${RESET_BATCH - 1} rows deletes them all and says no more`, async () => {
+      const s = await setup();
+      vi.stubEnv("ALLOW_RESET_SET_BUILDER_DATA", "true");
+      await many(s, RESET_BATCH - 1);
+      expect(await resetBatch(s)).toEqual({ deleted: RESET_BATCH - 1, hasMore: false });
+      expect(await rows(s)).toEqual([]);
+      expect(await deletedKeys(s)).toHaveLength(2 * (RESET_BATCH - 1));
+    });
+
+    test(`the reset batch with exactly ${RESET_BATCH} rows takes them all and asks once more; that pass is empty`, async () => {
+      const s = await setup();
+      vi.stubEnv("ALLOW_RESET_SET_BUILDER_DATA", "true");
+      await many(s, RESET_BATCH);
+      expect(await resetBatch(s)).toEqual({ deleted: RESET_BATCH, hasMore: true });
+      expect(await rows(s)).toEqual([]);
+      expect(await resetBatch(s)).toEqual({ deleted: 0, hasMore: false });
+    });
+
+    test(`the reset batch with ${RESET_BATCH + 1} rows leaves one for the next pass`, async () => {
+      const s = await setup();
+      vi.stubEnv("ALLOW_RESET_SET_BUILDER_DATA", "true");
+      await many(s, RESET_BATCH + 1);
+      expect(await resetBatch(s)).toEqual({ deleted: RESET_BATCH, hasMore: true });
+      expect(await rows(s)).toHaveLength(1);
+      expect(await resetBatch(s)).toEqual({ deleted: 1, hasMore: false });
+      expect(await rows(s)).toEqual([]);
+      expect(await deletedKeys(s)).toHaveLength(2 * (RESET_BATCH + 1));
+    });
   });
 });

@@ -83,6 +83,8 @@ type ScanRender = {
 
 let scanRenders: ScanRender[];
 let bytesRenders: Array<{ edit: unknown; imageBytes: number }>;
+/** NEO-381 — each bytes render's `size` form field (null: none sent). */
+let bytesRenderSizes: Array<FormDataEntryValue | null>;
 let puts: Array<{ key: string; body: string }>;
 let r2Gets: string[];
 let warmups: number;
@@ -117,6 +119,7 @@ beforeEach(() => {
   ]);
   scanRenders = [];
   bytesRenders = [];
+  bytesRenderSizes = [];
   puts = [];
   r2Gets = [];
   warmups = 0;
@@ -152,6 +155,7 @@ beforeEach(() => {
         const form = await request.formData();
         const image = form.get("image") as Blob;
         bytesRenders.push({ edit: JSON.parse(String(form.get("edit"))), imageBytes: image.size });
+        bytesRenderSizes.push(form.get("size"));
         return json(200, {
           image: { width: 1600, height: 1200, size_bytes: 15, data_b64: jpeg("edited-image").toString("base64") },
           thumb: { width: 360, height: 270, size_bytes: 15, data_b64: jpeg("edited-thumb").toString("base64") },
@@ -648,6 +652,19 @@ async function copyWorld(opts: { scan?: boolean } = {}) {
 const copyRef = (copyId: Id<"collectionCopies">) => ({ kind: "copy" as const, copyId, side: "front" as const });
 
 describe("saved copies", () => {
+  test("a copy photo's edit render sends no size field, so the service keeps the copy sizes (NEO-381)", async () => {
+    const w = await copyWorld();
+    await w.me.action(api.photoEdits.saveCopyPhotoEdit, {
+      copyId: w.copyId,
+      side: "front",
+      edit: { turns: 1, crop: null },
+      expectToken: w.token,
+      mode: "stored",
+    });
+    await drainScheduled(w.t);
+    expect(bytesRenders).toHaveLength(1);
+    expect(bytesRenderSizes).toEqual([null]);
+  });
 
   test("a hand photo opens on the stored image; its edit renders from the bytes and replaces the live photo", async () => {
     const w = await copyWorld();
@@ -1224,11 +1241,13 @@ describe("NEO-381 renderCatalogPhoto: a failed render leaves no files behind", (
       ticketId: await ctx.db.insert("photoEditTickets", { ownerId: OWNER, createdAt: Date.now() }),
     }));
     const deletes: string[] = [];
+    const sizes: Array<FormDataEntryValue | null> = [];
     const base = globalThis.fetch;
     vi.stubGlobal("fetch", (async (input: string | URL | Request, init?: RequestInit) => {
       const request = input instanceof Request ? input : new Request(input, init);
       const url = new URL(request.url);
       if (url.pathname === "/render-edit") {
+        sizes.push((await request.formData()).get("size"));
         const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
         return json(200, {
           image: { width: 700, height: 1000, size_bytes: 400, data_b64: b64(jpegOf(700, 1000)) },
@@ -1255,7 +1274,7 @@ describe("NEO-381 renderCatalogPhoto: a failed render leaves no files behind", (
         from: { kind: "copy", token: "d".repeat(32), contentType: "image/jpeg" },
         ticketId,
       });
-    return { t, photoId, ticketId, token, deletes, run };
+    return { t, photoId, ticketId, token, deletes, sizes, run };
   }
 
   test("one file's write fails: both keys it wrote are deleted, the row is failed and its ticket settled", async () => {
@@ -1279,5 +1298,11 @@ describe("NEO-381 renderCatalogPhoto: a failed render leaves no files behind", (
       height: 1000,
     });
     expect((await r.t.run((ctx) => ctx.db.get(r.ticketId)))?.settledAt).toBeGreaterThan(0);
+  });
+
+  test("a stock photo render asks the service for the catalog size", async () => {
+    const r = await catalogRender(null);
+    await r.run();
+    expect(r.sizes).toEqual(["catalog"]);
   });
 });

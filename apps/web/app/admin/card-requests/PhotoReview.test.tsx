@@ -5,7 +5,7 @@
  * Approve and Decline each land on an outcome line; a request the collector
  * closed has nothing to decide. The server half is catalogPhotos.test.ts.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls = vi.hoisted(() => [] as { name: string; args: unknown }[]);
@@ -197,5 +197,31 @@ describe("nothing to decide", () => {
     answers.set("catalogPhotos:review", null);
     show();
     expect(screen.getByText("That request isn't there anymore.")).toBeTruthy();
+  });
+});
+
+describe("the card's stock photo now", () => {
+  const live = (s: "front" | "back") => ({
+    photoId: `live-${s}`,
+    imageUrl: `https://x.test/live-${s}`,
+    thumbUrl: `https://x.test/live-${s}-thumb`,
+  });
+  const stockNow = () => screen.getByRole("region", { name: "Stock photo now" });
+
+  it("lists the card's live stock front under Stock photo now, not None yet", () => {
+    answers.set("catalogPhotos:review", review([side("front", "submitted")], { current: { front: live("front") } }));
+    show();
+    const region = stockNow();
+    const list = within(region).getByRole("list", { name: "Stock photo sides" });
+    const img = within(list).getByRole("img", { name: "Stock front now" });
+    expect(img.getAttribute("src")).toBe("https://x.test/live-front-thumb");
+    expect(within(region).queryByText("None yet.")).toBeNull();
+  });
+
+  it("says None yet. when the card has no live stock photo", () => {
+    answers.set("catalogPhotos:review", review([side("front", "submitted")]));
+    show();
+    expect(within(stockNow()).getByText("None yet.")).toBeTruthy();
+    expect(within(stockNow()).queryByRole("list")).toBeNull();
   });
 });

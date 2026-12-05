@@ -1014,3 +1014,69 @@ describe("a smart binder fills itself from the fixture cards", () => {
     expect(lines()).toBe(1);
   });
 });
+
+describe("the demo's stock photos stand in for a card with no photo of the collector's own (NEO-381)", () => {
+  const STOCKED = ["1993-finest-baseball:base:1", "1993-finest-baseball:base:2", "1993-finest-baseball:base:3"];
+  const UNSTOCKED = "1993-finest-baseball:base:4";
+  const file = new File(["x"], "front.jpg", { type: "image/jpeg" });
+  const original = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
+  beforeEach(() => {
+    let n = 0;
+    URL.createObjectURL = vi.fn(() => `blob:demo-${(n += 1)}`);
+    URL.revokeObjectURL = vi.fn();
+  });
+  afterEach(() => {
+    URL.createObjectURL = original.create;
+    URL.revokeObjectURL = original.revoke;
+  });
+  const useImagesRig = (cardIds: readonly string[], cardId: string) => {
+    const ext = useCopyPhotos();
+    return { actions: useCollectionActions(), copies: useCopiesOf(cardId), ext, images: ext?.useCardImages(cardIds) };
+  };
+
+  it("the fixture holds every listed card, and one past them to compare", () => {
+    for (const id of [...STOCKED, UNSTOCKED]) expect(demoCard(id)).not.toBeNull();
+  });
+
+  it("1993 Finest #1-3 show their stock front and back, marked as the catalog's", () => {
+    const { result } = renderHook(() => useImagesRig(STOCKED, STOCKED[0]), { wrapper });
+    const images = result.current.images!;
+    for (const id of STOCKED) {
+      const image = images.get(id);
+      expect(image?.source).toBe("catalog");
+      expect(image?.front?.thumbUrl).toMatch(/^\/placeholder-fixtures\/.+-front\.jpg$/);
+      expect(image?.back?.thumbUrl).toMatch(/^\/placeholder-fixtures\/.+-back\.jpg$/);
+    }
+  });
+
+  it("a card not on the list gets no stock photo, and a listed card not asked for is left out", () => {
+    const { result } = renderHook(() => useImagesRig([UNSTOCKED, seedCard()], STOCKED[0]), { wrapper });
+    const images = result.current.images!;
+    expect(STOCKED).not.toContain(seedCard());
+    expect(images.has(UNSTOCKED)).toBe(false);
+    expect(images.has(seedCard())).toBe(false);
+    for (const id of STOCKED) expect(images.has(id)).toBe(false);
+  });
+
+  it("the collector's own photo beats the stock photo, marked as their own", async () => {
+    const card = demoCard(STOCKED[0])!;
+    const { result } = renderHook(() => useImagesRig(STOCKED, card.id), { wrapper });
+    let copyId = "";
+    await act(async () => {
+      copyId = (await result.current.actions.addLineItem(card, { ...emptyCopyDetails(), homeId: UNSORTED_BOX_ID }, { keepsOwnLine: true })).copyId;
+    });
+    await act(async () => {
+      await result.current.ext!.addPhoto(result.current.copies!.find((c) => c.id === copyId)!, "front", file);
+    });
+    const own = result.current.images!.get(card.id);
+    expect(own?.source).toBe("own");
+    expect(own?.front?.thumbUrl).toMatch(/^blob:demo-/);
+    // The other listed cards keep their stock photo.
+    expect(result.current.images!.get(STOCKED[1])?.source).toBe("catalog");
+  });
+});
+
+/** A demo card that is not 1993 Finest: the first of the seed's copies. */
+function seedCard(): string {
+  return initialCollectionState().copies[0].cardId;
+}

@@ -443,3 +443,48 @@ describe("crewDesk.waiting", () => {
     expect(out.reports.map((r) => r._id)).toEqual(plain.slice(0, CREW_DESK_WAITING));
   });
 });
+
+describe("crewDesk: stock photo suggestions (NEO-381)", () => {
+  /** An open (or closed) photo suggestion on the fixture's Gooden #1, written straight in like the other asks. */
+  function photo(s: S, ownerId: string, over: { closed?: boolean } = {}) {
+    return s.t.run((ctx) =>
+      ctx.db.insert("requests", {
+        ...common(ownerId, `${ownerId} photo`),
+        ...(over.closed ? { state: "closed" as const, resolution: "declined" as const, closedAt: tick } : {}),
+        kind: "photo",
+        subject: { cardId: s.fx.gooden1 },
+        detail: { sides: ["front"] },
+      }),
+    );
+  }
+
+  test("an open photo suggestion is one of the collector's open requests, with kind photo", async () => {
+    const s = await setup();
+    const id = await photo(s, ME.subject);
+    const out = await s.me.query(api.crewDesk.mine, {});
+    expect(out.requests).toEqual([expect.objectContaining({ _id: id, kind: "photo", label: `${ME.subject} photo` })]);
+    expect(out.requestsTotal).toBe(1);
+  });
+
+  test("another collector's photo suggestion and a closed one are not the collector's open requests", async () => {
+    const s = await setup();
+    await photo(s, THEM.subject);
+    await photo(s, ME.subject, { closed: true });
+    const out = await s.me.query(api.crewDesk.mine, {});
+    expect(out.requests).toEqual([]);
+    expect(out.requestsTotal).toBe(0);
+  });
+
+  test("an open photo suggestion waits for the admin with kind photo, beside card and set requests", async () => {
+    const s = await setup();
+    const card = await catalog(s, ME.subject, "card");
+    const id = await photo(s, THEM.subject);
+    await photo(s, THEM.subject, { closed: true });
+    const out = await s.admin.query(api.crewDesk.waiting, {});
+    expect(out.requests.map((r) => [r._id, r.kind])).toEqual([
+      [card, "card"],
+      [id, "photo"],
+    ]);
+    expect(out.requestsMore).toBe(false);
+  });
+});
