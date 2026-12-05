@@ -667,3 +667,102 @@ describe("NEO-377 copy photos on public pages", () => {
     vi.unstubAllEnvs();
   });
 });
+
+describe("NEO-381: a catalog card's stock photo on public pages", () => {
+  const stock = (s: S, cardId: Id<"cardChecklist">, side: "front" | "back", status: "live" | "submitted" | "replaced" = "live") =>
+    s.t.run((ctx) =>
+      ctx.db.insert("catalogCardPhotos", {
+        cardId,
+        side,
+        token: `${side}${status}${cardId}`.replace(/[^0-9a-z]/g, "").padEnd(32, "d").slice(0, 32),
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status,
+        since: Date.now(),
+        source: "suggestion",
+        addedBy: THEM.subject,
+      }),
+    );
+
+  async function publicBinder(s: S) {
+    const b = await binder(s);
+    const add = async (cardId: Id<"cardChecklist">, slot: number) =>
+      (await s.me.mutation(api.collection.addLineItem, { cardId, details: { quantity: 1, homeId: b.id, slot } })).copyId;
+    return { b, add };
+  }
+  const read = async (s: S, path: string) => {
+    const { page } = await s.anon.query(api.publicCollection.binderCopies, { username: "ace", path, paginationOpts: PAGE });
+    return new Map(page.map((row) => [row.slot, row]));
+  };
+
+  test("a copy with no photo of its own shows the card's live stock photo, marked catalog", async () => {
+    vi.stubEnv("CONVEX_SITE_URL", "https://example.convex.site");
+    const s = await setup();
+    const { b, add } = await publicBinder(s);
+    await add(s.fx.gooden1, 1);
+    await stock(s, s.fx.gooden1, "front");
+    await s.me.mutation(api.collectionContainers.setVisibility, { containerId: b.id, visibility: "public" });
+    const row = (await read(s, b.path)).get(1);
+    expect(row?.photos?.source).toBe("catalog");
+    expect(row?.photos?.front?.thumbUrl).toMatch(/^https:\/\/example\.convex\.site\/catalog-photo\/[0-9a-z]{32}\/thumb$/);
+    expect(row?.photos?.back).toBeUndefined();
+    vi.unstubAllEnvs();
+  });
+
+  test("a copy with a photo of its own keeps it: the stock photo never covers it, even on the other side", async () => {
+    vi.stubEnv("CONVEX_SITE_URL", "https://example.convex.site");
+    const s = await setup();
+    const { b, add } = await publicBinder(s);
+    const copyId = await add(s.fx.gooden1, 1);
+    await stock(s, s.fx.gooden1, "front");
+    await stock(s, s.fx.gooden1, "back");
+    const { photoId } = await s.t.mutation(internal.copyPhotos.reserveUpload, {
+      ownerId: ME.subject,
+      copyId,
+      side: "back",
+      contentType: "image/jpeg",
+      imageBytes: 10,
+      thumbBytes: 10,
+    });
+    await s.t.mutation(internal.copyPhotos.commitUpload, { ownerId: ME.subject, photoId });
+    await s.me.mutation(api.collectionContainers.setVisibility, { containerId: b.id, visibility: "public" });
+    const row = (await read(s, b.path)).get(1);
+    expect(row?.photos?.source).toBe("own");
+    expect(row?.photos?.front).toBeUndefined();
+    expect(row?.photos?.back?.thumbUrl).toContain("/copy-photo/");
+    vi.unstubAllEnvs();
+  });
+
+  test("a submitted or replaced stock row never shows; no stock at all leaves photos off", async () => {
+    vi.stubEnv("CONVEX_SITE_URL", "https://example.convex.site");
+    const s = await setup();
+    const { b, add } = await publicBinder(s);
+    await add(s.fx.gooden1, 1);
+    await add(s.fx.strawberry2, 2);
+    await stock(s, s.fx.gooden1, "front", "submitted");
+    await stock(s, s.fx.gooden1, "back", "replaced");
+    await s.me.mutation(api.collectionContainers.setVisibility, { containerId: b.id, visibility: "public" });
+    const rows = await read(s, b.path);
+    expect(rows.get(1)).not.toHaveProperty("photos");
+    expect(rows.get(2)).not.toHaveProperty("photos");
+    vi.unstubAllEnvs();
+  });
+
+  test("a private (requested) card's copy takes no stock photo", async () => {
+    vi.stubEnv("CONVEX_SITE_URL", "https://example.convex.site");
+    const s = await setup();
+    const { b } = await publicBinder(s);
+    const { privateCardId } = await s.me.mutation(api.collectionRequests.requestCard, {
+      setId: s.fx.setId,
+      variantId: s.fx.baseId,
+      cardNumber: "1",
+      player: "Doc Gooden",
+    });
+    await stock(s, s.fx.gooden1, "front");
+    await s.me.mutation(api.collection.addLineItem, { cardId: privateCardId, details: { quantity: 1, homeId: b.id, slot: 0 } });
+    await s.me.mutation(api.collectionContainers.setVisibility, { containerId: b.id, visibility: "public" });
+    expect((await read(s, b.path)).get(0)).not.toHaveProperty("photos");
+    vi.unstubAllEnvs();
+  });
+});

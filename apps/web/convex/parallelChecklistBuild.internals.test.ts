@@ -516,3 +516,60 @@ describe("sidePlanBlockReason / oldLinksBlockReason (NEO-496)", () => {
     ).toBeUndefined();
   });
 });
+
+describe("NEO-381: a live stock photo blocks a rebuild like a scan", () => {
+  const stock = (t: T, cardId: Id<"cardChecklist">, status: "live" | "replaced" | "submitted" | "pending" | "failed") =>
+    t.run((ctx) =>
+      ctx.db.insert("catalogCardPhotos", {
+        cardId,
+        side: "front",
+        token: `${status}`.padEnd(32, "e"),
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status,
+        since: SENTINEL,
+        source: "upload",
+        addedBy: "admin",
+      }),
+    );
+
+  test("deleteParallelCardsPage refuses a page holding a card with a live stock photo, deleting nothing", async () => {
+    const t = convexTest(schema, modules);
+    const { insert, parallel } = await seedTree(t);
+    const fine = await insertCard(t, parallel, { cardNumber: "1", cardName: "Fine" });
+    const pictured = await insertCard(t, parallel, { cardNumber: "2", cardName: "Pictured" });
+    await stock(t, pictured, "live");
+    const page = await t.run((ctx) =>
+      ctx.runMutation(internal.parallelChecklistBuild.deleteParallelCardsPage, { parallelId: parallel, sourceId: insert }),
+    );
+    expect(page).toMatchObject({ deleted: 0, blockedReason: BLOCKED_SCANS });
+    expect((await cardsOn(t, parallel)).map((c) => c._id).sort()).toEqual([fine, pictured].sort());
+  });
+
+  test("only a live one blocks: replaced, submitted, pending and failed rows don't", async () => {
+    const t = convexTest(schema, modules);
+    const { insert, parallel } = await seedTree(t);
+    const cardId = await insertCard(t, parallel, { cardNumber: "1", cardName: "Card" });
+    for (const status of ["replaced", "submitted", "pending", "failed"] as const) await stock(t, cardId, status);
+    const blocks = await t.run((ctx) =>
+      ctx.runQuery(internal.parallelChecklistBuild.checkParallelBuildBlocksPage, { parallelId: parallel, cursor: null }),
+    );
+    expect(blocks.blockedReason).toBeUndefined();
+    const page = await t.run((ctx) =>
+      ctx.runMutation(internal.parallelChecklistBuild.deleteParallelCardsPage, { parallelId: parallel, sourceId: insert }),
+    );
+    expect(page.blockedReason).toBeUndefined();
+  });
+
+  test("checkParallelBuildBlocksPage reports the live stock photo as the scans block", async () => {
+    const t = convexTest(schema, modules);
+    const { parallel } = await seedTree(t);
+    const cardId = await insertCard(t, parallel, { cardNumber: "1", cardName: "Pictured" });
+    await stock(t, cardId, "live");
+    const blocks = await t.run((ctx) =>
+      ctx.runQuery(internal.parallelChecklistBuild.checkParallelBuildBlocksPage, { parallelId: parallel, cursor: null }),
+    );
+    expect(blocks.blockedReason).toBe(BLOCKED_SCANS);
+  });
+});

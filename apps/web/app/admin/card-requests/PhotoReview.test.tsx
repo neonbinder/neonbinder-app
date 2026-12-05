@@ -1,0 +1,171 @@
+/**
+ * NEO-381 — the crew's review of one stock photo suggestion
+ * (`PhotoReview`): Approve waits (aria-disabled, with the reason as its
+ * description) while a side is still being made, and when none came out;
+ * Approve and Decline each land on an outcome line; a request the collector
+ * closed has nothing to decide. The server half is catalogPhotos.test.ts.
+ */
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+const calls = vi.hoisted(() => [] as { name: string; args: unknown }[]);
+const answers = vi.hoisted(() => new Map<string, unknown>());
+
+vi.mock("convex/react", async () => {
+  const { getFunctionName } = await import("convex/server");
+  return {
+    useQuery: (ref: never) => answers.get(getFunctionName(ref)),
+    useMutation: (ref: never) => async (args: unknown) => {
+      const name = getFunctionName(ref);
+      calls.push({ name, args });
+      const answer = answers.get(name);
+      return typeof answer === "function" ? answer(args) : answer;
+    },
+  };
+});
+vi.mock("@/app/requests/RequestThread", () => ({
+  RequestThread: (props: { panel?: ReactNode }) => <section aria-label="Thread">{props.panel}</section>,
+}));
+
+import type { ReactNode } from "react";
+import PhotoReview from "./PhotoReview";
+
+type SideStatus = "pending" | "submitted" | "failed" | "live";
+const side = (s: "front" | "back", status: SideStatus) => ({
+  photoId: `p-${s}`,
+  side: s,
+  status,
+  ...(status === "submitted" || status === "live"
+    ? { imageUrl: `https://x.test/${s}`, thumbUrl: `https://x.test/${s}-thumb` }
+    : {}),
+});
+function review(sides: ReturnType<typeof side>[], over: Record<string, unknown> = {}) {
+  return {
+    requestId: "r1",
+    status: "waiting",
+    label: "2024 Topps Chrome #1 Doc Gooden",
+    ownerId: "user",
+    requestedAt: 1,
+    cardId: "c1",
+    card: null,
+    sides,
+    current: {},
+    ...over,
+  };
+}
+
+const show = () => render(<PhotoReview requestId="r1" onDone={() => {}} />);
+const approveButton = () => screen.getByRole("button", { name: "Approve" });
+
+beforeEach(() => {
+  calls.length = 0;
+  answers.clear();
+  answers.set("catalogPhotos:approve", { sides: 2 });
+});
+afterEach(() => cleanup());
+
+describe("Approve waits on the render", () => {
+  it("is aria-disabled while a side is still being made, says why, and a click sends nothing", async () => {
+    answers.set("catalogPhotos:review", review([side("front", "submitted"), side("back", "pending")]));
+    show();
+    const button = approveButton();
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    const reason = document.getElementById(button.getAttribute("aria-describedby")!);
+    expect(reason?.textContent).toBe("Still making their photo…");
+    fireEvent.click(button);
+    await act(async () => {});
+    expect(calls).toEqual([]);
+  });
+
+  it("says Ready to approve once the side it saw being made lands", () => {
+    answers.set("catalogPhotos:review", review([side("front", "pending")]));
+    const { rerender } = show();
+    answers.set("catalogPhotos:review", review([side("front", "submitted")]));
+    rerender(<PhotoReview requestId="r1" onDone={() => {}} />);
+    const button = approveButton();
+    expect(button.getAttribute("aria-disabled")).toBeNull();
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe("Ready to approve.");
+  });
+
+  it("is aria-disabled when no side came out, and Decline is still live", () => {
+    answers.set("catalogPhotos:review", review([side("front", "failed")]));
+    show();
+    const button = approveButton();
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe(
+      "Their photo didn't come out.",
+    );
+    expect(screen.getByRole("button", { name: "Decline" }).getAttribute("aria-disabled")).toBeNull();
+  });
+});
+
+describe("the outcome lines", () => {
+  it("Approve of two sides, with the note", async () => {
+    answers.set("catalogPhotos:review", review([side("front", "submitted"), side("back", "submitted")]));
+    show();
+    fireEvent.change(screen.getByLabelText("Note to the collector (optional)"), { target: { value: " Sharp! " } });
+    fireEvent.click(approveButton());
+    expect(await screen.findByText("Added. Both sides are the card's stock photo now.")).toBeTruthy();
+    expect(calls).toEqual([{ name: "catalogPhotos:approve", args: { requestId: "r1", note: "Sharp!" } }]);
+  });
+
+  it("Approve of one side reads in the singular", async () => {
+    answers.set("catalogPhotos:review", review([side("front", "submitted")]));
+    answers.set("catalogPhotos:approve", { sides: 1 });
+    show();
+    fireEvent.click(approveButton());
+    expect(await screen.findByText("Added. It's the card's stock photo now.")).toBeTruthy();
+  });
+
+  it("Decline, with no note sent when the note is blank", async () => {
+    answers.set("catalogPhotos:review", review([side("front", "submitted")]));
+    answers.set("catalogPhotos:decline", null);
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Decline" }));
+    expect(await screen.findByText("Declined. Their photo stays on their copy.")).toBeTruthy();
+    expect(calls).toEqual([{ name: "catalogPhotos:decline", args: { requestId: "r1" } }]);
+  });
+
+  it("a refusal shows in the alert and leaves the buttons", async () => {
+    answers.set("catalogPhotos:review", review([side("front", "submitted")]));
+    answers.set("catalogPhotos:approve", () => {
+      throw new Error("That photo is still being made. Give it a moment.");
+    });
+    show();
+    fireEvent.click(approveButton());
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toBe("That photo is still being made. Give it a moment."));
+    expect(approveButton()).toBeTruthy();
+  });
+
+  it("the outcome takes the keyboard", async () => {
+    answers.set("catalogPhotos:review", review([side("front", "submitted")]));
+    answers.set("catalogPhotos:approve", { sides: 1 });
+    show();
+    fireEvent.click(approveButton());
+    const outcome = await screen.findByText("Added. It's the card's stock photo now.");
+    await waitFor(() => expect(document.activeElement?.contains(outcome)).toBe(true));
+  });
+});
+
+describe("nothing to decide", () => {
+  it("a request the collector closed has no buttons", () => {
+    answers.set("catalogPhotos:review", review([], { status: "closed" }));
+    show();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Decline" })).toBeNull();
+    expect(screen.getByText("The collector closed this request. Nothing left to decide.")).toBeTruthy();
+  });
+
+  it("a declined one says its files went", () => {
+    answers.set("catalogPhotos:review", review([], { status: "declined" }));
+    show();
+    expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+    expect(screen.getByText("Deleted when it was declined.")).toBeTruthy();
+  });
+
+  it("a gone request says so", () => {
+    answers.set("catalogPhotos:review", null);
+    show();
+    expect(screen.getByText("That request isn't there anymore.")).toBeTruthy();
+  });
+});

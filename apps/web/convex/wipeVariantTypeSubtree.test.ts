@@ -1230,3 +1230,54 @@ describe("NEO-359: wants count against the page budget", () => {
     expect(gone).toBe(true);
   });
 });
+
+describe("NEO-381: the dry run counts a live stock photo as an operator's photo", () => {
+  const stock = (t: T, cardId: Card, status: "live" | "replaced" | "submitted") =>
+    t.run((ctx) =>
+      ctx.db.insert("catalogCardPhotos", {
+        cardId,
+        side: "front",
+        token: status.padEnd(32, "9"),
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status,
+        since: 1,
+        source: "upload",
+        addedBy: "admin",
+      }),
+    );
+
+  test("a card under the subtree with a live stock photo lists its row under cardsWithImages", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seed(t);
+    await stock(t, f.cards.b1, "live");
+    const report = await run(t, { variantTypeId: f.insertVt });
+    if (report.mode !== "dryRun") throw new Error("unreachable");
+    expect(report.beyondChecklist).toContainEqual({
+      id: f.insB,
+      level: "insert",
+      value: "Hot Prospects",
+      holds: { cards: 1, cardsWithImages: 1 },
+    });
+  });
+
+  test("a replaced or submitted stock row is not counted", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seed(t);
+    await stock(t, f.cards.b1, "replaced");
+    await stock(t, f.cards.b1, "submitted");
+    const report = await run(t, { variantTypeId: f.insertVt });
+    if (report.mode !== "dryRun") throw new Error("unreachable");
+    expect(report.beyondChecklist?.map((r) => r.id)).not.toContain(f.insB);
+  });
+
+  test("a legacy scan and a stock photo on one card count it once", async () => {
+    const t = convexTest(schema, modules);
+    const f = await seed(t);
+    await stock(t, f.cards.a1, "live");
+    const report = await run(t, { variantTypeId: f.insertVt });
+    if (report.mode !== "dryRun") throw new Error("unreachable");
+    expect(report.beyondChecklist?.find((r) => r.id === f.insA)?.holds.cardsWithImages).toBe(1);
+  });
+});

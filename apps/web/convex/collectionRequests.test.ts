@@ -14,6 +14,8 @@ import { MAX_PHOTO_UPLOADS_PER_HOUR, PHOTO_UPLOAD_TTL_MS } from "./collectionReq
 import schema from "./schema";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
 import { insertTestCard } from "../lib/testing/card-row";
+import { cancelScheduled } from "../lib/testing/drain-scheduled";
+import { MAX_CATALOG_CARD_REQUEST_PHOTOS_PER_HOUR } from "./catalogPhotos";
 import type { Id } from "./_generated/dataModel";
 
 /**
@@ -684,5 +686,126 @@ describe("NEO-720: refusals that read a gone or foreign request the same way", (
     expect(card).toMatchObject({ cardNumber: "7", player: "Mike Piazza" });
     // Current behaviour: a request that is gone reads as declined.
     expect(card?.status).toBe("declined");
+  });
+});
+
+describe("NEO-381: approveCard's \"Also use as the stock photo\"", () => {
+  /** A card request carrying a front and a back photo, and the NB card it will be approved onto. */
+  async function photographedRequest(s: S) {
+    const front = await storePhoto(s, "image/jpeg");
+    const back = await storePhoto(s, "image/png");
+    const { requestId, privateCardId } = await askBase(s, { frontImageId: front, backImageId: back });
+    const cardId = await s.t.run((ctx) =>
+      insertTestCard(ctx, { selectorOptionId: s.fx.baseId, cardNumber: "7", cardName: "Mike Piazza", platformData: {}, sortOrder: 9, lastUpdated: 1 }),
+    );
+    return { requestId, privateCardId, cardId, front, back };
+  }
+  const stored = (s: S, id: Id<"_storage">) => s.t.run((ctx) => ctx.db.system.get(id));
+  const stockRows = (s: S) => s.t.run((ctx) => ctx.db.query("catalogCardPhotos").collect());
+
+  test("without the choice, approval is as before: the private photos are deleted and no stock photo is made", async () => {
+    const s = await setup();
+    const { requestId, privateCardId, cardId, front, back } = await photographedRequest(s);
+    expect(await s.admin.mutation(api.collectionRequests.approveCard, { requestId, cardId })).toEqual({ moved: 0 });
+    expect(await s.t.run((ctx) => ctx.db.get(privateCardId))).toBeNull();
+    expect(await stored(s, front)).toBeNull();
+    expect(await stored(s, back)).toBeNull();
+    expect(await stockRows(s)).toEqual([]);
+  });
+
+  test("useAsStockPhoto false is the same as leaving it out", async () => {
+    const s = await setup();
+    const { requestId, cardId, front } = await photographedRequest(s);
+    expect(await s.admin.mutation(api.collectionRequests.approveCard, { requestId, cardId, useAsStockPhoto: false })).toEqual({
+      moved: 0,
+    });
+    expect(await stored(s, front)).toBeNull();
+    expect(await stockRows(s)).toEqual([]);
+  });
+
+  test("with the choice, each photo becomes a pending stock row on the NB card, its upload kept for the render", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+    try {
+      const s = await setup();
+      const { requestId, privateCardId, cardId, front, back } = await photographedRequest(s);
+      expect(
+        await s.admin.mutation(api.collectionRequests.approveCard, { requestId, cardId, useAsStockPhoto: true }),
+      ).toEqual({ moved: 0, stockPhotos: 2 });
+      expect(await s.t.run((ctx) => ctx.db.get(privateCardId))).toBeNull();
+      expect(await stored(s, front)).not.toBeNull();
+      expect(await stored(s, back)).not.toBeNull();
+      const rows = await stockRows(s);
+      expect(rows.map((r) => [r.cardId, r.side, r.status, r.source, r.addedBy, r.fromStorageId])).toEqual([
+        [cardId, "front", "pending", "cardRequest", ADMIN.subject, front],
+        [cardId, "back", "pending", "cardRequest", ADMIN.subject, back],
+      ]);
+      const renders = (await s.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect())).filter((f) =>
+        f.name.includes("renderCatalogPhoto"),
+      );
+      expect(renders.map((f) => (f.args[0] as { from: { kind: string } }).from.kind)).toEqual(["storage", "storage"]);
+      // The request-photo sweep leaves an upload a render still reads.
+      vi.setSystemTime(Date.now() + PHOTO_UPLOAD_TTL_MS + 1000);
+      await s.t.mutation(internal.collectionRequests.sweepPhotoUploads, {});
+      expect(await stored(s, front)).not.toBeNull();
+      // The render lands: the side goes live and the upload goes.
+      await s.t.mutation(internal.catalogPhotos.commitRender, {
+        photoId: rows[0]._id,
+        contentType: "image/jpeg",
+        imageBytes: 1000,
+        thumbBytes: 100,
+        width: 700,
+        height: 1000,
+      });
+      const landed = (await stockRows(s))[0];
+      expect(landed.status).toBe("live");
+      expect(landed.fromStorageId).toBeUndefined();
+      expect(await stored(s, front)).toBeNull();
+      // A failed render drops its upload too.
+      await s.t.mutation(internal.catalogPhotos.failRender, { photoId: rows[1]._id });
+      expect(await stored(s, back)).toBeNull();
+      await cancelScheduled(s.t as never);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("with the choice on a request that has no photos, approval is as before", async () => {
+    const s = await setup();
+    const { requestId } = await askBase(s);
+    const cardId = await s.t.run((ctx) =>
+      insertTestCard(ctx, { selectorOptionId: s.fx.baseId, cardNumber: "7", cardName: "Mike Piazza", platformData: {}, sortOrder: 9, lastUpdated: 1 }),
+    );
+    expect(await s.admin.mutation(api.collectionRequests.approveCard, { requestId, cardId, useAsStockPhoto: true })).toEqual({
+      moved: 0,
+      stockPhotos: 0,
+    });
+    expect(await stockRows(s)).toEqual([]);
+  });
+
+  test("past the admin's hourly cap the whole approval is refused and nothing moves", async () => {
+    const s = await setup();
+    const { requestId, privateCardId, cardId, front } = await photographedRequest(s);
+    await s.t.run(async (ctx) => {
+      for (let i = 0; i < MAX_CATALOG_CARD_REQUEST_PHOTOS_PER_HOUR - 1; i++) {
+        await ctx.db.insert("catalogCardPhotos", {
+          cardId,
+          side: "front",
+          token: `cap${i}`,
+          contentType: "image/jpeg",
+          imageBytes: 1,
+          thumbBytes: 1,
+          status: "replaced",
+          since: Date.now(),
+          source: "cardRequest",
+          addedBy: ADMIN.subject,
+        });
+      }
+    });
+    await expect(
+      s.admin.mutation(api.collectionRequests.approveCard, { requestId, cardId, useAsStockPhoto: true }),
+    ).rejects.toThrow(/a lot of stock photos/);
+    expect(await s.t.run((ctx) => ctx.db.get(privateCardId))).not.toBeNull();
+    expect(await stored(s, front)).not.toBeNull();
+    expect((await s.t.run((ctx) => ctx.db.get(requestId)))?.state).toBe("open");
   });
 });
