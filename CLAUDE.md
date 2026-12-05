@@ -98,7 +98,12 @@ real checklist file (PDF, CSV, XLSX) adds that file to
 `apps/web/playwright/fixtures/checklists/` in the same PR, named
 `<year>-<brand>-<set>.<ext>`. The corpus test
 (`parse-published-checklist.corpus.test.ts`, NEO-616) then pins its whole
-parse, and a test beside it asserts the rows the fix is about.
+parse, and a test beside it asserts the rows the fix is about. This repo is
+public, so only a file its publisher made public (a manufacturer's checklist)
+goes in as is, after a metadata scan (PDF `/Info` and XMP, XLSX document
+properties) with anything naming a person or a local path stripped. A file a
+user made or exported, or one holding personal data, is replaced by a minimal
+synthetic file showing the same layout.
 
 
 ## Code Search & Navigation
