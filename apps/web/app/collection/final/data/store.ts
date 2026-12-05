@@ -108,6 +108,8 @@ import type {
   Capabilities,
   Card,
   CardId,
+  CardImage,
+  PhotoSuggestion,
   Condition,
   CardTeam,
   CollectionSummary,
@@ -532,7 +534,20 @@ export interface CopyPhotosExtension {
    * first line with a front, else a back), for `CardFace`
    * (`./cardImages`). Cards with none are absent. Called every render, like a hook.
    */
-  useCardImages(cardIds: readonly string[]): ReadonlyMap<string, CopyPhotos> | undefined;
+  useCardImages(cardIds: readonly string[]): ReadonlyMap<string, CardImage> | undefined;
+  /**
+   * NEO-381 — the collector's open stock-photo suggestion for this catalog
+   * card: null when there is none, `undefined` while loading or for a null
+   * `cardId` (nothing to ask). Called every render, like a hook. Optional
+   * with `suggestPhotos`: a store without them never offers Suggest.
+   */
+  useSuggestion?(cardId: CardId | null): PhotoSuggestion | null | undefined;
+  /**
+   * NEO-381 — send this line's photos to the crew as its catalog card's stock
+   * photos. Rejects with the words to show when it is refused (already
+   * suggested, a private card, no photo).
+   */
+  suggestPhotos?(copy: Copy): Promise<void>;
 }
 
 /**

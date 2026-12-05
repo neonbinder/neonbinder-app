@@ -11,12 +11,12 @@
  */
 
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { CopyPhotos } from "./types";
+import type { CardImage } from "./types";
 
 interface CardImages {
   /** Count a card in while it is on screen; the return counts it out. */
   register(cardId: string): () => void;
-  images: ReadonlyMap<string, CopyPhotos> | undefined;
+  images: ReadonlyMap<string, CardImage> | undefined;
 }
 
 const CardImagesContext = createContext<CardImages | null>(null);
@@ -27,8 +27,11 @@ export function CardImagesProvider({
   useImages,
   children,
 }: {
-  /** Reads the photos of these cards; called every render, like a hook. */
-  useImages: (cardIds: readonly string[]) => ReadonlyMap<string, CopyPhotos> | undefined;
+  /**
+   * Reads the pictures of these cards, each the collector's own photo or the
+   * catalog's stock photo (`source`); called every render, like a hook.
+   */
+  useImages: (cardIds: readonly string[]) => ReadonlyMap<string, CardImage> | undefined;
   children: ReactNode;
 }) {
   const counts = useRef(new Map<string, number>());
@@ -57,8 +60,11 @@ export function CardImagesProvider({
   return <CardImagesContext.Provider value={value}>{children}</CardImagesContext.Provider>;
 }
 
-/** The collector's photo of this card, if they have one and a provider is mounted. */
-export function useCardImage(cardId: string | undefined): CopyPhotos | undefined {
+/**
+ * The picture of this card when a provider is mounted: the collector's own
+ * photo, else (NEO-381) the catalog card's stock photo, `source` saying which.
+ */
+export function useCardImage(cardId: string | undefined): CardImage | undefined {
   const ctx = useContext(CardImagesContext);
   const register = ctx?.register;
   useEffect(() => (cardId && register ? register(cardId) : undefined), [cardId, register]);

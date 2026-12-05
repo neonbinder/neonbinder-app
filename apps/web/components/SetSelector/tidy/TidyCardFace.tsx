@@ -9,6 +9,7 @@ import type {
 } from "../../../app/collection/final/data/types";
 import type { TidyCardContext, TidyRow } from "./tile-types";
 import { cardTraits } from "../../../convex/lib/cardAttributes";
+import { useStockPhotos } from "../../modules/PhotoPairField/CatalogPhotosField";
 
 /** Windows at most this tall draw the small card (`CardFace` `sm`). */
 export const SHORT_VIEWPORT = "(max-height: 720px)";
@@ -19,7 +20,8 @@ export const SHORT_VIEWPORT = "(max-height: 720px)";
  * Adapts a checklist row plus `cardContext`'s names into the collection's view
  * model `Card` (the shape `toCard` builds in `app/collection/final/data/
  * convexStore.ts`) and draws it with `CardFace`. Display only: the photo it
- * shows is the one the card already has, and there is no upload here (NEO-646).
+ * shows is the card's stock photo (NEO-381), else its old `imageUrls`, else
+ * the drawn face; the upload is in "More about this card" (NEO-646).
  *
  * `context` is undefined while it loads and null when the card is gone; either
  * way the face draws from the row alone (the checklist's own card name stands
@@ -94,15 +96,19 @@ export default function TidyCardFace({
     };
   }, [row, context, setName, season, variantName, variantKind]);
 
+  // NEO-381 — the stock photo first; the old `imageUrls` (nothing writes them now) behind it.
+  const stock = useStockPhotos(row._id);
   const front = row.imageUrls?.front;
   const back = row.imageUrls?.back;
   const photo =
-    front || back
-      ? {
-          ...(front ? { front: { imageUrl: front, thumbUrl: front } } : {}),
-          ...(back ? { back: { imageUrl: back, thumbUrl: back } } : {}),
-        }
-      : undefined;
+    stock?.front || stock?.back
+      ? stock
+      : front || back
+        ? {
+            ...(front ? { front: { imageUrl: front, thumbUrl: front } } : {}),
+            ...(back ? { back: { imageUrl: back, thumbUrl: back } } : {}),
+          }
+        : undefined;
 
   // Named from the row until the context lands, so it never reads as a blank card.
   const who = model.players.map((p) => p.nameOnCard ?? p.name).join(", ") || row.cardName.trim();

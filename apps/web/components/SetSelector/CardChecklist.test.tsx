@@ -58,6 +58,11 @@ import {
 // Module mocks — declared before the component import
 // ---------------------------------------------------------------------------
 
+// NEO-381: the stock photo field reads Convex on its own; its own tests cover it.
+vi.mock("@/components/modules/PhotoPairField/CatalogPhotosField", () => ({
+  default: () => null,
+  useStockPhotos: () => undefined,
+}));
 vi.mock("../../convex/_generated/api", () => ({
   api: {
     tidyEditNames: { editCardNames: "tidyEditNames.editCardNames" },

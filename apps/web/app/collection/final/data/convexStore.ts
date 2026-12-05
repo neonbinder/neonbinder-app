@@ -114,6 +114,9 @@ import {
   type CopyDetails,
   type CopyId,
   type CopyPhotos,
+  type CardId,
+  type CardImage,
+  type PhotoSuggestion,
   type PhotoSide,
   type PhotoUrls,
   type DrillItem,
@@ -2864,20 +2867,27 @@ function useConvexCopyPhotoSource(copy: Pick<Copy, "id">, label: string, photos:
   }, [copy.id, label, photos, loadSource, saveEdit, undoEdit, dismiss]);
 }
 
-/** NEO-377 — the collector's photo of each card on screen (`./cardImages`). */
-function useCardImages(cardIds: readonly string[]): ReadonlyMap<string, CopyPhotos> | undefined {
+/**
+ * NEO-377 — the picture of each card on screen (`./cardImages`): the
+ * collector's own photo, else (NEO-381) the catalog card's stock photo, as
+ * the server's `source` says.
+ */
+function useCardImages(cardIds: readonly string[]): ReadonlyMap<string, CardImage> | undefined {
   const ids = cardIds.filter((id) => !isOptimisticId(id)).slice(0, MAX_CARD_PHOTOS);
   const key = ids.join(",");
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `key` is `ids`, spelled stably
   const args = useMemo(() => (ids.length > 0 ? { cardIds: ids } : "skip"), [key]);
   const rows = useQuery(api.copyPhotos.cardPhotos, args);
   // Keep the last answer while a new set of cards loads, so pictures don't blink.
-  const last = useRef<ReadonlyMap<string, CopyPhotos> | undefined>(undefined);
+  const last = useRef<ReadonlyMap<string, CardImage> | undefined>(undefined);
   return useMemo(() => {
     if (args === "skip") return (last.current = new Map());
     if (rows === undefined) return last.current;
     return (last.current = new Map(
-      rows.map((r) => [r.cardId, { ...(r.front ? { front: r.front } : {}), ...(r.back ? { back: r.back } : {}) }]),
+      rows.map((r) => [
+        r.cardId,
+        { ...(r.front ? { front: r.front } : {}), ...(r.back ? { back: r.back } : {}), source: r.source },
+      ]),
     ));
   }, [args, rows]);
 }
@@ -2915,11 +2925,17 @@ function useConvexCopyPhotos(): CopyPhotosExtension {
   const finishUpload = useAction(api.copyPhotos.finishUpload);
   const remove = useMutation(api.copyPhotos.remove);
   const swap = useMutation(api.copyPhotos.swap);
+  const submitSuggestion = useMutation(api.catalogPhotos.submit);
   return useMemo<CopyPhotosExtension>(
     () => ({
       usePhotos: useLinePhotos,
       useCardImages,
       usePhotoSource: useConvexCopyPhotoSource,
+      useSuggestion: usePhotoSuggestion,
+      async suggestPhotos(drawn) {
+        const copy = isOptimisticId(drawn.id) ? await landedCopy(drawn) : drawn;
+        await submitSuggestion({ copyId: copy.id as RawCopy["_id"] });
+      },
       preparePhoto: prepareCopyPhoto,
       async addPhoto(copy, side, file, context) {
         // NEO-466: every phase is timed; a slow, retried or failed save logs one line.
@@ -2993,8 +3009,17 @@ function useConvexCopyPhotos(): CopyPhotosExtension {
         await swap({ copyId: copy.id as RawCopy["_id"] });
       },
     }),
-    [startUpload, finishUpload, remove, swap],
+    [startUpload, finishUpload, remove, swap, submitSuggestion],
   );
+}
+
+/**
+ * NEO-381 — the collector's open stock-photo suggestion for a catalog card
+ * (`catalogPhotos.mySuggestion`): null when none; `undefined` while loading
+ * or for no card (skipped).
+ */
+function usePhotoSuggestion(cardId: CardId | null): PhotoSuggestion | null | undefined {
+  return useQuery(api.catalogPhotos.mySuggestion, cardId && !isOptimisticId(cardId) ? { cardId } : "skip");
 }
 
 function useConvexSharing(): SharingExtension {

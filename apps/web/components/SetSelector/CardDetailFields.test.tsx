@@ -9,6 +9,11 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// NEO-381: the stock photo field reads Convex on its own; its own tests cover it.
+vi.mock("@/components/modules/PhotoPairField/CatalogPhotosField", () => ({
+  default: () => <div aria-label="Stock photos (stub)" />,
+  useStockPhotos: () => undefined,
+}));
 vi.mock("../../convex/_generated/api", () => ({
   api: {
     tidyEditNames: { editCardNames: "tidyEditNames.editCardNames" },
@@ -89,7 +94,7 @@ const PROBES: Record<CardDetailSection, () => HTMLElement | null> = {
   alsoPictured: () => screen.queryByText(/also on this card/i),
   inherited: () => screen.queryByText("Inherited from set"),
   crossListings: () => screen.queryByText("Also appears in"),
-  images: () => screen.queryByText("No image yet"),
+  images: () => screen.queryByLabelText("Stock photos (stub)"),
 };
 
 beforeEach(() => vi.clearAllMocks());
@@ -113,7 +118,7 @@ describe("CardDetailFields sections (NEO-645)", () => {
 
   it("More about this card holds exactly what the tiles do not: no players, teams or title", () => {
     render(<Host sections={MORE_ABOUT_SECTIONS} />);
-    for (const id of ["players", "teams", "title", "images"] as const) {
+    for (const id of ["players", "teams", "title"] as const) {
       expect(MORE_ABOUT_SECTIONS).not.toContain(id);
       expect(PROBES[id](), `section ${id}`).toBeNull();
     }
@@ -123,7 +128,7 @@ describe("CardDetailFields sections (NEO-645)", () => {
   });
 
   it("the tiles' sections and the leftover together are the whole panel", () => {
-    const tiled: CardDetailSection[] = ["players", "teams", "title", "images"];
+    const tiled: CardDetailSection[] = ["players", "teams", "title"];
     expect([...MORE_ABOUT_SECTIONS, ...tiled].sort()).toEqual([...ALL_CARD_DETAIL_SECTIONS].sort());
   });
 });

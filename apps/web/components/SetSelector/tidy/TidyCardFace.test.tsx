@@ -7,6 +7,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import TidyCardFace, { SHORT_VIEWPORT } from "./TidyCardFace";
 import type { TidyCardContext, TidyRow } from "./tile-types";
 
+// NEO-381: the stock photo field reads Convex on its own; its own tests cover it.
+vi.mock("@/components/modules/PhotoPairField/CatalogPhotosField", () => ({
+  default: () => null,
+  useStockPhotos: () => undefined,
+}));
+
 const row = {
   _id: "card-1",
   cardNumber: "38b",
