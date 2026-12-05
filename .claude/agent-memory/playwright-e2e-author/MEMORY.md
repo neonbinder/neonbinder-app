@@ -220,3 +220,4 @@
 - [Requests Kind chips, dashboard Sync](patterns_requests_kind_chips_and_dashboard_sync_press.md) — NEO-720 two kinds needed, focus lost on pick, bare admin URL, landing press
 - [NEO-729 File as insert](patterns_neo729_file_as_insert_on_a_real_set.md) — two-source Reconcile via unlisted sections; modal vs wizard; Make insert BSC handles; embedded-scoped plants
 - [ChoiceList Change, said-once](patterns_choicelist_change_description_and_said_once_reason.md) — NEO-729 Change described by folded line; 2+ rows share a reason; readonly joined title
+- [Section to Insert title](patterns_checklist_section_to_insert_title_case.md) — Reconcile title-cases ALL-CAPS (II->Ii); Numbers cell proves a parse
