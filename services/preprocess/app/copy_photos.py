@@ -29,6 +29,11 @@ from io import BytesIO
 from PIL import Image
 
 COPY_PHOTO_LONG_EDGE = 1600
+# A catalog (stock) photo is kept smaller than a copy's listing photo so nobody
+# zooms in on a stock card's defects (NEO-381, Jason: "I wouldn't want people
+# trying to zoom in and look at defects on a stock card"). The thumbnail is the
+# same 360 px either way.
+CATALOG_LONG_EDGE = 1000
 COPY_PHOTO_THUMB_EDGE = 360
 MAX_COPY_PHOTO_BYTES = 3 * 1024 * 1024
 MAX_COPY_THUMB_BYTES = 256 * 1024
@@ -139,17 +144,20 @@ def derive_copy_photos_from_image(
     *,
     icc_profile: bytes | None,
     dpi: tuple[float, float] | None,
+    long_edge: int = COPY_PHOTO_LONG_EDGE,
 ) -> DerivedCopyPhotos:
     """Both sizes from an already decoded RGB image with no metadata (NEO-481).
 
     The same sizes, byte limits and quality steps as `derive_copy_photos`, plus
     the density: `dpi` is the source's, and each size records it scaled by how
     much that size shrank, so a scan's physical size survives the resize. Works
-    on a copy; `image` is left as it was.
+    on a copy; `image` is left as it was. `long_edge` caps the image's long edge
+    (`CATALOG_LONG_EDGE` for a catalog photo, NEO-381); like the default it only
+    ever shrinks.
     """
     original_size = image.size
     work = image.copy()
-    work.thumbnail((COPY_PHOTO_LONG_EDGE, COPY_PHOTO_LONG_EDGE), Image.Resampling.LANCZOS)
+    work.thumbnail((long_edge, long_edge), Image.Resampling.LANCZOS)
     encoded_image = _encode_within(
         work, MAX_COPY_PHOTO_BYTES, icc_profile, _scaled_dpi(dpi, original_size, work.size)
     )
