@@ -2123,6 +2123,105 @@ describe("NEO-737: a card that has nothing left to do is skipped, never shown or
   });
 });
 
+describe("NEO-737 adversarial: races around the step-past", () => {
+  const whole = (id: string, number: string) =>
+    ({ _id: id, cardNumber: number, cardName: "Mike Trout", playerIds: ["p1"], teamOnCardIds: ["t1"] }) as unknown as CardChecklistRow;
+  const save = () => fireEvent.click(button("Save & next (Enter)"));
+
+  async function onB(rows: CardChecklistRow[]) {
+    const view = mount(rows, { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    save();
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    return view;
+  }
+
+  it("two cards settling in one render chain past both: ends on the right card, Back skips both", async () => {
+    const a = blue("a", "1");
+    const d = pink("d", "4");
+    const view = await onB([a, pink("b", "2"), pink("c", "3"), d]);
+    act(() => view.rerenderCards([a, whole("b", "2"), whole("c", "3"), d]));
+    await waitFor(() => expect(url()).toBe("?tidy=d"));
+    await screen.findByTestId("tile-player");
+    fireEvent.click(button("Back"));
+    await waitFor(() => expect(url()).toBe("?tidy=a"));
+  });
+
+  it("two cards settling in one render with nothing after them ends on the end screen", async () => {
+    const a = blue("a", "1");
+    const view = await onB([a, pink("b", "2"), pink("c", "3")]);
+    act(() => view.rerenderCards([a, whole("b", "2"), whole("c", "3")]));
+    await waitFor(() => expect(url()).toBe("?tidy=done"));
+    await screen.findByRole("button", { name: "Done (Esc)" });
+  });
+
+  it("a card that settles and comes back in the same batch is not stepped past", async () => {
+    const a = blue("a", "1");
+    const b = pink("b", "2");
+    const c = pink("c", "3");
+    const view = await onB([a, b, c]);
+    act(() => {
+      view.rerenderCards([a, whole("b", "2"), c]);
+      view.rerenderCards([a, b, c]);
+    });
+    await nextFrame();
+    expect(url()).toBe("?tidy=b");
+  });
+
+  it("the card settling in the same act as Save & next lands on the next card once, without skipping the one after", async () => {
+    const a = blue("a", "1");
+    const c = pink("c", "3");
+    const d = pink("d", "4");
+    const view = await onB([a, pink("b", "2"), c, d]);
+    act(() => {
+      view.rerenderCards([a, whole("b", "2"), c, d]);
+      save();
+    });
+    await waitFor(() => expect(url()).toBe("?tidy=c"));
+    await nextFrame();
+    await nextFrame();
+    expect(url()).toBe("?tidy=c");
+  });
+
+  it("a keydown inside the panel marks the card touched: it stays when it settles", async () => {
+    const a = blue("a", "1");
+    const c = pink("c", "3");
+    const view = await onB([a, pink("b", "2"), c]);
+    fireEvent.keyDown(button("Player control"), { key: "Enter" });
+    act(() => view.rerenderCards([a, whole("b", "2"), c]));
+    await nextFrame();
+    expect(url()).toBe("?tidy=b");
+  });
+
+  it("the end screen after a step-past still offers the cards that were skipped earlier", async () => {
+    const a = pink("a", "1");
+    const view = mount([a, pink("b", "2")], { sportId: "sport-1" });
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    fireEvent.click(button("Skip: not ready to list"));
+    await waitFor(() => expect(url()).toBe("?tidy=b"));
+    await screen.findByTestId("tile-player");
+    await nextFrame();
+    act(() => view.rerenderCards([a, whole("b", "2")]));
+    await waitFor(() => expect(url()).toBe("?tidy=done"));
+    await screen.findByRole("button", { name: "Review the skipped card" });
+  });
+
+  it("Back from the end screen after a step-past does not land on the stepped card", async () => {
+    const a = blue("a", "1");
+    const view = await onB([a, pink("b", "2")]);
+    act(() => view.rerenderCards([a, whole("b", "2")]));
+    await waitFor(() => expect(url()).toBe("?tidy=done"));
+    await screen.findByRole("button", { name: "Done (Esc)" });
+    act(() => window.history.back());
+    await nextFrame();
+    expect(url()).not.toBe("?tidy=b");
+  });
+});
+
 describe("NEO-656: the walk reads live data and keeps nothing", () => {
   it("asks the set's facts once when it opens", async () => {
     mount([pink("a", "1"), pink("b", "2")]);
