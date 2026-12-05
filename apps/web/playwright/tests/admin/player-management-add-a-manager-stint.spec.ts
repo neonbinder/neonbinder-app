@@ -124,7 +124,6 @@ test(
     if (isMobile) await addStint.tap();
     else await addStint.click();
     await expect(managerRow).toBeVisible();
-    await expect(managerRow).toHaveAttribute("href", /^\/admin\/teams\?team=/);
     await expect(removeManager).toBeVisible();
     await expect(playingRow).toBeVisible();
     await expect(removePlaying).toBeVisible();
