@@ -35,6 +35,9 @@
 //     cards are SAVED, with the checklist's teams, and #SIG-RL with BSC's preselected
 //     spelling (NEO-736, Jason: names "should not be in two places"; a name whose pills
 //     Match Cards showed is settled there, to the checked pill, the preselect included).
+//     This is the spec that Confirms a HAND LINK's name difference untouched; the
+//     server's own pair left untouched is checklist-published-upload-skips-bsc-and-
+//     settles-names-in-match-cards's #4.
 //   THE WALK (NEO-645), on the saved cards. "Numbers didn't match: BSC SIG-xx,
 //     Checklist n" is a purple NOTE on the Listing title tile of every card it shows,
 //     never a stop: a card left with nothing to fix saves with Save & next while the
@@ -462,8 +465,8 @@ test(
 
     // NEO-645: Confirm SAVES the 14 cards, with the file's teams said on the line they land with;
     // the walk then opens on the cards that need a person. NEO-736: the picker is left on BSC's
-    // preselect, and Confirm settles #SIG-RL to it (a click settled before NEO-736 too; the
-    // preselect is what NEO-736 adds).
+    // preselect of the hand link, and Confirm settles #SIG-RL to it (a click settled before
+    // NEO-736 too; the preselect is what NEO-736 adds).
     await matchCards.getByRole("button", { name: "Confirm card matches" }).click();
     await expect(matchCards).toBeHidden();
     const saved = savedLine(page, MIXED.cards);

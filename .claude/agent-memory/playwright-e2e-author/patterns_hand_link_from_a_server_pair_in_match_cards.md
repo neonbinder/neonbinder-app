@@ -19,8 +19,15 @@ only differing cards are server pairs, convert one in place instead of adding a 
 A tie row (same number and player on two lines) cannot stand in: both rows name the card's own
 player, so a hand link shows no pills.
 
-**Why:** NEO-736 coverage audit wanted "a hand link settles its preselect on Confirm" proved live;
-the OKC Blazers spec's #4 took this route, and a plant returning `undefined` from the untouched-
-preselect settle turned it red on #4's Sources disagree tile in the walk.
-**How to apply:** any Match Cards hand-link proof; keep the server-pair variant covered elsewhere
-(say which spec in the top comment). Related: [[patterns-checklist-is-a-match-cards-source]]
+**Before converting, grep for the other path's coverage.** Converting a server pair to a hand link
+removes the server-pair-untouched proof from that spec. On NEO-736 the OKC Blazers #4 conversion was
+reverted: numbers-differ's #SIG-RL already Unlinks and re-links before an untouched Confirm, so after
+the conversion NO spec Confirmed a server pair untouched. Each top comment now names the other spec.
+
+**Why:** NEO-736 coverage audit (twice: first asking for the hand link, then catching the lost server
+pair). The isolating plant for the untouched-preselect settle: in `CardPairingModal.tsx`
+`confirmedNameOf`, replace only the last `return shown && … ? shown.chosen : undefined;` with
+`return undefined;` (a clicked pill still settles), `--fresh --expect 'Sources disagree|Player [A-Z]'`
+on a fresh-only spec; red lands on the untouched card's walk tile.
+**How to apply:** any Match Cards hand-link proof; check both paths (server pair and hand link, each
+left untouched) still have a spec before moving one. Related: [[patterns-checklist-is-a-match-cards-source]]
