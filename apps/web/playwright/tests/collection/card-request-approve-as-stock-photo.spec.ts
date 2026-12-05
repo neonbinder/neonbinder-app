@@ -9,12 +9,14 @@
 // adds the card, moves the copy onto it, and the outcome says "Their photo goes
 // on as its stock photo." (one side sent). In /requests the crew's message ends
 // "Your photo is now this card's stock photo for everyone." The photo is made
-// at the stock size in the background; once it lands, the copy's tile on the
-// public Up for Trade page is the card's stock photo ("Stock photo of ...",
-// marked "Stock photo"), made at 1000 px on its long side. (The copy has no
-// photo of its own: the request's photo belonged to the private card, which the
-// approval hands to the render. The in-app card face is not the proof, as in
-// catalog-photo-suggest-approve-decline.) Unticked, the approval is
+// at the stock size in the background; once it lands, the card's face in the
+// collector's drawer is described "Stock photo" (the copy has no photo of its
+// own: the request's photo belonged to the private card, which the approval
+// hands to the render). The copy goes up for trade and into a binder of its
+// own, shared publicly: a signed-out visitor sees the copy's tile on Up for
+// Trade as the card's stock photo ("Stock photo of ...", marked "Stock photo"),
+// made at 1000 px on its long side, and the binder's top loader shows it as
+// "Stock photo of <card>" with a "Stock photo" line. Unticked, the approval is
 // card-request-approve-moves-copy.
 //
 // PREVIEW ONLY: the stock photo needs the PR's own preprocess revision. The
@@ -38,16 +40,17 @@
 // No seeded or shared card ever gets a stock photo. The account's own rows (the
 // request, its copy, the public name) are the account's; the bootstrap reset
 // clears them. Self-cleaning: the copy is removed through the UI. The set, its
-// two cards and card `9<token>`'s stock photo stand, per attempt.
+// two cards and card `9<token>`'s stock photo stand, per attempt. The binder
+// `Stk<token>` is the account's own row too: made, shared and deleted in-flow.
 //
 // R5: every action and our own writes get 7 s. The only longer wait is the
-// stock photo landing, EDIT_LANDS (support/photo-viewer.ts, Jason 2026-11-10):
+// stock photo landing on the drawer's card face, EDIT_LANDS (support/photo-viewer.ts, Jason 2026-11-10):
 // the request's photo is rendered by the same `callRenderEditBytes` call on the
 // preprocess service's fast instance as a copy photo's turn, so that approval
 // (measured cold start about 23 s p50, 36 s p95) covers it.
 //
 // MINTED NAMES are single tokens: the set `crqs<token>`, the card numbers
-// `1<token>` and `9<token>`, the player `Asked<token>`.
+// `1<token>` and `9<token>`, the player `Asked<token>`, the binder `Stk<token>`.
 import type { Locator, Page } from "@playwright/test";
 import { addCardViaForm, escapeRe } from "../../support/cards";
 import { confirmRemoved, drillToCollectorChecklist } from "../../support/collection";
@@ -70,7 +73,11 @@ test(
     const short = `#${number}`;
     const player = `Asked${T}`;
     const label = `2024 ${setName} Base #${number} ${player}`;
+    /** The card's own name wherever the collector's side draws it (drawer, face, pocket, top loader). */
+    const cardTitle = `2024 ${escapeRe(setName)}.*${escapeRe(short)}${END}`;
+    const cardName = new RegExp(`^${cardTitle}`);
     const crewNote = `Added it with your photo ${T}.`;
+    const binderName = `Stk${T}`;
     const username = env.TEST_USERNAME;
     const [front] = placeholderScans("placeholder-fixtures");
     const target = {
@@ -93,6 +100,17 @@ test(
     await page.getByLabel(/^Username/).fill(username);
     await page.getByRole("button", { name: "Save Public Profile" }).click();
     await expect(page.getByText(/^Profile saved/)).toBeVisible();
+
+    // --- A binder of its own, to share once the copy is in it --------------------
+    await page.goto("/collection?tab=binders");
+    const shelf = page.getByRole("list", { name: "Your binders" });
+    await expect(shelf).toBeVisible();
+    await shelf.getByRole("button", { name: "New binder", exact: true }).click();
+    const newBinder = page.getByRole("dialog", { name: "New binder", exact: true });
+    await newBinder.getByRole("textbox", { name: "Binder name" }).fill(binderName);
+    await newBinder.getByRole("button", { name: "Put it on the shelf" }).click();
+    await expect(newBinder).toBeHidden();
+    await expect(page.getByRole("heading", { level: 2, name: binderName, exact: true })).toBeVisible();
 
     // --- The collector asks for #9<token>, with a front photo --------------------
     const toChecklist = async (): Promise<Locator> => {
@@ -156,6 +174,7 @@ test(
       }),
     ).toBeVisible();
     await expect(asStock).toHaveCount(0);
+    await expectAccessible(page, { label: "Card request review, approved with its photo as the stock photo" });
     // Browser Back steps out of the review to the list.
     await page.goBack();
     await expect(page).not.toHaveURL(/[?&]open=/);
@@ -181,6 +200,7 @@ test(
     await expect(crewMessage).toHaveText(
       new RegExp(`${escapeRe(crewNote)}\\s+Your photo is now this card's stock photo for everyone\\.$`),
     );
+    await expectAccessible(page, { label: "Request thread, the stock photo consent line" });
     await stepOutOfThread(page, isMobile, thread, yours);
 
     // --- The copy goes up for trade -------------------------------------------------
@@ -189,8 +209,15 @@ test(
     await again.getByRole("combobox", { name: "Binder" }).selectOption({ label: "Main" });
     await expect(again.getByRole("button", { name: `Have ${short}, Raw, Excellent`, exact: true, pressed: true })).toBeVisible();
     await again.getByRole("button", { name: `Details for ${short}`, exact: true }).click();
-    const drawer = page.getByRole("dialog", { name: new RegExp(`^2024 ${escapeRe(setName)}.*${escapeRe(short)}${END}`) });
+    const drawer = page.getByRole("dialog", { name: cardName });
     const yourCopies = drawer.getByRole("region", { name: `Your copies of ${short}` });
+    // The copy has no photo of its own, so the card's face is its stock photo once
+    // that is made: the face keeps its name and is described "Stock photo".
+    // The render: the PIPELINE exception (EDIT_LANDS, see the header). Until the
+    // stock photo lands the face is the drawn card ("Drawn card").
+    await expect(drawer.getByRole("img", { name: cardName })).toBeVisible();
+    await expect(drawer.getByRole("img", { name: cardName, description: /^Stock photo$/ })).toBeVisible({ timeout: EDIT_LANDS });
+    await expectAccessible(page, { within: drawer, label: "Card drawer, the card's face is its stock photo" });
     await yourCopies.getByRole("button", { name: `Edit ${short}, Raw, Excellent`, exact: true }).click();
     const edit = yourCopies.getByRole("form", { name: "Edit Raw, Excellent", exact: true });
     const trade = edit.getByRole("switch", { name: "Up for trade" });
@@ -199,6 +226,28 @@ test(
     await expect(trade).toBeChecked();
     await edit.getByRole("button", { name: "Save copy", exact: true }).click();
     await expect(edit).toBeHidden();
+
+    // --- ...and into the binder, which is shared publicly ---------------------------
+    await yourCopies.getByRole("button", { name: `Move ${short}, Raw, Excellent`, exact: true }).click();
+    const move = yourCopies.getByRole("form", { name: "Move Raw, Excellent", exact: true });
+    await move.getByRole("combobox", { name: "Move to" }).selectOption({ label: binderName });
+    // One copy on the line: the button reads "Move it" (or "Move 1").
+    await move.getByRole("button", { name: /^Move (it|1)$/ }).click();
+    await expect(move).toBeHidden();
+    await drawer.getByRole("button", { name: "Close card detail" }).click();
+    await expect(drawer).toBeHidden();
+
+    await page.goto("/collection?tab=binders");
+    await shelf.getByRole("button", { name: new RegExp(`^${escapeRe(binderName)}, `) }).click();
+    await expect(page.getByRole("heading", { level: 2, name: binderName, exact: true })).toBeVisible();
+    await page.getByRole("button", { name: `Share ${binderName}`, exact: true }).click();
+    const publicChoice = page.getByRole("group", { name: "Who can see this binder" }).getByRole("radio", { name: /^Public/ });
+    await publicChoice.check();
+    await expect(publicChoice).toBeChecked();
+    const linkText = page.getByText(new RegExp(`/u/${escapeRe(username)}/binders/[^/\\s]+$`));
+    await expect(linkText).toBeVisible();
+    const binderLink = new URL((await linkText.textContent())!.trim());
+    await page.getByRole("button", { name: "Done", exact: true }).click();
 
     // --- A visitor's Up for Trade: the copy shows the card's stock photo -------------
     const { viewport, userAgent, deviceScaleFactor, hasTouch } = test.info().project.use;
@@ -214,24 +263,56 @@ test(
       const ownTile = visitor.getByRole("link", {
         name: new RegExp(`^Photo of .*${escapeRe(short)}${END}.*, full size \\(opens a new tab\\)$`),
       });
-      // The render: the PIPELINE exception (EDIT_LANDS, see the header). Until the
-      // stock photo lands the tile is the drawn card.
-      await expect(stockTile).toBeVisible({ timeout: EDIT_LANDS });
+      // The stock photo was made before the drawer's face said so (above).
+      await expect(stockTile).toBeVisible();
       // Never passed off as the collector's own photo of this copy.
       await expect(ownTile).toHaveCount(0);
       await expect(visitor.getByRole("listitem").filter({ has: stockTile }).getByText("Stock photo", { exact: true })).toBeVisible();
       // Made at the stock size (`size=catalog`): 1000 px on its long side, from a 1400 px photo.
-      const made = await servedPhotoSize(visitor, stockTile, "href");
+      const made = await servedPhotoSize(visitor, stockTile, "href", "catalog");
       expect(Math.max(made.w, made.h), "the stock photo is made at the stock size").toBe(1000);
       expect(made.w, "and stays portrait").toBeLessThan(made.h);
+
+      // --- The shared binder: the copy's top loader shows the stock photo ------------
+      await visitor.goto(binderLink.pathname);
+      await expect(visitor.getByRole("heading", { level: 1, name: binderName })).toBeVisible();
+      await visitor
+        .getByRole("button", { name: new RegExp(`^${cardTitle}.*, pocket \\d+ on page \\d+$`) })
+        .click();
+      const loader = visitor.getByRole("dialog", { name: cardName });
+      await expect(loader).toBeVisible();
+      const loaderPhoto = loader.getByRole("img", { name: new RegExp(`^Stock photo of ${cardTitle}`) });
+      await expect(loaderPhoto).toBeVisible();
+      // A broken image reads 0. Retries until it has loaded, on the 7 s budget.
+      await expect(loaderPhoto).not.toHaveJSProperty("naturalWidth", 0);
+      const about = loader.getByRole("group", { name: "About this card", exact: true });
+      await expect(about.getByText("Stock photo", { exact: true })).toBeVisible();
+      // Never passed off as the collector's own photo: no image named by the card alone.
+      await expect(loader.getByRole("img", { name: cardName })).toHaveCount(0);
+      await expectAccessible(visitor, { label: "Public binder page, a copy's stock photo in the top loader" });
     } finally {
       await visitorContext.close();
     }
 
-    // --- Clean up: the copy goes ------------------------------------------------------
+    // --- Clean up: the copy goes, then the binder --------------------------------------
+    const last = await toChecklist();
+    await last.getByRole("button", { name: `Details for ${short}`, exact: true }).click();
     await yourCopies.getByRole("button", { name: `Remove ${short}, Raw, Excellent`, exact: true }).click();
     await expect(yourCopies.getByText("None yet. Fill in what you know below and add it.")).toBeVisible();
     await confirmRemoved(drawer, `Removed ${short}, Raw, Excellent`);
+    await page.goto("/collection?tab=binders");
+    await shelf.getByRole("button", { name: new RegExp(`^${escapeRe(binderName)}, `) }).click();
+    await page.getByRole("button", { name: "Binder settings", exact: true }).click();
+    await page.getByRole("button", { name: `Rename or delete ${binderName}`, exact: true }).click();
+    await page
+      .getByRole("dialog", { name: `Rename or delete ${binderName}`, exact: true })
+      .getByRole("button", { name: "Delete this binder" })
+      .click();
+    const confirmDelete = page.getByRole("dialog", { name: `Delete ${binderName}?`, exact: true });
+    await confirmDelete.getByRole("button", { name: "Yes, delete it" }).click();
+    await expect(confirmDelete).toBeHidden();
+    await expect(shelf.getByRole("button", { name: new RegExp(`^${escapeRe(binderName)}, `) })).toHaveCount(0);
+    await expect(shelf.getByRole("button", { name: "New binder", exact: true })).toBeVisible();
   },
 );
 

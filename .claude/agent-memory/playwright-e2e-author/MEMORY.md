@@ -222,3 +222,4 @@
 - [ChoiceList Change, said-once](patterns_choicelist_change_description_and_said_once_reason.md) — NEO-729 Change described by folded line; 2+ rows share a reason; readonly joined title
 - [Stock photo specs](patterns_stock_photo_specs_neo381.md) — NEO-381: face description "Stock photo"; servedPhotoSize kind; size=catalog = preview-only
 - [Card-request stock photo](patterns_card_request_stock_photo_fixture.md) — NEO-381 ≥500 px fixture, copy has no photo so Up for Trade shows stock
+- [NEO-381 catalog photo specs](patterns_catalog_photo_specs_neo381.md) — face descriptions (anchor ^Photo$), playerless card names, crew desk unread-first, withdraw/close confirms

@@ -6,21 +6,31 @@
 // it is sent and the button becomes "Suggested for the catalog". The first copy
 // is also flagged Up for trade, so it shows on their public Up for Trade page.
 //
-// The admin (the same account) opens the first suggestion in
-// /admin/card-requests. The suggested front is made in the background at the
-// stock size (the preprocess service's `size=catalog` render), and Approve
+// In /requests the collector writes on the first suggestion's thread, and on
+// the second's opens the close confirm (a photo request's own words) and keeps
+// it open, then withdraws it behind its confirm: "Keep it" takes the keyboard
+// and gives it back, Withdraw takes the request away, and the copy's Edit box
+// offers Suggest again. They suggest card 2 again.
+//
+// The admin (the same account) sees both waiting in /admin/card-requests, and
+// the dashboard's "From collectors" lists the first as a "Photo suggestion";
+// its row opens the review. The suggested front is made in the background at
+// the stock size (the preprocess service's `size=catalog` render), and Approve
 // waits for it (aria-disabled, described by its status line). Approved, the
 // review says it is the card's stock photo now. The second suggestion is
 // declined with a note; its files are deleted.
 //
 // The stock photo reaches the collector: on the public Up for Trade page the
-// first copy's tile is their own photo ("Photo of ..."), and once they remove
-// their copy's own photo the tile becomes the card's stock photo ("Stock photo
-// of ...", marked "Stock photo"). (The in-app card face draws a photo and the
-// drawn card under one accessible name, so the public tile is the perceivable
-// face; the gap is reported with NEO-381.) In /requests the declined
-// suggestion reads "Declined" with the crew's note, the copy keeps its photo,
-// and a reply posts without reopening it (a photo request never reopens).
+// first copy's tile is their own photo ("Photo of ..."). They suggest card 1
+// again: the review shows the live stock front under "Stock photo now", and a
+// decline leaves it standing. They remove their copy's own photo: the drawer's
+// card face, described "Photo" before, is described "Stock photo", and the
+// visitor's tile becomes the card's stock photo ("Stock photo of ...", marked
+// "Stock photo"). Copy 2's line still shows its own front before it goes. In
+// /requests the declined suggestion reads "Declined" with the crew's note, the
+// copy keeps its photo, and a reply posts without reopening it (a photo
+// request never reopens). The approved one's "See it in your binder" opens the
+// card's drawer, its face the stock photo.
 //
 // PREVIEW ONLY: the approve step needs the PR's own preprocess revision. The
 // collector's photo is 1000x1400, and only a `size=catalog` render brings it to
@@ -42,7 +52,14 @@
 // photo. The account's own rows (copies and their photos, the two photo
 // requests, the public name) are the account's; the bootstrap reset clears
 // them. Self-cleaning: both copies are removed through the UI. The set, its two
-// cards and card 1's stock photo stand, per attempt.
+// cards and card 1's stock photo stand, per attempt. The account's rows also
+// hold card 2's withdrawn suggestion (gone with its thread) and card 1's
+// declined second one.
+//
+// The dashboard's "From collectors" is deployment-wide: it draws the eight
+// oldest open asks, every shard's, unread ones first. The collector's message on
+// card 1's thread makes it unread for the crew, so its row is drawn whatever
+// other shards hold open.
 //
 // R5: every action and our own writes get 7 s. The only longer wait is the
 // suggested front being made, EDIT_LANDS (support/photo-viewer.ts, Jason
@@ -103,42 +120,64 @@ test(
     // The Binder picker opens on All, a view that adds nothing (NEO-374): pick Main first.
     await checklist.getByRole("combobox", { name: "Binder" }).selectOption({ label: "Main" });
 
-    /** A card's drawer, its one copy line and that line's Edit form with its photo box. */
+    /** A card's title on the collector's side and on public pages: the set, then its number (a card with no player names no one). */
+    const titleOf = (number: string) => `2024 ${escapeRe(setName)}.*#${number}${END}`;
+
+    /** A card's drawer, its face, its one copy line and that line's Edit form with its photo box. */
     const lineOf = (number: string) => {
       const short = `#${number}`;
-      const drawer = page.getByRole("dialog", { name: new RegExp(`^2024 ${escapeRe(setName)}.*#${number}${END}`) });
+      const drawer = page.getByRole("dialog", { name: new RegExp(`^${titleOf(number)}`) });
+      // The face is no button here: its description says what it shows ("Photo", "Stock photo", "Drawn card").
+      const face = (description: string) =>
+        drawer.getByRole("img", { name: new RegExp(`^${titleOf(number)}`), description: new RegExp(`^${description}$`) });
       const yourCopies = drawer.getByRole("region", { name: `Your copies of ${short}` });
       const form = yourCopies.getByRole("form", { name: "Edit Raw, Excellent", exact: true });
       const box = form.getByRole("region", { name: /^Photos of / });
-      return { short, drawer, yourCopies, form, box };
+      return { short, drawer, face, yourCopies, form, box };
+    };
+    type Line = ReturnType<typeof lineOf>;
+
+    /** From a checklist, open the card's drawer and its line's Edit form. */
+    const openEdit = async (list: Locator, number: string): Promise<Line> => {
+      const line = lineOf(number);
+      await list.getByRole("button", { name: `Details for ${line.short}`, exact: true }).click();
+      await line.yourCopies.getByRole("button", { name: `Edit ${line.short}, Raw, Excellent`, exact: true }).click();
+      await expect(line.form).toBeVisible();
+      return line;
+    };
+
+    /** Press Suggest in the open Edit form: the box says it is sent and the button gives way to a note. */
+    const suggest = async (line: Line, axe = false) => {
+      const button = line.box.getByRole("button", { name: "Suggest for the catalog", exact: true });
+      await expect(button).toBeVisible();
+      if (axe) await expectAccessible(page, { within: line.drawer, label: "Copy photo box with Suggest for the catalog" });
+      await button.click();
+      await expect(line.box.getByRole("status")).toHaveText("Sent! Our crew will give them a look.");
+      // The button gives way to a note while the suggestion is with the crew.
+      await expect(line.box.getByText("Suggested for the catalog", { exact: true })).toBeVisible();
+      await expect(button).toHaveCount(0);
+      if (axe) await expectAccessible(page, { within: line.drawer, label: "Copy photo box, suggested for the catalog" });
+    };
+
+    const closeDrawer = async (line: Line) => {
+      await line.drawer.getByRole("button", { name: "Close card detail" }).click();
+      await expect(line.drawer).toBeHidden();
     };
 
     /** Own the card, open its line's Edit form, add a front and Suggest it. */
     const ownAndSuggest = async (number: string, front: string, then?: (form: Locator) => Promise<void>) => {
-      const { short, drawer, yourCopies, form, box } = lineOf(number);
+      const short = `#${number}`;
       await checklist.getByRole("button", { name: `Have ${short}`, exact: true, pressed: false }).click();
       await expect(checklist.getByRole("button", { name: `Have ${short}, Raw, Excellent`, exact: true, pressed: true })).toBeVisible();
-      await checklist.getByRole("button", { name: `Details for ${short}`, exact: true }).click();
-      await yourCopies.getByRole("button", { name: `Edit ${short}, Raw, Excellent`, exact: true }).click();
-      await expect(form).toBeVisible();
+      const line = await openEdit(checklist, number);
       // No photo, nothing to suggest.
-      await expect(box.getByText("No front photo yet", { exact: true })).toBeAttached();
-      await expect(box.getByRole("button", { name: "Suggest for the catalog" })).toHaveCount(0);
-      await box.getByLabel("Front photo file", { exact: true }).setInputFiles(front);
-      const status = box.getByRole("status");
-      await expect(status).toHaveText("Front photo saved.");
-      const suggest = box.getByRole("button", { name: "Suggest for the catalog", exact: true });
-      await expect(suggest).toBeVisible();
-      await expectAccessible(page, { within: drawer, label: "Copy photo box with Suggest for the catalog" });
-      await suggest.click();
-      await expect(status).toHaveText("Sent! Our crew will give them a look.");
-      // The button gives way to a note while the suggestion is with the crew.
-      await expect(box.getByText("Suggested for the catalog", { exact: true })).toBeVisible();
-      await expect(suggest).toHaveCount(0);
-      await expectAccessible(page, { within: drawer, label: "Copy photo box, suggested for the catalog" });
-      if (then) await then(form);
-      await drawer.getByRole("button", { name: "Close card detail" }).click();
-      await expect(drawer).toBeHidden();
+      await expect(line.box.getByText("No front photo yet", { exact: true })).toBeAttached();
+      await expect(line.box.getByRole("button", { name: "Suggest for the catalog" })).toHaveCount(0);
+      await line.box.getByLabel("Front photo file", { exact: true }).setInputFiles(front);
+      await expect(line.box.getByRole("status")).toHaveText("Front photo saved.");
+      await suggest(line, true);
+      if (then) await then(line.form);
+      await closeDrawer(line);
     };
 
     // Card 1 is also up for trade, so its tile is on the public Up for Trade page.
@@ -148,6 +187,86 @@ test(
       await expect(form).toBeHidden();
     });
     await ownAndSuggest(declined.number, scans[2]);
+
+    // --- The collector's requests: a word on card 1, card 2 withdrawn ----------------
+    await page.goto("/requests?show=open");
+    await expect(page.getByRole("heading", { level: 1, name: "Requests", exact: true })).toBeVisible();
+    const show = page.getByRole("radiogroup", { name: "Show" });
+    await expect(show.getByRole("radio", { name: "Open", exact: true, checked: true })).toBeVisible();
+    const yours = page.getByRole("region", { name: "Your requests" });
+    const requestList = yours.getByRole("list", { name: "Requests" });
+    /** A request's own label: the set, the checklist, the number and the card's name. */
+    const labelOf = (card: { number: string; name: string }) => `2024 ${escapeRe(setName)} .*#${card.number} ${escapeRe(card.name)}`;
+    const requestRow = (card: { number: string; name: string }) =>
+      requestList.getByRole("button", { name: new RegExp(`^${labelOf(card)}`) });
+    const threadOf = (card: { number: string; name: string }) => {
+      const region = page.getByRole("region", { name: new RegExp(`^${labelOf(card)}$`) });
+      return { region, heading: region.getByRole("heading", { level: 2, name: new RegExp(`^${labelOf(card)}$`) }) };
+    };
+    await expect(requestRow(kept)).toBeVisible();
+    await expect(requestRow(declined)).toBeVisible();
+
+    // A word on card 1's suggestion: the crew has it unread (see the header: it puts the row on the dashboard).
+    await requestRow(kept).click();
+    const keptOpen = threadOf(kept);
+    await expect(keptOpen.heading).toBeFocused();
+    const word = `The front is sharp ${T}.`;
+    await keptOpen.region.getByRole("textbox", { name: "Reply to our crew" }).fill(word);
+    await keptOpen.region.getByRole("button", { name: "Send", exact: true }).click();
+    await expect(keptOpen.region.getByRole("status").filter({ hasText: /^Sent\.$/ })).toBeVisible();
+    await expect(
+      keptOpen.region.getByRole("list", { name: "Messages" }).getByRole("listitem").filter({ hasText: word }).getByText("You", { exact: true }),
+    ).toBeVisible();
+    await stepOutOfThread(page, isMobile, keptOpen.region, yours);
+
+    await requestRow(declined).click();
+    const firstTry = threadOf(declined);
+    await expect(firstTry.heading).toBeFocused();
+    // Closing a photo request is final: its confirm says a reply won't reopen it. Kept open here.
+    const closeRequest = firstTry.region.getByRole("button", { name: "Close request", exact: true });
+    await closeRequest.click();
+    const closeConfirm = firstTry.region.getByRole("group", { name: "Close this request?", exact: true });
+    await expect(closeConfirm).toHaveAccessibleDescription("Close it? A reply won't reopen it.");
+    await expect(closeConfirm.getByText("Close it? A reply won't reopen it.", { exact: true })).toBeVisible();
+    const keepOpen = closeConfirm.getByRole("button", { name: "Keep it open", exact: true });
+    await expect(keepOpen).toBeFocused();
+    await keepOpen.click();
+    await expect(closeConfirm).toHaveCount(0);
+    await expect(closeRequest).toBeFocused();
+
+    // Withdraw, behind its confirm: "Keep it" takes the keyboard, and hands it back.
+    const withdrawAsk = firstTry.region.getByRole("button", { name: "Withdraw photo suggestion", exact: true });
+    await withdrawAsk.click();
+    const withdrawConfirm = firstTry.region.getByRole("group", { name: "Withdraw this photo suggestion?", exact: true });
+    await expect(withdrawConfirm).toHaveAccessibleDescription(
+      "Withdraw this photo suggestion? Your copy keeps its photo. This can't be undone.",
+    );
+    const keepIt = withdrawConfirm.getByRole("button", { name: "Keep it", exact: true });
+    await expect(keepIt).toBeFocused();
+    await expectAccessible(page, { within: firstTry.region, label: "Request thread, withdraw a photo suggestion?" });
+    await keepIt.click();
+    await expect(withdrawConfirm).toHaveCount(0);
+    await expect(withdrawAsk).toBeFocused();
+    // Withdrawn: the request goes, thread and all, and the keyboard lands on the line that says so.
+    await withdrawAsk.click();
+    await withdrawConfirm.getByRole("button", { name: "Withdraw", exact: true }).click();
+    const gone = page
+      .getByRole("region", { name: "Thread", exact: true })
+      .getByRole("status")
+      .filter({ hasText: /^That request isn't here anymore\.$/ });
+    await expect(gone).toBeFocused();
+    await expect(page).not.toHaveURL(/[?&]request=/);
+    await expect(firstTry.region).toHaveCount(0);
+    // On a phone the gone thread holds the list's place until "Back to requests".
+    if (isMobile) await page.getByRole("button", { name: "Back to requests", exact: true }).click();
+    await expect(requestList).toBeVisible();
+    await expect(requestRow(kept)).toBeVisible();
+    await expect(requestRow(declined)).toHaveCount(0);
+
+    // --- Card 2: Suggest is on offer again, and they suggest it again ------------------
+    const secondTry = await openEdit(await toChecklist(), declined.number);
+    await suggest(secondTry);
+    await closeDrawer(secondTry);
 
     // --- The admin's queue: both suggestions wait -------------------------------
     await page.goto("/admin/card-requests?status=waiting");
@@ -162,12 +281,24 @@ test(
     await expect(queued(declined)).toBeVisible();
     await expectAccessible(page, { label: "Card Requests, photo suggestions waiting" });
 
+    // --- The dashboard's crew desk: card 1 is a Photo suggestion, its row opens the review --
+    await page.goto("/dashboard");
+    const fromCollectors = page.getByRole("region", { name: "From collectors", exact: true });
+    // Its words run on into its tags: the label, "Photo suggestion", "New message" (the collector's word above).
+    const deskRow = fromCollectors.getByRole("link", {
+      name: new RegExp(`^${labelOf(kept)}\\s*Photo suggestion`),
+    });
+    await expect(deskRow).toBeVisible();
+    await expect(deskRow.getByText("Photo suggestion", { exact: true })).toBeVisible();
+    await expect(deskRow.getByText("New message", { exact: true })).toBeVisible();
+    await expectAccessible(page, { within: fromCollectors, label: "Dashboard, From collectors with a photo suggestion" });
+
     // --- Approve the first, once its photo is made -------------------------------
     const review = page.getByRole("region", { name: "Review" });
     const reviewHeading = (card: { number: string; name: string }) =>
       review.getByRole("heading", { level: 3, name: new RegExp(`^Photo: .*#${card.number} ${escapeRe(card.name)}$`) });
-    await queued(kept).click();
-    await expect(page).toHaveURL(/[?&]open=/);
+    await deskRow.click();
+    await expect(page).toHaveURL(/\/admin\/card-requests\?open=[^&]+$/);
     await expect(reviewHeading(kept)).toBeFocused();
     const keptLabel = ((await reviewHeading(kept).textContent()) ?? "").replace(/^Photo: /, "");
     const suggested = review.getByRole("region", { name: "Suggested", exact: true });
@@ -186,7 +317,7 @@ test(
       .getByRole("link", { name: "Suggested front (opens in a new tab)", exact: true });
     await expect(suggestedFront).toBeVisible();
     // Made at the stock size (`size=catalog`): 1000 px on its long side, from a 1400 px photo.
-    const made = await servedPhotoSize(page, suggestedFront, "href");
+    const made = await servedPhotoSize(page, suggestedFront, "href", "catalog");
     expect(Math.max(made.w, made.h), "the suggested front is made at the stock size").toBe(1000);
     expect(made.w, "and stays portrait").toBeLessThan(made.h);
     await expectAccessible(page, { label: "Photo suggestion review, ready to approve" });
@@ -225,26 +356,55 @@ test(
       await visitor.goto(`/u/${username}/up-for-trade`);
       // A fresh, signed-out app load: the launch gate (R4).
       await expect(visitor.getByRole("heading", { level: 1, name: "Up for Trade" })).toBeVisible({ timeout: LAUNCH_GATE });
-      const ownTile = visitor.getByRole("link", { name: new RegExp(`^Photo of .*#${kept.number}${END}.*, full size \\(opens a new tab\\)$`) });
-      const stockTile = visitor.getByRole("link", { name: new RegExp(`^Stock photo of .*#${kept.number}${END}.*, full size \\(opens a new tab\\)$`) });
+      // The card's public title: the set, then its number (a card with no player names no one; the set is this attempt's).
+      const ownTile = visitor.getByRole("link", {
+        name: new RegExp(`^Photo of ${titleOf(kept.number)}.*, full size \\(opens a new tab\\)$`),
+      });
+      const stockTile = visitor.getByRole("link", {
+        name: new RegExp(`^Stock photo of ${titleOf(kept.number)}.*, full size \\(opens a new tab\\)$`),
+      });
       // Their own photo wins over the card's stock photo.
       await expect(ownTile).toBeVisible();
       await expect(stockTile).toHaveCount(0);
-      await expect(visitor.getByText("Stock photo", { exact: true })).toHaveCount(0);
+      await expect(visitor.getByRole("listitem").filter({ has: ownTile }).getByText("Stock photo", { exact: true })).toHaveCount(0);
+
+      // --- Card 1 suggested again: the review shows the stock photo it would replace --
+      // Approved, the suggestion is closed: Suggest is on offer again for their photo.
+      const resuggest = await openEdit(await toChecklist(), kept.number);
+      await suggest(resuggest);
+      await closeDrawer(resuggest);
+      await page.goto("/admin/card-requests?status=waiting");
+      await expect(page.getByRole("heading", { level: 2, name: "Card Requests" })).toBeVisible();
+      await queued(kept).click();
+      await expect(reviewHeading(kept)).toBeFocused();
+      const stockFrontNow = stockNow
+        .getByRole("list", { name: "Stock photo sides" })
+        .getByRole("link", { name: "Stock front now (opens in a new tab)", exact: true });
+      await expect(stockFrontNow).toBeVisible();
+      await expect(stockNow.getByText("None yet.", { exact: true })).toHaveCount(0);
+      await expectAccessible(page, { label: "Photo suggestion review, a card that has a stock photo" });
+      await review.getByRole("button", { name: "Decline", exact: true }).click();
+      await expect(review.getByRole("status").filter({ hasText: "Declined. Their photo stays on their copy." })).toBeVisible();
+      // Declining the new one leaves the live stock photo where it was.
+      await expect(stockFrontNow).toBeVisible();
+      await review.getByRole("button", { name: "Back to the list", exact: true }).click();
+      await expect(queued(kept)).toHaveCount(0);
 
       // --- The collector removes their copy's own photo ---------------------------
-      const line = lineOf(kept.number);
-      const again = await toChecklist();
-      await again.getByRole("button", { name: `Details for ${line.short}`, exact: true }).click();
-      await line.yourCopies.getByRole("button", { name: `Edit ${line.short}, Raw, Excellent`, exact: true }).click();
-      await expect(line.form).toBeVisible();
-      // Approved, the suggestion is closed: Suggest is on offer again for their photo.
+      const line = await openEdit(await toChecklist(), kept.number);
+      // Their own photo is the card's face until it goes.
+      await expect(line.face("Photo")).toBeVisible();
+      // Declined, the second suggestion is closed too: Suggest is on offer again.
       await expect(line.box.getByRole("button", { name: "Suggest for the catalog", exact: true })).toBeVisible();
       await line.box.getByRole("button", { name: "Remove front", exact: true }).click();
       await expect(line.box.getByRole("status")).toHaveText("Front photo removed.");
       await expect(line.box.getByText("No front photo yet", { exact: true })).toBeAttached();
       // With no photo of their own there is nothing to suggest.
       await expect(line.box.getByRole("button", { name: "Suggest for the catalog" })).toHaveCount(0);
+      // The drawer, still open: the card's face is its stock photo now, under the same name.
+      await expect(line.face("Stock photo")).toBeVisible();
+      await expect(line.face("Photo")).toHaveCount(0);
+      await expectAccessible(page, { within: line.drawer, label: "Card drawer, the face is the card's stock photo" });
 
       // --- ...and the card's stock photo stands in on the visitor's tile -----------
       await expect(stockTile).toBeVisible();
@@ -261,6 +421,10 @@ test(
       const { short, drawer, yourCopies } = lineOf(number);
       const list = await toChecklist();
       await list.getByRole("button", { name: `Details for ${short}`, exact: true }).click();
+      // Declined, card 2's suggestion took nothing from the copy: its line still shows its own front.
+      const ownThumb = yourCopies.getByRole("button", { name: "Open photos of Raw, Excellent", exact: true });
+      if (number === declined.number) await expect(ownThumb).toBeVisible();
+      else await expect(ownThumb).toHaveCount(0);
       await yourCopies.getByRole("button", { name: `Remove ${short}, Raw, Excellent`, exact: true }).click();
       await expect(yourCopies.getByText("None yet. Fill in what you know below and add it.")).toBeVisible();
       await confirmRemoved(drawer, `Removed ${short}, Raw, Excellent`);
@@ -269,10 +433,8 @@ test(
     // --- The collector's thread: declined, with the crew's note, and it stays closed --
     await page.goto("/requests");
     await expect(page.getByRole("heading", { level: 1, name: "Requests", exact: true })).toBeVisible();
-    const show = page.getByRole("radiogroup", { name: "Show" });
     // The decline's note is a new reply, so the page opens on New reply.
     await expect(show.getByRole("radio", { name: "New reply", checked: true })).toBeVisible();
-    const yours = page.getByRole("region", { name: "Your requests" });
     const row = yours.getByRole("list", { name: "Requests" }).getByRole("button", { name: new RegExp(`^${escapeRe(declinedLabel)}`) });
     await expect(row.getByText("Declined", { exact: true })).toBeVisible();
     await expect(row.getByText("New reply", { exact: true })).toBeVisible();
@@ -309,15 +471,24 @@ test(
     // --- The approved one: added, with a way to the card ----------------------------
     await stepOutOfThread(page, isMobile, thread, yours);
     await show.getByRole("radio", { name: "Closed" }).click();
-    const keptRow = yours.getByRole("list", { name: "Requests" }).getByRole("button", { name: new RegExp(`^${escapeRe(keptLabel)}`) });
-    await expect(keptRow.getByText("Added", { exact: true })).toBeVisible();
+    // Card 1 has two closed suggestions: the approved one and the second, declined.
+    const keptRows = yours.getByRole("list", { name: "Requests" }).getByRole("button", { name: new RegExp(`^${escapeRe(keptLabel)}`) });
+    await expect(keptRows.filter({ has: page.getByText("Declined", { exact: true }) })).toBeVisible();
+    const keptRow = keptRows.filter({ has: page.getByText("Added", { exact: true }) });
+    await expect(keptRow).toBeVisible();
     await keptRow.click();
     const keptThread = page.getByRole("region", { name: keptLabel, exact: true });
     await expect(keptThread.getByRole("heading", { level: 2, name: keptLabel, exact: true })).toBeFocused();
     await expect(keptThread.getByRole("list", { name: "Your suggested photo" }).getByRole("link", { name: "Your suggested front (opens in a new tab)", exact: true })).toBeVisible();
-    await expect(keptThread.getByRole("link", { name: "See it in your binder", exact: true })).toBeVisible();
+    const seeIt = keptThread.getByRole("link", { name: "See it in your binder", exact: true });
+    await expect(seeIt).toBeVisible();
     await expectAccessible(page, { label: "Request thread, an approved photo suggestion" });
-    await stepOutOfThread(page, isMobile, keptThread, yours);
+    // "See it in your binder" opens the card's drawer; with the copy gone, its face is the stock photo.
+    await seeIt.click();
+    await expect(page).toHaveURL(/\/collection\?(.*&)?card=[^&]+/);
+    const binderView = lineOf(kept.number);
+    await expect(binderView.drawer).toBeVisible();
+    await expect(binderView.face("Stock photo")).toBeVisible();
   },
 );
 
