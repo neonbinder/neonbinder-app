@@ -182,6 +182,24 @@ test(
     await expect(later).toBeFocused();
     await expect(later).not.toHaveAttribute("aria-current", "true");
 
+    // NEO-735: Escape in a year field is the keyboard Cancel, with the same
+    // outcome: stint unchanged, add row empty, focus back on the row.
+    await later.click();
+    await expect(fromYear).toBeFocused();
+    await expect(toYear).toHaveValue("2012");
+    await expect(later).toHaveAttribute("aria-current", "true");
+    await toYear.fill("2014");
+    await toYear.press("Escape");
+    await expect(later).toBeVisible();
+    await expect(page.getByRole("button", { name: new RegExp(`${team} · 2010–2014`) })).toHaveCount(0);
+    await expect(fromYear).toHaveValue("");
+    await expect(toYear).toHaveValue("");
+    await expect(addStint).toBeVisible();
+    await expect(updateStint).toBeHidden();
+    await expect(cancelEdit).toBeHidden();
+    await expect(later).toBeFocused();
+    await expect(later).not.toHaveAttribute("aria-current", "true");
+
     // NEO-735: the "Update stint" button (a pointer, where the first edit used
     // Enter) updates the stint in place too.
     await later.click();
