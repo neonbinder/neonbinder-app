@@ -2937,7 +2937,12 @@ function nameSourceOptions(
       out.push({ source, value: m.card.cardName });
     }
   }
-  const listed = checklistPlayersOf(state, m.card);
+  // NEO-736 (Jason, 2026-12-05): a difference the Tidy Up cameo button would
+  // offer (`checklistConflict.players.cameoShaped`, read by the server with
+  // `tidyCameo`'s rule) shows no checklist name here; Tidy Up asks about it.
+  const listed = m.card.checklistConflict?.players?.cameoShaped
+    ? undefined
+    : checklistPlayersOf(state, m.card);
   if (listed !== undefined) {
     const cardPlayers = (m.card.players ?? []).map((n) => n.trim()).filter(Boolean);
     const answers: string[][] = [
@@ -3011,6 +3016,30 @@ function settledNameOf(
   const sources = nameSourceOptions(state, m);
   if (!sources.some((o) => o.source === "checklist")) return undefined;
   return findChoice(pickChoices(sources), picked)?.value;
+}
+
+/**
+ * NEO-736 — the name Confirm saves for a Matched row whose pills were shown:
+ * the operator's pick when the checklist's name was on offer (`settledNameOf`),
+ * else the checked pill (their click moves a marketplace pill's
+ * `nameConflict.chosen`, which `nameChoiceOf` reads; untouched, it is the
+ * preselect). The checked pill settles a row whose pills include the
+ * checklist's, and any shown row still carrying a players disagreement
+ * (`carriesPlayersConflict`: the checklist agreed with one marketplace, so its
+ * pill is hidden but its disagreement with the other marketplace remains).
+ * A row that showed no pills has none; a pick no longer on offer settles
+ * nothing, as before.
+ */
+function confirmedNameOf(
+  state: Pick<State, "checklistLinks" | "checklistRows" | "namePicks">,
+  m: MatchedPair,
+  carriesPlayersConflict: boolean,
+): string | undefined {
+  const picked = settledNameOf(state, m);
+  if (picked !== undefined) return picked;
+  if (state.namePicks.has(candidateKey(m.card))) return undefined;
+  const shown = nameChoiceOf(state, m);
+  return shown && (shown.hasChecklist || carriesPlayersConflict) ? shown.chosen : undefined;
 }
 
 /**
@@ -4511,28 +4540,20 @@ export default function CardPairingModal({
       // disagreement arrives.
       //
       // NEO-736: Confirm accepts the preselected name, as it does a number. A
-      // row whose name pills were shown and never clicked is read as if the
-      // checked pill had been clicked, so a name the operator already saw here
-      // is not asked again in Tidy Up. Rows with no pills keep today's path.
-      const confirmedPicks = new Map(state.namePicks);
-      for (const m of state.matched) {
-        const key = candidateKey(m.card);
-        if (confirmedPicks.has(key)) continue;
-        const shown = nameChoiceOf(state, m);
-        if (shown?.hasChecklist) confirmedPicks.set(key, shown.chosen);
-      }
-      if (confirmedPicks.size > 0) {
-        const pickState = { ...state, namePicks: confirmedPicks };
-        const pairs = new Map(state.matched.map((m) => [candidateKey(m.card), m]));
-        cards = cards.map((card) => {
-          const key = candidateKey(card);
-          const pair = pairs.get(key);
-          if (!pair || !confirmedPicks.has(key)) return card;
-          const name = settledNameOf(pickState, pair);
-          if (name === undefined) return card;
-          return settlePlayersByName({ ...card, cardName: name }, name);
-        });
-      }
+      // row whose name pills were shown is read as the name the operator saw
+      // checked (their click, else the preselect), whichever sources the pills
+      // came from, so a name already seen here is never asked again in Tidy Up.
+      // A difference the cameo button would offer showed no pills and goes to
+      // Tidy Up as it is. Rows with no pills keep today's path.
+      const pairs = new Map(state.matched.map((m) => [candidateKey(m.card), m]));
+      cards = cards.map((card) => {
+        const key = candidateKey(card);
+        const pair = pairs.get(key);
+        if (!pair || card.checklistConflict?.players?.cameoShaped) return card;
+        const name = confirmedNameOf(state, pair, !!card.checklistConflict?.players);
+        if (name === undefined) return card;
+        return settlePlayersByName({ ...card, cardName: name }, name);
+      });
       // NEO-496: the checklist rows the operator kept, as cards of their own,
       // after every marketplace card (so `conflictsByIndex` still addresses
       // the matched pairs at the front). Unkept rows are dropped. Then the

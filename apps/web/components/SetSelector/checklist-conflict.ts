@@ -12,6 +12,8 @@
  * side, and the commit refuses any card still carrying a conflict.
  */
 
+import { playersAgree } from "@/lib/checklists/match-published-checklist";
+
 /**
  * How a card's team was settled at fetch time:
  *  - "answered"  — BSC's per-card lookup replied (with a team or with none);
@@ -28,7 +30,11 @@ export type ChecklistSides = { marketplace: string[]; checklist: string[] };
 
 /** What the checklist and the marketplace disagree about on one card. */
 export type ChecklistConflict = {
-  players?: ChecklistSides;
+  /**
+   * `cameoShaped` (NEO-736): the server read this disagreement with the Tidy Up
+   * cameo rule, so Match Cards shows no name pills for it.
+   */
+  players?: ChecklistSides & { cameoShaped?: true };
   teams?: ChecklistSides;
 };
 
@@ -129,12 +135,24 @@ export function settlePlayersByName<T extends ChecklistConflictCard>(card: T, na
       .join(" / ")
       .toLowerCase();
   const wanted = name.trim().toLowerCase();
+  // NEO-736: a name that is the very text of a side settles to that side; one
+  // that is not (a marketplace's "Max" against the checklist's "Max Kilby")
+  // settles to the side it AGREES with, by the one rule the dialog and the
+  // server use for "the same name" (`playersAgree`).
+  const asked = name
+    .split(" / ")
+    .map((n) => n.trim())
+    .filter(Boolean);
   const choice: ChecklistChoice | undefined =
     joined(players.checklist) === wanted
       ? "checklist"
       : joined(players.marketplace) === wanted
         ? "marketplace"
-        : undefined;
+        : playersAgree(asked, players.checklist)
+          ? "checklist"
+          : playersAgree(asked, players.marketplace)
+            ? "marketplace"
+            : undefined;
   if (!choice) return card;
   const teams = card.checklistConflict?.teams;
   const settled = applyChecklistChoice({ ...card, checklistConflict: { players } }, choice);

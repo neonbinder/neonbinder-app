@@ -378,3 +378,187 @@ describe("de-dupe", () => {
     expect(namePills()).toHaveLength(0);
   });
 });
+
+/**
+ * NEO-736 round 2. Match Cards owns every name it SHOWED: Confirm settles the
+ * checked pill (their click, else the preselect) whichever sources the pills
+ * came from. A difference the Tidy Up cameo button would offer shows no pills
+ * and goes to Tidy Up as it is.
+ */
+describe("names the marketplaces disagree about, where the checklist sides with one", () => {
+  // BSC says Dax, SportLots says Max, the checklist says Max: the checklist's
+  // pill is hidden (it agrees with SportLots) but the server still sent its
+  // players disagreement with BSC's name.
+  const leak = (n = "OV-MAKI"): PairingCard => ({
+    cardNumber: n,
+    cardName: DAX,
+    players: [DAX],
+    platformData: {
+      bsc: { ref: `bsc-${n}`, setId: "set-1" },
+      sportlots: { ref: `#${n}`, setId: "884412" },
+    },
+    nameConflict: { bsc: DAX, sportlots: MAX },
+    checklistLink: {
+      via: "playerName",
+      confidence: 0.9,
+      row: { number: "NNO", noNumber: true, players: [MAX], teams: [], cardName: MAX },
+      revert: { teamsFromRow: false },
+    },
+    checklistConflict: players([DAX], [MAX]),
+  });
+
+  test("shows the two marketplace pills only", () => {
+    mount({ autoMatched: [{ card: leak(), confidence: 0.9 }] });
+    expandMatched();
+    expect(pillNames()).toEqual([DAX, MAX]);
+    expect(checkedName()).toEqual([DAX]);
+  });
+
+  test("an untouched row confirms with the preselected name: no players disagreement is left", async () => {
+    const { onConfirm } = mount({ autoMatched: [{ card: leak(), confidence: 0.9 }] });
+    expandMatched();
+    await confirm();
+    const [card] = confirmed(onConfirm);
+    expect(card.cardName).toBe(DAX);
+    expect(card.players).toEqual([DAX]);
+    expect(card.checklistConflict).toBeUndefined();
+  });
+
+  test("a clicked row confirms the click, not the preselect", async () => {
+    const { onConfirm } = mount({ autoMatched: [{ card: leak(), confidence: 0.9 }] });
+    expandMatched();
+    fireEvent.click(pill(MAX));
+    expect(checkedName()).toEqual([MAX]);
+    await confirm();
+    const [card] = confirmed(onConfirm);
+    expect(card.cardName).toBe(MAX);
+    expect(card.players).toEqual([MAX]);
+    expect(card.checklistConflict).toBeUndefined();
+  });
+
+  test("a name the checklist spells differently settles to the side it agrees with", async () => {
+    const spelled = leak();
+    // SportLots keeps a trailing "SP" the checklist drops: the same name.
+    spelled.nameConflict = { bsc: DAX, sportlots: `${MAX} SP` };
+    const { onConfirm } = mount({ autoMatched: [{ card: spelled, confidence: 0.9 }] });
+    expandMatched();
+    expect(pillNames()).toEqual([DAX, `${MAX} SP`]);
+    fireEvent.click(pill(`${MAX} SP`));
+    await confirm();
+    const [card] = confirmed(onConfirm);
+    expect(card.cardName).toBe(`${MAX} SP`);
+    expect(card.players).toEqual([MAX]);
+    expect(card.checklistConflict).toBeUndefined();
+  });
+
+  test("a teams disagreement on the same card still waits for the wizard", async () => {
+    const withTeams = leak();
+    withTeams.checklistConflict = {
+      ...players([DAX], [MAX]),
+      teams: { marketplace: ["Mets"], checklist: ["Yankees"] },
+    };
+    const { onConfirm } = mount({ autoMatched: [{ card: withTeams, confidence: 0.9 }] });
+    expandMatched();
+    await confirm();
+    expect(confirmed(onConfirm)[0].checklistConflict).toEqual({
+      teams: { marketplace: ["Mets"], checklist: ["Yankees"] },
+    });
+  });
+
+  test("a mixed Confirm: one clicked row, one untouched, one with no pills", async () => {
+    const quiet: PairingCard = {
+      cardNumber: "OV-QUIET",
+      cardName: "Pat Quiet",
+      players: ["Pat Quiet"],
+      platformData: {
+        bsc: { ref: "bsc-OV-QUIET", setId: "set-1" },
+        sportlots: { ref: "#OV-QUIET", setId: "884412" },
+      },
+      checklistConflict: { teams: { marketplace: ["Mets"], checklist: ["Yankees"] } },
+    };
+    const { onConfirm } = mount({
+      autoMatched: [
+        { card: leak("OV-CLICK"), confidence: 0.9 },
+        { card: leak("OV-UNTOUCHED"), confidence: 0.9 },
+        { card: quiet, confidence: 1 },
+      ],
+    });
+    expandMatched();
+    fireEvent.click(pill(MAX, "#OV-CLICK"));
+    await confirm();
+    const byNumber = new Map(confirmed(onConfirm).map((c) => [c.cardNumber, c]));
+    expect(byNumber.get("OV-CLICK")).toMatchObject({ cardName: MAX, players: [MAX] });
+    expect(byNumber.get("OV-CLICK")?.checklistConflict).toBeUndefined();
+    expect(byNumber.get("OV-UNTOUCHED")).toMatchObject({ cardName: DAX, players: [DAX] });
+    expect(byNumber.get("OV-UNTOUCHED")?.checklistConflict).toBeUndefined();
+    expect(byNumber.get("OV-QUIET")?.checklistConflict).toEqual({
+      teams: { marketplace: ["Mets"], checklist: ["Yankees"] },
+    });
+  });
+
+  test("a row unlinked from its checklist row gets no pick", async () => {
+    const { onConfirm } = mount(daxWorld());
+    linkDax();
+    fireEvent.click(pill(MAX_PILL));
+    fireEvent.click(screen.getByLabelText(/^Unlink card #OV-MAKI .* from checklist row/));
+    await confirm();
+    // The card left Matched with the link, so nothing of the pick is saved.
+    expect(confirmed(onConfirm).filter((c) => c.cardName === MAX)).toEqual([]);
+    expect(confirmed(onConfirm).filter((c) => c.checklistConflict)).toEqual([]);
+  });
+
+  test("a pair taken apart keeps both cards' own names and settles nothing", async () => {
+    const { onConfirm } = mount({ autoMatched: [{ card: leak(), confidence: 0.9 }] });
+    expandMatched();
+    fireEvent.click(pill(MAX));
+    fireEvent.click(screen.getByLabelText(/^Unlink #OV-MAKI/));
+    await confirm();
+    const sent = confirmed(onConfirm);
+    expect(sent.some((c) => c.nameConflict || c.checklistConflict)).toBe(false);
+    expect(sent.some((c) => c.cardName === MAX)).toBe(false);
+  });
+});
+
+describe("a difference the Tidy Up cameo button would offer", () => {
+  const LINDOR = "Francisco Lindor";
+  const TITLE = "It Takes Two CPC";
+  const cameo = (cameoShaped: boolean): PairingCard => ({
+    cardNumber: "OV-CAMEO",
+    cardName: TITLE,
+    players: [TITLE],
+    platformData: { bsc: { ref: "bsc-OV-CAMEO", setId: "set-1" } },
+    unmatched: "sl",
+    checklistLink: {
+      via: "playerFuzzy",
+      confidence: 0.8,
+      row: { number: "NNO", noNumber: true, players: [LINDOR], teams: [], cardName: LINDOR },
+      revert: { teamsFromRow: false },
+    },
+    checklistConflict: {
+      players: {
+        marketplace: [TITLE],
+        checklist: [LINDOR],
+        ...(cameoShaped ? { cameoShaped: true as const } : {}),
+      },
+    },
+  });
+
+  test("shows no name pills, and Confirm leaves the players disagreement for Tidy Up", async () => {
+    const { onConfirm } = mount({ unmatchedBsc: [cameo(true)] });
+    expandMatched();
+    expect(namePills()).toHaveLength(0);
+    await confirm();
+    const [card] = confirmed(onConfirm);
+    expect(card.cardName).toBe(TITLE);
+    expect(card.checklistConflict?.players).toMatchObject({
+      marketplace: [TITLE],
+      checklist: [LINDOR],
+    });
+  });
+
+  test("the same difference without the server's mark still shows its pills", () => {
+    mount({ unmatchedBsc: [cameo(false)] });
+    expandMatched();
+    expect(pillNames()).toEqual([TITLE, `${LINDOR} · your checklist`]);
+  });
+});

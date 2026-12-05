@@ -16956,6 +16956,56 @@ export async function resolveChecklistPlaceSets(
   };
 }
 
+/**
+ * NEO-736 — stamp `cameoShaped` on every players disagreement the Tidy Up cameo
+ * button would offer, by the same rule (`tidyCameo.cameoOfferForValues`, read
+ * through `tidyCameo.cameoShapedForSet`). Match Cards shows no name pills for
+ * such a card, so the dialog needs only this boolean, not a player lookup.
+ * Shared by `fetchCardChecklist` step 3c and `publishedChecklistPairs`, like
+ * the resolvers above.
+ *
+ * Only a disagreement of one name against one name can be a cameo, so only
+ * those are asked; at most `MAX_CAMEO_SHAPED_PAIRS` per query, and at most
+ * `MAX_CAMEO_SHAPED_CHECKS` per call. A disagreement past the cap, or in a
+ * batch that fails, is left unmarked: it shows its pills as it did before.
+ * The fetch neither fails nor guesses (rule 8).
+ */
+export const MAX_CAMEO_SHAPED_CHECKS = 200;
+/** The query's own cap (`tidyCameo.MAX_CAMEO_SHAPED_PAIRS`, not imported: it would make a cycle). */
+const CAMEO_SHAPED_BATCH = 40;
+export async function markCameoShapedConflicts(
+  ctx: Pick<ActionCtx, "runQuery">,
+  selectorOptionId: Id<"selectorOptions">,
+  conflicts: ReadonlyArray<{
+    players?: {
+      marketplace: string[];
+      checklist: string[];
+      cameoShaped?: true;
+    };
+    teams?: unknown;
+  }>,
+): Promise<void> {
+  const asked = conflicts
+    .flatMap((c) => (c.players ? [c.players] : []))
+    .filter((p) => p.marketplace.length === 1 && p.checklist.length === 1)
+    .slice(0, MAX_CAMEO_SHAPED_CHECKS);
+  for (let i = 0; i < asked.length; i += CAMEO_SHAPED_BATCH) {
+    const batch = asked.slice(i, i + CAMEO_SHAPED_BATCH);
+    let answers: boolean[];
+    try {
+      answers = await ctx.runQuery(internal.tidyCameo.cameoShapedForSet, {
+        selectorOptionId,
+        pairs: batch.map((p) => ({ marketplace: p.marketplace, checklist: p.checklist })),
+      });
+    } catch {
+      continue;
+    }
+    batch.forEach((p, j) => {
+      if (answers[j]) p.cameoShaped = true;
+    });
+  }
+}
+
 const previewCardFields = {
   cardNumber: v.string(),
   cardName: v.string(),
@@ -18824,6 +18874,16 @@ export const fetchCardChecklist = action({
           card.teamLookup = "checklist";
           checklistAnswered.add(card);
         }
+        // NEO-736 — a players disagreement the Tidy Up cameo button would offer
+        // is marked, so Match Cards shows no name pills for it.
+        await markCameoShapedConflicts(
+          ctx,
+          args.selectorOptionId,
+          match.matches.flatMap((m) => {
+            const conflict = out[m.cardIndex].checklistConflict;
+            return conflict ? [conflict] : [];
+          }),
+        );
         // NEO-496 (D10) — a row no card paired is a card of its own: number,
         // players and teams from the row, no marketplace link. Its team is
         // the checklist's answer (never looked up: it has no BSC ref); a row
