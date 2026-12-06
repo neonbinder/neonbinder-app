@@ -1,8 +1,9 @@
 // NEO-743 (R1): a card-type chip token a checklist prints in a row's NAME cell ("Team Leaders LL",
 // "Checklist 1-10 CL") is the checklist's claim about the card: the card the commit makes from the
 // row is born with that chip pressed, and its description, rebuilt, says the chip's long form
-// ("League Leaders (LL)."). A token in the TEAM cell is no claim: "AS Roma" is a club, so that
-// row's card is born with no AS chip.
+// ("League Leaders (LL)."). The letters come out of the card's name like RC does (Jason,
+// 2026-12-06): the cards are "Team Leaders" and "Checklist 1-10", and the title has no LL. A token
+// in the TEAM cell is no claim: "AS Roma" is a club, so that row's card is born with no AS chip.
 //
 // Jason (NEO-743): a card gets a chip "when the checklist or marketplace data says so (the same
 // way MGR and Prospect are set today)"; "Nothing is guessed from the card's name."
@@ -10,8 +11,8 @@
 // R2: each claim is read off the stored card in its drawer (aria-pressed reads the stored row);
 // each pressed chip is paired with the other card's chip off, and the team-cell card's AS off is
 // paired with the drawer's own positives (its card name, the AS toggle offered). The description
-// line is anchored (`^League Leaders \(LL\)\.$`, multiline), which the card's name ("Team Leaders
-// LL") cannot satisfy.
+// line is anchored (`^League Leaders \(LL\)\.$`, multiline), which the card's name ("Team Leaders")
+// cannot satisfy.
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `ccl`): ONE hand-made set per attempt, `ccl<token>`, under
 // the REAL `Baseball` › 2024 › `Topps` (card #3 names a catalogue player), `Insert` › `Base`, no
@@ -31,7 +32,7 @@
 // card-type chip spec's (`card-type-chips-team-card-born-tc-and-only-in-the-description`).
 import type { Locator } from "@playwright/test";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { cardDescription, closeCardDrawer, openCardDrawer } from "../../support/also-pictured";
+import { cardDescription, cardTitle, closeCardDrawer, openCardDrawer } from "../../support/also-pictured";
 import { confirmDeleteCardButton, deleteCardButton, editCardButton } from "../../support/cards";
 import { usePastedChecklist } from "../../support/published-checklist";
 import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
@@ -71,7 +72,7 @@ test(
 
     // ══ #1: the name cell's LL is born pressed; Regenerate names it in the description ══
     let drawer = await openCardDrawer(page, "1");
-    await expect(drawer.getByRole("textbox", { name: "Card name", exact: true })).toHaveValue("Team Leaders LL");
+    await expect(drawer.getByRole("textbox", { name: "Card name", exact: true }), "the LL came out of the name").toHaveValue("Team Leaders");
     await expect(chip(drawer, "LL"), "#1 is born with the checklist's LL").toHaveAttribute("aria-pressed", "true");
     // Paired (R2): only the chip the row printed; no team and no player, so not a team card either.
     await expect(chip(drawer, "CL")).toHaveAttribute("aria-pressed", "false");
@@ -79,12 +80,13 @@ test(
     await drawer.getByRole("button", { name: "Regenerate card title", exact: true, disabled: false }).click();
     await expect(cardDescription(drawer), "the description says the chip's long form").toHaveValue(/^League Leaders \(LL\)\.$/m);
     await expect(cardDescription(drawer)).not.toHaveValue(/^Checklist \(CL\)\.$/m);
+    await expect(cardTitle(drawer), "the title carries no LL letters").not.toHaveValue(/\bLL\b/);
     await expectAccessible(page, { within: drawer, label: "Card drawer, a card born with the checklist's LL chip, description rebuilt" });
     await closeCardDrawer(drawer);
 
     // ══ #2: the same for CL ══
     drawer = await openCardDrawer(page, "2");
-    await expect(drawer.getByRole("textbox", { name: "Card name", exact: true })).toHaveValue("Checklist 1-10 CL");
+    await expect(drawer.getByRole("textbox", { name: "Card name", exact: true })).toHaveValue("Checklist 1-10");
     await expect(chip(drawer, "CL"), "#2 is born with the checklist's CL").toHaveAttribute("aria-pressed", "true");
     await expect(chip(drawer, "LL")).toHaveAttribute("aria-pressed", "false");
     await closeCardDrawer(drawer);

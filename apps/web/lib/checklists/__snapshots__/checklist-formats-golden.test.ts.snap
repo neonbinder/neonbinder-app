@@ -1818,7 +1818,7 @@ exports[`golden — CSV fixtures > 1984-football-topps-base.csv: leaf and set pa
       "number": "202",
       "players": [
         "1983 Passing Leaders - Dan Marino",
-        "Steve Bartkowski LL",
+        "Steve Bartkowski",
       ],
       "teams": [],
     },
@@ -1832,7 +1832,7 @@ exports[`golden — CSV fixtures > 1984-football-topps-base.csv: leaf and set pa
         "1983 Receiving Leaders - Todd Christensen",
         "Charlie Brown",
         "Earnest Gray",
-        "Roy Green LL",
+        "Roy Green",
       ],
       "teams": [],
     },
@@ -1844,7 +1844,7 @@ exports[`golden — CSV fixtures > 1984-football-topps-base.csv: leaf and set pa
       "number": "204",
       "players": [
         "1983 Rushing Leaders - Curt Warner",
-        "Eric Dickerson LL",
+        "Eric Dickerson",
       ],
       "teams": [],
     },
@@ -1856,7 +1856,7 @@ exports[`golden — CSV fixtures > 1984-football-topps-base.csv: leaf and set pa
       "number": "205",
       "players": [
         "1983 Scoring Leaders - Gary Anderson",
-        "Mark Moseley LL",
+        "Mark Moseley",
       ],
       "teams": [],
     },
@@ -1869,7 +1869,7 @@ exports[`golden — CSV fixtures > 1984-football-topps-base.csv: leaf and set pa
       "players": [
         "1983 Interception Leaders - Vann McElroy",
         "Ken Riley",
-        "Mark Murphy LL",
+        "Mark Murphy",
       ],
       "teams": [],
     },
@@ -1881,7 +1881,7 @@ exports[`golden — CSV fixtures > 1984-football-topps-base.csv: leaf and set pa
       "number": "207",
       "players": [
         "1983 Punting Leaders - Rich Camarillo",
-        "Greg Coleman LL",
+        "Greg Coleman",
       ],
       "teams": [],
     },
@@ -3560,7 +3560,7 @@ exports[`golden — CSV fixtures > 1984-football-topps-base.csv: leaf and set pa
       ],
     },
     {
-      "cardName": "Checklist 1-132 CL",
+      "cardName": "Checklist 1-132",
       "chips": [
         "CL",
       ],
@@ -3570,7 +3570,7 @@ exports[`golden — CSV fixtures > 1984-football-topps-base.csv: leaf and set pa
       "teams": [],
     },
     {
-      "cardName": "Checklist 133-264 CL",
+      "cardName": "Checklist 133-264",
       "chips": [
         "CL",
       ],
@@ -3580,7 +3580,7 @@ exports[`golden — CSV fixtures > 1984-football-topps-base.csv: leaf and set pa
       "teams": [],
     },
     {
-      "cardName": "Checklist 265-396 CL",
+      "cardName": "Checklist 265-396",
       "chips": [
         "CL",
       ],

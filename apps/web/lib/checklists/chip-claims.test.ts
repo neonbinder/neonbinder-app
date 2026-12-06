@@ -90,9 +90,30 @@ describe("a row's chip claim, with nothing else moved", () => {
     const [row] = rows("2 Steve Bartkowski LL - Falcons");
     expect(row.chips).toEqual(["LL"]);
     const { chips: _chips, ...rest } = row;
-    // The printed token stays in the name, as it always did.
-    expect(rest).toEqual({ ...plain, players: ["Steve Bartkowski LL"] });
+    // The printed token is read, then comes out of the name, as RC does (Jason, 2026-12-06).
+    expect(rest).toEqual(plain);
     expect(plain.chips).toBeUndefined();
+  });
+
+  it("takes every claimed chip token out of a name, like RC, and never a team's letters", () => {
+    expect(rows("5 Mike Trout LL AS ASR - Angels")[0]).toMatchObject({
+      players: ["Mike Trout"],
+      teams: ["Angels"],
+      chips: ["LL", "AS"],
+    });
+    expect(rows("6 Mike Trout RC LL - Angels")[0]).toMatchObject({ players: ["Mike Trout"], chips: ["LL"] });
+    // A team cell is never stripped (a delimited file's team column claims nothing either).
+    expect(
+      parsePublishedChecklist("Number,Player,Team\n7,Ciro Immobile LL,AS Roma").rows[0],
+    ).toMatchObject({ players: ["Ciro Immobile"], teams: ["AS Roma"], chips: ["LL"] });
+    expect(rows("8 Team Leaders LL")[0]).toMatchObject({ players: [], cardName: "Team Leaders", chips: ["LL"] });
+    expect(rows("9 Mets TC")[0]).toMatchObject({ players: [], cardName: "Mets", chips: ["TC"] });
+  });
+
+  it("keeps a name that holds the letters, and a name that is only a chip", () => {
+    expect(rows("10 Alassan Costa - Angels")[0]).toMatchObject({ players: ["Alassan Costa"] });
+    expect(rows("11 Lloyd Cole - Angels")[0].chips).toBeUndefined();
+    expect(rows("12 LL - Angels")[0]).toMatchObject({ players: ["LL"], chips: ["LL"] });
   });
 
   it("sets no chips key on a row that prints none", () => {
@@ -119,7 +140,7 @@ describe("a row's chip claim, with nothing else moved", () => {
       ["3", ["AS"]],
       ["LL4", undefined],
     ]);
-    expect(out.rows[0]).toMatchObject({ players: ["Mike Trout LL"], teams: ["Angels"] });
+    expect(out.rows[0]).toMatchObject({ players: ["Mike Trout"], teams: ["Angels"] });
   });
 
   it("a team cell claims nothing: AS Roma and AS Monaco are clubs, not All-Stars", () => {
@@ -196,15 +217,19 @@ describe("the 1984 Topps football checklist", () => {
     ]);
   });
 
-  it("removes nothing: the printed token stays in the names it was read from", async () => {
+  it("claims the token, then takes it out of the names it was read from", async () => {
     const { rows } = await parse();
     const leaders = rows.find((r) => r.number === "202");
     expect(leaders).toMatchObject({
-      players: ["1983 Passing Leaders - Dan Marino", "Steve Bartkowski LL"],
+      players: ["1983 Passing Leaders - Dan Marino", "Steve Bartkowski"],
       teams: [],
       noTeam: true,
+      chips: ["LL"],
     });
-    expect(rows.find((r) => r.number === "394")).toMatchObject({ cardName: "Checklist 1-132 CL" });
+    expect(rows.find((r) => r.number === "394")).toMatchObject({
+      cardName: "Checklist 1-132",
+      chips: ["CL"],
+    });
   });
 });
 
@@ -232,7 +257,7 @@ describe("a chip claim through match and apply", () => {
   it("a chips row keeps its chips through the client's relink request and the server's paired row", () => {
     const row: ChecklistLinkRow = {
       number: "202",
-      players: ["Steve Bartkowski LL"],
+      players: ["Steve Bartkowski"],
       teams: [],
       noTeam: true,
       chips: ["LL"],

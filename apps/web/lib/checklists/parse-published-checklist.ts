@@ -605,6 +605,24 @@ function mergeChips(a: readonly string[], b: readonly string[]): string[] {
   return CHIP_ORDER.filter((token) => all.has(token));
 }
 
+/** The chip tokens `CHIP_TOKEN` claims (but "1st" and FBC, which `dropMarkers` already takes), bounded the same way. */
+const CHIP_NAME_TOKENS = /(^|[\s,/;()[\]{}])(?:TC|CL|LL|AS|ASR|HL|RB|PS|AW|CO|DP)(?=$|[\s,/;()[\]{}])/g;
+
+/**
+ * NEO-743: a name without the chip tokens the checklist printed beside it,
+ * the way `dropMarkers` takes RC and SP out ("Steve Bartkowski LL" → "Steve
+ * Bartkowski", "Checklist 1-132 CL" → "Checklist 1-132"). The chip is still
+ * claimed: `chipClaimsOf` reads the raw cell. Called on a card's name only
+ * (never a team, which claims nothing), after the "not a person" test, so
+ * "Mets TC" is still a subject. A name that is only a chip is kept as it is.
+ */
+function dropChipTokens(name: string): string {
+  const dropped = trimEndSpacesAndCommas(
+    name.replace(CHIP_NAME_TOKENS, "$1").replace(/\s+/g, " ").replace(/^[\s,]+/, ""),
+  );
+  return dropped === "" ? name : dropped;
+}
+
 /**
  * NEO-734: a cell that is nothing but a rookie tag ("Rookie", "ROOKIE",
  * "rookie", "RC"), the whole cell. A PDF's tag column prints it beside the
@@ -750,7 +768,7 @@ function isNotAPerson(name: string): boolean {
  */
 function notAPersonSubject(cell: string): string {
   const subject = subjectOf(cell);
-  return subject !== "" && isNotAPerson(subject) ? subject : "";
+  return subject !== "" && isNotAPerson(subject) ? dropChipTokens(subject) : "";
 }
 
 /**
@@ -761,7 +779,9 @@ function notAPersonSubject(cell: string): string {
 function readPlayers(cell: string): { names: string[]; unnumberedPrintRun?: number } {
   const split = splitUnnumberedPrintRun(cleanNamePart(cell));
   return {
-    names: splitNames(split.name, true, (name) => !isNotAPerson(name), MAX_CARD_PLAYERS),
+    names: splitNames(split.name, true, (name) => !isNotAPerson(name), MAX_CARD_PLAYERS).map(
+      dropChipTokens,
+    ),
     ...(split.unnumberedPrintRun !== undefined
       ? { unnumberedPrintRun: split.unnumberedPrintRun }
       : {}),
@@ -1552,8 +1572,8 @@ function rowFromColumns(
     const name = personName(firstPart.name, lastPart.name);
     if (name === "") continue;
     unnumberedPrintRun ??= lastPart.unnumberedPrintRun ?? firstPart.unnumberedPrintRun;
-    if (isNotAPerson(name)) notAPerson ||= name;
-    else players.push(name);
+    if (isNotAPerson(name)) notAPerson ||= dropChipTokens(name);
+    else players.push(dropChipTokens(name));
   }
   if (numberCell !== "" && readsAsTitle(numberCell, setYear)) return { reason: LOOKS_LIKE_A_TITLE };
   if (!number) {
@@ -2436,7 +2456,7 @@ function readNamedColumns(
           const joined = splitUnnumberedPrintRun(personName("", cell));
           const name = joined.name;
           if (name !== "" && !isNotAPerson(name)) {
-            players.push(name);
+            players.push(dropChipTokens(name));
             variationName ??= variationNameOf(cell);
             unnumberedPrintRun ??= joined.unnumberedPrintRun;
             rookie ||= rookieClaimOf(cell);
