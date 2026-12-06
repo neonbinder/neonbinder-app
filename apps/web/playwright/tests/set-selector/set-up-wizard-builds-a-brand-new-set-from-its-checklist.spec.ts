@@ -348,6 +348,8 @@ test(
     // Every job built: nothing to continue, and the set is no longer new.
     await expect(page.getByRole("link", { name: "Continue set up", exact: true })).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Set up this set", exact: true })).toHaveCount(0);
+    // NEO-739: nothing built is pink (the ledger read "Built 2 cards", no Tidy Up), so no Tidy Up All.
+    await expect(page.getByRole("button", { name: "Tidy Up All", exact: true })).toHaveCount(0);
     await columnOption(page, "Variant Types", "Base").click();
     // Production's Set Builder offers Map Base on a Base no marketplace links (main's behaviour, not
     // the wizard's): Cancel writes nothing.
