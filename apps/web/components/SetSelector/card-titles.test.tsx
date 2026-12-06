@@ -119,6 +119,21 @@ describe("NEO-742 — the card's own name stands where the players go, as the bo
     expect(row.title).toBe(born.assessment.title);
   });
 
+  test("a card name that is the printed spelling of its player reads as people, as the born row reads it", () => {
+    // "Doc Gooden" resolves to Dwight Gooden: the commit keeps the printed string as
+    // `playerLinks[].nameOnCard`, so the name is made of people and takes the cuts.
+    const printed = card("1", { cardName: "Doc Gooden", players: ["Doc Gooden"] });
+    const [row] = rowsOf(buildTitleGroups([printed], OVER_CONTEXT).titleGroups);
+    const input = { playerNames: ["Dwight Gooden"], cardName: "Doc Gooden" };
+    const born = assessNewCardListing({ cardNumber: "1" }, OVER_CONTEXT, {
+      ...input,
+      printedPlayerNames: ["Doc Gooden"],
+    });
+    const withoutPrinted = assessNewCardListing({ cardNumber: "1" }, OVER_CONTEXT, input);
+    expect(row.title).toBe(born.assessment.title);
+    expect(row.title).not.toBe(withoutPrinted.assessment.title);
+  });
+
   test("a card with no name of its own (NB's placeholder) is still titled by its players", () => {
     const [row] = rowsOf(buildTitleGroups([card("1")], OVER_CONTEXT).titleGroups);
     expect(row.title).toContain("Ohtani");
