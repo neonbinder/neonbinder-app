@@ -718,6 +718,18 @@ export class WalkMemory {
     const prefix = `${cardId}|${kind}|`;
     return [...this.heldBack.entries()].filter(([key]) => key.startsWith(prefix)).map(([, name]) => name);
   }
+  /**
+   * NEO-737: the operator has given an answer, kept a source pick or taken a linked name
+   * back on this card, this sitting. Any of the walk's per-card records counts; the walk
+   * never steps off a card that has one.
+   */
+  hasOperatorWork(cardId: string): boolean {
+    const prefix = `${cardId}|`;
+    for (const key of this.answers.keys()) if (key.startsWith(prefix)) return true;
+    for (const key of this.picks.keys()) if (key.startsWith(prefix)) return true;
+    for (const key of this.heldBack.keys()) if (key.startsWith(prefix)) return true;
+    return false;
+  }
   /** What was answered on this card, in the order it was answered. */
   answersOn(cardId: string, kind: "player" | "team"): OpenAnswer[] {
     const prefix = `${cardId}|${kind}|`;

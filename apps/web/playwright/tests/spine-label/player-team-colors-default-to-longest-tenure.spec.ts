@@ -100,7 +100,7 @@ test(
     await expect(question).toHaveCount(0);
     // Two playing stints and the manager stint.
     const career = page.getByRole("list", { name: "Career history", exact: true });
-    await expect(career.getByRole("link", { name: `${teamC} · 2026–2026 · Manager`, exact: true })).toBeVisible();
+    await expect(career.getByRole("button", { name: `${teamC} · 2026–2026 · Manager`, exact: true })).toBeVisible();
     await expect(career.getByRole("listitem")).toHaveCount(3);
 
     // A team born from a typeahead has no colour; the spine designer reads

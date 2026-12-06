@@ -52,9 +52,9 @@ test(
     await expect(save).toBeDisabled();
 
     const career = page.getByRole("list", { name: "Career history", exact: true });
-    const playingRow = career.getByRole("link", { name: `${club} · 2020–2022`, exact: true });
+    const playingRow = career.getByRole("button", { name: `${club} · 2020–2022`, exact: true });
     const removePlaying = career.getByRole("button", { name: `Remove ${club} 2020 stint`, exact: true });
-    const managerRow = career.getByRole("link", { name: `${club} · 2020–2020 · Manager`, exact: true });
+    const managerRow = career.getByRole("button", { name: `${club} · 2020–2020 · Manager`, exact: true });
     const removeManager = career.getByRole("button", { name: `Remove ${club} 2020 manager stint`, exact: true });
     const managerBox = page.getByRole("checkbox", { name: "Manager", exact: true });
     const fromYear = page.getByLabel(/Stint from year/);
@@ -124,7 +124,6 @@ test(
     if (isMobile) await addStint.tap();
     else await addStint.click();
     await expect(managerRow).toBeVisible();
-    await expect(managerRow).toHaveAttribute("href", /^\/admin\/teams\?team=/);
     await expect(removeManager).toBeVisible();
     await expect(playingRow).toBeVisible();
     await expect(removePlaying).toBeVisible();
@@ -146,7 +145,7 @@ test(
     await expect(refusal).toHaveText(`${club} already has a manager stint starting in 2020.`);
     await expect(career.getByRole("listitem")).toHaveCount(2);
     await expect(managerRow).toBeVisible();
-    await expect(career.getByRole("link", { name: `${club} · 2020–2021 · Manager`, exact: true })).toHaveCount(0);
+    await expect(career.getByRole("button", { name: `${club} · 2020–2021 · Manager`, exact: true })).toHaveCount(0);
     await expectAccessible(page, { label: "Player Management, Add stint with Manager ticked and a repeat refused" });
     // Let the refused entry go (its chip off), so only the two rows are saved.
     await page.getByRole("button", { name: `Remove team ${club}` }).click();

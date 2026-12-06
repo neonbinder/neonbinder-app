@@ -123,7 +123,7 @@ test(
     await page.getByLabel(/Stint from year/).fill("2020");
     await page.getByLabel(/Stint to year/).fill(YEAR);
     await page.getByRole("button", { name: "Add stint" }).click();
-    await expect(page.getByRole("link", { name: new RegExp(`${COVERED} · 2020.${YEAR}`) })).toBeVisible();
+    await expect(page.getByRole("button", { name: new RegExp(`${COVERED} · 2020.${YEAR}`) })).toBeVisible();
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText(`Saved ${P}`)).toBeVisible();
 
