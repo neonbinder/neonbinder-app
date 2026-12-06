@@ -42,7 +42,6 @@ import { careerVerdictFor, newCareerVerdictCache, type CareerVerdictCache } from
 import { teamDefaultOf } from "./lib/selectorTeams";
 import { idSetKey, suggestTeamsForPlayer } from "./lib/teamFill";
 import { recentCardIdsForPlayer } from "./cardPlayerLinks";
-import { playingStints } from "../lib/players/team-tenure";
 import {
   storedTierNodes,
   TEAM_SUGGESTION_LINKS_PER_PLAYER,
@@ -228,8 +227,8 @@ export async function planFillOnAnswer(
     let stints = cache.stints.get(key);
     if (!stints) {
       const player = await ctx.db.get(playerId);
-      // NEO-678 — the playing career only.
-      stints = playingStints(player?.teamYears).map((t) => ({
+      // NEO-738 — the whole career: a managing stint counts like a playing one.
+      stints = (player?.teamYears ?? []).map((t) => ({
         key: t.teamId as string,
         ...(t.fromYear !== undefined ? { fromYear: t.fromYear } : {}),
         ...(t.toYear !== undefined ? { toYear: t.toYear } : {}),
