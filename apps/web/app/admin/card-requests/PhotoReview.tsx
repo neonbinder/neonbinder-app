@@ -239,7 +239,7 @@ export default function PhotoReview({ requestId, onDone }: { requestId: string; 
           {r.sides.length > 0 ? (
             <SuggestedSides sides={r.sides} altPrefix="Suggested" label="Suggested sides" accent />
           ) : (
-            <p className="text-sm text-ink-3">{r.status === "declined" ? "Deleted when it was declined." : "Nothing here."}</p>
+            <p className="text-sm text-ink-3">{r.status === "declined" ? "Deleted when it was declined." : "Their photo didn't come out."}</p>
           )}
         </section>
         {r.status !== "added" && (
