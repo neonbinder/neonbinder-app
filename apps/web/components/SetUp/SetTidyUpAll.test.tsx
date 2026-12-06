@@ -5,7 +5,7 @@
  * start writes, the host outliving the button, where focus returns, and a pasted `row`.
  */
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { createRef } from "react";
+import { createRef, useLayoutEffect } from "react";
 import { MemoryRouter, useLocation, useNavigate } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import SetTidyUpAll from "./SetTidyUpAll";
@@ -201,5 +201,110 @@ describe("SetTidyUpAll", () => {
     renderIt([job("i1")], { url: `${BASE_URL}&tidy=first&tidyAll=1` });
     await tick();
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  describe("when the last tidy card clears", () => {
+    // <output> has an implicit status role, so the harness's "where" and "run" outputs are statuses
+    // too; the component's own is the one <p>.
+    const status = () => {
+      const own = screen.getAllByRole("status").filter((el) => el.tagName === "P");
+      expect(own).toHaveLength(1);
+      return own[0];
+    };
+    function fallbackEl() {
+      const el = document.createElement("div");
+      el.tabIndex = -1;
+      document.body.appendChild(el);
+      return { el, ref: { current: el } as { current: HTMLElement | null } };
+    }
+    const clearAll = async (again: () => void) => {
+      hoisted.attention = { i1: { ...CLEAN } };
+      again();
+      await waitFor(() => expect(button()).toBeNull());
+    };
+
+    it("parks focus on the fallback when the button held focus and focus fell to the page", async () => {
+      const { el, ref } = fallbackEl();
+      const { again } = renderIt([job("i1")], { fallback: ref });
+      await waitFor(() => expect(button()).not.toBeNull());
+      button()!.focus();
+      await clearAll(again);
+      await waitFor(() => expect(document.activeElement).toBe(el));
+      el.remove();
+    });
+
+    it("does not move focus when the button never held focus", async () => {
+      const { el, ref } = fallbackEl();
+      const { again } = renderIt([job("i1")], { fallback: ref });
+      await waitFor(() => expect(button()).not.toBeNull());
+      await clearAll(again);
+      await tick();
+      expect(document.activeElement).toBe(document.body);
+      el.remove();
+    });
+
+    it("leaves focus alone when the button held focus but another control took it as the button went", async () => {
+      const { el, ref } = fallbackEl();
+      const parked = vi.spyOn(el, "focus");
+      // The run's only row is skipped in the same render a control grabs focus: the button leaves
+      // after its ref cleanup saw it focused, and the control has focus before the park runs.
+      function Grabber({ on }: { on: boolean }) {
+        useLayoutEffect(() => {
+          if (on) document.getElementById("grab")?.focus();
+        }, [on]);
+        return <input id="grab" aria-label="Elsewhere" />;
+      }
+      const tree = (on: boolean) => (
+        <MemoryRouter initialEntries={[BASE_URL]}>
+          <SetTidyUpAll jobs={[job("i1", on ? "skipped" : "built")]} restoreFocusFallbackRef={ref} />
+          <Grabber on={on} />
+        </MemoryRouter>
+      );
+      const view = render(tree(false));
+      await waitFor(() => expect(button()).not.toBeNull());
+      button()!.focus();
+      view.rerender(tree(true));
+      await waitFor(() => expect(button()).toBeNull());
+      await tick();
+      expect(parked).not.toHaveBeenCalled();
+      expect(document.activeElement).toBe(screen.getByLabelText("Elsewhere"));
+      el.remove();
+    });
+
+    it("leaves focus in the dialog when the button held focus and a walk is open", async () => {
+      const { el, ref } = fallbackEl();
+      const { again } = renderIt([job("i1")], { fallback: ref });
+      await waitFor(() => expect(button()).not.toBeNull());
+      button()!.focus();
+      fireEvent.click(button()!);
+      const save = screen.getByRole("button", { name: "Save for later" });
+      await clearAll(again);
+      await tick();
+      expect(document.activeElement).toBe(save);
+      el.remove();
+    });
+
+    it("announces that everything is tidy after the button goes", async () => {
+      const { again } = renderIt([job("i1")]);
+      await waitFor(() => expect(button()).not.toBeNull());
+      expect(status().textContent).toBe("");
+      await clearAll(again);
+      expect(status().textContent).toBe("Everything's tidy.");
+    });
+
+    it("says nothing on first load when nothing is tidy", async () => {
+      hoisted.attention = { i1: CLEAN, i2: CLEAN };
+      renderIt([job("i1"), job("i2")]);
+      await tick();
+      expect(button()).toBeNull();
+      expect(status().textContent).toBe("");
+    });
+
+    it("keeps the status mounted and empty while the button is shown", async () => {
+      renderIt([job("i1")]);
+      await waitFor(() => expect(button()).not.toBeNull());
+      expect(status().textContent).toBe("");
+      expect(status().className).toContain("sr-only");
+    });
   });
 });
