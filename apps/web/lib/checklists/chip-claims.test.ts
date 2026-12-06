@@ -110,6 +110,22 @@ describe("a row's chip claim, with nothing else moved", () => {
     expect(rows("9 Mets TC")[0]).toMatchObject({ players: [], cardName: "Mets", chips: ["TC"] });
   });
 
+  it("reads a line's chips from the name part, never the team part", () => {
+    // "AS Roma" and "AS Monaco" are clubs, not All-Stars (a team cell claims no chip).
+    expect(rows("7 Ciro Immobile LL - AS Roma")[0]).toMatchObject({
+      players: ["Ciro Immobile"],
+      teams: ["AS Roma"],
+      chips: ["LL"],
+    });
+    expect(rows("7 Ciro Immobile - AS Roma")[0].chips).toBeUndefined();
+    expect(rows("7 Ciro Immobile, AS Monaco")[0].chips).toBeUndefined();
+    // No team part: the name still claims.
+    expect(rows("7 Ciro Immobile LL")[0]).toMatchObject({ players: ["Ciro Immobile"], chips: ["LL"] });
+    // A bracketed note and a note piece the split sets aside still carry their tags.
+    expect(rows("7 Ciro Immobile [AS] - AS Roma")[0]).toMatchObject({ teams: ["AS Roma"], chips: ["AS"] });
+    expect(rows("7 Ciro Immobile - FBC")[0].chips).toEqual(["1ST"]);
+  });
+
   it("keeps a name that holds the letters, and a name that is only a chip", () => {
     expect(rows("10 Alassan Costa - Angels")[0]).toMatchObject({ players: ["Alassan Costa"] });
     expect(rows("11 Lloyd Cole - Angels")[0].chips).toBeUndefined();

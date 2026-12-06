@@ -484,6 +484,21 @@ function dropBracketed(text: string): string {
   return out;
 }
 
+/** The text of the bracketed notes `dropBracketed` takes out, whole, for a claim read from a note. */
+function bracketedNotes(text: string): string {
+  const notes: string[] = [];
+  let out = text;
+  for (let i = 0; i < 4; i++) {
+    const next = out.replace(/\([^()]*\)|\[[^[\]]*\]|\{[^{}]*\}/g, (note) => {
+      notes.push(note);
+      return " ";
+    });
+    if (next === out) break;
+    out = next;
+  }
+  return notes.join(" ");
+}
+
 /**
  * Hobby markers as whole tokens go: RC, SP, SSP, VAR, HOF, AU, 1st, EXCH /
  * Exchange (a redemption), UER (an error card), FBC (first Bowman card), a
@@ -1066,7 +1081,7 @@ const NAME_SUFFIX = /^(?:jr|sr|ii|iii|iv|v)\.?(?=$|[\s,])/i;
  * are a player list with no team. A part after the first that holds only
  * markers (" - SP", ", RC") is a note, never the team.
  */
-function splitPlayerAndTeam(rest: string): { playerPart: string; teamPart: string } {
+function splitPlayerAndTeam(rest: string): { playerPart: string; teamPart: string; notes: string } {
   // Whitespace runs collapse to one space first: splitting on
   // `\s+[-–—]\s+` directly backtracks over every run and is quadratic in
   // its length (100k spaces took seconds on the main thread).
@@ -1075,14 +1090,25 @@ function splitPlayerAndTeam(rest: string): { playerPart: string; teamPart: strin
     .replace(/ ?(?:\.{3,}|…+) ?/g, " - ")
     .replace(/(\p{L})[–—](\p{L})/gu, "$1 - $2")
     .trim();
+  // The pieces set aside as notes (" - SP", ", RC", " - 1st") are neither the
+  // name nor the team; they come back as `notes`, so their tags still count.
+  const notes: string[] = [];
   const parts = text
     .split(/ [-–—] /)
     .map((part) => part.replace(/^[-–—] ?| ?[-–—]$/g, "").trim())
-    .filter((part, i) => i === 0 || cleanNamePart(part).trim() !== "");
+    .filter((part, i) => {
+      const keep = i === 0 || cleanNamePart(part).trim() !== "";
+      if (!keep) notes.push(part);
+      return keep;
+    });
   if (parts.length > 1) {
     // The team follows the LAST spaced dash, so a hyphenated name
     // ("Jean-Carlos", "Ryu Hyun-jin") stays in one piece.
-    return { playerPart: parts.slice(0, -1).join(" - "), teamPart: parts[parts.length - 1] };
+    return {
+      playerPart: parts.slice(0, -1).join(" - "),
+      teamPart: parts[parts.length - 1],
+      notes: notes.join(" "),
+    };
   }
   // No dash: the ", " parts decide. A suffix part ("Jr.") joins the name
   // before it; a part after the first holding only markers (", RC") is a note.
@@ -1092,15 +1118,22 @@ function splitPlayerAndTeam(rest: string): { playerPart: string; teamPart: strin
       commaParts[commaParts.length - 1] += `, ${piece}`;
     } else if (commaParts.length === 0 || cleanNamePart(piece).trim() !== "") {
       commaParts.push(piece);
+    } else {
+      notes.push(piece);
     }
   }
   // Exactly two: player, team ("Shohei Ohtani, Los Angeles Dodgers"). Three
   // or more is a list of players ("Alonso, Schwarber, Soto") and names no
   // team: a wrong team would be a claim that holds back the BSC lookup
   // (wrapper rule 8), so a list is never read as one.
-  if (commaParts.length === 2) return { playerPart: commaParts[0], teamPart: commaParts[1] };
-  if (commaParts.length >= 3) return { playerPart: commaParts.join(" / "), teamPart: "" };
-  return { playerPart: commaParts[0] ?? "", teamPart: "" };
+  const noteText = notes.join(" ");
+  if (commaParts.length === 2) {
+    return { playerPart: commaParts[0], teamPart: commaParts[1], notes: noteText };
+  }
+  if (commaParts.length >= 3) {
+    return { playerPart: commaParts.join(" / "), teamPart: "", notes: noteText };
+  }
+  return { playerPart: commaParts[0] ?? "", teamPart: "", notes: noteText };
 }
 
 /** Marks a set-aside prospect claim in a line (control characters a line cannot carry). */
@@ -1175,8 +1208,13 @@ function parseLine(
   // Read from the raw line, ahead of everything below that drops a note.
   const variationName = variationNameOf(match[2]);
   const rookie = rookieClaimOf(match[2]);
-  const chips = chipClaimsOf(match[2]);
   const split = splitPlayerAndTeam(protectedRest.text);
+  // NEO-743: the chips a line claims are read from its name part and its notes
+  // (the bracketed ones and the pieces the split sets aside), never the team
+  // part: "AS Roma" and "AS Monaco" are clubs, not All-Stars.
+  const chips = chipClaimsOf(
+    [split.playerPart, bracketedNotes(protectedRest.text), split.notes].join(" "),
+  );
   let playerPart = restoreProspectClaims(split.playerPart, protectedRest.claims);
   let teamPart = split.teamPart;
   // "88 No Team": the only words after the number are the claim, so they are
