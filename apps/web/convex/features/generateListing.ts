@@ -1473,6 +1473,26 @@ function titleNaming(inputs: ListingCardInputs): TitleNaming {
 }
 
 /**
+ * NEO-742 — who the title names, for the "Title built from" chips: the
+ * card-name subject the title prints whole (never a people-only name), and the
+ * people it names (the players with no card name, the parts of a people-only
+ * name). Reads `titleNaming`, so the chips and the title cannot disagree.
+ * `byName`: the card has a name the title was built from.
+ */
+export function titleSubjectParts(inputs: ListingCardInputs): {
+  subject?: string;
+  people: string[];
+  byName: boolean;
+} {
+  const naming = titleNaming(inputs);
+  return {
+    ...(naming.subject ? { subject: naming.subject } : {}),
+    people: naming.people.map((p) => p.full),
+    byName: subjectOf(inputs) !== undefined,
+  };
+}
+
+/**
  * NEO-645 — does the name already say this team? Its full name, or its
  * nickname: the split's own, else the full name's last word ("Royals Team
  * Card" says Kansas City Royals). Said once, whichever way.

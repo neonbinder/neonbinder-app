@@ -6,7 +6,7 @@ import LeftOutPills from "./LeftOutPills";
 import { NotesLengthMeter } from "./NotesLengthMeter";
 import { useConvex, useMutation, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
-import { cardPlayerNamesText } from "@/lib/cards/card-player-names";
+import { cardNameWithSpellingSwapped, cardPlayerNamesText } from "@/lib/cards/card-player-names";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import type { Id } from "../../convex/_generated/dataModel";
 import TeamPicker from "./TeamPicker";
@@ -519,6 +519,19 @@ export function CardDetailFields({
   // The card's text beside its pencil is hidden while the edit field stands in its place.
   const [namesEditing, setNamesEditing] = useState(false);
   const playerNamesText = cardPlayerNamesText(card);
+  // The last names save, before and after, for "Apply to card name". Tied to the
+  // card it was saved on, so another card never shows it.
+  const [namesSaved, setNamesSaved] = useState<{
+    cardId: Id<"cardChecklist">;
+    before: string;
+    after: string;
+  } | null>(null);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const applyingRef = useRef(false);
+  const swappedCardName =
+    namesSaved && namesSaved.cardId === card._id
+      ? cardNameWithSpellingSwapped(card.cardName, namesSaved.before, namesSaved.after)
+      : null;
   const setVariationParent = useMutation(
     api.selectorOptions.setCardVariationParent,
   );
@@ -658,6 +671,24 @@ export function CardDetailFields({
     },
     [updateCard, card._id, announce],
   );
+
+  // NEO-742 — the card name takes the spelling the names edit just fixed, by
+  // the same write the Card name field makes.
+  const applyToCardName = async () => {
+    if (!swappedCardName || applyingRef.current) return;
+    applyingRef.current = true;
+    setApplyError(null);
+    try {
+      await commitField({ cardName: swappedCardName }, "Saved Card name");
+      setNamesSaved(null);
+      // The button leaves with the write: focus goes to the field it changed.
+      cardNameInputRef.current?.focus();
+    } catch (err) {
+      setApplyError(err instanceof Error ? err.message : "Could not save that change");
+    } finally {
+      applyingRef.current = false;
+    }
+  };
 
   const nameField = useReactiveField({
     value: card.cardName,
@@ -2014,10 +2045,13 @@ export function CardDetailFields({
               }
               onBusyChange={setNamesEditing}
               onSave={async (text) => {
+                const before = playerNamesText;
                 const { linked } = await editCardNames({
                   cardId: card._id,
                   text,
                 });
+                setNamesSaved({ cardId: card._id, before, after: text });
+                setApplyError(null);
                 const notes = linked.map(linkedNameNote);
                 announce(
                   notes.length > 0
@@ -2026,7 +2060,22 @@ export function CardDetailFields({
                 );
               }}
             />
+            {swappedCardName ? (
+              <NeonButton
+                variant="secondary"
+                size="1"
+                type="button"
+                onClick={() => void applyToCardName()}
+              >
+                Apply to card name
+              </NeonButton>
+            ) : null}
           </div>
+          {applyError ? (
+            <p role="alert" className="mt-1 text-xs text-neon-pink-text">
+              {applyError}
+            </p>
+          ) : null}
           {/*
             NEO-254 — what the card actually says, when that is not what the
             player is filed under.

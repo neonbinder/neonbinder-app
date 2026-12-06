@@ -3,7 +3,7 @@ import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { MAX_CARD_PLAYERS } from "../../../../convex/features/cardAttention";
-import { cardPlayerNamesText } from "@/lib/cards/card-player-names";
+import { cardNameWithSpellingSwapped, cardPlayerNamesText } from "@/lib/cards/card-player-names";
 import { normalizeEntityName } from "@/lib/entities/normalize-name";
 import InlineTextEdit, { type InlineTextEditHandle } from "../../../forms/InlineTextEdit";
 import NeonButton from "../../../modules/NeonButton";
@@ -48,7 +48,12 @@ function CardNamesEdit({ row }: { row: TidyRow }) {
   const memory = useWalkMemory();
   const answered = useAnswered();
   const editCardNames = useMutation(api.tidyEditNames.editCardNames);
+  const updateCard = useMutation(api.selectorOptions.updateCard);
+  const write = useTidyWrite();
   const [open, setOpen] = useState(false);
+  // The last save's names, before and after, for "Apply to card name". Tied to
+  // the card it was saved on, so another card never shows it.
+  const [edited, setEdited] = useState<{ cardId: Id<"cardChecklist">; before: string; after: string } | null>(null);
   const scopeRef = useRef<HTMLDivElement | null>(null);
   const editRef = useRef<InlineTextEditHandle | null>(null);
   const noteRef = useRef("");
@@ -57,12 +62,31 @@ function CardNamesEdit({ row }: { row: TidyRow }) {
   const playerNames = cardPlayerNamesText(row);
   useInlinePart(open, () => editRef.current?.cancel(), scopeRef);
 
+  const swappedName =
+    edited && edited.cardId === row._id
+      ? cardNameWithSpellingSwapped(row.cardName, edited.before, edited.after)
+      : null;
+
+  const applyToCardName = async () => {
+    if (!swappedName) return;
+    const ok = await write.run(
+      () => updateCard({ id: row._id, cardName: swappedName, regenerateListing: true }),
+      "Couldn't save that name. Try again.",
+    );
+    if (ok) {
+      setEdited(null);
+      answered("Applied to the card name.");
+    }
+  };
+
   const save = async (text: string) => {
+    const before = playerNames;
     const skip = memory.heldBackNames(row._id, "player").slice(-MAX_CARD_PLAYERS);
     const { linked } = await memory.reopenNames("player", () =>
       editCardNames({ cardId: row._id, text, ...(skip.length > 0 ? { skip } : {}) }),
     );
     memory.forgetAnswersOn(row._id, "player");
+    setEdited({ cardId: row._id, before, after: text });
     noteRef.current = ["Saved the names.", ...linked.map(linkedNameNote)].join(" ");
   };
 
@@ -91,6 +115,22 @@ function CardNamesEdit({ row }: { row: TidyRow }) {
           answered(noteRef.current, elsewhere ? { keepFocus: true } : undefined);
         }}
       />
+      {swappedName ? (
+        <NeonButton
+          variant="secondary"
+          size="1"
+          type="button"
+          aria-disabled={write.busy || undefined}
+          onClick={() => void applyToCardName()}
+        >
+          Apply to card name
+        </NeonButton>
+      ) : null}
+      {write.error ? (
+        <p role="alert" className="w-full text-xs text-neon-pink-text">
+          {write.error}
+        </p>
+      ) : null}
       {looking ? (
         <span id={lookingId} className="sr-only">
           Looking at this card

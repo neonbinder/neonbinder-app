@@ -1957,3 +1957,117 @@ describe("PlayerTile: Edit names (NEO-706, NEO-742)", () => {
     expect(screen.queryByRole("textbox", { name: "Names on this card" })).toBeNull();
   });
 });
+
+describe("PlayerTile: Apply to card name (NEO-742)", () => {
+  const editNames = () => mutation("tidyEditNames.editCardNames");
+  const updateCard = () => mutation("selectorOptions.updateCard");
+  const saveNames = async (text: string) => {
+    fireEvent.click(screen.getByRole("button", { name: "Edit names" }));
+    const field = screen.getByRole("textbox", { name: "Names on this card" });
+    fireEvent.change(field, { target: { value: text } });
+    await act(async () => {
+      fireEvent.keyDown(field, { key: "Enter" });
+    });
+  };
+  const rsoe = () =>
+    card({
+      cardName: "Pete Rsoe MGR",
+      playerLinks: [{ playerId: "player-2", nameOnCard: "Pete Rsoe" }],
+    });
+  const button = () => screen.queryByRole("button", { name: "Apply to card name" });
+
+  beforeEach(() => {
+    editNames().mockResolvedValue({ linked: [] });
+  });
+
+  it("is absent until a names edit is saved", () => {
+    renderTile({ row: rsoe() });
+    expect(button()).toBeNull();
+  });
+
+  it("appears after a save that fixes a spelling the card name holds", async () => {
+    renderTile({ row: rsoe() });
+    await saveNames("Pete Rose");
+    const apply = button();
+    expect(apply).toBeTruthy();
+    expect(apply?.tagName).toBe("BUTTON");
+  });
+
+  it("writes the swapped card name, rebuilds the title, announces and goes away on a click", async () => {
+    const onAnswered = vi.fn((_note?: string) => {});
+    renderTile({ row: rsoe(), onAnswered });
+    await saveNames("Pete Rose");
+    onAnswered.mockClear();
+    await act(async () => {
+      fireEvent.click(button() as HTMLElement);
+    });
+    expect(updateCard()).toHaveBeenCalledExactlyOnceWith({
+      id: CARD,
+      cardName: "Pete Rose MGR",
+      regenerateListing: true,
+    });
+    expect(onAnswered).toHaveBeenCalledExactlyOnceWith("Applied to the card name.");
+    expect(button()).toBeNull();
+  });
+
+  it("is absent when the card name does not hold the old spelling", async () => {
+    renderTile({
+      row: card({
+        cardName: "Team Card",
+        playerLinks: [{ playerId: "player-2", nameOnCard: "Pete Rsoe" }],
+      }),
+    });
+    await saveNames("Pete Rose");
+    expect(button()).toBeNull();
+  });
+
+  it("is absent when the names are not the same count before and after", async () => {
+    renderTile({ row: rsoe() });
+    await saveNames("Pete Rose / Johnny Bench");
+    expect(button()).toBeNull();
+  });
+
+  it("is absent when the card name holds the old name only inside another word", async () => {
+    renderTile({
+      row: card({
+        cardName: "Roseboro",
+        playerLinks: [{ playerId: "player-2", nameOnCard: "Rose" }],
+      }),
+    });
+    await saveNames("Rosa");
+    expect(button()).toBeNull();
+  });
+
+  it("stays after a failed write, with the refusal", async () => {
+    updateCard().mockRejectedValue(new Error("That card is gone"));
+    renderTile({ row: rsoe() });
+    await saveNames("Pete Rose");
+    await act(async () => {
+      fireEvent.click(button() as HTMLElement);
+    });
+    expect(screen.getByRole("alert").textContent).toContain("That card is gone");
+    expect(button()).toBeTruthy();
+  });
+
+  it("goes when the walk moves to another card", async () => {
+    const { rerender } = renderTile({ row: rsoe() });
+    await saveNames("Pete Rose");
+    expect(button()).toBeTruthy();
+    rerender(
+      <WalkMemoryProvider value={memory}>
+        <AnsweredProvider value={() => {}}>
+          <PlayerTile
+            row={{ ...rsoe(), _id: "card-2" } as unknown as TidyRow}
+            context={context({ names: [printedName()] })}
+            attention={{ level: "fix", items: [fixItem] }}
+            leafId={"leaf-1" as never}
+            sportId={SPORT as never}
+            leafCards={[]}
+            setName="Set"
+          />
+        </AnsweredProvider>
+      </WalkMemoryProvider>,
+    );
+    expect(button()).toBeNull();
+  });
+});

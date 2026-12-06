@@ -7,6 +7,7 @@ import {
   assessListingTitle,
   leftOutOfTitle,
   singularTypeName,
+  titleSubjectParts,
   titleWithPieceBack,
   unnumberedPrintRunText,
   type ListingCardInputs,
@@ -200,8 +201,21 @@ export function titleSourceChips(inputs: PreviewResult["inputs"]): TitleSourceCh
   }
   // One chip per player, not a joined string: on a multi-player card the names
   // are what an operator weighs against each other when shortening.
-  for (const name of inputs.playerNames ?? []) {
-    if (name) chips.push({ label: "Player", value: name });
+  // NEO-742 — a card with a name is titled by the name, so the chips say what
+  // the title says: the name whole (a "Card name" chip), or, when the name is
+  // only people, its parts that the title still prints (a "Player" chip each).
+  const naming = titleSubjectParts(inputs);
+  if (!naming.byName) {
+    for (const name of inputs.playerNames ?? []) {
+      if (name) chips.push({ label: "Player", value: name });
+    }
+  } else if (naming.subject) {
+    chips.push({ label: "Card name", value: naming.subject });
+  } else if (naming.people.length > 0) {
+    const leftOut = leftOutOfTitle(inputs, assessListingTitle(inputs).title);
+    for (const name of naming.people) {
+      if (name && !leftOut.includes(name)) chips.push({ label: "Player", value: name });
+    }
   }
   if (inputs.cardNumber) chips.push({ label: "Number", value: `#${inputs.cardNumber}` });
   push("Reprint", inputs.isReprint);

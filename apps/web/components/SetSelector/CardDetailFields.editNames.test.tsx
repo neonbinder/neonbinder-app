@@ -164,3 +164,70 @@ describe("CardDetailFields Edit names (NEO-706)", () => {
     expect(screen.getByRole("status").textContent).toBe("");
   });
 });
+
+describe("CardDetailFields Apply to card name (NEO-742)", () => {
+  const updateCard = () => (mutations["updateCard"] ??= vi.fn().mockResolvedValue(null));
+  const rsoe: CardDetailCard = {
+    ...card,
+    cardName: "Pete Rsoe MGR",
+    playerLinks: [{ playerId: "player-2" as unknown as Id<"players">, nameOnCard: "Pete Rsoe" }],
+  };
+  const apply = () => screen.queryByRole("button", { name: "Apply to card name" });
+
+  beforeEach(() => {
+    editNames().mockResolvedValue({ linked: [] });
+  });
+
+  it("is absent until a names edit is saved", () => {
+    render(<Host withName={rsoe} />);
+    expect(apply()).toBeNull();
+  });
+
+  it("appears after a save that fixes a spelling the card name holds", async () => {
+    render(<Host withName={rsoe} />);
+    await saveText("Pete Rose");
+    expect(apply()).toBeTruthy();
+  });
+
+  it("writes the swapped card name through the Card name save, announces it and goes away", async () => {
+    render(<Host withName={rsoe} />);
+    await saveText("Pete Rose");
+    await act(async () => {
+      fireEvent.click(apply() as HTMLElement);
+    });
+    expect(updateCard()).toHaveBeenCalledExactlyOnceWith({ id: "card-1", cardName: "Pete Rose MGR" });
+    expect(screen.getByRole("status").textContent).toBe("Saved Card name");
+    expect(apply()).toBeNull();
+  });
+
+  it("is absent when the card name does not hold the old spelling", async () => {
+    render(<Host withName={{ ...rsoe, cardName: "Team Card" }} />);
+    await saveText("Pete Rose");
+    expect(apply()).toBeNull();
+  });
+
+  it("is absent when the names are not the same count before and after", async () => {
+    render(<Host withName={rsoe} />);
+    await saveText("Pete Rose / Johnny Bench");
+    expect(apply()).toBeNull();
+  });
+
+  it("stays after a refused write, with the refusal", async () => {
+    updateCard().mockRejectedValue(new Error("Server Error"));
+    render(<Host withName={rsoe} />);
+    await saveText("Pete Rose");
+    await act(async () => {
+      fireEvent.click(apply() as HTMLElement);
+    });
+    expect(screen.getByRole("alert").textContent).toBeTruthy();
+    expect(apply()).toBeTruthy();
+  });
+
+  it("goes when the drawer shows another card", async () => {
+    const { rerender } = render(<Host withName={rsoe} />);
+    await saveText("Pete Rose");
+    expect(apply()).toBeTruthy();
+    rerender(<Host withName={{ ...rsoe, _id: "card-2" as unknown as Id<"cardChecklist"> }} />);
+    expect(apply()).toBeNull();
+  });
+});
