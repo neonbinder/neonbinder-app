@@ -153,6 +153,16 @@ describe("a row's chip claim, with nothing else moved", () => {
     expect(cl.skipped.map((s) => s.reason)).toEqual(rc.skipped.map((s) => s.reason));
   });
 
+  it("skips a bare TC subject like a bare RC, and keeps the team of a TC subject with one", () => {
+    const rc = parsePublishedChecklist("5 RC");
+    const tc = parsePublishedChecklist("394 TC");
+    expect(tc.rows).toEqual(rc.rows);
+    expect(tc.skipped.map((s) => s.reason)).toEqual(rc.skipped.map((s) => s.reason));
+    const [withTeam] = rows("394 TC - Mets");
+    expect(withTeam).toMatchObject({ teams: ["Mets"], chips: ["TC"] });
+    expect(withTeam.cardName).toBeUndefined();
+  });
+
   it("sets aside a line piece that mixes chips and markers, like RC", () => {
     const [mixed] = rows("7 Name - LL RC");
     expect(mixed).toMatchObject({ players: ["Name"], chips: ["LL"] });
