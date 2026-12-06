@@ -228,3 +228,4 @@
 - [NEO-742 card name in titles](patterns_neo742_card_name_title_and_edit_names_players_only.md) — Edit names = players only; prefill proof after save; header names players; RC once; plants
 - [NEO-742 card-name titles](patterns_neo742_card_name_title_specs.md) — people-only test, team split, sport repeat; parallel-only plant
 - [NEO-742 Apply to card name](patterns_neo742_apply_to_card_name_fixture.md) — no-name row + Card name tile fixture; negatives after the field closes; chip/Remove player read-back; plant
+- [Focus after write, stale field](patterns_focus_after_write_meets_uncontrolled_field_guard.md) — focus() after a write keeps old text; blur reverts

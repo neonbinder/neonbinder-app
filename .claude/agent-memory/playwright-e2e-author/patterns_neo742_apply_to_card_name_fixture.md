@@ -29,5 +29,10 @@ the old and new name lists are the same length.
   players carry a fixed alias: the old attempt's holders keep the alias and the next lone-alias
   link becomes a tie.
 
+- **Drawer version** (card-drawer-edit-names spec): no extra card needed. Type a misspelt
+  second name in the split (`Lee / Max Crd<t>`), set Card name `Max Crd<t> MGR`, negative =
+  respell Lee only (same count; unlinks Lee), positive = `Lee Cdq<t> / Max Cdr<t>` (Lee relinks,
+  Max swapped). Assert the field's prefill before typing: the swap pairs old/new by index.
+
 **How to apply:** any spec on Edit names, Apply to card name, or title chips after NEO-742.
 [[patterns-neo742-card-name-title-and-edit-names-players-only]] [[edit-names-pencil-and-card-text-paragraph]] [[patterns-rerun-a-fresh-only-spec-without-a-reseed]]

@@ -4,12 +4,15 @@
 // the Tidy Up pill), and leaves Card name alone, so the regenerated title keeps the card name where
 // the players go. A tag the card name already says is not added again: a name ending "RC" on a
 // rookie card titles RC once and no "Rookie"; the same card with a name that does not say it gets
-// the RC chip's words.
+// the RC chip's words. When an Edit names save respells a name the card name holds as whole words,
+// the drawer offers "Apply to card name", which swaps just that part into Card name; any other save
+// offers nothing.
 //
 // Jason (NEO-706): "Just raw edit of the text and process as if a new name was given." Jason
 // (NEO-742): the card's name is its record; the pencil edits only players; the card name stands
 // where the players go in the title, and a tag the name already says (e.g. "RC") is not added
-// again, with no "Rookie" after it.
+// again, with no "Rookie" after it. Jason (NEO-742): "always use Card Name in generation"; the card
+// name takes a fixed spelling only when the operator applies it.
 //
 // The operator meets it like this:
 //   1. A two-row checklist; the walk makes `Kai Cdp<t>` on #1 and `Lee Cdq<t>` on #2 (both team
@@ -17,18 +20,26 @@
 //   2. #1's drawer: Kai is its player, Card name `Kai Cdp<t>`, the title names Kai. Under the
 //      Players picker Kai's printed name reads `Kai Cdp<t>` with an "Edit names" pencil; the
 //      "Names on this card" field holds that printed name. The operator types
-//      `Lee Cdq<t> / Max Cdr<t>` and presses Enter.
+//      `Lee Cdq<t> / Max Crd<t>` (Max misspelt) and presses Enter.
 //   3. The drawer says "Saved names. Linked Lee Cdq<t>.", the pencil has focus again, Lee is #1's
 //      player and Kai's chip is gone, Card name is still `Kai Cdp<t>`, the players' line reads the
 //      new text, Regenerate titles the card `… Kai Cdp<t> #1 …` (no Lee), and the description, which
-//      lists the players, names Lee. The pencil reopens on the players' text.
-//   4. Card name `Kai Cdp<t> RC`, the RC chip on, Regenerate: `… Kai Cdp<t> RC #1 …`, RC once, no
+//      lists the players, names Lee. One name became two, so no "Apply to card name". The pencil
+//      reopens on the players' text.
+//   4. Card name `Max Crd<t> MGR` (the misspelt player plus MGR). Edit names respells Lee only
+//      (`Lee Cqd<t> / Max Crd<t>`): the card name never held Lee, so once the field closes there is
+//      no "Apply to card name". Edit names again, `Lee Cdq<t> / Max Cdr<t>` (Lee back, Max fixed):
+//      the card name holds Max's old spelling, so the blue "Apply to card name" appears (axe on the
+//      drawer with it). Clicking it: "Saved Card name", Card name reads `Max Cdr<t> MGR` and has
+//      focus, the button is gone, Regenerate titles the card `… Max Cdr<t> MGR #1 …`, and "Title
+//      built from" shows that as a Card name chip.
+//   5. Card name `Kai Cdp<t> RC`, the RC chip on, Regenerate: `… Kai Cdp<t> RC #1 …`, RC once, no
 //      Rookie. Card name back to `Kai Cdp<t>`, Regenerate: `… Kai Cdp<t> #1 RC Rookie …`.
-//   5. Closing the drawer, the pill counts #1: Max waits on the operator (pink).
+//   6. Closing the drawer, the pill counts #1: Max waits on the operator (pink).
 //
 // The expected titles come from `assessListingTitle` (convex/features/generateListing.ts) over
 // token lengths 7-13: "Insert", "#" and the sport are length-dependent quiet cuts (optional groups);
-// the card name, RC and Rookie are kept at every length.
+// the card name (MGR included), RC and Rookie are kept at every length.
 //
 // FIXTURE (SET-REGISTRY.md "Custom sets", the `cdn`/`cdo` prefixes; R7a): a per-attempt sport
 // `cdn<token>` › 2026 › Topps › `cdo<token>` › Insert › Base, all hand-made with no marketplace id,
@@ -62,6 +73,14 @@ test(
     const KAI = `Kai Cdp${T}`;
     const LEE = `Lee Cdq${T}`;
     const MAX = `Max Cdr${T}`;
+    // Max as first typed, misspelt; the card name is later given that spelling plus MGR.
+    const MAX_TYPO = `Max Crd${T}`;
+    const TYPED = `${LEE} / ${MAX_TYPO}`;
+    const CARD_TYPO = `${MAX_TYPO} MGR`;
+    const CARD_FIXED = `${MAX} MGR`;
+    // A same-count respelling of Lee only, a name the card name never held.
+    const LEE_RESPELT = `Lee Cqd${T} / ${MAX_TYPO}`;
+    // Lee back, Max's spelling fixed: the players' final text.
     const EDITED = `${LEE} / ${MAX}`;
     const names = (name: string) => new RegExp(escapeRe(name));
     /** The whole title with `middle` between the type word and the sport (assessListingTitle). */
@@ -99,6 +118,8 @@ test(
     const chip = (name: string) =>
       drawer.getByRole("group", { name: "Card attributes" }).getByRole("button", { name: `Toggle ${name}`, exact: true });
     const saved = (text: string) => drawer.getByRole("status").getByText(savedLine(text));
+    const applyToCardName = drawer.getByRole("button", { name: "Apply to card name", exact: true });
+    const builtFrom = drawer.getByRole("list", { name: "Title built from", exact: true }).getByRole("listitem");
     const regenerate = async () => {
       // Waits out the row's busy state (aria-disabled, QUICK gotchas).
       await drawer.getByRole("button", { name: "Regenerate card title", exact: true, disabled: false }).click();
@@ -113,7 +134,7 @@ test(
     await expectAccessible(page, { within: drawer, label: "Card drawer, Edit names field open" });
 
     // ── STEP 3: save the new names; Lee relinks, Kai's chip goes, the card name stays ──
-    await field.fill(EDITED);
+    await field.fill(TYPED);
     await field.press("Enter");
     await expect(
       page.getByRole("status").filter({ hasText: new RegExp(`^Saved names\\. Linked ${escapeRe(LEE)}\\.$`) }).first(),
@@ -123,7 +144,9 @@ test(
     await expect(editNames, "the pencil has focus again").toBeFocused();
     await expect(playerChip(drawer, LEE), "Lee, one player by that name, relinked by itself").toBeVisible();
     await expect(playerChip(drawer, KAI), "Kai is no longer the card's player").toHaveCount(0);
-    await expect(namesLine(drawer, EDITED), "the players' new names sit beside the pencil").toBeVisible();
+    await expect(namesLine(drawer, TYPED), "the players' new names sit beside the pencil").toBeVisible();
+    // One name became two: no spelling to swap (the field closed only after the save recorded it).
+    await expect(applyToCardName, "a split is no respelling").toHaveCount(0);
     await expect(cardName, "Edit names never writes the card name").toHaveValue(KAI);
     await expect(cardDescription(drawer), "the description lists the new player").toHaveValue(names(LEE));
     await regenerate();
@@ -134,11 +157,51 @@ test(
     await expectAccessible(page, { within: drawer, label: "Card drawer, names saved and relinked" });
     // The pencil reopens on the players' text, not on the card name.
     await editNames.click();
-    await expect(field, "the field holds the players' printed names, not the card name").toHaveValue(EDITED);
+    await expect(field, "the field holds the players' printed names, not the card name").toHaveValue(TYPED);
     await field.press("Escape");
     await expect(field).toHaveCount(0);
 
-    // ── STEP 4: a card name that says RC, on a rookie card: RC once, no Rookie ──
+    // ── STEP 4: the card name holds Max's misspelling; fixing it offers Apply to card name, which swaps just that part ──
+    await cardName.fill(CARD_TYPO);
+    await cardName.press("Enter");
+    await expect(saved("Saved Card name")).toBeVisible();
+    // The negative: a same-count respelling of a name the card name never held offers nothing.
+    await editNames.click();
+    await expect(field).toHaveValue(TYPED);
+    await field.fill(LEE_RESPELT);
+    await field.press("Enter");
+    await expect(field, "the save closed the field").toHaveCount(0);
+    await expect(namesLine(drawer, LEE_RESPELT), "the players' line reads Lee's new spelling").toBeVisible();
+    // The field closes only after the save recorded before and after, so an offer would be on screen now.
+    await expect(applyToCardName, "the card name never held Lee's old spelling").toHaveCount(0);
+    await expect(cardName).toHaveValue(CARD_TYPO);
+    // The positive: Lee back as he was, Max's spelling fixed. The card name holds Max's old spelling.
+    await editNames.click();
+    await expect(field, "the field opens on the players' text, in the order the swap reads it").toHaveValue(LEE_RESPELT);
+    await field.fill(EDITED);
+    await field.press("Enter");
+    await expect(
+      page.getByRole("status").filter({ hasText: new RegExp(`^Saved names\\. Linked ${escapeRe(LEE)}\\.$`) }).first(),
+      "Lee relinked by himself",
+    ).toBeVisible();
+    await expect(field, "the save closed the field").toHaveCount(0);
+    await expect(applyToCardName, "the card name holds Max's old spelling: Apply to card name").toBeVisible();
+    await expect(cardName, "Edit names alone leaves the card name").toHaveValue(CARD_TYPO);
+    await expectAccessible(page, { within: drawer, label: "Card drawer, Apply to card name offered" });
+    await applyToCardName.click();
+    await expect(saved("Saved Card name"), "the click saves through the Card name field's own write").toBeVisible();
+    await expect(cardName, "only Max's spelling changed; MGR is kept").toHaveValue(CARD_FIXED);
+    await expect(cardName, "focus goes to the field the click changed").toBeFocused();
+    await expect(applyToCardName, "the offer goes once applied").toHaveCount(0);
+    await regenerate();
+    await expect(cardTitle(drawer), "the title carries the fixed card name").toHaveValue(titleWith(`${escapeRe(CARD_FIXED)} #?1`));
+    await expect(cardTitle(drawer), "the old spelling is gone from the title").not.toHaveValue(names(MAX_TYPO));
+    await expect(
+      builtFrom.filter({ hasText: new RegExp(`^Card name\\s*${escapeRe(CARD_FIXED)}$`) }),
+      "the title's chips show the fixed card name",
+    ).toHaveCount(1);
+
+    // ── STEP 5: a card name that says RC, on a rookie card: RC once, no Rookie ──
     await cardName.fill(`${KAI} RC`);
     await cardName.press("Enter");
     await expect(saved("Saved Card name")).toBeVisible();
@@ -161,7 +224,7 @@ test(
       titleWith(`${escapeRe(KAI)} #?1 RC Rookie`),
     );
 
-    // ── STEP 5: Max waits on the operator: #1 counts in the pill, pink ──
+    // ── STEP 6: Max waits on the operator: #1 counts in the pill, pink ──
     await closeCardDrawer(drawer);
     await expect(needsYouPill(page), "Max is a new name on #1").toHaveAccessibleName("1 needs you, 1 to fix");
   },
