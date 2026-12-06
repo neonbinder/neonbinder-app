@@ -18,6 +18,7 @@ import { describe, expect, test } from "vitest";
 import {
   assessListingTitle,
   leftOutOfTitle,
+  titleSubjectParts,
   type ListingCardInputs,
 } from "./generateListing";
 
@@ -549,5 +550,36 @@ describe("the card name stands where the players go (NEO-742)", () => {
       });
       expect(a.title).toBe("2026 Topps Base Ronald Acuna Jr & Mike Trout #NNO Baseball");
     });
+  });
+});
+
+describe("titleSubjectParts (NEO-742 \"Title built from\" chips)", () => {
+  test("a name with extra information is the subject, names no people, and is by name", () => {
+    expect(titleSubjectParts({ ...hopping, playerNames: ["Ronald Acuña Jr."] })).toEqual({
+      subject: NAME,
+      people: [],
+      byName: true,
+    });
+  });
+
+  test("a people-only name gives its parts as the people, with no subject", () => {
+    const parts = titleSubjectParts({
+      ...hopping,
+      playerNames: ["Ronald Acuña Jr."],
+      cameoNames: ["Mike Trout"],
+      subjectName: "Ronald Acuna Jr / Mike Trout",
+    });
+    expect(parts.subject).toBeUndefined();
+    expect(parts.byName).toBe(true);
+    expect(parts.people).toEqual(["Ronald Acuna Jr", "Mike Trout"]);
+  });
+
+  test.each([
+    ["no name", undefined],
+    ["a Card #N placeholder", "Card #118"],
+  ])("%s is not by name and names the players", (_label, subjectName) => {
+    expect(
+      titleSubjectParts({ ...hopping, playerNames: ["Ronald Acuña Jr."], cameoNames: [], subjectName }),
+    ).toEqual({ people: ["Ronald Acuña Jr."], byName: false });
   });
 });

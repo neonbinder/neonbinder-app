@@ -49,15 +49,20 @@ interface HarnessProps {
   onSave: (trimmed: string) => Promise<unknown> | unknown;
   onEmptyCommit?: () => Promise<unknown> | unknown;
   compareBaseline?: string;
+  /** Receives the hook's `setValue` (NEO-742). */
+  setValueRef?: React.MutableRefObject<((next: string) => void) | undefined>;
 }
 
-function Harness({ currentValue, onSave, onEmptyCommit, compareBaseline }: HarnessProps) {
-  const { inputProps, busy, error } = useReactiveField({
+function Harness({ currentValue, onSave, onEmptyCommit, compareBaseline, setValueRef }: HarnessProps) {
+  const { inputProps, busy, error, setValue } = useReactiveField({
     value: currentValue,
     onSave,
     onEmptyCommit,
     compareBaseline,
   });
+  React.useEffect(() => {
+    if (setValueRef) setValueRef.current = setValue;
+  }, [setValue, setValueRef]);
 
   return (
     <>
@@ -743,6 +748,59 @@ describe("useReactiveField", () => {
   // -------------------------------------------------------------------------
   // defaultValue initialisation
   // -------------------------------------------------------------------------
+  // NEO-742: write the field without committing (the caller saved it itself).
+  describe("setValue", () => {
+    it("shows the text, does not save, and a blur with that text unchanged does not save", async () => {
+      const onSave = vi.fn().mockResolvedValue(undefined);
+      const ref: HarnessProps["setValueRef"] = { current: undefined };
+      const { rerender } = render(<Harness currentValue="old" onSave={onSave} setValueRef={ref} />);
+      const input = screen.getByRole("textbox", { name: "field" }) as HTMLInputElement;
+      focusInput(input);
+
+      act(() => ref.current!("x"));
+      expect(input.value).toBe("x");
+      expect(onSave).not.toHaveBeenCalled();
+
+      // The caller saved "x" itself, so the stored value now reads "x".
+      rerender(<Harness currentValue="x" onSave={onSave} setValueRef={ref} />);
+      await act(async () => {
+        blurInput(input);
+      });
+      expect(onSave).not.toHaveBeenCalled();
+    });
+
+    it("clears a standing error from a refused commit", async () => {
+      const onSave = vi.fn().mockRejectedValue(new Error("refused"));
+      const ref: HarnessProps["setValueRef"] = { current: undefined };
+      render(<Harness currentValue="old" onSave={onSave} setValueRef={ref} />);
+      const input = screen.getByRole("textbox", { name: "field" }) as HTMLInputElement;
+      focusInput(input);
+      typeInto(input, "too long");
+      await act(async () => {
+        blurInput(input);
+      });
+      expect(screen.getByTestId("error").textContent).toBe("refused");
+
+      act(() => ref.current!("ok"));
+
+      expect(screen.queryByTestId("error")).toBeNull();
+      expect(input.value).toBe("ok");
+    });
+
+    it("does not throw before the input ref attaches", () => {
+      const ref: HarnessProps["setValueRef"] = { current: undefined };
+      function NoInput() {
+        const { setValue } = useReactiveField({ value: "a", onSave: vi.fn() });
+        React.useEffect(() => {
+          ref.current = setValue;
+        }, [setValue]);
+        return null;
+      }
+      render(<NoInput />);
+      expect(() => act(() => ref.current!("x"))).not.toThrow();
+    });
+  });
+
   describe("initialisation", () => {
     it("should initialise the input with the external value as defaultValue", () => {
       const onSave = vi.fn();
