@@ -25,3 +25,23 @@ and focus lands on `Tidy Up All`.
 **Plant:** `SetTidyUpAll` `onClick={() => void startTidyAll()}` -> `onClick={() => undefined}` reds
 at the Base's title with `--expect 'Tidy up 2026 <prefix>'` (no re-seed needed). The whole spec is
 about 20-24 s on both projects. See [[patterns_set_up_wizard_two_tidy_rows_and_walk_sitting]].
+
+**Clearing the whole run for real (the button's "gone" state).** The fixture's four pink cards clear
+inside budget: per card `answerPinkPlayerTiles` (Add as new player on the minted name) +
+`answerPinkTeamTiles({ noTeam: "noTeamOnCard" })`, then Save & next (a Career gap's default stint
+lands on the attempt's own player). `walkAnsweringEverything` does NOT fit a Tidy Up All run: a run
+passes `skipSummary`, so there is no end screen, and the last card closes the dialog.
+`saveAndNext`/`skipCard` also fail on a ROW's last card: the walk writes `tidy=done` to the address
+on its way to the next row, and `expectMovedFrom` then waits for an end screen that never comes.
+Click `tidyFooterButton(..., { usable: true })` directly on each row's last card and prove the move
+by the next row's title (or the dialog's count 0 after the last row).
+
+**Gone state asserts:** `getByRole("status").filter({ hasText: /^Everything's tidy\.$/ })` count 0
+while the button shows (paired), count 1 after; focus on
+`getByRole("group", { name: "Set Selector columns", exact: true })`. Plants that red there:
+blank the status text (reds at the status count); drop both the restoreRef fallback and the
+park effect's `.focus()` (reds at `toBeFocused`). A wizard-side plant in `useBuildTidyAll`'s
+`startTidyAll` (`if (!first)` -> `if (first)`) reds the wizard spec at the Base's title.
+
+**No other spec locates a group that "Set Selector columns" could shadow** (scan of every
+`getByRole("group", ...)`: no unnamed group, no non-exact name or regex that the new name matches).

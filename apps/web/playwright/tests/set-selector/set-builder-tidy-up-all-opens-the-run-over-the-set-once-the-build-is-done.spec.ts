@@ -13,6 +13,12 @@
 // and the very card come back from the address alone. Esc ends it: the dialog gone, no `tidy` in the
 // address, focus on Tidy Up All (the run's Esc is the dialog's own key handler, so it reaches the run
 // only from focus inside the dialog). Skip writes nothing, so the button is still offered after.
+// THE CLEAR: a second Tidy Up All answers every pink card for real (each card's own new player,
+// "No team on this card"; each tile saves when answered), then Save & next on each; after the
+// run's last card the dialog closes by itself, the button is gone (count 0, beside the set row's
+// Base still listed), the sr-only status reads "Everything's tidy." (it read nothing while the
+// button showed: silent on first load), and focus parks on the "Set Selector columns" group.
+// On a phone the walk's footer Skip is on screen.
 // Back within the walk is the wizard spec's proof (the same `useBuildTidyAll` run); the Set Builder
 // view is never left here, so no other view needs a Back.
 //
@@ -30,12 +36,23 @@
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { columnOption, setBuilderReady } from "../../support/set-builder";
 import { buildTwoTidyRowsInSetUp } from "../../support/set-up-wizard";
-import { skipCard, tidyCardIdentity, tidyFooterButton, tidyUpName, tidyWalk } from "../../support/tidy-walk";
+import {
+  answerPinkPlayerTiles,
+  answerPinkTeamTiles,
+  expectCardSettled,
+  pinkTile,
+  saveAndNext,
+  skipCard,
+  tidyCardIdentity,
+  tidyFooterButton,
+  tidyUpName,
+  tidyWalk,
+} from "../../support/tidy-walk";
 
 test(
-  "Set Builder — Tidy Up All on a fully built set opens the run over the set, survives a reload, Esc hands focus back (NEO-739)",
+  "Set Builder — Tidy Up All on a fully built set opens the run over the set, survives a reload, Esc hands focus back, and goes once everything is tidy (NEO-739)",
   { tag: ["@set-selector"] },
-  async ({ page, signIn, env }) => {
+  async ({ page, signIn, env, isMobile }) => {
     const T = env.ATTEMPT_TOKEN;
     const SET = `sbt${T}`;
     const BASE = [
@@ -78,6 +95,10 @@ test(
     await expect(all).toHaveText("Tidy Up All");
     await expect(page.getByRole("link", { name: "Continue set up", exact: true })).toHaveCount(0);
     await expect(page.getByRole("link", { name: "Set up this set", exact: true })).toHaveCount(0);
+    // The status is silent while the button shows (first load is never announced), paired with the
+    // button visible above.
+    const tidyStatus = page.getByRole("status").filter({ hasText: /^Everything's tidy\.$/ });
+    await expect(tidyStatus).toHaveCount(0);
     await expectAccessible(page, { label: "Set Builder: set row with the Tidy Up All tab" });
 
     const walk = tidyWalk(page);
@@ -90,6 +111,10 @@ test(
     await expectRunOverTheSetBuilder();
     const baseRow = rowParam();
     await expectAccessible(page, { within: walk, label: "Set Builder: Tidy Up All on the Base's first card" });
+    if (isMobile) {
+      // Mobile: the walk's footer move is reachable without scrolling the page.
+      await expect(tidyFooterButton(page, "skip")).toBeInViewport({ ratio: 1 });
+    }
     await skipCard(page);
     // The Base's last card: Skip moves the SAME dialog on to the next tidy row.
     await tidyFooterButton(page, "skip", { usable: true }).click();
@@ -101,6 +126,7 @@ test(
     const insertRow = rowParam();
     expect(insertRow, "the run moved to another row").not.toBe(baseRow);
     await expect(walk.getByRole("img", { name: /^Card #RS-/ })).toBeVisible();
+    await expectAccessible(page, { within: walk, label: "Set Builder: Tidy Up All on the insert's first card" });
     const insertCard = await tidyCardIdentity(page).allTextContents();
     expect(insertCard.length, "the insert's first card is on screen").toBeGreaterThan(0);
 
@@ -123,5 +149,51 @@ test(
     // Skip wrote nothing: both rows still hold pink cards, so the button is still offered.
     await expect(all).toBeFocused();
     await expect(page.getByRole("link", { name: "Continue set up", exact: true })).toHaveCount(0);
+    await expect(tidyStatus).toHaveCount(0);
+
+    // ══ THE CLEAR: a new run answers every pink card for real, row after row ══
+    // Each card names its own minted player (no lookup in this sport) and no team: its own new
+    // player and "No team on this card" leave nothing pink, and Save & next is then usable.
+    // Save & next over a Career gap adds a stint to that card's player, which is this attempt's own.
+    await all.click();
+    const rows = [
+      { title: BASE_TITLE, cards: BASE.length },
+      { title: INSERT_TITLE, cards: INSERT.cards.length },
+    ];
+    for (const [r, row] of rows.entries()) {
+      for (let c = 0; c < row.cards; c++) {
+        await expect(walk).toHaveAccessibleName(row.title);
+        await expect(dialogs).toHaveCount(1);
+        await expectCardSettled(page);
+        expect(await answerPinkPlayerTiles(page), "the card's player was answered here").toBeGreaterThan(0);
+        expect(
+          await answerPinkTeamTiles(page, { noTeam: "noTeamOnCard" }),
+          "the card's team was answered here",
+        ).toBeGreaterThan(0);
+        await expect(pinkTile(page, "Player")).toHaveCount(0);
+        await expect(pinkTile(page, "Team")).toHaveCount(0);
+        if (c < row.cards - 1) {
+          await saveAndNext(page);
+        } else {
+          // A row's last card: Save & next ends the row, so the SAME dialog moves on to the next
+          // tidy row (the next pass's title proves it) or, after the last row, closes by itself.
+          // Clicked directly, as on the Base's last card above: the row's end passes through the
+          // walk's `tidy=done` on its way to the next row, which `saveAndNext` reads as an end screen.
+          await tidyFooterButton(page, "saveAndNext", { usable: true }).click();
+        }
+      }
+      if (r < rows.length - 1) await expect(walk).toHaveAccessibleName(rows[r + 1].title);
+    }
+
+    // ══ EVERYTHING'S TIDY: no button, the status says so, focus on the columns ══
+    await expect(walk).toHaveCount(0);
+    await expect(dialogs).toHaveCount(0);
+    await expect(page).not.toHaveURL(/[?&](tidyAll|tidy)=/);
+    await expect(columnOption(page, "Variant Types", "Base")).toBeVisible();
+    await expect(all).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Continue set up", exact: true })).toHaveCount(0);
+    await expect(tidyStatus).toHaveCount(1);
+    await expect(page.getByRole("group", { name: "Set Selector columns", exact: true })).toBeFocused();
+    await expectAccessible(page, { label: "Set Builder: set row once everything is tidy" });
   },
 );
