@@ -32,14 +32,19 @@
 //     checklist"), counted on the Matched toggle; a name over 120 is refused where it is
 //     typed. The operator unlinks that pair and makes it again by the buttons (one Matched
 //     row again, no %, the same picker), and Confirms with the picker untouched: the 14
-//     cards are SAVED, with the checklist's teams.
+//     cards are SAVED, with the checklist's teams, and #SIG-RL with BSC's preselected
+//     spelling (NEO-736, Jason: names "should not be in two places"; a name whose pills
+//     Match Cards showed is settled there, to the checked pill, the preselect included).
+//     This is the spec that Confirms a HAND LINK's name difference untouched; the
+//     server's own pair left untouched is checklist-published-upload-skips-bsc-and-
+//     settles-names-in-match-cards's #4.
 //   THE WALK (NEO-645), on the saved cards. "Numbers didn't match: BSC SIG-xx,
 //     Checklist n" is a purple NOTE on the Listing title tile of every card it shows,
 //     never a stop: a card left with nothing to fix saves with Save & next while the
-//     note is up. A preselect is no answer, so #SIG-RL carries the two spellings as a
-//     "Sources disagree" item, and NB never picks between sources (NEO-645 A1): the tile is
-//     pink with a "Use" per spelling (no cameo offer: "Rhett Lowdr" is a near spelling of
-//     the NB player, not a title), and the operator takes BSC's "Rhett Lowder".
+//     note is up. NEO-736: #SIG-RL's spelling was settled in Match Cards, so no card shows
+//     a "Sources disagree" tile (before NEO-736 an untouched picker left #SIG-RL pink on
+//     the walk, always); if the walk shows #SIG-RL, its Player tile carries "Rhett Lowder"
+//     and never "Rhett Lowdr", and the drawer reads "Rhett Lowder" back as its name.
 //     Panini writes "Oakland A's" for Jacob Wilson; NB holds no club of that name (the
 //     checklist's claim is never rewritten, rule 8), so #SIG-JW's Team tile is pink,
 //     and the operator links it to the club the checklist means, Oakland Athletics
@@ -256,6 +261,9 @@ async function expectLowderNames(lowder: Locator): Promise<void> {
   ).not.toBeChecked();
 }
 
+/** The checklist's spelling of Rhett Lowder (#11), which Match Cards' Confirm leaves off the card (NEO-736). */
+const LOWDR = "Rhett Lowdr";
+
 /** One character past the 120 a card or player name may carry (`MAX_PLAYER_NAME_LENGTH`). */
 const OVER_LONG_NAME = `Rhett ${"Lowder".repeat(20)}x`.slice(0, 121);
 
@@ -455,8 +463,10 @@ test(
     await expectLowderNames(lowder);
     await expectAccessible(page, { within: matchCards, label: "Match Cards dialog, every card lined up" });
 
-    // NEO-645: Confirm SAVES the 14 cards (the picker untouched), with the file's teams said on the
-    // line they land with; the walk then opens on the cards that need a person.
+    // NEO-645: Confirm SAVES the 14 cards, with the file's teams said on the line they land with;
+    // the walk then opens on the cards that need a person. NEO-736: the picker is left on BSC's
+    // preselect of the hand link, and Confirm settles #SIG-RL to it (a click settled before
+    // NEO-736 too; the preselect is what NEO-736 adds).
     await matchCards.getByRole("button", { name: "Confirm card matches" }).click();
     await expect(matchCards).toBeHidden();
     const saved = savedLine(page, MIXED.cards);
@@ -490,36 +500,15 @@ test(
 
       const disagree = tidyTile(page, "Sources disagree");
       if (number === "SIG-RL") {
-        // The untouched picker is no answer: both spellings ride on the card, and NB never picks
-        // between sources (NEO-645 C6, A1), even though it knows Rhett Lowder and not "Rhett
-        // Lowdr": the tile is pink, one "Use" per spelling, nothing chosen.
-        await expect(disagree).toHaveAccessibleDescription(/To fix/);
-        await expect(pinkTile(page, "Sources disagree")).toHaveCount(1);
-        const says = disagree.getByRole("list", { name: "What each source says: Player name", exact: true });
-        await expect(says.getByRole("listitem")).toHaveCount(2);
-        await expect(says.getByRole("listitem").filter({ hasText: /^BSC/ })).toContainText("Rhett Lowder");
-        await expect(says.getByRole("listitem").filter({ hasText: /^Checklist/ })).toContainText("Rhett Lowdr");
-        // Nothing chosen: the entry's status is empty (and so hidden), no "Went with", no "instead".
-        await expect(disagree.getByText(/^(Using|Went with) /)).toHaveCount(0);
-        await expect(disagree.getByRole("button", { name: / instead$/ })).toHaveCount(0);
-        const useBsc = disagree.getByRole("button", { name: "Use “Rhett Lowder”", exact: true });
-        await expect(useBsc).toBeVisible();
-        await expect(disagree.getByRole("button", { name: "Use “Rhett Lowdr”", exact: true })).toBeVisible();
-        await expect(disagree.getByRole("button", { name: "Type another… player name", exact: true })).toBeVisible();
-        // A near spelling of the NB player is that player misspelled, not a title: no cameo offer.
-        await expect(disagree.getByRole("button", { name: / as a cameo$/ })).toHaveCount(0);
-        await expect(mustFixLine(page)).toBeVisible();
-        await expectAccessible(page, { within: walk, label: "Tidy Up walk, two spellings for the operator to pick" });
-        // The operator takes BSC's spelling: it saves as picked (J1), the tile is no longer pink.
-        await useBsc.click();
-        await expect(disagree.getByRole("status")).toHaveText("Using “Rhett Lowder” (BSC)");
-        await expect(disagree.getByRole("button", { name: "Change the player name", exact: true })).toBeVisible();
-        await expect(disagree.getByRole("button", { name: /^Use “/ })).toHaveCount(0);
-        await expect(pinkTile(page, "Sources disagree")).toHaveCount(0);
-      } else {
-        // Every other card's names agree across the sources.
-        await expect(disagree).toHaveCount(0);
+        // NEO-736: Match Cards settled the spelling, so the walk asks nothing about it: the card
+        // carries BSC's preselected "Rhett Lowder" on its Player tile and the checklist's spelling
+        // nowhere (positive first, so the absences are read on a settled card).
+        const playerTile = tidyTile(page, "Player");
+        await expect(playerTile.getByRole("group", { name: "Player Rhett Lowder", exact: true })).toBeVisible();
+        await expect(playerTile.getByRole("group", { name: `Player ${LOWDR}`, exact: true })).toHaveCount(0);
       }
+      // No card's names are left for the walk: every spelling Match Cards showed was settled there.
+      await expect(disagree).toHaveCount(0);
 
       if (number === "SIG-JW") {
         await linkClubOnTheWalk(page);
@@ -555,10 +544,9 @@ test(
       }
     }
     await expect(tidyFooterButton(page, "done"), "the walk ended within the set's 14 cards").toBeVisible();
-    // R2: the two cards the walk must ask about were on it, and the note held no card back.
-    expect(seen, "the walk showed #SIG-RL (two spellings) and #SIG-JW (an unknown club)").toEqual(
-      expect.arrayContaining(["SIG-RL", "SIG-JW"]),
-    );
+    // R2: the card the walk must ask about was on it, and the note held no card back. (#SIG-RL is
+    // on it only if its player's career leaves a gap: NEO-736 left nothing pink on it.)
+    expect(seen, "the walk showed #SIG-JW (an unknown club)").toEqual(expect.arrayContaining(["SIG-JW"]));
     expect(savedWithTheNote, "a card saved with Save & next while its numbers note was up").toBeGreaterThan(0);
     test.info().annotations.push({ type: "walk", description: `cards on the walk: ${seen.join(", ")}; saved with the note: ${savedWithTheNote}; skipped for a career gap: ${careerSkipped}` });
     await finishTidyWalk(page);
@@ -575,6 +563,14 @@ test(
     await search.fill("SIG-JW");
     await expect(editCardButton(page, "SIG-JW")).toBeVisible();
     await expect(page.getByText(/^Oakland Athletics( · .*)?$/)).toBeVisible();
+    // NEO-736: #SIG-RL saved with the spelling Match Cards had checked (BSC's preselect).
+    await search.fill("SIG-RL");
+    await editCardButton(page, "SIG-RL").click();
+    const drawer = page.getByRole("dialog");
+    const cardName = drawer.getByRole("textbox", { name: "Card name" });
+    await expect(cardName).toHaveValue("Rhett Lowder");
+    await drawer.getByRole("button", { name: "Done editing card" }).click();
+    await expect(cardName).toBeHidden();
     await expectAccessible(page, { label: "Signature Series checklist, saved by player name" });
     // ══ PHASE C: the set's own checklist, in Panini's spreadsheet ══
     // NEO-496 (plan decision 4). Uploaded on the SET once PHASE A2 has committed, so the Inserts

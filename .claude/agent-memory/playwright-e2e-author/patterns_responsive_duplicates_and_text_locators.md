@@ -77,7 +77,13 @@ for #12 First Last"`) and rebuild exact names from it.
 
 **How to apply:** collection/checklist rows whose label embeds the card; then
 use `{ name, exact: true }` for every later locator (a bare name is a substring
-and "Edit X, Raw" is inside "Edit X, Raw, Near Mint x2"). Scope a search hit's
+and "Edit X, Raw" is inside "Edit X, Raw, Near Mint x2"). A button whose
+aria-label differs from its visible text is a YAML KEY in the snapshot,
+single-quoted with its text child as the value: `- 'button "Name: X" [ref=…]': Visible`
+(`''` = apostrophe inside). Match `/- ('?)button ("(?:[^"\\]|\\.)*")/g`,
+undo `''` when group 1 is `'`, then `JSON.parse` the quoted name; a bare
+`/- button "/` matches nothing there. To read a whole column's order in one
+call, snapshot the dialog and filter by the name prefix (NEO-734). Scope a search hit's
 row by its number span, player span and a sub-line regex, since parallels of the
 same card repeat number and player.
 

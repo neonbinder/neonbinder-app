@@ -41,7 +41,7 @@ import {
   spineFontFamilyCss,
 } from "@/lib/print/spine-fonts";
 import { parseSpineLabelParams } from "@/lib/print/spine-label-params";
-import { pickDefaultTeamYear, playingStints } from "@/lib/players/team-tenure";
+import { pickDefaultTeamYear } from "@/lib/players/team-tenure";
 import { teamFullName } from "@/lib/teams/team-name";
 
 /**
@@ -175,8 +175,8 @@ export default function SpineLabelPage() {
   const font = spineFontById(fontId);
 
   const teamIds = useMemo(
-    // NEO-678 — "whose colours" are the teams he played for.
-    () => playingStints(player?.teamYears).map((entry) => entry.teamId),
+    // NEO-738 — "whose colours" are every team on his career, managing included.
+    () => (player?.teamYears ?? []).map((entry) => entry.teamId),
     [player],
   );
   const teams = useQuery(

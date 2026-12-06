@@ -106,7 +106,7 @@ async function addPlayerWithNewTeamStints(
     await page.getByLabel(/Stint from year/).fill(from);
     await page.getByLabel(/Stint to year/).fill(to);
     await page.getByRole("button", { name: "Add stint" }).click();
-    await expect(page.getByRole("link", { name: `${team} · ${from}–${to}` })).toBeVisible();
+    await expect(page.getByRole("button", { name: `${team} · ${from}–${to}` })).toBeVisible();
   }
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText(`Saved ${name}`)).toBeVisible();

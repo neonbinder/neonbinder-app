@@ -73,3 +73,4 @@
 - [NEO-715 bilingual PDF tests](reference_neo715_bilingual_pdf_test_patterns.md) — corpus records sections test inputs, forced-true plant scope, hand-built bilingual records
 - [NEO-381 catalog photo tests](reference_neo381_catalog_photo_test_patterns.md) — fake only setTimeout to queue renders, toMatchObject undefined trap, gate-order source pin
 - [NEO-381 stock photo tests](reference_neo381_stock_photo_test_patterns.md) — form-field capture via caller stub, reset batch boundary, hoisted hook-mock switch
+- [NEO-737 step-past adversarial](reference_neo737_step_past_adversarial.md) — Tidy walk race tests, fixtures, singular review label

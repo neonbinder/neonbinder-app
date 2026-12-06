@@ -231,12 +231,6 @@ export function noStintText(team: string | undefined, year: number | undefined):
 /** A player with no stints at all: there is nothing to compare the team with. */
 export const NO_CAREER_TEXT = "No career on file yet.";
 
-/**
- * NEO-678 — the same, for a player with no playing stints whose career holds
- * only manager stints (shown beside it as "… · Manager" chips).
- */
-export const NO_PLAYING_CAREER_TEXT = "No playing career on file yet.";
-
 /** "San Diego Padres · 2024–", "Missions · 2023": a stint as its line reads. */
 export function careerLineText(name: string, fromYear: number | undefined, toYear: number | undefined): string {
   const years = stintYears({ fromYear, toYear });

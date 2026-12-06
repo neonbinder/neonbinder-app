@@ -1682,6 +1682,13 @@ export const setUpFetchSourceValidator = v.union(
 export const checklistConflictSidesValidator = v.object({
   marketplace: v.array(v.string()),
   checklist: v.array(v.string()),
+  /**
+   * NEO-736 — the server read this players disagreement with the Tidy Up cameo
+   * rule (`tidyCameo.cameoOfferForValues`) and the button would be offered.
+   * Match Cards shows no name pills for it; Tidy Up asks. Written once at
+   * fetch (or for a hand link), read by Match Cards; absent means no.
+   */
+  cameoShaped: v.optional(v.literal(true)),
 });
 /**
  * The teams side of a conflict. `prospectClaim` is DEPRECATED (NEO-591): an

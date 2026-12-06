@@ -151,7 +151,10 @@ export type ChecklistCardInput = {
 
 export type ChecklistConflictSides = { marketplace: string[]; checklist: string[] };
 export type ChecklistConflict = {
-  players?: ChecklistConflictSides;
+  players?: ChecklistConflictSides & {
+    /** NEO-736: the Tidy Up cameo rule reads this players disagreement as a cameo. */
+    cameoShaped?: true;
+  };
   teams?: ChecklistConflictSides;
 };
 

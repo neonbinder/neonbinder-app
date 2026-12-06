@@ -45,8 +45,8 @@ export function stintPrefillFor(
   const cardTeam = cardTeams.length === 1 ? cardTeams[0] : undefined;
   if (!madeOnCard || !player || !cardTeam || setYear === undefined) return undefined;
   const manager = hasAttribute(row.attributes, "MGR");
-  const career = manager ? [...player.stints, ...(player.managerStints ?? [])] : player.stints;
-  if (career.some((s) => s.teamId === cardTeam.teamId && stintCountsForYear(s, setYear))) return undefined;
+  // NEO-738: a managing stint counts like a playing one on every card.
+  if (player.stints.some((s) => s.teamId === cardTeam.teamId && stintCountsForYear(s, setYear))) return undefined;
   return {
     teamId: cardTeam.teamId,
     name: cardTeam.name,

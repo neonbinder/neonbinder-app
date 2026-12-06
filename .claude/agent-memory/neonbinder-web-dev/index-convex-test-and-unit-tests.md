@@ -64,5 +64,5 @@ Vitest, convex-test, happy-dom, mock and fixture gotchas for unit and component 
 - [Uncapped title generator via doMock](reference_uncapped_title_generator_via_domock.md) — raw-vs-cut title tests: second generateListing instance with LISTING_TITLE_MAX lifted; pad fixtures to exact overage
 - [Cut fixtures: search the length](reference_cut_fixtures_search_by_length.md) — team/number-cut fixtures loop a name length against TIDY_UP_STEP_* steps; never hard-code lengths or 14/15
 - [vitest related misses source pin tests](reference_vitest_related_misses_source_pin_tests.md) — readFileSync pins have no import edge; grep the file name; probe titles with npx tsx
-- [Classify every read with a pin test](pattern_classify_every_read_of_a_field_with_a_pin_test.md) — one pure filter at rule reads + text-scan allowlist pin; callee-filter + twin-world tests (NEO-678)
 - [Set Up demo fake client answers every query](reference_set_up_demo_fake_client_must_answer_new_queries.md) — a new useQuery in a set-builder/Tidy component crashes the admin Set Up demo until demo-answers.ts answers it
+- [Classify every read with a pin test](pattern_classify_every_read_of_a_field_with_a_pin_test.md) — general technique: one pure filter at rule reads + text-scan allowlist pin; NEO-678 example, reversed by NEO-738

@@ -118,7 +118,7 @@ import {
 // NEO-212: the SINGLE career-timeline ordering, shared with `enrichPlayer` in
 // convex/adapters/wikidata.ts. Both write `players.teamYears`, and a player
 // can be created by either, so they must not disagree about the order.
-import { playingStints, sortTeamYears } from "../lib/players/team-tenure";
+import { sortTeamYears } from "../lib/players/team-tenure";
 // NEO-189: bounded retry for Convex's optimistic-concurrency conflict, used
 // by every phase of the chunked commit below.
 import { runWithOccRetry } from "../lib/errors/occ-retry";
@@ -16993,6 +16993,110 @@ export async function resolveChecklistPlaceSets(
   };
 }
 
+/**
+ * NEO-736 — stamp `cameoShaped` on every players disagreement the Tidy Up cameo
+ * button would offer, by the same rule (`tidyCameo.cameoOfferForValues`, read
+ * through `tidyCameo.cameoShapedForSet`) and on the same values: the card's
+ * disagreement is built by `buildDisagreements` from the checklist conflict
+ * alone (`[checklistConflict.marketplace, checklist]`), the values the commit
+ * stores and Tidy Up's button reads; the BSC-versus-SportLots roster is not
+ * one of them. Match Cards shows no name pills for a stamped card, so the
+ * dialog needs only this boolean, not a player lookup.
+ * Used by `fetchCardChecklist` step 3c.
+ *
+ * Only a disagreement of one name against one name can be a cameo, so only
+ * those are asked; at most `CAMEO_SHAPED_BATCH` per query, and at most
+ * `MAX_CAMEO_SHAPED_CHECKS` per call. A disagreement past the cap, or in a
+ * batch that fails, is left unmarked: it shows its pills as it did before.
+ * The fetch neither fails nor guesses (rule 8).
+ */
+export const MAX_CAMEO_SHAPED_CHECKS = 200;
+/** The query's own cap (`tidyCameo.MAX_CAMEO_SHAPED_PAIRS`, not imported: it would make a cycle; a test pins them equal). */
+export const CAMEO_SHAPED_BATCH = 40;
+export async function markCameoShapedConflicts(
+  ctx: Pick<ActionCtx, "runQuery">,
+  selectorOptionId: Id<"selectorOptions">,
+  cards: ReadonlyArray<{
+    cardNumber: string;
+    platformData?: { bsc?: unknown; sportlots?: unknown };
+    checklistConflict?: {
+      players?: {
+        marketplace: string[];
+        checklist: string[];
+        cameoShaped?: true;
+      };
+      teams?: unknown;
+    };
+  }>,
+): Promise<void> {
+  const asked: Array<{
+    players: { cameoShaped?: true };
+    first: string[];
+    second: string[];
+  }> = [];
+  let unreadable = 0;
+  for (const card of cards) {
+    const players = card.checklistConflict?.players;
+    if (!players) continue;
+    const marketplaceSources: SourceKey[] = [
+      ...(card.platformData?.bsc ? (["bsc"] as const) : []),
+      ...(card.platformData?.sportlots ? (["sportlots"] as const) : []),
+    ];
+    let values: string[][];
+    try {
+      const entry = buildDisagreements(
+        {
+          cardNumber: card.cardNumber,
+          checklistConflict: { players },
+        },
+        marketplaceSources,
+      ).find((e) => e.field === "players");
+      values = entry ? entry.values.map((o) => o.value) : [];
+    } catch {
+      // A name or entry too long to keep: the card is left unmarked and shows
+      // its pills (fail-safe, as for a failed batch).
+      unreadable++;
+      continue;
+    }
+    if (values.length === 2 && values.every((value) => value.length === 1)) {
+      asked.push({ players, first: values[0], second: values[1] });
+    }
+  }
+  const capped = asked.slice(0, MAX_CAMEO_SHAPED_CHECKS);
+  let failedBatches = 0;
+  let failedClass: string | undefined;
+  for (let i = 0; i < capped.length; i += CAMEO_SHAPED_BATCH) {
+    const batch = capped.slice(i, i + CAMEO_SHAPED_BATCH);
+    let answers: boolean[];
+    try {
+      answers = await ctx.runQuery(internal.tidyCameo.cameoShapedForSet, {
+        selectorOptionId,
+        pairs: batch.map((p) => ({ first: p.first, second: p.second })),
+      });
+    } catch (error) {
+      failedBatches++;
+      failedClass ??= error instanceof Error ? error.name : typeof error;
+      continue;
+    }
+    batch.forEach((p, j) => {
+      if (answers[j]) p.players.cameoShaped = true;
+    });
+  }
+  if (failedBatches > 0 || unreadable > 0) {
+    // Fail-safe, not silent: counts and an error class only, never a name.
+    console.warn(
+      JSON.stringify({
+        msg: "cameo_shaped_check_skipped",
+        operation: "markCameoShapedConflicts",
+        batchSize: CAMEO_SHAPED_BATCH,
+        failedBatches,
+        unreadable,
+        errorClass: failedClass ?? null,
+      }),
+    );
+  }
+}
+
 const previewCardFields = {
   cardNumber: v.string(),
   cardName: v.string(),
@@ -18861,6 +18965,13 @@ export const fetchCardChecklist = action({
           card.teamLookup = "checklist";
           checklistAnswered.add(card);
         }
+        // NEO-736 — a players disagreement the Tidy Up cameo button would offer
+        // is marked, so Match Cards shows no name pills for it.
+        await markCameoShapedConflicts(
+          ctx,
+          args.selectorOptionId,
+          match.matches.map((m) => out[m.cardIndex]),
+        );
         // NEO-496 (D10) — a row no card paired is a card of its own: number,
         // players and teams from the row, no marketplace link. Its team is
         // the checklist's answer (never looked up: it has no BSC ref); a row
@@ -23556,8 +23667,8 @@ export const commitCardChecklistChunk = internalMutation({
       let stints = playerStintMemo.get(playerId as string);
       if (!stints) {
         const player = await ctx.db.get(playerId);
-        // NEO-678 — the playing career only.
-        stints = playingStints(player?.teamYears).map((t) => ({
+        // NEO-738 — the whole career: a managing stint counts like a playing one.
+        stints = (player?.teamYears ?? []).map((t) => ({
           key: t.teamId as string,
           ...(t.fromYear !== undefined ? { fromYear: t.fromYear } : {}),
           ...(t.toYear !== undefined ? { toYear: t.toYear } : {}),

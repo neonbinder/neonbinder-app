@@ -149,7 +149,7 @@ test(
     await expect(page.getByRole("button", { name: `Remove team ${FUTURE}` })).toBeVisible();
     await page.getByLabel(/Stint from year/).fill("2025");
     await page.getByRole("button", { name: "Add stint" }).click();
-    await expect(page.getByRole("link", { name: new RegExp(`^${escapeRe(FUTURE)} · 2025`) })).toBeVisible();
+    await expect(page.getByRole("button", { name: new RegExp(`^${escapeRe(FUTURE)} · 2025`) })).toBeVisible();
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText(`Saved ${PLAYER}`)).toBeVisible();
     // Back: the set builder again, the drill intact (its Base checklist now holds card 1).

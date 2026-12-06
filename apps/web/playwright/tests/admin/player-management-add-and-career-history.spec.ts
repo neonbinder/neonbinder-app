@@ -2,8 +2,10 @@
 // Add a player by hand, create two teams from the career editor, swap the held
 // team for the other through "Change team" (NEO-617: a stint holds ONE team),
 // record two stints at that team out of order, edit the pending stint with
-// Enter, tick Hall of Fame by its label text (NEO-682), save, reload: both
-// stints survive in year order and the tick stuck.
+// Enter, edit stints through their rows (NEO-735: one updated with Enter, one
+// edit abandoned with Cancel, one updated with the "Update stint" button), tick
+// Hall of Fame by its label text (NEO-682), save, reload: both stints survive
+// in year order, the edited end years included, and the tick stuck.
 //
 // The player is a REAL person whose Baseball lookup the enrichment recording
 // holds as a no-match (support/recorded-names.ts): the add makes no live
@@ -102,10 +104,10 @@ test(
     await fromYear.fill("2010");
     await page.getByLabel(/Stint to year/).fill("2012");
     await page.getByRole("button", { name: "Add stint" }).click();
-    const later = page.getByRole("link", { name: new RegExp(`${team} · 2010–2012`) });
+    const later = page.getByRole("button", { name: new RegExp(`${team} · 2010–2012`) });
     await expect(later).toBeVisible();
     // The stint went to the team that replaced the first, never the first.
-    await expect(page.getByRole("link", { name: new RegExp(replaced) })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: new RegExp(`${replaced} ·`) })).toHaveCount(0);
 
     // Stint 2 at the SAME team: pick it again, then type the years.
     await addTeam.click();
@@ -132,10 +134,84 @@ test(
     await expect(page.getByText(/already has a stint starting in/)).toBeHidden();
 
     // Both stints, in YEAR order (2001 first although 2010 was added first).
-    const earlier = page.getByRole("link", { name: new RegExp(`${team} · 2001–2005`) });
+    const earlier = page.getByRole("button", { name: new RegExp(`${team} · 2001–2005`) });
     await expect(earlier).toBeVisible();
     const stints = page.getByRole("list", { name: "Career history" }).getByRole("listitem");
     await expect(stints).toHaveCount(2);
+
+    // NEO-735: the row's text is a button that edits the stint. It loads the
+    // stint into the add row (years, focus on the start year), "Add stint"
+    // becomes "Update stint", and Enter in a year field updates in place.
+    await earlier.click();
+    await expect(fromYear).toBeFocused();
+    await expect(fromYear).toHaveValue("2001");
+    await expect(toYear).toHaveValue("2005");
+    await expect(page.getByRole("button", { name: "Update stint" })).toBeVisible();
+    const cancelEdit = page.getByRole("button", { name: "Cancel", exact: true });
+    const addStint = page.getByRole("button", { name: "Add stint" });
+    const updateStint = page.getByRole("button", { name: "Update stint" });
+    await expect(cancelEdit).toBeVisible();
+    await expect(earlier).toHaveAttribute("aria-current", "true"); // the row being edited is marked
+    await expectAccessible(page, { label: "Player Management, editing a career stint" });
+    await toYear.fill("2006");
+    await toYear.press("Enter");
+    await expect(addStint).toBeVisible();
+    await expect(updateStint).toBeHidden();
+    await expect(page.getByRole("button", { name: new RegExp(`${team} · 2001–2006`) })).toBeVisible();
+    await expect(page.getByRole("button", { name: new RegExp(`${team} · 2001–2005`) })).toHaveCount(0);
+    await expect(stints).toHaveCount(2);
+    await expect(toYear).toHaveValue("");
+
+    // NEO-735: Cancel leaves the edit. The stint keeps its years, the add row is
+    // empty again (years and team), "Add stint" is back, and focus returns to
+    // the row that was being edited rather than dropping to <body>.
+    await later.click();
+    await expect(fromYear).toBeFocused();
+    await expect(toYear).toHaveValue("2012");
+    await expect(later).toHaveAttribute("aria-current", "true");
+    await toYear.fill("2015");
+    await cancelEdit.click();
+    await expect(later).toBeVisible();
+    await expect(page.getByRole("button", { name: new RegExp(`${team} · 2010–2015`) })).toHaveCount(0);
+    await expect(fromYear).toHaveValue("");
+    await expect(toYear).toHaveValue("");
+    await expect(page.getByRole("button", { name: new RegExp(`^Remove team ${team}`) })).toBeHidden();
+    await expect(addStint).toBeVisible();
+    await expect(updateStint).toBeHidden();
+    await expect(cancelEdit).toBeHidden();
+    await expect(later).toBeFocused();
+    await expect(later).not.toHaveAttribute("aria-current", "true");
+
+    // NEO-735: Escape in a year field is the keyboard Cancel, with the same
+    // outcome: stint unchanged, add row empty, focus back on the row.
+    await later.click();
+    await expect(fromYear).toBeFocused();
+    await expect(toYear).toHaveValue("2012");
+    await expect(later).toHaveAttribute("aria-current", "true");
+    await toYear.fill("2014");
+    await toYear.press("Escape");
+    await expect(later).toBeVisible();
+    await expect(page.getByRole("button", { name: new RegExp(`${team} · 2010–2014`) })).toHaveCount(0);
+    await expect(fromYear).toHaveValue("");
+    await expect(toYear).toHaveValue("");
+    await expect(addStint).toBeVisible();
+    await expect(updateStint).toBeHidden();
+    await expect(cancelEdit).toBeHidden();
+    await expect(later).toBeFocused();
+    await expect(later).not.toHaveAttribute("aria-current", "true");
+
+    // NEO-735: the "Update stint" button (a pointer, where the first edit used
+    // Enter) updates the stint in place too.
+    await later.click();
+    await expect(toYear).toHaveValue("2012");
+    await toYear.fill("2013");
+    await updateStint.click();
+    await expect(addStint).toBeVisible();
+    await expect(cancelEdit).toBeHidden();
+    await expect(page.getByRole("button", { name: new RegExp(`${team} · 2010–2013`) })).toBeVisible();
+    await expect(later).toHaveCount(0);
+    await expect(stints).toHaveCount(2);
+    await expect(toYear).toHaveValue("");
 
     // NEO-682: Hall of Fame is ticked by clicking its label text, not the 16px
     // box (the whole row is the target). The Save below must keep it, and the
@@ -145,8 +221,8 @@ test(
     await page.getByText("Hall of Fame", { exact: true }).click();
     await expect(hallOfFame).toBeChecked();
     await expectAccessible(page, { label: "Player Management, career history, Hall of Fame ticked" });
-    await expect(stints.nth(0)).toContainText(`${team} · 2001–2005`);
-    await expect(stints.nth(1)).toContainText(`${team} · 2010–2012`);
+    await expect(stints.nth(0)).toContainText(`${team} · 2001–2006`);
+    await expect(stints.nth(1)).toContainText(`${team} · 2010–2013`);
 
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText(new RegExp(`Saved ${player}`))).toBeVisible({ timeout: 15_000 });
@@ -160,8 +236,8 @@ test(
     await page.getByRole("button", { name: player }).click();
     const reloaded = page.getByRole("list", { name: "Career history" }).getByRole("listitem");
     await expect(reloaded).toHaveCount(2);
-    await expect(reloaded.nth(0)).toContainText(`${team} · 2001–2005`);
-    await expect(reloaded.nth(1)).toContainText(`${team} · 2010–2012`);
+    await expect(reloaded.nth(0)).toContainText(`${team} · 2001–2006`);
+    await expect(reloaded.nth(1)).toContainText(`${team} · 2010–2013`);
     // The Hall of Fame tick was saved with the stints.
     await expect(page.getByRole("checkbox", { name: "Hall of Fame", exact: true })).toBeChecked();
   },

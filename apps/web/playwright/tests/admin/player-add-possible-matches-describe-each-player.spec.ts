@@ -78,7 +78,7 @@ test(
       await page.getByLabel(/Stint to year/).fill(to);
       await page.getByRole("button", { name: "Add stint" }).click();
       await expect(
-        page.getByRole("link", { name: new RegExp(`${team} · ${from}`) }).first(),
+        page.getByRole("button", { name: new RegExp(`${team} · ${from}`) }).first(),
       ).toBeVisible();
     };
     const saveStints = async () => {

@@ -26,3 +26,11 @@ push (squash, or amend the adding commit) and verify with
 `git rev-list --objects origin/main..HEAD | grep <old blob sha>` returning nothing. Also expect
 XMP inside an uncompressed `<x:xmpmeta>` block (dc:creator, dc:title = source filename) as well as
 `/Info`; the trailer `/ID` pair survives a strip and is an opaque hash, a note at most.
+
+**Not every publisher PDF carries metadata.** Some arrive with `/Info` and XMP fields all empty
+(only dates and a DocumentID uuid that mirrors the trailer `/ID`): clean, nothing to strip. Also
+scan the corpus snapshot JSONs (`__corpus__/fixtures/*.leaf.json|.set.json`): walk every string
+with `json.load` (ugrep's `.{0,40}` context regex blows its complexity limit on 3 MB files) and
+list the distinct single-cell lines, where a "licensed to"/download watermark would surface.
+Since NEO-734 the monorepo CLAUDE.md requires the real file behind any parser fix to be committed;
+that rule needs a "publisher-published only, scanned first" qualifier, or a user's own file lands.

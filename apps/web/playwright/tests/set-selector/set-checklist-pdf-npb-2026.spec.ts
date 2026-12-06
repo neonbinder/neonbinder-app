@@ -289,6 +289,6 @@ test(
     const history = page.getByRole("list", { name: "Career history", exact: true });
     await expect(history.getByRole("listitem")).toHaveCount(1);
     // The default gap stint runs from the set's year; open-ended while 2026 is the current year.
-    await expect(history.getByRole("link", { name: new RegExp(`^${escapeRe(MANAGER.team)} · 2026–(present|2026) · Manager$`) })).toBeVisible();
+    await expect(history.getByRole("button", { name: new RegExp(`^${escapeRe(MANAGER.team)} · 2026–(present|2026) · Manager$`) })).toBeVisible();
   },
 );

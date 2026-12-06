@@ -122,7 +122,7 @@ test(
         .getByRole("main")
         .getByRole("button", { name: new RegExp(`^${escapeRe(NAME)} .*b\\. ${A.birthYear}`) })
         .click();
-      await expect(admin.getByRole("link", { name: `${TX} · ${YEAR}–${YEAR}` }), "A's detail is open").toBeVisible();
+      await expect(admin.getByRole("button", { name: `${TX} · ${YEAR}–${YEAR}` }), "A's detail is open").toBeVisible();
       await addCareerStint(admin, { search: team, full: team, from: YEAR, to: YEAR });
       await admin.getByRole("button", { name: "Save", exact: true }).click();
       await expect(admin.getByText(`Saved ${NAME}`)).toBeVisible();
@@ -207,14 +207,14 @@ test(
     // ── STEP 3: #1 is on A's card list; B has no card (#2 links nobody yet) ──
     await openPlayers();
     await rowOf(A).click();
-    await expect(page.getByRole("link", { name: `${TX} · ${YEAR}–${YEAR}` }), "A's detail is open").toBeVisible();
+    await expect(page.getByRole("button", { name: `${TX} · ${YEAR}–${YEAR}` }), "A's detail is open").toBeVisible();
     const aCards = page.getByRole("list", { name: `Cards for ${NAME}` }).getByRole("listitem");
     await expect(aCards).toHaveCount(1);
     await expect(aCards).toContainText("#1");
     await expect(aCards).toContainText(SET);
     await rowOf(B).click();
-    await expect(page.getByRole("link", { name: `${TX} · ${YEAR}–${YEAR}` }), "B's detail is open").toHaveCount(0);
-    await expect(page.getByRole("link", { name: `${TY} · ${YEAR}–${YEAR}` })).toBeVisible();
+    await expect(page.getByRole("button", { name: `${TX} · ${YEAR}–${YEAR}` }), "B's detail is open").toHaveCount(0);
+    await expect(page.getByRole("button", { name: `${TY} · ${YEAR}–${YEAR}` })).toBeVisible();
     await expect(page.getByText(`No cards link to ${NAME} yet. Link them from a set's checklist.`)).toBeVisible();
     await expect(page.getByRole("list", { name: `Cards for ${NAME}` })).toHaveCount(0);
 
@@ -304,7 +304,7 @@ test(
     // ── STEP 7: #3 and #4 are on A's card list, beside #1 ──
     await openPlayers();
     await rowOf(A).click();
-    await expect(page.getByRole("link", { name: `${TW} · ${YEAR}–${YEAR}` }), "A's detail is open").toBeVisible();
+    await expect(page.getByRole("button", { name: `${TW} · ${YEAR}–${YEAR}` }), "A's detail is open").toBeVisible();
     await expect(aCards).toHaveCount(3);
     await expect(aCards.filter({ hasText: "#1" })).toHaveCount(1);
     await expect(aCards.filter({ hasText: "#3" })).toHaveCount(1);

@@ -110,4 +110,14 @@ describe("careerSwapOptions", () => {
   it("offers nothing for a player with no stints", () => {
     expect(careerSwapOptions({ stints: [], teamsOnCard: [], setYear: 2026 })).toEqual([]);
   });
+
+  it("offers a team held only as a managing stint like a playing one (NEO-738)", () => {
+    expect(
+      careerSwapOptions({
+        stints: [{ ...stint("t-bos", "Boston Red Sox", 2025), role: "manager" as const }],
+        teamsOnCard: [],
+        setYear: 2026,
+      }),
+    ).toEqual([{ teamId: "t-bos", teamName: "Boston Red Sox", years: "2025–" }]);
+  });
 });

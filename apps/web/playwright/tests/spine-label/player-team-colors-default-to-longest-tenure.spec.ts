@@ -4,15 +4,16 @@
 // deliberately different colours. The asymmetry is the whole point: a designer
 // that defaulted to the wrong team (or none) fails on the hex.
 //
-// NEO-678: "whose colours" are the teams he PLAYED for. The player also managed
-// team C in 2026, written the only way a manager stint is written: MLB's manager
-// question, linked to him ("this player"). Counted, C would join the career
-// chips (and could be the default), so the chips are A and B alone and the
-// colours stay A's. A manager Link writes one season (C 2026–2026, a tenure of
-// 0), and a second Link to the same MLB person is not offered (the question
-// stops holding once he holds the id), so no manager stint reachable here can
-// outlast A's ten years: the chips are where counting it shows. The question
-// is settled (linked) here (R7).
+// NEO-738 (Jason, 2026-12-05: a manager stint is "treated the same as player"):
+// "whose colours" are every team on his career, managing included. The player
+// also managed team C in 2026, written the only way a manager stint is written:
+// MLB's manager question, linked to him ("this player"). C joins the career
+// chips beside A and B, and its chip switches the colours to C's. A manager
+// Link writes one season (C 2026–2026, a tenure of 0), and a second Link to the
+// same MLB person is not offered (the question stops holding once he holds the
+// id), so no manager stint reachable here can outlast A's ten years: the
+// default stays A's, and the chips are where counting it shows. (NEO-678 had
+// left C out.) The question is settled (linked) here (R7).
 // The player is a REAL person whose Baseball lookup the enrichment recording
 // holds as a no-match (support/recorded-names.ts): the add makes no live
 // Wikidata call, so no Wikidata career lands beside the two stints typed here.
@@ -32,7 +33,7 @@ test(
     const player = recordedNoMatchPlayer(env, "player-team-colors-default-to-longest-tenure");
     const teamA = `SLA${token}`;
     const teamB = `SLB${token}`;
-    // NEO-678: the club he managed (Baseball, like him, so a manager Link writes on it).
+    // The club he managed (Baseball, like him, so a manager Link writes on it).
     const teamC = `SLC${token}`;
 
     await signIn("/admin/players");
@@ -99,7 +100,7 @@ test(
     await expect(question).toHaveCount(0);
     // Two playing stints and the manager stint.
     const career = page.getByRole("list", { name: "Career history", exact: true });
-    await expect(career.getByRole("link", { name: `${teamC} · 2026–2026 · Manager`, exact: true })).toBeVisible();
+    await expect(career.getByRole("button", { name: `${teamC} · 2026–2026 · Manager`, exact: true })).toBeVisible();
     await expect(career.getByRole("listitem")).toHaveCount(3);
 
     // A team born from a typeahead has no colour; the spine designer reads
@@ -129,17 +130,18 @@ test(
       page.getByText(new RegExp(`Defaults to the team ${player} spent longest with`)),
     ).toBeVisible({ timeout: 15_000 });
 
-    // Both career teams surface as chips; the team search is gone. The club he only
-    // managed is not a team he played for, so it is no chip (NEO-678).
+    // Every career team surfaces as a chip, the club he only managed included
+    // (NEO-738: a managing stint counts like a playing one); the team search is gone.
     const chipA = page.getByRole("button", { name: new RegExp(teamA) });
     const chipB = page.getByRole("button", { name: new RegExp(teamB) });
+    const chipC = page.getByRole("button", { name: new RegExp(teamC) });
     await expect(chipA).toBeVisible();
     await expect(chipB).toBeVisible();
-    await expect(page.getByRole("button", { name: new RegExp(teamC) })).toHaveCount(0);
+    await expect(chipC, "the managed club's colours are offered (NEO-738)").toBeVisible();
     await expect(page.getByText("Find a team")).toBeHidden();
-    await expectAccessible(page, { label: "Spine Labels, player's career teams" });
+    await expectAccessible(page, { label: "Spine Labels, player's career teams, the managed club among them" });
 
-    // Team A's colour is the default; neither team B's nor the managed club's (NEO-678) is.
+    // Team A's colour is the default (ten years against C's one season); neither B's nor C's is.
     const background = page.getByRole("textbox", { name: "Background" });
     await expect(background).toHaveValue("#132448");
     await expect(background).not.toHaveValue("#002d72");
@@ -148,5 +150,8 @@ test(
     // Choosing team B's chip switches to its colour.
     await chipB.click();
     await expect(background).toHaveValue("#002d72", { timeout: 10_000 });
+    // And the managed club's chip to its own (NEO-738).
+    await chipC.click();
+    await expect(background, "the managed club's chip paints its colours").toHaveValue("#7a1f6b");
   },
 );

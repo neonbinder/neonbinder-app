@@ -45,7 +45,8 @@ const pairArgs = v.object({
   playerId: v.id("players"),
   teamId: v.optional(v.id("teams")),
   teamName: v.optional(v.string()),
-  // NEO-715: "manager" for a card the checklist marks MANAGER; any stint covers.
+  // NEO-715: "manager" for a card the checklist marks MANAGER. NEO-738: it no
+  // longer changes the answer (every stint counts); kept so callers don't break.
   role: v.optional(v.literal("manager")),
 });
 
@@ -83,6 +84,7 @@ async function coverageInSport(
     playerId: Id<"players">;
     teamId?: Id<"teams">;
     teamName?: string;
+    // NEO-738: echoed back only; it no longer changes the answer.
     role?: "manager";
   }>,
 ) {
@@ -231,7 +233,8 @@ export const careerGaps = query({
         selectorOptionId: v.id("selectorOptions"),
         playerId: v.id("players"),
         teamId: v.id("teams"),
-        // NEO-715: "manager" for a card carrying the MGR chip; any stint then covers.
+        // NEO-715: "manager" for a card carrying the MGR chip. NEO-738: no longer
+        // changes the answer (every stint counts); kept so callers don't break.
         role: v.optional(v.literal("manager")),
       }),
     ),
@@ -306,7 +309,8 @@ export const relinkCandidates = query({
     teamId: v.optional(v.id("teams")),
     teamName: v.optional(v.string()),
     excludePlayerId: v.optional(v.id("players")),
-    // NEO-715: "manager" for a MANAGER checklist card; any stint then covers.
+    // NEO-715: "manager" for a MANAGER checklist card. NEO-738: no longer changes
+    // the answer (every stint counts); kept so callers don't break.
     role: v.optional(v.literal("manager")),
   },
   returns: v.object({
@@ -357,7 +361,7 @@ export const relinkCandidates = query({
     );
     const covers = new Map<string, boolean>();
     for (const player of namesakes) {
-      const stints = await stintsWithKeys(ctx, player.teamYears, memo, args.role);
+      const stints = await stintsWithKeys(ctx, player.teamYears, memo);
       covers.set(
         player._id as string,
         setYear !== null && careerCoversCardTeam(stints, cardKeys, setYear),

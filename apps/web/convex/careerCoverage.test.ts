@@ -582,11 +582,9 @@ describe("careerGaps — NEO-715 manager role", () => {
     expect(await ask("manager")).toEqual([{ selectorOptionId: leafId, playerId, teamId, role: "manager" }]);
   });
 
-  test("a pair without a role is byte-identical to before: a manager stint does not cover it", async () => {
-    const { ask, leafId, playerId, teamId } = await setup((teamId) => [
-      { teamId, fromYear: 1989, toYear: 1991, role: "manager" },
-    ]);
-    expect(await ask()).toEqual([{ selectorOptionId: leafId, playerId, teamId }]);
+  test("NEO-738: a pair without a role is covered by a manager stint too (managing counts like playing)", async () => {
+    const { ask } = await setup((teamId) => [{ teamId, fromYear: 1989, toYear: 1991, role: "manager" }]);
+    expect(await ask()).toEqual([]);
   });
 
   test("a playing stint covers a pair without a role, as before", async () => {
@@ -618,8 +616,8 @@ describe("the set build — NEO-715 manager card", () => {
     expect(result.careerContext?.gaps).toEqual([]);
   });
 
-  test("a MANAGER card is covered by a manager stint; a plain card with the same career is a gap", async () => {
-    const { t, sportId, leafId, padres, playerId } = await setup((teamId) => [
+  test("a MANAGER card and a plain card are both covered by a manager stint (NEO-738)", async () => {
+    const { t, sportId, leafId } = await setup((teamId) => [
       { teamId, fromYear: 1989, toYear: 1991, role: "manager" },
     ]);
     const run = (cards: ReturnType<typeof card>[]) =>
@@ -629,9 +627,7 @@ describe("the set build — NEO-715 manager card", () => {
         cards,
       });
     expect((await run([card("1", ["Some Skipper"], ["San Diego Padres"], true)])).careerContext?.gaps).toEqual([]);
-    expect((await run([card("1", ["Some Skipper"], ["San Diego Padres"])])).careerContext?.gaps).toEqual([
-      { teamId: padres, playerIds: [playerId] },
-    ]);
+    expect((await run([card("1", ["Some Skipper"], ["San Diego Padres"])])).careerContext?.gaps).toEqual([]);
   });
 
   test("a MANAGER card with no stint on the team is a gap", async () => {
@@ -644,8 +640,8 @@ describe("the set build — NEO-715 manager card", () => {
     expect(result.careerContext?.gaps).toEqual([{ teamId: padres, playerIds: [playerId] }]);
   });
 
-  test("a playing and a MANAGER card for one player and team each ask their own question", async () => {
-    const { t, sportId, leafId, padres, playerId } = await setup((teamId) => [
+  test("a playing and a MANAGER card for one player and team are both covered by a manager stint (NEO-738)", async () => {
+    const { t, sportId, leafId } = await setup((teamId) => [
       { teamId, fromYear: 1989, toYear: 1991, role: "manager" },
     ]);
     const result = await t.withIdentity(ADMIN).action(api.selectorOptions.resolveChecklistEntities, {
@@ -656,8 +652,7 @@ describe("the set build — NEO-715 manager card", () => {
         card("2", ["Some Skipper"], ["San Diego Padres"]),
       ],
     });
-    // The manager card is covered; the plain card is not (a manager stint is not a playing one).
-    expect(result.careerContext?.gaps).toEqual([{ teamId: padres, playerIds: [playerId] }]);
+    expect(result.careerContext?.gaps).toEqual([]);
   });
 
   test("coverageForPreview takes the role: a playing stint covers a manager pair, and the answer echoes it", async () => {
@@ -680,7 +675,7 @@ describe("the set build — NEO-715 manager card", () => {
     expect(covered.results.map((r) => r.covered)).toEqual([true, true]);
   });
 
-  test("relinkCandidates with role manager counts a manager stint as covering; without it, not", async () => {
+  test("relinkCandidates counts a manager stint as covering, with or without role manager (NEO-738)", async () => {
     const { t, leafId, padres, playerId } = await setup((teamId) => [
       { teamId, fromYear: 1989, toYear: 1991, role: "manager" },
     ]);
@@ -692,7 +687,7 @@ describe("the set build — NEO-715 manager card", () => {
         ...(role ? { role } : {}),
       });
     expect((await ask("manager")).candidates.map((c) => [c.playerId, c.covers])).toEqual([[playerId, true]]);
-    expect((await ask()).candidates.map((c) => [c.playerId, c.covers])).toEqual([[playerId, false]]);
+    expect((await ask()).candidates.map((c) => [c.playerId, c.covers])).toEqual([[playerId, true]]);
   });
 });
 

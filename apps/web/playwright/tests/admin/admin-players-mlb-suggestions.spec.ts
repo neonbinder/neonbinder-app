@@ -600,9 +600,9 @@ test(
 
     // ── NEO-678: a club's manager, linked to this player, gets a manager stint of its own ──
     const career = page.getByRole("list", { name: "Career history", exact: true });
-    const playingRow = career.getByRole("link", { name: `${club} · ${season}–${season}`, exact: true });
+    const playingRow = career.getByRole("button", { name: `${club} · ${season}–${season}`, exact: true });
     const removePlaying = career.getByRole("button", { name: `Remove ${club} ${season} stint`, exact: true });
-    const managerRow = career.getByRole("link", { name: `${club} · ${season}–${season} · Manager`, exact: true });
+    const managerRow = career.getByRole("button", { name: `${club} · ${season}–${season} · Manager`, exact: true });
     const removeManager = career.getByRole("button", { name: `Remove ${club} ${season} manager stint`, exact: true });
     await expect(reviewRow(page, manager)).toHaveAccessibleDescription(/Which player/);
     await reviewRow(page, manager).click();
@@ -638,7 +638,6 @@ test(
     // A player-manager: the manager stint is its own row beside the playing one, each with its own Remove.
     await expect(career.getByRole("listitem")).toHaveCount(2);
     await expect(managerRow).toBeVisible();
-    await expect(managerRow).toHaveAttribute("href", /^\/admin\/teams\?team=/);
     await expect(removeManager).toBeVisible();
     await expect(playingRow).toBeVisible();
     await expect(removePlaying).toBeVisible();
@@ -678,7 +677,7 @@ test(
     // ── NEO-678: a draft pick, linked to this player, adds no stint ──
     await reviewRow(page, drafted).click();
     await expect(page.getByRole("heading", { name: drafted, exact: true })).toBeVisible();
-    const draftRow = career.getByRole("link", { name: `${club} · ${season - 1}–${season - 1}`, exact: true });
+    const draftRow = career.getByRole("button", { name: `${club} · ${season - 1}–${season - 1}`, exact: true });
     await expect(career.getByRole("listitem")).toHaveCount(1);
     await expect(draftRow).toBeVisible();
     const picked = page.getByRole("group", { name: `MLB suggestion: which player for ${draftedMlb}` });
@@ -709,15 +708,15 @@ test(
     // ── NEO-679: a roster season between two stints on the club; Link joins them into one ──
     await reviewRow(page, bridged).click();
     await expect(page.getByRole("heading", { name: bridged, exact: true })).toBeVisible();
-    const endsBefore = career.getByRole("link", {
+    const endsBefore = career.getByRole("button", {
       name: `${club} · ${gapSeason - 3}–${gapSeason - 1}`,
       exact: true,
     });
-    const startsAfter = career.getByRole("link", {
+    const startsAfter = career.getByRole("button", {
       name: `${club} · ${gapSeason + 1}–${gapSeason + 1}`,
       exact: true,
     });
-    const joinedStint = career.getByRole("link", {
+    const joinedStint = career.getByRole("button", {
       name: `${club} · ${gapSeason - 3}–${gapSeason + 1}`,
       exact: true,
     });
@@ -753,13 +752,13 @@ test(
       exact: true,
     });
     const keepBoth = overlapQuestion.getByRole("button", { name: `Keep both stints with the ${club}`, exact: true });
-    const seasonManager = career.getByRole("link", { name: `${club} · ${season}–${season} · Manager`, exact: true });
+    const seasonManager = career.getByRole("button", { name: `${club} · ${season}–${season} · Manager`, exact: true });
     await expect(reviewRow(page, overlapped)).toHaveAccessibleDescription(/Playing and managing/);
     await reviewRow(page, overlapped).click();
     await expect(page.getByRole("heading", { name: overlapped, exact: true })).toBeVisible();
-    const overlapping = career.getByRole("link", { name: `${club} · ${season - 1}–${season}`, exact: true });
-    const earlierAtClub = career.getByRole("link", { name: `${club} · ${season - 6}–${season - 4}`, exact: true });
-    const atOtherClub = career.getByRole("link", {
+    const overlapping = career.getByRole("button", { name: `${club} · ${season - 1}–${season}`, exact: true });
+    const earlierAtClub = career.getByRole("button", { name: `${club} · ${season - 6}–${season - 4}`, exact: true });
+    const atOtherClub = career.getByRole("button", {
       name: `${rosterTeam} · ${season - 3}–${season - 2}`,
       exact: true,
     });
@@ -789,7 +788,7 @@ test(
     await expect(reviewRow(page, keptBoth)).toHaveAccessibleDescription(/Playing and managing/);
     await reviewRow(page, keptBoth).click();
     await expect(page.getByRole("heading", { name: keptBoth, exact: true })).toBeVisible();
-    const seasonPlaying = career.getByRole("link", { name: `${club} · ${season}–${season}`, exact: true });
+    const seasonPlaying = career.getByRole("button", { name: `${club} · ${season}–${season}`, exact: true });
     await expect(career.getByRole("listitem")).toHaveCount(2);
     await expect(seasonPlaying).toBeVisible();
     await expect(seasonManager).toBeVisible();

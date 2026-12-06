@@ -5,6 +5,11 @@ metadata:
   type: feedback
 ---
 
+**NEO-737 changed this:** the open card stays only if the operator touched it (any input in the
+panel, an answer, an open inline part) or reached it by Back / Review; an untouched card the walk
+moved to is replaced by the next card when it settles. A write FROM the walk touches the card, so
+the case below still holds. See [[patterns-settle-an-on-screen-walk-card-from-a-second-tab]].
+
 The walk's membership is live (`walkOrder` over `deriveCardAttention`), but the open
 card is the URL's `cardId` looked up over ALL the checklist's rows, so a write that
 clears the open card's last stop (e.g. "Save and apply to all N cards" for the set

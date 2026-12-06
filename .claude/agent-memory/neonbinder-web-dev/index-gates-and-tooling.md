@@ -34,5 +34,4 @@ Typecheck, lint, worktree, node/shell and macOS tooling gotchas that make gates 
 - [Per-row hook counts: report-up probes](reference_per_row_hook_counts_use_report_up_probes.md) — null probe per row reports a Map up; pure derive fn; zsh needs array not $FILES string
 - [Commit with a temp index](shared-worktree-commit-with-temp-index.md) — take only your hunks when another builder has staged/edited the same files
 - [Corpus snapshot proof via probe copy](reference_corpus_snapshot_proof_via_probe_copy.md) — diff the new corpus output vs origin/main before -u; __proto__ key trap in strip helpers
-- [Playing-stints pin pins source text](reference_playing_stints_pin_pins_source_text.md) — adding an arg to a classified teamYears call or reshaping stintsWithKeys' loop fails the pin; only the full unit run shows it
 - [Split a mixed file into part commits](split-a-mixed-file-into-part-commits-by-reverse-edits.md) — reverse-replace each part's blocks from a scratchpad copy; commit states in order

@@ -116,7 +116,7 @@ test(
     await page.getByLabel(/Stint from year/).fill("1994");
     await page.getByLabel(/Stint to year/).fill(SET_YEAR);
     await page.getByRole("button", { name: "Add stint" }).click();
-    await expect(page.getByRole("link", { name: new RegExp(`${escapeRe(FIXTURE_TEAM)} · 1994.${SET_YEAR}`) })).toBeVisible();
+    await expect(page.getByRole("button", { name: new RegExp(`${escapeRe(FIXTURE_TEAM)} · 1994.${SET_YEAR}`) })).toBeVisible();
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText(`Saved ${scaffold}`)).toBeVisible();
 
