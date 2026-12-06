@@ -15,7 +15,8 @@
 //      (27 one-cell lines and the title), none for too many columns. Save.
 //   2. Build ONE section, FLAGSHIP REAL ONE AUTOGRAPH CARDS (56 cards): a glued section that also
 //      carries the tag, so one build proves both fixes. The Inserts column's first visit opens
-//      Reconcile Inserts with the checklist's sections; the section is made its own set (Back and
+//      Reconcile Inserts with the checklist's sections, listed alphabetically, not in the file's
+//      order; the section is made its own set (Back and
 //      Forward step through the pick), and its checklist-only fetch saves the 56 cards and opens
 //      the Tidy Up walk (every name new in the attempt's sport). The parse is the subject, not the
 //      names: Save for later closes the walk, writing nothing.
@@ -110,6 +111,23 @@ async function closeCardDrawer(page: Page, drawer: Locator): Promise<void> {
   await expect(drawer).toBeHidden();
 }
 
+/** The checklist sections Reconcile Inserts lists as Pending on its first visit. */
+const CHECKLIST_COLUMN_ROWS = 98;
+
+/** NEO-734's order: case-insensitive, numbers as numbers ("2 Years" before "10 Years"). */
+const alphabetical = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+
+/** The names a column's "Make its own set" buttons carry, top to bottom, read off the ARIA tree. */
+async function pendingSectionNames(dialog: Locator, prefix: string): Promise<string[]> {
+  const names: string[] = [];
+  // A button with its own text child is a YAML key, single-quoted (`''` is an apostrophe there).
+  for (const [, single, quoted] of (await dialog.ariaSnapshot()).matchAll(/- ('?)button ("(?:[^"\\]|\\.)*")/g)) {
+    const name = JSON.parse(single ? quoted.replace(/''/g, "'") : quoted) as string;
+    if (name.startsWith(prefix)) names.push(name.slice(prefix.length));
+  }
+  return names;
+}
+
 const rcToggle = (drawer: Locator) =>
   drawer.getByRole("group", { name: "Card attributes", exact: true }).getByRole("button", { name: "Toggle RC", exact: true });
 
@@ -163,6 +181,16 @@ test(
     // A hand-made set with a stored checklist: the Inserts column's first visit offers its sections.
     const reconcile = page.getByRole("dialog", { name: "Reconcile Inserts" });
     await expect(reconcile).toBeVisible();
+    // NEO-734 (Jason, 2026-12-05: "every column should be in alphabetical order in these screens"):
+    // the Pending checklist column lists its sections alphabetically (case-insensitive, numbers as
+    // numbers), not in the file's order, before anything is moved out of it. A hand-made set has no
+    // marketplace, so the checklist column is the only one populated here.
+    const ownSetPrefix = "Make its own set from checklist section: ";
+    const ownSetButtons = reconcile.getByRole("button", { name: new RegExp(`^${ownSetPrefix}`) });
+    await expect(ownSetButtons).toHaveCount(CHECKLIST_COLUMN_ROWS);
+    const listed = await pendingSectionNames(reconcile, ownSetPrefix);
+    expect(listed, "every listed section is read off the tree").toHaveLength(CHECKLIST_COLUMN_ROWS);
+    expect(listed, "the Pending checklist column is alphabetical").toEqual([...listed].sort(alphabetical));
     await reconcile.getByRole("button", { name: `Make its own set from checklist section: ${SECTION}`, exact: true }).click();
     await expect(reconcile.getByRole("textbox", { name: `NeonBinder set name for ${SECTION_TITLE}`, exact: true })).toHaveValue(SECTION_TITLE);
     await reconcile.getByRole("button", { name: "Save 1 set", exact: true }).click();
