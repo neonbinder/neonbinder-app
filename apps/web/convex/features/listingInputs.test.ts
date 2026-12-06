@@ -184,9 +184,11 @@ const TITLE_KINDS = new Set(["titleOverLimit", "titleTruncated", "aspectValueOve
 
 describe("listingInputs — the pre-save step and the insert agree (parity)", () => {
   test.each(CASES)("$name: same title, same title kinds", (c) => {
+    // The pre-save callers hand over the card's name, as the insert reads it.
     const before = assessNewCardListing(c.card, c.set, {
       playerNames: c.playerNames,
       teamNames: c.teamNames,
+      cardName: newCardRow(c).cardName,
     });
     const built = buildCardRowForInsert(newCardRow(c), c.set, NOW);
     const after = deriveLegacyCardAttention(built.row).filter((i) => TITLE_KINDS.has(i.kind));

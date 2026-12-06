@@ -579,13 +579,12 @@ export function assessNewCardListing(
     teamSplits?: ListingTeamSplit[];
     cameoNames?: string[];
     /**
-     * NEO-645 — the card's own name and the players' printed spellings: the
-     * title carries the name whenever it has one (`cardSubjectName`), as the
+     * NEO-645, NEO-742 — the card's own name: the title carries it whenever it
+     * has one (`cardSubjectName`), where the player names would go, as the
      * born row and Regenerate title it. Omitted by a caller with no name to
      * give; the assessment then reads as it always did.
      */
     cardName?: string;
-    printedPlayerNames?: string[];
   },
 ): {
   mergedFeatures: Record<string, string>;
@@ -613,12 +612,7 @@ export function assessNewCardListing(
   };
   const mergedFeatures = mergeCardFeatures(born, set);
   const inputs = listingInputsForCard(born, set, names, mergedFeatures);
-  const subjectName = cardSubjectName({
-    cardName: names.cardName,
-    playerNames: names.playerNames,
-    printedPlayerNames: names.printedPlayerNames,
-    cameoNames: names.cameoNames,
-  });
+  const subjectName = cardSubjectName({ cardName: names.cardName });
   if (subjectName) inputs.subjectName = subjectName;
   const assessment = assessListingTitle(inputs);
   return {

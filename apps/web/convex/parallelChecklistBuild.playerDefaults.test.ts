@@ -265,7 +265,10 @@ describe("parallel build — the parallel's player defaults (NEO-528 round 3)", 
     expect(two.playerIds).toEqual([fx.skenes]);
     expect(two.playerLinks).toEqual([{ playerId: fx.skenes, nameOnCard: "Paul Skenes" }]);
     expect(two.playerIndex).toEqual([fx.skenes]);
-    expect(two.listingTitle).toContain("Paul Skenes");
+    // NEO-742: the copy keeps the card's own name ("Card 2"), which stands
+    // where the player would go; the default player is on the row, not in the title.
+    expect(two.listingTitle).toContain("Card 2");
+    expect(two.listingTitle).not.toContain("Skenes");
     // The insert card itself is untouched: the default is the parallel's.
     const source = await t.run(async (ctx) =>
       (

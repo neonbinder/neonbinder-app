@@ -303,16 +303,10 @@ export async function listingInputsForStoredCard(
     features,
   );
 
-  // NEO-645 — a card's own name is in its title whenever it has one (Jason,
-  // 2026-11-23), unless it only repeats the players (their NB names, or the
-  // names the card printed). The generator places it; this hands it over.
-  const subjectName =
-    cardSubjectName({
-      cardName: card.cardName,
-      playerNames,
-      printedPlayerNames: (card.playerLinks ?? []).map((l) => l.nameOnCard),
-      cameoNames,
-    }) ?? "";
+  // NEO-645, NEO-742 — a card's own name is in its title whenever it has one
+  // (Jason, 2026-11-23), in the place the player names would take. The
+  // generator places it; this hands it over.
+  const subjectName = cardSubjectName({ cardName: card.cardName }) ?? "";
   return {
     inputs: { ...inputs, playerNames, teamNames, ...(subjectName ? { subjectName } : {}) },
     unresolved: {

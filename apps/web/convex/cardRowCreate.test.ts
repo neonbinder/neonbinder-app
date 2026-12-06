@@ -722,9 +722,12 @@ describe("buildCardRowForInsert — the card's own name is in its born title (NE
     expect(placeholder).not.toContain("Card #");
     // "Ken Griffey Jr." is the player's own name: the title says it once.
     expect(player.match(/Ken Griffey Jr\./g)).toHaveLength(1);
+    // NEO-742: a name of its own stands where the player goes, and the player
+    // is not named again.
     const own = buildCardRowForInsert(baseCard({ cardName: "It Takes Two CPC" }), set, 1).row
       .listingTitle;
-    expect(own).toContain("It Takes Two CPC Ken Griffey Jr.");
+    expect(own).toContain("It Takes Two CPC");
+    expect(own).not.toContain("Griffey");
   });
 });
 

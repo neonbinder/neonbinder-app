@@ -500,7 +500,7 @@ describe("title writers store and clear the reason with the title (NEO-711)", ()
       const id = (await admin.mutation(api.selectorOptions.addCustomCard, {
         selectorOptionId: s.base,
         cardNumber: String(100 + n),
-        cardName: "Card",
+        cardName: "Card #1",
         players: ["P".repeat(n)],
       })) as Id<"cardChecklist">;
       const card = await cardOf(t, id);

@@ -7230,12 +7230,7 @@ export const addCustomCard = mutation({
     // NEO-645 — the card's own name is in its title whenever it has one (a
     // quick-add "CapperB" with no player), through the one rule the commit and
     // Regenerate use, so a born title and a regenerated one agree.
-    const subjectName = cardSubjectName({
-      cardName: args.cardName,
-      playerNames: listingInputs.playerNames,
-      printedPlayerNames: hasLinkedPlayers ? playerLinks.map((l) => l.nameOnCard) : [],
-      cameoNames,
-    });
+    const subjectName = cardSubjectName({ cardName: args.cardName });
     if (subjectName) listingInputs.subjectName = subjectName;
     const listingTitle = assessListingTitle(listingInputs);
     // NEO-711 — why the generated title waits, written beside its flag.

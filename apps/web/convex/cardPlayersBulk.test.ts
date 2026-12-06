@@ -157,7 +157,7 @@ async function blankCard(
   const id = await insertTestCard(ctx, {
     selectorOptionId,
     cardNumber,
-    cardName: `Card ${cardNumber}`,
+    cardName: `Card #${cardNumber}`,
     platformData: {},
     sortOrder: 0,
     lastUpdated: NOW,

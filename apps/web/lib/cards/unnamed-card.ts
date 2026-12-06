@@ -42,51 +42,47 @@ function nameWords(text: string): string[] {
     .filter((w) => w !== "" && w !== "and");
 }
 
-function hasRun(words: readonly string[], phrase: readonly string[]): boolean {
-  if (phrase.length === 0) return false;
-  for (let i = 0; i + phrase.length <= words.length; i += 1) {
-    if (phrase.every((w, j) => words[i + j] === w)) return true;
-  }
-  return false;
-}
-
 /**
+ * NEO-742 (the card's name is the title's subject) — the
+ * name a title carries for a card, or undefined when the card has none:
+ *
+ *  - NB's placeholder and a blank are no name (`hasCardName`), so the title
+ *    falls back to the card's players, as it always did;
+ *  - any other name is the card's name, trimmed, whatever it says. The title
+ *    puts it where the player names go and does not name the players again
+ *    (`generateListing`).
+ *
  * NEO-645 (Jason, 2026-11-23: "Whatever name we put on a card should always
  * show up, whether that is checklist, Team Card, Boston Red Sox or just cool
- * card. If there is a name we include it in title.") — the name the title
- * carries for a card, or undefined when it has none to add:
- *
- *  - NB's placeholder and a blank are no name (`hasCardName`);
- *  - a name that adds nothing the title says anyway is left out: one made
- *    only of the people's own words (the players', the printed spellings of
- *    them, the cameos'), or one that already contains every player (or every
- *    printed name). On a normal player card the stored name IS the player's
- *    own printed name, so its title does not move.
+ * card. If there is a name we include it in title.") gave a name its place in
+ * the title; NEO-742 stopped second-guessing it against the players.
  *
  * Pure, and the one place the question is answered: the stored-card reader,
  * the born row and the generator all call it.
  */
-export function cardSubjectName(input: {
-  cardName: string | undefined;
-  playerNames?: readonly string[];
-  /** The players' names as the card printed them (`playerLinks.nameOnCard`). */
-  printedPlayerNames?: readonly string[];
-  cameoNames?: readonly string[];
-}): string | undefined {
+export function cardSubjectName(input: { cardName: string | undefined }): string | undefined {
   const name = (input.cardName ?? "").trim();
-  if (!hasCardName(name)) return undefined;
-  const words = nameWords(name);
-  if (words.length === 0) return undefined;
-  const clean = (list: readonly string[] | undefined) =>
-    (list ?? []).map((n) => n.trim()).filter(Boolean);
-  const players = clean(input.playerNames);
-  const printed = clean(input.printedPlayerNames);
-  const cameos = clean(input.cameoNames);
-  const people = new Set([...players, ...printed, ...cameos].flatMap(nameWords));
-  if (words.every((w) => people.has(w))) return undefined;
-  const containsAll = (list: readonly string[]) =>
-    list.length > 0 && list.every((n) => hasRun(words, nameWords(n)));
-  const record = players.length > 0 ? players : cameos;
-  if (containsAll(record) || (players.length > 0 && containsAll(printed))) return undefined;
-  return name;
+  return hasCardName(name) ? name : undefined;
+}
+
+/**
+ * Whether a card name is made only of people: every word of it is a word of
+ * one of the players' NB names or one of the cameos' (folded, so accents,
+ * case, dashes and the joiners between names do not matter). "Pete Rose /
+ * Johnny Bench" on a card of those two is people-only; "Mike Trout RC" and
+ * "Pete Rose Graded" are not. The generator shows a people-only name as its
+ * own parts, each a person the cut steps treat as one (`generateListing`);
+ * any other name stands whole and is never cut.
+ */
+export function isPeopleOnlyCardName(input: {
+  cardName: string;
+  playerNames?: readonly string[];
+  cameoNames?: readonly string[];
+}): boolean {
+  const words = nameWords(input.cardName);
+  if (words.length === 0) return false;
+  const people = new Set(
+    [...(input.playerNames ?? []), ...(input.cameoNames ?? [])].flatMap((n) => nameWords(n.trim())),
+  );
+  return words.every((w) => people.has(w));
 }

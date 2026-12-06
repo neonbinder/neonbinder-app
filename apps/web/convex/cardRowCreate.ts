@@ -433,12 +433,7 @@ export function buildCardRowForInsert(
   // NEO-645 — the card's own name is in its title whenever it has one, as
   // `listingInputsForStoredCard` hands it over for Regenerate (one rule, so a
   // born title and a regenerated one agree).
-  const subjectName = cardSubjectName({
-    cardName: card.cardName,
-    playerNames,
-    printedPlayerNames: (card.playerLinks ?? []).map((l) => l.nameOnCard),
-    cameoNames: cameos.map((c) => c.name),
-  });
+  const subjectName = cardSubjectName({ cardName: card.cardName });
   if (subjectName) listingInputs.subjectName = subjectName;
   const listingTitle = assessListingTitle(listingInputs);
   // NEO-335 — the operator's answer from the "Card titles" step, when one
