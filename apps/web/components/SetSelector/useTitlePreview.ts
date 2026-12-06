@@ -7,6 +7,7 @@ import {
   assessListingTitle,
   leftOutOfTitle,
   singularTypeName,
+  titleAttributesOf,
   titleWithPieceBack,
   unnumberedPrintRunText,
   type ListingCardInputs,
@@ -236,8 +237,9 @@ export function titleSourceChips(inputs: PreviewResult["inputs"]): TitleSourceCh
     if (name) chips.push({ label: "Team", value: name });
   }
   push("Sport", inputs.sport);
-  for (const token of inputs.otherAttributes ?? []) {
-    if (token.trim()) chips.push({ label: "Attribute", value: token.trim() });
+  // NEO-743: a card-type chip is not in the title, so it is not built into it.
+  for (const token of titleAttributesOf(inputs)) {
+    chips.push({ label: "Attribute", value: token });
   }
 
   return chips;

@@ -255,6 +255,12 @@ describe("titleSourceChips — chips are the card's traits (NEO-693)", () => {
     expect(chips.slice(-2)).toEqual(["Attribute:UER", "Attribute:EXCH"]);
   });
 
+  it("a card-type chip (TC, LL, 1ST ...) is not built into the title, so it has no chip (NEO-743)", () => {
+    const chips = pairs(fullInputs({ otherAttributes: ["UER", "TC", "LL", "1ST", "MGR"] }));
+    expect(chips.slice(-2)).toEqual(["Attribute:UER", "Attribute:MGR"]);
+    expect(chips.filter((c) => /TC|LL|1ST/.test(c))).toEqual([]);
+  });
+
   it("Prospect is never a title chip", () => {
     expect(labels(fullInputs({ isProspect: true }))).not.toContain("Prospect");
   });

@@ -36,6 +36,7 @@ import { LISTING_DESCRIPTION_MAX } from "../../convex/features/listingLimits";
 import { useFieldTestClass } from "@/src/hooks/useFieldTestClass";
 import NeonButton from "@/components/modules/NeonButton";
 import {
+  ATTRIBUTE_TOKENS,
   attributeShownText,
   cardTraits,
   hasAttribute,
@@ -127,21 +128,14 @@ const AUTOGRAPHED_FEATURE = EXPECTED_FEATURES.find(
 // as "#'d", and its aria-label says the same ("Toggle #'d") so the visible
 // text is in the accessible name (WCAG 2.5.3). Any
 // other raw token (FY, IA, ...) stays read-only below, as in production.
-const EDITABLE_ATTRIBUTES = [
-  "RC",
-  "AU",
-  "RELIC",
-  "SP",
-  "SSP",
-  "NUM",
-  "REPRINT",
-  "CASEHIT",
-  "PROSPECT",
-  "VAR",
-  "ERR",
-  "UER",
-  "EXCH",
-] as const;
+//
+// NEO-743: the list is the chip table's own (`ATTRIBUTE_TOKENS`, in its order),
+// so MGR and every card-type chip (TC, CL, LL ...) are toggles too. FY is the
+// one table entry that stays read-only here, as before.
+const READ_ONLY_TABLE_TOKENS: ReadonlySet<string> = new Set(["FY"]);
+const EDITABLE_ATTRIBUTES: readonly string[] = ATTRIBUTE_TOKENS.map(
+  (t) => t.token,
+).filter((token) => !READ_ONLY_TABLE_TOKENS.has(token));
 
 const CHIP_TEXT_OVERRIDE: Record<string, string> = { NUM: "#'d" };
 
@@ -1191,7 +1185,7 @@ export function CardDetailFields({
     () =>
       attributes.filter(
         (t) =>
-          !(EDITABLE_ATTRIBUTES as readonly string[]).includes(
+          !EDITABLE_ATTRIBUTES.includes(
             t.trim().toUpperCase(),
           ),
       ),

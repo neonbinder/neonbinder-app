@@ -72,6 +72,7 @@
  */
 
 import { LISTING_DESCRIPTION_MAX, LISTING_TITLE_MAX } from "./listingLimits";
+import { ATTRIBUTE_TOKENS, attributeInTitle, attributeLongForm, attributeShownText } from "../lib/cardAttributes";
 import { variantTypeKindFromTitle } from "../variantRole";
 import { singularTypeName, singularWord } from "../listingShortName";
 
@@ -601,8 +602,22 @@ export function preNeo693Inputs(inputs: ListingCardInputs): ListingCardInputs {
 const ERROR_TOKENS: ReadonlySet<string> = new Set(["ERR", "UER"]);
 
 /** NEO-693 — the other chips, trimmed and blanks dropped, in stored order. */
-function otherAttributesOf(inputs: ListingCardInputs): string[] {
+function otherAttributesOf(
+  inputs: Pick<ListingCardInputs, "otherAttributes">,
+): string[] {
   return (inputs.otherAttributes ?? []).map((t) => t.trim()).filter(Boolean);
+}
+
+/**
+ * NEO-743 — the other chips that may be in the title: the card-type chips
+ * (TC, LL ...) are details and description only (Jason: "These should not
+ * show up in the title, but in the details & description yes"). The title tail,
+ * `leftOutOfTitle` and the preview all read through this.
+ */
+export function titleAttributesOf(
+  inputs: Pick<ListingCardInputs, "otherAttributes">,
+): string[] {
+  return otherAttributesOf(inputs).filter(attributeInTitle);
 }
 
 /**
@@ -1494,7 +1509,7 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
   if (sport) pushUnlessSaid("sport", sport);
   // NEO-693 (Jason, Q2) — every other chip closes the title, as stored.
   // EXCH is not one of them on an autographed card: it rides with AUTO (above).
-  for (const token of otherAttributesOf(inputs)) {
+  for (const token of titleAttributesOf(inputs)) {
     if (token !== exchange) push("other", token);
   }
   return { state, repeats };
@@ -2312,7 +2327,7 @@ export function leftOutOfTitle(
   // operator to read: a decision (the box text, Tidy Up, the cut-short flag)
   // reads the list with `codes: false`, because cutting a code is quiet.
   if (options.codes !== false) {
-    for (const code of otherAttributesOf(inputs)) {
+    for (const code of titleAttributesOf(inputs)) {
       if (!said(code.toLowerCase())) add(code);
     }
   }
@@ -2674,7 +2689,9 @@ export function generateListingDescription(
     } else if (upper === "FY") {
       lines.push("First Year (FY).");
     } else {
-      lines.push(`Attribute: ${token}.`);
+      // NEO-743 — a card-type chip says its long form, as FY does above.
+      const long = attributeLongForm(token);
+      lines.push(long ? `${long} (${attributeShownText(token)}).` : `Attribute: ${token}.`);
     }
   }
   const teamNames = (inputs.teamNames ?? []).map((t) => t.trim()).filter(Boolean);
@@ -2728,6 +2745,12 @@ const DESCRIPTION_FACT_LINES: readonly RegExp[] = [
   /^Uncorrected error \(UER\)(?:: .+|\.)$/,
   /^Exchange card \(EXCH\)\.$/,
   /^First Year \(FY\)\.$/,
+  // NEO-743 — a card-type chip's line ("Team Card (TC)."), from the table.
+  new RegExp(
+    `^(?:${ATTRIBUTE_TOKENS.filter((t) => t.inTitle === false && t.long)
+      .map((t) => t.long)
+      .join("|")}) \\(.+\\)\\.$`,
+  ),
   /^Attribute: .+\.$/,
   /^Team: .+\.$/,
   // NEO-528 — the cameo line (no second full stop after "Jr.").
