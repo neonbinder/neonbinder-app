@@ -57,7 +57,27 @@ test(
     await expect(variationDrawer.getByRole("textbox", { name: "Card variation", exact: true })).toHaveValue(
       "Image Variation; Wearing sunglasses",
     );
+    // NEO-743: BSC marks #300b with no ASR, so it is no All-Star (the pair of the #36 check below).
+    await expect(
+      variationDrawer
+        .getByRole("group", { name: "Card attributes", exact: true })
+        .getByRole("button", { name: "Toggle AS", exact: true }),
+    ).toHaveAttribute("aria-pressed", "false");
     await variationDrawer.getByRole("button", { name: "Done editing card" }).click();
     await expect(variationDrawer).toBeHidden();
+
+    // NEO-743: BSC's ASR (All-Star Rookie) is read as NB's AS chip at the sync (Jason: "AS |
+    // All-Star (also BSC's ASR, All-Star Rookie)"). The seed's real fetch gave #36 (Gunnar
+    // Henderson, BSC "ASR" in the recorded results) the AS chip, pressed, and BSC's own spelling
+    // is not kept as a chip of its own. Read-only, like the checks above.
+    await page.getByRole("searchbox", { name: "Search cards" }).fill("36");
+    await editCardButton(page, "36").click();
+    const allStarDrawer = page.getByRole("dialog", { name: "Card #36", exact: true });
+    await expect(allStarDrawer.getByRole("textbox", { name: "Card name" })).toHaveValue("Gunnar Henderson");
+    const allStarChips = allStarDrawer.getByRole("group", { name: "Card attributes", exact: true });
+    await expect(allStarChips.getByRole("button", { name: "Toggle AS", exact: true })).toHaveAttribute("aria-pressed", "true");
+    await expect(allStarChips.getByText("ASR", { exact: true })).toHaveCount(0);
+    await allStarDrawer.getByRole("button", { name: "Done editing card" }).click();
+    await expect(allStarDrawer).toBeHidden();
   },
 );

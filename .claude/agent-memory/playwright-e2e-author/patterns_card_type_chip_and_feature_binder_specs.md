@@ -37,3 +37,15 @@ metadata:
   stay green; the title then ends "... 1ST".
 
 Related: [[patterns_trait_chip_specs_neo693]].
+
+- **Checklist chip claims (NEO-743) through a PASTED checklist on a hand-made set:** a name cell like
+  `Team Leaders LL` / `Checklist 1-10 CL` parses as the row's card NAME (no player), so no Player tile
+  asks; the token STAYS in the card name (the parser removes nothing). A team cell is never read for
+  chips (`AS Roma`), but an unknown team opens the walk: `settleWalkAfterCommit(..., { opens: true })`
+  then `saveForLater`. Plant: drop the `chips` spread in `lib/checklists/apply-published-row.ts` plus a
+  convex/ comment touch (one-source cards go through `checklistOnlyCard` -> `applyChecklistRow`).
+- **BSC ASR/FBC live:** no test-controlled BSC card exists, but the recorded 2024 Topps Chrome Base
+  results carry ASR (#36 Gunnar Henderson and ten more; no FBC anywhere in the recordings), and the seed
+  commits that Base, so a read-only drawer check proves AS. The alias is applied at fetch: its plant
+  (`bscAttributeTokens.ts` drop `["ASR","AS"]`) needs `plant --fresh` (setup re-fetches with it), then
+  a `--fresh` run after, or the planted data stays in the seed.

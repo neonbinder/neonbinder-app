@@ -1,0 +1,107 @@
+// NEO-743 (R1): a card-type chip token a checklist prints in a row's NAME cell ("Team Leaders LL",
+// "Checklist 1-10 CL") is the checklist's claim about the card: the card the commit makes from the
+// row is born with that chip pressed, and its description, rebuilt, says the chip's long form
+// ("League Leaders (LL)."). A token in the TEAM cell is no claim: "AS Roma" is a club, so that
+// row's card is born with no AS chip.
+//
+// Jason (NEO-743): a card gets a chip "when the checklist or marketplace data says so (the same
+// way MGR and Prospect are set today)"; "Nothing is guessed from the card's name."
+//
+// R2: each claim is read off the stored card in its drawer (aria-pressed reads the stored row);
+// each pressed chip is paired with the other card's chip off, and the team-cell card's AS off is
+// paired with the drawer's own positives (its card name, the AS toggle offered). The description
+// line is anchored (`^League Leaders \(LL\)\.$`, multiline), which the card's name ("Team Leaders
+// LL") cannot satisfy.
+//
+// FIXTURE (R7a, SET-REGISTRY.md prefix `ccl`): ONE hand-made set per attempt, `ccl<token>`, under
+// the REAL `Baseball` › 2024 › `Topps` (card #3 names a catalogue player), `Insert` › `Base`, no
+// marketplace id anywhere beneath it: a pasted three-row checklist is the one source (no Match
+// Cards, no BSC). The rows are synthetic (nothing a publisher made):
+//   1 "Team Leaders LL"     No Team   a card with no player, named by the row; claims LL
+//   2 "Checklist 1-10 CL"   No Team   the same, claims CL
+//   3 "Gunnar Henderson"    AS Roma   the catalogue's player (read only); the team cell's "AS"
+//                                     claims nothing
+// The checklist-only Sync COMMITS the three cards; "AS Roma" is no Baseball team, so the Tidy Up
+// walk opens on #3 and is left with "Save for later" (writes nothing). All three cards are
+// DELETED at the end; the set and its Base stand (per attempt, read by no other spec).
+// Re-runnable without a re-seed.
+//
+// R3: `drillToCustom` (R9), `usePastedChecklist`, `settleWalkAfterCommit`/`saveForLater`,
+// `openCardDrawer`/`closeCardDrawer`/`cardDescription`; the drawer chip handles are the NEO-743
+// card-type chip spec's (`card-type-chips-team-card-born-tc-and-only-in-the-description`).
+import type { Locator } from "@playwright/test";
+import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { cardDescription, closeCardDrawer, openCardDrawer } from "../../support/also-pictured";
+import { confirmDeleteCardButton, deleteCardButton, editCardButton } from "../../support/cards";
+import { usePastedChecklist } from "../../support/published-checklist";
+import { drillToCustom, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
+import { saveForLater, settleWalkAfterCommit } from "../../support/tidy-walk";
+
+const ROWS = [
+  { number: "1", name: "Team Leaders LL", team: "No Team" },
+  { number: "2", name: "Checklist 1-10 CL", team: "No Team" },
+  { number: "3", name: "Gunnar Henderson", team: "AS Roma" },
+] as const;
+
+/** The drawer's card-type chip `name` ("LL", "AS", ...), in its "Card attributes" group. */
+function chip(drawer: Locator, name: string): Locator {
+  return drawer.getByRole("group", { name: "Card attributes", exact: true }).getByRole("button", { name: `Toggle ${name}`, exact: true });
+}
+
+test(
+  "Set checklist — a chip token printed in a checklist row's name cell (LL, CL) is born pressed on the new card and named in its description; a team cell's AS Roma claims no AS (NEO-743)",
+  { tag: ["@set-selector"] },
+  async ({ page, signIn, env }) => {
+    const SET = `ccl${env.ATTEMPT_TOKEN}`;
+
+    await signIn("/set-selector");
+    await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
+
+    // ══ THE SET AND ITS CHECKLIST: a hand-made leaf, three pasted rows, a checklist-only Sync ══
+    await drillToCustom(page, { sport: "Baseball", year: "2024", manufacturer: "Topps", set: SET, variantType: "Insert", variant: "Base" });
+    await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
+    const csv = ["number,player,team", ...ROWS.map((r) => `${r.number},${r.name},${r.team}`)].join("\n");
+    await usePastedChecklist(page, `${csv}\n`, ROWS.length);
+    await syncChecklistButton(page).click();
+    const saved = page.getByText(/^Saved 3 cards\./).first();
+    // Our own commit, no marketplace: the standard 7 s. The cards are saved before the walk
+    // opens (NEO-645); "AS Roma" is no team NB knows, so #3 needs a person and the walk opens.
+    expect(await settleWalkAfterCommit(page, saved, { opens: true }), "card #3's team needs a person").toBe(true);
+    await saveForLater(page);
+
+    // ══ #1: the name cell's LL is born pressed; Regenerate names it in the description ══
+    let drawer = await openCardDrawer(page, "1");
+    await expect(drawer.getByRole("textbox", { name: "Card name", exact: true })).toHaveValue("Team Leaders LL");
+    await expect(chip(drawer, "LL"), "#1 is born with the checklist's LL").toHaveAttribute("aria-pressed", "true");
+    // Paired (R2): only the chip the row printed; no team and no player, so not a team card either.
+    await expect(chip(drawer, "CL")).toHaveAttribute("aria-pressed", "false");
+    await expect(chip(drawer, "TC")).toHaveAttribute("aria-pressed", "false");
+    await drawer.getByRole("button", { name: "Regenerate card title", exact: true, disabled: false }).click();
+    await expect(cardDescription(drawer), "the description says the chip's long form").toHaveValue(/^League Leaders \(LL\)\.$/m);
+    await expect(cardDescription(drawer)).not.toHaveValue(/^Checklist \(CL\)\.$/m);
+    await expectAccessible(page, { within: drawer, label: "Card drawer, a card born with the checklist's LL chip, description rebuilt" });
+    await closeCardDrawer(drawer);
+
+    // ══ #2: the same for CL ══
+    drawer = await openCardDrawer(page, "2");
+    await expect(drawer.getByRole("textbox", { name: "Card name", exact: true })).toHaveValue("Checklist 1-10 CL");
+    await expect(chip(drawer, "CL"), "#2 is born with the checklist's CL").toHaveAttribute("aria-pressed", "true");
+    await expect(chip(drawer, "LL")).toHaveAttribute("aria-pressed", "false");
+    await closeCardDrawer(drawer);
+
+    // ══ #3: "AS Roma" in the team cell claims nothing ══
+    drawer = await openCardDrawer(page, "3");
+    await expect(drawer.getByRole("textbox", { name: "Card name", exact: true })).toHaveValue("Gunnar Henderson");
+    await expect(chip(drawer, "AS"), "a team cell's AS is a club, not an All-Star").toHaveAttribute("aria-pressed", "false");
+    await expect(chip(drawer, "LL")).toHaveAttribute("aria-pressed", "false");
+    await closeCardDrawer(drawer);
+
+    // ══ TIDY: #3 names a catalogue player, so every card goes (the set and its Base stand) ══
+    await page.getByRole("searchbox", { name: "Search cards" }).fill("");
+    for (const row of ROWS) {
+      await deleteCardButton(page, row.number).click();
+      await confirmDeleteCardButton(page, row.number).click();
+      await expect(editCardButton(page, row.number)).toHaveCount(0);
+    }
+  },
+);
