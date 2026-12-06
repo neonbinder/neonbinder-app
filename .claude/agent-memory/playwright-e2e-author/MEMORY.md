@@ -227,3 +227,4 @@
 - [Settle an on-screen walk card](patterns_settle_an_on_screen_walk_card_from_a_second_tab.md) — NEO-737 step-past: 2nd-tab stint, header-click touch, plants
 - [NEO-742 card name in titles](patterns_neo742_card_name_title_and_edit_names_players_only.md) — Edit names = players only; prefill proof after save; header names players; RC once; plants
 - [NEO-742 card-name titles](patterns_neo742_card_name_title_specs.md) — people-only test, team split, sport repeat; parallel-only plant
+- [NEO-742 Apply to card name](patterns_neo742_apply_to_card_name_fixture.md) — no-name row + Card name tile fixture; negatives after the field closes; chip/Remove player read-back; plant

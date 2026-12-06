@@ -2,11 +2,16 @@
 // players. The field opens on the names the players printed (never the card's own name); saving
 // splits the text into names, each name one player answers to links by itself and the rest wait
 // (pink). The card's own name is its record: Edit names never writes it, and the listing title
-// keeps it where the players go, naming no linked player beside it. The card stays open.
+// keeps it where the players go, naming no linked player beside it. The card stays open. When the
+// save respells a name the card name holds as whole words, the tile offers "Apply to card name",
+// which swaps just that part into the card name and rebuilds the title; any other save offers
+// nothing.
 //
 // Jason (NEO-706): "Just raw edit of the text and process as if a new name was given." Jason
 // (NEO-742): "the player edit on the tidy up screen is only for editing the player", and the
-// card's name stands where the player names go in the title, the players not named again.
+// card's name stands where the player names go in the title, the players not named again. Jason
+// (NEO-742): "always use Card Name in generation. The link to a player is really for searching and
+// feeding to marketplaces"; the card name takes a fixed spelling only when the operator applies it.
 //
 // The operator meets it like this:
 //   1. The walk opens on #1. The operator makes the player `Kai Tep<t>` (Add as new player) and
@@ -18,10 +23,20 @@
 //   3. "Edit names" again; the operator types `Kai Tep<t> / Uma Teq<t>` and presses Enter (Enter
 //      there never means Save & next). The walk says "Saved the names. Linked Kai Tep<t>."; Kai's
 //      row is linked, Uma's is a new pink name, the header names the players, and the title still
-//      reads `… Kai Tep<t> Leaders #2 …`: the card name, with neither Kai nor Uma beside it.
-//   4. The pencil reopens on the players' text (`Kai Tep<t> / Uma Teq<t>`), not the card name.
-//   5. Back walks to #1 (navigation lives in the URL); Save for later. The pill counts #2 (Uma is
-//      pink), and #2's drawer still holds `Kai Tep<t> Leaders` as its Card name, Kai as its player.
+//      reads `… Kai Tep<t> Leaders #2 …`: the card name, with neither Kai nor Uma beside it. One
+//      name became two, so no "Apply to card name" is offered.
+//   4. The pencil reopens on the players' text (`Kai Tep<t> / Uma Teq<t>`), not the card name. The
+//      operator respells Uma (`Uma Tek<t>`): the same count of names, but the card name never held
+//      Uma's old spelling, so still no "Apply to card name". Skip moves to #3.
+//   5. #3 printed no name: its pink Card name tile takes `Rex Tre<t> MGR`. Edit names adds the
+//      player as printed (`Rex Tre<t>`): a name added from nothing respells nothing, so no offer.
+//      Edit names again fixes the spelling (`Rex Ter<t>`): the blue "Apply to card name" appears
+//      (axe on the Player tile with it). Clicking it says "Applied to the card name.", the button
+//      goes, and the title reads `… Rex Ter<t> MGR #3 …`: only the respelt part changed.
+//   6. Back walks to #2 (navigation lives in the URL); Save for later. The pill counts #2 and #3
+//      (Uma and Rex wait, pink). #2's drawer still holds `Kai Tep<t> Leaders` as its Card name, Kai
+//      as its player, and its "Title built from" chips show that name as a Card name chip, with no
+//      Player chip for Kai. #3's drawer holds `Rex Ter<t> MGR`, the same as a Card name chip.
 //
 // The expected titles come from `assessListingTitle` (convex/features/generateListing.ts) over
 // token lengths 7-13: the type word "Insert", the "#" and the sport are quiet cuts that come and
@@ -29,9 +44,9 @@
 //
 // FIXTURE (SET-REGISTRY.md "Custom sets", the `ten`/`teo` prefixes; R7a): a per-attempt sport
 // `ten<token>` › 2026 › Topps › `teo<token>` › Insert › Base, all hand-made with no marketplace id,
-// so the Sync is checklist-only (a pasted two-row checklist, no Match Cards, no BSC) and no name
+// so the Sync is checklist-only (a pasted three-row checklist, no Match Cards, no BSC) and no name
 // reaches Wikidata (the sport has no mapping). Every name carries the attempt token, so it is not
-// fresh-only. Nothing is deleted; the sport, its rows, the two cards and the player stand.
+// fresh-only. Nothing is deleted; the sport, its rows, the three cards and the player stand.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { closeCardDrawer, openCardDrawer, playerChip } from "../../support/also-pictured";
 import { usePastedChecklist } from "../../support/published-checklist";
@@ -45,6 +60,7 @@ import {
   saveAndNext,
   saveForLater,
   settleWalkAfterCommit,
+  skipCard,
   tidyCardHeader,
   tidyFooterButton,
   tidyTile,
@@ -65,22 +81,32 @@ test(
     const UMA = `Uma Teq${T}`;
     const MESSY = `${KAI} Leaders`;
     const EDITED = `${KAI} / ${UMA}`;
+    const RESPELT = `${KAI} / Uma Tek${T}`;
+    // #3: a manager card the operator names with the player misspelt, then fixes the spelling.
+    const REX_TYPO = `Rex Tre${T}`;
+    const REX = `Rex Ter${T}`;
+    const CARD_TYPO = `${REX_TYPO} MGR`;
+    const CARD_FIXED = `${REX} MGR`;
     // The whole title: the card's name stands where the players go, before the number, with no
     // player beside it (assessListingTitle; "Insert", "#" and the sport are length-dependent cuts).
     const TITLE = new RegExp(
       `^${YEAR} Topps ${escapeRe(SET)} Base (Insert )?${escapeRe(MESSY)} #?2( ${escapeRe(SPORT)})?$`,
     );
+    // #3's title: its card name is never cut (no people-only name), so only the same quiet cuts vary.
+    const TITLE_3 = (name: string) =>
+      new RegExp(`^${YEAR} Topps ${escapeRe(SET)} Base (Insert )?${escapeRe(name)} #?3( ${escapeRe(SPORT)})?$`);
 
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
 
-    // ── FIXTURE: the hand-made leaf and its two-row checklist ──
+    // ── FIXTURE: the hand-made leaf and its three-row checklist ──
     await drillToCustom(page, { sport: SPORT, year: YEAR, manufacturer: "Topps", set: SET, variantType: "Insert", variant: "Base" });
     await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
-    await usePastedChecklist(page, `number,player,team\n1,${KAI},\n2,${MESSY},\n`, 2);
+    // #3 prints nothing (NB names it "Card #3") and says No Team, so its name is its one question.
+    await usePastedChecklist(page, `number,player,team\n1,${KAI},\n2,${MESSY},\n3,,No Team\n`, 3);
     await syncChecklistButton(page).click();
-    const opened = await settleWalkAfterCommit(page, page.getByText(/^Saved 2 cards\./).first(), { opens: true });
-    expect(opened, "both names are new, so the walk opened").toBe(true);
+    const opened = await settleWalkAfterCommit(page, page.getByText(/^Saved 3 cards\./).first(), { opens: true });
+    expect(opened, "the names are new and #3 has none, so the walk opened").toBe(true);
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
 
@@ -89,6 +115,7 @@ test(
     const editNames = playerTile.getByRole("button", { name: "Edit names", exact: true });
     const field = playerTile.getByRole("textbox", { name: "Names on this card", exact: true });
     const titleTile = tidyTile(page, "Listing title");
+    const applyToCardName = playerTile.getByRole("button", { name: "Apply to card name", exact: true });
 
     // ── STEP 1: #1, make Kai and answer its blank team cell ──
     await expect(tidyCardHeader(page, `#1 · ${KAI}`)).toBeVisible();
@@ -101,7 +128,7 @@ test(
     // ── STEP 2: #2, its printed name waits; the pencil sits after it, and Esc cancels ──
     await expect(tidyCardHeader(page, `#2 · ${MESSY}`)).toBeVisible();
     await expectCardSettled(page);
-    await expectWalkProgress(page, 1, 2);
+    await expectWalkProgress(page, 1, 3);
     await expect(playerTile.getByText(MESSY, { exact: true }), "the tile shows the printed name").toBeVisible();
     await expect(pinkTile(page, "Player"), "the printed name is new: pink").toHaveCount(1);
     await expect(titleTile.getByText(TITLE), "before the edit the title carries the card name").toBeVisible();
@@ -129,9 +156,12 @@ test(
     ).toHaveCount(1);
     await expect(field, "the save closed the field").toHaveCount(0);
     await expect(playerTile.getByText(EDITED, { exact: true }), "the tile shows the players' new names").toBeVisible();
+    // One name became two: no spelling to swap, so nothing is offered. (The field closes only after
+    // the save has recorded what it changed, so an offer would be on screen by now.)
+    await expect(applyToCardName, "a split is no respelling").toHaveCount(0);
     // The card stays open: still #2, still one card of two behind. The header names who is on it.
     await expect(walk.getByText(new RegExp(`^#2 · ${escapeRe(KAI)}( / ${escapeRe(UMA)})?$`)), "the header names the players").toBeVisible();
-    await expectWalkProgress(page, 1, 2);
+    await expectWalkProgress(page, 1, 3);
     // Kai is one player: linked by itself. Uma is new: a pink row asking.
     const kaiRow = playerTile.getByRole("group", { name: `Player ${KAI}`, exact: true });
     const umaRow = playerTile.getByRole("group", { name: `Player ${UMA}`, exact: true });
@@ -146,22 +176,82 @@ test(
     await expect(titleTile.getByText(new RegExp(escapeRe(UMA))), "the title does not name Uma").toHaveCount(0);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, names saved, one linked and one new" });
 
-    // ── STEP 4: the pencil reopens on the players' text, never the card name ──
+    // ── STEP 4: the pencil reopens on the players' text, never the card name; a respelling the card name does not hold offers nothing ──
     await playerTile.getByRole("button", { name: "Edit names", exact: true, disabled: false }).click();
     await expect(field, "the field holds the players' printed names, not the card name").toHaveValue(EDITED);
-    await page.keyboard.press("Escape");
-    await expect(field).toHaveCount(0);
-    await expect(editNames).toBeFocused();
+    await field.fill(RESPELT);
+    await field.press("Enter");
+    await expect(field, "the save closed the field").toHaveCount(0);
+    await expect(playerTile.getByText(RESPELT, { exact: true }), "the tile shows Uma's new spelling").toBeVisible();
+    await expect(applyToCardName, "the card name never held Uma's old spelling").toHaveCount(0);
+    await expect(titleTile.getByText(TITLE), "the title still carries the card name").toBeVisible();
+    await skipCard(page);
 
-    // ── STEP 5: Back walks to #1; Save for later; the drawer holds what was saved ──
+    // ── STEP 5: #3 is named, its player added, then respelt: Apply to card name swaps just that part ──
+    await expect(tidyCardHeader(page, "#3 · Card #3")).toBeVisible();
+    await expectCardSettled(page);
+    const cardNameTile = tidyTile(page, "Card name");
+    const nameBox = cardNameTile.getByRole("textbox", { name: "Card name", exact: true });
+    await nameBox.fill(CARD_TYPO);
+    await nameBox.press("Enter");
+    await expect(cardNameTile, "a real name answers the Card name tile").toHaveCount(0);
+    await expect(titleTile.getByText(TITLE_3(CARD_TYPO)), "the title carries the card name as typed").toBeVisible();
+    // The player added from nothing: no old spelling, so nothing to swap.
+    await playerTile.getByRole("button", { name: "Edit names", exact: true, disabled: false }).click();
+    await expect(field, "#3 printed no player").toHaveValue("");
+    await field.fill(REX_TYPO);
+    await field.press("Enter");
+    await expect(field, "the save closed the field").toHaveCount(0);
+    await expect(playerTile.getByRole("group", { name: `Player ${REX_TYPO}`, exact: true }), "the name waits on a player").toBeVisible();
+    await expect(applyToCardName, "a name added from nothing respells nothing").toHaveCount(0);
+    // The spelling fixed: the card name holds the old spelling as whole words, so the offer appears.
+    await playerTile.getByRole("button", { name: "Edit names", exact: true, disabled: false }).click();
+    await expect(field).toHaveValue(REX_TYPO);
+    await field.fill(REX);
+    await field.press("Enter");
+    await expect(field, "the save closed the field").toHaveCount(0);
+    await expect(playerTile.getByRole("group", { name: `Player ${REX}`, exact: true }), "the player's name is respelt").toBeVisible();
+    await expect(applyToCardName, "the card name holds the old spelling: Apply to card name").toBeVisible();
+    await expect(titleTile.getByText(TITLE_3(CARD_TYPO)), "Edit names alone leaves the card name, and so the title").toBeVisible();
+    await expectAccessible(page, { within: playerTile, label: "Tidy Up walk, Player tile offering Apply to card name" });
+    await applyToCardName.click();
+    await expect(
+      walk.getByRole("status").filter({ hasText: /^Applied to the card name\.$/ }),
+      "the walk says what the click did",
+    ).toHaveCount(1);
+    await expect(titleTile.getByText(TITLE_3(CARD_FIXED)), "the title carries the fixed card name, MGR kept").toBeVisible();
+    await expect(applyToCardName, "the offer goes once applied").toHaveCount(0);
+    await expect(titleTile.getByText(new RegExp(escapeRe(REX_TYPO))), "the old spelling is gone from the title").toHaveCount(0);
+
+    // ── STEP 6: Back walks to #2; Save for later; the drawers hold what was saved ──
     await page.goBack();
-    await expect(tidyCardHeader(page, `#1 · ${KAI}`)).toBeVisible();
+    await expect(
+      walk.getByText(new RegExp(`^#2 · ${escapeRe(KAI)}( / Uma Tek${escapeRe(T)})?$`)),
+      "Back is #2 again",
+    ).toBeVisible();
     await expectCardSettled(page);
     await saveForLater(page);
-    await expect(needsYouPill(page), "#2 waits on Uma").toHaveAccessibleName("1 needs you, 1 to fix");
+    await expect(needsYouPill(page), "#2 waits on Uma, #3 on Rex").toHaveAccessibleName("2 need you, 2 to fix");
     const drawer = await openCardDrawer(page, "2");
+    const builtFrom = (d: typeof drawer) => d.getByRole("list", { name: "Title built from", exact: true }).getByRole("listitem");
     await expect(drawer.getByRole("textbox", { name: "Card name", exact: true }), "Edit names left the card name alone").toHaveValue(MESSY);
     await expect(playerChip(drawer, KAI), "Kai is #2's player").toBeVisible();
+    // NEO-742: the title's chips say what the title says: the card name, never the linked player's NB name.
+    await expect(
+      builtFrom(drawer).filter({ hasText: new RegExp(`^Card name\\s*${escapeRe(MESSY)}$`) }),
+      "the card name is a Card name chip",
+    ).toHaveCount(1);
+    await expect(
+      builtFrom(drawer).filter({ hasText: new RegExp(`^Player\\s*${escapeRe(KAI)}$`) }),
+      "no Player chip for Kai",
+    ).toHaveCount(0);
     await closeCardDrawer(drawer);
+    const drawer3 = await openCardDrawer(page, "3");
+    await expect(
+      drawer3.getByRole("textbox", { name: "Card name", exact: true }),
+      "Apply to card name wrote the card name",
+    ).toHaveValue(CARD_FIXED);
+    await expect(builtFrom(drawer3).filter({ hasText: new RegExp(`^Card name\\s*${escapeRe(CARD_FIXED)}$`) })).toHaveCount(1);
+    await closeCardDrawer(drawer3);
   },
 );
