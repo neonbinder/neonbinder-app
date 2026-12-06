@@ -229,3 +229,4 @@
 - [NEO-742 card-name titles](patterns_neo742_card_name_title_specs.md) — people-only test, team split, sport repeat; parallel-only plant
 - [NEO-742 Apply to card name](patterns_neo742_apply_to_card_name_fixture.md) — no-name row + Card name tile fixture; negatives after the field closes; chip/Remove player read-back; plant
 - [Focus after write, stale field](patterns_focus_after_write_meets_uncontrolled_field_guard.md) — focus() after a write keeps old text; blur reverts
+- [Set Builder Tidy Up All](patterns_set_builder_tidy_up_all_after_a_finished_run.md) — NEO-739 leave via "Back to the Set Builder"; clear run by hand (no end screen); plants

@@ -1553,12 +1553,16 @@ export default function SetSelector() {
       <div
         ref={columnRowRef}
         // a11y: -1 keeps the row out of the tab order while leaving it a valid
-        // programmatic focus target for `handleRowDeleted`'s focus park.
+        // programmatic focus target for the focus parks (a delete, a reshape, the
+        // Tidy Up All dialog closing). NEO-739: it is a named group with a focus ring,
+        // because it is where focus lands when the control that held it is gone.
         tabIndex={-1}
+        role="group"
+        aria-label="Set Selector columns"
         data-set-selector-scroll
         onKeyDownCapture={noteKeyboardCommit}
         onFocus={noteRowFocus}
-        className="relative flex flex-row gap-4 overflow-x-auto pb-4 pl-4 focus:outline-none"
+        className="relative flex flex-row gap-4 overflow-x-auto pb-4 pl-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
       >
         {drill.resolving ? (
           // NEO-224 — a deep link is being checked. One column-shaped card,
@@ -1850,7 +1854,7 @@ export default function SetSelector() {
 
       {/* NEO-681: the door to the Set Up wizard, on the set row itself. */}
       {selectedSetId && deepestSelectedId === selectedSetId && (
-        <SetUpEntry setId={selectedSetId} />
+        <SetUpEntry setId={selectedSetId} restoreFocusFallbackRef={columnRowRef} />
       )}
 
       {/* NEO-38/NEO-71-74: set ATTRIBUTES editor. Mounts at the DEEPEST
