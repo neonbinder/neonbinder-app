@@ -96,6 +96,8 @@ test(
     await expect(drawer.getByRole("textbox", { name: "Card name", exact: true })).toHaveValue("Gunnar Henderson");
     await expect(chip(drawer, "AS"), "a team cell's AS is a club, not an All-Star").toHaveAttribute("aria-pressed", "false");
     await expect(chip(drawer, "LL")).toHaveAttribute("aria-pressed", "false");
+    // expectAccessible runs axe in light AND dark, ending dark (GUIDE "Accessibility checks").
+    await expectAccessible(page, { within: drawer, label: "Card drawer, a player card whose team cell's AS claims no chip" });
     await closeCardDrawer(drawer);
 
     // ══ TIDY: #3 names a catalogue player, so every card goes (the set and its Base stand) ══
