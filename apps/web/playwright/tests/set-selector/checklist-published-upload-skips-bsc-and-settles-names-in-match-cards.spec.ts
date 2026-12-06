@@ -4,8 +4,10 @@
 // with the marketplace instead of settling it silently (rule 7: a number that
 // matches but a player that does not is a likely misread, never settled). And
 // (NEO-591, names first) where the checklist cannot say which row is the card,
-// it pairs neither and leaves the card to BSC alone. NEO-645: the asking is the
-// per-card Tidy Up walk's "Sources disagree" tile, after the cards are saved.
+// it pairs neither and leaves the card to BSC alone. NEO-736 (Jason, 2026-12-05:
+// names "should not be in two places"): the asking is Match Cards' name picker,
+// and Confirm settles each name to the checked pill (the operator's click, else
+// the preselect), so the Tidy Up walk shows no "Sources disagree" tile for it.
 //
 // The flow, as the operator lives it, on a small BSC-only set:
 //   1. Paste the checklist in the published line format ("<number> <player> -
@@ -19,57 +21,62 @@
 //   2. Use it and Sync. BSC and the checklist are two sources, so Match Cards
 //      opens (NEO-496); while it is open the result line reads "Teams from your
 //      checklist: 17 of 18 cards": every card but #6 took its answer from the checklist (#2 and #4
-//      pair by number and only their players disagree). #6 is a TIE: two rows name
+//      pair by number and only their players disagree; neither is cameo-shaped, since no
+//      side is an NB player by his primary name). #6 is a TIE: two rows name
 //      its player under its number, so neither row is the card (rule 7: a tie stays
 //      unmatched, never given to the first candidate). In the dialog the card waits
 //      in "BSC only (1)" and both rows in "Checklist only (2)", unlinked, with no
 //      "Number for #6" picker and no Unlink on it. #2 and #4 sit in Matched, each
 //      with one name picker ("Name for #2": BSC's spelling preselected, the
-//      checklist's "· your checklist"), and the Matched toggle counts the two;
-//      they are left untouched. The helper keeps the card and leaves the rows.
-//   3. NEO-645: Confirm SAVES the cards ("Saved N cards."), then the walk opens.
-//      A preselect is no answer, so #2 and #4 each open on a PINK "Sources
-//      disagree" tile: its list "What each source says: Player name" shows BSC's
-//      spelling and the checklist's, Save & next is held with the "N to fix"
-//      line, and "Type another…" opens "Type the player name yourself" (Esc
-//      closes it, nothing written). #2 takes the checklist's spelling ("Use
-//      “<typo>”" -> "Using “<typo>” (Checklist)") and #4 the marketplace's, so
-//      each side lands on a card; the tile stops being pink, and with no other
-//      card holding the same disagreement no "Apply to the N cards with the same
-//      disagreement" is offered. Every other card is skipped (its names are not
-//      this spec's), so the end screen counts them skipped.
+//      checklist's "· your checklist"), and the Matched toggle counts the two.
+//      NEO-736: the operator picks the checklist's spelling on #2 and leaves #4, the
+//      server's own pair, on BSC's preselect, untouched: this is the spec that Confirms
+//      a server-paired name difference nobody clicked. (The hand-link path, Unlink and
+//      link again, then Confirm untouched, is checklist-published-numbers-differ-…'s
+//      #SIG-RL.) The helper keeps the card and leaves the rows.
+//   3. NEO-645: Confirm SAVES the cards ("Saved N cards."), then the walk opens (the
+//      names wait on players). NEO-736: no card shows a "Sources disagree" tile: #2
+//      carries the checklist's spelling, #4 BSC's untouched preselect (its Player row
+//      reads BSC's name and never the checklist's; the drawer reads its Card name
+//      back). Every card is skipped (its names are not this
+//      spec's), so the end screen counts them skipped. (The pink players tile's
+//      own checks, its axe pass and "Type another…" with Esc, live in the cameo
+//      spec now: tidy-up-sources-disagree-cameo-shortcut-…, whose cameo-shaped
+//      difference still reaches the walk.)
 //   3a. NEO-680 (Jason, 2026-11-25: a lone alias match "should be automatic with a
 //      purple pill tag that says it was linked"): before the fetch, Player
 //      Management gets a per-attempt Hockey player whose one alias is #2's
-//      checklist spelling. Picking that spelling links him by itself: the Player
-//      tile's row "Player <typo>" reads "Edit <him>" with ONE purple note "Linked
-//      by alias" under it, the tile is not pink, and nothing asks ("Link to …"
-//      offers no lead, no "is new to NeonBinder"). Axe runs on that tile.
+//      checklist spelling. Picking that spelling in Match Cards links him by itself
+//      (the commit links a lone alias match): on the walk, #2's Player tile row
+//      "Player <typo>" reads "Edit <him>" with ONE purple note "Linked by alias"
+//      under it, the tile is not pink, and nothing asks ("Link to …" offers no
+//      lead, no "is new to NeonBinder"). Axe runs on that tile.
 //   3b. NEO-680 link on open (Jason, 2026-11-25, Q1: "Link when card opens"; Edit
 //      on it un-links and it stays un-linked): a name the commit left WAITING
 //      (#16, no player answered to it then) links by itself before the walk shows
 //      its card. The alias can only arrive after the commit (the commit links a
-//      lone alias match itself), so once the walk is open on another card, and
-//      BEFORE ANY ANSWER IS WRITTEN, a second tab gives a second per-attempt Hockey
-//      player that one alias. NEO-694: the walk's open pass has already looked at
-//      #16 by then (it found nobody), so the link comes from the walk's check of a
-//      card whose names were last looked at before a write: #2's pick is a write
-//      and the walk goes by card number (#2 before #16; only #6, waiting on its BSC
-//      lookup, can move later), so #16 is always checked again, and linked, just
-//      before it is shown. Linking its player does not take #16 out of the walk:
-//      its team is still pink or the linked player's career is a gap (he has no
-//      stint), so the card is shown with the link and its line. When the walk
-//      reaches #16, with no click: its row "Player <name>" reads "Edit <him>" with
-//      the "Linked by alias" note, no Player tile is pink, and the walk's status
-//      line says exactly "Linked <name> to <him>." (only a waiting name links, so
-//      the line is the proof the commit left it waiting). Axe on that tile. Then
-//      Edit takes it back: the row waits again (pink), and after Skip and the
-//      browser's Back to #16 (same sitting, no reload) it still waits, with no
-//      "Linked" line; Forward returns to where Skip went.
+//      lone alias match itself), so once the walk is open, and BEFORE ANY ANSWER IS
+//      WRITTEN, a second tab gives a second per-attempt Hockey player that one
+//      alias. NEO-694: the walk's open pass has already looked at #16 by then (it
+//      found nobody), and with no Sources disagree pick left in this walk nothing
+//      is written before #16 that would make the walk look again. So the operator
+//      does what he would: Save for later, and the pill reopens the walk, whose
+//      open pass links #16 and says so when its card opens. (The look-again after
+//      a write is covered by tidy-up-open-links-every-waiting-name-…, step 5.)
+//      Linking its player does not take #16 out of the walk: its team is still
+//      pink or the linked player's career is a gap (he has no stint), so the card
+//      is shown with the link and its line. When the walk reaches #16, with no
+//      click: its row "Player <name>" reads "Edit <him>" with the "Linked by alias"
+//      note, no Player tile is pink, and the walk's status line says exactly
+//      "Linked <name> to <him>." (only a waiting name links, so the line is the
+//      proof the commit left it waiting). Axe on that tile. Then Edit takes it
+//      back: the row waits again (pink), and after Skip and the browser's Back to
+//      #16 (same sitting, no reload) it still waits, with no "Linked" line; Forward
+//      returns to where Skip went.
 //   4. D2 (Jason, 2026-11-10): card #6, which no row could be pinned to, is
 //      looked up on BSC for just that card. Proof from the user's side:
 //      the "17 of 18" line (the other 17 took the checklist's answer, so BSC was
-//      asked for no card but #6), card #6 has no Sources disagree tile and the
+//      asked for no card but #6), no card has a Sources disagree tile and the
 //      invented team on #6's two rows is never shown in the walk, and the saved
 //      card #6 carries its own name and not that team. NOT provable from the
 //      screen: that BSC's own team then landed on #6 (it is a name NB does not
@@ -101,8 +108,8 @@
 // (skipped in the walk), so the walk mints no player or team. The one player
 // this spec makes is the NEO-680 alias holder, added by hand in Player
 // Management before the drill (`Kip Okc<token>`, Hockey, alias = #2's misspelling,
-// which no other spec prints): #2's pick links the card to him, #4's pick writes
-// BSC's spelling as a pending name. The holder is minted, not a recorded
+// which no other spec prints): #2's Match Cards pick links the card to him, #4's
+// preselect writes BSC's spelling as a pending name. The holder is minted, not a recorded
 // no-match (GUIDE "Enrichment fixtures"): every recorded Hockey no-match is a
 // name some fixture checklist prints, and a holder sharing one would link that
 // spec's card. Under the recording his lookup is refused (no live call), and
@@ -112,9 +119,9 @@
 // ends waiting on its printed name (step 4 reads that back from its title).
 //
 // Desktop and mobile: one spec, no branch (role and label locators; click()
-// scrolls). Axe runs in light and dark on the dialog's preview, Match Cards and
-// the walk's pink Sources disagree tile, and on the Player tile of #2 (linked
-// by the pick) and #16 (linked on open).
+// scrolls). Axe runs in light and dark on the dialog's preview, Match Cards (the
+// checklist's pill picked on #2), and on the Player tile of #2 (linked by the
+// pick) and #16 (linked on open).
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { editCardButton, escapeRe } from "../../support/cards";
 import { addPlayerByHand, expectPlayersLoaded } from "../../support/players";
@@ -135,8 +142,9 @@ import { openOneMarketplaceSetBase, setBuilderReady, syncChecklistButton } from 
 import {
   expectCardSettled,
   finishTidyWalk,
-  mustFixLine,
+  openTidyWalk,
   pinkTile,
+  saveForLater,
   settleWalkAfterCommit,
   skipCard,
   tidyCardIdentity,
@@ -167,7 +175,7 @@ function misspell(name: string): string {
 }
 
 test(
-  "Checklist — a pasted publisher's checklist gives a fetch its teams without asking BSC per card, lists what it could not read, and asks on the Tidy Up walk where it disagrees with the marketplace (NEO-478, NEO-645)",
+  "Checklist — a pasted publisher's checklist gives a fetch its teams without asking BSC per card, lists what it could not read, and settles each name it disagrees on in Match Cards (NEO-478, NEO-736)",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env }) => {
     const bogusTeam = `Dup${env.ATTEMPT_TOKEN}`;
@@ -377,8 +385,8 @@ test(
     await expect(matchCards.getByRole("radiogroup", { name: "Number for #6", exact: true })).toHaveCount(0);
     // NEO-591: #2 and #4 pair by number while the names differ, so each Matched row offers ONE name
     // picker: BSC's spelling bare and preselected, the checklist's marked as the operator's own. The
-    // Matched toggle (#6 waits in a column) counts the two. Left untouched: a preselect
-    // answers nothing, so the wizard still asks about both (step 3).
+    // Matched toggle (#6 waits in a column) counts the two. NEO-736: Confirm settles each to the
+    // checked pill, so the operator picks the checklist's on #2 and leaves #4 on BSC's (step 3).
     // NEO-717: the two conflict rows need the operator, so Matched opens expanded: open it only if shut.
     await expect(
       matchCards.getByRole("button", { name: /^(Expand|Collapse) matched cards, 2 with a name conflict$/ }),
@@ -399,20 +407,32 @@ test(
         names.getByRole("radio", { name: `${checklist} · your checklist — use this name for #${n}`, exact: true }),
       ).not.toBeChecked();
     }
-    await expectAccessible(page, { within: matchCards, label: "Match Cards with BSC and a pasted checklist" });
+    const twoNames = matchCards.getByRole("radiogroup", { name: "Name for #2", exact: true });
+    const twoChecklist = twoNames.getByRole("radio", { name: `${typoTwo} · your checklist — use this name for #2`, exact: true });
+    await twoChecklist.click();
+    await expect(twoChecklist).toBeChecked();
+    await expect(twoNames.getByRole("radio", { name: `${two.player} — use this name for #2`, exact: true })).not.toBeChecked();
+    // #4 untouched: BSC's spelling still checked.
+    await expect(
+      matchCards
+        .getByRole("radiogroup", { name: "Name for #4", exact: true })
+        .getByRole("radio", { name: `${four.player} — use this name for #4`, exact: true }),
+    ).toBeChecked();
+    await expectAccessible(page, { within: matchCards, label: "Match Cards with BSC and a pasted checklist, the checklist's name picked on #2" });
     // Keeps the card no row could be pinned to (#6), leaves its two rows, and confirms.
     await confirmChecklistMatchCards(page, { what: "the Oklahoma City Blazers fetch" });
 
     // ── 3. NEO-645: the cards are saved first, then the walk asks on each disagreeing card ──
     const saved = page.getByText(/Saved [0-9]+ cards/).first();
     await expect(saved).toBeVisible();
-    expect(await settleWalkAfterCommit(page, saved), "two cards disagree with the checklist, so the walk opens").toBe(true);
+    expect(
+      await settleWalkAfterCommit(page, saved, { opens: true }),
+      "the cards' names wait on players NB does not hold, so the walk opens",
+    ).toBe(true);
     const walk = tidyWalk(page);
 
-    // ── 3b. NEO-680: the walk is open on another card, nothing answered yet; a second tab gives #16's waiting name to one player, by alias ──
+    // ── 3b. NEO-680: the walk is open, nothing answered yet; a second tab gives #16's waiting name to one player, by alias ──
     await expectCardSettled(page);
-    const firstCard = /^#(\S+)/.exec((await tidyCardIdentity(page).allTextContents())[0] ?? "")?.[1];
-    expect(firstCard, "the walk opened on another card, so #16 opens after its alias exists").not.toBe(late.number);
     const admin = await page.context().newPage();
     await admin.goto("/admin/players");
     // A fresh app load in the new tab: the launch gate (R4).
@@ -428,16 +448,13 @@ test(
     await expect(admin.getByText(/also answers to that name/)).toHaveCount(0);
     await admin.close();
     await expect(walk).toBeVisible();
+    // The open pass already looked at #16 (nobody answered then), and nothing in this walk writes
+    // before #16, so the operator closes the walk and reopens it from the pill: its open pass links
+    // #16 now, and says so when #16 is shown (NEO-694).
+    await saveForLater(page);
+    await openTidyWalk(page);
 
     const disagree = tidyTile(page, "Sources disagree");
-    const says = disagree.getByRole("list", { name: "What each source says: Player name", exact: true });
-    // Each source's column: its label, then its value (the differing letters underlined).
-    const column = (source: "BSC" | "Checklist") => says.getByRole("listitem").filter({ hasText: new RegExp(`^${source}`) });
-    // #2 takes the checklist's spelling, #4 keeps the marketplace's: each side lands on a card.
-    const picks: Record<string, { marketplace: string; checklist: string; use: string; from: "BSC" | "Checklist" }> = {
-      "2": { marketplace: two.player, checklist: typoTwo, use: typoTwo, from: "Checklist" },
-      "4": { marketplace: four.player, checklist: typoFour, use: four.player, from: "BSC" },
-    };
     const seen: string[] = [];
     // The walk's order is (ready, number), not fixed: every card is visited, bounded by the set's size.
     for (let i = 0; i <= rows.length; i++) {
@@ -453,9 +470,8 @@ test(
         // NEO-680, link on open: nothing is clicked. #16's name waited after the commit and one player
         // now answers to it by alias, so the walk linked him before showing the card: his Edit line,
         // the purple note, a plain tile, and the walk says what it did (the line only a waiting name's
-        // link makes). NEO-694 precondition: a pick was written after the alias and before #16, so the
-        // walk looked at #16's names again before showing it (the open pass ran before the alias).
-        expect(seen, "#2's pick, a write, came before #16").toContain("2");
+        // link makes). NEO-694 precondition: the walk was reopened after the alias existed, so its
+        // open pass linked #16.
         const playerTile = tidyTile(page, "Player");
         const lateRow = playerTile.getByRole("group", { name: `Player ${late.player}`, exact: true });
         const lateEdit = lateRow.getByRole("button", { name: `Edit ${lateHolder}`, exact: true });
@@ -494,60 +510,36 @@ test(
         else await expect(tidyFooterButton(page, "done")).toBeVisible();
         continue;
       }
-      const pick = picks[number];
-      if (pick) {
-        // Pink: the tile asks, with both spellings side by side.
-        await expect(disagree).toHaveAccessibleDescription("To fix");
-        await expect(says.getByRole("listitem")).toHaveCount(2);
-        await expect(column("BSC")).toContainText(pick.marketplace);
-        await expect(column("Checklist")).toContainText(pick.checklist);
-        // Pink holds the card: Save & next is refused and the footer says why.
-        await expect(tidyFooterButton(page, "saveAndNext")).toBeDisabled();
-        await expect(mustFixLine(page)).toBeVisible();
-        if (seen.filter((n) => picks[n]).length === 1) {
-          await expectAccessible(page, { within: walk, label: "Tidy Up walk, a pink Sources disagree tile" });
-          // "Type another…" opens a field of its own; Esc closes the field (not the walk) and writes nothing.
-          const typeAnother = disagree.getByRole("button", { name: "Type another… player name", exact: true });
-          await typeAnother.click();
-          const typed = disagree.getByRole("textbox", { name: "Type the player name yourself", exact: true });
-          await expect(typed).toBeFocused();
-          await expect(typeAnother).toHaveAttribute("aria-expanded", "true");
-          await typed.press("Escape");
-          await expect(typed).toHaveCount(0);
-          await expect(typeAnother).toBeFocused();
-          await expect(walk).toBeVisible();
-          await expect(disagree).toHaveAccessibleDescription("To fix");
-        }
-        await disagree.getByRole("button", { name: `Use “${pick.use}”`, exact: true }).click();
-        await expect(disagree.getByRole("status").filter({ hasText: `Using “${pick.use}” (${pick.from})` })).toBeVisible();
-        await expect(disagree.getByRole("button", { name: "Change the player name", exact: true })).toBeVisible();
-        await expect(pinkTile(page, "Sources disagree")).toHaveCount(0);
-        // No other card holds this disagreement, so there is nothing to apply it to.
-        await expect(disagree.getByRole("button", { name: /^Apply to the [0-9]+ cards? with the same disagreement$/ })).toHaveCount(0);
-        if (number === "2") {
-          // NEO-680: one Hockey player answers to the picked spelling, by his saved alias, so the
-          // pick links him by itself: his Edit line, one purple "Linked by alias" note under it,
-          // and the tile stays plain (a purple note never makes a stop).
-          const playerTile = tidyTile(page, "Player");
-          const linkedRow = playerTile.getByRole("group", { name: `Player ${typoTwo}`, exact: true });
-          await expect(linkedRow.getByRole("button", { name: `Edit ${holder}`, exact: true })).toBeVisible();
-          await expect(linkedRow.getByRole("note")).toHaveText(["Linked by alias"]);
-          await expect(pinkTile(page, "Player")).toHaveCount(0);
-          // Nothing left to ask about the name: no "Link to …" offer, no "is new to NeonBinder".
-          await expect(playerTile.getByRole("button", { name: /^Link to / })).toHaveCount(0);
-          await expect(playerTile.getByText(/is new to NeonBinder/)).toHaveCount(0);
-          await expectAccessible(page, { within: playerTile, label: "Tidy Up walk, a Player row linked by alias" });
-        }
-      } else {
-        // Every other card's sources agree (#6 never paired a row, so the checklist cannot disagree with it).
-        await expect(disagree).toHaveCount(0);
+      const playerTile = tidyTile(page, "Player");
+      if (number === "2") {
+        // NEO-736: Match Cards settled #2 to the checklist's spelling. NEO-680: one Hockey player
+        // answers to it, by his saved alias, so the commit linked him by itself: his Edit line, one
+        // purple "Linked by alias" note under it, and the tile stays plain (a purple note never
+        // makes a stop). BSC's spelling is on no row.
+        const linkedRow = playerTile.getByRole("group", { name: `Player ${typoTwo}`, exact: true });
+        await expect(linkedRow.getByRole("button", { name: `Edit ${holder}`, exact: true })).toBeVisible();
+        await expect(linkedRow.getByRole("note")).toHaveText(["Linked by alias"]);
+        await expect(playerTile.getByRole("group", { name: `Player ${two.player}`, exact: true })).toHaveCount(0);
+        await expect(pinkTile(page, "Player")).toHaveCount(0);
+        // Nothing left to ask about the name: no "Link to …" offer, no "is new to NeonBinder".
+        await expect(playerTile.getByRole("button", { name: /^Link to / })).toHaveCount(0);
+        await expect(playerTile.getByText(/is new to NeonBinder/)).toHaveCount(0);
+        await expectAccessible(page, { within: playerTile, label: "Tidy Up walk, a Player row linked by alias" });
       }
+      if (number === "4") {
+        // NEO-736: #4 kept BSC's preselected spelling, which waits on a player; the checklist's is on no row.
+        await expect(playerTile.getByRole("group", { name: `Player ${four.player}`, exact: true })).toBeVisible();
+        await expect(playerTile.getByRole("group", { name: `Player ${typoFour}`, exact: true })).toHaveCount(0);
+      }
+      // NEO-736: no card asks which source's name is right: Match Cards settled every name it showed
+      // (#6 never paired a row, so the checklist cannot disagree with it).
+      await expect(disagree).toHaveCount(0);
       // D2: the invented team on #6's two unpaired rows is never put to the operator.
       if (number === "6") await expect(walk.getByText(bogusTeam)).toHaveCount(0);
       // Its names are not this spec's: skipped, nothing written.
       await skipCard(page);
     }
-    expect(seen, "the walk showed both disagreeing cards and #16").toEqual(expect.arrayContaining(["2", "4", late.number]));
+    expect(seen, "the walk showed #2, #4 and #16").toEqual(expect.arrayContaining(["2", "4", late.number]));
     // Every card shown was skipped, and the end screen counts them.
     await expect(
       walk.getByText(`${seen.length} ${seen.length === 1 ? "card" : "cards"} skipped, not ready to list`, { exact: true }),
@@ -567,7 +559,7 @@ test(
     // The list opens where its first streamed batch left it (#9 here), so each card is found by
     // its player in the search box, as a collector would.
     const search = page.getByRole("searchbox", { name: "Search cards" });
-    // A pick writes the card's PLAYER (and regenerates its generated title), never the other
+    // The Match Cards pick writes the card's PLAYER (and its generated title), never the other
     // source's spelling: read back from the title's own chips and the stored title. #2's spelling
     // linked the alias holder (NEO-680), so his NB name is the title's player; #4's waits as BSC
     // printed it. The search finds #2 by the name it printed, as the row shows it. #16's link on
@@ -580,6 +572,8 @@ test(
       await search.fill(picked);
       await editCardButton(page, n).click();
       await expect(cardTitle).toHaveValue(new RegExp(`\\b${escapeRe(titled)} #${n}\\b`));
+      // NEO-736: #4's server pair, left untouched, saved the pill Match Cards had checked, BSC's preselect.
+      if (n === "4") await expect(cardName).toHaveValue(four.player);
       await expect(builtFrom.filter({ hasText: titled })).toHaveCount(1);
       await expect(builtFrom.filter({ hasText: other })).toHaveCount(0);
       await drawer.getByRole("button", { name: "Done editing card" }).click();

@@ -342,6 +342,17 @@ describe("matchCardsNeeded — one marketplace and the checklist", () => {
     expect(matchCardsNeeded([c], BSC_CHECKLIST)).toBe(true);
   });
 
+  // NEO-736: a cameo-shaped difference shows no name pills but is still a
+  // pair the operator has not settled, so it opens Match Cards as before.
+  it("still opens for a cameo-shaped players disagreement (no pills, Tidy Up asks)", () => {
+    const c = bscLinked({
+      checklistConflict: {
+        players: { marketplace: ["It Takes Two CPC"], checklist: ["Francisco Lindor"], cameoShaped: true },
+      },
+    });
+    expect(matchCardsNeeded([c], BSC_CHECKLIST)).toBe(true);
+  });
+
   it("does not open for a team-only disagreement (the wizard settles it)", () => {
     const c = bscLinked({
       checklistConflict: { teams: { marketplace: [], checklist: ["Reds"] } },

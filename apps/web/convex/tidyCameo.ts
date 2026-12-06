@@ -37,9 +37,10 @@
  */
 
 import { ConvexError, v } from "convex/values";
-import { mutation, type MutationCtx, type QueryCtx } from "./_generated/server";
+import { internalQuery, mutation, type MutationCtx, type QueryCtx } from "./_generated/server";
 import type { Doc, Id } from "./_generated/dataModel";
 import { requireAdmin } from "./auth";
+import { findSportForSelectorOption } from "./cardChecklist";
 import { sameNamePlayers } from "./players";
 import { applyPickToCard, entryFor } from "./tidyPickSource";
 import { applyAnswer } from "./tidyNames";
@@ -71,9 +72,9 @@ export type CameoOffer = {
 type Side = { kind: "player"; playerId: Id<"players"> } | { kind: "none" } | { kind: "unclear" };
 
 /** What one printed name is, by the pick path's own rules. */
-async function sideOf(ctx: ReadCtx, card: Card, name: string): Promise<Side> {
+async function sideOf(ctx: ReadCtx, sportId: Id<"selectorOptions">, name: string): Promise<Side> {
   const key = normalizeEntityName(name);
-  const same = await sameNamePlayers(ctx as MutationCtx, key, card.sportId);
+  const same = await sameNamePlayers(ctx as MutationCtx, key, sportId);
   if (same.length === 0) return { kind: "none" };
   if (same.length === 1 && same[0].nameNormalized === key) {
     return { kind: "player", playerId: same[0]._id };
@@ -82,20 +83,27 @@ async function sideOf(ctx: ReadCtx, card: Card, name: string): Promise<Side> {
 }
 
 /**
- * The offer for `card`, or null: the card has an unsettled-or-settled players
- * disagreement of exactly two single-name values, exactly one of which is
- * exactly one NB player and the other is not a player, and that player is not
- * already the card's own player or a cameo.
+ * The rule itself, on the disagreement's values: exactly two values of one
+ * name each, exactly one of which is exactly one NB player and the other is
+ * not a player, that player not already one of `own` (the card's player and
+ * cameo ids), and the other name not a near spelling of the player's own.
+ *
+ * ONE reading, two callers: `cameoOfferFor` (a stored card's Tidy Up
+ * disagreement) and `cameoShapedForSet` (NEO-736: a card still in Match Cards,
+ * which has no stored disagreement yet, so Match Cards shows no name pills for
+ * it and Tidy Up gets it).
  */
-export async function cameoOfferFor(ctx: ReadCtx, card: Card): Promise<CameoOffer | null> {
-  const found = entryFor(card, "players");
-  if (!found) return null;
-  const values = found.entry.values;
-  if (values.length !== 2 || values.some((o) => o.value.length !== 1)) return null;
-  const [a, b] = [values[0].value[0], values[1].value[0]];
+export async function cameoOfferForValues(
+  ctx: ReadCtx,
+  sportId: Id<"selectorOptions">,
+  values: ReadonlyArray<ReadonlyArray<string>>,
+  own: ReadonlySet<string>,
+): Promise<CameoOffer | null> {
+  if (values.length !== 2 || values.some((value) => value.length !== 1)) return null;
+  const [a, b] = [values[0][0], values[1][0]];
   if (normalizeEntityName(a) === normalizeEntityName(b)) return null;
-  const sideA = await sideOf(ctx, card, a);
-  const sideB = await sideOf(ctx, card, b);
+  const sideA = await sideOf(ctx, sportId, a);
+  const sideB = await sideOf(ctx, sportId, b);
   let playerId: Id<"players">;
   let name: string;
   if (sideA.kind === "player" && sideB.kind === "none") {
@@ -107,11 +115,6 @@ export async function cameoOfferFor(ctx: ReadCtx, card: Card): Promise<CameoOffe
   } else {
     return null;
   }
-  const own = new Set<string>([
-    ...(card.playerIds ?? []).map(String),
-    ...(card.playerLinks ?? []).map((l) => String(l.playerId)),
-    ...cameoIdsOf(card).map(String),
-  ]);
   if (own.has(String(playerId))) return null;
   const player = await ctx.db.get(playerId);
   if (!player) return null;
@@ -120,6 +123,68 @@ export async function cameoOfferFor(ctx: ReadCtx, card: Card): Promise<CameoOffe
   if (nearSpellingDistance(name, player.name) !== null) return null;
   return { playerId, surname: playerSurname(player.name), name };
 }
+
+/**
+ * The offer for `card`, or null: the card has an unsettled-or-settled players
+ * disagreement of exactly two single-name values, exactly one of which is
+ * exactly one NB player and the other is not a player, and that player is not
+ * already the card's own player or a cameo.
+ */
+export async function cameoOfferFor(ctx: ReadCtx, card: Card): Promise<CameoOffer | null> {
+  const found = entryFor(card, "players");
+  if (!found) return null;
+  const own = new Set<string>([
+    ...(card.playerIds ?? []).map(String),
+    ...(card.playerLinks ?? []).map((l) => String(l.playerId)),
+    ...cameoIdsOf(card).map(String),
+  ]);
+  return cameoOfferForValues(
+    ctx,
+    card.sportId,
+    found.entry.values.map((o) => o.value),
+    own,
+  );
+}
+
+/**
+ * NEO-736 — which of these players disagreements (the two single-name values a
+ * card's sources leave, in the order `buildDisagreements` makes them) the Tidy
+ * Up cameo button would offer, by `cameoOfferForValues`. Answers in the order
+ * asked.
+ *
+ * Match Cards shows no name pills for such a card: the question is Tidy Up's
+ * cameo button, not a pick between two names. Read at fetch by
+ * `markCameoShapedConflicts`, which builds the values from the checklist
+ * conflict alone, exactly what the commit stores and this button reads (the
+ * BSC-versus-SportLots roster is settled in the dialog and never stored), so the
+ * dialog holds a plain boolean and runs no player lookup of its own. The set
+ * has no stored card yet, so there are no own players to exclude.
+ *
+ * Internal; bounded by `MAX_CAMEO_SHAPED_PAIRS` (the caller batches).
+ */
+export const MAX_CAMEO_SHAPED_PAIRS = 40;
+export const cameoShapedForSet = internalQuery({
+  args: {
+    selectorOptionId: v.id("selectorOptions"),
+    pairs: v.array(v.object({ first: v.array(v.string()), second: v.array(v.string()) })),
+  },
+  returns: v.array(v.boolean()),
+  handler: async (ctx, args) => {
+    if (args.pairs.length > MAX_CAMEO_SHAPED_PAIRS) {
+      throw new ConvexError(`At most ${MAX_CAMEO_SHAPED_PAIRS} disagreements per call.`);
+    }
+    const sportId = await findSportForSelectorOption(ctx, args.selectorOptionId);
+    if (!sportId) return args.pairs.map(() => false);
+    const none: ReadonlySet<string> = new Set();
+    const out: boolean[] = [];
+    for (const pair of args.pairs) {
+      out.push(
+        (await cameoOfferForValues(ctx, sportId, [pair.first, pair.second], none)) !== null,
+      );
+    }
+    return out;
+  },
+});
 
 /**
  * Settle a players disagreement by naming the card for the non-player side and

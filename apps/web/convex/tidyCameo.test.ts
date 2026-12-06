@@ -7,8 +7,10 @@
  */
 
 import { convexTest } from "convex-test";
-import { afterEach, describe, expect, test } from "vitest";
-import { api } from "./_generated/api";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import { api, internal } from "./_generated/api";
+import { CAMEO_SHAPED_BATCH, markCameoShapedConflicts } from "./selectorOptions";
+import { MAX_CAMEO_SHAPED_PAIRS } from "./tidyCameo";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import { deriveCardAttention } from "./features/cardAttention";
@@ -471,5 +473,183 @@ describe("a cameo who becomes the card's player stops being a cameo", () => {
     expect(c.playerIds).toEqual([soto]);
     expect(c.secondaryPlayerIds).toEqual([lindor]);
     expect((await cameoRows(t, card)).map((r) => r.playerId)).toEqual([lindor]);
+  });
+});
+
+/**
+ * NEO-736 — Match Cards shows no name pills for a players difference the cameo
+ * button would offer. The server reads it with the button's own rule
+ * (`cameoOfferForValues`) and stamps `cameoShaped` on the disagreement.
+ */
+describe("cameoShapedForSet: the same rule, on a disagreement still in Match Cards", () => {
+  const askShaped = async (
+    t: T,
+    selectorOptionId: Id<"selectorOptions">,
+    pairs: Array<{ first: string[]; second: string[] }>,
+  ) => t.query(internal.tidyCameo.cameoShapedForSet, { selectorOptionId, pairs });
+
+  test("a player against a name nobody answers to: yes, whichever side says which", async () => {
+    const t = newT();
+    const { w } = await setup(t);
+    expect(
+      await askShaped(t, w.set, [
+        { first: [CPC], second: [LINDOR] },
+        { first: [LINDOR], second: [CPC] },
+      ]),
+    ).toEqual([true, true]);
+  });
+
+  test("agrees with the Tidy Up button on the same values", async () => {
+    const t = newT();
+    const { w, card } = await setup(t);
+    expect(!!(await offer(t, card))).toBe(true);
+    expect(await askShaped(t, w.set, [{ first: [CPC], second: [LINDOR] }])).toEqual([true]);
+  });
+
+  test("a near spelling of the player's own name is the same person: no", async () => {
+    const t = newT();
+    const { w, card } = await setup(t, entry(["Francisco Lindorr"], [LINDOR]));
+    expect(await offer(t, card)).toBeUndefined();
+    expect(
+      await askShaped(t, w.set, [{ first: ["Francisco Lindorr"], second: [LINDOR] }]),
+    ).toEqual([false]);
+  });
+
+  test("a name only an alias answers to is a question, not a player: no", async () => {
+    const t = newT();
+    const { lindor, w } = await setup(t);
+    await t.run((ctx) =>
+      ctx.db.insert("playerAliases", {
+        playerId: lindor,
+        sportId: w.sport,
+        aliasNormalized: normalizeEntityName("Paco Lindor"),
+      }),
+    );
+    expect(await askShaped(t, w.set, [{ first: [CPC], second: ["Paco Lindor"] }])).toEqual([
+      false,
+    ]);
+  });
+
+  test("two players, no player at all, several names: no", async () => {
+    const t = newT();
+    const { w } = await setup(t);
+    await t.run((ctx) => addPlayer(ctx, w, CPC));
+    expect(
+      await askShaped(t, w.set, [
+        { first: [CPC], second: [LINDOR] },
+        { first: ["Hopping to It CPC"], second: ["Other CPC"] },
+        { first: ["Someone Else", LINDOR], second: ["Nobody CPC"] },
+      ]),
+    ).toEqual([false, false, false]);
+  });
+
+  test("a set with no sport above it answers no for every pair", async () => {
+    const t = newT();
+    const orphan = await t.run((ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "year",
+        value: "2024",
+        platformData: {},
+        children: [],
+        lastUpdated: 1,
+      }),
+    );
+    expect(await askShaped(t, orphan, [{ first: [CPC], second: [LINDOR] }])).toEqual([false]);
+  });
+
+  // The fetch's cards, as `markCameoShapedConflicts` reads them.
+  const fetched = (
+    cardNumber: string,
+    players: { marketplace: string[]; checklist: string[] },
+    extra: {
+      playersConflict?: { bsc: string[]; sportlots: string[] };
+      platformData?: { bsc?: unknown; sportlots?: unknown };
+    } = {},
+  ) => ({ cardNumber, ...extra, checklistConflict: { players } });
+  const runQueryOn = (t: T, asked?: number[]) =>
+    ({
+      runQuery: ((fn: unknown, args: { pairs: unknown[] }) => {
+        asked?.push(args.pairs.length);
+        return (t.query as unknown as (f: unknown, a: unknown) => Promise<unknown>)(fn, args);
+      }) as never,
+    }) as const;
+
+  test("the fetch's helper stamps only the cameo-shaped disagreements, and only one-name ones are asked", async () => {
+    const t = newT();
+    const { w } = await setup(t);
+    const cameo = fetched("1", { marketplace: [CPC], checklist: [LINDOR] });
+    const plain = fetched("2", { marketplace: ["Dax Kilby"], checklist: ["Max Kilby"] });
+    const several = fetched("3", { marketplace: [CPC, "Someone Else"], checklist: [LINDOR] });
+    const teamsOnly = { cardNumber: "4", checklistConflict: { teams: { marketplace: ["Mets"] } } };
+    const asked: number[] = [];
+    await markCameoShapedConflicts(runQueryOn(t, asked), w.set, [cameo, plain, several, teamsOnly]);
+    expect(asked).toEqual([2]);
+    expect(cameo.checklistConflict.players).toMatchObject({ cameoShaped: true });
+    expect(plain.checklistConflict.players).not.toHaveProperty("cameoShaped");
+    expect(several.checklistConflict.players).not.toHaveProperty("cameoShaped");
+  });
+
+  // Tidy Up's button reads `[checklistConflict.marketplace, checklist]` only: the
+  // commit never stores the BSC-versus-SportLots roster, so it is not a value.
+  test("BSC and SportLots rosters differ: the checklist conflict alone decides the mark", async () => {
+    const t = newT();
+    const { w } = await setup(t);
+    const platformData = { bsc: { ref: "b" }, sportlots: { ref: "s" } };
+    const rosterDiffers = fetched(
+      "5",
+      { marketplace: [CPC], checklist: [LINDOR] },
+      { playersConflict: { bsc: [CPC], sportlots: ["Other CPC"] }, platformData },
+    );
+    const noRoster = fetched("6", { marketplace: [CPC], checklist: [LINDOR] }, { platformData });
+    const rosterFolded = fetched(
+      "7",
+      { marketplace: [CPC], checklist: [LINDOR] },
+      { playersConflict: { bsc: [CPC], sportlots: [LINDOR] }, platformData },
+    );
+    const asked: number[] = [];
+    await markCameoShapedConflicts(runQueryOn(t, asked), w.set, [
+      rosterDiffers,
+      noRoster,
+      rosterFolded,
+    ]);
+    expect(asked).toEqual([3]);
+    expect(rosterDiffers.checklistConflict.players).toMatchObject({ cameoShaped: true });
+    expect(noRoster.checklistConflict.players).toMatchObject({ cameoShaped: true });
+    expect(rosterFolded.checklistConflict.players).toMatchObject({ cameoShaped: true });
+  });
+
+  test("a lookup that fails marks nothing and logs one line without a name", async () => {
+    const t = newT();
+    const { w } = await setup(t);
+    const cameo = fetched("1", { marketplace: [CPC], checklist: [LINDOR] });
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      await markCameoShapedConflicts(
+        {
+          runQuery: (() => {
+            throw new TypeError("down");
+          }) as never,
+        },
+        w.set,
+        [cameo],
+      );
+      expect(cameo.checklistConflict.players).not.toHaveProperty("cameoShaped");
+      expect(warn).toHaveBeenCalledTimes(1);
+      const line = String(warn.mock.calls[0][0]);
+      expect(JSON.parse(line)).toMatchObject({
+        msg: "cameo_shaped_check_skipped",
+        batchSize: CAMEO_SHAPED_BATCH,
+        failedBatches: 1,
+        errorClass: "TypeError",
+      });
+      expect(line).not.toContain(CPC);
+      expect(line).not.toContain(LINDOR);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test("the fetch's batch size is the query's own cap", () => {
+    expect(CAMEO_SHAPED_BATCH).toBe(MAX_CAMEO_SHAPED_PAIRS);
   });
 });

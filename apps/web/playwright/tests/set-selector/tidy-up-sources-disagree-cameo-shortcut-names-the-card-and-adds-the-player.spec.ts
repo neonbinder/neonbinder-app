@@ -14,7 +14,11 @@
 //      with ONE change: card #17, which BSC calls "Scorch" (the club's mascot, a name no NB player
 //      answers to), names the catalogue's Wayne Gretzky instead. The two sources pair #17 by its
 //      number with the players disagreeing (the product's own matcher, run offline), so Match
-//      Cards opens (not every card is 100%) and its Confirm SAVES the 18 cards; the walk opens.
+//      Cards opens (not every card is 100%). NEO-736 (Jason, 2026-12-05: a difference the cameo
+//      button would offer is Tidy Up's to settle): one side is exactly one NB player by his
+//      primary name and the other is no player, so #17's Matched row shows NO name pills (no
+//      "Name conflict on #17" group, no "Name for #17" picker) and Confirm leaves the
+//      disagreement on the card. Confirm SAVES the 18 cards; the walk opens.
 //   2. Every row prints "Fort Worth Fire", a club NB does not hold, so every card's Team tile is
 //      pink (measured: the pill read "18 need you, 18 to fix"). The first card's "+ New team"
 //      creates it, and a team made in the walk links every card printing its name (NEO-681,
@@ -24,13 +28,17 @@
 //      and each is blue for a career gap (no stint with the new club; read live, J5/J6), and the
 //      other 15 names are unknown to NB (pink). The pill reopens the walk; every card but #17 is skipped
 //      (nothing written).
-//   3. #17's Sources disagree tile is pink and offers, besides a "Use" per source, the shortcut
-//      "“Scorch”, Gretzky as a cameo" (axe on that tile). One click: the tile stops being pink
+//   3. #17's Sources disagree tile is pink, so Save & next is held and the footer reads "1 to fix
+//      before this card can save. …" (NEO-736: the walk holds what Match Cards left to it). It
+//      offers, besides a "Use" per source, the shortcut
+//      "“Scorch”, Gretzky as a cameo" (axe on that tile). "Type another…" opens "Type the player
+//      name yourself" and Esc closes that field (not the walk), writing nothing (moved here from
+//      the OKC Blazers checklist spec, whose names now settle in Match Cards). One click: the tile stops being pink
 //      ("Using “Scorch” (BSC)" and Change, shown while #17 is open: the pick removes the card's
 //      disagreement entry and the walk keeps only this sitting's pick, NEO-656 J4), the Player
 //      tile shows "Scorch is not a player." and a "Cameo Wayne
 //      Gretzky" row, and no "Player Wayne Gretzky" row; the Listing title tile shows the rebuilt
-//      title. Save & next is usable (nothing is left pink on the card) and moves on; Back returns to
+//      title. Save & next is usable (nothing is left pink on the card, the held line is gone) and moves on; Back returns to
 //      #17 with the cameo still on it and no Sources disagree tile (the card keeps only the result).
 //   4. Save for later: the pill drops by #17, to "17 need you, 15 to fix" (a cameo is not the
 //      card's player, so #17 has no career gap).
@@ -60,11 +68,20 @@
 // Desktop and mobile: one spec, no branch (role and label locators; click() scrolls).
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { editCardButton } from "../../support/cards";
-import { CHECKLISTS, checklistRows, settleChecklistFetch, usePastedChecklist } from "../../support/published-checklist";
+import { expectAfterMarketplace } from "../../support/marketplace-wait";
+import {
+  CHECKLISTS,
+  checklistRows,
+  confirmChecklistMatchCards,
+  matchCardsDialog,
+  showEveryMatchedCard,
+  usePastedChecklist,
+} from "../../support/published-checklist";
 import { openOneMarketplaceSetBase, setBuilderReady, syncChecklistButton } from "../../support/set-builder";
 import {
   createTeamOnOpenRow,
   expectCardSettled,
+  mustFixLine,
   needsYouPill,
   openTidyWalk,
   pinkTile,
@@ -117,7 +134,27 @@ test(
     // ── 1. The edited checklist, the fetch, Match Cards' Confirm saves the cards ──
     const facts = await usePastedChecklist(page, csv, rows.length);
     await syncChecklistButton(page).click();
-    await settleChecklistFetch(page, env, { facts, what: `the ${SET} fetch` });
+    // NEO-736: #17 is cameo-shaped, so its Matched row offers no name pills. One live BSC round
+    // trip to the dialog and to Confirm unlocking: 7 s of ours plus BSC's (`expectAfterMarketplace`).
+    const matchCards = matchCardsDialog(page);
+    await expectAfterMarketplace(page, matchCards, { platform: "BuySportsCards", what: `Match Cards after the ${SET} fetch` });
+    await expectAfterMarketplace(page, matchCards.getByRole("button", { name: "Confirm card matches", disabled: false }), {
+      platform: "BuySportsCards",
+      what: `Confirm unlocked after the ${SET} fetch`,
+    });
+    // Every Matched row on show (NEO-717), so #17's row is read whatever the filter would tuck away.
+    await showEveryMatchedCard(matchCards);
+    // Positive first: #17 sits in Matched, paired to the checklist's row by its number.
+    await expect(
+      matchCards.getByRole("button", {
+        name: new RegExp(`^Unlink card #${CARD} ${MASCOT}( · .*)? from checklist row #${CARD} ${PLAYER}\\b`),
+      }),
+    ).toBeVisible();
+    // ...and asks nothing about its name: no conflict group, no picker, no pill for either name.
+    await expect(matchCards.getByRole("group", { name: `Name conflict on #${CARD}`, exact: true })).toHaveCount(0);
+    await expect(matchCards.getByRole("radiogroup", { name: `Name for #${CARD}`, exact: true })).toHaveCount(0);
+    await expect(matchCards.getByRole("radio", { name: new RegExp(`use this name for #${CARD}$`) })).toHaveCount(0);
+    await confirmChecklistMatchCards(page, { facts, what: `the ${SET} fetch` });
     const opened = await settleWalkAfterCommit(page, page.getByText(new RegExp(`^Saved ${rows.length} cards\\.`)).first());
     expect(opened, "#17's sources disagree, so the walk opens").toBe(true);
     const walk = tidyWalk(page);
@@ -157,8 +194,22 @@ test(
     // Beside the plain picks, which stay offered.
     await expect(disagree.getByRole("button", { name: `Use “${MASCOT}”`, exact: true })).toBeVisible();
     await expect(disagree.getByRole("button", { name: `Use “${PLAYER}”`, exact: true })).toBeVisible();
+    // NEO-736: Match Cards left this difference to the walk, so the walk holds the card on it:
+    // Save & next is held, and the footer says why (the disagreement is #17's one pink tile).
     await expect(tidyFooterButton(page, "saveAndNext")).toBeDisabled();
+    await expect(mustFixLine(page)).toHaveText(/^1 to fix before this card can save\. /);
     await expectAccessible(page, { within: disagree, label: "Sources disagree tile with the cameo shortcut" });
+    // "Type another…" opens a field of its own; Esc closes the field (not the walk) and writes nothing.
+    const typeAnother = disagree.getByRole("button", { name: "Type another… player name", exact: true });
+    await typeAnother.click();
+    const typed = disagree.getByRole("textbox", { name: "Type the player name yourself", exact: true });
+    await expect(typed).toBeFocused();
+    await expect(typeAnother).toHaveAttribute("aria-expanded", "true");
+    await typed.press("Escape");
+    await expect(typed).toHaveCount(0);
+    await expect(typeAnother).toBeFocused();
+    await expect(walk).toBeVisible();
+    await expect(disagree).toHaveAccessibleDescription("To fix");
 
     // ── One click ──
     await shortcut.click();
@@ -181,7 +232,9 @@ test(
     await expect(tidyTile(page, "Listing title").getByText(TITLE, { exact: true })).toBeVisible();
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, the cameo shortcut taken" });
 
-    // Nothing on #17 is pink any more: Save & next takes it and moves on.
+    // Nothing on #17 is pink any more: the held line is gone and Save & next takes it and moves on.
+    await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
+    await expect(mustFixLine(page)).toHaveCount(0);
     await saveAndNext(page);
     await expect(walk.getByText(/^#17 · /)).toHaveCount(0);
     // Back returns to #17, its cameo still on it.
