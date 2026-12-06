@@ -3,6 +3,7 @@ import {
   ATTRIBUTE_TOKENS,
   CARD_TRAIT_FEATURE_KEYS,
   ERROR_DETAIL_TOKENS,
+  attributeInTitle,
   attributeLongForm,
   attributeShownText,
   attributesFromNodeDefaults,
@@ -23,11 +24,23 @@ describe("token table", () => {
       "REPRINT",
       "CASEHIT",
       "PROSPECT",
+      "MGR",
       "VAR",
       "ERR",
       "UER",
       "EXCH",
       "FY",
+      "TC",
+      "CL",
+      "LL",
+      "AS",
+      "HL",
+      "RB",
+      "PS",
+      "AW",
+      "CO",
+      "DP",
+      "1ST",
     ]);
     expect(attributeShownText("REPRINT")).toBe("Reprint");
     expect(attributeShownText("casehit")).toBe("Case Hit");
@@ -51,6 +64,44 @@ describe("token table", () => {
       "isCaseHit",
       "isProspect",
     ]);
+  });
+});
+
+describe("card-type chips (NEO-743)", () => {
+  test.each([
+    ["TC", "TC", "Team Card"],
+    ["CL", "CL", "Checklist"],
+    ["LL", "LL", "League Leaders"],
+    ["AS", "AS", "All-Star"],
+    ["HL", "HL", "Highlight"],
+    ["RB", "RB", "Record Breaker"],
+    ["PS", "PS", "Postseason"],
+    ["AW", "AW", "Award Winner"],
+    ["CO", "CO", "Coach"],
+    ["DP", "DP", "Draft Pick"],
+    ["1ST", "1st", "First Card"],
+  ])("%s is shown %s, reads %s, and stays out of the title", (token, shown, long) => {
+    expect(attributeShownText(token)).toBe(shown);
+    expect(attributeShownText(token.toLowerCase())).toBe(shown);
+    expect(attributeLongForm(token)).toBe(long);
+    expect(attributeInTitle(token)).toBe(false);
+    expect(attributeInTitle(` ${token.toLowerCase()} `)).toBe(false);
+  });
+
+  test("MGR is shown text only: no long form, title behaviour unchanged", () => {
+    expect(attributeShownText("MGR")).toBe("MGR");
+    expect(attributeLongForm("MGR")).toBeUndefined();
+    expect(attributeInTitle("MGR")).toBe(true);
+  });
+
+  test("every existing chip and an unknown token stay in the title", () => {
+    for (const token of ["RC", "AU", "RELIC", "SP", "SSP", "NUM", "REPRINT", "CASEHIT", "PROSPECT", "VAR", "ERR", "UER", "EXCH", "FY", "IA", "ASR", "FBC"]) {
+      expect(attributeInTitle(token)).toBe(true);
+    }
+  });
+
+  test("the new chips are not named traits: they land in `other`", () => {
+    expect(cardTraits({ attributes: ["TC", "LL", "1ST"] }).other).toEqual(["TC", "LL", "1ST"]);
   });
 });
 

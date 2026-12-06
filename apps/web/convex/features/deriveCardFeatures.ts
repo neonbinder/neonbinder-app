@@ -423,6 +423,22 @@ export function stripCardTraitFeatures(
 }
 
 /**
+ * NEO-743 — is a card a team card by its shape: no players on it and some
+ * team. The one rule `linkableOf` (`parallelChecklistBuild.ts`) reads for
+ * `isTeamCard`. `players` is the linked players' printed names, the pending
+ * player names and the player ids; `teams` is `teamOnCardIds` and the pending
+ * team names (only the lengths are read).
+ */
+export function isTeamCardShape(args: {
+  players: ReadonlyArray<unknown> | null | undefined;
+  teams: ReadonlyArray<unknown> | null | undefined;
+}): boolean {
+  const hasPlayers = (args.players?.length ?? 0) > 0;
+  const hasTeams = (args.teams?.length ?? 0) > 0;
+  return !hasPlayers && hasTeams;
+}
+
+/**
  * NEO-693 — the chips a NEW card is born with: what it arrives with, the
  * traits its typed flags state (`isRookie` -> RC, `isRelic` -> RELIC,
  * `isProspect` -> PROSPECT), VAR for a checklist variation row, and the trait
@@ -445,6 +461,13 @@ export function bornCardAttributes(args: {
   isVariation?: boolean;
   inheritedFeatures?: Readonly<Record<string, string>> | null;
   copy?: boolean;
+  /** NEO-743 — the card is a team card by shape (`isTeamCardShape`): adds TC. */
+  teamCard?: boolean;
+  /**
+   * NEO-743 — chips a source claims for the card (a checklist's "LL", "CL",
+   * ...). Each is upper-cased and de-duped against the chips already there.
+   */
+  claimedChips?: ReadonlyArray<string> | null;
 }): string[] {
   const out: string[] = [];
   const seen = new Set<string>();
@@ -465,6 +488,8 @@ export function bornCardAttributes(args: {
   if (!args.copy) {
     for (const token of attributesFromNodeDefaults(args.inheritedFeatures)) add(token);
   }
+  if (args.teamCard) add("TC");
+  for (const token of args.claimedChips ?? []) add(token.trim().toUpperCase());
   return out;
 }
 

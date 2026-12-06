@@ -14,7 +14,34 @@
  * generated Convex types.
  */
 
-export type RuleFeature = "RC" | "AU" | "Relic" | "SP";
+export type RuleFeature =
+  | "RC"
+  | "AU"
+  | "Relic"
+  | "SP"
+  // NEO-743 — the chip tokens, in step with `collectionRuleValidator`'s
+  // `feature` union in `convex/schema.ts`. `RULE_FEATURES` (the picker's list)
+  // is widened by the collection unit, not here.
+  | "SSP"
+  | "PROSPECT"
+  | "MGR"
+  | "VAR"
+  | "ERR"
+  | "UER"
+  | "FY"
+  | "CASEHIT"
+  | "REPRINT"
+  | "TC"
+  | "CL"
+  | "LL"
+  | "AS"
+  | "HL"
+  | "RB"
+  | "PS"
+  | "AW"
+  | "CO"
+  | "DP"
+  | "1ST";
 
 export const RULE_FEATURES: readonly RuleFeature[] = ["RC", "AU", "Relic", "SP"];
 

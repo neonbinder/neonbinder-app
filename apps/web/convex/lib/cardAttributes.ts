@@ -21,6 +21,12 @@ export type AttributeToken = {
   shown: string;
   /** The longer form a description line leads with, where there is one. */
   long?: string;
+  /**
+   * NEO-743 — `false` keeps the chip out of the listing title (it still shows
+   * on the card, in the details and in the description). Absent means the
+   * chip's title behaviour is today's. Read through `attributeInTitle`.
+   */
+  inTitle?: boolean;
 };
 
 /**
@@ -38,11 +44,27 @@ export const ATTRIBUTE_TOKENS: ReadonlyArray<AttributeToken> = [
   { token: "REPRINT", shown: "Reprint" },
   { token: "CASEHIT", shown: "Case Hit" },
   { token: "PROSPECT", shown: "Prospect" },
+  // NEO-743 — MGR is shown text only: its title behaviour is unchanged.
+  { token: "MGR", shown: "MGR" },
   { token: "VAR", shown: "VAR", long: "Variation" },
   { token: "ERR", shown: "ERR", long: "Error card" },
   { token: "UER", shown: "UER", long: "Uncorrected error" },
   { token: "EXCH", shown: "EXCH", long: "Exchange card" },
   { token: "FY", shown: "FY", long: "First Year" },
+  // NEO-743 — card-type chips: never in the title; in the details and the
+  // description (Jason: "These should not show up in the title, but in the
+  // details & description yes").
+  { token: "TC", shown: "TC", long: "Team Card", inTitle: false },
+  { token: "CL", shown: "CL", long: "Checklist", inTitle: false },
+  { token: "LL", shown: "LL", long: "League Leaders", inTitle: false },
+  { token: "AS", shown: "AS", long: "All-Star", inTitle: false },
+  { token: "HL", shown: "HL", long: "Highlight", inTitle: false },
+  { token: "RB", shown: "RB", long: "Record Breaker", inTitle: false },
+  { token: "PS", shown: "PS", long: "Postseason", inTitle: false },
+  { token: "AW", shown: "AW", long: "Award Winner", inTitle: false },
+  { token: "CO", shown: "CO", long: "Coach", inTitle: false },
+  { token: "DP", shown: "DP", long: "Draft Pick", inTitle: false },
+  { token: "1ST", shown: "1st", long: "First Card", inTitle: false },
 ];
 
 const TOKEN_BY_UPPER: ReadonlyMap<string, AttributeToken> = new Map(
@@ -57,6 +79,14 @@ export function attributeShownText(token: string): string {
 /** The description's long form for a token, when it has one. */
 export function attributeLongForm(token: string): string | undefined {
   return TOKEN_BY_UPPER.get(token.trim().toUpperCase())?.long;
+}
+
+/**
+ * NEO-743 — may this chip appear in the listing title? True unless its entry
+ * says `inTitle: false`; a token not in the table is true (today's behaviour).
+ */
+export function attributeInTitle(token: string): boolean {
+  return TOKEN_BY_UPPER.get(token.trim().toUpperCase())?.inTitle !== false;
 }
 
 /** Is `token` among `attrs`? Case-insensitive; tolerates a missing list. */

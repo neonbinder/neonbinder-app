@@ -1135,7 +1135,33 @@ export const collectionRuleLeafValidator = v.union(
   // (`lib/catalogView.ts` `cardFeatures`, the single source of what each means).
   v.object({
     kind: v.literal("feature"),
-    feature: v.union(v.literal("RC"), v.literal("AU"), v.literal("Relic"), v.literal("SP")),
+    // NEO-743 — the chip tokens a rule may match, beside the original four.
+    feature: v.union(
+      v.literal("RC"),
+      v.literal("AU"),
+      v.literal("Relic"),
+      v.literal("SP"),
+      v.literal("SSP"),
+      v.literal("PROSPECT"),
+      v.literal("MGR"),
+      v.literal("VAR"),
+      v.literal("ERR"),
+      v.literal("UER"),
+      v.literal("FY"),
+      v.literal("CASEHIT"),
+      v.literal("REPRINT"),
+      v.literal("TC"),
+      v.literal("CL"),
+      v.literal("LL"),
+      v.literal("AS"),
+      v.literal("HL"),
+      v.literal("RB"),
+      v.literal("PS"),
+      v.literal("AW"),
+      v.literal("CO"),
+      v.literal("DP"),
+      v.literal("1ST"),
+    ),
   }),
   // A NUMBERED card whose `cardChecklist.printRun` is in range, inclusive;
   // either end open, at least one present. "Numbered under /50" is `max: 49`.
@@ -1550,6 +1576,12 @@ export const publishedChecklistStoredRowValidator = v.object({
    */
   rookie: v.optional(v.boolean()),
   manager: v.optional(v.boolean()),
+  /**
+   * NEO-743 — card-type chips the checklist prints for the card ("LL", "CL",
+   * "AS", ...), upper-cased tokens. A claim like `rookie` / `manager`: a card
+   * made from the row is born with them. Nothing reads them to pair.
+   */
+  chips: v.optional(v.array(v.string())),
   /** DEPRECATED (NEO-591): never written; see the note above. */
   prospectTeams: v.optional(v.array(v.string())),
   // NEO-591 — which of `teams` sat INSIDE the Prospect parens when only some
@@ -1691,6 +1723,12 @@ export const checklistPairedRowValidator = v.object({
   // back the same row and the card made from it keeps its RC / MGR chip.
   rookie: v.optional(v.literal(true)),
   manager: v.optional(v.literal(true)),
+  /**
+   * NEO-743 — card-type chips the checklist prints for the card ("LL", "CL",
+   * "AS", ...), upper-cased tokens. A claim like `rookie` / `manager`: a card
+   * made from the row is born with them. Nothing reads them to pair.
+   */
+  chips: v.optional(v.array(v.string())),
   /** DEPRECATED (NEO-591): never written. */
   prospectTeams: v.optional(v.array(v.string())),
   // Collector review — the row's team cell AS PRINTED ("Seattle", "Prospect
@@ -3720,6 +3758,9 @@ export default defineSchema({
     // route to NEW cards only. A checklist's rookie claim needs no field: it is
     // folded into `isRookie`, so the card gets the one RC chip.
     isManager: v.optional(v.boolean()),
+    // NEO-743 — card-type chips the checklist prints for the row (`chips` on
+    // the stored row); the card is born with them (`bornCardAttributes`).
+    chips: v.optional(v.array(v.string())),
     // NEO-591 — a checklist-only row's team cell AS PRINTED ("Cincinnati Reds /
     // Prospect (Frisco)"), for display only: Match Cards prints it on the row.
     // Present only when the printed cell differs from `teams` read as one
