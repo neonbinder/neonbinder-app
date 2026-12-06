@@ -40,7 +40,9 @@ Related: [[patterns_trait_chip_specs_neo693]].
 
 - **Checklist chip claims (NEO-743) through a PASTED checklist on a hand-made set:** a name cell like
   `Team Leaders LL` / `Checklist 1-10 CL` parses as the row's card NAME (no player), so no Player tile
-  asks; the token STAYS in the card name (the parser removes nothing). A team cell is never read for
+  asks; since the name strip the letters come OUT of the card name (`Team Leaders`), like RC. Plant for
+  the strip: make `dropChipTokens` (`lib/checklists/parse-published-checklist.ts`) return its input; it
+  runs at client parse, so it reddens `toHaveValue("Team Leaders")` with no convex/ touch. A team cell is never read for
   chips (`AS Roma`), but an unknown team opens the walk: `settleWalkAfterCommit(..., { opens: true })`
   then `saveForLater`. Plant: drop the `chips` spread in `lib/checklists/apply-published-row.ts` plus a
   convex/ comment touch (one-source cards go through `checklistOnlyCard` -> `applyChecklistRow`).
@@ -49,3 +51,7 @@ Related: [[patterns_trait_chip_specs_neo693]].
   commits that Base, so a read-only drawer check proves AS. The alias is applied at fetch: its plant
   (`bscAttributeTokens.ts` drop `["ASR","AS"]`) needs `plant --fresh` (setup re-fetches with it), then
   a `--fresh` run after, or the planted data stays in the seed.
+- **A checklist-side name strip without the same strip on BSC names opens Match Cards.** 1984 Topps
+  Football's BSC names keep " LL" on #202-207, the checklist's no longer do: 6 name conflicts, the dialog
+  opens, and `opens(false)` facts (smart-binder-secondary-player) go red at the saved line. Re-run every
+  spec whose fixture set has chip-lettered names after a parser strip change.
