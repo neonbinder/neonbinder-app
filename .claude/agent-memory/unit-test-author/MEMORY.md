@@ -71,3 +71,4 @@
 - [NEO-711 trims move title fixtures](reference_neo711_trims_move_title_fixtures.md) — trims make 81-85 fixtures fit; trim budgets, log-to-file probe, Jr fold hides father/son
 - [Unmount rAF focus leak](reference_unmount_raf_focus_leaks_into_next_test.md) — restore-focus frame from cleanup runs in the next test (happy-dom rAF=setImmediate); afterEach drain
 - [NEO-715 bilingual PDF tests](reference_neo715_bilingual_pdf_test_patterns.md) — corpus records sections test inputs, forced-true plant scope, hand-built bilingual records
+- [NEO-737 step-past adversarial](reference_neo737_step_past_adversarial.md) — Tidy walk race tests, fixtures, singular review label
