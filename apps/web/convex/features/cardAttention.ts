@@ -485,24 +485,11 @@ export const MAX_CARD_TEAMS = 8;
 
 /**
  * NEO-220 — the hard cap on how many players one card can be LINKED to.
- *
- * Deliberately much wider than `MAX_CARD_TEAMS`: a card is never printed for
- * more than a handful of teams, but a League Leaders / rookie-combo / team
- * checklist card legitimately names well past eight players. 20 is a sanity
- * bound on a picker, not a marketplace rule — it sits comfortably above the
- * widest real multi-player card while still being a hard bound, and it is the
- * SAME number `selectorOptions.MAX_PENDING_PLAYER_NAMES` already uses for the
- * typed-name shape of the same field, so the two spellings of "the players on
- * this card" cannot accept different amounts.
- *
- * Enforced server-side by BOTH writers of the field —
- * `selectorOptions.addCustomCard` and `selectorOptions.updateCard` — through
- * the one shared `resolvePlayerIdsForWrite`, so a card born with a player list
- * and a card given one later cannot be held to different limits (NEO-246;
- * `updateCard` was the unvalidated half until then). Same arrangement
- * `MAX_CARD_TEAMS` has with `resolveTeamOnCardIdsForWrite`.
+ * NEO-742: defined in `../lib/splitPlayerNames` (the pure splitter bounds by
+ * it, and must not import this module); re-exported here, so callers are
+ * unchanged. Its reasoning is written there.
  */
-export const MAX_CARD_PLAYERS = 20;
+export { MAX_CARD_PLAYERS } from "../lib/splitPlayerNames";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // NEO-645 — One-card Tidy Up: ONE derivation, two levels

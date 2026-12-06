@@ -74,6 +74,12 @@ describe("isPeopleOnlyCardName", () => {
     ).toBe(true);
   });
 
+  it("counts the names the card printed for its players (nameOnCard) as people", () => {
+    const p = { playerNames: ["Dwight Gooden"], printedPlayerNames: ["Doc Gooden"] };
+    expect(isPeopleOnlyCardName({ cardName: "Doc Gooden", ...p })).toBe(true);
+    expect(isPeopleOnlyCardName({ cardName: "Doc Gooden Graded", ...p })).toBe(false);
+  });
+
   it("is false when the name has a word that is no one's", () => {
     expect(
       isPeopleOnlyCardName({ cardName: "Mike Trout Rookie Cup", playerNames: ["Mike Trout"] }),

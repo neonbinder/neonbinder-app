@@ -67,7 +67,8 @@ export function cardSubjectName(input: { cardName: string | undefined }): string
 
 /**
  * Whether a card name is made only of people: every word of it is a word of
- * one of the players' NB names or one of the cameos' (folded, so accents,
+ * one of the players' NB names, the names the card printed for them
+ * (`nameOnCard`: "Doc Gooden" on Dwight Gooden) or one of the cameos' (folded, so accents,
  * case, dashes and the joiners between names do not matter). "Pete Rose /
  * Johnny Bench" on a card of those two is people-only; "Mike Trout RC" and
  * "Pete Rose Graded" are not. The generator shows a people-only name as its
@@ -77,12 +78,18 @@ export function cardSubjectName(input: { cardName: string | undefined }): string
 export function isPeopleOnlyCardName(input: {
   cardName: string;
   playerNames?: readonly string[];
+  /** The players' names as the card printed them (`playerLinks.nameOnCard`). */
+  printedPlayerNames?: readonly string[];
   cameoNames?: readonly string[];
 }): boolean {
   const words = nameWords(input.cardName);
   if (words.length === 0) return false;
   const people = new Set(
-    [...(input.playerNames ?? []), ...(input.cameoNames ?? [])].flatMap((n) => nameWords(n.trim())),
+    [
+      ...(input.playerNames ?? []),
+      ...(input.printedPlayerNames ?? []),
+      ...(input.cameoNames ?? []),
+    ].flatMap((n) => nameWords(n.trim())),
   );
   return words.every((w) => people.has(w));
 }

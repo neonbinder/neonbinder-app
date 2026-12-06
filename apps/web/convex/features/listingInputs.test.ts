@@ -115,6 +115,15 @@ const CASES: Case[] = [
     teamNames: ["Seattle Mariners", "Cincinnati Reds"],
   },
   {
+    // NEO-742 — the card's name ("Gunnar Henderson & Ken Griffey Jr.") is two
+    // people to the cuts, so the pre-save step and the insert cut it alike.
+    name: "two players whose names are cut as people",
+    set: FIRST_NAME_SET,
+    card: { cardNumber: "9" },
+    playerNames: ["Gunnar Henderson", "Ken Griffey Jr."],
+    teamNames: [],
+  },
+  {
     name: "a variation that fits once its stray space is trimmed",
     set: SET,
     card: { cardNumber: "44b", cardVariation: `${"v".repeat(ASPECT_VALUE_MAX)} ` },

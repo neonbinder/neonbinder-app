@@ -371,7 +371,7 @@ describe("the card name stands where the players go (NEO-742)", () => {
         subjectName: "Mike Trout RC",
       });
       expect(a.title.match(/\bRC\b/g)).toHaveLength(1);
-      expect(a.title).toBe("2026 Topps Base Mike Trout RC #1 Los Angeles Angels Rookie Baseball");
+      expect(a.title).toBe("2026 Topps Base Mike Trout RC #1 Los Angeles Angels Baseball");
     });
 
     test("with no RC in the name the attribute adds its RC, as before", () => {
@@ -383,6 +383,18 @@ describe("the card name stands where the players go (NEO-742)", () => {
         subjectName: "Mike Trout",
       });
       expect(a.title).toBe("2026 Topps Base Mike Trout #1 RC Los Angeles Angels Rookie Baseball");
+    });
+
+    test("a name that says RC also stops the second spelling, Rookie", () => {
+      const a = assessListingTitle({
+        ...card,
+        playerNames: ["Mike Trout"],
+        teamNames: ["Los Angeles Angels"],
+        isRookie: true,
+        subjectName: "Mike Trout RC",
+      });
+      expect(a.title).toBe("2026 Topps Base Mike Trout RC #1 Los Angeles Angels Baseball");
+      expect(a.title).not.toContain("Rookie");
     });
 
     test("AUTO, RELIC and the other chips the same way, by whole word and case aside", () => {
@@ -471,6 +483,60 @@ describe("the card name stands where the players go (NEO-742)", () => {
       const a = assessListingTitle(inputs);
       expect(a.title).toBe("2026 Topps Chrome Update Series S Base Ken Griffey Ken Griffey 1 Cincinnati Reds");
       expect(leftOutOfTitle(inputs, a.title)).toEqual([]);
+    });
+
+    test("Jason's example: 'Gunnar Henderson & Ken Griffey Jr.' is two people, cut to 'Henderson & Griffey'", () => {
+      const inputs: ListingCardInputs = {
+        ...card,
+        setName: "Topps Chrome Update Series Sapphire Edition Gold Refractor Autograph",
+        cardNumber: "NNO",
+        playerNames: ["Gunnar Henderson", "Ken Griffey Jr."],
+        subjectName: "Gunnar Henderson & Ken Griffey Jr.",
+      };
+      // It fits whole: the " & " name is two parts, shown as the card has it.
+      const whole = assessListingTitle({ ...inputs, setName: "Topps" });
+      expect(whole.title).toBe("2026 Topps Base Gunnar Henderson & Ken Griffey Jr. #NNO Baseball");
+      const a = assessListingTitle(inputs);
+      expect(a.title).toContain("Henderson & Griffey");
+      expect(a.title).not.toContain("Gunnar");
+      expect(a.title).not.toContain("Ken");
+      expect(a.title).not.toContain("Jr");
+    });
+
+    test("an ' and ' join splits the same way; a name with more than people in it stays whole", () => {
+      const a = assessListingTitle({
+        ...card,
+        playerNames: ["Pete Rose", "Johnny Bench"],
+        subjectName: "Pete Rose and Johnny Bench",
+      });
+      expect(a.title).toBe("2026 Topps Base Pete Rose & Johnny Bench #1 Baseball");
+      const b = assessListingTitle({
+        ...card,
+        setName: "Topps Chrome Update Series Sapphire Edition Gold Refractor Autograph",
+        cardNumber: "NNO",
+        playerNames: ["Gunnar Henderson", "Ken Griffey Jr."],
+        subjectName: "Gunnar Henderson & Ken Griffey Jr. Dual",
+      });
+      expect(b.title).toContain("Gunnar Henderson & Ken Griffey Jr. Dual");
+    });
+
+    test("the printed spelling counts as the card's people: 'Doc Gooden' on Dwight Gooden takes the first-name cut", () => {
+      const inputs: ListingCardInputs = {
+        ...card,
+        setName: `${LONG_SET} Xyzzyxy`,
+        cardNumber: "NNO",
+        playerNames: ["Dwight Gooden"],
+        printedPlayerNames: ["Doc Gooden"],
+        teamNames: ["New York Mets"],
+        subjectName: "Doc Gooden",
+      };
+      const a = assessListingTitle(inputs);
+      expect(a.title).toBe("2026 Topps Chrome Update Series Sapphire Edition Gold Refractor Xyzzyxy Gooden");
+      expect(a.dropped).toEqual(["New York Mets", "#NNO", "Doc"]);
+      // Without the printed spelling the name is not people-only: it stands whole.
+      const without = assessListingTitle({ ...inputs, printedPlayerNames: undefined });
+      expect(without.title).toContain("Doc Gooden");
+      expect(without.fits).toBe(false);
     });
 
     test("the card's name is said once: a cameo it names is not named again", () => {

@@ -79,7 +79,7 @@ export { singularTypeName };
 import { isGenerationalSuffix } from "../../lib/players/name-fragment";
 import { teamFullName } from "../../lib/teams/team-name";
 import { cardSubjectName, isPeopleOnlyCardName } from "../../lib/cards/unnamed-card";
-import { splitMarketplacePlayerNames } from "../adapters/marketplaceNames";
+import { splitMarketplacePlayerNames } from "../lib/splitPlayerNames";
 import { foldNameForCompare } from "../../lib/entities/normalize-name";
 import { foldWord, parallelAfterInsert, parallelOpensWithInsert } from "../listingShortName";
 
@@ -141,6 +141,14 @@ export type ListingCardInputs = {
    * its players, as it always was.
    */
   subjectName?: string;
+  /**
+   * NEO-742 — the players' names as the card printed them
+   * (`playerLinks[].nameOnCard`): "Doc Gooden" on Dwight Gooden. With the NB
+   * names and the cameos they are the people a card name may be made of
+   * (`isPeopleOnlyCardName`), and a part that reads as one of them takes the
+   * first-name cut. Omitted when there are none.
+   */
+  printedPlayerNames?: string[];
   /** Mirrors the year node's value verbatim — same field `features.season` holds. */
   year?: string;
   manufacturer?: string;
@@ -1357,17 +1365,22 @@ function subjectOf(inputs: ListingCardInputs): string | undefined {
  *
  *  - No card name: the card's players, as they always were, each with its
  *    first-name short form (step 22).
- *  - A card name made only of the players' and cameos' own words
- *    (`isPeopleOnlyCardName`): the name's parts (`splitMarketplacePlayerNames`,
- *    in card order, as printed), each a person in the title's people run, so
- *    the cut steps and the joins apply to them as to a player. A part has a
+ *  - A card name made only of the players', their printed spellings' and the
+ *    cameos' own words (`isPeopleOnlyCardName`): the name's parts
+ *    (`splitMarketplacePlayerNames` plus the " & " / " and " joins, in card
+ *    order, as printed), each a person in the title's people run, so the cut
+ *    steps and the joins apply to them as to a player. A part has a
  *    first-name short form only when its folded words equal one linked
- *    player's or cameo's NB name; otherwise it may not lose its first name.
+ *    player's (NB or printed name) or cameo's name; otherwise it may not lose
+ *    its first name.
  *  - Any other card name: the subject. It stands whole and is never cut, and
  *    no player is named.
  *
  * `own` is what a cameo must not repeat: the players' NB names, plus the parts.
  */
+/** The words between two people in a card name that the title prints as " & ". */
+const PEOPLE_JOIN = /\s+(?:&|and)\s+/gi;
+
 type TitleNaming = {
   subject?: string;
   people: Array<{ full: string; short?: string }>;
@@ -1376,6 +1389,7 @@ type TitleNaming = {
 
 function titleNaming(inputs: ListingCardInputs): TitleNaming {
   const players = distinctNames(inputs.playerNames);
+  const printed = distinctNames(inputs.printedPlayerNames);
   const cameos = distinctNames(inputs.cameoNames);
   const own = new Set(players.map((p) => p.toLowerCase()));
   const subject = subjectOf(inputs);
@@ -1385,11 +1399,23 @@ function titleNaming(inputs: ListingCardInputs): TitleNaming {
       own,
     };
   }
-  if (!isPeopleOnlyCardName({ cardName: subject, playerNames: players, cameoNames: cameos })) {
+  if (
+    !isPeopleOnlyCardName({
+      cardName: subject,
+      playerNames: players,
+      printedPlayerNames: printed,
+      cameoNames: cameos,
+    })
+  ) {
     return { subject, people: [], own };
   }
-  const known = [...players, ...cameos].map((n) => foldedWords(n).join(" "));
-  const parts = distinctNames(splitMarketplacePlayerNames(subject).names);
+  const known = [...players, ...printed, ...cameos].map((n) => foldedWords(n).join(" "));
+  // The ingest separators plus the joins the title itself prints between
+  // people (" & ", and the word "and"): "Gunnar Henderson & Ken Griffey Jr."
+  // is two people.
+  const parts = distinctNames(
+    splitMarketplacePlayerNames(subject.replace(PEOPLE_JOIN, "/")).names,
+  );
   for (const part of parts) own.add(part.toLowerCase());
   return {
     people: parts.map((full) => ({
@@ -1549,7 +1575,13 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
     if (short) state.tail[state.tail.length - 1].short = short;
   }
   // The second spelling of rookie, only beside an RC that is not a repeat.
-  if (inputs.isRookie && !repeats.rc && !alreadySaid(renderTitle(state), "Rookie")) {
+  // NEO-742 — RC said by the card's name counts as said: the name is never cut.
+  if (
+    inputs.isRookie &&
+    !repeats.rc &&
+    !(subject && subjectSays(subject, "RC")) &&
+    !alreadySaid(renderTitle(state), "Rookie")
+  ) {
     push("rookie", "Rookie");
   }
   const sport = inputs.sport?.trim();

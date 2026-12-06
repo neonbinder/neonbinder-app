@@ -307,8 +307,17 @@ export async function listingInputsForStoredCard(
   // (Jason, 2026-11-23), in the place the player names would take. The
   // generator places it; this hands it over.
   const subjectName = cardSubjectName({ cardName: card.cardName }) ?? "";
+  // NEO-742 — the names the card printed for its players: a card name made of
+  // them ("Doc Gooden" on Dwight Gooden) is people, so its parts take the cuts.
+  const printedPlayerNames = (card.playerLinks ?? []).map((l) => l.nameOnCard);
   return {
-    inputs: { ...inputs, playerNames, teamNames, ...(subjectName ? { subjectName } : {}) },
+    inputs: {
+      ...inputs,
+      playerNames,
+      teamNames,
+      ...(subjectName ? { subjectName } : {}),
+      ...(printedPlayerNames.length > 0 ? { printedPlayerNames } : {}),
+    },
     unresolved: {
       players: danglingPlayers,
       teams: danglingTeams,

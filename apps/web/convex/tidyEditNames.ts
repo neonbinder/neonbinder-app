@@ -37,7 +37,7 @@ import { ConvexError, v } from "convex/values";
 import { mutation } from "./_generated/server";
 import { requireAdmin } from "./auth";
 import { splitMarketplacePlayerNames } from "./adapters/marketplaceNames";
-import { cleanCardNameForWrite } from "./lib/cardNameWrite";
+import { CARD_NAME_TOO_LONG, cleanCardNameForWrite } from "./lib/cardNameWrite";
 import { normalizeEntityName } from "../lib/entities/normalize-name";
 import { createCardYearTeamCache } from "./players";
 import { entryFor, linkWaitingPlayerNames } from "./tidyPickSource";
@@ -48,6 +48,8 @@ export const EDIT_NAMES_CARD_GONE = "That card is gone. Refresh and try again.";
 export const EDIT_NAMES_EMPTY = "Type the players' names on the card.";
 export const EDIT_NAMES_SOURCES_DISAGREE =
   "This card's sources disagree on its players. Pick a source first.";
+export const EDIT_NAMES_TOO_LONG =
+  "That's too long for the players' names. Trim it and try again.";
 export const EDIT_NAMES_TOO_MANY =
   "That is more names than a card can hold. Trim the text and try again.";
 
@@ -68,7 +70,17 @@ export const editCardNames = mutation({
     if (!card) throw new ConvexError(EDIT_NAMES_CARD_GONE);
     if (entryFor(card, "players")) throw new ConvexError(EDIT_NAMES_SOURCES_DISAGREE);
 
-    const text = cleanCardNameForWrite(args.text);
+    // The cleanse is the card-name one; its length refusal speaks of a card
+    // name, and this edit holds the players' names, so it says that instead.
+    let text: string;
+    try {
+      text = cleanCardNameForWrite(args.text);
+    } catch (error) {
+      if (error instanceof ConvexError && error.data === CARD_NAME_TOO_LONG) {
+        throw new ConvexError(EDIT_NAMES_TOO_LONG);
+      }
+      throw error;
+    }
     if (text.length === 0) throw new ConvexError(EDIT_NAMES_EMPTY);
     const split = splitMarketplacePlayerNames(text);
     if (split.unrepresentable) throw new ConvexError(EDIT_NAMES_TOO_MANY);

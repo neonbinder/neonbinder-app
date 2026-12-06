@@ -231,6 +231,9 @@ describe("previewListingTitle (NEO-101)", () => {
       cardId: printed,
     });
     expect(printedOut.inputs.subjectName).toBe("Elly");
+    // The names the card printed ride the returns validator too, so the client
+    // re-assessment reads a printed-name card name as people (NEO-742).
+    expect(printedOut.inputs.printedPlayerNames).toEqual(["Elly"]);
     // A card with a name of its own beside its player carries it.
     const own = await insertCard(t, variantTypeId, {
       cardNumber: "6",

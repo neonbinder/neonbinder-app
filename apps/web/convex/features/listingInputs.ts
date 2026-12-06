@@ -585,6 +585,8 @@ export function assessNewCardListing(
      * give; the assessment then reads as it always did.
      */
     cardName?: string;
+    /** NEO-742 — the players' names as the card printed them (`nameOnCard`). */
+    printedPlayerNames?: string[];
   },
 ): {
   mergedFeatures: Record<string, string>;
@@ -614,6 +616,9 @@ export function assessNewCardListing(
   const inputs = listingInputsForCard(born, set, names, mergedFeatures);
   const subjectName = cardSubjectName({ cardName: names.cardName });
   if (subjectName) inputs.subjectName = subjectName;
+  if (names.printedPlayerNames && names.printedPlayerNames.length > 0) {
+    inputs.printedPlayerNames = names.printedPlayerNames;
+  }
   const assessment = assessListingTitle(inputs);
   return {
     mergedFeatures,

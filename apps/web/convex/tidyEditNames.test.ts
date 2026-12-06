@@ -16,9 +16,9 @@ import {
   EDIT_NAMES_CARD_GONE,
   EDIT_NAMES_EMPTY,
   EDIT_NAMES_SOURCES_DISAGREE,
+  EDIT_NAMES_TOO_LONG,
   EDIT_NAMES_TOO_MANY,
 } from "./tidyEditNames";
-import { CARD_NAME_TOO_LONG } from "./lib/cardNameWrite";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -144,9 +144,11 @@ describe("editCardNames", () => {
     const before = await card(t, id);
     expect(EDIT_NAMES_EMPTY).toBe("Type the players' names on the card.");
     await expect(edit(t, id, "  ​ ")).rejects.toThrow(EDIT_NAMES_EMPTY);
-    await expect(edit(t, id, "x".repeat(121))).rejects.toThrow(CARD_NAME_TOO_LONG);
+    // The Edit names screen holds the players' names: its refusal says so, not "card name".
+    expect(EDIT_NAMES_TOO_LONG).toBe("That's too long for the players' names. Trim it and try again.");
+    await expect(edit(t, id, "x".repeat(121))).rejects.toThrow(EDIT_NAMES_TOO_LONG);
     // Refused on the raw text, before cleansing (MAX_PLAYER_NAME_LENGTH * 4).
-    await expect(edit(t, id, "x".repeat(481))).rejects.toThrow(CARD_NAME_TOO_LONG);
+    await expect(edit(t, id, "x".repeat(481))).rejects.toThrow(EDIT_NAMES_TOO_LONG);
     const many = Array.from({ length: 21 }, (_, i) => `N${String.fromCharCode(97 + i)}`).join(" / ");
     await expect(edit(t, id, many)).rejects.toThrow(EDIT_NAMES_TOO_MANY);
     expect(await card(t, id)).toEqual(before);
