@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import NeonButton from "@/components/modules/NeonButton";
 import type { SetUpJobView } from "./setUpApi";
 import { BuildTidyHosts, useBuildTidyAll } from "./useBuildTidyAll";
@@ -15,6 +15,10 @@ import { EntryTab } from "./ui";
  * one built row still has a card that needs fixing (the Build step's own rule), and opens
  * the Build step's Tidy Up All run over the set screen. The probes and the walk mount
  * whether or not the button shows, so the dialog survives the last card clearing.
+ *
+ * When the last card clears while the button holds focus (the walk just closed and handed focus
+ * back to it, then the settle cleared the final card), focus parks on the fallback instead of
+ * falling to the page, and an always-mounted status says the button is gone.
  */
 export default function SetTidyUpAll({
   jobs,
@@ -27,6 +31,18 @@ export default function SetTidyUpAll({
   const hasTidy = derived.some(({ state }) => state === "tidy");
 
   const buttonRef = useRef<HTMLButtonElement | null>(null);
+  const hadFocus = useRef(false);
+  // A callback-ref cleanup runs while the node is still in the document, so it is the one place
+  // that can see the button held focus as it goes (as MlbReviewToggle).
+  const buttonCallbackRef = useCallback((node: HTMLButtonElement | null) => {
+    buttonRef.current = node;
+    if (!node) return;
+    return () => {
+      if (document.activeElement === node) hadFocus.current = true;
+      // React 19 calls this cleanup instead of `ref(null)`.
+      if (buttonRef.current === node) buttonRef.current = null;
+    };
+  }, []);
   const fallbackRef = useRef(restoreFocusFallbackRef);
   const switchingRef = useRef<() => boolean>(() => false);
   useEffect(() => {
@@ -47,12 +63,28 @@ export default function SetTidyUpAll({
     [],
   );
 
+  // Only a button that went from shown to gone during this mount is announced, never a first
+  // load or a recount that was zero all along.
+  const [sawTidy, setSawTidy] = useState(false);
+  if (hasTidy && !sawTidy) setSawTidy(true);
+  // Park focus on the fallback only when it fell to <body>: a dialog open, or the operator
+  // having moved on, leaves it where it is.
+  useEffect(() => {
+    if (hasTidy || !hadFocus.current) return;
+    hadFocus.current = false;
+    const active = document.activeElement;
+    if (active === null || active === document.body) fallbackRef.current?.current?.focus();
+  }, [hasTidy]);
+
   return (
     <>
+      <p role="status" className="sr-only">
+        {sawTidy && !hasTidy ? "Everything's tidy." : ""}
+      </p>
       {hasTidy && (
         <EntryTab>
           <NeonButton
-            ref={buttonRef}
+            ref={buttonCallbackRef}
             variant="negative"
             outline
             aria-label="Tidy Up All"

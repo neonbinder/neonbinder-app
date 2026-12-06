@@ -135,9 +135,10 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
     switchingRef.current = tidyAll.switching;
   }, [tidyAll.switching]);
   const openTidyAll = useCallback(() => {
+    if (!derived.some(({ state }) => state === "tidy")) return;
     openedFor.current = TIDY_ALL_KEY;
     startTidyAll();
-  }, [startTidyAll]);
+  }, [derived, startTidyAll]);
   // The job just skipped, until its row reads Skipped and focus has moved on.
   const skippedJobId = useRef<string | null>(null);
   const skipRow = useCallback(
