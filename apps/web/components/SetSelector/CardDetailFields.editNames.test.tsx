@@ -55,11 +55,17 @@ const chain = [
   { level: "year", value: "2024" },
 ];
 
-function Host({ withName = card }: { withName?: CardDetailCard }) {
+function Host({
+  withName = card,
+  sections = ["players"],
+}: {
+  withName?: CardDetailCard;
+  sections?: ("players" | "name")[];
+}) {
   const status = useFieldToast();
   return (
     <>
-      <CardDetailFields card={withName} ancestorChain={chain} sections={["players"]} status={status} />
+      <CardDetailFields card={withName} ancestorChain={chain} sections={sections} status={status} />
       <div role="status">{status.toast}</div>
     </>
   );
@@ -198,6 +204,25 @@ describe("CardDetailFields Apply to card name (NEO-742)", () => {
     expect(updateCard()).toHaveBeenCalledExactlyOnceWith({ id: "card-1", cardName: "Pete Rose MGR" });
     expect(screen.getByRole("status").textContent).toBe("Saved Card name");
     expect(apply()).toBeNull();
+  });
+
+  it("shows the swapped spelling in the focused Card name box, and a blur does not save the old one back", async () => {
+    const { rerender } = render(<Host withName={rsoe} sections={["name", "players"]} />);
+    await saveText("Pete Rose");
+    await act(async () => {
+      fireEvent.click(apply() as HTMLElement);
+    });
+    const field = screen.getByRole("textbox", { name: "Card name" }) as HTMLInputElement;
+    expect(document.activeElement).toBe(field);
+    expect(field.value).toBe("Pete Rose MGR");
+    // The server's echo arrives while the box is focused; blur must not re-save.
+    rerender(<Host withName={{ ...rsoe, cardName: "Pete Rose MGR" }} sections={["name", "players"]} />);
+    await act(async () => {
+      fireEvent.blur(field);
+    });
+    expect(field.value).toBe("Pete Rose MGR");
+    expect(updateCard()).toHaveBeenCalledExactlyOnceWith({ id: "card-1", cardName: "Pete Rose MGR" });
+    expect(updateCard()).not.toHaveBeenCalledWith({ id: "card-1", cardName: "Pete Rsoe MGR" });
   });
 
   it("is absent when the card name does not hold the old spelling", async () => {

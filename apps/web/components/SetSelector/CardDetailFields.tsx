@@ -693,6 +693,9 @@ export function CardDetailFields({
       await commitField({ cardName: swappedCardName }, "Saved Card name");
       setNamesSaved(null);
       // The button leaves with the write: focus goes to the field it changed.
+      // The field is uncontrolled and ignores the server's echo while focused,
+      // so show the saved spelling first; else blur writes the old one back.
+      nameField.setValue(swappedCardName);
       cardNameInputRef.current?.focus();
     } catch (err) {
       setApplyError({

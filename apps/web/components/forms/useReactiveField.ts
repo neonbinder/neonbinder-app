@@ -124,6 +124,8 @@ export type ReactiveFieldApi<
    * never a hand-rolled `el.value = x` followed by `commit()`.
    */
   replace: (next: string) => Promise<void>;
+  /** Show `next` in the field without committing it (already saved elsewhere). */
+  setValue: (next: string) => void;
 };
 
 export function useReactiveField<
@@ -317,6 +319,23 @@ export function useReactiveField<
     [runCommit, setError],
   );
 
+  /**
+   * Put text in the field without committing it, for a caller that has already
+   * written the same value through its own path (NEO-742: Apply to card name
+   * saves, then focuses the field). The focus guard above drops the server's
+   * echo while the field is focused, so without this the box keeps the old
+   * spelling and the next blur writes it back. Retires a standing error, which
+   * described the text being replaced.
+   */
+  const setValue = useCallback(
+    (next: string) => {
+      const el = inputRef.current;
+      if (el) el.value = next;
+      setError(null);
+    },
+    [setError],
+  );
+
   return {
     inputProps: {
       ref: (el: E | null) => {
@@ -331,5 +350,6 @@ export function useReactiveField<
     error,
     commit: runCommit,
     replace,
+    setValue,
   };
 }
