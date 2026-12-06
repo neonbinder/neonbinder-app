@@ -223,4 +223,5 @@
 - [ChoiceList Change, said-once](patterns_choicelist_change_description_and_said_once_reason.md) — NEO-729 Change described by folded line; 2+ rows share a reason; readonly joined title
 - [Drive the new path](drive-the-new-path-not-the-old-one.md) — a click spec stays green when only the preselect path is new; drive the default
 - [Hand link from a server pair](patterns_hand_link_from_a_server_pair_in_match_cards.md) — Unlink → Keeping, Select, Link; keep server-pair + hand-link coverage both
+- [Section to Insert title](patterns_checklist_section_to_insert_title_case.md) — Reconcile title-cases ALL-CAPS (II->Ii); Numbers cell proves a parse
 - [Settle an on-screen walk card](patterns_settle_an_on_screen_walk_card_from_a_second_tab.md) — NEO-737 step-past: 2nd-tab stint, header-click touch, plants

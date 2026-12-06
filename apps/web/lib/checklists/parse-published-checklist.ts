@@ -560,6 +560,18 @@ export function rookieClaimOf(text: string): boolean {
 }
 
 /**
+ * NEO-734: a cell that is nothing but a rookie tag ("Rookie", "ROOKIE",
+ * "rookie", "RC"), the whole cell. A PDF's tag column prints it beside the
+ * team on the cards that are rookies. This is a column's whole cell, not a
+ * claim read out of free text, so `rookieClaimOf` (title case inside a name
+ * is no claim) is untouched.
+ */
+const ROOKIE_TAG_CELL = /^(?:rookie|rc)$/i;
+export function isRookieTagCell(cell: string): boolean {
+  return ROOKIE_TAG_CELL.test(cell.trim());
+}
+
+/**
  * The variation name a cell, line or line part carries, or undefined. Looks
  * at exactly what `dropBracketed` and `dropMarkers` take out and removes
  * nothing: the outermost brackets whose text holds a variation word
@@ -1882,6 +1894,10 @@ function pdfColumnAnchors(records: readonly ChecklistCellRecord[]) {
   const byPage = new Map<number, [number[], number[], number[]]>();
   for (const record of records) {
     if (record.cells.length !== 3 || !record.xs || record.xs.length !== 3) continue;
+    // NEO-734: a line ending in the tag column ("255 Byron Buxton | Team |
+    // Rookie") has its cells shifted a column, so its second cell is not
+    // where the name column starts. It places no column.
+    if (isRookieTagCell(record.cells[2])) continue;
     const page = record.page ?? 0;
     let lists = byPage.get(page);
     if (!lists) byPage.set(page, (lists = [[], [], []]));
@@ -2412,8 +2428,53 @@ function oneCellReason(cells: readonly string[], setYear: string | null): string
   return readsAsTitle(first, setYear) ? LOOKS_LIKE_A_TITLE : ONE_CELL_ONLY;
 }
 
-/** A headerless PDF line, by its cell count (see `parsePublishedChecklistCells`). */
+/**
+ * NEO-734: a name cell that opens with the card's number and no number cell
+ * stands before it ("255 Byron Buxton", "USA250-MIZ Jacob Misiorowski"): the
+ * number and the name, split by the same test a free-text line's leading
+ * number goes through (`cleanNumber`: one token with a digit, or a capitals
+ * letter code; `readsAsTitle`: never the set's year or a season). Null when
+ * the cell does not open that way.
+ */
+function splitLeadingNumber(
+  cell: string,
+  setYear: string | null,
+): { number: string; name: string } | null {
+  const match = /^\s*(\S+)\s+(\S[\s\S]*)$/.exec(cell);
+  if (!match || readsAsTitle(match[1], setYear) || cleanNumber(match[1]) === null) return null;
+  return { number: match[1], name: match[2] };
+}
+
+/**
+ * A headerless PDF line, by its cell count (see `parsePublishedChecklistCells`).
+ * A last cell that is exactly a rookie tag (NEO-734) is the tag column: the
+ * line is read without it and its card is marked rookie.
+ */
 function readPdfLine(
+  record: ChecklistCellRecord,
+  anchors: ReadonlyArray<number | null>,
+  setYear: string | null,
+): CellsRead {
+  const last = record.cells[record.cells.length - 1];
+  if (record.cells.length < 3 || !isRookieTagCell(last)) return readPdfCells(record, anchors, setYear);
+  const read = readPdfCells(
+    { ...record, cells: record.cells.slice(0, -1), xs: record.xs?.slice(0, -1) },
+    anchors,
+    setYear,
+  );
+  return "row" in read ? { ...read, row: { ...read.row, rookie: true as const } } : read;
+}
+
+/**
+ * NEO-734: how far left of the name column (in PDF points) a cell must start
+ * to be read as a glued number and name. In the Topps Update file a glued cell
+ * starts 9.5 to 33 points left of the name column (x 90 to 114 against
+ * 123.6), a name at the column starts on it; 2 points keeps a cell that only
+ * sits a hair left of the column (rounding, kerning) from being split.
+ */
+const GLUED_NUMBER_MARGIN = 2;
+
+function readPdfCells(
   record: ChecklistCellRecord,
   anchors: ReadonlyArray<number | null>,
   setYear: string | null,
@@ -2424,6 +2485,20 @@ function readPdfLine(
   if (cells.length === 3) return rowFromColumns(POSITIONAL, cells, setYear, "free");
   const [first, second] = cells;
   if (!isNno(first) && cleanNumber(first) === null) {
+    // The number glued to the front of the name cell (NEO-734): only a cell
+    // known to start clearly left of the name column (`GLUED_NUMBER_MARGIN`),
+    // where a glued number sits. A name that starts at the column ("1982 Topps
+    // Cal Ripken …") has no number before it. A position counts only when the
+    // line has one x per cell.
+    const x = record.xs?.length === cells.length ? record.xs[0] : undefined;
+    const nameColumn = anchors[1];
+    const startsBeforeName =
+      x !== undefined &&
+      nameColumn !== null &&
+      nameColumn !== undefined &&
+      x < nameColumn - GLUED_NUMBER_MARGIN;
+    const glued = startsBeforeName ? splitLeadingNumber(first, setYear) : null;
+    if (glued) return rowFromColumns(POSITIONAL, [glued.number, glued.name, second], setYear, "free");
     // No number: a card printed without one (Topps' "FANATICS AUTHENTICS").
     return rowFromColumns(POSITIONAL, [NO_NUMBER, first, second], setYear, "free");
   }

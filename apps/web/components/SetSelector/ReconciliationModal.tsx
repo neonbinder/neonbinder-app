@@ -524,6 +524,25 @@ function FilterInput({
 /** Names that more than one distinct item carries, per source (NEO-325). */
 type SourceDups = BySource<ReadonlySet<string>>;
 
+/**
+ * NEO-734 (Jason, 2026-12-05: "every column should be in alphabetical order in
+ * these screens") — a column's rows in alphabetical order by their visible
+ * label: case-insensitive, numbers as numbers, ties in the order given.
+ * Display only: the reducer's lists keep their order.
+ */
+function alphabetical<T>(rows: readonly T[], labelOf: (row: T) => string): T[] {
+  return rows
+    .map((row, index) => ({ row, index, label: labelOf(row) }))
+    .sort(
+      (a, b) =>
+        a.label.localeCompare(b.label, undefined, {
+          sensitivity: "base",
+          numeric: true,
+        }) || a.index - b.index,
+    )
+    .map(({ row }) => row);
+}
+
 /** An item's accessible name, with its id when its source shares the name. */
 const sourceItemLabel = (
   item: PlatformItem,
@@ -3202,11 +3221,19 @@ function ReconciliationDialog({
     // Already-mapped items, revealed on request. Mapping never consumed them —
     // this toggle only keeps the default list to what still needs attention.
     const mapped = showMapped[key]
-      ? mappedItems(key).filter(
-          ({ item }) =>
-            !query || item.value.toLowerCase().includes(query),
+      ? alphabetical(
+          mappedItems(key).filter(
+            ({ item }) =>
+              !query || item.value.toLowerCase().includes(query),
+          ),
+          ({ item }) => item.value,
         )
       : [];
+    // NEO-734 — what the column lists, in alphabetical order. Each group keeps
+    // its own place; `filtered` and `columnMismatched` stay as the reducer has
+    // them for Keep all and Move all, whose order files the new sets.
+    const shownMismatched = alphabetical(columnMismatched, (i) => i.value);
+    const shownFiltered = alphabetical(filtered, (i) => i.value);
 
     // The column's Base-check counter, over everything the check reaches.
     let settled = 0;
@@ -3563,10 +3590,10 @@ function ReconciliationDialog({
                   {BASE_MATCH_COPY.moveAllText(moveAllShown)}
                 </NeonButton>
               )}
-              {columnMismatched.map((item, index) => pendingRow(item, index))}
+              {shownMismatched.map((item, index) => pendingRow(item, index))}
             </div>
           )}
-          {filtered.map((item, index) => pendingRow(item, revealedCount + index))}
+          {shownFiltered.map((item, index) => pendingRow(item, revealedCount + index))}
           {mapped.map(({ item, usedBy }) => (
             <div key={`${MAPPED_DND_PREFIX}${itemDndId(key, item.platformValue)}`}>
               <DraggableItem
