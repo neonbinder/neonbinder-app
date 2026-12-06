@@ -3,7 +3,7 @@
  * set, Continue set up while a run has jobs to finish, and nothing once every job
  * of the run is built (or while the jobs are still loading).
  */
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Id } from "@/convex/_generated/dataModel";
@@ -11,7 +11,8 @@ import SetUpEntry from "./SetUpEntry";
 
 const hoisted = vi.hoisted(() => ({
   eligibility: undefined as undefined | { eligible: boolean; hasRun: boolean },
-  jobs: undefined as undefined | Array<{ status: string }>,
+  jobs: undefined as undefined | Array<{ status: string; leafId?: string }>,
+  attention: {} as Record<string, { total: number; attention: number; blocking: boolean }>,
   jobsArg: undefined as unknown,
 }));
 
@@ -22,6 +23,22 @@ vi.mock("./setUpApi", () => ({
     return setId === undefined ? undefined : hoisted.jobs;
   },
 }));
+
+// NEO-739: a finished run hands over to Tidy Up All, which reads each built row's cards through a
+// probe per built leaf; stubbed here as BuildStep.test.tsx does (SetTidyUpAll.test.tsx pins the walk).
+vi.mock("@/components/SetUp/BuildDialogs", async () => {
+  const { useEffect } = await import("react");
+  return {
+    LeafAttentionProbe: ({ leafId, onChange }: { leafId: string; onChange: (id: string, facts: unknown) => void }) => {
+      const facts = hoisted.attention[leafId];
+      useEffect(() => {
+        onChange(leafId, facts);
+      }, [leafId, facts, onChange]);
+      return null;
+    },
+    TidyWalkHost: () => null,
+  };
+});
 
 const SET = "set1" as Id<"selectorOptions">;
 
@@ -37,6 +54,7 @@ beforeEach(() => {
   hoisted.eligibility = undefined;
   hoisted.jobs = undefined;
   hoisted.jobsArg = undefined;
+  hoisted.attention = {};
 });
 
 describe("SetUpEntry", () => {
@@ -93,5 +111,104 @@ describe("SetUpEntry", () => {
     hoisted.jobs = [];
     renderEntry();
     expect(screen.getByRole("link", { name: "Continue set up" })).toBeTruthy();
+  });
+
+  describe("Tidy Up All (NEO-739)", () => {
+    const PINK = { total: 10, attention: 2, blocking: false };
+    const BLUE_ONLY = { total: 10, attention: 0, blocking: false };
+    const tidyButton = () => screen.queryByRole("button", { name: "Tidy Up All" });
+
+    beforeEach(() => {
+      hoisted.eligibility = { eligible: false, hasRun: true };
+    });
+
+    it("shows Tidy Up All, never Continue set up, once every job is built and a row is tidy", async () => {
+      hoisted.jobs = [
+        { status: "built", leafId: "i1" },
+        { status: "skipped", leafId: "i2" },
+      ];
+      hoisted.attention = { i1: PINK };
+      renderEntry();
+      await waitFor(() => expect(tidyButton()).not.toBeNull());
+      expect(screen.queryByRole("link", { name: "Continue set up" })).toBeNull();
+    });
+
+    it("shows nothing when every built row is clean or only has blue checks", async () => {
+      hoisted.jobs = [
+        { status: "built", leafId: "i1" },
+        { status: "built", leafId: "i2" },
+      ];
+      hoisted.attention = { i1: BLUE_ONLY, i2: BLUE_ONLY };
+      renderEntry();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(tidyButton()).toBeNull();
+      expect(screen.queryByRole("link")).toBeNull();
+    });
+
+    it("does not count a skipped row", async () => {
+      hoisted.jobs = [
+        { status: "built", leafId: "i1" },
+        { status: "skipped", leafId: "i2" },
+      ];
+      hoisted.attention = { i1: BLUE_ONLY, i2: PINK };
+      renderEntry();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(tidyButton()).toBeNull();
+    });
+
+    it("shows nothing for a set with no run, even if a stale row reports pink", async () => {
+      hoisted.eligibility = { eligible: false, hasRun: false };
+      hoisted.jobs = [{ status: "built", leafId: "i1" }];
+      hoisted.attention = { i1: PINK };
+      renderEntry();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(tidyButton()).toBeNull();
+      expect(screen.queryByRole("link")).toBeNull();
+    });
+
+    it("keeps Continue set up, and no Tidy Up All, while a job is still to build", async () => {
+      hoisted.jobs = [
+        { status: "built", leafId: "i1" },
+        { status: "queued", leafId: "p1" },
+      ];
+      hoisted.attention = { i1: PINK };
+      renderEntry();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(screen.getByRole("link", { name: "Continue set up" })).toBeTruthy();
+      expect(tidyButton()).toBeNull();
+    });
+
+    it.each(["parked", "failed", "building"])("keeps Continue set up while a job is %s", async (status) => {
+      hoisted.jobs = [
+        { status: "built", leafId: "i1" },
+        { status, leafId: "p1" },
+      ];
+      hoisted.attention = { i1: PINK };
+      renderEntry();
+      await act(() => new Promise((resolve) => setTimeout(resolve, 20)));
+      expect(screen.getByRole("link", { name: "Continue set up" })).toBeTruthy();
+      expect(tidyButton()).toBeNull();
+    });
+
+    it("swaps Continue set up for Tidy Up All when the last job finishes", async () => {
+      hoisted.jobs = [
+        { status: "built", leafId: "i1" },
+        { status: "building", leafId: "p1" },
+      ];
+      hoisted.attention = { i1: PINK };
+      const { rerender } = renderEntry();
+      expect(screen.getByRole("link", { name: "Continue set up" })).toBeTruthy();
+      hoisted.jobs = [
+        { status: "built", leafId: "i1" },
+        { status: "built", leafId: "p1" },
+      ];
+      rerender(
+        <MemoryRouter>
+          <SetUpEntry setId={SET} />
+        </MemoryRouter>,
+      );
+      await waitFor(() => expect(tidyButton()).not.toBeNull());
+      expect(screen.queryByRole("link", { name: "Continue set up" })).toBeNull();
+    });
   });
 });
