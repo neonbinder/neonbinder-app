@@ -48,7 +48,12 @@ import {
   type ListingTeamSplit,
 } from "./features/generateListing";
 import { LISTING_DESCRIPTION_MAX, LISTING_TITLE_MAX } from "./features/listingLimits";
-import { CARD_TRAIT_FEATURE_KEYS, claimedChipTokens, hasAttribute } from "./lib/cardAttributes";
+import {
+  CARD_TRAIT_FEATURE_KEYS,
+  CARD_TYPE_CHIP_TOKENS,
+  claimedChipTokens,
+  hasAttribute,
+} from "./lib/cardAttributes";
 import {
   checkTitleAnswer,
   generatedTitleTruncatedFlag,
@@ -4946,6 +4951,9 @@ type CardNameBearing = {
   newPlayerByName?: ReadonlyArray<{ name: string; ref: string }>;
   // NEO-335 — BSC's unsplit team value, the commit's hint source.
   rawTeamName?: string;
+  // NEO-743 — the checklist's card-type chips. Only the COUNT is bounded here;
+  // the commit keeps just the ones NeonBinder has.
+  claimedChips?: ReadonlyArray<string>;
 };
 
 /**
@@ -4993,6 +5001,13 @@ function assertCardBatchWithinLimits(
     const where = card.cardNumber
       ? `card #${card.cardNumber}`
       : `card at index ${index}`;
+    // NEO-743 — a card claims at most one of each card-type chip (as at upload).
+    const chipCount = card.claimedChips?.length ?? 0;
+    if (chipCount > CARD_TYPE_CHIP_TOKENS.length) {
+      throw new Error(
+        `${fnName}: ${where} claims ${chipCount} card-type chips; the limit is ${CARD_TYPE_CHIP_TOKENS.length}.`,
+      );
+    }
     const players = card.players ?? [];
     if (players.length > MAX_CARD_PLAYERS) {
       throw new Error(
@@ -28111,6 +28126,8 @@ export const commitCardChecklist = action({
         ),
         MAX_PENDING_TEAM_NAMES,
       );
+      // NEO-743 — the client is not trusted: only card-type chips, each once.
+      const claimedChips = claimedChipTokens(c.claimedChips).tokens;
       // What the operator is actually told about — see `stampedUnreviewedNames`.
       for (const n of pendingPlayerNames) stampedUnreviewedNames.add(n);
       for (const n of pendingTeamNames) stampedUnreviewedNames.add(n);
@@ -28181,10 +28198,7 @@ export const commitCardChecklist = action({
           isRelic: c.isRelic,
           ...(c.isProspect === true ? { isProspect: true } : {}),
           ...(c.isManager === true ? { isManager: true } : {}),
-          // NEO-743 — the client is not trusted: only card-type chips, each once.
-          ...(claimedChipTokens(c.claimedChips).tokens.length > 0
-            ? { claimedChips: claimedChipTokens(c.claimedChips).tokens }
-            : {}),
+          ...(claimedChips.length > 0 ? { claimedChips } : {}),
           printRun: c.printRun,
           // NEO-714 — the client is not trusted: a value outside 1..1,000,000
           // (or not a whole number) is dropped, never stored.

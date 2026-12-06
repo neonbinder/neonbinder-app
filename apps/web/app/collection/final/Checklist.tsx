@@ -11,7 +11,6 @@ import { copiesByCard, fold, useHomeName, useScopedName } from "./catalog/home";
 import { SkeletonBars, SkeletonPips } from "./catalog/Skeleton";
 import { blockedMessage, pickFirstLabel, runPlan } from "./cards/model";
 import { parseRange } from "./cards/range";
-import { featureSearchText } from "./data/featureWords";
 import { playerNames, setLabel, shortCardName, teamNames } from "./data/labels";
 import {
   useBuildingSets,
@@ -119,7 +118,7 @@ const CollectionChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(funct
     if (show === "need" && have) return false;
     if (show === "fits" && smart && !fits?.fits.has(c.id)) return false;
     if (!needle) return true;
-    const hay = fold(`${c.cardNumber} ${playerNames(c)} ${teamNames(c)} ${c.cardVariation ?? ""} ${featureSearchText(c.features)}`);
+    const hay = fold(`${c.cardNumber} ${playerNames(c)} ${teamNames(c)} ${c.cardVariation ?? ""} ${c.features.join(" ")}`);
     return needle.split(" ").every((t) => hay.includes(t));
   });
   // Base first, like the "Have 2 of 300" above it; variations on a second line.

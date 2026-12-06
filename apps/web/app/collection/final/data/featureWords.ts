@@ -2,8 +2,8 @@ import type { RuleFeature } from "@/lib/collection/binder-rule";
 
 /**
  * NEO-743 — what a collector calls each card feature (every chip is one):
- * the smart-binder picker's options, the rule said in words, and the words a
- * checklist search reads. Plain NB words, never a marketplace's.
+ * the smart-binder picker's options and the rule said in words. Plain NB
+ * words, never a marketplace's.
  */
 export const FEATURE_WORDS: Record<RuleFeature, string> = {
   RC: "Rookie cards",
@@ -31,8 +31,3 @@ export const FEATURE_WORDS: Record<RuleFeature, string> = {
   DP: "Draft picks",
   "1ST": "First cards",
 };
-
-/** The text a checklist search reads for a card's features: each token, then its words. */
-export function featureSearchText(features: readonly RuleFeature[]): string {
-  return features.map((f) => `${f} ${FEATURE_WORDS[f]}`).join(" ");
-}

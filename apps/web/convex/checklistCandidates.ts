@@ -19,6 +19,7 @@ import { cardNumberStem } from "../lib/cards/variations";
 // at this boundary too — see `startCandidateBatch`'s handler.
 import { MAX_CARD_PLAYERS, MAX_CARD_TEAMS } from "./features/cardAttention";
 import { MAX_PLAYER_NAME_LENGTH } from "../lib/players/name-limits";
+import { CARD_TYPE_CHIP_TOKENS, claimedChipTokens } from "./lib/cardAttributes";
 // NEO-333 — the whole-name-first team match, through the one resolution the
 // review gate and the commit prelude also use.
 import { effectiveSetLeagueIds } from "./lib/selectorLeagues";
@@ -541,6 +542,20 @@ export const startCandidateBatch = internalMutation({
         throw new Error(
           `startCandidateBatch: card #${c.cardNumber.slice(0, MAX_SOURCE_NUMBER_LENGTH)} carries a team cell of ${c.teamCell.length} characters; the limit is ${MAX_TEAM_CELL_LENGTH}.`,
         );
+      }
+      // NEO-743 — a claimed chip is one of the card-type chips, nothing else,
+      // and there are only so many; refused whole, as at upload.
+      if (c.chips !== undefined) {
+        if (c.chips.length > CARD_TYPE_CHIP_TOKENS.length) {
+          throw new Error(
+            `startCandidateBatch: card #${c.cardNumber.slice(0, MAX_SOURCE_NUMBER_LENGTH)} claims ${c.chips.length} card-type chips; the limit is ${CARD_TYPE_CHIP_TOKENS.length}.`,
+          );
+        }
+        if (claimedChipTokens(c.chips).unknown > 0) {
+          throw new Error(
+            `startCandidateBatch: card #${c.cardNumber.slice(0, MAX_SOURCE_NUMBER_LENGTH)} claims a card-type chip NeonBinder does not have.`,
+          );
+        }
       }
       // NEO-591 — the numbers each source printed, held to a card number's
       // length like every other string that comes from a marketplace page.

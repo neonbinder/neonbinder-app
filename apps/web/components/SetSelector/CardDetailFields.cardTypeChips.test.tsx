@@ -50,11 +50,11 @@ const makeCard = (attributes: string[]): CardDetailCard => ({
   features: {},
 });
 
-function Host({ attributes }: { attributes: string[] }) {
+function Host({ attributes, card }: { attributes: string[]; card?: Partial<CardDetailCard> }) {
   const status = useFieldToast();
   return (
     <CardDetailFields
-      card={makeCard(attributes)}
+      card={{ ...makeCard(attributes), ...card }}
       ancestorChain={[{ level: "sport", value: "Baseball" }]}
       sections={["attributes"]}
       status={status}
@@ -144,5 +144,30 @@ describe("Card attributes toggles (NEO-743)", () => {
     expect(screen.queryByRole("button", { name: "Toggle ASR" })).toBeNull();
     const tags = within(group()).getAllByTitle(/not editable here/);
     expect(tags.map((t) => t.textContent)).toEqual(["FY", "ASR"]);
+  });
+  it("a bare abbreviation says what it is to a screen reader, and its name and text stay as they were", () => {
+    render(<Host attributes={[]} />);
+    const described = (name: string) => {
+      const button = screen.getByRole("button", { name });
+      const ids = (button.getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
+      return { button, text: ids.map((id) => document.getElementById(id)?.textContent) };
+    };
+    const tc = described("Toggle TC");
+    expect(tc.text).toEqual(["Team Card"]);
+    expect(tc.button.textContent).toBe("TC");
+    expect(described("Toggle 1st").text).toEqual(["First Card"]);
+    expect(described("Toggle LL").text).toEqual(["League Leaders"]);
+    // A chip with no long form (RC) has nothing to describe.
+    expect(screen.getByRole("button", { name: "Toggle RC" }).getAttribute("aria-describedby")).toBeNull();
+  });
+
+  it("VAR, ERR, UER and EXCH keep the description they had: none, or just the implied note", () => {
+    render(<Host attributes={[]} card={{ cardVariation: "Photo" }} />);
+    const ids = (name: string) =>
+      (screen.getByRole("button", { name }).getAttribute("aria-describedby") ?? "").split(" ").filter(Boolean);
+    expect(ids("Toggle VAR").map((id) => document.getElementById(id)?.textContent)).toEqual([
+      "Set by the variation name",
+    ]);
+    for (const name of ["Toggle ERR", "Toggle UER", "Toggle EXCH"]) expect(ids(name)).toEqual([]);
   });
 });

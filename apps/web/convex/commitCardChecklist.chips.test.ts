@@ -163,6 +163,19 @@ describe("commitCardChecklist: a checklist's card-type chip claims", () => {
     await settle(t);
   });
 
+  test("a list longer than the card-type chips there are is refused, and nothing is written", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, leafId } = await seedTree(t);
+
+    await expect(
+      commit(t, sportId, leafId, [
+        card({ cardNumber: "1", claimedChips: Array.from({ length: 12 }, () => "LL") }),
+      ]),
+    ).rejects.toThrow(/claims 12 card-type chips; the limit is 11/);
+    expect((await rowsByNumber(t, leafId)).size).toBe(0);
+    await settle(t);
+  });
+
   test("an existing card is untouched by a later checklist's claims, even when its fields are applied", async () => {
     const t = convexTest(schema, modules);
     const { sportId, leafId } = await seedTree(t);

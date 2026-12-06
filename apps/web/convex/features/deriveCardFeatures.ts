@@ -25,6 +25,7 @@
 import {
   CARD_TRAIT_FEATURE_KEYS,
   attributesFromNodeDefaults,
+  claimedChipTokens,
 } from "../lib/cardAttributes";
 
 /**
@@ -489,7 +490,9 @@ export function bornCardAttributes(args: {
     for (const token of attributesFromNodeDefaults(args.inheritedFeatures)) add(token);
   }
   if (args.teamCard) add("TC");
-  for (const token of args.claimedChips ?? []) add(token.trim().toUpperCase());
+  // NEO-743 — only a card-type chip is a claim; anything else a caller sends
+  // is dropped here, whatever the door that sent it checked.
+  for (const token of claimedChipTokens(args.claimedChips).tokens) add(token);
   return out;
 }
 

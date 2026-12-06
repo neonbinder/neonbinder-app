@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Input } from "../primitives/Input";
 import { Textarea } from "../primitives/Textarea";
 import { oneLine } from "./card-titles";
@@ -37,6 +37,8 @@ import { useFieldTestClass } from "@/src/hooks/useFieldTestClass";
 import NeonButton from "@/components/modules/NeonButton";
 import {
   ATTRIBUTE_TOKENS,
+  CARD_TYPE_CHIP_TOKENS,
+  attributeLongForm,
   attributeShownText,
   cardTraits,
   hasAttribute,
@@ -789,6 +791,7 @@ export function CardDetailFields({
   const [attributesError, setAttributesError] = useState<string | null>(null);
   const attributesErrorId = `${uid}-attributes-error`;
   const impliedChipNoteId = `${uid}-implied-chip-note`;
+  const chipLongFormId = `${uid}-chip-long-form`;
   const errorFieldMountedRef = useRef(false);
   const saveCardError = async (value: string, done: string) => {
     try {
@@ -1382,51 +1385,72 @@ export function CardDetailFields({
               const implied = impliedNote !== undefined;
               const active = stored || implied;
               const shown = attributeShownText(token);
+              // NEO-743: the bare abbreviations (TC, LL, 1st ...) say what
+              // they are to a screen reader, beside the button, so the
+              // visible text and the "Toggle TC" name are untouched.
+              // Only the chips new in NEO-743: VAR, ERR, UER and EXCH were bare
+              // abbreviations before and keep the DOM they had.
+              const longForm = CARD_TYPE_CHIP_TOKENS.includes(token)
+                ? attributeLongForm(token)
+                : undefined;
+              const describedBy =
+                [
+                  implied ? `${impliedChipNoteId}-${token}` : undefined,
+                  longForm !== undefined ? `${chipLongFormId}-${token}` : undefined,
+                ]
+                  .filter(Boolean)
+                  .join(" ") || undefined;
               return (
-                <button
-                  key={token}
-                  type="button"
-                  aria-label={`Toggle ${CHIP_TEXT_OVERRIDE[token] ?? shown}`}
-                  aria-pressed={active}
-                  // A read-only chip stays focusable (aria-disabled, never
-                  // native `disabled`) so a keyboard user can reach its note.
-                  aria-describedby={implied ? `${impliedChipNoteId}-${token}` : undefined}
-                  title={impliedNote}
-                  // a11y (audit fix, NEO-216/217): NOT native `disabled`.
-                  // The busy flag is shared by the whole row (see
-                  // `toggleAttribute`'s comment), so setting it disables
-                  // EVERY chip on the very next render — including the one
-                  // just clicked. A native `disabled` attribute forces a
-                  // browser blur on the instant it applies, dropping focus
-                  // to `<body>` mid-toggle with zero warning to a keyboard
-                  // user. `aria-disabled` keeps the button focusable and
-                  // reachable while still announcing the state; the
-                  // existing `if (attributesBusy) return` guard in
-                  // `toggleAttribute` already makes a second click while
-                  // busy a no-op, so nothing depends on the native
-                  // click-blocking behaviour `disabled` would have added.
-                  aria-disabled={attributesBusy || implied || undefined}
-                  onClick={() => {
-                    if (implied) return;
-                    void toggleAttribute(token);
-                  }}
-                  className={`text-xs px-2 py-0.5 rounded border transition-colors ${
-                    implied
-                      ? "bg-neon-green text-on-neon-green border-dashed border-neon-green-text font-semibold cursor-default"
-                      : `aria-disabled:cursor-progress aria-disabled:opacity-60 ${
-                          active
-                            ? "bg-neon-green text-on-neon-green border-neon-green-text font-semibold"
-                            : "bg-transparent text-ink-3 border-control hover:border-neon-green-text hover:text-neon-green-text"
-                        }`
-                  }`}
-                >
-                  {CHIP_TEXT_OVERRIDE[token] ?? shown}
-                  {implied && (
-                    <span id={`${impliedChipNoteId}-${token}`} className="sr-only">
-                      {impliedNote}
+                <Fragment key={token}>
+                  <button
+                    type="button"
+                    aria-label={`Toggle ${CHIP_TEXT_OVERRIDE[token] ?? shown}`}
+                    aria-pressed={active}
+                    // A read-only chip stays focusable (aria-disabled, never
+                    // native `disabled`) so a keyboard user can reach its note.
+                    aria-describedby={describedBy}
+                    title={impliedNote}
+                    // a11y (audit fix, NEO-216/217): NOT native `disabled`.
+                    // The busy flag is shared by the whole row (see
+                    // `toggleAttribute`'s comment), so setting it disables
+                    // EVERY chip on the very next render — including the one
+                    // just clicked. A native `disabled` attribute forces a
+                    // browser blur on the instant it applies, dropping focus
+                    // to `<body>` mid-toggle with zero warning to a keyboard
+                    // user. `aria-disabled` keeps the button focusable and
+                    // reachable while still announcing the state; the
+                    // existing `if (attributesBusy) return` guard in
+                    // `toggleAttribute` already makes a second click while
+                    // busy a no-op, so nothing depends on the native
+                    // click-blocking behaviour `disabled` would have added.
+                    aria-disabled={attributesBusy || implied || undefined}
+                    onClick={() => {
+                      if (implied) return;
+                      void toggleAttribute(token);
+                    }}
+                    className={`text-xs px-2 py-0.5 rounded border transition-colors ${
+                      implied
+                        ? "bg-neon-green text-on-neon-green border-dashed border-neon-green-text font-semibold cursor-default"
+                        : `aria-disabled:cursor-progress aria-disabled:opacity-60 ${
+                            active
+                              ? "bg-neon-green text-on-neon-green border-neon-green-text font-semibold"
+                              : "bg-transparent text-ink-3 border-control hover:border-neon-green-text hover:text-neon-green-text"
+                          }`
+                    }`}
+                  >
+                    {CHIP_TEXT_OVERRIDE[token] ?? shown}
+                    {implied && (
+                      <span id={`${impliedChipNoteId}-${token}`} className="sr-only">
+                        {impliedNote}
+                      </span>
+                    )}
+                  </button>
+                  {longForm !== undefined && (
+                    <span id={`${chipLongFormId}-${token}`} className="sr-only">
+                      {longForm}
                     </span>
                   )}
-                </button>
+                </Fragment>
               );
             })}
             {readOnlyTokens.map((token) => (

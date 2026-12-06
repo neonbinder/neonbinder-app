@@ -103,7 +103,7 @@ describe("a row's chip claim, with nothing else moved", () => {
     expect(rows("PPR-LL Mike Trout - Angels")[0].chips).toBeUndefined();
   });
 
-  it("reads a delimited file's player, team and unmapped column cells, never the number cell", () => {
+  it("reads a delimited file's player and unmapped column cells, never the number or team cell", () => {
     const out = parsePublishedChecklist(
       [
         "Number,Player,Team,Note",
@@ -120,6 +120,34 @@ describe("a row's chip claim, with nothing else moved", () => {
       ["LL4", undefined],
     ]);
     expect(out.rows[0]).toMatchObject({ players: ["Mike Trout LL"], teams: ["Angels"] });
+  });
+
+  it("a team cell claims nothing: AS Roma and AS Monaco are clubs, not All-Stars", () => {
+    const out = parsePublishedChecklist(
+      [
+        "Number,Player,Team,Note",
+        "1,Paulo Dybala,AS Roma,",
+        "2,Wissam Ben Yedder,AS Monaco,",
+        "3,Ciro Immobile LL,AS Roma,",
+        "4,Mike Trout,Angels,AS",
+      ].join("\n"),
+    );
+    expect(out.rows.map((r) => [r.number, r.teams, r.chips])).toEqual([
+      ["1", ["AS Roma"], undefined],
+      ["2", ["AS Monaco"], undefined],
+      ["3", ["AS Roma"], ["LL"]],
+      ["4", ["Angels"], ["AS"]],
+    ]);
+  });
+
+  it("a team cell claims nothing in a Last Name / First Name sheet either", () => {
+    const records: ChecklistCellRecord[] = [
+      { line: 1, cells: ["Last Name", "First Name", "Team"] },
+      { line: 2, cells: ["Dybala", "Paulo", "AS Roma"] },
+    ];
+    const out = parsePublishedChecklistCells({ format: "xlsx", records });
+    expect(out.rows[0].teams).toEqual(["AS Roma"]);
+    expect(out.rows[0].chips).toBeUndefined();
   });
 
   it("reads a Last Name / First Name sheet", () => {

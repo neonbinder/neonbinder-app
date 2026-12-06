@@ -1506,8 +1506,11 @@ function rowFromColumns(
     }
     // NEO-715: the same cells, read for a rookie claim.
     if (!rookie && column !== "number" && column !== "subset") rookie = rookieClaimOf(cell);
-    // NEO-743: and for the card-type chips (every cell, each token once).
-    if (column !== "number" && column !== "subset") chips = mergeChips(chips, chipClaimsOf(cell));
+    // NEO-743: and for the card-type chips (name cells, each token once). A
+    // team cell is no claim: "AS Roma" and "AS Monaco" are clubs, not All-Stars.
+    if (column !== "number" && column !== "subset" && column !== "teams") {
+      chips = mergeChips(chips, chipClaimsOf(cell));
+    }
     if (column === "number" && numberCell === "") {
       numberCell = cell;
       noNumber = isNno(cell);

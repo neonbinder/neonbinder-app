@@ -87,4 +87,33 @@ describe("checklistCandidates: card-type chip claims", () => {
       cardName: "Ryuta Inagawa",
     });
   });
+  describe("bounds", () => {
+    const start = async (chips: string[]) => {
+      const t = convexTest(schema, modules);
+      const id = await seedRow(t);
+      return t.mutation(internal.checklistCandidates.startCandidateBatch, {
+        selectorOptionId: id,
+        batchId: "batch-743-bounds",
+        userId: ADMIN.subject,
+        candidates: [cand("1", { chips })],
+        readyImmediately: true,
+      });
+    };
+
+    test("a chip NeonBinder does not have is refused", async () => {
+      await expect(start(["TC", "NOPE"])).rejects.toThrow(/card-type chip NeonBinder does not have/);
+    });
+
+    test("more chips than there are is refused, even if each is real", async () => {
+      await expect(start(Array.from({ length: 12 }, () => "TC"))).rejects.toThrow(
+        /claims 12 card-type chips; the limit is 11/,
+      );
+    });
+
+    test("every chip at once is accepted", async () => {
+      await expect(
+        start(["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "1ST"]),
+      ).resolves.not.toThrow();
+    });
+  });
 });

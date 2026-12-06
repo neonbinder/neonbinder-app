@@ -13,7 +13,6 @@ import { copiesByCard, fold } from "../catalog/home";
 import { SkeletonBars, SkeletonPips } from "../catalog/Skeleton";
 import { blockedMessage, pickFirstLabel, runPlan } from "../cards/model";
 import { parseRange } from "../cards/range";
-import { featureSearchText } from "../data/featureWords";
 import { playerNames, shortCardName, teamNames } from "../data/labels";
 import {
   useCollectionActions,
@@ -107,7 +106,7 @@ const InventoryChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(functi
     if (show === "in" && !here) return false;
     if (show === "out" && here) return false;
     if (!needle) return true;
-    const hay = fold(`${c.cardNumber} ${playerNames(c)} ${teamNames(c)} ${c.cardVariation ?? ""} ${featureSearchText(c.features)}`);
+    const hay = fold(`${c.cardNumber} ${playerNames(c)} ${teamNames(c)} ${c.cardVariation ?? ""} ${c.features.join(" ")}`);
     return needle.split(" ").every((t) => hay.includes(t));
   });
   const visible =

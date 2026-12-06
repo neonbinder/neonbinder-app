@@ -56,6 +56,12 @@ describe("bornCardAttributes: teamCard and claimedChips", () => {
     ).toEqual(["ll", "RC", "CL", "1ST"]);
   });
 
+  test("a claimed entry that is not a card-type chip is dropped", () => {
+    expect(
+      bornCardAttributes({ claimedChips: ["MGR", "relic", "TC", "<b>", "ll"] }),
+    ).toEqual(["TC", "LL"]);
+  });
+
   test("teamCard and claimedChips apply to a copy too", () => {
     expect(
       bornCardAttributes({
