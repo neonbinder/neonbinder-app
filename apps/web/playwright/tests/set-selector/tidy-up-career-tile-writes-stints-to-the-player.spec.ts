@@ -10,26 +10,29 @@
 // next with the gap still open takes main's default, adding the stint from the set's year (the line
 // "Save & next adds it to the career." says so), which clears the gap on EVERY card of his with that
 // team, so the walk goes on to the next card that still needs you. "+ Add stint" with its Manager
-// box ticked (NEO-678) writes a MANAGING stint: its chip reads "<team> · <years> · Manager" in career
-// order, and the gap stays open, because a manager stint is not a playing stint. There is no "Keep as
-// is" (B23): Skip writes nothing and the card stays blue. Players admin reads the career back.
+// box ticked (NEO-678) writes a MANAGING stint, and a managing stint counts like a playing one in
+// every career rule (NEO-738, Jason 2026-12-05: "They should be treated the same as player"): it
+// closes the gap, clears his other cards with that team, and its team is offered as a swap pill;
+// its chip reads "<team> · <years> · Manager" in career order. There is no "Keep as is" (B23): Skip
+// writes nothing and the card stays blue. Players admin reads the career back.
 //
 // Renamed from checklist-wizard-career-team-commits (NEO-645). NEO-656 (J6) dropped the stored
 // career check and the new player's Wikidata review on the Career tile (B24): the inline "+ New
 // team" a new player's career offered is gone, so this spec's new-player card went with it (the
 // Player tile's ticked career is tidy-up-new-player-keeps-only-the-ticked-wikidata-career). A 2024
 // set is before the current year, so the stint written is the one season, "2024"
-// (`defaultGapStint`). NEO-672 added card #7 so the swap pill has a card of its own before Skip.
+// (`defaultGapStint`). NEO-672 added card #7 so the swap pill has a card of its own before Skip;
+// NEO-738 added #8 and #9 so the manager stint's coverage and swap pill have cards of their own.
 //
 // FIXTURE (R7a, SET-REGISTRY.md prefix `tcg`): ONE hand-made set per attempt, `tcg<token>`, under
 // the REAL Baseball › 2024 › Topps (the cards' players and teams resolve against Baseball, where the
-// catalogue's teams live), `Insert` › `Base`, no marketplace id anywhere: a pasted seven-row
+// catalogue's teams live), `Insert` › `Base`, no marketplace id anywhere: a pasted nine-row
 // checklist is the one source (no Match Cards, no BSC).
 //   - P = Domingo E. Carrasquel: a real person whose Baseball lookup the enrichment recording holds
 //     as a no-match, in no pool of support/recorded-names.ts, on no committed checklist and not in
 //     the catalogue (probed 2026-11-22, every sport). Made by hand in Players admin with ONE stint,
 //     the catalogue's Seattle Mariners 2020-2024 (read only), BEFORE the sync, so the commit links
-//     his seven cards to him (exact name) and the walk reads each card's team against his career:
+//     his nine cards to him (exact name) and the walk reads each card's team against his career:
 //       #1 P · Seattle Mariners  covered: no gap, no walk card
 //       #2 P · Colorado Rockies / Seattle Mariners
 //                                Rockies gap; his one career team is on the card, so no pill and
@@ -43,7 +46,10 @@
 //       #7 P · San Diego Padres / Seattle Mariners
 //                                Padres gap -> pills Rockies, Cubs only (the Mariners are on the
 //                                card: no pill, Jason 2026-11-25) -> "+ Add stint", Manager ticked
-//                                (writes San Diego Padres 2024 as a MANAGER stint; the gap stays)
+//                                (writes San Diego Padres 2024 as a MANAGER stint; it covers the
+//                                card, so the gap closes, NEO-738) -> Save & next (writes nothing)
+//       #8 P · San Diego Padres  ...the manager stint clears this card too: the walk never shows it
+//       #9 P · Detroit Tigers    gap -> pills Rockies, Cubs, Padres (the manager stint), Mariners
 //                                -> Skip (writes nothing; stays blue, "1 needs you")
 // A two-team cell is split on "/" (parse-published-checklist). Their titles fit 80 on every token
 // length with only the location cut (no blue title mark; checked offline with assessListingTitle).
@@ -80,6 +86,8 @@ const COVERED = "Seattle Mariners";
 const ADDED = "Colorado Rockies";
 const CHANGED = "San Diego Padres";
 const DEFAULTED = "Chicago Cubs";
+/** NEO-738: #9's team, in none of his stints; its gap is the one Skip leaves blue. */
+const SKIPPED = "Detroit Tigers";
 
 /** Players admin, one Baseball player's detail open. */
 async function openPlayer(page: Page, name: string) {
@@ -94,7 +102,7 @@ async function openPlayer(page: Page, name: string) {
 }
 
 test(
-  "Tidy Up — the Career tile writes stints to the player: Add to career, a team change or a Swap for pill to a team the career covers closes a gap, Save & next adds the default stint and clears his other cards, a ticked Manager box adds a manager stint that leaves the gap open, and Skip leaves the gap blue",
+  "Tidy Up — the Career tile writes stints to the player: Add to career, a team change or a Swap for pill to a team the career covers closes a gap, Save & next adds the default stint and clears his other cards, a ticked Manager box adds a manager stint that counts like a playing one, and Skip leaves the gap blue",
   { tag: ["@set-selector"] },
   async ({ page, signIn, env, isMobile }) => {
     const SET = `tcg${env.ATTEMPT_TOKEN}`;
@@ -115,28 +123,28 @@ test(
     await page.getByLabel(/Stint from year/).fill("2020");
     await page.getByLabel(/Stint to year/).fill(YEAR);
     await page.getByRole("button", { name: "Add stint" }).click();
-    await expect(page.getByRole("link", { name: new RegExp(`${COVERED} · 2020.${YEAR}`) })).toBeVisible();
+    await expect(page.getByRole("button", { name: new RegExp(`${COVERED} · 2020.${YEAR}`) })).toBeVisible();
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText(`Saved ${P}`)).toBeVisible();
 
-    // ── FIXTURE 2: the hand-made leaf and its seven-row checklist; the commit opens the walk ──
+    // ── FIXTURE 2: the hand-made leaf and its nine-row checklist; the commit opens the walk ──
     await drillToCustom(page, { sport: "Baseball", year: YEAR, manufacturer: "Topps", set: SET, variantType: "Insert", variant: "Base" });
     // R2 precondition: a fresh per-attempt checklist with no card.
     await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
     const checklist =
       `number,player,team\n` +
       `1,${P},${COVERED}\n2,${P},${ADDED} / ${COVERED}\n3,${P},${CHANGED}\n4,${P},${DEFAULTED}\n5,${P},${DEFAULTED}\n` +
-      `6,${P},${CHANGED}\n7,${P},${CHANGED} / ${COVERED}\n`;
-    await usePastedChecklist(page, checklist, 7);
+      `6,${P},${CHANGED}\n7,${P},${CHANGED} / ${COVERED}\n8,${P},${CHANGED}\n9,${P},${SKIPPED}\n`;
+    await usePastedChecklist(page, checklist, 9);
     await syncChecklistButton(page).click();
-    // Six career gaps and nothing else: the walk opens once the live career-gap query answers,
+    // Eight career gaps and nothing else: the walk opens once the live career-gap query answers,
     // after the saved line, so the open is awaited (`opens: true`), never read with the line.
-    const opened = await settleWalkAfterCommit(page, page.getByText(/Saved 7 cards\./).first(), { opens: true });
-    expect(opened, "six career gaps, so the walk opened").toBe(true);
+    const opened = await settleWalkAfterCommit(page, page.getByText(/Saved 9 cards\./).first(), { opens: true });
+    expect(opened, "eight career gaps, so the walk opened").toBe(true);
     const walk = tidyWalk(page);
     await expect(walk).toHaveAccessibleName(tidyUpName({ year: YEAR, set: SET }));
-    // #2-#7, a live blue gap each. #1's team is in P's career: no card.
-    await expectWalkProgress(page, 0, 6);
+    // #2-#9, a live blue gap each. #1's team is in P's career: no card.
+    await expectWalkProgress(page, 0, 8);
 
     const header = (n: string, who: string) => walk.getByText(`#${n} · ${who}`, { exact: true });
     const career = tidyTile(page, "Career");
@@ -153,15 +161,18 @@ test(
     // in a list named for the gap team, newest covering stint first.
     const teamTile = tidyTile(page, "Team");
     const gapTeam = teamTile.getByRole("group", { name: `Team ${CHANGED}`, exact: true });
-    const swapPills = gapTeam.getByRole("list", { name: `Swap ${CHANGED} for`, exact: true }).getByRole("button");
-    const swapName = (team: string, years: string) => `Swap ${CHANGED} for ${team} · ${years}`;
+    const swapList = (gap: string) =>
+      teamTile.getByRole("group", { name: `Team ${gap}`, exact: true }).getByRole("list", { name: `Swap ${gap} for`, exact: true });
+    const swapPills = swapList(CHANGED).getByRole("button");
+    const swapName = (team: string, years: string, gap: string = CHANGED) => `Swap ${gap} for ${team} · ${years}`;
     const swapPill = (team: string, years: string) =>
       gapTeam.getByRole("button", { name: swapName(team, years), exact: true });
     // The pills' names, in order (the visible text has no separator between team and years).
-    const expectSwapPills = async (pills: Array<[team: string, years: string]>, why: string) => {
-      await expect(swapPills, why).toHaveCount(pills.length);
+    const expectSwapPills = async (pills: Array<[team: string, years: string]>, why: string, gap: string = CHANGED) => {
+      const buttons = swapList(gap).getByRole("button");
+      await expect(buttons, why).toHaveCount(pills.length);
       for (const [i, [team, years]] of pills.entries()) {
-        await expect(swapPills.nth(i), why).toHaveAccessibleName(swapName(team, years));
+        await expect(buttons.nth(i), why).toHaveAccessibleName(swapName(team, years, gap));
       }
     };
     // The walk's live region says what a swap did (the sr-only status line beside the footer).
@@ -202,7 +213,7 @@ test(
     await addToCareer.click();
     await expect(career, "the gap closed, so the card has no career question left").toHaveCount(0);
     await expect(header("2", P), "a tile answer never moves the walk").toBeVisible();
-    await expectWalkProgress(page, 0, 5);
+    await expectWalkProgress(page, 0, 7);
     await saveAndNext(page);
 
     // ── STEP 2: #3, the Padres: a Team-tile Change to a team his career covers closes the gap ──
@@ -233,7 +244,7 @@ test(
     await expect(gapTeam).toHaveCount(0);
     await expect(career, "the Mariners are in his career, so the card has no career question").toHaveCount(0);
     await expect(header("3", P), "a tile answer never moves the walk").toBeVisible();
-    await expectWalkProgress(page, 1, 5);
+    await expectWalkProgress(page, 1, 7);
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, card after a team change closed the career gap" });
     await saveAndNext(page);
 
@@ -243,15 +254,15 @@ test(
     // The change wrote no stint: the career on file is still the two.
     await expect(onFile).toHaveText([`${COVERED} · 2020–${YEAR}`, `${ADDED} · ${YEAR}`]);
     await expect(defaultLine).toBeVisible();
-    // #4, #5 (the Cubs again), #6 and #7 (the Padres).
-    await expectWalkProgress(page, 2, 6);
+    // #4, #5 (the Cubs again), #6, #7 and #8 (the Padres) and #9 (the Tigers).
+    await expectWalkProgress(page, 2, 8);
     await saveAndNext(page);
 
     // ── STEP 4: the stint cleared #5 as well, so the walk goes on to #6, where a Swap for pill closes the gap ──
     await expect(header("6", P), "Save & next skipped #5: the Cubs stint covers it now").toBeVisible();
     await expect(header("5", P)).toHaveCount(0);
-    // #6 and #7.
-    await expectWalkProgress(page, 3, 5);
+    // #6 to #9.
+    await expectWalkProgress(page, 3, 7);
     await expect(gapText(CHANGED)).toBeVisible();
     await expect(career).toHaveAccessibleDescription("To check");
     await expect(onFile).toHaveCount(3);
@@ -306,13 +317,15 @@ test(
     await expect(gapTeam).toHaveCount(0);
     await expect(career, "the Cubs are in his career, so the card has no career question").toHaveCount(0);
     await expect(header("6", P), "a tile answer never moves the walk").toBeVisible();
-    await expectWalkProgress(page, 3, 4);
+    await expectWalkProgress(page, 3, 6);
     await saveAndNext(page);
 
-    // ── STEP 5: #7, the Padres beside the Mariners: no Mariners pill; Skip writes nothing; the gap stays blue ──
+    // ── STEP 5: #7, the Padres beside the Mariners: no Mariners pill; a manager stint on the Padres closes the gap ──
     await expect(header("7", P)).toBeVisible();
     await expect(gapText(CHANGED)).toBeVisible();
     await expect(career).toHaveAccessibleDescription("To check");
+    // #7, #8 and #9 still flagged, four passed.
+    await expectWalkProgress(page, 4, 7);
     // The swap on #6 wrote no stint: the career on file is still the three.
     await expect(onFile).toHaveText([`${COVERED} · 2020–${YEAR}`, `${ADDED} · ${YEAR}`, `${DEFAULTED} · ${YEAR}`]);
     // NEO-672 (Jason, 2026-11-25): the Mariners cover 2023-2024 but are already on the card, so the
@@ -330,9 +343,9 @@ test(
     await expect(orSwapLine, "a pill is still offered, so the gap row points at it").toBeVisible();
 
     // NEO-678: "+ Add stint" carries a Manager box, unticked. Ticked, "+ Add" writes a MANAGING
-    // stint (players.addStint with role manager): its chip joins the career on file in career order,
-    // labelled " · Manager", and the Padres gap stays open, though the stint is the gap team for the
-    // set's year, because a manager stint is not a playing stint (every rule reads the playing career).
+    // stint (players.addStint with role manager). NEO-738: a managing stint counts like a playing
+    // one, so this one, the gap team for the set's year, covers the card: the gap and the Career
+    // tile are gone, the Padres group stays with no pills, and the card stays up.
     const addStint = gapRow.getByRole("button", { name: `+ Add stint for ${P}`, exact: true });
     await addStint.click();
     const stintTeam = gapRow.getByRole("combobox", { name: `Career team name for ${P}`, exact: true });
@@ -347,41 +360,58 @@ test(
     await expect(managerBox).toBeChecked();
     // The catalogue's one San Diego Padres: the typed name resolves it, so + Add is usable.
     await gapRow.getByRole("button", { name: `Add career team for ${P}`, exact: true, disabled: false }).click();
-    await expect(stintTeam, "+ Add wrote the stint and closed the form").toHaveCount(0);
-    await expect(addStint).toBeVisible();
+    await expect(career, "a manager stint on the card's team covers it: no career gap (NEO-738)").toHaveCount(0);
+    await expect(header("7", P), "a tile answer never moves the walk").toBeVisible();
+    await expect(gapTeam, "the Padres stay on the card").toBeVisible();
+    await expect(swapList(CHANGED), "no gap, so no swap pills").toHaveCount(0);
+    // #8 (the Padres) left the plan with #7: one card, #9, is still flagged.
+    await expectWalkProgress(page, 4, 5);
+    await expectAccessible(page, { within: walk, label: "Tidy Up walk, card after a manager stint closed the career gap" });
+    await saveAndNext(page);
+
+    // ── STEP 6: #8 is covered by the manager stint, so the walk lands on #9, the Tigers ──
+    await expect(header("9", P), "the manager stint cleared #8: the walk never shows it").toBeVisible();
+    await expect(header("8", P)).toHaveCount(0);
+    await expectWalkProgress(page, 5, 6);
+    await expect(gapText(SKIPPED)).toBeVisible();
+    await expect(career).toHaveAccessibleDescription("To check");
+    // The manager chip, labelled, in career order (the Career row lists every stint).
     await expect(onFile, "the manager chip, labelled, in career order").toHaveText([
       `${COVERED} · 2020–${YEAR}`,
       `${ADDED} · ${YEAR}`,
       `${DEFAULTED} · ${YEAR}`,
       `${CHANGED} · ${YEAR} · Manager`,
     ]);
-    await expect(gapText(CHANGED), "a manager stint is not a playing stint: the gap stays open").toBeVisible();
-    await expect(career).toHaveAccessibleDescription("To check");
-    await expect(defaultLine).toBeVisible();
-    await expect(header("7", P), "a tile answer never moves the walk").toBeVisible();
-    // The swap pills read the playing career too: still the same two.
+    // NEO-738: the swap pills read the whole career, so the team he only managed is offered too:
+    // the three 2024 starts in career order, then the Mariners.
     await expectSwapPills(
       [
         [ADDED, YEAR],
         [DEFAULTED, YEAR],
+        [CHANGED, YEAR],
+        [COVERED, `2020–${YEAR}`],
       ],
-      "a manager stint offers no swap",
+      "every career team covering 2023-2024, the managed Padres among them",
+      SKIPPED,
     );
+    await expect(orSwapLine, "the gap row points at the pills").toBeVisible();
+    await expect(defaultLine).toBeVisible();
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, Career tile with a manager stint on file" });
     await skipCard(page);
-    // #2, #3, #4 and #6 fixed; #7 still blue.
-    await expectTidyEndScreen(page, { fixed: 4, stillToCheck: 1 });
+    // #2, #3, #4, #6 and #7 fixed; #9 still blue.
+    await expectTidyEndScreen(page, { fixed: 5, stillToCheck: 1 });
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, end screen with a card still to check" });
     await finishTidyWalk(page);
-    // The checklist marks #7 blue, and nothing else.
+    // The checklist marks #9 blue, and nothing else.
     const marks = page.getByRole("img", { name: /^Card [0-9]+(, .*)? (needs attention|is worth a check): / });
     await expect(
-      page.getByRole("img", { name: /^Card 7(, .*)? is worth a check: team is missing from the player's career$/ }),
+      page.getByRole("img", { name: /^Card 9(, .*)? is worth a check: team is missing from the player's career$/ }),
     ).toBeVisible();
     await expect(marks).toHaveCount(1);
     await expect(needsYouPill(page)).toHaveText("1 needs you");
 
     // ── READ BACK: P's career holds the added and defaulted stints, and only the managing Padres stint ──
+    // (Save & next on #7, covered by the manager stint, wrote no default Padres stint; Skip on #9 no Tigers.)
     const pCareer = await openPlayer(page, P);
     await expect(pCareer.filter({ hasText: `${COVERED} · 2020–${YEAR}` })).toHaveCount(1);
     await expect(pCareer.filter({ hasText: `${ADDED} · ${YEAR}` }), "Add to career wrote the Rockies").toHaveCount(1);
@@ -391,7 +421,11 @@ test(
       pCareer.filter({ hasText: `${CHANGED} · ${YEAR}–${YEAR} · Manager` }),
       "the ticked Manager box wrote a managing Padres stint",
     ).toHaveCount(1);
-    await expect(pCareer.filter({ hasText: CHANGED }), "the team change, the swap and Skip wrote no Padres stint").toHaveCount(1);
+    await expect(
+      pCareer.filter({ hasText: CHANGED }),
+      "the team change, the swap and Save & next on the covered #7 wrote no playing Padres stint",
+    ).toHaveCount(1);
+    await expect(pCareer.filter({ hasText: SKIPPED }), "Skip wrote no Tigers stint").toHaveCount(0);
     await expect(pCareer).toHaveCount(4);
     await expectAccessible(page, { label: "Players admin, a career written on the Career tile" });
   },

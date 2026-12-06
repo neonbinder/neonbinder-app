@@ -214,8 +214,10 @@ describe("CareerTile", () => {
         context({
           players: [
             player({
-              stints: [{ teamId: "t-old", teamName: "El Paso Chihuahuas", fromYear: 2022, toYear: 2023 }],
-              managerStints: [{ teamId: "team-pad", teamName: "San Diego Padres", fromYear: 2018, toYear: 2019 }],
+              stints: [
+                { teamId: "t-old", teamName: "El Paso Chihuahuas", fromYear: 2022, toYear: 2023 },
+                { teamId: "team-pad", teamName: "San Diego Padres", fromYear: 2018, toYear: 2019, role: "manager" },
+              ],
             }),
           ],
         }),
@@ -224,7 +226,7 @@ describe("CareerTile", () => {
         .getAllByRole("listitem")
         .map((li) => li.textContent);
       expect(chips).toEqual(["San Diego Padres · 2018–2019 · Manager", "El Paso Chihuahuas · 2022–2023"]);
-      // Still a playing gap: the managing stint is no Padres playing stint.
+      // Still a gap for 2024: the Padres stint (managing, 2018-2019) ends before the set's year window.
       expect(screen.getByText("No San Diego Padres in the career by 2024.")).toBeTruthy();
     });
 
@@ -233,29 +235,27 @@ describe("CareerTile", () => {
       expect(screen.getByText("No career on file yet.")).toBeTruthy();
     });
 
-    it("a player who has only managed says 'No playing career on file yet.' beside the Manager chips (NEO-678)", () => {
+    it("a player who has only managed has a career: the normal gap line beside the Manager chips (NEO-738)", () => {
       renderTile(
         [gapItem],
         context({
           players: [
             player({
-              stints: [],
-              managerStints: [{ teamId: "t-old", teamName: "El Paso Chihuahuas", fromYear: 2018, toYear: 2019 }],
+              stints: [{ teamId: "t-old", teamName: "El Paso Chihuahuas", fromYear: 2018, toYear: 2019, role: "manager" }],
             }),
           ],
         }),
       );
-      expect(screen.getByText("No playing career on file yet.")).toBeTruthy();
+      expect(screen.getByText("No San Diego Padres in the career by 2024.")).toBeTruthy();
       expect(screen.queryByText("No career on file yet.")).toBeNull();
+      expect(screen.queryByText("No playing career on file yet.")).toBeNull();
       expect(screen.getByText("El Paso Chihuahuas · 2018–2019 · Manager")).toBeTruthy();
     });
 
-    it("more manager stints than the page holds still count as a managing career (NEO-678)", () => {
-      renderTile(
-        [gapItem],
-        context({ players: [player({ stints: [], managerStints: [], managerStintsMore: true })] }),
-      );
-      expect(screen.getByText("No playing career on file yet.")).toBeTruthy();
+    it("more stints than the page holds still count as a career (NEO-738)", () => {
+      renderTile([gapItem], context({ players: [player({ stints: [], stintsMore: true })] }));
+      expect(screen.getByText("No San Diego Padres in the career by 2024.")).toBeTruthy();
+      expect(screen.queryByText("No career on file yet.")).toBeNull();
     });
 
     describe("'Add to career' writes the card's team to the PLAYER from the set's year (A8, main's default stint)", () => {
@@ -321,6 +321,20 @@ describe("CareerTile", () => {
       it("says 'Or swap the card's team below.' while the gap is open and a career team covers the set's year", () => {
         // The default player's El Paso stint (2022–2023) is inside a 2024 set's window.
         renderTile([gapItem]);
+        expect(screen.getByText("Or swap the card's team below.")).toBeTruthy();
+      });
+
+      it("a managing stint covering the set's year offers the swap too (NEO-738)", () => {
+        renderTile(
+          [gapItem],
+          context({
+            players: [
+              player({
+                stints: [{ teamId: "t-old", teamName: "El Paso Chihuahuas", fromYear: 2023, toYear: 2024, role: "manager" }],
+              }),
+            ],
+          }),
+        );
         expect(screen.getByText("Or swap the card's team below.")).toBeTruthy();
       });
 
@@ -466,7 +480,7 @@ describe("CareerTile", () => {
           context({
             players: [
               player({
-                managerStints: [{ teamId: "team-pad", teamName: "San Diego Padres", fromYear: 2024, toYear: 2024 }],
+                stints: [{ teamId: "team-pad", teamName: "San Diego Padres", fromYear: 2024, toYear: 2024, role: "manager" }],
               }),
             ],
           }),
@@ -482,7 +496,7 @@ describe("CareerTile", () => {
           context({
             players: [
               player({
-                managerStints: [{ teamId: "team-pad", teamName: "San Diego Padres", fromYear: 2025 }],
+                stints: [{ teamId: "team-pad", teamName: "San Diego Padres", fromYear: 2025, role: "manager" }],
               }),
             ],
           }),
@@ -533,19 +547,20 @@ describe("CareerTile", () => {
         expect(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" })).toBeTruthy();
       });
 
-      it("a MANAGING stint for that team in the year leaves the form open: only a playing stint counts (NEO-678)", () => {
+      it("a MANAGING stint for that team in the year leaves the form closed: it counts like a playing one (NEO-738)", () => {
         renderTile(
           [gapItem],
           context({
             players: [
               player({
-                managerStints: [{ teamId: "team-pad", teamName: "San Diego Padres", fromYear: 2024, toYear: 2024 }],
+                stints: [{ teamId: "team-pad", teamName: "San Diego Padres", fromYear: 2024, toYear: 2024, role: "manager" }],
               }),
             ],
           }),
           madeHere(),
         );
-        expect(screen.getByText("Prefilled San Diego Padres 2024-2024")).toBeTruthy();
+        expect(screen.queryByText(/Prefilled/)).toBeNull();
+        expect(screen.getByRole("button", { name: "+ Add stint for Jackson Merrill" })).toBeTruthy();
       });
 
       it("a stint for that team that starts after the year does not count", () => {

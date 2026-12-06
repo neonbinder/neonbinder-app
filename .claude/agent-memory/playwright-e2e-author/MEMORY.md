@@ -208,6 +208,7 @@
 - [Reconcile picks demo](patterns_reconcile_picks_demo_spec.md) — NEO-716 handles, pick = aria-pressed; demo axe via Demo theme radios; axe varies with scroll
 - [Dashboard title via The Chase](patterns_dashboard_title_via_the_chase.md) — Want the row; Chase link name is the title
 - [NPB PDF spec](patterns_npb_pdf_spec_manager_stint_and_drawer_chips.md) — NEO-715 namesakes in a hand-made sport, MGR gap/prefill handles, admin stint read-back
+- [Manager stint counts (NEO-738)](patterns_manager_stint_counts_like_playing_neo738.md) — closes the gap, clears siblings, swap pill, spine chip; prefill negative unreachable
 - [Hold a Convex action](patterns_hold_a_convex_action_to_stage_a_client_race.md) — NEO-718 client race on cue; Set Up rail skipped names
 - [Real wizard set](patterns_real_wizard_set_from_recorded_insert_lists.md) — pick from recorded insert lists; ?step= nav; hold fetchRawOptions for the skeleton
 - [Set Up wizard skip + auto-save](patterns_set_up_wizard_next_skips_checked_steps.md) — NEO-724: passed = checked; auto-save + no-pre-pick negative; footer place by boundingBox (mobile-only fill); plant restore clash
@@ -222,3 +223,4 @@
 - [ChoiceList Change, said-once](patterns_choicelist_change_description_and_said_once_reason.md) — NEO-729 Change described by folded line; 2+ rows share a reason; readonly joined title
 - [Drive the new path](drive-the-new-path-not-the-old-one.md) — a click spec stays green when only the preselect path is new; drive the default
 - [Hand link from a server pair](patterns_hand_link_from_a_server_pair_in_match_cards.md) — Unlink → Keeping, Select, Link; keep server-pair + hand-link coverage both
+- [Settle an on-screen walk card](patterns_settle_an_on_screen_walk_card_from_a_second_tab.md) — NEO-737 step-past: 2nd-tab stint, header-click touch, plants
