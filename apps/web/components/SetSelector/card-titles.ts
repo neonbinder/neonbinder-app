@@ -443,7 +443,13 @@ function assessAll(
   const out: CardTitleAssessment[] = [];
   cards.forEach((card, i) => {
     if (existing.has(i)) return;
-    const names = cardNames(card, teamAnswers?.[i], index, titleContext);
+    // NEO-742 — the card's own name stands where the players go, as the born
+    // row titles it (`buildCardRowForInsert`). The row has no `nameOnCard`
+    // before the commit links its players, so no printed names are passed.
+    const names = {
+      ...cardNames(card, teamAnswers?.[i], index, titleContext),
+      cardName: card.cardName,
+    };
     const facts = {
       cardNumber: card.cardNumber,
       isRookie: card.isRookie,

@@ -93,3 +93,44 @@ export function isPeopleOnlyCardName(input: {
   );
   return words.every((w) => people.has(w));
 }
+
+function hasRun(words: readonly string[], phrase: readonly string[]): boolean {
+  if (phrase.length === 0) return false;
+  for (let i = 0; i + phrase.length <= words.length; i += 1) {
+    if (phrase.every((w, j) => words[i + j] === w)) return true;
+  }
+  return false;
+}
+
+/**
+ * NEO-742 (existing text is never rewritten) — `cardSubjectName` as it was
+ * before the card's name became the title's subject, so a title written then
+ * still reads as the builder's own (`preNeo742Inputs`). A name that added
+ * nothing the players say was left out: one made only of the people's own
+ * words (the players', their printed spellings, the cameos'), or one that
+ * already contained every player (or every printed name). Used only to
+ * recognise old text, never to build a new title.
+ */
+export function cardSubjectNameBeforeNeo742(input: {
+  cardName: string | undefined;
+  playerNames?: readonly string[];
+  printedPlayerNames?: readonly string[];
+  cameoNames?: readonly string[];
+}): string | undefined {
+  const name = (input.cardName ?? "").trim();
+  if (!hasCardName(name)) return undefined;
+  const words = nameWords(name);
+  if (words.length === 0) return undefined;
+  const clean = (list: readonly string[] | undefined) =>
+    (list ?? []).map((n) => n.trim()).filter(Boolean);
+  const players = clean(input.playerNames);
+  const printed = clean(input.printedPlayerNames);
+  const cameos = clean(input.cameoNames);
+  const people = new Set([...players, ...printed, ...cameos].flatMap(nameWords));
+  if (words.every((w) => people.has(w))) return undefined;
+  const containsAll = (list: readonly string[]) =>
+    list.length > 0 && list.every((n) => hasRun(words, nameWords(n)));
+  const record = players.length > 0 ? players : cameos;
+  if (containsAll(record) || (players.length > 0 && containsAll(printed))) return undefined;
+  return name;
+}

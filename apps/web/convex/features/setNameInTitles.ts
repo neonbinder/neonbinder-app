@@ -30,7 +30,7 @@
 import {
   assessListingTitle,
   leftOutOfTitle,
-  preNeo693Inputs,
+  earlierBuildInputs,
   titleDescription,
   type ListingCardInputs,
 } from "./generateListing";
@@ -162,12 +162,12 @@ export function retitleForSetName(args: {
   };
   const stored = storedTitle?.trim() ?? "";
   // No title yet, or the one the generator built under the old name: today's
-  // build, or the one it wrote before NEO-693 (existing text is never
+  // build, or one it wrote before NEO-693 or NEO-742 (existing text is never
   // rewritten, so a card written then is still the builder's own).
   if (
     stored === "" ||
     stored === before.title ||
-    stored === assessListingTitle(preNeo693Inputs(inputsBefore)).title
+    earlierBuildInputs(inputsBefore).some((b) => stored === assessListingTitle(b).title)
   ) {
     return stored === after.title ? { kind: "leave" } : generated();
   }

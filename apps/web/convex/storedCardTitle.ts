@@ -31,7 +31,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import {
   assessListingTitle,
   generateListingDescription,
-  preNeo693Inputs,
+  earlierBuildInputs,
   type ListingCardInputs,
   type ListingTeamSplit,
   type ListingTitleAssessment,
@@ -338,8 +338,9 @@ export async function titleForStoredCard(
 
 /**
  * NEO-693 (Q4: existing text is never rewritten) — every text the builder
- * would have written for `inputs`: today's and the one it wrote before NEO-693
- * (`preNeo693Inputs`). A stored title or description that equals either is
+ * would have written for `inputs`: today's and the ones it wrote before
+ * NEO-693 and before NEO-742 (`earlierBuildInputs`). A stored title or
+ * description that equals any is
  * still the builder's own, so the write paths that refresh generated text
  * (a rename, a player link, a cameo, a team removal, a new set name) keep
  * refreshing a card written before the chips became the record, rather than
@@ -353,7 +354,7 @@ export function generatedTextForms(
   inputs: ListingCardInputs,
   options: { cameoNames?: ReadonlyArray<string> } = {},
 ): { titles: string[]; descriptions: string[] } {
-  const builds = [inputs, preNeo693Inputs(inputs)];
+  const builds = [inputs, ...earlierBuildInputs(inputs)];
   const withCameos = options.cameoNames === undefined ? {} : { cameoNames: options.cameoNames };
   return {
     titles: [...new Set(builds.map((b) => assessListingTitle(b).title))],

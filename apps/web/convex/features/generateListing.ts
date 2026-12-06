@@ -78,7 +78,11 @@ import { singularTypeName, singularWord } from "../listingShortName";
 export { singularTypeName };
 import { isGenerationalSuffix } from "../../lib/players/name-fragment";
 import { teamFullName } from "../../lib/teams/team-name";
-import { cardSubjectName, isPeopleOnlyCardName } from "../../lib/cards/unnamed-card";
+import {
+  cardSubjectName,
+  cardSubjectNameBeforeNeo742,
+  isPeopleOnlyCardName,
+} from "../../lib/cards/unnamed-card";
 import { splitMarketplacePlayerNames } from "../lib/splitPlayerNames";
 import { foldNameForCompare } from "../../lib/entities/normalize-name";
 import { foldWord, parallelAfterInsert, parallelOpensWithInsert } from "../listingShortName";
@@ -248,6 +252,15 @@ export type ListingCardInputs = {
    * written then as still the builder's own (`storedCardTitle.generatedTextForms`).
    */
   preNeo693?: true;
+  /**
+   * NEO-742 (existing text is never rewritten) — build the title as it was
+   * built BEFORE the card's name became its subject: the players always named
+   * (each with its first-name short form), the name ahead of them only when
+   * it said something the people did not (`cardSubjectNameBeforeNeo742`), and
+   * a tag the name says still added. Set only by `preNeo742Inputs`, to
+   * recognise a title written then as still the builder's own.
+   */
+  preNeo742?: true;
   printRun?: number;
   /**
    * NEO-714 — `cardChecklist.unnumberedPrintRun`: a known print run that is
@@ -608,6 +621,24 @@ export function preNeo693Inputs(inputs: ListingCardInputs): ListingCardInputs {
     ...rest
   } = inputs;
   return { ...rest, preNeo693: true };
+}
+
+/**
+ * NEO-742 (existing text is never rewritten) — `inputs` as the card's title
+ * was built before NEO-742 (`ListingCardInputs.preNeo742`).
+ */
+export function preNeo742Inputs(inputs: ListingCardInputs): ListingCardInputs {
+  return { ...inputs, preNeo742: true };
+}
+
+/**
+ * Every earlier build of the card's text, to recognise a stored title or
+ * description as the builder's own: before NEO-693, before NEO-742, and both.
+ * Today's build is the caller's own `inputs`.
+ */
+export function earlierBuildInputs(inputs: ListingCardInputs): ListingCardInputs[] {
+  const preNeo693 = preNeo693Inputs(inputs);
+  return [preNeo693, preNeo742Inputs(inputs), preNeo742Inputs(preNeo693)];
 }
 
 /** NEO-693 — the chips `otherAttributes` carries that hold an error's detail. */
@@ -1392,6 +1423,21 @@ function titleNaming(inputs: ListingCardInputs): TitleNaming {
   const printed = distinctNames(inputs.printedPlayerNames);
   const cameos = distinctNames(inputs.cameoNames);
   const own = new Set(players.map((p) => p.toLowerCase()));
+  if (inputs.preNeo742 === true) {
+    // The title as it was built before NEO-742: the players are always named,
+    // and the name stands ahead of them only when it said more than they did.
+    const subject = cardSubjectNameBeforeNeo742({
+      cardName: inputs.subjectName,
+      playerNames: players,
+      printedPlayerNames: printed,
+      cameoNames: cameos,
+    });
+    return {
+      ...(subject ? { subject } : {}),
+      people: players.map((full) => ({ full, short: withoutFirstName(full) })),
+      own,
+    };
+  }
   const subject = subjectOf(inputs);
   if (!subject) {
     return {
@@ -1463,6 +1509,8 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
   const players = naming.people.map(({ full, short }) => ({ full, short, firstOut: false }));
   const cardNumber = inputs.cardNumber?.trim();
   const subject = naming.subject;
+  // NEO-742 — before it, a tag the card's name said was still added.
+  const legacyNaming = inputs.preNeo742 === true;
   const cameos = distinctNames(inputs.cameoNames)
     .filter((name) => !naming.own.has(name.toLowerCase()) && !(subject && subjectSays(subject, name)))
     .map((name) => ({ name, in: true }));
@@ -1507,7 +1555,7 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
   // (folded, case aside), is not pushed: the name is never cut, so it says the
   // tag for good.
   const pushChip = (kind: TailKind, text: string) => {
-    if (subject && subjectSays(subject, text)) return;
+    if (!legacyNaming && subject && subjectSays(subject, text)) return;
     push(kind, text);
   };
   // A token the title already says sits out, latent, in its own place.
@@ -1579,7 +1627,7 @@ function fullTitleState(inputs: ListingCardInputs, parts: DescriptionParts): {
   if (
     inputs.isRookie &&
     !repeats.rc &&
-    !(subject && subjectSays(subject, "RC")) &&
+    !(!legacyNaming && subject && subjectSays(subject, "RC")) &&
     !alreadySaid(renderTitle(state), "Rookie")
   ) {
     push("rookie", "Rookie");
