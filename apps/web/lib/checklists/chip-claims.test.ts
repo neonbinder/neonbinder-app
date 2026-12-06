@@ -139,10 +139,28 @@ describe("a row's chip claim, with nothing else moved", () => {
     expect(roma.chips).toBeUndefined();
   });
 
-  it("keeps a name that holds the letters, and a name that is only a chip", () => {
+  it("keeps a name that holds the letters, and empties a name that is only a chip, like RC", () => {
     expect(rows("10 Alassan Costa - Angels")[0]).toMatchObject({ players: ["Alassan Costa"] });
     expect(rows("11 Lloyd Cole - Angels")[0].chips).toBeUndefined();
-    expect(rows("12 LL - Angels")[0]).toMatchObject({ players: ["LL"], chips: ["LL"] });
+    expect(rows("12 LL - Angels")[0]).toMatchObject({ players: [], teams: ["Angels"], chips: ["LL"] });
+    // No "" name beside a real one.
+    expect(rows("13 Smith / LL - Angels")[0].players).toEqual(["Smith"]);
+    // With no team either, it is skipped the way "5 RC" is.
+    const rc = parsePublishedChecklist("5 RC");
+    const cl = parsePublishedChecklist("394 CL");
+    expect(rc.rows).toEqual([]);
+    expect(cl.rows).toEqual(rc.rows);
+    expect(cl.skipped.map((s) => s.reason)).toEqual(rc.skipped.map((s) => s.reason));
+  });
+
+  it("sets aside a line piece that mixes chips and markers, like RC", () => {
+    const [mixed] = rows("7 Name - LL RC");
+    expect(mixed).toMatchObject({ players: ["Name"], chips: ["LL"] });
+    expect(mixed.teams).toEqual([]);
+    expect(mixed.rookie).toBe(rows("7 Name - RC")[0].rookie);
+    const [slash] = rows("7 Name - TC/CL");
+    expect(slash).toMatchObject({ players: ["Name"], chips: ["TC", "CL"] });
+    expect(slash.teams).toEqual([]);
   });
 
   it("sets no chips key on a row that prints none", () => {
