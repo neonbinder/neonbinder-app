@@ -126,6 +126,19 @@ describe("a row's chip claim, with nothing else moved", () => {
     expect(rows("7 Ciro Immobile - FBC")[0].chips).toEqual(["1ST"]);
   });
 
+  it("sets a chip-only line piece aside as a marker, like RC, never the team", () => {
+    const [only] = rows("7 Name - LL");
+    expect(only).toMatchObject({ players: ["Name"], chips: ["LL"] });
+    expect(only.teams).toEqual([]);
+    expect(rows("7 Name - LL - Mets")[0]).toMatchObject({ players: ["Name"], teams: ["Mets"], chips: ["LL"] });
+    expect(rows("7 Name - TC CL")[0]).toMatchObject({ players: ["Name"], chips: ["TC", "CL"] });
+    expect(rows("7 Name - TC CL")[0].teams).toEqual([]);
+    // A club that starts with the letters is still a team, and claims nothing.
+    const [roma] = rows("7 Name - AS Roma");
+    expect(roma).toMatchObject({ players: ["Name"], teams: ["AS Roma"] });
+    expect(roma.chips).toBeUndefined();
+  });
+
   it("keeps a name that holds the letters, and a name that is only a chip", () => {
     expect(rows("10 Alassan Costa - Angels")[0]).toMatchObject({ players: ["Alassan Costa"] });
     expect(rows("11 Lloyd Cole - Angels")[0].chips).toBeUndefined();

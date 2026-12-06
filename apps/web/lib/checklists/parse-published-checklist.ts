@@ -639,6 +639,21 @@ function dropChipTokens(name: string): string {
 }
 
 /**
+ * NEO-743: a line piece that is nothing but chip tokens (" - LL", " - TC CL"),
+ * which is a marker like RC, never a team. Whole capital tokens, as
+ * `dropChipTokens` reads them.
+ */
+function isChipOnlyPart(part: string): boolean {
+  const rest = part.replace(CHIP_NAME_TOKENS, "$1").replace(/[\s,]+/g, "");
+  return part.trim() !== "" && rest === "";
+}
+
+/** A line piece set aside as a note: only markers (RC, SP, 1st) or only chip tokens. */
+function isMarkerOnlyPart(part: string): boolean {
+  return cleanNamePart(part).trim() === "" || isChipOnlyPart(part);
+}
+
+/**
  * NEO-734: a cell that is nothing but a rookie tag ("Rookie", "ROOKIE",
  * "rookie", "RC"), the whole cell. A PDF's tag column prints it beside the
  * team on the cards that are rookies. This is a column's whole cell, not a
@@ -1097,7 +1112,7 @@ function splitPlayerAndTeam(rest: string): { playerPart: string; teamPart: strin
     .split(/ [-–—] /)
     .map((part) => part.replace(/^[-–—] ?| ?[-–—]$/g, "").trim())
     .filter((part, i) => {
-      const keep = i === 0 || cleanNamePart(part).trim() !== "";
+      const keep = i === 0 || !isMarkerOnlyPart(part);
       if (!keep) notes.push(part);
       return keep;
     });
@@ -1116,7 +1131,7 @@ function splitPlayerAndTeam(rest: string): { playerPart: string; teamPart: strin
   for (const piece of (parts[0] ?? "").split(", ")) {
     if (commaParts.length > 0 && NAME_SUFFIX.test(piece)) {
       commaParts[commaParts.length - 1] += `, ${piece}`;
-    } else if (commaParts.length === 0 || cleanNamePart(piece).trim() !== "") {
+    } else if (commaParts.length === 0 || !isMarkerOnlyPart(piece)) {
       commaParts.push(piece);
     } else {
       notes.push(piece);
