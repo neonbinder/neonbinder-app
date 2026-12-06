@@ -259,3 +259,24 @@ add form sits on the page `bg-surface` (dark #0a0a0a, light #f7f8fc).
 The "same name" badge (`bg-neon-blue/20 text-neon-blue-text`) fails in LIGHT
 only; dark passes (5.29 / 6.25 at rest). A same-hue tint behind
 neon-blue-text in light always costs contrast — drop the fill, keep a border.
+
+## Role tokens on plain `bg-raised` / `bg-raised-deep`, both themes (NEO-381, 2026-12-05)
+
+Dark: raised = gray-800 #1e2939, raised-deep = gray-900 #101828, ink-3 = #90a1b9,
+neon-pink-text = #ff40a3, neon-green-text = #00d558. Light: raised and raised-deep
+are #ffffff, ink-3 #57516e, pink-text #c40068, green-text #007a3b.
+
+| Text | Dark raised | Dark raised-deep | Light white |
+|---|---|---|---|
+| ink-3 | 5.58 | 6.75 | 7.48 |
+| neon-pink-text | **4.55** (no margin) | 5.51 | 5.92 |
+| neon-green-text | 7.45 | — | 5.46 |
+
+Pink error text on dark `bg-raised` clears 4.5:1 by only 0.05. Any tint or opacity
+over it fails.
+
+## `bg-chip text-ink` (neutral chip, e.g. StockPhotoChip; NEO-381, 2026-12-05)
+
+Dark: white on --chip oklch(37.3% 0.034 259.733) (~gray-700 #364153) ≈ 10.1:1.
+Light: #18122b on #e8eaf2 ≈ 15:1. Both pass 1.4.3 at text-xs. Over a photo the
+chip's own fill is the ground, so the photo behind it does not matter.

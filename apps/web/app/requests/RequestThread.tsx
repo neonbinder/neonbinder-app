@@ -9,7 +9,7 @@ import { PLATFORM_NAME } from "@/lib/marketplace/listing-copy";
 import { REQUEST_COPY } from "@/lib/requests/copy";
 import type { RequestEvent, RequestResolution, RequestSide } from "@/lib/requests/types";
 import { statusPill } from "./statusPill";
-import { eventLine, messageTime, senderWord, THREAD_COPY, type ThreadSide } from "./threadCopy";
+import { eventLine, messageTime, PHOTO_THREAD_COPY, senderWord, THREAD_COPY, type ThreadSide } from "./threadCopy";
 
 /** A callback ref the page hands down to take the keyboard to the heading when a thread opens. */
 type HeadingRef = (el: HTMLHeadingElement | null) => void;
@@ -69,7 +69,12 @@ interface ThreadMessage {
  * beside Send (the sync review's Mark fixed and Not a bug), acting on the
  * words in the one box; `composerHint` is the line under the box that says
  * what those words do, `placeholder` an example that is plainly not real text,
- * `replyLabel` the box's name when it does more than reply.
+ * `replyLabel` the box's name when it does more than reply. `goneText`
+ * words the line a thread that has gone leaves (NEO-381: a photo suggestion
+ * just withdrawn); absent, it is `THREAD_COPY.gone`.
+ *
+ * NEO-381 — on a photo suggestion the collector's way out is the panel's
+ * Withdraw, so the thread offers no Close request there.
  */
 export function RequestThread({
   side,
@@ -82,6 +87,7 @@ export function RequestThread({
   composerHint,
   placeholder,
   replyLabel,
+  goneText,
 }: {
   side: ThreadSide;
   id: string;
@@ -93,6 +99,7 @@ export function RequestThread({
   composerHint?: string;
   placeholder?: string;
   replyLabel?: string;
+  goneText?: string;
 }) {
   // Keyed, so a draft, a confirm or a status line never follows the reader to the next thread.
   return (
@@ -108,6 +115,7 @@ export function RequestThread({
       composerHint={composerHint}
       placeholder={placeholder}
       replyLabel={replyLabel}
+      goneText={goneText}
     />
   );
 }
@@ -123,6 +131,7 @@ function Thread({
   composerHint,
   placeholder,
   replyLabel,
+  goneText,
 }: {
   side: ThreadSide;
   id: string;
@@ -134,6 +143,7 @@ function Thread({
   composerHint?: string;
   placeholder?: string;
   replyLabel?: string;
+  goneText?: string;
 }) {
   const collectorData = useQuery(api.requests.thread, side === "collector" ? { id } : "skip");
   const crewData = useQuery(api.requests.crewThread, side === "crew" ? { id } : "skip");
@@ -162,7 +172,7 @@ function Thread({
   if (data === null) {
     return (
       <p ref={goneLine} tabIndex={-1} role="status" className="rounded-md text-sm text-ink-2 focus-outline">
-        {THREAD_COPY.gone}
+        {goneText ?? THREAD_COPY.gone}
       </p>
     );
   }
@@ -178,6 +188,7 @@ function Thread({
       // The collector's own list words it: "Your move", "Fixed", "Closed"; the crew's review shows its own outcome.
       status={side === "collector" ? statusPill(request) : undefined}
       closed={request.state === "closed"}
+      photo={request.kind === "photo"}
       messages={messages}
       truncated={truncated}
       panel={panel}
@@ -199,6 +210,7 @@ function Open({
   platform,
   status,
   closed,
+  photo,
   messages,
   truncated,
   panel,
@@ -216,6 +228,8 @@ function Open({
   platform: string | undefined;
   status: { word: string; cls: string } | undefined;
   closed: boolean;
+  /** A photo suggestion: a reply never reopens it. */
+  photo: boolean;
   messages: ThreadMessage[];
   truncated: boolean;
   panel?: ReactNode;
@@ -377,7 +391,7 @@ function Open({
             </p>
           )}
         </div>
-        {side === "collector" && !closed && !confirming && (
+        {side === "collector" && !closed && !photo && !confirming && (
           <NeonButton
             ref={closeButton}
             type="button"
@@ -448,7 +462,7 @@ function Open({
         <Textarea
           ref={field}
           label={replyLabel ?? THREAD_COPY.replyLabel[side]}
-          placeholder={closed ? THREAD_COPY.closedPlaceholder : placeholder}
+          placeholder={closed && !photo ? THREAD_COPY.closedPlaceholder : placeholder}
           value={draft}
           aria-invalid={needsWords || undefined}
           aria-describedby={[composerHint ? hintId : undefined, needsWords ? problemId : undefined].filter(Boolean).join(" ") || undefined}
@@ -475,7 +489,11 @@ function Open({
               {busyWith === "send" ? THREAD_COPY.sending : THREAD_COPY.send}
             </NeonButton>
           </div>
-          {closed && <p className="text-xs text-ink-3">{THREAD_COPY.reopensFor[side]}</p>}
+          {closed && (
+            <p className="text-xs text-ink-3">
+              {photo ? PHOTO_THREAD_COPY.staysClosed[side] : THREAD_COPY.reopensFor[side]}
+            </p>
+          )}
         </div>
         {/* Both mounted from the start so each is announced; empty, each hides itself. */}
         <p role="status" className="text-sm text-neon-green-text empty:hidden">

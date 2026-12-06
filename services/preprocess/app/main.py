@@ -58,7 +58,9 @@ from app import cropper, prewarm
 from app import edit as photo_edit
 from app.classify import ClassifyError
 from app.copy_photos import (
+    CATALOG_LONG_EDGE,
     COPY_PHOTO_CONTENT_TYPE,
+    COPY_PHOTO_LONG_EDGE,
     CopyPhotoTooLargeError,
     DerivedCopyPhotos,
     derive_copy_photos,
@@ -1899,7 +1901,9 @@ def derive_copy_photos_route(
 #               two sizes base64-encoded, since they go to R2, which this
 #               service holds no key for. Never classifies.
 #
-# Both make the sizes with `app.copy_photos` (1600 px / 360 px long edge,
+# The bytes form takes an optional `size` (`copy` 1600 px, the default, or
+# `catalog` 1000 px, NEO-381); the scan form is always `copy`. Both make the
+# sizes with `app.copy_photos` (that cap / 360 px,
 # never enlarged, the same byte caps and quality steps), carrying the
 # source's ICC profile and pixel density.
 
@@ -1933,10 +1937,25 @@ _RENDER_EDIT_REQUEST_BODY = {
                         "type": "string",
                         "description": "The PhotoEdit as JSON: {turns, crop}.",
                     },
+                    "size": {
+                        "type": "string",
+                        "enum": ["copy", "catalog"],
+                        "default": "copy",
+                        "description": "The image's long-edge cap: copy 1600 px, catalog 1000 px.",
+                    },
                 },
             },
         },
     },
+}
+
+
+# The long-edge cap `/render-edit` makes the stored image at (NEO-381). An
+# allowlist: any other value is refused. The thumbnail is 360 px either way.
+RenderSize = Literal["copy", "catalog"]
+_RENDER_SIZE_LONG_EDGE: dict[str, int] = {
+    "copy": COPY_PHOTO_LONG_EDGE,
+    "catalog": CATALOG_LONG_EDGE,
 }
 
 
@@ -2044,7 +2063,13 @@ def _encode_edit_crop(
     raise CopyPhotoTooLargeError("no JPEG quality fits the crop ceiling")
 
 
-def _render(source_bytes: bytes, edit: photo_edit.PhotoEdit, *, keep_crop: bool) -> _Rendered:
+def _render(
+    source_bytes: bytes,
+    edit: photo_edit.PhotoEdit,
+    *,
+    keep_crop: bool,
+    size: RenderSize = "copy",
+) -> _Rendered:
     """Decode, apply the edit, and make the sizes. Raises `_RenderFailedError`.
 
     `source_bytes` must already be uprighted and pixel-checked. Profile and
@@ -2075,7 +2100,12 @@ def _render(source_bytes: bytes, edit: photo_edit.PhotoEdit, *, keep_crop: bool)
 
     try:
         crop_bytes = _encode_edit_crop(rendered, icc_profile, dpi) if keep_crop else None
-        sizes = derive_copy_photos_from_image(rendered, icc_profile=icc_profile, dpi=dpi)
+        sizes = derive_copy_photos_from_image(
+            rendered,
+            icc_profile=icc_profile,
+            dpi=dpi,
+            long_edge=_RENDER_SIZE_LONG_EDGE[size],
+        )
     except CopyPhotoTooLargeError as exc:
         raise _RenderFailedError(
             _error(status.HTTP_422_UNPROCESSABLE_CONTENT, "PHOTO_TOO_LARGE", str(exc))
@@ -2141,9 +2171,12 @@ async def render_edit(
 
 async def _render_edit_bytes(request: Request) -> RenderEditResponse | JSONResponse:
     """The bytes form: a stored photo in, its two sizes out, nothing written."""
-    async with request.form(max_files=1, max_fields=2) as form:
+    async with request.form(max_files=1, max_fields=3) as form:
         upload = form.get("image")
         raw_edit = form.get("edit")
+        size = form.get("size", "copy")
+        if size not in _RENDER_SIZE_LONG_EDGE:
+            return _invalid_edit_response("invalid fields: size")
         if not isinstance(upload, FormFile):
             return _error(status.HTTP_400_BAD_REQUEST, "MISSING_IMAGE", "image is required")
         if not isinstance(raw_edit, str):
@@ -2163,11 +2196,11 @@ async def _render_edit_bytes(request: Request) -> RenderEditResponse | JSONRespo
                 status.HTTP_415_UNSUPPORTED_MEDIA_TYPE: "UNSUPPORTED_MEDIA_TYPE",
             }.get(exc.status_code, "INVALID_IMAGE")
             return _error(exc.status_code, code, str(exc.detail))
-    return await run_in_threadpool(_render_edit_bytes_sync, image_bytes, edit)
+    return await run_in_threadpool(_render_edit_bytes_sync, image_bytes, edit, size)
 
 
 def _render_edit_bytes_sync(
-    image_bytes: bytes, edit: photo_edit.PhotoEdit
+    image_bytes: bytes, edit: photo_edit.PhotoEdit, render_size: RenderSize = "copy"
 ) -> RenderEditResponse | JSONResponse:
     started = time.monotonic()
     try:
@@ -2185,7 +2218,7 @@ def _render_edit_bytes_sync(
         # A stored photo carries no orientation tag today, but one that did
         # would be shown uprighted, so that is the frame its edit was drawn in.
         upright, _orientation = apply_exif_orientation(image_bytes)
-        rendered = _render(upright, edit, keep_crop=False)
+        rendered = _render(upright, edit, keep_crop=False, size=render_size)
     except _RenderFailedError as failure:
         return failure.response
     except Exception:

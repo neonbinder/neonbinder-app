@@ -67,6 +67,8 @@ import {
   type FoldShape,
 } from "./collection";
 import { dropPhotos } from "./copyPhotos";
+import { queueCardRequestPhotos } from "./catalogPhotos";
+import { pendingCatalogSourceIds } from "./lib/catalogPhotoRows";
 import { MAX_SET_VARIANTS, walkSetVariants } from "./collectionCatalog";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import {
@@ -80,8 +82,12 @@ import { cardRequestKindValidator, cardRequestStatusValidator, catalogResolution
 import { closeRequest, createRequest, postMessage } from "./requests";
 import { deleteRequestWithMessages } from "./syncReports";
 
-/** A card or set request (the engine's sync reports are not this module's). */
-type RequestRow = Exclude<Doc<"requests">, { kind: "sync" }>;
+/** A card or set request (the engine's sync reports are not this module's; nor are NEO-381's photo suggestions, `catalogPhotos.ts`). */
+type RequestRow = Extract<Doc<"requests">, { kind: "card" | "set" }>;
+/** NEO-381 — a row of the admin queue: a card or set request, or a photo suggestion. */
+type QueueRow = Extract<Doc<"requests">, { kind: "card" | "set" | "photo" }>;
+const isCatalogRequest = (r: Doc<"requests">): r is RequestRow => r.kind === "card" || r.kind === "set";
+const isQueueRow = (r: Doc<"requests">): r is QueueRow => r.kind === "card" || r.kind === "set" || r.kind === "photo";
 /**
  * A request's status as this module's readers see it: `waiting`, `added`,
  * `declined` (the crew's decisions, as before) and, NEO-720, `closed` (the
@@ -136,6 +142,17 @@ const MAX_VARIANT_NAME = 120;
 const MAX_NOTES = 2000;
 const MAX_SEARCHED = 200;
 const MAX_DECISION_NOTE = 500;
+
+/**
+ * NEO-381 — what the collector reads in their thread when their card
+ * request's photo is queued to become the catalog card's stock photo
+ * (`approveCard`, `useAsStockPhoto`). The render has not run yet, so it says
+ * so; the render posts how it came out (`catalogPhotos.tellCardRequestOutcome`).
+ * `sides` is how many sides were queued. Flagged for copy sign-off.
+ */
+export function stockPhotoConsentLine(sides: number): string {
+  return `${sides === 1 ? "Your photo is" : "Your photos are"} being made into this card's stock photo for everyone.`;
+}
 
 const CARD_BEARING = new Set(["variantType", "insert", "parallel"]);
 
@@ -196,10 +213,14 @@ export const myRequestValidator = v.object({
   cards: v.number(),
 });
 
+/** NEO-381 — the kinds the admin queue lists: card and set requests, and photo suggestions. */
+const QUEUE_KINDS = ["card", "set", "photo"] as const;
+
 /** One request in the admin queue. */
 export const queueItemValidator = v.object({
   _id: v.id("requests"),
-  kind: cardRequestKindValidator,
+  /** NEO-381: `photo` is a collector's stock photo suggestion (`catalogPhotos.review`, `approve`, `decline`). */
+  kind: v.union(cardRequestKindValidator, v.literal("photo")),
   status: requestStatusValidator,
   label: v.string(),
   ownerId: v.string(),
@@ -310,7 +331,7 @@ function addedSetIdOf(request: RequestRow): Id<"selectorOptions"> | undefined {
  */
 async function requestNamedBy(ctx: Pick<QueryCtx, "db">, requestId: Id<"requests">): Promise<RequestRow | null> {
   const row = await ctx.db.get(requestId);
-  return row && row.kind !== "sync" ? row : null;
+  return row && isCatalogRequest(row) ? row : null;
 }
 
 /** The caller's own request, or a not-found refusal. */
@@ -321,7 +342,7 @@ async function ownRequest(
 ): Promise<RequestRow> {
   const row = await ctx.db.get(requestId);
   // A gone request reads exactly like another owner's request.
-  if (!row || row.kind === "sync" || row.ownerId !== ownerId) {
+  if (!row || !isCatalogRequest(row) || row.ownerId !== ownerId) {
     refuse(COLLECTION_ERRORS.notFound, "That request isn't one of yours.");
   }
   return row;
@@ -330,7 +351,7 @@ async function ownRequest(
 /** Any request, for an admin, or a not-found refusal. */
 async function anyRequest(ctx: MutationCtx, requestId: Id<"requests">): Promise<RequestRow> {
   const row = await ctx.db.get(requestId);
-  if (!row || row.kind === "sync") refuse(COLLECTION_ERRORS.notFound, "That request isn't there anymore.");
+  if (!row || !isCatalogRequest(row)) refuse(COLLECTION_ERRORS.notFound, "That request isn't there anymore.");
   return row;
 }
 
@@ -373,7 +394,7 @@ async function checkCaps(ctx: MutationCtx, ownerId: string, newRequest: boolean)
         .query("requests")
         .withIndex("by_owner_kind_state_activity", (q) => q.eq("ownerId", ownerId).eq("kind", kind))
         .take(MAX_OPEN_REQUESTS * 4);
-      open.push(...rows.filter((r): r is RequestRow => r.kind !== "sync"));
+      open.push(...rows.filter(isCatalogRequest));
     }
     if (open.filter((r) => statusOf(r) !== "added").length >= MAX_OPEN_REQUESTS) {
       refuse(COLLECTION_ERRORS.limit, `You have ${MAX_OPEN_REQUESTS} requests open. Withdraw some first.`);
@@ -400,8 +421,13 @@ async function linesOf(
     .take(MAX_LINES_PER_CARD + 1);
 }
 
-/** Delete a private card's photos from storage. A missing one is fine. */
-async function deletePhotos(ctx: MutationCtx, card: PrivateCardRow): Promise<void> {
+/**
+ * Delete a private card's photos from storage. A missing one is fine.
+ * NEO-381: `keepPhotos` leaves them for the stock photo render that now owns
+ * them (`catalogPhotos.queueCardRequestPhotos`; it deletes them).
+ */
+async function deletePhotos(ctx: MutationCtx, card: PrivateCardRow, keepPhotos = false): Promise<void> {
+  if (keepPhotos) return;
   for (const id of [card.frontImageId, card.backImageId]) {
     if (!id) continue;
     if (await ctx.db.system.get(id)) await ctx.storage.delete(id);
@@ -412,8 +438,8 @@ async function deletePhotos(ctx: MutationCtx, card: PrivateCardRow): Promise<voi
  * Drop a private card row and its photos, once its copies are gone or moved.
  * (Not a catalog card: those only ever go through `removeCardRow`.)
  */
-async function discardPrivateCard(ctx: MutationCtx, row: PrivateCardRow): Promise<void> {
-  await deletePhotos(ctx, row);
+async function discardPrivateCard(ctx: MutationCtx, row: PrivateCardRow, keepPhotos = false): Promise<void> {
+  await deletePhotos(ctx, row, keepPhotos);
   await ctx.db.delete(row._id);
 }
 
@@ -929,7 +955,7 @@ export const mine = query({
         .withIndex("by_owner_kind_state_activity", (q) => q.eq("ownerId", ownerId).eq("kind", kind))
         .order("desc")
         .take(MAX_REQUEST_LIST);
-      found.push(...rows.filter((r): r is RequestRow => r.kind !== "sync"));
+      found.push(...rows.filter(isCatalogRequest));
     }
     found.sort((a, b) => b.openedAt - a.openedAt);
     const out = [];
@@ -1050,18 +1076,19 @@ export const fileCandidates = query({
 // ───────────────────────────────────────────────────────────────────────────
 
 /**
- * Open requests, oldest first: card and set together, `MAX_REQUEST_LIST` of
- * each at most. Whatever an open request's earlier resolution (a reopened
- * added or declined one included): the crew has a new message to read.
+ * Open requests, oldest first: card, set and (NEO-381) photo suggestions
+ * together, `MAX_REQUEST_LIST` of each at most. Whatever an open request's
+ * earlier resolution (a reopened added or declined one included): the crew
+ * has a new message to read.
  */
-async function waitingRequests(ctx: Pick<QueryCtx, "db">): Promise<RequestRow[]> {
-  const found: RequestRow[] = [];
-  for (const kind of ["card", "set"] as const) {
+async function waitingRequests(ctx: Pick<QueryCtx, "db">): Promise<QueueRow[]> {
+  const found: QueueRow[] = [];
+  for (const kind of QUEUE_KINDS) {
     const rows = await ctx.db
       .query("requests")
       .withIndex("by_kind_state_opened", (q) => q.eq("kind", kind).eq("state", "open"))
       .take(MAX_REQUEST_LIST);
-    found.push(...rows.filter((r): r is RequestRow => r.kind !== "sync"));
+    found.push(...rows.filter(isQueueRow));
   }
   found.sort((a, b) => a.openedAt - b.openedAt);
   return found;
@@ -1084,12 +1111,12 @@ export const queue = query({
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
     const status = args.status ?? "waiting";
-    let rows: RequestRow[];
+    let rows: QueueRow[];
     if (status === "waiting") {
       rows = (await waitingRequests(ctx)).slice(0, MAX_REQUEST_LIST);
     } else {
       rows = [];
-      for (const kind of ["card", "set"] as const) {
+      for (const kind of QUEUE_KINDS) {
         const decided = await ctx.db
           .query("requests")
           .withIndex("by_kind_state_resolution_closed", (q) =>
@@ -1097,14 +1124,14 @@ export const queue = query({
           )
           .order("desc")
           .take(MAX_REQUEST_LIST);
-        rows.push(...decided.filter((r): r is RequestRow => r.kind !== "sync"));
+        rows.push(...decided.filter(isQueueRow));
       }
       rows.sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0));
       rows = rows.slice(0, MAX_REQUEST_LIST);
     }
     const out = [];
     for (const row of rows) {
-      const privateCardId = privateCardIdOf(row);
+      const privateCardId = row.kind === "photo" ? undefined : privateCardIdOf(row);
       const card = privateCardId ? await ctx.db.get(privateCardId) : null;
       out.push({
         _id: row._id,
@@ -1113,7 +1140,8 @@ export const queue = query({
         label: row.label,
         ownerId: row.ownerId,
         requestedAt: row.openedAt,
-        hasPhotos: Boolean(card?.frontImageId || card?.backImageId),
+        // A photo suggestion is photos (`catalogPhotos.review` shows them).
+        hasPhotos: row.kind === "photo" || Boolean(card?.frontImageId || card?.backImageId),
         ...(row.state === "open" && row.resolution !== undefined ? { previousResolution: row.resolution } : {}),
       });
     }
@@ -1156,7 +1184,8 @@ export const review = query({
     await requireAdmin(ctx);
     const id = ctx.db.normalizeId("requests", args.requestId);
     const found = id ? await ctx.db.get(id) : null;
-    if (!found || found.kind === "sync") return null;
+    // NEO-381: a photo suggestion's review is `catalogPhotos.review`.
+    if (!found || !isCatalogRequest(found)) return null;
     const row: RequestRow = found;
     const reader = new CatalogReader(ctx);
     const privateCardId = privateCardIdOf(row);
@@ -1203,14 +1232,22 @@ export const review = query({
  * or one the admin just added with the set builder's quick add. The
  * collector's copies move onto it and their private card goes. A declined
  * request can be approved later (a change of mind).
+ *
+ * NEO-381 — `useAsStockPhoto` ("Also use as the stock photo"): the private
+ * card's photos become the NB card's stock photos, each side replacing the
+ * side's current one once rendered to the catalog size
+ * (`catalogPhotos.queueCardRequestPhotos`). Their uploads are then the
+ * render's to delete, not this approval's. `stockPhotos` is how many sides
+ * were queued. The choice itself is never stored.
  */
 export const approveCard = mutation({
   args: {
     requestId: requestRefValidator,
     cardId: v.id("cardChecklist"),
     note: v.optional(v.string()),
+    useAsStockPhoto: v.optional(v.boolean()),
   },
-  returns: v.object({ moved: v.number() }),
+  returns: v.object({ moved: v.number(), stockPhotos: v.optional(v.number()) }),
   handler: async (ctx, args) => {
     const adminId = await requireAdmin(ctx);
     const request = await anyRequest(ctx, args.requestId);
@@ -1218,11 +1255,18 @@ export const approveCard = mutation({
     if (statusOf(request) === "added") refuse(COLLECTION_ERRORS.invalid, "That request is already added.");
     const note = cleanText(args.note, MAX_DECISION_NOTE, "note");
     let moved = 0;
+    let stockPhotos: number | undefined;
     const privateCardId = privateCardIdOf(request);
     const card = privateCardId ? await ctx.db.get(privateCardId) : null;
     if (card) {
       moved = await moveOntoCatalogCard(ctx, request.ownerId, card._id, args.cardId);
-      await discardPrivateCard(ctx, card);
+      const photos: Array<{ side: "front" | "back"; storageId: Id<"_storage"> }> = [];
+      if (args.useAsStockPhoto === true) {
+        if (card.frontImageId) photos.push({ side: "front", storageId: card.frontImageId });
+        if (card.backImageId) photos.push({ side: "back", storageId: card.backImageId });
+        stockPhotos = await queueCardRequestPhotos(ctx, { adminId, requestId: request._id, cardId: args.cardId, photos });
+      }
+      await discardPrivateCard(ctx, card, photos.length > 0);
     } else if (!(await ctx.db.get(args.cardId))) {
       refuse(COLLECTION_ERRORS.notFound, "That card isn't in the catalog anymore.");
     }
@@ -1231,8 +1275,10 @@ export const approveCard = mutation({
       detail: { ...request.detail, addedCardId: args.cardId },
       lastUpdated: Date.now(),
     });
-    await decide(ctx, request, adminId, "added", note);
-    return { moved };
+    // The collector is told their photo is now everyone's to see, after the crew's own note.
+    const body = stockPhotos ? [note, stockPhotoConsentLine(stockPhotos)].filter(Boolean).join("\n\n") : note;
+    await decide(ctx, request, adminId, "added", body);
+    return { moved, ...(stockPhotos !== undefined ? { stockPhotos } : {}) };
   },
 });
 
@@ -1352,8 +1398,10 @@ export const sweepPhotoUploads = internalMutation({
       .withIndex("by_creation_time", (q) => q.gt("_creationTime", from).lt("_creationTime", cutoff))
       .take(PHOTO_SWEEP_BATCH);
     let photos = 0;
+    // NEO-381 — a "Request a card" photo a stock photo render still reads.
+    const rendering = await pendingCatalogSourceIds(ctx);
     for (const file of files) {
-      if (await photoInUse(ctx, file._id)) continue;
+      if (rendering.has(file._id) || (await photoInUse(ctx, file._id))) continue;
       await ctx.storage.delete(file._id);
       photos += 1;
     }

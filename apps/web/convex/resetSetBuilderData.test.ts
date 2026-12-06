@@ -560,6 +560,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       selectorSyncStatusDeleted: 3,
       collectionCopiesDeleted: 10,
       collectionWantsDeleted: 0,
+      catalogCardPhotosDeleted: 0,
       cardRequestsDeleted: 0,
       // NEO-401: the container, its 2 stored fits and their state row.
       collectionContainersDeleted: 4,
@@ -697,6 +698,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       selectorSyncStatusDeleted: 0,
       collectionCopiesDeleted: 0,
       collectionWantsDeleted: 0,
+      catalogCardPhotosDeleted: 0,
       cardRequestsDeleted: 0,
       collectionContainersDeleted: 0,
       collectionBuildingSetsDeleted: 0,
@@ -783,6 +785,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       selectorSyncStatusDeleted: 0,
       collectionCopiesDeleted: 0,
       collectionWantsDeleted: 0,
+      catalogCardPhotosDeleted: 0,
       cardRequestsDeleted: 0,
       collectionContainersDeleted: 0,
       collectionBuildingSetsDeleted: 0,
@@ -833,6 +836,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       selectorSyncStatusDeleted: 3,
       collectionCopiesDeleted: 10,
       collectionWantsDeleted: 0,
+      catalogCardPhotosDeleted: 0,
       cardRequestsDeleted: 0,
       // NEO-401: the container, its 2 stored fits and their state row.
       collectionContainersDeleted: 4,
@@ -1616,6 +1620,7 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       selectorSyncStatusDeleted: 3,
       collectionCopiesDeleted: 10,
       collectionWantsDeleted: 0,
+      catalogCardPhotosDeleted: 0,
       // NEO-720: the private card and set, three requests (set, set, sync) and the one message.
       cardRequestsDeleted: 6,
       // NEO-401: the container, its 2 stored fits and their state row.

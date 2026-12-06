@@ -221,8 +221,13 @@
 - [Requests Kind chips, dashboard Sync](patterns_requests_kind_chips_and_dashboard_sync_press.md) — NEO-720 two kinds needed, focus lost on pick, bare admin URL, landing press
 - [NEO-729 File as insert](patterns_neo729_file_as_insert_on_a_real_set.md) — two-source Reconcile via unlisted sections; modal vs wizard; Make insert BSC handles; embedded-scoped plants
 - [ChoiceList Change, said-once](patterns_choicelist_change_description_and_said_once_reason.md) — NEO-729 Change described by folded line; 2+ rows share a reason; readonly joined title
+- [Stock photo specs](patterns_stock_photo_specs_neo381.md) — NEO-381: face description "Stock photo"; servedPhotoSize kind; size=catalog = preview-only
+- [Card-request stock photo](patterns_card_request_stock_photo_fixture.md) — NEO-381 ≥500 px fixture, copy has no photo so Up for Trade shows stock
+- [NEO-381 catalog photo specs](patterns_catalog_photo_specs_neo381.md) — face descriptions (anchor ^Photo$), playerless card names, crew desk unread-first, withdraw/close confirms
+- [Upload button filechooser](patterns_upload_button_filechooser_and_thumb_size.md) — waitForEvent picker; Enter proof needs a savable card; thumbs 360 px
 - [Drive the new path](drive-the-new-path-not-the-old-one.md) — a click spec stays green when only the preselect path is new; drive the default
 - [Hand link from a server pair](patterns_hand_link_from_a_server_pair_in_match_cards.md) — Unlink → Keeping, Select, Link; keep server-pair + hand-link coverage both
 - [Section to Insert title](patterns_checklist_section_to_insert_title_case.md) — Reconcile title-cases ALL-CAPS (II->Ii); Numbers cell proves a parse
 - [Settle an on-screen walk card](patterns_settle_an_on_screen_walk_card_from_a_second_tab.md) — NEO-737 step-past: 2nd-tab stint, header-click touch, plants
+- [card= rings, detail= drawer](patterns_collection_card_param_rings_detail_opens_drawer.md) — binder link no drawer; admin Back goes bare, lands Sync
 - [Set Builder Tidy Up All](patterns_set_builder_tidy_up_all_after_a_finished_run.md) — NEO-739 leave via "Back to the Set Builder"; clear run by hand (no end screen); plants

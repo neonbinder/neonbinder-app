@@ -351,6 +351,32 @@ describe("getParallelsForBuild", () => {
     expect(result.parallels[0].blocked).toBe(BLOCKED_SCANS);
   });
 
+  test("NEO-381: a parallel whose card has a live stock photo is reported blocked; a replaced one is not", async () => {
+    const t = convexTest(schema, modules);
+    const { insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    const cardId = await insertCard(t, parallelId, { cardNumber: "1", cardName: "Ken Griffey Jr." });
+    const photoId = await t.run((ctx) =>
+      ctx.db.insert("catalogCardPhotos", {
+        cardId,
+        side: "back",
+        token: "f".repeat(32),
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status: "replaced",
+        since: 1,
+        source: "upload",
+        addedBy: "admin",
+      }),
+    );
+    const read = () =>
+      t.withIdentity(ADMIN).query(api.parallelChecklistBuild.getParallelsForBuild, { insertId: insert });
+    expect((await read()).parallels[0].blocked).not.toBe(BLOCKED_SCANS);
+    await t.run((ctx) => ctx.db.patch(photoId, { status: "live" }));
+    expect((await read()).parallels[0].blocked).toBe(BLOCKED_SCANS);
+  });
+
   test("a parallel with no marketplace ids of its own reports both sides false", async () => {
     const t = convexTest(schema, modules);
     const { insert } = await seedTree(t);

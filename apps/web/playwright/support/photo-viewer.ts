@@ -57,15 +57,29 @@ export async function expectHeldPhotoViewOnly(page: Page, panel: Locator, side: 
   await expect(tile).toBeFocused();
 }
 
+/** Which store a served photo comes from: a collector's copy photo, or a catalog card's stock photo (NEO-381). */
+export type ServedPhotoKind = "copy" | "catalog";
+
 /**
  * The pixel size of the photo behind a picture or link, read from the file the
  * user's browser downloads (the same fetch as `expectPhotoServed`). A tile's
  * frame keeps its 5:7 shape whatever the photo inside, so nothing on the page
  * says "this photo is landscape"; the saved file does. Reads the size from the
  * file's own header (JPEG, WebP or PNG).
+ *
+ * `kind` pins the store the address must name: `"copy"` is a collector's copy
+ * photo (`/copy-photo/`), `"catalog"` a catalog card's stock photo or a
+ * suggestion of one (`/catalog-photo/`, NEO-381). Both are a token and a size,
+ * served the same way, so without the pin a stock photo would pass a
+ * copy-photo check (and the other way round).
  */
-export async function servedPhotoSize(page: Page, shown: Locator, attribute: "src" | "href"): Promise<{ w: number; h: number }> {
-  await expect(shown).toHaveAttribute(attribute, /\/copy-photo\/[0-9a-f]{32}\/(thumb|image)$/);
+export async function servedPhotoSize(
+  page: Page,
+  shown: Locator,
+  attribute: "src" | "href",
+  kind: ServedPhotoKind,
+): Promise<{ w: number; h: number }> {
+  await expect(shown).toHaveAttribute(attribute, new RegExp(`/${kind}-photo/[0-9a-f]{32}/(thumb|image)$`));
   const address = await shown.getAttribute(attribute);
   expect(address, `a ${attribute} to fetch`).not.toBeNull();
   const response = await page.request.get(new URL(address!, page.url()).toString());

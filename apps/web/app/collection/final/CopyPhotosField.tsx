@@ -14,13 +14,16 @@
  *   wait in the parent's state, shown from object URLs, and nothing uploads
  *   until the parent's form is submitted.
  *
- * Drag and drop: drop photo files on the box (the first is the front, the
- * second the back) or on one side to put it there; drag one photo onto the
- * other to swap them. Swap front and back does the same from the keyboard.
+ * The box itself (drag and drop, the tiles, Add / Replace / Remove / Swap)
+ * is the shared `PhotoPairBox` (NEO-381), which an admin's stock photos use
+ * too; this file is the collector's two ways of saving into it.
+ *
+ * NEO-381 — the live box also offers Suggest for the catalog: a catalog card's
+ * copy with a photo can send it to the crew as the card's stock photo.
  */
 
-import { useEffect, useId, useRef, useState, type DragEvent } from "react";
-import { PhotoIcon } from "@heroicons/react/24/outline";
+import { useEffect, useId, useRef, useState } from "react";
+import { Link } from "react-router";
 import { COPY_PHOTO_ACCEPT } from "@/lib/collection/copy-photo-resize";
 import CardPhotoViewer from "@/components/modules/CardPhotoViewer/CardPhotoViewer";
 import { CardPhoto } from "@/components/modules/CardPhotoViewer/EditedPhoto";
@@ -28,19 +31,14 @@ import { copyPreviewKey } from "@/components/modules/CardPhotoViewer/convexEdits
 import { heldPhotoSource, viewOnlySource } from "@/components/modules/CardPhotoViewer/sources";
 import type { PhotoSource } from "@/components/modules/CardPhotoViewer/types";
 import { usePhotoViewer } from "@/components/modules/CardPhotoViewer/usePhotoViewer";
+import PhotoPairBox, { NOT_A_PHOTO, PHOTO_SIDES, SIDE_WORD, sidesForDrop } from "@/components/modules/PhotoPairField/PhotoPairBox";
+import LivePhotoPairField, { type PhotoPairRun } from "@/components/modules/PhotoPairField/LivePhotoPairField";
 import { QUIET_BUTTON } from "../prototypes/p1/ui";
-import { useCopyPhotos, writeErrorMessage, type CopyPhotosExtension } from "./data/store";
-import type { Copy, CopyPhotos, PhotoSide } from "./data/types";
+import { useCopyPhotos, type CopyPhotosExtension } from "./data/store";
+import type { CardId, Copy, CopyPhotos, PhotoSide, PhotoSuggestion } from "./data/types";
 
-export const PHOTO_SIDES: readonly PhotoSide[] = ["front", "back"];
-const SIDE_WORD: Record<PhotoSide, string> = { front: "Front", back: "Back" };
+export { PHOTO_SIDES, sidesForDrop };
 const DIMMED = "aria-disabled:cursor-not-allowed aria-disabled:opacity-60";
-const TILE_IMAGE = "aspect-[5/7] w-full rounded-sm border border-rule object-contain text-xs text-ink-3";
-/** The drag payload of one photo tile, so a drop can tell a swap from a file. */
-const SIDE_DRAG = "application/x-neonbinder-photo-side";
-const NOT_A_PHOTO = "Only photos can be added here.";
-/** What a drop lets through. An empty type is a file the browser can't name: a later step decides. */
-const looksLikePhoto = (file: File) => file.type.startsWith("image/") || file.type === "";
 const HOLDABLE_TYPES = new Set(COPY_PHOTO_ACCEPT.split(","));
 /** What the box holds by default: the types a photo can be saved from, or a type the browser can't name. */
 const notHoldable = (file: File) => (file.type === "" || HOLDABLE_TYPES.has(file.type) ? null : NOT_A_PHOTO);
@@ -128,298 +126,6 @@ function LinePhotoViewer({
   return <CardPhotoViewer source={source} initialSide={side} onClose={onClose} />;
 }
 
-/** Which side each dropped file goes to: one on a side goes there; otherwise front, then back. */
-export function sidesForDrop(count: number, onto: PhotoSide | null, photos: CopyPhotos | undefined): PhotoSide[] {
-  if (count === 0) return [];
-  if (count === 1) {
-    if (onto) return [onto];
-    return [photos?.front && !photos.back ? "back" : "front"];
-  }
-  return ["front", "back"];
-}
-
-interface PickedPhoto {
-  side: PhotoSide;
-  file: File;
-}
-
-/**
- * The box itself: what it shows and what the collector can do, with no opinion
- * on when a photo saves. The two wrappers below supply that.
- */
-function PhotosBox({
-  boxId,
-  line,
-  photos,
-  accept,
-  help,
-  busy,
-  status,
-  error,
-  ownAlert = true,
-  onOpen,
-  previewKeyOf,
-  className = "mt-4",
-  onPut,
-  onRemove,
-  onSwap,
-  onRefuse,
-}: {
-  /** This box, in a drag's payload: a photo dragged from any other box does nothing here. */
-  boxId: string;
-  /** What the photos are of ("Raw, Mint ×3"), for their names. */
-  line: string;
-  photos: CopyPhotos | undefined;
-  /** The file picker's types. Each caller keeps its own. */
-  accept: string;
-  /** The help line's first sentence: when these photos save. */
-  help: string;
-  busy: boolean;
-  status: string;
-  error: string | null;
-  /** False when the form has its own alert and `onRefuse` goes there: nothing would ever be said in this one. */
-  ownAlert?: boolean;
-  /** A photo's tile opens the card photo viewer on that side (NEO-481); `from` gets focus back. */
-  onOpen: (side: PhotoSide, from: HTMLElement) => void;
-  /** A side's key in the viewer's preview memory, so a tile shows an edit still rendering. */
-  previewKeyOf?: (side: PhotoSide) => string;
-  className?: string;
-  onPut: (picked: readonly PickedPhoto[]) => void;
-  /** `done` parks the keyboard: Remove unmounts itself. */
-  onRemove: (side: PhotoSide, done: () => void) => void;
-  onSwap: () => void;
-  /** Says why a file or a move was turned away. */
-  onRefuse: (message: string) => void;
-}) {
-  const headingId = useId();
-  const helpId = useId();
-  /** A tile's pending-edit words, its button's description (the aria-label hides them). */
-  const tileStateId = useId();
-  const [over, setOver] = useState<PhotoSide | "box" | null>(null);
-  const inputs = useRef<Record<PhotoSide, HTMLInputElement | null>>({ front: null, back: null });
-  const addRefs = useRef<Record<PhotoSide, HTMLButtonElement | null>>({ front: null, back: null });
-  const hasAny = !!(photos?.front || photos?.back);
-
-  /** These files on these sides. */
-  const put = (files: readonly File[], sides: readonly PhotoSide[]) => {
-    const picked = sides.slice(0, files.length).map((side, i) => ({ side, file: files[i] }));
-    if (picked.length === 0) return;
-    if (busy) {
-      // Never drop a photo silently.
-      onRefuse("Still saving the last photo. Add this one again in a moment.");
-      return;
-    }
-    onPut(picked);
-  };
-
-  const swap = () => {
-    if (busy || !hasAny) return;
-    onSwap();
-  };
-
-  const dragOver = (e: DragEvent, target: PhotoSide | "box") => {
-    const types = Array.from(e.dataTransfer.types);
-    const isSwap = types.includes(SIDE_DRAG);
-    if (!isSwap && !types.includes("Files")) return;
-    // A photo dropped back on its own box (not a side) does nothing.
-    if (isSwap && target === "box") return;
-    e.preventDefault();
-    e.stopPropagation();
-    e.dataTransfer.dropEffect = isSwap ? "move" : "copy";
-    setOver(target);
-  };
-
-  const drop = (e: DragEvent, target: PhotoSide | "box") => {
-    e.preventDefault();
-    e.stopPropagation();
-    setOver(null);
-    const dragged = e.dataTransfer.getData(SIDE_DRAG);
-    if (dragged) {
-      // Only a photo of THIS box swaps; one dragged from another line does nothing.
-      const [fromBox, from] = dragged.split("|");
-      if (fromBox === boxId && target !== "box" && from !== target) {
-        if (busy) onRefuse("Still saving the last photo. Swap them again in a moment.");
-        else swap();
-      }
-      return;
-    }
-    const dropped = Array.from(e.dataTransfer.files);
-    const files = dropped.filter(looksLikePhoto);
-    if (files.length === 0) {
-      if (dropped.length > 0) onRefuse(NOT_A_PHOTO);
-      return;
-    }
-    // Never drop a file silently: say what was left out, then save the rest.
-    const skipped =
-      files.length < dropped.length
-        ? "Only photos can be added here; the other files were left out."
-        : files.length > 2
-          ? "Two photos at most, the front and the back; the others were left out."
-          : null;
-    put(files, sidesForDrop(files.length, target === "box" ? null : target, photos));
-    if (skipped && !busy) onRefuse(skipped);
-  };
-
-  /** A photo's tile, dragged onto the other side to swap them. */
-  const dragTile = (side: PhotoSide) => ({
-    draggable: true,
-    onDragStart: (e: DragEvent) => {
-      // Not the photo's own address: its URL never leaves the page in a drag.
-      e.dataTransfer.clearData();
-      e.dataTransfer.setData(SIDE_DRAG, `${boxId}|${side}`);
-      e.dataTransfer.effectAllowed = "move";
-    },
-    onDragEnd: () => setOver(null),
-  });
-
-  return (
-    <section
-      aria-labelledby={headingId}
-      aria-describedby={helpId}
-      onDragOver={(e) => dragOver(e, "box")}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(null);
-      }}
-      onDrop={(e) => drop(e, "box")}
-      className={`${className} rounded-md p-3 ${
-        over !== null ? "border-2 border-solid border-selection bg-pick-blue/20" : "border border-dashed border-control"
-      }`}
-      data-copy-photos-field={boxId}
-    >
-      <h3 id={headingId} className="text-sm font-semibold text-ink">
-        Photos<span className="sr-only"> of {line}</span>
-      </h3>
-      <p id={helpId} className="mt-0.5 text-xs text-ink-3">
-        {help}
-        {/* Dragging is a pointer's: on a touch screen, Add and Swap do it. */}
-        <span className="[@media(pointer:coarse)]:hidden">
-          {" "}
-          Drop two photos here for the front and back, or drag one onto the other to swap.
-        </span>
-      </p>
-      <div className="mt-2 grid max-w-xs grid-cols-2 gap-3">
-        {PHOTO_SIDES.map((side) => {
-          const shown = photos?.[side];
-          const word = SIDE_WORD[side];
-          return (
-            <div
-              key={side}
-              className="min-w-0"
-              onDragOver={(e) => dragOver(e, side)}
-              onDrop={(e) => drop(e, side)}
-              data-copy-photo-side={side}
-            >
-              <p className="text-xs text-ink-3">{word}</p>
-              {shown ? (
-                <button
-                  type="button"
-                  {...dragTile(side)}
-                  className={`mt-1 block w-full cursor-grab rounded-sm focus-outline ${
-                    over === side ? "ring-4 ring-selection" : ""
-                  }`}
-                  aria-label={`Open ${side} of ${line}`}
-                  aria-describedby={shown.pending ? `${tileStateId}-${side}` : undefined}
-                  data-copy-photo-open={side}
-                  onClick={(e) => onOpen(side, e.currentTarget)}
-                >
-                  <CardPhoto
-                    src={shown.thumbUrl}
-                    // The button names it. This is for a picture the browser can't draw (a HEIC off Safari).
-                    alt={`${word} of ${line}`}
-                    className={TILE_IMAGE}
-                    pending={shown.pending}
-                    previewKey={previewKeyOf?.(side)}
-                    chipId={`${tileStateId}-${side}`}
-                  />
-                </button>
-              ) : (
-                <div
-                  className={`mt-1 flex aspect-[5/7] w-full items-center justify-center rounded-sm border border-dashed text-ink-3 ${
-                    over === side ? "border-2 border-solid border-selection bg-pick-blue/30" : "border-rule-strong"
-                  }`}
-                >
-                  <PhotoIcon aria-hidden className="h-8 w-8" />
-                  <span className="sr-only">No {side} photo yet</span>
-                </div>
-              )}
-              <input
-                ref={(el) => {
-                  inputs.current[side] = el;
-                }}
-                type="file"
-                accept={accept}
-                className="sr-only"
-                // The Add / Replace button opens it; it stays out of the Tab order.
-                tabIndex={-1}
-                aria-label={`${word} photo file`}
-                data-copy-photo-input={side}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) put([file], [side]);
-                  e.target.value = "";
-                }}
-              />
-              <div className="mt-1 flex flex-wrap gap-1">
-                <button
-                  ref={(el) => {
-                    addRefs.current[side] = el;
-                  }}
-                  type="button"
-                  className={`${QUIET_BUTTON} ${DIMMED} max-sm:min-h-11`}
-                  aria-disabled={busy || undefined}
-                  data-copy-photo-add={side}
-                  onClick={() => {
-                    if (!busy) inputs.current[side]?.click();
-                  }}
-                >
-                  {shown ? `Replace ${side}` : `Add ${side}`}
-                </button>
-                {shown && (
-                  <button
-                    type="button"
-                    className={`${QUIET_BUTTON} ${DIMMED} hover:text-neon-pink-text max-sm:min-h-11`}
-                    aria-disabled={busy || undefined}
-                    onClick={() => {
-                      if (busy) return;
-                      onRemove(side, () => addRefs.current[side]?.focus());
-                    }}
-                  >
-                    Remove {side}
-                  </button>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
-      {hasAny && (
-        <button
-          type="button"
-          className={`${QUIET_BUTTON} ${DIMMED} mt-2 max-sm:min-h-11`}
-          aria-disabled={busy || undefined}
-          onClick={swap}
-        >
-          Swap front and back
-        </button>
-      )}
-      <p className="mt-2 text-xs text-ink-3" role="status">
-        {status}
-        {PHOTO_SIDES.filter((side) => photos?.[side]?.pending?.status === "failed").map((side) => (
-          <span key={side} className="block text-notice-warn-ink">
-            The {side} edit didn&rsquo;t save. Open the {side} photo to try again.
-          </span>
-        ))}
-      </p>
-      {/* Mounted from the start, so a screen reader announces what lands in it. */}
-      {ownAlert && (
-        <p className="mt-1 min-h-4 text-xs text-neon-pink-text" role="alert">
-          {error ?? ""}
-        </p>
-      )}
-    </section>
-  );
-}
-
 /** Live: an existing copy's photos, each saved as soon as it is picked. */
 export default function CopyPhotosField({
   copy,
@@ -439,59 +145,126 @@ export default function CopyPhotosField({
   /** Shown when the field opens: a photo that failed on the way in with the copy. */
   initialError?: string;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState("");
-  const [error, setError] = useState<string | null>(initialError ?? null);
   const viewer = usePhotoViewer();
-
-  const run = async (doing: string, done: string, work: () => Promise<void>, after?: () => void) => {
-    setBusy(true);
-    setError(null);
-    setStatus(doing);
-    try {
-      await work();
-      setStatus(done);
-    } catch (e) {
-      setStatus("");
-      setError(writeErrorMessage(e));
-    } finally {
-      setBusy(false);
-      after?.();
-    }
-  };
+  // NEO-381 — Suggest for the catalog: only a catalog card's copy (a private
+  // card's copy has no variant) with a photo, and only while the collector has
+  // no suggestion open for the card. A store either suggests or it does not,
+  // for its whole life: the hook order never changes.
+  const hasPhoto = !!(photos?.front || photos?.back);
+  const canSuggest = !!ext.suggestPhotos && copy.variantId !== undefined && hasPhoto;
+  const useSuggestionOf = ext.useSuggestion ?? noSuggestion;
+  const suggestion = useSuggestionOf(canSuggest ? copy.cardId : null);
 
   return (
     <>
-    <PhotosBox
+    <LivePhotoPairField
       boxId={copy.id}
       line={line}
       photos={photos}
       accept={COPY_PHOTO_ACCEPT}
       help="Saved as soon as you add them. Open one to turn or crop it."
-      busy={busy}
-      status={status}
-      error={error}
+      initialError={initialError}
       onOpen={viewer.open}
       previewKeyOf={(side) => copyPreviewKey(copy.id, side)}
-      onPut={(picked) => {
-        const words = picked.map((p) => p.side).join(" and ");
-        const saved = picked.length > 1 ? "Front and back photos saved." : `${SIDE_WORD[picked[0].side]} photo saved.`;
-        void run(`Saving the ${words} photo${picked.length > 1 ? "s" : ""}…`, saved, async () => {
-          for (const p of picked) await ext.addPhoto(copy, p.side, p.file);
-        });
+      target={{
+        async put(side, file) {
+          await ext.addPhoto(copy, side, file);
+        },
+        remove: (side) => ext.removePhoto(copy, side),
+        swap: () => ext.swapPhotos(copy),
       }}
-      onRemove={(side, done) => {
-        void run(`Removing the ${side} photo…`, `${SIDE_WORD[side]} photo removed.`, () => ext.removePhoto(copy, side), done);
-      }}
-      onSwap={() => {
-        void run("Swapping the photos…", "Front and back swapped.", () => ext.swapPhotos(copy));
-      }}
-      onRefuse={setError}
+      extra={
+        canSuggest && ext.suggestPhotos && suggestion !== undefined
+          ? ({ busy, run }) => (
+              <SuggestForCatalog
+                suggestion={suggestion}
+                sides={(photos?.front ? 1 : 0) + (photos?.back ? 1 : 0)}
+                busy={busy}
+                run={run}
+                suggest={() => ext.suggestPhotos!(copy)}
+              />
+            )
+          : undefined
+      }
     />
     {viewer.side && (
       <LinePhotoViewer copy={copy} label={card ?? line} photos={photos} ext={ext} side={viewer.side} onClose={viewer.close} />
     )}
     </>
+  );
+}
+
+/** A store with no suggestions: never anything to show. */
+const noSuggestion = (_cardId: CardId | null): PhotoSuggestion | null | undefined => undefined;
+
+/**
+ * NEO-381 — the quiet Suggest button in a catalog card's copy box, or, once
+ * the collector has a suggestion open for the card, a link to that request's
+ * thread (plain words where there is no request to open: the demo). The send
+ * says itself in the box's status line, "it" for one side, "them" for two.
+ */
+function SuggestForCatalog({
+  suggestion,
+  sides,
+  busy,
+  run,
+  suggest,
+}: {
+  suggestion: PhotoSuggestion | null;
+  /** The photos on the copy, which Suggest sends: 1 or 2. */
+  sides: number;
+  busy: boolean;
+  run: PhotoPairRun;
+  suggest: () => Promise<void>;
+}) {
+  // The button goes when the suggestion lands; if it had the keyboard, the note takes it (never the page).
+  const hadFocus = useRef(false);
+  const takeFocus = (el: HTMLElement | null) => {
+    if (el && hadFocus.current) {
+      hadFocus.current = false;
+      el.focus();
+    }
+  };
+  if (suggestion?.requestId) {
+    return (
+      <Link
+        ref={takeFocus}
+        to={`/requests?${new URLSearchParams({ request: suggestion.requestId })}`}
+        className="inline-flex items-center rounded-sm px-2 py-1 text-xs text-neon-blue-text underline underline-offset-2 focus-outline max-sm:min-h-11"
+      >
+        Suggested for the catalog, see your request
+      </Link>
+    );
+  }
+  if (suggestion) {
+    return (
+      <span tabIndex={-1} className="rounded-sm px-2 py-1 text-xs text-ink-3 focus-outline" ref={takeFocus}>
+        Suggested for the catalog
+      </span>
+    );
+  }
+  return (
+    <button
+      ref={(el) => {
+        if (!el) return;
+        return () => {
+          hadFocus.current = document.activeElement === el;
+        };
+      }}
+      type="button"
+      className={`${QUIET_BUTTON} ${DIMMED} max-sm:min-h-11`}
+      aria-disabled={busy || undefined}
+      onClick={() => {
+        if (busy) return;
+        run(
+          `Sending your ${sides === 1 ? "photo" : "photos"} to our crew…`,
+          `Sent! Our crew will give ${sides === 1 ? "it" : "them"} a look.`,
+          suggest,
+        );
+      }}
+    >
+      Suggest for the catalog
+    </button>
   );
 }
 
@@ -553,7 +326,7 @@ export function HeldPhotosField({
 
   return (
     <>
-    <PhotosBox
+    <PhotoPairBox
       boxId={boxId}
       line={line}
       photos={photos}

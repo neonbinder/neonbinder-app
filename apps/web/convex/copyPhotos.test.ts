@@ -892,3 +892,89 @@ describe("two retry URLs and parallel checks (NEO-466)", () => {
   });
 });
 
+
+describe("NEO-381: cardPhotos falls back to the card's stock photo", () => {
+  /** A stock photo row on a catalog card, written straight in. */
+  const stock = (s: S, cardId: Id<"cardChecklist">, side: "front" | "back", status: "live" | "submitted" | "replaced" | "pending" = "live") =>
+    s.t.run((ctx) =>
+      ctx.db.insert("catalogCardPhotos", {
+        cardId,
+        side,
+        token: `${side}${status}`.padEnd(32, "c"),
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status,
+        since: Date.now(),
+        source: "upload",
+        addedBy: "admin",
+      }),
+    );
+  const stockUrl = (side: string, status = "live") => `/catalog-photo/${`${side}${status}`.padEnd(32, "c")}/thumb`;
+
+  test("the caller's own front comes first, with source own", async () => {
+    const s = await setup();
+    await stock(s, s.fx.gooden1, "front");
+    const copyId = await addCopy(s);
+    await photograph(s, copyId, "front");
+    const [pick] = await s.me.query(api.copyPhotos.cardPhotos, { cardIds: [s.fx.gooden1] });
+    expect(pick.source).toBe("own");
+    expect(pick.front?.thumbUrl).toContain("/copy-photo/");
+  });
+
+  test("an own back alone still beats a stock front: the collector's copy is never covered by stock", async () => {
+    const s = await setup();
+    await stock(s, s.fx.gooden1, "front");
+    const copyId = await addCopy(s);
+    await photograph(s, copyId, "back");
+    const [pick] = await s.me.query(api.copyPhotos.cardPhotos, { cardIds: [s.fx.gooden1] });
+    expect(pick.source).toBe("own");
+    expect(pick.front).toBeUndefined();
+    expect(pick.back?.thumbUrl).toContain("/copy-photo/");
+  });
+
+  test("with no photo of their own, the stock photo, both sides, with source catalog", async () => {
+    const s = await setup();
+    await stock(s, s.fx.gooden1, "front");
+    await stock(s, s.fx.gooden1, "back");
+    await addCopy(s);
+    const [pick] = await s.me.query(api.copyPhotos.cardPhotos, { cardIds: [s.fx.gooden1] });
+    expect(pick).toEqual({
+      cardId: s.fx.gooden1,
+      source: "catalog",
+      front: { imageUrl: expect.stringContaining("/catalog-photo/"), thumbUrl: expect.stringContaining(stockUrl("front")) },
+      back: { imageUrl: expect.stringContaining("/catalog-photo/"), thumbUrl: expect.stringContaining(stockUrl("back")) },
+    });
+  });
+
+  test("signed out: stock photos only, never a collector's own", async () => {
+    const s = await setup();
+    const copyId = await addCopy(s);
+    await photograph(s, copyId, "front");
+    // No stock photo: nothing, though ME has a photo of this card.
+    expect(await s.t.query(api.copyPhotos.cardPhotos, { cardIds: [s.fx.gooden1] })).toEqual([]);
+    await stock(s, s.fx.gooden1, "front");
+    const [pick] = await s.t.query(api.copyPhotos.cardPhotos, { cardIds: [s.fx.gooden1] });
+    expect(pick.source).toBe("catalog");
+    expect(pick.front?.thumbUrl).toContain(stockUrl("front"));
+    // Another collector reads the stock photo too, never ME's.
+    const [theirs] = await s.them.query(api.copyPhotos.cardPhotos, { cardIds: [s.fx.gooden1] });
+    expect(theirs.source).toBe("catalog");
+  });
+
+  test("only a live stock photo stands in: submitted, replaced and pending rows never do", async () => {
+    const s = await setup();
+    await stock(s, s.fx.gooden1, "front", "submitted");
+    await stock(s, s.fx.gooden1, "back", "replaced");
+    await stock(s, s.fx.strawberry2, "front", "pending");
+    expect(await s.t.query(api.copyPhotos.cardPhotos, { cardIds: [s.fx.gooden1, s.fx.strawberry2] })).toEqual([]);
+    expect(await s.me.query(api.copyPhotos.cardPhotos, { cardIds: [s.fx.gooden1, s.fx.strawberry2] })).toEqual([]);
+  });
+
+  test("the cap still holds signed out", async () => {
+    const s = await setup();
+    await expect(
+      s.t.query(api.copyPhotos.cardPhotos, { cardIds: Array.from({ length: 61 }, (_, i) => `x${i}`) }),
+    ).rejects.toThrow(/at most 60/);
+  });
+});

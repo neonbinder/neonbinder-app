@@ -770,14 +770,25 @@ type RenderEditWire = {
  * Render one hand edit of a stored photo (the bytes form): the photo goes up
  * as multipart (`image`, plus `edit` as JSON) and its 1600/360 sizes come
  * back as `{ width, height, size_bytes, data_b64 }`. Writes nothing on the service.
+ *
+ * NEO-381 — `size: "catalog"` caps the image at 1000 px on its long edge
+ * instead (never enlarged); the thumb is 360 px either way. Sent only when
+ * given, so a copy photo's call is unchanged. A stock photo always renders
+ * through this form, so Convex writes the files to the catalog key itself.
  */
 export async function callRenderEditBytes(
   ctx: ActionCtx,
-  args: { image: Uint8Array<ArrayBuffer>; contentType: "image/jpeg" | "image/webp"; edit: PhotoEdit },
+  args: {
+    image: Uint8Array<ArrayBuffer>;
+    contentType: "image/jpeg" | "image/webp" | "image/png";
+    edit: PhotoEdit;
+    size?: "copy" | "catalog";
+  },
 ): Promise<DerivedCopyPhotos> {
   const form = new FormData();
   form.append("image", new Blob([args.image], { type: args.contentType }), "photo");
   form.append("edit", JSON.stringify(photoEditToWire(args.edit)));
+  if (args.size !== undefined) form.append("size", args.size);
   const wire = await preprocessPost<RenderEditWire>(
     ctx,
     FAST_SERVICE(),

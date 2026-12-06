@@ -44,6 +44,7 @@ import { isPlatformPaused } from "./marketplacePause";
 import { ebayConfig, ebayConfigured } from "./lib/ebayEnv";
 import type { Doc, Id } from "./_generated/dataModel";
 import { dropOwnerPhotos } from "./copyPhotos";
+import { dropUserSuggestions } from "./lib/catalogPhotoRows";
 import { addOne, applyCopyChanges, defaultConditionOf, getOrCreateMain } from "./collection";
 import { ListingGate } from "./listingGate";
 import { intakePhotoFailureValidator, listingPlatformValidator, listingProblemReasonValidator } from "./schema";
@@ -352,6 +353,9 @@ export const resetMyTestStateRows = internalMutation({
     for (const row of privateSets) {
       await ctx.db.delete(row._id);
     }
+    // NEO-381 — the caller's photo suggestions not taken into the catalog,
+    // with their files, before the requests they belong to.
+    await dropUserSuggestions(ctx, userId);
     // NEO-720 — the caller's requests and their threads (messages first).
     const requestMessages = await ctx.db
       .query("requestMessages")

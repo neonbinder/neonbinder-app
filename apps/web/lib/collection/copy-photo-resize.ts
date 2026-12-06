@@ -9,6 +9,13 @@
  */
 
 export const COPY_PHOTO_LONG_EDGE = 1600;
+/**
+ * NEO-381 — a catalog card's stock photo: smaller than a collector's, enough
+ * to see the card full screen but not to inspect it. Keep in step with
+ * `CATALOG_PHOTO_LONG_EDGE` in `convex/lib/catalogPhotoRows.ts` (a server
+ * module the browser can't import); `finishUpload` refuses anything over it.
+ */
+export const CATALOG_PHOTO_LONG_EDGE = 1000;
 export const COPY_PHOTO_THUMB_EDGE = 360;
 export const MAX_COPY_PHOTO_BYTES = 3 * 1024 * 1024;
 export const MAX_COPY_THUMB_BYTES = 256 * 1024;
@@ -44,10 +51,12 @@ async function encode(bitmap: ImageBitmap, edge: number, quality: number): Promi
 }
 
 /**
- * The two files for one side. Rejects with a message to show when the file
+ * The two files for one side, the image at most `edge` on its long side (a
+ * copy photo's 1600 unless told; a stock photo passes
+ * `CATALOG_PHOTO_LONG_EDGE`). Rejects with a message to show when the file
  * is not a picture this browser can read (HEIC opens on Safari only).
  */
-export async function resizeCopyPhoto(file: File): Promise<ResizedPhoto> {
+export async function resizeCopyPhoto(file: File, edge: number = COPY_PHOTO_LONG_EDGE): Promise<ResizedPhoto> {
   let bitmap: ImageBitmap;
   try {
     bitmap = await createImageBitmap(file, { imageOrientation: "from-image" });
@@ -60,7 +69,7 @@ export async function resizeCopyPhoto(file: File): Promise<ResizedPhoto> {
     // waited twice. Each draws before its first await, so `close` below never
     // runs under a draw.
     const [image, thumb] = await Promise.all([
-      encode(bitmap, COPY_PHOTO_LONG_EDGE, 0.88),
+      encode(bitmap, edge, 0.88),
       encode(bitmap, COPY_PHOTO_THUMB_EDGE, 0.8),
     ]);
     if (image.size > MAX_COPY_PHOTO_BYTES || thumb.size > MAX_COPY_THUMB_BYTES) {
