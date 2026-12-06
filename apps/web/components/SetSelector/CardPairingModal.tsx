@@ -171,6 +171,12 @@ export type PairingCard = {
    */
   isManager?: boolean;
   /**
+   * NEO-743 — the card-type chips the publisher checklist prints for the row
+   * ("LL", "CL", ...): the card is born with them beside its own `attributes`.
+   * A claim about the card, riding through the dialog like `isManager`.
+   */
+  claimedChips?: string[];
+  /**
    * NEO-591 — a checklist-only Prospect row's team cell as printed ("Cincinnati
    * Reds / Prospect (Frisco)"), present only when `teams` read as one Prospect
    * claim would say otherwise. Display only: the row line prints it, and the
@@ -1401,6 +1407,8 @@ export function checklistRowOf(card: PairingCard): ChecklistLinkRow {
     // NEO-715: and so do its rookie and manager claims.
     ...(card.isRookie ? { rookie: true as const } : {}),
     ...(card.isManager ? { manager: true as const } : {}),
+    // NEO-743: and its card-type chips.
+    ...(card.claimedChips && card.claimedChips.length > 0 ? { chips: [...card.claimedChips] } : {}),
     ...(card.teamCell ? { claim: card.teamCell } : {}),
     // NEO-645: a row with no player is named for what it printed ("Checklist",
     // "Team Card"); the placeholder name is no name and is not sent.
@@ -1712,6 +1720,11 @@ function revertNumberOf(revert: ServerPairRevert, before: string, after: string)
   return next;
 }
 
+/** NEO-743 — the card-type chips either half claims, each once, in the order met. */
+function mergedClaimedChips(bsc: PairingCard, sl: PairingCard): string[] {
+  return Array.from(new Set([...(bsc.claimedChips ?? []), ...(sl.claimedChips ?? [])]));
+}
+
 /** Merge a BSC-side and SL-side candidate into the single NB card they describe. */
 export function mergePair(bsc: PairingCard, sl: PairingCard): PairingCard {
   const attributes = Array.from(
@@ -1785,6 +1798,8 @@ export function mergePair(bsc: PairingCard, sl: PairingCard): PairingCard {
     ...(bsc.isProspect || sl.isProspect ? { isProspect: true } : {}),
     // NEO-715: and so is its manager claim.
     ...(bsc.isManager || sl.isManager ? { isManager: true } : {}),
+    // NEO-743: and its card-type chips, from whichever half carried them.
+    ...(mergedClaimedChips(bsc, sl).length > 0 ? { claimedChips: mergedClaimedChips(bsc, sl) } : {}),
     // NEO-478: a checklist disagreement is about the CARD, not about either
     // marketplace's half, so a hand-linked pair keeps whichever side carried
     // one. Dropping it would commit a card the operator was never asked

@@ -88,6 +88,8 @@ export interface PreviewCardForTitles {
   isRelic?: boolean;
   isProspect?: boolean;
   isManager?: boolean;
+  /** NEO-743 — the checklist's card-type chips, folded into the chips the card is born with. */
+  claimedChips?: string[];
   isVariation?: boolean;
   printRun?: number;
   /** NEO-714 — a print run that is not serial numbered (never `/N`). */
@@ -450,6 +452,7 @@ function assessAll(
       isRelic: card.isRelic,
       isProspect: card.isProspect,
       isManager: card.isManager,
+      claimedChips: card.claimedChips,
       isVariation: card.isVariation,
       autographType: card.autographType,
       attributes: card.attributes,

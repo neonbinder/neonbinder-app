@@ -229,6 +229,7 @@ export type ChecklistPairRequest = {
  *    team (its X, if any, is a team like any other and rides in `teams`).
  *  - NEO-715: `isRookie` — the row prints the card as a rookie (the same flag a
  *    marketplace's RC sets, so one RC chip), `isManager` — a manager row.
+ *  - NEO-743: `claimedChips` — the card-type chips the row prints ("LL", ...).
  *
  * Any of these can be absent: a row naming no team makes no claim about it.
  */
@@ -241,6 +242,7 @@ export type ChecklistPairAnswer = {
   isProspect?: true;
   isRookie?: true;
   isManager?: true;
+  claimedChips?: string[];
 };
 
 /** The fields of a card a checklist answer may change. */
@@ -256,6 +258,8 @@ type AnswerableCard = ChecklistLinkCard & {
   isProspect?: boolean;
   isRookie?: boolean;
   isManager?: boolean;
+  /** NEO-743 — the checklist's card-type chips; see `PairingCard.claimedChips`. */
+  claimedChips?: string[];
 };
 
 function clean(names: readonly string[] | undefined): string[] {
@@ -335,6 +339,9 @@ export function buildChecklistPairRequests<C extends ChecklistLinkCard>(
  *  - NEO-715: a rookie row marks the card `isRookie` and a manager row
  *    `isManager`, likewise (the flag a marketplace's RC sets, so one chip).
  *
+ *  - NEO-743: a row that prints card-type chips ("LL", "CL", ...) marks the
+ *    card `claimedChips`, likewise.
+ *
  *  - NEO-591: when `rowNumbers` gives the linked row's number (by card key),
  *    the card takes `preferCardNumber(card, row)` and, if the two disagree,
  *    keeps every source's number on `sourceNumbers` (its own under the
@@ -389,6 +396,10 @@ export function applyChecklistAnswers<C extends AnswerableCard>(
     if (answer.isProspect) out.isProspect = true;
     if (answer.isRookie) out.isRookie = true;
     if (answer.isManager) out.isManager = true;
+    // NEO-743: and the card-type chips the row prints.
+    if (answer.claimedChips && answer.claimedChips.length > 0) {
+      out.claimedChips = [...answer.claimedChips];
+    }
     const teams = clean(answer.teams);
     // NEO-489: an empty `teams` is the checklist's "No Team" claim, applied
     // only to a card with no team of its own (the server answers a card that
@@ -500,6 +511,7 @@ export const UNLINKED_ROW_ID_PREFIX = "unlinked:";
  *
  * NEO-591: a Prospect row is `isProspect`; its X is one of `teams`.
  * NEO-715: a rookie row is `isRookie` and a manager row `isManager`.
+ * NEO-743: a row's card-type chips are `claimedChips`.
  */
 export function pairedRowCard(row: ServerPairedRow, rowId: string): PairingCard {
   const claimsTeam = row.teams.length > 0 || row.noTeam === true;
@@ -511,6 +523,7 @@ export function pairedRowCard(row: ServerPairedRow, rowId: string): PairingCard 
     ...(row.prospect ? { isProspect: true } : {}),
     ...(row.rookie ? { isRookie: true } : {}),
     ...(row.manager ? { isManager: true } : {}),
+    ...(row.chips && row.chips.length > 0 ? { claimedChips: [...row.chips] } : {}),
     // The row line keeps reading as the checklist printed it after an Unlink.
     ...(row.prospect && row.claim ? { teamCell: row.claim } : {}),
     platformData: {},
@@ -534,6 +547,7 @@ export function pairedRowCard(row: ServerPairedRow, rowId: string): PairingCard 
  *  - NEO-591: the number goes back to `revert.cardNumber` (absent: the row did
  *    not change it), and the checklist's number leaves `sourceNumbers`.
  *  - NEO-591: the row's Prospect claim goes with it: no `isProspect`.
+ *  - NEO-743: so do the card-type chips the row claimed (no `claimedChips`).
  *  - NEO-715: so does its manager claim (no `isManager`), and its rookie claim:
  *    `isRookie` stays only when the card's own `attributes` hold RC. A
  *    marketplace card's `isRookie` is always derived from its RC attribute, so
@@ -553,6 +567,9 @@ export function revertServerChecklistPair<C extends PairingCard>(card: C): C | n
   delete out.checklistConflict;
   delete out.isProspect;
   delete out.isManager;
+  // NEO-743: the card-type chips the row added go with it; a chip the card's own
+  // `attributes` hold (a marketplace's) stays there.
+  delete out.claimedChips;
   if (!hasAttribute(out.attributes, "RC")) delete out.isRookie;
   if (revert.cardNumber !== undefined) out.cardNumber = revert.cardNumber;
   const remaining = withoutChecklistNumber(out.sourceNumbers);

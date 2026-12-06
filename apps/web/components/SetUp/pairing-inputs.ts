@@ -73,6 +73,8 @@ export function resolveChecklistPairs(
           // NEO-715: and so are its rookie and manager claims.
           ...(p.row.rookie ? { rookie: true } : {}),
           ...(p.row.manager ? { manager: true } : {}),
+          // NEO-743: and its card-type chips.
+          ...(p.row.chips && p.row.chips.length > 0 ? { chips: p.row.chips } : {}),
         },
       })),
     });
@@ -85,6 +87,7 @@ export function resolveChecklistPairs(
       ...(a.isProspect ? { isProspect: true as const } : {}),
       ...(a.isRookie ? { isRookie: true as const } : {}),
       ...(a.isManager ? { isManager: true as const } : {}),
+      ...(a.claimedChips && a.claimedChips.length > 0 ? { claimedChips: a.claimedChips } : {}),
     }));
   };
 }

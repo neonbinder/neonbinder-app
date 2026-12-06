@@ -36,6 +36,7 @@ import {
   deriveCardObservedFeatures,
   deriveOwnLevelFeatures,
   inheritableFeatures,
+  isTeamCardShape,
   RETIRED_FEATURE_KEYS,
   NODE_ONLY_FEATURE_KEYS,
   validateFeatureValue,
@@ -47,7 +48,7 @@ import {
   type ListingTeamSplit,
 } from "./features/generateListing";
 import { LISTING_DESCRIPTION_MAX, LISTING_TITLE_MAX } from "./features/listingLimits";
-import { CARD_TRAIT_FEATURE_KEYS, hasAttribute } from "./lib/cardAttributes";
+import { CARD_TRAIT_FEATURE_KEYS, claimedChipTokens, hasAttribute } from "./lib/cardAttributes";
 import {
   checkTitleAnswer,
   generatedTitleTruncatedFlag,
@@ -7142,6 +7143,12 @@ export const addCustomCard = mutation({
     const bornAttributes = bornCardAttributes({
       attributes: args.attributes,
       inheritedFeatures,
+      // NEO-743 — a card born with a team and no player is a team card (the row
+      // as it is written: linked ids, else the typed names).
+      teamCard: isTeamCardShape({
+        players: hasLinkedPlayers ? playerIds : (pendingPlayerNames ?? []),
+        teams: hasLinkedTeams ? teamOnCardIds : (pendingTeamNames ?? []),
+      }),
     });
     const storedAttributes = bornAttributes.length > 0 ? bornAttributes : args.attributes;
     // NEO-710 — the form has no run field, so the card is born with its row's
@@ -16538,6 +16545,11 @@ interface ReconciledCard {
   /** NEO-715 — the checklist's manager claim (born as the MGR chip). */
   isManager?: boolean;
   /**
+   * NEO-743 — the card-type chips the checklist prints for the card ("LL",
+   * "CL", ...), born as chips beside RC and MGR. A claim like `isManager`.
+   */
+  claimedChips?: string[];
+  /**
    * NEO-591 — a checklist-only Prospect row's team cell as printed, set only
    * when it differs from `teams` read as one Prospect claim ("Cincinnati Reds
    * / Prospect (Frisco)"). Display only.
@@ -16645,6 +16657,7 @@ export function checklistPairedRow(
     ...(own.isProspect ? { prospect: true as const } : {}),
     ...(own.isRookie ? { rookie: true as const } : {}),
     ...(own.isManager ? { manager: true as const } : {}),
+    ...(own.claimedChips && own.claimedChips.length > 0 ? { chips: [...own.claimedChips] } : {}),
     ...(variationName ? { variationName } : {}),
     cardName: own.cardName,
   };
@@ -16682,6 +16695,7 @@ export function checklistOnlyCard(
     ...(applied.isProspect ? { isProspect: true } : {}),
     ...(applied.isRookie ? { isRookie: true } : {}),
     ...(applied.isManager ? { isManager: true } : {}),
+    ...(applied.chips && applied.chips.length > 0 ? { claimedChips: [...applied.chips] } : {}),
     ...printedTeamCell(row, applied.teams ?? [], applied.isProspect === true),
     // NEO-714 — the row's own print run that is not serial numbered.
     ...(applied.unnumberedPrintRun !== undefined
@@ -17077,6 +17091,9 @@ const previewCardFields = {
   // NEO-715 — the checklist row is a manager card: the NEW card is born with
   // the MGR chip, by `isProspect`'s route (and ignored on a re-synced row).
   isManager: v.optional(v.boolean()),
+  // NEO-743 — the card-type chips the checklist prints for the row: the NEW card
+  // is born with them, by `isManager`'s route (and ignored on a re-synced row).
+  claimedChips: v.optional(v.array(v.string())),
   printRun: v.optional(v.number()),
   // NEO-714: print run that is not serial numbered; see cardChecklist.
   unnumberedPrintRun: v.optional(v.number()),
@@ -18866,6 +18883,8 @@ export const fetchCardChecklist = action({
           // gets the one RC chip whichever side said it.
           if (applied.isRookie) card.isRookie = true;
           if (applied.isManager) card.isManager = true;
+          // NEO-743 — and so are the card-type chips it prints.
+          if (applied.chips) card.claimedChips = [...applied.chips];
           const teamsFromRow = applied.answered && applied.teams !== null;
           link.revert = {
             ...(ownPlayers ? { players: ownPlayers } : {}),
@@ -19105,6 +19124,7 @@ export const fetchCardChecklist = action({
         // NEO-591 — the streamed path is the only path.
         ...(card.isProspect ? { isProspect: true } : {}),
         ...(card.isManager ? { isManager: true } : {}),
+        ...(card.claimedChips && card.claimedChips.length > 0 ? { chips: card.claimedChips } : {}),
         ...(card.teamCell ? { teamCell: card.teamCell } : {}),
         ...(card.rawTeamName ? { rawTeamName: card.rawTeamName } : {}),
         printRun: card.printRun,
@@ -23180,6 +23200,9 @@ const commitChunkCardValidator = v.object({
   isProspect: v.optional(v.boolean()),
   // NEO-715 — born as the MGR chip on an INSERT; never read on a re-synced row.
   isManager: v.optional(v.boolean()),
+  // NEO-743 — born as the checklist's card-type chips on an INSERT; never read
+  // on a re-synced row.
+  claimedChips: v.optional(v.array(v.string())),
   printRun: v.optional(v.number()),
   // NEO-714 — print run that is not serial numbered: born on an INSERT, and
   // on a re-synced row it only fills an empty field (never overwrites).
@@ -24233,6 +24256,14 @@ export const commitCardChecklistChunk = internalMutation({
             // NEO-591 — new cards only (a re-synced row never reads it).
             isProspect: card.isProspect,
             isManager: card.isManager,
+            // NEO-743 — the checklist's card-type chips, and TC for a card that
+            // is born with a team and no player (`isTeamCardShape`, the card's
+            // own row as it is inserted). New cards only.
+            claimedChips: card.claimedChips,
+            teamCard: isTeamCardShape({
+              players: [...(born.playerIds ?? []), ...insertPendingPlayerNames],
+              teams: [...(insertTeamOnCardIds ?? []), ...insertPendingTeamNames],
+            }),
             printRun: card.printRun,
             // NEO-714 — born with the card; no row default, no variant refresh.
             unnumberedPrintRun: card.unnumberedPrintRun,
@@ -28150,6 +28181,10 @@ export const commitCardChecklist = action({
           isRelic: c.isRelic,
           ...(c.isProspect === true ? { isProspect: true } : {}),
           ...(c.isManager === true ? { isManager: true } : {}),
+          // NEO-743 — the client is not trusted: only card-type chips, each once.
+          ...(claimedChipTokens(c.claimedChips).tokens.length > 0
+            ? { claimedChips: claimedChipTokens(c.claimedChips).tokens }
+            : {}),
           printRun: c.printRun,
           // NEO-714 — the client is not trusted: a value outside 1..1,000,000
           // (or not a whole number) is dropped, never stored.

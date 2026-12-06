@@ -167,7 +167,11 @@ import {
 export { BLOCKED_SOURCE_LOOKING_UP_TEAMS, BLOCKED_SOURCE_NOT_TIDY };
 import { titleChainFacts } from "./listingShortName";
 import { newCardLeagueCache } from "./cardLeague";
-import { bornCardAttributes, deriveOwnLevelFeatures } from "./features/deriveCardFeatures";
+import {
+  bornCardAttributes,
+  deriveOwnLevelFeatures,
+  isTeamCardShape,
+} from "./features/deriveCardFeatures";
 import { withoutParallelOwnedTraitChips } from "./lib/cardAttributes";
 import { classifyAdapterError } from "./observability";
 import { isValidWaitKey } from "./lib/marketplaceWaitWriter";
@@ -976,16 +980,15 @@ function namesOnCardOf(row: Doc<"cardChecklist">): string[] {
  */
 export function linkableOf(row: Doc<"cardChecklist">) {
   const namesOnCard = namesOnCardOf(row);
-  const hasTeams =
-    (row.teamOnCardIds?.length ?? 0) > 0 ||
-    (row.pendingTeamNames?.length ?? 0) > 0;
-  const hasPlayers = namesOnCard.length > 0 || (row.playerIds?.length ?? 0) > 0;
   return {
     _id: row._id,
     cardNumber: row.cardNumber,
     cardName: row.cardName,
     namesOnCard,
-    isTeamCard: !hasPlayers && hasTeams,
+    isTeamCard: isTeamCardShape({
+      players: [...namesOnCard, ...(row.playerIds ?? [])],
+      teams: [...(row.teamOnCardIds ?? []), ...(row.pendingTeamNames ?? [])],
+    }),
     isVariation: !!row.variationOfCardId || !!row.cardVariation?.trim(),
     ...(row.cardVariation ? { cardVariation: row.cardVariation } : {}),
   };
@@ -2165,6 +2168,13 @@ export const insertParallelCardsPage = internalMutation({
             parallelSnapshot,
           ),
           inheritedFeatures: parallelSnapshot,
+          // NEO-743 — a copy born with a team and no player is a team card,
+          // read off the copy's own row (its default player and Set Team
+          // included), not off its source.
+          teamCard: isTeamCardShape({
+            players: [...(born.playerIds ?? []), ...(source.pendingPlayerNames ?? [])],
+            teams: [...(teamOnCardIds ?? []), ...(source.pendingTeamNames ?? [])],
+          }),
         }),
         printRun: copy.printRun,
         // NEO-714 — the copy's own marketplace row's value, never the source's.

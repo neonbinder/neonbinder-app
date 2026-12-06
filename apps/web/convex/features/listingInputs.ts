@@ -177,6 +177,9 @@ export type ListingCardFacts = {
   isProspect?: boolean;
   isManager?: boolean;
   isVariation?: boolean;
+  /** NEO-743 — the checklist's card-type chips and the team-card shape, folded into chips the same way. */
+  claimedChips?: ReadonlyArray<string>;
+  teamCard?: boolean;
   /** Observed only: folded into `features.autographed`. */
   autographType?: string;
   cardVariation?: string;
@@ -310,6 +313,8 @@ export function listingInputsForCard(
       isProspect: card.isProspect,
       isManager: card.isManager,
       isVariation: card.isVariation,
+      claimedChips: card.claimedChips,
+      teamCard: card.teamCard,
     }),
     features: mergedFeatures,
     cardVariation: card.cardVariation,
@@ -607,6 +612,8 @@ export function assessNewCardListing(
       isProspect: card.isProspect,
       isManager: card.isManager,
       isVariation: card.isVariation,
+      claimedChips: card.claimedChips,
+      teamCard: card.teamCard,
       inheritedFeatures: card.baseFeatures ?? set.inheritedFeatures,
       copy: card.baseFeatures !== undefined,
     }),

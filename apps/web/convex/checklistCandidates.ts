@@ -175,6 +175,8 @@ const candidateInputValidator = v.object({
   isProspect: v.optional(v.boolean()),
   // NEO-715 — the checklist's manager claim (see the schema note).
   isManager: v.optional(v.boolean()),
+  // NEO-743 — the checklist's card-type chips (see the schema note).
+  chips: v.optional(v.array(v.string())),
   // NEO-591 — the row's team cell as printed, display only (see the schema note).
   teamCell: v.optional(v.string()),
   rawTeamName: v.optional(v.string()),
@@ -1341,6 +1343,9 @@ export const getReadyCandidates = query({
         // NEO-591 — see the schema note.
         isProspect: v.optional(v.boolean()),
         isManager: v.optional(v.boolean()),
+        // NEO-743 — the table's `chips`, named as the card-level claim the
+        // client carries (`claimedChips`).
+        claimedChips: v.optional(v.array(v.string())),
         teamCell: v.optional(v.string()),
         printRun: v.optional(v.number()),
         unnumberedPrintRun: v.optional(v.number()),
@@ -1411,6 +1416,7 @@ export const getReadyCandidates = query({
         isRelic: r.isRelic,
         isProspect: r.isProspect,
         isManager: r.isManager,
+        claimedChips: r.chips,
         teamCell: r.teamCell,
         printRun: r.printRun,
         unnumberedPrintRun: r.unnumberedPrintRun,

@@ -89,6 +89,45 @@ export function attributeInTitle(token: string): boolean {
   return TOKEN_BY_UPPER.get(token.trim().toUpperCase())?.inTitle !== false;
 }
 
+/**
+ * NEO-743 — the card-type chips a source can CLAIM for a card (a checklist
+ * prints "LL", "CL", ...). The same eleven the catalogue above marks
+ * `inTitle: false`; `lib/checklists/parse-published-checklist.ts` keeps its
+ * own copy (the client does not import a server module).
+ */
+export const CARD_TYPE_CHIP_TOKENS: ReadonlyArray<string> = [
+  "TC",
+  "CL",
+  "LL",
+  "AS",
+  "HL",
+  "RB",
+  "PS",
+  "AW",
+  "CO",
+  "DP",
+  "1ST",
+];
+
+/**
+ * NEO-743 — the claimed chips an UNTRUSTED list names: trimmed and upper-cased,
+ * each only if it is a card-type chip, each once, in catalogue order. `unknown`
+ * is how many entries were not one (a caller that refuses can count on it).
+ */
+export function claimedChipTokens(raw: ReadonlyArray<string> | null | undefined): {
+  tokens: string[];
+  unknown: number;
+} {
+  const known = new Set<string>();
+  let unknown = 0;
+  for (const entry of raw ?? []) {
+    const token = typeof entry === "string" ? entry.trim().toUpperCase() : "";
+    if (CARD_TYPE_CHIP_TOKENS.includes(token)) known.add(token);
+    else unknown++;
+  }
+  return { tokens: CARD_TYPE_CHIP_TOKENS.filter((t) => known.has(t)), unknown };
+}
+
 /** Is `token` among `attrs`? Case-insensitive; tolerates a missing list. */
 export function hasAttribute(
   attrs: ReadonlyArray<string> | null | undefined,

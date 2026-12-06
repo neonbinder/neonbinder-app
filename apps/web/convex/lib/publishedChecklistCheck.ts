@@ -13,6 +13,7 @@
 import { ConvexError, v, type Infer } from "convex/values";
 import { MAX_PLAYER_NAME_LENGTH } from "../../lib/players/name-limits";
 import { MAX_BSC_PRINT_RUN } from "./bscAttributeTokens";
+import { CARD_TYPE_CHIP_TOKENS, claimedChipTokens } from "./cardAttributes";
 import { rowHasNoNumber } from "../../lib/checklists/match-published-checklist";
 import { isNoClaimTeamText, isNoTeamText } from "../../lib/checklists/no-team";
 import { readProspectCell } from "../../lib/checklists/prospect";
@@ -60,6 +61,12 @@ export const publishedChecklistRowValidator = v.object({
   // `publishedChecklistStoredRowValidator` (schema.ts), kept by hand.
   rookie: v.optional(v.boolean()),
   manager: v.optional(v.boolean()),
+  // NEO-743 — the card-type chips the checklist prints for the card ("LL",
+  // "CL", ...), upper-cased tokens: a claim like `rookie` / `manager`. The
+  // re-check refuses an unknown token or a list longer than the vocabulary,
+  // and keeps the rest in catalogue order. Mirrors
+  // `publishedChecklistStoredRowValidator` (schema.ts), kept by hand.
+  chips: v.optional(v.array(v.string())),
   // NEO-591 — which of `teams` sat inside the Prospect parens (display only; see
   // `publishedChecklistStoredRowValidator`). The re-check keeps it only on a
   // Prospect row, only as a strict subset of `teams`, and within the team caps.
@@ -283,6 +290,18 @@ export function checkPublishedChecklist(
       throw new ConvexError(`${where} says No Team and names a team.`);
     }
     const players = clean(row.players, MAX_CARD_PLAYERS, "player");
+    // NEO-743 — a claimed chip is one of the card-type chips, nothing else;
+    // refused whole like a bad print run, never trimmed to fit.
+    const sentChips = row.chips ?? [];
+    if (sentChips.length > CARD_TYPE_CHIP_TOKENS.length) {
+      throw new ConvexError(
+        `${where} claims ${sentChips.length} card-type chips; the limit is ${CARD_TYPE_CHIP_TOKENS.length}.`,
+      );
+    }
+    const chips = claimedChipTokens(sentChips);
+    if (chips.unknown > 0) {
+      throw new ConvexError(`${where} claims a card-type chip NeonBinder does not have.`);
+    }
     return {
       number,
       players,
@@ -300,6 +319,7 @@ export function checkPublishedChecklist(
       ...(prospectClaimedTeams ? { prospectClaimedTeams } : {}),
       ...(row.rookie === true ? { rookie: true } : {}),
       ...(row.manager === true ? { manager: true } : {}),
+      ...(chips.tokens.length > 0 ? { chips: chips.tokens } : {}),
       ...(variationName ? { variationName } : {}),
     };
   });

@@ -132,6 +132,16 @@ export type NewCardRow = {
   /** NEO-715 — the checklist said this row is a manager card: born as the MGR chip. */
   isManager?: boolean;
   /**
+   * NEO-743 — the card-type chips the checklist prints for the row ("LL",
+   * "CL", ...): born as chips beside RC and MGR.
+   */
+  claimedChips?: string[];
+  /**
+   * NEO-743 — the card is born with a team and no player (`isTeamCardShape`,
+   * read by the caller off the row it is inserting): born as the TC chip.
+   */
+  teamCard?: boolean;
+  /**
    * NEO-693 (section 13) — a checklist VARIATION row (NEO-591 `variationName`,
    * which may be empty): born with the VAR chip. The name, when there is one,
    * is `cardVariation`. A BSC "VAR" token already rides in `attributes`.
@@ -385,6 +395,8 @@ export function buildCardRowForInsert(
     isVariation: card.isVariation,
     inheritedFeatures: set.inheritedFeatures,
     copy: card.baseFeatures !== undefined,
+    teamCard: card.teamCard,
+    claimedChips: card.claimedChips,
   });
   // NEO-710 — the Print run it is born with: its own when it brings one, else
   // the row's default (`bornCardPrintRun`). The title below and the stored

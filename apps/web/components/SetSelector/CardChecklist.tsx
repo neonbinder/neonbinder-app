@@ -218,6 +218,8 @@ type FetchPreview = {
     isProspect?: boolean;
     /** NEO-715 — the checklist's manager claim; see `PairingCard.isManager`. */
     isManager?: boolean;
+    /** NEO-743 — the checklist's card-type chips; see `PairingCard.claimedChips`. */
+    claimedChips?: string[];
     printRun?: number;
     /** NEO-714 — print run that is not serial numbered; the drawer edits it. */
     unnumberedPrintRun?: number;
@@ -799,6 +801,8 @@ export default function CardChecklist({
             // NEO-715: and so are its rookie and manager claims.
             ...(p.row.rookie ? { rookie: true } : {}),
             ...(p.row.manager ? { manager: true } : {}),
+            // NEO-743: and its card-type chips.
+            ...(p.row.chips && p.row.chips.length > 0 ? { chips: p.row.chips } : {}),
           },
         })),
       },
@@ -812,6 +816,7 @@ export default function CardChecklist({
       ...(a.isProspect ? { isProspect: true as const } : {}),
       ...(a.isRookie ? { isRookie: true as const } : {}),
       ...(a.isManager ? { isManager: true as const } : {}),
+      ...(a.claimedChips && a.claimedChips.length > 0 ? { claimedChips: a.claimedChips } : {}),
     }));
   };
   /**
