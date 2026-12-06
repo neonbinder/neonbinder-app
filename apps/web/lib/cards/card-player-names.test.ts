@@ -28,6 +28,15 @@ describe("cardPlayerNamesText", () => {
     ).toBe("Pete Rose / Tony Perez");
   });
 
+  it("says a name once when only its accents differ", () => {
+    expect(
+      cardPlayerNamesText({
+        playerLinks: [{ nameOnCard: "José Ramírez" }],
+        pendingPlayerNames: ["Jose Ramirez"],
+      }),
+    ).toBe("José Ramírez");
+  });
+
   it("is empty for a card with no players", () => {
     expect(cardPlayerNamesText({})).toBe("");
     expect(cardPlayerNamesText({ playerLinks: [], pendingPlayerNames: [] })).toBe("");
