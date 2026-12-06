@@ -17,7 +17,7 @@
 // (`checklists-drill-offers-only-levels-with-cards` proves it at the sport
 // level, `card-collectors-own-cannot-be-deleted` at the set level).
 //
-// R7a: a per-attempt hand-made set `sbt<token>` under the REAL Baseball ›
+// R7a: a per-attempt hand-made set `sbcf<token>` under the REAL Baseball ›
 // 2024 › Topps, `Insert` › `Base`, no marketplace id anywhere beneath it, and
 // the team `Sbm<token>` from the card form's New team dialog (both registered
 // in SET-REGISTRY.md). The collector writes only the signed-in user's own
@@ -45,7 +45,7 @@ test(
   "Collection: a smart binder's Card feature line, Team cards, finds the set's team card and not its other card",
   { tag: ["@collection"] },
   async ({ page, signIn, env }) => {
-    const set = `sbt${env.ATTEMPT_TOKEN}`;
+    const set = `sbcf${env.ATTEMPT_TOKEN}`;
     const team = `Sbm${env.ATTEMPT_TOKEN}`;
     const binder = `Teams${env.ATTEMPT_TOKEN}`;
     const notBinder = `Others${env.ATTEMPT_TOKEN}`;
