@@ -22,4 +22,18 @@ metadata:
   (lib/ plant needs a convex/ comment touch, see [[patterns-checklist-total-and-lib-plants-reaching-convex]]);
   `isTeamCardShape` false reddens both.
 
+- **A Regenerate after a card-type chip change says no "Saved Card title"**: the title is unchanged (the chip is
+  never in it), so wait on the description line (`/^First Card \(1st\)\.$/m`, or the TC line's absence); Regenerate
+  sets the title field before it writes the description. A toggle within 10 s of a Regenerate reads
+  `Saved Attributes. Description rebuilt`; aria-pressed reads the stored row, so its flip is the save proof.
+- **Long forms are `hidden` spans behind aria-describedby**: `toHaveAccessibleDescription("Team Card")` reads them.
+  Plant: point the chip's describedby at another id (Received "").
+- **Smart binder "Leave these out"** is a checkbox on every rule line, same name each: scope to the line's
+  `listitem` in list "Rule lines" filtered by `has: page.getByRole("combobox", { name: "Line 2" })`. Delete the
+  positive binder before the negated one, or the card it holds is out of Main and its absence proves nothing.
+  Summary reads `..., and not team cards.`. Plant: drop the `!` in `binder-rule.ts`'s negate branch (with a convex/
+  file in the same plant so it is pushed).
+- **Precise title plant for a new chip**: remove `inTitle: false` from the one token (e.g. 1ST) so earlier asserts
+  stay green; the title then ends "... 1ST".
+
 Related: [[patterns_trait_chip_specs_neo693]].

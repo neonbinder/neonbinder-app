@@ -7,6 +7,10 @@
 // and no player, which is born a team card (TC); #2 with neither, which is
 // not. The collector marks both Have in Main, makes the binder, and Find cards
 // (it opens on its own) offers #1 alone; #1 is added and lands in the binder.
+// The "Which" picker lists every card feature (24, Rookie cards first, First
+// cards last). The line turned around ("Leave these out": "this set, and not
+// Team cards") makes Find cards offer #2 alone, once the first binder is gone
+// and #1 is back in Main.
 //
 // Reachability (R7, never chip a seed card): a hand-made set reaches the
 // collector's Checklists once a card is beneath it
@@ -17,7 +21,7 @@
 // 2024 › Topps, `Insert` › `Base`, no marketplace id anywhere beneath it, and
 // the team `Sbm<token>` from the card form's New team dialog (both registered
 // in SET-REGISTRY.md). The collector writes only the signed-in user's own
-// binder and copies. Self-cleaning: the binder is deleted (its card goes back
+// binder and copies. Self-cleaning: each binder is deleted (its card goes back
 // to Main), both copies are removed, then both cards are deleted; the set and
 // the team stand.
 //
@@ -44,6 +48,7 @@ test(
     const set = `sbt${env.ATTEMPT_TOKEN}`;
     const team = `Sbm${env.ATTEMPT_TOKEN}`;
     const binder = `Teams${env.ATTEMPT_TOKEN}`;
+    const notBinder = `Others${env.ATTEMPT_TOKEN}`;
     const teamCard = "1";
     const otherCard = "2";
     const build: CustomTarget = {
@@ -97,19 +102,52 @@ test(
     await tabs.getByRole("link", { name: "My Binders", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=binders/);
     const shelf = page.getByRole("list", { name: "Your binders" });
-    await shelf.getByRole("button", { name: "New binder", exact: true }).click();
     const newDialog = page.getByRole("dialog", { name: "New binder", exact: true });
-    await newDialog.getByRole("textbox", { name: "Binder name" }).fill(binder);
-    await newDialog.getByRole("radio", { name: /^Smart: a rule helps fill it/ }).check();
-    await newDialog.getByRole("combobox", { name: "Line 1" }).selectOption({ label: "Set" });
-    await newDialog.getByRole("combobox", { name: "Sets" }).fill(setLabel);
-    await newDialog.getByRole("option", { name: setLabel, exact: true }).click();
-    await expect(newDialog.getByRole("button", { name: `Remove ${setLabel}`, exact: true })).toBeVisible();
-    await newDialog.getByRole("button", { name: "Add a line", exact: true }).click();
-    await newDialog.getByRole("combobox", { name: "Line 2" }).selectOption({ label: "Card feature" });
-    const which = newDialog.getByRole("combobox", { name: "Which", exact: true });
-    await which.selectOption({ label: "Team cards" });
-    await expect(which.getByRole("option", { name: "Team cards", exact: true })).toHaveJSProperty("selected", true);
+    // A smart binder "this set, and <Team cards line>"; `leaveOut` turns the
+    // feature line around. Returns the line's "Which" picker.
+    const startFeatureBinder = async (name: string, leaveOut: boolean) => {
+      await shelf.getByRole("button", { name: "New binder", exact: true }).click();
+      await newDialog.getByRole("textbox", { name: "Binder name" }).fill(name);
+      await newDialog.getByRole("radio", { name: /^Smart: a rule helps fill it/ }).check();
+      await newDialog.getByRole("combobox", { name: "Line 1" }).selectOption({ label: "Set" });
+      await newDialog.getByRole("combobox", { name: "Sets" }).fill(setLabel);
+      await newDialog.getByRole("option", { name: setLabel, exact: true }).click();
+      await expect(newDialog.getByRole("button", { name: `Remove ${setLabel}`, exact: true })).toBeVisible();
+      await newDialog.getByRole("button", { name: "Add a line", exact: true }).click();
+      await newDialog.getByRole("combobox", { name: "Line 2" }).selectOption({ label: "Card feature" });
+      const which = newDialog.getByRole("combobox", { name: "Which", exact: true });
+      await which.selectOption({ label: "Team cards" });
+      await expect(which.getByRole("option", { name: "Team cards", exact: true })).toHaveJSProperty("selected", true);
+      // Each line has its own "Leave these out": scope to line 2's item.
+      const line2 = newDialog
+        .getByRole("list", { name: "Rule lines" })
+        .getByRole("listitem")
+        .filter({ has: page.getByRole("combobox", { name: "Line 2" }) });
+      const leave = line2.getByRole("checkbox", { name: "Leave these out" });
+      if (leaveOut) await leave.check();
+      await expect(leave).toBeChecked({ checked: leaveOut });
+      return which;
+    };
+    const deleteBinder = async (name: string) => {
+      await page.getByRole("button", { name: "Binder settings", exact: true }).click();
+      await page.getByRole("button", { name: `Rename or delete ${name}`, exact: true }).click();
+      await page
+        .getByRole("dialog", { name: `Rename or delete ${name}`, exact: true })
+        .getByRole("button", { name: "Delete this binder" })
+        .click();
+      const confirm = page.getByRole("dialog", { name: `Delete ${name}?`, exact: true });
+      await expect(confirm.getByText("Its 1 card goes back to Main. You can't undo this.")).toBeVisible();
+      await confirm.getByRole("button", { name: "Yes, delete it" }).click();
+      await expect(confirm).toBeHidden();
+      await expect(shelf.getByRole("button", { name: new RegExp(`^${escapeRe(name)},`) })).toHaveCount(0);
+    };
+
+    const which = await startFeatureBinder(binder, false);
+    // Every card feature is offered, in the picker's order.
+    const features = which.getByRole("option");
+    await expect(features).toHaveCount(24);
+    await expect(features.first()).toHaveText("Rookie cards");
+    await expect(features.last()).toHaveText("First cards");
     await expectAccessible(page, { within: newDialog, label: "New smart binder, a Team cards line" });
     await newDialog.getByRole("button", { name: "Put it on the shelf" }).click();
     await expect(newDialog).toBeHidden();
@@ -138,18 +176,34 @@ test(
       page.getByRole("button", { name: new RegExp(`^${cardHead(teamCard)}`) }),
     ).toBeVisible();
 
+    // --- The line turned around: this set, and not Team cards ---------------
+    // Deleting the first binder puts #1 back in Main, so its absence below is
+    // the rule's doing, not the card being elsewhere.
+    await deleteBinder(binder);
+    await startFeatureBinder(notBinder, true);
+    await newDialog.getByRole("button", { name: "Put it on the shelf" }).click();
+    await expect(newDialog).toBeHidden();
+    const findNot = page.getByRole("dialog", { name: `Find cards for ${notBinder}`, exact: true });
+    const addOther = findNot.getByRole("button", {
+      name: new RegExp(`^Add ${cardHead(otherCard)}.* from Main$`),
+    });
+    const addTeam = findNot.getByRole("button", {
+      name: new RegExp(`^Add ${cardHead(teamCard)}.* from Main$`),
+    });
+    await expect(
+      findNot.getByText(`Cards you already have that fit: 2024 Topps ${set}, and not team cards.`, { exact: true }),
+    ).toBeVisible();
+    await expect(addOther).toBeVisible();
+    await expect(addTeam).toHaveCount(0);
+    await addOther.click();
+    await expect(addOther).toHaveCount(0);
+    await findNot.getByRole("button", { name: "Done" }).click();
+    await expect(findNot).toBeHidden();
+    await expect(page.getByRole("heading", { level: 2, name: notBinder, exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: new RegExp(`^${cardHead(otherCard)}`) })).toBeVisible();
+
     // --- Cleanup: delete the binder, remove both copies, delete both cards ---
-    await page.getByRole("button", { name: "Binder settings", exact: true }).click();
-    await page.getByRole("button", { name: `Rename or delete ${binder}`, exact: true }).click();
-    await page
-      .getByRole("dialog", { name: `Rename or delete ${binder}`, exact: true })
-      .getByRole("button", { name: "Delete this binder" })
-      .click();
-    const confirm = page.getByRole("dialog", { name: `Delete ${binder}?`, exact: true });
-    await expect(confirm.getByText("Its 1 card goes back to Main. You can't undo this.")).toBeVisible();
-    await confirm.getByRole("button", { name: "Yes, delete it" }).click();
-    await expect(confirm).toBeHidden();
-    await expect(shelf.getByRole("button", { name: new RegExp(`^${escapeRe(binder)},`) })).toHaveCount(0);
+    await deleteBinder(notBinder);
 
     await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=checklists/);

@@ -3,7 +3,10 @@
 // listing title. A card hand-added with a team and no player is born a team
 // card (TC pressed); turning on LL and pressing Regenerate leaves both chips
 // out of the title while the description says "Team Card (TC)." and "League
-// Leaders (LL).". MGR is a toggle too.
+// Leaders (LL).". MGR is a toggle too. TC turned off leaves the description
+// (LL stays); 1st turned on joins the description and not the title; each
+// chip's long form is its accessible description; the chips are the stored
+// record (a reload reads them back); the group's last chip fits on screen.
 //
 // Jason (NEO-743): "These should not show up in the title, but in the details
 // & description yes".
@@ -72,6 +75,13 @@ test(
     const chips = drawer.getByRole("group", { name: "Card attributes" });
     const chip = (name: string) => chips.getByRole("button", { name: `Toggle ${name}`, exact: true });
     const saved = drawer.getByRole("status").getByText(/^Saved Attributes$/);
+    // A toggle within 10 s of a Regenerate appends ". Description rebuilt" to
+    // the save line (NEO-693 drawer).
+    const savedAfterRegenerate = drawer
+      .getByRole("status")
+      .getByText(/^Saved Attributes(\. Description rebuilt)?$/);
+    const regenerate = () =>
+      drawer.getByRole("button", { name: "Regenerate card title", exact: true, disabled: false }).click();
     const title = drawer.getByRole("textbox", { name: "Card title" });
     const description = drawer.getByRole("textbox", { name: "Card description" });
 
@@ -100,6 +110,60 @@ test(
     await expect(title).not.toHaveValue(/\bLL\b/);
     await expect(drawer.getByRole("button", { name: "Regenerate card title", exact: true })).toBeVisible();
     await expectAccessible(page, { within: drawer, label: "Card drawer after Regenerate with TC and LL on" });
+
+    // Each card-type chip's long form is its accessible description; the
+    // visible text and the name stay the abbreviation.
+    await expect(chip("TC")).toHaveAccessibleDescription("Team Card");
+
+    // TC off: the next Regenerate drops its description line; LL's stays.
+    // aria-pressed reads the stored row, so its flip is the save's proof.
+    await chips.getByRole("button", { name: "Toggle TC", exact: true, disabled: false }).click();
+    await expect(chip("TC")).toHaveAttribute("aria-pressed", "false");
+    await expect(savedAfterRegenerate).toBeVisible();
+    await regenerate();
+    await expect(description).not.toHaveValue(/^Team Card \(TC\)\.$/m);
+    await expect(description).toHaveValue(/^League Leaders \(LL\)\.$/m);
+    await expect(title).not.toHaveValue(/\bLL\b/);
+
+    // One more card-type chip: 1st joins the description, never the title.
+    await chips.getByRole("button", { name: "Toggle 1st", exact: true, disabled: false }).click();
+    await expect(chip("1st")).toHaveAttribute("aria-pressed", "true");
+    await expect(savedAfterRegenerate).toBeVisible();
+    await regenerate();
+    await expect(description).toHaveValue(/^First Card \(1st\)\.$/m);
+    await expect(title).toHaveValue(new RegExp(escapeRe(team)));
+    await expect(title).not.toHaveValue(/\b1st\b/i);
+    // The title is unchanged by either press (no chip of these is in it), so
+    // no "Saved Card title" is said; the description line is the landing proof
+    // (Regenerate sets the title field before it writes the description).
+
+    // Reload: the chips are the stored record, not drawer state.
+    await page.reload();
+    await expect(editCardButton(page, num)).toBeVisible({ timeout: LAUNCH_GATE });
+    await editCardButton(page, num).click();
+    await expect(drawer.getByRole("textbox", { name: "Card name" })).toHaveValue(cardName);
+    await expect(chip("LL")).toHaveAttribute("aria-pressed", "true");
+    await expect(chip("1st")).toHaveAttribute("aria-pressed", "true");
+    await expect(chip("TC")).toHaveAttribute("aria-pressed", "false");
+
+    // The group's last chip (1st) wraps onto the screen, never clipped: fully
+    // in the viewport once scrolled to, and inside the group's own box. Run
+    // on both projects; the mobile width is the one that could clip it.
+    const last = chip("1st");
+    await last.scrollIntoViewIfNeeded();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    const lastBox = await last.boundingBox();
+    const groupBox = await chips.boundingBox();
+    const viewport = page.viewportSize();
+    expect(lastBox, "Toggle 1st has a box").not.toBeNull();
+    expect(groupBox, "Card attributes has a box").not.toBeNull();
+    expect(viewport, "the page has a viewport").not.toBeNull();
+    if (lastBox && groupBox && viewport) {
+      expect(lastBox.x).toBeGreaterThanOrEqual(groupBox.x);
+      expect(lastBox.x + lastBox.width).toBeLessThanOrEqual(groupBox.x + groupBox.width);
+      expect(lastBox.x).toBeGreaterThanOrEqual(0);
+      expect(lastBox.x + lastBox.width).toBeLessThanOrEqual(viewport.width);
+    }
 
     // Close and clean up this attempt's card.
     await drawer.getByRole("button", { name: "Done editing card" }).click();
