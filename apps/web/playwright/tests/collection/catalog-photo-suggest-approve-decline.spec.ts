@@ -32,7 +32,8 @@
 // /requests the declined suggestion reads "Declined" with the crew's note, the
 // copy keeps its photo, and a reply posts without reopening it (a photo
 // request never reopens). The approved one's "See it in your binder" opens the
-// card's drawer, its face the stock photo.
+// card's checklist (`card=` rings its row, no drawer); the row's drawer shows the
+// stock photo as its face, and Back closes it.
 //
 // PREVIEW ONLY: the approve step needs the PR's own preprocess revision. The
 // collector's photo is 1000x1400, and only a `size=catalog` render brings it to
@@ -70,7 +71,7 @@
 // that approval (measured cold start about 23 s p50, 36 s p95) covers it.
 import type { Locator, Page } from "@playwright/test";
 import { escapeRe, addCardViaForm } from "../../support/cards";
-import { confirmRemoved, drillToCollectorChecklist } from "../../support/collection";
+import { checklistTitle, confirmRemoved, drillToCollectorChecklist } from "../../support/collection";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { EDIT_LANDS, servedPhotoSize } from "../../support/photo-viewer";
 import { placeholderScans } from "../../support/placeholder-intake";
@@ -492,12 +493,21 @@ test(
     const seeIt = keptThread.getByRole("link", { name: "See it in your binder", exact: true });
     await expect(seeIt).toBeVisible();
     await expectAccessible(page, { label: "Request thread, an approved photo suggestion" });
-    // "See it in your binder" opens the card's drawer; with the copy gone, its face is the stock photo.
+    // "See it in your binder" opens the card's checklist (UI contract: `/collection?tab=checklists&card=<id>`;
+    // `card` rings the row a jump landed on, the drawer is `detail`).
     await seeIt.click();
     await expect(page).toHaveURL(/\/collection\?(.*&)?card=[^&]+/);
+    const landed = page.getByRole("region", { name: checklistTitle(target) });
+    await expect(landed.getByRole("heading", { level: 3, name: checklistTitle(target) })).toBeVisible();
+    // Its row's drawer: with the copy gone, the card's face is the stock photo.
     const binderView = lineOf(kept.number);
+    await landed.getByRole("button", { name: `Details for ${binderView.short}`, exact: true }).click();
     await expect(binderView.drawer).toBeVisible();
     await expect(binderView.face("Stock photo")).toBeVisible();
+    // The drawer rides on the URL: Back closes it and leaves the checklist.
+    await page.goBack();
+    await expect(binderView.drawer).toBeHidden();
+    await expect(landed.getByRole("heading", { level: 3, name: checklistTitle(target) })).toBeVisible();
   },
 );
 

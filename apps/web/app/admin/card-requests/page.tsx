@@ -133,7 +133,8 @@ export default function AdminCardRequestsPage() {
   // A bare URL lands on the chip that holds a message the crew has not opened: Waiting unless only the
   // sync reports have one. Read once, until it answers or the admin picks a chip; then the URL says it.
   const bare = params.toString() === "";
-  const [landed, setLanded] = useState<"sync" | "stay" | null>(null);
+  // A page that opened with params never runs the landing pick: a later bare URL is the admin's own pick.
+  const [landed, setLanded] = useState<"sync" | "stay" | null>(() => (params.toString() === "" ? null : "stay"));
   // The list waits for that decision, so it never shows Waiting and then jumps; a URL with params shows at once.
   const deciding = bare && landed !== "stay";
   const unread = useQuery(api.requests.queue, bare && landed === null ? { view: "open" } : "skip");

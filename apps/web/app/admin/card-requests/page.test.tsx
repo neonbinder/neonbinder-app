@@ -324,6 +324,31 @@ describe("landing on the chip that holds the unread item", () => {
     expect(queries).not.toContainEqual({ name: "requests:queue", args: { view: "open" } });
   });
 
+  it("a page that opened on an item never lands on Sync reports after Back to the list, even with only sync unread", async () => {
+    unread([UNREAD_SYNC]);
+    answers.set("collectionRequests:review", {
+      _id: "cr1",
+      kind: "card",
+      status: "waiting",
+      label: REQUEST.label,
+      ownerId: "user",
+      requestedAt: 1,
+      privateCard: { _id: "p1", requestId: "cr1", status: "waiting", cardNumber: "41", player: "Reggie White", set: null, variant: null, privateSet: null },
+      privateSet: null,
+      privateSetCards: [],
+      sameNumber: [],
+      copies: 1,
+    });
+    show(["/before", "/admin/card-requests?open=cr1"]);
+    fireEvent.click(await screen.findByRole("button", { name: "Decline" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Back to the list" }));
+    await waitFor(() => expect(url()).toBe("/admin/card-requests"));
+    expect(within(chips()).getByRole("radio", { name: "Waiting", checked: true })).toBeTruthy();
+    // It never asked the bare-URL question, so nothing could replace the URL with ?kind=sync.
+    expect(queries).not.toContainEqual({ name: "requests:queue", args: { view: "open" } });
+    expect(url()).not.toContain("kind=sync");
+  });
+
   it("picking Waiting afterwards stays on Waiting", async () => {
     unread([UNREAD_SYNC]);
     show(["/admin/card-requests"]);
