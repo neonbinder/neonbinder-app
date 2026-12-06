@@ -152,7 +152,7 @@ test(
     await expect(answered, "the walk left the card, so it holds no answer to show").toHaveCount(0);
     await expect(edit).toHaveCount(0);
     await expect(notAPlayer, "the card no longer prints the name, so it is not asked again").toHaveCount(0);
-    // NEO-706: the Player tile is on every card (its text and "Edit names"); #1 has no player row in it.
+    // NEO-706, NEO-742: the Player tile is on every card (the names its players printed, if any, and "Edit names"); #1 has no player row in it.
     await expect(tidyTile(page, "Player").getByRole("button", { name: "Edit names", exact: true })).toBeVisible();
     await expect(tidyTile(page, "Player").getByRole("group", { name: /^Player / }), "#1 has no player and no name waiting: no Player row").toHaveCount(0);
     // Back moves no card back: #1 stays passed, #3 alone ahead.
