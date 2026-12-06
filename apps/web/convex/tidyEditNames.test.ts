@@ -16,9 +16,9 @@ import {
   EDIT_NAMES_CARD_GONE,
   EDIT_NAMES_EMPTY,
   EDIT_NAMES_SOURCES_DISAGREE,
+  EDIT_NAMES_TOO_LONG,
   EDIT_NAMES_TOO_MANY,
 } from "./tidyEditNames";
-import { CARD_NAME_TOO_LONG } from "./lib/cardNameWrite";
 
 const modules = (import.meta as unknown as {
   glob: (pattern: string) => Record<string, () => Promise<unknown>>;
@@ -51,7 +51,7 @@ const edit = (t: T, cardId: Id<"cardChecklist">, text: string, skip?: string[]) 
   });
 
 describe("editCardNames", () => {
-  test("writes the raw text as cardName, splits it, and links the names one player answers to", async () => {
+  test("splits the raw text into the players' names and links the names one player answers to, leaving cardName as it was (NEO-742)", async () => {
     const t = newT();
     const { id, judge, soto } = await t.run(async (ctx) => {
       const w = await seedTidyWorld(ctx);
@@ -59,6 +59,7 @@ describe("editCardNames", () => {
       const soto = await addPlayer(ctx, w, SOTO);
       return { id: await printCard(ctx, w, { number: "1", pendingPlayerNames: ["Leaders"] }), judge, soto };
     });
+    const cardNameBefore = (await card(t, id))!.cardName;
     const out = await edit(t, id, `${JUDGE} / ${SOTO} / Nobody Atall`);
     expect(out.names).toEqual([JUDGE, SOTO, "Nobody Atall"]);
     expect(out.linked).toEqual([
@@ -66,7 +67,7 @@ describe("editCardNames", () => {
       { printed: SOTO, player: SOTO },
     ]);
     const c = (await card(t, id))!;
-    expect(c.cardName).toBe(`${JUDGE} / ${SOTO} / Nobody Atall`);
+    expect(c.cardName).toBe(cardNameBefore);
     expect(c.playerIds).toEqual([judge, soto]);
     expect(c.pendingPlayerNames).toEqual(["Nobody Atall"]);
     expect(c.lastUpdated).toBeGreaterThan(WORLD_NOW);
@@ -127,9 +128,11 @@ describe("editCardNames", () => {
       const w = await seedTidyWorld(ctx);
       return printCard(ctx, w, { number: "5" });
     });
+    const cardNameBefore = (await card(t, id))!.cardName;
     const out = await edit(t, id, "Checklist");
     expect(out.names).toEqual(["Checklist"]);
-    expect((await card(t, id))!.cardName).toBe("Checklist");
+    expect((await card(t, id))!.pendingPlayerNames).toEqual(["Checklist"]);
+    expect((await card(t, id))!.cardName).toBe(cardNameBefore);
   });
 
   test("empty text, an over-long text and an over-full roster are refused and write nothing", async () => {
@@ -139,10 +142,13 @@ describe("editCardNames", () => {
       return printCard(ctx, w, { number: "6", pendingPlayerNames: ["Keep Me"] });
     });
     const before = await card(t, id);
+    expect(EDIT_NAMES_EMPTY).toBe("Type the players' names on the card.");
     await expect(edit(t, id, "  ​ ")).rejects.toThrow(EDIT_NAMES_EMPTY);
-    await expect(edit(t, id, "x".repeat(121))).rejects.toThrow(CARD_NAME_TOO_LONG);
+    // The Edit names screen holds the players' names: its refusal says so, not "card name".
+    expect(EDIT_NAMES_TOO_LONG).toBe("That's too long for the players' names. Trim it and try again.");
+    await expect(edit(t, id, "x".repeat(121))).rejects.toThrow(EDIT_NAMES_TOO_LONG);
     // Refused on the raw text, before cleansing (MAX_PLAYER_NAME_LENGTH * 4).
-    await expect(edit(t, id, "x".repeat(481))).rejects.toThrow(CARD_NAME_TOO_LONG);
+    await expect(edit(t, id, "x".repeat(481))).rejects.toThrow(EDIT_NAMES_TOO_LONG);
     const many = Array.from({ length: 21 }, (_, i) => `N${String.fromCharCode(97 + i)}`).join(" / ");
     await expect(edit(t, id, many)).rejects.toThrow(EDIT_NAMES_TOO_MANY);
     expect(await card(t, id)).toEqual(before);

@@ -3,6 +3,7 @@ import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import type { Id } from "../../../../convex/_generated/dataModel";
 import { MAX_CARD_PLAYERS } from "../../../../convex/features/cardAttention";
+import { cardPlayerNamesText } from "@/lib/cards/card-player-names";
 import { normalizeEntityName } from "@/lib/entities/normalize-name";
 import InlineTextEdit, { type InlineTextEditHandle } from "../../../forms/InlineTextEdit";
 import NeonButton from "../../../modules/NeonButton";
@@ -23,16 +24,21 @@ import type { TidyRow, TidyTileProps } from "../tile-types";
 import { useWalkMemory } from "../walk-memory";
 
 /**
- * NEO-706 — the card's own text at the top of the tile, with the app's inline
- * edit after it ("Edit names"). Shown on every card, whether or not it has names.
+ * NEO-706, NEO-742 — the names the card's players printed at the top of the
+ * tile, with the app's inline edit after them ("Edit names"). Shown on every
+ * card, whether or not it has players.
  *
- * Saving writes the text as the card's names (`tidyEditNames.editCardNames`: the
- * server stores it as the card's name, splits it, writes the names as waiting and
- * links the ones a single player answers to, and rebuilds the title and
- * description). The names the operator took back this sitting go along as `skip`.
- * What was answered on the card's old names answers nothing now, so the walk
- * forgets it. The card stays open: the save is an answer (`useAnswered`), which
- * says what happened and lets the walk place focus.
+ * The pencil edits the players only (Jason: "the player edit on the tidy up
+ * screen is only for editing the player"). It shows and opens on the card's
+ * printed player names (`cardPlayerNamesText`: each `nameOnCard`, then the names
+ * still waiting), never on `cardName`, the card's own title text.
+ *
+ * Saving writes the names as waiting and links the ones a single player answers
+ * to (`tidyEditNames.editCardNames`: the server splits the text and rebuilds the
+ * title and description). The names the operator took back this sitting go
+ * along as `skip`. What was answered on the card's old names answers nothing
+ * now, so the walk forgets it. The card stays open: the save is an answer
+ * (`useAnswered`), which says what happened and lets the walk place focus.
  *
  * While the field is open it is an inline part, so Enter and Esc in it never mean
  * "Save & next" / "Save for later". The pencil reads as disabled while the card's
@@ -48,6 +54,7 @@ function CardNamesEdit({ row }: { row: TidyRow }) {
   const noteRef = useRef("");
   const lookingId = useId();
   const looking = memory.isLinkingOnOpen(row._id);
+  const playerNames = cardPlayerNamesText(row);
   useInlinePart(open, () => editRef.current?.cancel(), scopeRef);
 
   const save = async (text: string) => {
@@ -61,12 +68,12 @@ function CardNamesEdit({ row }: { row: TidyRow }) {
 
   return (
     <div ref={scopeRef} className="flex flex-wrap items-start gap-x-2 gap-y-1">
-      {!open && row.cardName ? (
-        <p className="min-w-0 text-sm font-medium text-ink wrap-anywhere">{row.cardName}</p>
+      {!open && playerNames ? (
+        <p className="min-w-0 text-sm font-medium text-ink wrap-anywhere">{playerNames}</p>
       ) : null}
       <InlineTextEdit
         ref={editRef}
-        currentValue={row.cardName ?? ""}
+        currentValue={playerNames}
         editLabel="Edit names"
         fieldLabel="Names on this card"
         ariaDisabled={looking}

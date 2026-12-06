@@ -1,6 +1,7 @@
 /**
- * NEO-706 — the drawer's "Edit names" pencil in `CardDetailFields`: saving
- * writes the card's text through `tidyEditNames.editCardNames`, announces
+ * NEO-706, NEO-742 — the drawer's "Edit names" pencil in `CardDetailFields`: it
+ * shows and prefills the card's players' printed names (never `cardName`), and
+ * saving writes them through `tidyEditNames.editCardNames`, announces
  * "Saved names" plus a note per link, and puts focus back on the pencil.
  */
 import { act, fireEvent, render, screen } from "@testing-library/react";
@@ -42,6 +43,7 @@ const card: CardDetailCard = {
   selectorOptionId: "leaf-1" as unknown as Id<"selectorOptions">,
   cardNumber: "42",
   cardName: "Mike Trout",
+  playerLinks: [{ playerId: "player-1" as unknown as Id<"players">, nameOnCard: "Mike Trout" }],
   playerIds: [],
   teamOnCardIds: [],
   attributes: [],
@@ -87,9 +89,29 @@ describe("CardDetailFields Edit names (NEO-706)", () => {
     expect((screen.getByRole("textbox", { name: "Names on this card" }) as HTMLTextAreaElement).value).toBe("Mike Trout");
   });
 
-  it("shows the pencil on a card with no text", () => {
-    render(<Host withName={{ ...card, cardName: undefined }} />);
+  it("shows the pencil on a card with no players", () => {
+    render(<Host withName={{ ...card, playerLinks: undefined }} />);
     expect(pencil()).toBeTruthy();
+    expect(screen.queryByText("Mike Trout", { selector: "p" })).toBeNull();
+  });
+
+  it("reads the players' printed names, linked then waiting, when cardName says something else", () => {
+    render(
+      <Host
+        withName={{
+          ...card,
+          cardName: "1963 Topps Pete Rose #537 Graded",
+          playerLinks: [{ playerId: "player-2" as unknown as Id<"players">, nameOnCard: "Pete Rose" }],
+          pendingPlayerNames: ["Tony Perez"],
+        }}
+      />,
+    );
+    expect(screen.getByText("Pete Rose / Tony Perez", { selector: "p" })).toBeTruthy();
+    expect(screen.queryByText(/Topps/)).toBeNull();
+    fireEvent.click(pencil());
+    expect((screen.getByRole("textbox", { name: "Names on this card" }) as HTMLTextAreaElement).value).toBe(
+      "Pete Rose / Tony Perez",
+    );
   });
 
   it("saves the text with the card id and announces 'Saved names' when nothing linked", async () => {

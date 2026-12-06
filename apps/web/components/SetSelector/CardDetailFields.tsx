@@ -6,6 +6,7 @@ import LeftOutPills from "./LeftOutPills";
 import { NotesLengthMeter } from "./NotesLengthMeter";
 import { useConvex, useMutation, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
+import { cardPlayerNamesText } from "@/lib/cards/card-player-names";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import type { Id } from "../../convex/_generated/dataModel";
 import TeamPicker from "./TeamPicker";
@@ -246,6 +247,8 @@ type CardDetailCard = {
    * canonical name speak for the card.
    */
   playerLinks?: Array<{ playerId: Id<"players">; nameOnCard: string }>;
+  /** Names the card printed that no player answers yet (NEO-742: read by the "Edit names" line). */
+  pendingPlayerNames?: string[];
   /**
    * NEO-528 — players PICTURED on the card who are not its subject (a
    * teammate in the photo, a manager). "Also on this card" here; a smart binder
@@ -515,6 +518,7 @@ export function CardDetailFields({
   const editCardNames = useMutation(api.tidyEditNames.editCardNames);
   // The card's text beside its pencil is hidden while the edit field stands in its place.
   const [namesEditing, setNamesEditing] = useState(false);
+  const playerNamesText = cardPlayerNamesText(card);
   const setVariationParent = useMutation(
     api.selectorOptions.setCardVariationParent,
   );
@@ -1990,18 +1994,19 @@ export function CardDetailFields({
             sportId={ancestorSportId}
           />
           {/*
-            NEO-706 — the card's own text, edited in place. Saving writes it as
-            the card's names, links the ones a single player answers to, and
-            rebuilds the title and description.
+            NEO-706, NEO-742 — the names the card's players printed, edited in
+            place. The pencil edits the players only, never `cardName`. Saving
+            writes the names as waiting, links the ones a single player answers
+            to, and rebuilds the title and description.
           */}
           <div className="mt-1 flex flex-wrap items-start gap-x-2 gap-y-1">
-            {!namesEditing && card.cardName ? (
+            {!namesEditing && playerNamesText ? (
               <p className="min-w-0 text-sm text-ink wrap-anywhere">
-                {card.cardName}
+                {playerNamesText}
               </p>
             ) : null}
             <InlineTextEdit
-              currentValue={card.cardName ?? ""}
+              currentValue={playerNamesText}
               editLabel="Edit names"
               fieldLabel="Names on this card"
               describeError={(e) =>

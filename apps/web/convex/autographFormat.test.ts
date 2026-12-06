@@ -76,7 +76,7 @@ async function seedCard(
     insertTestCard(ctx, {
       selectorOptionId: leafId,
       cardNumber,
-      cardName: `Card ${cardNumber}`,
+      cardName: `Card #${cardNumber}`,
       platformData: {},
       sortOrder: Number(cardNumber) || 0,
       lastUpdated: SEEDED_AT,

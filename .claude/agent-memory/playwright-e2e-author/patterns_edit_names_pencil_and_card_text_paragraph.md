@@ -5,7 +5,7 @@ metadata:
   type: project
 ---
 
-NEO-706 put the card's own text (`cardName`) plus an "Edit names" pencil (field "Names on this card",
+NEO-706 put the card's own text (`cardName`; since NEO-742 the players' printed names instead, see [[patterns-neo742-card-name-title-and-edit-names-players-only]]) plus an "Edit names" pencil (field "Names on this card",
 shared `InlineTextEdit`) at the top of the Tidy Up Player tile and under the drawer's Players picker.
 
 - In the drawer the cardName paragraph reads exactly like the player chip's label span, so

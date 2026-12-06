@@ -253,9 +253,9 @@ describe("PlayerTile", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("shows only the card's text and its Edit names for a card with no players and no names (NEO-706)", () => {
+  it("shows only its Edit names for a card with no players and no names, not the card's cardName (NEO-706, NEO-742)", () => {
     renderTile({ row: card(), ctx: context(), items: [] });
-    expect(screen.getByText("Jackson Merrill")).toBeTruthy();
+    expect(screen.queryByText("Jackson Merrill")).toBeNull();
     expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Edit names"]);
   });
 
@@ -1749,7 +1749,7 @@ describe("PlayerTile: a held row is inert as a whole (NEO-680)", () => {
   });
 });
 
-describe("PlayerTile: Edit names (NEO-706)", () => {
+describe("PlayerTile: Edit names (NEO-706, NEO-742)", () => {
   const editNames = () => mutation("tidyEditNames.editCardNames");
   const openEdit = () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit names" }));
@@ -1781,7 +1781,35 @@ describe("PlayerTile: Edit names (NEO-706)", () => {
     expect(screen.getByRole("button", { name: "Edit names" })).toBeTruthy();
   });
 
-  it("holds the card's text back while the field is open, and opens holding it", () => {
+  it("shows and opens on the players' printed names, never on cardName", () => {
+    renderTile({
+      row: card({
+        cardName: "1963 Topps Pete Rose #537 Graded",
+        playerLinks: [{ playerId: "player-2", nameOnCard: "Pete Rose" }],
+      }),
+    });
+    expect(screen.getByText("Pete Rose", { selector: "p" })).toBeTruthy();
+    expect(screen.queryByText(/Topps/)).toBeNull();
+    expect(openEdit().value).toBe("Pete Rose");
+  });
+
+  it("opens on the linked names, then the waiting ones", () => {
+    renderTile({
+      row: card({
+        playerLinks: [{ playerId: "player-2", nameOnCard: "Pete Rose" }],
+        pendingPlayerNames: ["Tony Perez"],
+      }),
+    });
+    expect(openEdit().value).toBe("Pete Rose / Tony Perez");
+  });
+
+  it("opens empty on a card with no players, whatever its cardName says", () => {
+    renderTile({ row: card({ cardName: "Team Card" }), ctx: context(), items: [] });
+    expect(screen.queryByText("Team Card")).toBeNull();
+    expect(openEdit().value).toBe("");
+  });
+
+  it("holds the card's names back while the field is open, and opens holding them", () => {
     renderTile();
     expect(screen.getAllByText("Jackson Merrill").length).toBeGreaterThan(0);
     const field = openEdit();

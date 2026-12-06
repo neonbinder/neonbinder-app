@@ -123,7 +123,7 @@ type ChunkCard = {
 
 const wireCard = (n: string, extra: Partial<ChunkCard> = {}): ChunkCard => ({
   cardNumber: n,
-  cardName: `Card ${n}`,
+  cardName: `Card #${n}`,
   platformData: {},
   sortOrder: Number.parseInt(n, 10) || 0,
   playerNames: [],
@@ -295,7 +295,7 @@ describe("commitCardChecklistChunk — a new card is born with the defaults", ()
       insertTestCard(ctx, {
         selectorOptionId: fx.base,
         cardNumber: "1",
-        cardName: "Card 1",
+        cardName: "Card #1",
         listingTitle: "typed",
         platformData: {},
         sortOrder: 1,
@@ -451,7 +451,7 @@ describe("the commit sizes its chunks for the defaults' index rows", () => {
         sportId: fx.sport,
         cards: Array.from({ length: COUNT }, (_, i) => ({
           cardNumber: String(i + 1),
-          cardName: `Card ${i + 1}`,
+          cardName: `Card #${i + 1}`,
           players: [],
           teams: [],
           attributes: [],
@@ -483,7 +483,7 @@ describe("addCustomCard — a hand-added card is born with the defaults", () => 
     t.withIdentity(ADMIN).mutation(api.selectorOptions.addCustomCard, {
       selectorOptionId: fx.base,
       cardNumber: "7",
-      cardName: "Card 7",
+      cardName: "Card #7",
       ...extra,
     });
   const get = (t: T, id: Id<"cardChecklist">) => t.run(async (ctx) => (await ctx.db.get(id))!);
@@ -619,7 +619,7 @@ describe("a re-sync never clears a stored roster (S1)", () => {
       const id = await insertTestCard(ctx, {
         selectorOptionId: fx.base,
         cardNumber: "1",
-        cardName: "Card 1",
+        cardName: "Card #1",
         playerIds: [fx.mahomes],
         playerLinks: [{ playerId: fx.mahomes, nameOnCard: "Patrick Mahomes" }],
         platformData: {},
@@ -722,7 +722,7 @@ describe("a card whose listing named a player is never given the default player 
     await store(t, fx.set, { defaultPlayerIds: [fx.mahomes], defaultCameoIds: [fx.kelce] });
     const card = (n: string, players: string[]) => ({
       cardNumber: n,
-      cardName: `Card ${n}`,
+      cardName: `Card #${n}`,
       players,
       teams: [],
       attributes: [],

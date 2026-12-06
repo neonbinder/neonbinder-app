@@ -31,7 +31,7 @@ import type { Doc, Id } from "./_generated/dataModel";
 import {
   assessListingTitle,
   generateListingDescription,
-  preNeo693Inputs,
+  earlierBuildInputs,
   type ListingCardInputs,
   type ListingTeamSplit,
   type ListingTitleAssessment,
@@ -303,18 +303,21 @@ export async function listingInputsForStoredCard(
     features,
   );
 
-  // NEO-645 — a card's own name is in its title whenever it has one (Jason,
-  // 2026-11-23), unless it only repeats the players (their NB names, or the
-  // names the card printed). The generator places it; this hands it over.
-  const subjectName =
-    cardSubjectName({
-      cardName: card.cardName,
-      playerNames,
-      printedPlayerNames: (card.playerLinks ?? []).map((l) => l.nameOnCard),
-      cameoNames,
-    }) ?? "";
+  // NEO-645, NEO-742 — a card's own name is in its title whenever it has one
+  // (Jason, 2026-11-23), in the place the player names would take. The
+  // generator places it; this hands it over.
+  const subjectName = cardSubjectName({ cardName: card.cardName }) ?? "";
+  // NEO-742 — the names the card printed for its players: a card name made of
+  // them ("Doc Gooden" on Dwight Gooden) is people, so its parts take the cuts.
+  const printedPlayerNames = (card.playerLinks ?? []).map((l) => l.nameOnCard);
   return {
-    inputs: { ...inputs, playerNames, teamNames, ...(subjectName ? { subjectName } : {}) },
+    inputs: {
+      ...inputs,
+      playerNames,
+      teamNames,
+      ...(subjectName ? { subjectName } : {}),
+      ...(printedPlayerNames.length > 0 ? { printedPlayerNames } : {}),
+    },
     unresolved: {
       players: danglingPlayers,
       teams: danglingTeams,
@@ -335,8 +338,9 @@ export async function titleForStoredCard(
 
 /**
  * NEO-693 (Q4: existing text is never rewritten) — every text the builder
- * would have written for `inputs`: today's and the one it wrote before NEO-693
- * (`preNeo693Inputs`). A stored title or description that equals either is
+ * would have written for `inputs`: today's and the ones it wrote before
+ * NEO-693 and before NEO-742 (`earlierBuildInputs`). A stored title or
+ * description that equals any is
  * still the builder's own, so the write paths that refresh generated text
  * (a rename, a player link, a cameo, a team removal, a new set name) keep
  * refreshing a card written before the chips became the record, rather than
@@ -350,7 +354,7 @@ export function generatedTextForms(
   inputs: ListingCardInputs,
   options: { cameoNames?: ReadonlyArray<string> } = {},
 ): { titles: string[]; descriptions: string[] } {
-  const builds = [inputs, preNeo693Inputs(inputs)];
+  const builds = [inputs, ...earlierBuildInputs(inputs)];
   const withCameos = options.cameoNames === undefined ? {} : { cameoNames: options.cameoNames };
   return {
     titles: [...new Set(builds.map((b) => assessListingTitle(b).title))],
