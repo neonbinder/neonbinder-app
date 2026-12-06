@@ -92,7 +92,7 @@ async function addPlayerWithStint(
   await page.getByLabel(/Stint from year/).fill(from);
   await page.getByLabel(/Stint to year/).fill(to);
   await page.getByRole("button", { name: "Add stint" }).click();
-  await expect(page.getByRole("link", { name: `${team} · ${from}–${to}` })).toBeVisible();
+  await expect(page.getByRole("button", { name: `${team} · ${from}–${to}` })).toBeVisible();
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByText(`Saved ${name}`)).toBeVisible();
 }
@@ -165,7 +165,7 @@ test(
     await page.getByRole("textbox", { name: "Filter players" }).fill(NAME);
     await expect(playersCounter(page, PLAYERS_MATCHES)).toBeVisible();
     await nearRow.click();
-    await expect(page.getByRole("link", { name: `${TEAM} · ${NEAR.from}–${NEAR.to}` }), "NEAR's detail is open").toBeVisible();
+    await expect(page.getByRole("button", { name: `${TEAM} · ${NEAR.from}–${NEAR.to}` }), "NEAR's detail is open").toBeVisible();
     const nearCards = page.getByRole("list", { name: `Cards for ${NAME}` }).getByRole("listitem");
     await expect(nearCards).toHaveCount(1);
     await expect(nearCards).toContainText("#1");
@@ -173,7 +173,7 @@ test(
 
     await farRow.click();
     // Positive: FAR's own detail is open (his stint, his empty card list).
-    await expect(page.getByRole("link", { name: `${TEAM} · ${FAR.from}–${FAR.to}` }), "FAR's detail is open").toBeVisible();
+    await expect(page.getByRole("button", { name: `${TEAM} · ${FAR.from}–${FAR.to}` }), "FAR's detail is open").toBeVisible();
     await expect(page.getByText(`No cards link to ${NAME} yet. Link them from a set's checklist.`)).toBeVisible();
     // Negative: no card list, so the card went to NEAR alone.
     await expect(page.getByRole("list", { name: `Cards for ${NAME}` })).toHaveCount(0);
