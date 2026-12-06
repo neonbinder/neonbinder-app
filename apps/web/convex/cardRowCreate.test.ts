@@ -21,6 +21,7 @@ import {
 } from "./cardRowCreate";
 import type { Id } from "./_generated/dataModel";
 import { createCardCountLedger } from "./cardCounts";
+import { titleForStoredCard } from "./storedCardTitle";
 
 /**
  * NEO-358 — `insertCardRow` asks every card's sport (`sportId`); NEO-363
@@ -899,5 +900,46 @@ describe("buildCardRowForInsert — the unnumbered print run (NEO-714)", () => {
     const built = buildCardRowForInsert(baseCard(), withDefault("99"), NOW);
     expect(built.row.unnumberedPrintRun).toBeUndefined();
     expect(built.row.listingTitle).not.toContain("PR ");
+  });
+});
+
+describe("buildCardRowForInsert — printed player names (NEO-742)", () => {
+  test("a card name made of the player's printed name hands the printed names to the title, and the stored row's Regenerate title agrees", async () => {
+    const t = convexTest(schema, modules);
+    const { selectorOptionId, sportId, indexing } = await seedSelectorOption(t);
+    const gooden = await t.run(async (ctx) =>
+      ctx.db.insert("players", {
+        name: "Dwight Gooden",
+        nameNormalized: "dwight gooden",
+        sportId,
+        lastUpdated: 1_700_000_000_000,
+      }),
+    );
+    const card = baseCard({
+      selectorOptionId,
+      cardNumber: "5",
+      cardName: "Doc Gooden",
+      playerIds: [gooden],
+      playerLinks: [{ playerId: gooden, nameOnCard: "Doc Gooden" }],
+      playerNames: ["Dwight Gooden"],
+    });
+
+    // The set facts the stored row's chain resolves to (seedSelectorOption has
+    // no set row, so the chain reads its one row, "Refractor", as the set).
+    const set = baseSet({ setNameValue: "Refractor" });
+    const built = buildCardRowForInsert(card, set, 1);
+
+    const cardId = await t.run(async (ctx) =>
+      insertCardRow(ctx, card, set, indexing, createCardCountLedger()),
+    );
+    const regenerated = await t.run(async (ctx) => {
+      const row = await ctx.db.get(cardId);
+      return titleForStoredCard(ctx, row!);
+    });
+    expect(regenerated.inputs.printedPlayerNames).toEqual(["Doc Gooden"]);
+    expect(regenerated.inputs.subjectName).toBe("Doc Gooden");
+    expect(built.row.listingTitle).toBe(regenerated.title);
+    // The card name stands once, where the player goes.
+    expect(built.row.listingTitle.match(/Doc Gooden/g)).toHaveLength(1);
   });
 });

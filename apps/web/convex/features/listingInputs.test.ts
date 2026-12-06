@@ -60,6 +60,10 @@ type Case = {
   card: ListingCardFacts;
   playerNames: string[];
   teamNames: string[];
+  /** NEO-742 — the card's name when it is not the players' names joined. */
+  cardName?: string;
+  /** NEO-742 — the players' names as the card printed them (`nameOnCard`). */
+  printedNames?: string[];
 };
 
 const CASES: Case[] = [
@@ -166,13 +170,28 @@ const CASES: Case[] = [
     playerNames: ["Ryuta Inagawa"],
     teamNames: ["Hanshin Tigers"],
   },
+  {
+    // NEO-742 — a card name made of the player's printed name is people, so
+    // the pre-save step and the insert must both be handed the printed names.
+    name: "a card named for the player's printed name",
+    set: SET,
+    card: { cardNumber: "5" },
+    playerNames: ["Dwight Gooden"],
+    teamNames: ["New York Mets"],
+    cardName: "Doc Gooden",
+    printedNames: ["Doc Gooden"],
+  },
 ];
 
 function newCardRow(c: Case): NewCardRow {
   return {
     selectorOptionId: SELECTOR_ID,
     cardNumber: c.card.cardNumber,
-    cardName: c.playerNames.join(" & "),
+    cardName: c.cardName ?? c.playerNames.join(" & "),
+    playerLinks: (c.printedNames ?? []).map((nameOnCard, i) => ({
+      playerId: `player-${i}` as unknown as Id<"players">,
+      nameOnCard,
+    })),
     isRookie: c.card.isRookie,
     isRelic: c.card.isRelic,
     isManager: c.card.isManager,
@@ -198,6 +217,7 @@ describe("listingInputs — the pre-save step and the insert agree (parity)", ()
       playerNames: c.playerNames,
       teamNames: c.teamNames,
       cardName: newCardRow(c).cardName,
+      ...(c.printedNames ? { printedPlayerNames: c.printedNames } : {}),
     });
     const built = buildCardRowForInsert(newCardRow(c), c.set, NOW);
     const after = deriveLegacyCardAttention(built.row).filter((i) => TITLE_KINDS.has(i.kind));
@@ -206,6 +226,20 @@ describe("listingInputs — the pre-save step and the insert agree (parity)", ()
     expect(after).toEqual(before.items);
     // Signed By is defaulted on top at insert; it is not a title input.
     expect(built.row.features).toMatchObject(before.mergedFeatures);
+  });
+
+  test("the printed-name case titles the card name once, as people, on both sides", () => {
+    const c = CASES.find((x) => x.printedNames)!;
+    const built = buildCardRowForInsert(newCardRow(c), c.set, NOW);
+    const before = assessNewCardListing(c.card, c.set, {
+      playerNames: c.playerNames,
+      teamNames: c.teamNames,
+      cardName: c.cardName,
+      printedPlayerNames: c.printedNames,
+    });
+    expect(before.inputs.printedPlayerNames).toEqual(["Doc Gooden"]);
+    expect(built.row.listingTitle).toBe(before.assessment.title);
+    expect(built.row.listingTitle.match(/Doc Gooden/g)).toHaveLength(1);
   });
 
   test("the cases cover every kind the step asks about", () => {

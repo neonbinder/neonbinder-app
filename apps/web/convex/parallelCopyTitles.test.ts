@@ -358,6 +358,35 @@ describe("failingTitles", () => {
     expect(four.carriedRest).toBe("Trout Halos Angels Rookie Card");
   });
 
+  test("hands back the card name and the printed player names for the dialog's re-assessment (NEO-742)", async () => {
+    const t = convexTest(schema, modules);
+    const ids = await seed(t);
+    const doc = await t.run(async (ctx) => {
+      const sport = (await ctx.db.get(ids.trout))!.sportId;
+      return ctx.db.insert("players", {
+        name: "Dwight Gooden",
+        nameNormalized: normalizePlayerName("Dwight Gooden"),
+        sportId: sport,
+        lastUpdated: SENTINEL,
+      });
+    });
+    await addSourceCard(t, ids.anime, {
+      cardNumber: "7",
+      cardName: "Doc Gooden",
+      playerIds: [doc],
+      playerLinks: [{ playerId: doc, nameOnCard: "Doc Gooden" }],
+    });
+    expect((await build(t, ids.parallel)).titlesToFix).toBe(1);
+
+    const page = await failingTitles(t, ids.parallel);
+    const [seven] = page.cards;
+    expect(seven.cardNumber).toBe("7");
+    expect(seven.inputs.playerNames).toEqual(["Dwight Gooden"]);
+    expect(seven.inputs.subjectName).toBe("Doc Gooden");
+    expect(seven.inputs.printedPlayerNames).toEqual(["Doc Gooden"]);
+    await drainScheduled(t);
+  });
+
   test(`returns at most ${MAX_TITLE_FIXES} cards and counts the rest`, async () => {
     const t = convexTest(schema, modules);
     const ids = await seed(t);
