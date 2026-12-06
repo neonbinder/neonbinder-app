@@ -674,6 +674,9 @@ async function writeCandidatePage(
   for (const { teamPending, ...c } of page) {
     await ctx.db.insert("checklistCandidates", {
       ...c,
+      // NEO-743 — stored canonical (trimmed, upper-cased, deduped, in chip
+      // order), whatever form the caller sent; the refusals above already ran.
+      ...(c.chips !== undefined ? { chips: claimedChipTokens(c.chips).tokens } : {}),
       selectorOptionId: args.selectorOptionId,
       batchId: args.batchId,
       createdByUserId: args.userId,

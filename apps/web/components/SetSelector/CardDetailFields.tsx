@@ -1446,7 +1446,10 @@ export function CardDetailFields({
                     )}
                   </button>
                   {longForm !== undefined && (
-                    <span id={`${chipLongFormId}-${token}`} className="sr-only">
+                    // `hidden`: out of the accessibility tree as text, still
+                    // the target of aria-describedby, so it is read once, as
+                    // the description (`sr-only` could be read twice).
+                    <span id={`${chipLongFormId}-${token}`} hidden>
                       {longForm}
                     </span>
                   )}

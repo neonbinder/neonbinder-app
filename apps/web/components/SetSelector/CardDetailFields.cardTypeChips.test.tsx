@@ -4,6 +4,9 @@
  * are toggles beside the ones that were there. FY stays a read-only tag.
  */
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
+// jest-dom is not installed here; this is the engine its matcher wraps
+// (a dependency of @testing-library/dom).
+import { computeAccessibleDescription } from "dom-accessibility-api";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mockUpdateCard = vi.fn();
@@ -155,6 +158,16 @@ describe("Card attributes toggles (NEO-743)", () => {
     const tc = described("Toggle TC");
     expect(tc.text).toEqual(["Team Card"]);
     expect(tc.button.textContent).toBe("TC");
+    // The long form is the description and nothing else: the span is `hidden`,
+    // so it is not in the accessibility tree as text a second time.
+    expect(computeAccessibleDescription(tc.button)).toBe("Team Card");
+    expect(computeAccessibleDescription(screen.getByRole("button", { name: "Toggle 1st" }))).toBe("First Card");
+    expect(computeAccessibleDescription(screen.getByRole("button", { name: "Toggle LL" }))).toBe("League Leaders");
+    const longForm = document.getElementById(
+      (tc.button.getAttribute("aria-describedby") ?? "").split(" ")[0]!,
+    )!;
+    expect(longForm.hidden).toBe(true);
+    expect(longForm.className).not.toContain("sr-only");
     expect(described("Toggle 1st").text).toEqual(["First Card"]);
     expect(described("Toggle LL").text).toEqual(["League Leaders"]);
     // A chip with no long form (RC) has nothing to describe.

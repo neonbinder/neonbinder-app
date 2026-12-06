@@ -62,6 +62,16 @@ describe("checklistCandidates: card-type chip claims", () => {
     expect(by("3").claimedChips).toBeUndefined();
   });
 
+  test("chips are stored canonical: trimmed, upper-cased, deduped, in chip order", async () => {
+    const res = await startAndRead([
+      cand("1", { chips: [" tc ", "TC", "tc"] }),
+      cand("2", { chips: ["ll", " CL", "LL"] }),
+    ]);
+    const by = (n: string) => res.cards.find((c) => c.cardNumber === n)!;
+    expect(by("1").claimedChips).toEqual(["TC"]);
+    expect(by("2").claimedChips).toEqual(["CL", "LL"]);
+  });
+
   test("a paired row carries its chips through checklistLink.row", async () => {
     const res = await startAndRead([
       cand("1", {
