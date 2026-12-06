@@ -15,7 +15,6 @@
  */
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
-import { playingStints } from "../../lib/players/team-tenure";
 import { teamFullName } from "../../lib/teams/team-name";
 import {
   careerCoversCardTeam,
@@ -71,22 +70,16 @@ export async function readTeamFacts(
 /**
  * A player's stints with each team's keys attached. A vanished team has no keys.
  *
- * `role` is the career question being asked. Absent, it is "did he play for the
- * card's team" and only the playing career counts (NEO-678). "manager" is the
- * question a manager card (one carrying the MGR chip) asks, so ANY stint on
- * the team counts, playing or managing (NEO-715).
+ * NEO-738 (Jason, 2026-12-05: "They should be treated the same as player"):
+ * every stint counts, playing or managing, whatever the card.
  */
 export async function stintsWithKeys(
   ctx: Ctx,
   teamYears: Doc<"players">["teamYears"],
   memo: TeamFactsMemo,
-  role?: "manager",
 ): Promise<CoverageStint[]> {
   const out: CoverageStint[] = [];
-  // NEO-678 — every caller passes `player.teamYears` whole, so the filter
-  // lives here, once.
-  const career = role === "manager" ? (teamYears ?? []) : playingStints(teamYears);
-  for (const stint of career) {
+  for (const stint of teamYears ?? []) {
     const facts = await readTeamFacts(ctx, memo, stint.teamId);
     out.push({
       keys: facts?.stintKeys ?? [],
@@ -141,7 +134,10 @@ export type CoveragePairInput = {
   playerId: Id<"players">;
   teamId?: Id<"teams">;
   teamName?: string;
-  /** NEO-715: "manager" asks the manager-card question (any stint covers). */
+  /**
+   * NEO-715: carried so a manager card's pair keeps its own identity. Since
+   * NEO-738 it no longer changes the answer: every stint covers.
+   */
   role?: "manager";
 };
 
@@ -186,13 +182,11 @@ export async function computeCoverage(
       out.push({ ...echo, covered: true });
       continue;
     }
-    // The memo is per player and per question: a manager card reads the whole
-    // career, any other card the playing one.
-    const playerKey = pair.role === "manager" ? `${pair.playerId as string}|manager` : (pair.playerId as string);
+    const playerKey = pair.playerId as string;
     let stints = stintsByPlayer.get(playerKey);
     if (stints === undefined) {
       const player = await ctx.db.get(pair.playerId);
-      stints = player ? await stintsWithKeys(ctx, player.teamYears, teamMemo, pair.role) : null;
+      stints = player ? await stintsWithKeys(ctx, player.teamYears, teamMemo) : null;
       stintsByPlayer.set(playerKey, stints);
     }
     if (stints === null) {

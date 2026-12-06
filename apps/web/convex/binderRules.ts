@@ -41,7 +41,6 @@ import { CatalogReader, cardFeatures, catalogCardWithPathValidator } from "./lib
 import { brandedSetLabel } from "./lib/listingLabels";
 import type { collectionRuleValidator } from "./schema";
 import { variantTypeKind } from "./variantRole";
-import { playingStints } from "../lib/players/team-tenure";
 import { teamFullName } from "../lib/teams/team-name";
 import {
   MAX_RULE_IDS,
@@ -113,8 +112,8 @@ export class FactReader {
       const player = await this.player(id as Id<"players">);
       if (!player) continue;
       if (player.isHallOfFame) hallOfFame = true;
-      // NEO-678 — "played for" is the playing career.
-      for (const stint of playingStints(player.teamYears)) playedForIds.add(stint.teamId as string);
+      // NEO-738 — "played for" is the whole career: managing counts too.
+      for (const stint of player.teamYears ?? []) playedForIds.add(stint.teamId as string);
     }
     // NEO-528 — who else is pictured on the card. Never a player it already
     // carries, and read only by a positive player or Hall of Fame line of a

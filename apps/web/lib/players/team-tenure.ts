@@ -45,36 +45,13 @@ export interface StoredTeamYear {
   role?: "manager";
 }
 
-/**
- * NEO-678 — the stints that are PLAYING stints: the ones every playing-career
- * rule (card team fill, career span, card-year name matching, coverage,
- * the smart binder's "played for", the spine label's default team, candidate
- * descriptions) is allowed to read.
- *
- * `players.teamYears` also holds managing stints (`role: "manager"`, NEO-676).
- * A man who managed a club in 2026 did not play for it on his 1990 card, so a
- * rule that reads the whole array would silently change its answer the day a
- * manager stint is written. The schema defines one role, `"manager"`; a stint
- * with no `role` is a playing stint, so every row written before NEO-676
- * passes through unchanged.
- *
- * Every reader of `players.teamYears` is one of three kinds, and only the
- * first calls this:
- *  - RULE: decides something about a card, a name or a team from the career.
- *    Reads `playingStints(...)`.
- *  - INTEGRITY: must see every stint (editors' round trip, the sport-removal
- *    guard, split, undo, the writers). Reads the array whole.
- *  - DISPLAY: lists the career for a person; shows manager stints, labelled.
- * `playing-stints-pin.test.ts` fails when an unclassified read appears.
- *
- * Pure; returns a new array and never mutates the input. Generic so the
- * result keeps the caller's own stint type (ids, optional years).
+/*
+ * NEO-738 (Jason, 2026-12-05: "They should be treated the same as player"):
+ * `players.teamYears` holds playing stints and managing stints
+ * (`role: "manager"`, NEO-676), and every rule that reads a career reads them
+ * all. `role` only labels a stint and keeps a managing stint distinct from a
+ * playing one on the same team and year (the stint's identity).
  */
-export function playingStints<T extends { role?: "manager" }>(
-  stints: ReadonlyArray<T> | undefined,
-): T[] {
-  return (stints ?? []).filter((stint) => stint.role === undefined);
-}
 
 /** NEO-285 — narrows a stored stint to one that carries a start year. */
 export function isDatedTeamYear<T extends { fromYear?: number }>(
@@ -158,9 +135,8 @@ export function pickDefaultTeamYear(
 ): TeamYear | null {
   // NEO-285 — an undated stint has no tenure to measure and no years for the
   // label to print, so it is never the default. The user can still pick it.
-  // NEO-678 — a managing stint is never "the team they are most associated
-  // with" for a playing label.
-  const dated = playingStints(teamYears).filter(isDatedTeamYear);
+  // NEO-738 — a managing stint counts like a playing one.
+  const dated = (teamYears ?? []).filter(isDatedTeamYear);
   if (dated.length === 0) return null;
 
   return dated.reduce((best, candidate) => {
