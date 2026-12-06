@@ -526,7 +526,17 @@ export function CardDetailFields({
     before: string;
     after: string;
   } | null>(null);
-  const [applyError, setApplyError] = useState<string | null>(null);
+  // The refusal, tied to the card it came from like the save above.
+  const [applyError, setApplyError] = useState<{
+    cardId: Id<"cardChecklist">;
+    message: string;
+  } | null>(null);
+  const applyErrorMessage =
+    applyError && applyError.cardId === card._id ? applyError.message : null;
+  const applyErrorId = useId();
+  // The ref guards a second press in the same tick; the state reads as
+  // `aria-disabled` while the write is in flight.
+  const [applying, setApplying] = useState(false);
   const applyingRef = useRef(false);
   const swappedCardName =
     namesSaved && namesSaved.cardId === card._id
@@ -677,6 +687,7 @@ export function CardDetailFields({
   const applyToCardName = async () => {
     if (!swappedCardName || applyingRef.current) return;
     applyingRef.current = true;
+    setApplying(true);
     setApplyError(null);
     try {
       await commitField({ cardName: swappedCardName }, "Saved Card name");
@@ -684,9 +695,13 @@ export function CardDetailFields({
       // The button leaves with the write: focus goes to the field it changed.
       cardNameInputRef.current?.focus();
     } catch (err) {
-      setApplyError(err instanceof Error ? err.message : "Could not save that change");
+      setApplyError({
+        cardId: card._id,
+        message: err instanceof Error ? err.message : "Could not save that change",
+      });
     } finally {
       applyingRef.current = false;
+      setApplying(false);
     }
   };
 
@@ -2065,15 +2080,17 @@ export function CardDetailFields({
                 variant="secondary"
                 size="1"
                 type="button"
+                aria-disabled={applying || undefined}
+                aria-describedby={applyErrorMessage ? applyErrorId : undefined}
                 onClick={() => void applyToCardName()}
               >
                 Apply to card name
               </NeonButton>
             ) : null}
           </div>
-          {applyError ? (
-            <p role="alert" className="mt-1 text-xs text-neon-pink-text">
-              {applyError}
+          {applyErrorMessage ? (
+            <p id={applyErrorId} role="alert" className="mt-1 text-xs text-neon-pink-text">
+              {applyErrorMessage}
             </p>
           ) : null}
           {/*

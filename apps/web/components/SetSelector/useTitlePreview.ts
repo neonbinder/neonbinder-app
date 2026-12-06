@@ -212,9 +212,8 @@ export function titleSourceChips(inputs: PreviewResult["inputs"]): TitleSourceCh
   } else if (naming.subject) {
     chips.push({ label: "Card name", value: naming.subject });
   } else if (naming.people.length > 0) {
-    const leftOut = leftOutOfTitle(inputs, assessListingTitle(inputs).title);
     for (const name of naming.people) {
-      if (name && !leftOut.includes(name)) chips.push({ label: "Player", value: name });
+      if (name) chips.push({ label: "Player", value: name });
     }
   }
   if (inputs.cardNumber) chips.push({ label: "Number", value: `#${inputs.cardNumber}` });

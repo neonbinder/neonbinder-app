@@ -2049,6 +2049,58 @@ describe("PlayerTile: Apply to card name (NEO-742)", () => {
     expect(button()).toBeTruthy();
   });
 
+  it("points the button at the refusal while it shows, and at nothing otherwise", async () => {
+    updateCard().mockRejectedValue(new Error("That card is gone"));
+    renderTile({ row: rsoe() });
+    await saveNames("Pete Rose");
+    expect(button()?.getAttribute("aria-describedby")).toBeNull();
+    await act(async () => {
+      fireEvent.click(button() as HTMLElement);
+    });
+    const alert = screen.getByRole("alert");
+    expect(alert.id).not.toBe("");
+    expect(button()?.getAttribute("aria-describedby")).toBe(alert.id);
+  });
+
+  it("reads aria-disabled, never disabled, while the write is in flight", async () => {
+    let finish: (v: unknown) => void = () => {};
+    updateCard().mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    renderTile({ row: rsoe() });
+    await saveNames("Pete Rose");
+    expect(button()?.getAttribute("aria-disabled")).toBeNull();
+    await act(async () => {
+      fireEvent.click(button() as HTMLElement);
+    });
+    expect(button()?.getAttribute("aria-disabled")).toBe("true");
+    expect((button() as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => {
+      finish(null);
+    });
+  });
+
+  it("hands focus to the walk on Apply, so it never falls to the page when the button goes", async () => {
+    // The walk's `useAnswered` places focus (first pink tile's first control, else
+    // Save & next); this stands in for it by focusing a control that stays.
+    const onAnswered = vi.fn((note?: string) => {
+      if (note === "Applied to the card name.") {
+        screen.getByRole("button", { name: "Edit names" }).focus();
+      }
+    });
+    renderTile({ row: rsoe(), onAnswered });
+    await saveNames("Pete Rose");
+    const apply = button() as HTMLElement;
+    apply.focus();
+    expect(document.activeElement).toBe(apply);
+    onAnswered.mockClear();
+    await act(async () => {
+      fireEvent.click(apply);
+    });
+    expect(button()).toBeNull();
+    expect(onAnswered).toHaveBeenCalledExactlyOnceWith("Applied to the card name.");
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit names" }));
+  });
+
   it("goes when the walk moves to another card", async () => {
     const { rerender } = renderTile({ row: rsoe() });
     await saveNames("Pete Rose");

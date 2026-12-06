@@ -58,6 +58,7 @@ function CardNamesEdit({ row }: { row: TidyRow }) {
   const editRef = useRef<InlineTextEditHandle | null>(null);
   const noteRef = useRef("");
   const lookingId = useId();
+  const applyErrorId = useId();
   const looking = memory.isLinkingOnOpen(row._id);
   const playerNames = cardPlayerNamesText(row);
   useInlinePart(open, () => editRef.current?.cancel(), scopeRef);
@@ -121,13 +122,14 @@ function CardNamesEdit({ row }: { row: TidyRow }) {
           size="1"
           type="button"
           aria-disabled={write.busy || undefined}
+          aria-describedby={write.error ? applyErrorId : undefined}
           onClick={() => void applyToCardName()}
         >
           Apply to card name
         </NeonButton>
       ) : null}
       {write.error ? (
-        <p role="alert" className="w-full text-xs text-neon-pink-text">
+        <p id={applyErrorId} role="alert" className="w-full text-xs text-neon-pink-text">
           {write.error}
         </p>
       ) : null}

@@ -317,7 +317,7 @@ describe("titleSourceChips — a named card reads like its title (NEO-742)", () 
     expect(titleSourceChips(inputs).some((c) => c.label === "Card name")).toBe(false);
   });
 
-  it("a people-only part the title no longer names has no chip", () => {
+  it("every people-only part is a chip, in card order, even one the length cut drops", () => {
     const inputs = fullInputs({
       playerNames: ["Gunnar Henderson", "Ken Griffey Jr.", "Julio Rodriguez", "Pete Alonso"],
       subjectName:
@@ -325,13 +325,11 @@ describe("titleSourceChips — a named card reads like its title (NEO-742)", () 
       setName: "Topps Chrome Update Series Rainbow Foil Edition Extra Long",
       cardVariation: "Wearing sunglasses and a very long variation description here",
     });
-    const printed = playerChips(inputs);
 
-    // Whatever the title kept is a chip; nothing the title left out is.
-    const leftOut = leftOutOfTitle(inputs, assessListingTitle(inputs).title);
-    for (const name of inputs.subjectName!.split(" & ")) {
-      expect(printed.includes(name)).toBe(!leftOut.includes(name));
-    }
+    // Every part keeps its chip, in card order; one the cut drops also shows
+    // in the left-out pills, as on main.
+    expect(playerChips(inputs)).toEqual(inputs.subjectName!.split(" & "));
+    expect(leftOutOfTitle(inputs, assessListingTitle(inputs).title).length).toBeGreaterThan(0);
   });
 
   it("no card name gives the players, in today's order", () => {

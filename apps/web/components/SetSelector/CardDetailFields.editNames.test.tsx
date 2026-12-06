@@ -223,6 +223,54 @@ describe("CardDetailFields Apply to card name (NEO-742)", () => {
     expect(apply()).toBeTruthy();
   });
 
+  it("reads aria-disabled, never disabled, while the write is in flight", async () => {
+    let finish: (v: unknown) => void = () => {};
+    updateCard().mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    render(<Host withName={rsoe} />);
+    await saveText("Pete Rose");
+    expect(apply()?.getAttribute("aria-disabled")).toBeNull();
+    await act(async () => {
+      fireEvent.click(apply() as HTMLElement);
+    });
+    expect(apply()?.getAttribute("aria-disabled")).toBe("true");
+    expect((apply() as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => {
+      finish(null);
+    });
+    updateCard().mockResolvedValue(null);
+  });
+
+  it("points the button at the refusal while it shows, and at nothing otherwise", async () => {
+    updateCard().mockRejectedValue(new Error("Server Error"));
+    render(<Host withName={rsoe} />);
+    await saveText("Pete Rose");
+    expect(apply()?.getAttribute("aria-describedby")).toBeNull();
+    await act(async () => {
+      fireEvent.click(apply() as HTMLElement);
+    });
+    const alert = screen.getByRole("alert");
+    expect(alert.id).not.toBe("");
+    expect(apply()?.getAttribute("aria-describedby")).toBe(alert.id);
+    updateCard().mockResolvedValue(null);
+  });
+
+  it("does not show a refusal on another card", async () => {
+    updateCard().mockRejectedValue(new Error("Server Error"));
+    const { rerender } = render(<Host withName={rsoe} />);
+    await saveText("Pete Rose");
+    await act(async () => {
+      fireEvent.click(apply() as HTMLElement);
+    });
+    const refusal = screen.getByRole("alert").textContent as string;
+    expect(refusal).toBeTruthy();
+    rerender(<Host withName={{ ...rsoe, _id: "card-2" as unknown as Id<"cardChecklist"> }} />);
+    expect(screen.queryByText(refusal)).toBeNull();
+    // Back on the first card it is still its own.
+    rerender(<Host withName={rsoe} />);
+    expect(screen.queryByText(refusal)).toBeTruthy();
+    updateCard().mockResolvedValue(null);
+  });
+
   it("goes when the drawer shows another card", async () => {
     const { rerender } = render(<Host withName={rsoe} />);
     await saveText("Pete Rose");
