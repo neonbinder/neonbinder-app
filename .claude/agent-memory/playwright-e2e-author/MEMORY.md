@@ -225,3 +225,4 @@
 - [Hand link from a server pair](patterns_hand_link_from_a_server_pair_in_match_cards.md) — Unlink → Keeping, Select, Link; keep server-pair + hand-link coverage both
 - [Section to Insert title](patterns_checklist_section_to_insert_title_case.md) — Reconcile title-cases ALL-CAPS (II->Ii); Numbers cell proves a parse
 - [Settle an on-screen walk card](patterns_settle_an_on_screen_walk_card_from_a_second_tab.md) — NEO-737 step-past: 2nd-tab stint, header-click touch, plants
+- [Card-type chips, feature binder](patterns_card_type_chip_and_feature_binder_specs.md) — NEO-743 team card mint, description not title, MGR toggle, Insert›Base labels

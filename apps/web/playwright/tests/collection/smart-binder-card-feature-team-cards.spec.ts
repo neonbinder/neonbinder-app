@@ -1,0 +1,173 @@
+// NEO-743 (R1): a smart binder can take cards by card type. Its rule's
+// "Card feature" line offers the card-type chips, and a rule "this set, and
+// Team cards" makes Find cards offer the set's team card and not the set's
+// other card. Both cards are in Main, so only the feature line separates them.
+//
+// The set builder (admin) adds two cards to a hand-made set: #1 with a team
+// and no player, which is born a team card (TC); #2 with neither, which is
+// not. The collector marks both Have in Main, makes the binder, and Find cards
+// (it opens on its own) offers #1 alone; #1 is added and lands in the binder.
+//
+// Reachability (R7, never chip a seed card): a hand-made set reaches the
+// collector's Checklists once a card is beneath it
+// (`checklists-drill-offers-only-levels-with-cards` proves it at the sport
+// level, `card-collectors-own-cannot-be-deleted` at the set level).
+//
+// R7a: a per-attempt hand-made set `sbt<token>` under the REAL Baseball ›
+// 2024 › Topps, `Insert` › `Base`, no marketplace id anywhere beneath it, and
+// the team `Sbm<token>` from the card form's New team dialog (both registered
+// in SET-REGISTRY.md). The collector writes only the signed-in user's own
+// binder and copies. Self-cleaning: the binder is deleted (its card goes back
+// to Main), both copies are removed, then both cards are deleted; the set and
+// the team stand.
+//
+// R3: the set-builder drill is `drillToCustom` (R9), the cards
+// `addCardViaForm` and `createTeamInCardForm`, the collector cascade
+// `drillToCollectorChecklist`. `smart-binder-find-cards` owns Find cards'
+// add / turn down / sorted-slots flow; this spec owns the feature line.
+import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
+import { drillToCustom, setBuilderReady, type CustomTarget } from "../../support/set-builder";
+import {
+  addCardViaForm,
+  confirmDeleteCardButton,
+  createTeamInCardForm,
+  deleteCardButton,
+  editCardButton,
+  escapeRe,
+} from "../../support/cards";
+import { confirmRemoved, drillToCollectorChecklist } from "../../support/collection";
+
+test(
+  "Collection: a smart binder's Card feature line, Team cards, finds the set's team card and not its other card",
+  { tag: ["@collection"] },
+  async ({ page, signIn, env }) => {
+    const set = `sbt${env.ATTEMPT_TOKEN}`;
+    const team = `Sbm${env.ATTEMPT_TOKEN}`;
+    const binder = `Teams${env.ATTEMPT_TOKEN}`;
+    const teamCard = "1";
+    const otherCard = "2";
+    const build: CustomTarget = {
+      sport: "Baseball",
+      year: "2024",
+      manufacturer: "Topps",
+      set,
+      variantType: "Insert",
+      variant: "Base",
+    };
+    const setLabel = `2024 ${set}`;
+    // A card's label outside its checklist: the set, the insert row it sits on, its number.
+    const cardHead = (num: string) => `${escapeRe(setLabel)} Base #${num}\\b`;
+
+    // --- Set builder: a team card and a card that is not one -----------------
+    await signIn("/set-selector");
+    await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
+    await drillToCustom(page, build);
+    await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
+    await addCardViaForm(page, {
+      cardNumber: teamCard,
+      playerName: "Roster",
+      beforeSubmit: () => createTeamInCardForm(page, team),
+    });
+    await addCardViaForm(page, { cardNumber: otherCard, playerName: "Tally" });
+
+    // --- Collector: both cards into Main -------------------------------------
+    await page.goto("/collection?tab=checklists");
+    await expect(page.getByRole("heading", { level: 1, name: "Collection" })).toBeVisible();
+    const tabs = page.getByRole("navigation", { name: "Collection sections" });
+    const checklist = await drillToCollectorChecklist(page, {
+      sport: "Baseball",
+      year: "2024",
+      manufacturer: "Topps",
+      set,
+      checklist: { type: "Insert", name: "Base" },
+    });
+    await checklist.getByRole("combobox", { name: "Binder" }).selectOption({ label: "Main" });
+    for (const num of [teamCard, otherCard]) {
+      const short = `#${num}`;
+      await checklist.getByRole("button", { name: `Have ${short}`, exact: true }).click();
+      await expect(checklist.getByRole("button", { name: new RegExp(`^Have ${escapeRe(short)}, `) })).toBeVisible();
+      // The "Added … to Main" line can sit over the next row's Have: wait for it and close it.
+      const added = page.getByRole("status").filter({ hasText: `Added ${short} to Main` });
+      await expect(added).toBeVisible();
+      await page.getByRole("button", { name: "Dismiss message", exact: true }).click();
+      await expect(added).toHaveCount(0);
+    }
+
+    // --- A smart binder: this set, and Team cards -----------------------------
+    await tabs.getByRole("link", { name: "My Binders", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=binders/);
+    const shelf = page.getByRole("list", { name: "Your binders" });
+    await shelf.getByRole("button", { name: "New binder", exact: true }).click();
+    const newDialog = page.getByRole("dialog", { name: "New binder", exact: true });
+    await newDialog.getByRole("textbox", { name: "Binder name" }).fill(binder);
+    await newDialog.getByRole("radio", { name: /^Smart: a rule helps fill it/ }).check();
+    await newDialog.getByRole("combobox", { name: "Line 1" }).selectOption({ label: "Set" });
+    await newDialog.getByRole("combobox", { name: "Sets" }).fill(setLabel);
+    await newDialog.getByRole("option", { name: setLabel, exact: true }).click();
+    await expect(newDialog.getByRole("button", { name: `Remove ${setLabel}`, exact: true })).toBeVisible();
+    await newDialog.getByRole("button", { name: "Add a line", exact: true }).click();
+    await newDialog.getByRole("combobox", { name: "Line 2" }).selectOption({ label: "Card feature" });
+    const which = newDialog.getByRole("combobox", { name: "Which", exact: true });
+    await which.selectOption({ label: "Team cards" });
+    await expect(which.getByRole("option", { name: "Team cards", exact: true })).toHaveJSProperty("selected", true);
+    await expectAccessible(page, { within: newDialog, label: "New smart binder, a Team cards line" });
+    await newDialog.getByRole("button", { name: "Put it on the shelf" }).click();
+    await expect(newDialog).toBeHidden();
+
+    // --- Find cards opens by itself: the team card, never the other ----------
+    const find = page.getByRole("dialog", { name: `Find cards for ${binder}`, exact: true });
+    const addTeamCard = find.getByRole("button", {
+      name: new RegExp(`^Add ${cardHead(teamCard)}.* from Main$`),
+    });
+    const addOtherCard = find.getByRole("button", {
+      name: new RegExp(`^Add ${cardHead(otherCard)}.* from Main$`),
+    });
+    // The rule said in words names the feature line.
+    await expect(find.getByText(`Cards you already have that fit: 2024 Topps ${set}, and team cards.`, { exact: true })).toBeVisible();
+    await expect(addTeamCard).toBeVisible();
+    await expect(addOtherCard).toHaveCount(0);
+    await expectAccessible(page, { within: find, label: "Find cards for a Team cards binder" });
+    await addTeamCard.click();
+    await expect(addTeamCard).toHaveCount(0);
+    await find.getByRole("button", { name: "Done" }).click();
+    await expect(find).toBeHidden();
+
+    // The team card sits in the binder.
+    await expect(page.getByRole("heading", { level: 2, name: binder, exact: true })).toBeVisible();
+    await expect(
+      page.getByRole("button", { name: new RegExp(`^${cardHead(teamCard)}`) }),
+    ).toBeVisible();
+
+    // --- Cleanup: delete the binder, remove both copies, delete both cards ---
+    await page.getByRole("button", { name: "Binder settings", exact: true }).click();
+    await page.getByRole("button", { name: `Rename or delete ${binder}`, exact: true }).click();
+    await page
+      .getByRole("dialog", { name: `Rename or delete ${binder}`, exact: true })
+      .getByRole("button", { name: "Delete this binder" })
+      .click();
+    const confirm = page.getByRole("dialog", { name: `Delete ${binder}?`, exact: true });
+    await expect(confirm.getByText("Its 1 card goes back to Main. You can't undo this.")).toBeVisible();
+    await confirm.getByRole("button", { name: "Yes, delete it" }).click();
+    await expect(confirm).toBeHidden();
+    await expect(shelf.getByRole("button", { name: new RegExp(`^${escapeRe(binder)},`) })).toHaveCount(0);
+
+    await tabs.getByRole("link", { name: "Checklists", exact: true }).click();
+    await expect(page).toHaveURL(/[?&]tab=checklists/);
+    await checklist.getByRole("combobox", { name: "Binder" }).selectOption({ label: "All" });
+    for (const num of [teamCard, otherCard]) {
+      const short = `#${num}`;
+      await checklist.getByRole("button", { name: new RegExp(`^Have ${escapeRe(short)}, `) }).click();
+      await expect(checklist.getByRole("button", { name: `Have ${short}`, exact: true })).toBeVisible();
+      // The un-Have flips optimistically: the server's notice is the proof (NEO-603).
+      await confirmRemoved(page.getByRole("main"), `Removed ${short}, Raw, Excellent`);
+    }
+
+    await drillToCustom(page, build);
+    for (const num of [teamCard, otherCard]) {
+      await deleteCardButton(page, num).click();
+      await confirmDeleteCardButton(page, num).click();
+      await expect(editCardButton(page, num)).toHaveCount(0);
+    }
+    await expect(page.getByText("No cards in this checklist yet.")).toBeVisible();
+  },
+);

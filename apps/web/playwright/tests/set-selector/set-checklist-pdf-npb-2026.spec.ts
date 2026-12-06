@@ -260,11 +260,14 @@ test(
     await expect(attributes(rookie).getByRole("button", { name: "Toggle RC", exact: true })).toHaveAttribute("aria-pressed", "true");
     // RC once: no second, read-only "RC" beside the chip.
     await expect(attributes(rookie).getByText("RC", { exact: true })).toHaveCount(1);
-    await expect(attributes(rookie).getByText("MGR", { exact: true })).toHaveCount(0);
+    // NEO-743: MGR is a toggle like RC, so "no MGR" is its chip un-pressed.
+    await expect(attributes(rookie).getByRole("button", { name: "Toggle MGR", exact: true })).toHaveAttribute("aria-pressed", "false");
     await closeCardDrawer(page, rookie);
 
     const manager = await openCardDrawer(page, MANAGER.number);
     await expect(manager.getByRole("textbox", { name: "Card name" })).toHaveValue(MANAGER.player);
+    await expect(attributes(manager).getByRole("button", { name: "Toggle MGR", exact: true })).toHaveAttribute("aria-pressed", "true");
+    // MGR once: no second, read-only "MGR" beside the chip.
     await expect(attributes(manager).getByText("MGR", { exact: true })).toHaveCount(1);
     await expect(attributes(manager).getByRole("button", { name: "Toggle RC", exact: true })).toHaveAttribute("aria-pressed", "false");
     await closeCardDrawer(page, manager);
@@ -272,7 +275,7 @@ test(
     const plain = await openCardDrawer(page, PLAIN.number);
     await expect(plain.getByRole("textbox", { name: "Card name" })).toHaveValue(PLAIN.player);
     await expect(attributes(plain).getByRole("button", { name: "Toggle RC", exact: true })).toHaveAttribute("aria-pressed", "false");
-    await expect(attributes(plain).getByText("MGR", { exact: true })).toHaveCount(0);
+    await expect(attributes(plain).getByRole("button", { name: "Toggle MGR", exact: true })).toHaveAttribute("aria-pressed", "false");
     await closeCardDrawer(page, plain);
 
     // ══ 5. THE STINT "Add to career" WROTE: a manager stint ══
