@@ -109,6 +109,27 @@ describe("the card-type chips", () => {
   });
 });
 
+describe("eBay Features from a stored card (NEO-743)", () => {
+  test("a card with TC and LL: Features holds both long forms, the title holds neither", () => {
+    const card = { cardNumber: "7", attributes: ["TC", "LL", "RC"] } as Parameters<typeof listingInputsForCard>[0];
+    const inputs = listingInputsForCard(
+      card,
+      { setNameValue: "Chrome" } as Parameters<typeof listingInputsForCard>[1],
+      { playerNames: ["Ichiro"] },
+      { season: "2001" },
+    );
+    const aspects = buildEbayAspects({
+      cardNumber: "7",
+      sport: "Baseball",
+      playerNames: ["Ichiro"],
+      attributes: card.attributes,
+    });
+    expect(aspects.Features).toEqual(["Rookie", "Team Card", "League Leaders"]);
+    const title = assessListingTitle(inputs).title;
+    expect(title).not.toMatch(/Team Card|League Leaders|\b(TC|LL)\b/);
+  });
+});
+
 describe("what did not change", () => {
   test("MGR is shown text only: in the title as stored, \"Attribute: MGR.\" in the description", () => {
     expect(attributeInTitle("MGR")).toBe(true);
