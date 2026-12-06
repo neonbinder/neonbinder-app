@@ -23,6 +23,9 @@ vi.mock("./setUpApi", () => ({
   },
 }));
 
+// NEO-739: a finished run hands over to Tidy Up All, which reads each built row's cards (its own tests).
+vi.mock("./SetTidyUpAll", () => ({ default: () => null }));
+
 const SET = "set1" as Id<"selectorOptions">;
 
 function renderEntry() {

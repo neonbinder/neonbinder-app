@@ -218,3 +218,18 @@ export function Drawer({
  * its own and the footer stays in view; below md the page scrolls as one.
  */
 export const PANE_STEP_HEIGHT = "flex min-h-[30rem] flex-col md:h-[max(30rem,calc(100dvh-24rem))]";
+
+/**
+ * The tab on the set's attributes panel that the Set Builder's set-up doors sit in (NEO-681, NEO-739):
+ * it belongs to the set instead of floating between the drill columns and the panel. The negative
+ * bottom margin takes back the page's gap; the tab sits above the panel so its focus ring is never covered.
+ */
+export function EntryTab({ children }: { children: ReactNode }) {
+  return (
+    <div className="-mb-6 flex">
+      <div className="relative z-10 rounded-t-lg border border-b-0 border-rule-strong bg-raised-deep/60 px-3 pt-2 pb-3">
+        {children}
+      </div>
+    </div>
+  );
+}

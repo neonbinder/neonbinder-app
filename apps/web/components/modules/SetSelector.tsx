@@ -1850,7 +1850,7 @@ export default function SetSelector() {
 
       {/* NEO-681: the door to the Set Up wizard, on the set row itself. */}
       {selectedSetId && deepestSelectedId === selectedSetId && (
-        <SetUpEntry setId={selectedSetId} />
+        <SetUpEntry setId={selectedSetId} restoreFocusFallbackRef={columnRowRef} />
       )}
 
       {/* NEO-38/NEO-71-74: set ATTRIBUTES editor. Mounts at the DEEPEST
