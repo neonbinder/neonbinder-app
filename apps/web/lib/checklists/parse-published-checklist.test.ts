@@ -729,7 +729,14 @@ describe("parsePublishedChecklist — collector review S3: counts and subjects t
     const out = parsePublishedChecklist(subjects.map((subject, i) => `${i + 1} ${subject}`).join("\n"));
     expect(out.skipped).toEqual([]);
     expect(out.rows).toEqual(
-      subjects.map((cardName, i) => ({ number: String(i + 1), players: [], teams: [], cardName })),
+      subjects.map((cardName, i) => ({
+        number: String(i + 1),
+        players: [],
+        teams: [],
+        cardName,
+        // NEO-743: "Mets TC" prints the TC chip; the name keeps it.
+        ...(cardName === "Mets TC" ? { chips: ["TC"] } : {}),
+      })),
     );
   });
 
@@ -744,7 +751,7 @@ describe("parsePublishedChecklist — collector review S3: counts and subjects t
     const out = parsePublishedChecklist("#,Player,Team\n34,Mets TC,\n35,Checklist 1-100,");
     expect(out.skipped).toEqual([]);
     expect(out.rows).toEqual([
-      { number: "34", players: [], teams: [], cardName: "Mets TC" },
+      { number: "34", players: [], teams: [], cardName: "Mets TC", chips: ["TC"] },
       { number: "35", players: [], teams: [], cardName: "Checklist 1-100" },
     ]);
   });

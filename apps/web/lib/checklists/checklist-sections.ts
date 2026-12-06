@@ -138,6 +138,8 @@ function withoutSubset(row: PublishedChecklistRow): ChecklistSectionRow {
   if (row.manager) out.manager = true;
   // NEO-715: a checklist's RC / ROOKIE marker, a claim about the card.
   if (row.rookie) out.rookie = true;
+  // NEO-743: the card-type chips (LL, CL, ...) the row prints, claims about the card.
+  if (row.chips && row.chips.length > 0) out.chips = [...row.chips];
   if (row.prospectClaimedTeams) out.prospectClaimedTeams = row.prospectClaimedTeams;
   if (row.variationName) out.variationName = row.variationName;
   // NEO-645: the subject of a row with no player is the card's name.

@@ -1811,6 +1811,9 @@ exports[`golden — CSV fixtures > 1984-football-topps-base.csv: leaf and set pa
       ],
     },
     {
+      "chips": [
+        "LL",
+      ],
       "noTeam": true,
       "number": "202",
       "players": [
@@ -1820,6 +1823,9 @@ exports[`golden — CSV fixtures > 1984-football-topps-base.csv: leaf and set pa
       "teams": [],
     },
     {
+      "chips": [
+        "LL",
+      ],
       "noTeam": true,
       "number": "203",
       "players": [
@@ -1831,6 +1837,9 @@ exports[`golden — CSV fixtures > 1984-football-topps-base.csv: leaf and set pa
       "teams": [],
     },
     {
+      "chips": [
+        "LL",
+      ],
       "noTeam": true,
       "number": "204",
       "players": [
@@ -1840,6 +1849,9 @@ exports[`golden — CSV fixtures > 1984-football-topps-base.csv: leaf and set pa
       "teams": [],
     },
     {
+      "chips": [
+        "LL",
+      ],
       "noTeam": true,
       "number": "205",
       "players": [
@@ -1849,6 +1861,9 @@ exports[`golden — CSV fixtures > 1984-football-topps-base.csv: leaf and set pa
       "teams": [],
     },
     {
+      "chips": [
+        "LL",
+      ],
       "noTeam": true,
       "number": "206",
       "players": [
@@ -1859,6 +1874,9 @@ exports[`golden — CSV fixtures > 1984-football-topps-base.csv: leaf and set pa
       "teams": [],
     },
     {
+      "chips": [
+        "LL",
+      ],
       "noTeam": true,
       "number": "207",
       "players": [
@@ -3543,6 +3561,9 @@ exports[`golden — CSV fixtures > 1984-football-topps-base.csv: leaf and set pa
     },
     {
       "cardName": "Checklist 1-132 CL",
+      "chips": [
+        "CL",
+      ],
       "noTeam": true,
       "number": "394",
       "players": [],
@@ -3550,6 +3571,9 @@ exports[`golden — CSV fixtures > 1984-football-topps-base.csv: leaf and set pa
     },
     {
       "cardName": "Checklist 133-264 CL",
+      "chips": [
+        "CL",
+      ],
       "noTeam": true,
       "number": "395",
       "players": [],
@@ -3557,6 +3581,9 @@ exports[`golden — CSV fixtures > 1984-football-topps-base.csv: leaf and set pa
     },
     {
       "cardName": "Checklist 265-396 CL",
+      "chips": [
+        "CL",
+      ],
       "noTeam": true,
       "number": "396",
       "players": [],

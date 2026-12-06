@@ -1941,7 +1941,7 @@
         {"number":"3","players":["Aaron Judge"],"teams":["New York Yankees"],"variationName":"Variation"},
         {"number":"4","players":["Ken Griffey Jr."],"teams":["Seattle Mariners"]},
         {"number":"5","players":["Paul Skenes"],"teams":["Pittsburgh Pirates"]},
-        {"number":"6","players":["Jackson Holliday"],"teams":["Baltimore Orioles"],"rookie":true},
+        {"number":"6","players":["Jackson Holliday"],"teams":["Baltimore Orioles"],"rookie":true,"chips":["1ST"]},
         {"number":"7","players":["Spencer Strider"],"teams":["Atlanta Braves"]},
         {"number":"8","players":["Austin Riley"],"teams":["Atlanta Braves"]}
       ],
@@ -2000,7 +2000,7 @@
         {"number":"2","players":["Shohei Ohtani"],"teams":["Los Angeles Dodgers"]},
         {"number":"3","players":["Aaron Judge"],"teams":["New York Yankees"]},
         {"number":"4","players":["Ken Griffey Jr."],"teams":["Seattle Mariners"]},
-        {"number":"5","players":["Jackson Holliday"],"teams":["Baltimore Orioles"]},
+        {"number":"5","players":["Jackson Holliday"],"teams":["Baltimore Orioles"],"chips":["1ST"]},
         {"number":"6","players":["Paul Skenes"],"teams":["Pittsburgh Pirates"]},
         {"number":"7","players":["Bobby Witt Jr."],"teams":["Kansas City Royals"],"rookie":true}
       ],
@@ -2111,7 +2111,7 @@
         {"number":"1","players":[],"teams":[],"cardName":"Checklist 1-100"},
         {"number":"2","players":[],"teams":[],"cardName":"Kansas City Royals Team"},
         {"number":"3","players":[],"teams":[],"cardName":"Royals Team Card"},
-        {"number":"4","players":[],"teams":[],"cardName":"Mets TC"},
+        {"number":"4","players":[],"teams":[],"cardName":"Mets TC","chips":["TC"]},
         {"number":"5","players":[],"teams":[],"cardName":"Team Leaders"},
         {"number":"6","players":[],"teams":[],"cardName":"AL Team Leaders"},
         {"number":"7","players":[],"teams":[],"cardName":"Checklist"}
@@ -2136,7 +2136,7 @@
     "args": ["#,Player,Team\n34,Mets TC,\n35,Checklist 1-100,"],
     "result": {
       "rows": [
-        {"number":"34","players":[],"teams":[],"cardName":"Mets TC"},
+        {"number":"34","players":[],"teams":[],"cardName":"Mets TC","chips":["TC"]},
         {"number":"35","players":[],"teams":[],"cardName":"Checklist 1-100"}
       ],
       "skipped": [],

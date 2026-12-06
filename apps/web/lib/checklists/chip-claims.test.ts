@@ -1,0 +1,231 @@
+/**
+ * NEO-743 — a checklist's card-type tokens (TC, CL, LL, AS, HL, RB, PS, AW, CO,
+ * DP, 1st) are claims about the card, never text. Jason: a card gets a chip
+ * "when the checklist or marketplace data says so (the same way MGR and
+ * Prospect are set today)"; "Nothing is guessed from the card's name."
+ *
+ * `chipClaimsOf` reads the text the cleaners already drop and removes nothing,
+ * so every name, team, number and skip reads as it did; the only new thing on
+ * a row is `chips`.
+ */
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { applyChecklistRow } from "./apply-published-row";
+import { checklistSections } from "./checklist-sections";
+import {
+  chipClaimsOf,
+  parsePublishedChecklist,
+  parsePublishedChecklistCells,
+  type ChecklistCellRecord,
+} from "./parse-published-checklist";
+import { parseChecklistInput, readChecklistFile } from "./read-checklist-file";
+import {
+  buildChecklistPairRequests,
+  pairedRowOf,
+  type ChecklistLinkRow,
+} from "@/components/SetSelector/checklist-match-apply";
+
+describe("chipClaimsOf", () => {
+  it.each([
+    ["LL", ["LL"]],
+    ["Steve Bartkowski LL", ["LL"]],
+    ["Checklist 1-132 CL", ["CL"]],
+    ["Mets TC", ["TC"]],
+    ["(AS)", ["AS"]],
+    ["[RC, HL]", ["HL"]],
+    ["Mike Trout - RB", ["RB"]],
+    ["Mike Trout, PS", ["PS"]],
+    ["Mets/AW", ["AW"]],
+    ["Mets;CO", ["CO"]],
+    ["{DP}", ["DP"]],
+    ["Mike Trout ASR", ["AS"]],
+    ["Mike Trout FBC", ["1ST"]],
+    ["1st", ["1ST"]],
+    ["1ST", ["1ST"]],
+    ["Jackson Holliday 1st Bowman", ["1ST"]],
+    ["(1st)", ["1ST"]],
+  ])("%j reads %j", (text, chips) => {
+    expect(chipClaimsOf(text)).toEqual(chips);
+  });
+
+  it("reads each token once, in the catalogue's order, whatever order it is printed in", () => {
+    expect(chipClaimsOf("1st DP LL AS TC LL ASR")).toEqual(["TC", "LL", "AS", "DP", "1ST"]);
+    expect(chipClaimsOf("CL,LL")).toEqual(["CL", "LL"]);
+    expect(chipClaimsOf("FBC 1st")).toEqual(["1ST"]);
+  });
+
+  it.each([
+    "",
+    "Mike Trout",
+    "PPR-LL",
+    "LL-1",
+    "Alassan",
+    "Costa Rica",
+    "Hall of Fame",
+    "Cl",
+    "ll",
+    "as",
+    "Tc",
+    "CLASS",
+    "TCU",
+    "ASRS",
+    "FBCS",
+    "AS1",
+    "11st",
+    "1stly",
+    "RC",
+    "ROOKIE",
+    "MGR",
+  ])("%j is no claim", (text) => {
+    expect(chipClaimsOf(text)).toEqual([]);
+  });
+});
+
+describe("a row's chip claim, with nothing else moved", () => {
+  const rows = (text: string) => parsePublishedChecklist(text).rows;
+
+  it("reads a line's token and leaves the name and team as before", () => {
+    const plain = rows("2 Steve Bartkowski - Falcons")[0];
+    const [row] = rows("2 Steve Bartkowski LL - Falcons");
+    expect(row.chips).toEqual(["LL"]);
+    const { chips: _chips, ...rest } = row;
+    // The printed token stays in the name, as it always did.
+    expect(rest).toEqual({ ...plain, players: ["Steve Bartkowski LL"] });
+    expect(plain.chips).toBeUndefined();
+  });
+
+  it("sets no chips key on a row that prints none", () => {
+    expect("chips" in rows("2 Steve Bartkowski - Falcons")[0]).toBe(false);
+  });
+
+  it("leaves a card number alone", () => {
+    expect(rows("PPR-LL Mike Trout - Angels")[0].chips).toBeUndefined();
+  });
+
+  it("reads a delimited file's player, team and unmapped column cells, never the number cell", () => {
+    const out = parsePublishedChecklist(
+      [
+        "Number,Player,Team,Note",
+        "1,Mike Trout LL,Angels,",
+        "2,Aaron Judge,Yankees,CL",
+        "3,Juan Soto,Mets,AS ASR",
+        "LL4,Pete Alonso,Mets,",
+      ].join("\n"),
+    );
+    expect(out.rows.map((r) => [r.number, r.chips])).toEqual([
+      ["1", ["LL"]],
+      ["2", ["CL"]],
+      ["3", ["AS"]],
+      ["LL4", undefined],
+    ]);
+    expect(out.rows[0]).toMatchObject({ players: ["Mike Trout LL"], teams: ["Angels"] });
+  });
+
+  it("reads a Last Name / First Name sheet", () => {
+    const records: ChecklistCellRecord[] = [
+      { line: 1, cells: ["Last Name", "First Name", "Team"] },
+      { line: 2, cells: ["Trout LL", "Mike", "Angels"] },
+      { line: 3, cells: ["Judge", "Aaron", "Yankees"] },
+    ];
+    const out = parsePublishedChecklistCells({ format: "xlsx", records });
+    expect(out.rows.map((r) => r.chips)).toEqual([["LL"], undefined]);
+  });
+
+  it("carries the claim through set mode's sections", () => {
+    const parse = parsePublishedChecklist(
+      ["Card Set,Number,Player,Team", "Base,1,Mike Trout LL,Angels", "Base,2,Aaron Judge,Yankees"].join("\n"),
+      { mode: "set" },
+    );
+    expect(checklistSections(parse).sections.flatMap((s) => s.rows).map((r) => r.chips)).toEqual([
+      ["LL"],
+      undefined,
+    ]);
+  });
+});
+
+describe("the 1984 Topps football checklist", () => {
+  const NAME = "1984-football-topps-base.csv";
+
+  async function parse() {
+    const bytes = readFileSync(join(__dirname, "../../playwright/fixtures/checklists", NAME));
+    const read = await readChecklistFile({
+      name: NAME,
+      size: bytes.length,
+      arrayBuffer: async () =>
+        bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length) as ArrayBuffer,
+    });
+    if (!read.ok) throw new Error("the 1984 Topps football checklist was not read");
+    return parseChecklistInput(read.input, { setYear: "1984", mode: "leaf" });
+  }
+
+  it("prints League Leaders on 202-207 and Checklist on 394-396, and nothing else", async () => {
+    const { rows } = await parse();
+    const claimed = rows.filter((r) => r.chips !== undefined);
+    expect(claimed.map((r) => [r.number, r.chips])).toEqual([
+      ...["202", "203", "204", "205", "206", "207"].map((n) => [n, ["LL"]]),
+      ...["394", "395", "396"].map((n) => [n, ["CL"]]),
+    ]);
+  });
+
+  it("removes nothing: the printed token stays in the names it was read from", async () => {
+    const { rows } = await parse();
+    const leaders = rows.find((r) => r.number === "202");
+    expect(leaders).toMatchObject({
+      players: ["1983 Passing Leaders - Dan Marino", "Steve Bartkowski LL"],
+      teams: [],
+      noTeam: true,
+    });
+    expect(rows.find((r) => r.number === "394")).toMatchObject({ cardName: "Checklist 1-132 CL" });
+  });
+});
+
+describe("a chip claim through match and apply", () => {
+  it("applyChecklistRow carries the row's chips and changes no team and no player", () => {
+    const card = { players: ["Steve Bartkowski"], teams: [] as string[] };
+    const withChips = applyChecklistRow(card, { players: ["Steve Bartkowski"], teams: [], chips: ["LL", "CL"] }, () => null);
+    const without = applyChecklistRow(card, { players: ["Steve Bartkowski"], teams: [] }, () => null);
+    expect(withChips.chips).toEqual(["LL", "CL"]);
+    const { chips: _chips, ...rest } = withChips;
+    expect(rest).toEqual(without);
+    expect("chips" in without).toBe(false);
+  });
+
+  it("rides along a team conflict, which still keeps the card's own team", () => {
+    const r = applyChecklistRow(
+      { players: ["Ryuta Inagawa"], teams: ["Giants"] },
+      { players: ["Ryuta Inagawa"], teams: ["Tigers"], chips: ["AS"] },
+      () => null,
+    );
+    expect(r.conflict?.teams).toBeDefined();
+    expect(r.chips).toEqual(["AS"]);
+  });
+
+  it("a chips row keeps its chips through the client's relink request and the server's paired row", () => {
+    const row: ChecklistLinkRow = {
+      number: "202",
+      players: ["Steve Bartkowski LL"],
+      teams: [],
+      noTeam: true,
+      chips: ["LL"],
+    };
+    const card = { cardNumber: "202", players: [], teams: [] };
+    const [request] = buildChecklistPairRequests([card], new Map([["a", 0]]), [row], () => "a");
+    expect(request.row.chips).toEqual(["LL"]);
+    expect(
+      pairedRowOf({ ...request.row, players: request.row.players, teams: request.row.teams, cardName: "x" }).chips,
+    ).toEqual(["LL"]);
+  });
+
+  it("a row with no chips sends and returns no chips key", () => {
+    const row: ChecklistLinkRow = { number: "1", players: ["A"], teams: [] };
+    const [request] = buildChecklistPairRequests(
+      [{ cardNumber: "1", players: [], teams: [] }],
+      new Map([["a", 0]]),
+      [row],
+      () => "a",
+    );
+    expect("chips" in request.row).toBe(false);
+    expect("chips" in pairedRowOf({ ...request.row, cardName: "x" })).toBe(false);
+  });
+});

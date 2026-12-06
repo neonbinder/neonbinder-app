@@ -139,6 +139,11 @@ export type ChecklistRowInput = {
    */
   rookie?: boolean;
   manager?: boolean;
+  /**
+   * NEO-743 — the card-type chips the row prints ("LL", "CL", ...), upper-cased
+   * tokens. A claim like `rookie`: read by `applyChecklistRow`, never by the matcher.
+   */
+  chips?: readonly string[];
 };
 
 export type ChecklistCardInput = {

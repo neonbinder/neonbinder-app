@@ -230,6 +230,15 @@ export type PublishedChecklistRow = {
    * Only ever `true`.
    */
   rookie?: true;
+  /**
+   * NEO-743: the card-type chips the checklist prints for the card (TC, CL,
+   * LL, AS, HL, RB, PS, AW, CO, DP, 1ST), read like `rookie` out of the text
+   * the cleaners drop (`chipClaimsOf`), in any layout. A claim about the card,
+   * never text: the printed token is read and removed by nothing, so names,
+   * teams and numbers read as they did. Upper-cased, in vocabulary order,
+   * never empty (absent when the row prints none).
+   */
+  chips?: string[];
 };
 
 export type SkippedLine = {
@@ -557,6 +566,43 @@ const ROOKIE_TOKEN = /(^|[\s,/;()[\]{}])(?:RC|ROOKIE)(?=$|[\s,/;()[\]{}])/;
  */
 export function rookieClaimOf(text: string): boolean {
   return ROOKIE_TOKEN.test(text);
+}
+
+/**
+ * NEO-743: the card-type chip tokens a checklist prints, in the order a row
+ * carries them. "1ST" is the shown "1st". The vocabulary is the chip catalogue
+ * (`convex/lib/cardAttributes.ts`); the client keeps its own list, as it does
+ * not import a server module.
+ */
+const CHIP_ORDER = ["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "1ST"] as const;
+/** Capitals tokens, bounded as `ROOKIE_TOKEN` is; ASR and FBC are the BSC spellings of AS and 1ST. */
+const CHIP_TOKEN = /(?:^|[\s,/;()[\]{}])(TC|CL|LL|AS|ASR|HL|RB|PS|AW|CO|DP|FBC)(?=$|[\s,/;()[\]{}])/g;
+/** "1st" in any case, bounded the same way. */
+const FIRST_TOKEN = /(?:^|[\s,/;()[\]{}])1st(?=$|[\s,/;()[\]{}])/i;
+
+/**
+ * The card-type chips a cell, line or line part prints (NEO-743): "Smith LL",
+ * "(CL)", "[AS, RC]", "1st", "1ST", "ASR" (as AS) and "FBC" (as 1ST), each as
+ * a whole token the way `rookieClaimOf` reads RC. Looks at exactly what
+ * `rookieClaimOf` looks at and removes nothing. A card number ("PPR-LL"), a
+ * name that merely holds the letters ("Alassan", "Costa") and title or lower
+ * case ("Cl", "as") are no claim; "1st" is read in any case. Nothing is
+ * guessed from a card's name: a printed token is the checklist's claim. Upper
+ * case, in `CHIP_ORDER`, each once; empty when there is none.
+ */
+export function chipClaimsOf(text: string): string[] {
+  const found = new Set<string>();
+  for (const match of text.matchAll(CHIP_TOKEN)) {
+    found.add(match[1] === "ASR" ? "AS" : match[1] === "FBC" ? "1ST" : match[1]);
+  }
+  if (FIRST_TOKEN.test(text)) found.add("1ST");
+  return CHIP_ORDER.filter((token) => found.has(token));
+}
+
+/** Two chip lists as one, each token once, in `CHIP_ORDER`. */
+function mergeChips(a: readonly string[], b: readonly string[]): string[] {
+  const all = new Set([...a, ...b]);
+  return CHIP_ORDER.filter((token) => all.has(token));
 }
 
 /**
@@ -1109,6 +1155,7 @@ function parseLine(
   // Read from the raw line, ahead of everything below that drops a note.
   const variationName = variationNameOf(match[2]);
   const rookie = rookieClaimOf(match[2]);
+  const chips = chipClaimsOf(match[2]);
   const split = splitPlayerAndTeam(protectedRest.text);
   let playerPart = restoreProspectClaims(split.playerPart, protectedRest.claims);
   let teamPart = split.teamPart;
@@ -1158,6 +1205,7 @@ function parseLine(
     ...(variationName !== undefined ? { variationName } : {}),
     ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
     ...(rookie ? { rookie: true as const } : {}),
+    ...(chips.length > 0 ? { chips } : {}),
   };
 }
 
@@ -1448,6 +1496,7 @@ function rowFromColumns(
   let variationName: string | undefined;
   let unnumberedPrintRun: number | undefined;
   let rookie = false;
+  let chips: string[] = [];
   columns.forEach((column, c) => {
     const cell = cells[c] ?? "";
     // The first variation note among the name and team cells; the number and
@@ -1457,6 +1506,8 @@ function rowFromColumns(
     }
     // NEO-715: the same cells, read for a rookie claim.
     if (!rookie && column !== "number" && column !== "subset") rookie = rookieClaimOf(cell);
+    // NEO-743: and for the card-type chips (every cell, each token once).
+    if (column !== "number" && column !== "subset") chips = mergeChips(chips, chipClaimsOf(cell));
     if (column === "number" && numberCell === "") {
       numberCell = cell;
       noNumber = isNno(cell);
@@ -1525,6 +1576,7 @@ function rowFromColumns(
       ...(variationName !== undefined ? { variationName } : {}),
       ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
       ...(rookie ? { rookie: true as const } : {}),
+      ...(chips.length > 0 ? { chips } : {}),
     },
     subsetCell: subset,
   };
@@ -2133,11 +2185,14 @@ function readBilingualLines(
       );
       if ("reason" in read) out.skip(record.line, text, read.reason, at);
       else {
+        const tagChips = chipClaimsOf(english.tag);
         const row: PublishedChecklistRow = {
           ...read.row,
           ...(isManagerTag(english.tag) ? { manager: true as const } : {}),
           // The English half's tag column is read like any cell; the Japanese half never is.
           ...(rookieClaimOf(english.tag) ? { rookie: true as const } : {}),
+          // NEO-743: and for the card-type chips, merged with those the cells read.
+          ...(tagChips.length > 0 ? { chips: mergeChips(read.row.chips ?? [], tagChips) } : {}),
         };
         out.keep(record.line, text, row, read.subsetCell, at);
       }
@@ -2373,6 +2428,7 @@ function readNamedColumns(
         let variationName: string | undefined;
         let unnumberedPrintRun: number | undefined;
         let rookie = false;
+        let chips: string[] = [];
         for (const cell of runCells(event.runs)) {
           const joined = splitUnnumberedPrintRun(personName("", cell));
           const name = joined.name;
@@ -2381,6 +2437,7 @@ function readNamedColumns(
             variationName ??= variationNameOf(cell);
             unnumberedPrintRun ??= joined.unnumberedPrintRun;
             rookie ||= rookieClaimOf(cell);
+            chips = mergeChips(chips, chipClaimsOf(cell));
           }
         }
         const text = clip(runCells(event.runs).join(" | "));
@@ -2397,6 +2454,7 @@ function readNamedColumns(
               ...(variationName !== undefined ? { variationName } : {}),
               ...(unnumberedPrintRun !== undefined ? { unnumberedPrintRun } : {}),
               ...(rookie ? { rookie: true as const } : {}),
+              ...(chips.length > 0 ? { chips } : {}),
             },
             "",
             atOf(record),

@@ -120,6 +120,12 @@ export type AppliedChecklistRow = {
   isRookie?: true;
   /** NEO-715 — the row is a manager card: the card is born with the MGR chip. */
   isManager?: true;
+  /**
+   * NEO-743 — the card-type chips the row prints ("LL", "CL", "AS", ...): the
+   * card is born with them, as it is with RC and MGR. Absent when the row
+   * prints none.
+   */
+  chips?: string[];
 };
 
 function sameNames(a: readonly string[], b: readonly string[]): boolean {
@@ -252,7 +258,7 @@ export function applyChecklistRow(
   card: Pick<ChecklistCardInput, "players" | "teams" | "team">,
   row: Pick<
     ChecklistRowInput,
-    "players" | "teams" | "noTeam" | "prospect" | "rookie" | "manager"
+    "players" | "teams" | "noTeam" | "prospect" | "rookie" | "manager" | "chips"
   > & {
     unnumberedPrintRun?: number;
   },
@@ -350,5 +356,6 @@ export function applyChecklistRow(
       : {}),
     ...(row.rookie === true ? { isRookie: true as const } : {}),
     ...(row.manager === true ? { isManager: true as const } : {}),
+    ...(row.chips && row.chips.length > 0 ? { chips: [...row.chips] } : {}),
   };
 }

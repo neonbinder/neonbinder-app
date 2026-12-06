@@ -161,6 +161,8 @@ export type ChecklistLinkRow = {
    */
   rookie?: true;
   manager?: true;
+  /** NEO-743 — the card-type chips the row prints ("LL", "CL", ...), claims about the card like `rookie`. */
+  chips?: string[];
   /**
    * The row's team cell as the checklist printed it ("Prospect (Oklahoma)"),
    * for display only, present when `teams` does not already read that way (a
@@ -205,6 +207,7 @@ export type ChecklistPairRequest = {
     prospect?: true;
     rookie?: true;
     manager?: true;
+    chips?: string[];
     variationName?: string;
     cardName?: string;
   };
@@ -301,6 +304,8 @@ export function buildChecklistPairRequests<C extends ChecklistLinkCard>(
         // NEO-715: and so are its rookie and manager claims.
         ...(row.rookie ? { rookie: true as const } : {}),
         ...(row.manager ? { manager: true as const } : {}),
+        // NEO-743: and its card-type chips.
+        ...(row.chips && row.chips.length > 0 ? { chips: [...row.chips] } : {}),
         // NEO-591 (variations): the row's note survives a relink.
         ...(row.variationName ? { variationName: row.variationName } : {}),
         // NEO-645: so is the name a row with no player printed.
@@ -420,6 +425,8 @@ export type ServerPairedRow = {
   /** See `ChecklistLinkRow.rookie`. */
   rookie?: true;
   manager?: true;
+  /** See `ChecklistLinkRow.chips`. */
+  chips?: string[];
   /** See `ChecklistLinkRow.claim`. */
   claim?: string;
   /** See `ChecklistLinkRow.variationName`. */
@@ -469,6 +476,7 @@ export function pairedRowOf(row: ServerPairedRow): ChecklistLinkRow {
     ...(row.prospect ? { prospect: true as const } : {}),
     ...(row.rookie ? { rookie: true as const } : {}),
     ...(row.manager ? { manager: true as const } : {}),
+    ...(row.chips && row.chips.length > 0 ? { chips: [...row.chips] } : {}),
     ...(row.claim ? { claim: row.claim } : {}),
     ...(row.variationName ? { variationName: row.variationName } : {}),
     // NEO-645: the name the row gave a card with no player (the placeholder is no name).
