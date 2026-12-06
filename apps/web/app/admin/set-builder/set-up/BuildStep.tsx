@@ -1,21 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { useQuery } from "convex/react";
 import { ConvexError } from "convex/values";
 import { api } from "@/convex/_generated/api";
 import type { Id } from "@/convex/_generated/dataModel";
 import { liveSearchParams, noteSearchWrite } from "@/components/SetSelector/live-search-params";
-import { useTidyWalkUrl } from "@/components/SetSelector/tidy/useTidyWalkUrl";
 import { resetSitting } from "@/components/SetSelector/tidy/walk-order";
-import BuildLedger, {
-  deriveBuildRows,
-  summarizeBuild,
-  type BuildLedgerRow,
-  type LeafAttention,
-} from "@/components/SetUp/BuildLedger";
-import { LeafAttentionProbe, MatchCardsDialog, TidyWalkHost } from "@/components/SetUp/BuildDialogs";
+import BuildLedger, { summarizeBuild, type BuildLedgerRow } from "@/components/SetUp/BuildLedger";
+import { MatchCardsDialog } from "@/components/SetUp/BuildDialogs";
 import { StepFooter } from "@/components/SetUp/footer-host";
-import { TIDY_ALL_KEY, TIDY_ALL_PARAM, nowhereToFocus, useTidyAll } from "@/components/SetUp/useTidyAll";
+import { BuildTidyHosts, useBuildTidyAll } from "@/components/SetUp/useBuildTidyAll";
+import { TIDY_ALL_KEY, TIDY_ALL_PARAM, nowhereToFocus } from "@/components/SetUp/useTidyAll";
 import { useRetryJob, useSetUpJobStatuses, useSkipJob, useStartBuild } from "@/components/SetUp/setUpApi";
 import { useSetUpRunner } from "@/components/SetUp/useSetUpRunner";
 import type { SetUpStepProps } from "./step-types";
@@ -94,38 +89,13 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
   const skip = useSkipJob();
   const start = useStartBuild(setId);
 
-  const [attention, setAttention] = useState<ReadonlyMap<string, LeafAttention>>(() => new Map());
-  const reportAttention = useCallback((leafId: string, facts: LeafAttention | undefined) => {
-    setAttention((prev) => {
-      const before = prev.get(leafId);
-      if (before === facts) return prev;
-      if (
-        before &&
-        facts &&
-        before.total === facts.total &&
-        before.attention === facts.attention &&
-        before.blocking === facts.blocking
-      ) {
-        return prev;
-      }
-      const next = new Map(prev);
-      if (facts) next.set(leafId, facts);
-      else next.delete(leafId);
-      return next;
-    });
-  }, []);
-
   const [matchingJobId, setMatchingJobId] = useState<Id<"setUpJobs"> | null>(null);
   const closeMatch = useCallback(() => setMatchingJobId(null), []);
   const matchingJob = matchingJobId ? jobs?.find((job) => job.jobId === matchingJobId && job.status === "parked") : undefined;
   // The row moved on (built, failed): a later park must not reopen a dialog nobody asked for.
   if (matchingJobId && jobs && !matchingJob) setMatchingJobId(null);
 
-  const [params] = useSearchParams();
-  const walk = useTidyWalkUrl();
-  // The walk's row is only ever one of this run's built leaves, so a pasted `row=` never reaches a query.
-  const walkRowParam = walk.location.kind !== "closed" ? params.get("row") : null;
-  const walkJob = walkRowParam ? jobs?.find((job) => job.leafId === walkRowParam && job.status === "built") : undefined;
+  const { derived, params, walk, walkJob, tidyAll, startTidyAll, reportAttention } = useBuildTidyAll(jobs);
 
   const actionRefs = useRef(new Map<string, HTMLButtonElement | null>());
   const headingRef = useRef<HTMLParagraphElement | null>(null);
@@ -161,24 +131,14 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
     [params, walk],
   );
 
-  const derived = useMemo(() => deriveBuildRows(jobs ?? [], attention), [jobs, attention]);
-  // Tidy Up All: the same walk, row after row (`?tidyAll=1`), in ledger order.
-  const tidyRows = useMemo(
-    () => derived.map(({ job, state, tidyCount }) => ({ id: job.leafId as string, tidy: state === "tidy", count: tidyCount })),
-    [derived],
-  );
-  const tidyAll = useTidyAll({ walk, params, rowId: walkRowParam, rows: tidyRows });
   useEffect(() => {
     switchingRef.current = tidyAll.switching;
   }, [tidyAll.switching]);
   const openTidyAll = useCallback(() => {
-    const first = derived.find(({ state }) => state === "tidy");
-    if (!first) return;
+    if (!derived.some(({ state }) => state === "tidy")) return;
     openedFor.current = TIDY_ALL_KEY;
-    // Every row starts a new sitting with the run (not on the row switch inside it).
-    for (const row of tidyRows) if (row.tidy) resetSitting(row.id);
-    tidyAll.start(first.job.leafId);
-  }, [derived, tidyRows, tidyAll]);
+    startTidyAll();
+  }, [derived, startTidyAll]);
   // The job just skipped, until its row reads Skipped and focus has moved on.
   const skippedJobId = useRef<string | null>(null);
   const skipRow = useCallback(
@@ -307,31 +267,16 @@ export default function BuildStep({ setId, facts }: SetUpStepProps) {
         />
       )}
 
-      {/* A built row's cards are read for its Tidy Up count and its children's hold. */}
-      {jobs
-        ?.filter((job) => job.status === "built")
-        .map((job) => (
-          <LeafAttentionProbe
-            key={job.leafId}
-            leafId={job.leafId}
-            onChange={reportAttention}
-            paused={walkJob?.leafId === job.leafId}
-          />
-        ))}
-
       {matchingJob && <MatchCardsDialog job={matchingJob} onClose={closeMatch} restoreFocusRef={restoreRef} />}
 
-      {walkJob && (
-        <TidyWalkHost
-          // Each row of a Tidy Up All run starts a fresh walk (its own memory and sitting).
-          key={walkJob.leafId}
-          leafId={walkJob.leafId}
-          onClose={walk.close}
-          onFinished={tidyAll.active ? tidyAll.onFinished : undefined}
-          run={tidyAll.run}
-          restoreFocusRef={restoreRef}
-        />
-      )}
+      <BuildTidyHosts
+        jobs={jobs}
+        walkJob={walkJob}
+        walk={walk}
+        tidyAll={tidyAll}
+        reportAttention={reportAttention}
+        restoreFocusRef={restoreRef}
+      />
 
       <StepFooter
         nextLabel={noRun ? "Build it" : "Done"}
