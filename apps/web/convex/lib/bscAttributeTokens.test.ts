@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   MAX_BSC_PRINT_RUN,
   bscAttributeLabelTokens,
+  isBscAttributeLabel,
   normalizeBscAttributeTokens,
   normalizeBscAttributeTokensDetailed,
   printRunFromToken,
@@ -66,6 +67,48 @@ describe("normalizeBscAttributeTokens", () => {
   test("is idempotent on its own output", () => {
     const once = normalizeBscAttributeTokens(["AU", "SN99", "JSY"]);
     expect(normalizeBscAttributeTokens(once.attributes).attributes).toEqual(once.attributes);
+  });
+});
+
+describe("NEO-743 chip tokens", () => {
+  test("ASR reads as AS and FBC as 1ST, in any case", () => {
+    expect(normalizeBscAttributeTokens(["ASR"]).attributes).toEqual(["AS"]);
+    expect(normalizeBscAttributeTokens(["fbc"]).attributes).toEqual(["1ST"]);
+    expect(normalizeBscAttributeTokens(["Asr", "Fbc"]).attributes).toEqual(["AS", "1ST"]);
+  });
+
+  test("each chip token is upper-cased from lower and mixed case", () => {
+    for (const chip of ["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "1ST"]) {
+      expect(normalizeBscAttributeTokens([chip.toLowerCase()]).attributes).toEqual([chip]);
+      expect(normalizeBscAttributeTokens([chip[0] + chip.slice(1).toLowerCase()]).attributes).toEqual([chip]);
+      expect(normalizeBscAttributeTokens([chip]).attributes).toEqual([chip]);
+    }
+  });
+
+  test("AS beside ASR is one AS", () => {
+    expect(normalizeBscAttributeTokens(["as", "ASR"]).attributes).toEqual(["AS"]);
+  });
+
+  test("existing tokens behave as before", () => {
+    expect(
+      normalizeBscAttributeTokens(["rc", "jsy", "sp", "ia", "BP", "mgr", "Hc", "pc", "exch", "SN5"]),
+    ).toEqual({
+      attributes: ["RC", "RELIC", "SP", "ia", "BP", "mgr", "Hc", "pc", "exch", "NUM"],
+      printRun: 5,
+    });
+  });
+
+  test("is idempotent over the new mappings", () => {
+    const once = normalizeBscAttributeTokens(["ASR", "fbc", "ll", "AU", "SN9"]);
+    expect(once.attributes).toEqual(["AS", "1ST", "LL", "AU", "NUM"]);
+    expect(normalizeBscAttributeTokens(once.attributes).attributes).toEqual(once.attributes);
+  });
+
+  test("team-label detection is unchanged: raw ASR/FBC still read as a label, chip-only words do not", () => {
+    expect(isBscAttributeLabel("ASR FBC", [])).toBe(true);
+    expect(isBscAttributeLabel("AU  SN1", [])).toBe(true);
+    expect(isBscAttributeLabel("LL", [])).toBe(false);
+    expect(isBscAttributeLabel("Seattle Mariners", ["AS"])).toBe(false);
   });
 });
 

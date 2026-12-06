@@ -474,13 +474,13 @@ describe("normalizeBscAttributeTokens (NEO-345)", () => {
 
   test("RC, SP, SSP, VAR, UER and the descriptive tokens are kept, never dropped", () => {
     expect(norm("FY, AU, RC").attributes).toEqual(["FY", "AU", "RC"]);
-    expect(norm("ASR, SP, VAR").attributes).toEqual(["ASR", "SP", "VAR"]);
+    expect(norm("ASR, SP, VAR").attributes).toEqual(["AS", "SP", "VAR"]); // NEO-743: ASR reads as AS
     expect(norm("SSP, UER, IA, BP, FBC, MGR, HC, PC").attributes).toEqual([
       "SSP",
       "UER",
       "IA",
       "BP",
-      "FBC",
+      "1ST", // NEO-743: FBC reads as 1ST
       "MGR",
       "HC",
       "PC",

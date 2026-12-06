@@ -58,6 +58,33 @@ const RELIC_TOKENS = new Set(["RELIC", "MEM", "JSY", "JERSEY", "PATCH"]);
 /** Tokens kept under their canonical upper-case spelling. */
 const CANONICAL_TOKENS = new Set(["AU", "RC", "SP", "SSP", "VAR", "UER", "NUM"]);
 
+/**
+ * NEO-743: the card-type chips, kept under their canonical upper-case
+ * spelling like `CANONICAL_TOKENS`.
+ */
+const CHIP_TOKENS = new Set([
+  "TC",
+  "CL",
+  "LL",
+  "AS",
+  "HL",
+  "RB",
+  "PS",
+  "AW",
+  "CO",
+  "DP",
+  "1ST",
+]);
+
+/**
+ * NEO-743 (Jason: "AS | All-Star (also BSC's ASR, All-Star Rookie)", "1st |
+ * First Bowman / first card (BSC's FBC)"): BSC's own spelling read as the chip.
+ */
+const CHIP_ALIASES = new Map([
+  ["ASR", "AS"],
+  ["FBC", "1ST"],
+]);
+
 /** A print run is a positive whole number no larger than this. */
 export const MAX_BSC_PRINT_RUN = 1_000_000;
 
@@ -147,7 +174,12 @@ export function normalizeBscAttributeTokensDetailed(
       push(upper);
       continue;
     }
-    // IA, BP, ASR, FBC, MGR, HC, PC, FY, EXCH and anything unknown: kept as
+    const chip = CHIP_ALIASES.get(upper) ?? (CHIP_TOKENS.has(upper) ? upper : undefined);
+    if (chip !== undefined) {
+      push(chip);
+      continue;
+    }
+    // IA, BP, MGR, HC, PC, FY, EXCH and anything unknown: kept as
     // BSC wrote it, never dropped.
     push(token);
   }
@@ -180,8 +212,10 @@ export function normalizeBscAttributeTokensDetailed(
  * - `RC` -> `RC`; `SP`/`SSP` kept. NEO-693: these chips ARE the card's
  *   traits; nothing mirrors them into a column or a feature key.
  * - `RELIC`/`MEM`/`JSY`/`JERSEY`/`PATCH` -> `RELIC`.
- * - `VAR`, `UER` kept; every other token (IA, BP, ASR, FBC, MGR, HC, PC,
- *   unknown) kept raw, never dropped.
+ * - `VAR`, `UER` kept.
+ * - NEO-743: `ASR` -> `AS`, `FBC` -> `1ST`; the chip tokens TC, CL, LL, AS,
+ *   HL, RB, PS, AW, CO, DP, 1ST are kept in upper case.
+ * - Every other token (IA, BP, MGR, HC, PC, unknown) kept raw, never dropped.
  *
  * Idempotent: a normalised list normalises to itself (with no print run,
  * since `NUM` carries none).
