@@ -25,7 +25,8 @@ import type { Infer } from "convex/values";
 import type { Doc, Id } from "../_generated/dataModel";
 import type { QueryCtx } from "../_generated/server";
 import { variantTypeKind, type VariantTypeKind } from "../variantRole";
-import { cardTraits } from "./cardAttributes";
+import { RULE_FEATURES } from "../../lib/collection/binder-rule";
+import { cardTraits, hasAttribute } from "./cardAttributes";
 
 type Ctx = Pick<QueryCtx, "db">;
 type Row = Doc<"selectorOptions">;
@@ -117,11 +118,32 @@ export const variantRefValidator = v.object({
   baseCardCount: v.union(v.number(), v.null()),
 });
 
+/** NEO-743 — every chip is a feature; in step with `RULE_FEATURES` (`lib/collection/binder-rule.ts`). */
 export const cardFeatureValidator = v.union(
   v.literal("RC"),
   v.literal("AU"),
   v.literal("Relic"),
   v.literal("SP"),
+  v.literal("SSP"),
+  v.literal("PROSPECT"),
+  v.literal("MGR"),
+  v.literal("VAR"),
+  v.literal("ERR"),
+  v.literal("UER"),
+  v.literal("FY"),
+  v.literal("CASEHIT"),
+  v.literal("REPRINT"),
+  v.literal("TC"),
+  v.literal("CL"),
+  v.literal("LL"),
+  v.literal("AS"),
+  v.literal("HL"),
+  v.literal("RB"),
+  v.literal("PS"),
+  v.literal("AW"),
+  v.literal("CO"),
+  v.literal("DP"),
+  v.literal("1ST"),
 );
 
 export const cardPlayerValidator = v.object({
@@ -195,13 +217,39 @@ export type CardFeature = Infer<typeof cardFeatureValidator>;
  * (NEO-693, `cardTraits`). The raw chips never leave; only these words do.
  */
 export function cardFeatures(card: CardRow): CardFeature[] {
-  const traits = cardTraits({ attributes: card.attributes, features: card.features });
-  const out: CardFeature[] = [];
-  if (traits.rookie) out.push("RC");
-  if (traits.autograph) out.push("AU");
-  if (traits.relic) out.push("Relic");
-  if (traits.shortPrint) out.push("SP");
-  return out;
+  const traits = cardTraits({
+    attributes: card.attributes,
+    features: card.features,
+    cardVariation: card.cardVariation,
+    variationOfCardId: card.variationOfCardId,
+  });
+  const has = (feature: CardFeature): boolean => {
+    switch (feature) {
+      case "RC":
+        return traits.rookie;
+      case "AU":
+        return traits.autograph;
+      case "Relic":
+        return traits.relic;
+      // SP reads either mark (SP or SSP), as it always has.
+      case "SP":
+        return traits.shortPrint !== undefined;
+      case "SSP":
+        return traits.shortPrint === "SSP";
+      case "PROSPECT":
+        return traits.prospect;
+      case "VAR":
+        return traits.variation.isVariation;
+      case "CASEHIT":
+        return traits.caseHit;
+      case "REPRINT":
+        return traits.reprint;
+      // The remaining chips are present when the card carries the token.
+      default:
+        return hasAttribute(card.attributes, feature);
+    }
+  };
+  return RULE_FEATURES.filter(has);
 }
 
 /** Order for a variant type's kind: Base, then Insert, then Parallel, then none. */

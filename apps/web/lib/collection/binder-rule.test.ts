@@ -5,8 +5,10 @@ import {
   ruleIds,
   ruleMatches,
   ruleProblem,
+  RULE_FEATURES,
   yearOfSeason,
   type CardFacts,
+  type RuleFeature,
   type StoredRule,
 } from "./binder-rule";
 
@@ -184,5 +186,32 @@ describe("ruleFit: cameos (NEO-528)", () => {
     // Stored on a rule that cannot use it, it changes nothing.
     const team = { ...rule("all", { test: { kind: "playedFor", teamIds: ["yankees"] } }), secondaryPlayers: true as const };
     expect(ruleFit(team, cameo())).toBeNull();
+  });
+});
+
+describe("a feature line reads every chip (NEO-743)", () => {
+  const line = (feature: RuleFeature): StoredRule => rule("all", { test: { kind: "feature", feature } });
+
+  it("lists all 24 features, each once, and accepts each as a line", () => {
+    expect(RULE_FEATURES).toHaveLength(24);
+    expect(new Set(RULE_FEATURES).size).toBe(24);
+    for (const f of RULE_FEATURES) expect(ruleProblem(line(f))).toBeNull();
+  });
+
+  it.each(RULE_FEATURES)("%s matches a card that has it and not one that lacks it", (feature) => {
+    expect(ruleMatches(line(feature), facts({ features: new Set([feature]) }))).toBe(true);
+    const others = RULE_FEATURES.filter((f) => f !== feature && !(feature === "SP" && f === "SSP"));
+    expect(ruleMatches(line(feature), facts({ features: new Set(others) }))).toBe(false);
+  });
+
+  it("SP matches a card marked SP or SSP; SSP matches only SSP", () => {
+    expect(ruleMatches(line("SP"), facts({ features: new Set(["SP"]) }))).toBe(true);
+    expect(ruleMatches(line("SP"), facts({ features: new Set(["SSP"]) }))).toBe(true);
+    expect(ruleMatches(line("SSP"), facts({ features: new Set(["SP"]) }))).toBe(false);
+  });
+
+  it("an unknown feature is a problem, not a match", () => {
+    const bad = rule("all", { test: { kind: "feature", feature: "EXCH" as RuleFeature } });
+    expect(ruleProblem(bad)).toBe("Pick a feature for the feature line.");
   });
 });

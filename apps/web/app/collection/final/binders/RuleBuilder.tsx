@@ -13,6 +13,7 @@ import {
 import { CameoGlyph } from "../CameoTag";
 import { useSearchText } from "../catalog/search";
 import { searchable, useDrill, useRuleBrands, useSuggestions } from "../data/store";
+import { FEATURE_WORDS } from "../data/featureWords";
 import type { SmartRule, SmartRuleLeaf, SmartRuleTerm, Suggestion } from "../data/types";
 
 /**
@@ -43,7 +44,7 @@ export const RULE_KIND_WORDS: Record<RuleKind, string> = {
   brand: "Brand",
   set: "Set",
   year: "Years",
-  feature: "Rookie, auto, relic or short print",
+  feature: "Card feature",
   printRun: "Numbered",
   hallOfFame: "Hall of Famers",
 };
@@ -61,12 +62,7 @@ const KIND_ORDER: RuleKind[] = [
   "hallOfFame",
 ];
 
-export const FEATURE_WORDS: Record<RuleFeature, string> = {
-  RC: "Rookie cards",
-  AU: "Autographs",
-  Relic: "Relics",
-  SP: "Short prints",
-};
+export { FEATURE_WORDS };
 
 /** A rule with nothing in it yet: one player line. */
 export function blankRule(): SmartRule {
