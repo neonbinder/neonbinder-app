@@ -1083,6 +1083,21 @@ describe("CardDetailPanel — per-field autosave (NEO-216)", () => {
     expect(mockUpdateCard).toHaveBeenCalledWith({ id: CARD_ID, attributes: ["NUM"] });
   });
 
+  it("a stored bare SN shows #'d pressed, is no locked pill, and #'d off removes it (NEO-743)", async () => {
+    renderPanel({ card: makeCard({ attributes: ["RC", "SN"] }) });
+
+    const chip = screen.getByRole("button", { name: "Toggle #'d" });
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    expect(chip.getAttribute("aria-disabled")).toBeNull();
+    expect(screen.queryByText("SN")).toBeNull();
+
+    await act(async () => {
+      fireEvent.click(chip);
+    });
+    await waitFor(() => expect(mockUpdateCard).toHaveBeenCalledTimes(1));
+    expect(mockUpdateCard).toHaveBeenCalledWith({ id: CARD_ID, attributes: ["RC"] });
+  });
+
   it("clearing the field turns the implied chip off", () => {
     const panel = (card: ReturnType<typeof makeCard>) => (
       <CardDetailPanel

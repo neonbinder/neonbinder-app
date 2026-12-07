@@ -130,6 +130,10 @@ describe("tagMeaningOf / tagMapForTokens / withTagMeaning", () => {
 describe("unknownTagTokens", () => {
   const map = tagMapFromRows([{ token: "XYZ", meaning: dropped }]);
 
+  test("a stored bare SN is the #'d chip, never unknown (NEO-743)", () => {
+    expect(unknownTagTokens(["SN", "sn", " SN ", "Foo"], [])).toEqual(["Foo"]);
+  });
+
   test("a chip in no table and with no row is unknown, as stored, once each", () => {
     expect(unknownTagTokens(["xyz", "Foo", "foo", "bar"], map)).toEqual(["Foo", "bar"]);
   });

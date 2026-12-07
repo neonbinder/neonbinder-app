@@ -102,6 +102,18 @@ export const MAX_BSC_ATTRIBUTE_TOKENS = 24;
 const SN_PATTERN = /^SN\s*(\d{1,7})$/i;
 const ONE_OF_ONE_PATTERN = /^1\s*\/\s*1$/;
 
+/**
+ * NEO-743 (Jason, 2026-12-07: "Treat as #'d chip"): BSC tags some
+ * serial-numbered cards with a bare "SN" and no number. It is the `NUM` chip
+ * with no print run.
+ */
+const BARE_SN_PATTERN = /^SN$/i;
+
+/** Is `token` BSC's bare "SN" (serial numbered, no print run)? */
+export function isBareSerialToken(token: string): boolean {
+  return BARE_SN_PATTERN.test(token.trim());
+}
+
 /** `n` when `token` is a print-run token (`SN<n>` or `1/1`), else undefined. */
 export function printRunFromToken(token: string): number | undefined {
   const trimmed = token.trim();
@@ -162,6 +174,10 @@ export function normalizeBscAttributeTokensDetailed(
     const token = raw.trim();
     if (!token) continue;
     const upper = token.toUpperCase();
+    if (isBareSerialToken(token)) {
+      push("NUM");
+      continue;
+    }
     const n = printRunFromToken(token);
     if (n !== undefined) {
       printRuns.add(n);
@@ -210,6 +226,7 @@ export function normalizeBscAttributeTokensDetailed(
  *
  * - `SN<n>` (1..1,000,000) and `1/1` -> `NUM` (replacing the raw token),
  *   `printRun = n`.
+ * - NEO-743: a bare `SN` (no number) -> `NUM`, with no print run.
  * - `AU` -> `AU`. The FORMAT never comes from here (see the module note).
  * - `RC` -> `RC`; `SP`/`SSP` kept. NEO-693: these chips ARE the card's
  *   traits; nothing mirrors them into a column or a feature key.

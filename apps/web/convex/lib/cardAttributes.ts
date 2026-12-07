@@ -12,7 +12,7 @@
  * The format is meaningful only while the `AU` chip is on.
  */
 
-import { printRunFromToken } from "./bscAttributeTokens";
+import { isBareSerialToken, printRunFromToken } from "./bscAttributeTokens";
 
 /** A chip token and the text shown for it. */
 export type AttributeToken = {
@@ -132,6 +132,16 @@ export function claimedChipTokens(raw: ReadonlyArray<string> | null | undefined)
   return { tokens: CARD_TYPE_CHIP_TOKENS.filter((t) => known.has(t)), unknown };
 }
 
+/**
+ * Is `stored` the chip `want` (upper case)? Case-insensitive. NEO-743 (Jason,
+ * 2026-12-07: "Treat as #'d chip"): a stored bare "SN" (BSC's serial-numbered
+ * tag with no print run) is the `NUM` chip.
+ */
+function isChip(stored: string, want: string): boolean {
+  const upper = stored.trim().toUpperCase();
+  return upper === want || (want === "NUM" && isBareSerialToken(stored));
+}
+
 /** Is `token` among `attrs`? Case-insensitive; tolerates a missing list. */
 export function hasAttribute(
   attrs: ReadonlyArray<string> | null | undefined,
@@ -139,7 +149,19 @@ export function hasAttribute(
 ): boolean {
   if (!attrs) return false;
   const want = token.trim().toUpperCase();
-  return attrs.some((a) => a.trim().toUpperCase() === want);
+  return attrs.some((a) => isChip(a, want));
+}
+
+/**
+ * `attrs` without the chip `token`: every spelling of it, so removing `NUM`
+ * also removes a stored bare "SN" (NEO-743). Order kept.
+ */
+export function withoutAttribute(
+  attrs: ReadonlyArray<string>,
+  token: string,
+): string[] {
+  const want = token.trim().toUpperCase();
+  return attrs.filter((a) => !isChip(a, want));
 }
 
 /** The chips whose detail lives in `cardChecklist.cardError`. */
@@ -186,7 +208,7 @@ export type CardTraits = {
   error?: { token: string; detail?: string };
   /**
    * Every remaining chip: not one of the named traits above, not
-   * `unmatched-*`, not a raw print-run token (`SN<n>`, `1/1`). Stored order,
+   * `unmatched-*`, not a raw print-run token (`SN<n>`, `1/1`) or a bare `SN`. Stored order,
    * case-insensitive dedupe.
    */
   other: string[];
@@ -223,7 +245,9 @@ export function isCodeAttributeToken(token: string): boolean {
     NAMED_TOKENS.has(upper) ||
     upper.startsWith("UNMATCHED-") ||
     RAW_PRINT_RUN.test(trimmed) ||
-    printRunFromToken(trimmed) !== undefined
+    printRunFromToken(trimmed) !== undefined ||
+    // NEO-743: a bare "SN" is the NUM chip, never an unknown tag.
+    isBareSerialToken(trimmed)
   );
 }
 
@@ -270,6 +294,8 @@ export function cardTraits(card: CardTraitsInput): CardTraits {
     if (upper.startsWith("UNMATCHED-")) continue;
     // A raw print run (`SN<n>`, `1/1`) is the print run, never an attribute.
     if (RAW_PRINT_RUN.test(token) || printRunFromToken(token) !== undefined) continue;
+    // NEO-743: a bare "SN" reads as the NUM chip (`numbered`), not an attribute.
+    if (isBareSerialToken(token)) continue;
     if (seen.has(upper)) continue;
     seen.add(upper);
     other.push(token);

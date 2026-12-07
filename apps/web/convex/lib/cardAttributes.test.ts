@@ -9,6 +9,8 @@ import {
   attributesFromNodeDefaults,
   cardTraits,
   hasAttribute,
+  isCodeAttributeToken,
+  withoutAttribute,
   withoutParallelOwnedTraitChips,
 } from "./cardAttributes";
 
@@ -116,6 +118,35 @@ describe("hasAttribute", () => {
     expect(hasAttribute(["RC"], "AU")).toBe(false);
     expect(hasAttribute(undefined, "AU")).toBe(false);
     expect(hasAttribute(null, "AU")).toBe(false);
+  });
+});
+
+describe("a stored bare SN (NEO-743: reads as the NUM chip)", () => {
+  test("hasAttribute NUM is true for SN in any case, and SN25 is not it", () => {
+    expect(hasAttribute(["SN"], "NUM")).toBe(true);
+    expect(hasAttribute(["rc", " sn "], "num")).toBe(true);
+    expect(hasAttribute(["SN25"], "NUM")).toBe(false);
+    expect(hasAttribute(["SN"], "AU")).toBe(false);
+  });
+
+  test("cardTraits reads it exactly as NUM: numbered, nothing in other", () => {
+    expect(cardTraits({ attributes: ["SN"] })).toEqual(cardTraits({ attributes: ["NUM"] }));
+    expect(cardTraits({ attributes: ["AU", "sn"] })).toEqual(
+      cardTraits({ attributes: ["AU", "NUM"] }),
+    );
+    expect(cardTraits({ attributes: ["SN"] }).numbered).toBe(true);
+    expect(cardTraits({ attributes: ["SN"] }).other).toEqual([]);
+  });
+
+  test("is a code token, never an unknown tag", () => {
+    expect(isCodeAttributeToken("SN")).toBe(true);
+    expect(isCodeAttributeToken(" sn ")).toBe(true);
+  });
+
+  test("withoutAttribute NUM removes the SN too, other chips stay in order", () => {
+    expect(withoutAttribute(["RC", "SN", "NUM", "AU"], "NUM")).toEqual(["RC", "AU"]);
+    expect(withoutAttribute(["RC", "SN"], "RC")).toEqual(["SN"]);
+    expect(withoutAttribute(["SN25", "NUM"], "NUM")).toEqual(["SN25"]);
   });
 });
 

@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import {
   MAX_BSC_PRINT_RUN,
   bscAttributeLabelTokens,
+  isBareSerialToken,
   isBscAttributeLabel,
   normalizeBscAttributeTokens,
   normalizeBscAttributeTokensDetailed,
@@ -52,6 +53,45 @@ describe("normalizeBscAttributeTokensDetailed", () => {
       attributes: ["RC"],
       printRunTokens: [],
     });
+  });
+});
+
+describe("a bare SN (NEO-743)", () => {
+  test("reads as NUM with no print run, in any case and padding", () => {
+    for (const raw of ["SN", "sn", " SN ", "Sn"]) {
+      expect(normalizeBscAttributeTokensDetailed([raw])).toEqual({
+        attributes: ["NUM"],
+        printRunTokens: [],
+      });
+    }
+    expect(normalizeBscAttributeTokens(["AU", " SN "])).toStrictEqual({
+      attributes: ["AU", "NUM"],
+    });
+  });
+
+  test("SN<n> keeps its print-run handling, and a bare SN beside it is one NUM", () => {
+    expect(normalizeBscAttributeTokensDetailed(["AU", "SN25"])).toEqual({
+      attributes: ["AU", "NUM"],
+      printRun: 25,
+      printRunTokens: ["SN25"],
+    });
+    expect(normalizeBscAttributeTokensDetailed(["SN", "SN25"])).toEqual({
+      attributes: ["NUM"],
+      printRun: 25,
+      printRunTokens: ["SN25"],
+    });
+  });
+
+  test("is idempotent", () => {
+    const once = normalizeBscAttributeTokens(["SN", "RC"]);
+    expect(normalizeBscAttributeTokens(once.attributes)).toEqual(once);
+  });
+
+  test("isBareSerialToken matches only SN with no number", () => {
+    expect(isBareSerialToken(" sn ")).toBe(true);
+    expect(isBareSerialToken("SN25")).toBe(false);
+    expect(isBareSerialToken("SN 25")).toBe(false);
+    expect(isBareSerialToken("S N")).toBe(false);
   });
 });
 

@@ -44,7 +44,9 @@ import {
   attributeShownText,
   cardTraits,
   hasAttribute,
+  withoutAttribute,
 } from "../../convex/lib/cardAttributes";
+import { isBareSerialToken } from "../../convex/lib/bscAttributeTokens";
 
 const AUTOGRAPHED_FEATURE = EXPECTED_FEATURES.find(
   (f) => f.key === "autographed",
@@ -1021,9 +1023,8 @@ export function CardDetailFields({
     // the same pre-toggle array, and the second would undo the first.
     if (attributesBusy) return;
     const on = hasAttribute(attributes, token);
-    const next = on
-      ? attributes.filter((t) => t.trim().toUpperCase() !== token)
-      : [...attributes, token];
+    // `withoutAttribute` also takes a stored bare "SN" off with NUM (NEO-743).
+    const next = on ? withoutAttribute(attributes, token) : [...attributes, token];
     // A chip can add or remove a control (the Card error field with ERR / UER,
     // the autograph format choices with AU). A screen-reader user is told, in
     // the same announcement as the save. Compared as `cardTraits` reads them,
@@ -1252,7 +1253,9 @@ export function CardDetailFields({
       attributes.filter(
         (t) =>
           !EDITABLE_ATTRIBUTES.includes(t.trim().toUpperCase()) &&
-          !UNMATCHED_TOKENS.includes(t.trim().toUpperCase()),
+          !UNMATCHED_TOKENS.includes(t.trim().toUpperCase()) &&
+          // NEO-743: a bare "SN" is the #'d chip, never a locked pill.
+          !isBareSerialToken(t),
       ),
     [attributes],
   );
