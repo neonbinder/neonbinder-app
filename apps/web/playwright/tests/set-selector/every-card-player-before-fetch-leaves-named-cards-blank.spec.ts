@@ -158,8 +158,8 @@ const OWN_NAME = "Pete Rose & Harry 'Pete' Rose";
  * one whole subject, never split or cut. Base runs to 102 in full; the trims never fit, so
  * step 2 cuts "Base", step 9 the sport and step 13 the team's city: 77, the cameo kept.
  * The plate's copy is longer (its level's name and "Parallel" type name): the quiet steps
- * cut the type name, the sport and the city, and below the Tidy Up line step 15 cuts the
- * cameo and step 16 the whole team, the "#" trim landing it on 80. Its "Left out to fit"
+ * cut the type name, the sport and the city, and below the Tidy Up line step 18 cuts the
+ * cameo and step 19 the whole team, the "#" trim landing it on 80. Its "Left out to fit"
  * names the cameo and the team; the build's Card titles dialog lists them (below).
  */
 const OWN_TITLE = `${SET_TITLE} ${OWN_NAME} ${CAMEO} #${OWN} Reds`;

@@ -138,7 +138,7 @@ export type ListingCardInputs = {
    * A team the name already says is not added, and neither is a tag (RC, AUTO
    * ...) it already says. A name made only of people (`isPeopleOnlyCardName`)
    * is shown as its own parts, each a person the cut steps treat as one: step
-   * 14 takes a part's Jr./Sr., step 22 its first name, and the " & " joins
+   * 14 takes a part's Jr./Sr., step 24 its first name, and the " & " joins
    * between parts trim. Any other name is never cut, like a surname. The
    * variant's word, Base included, stays whenever it fits and is the first
    * word the cut drops (Jason, 2026-11-23). A card with no name is titled by

@@ -435,7 +435,7 @@ describe("the card name stands where the players go (NEO-742)", () => {
       ).toBe("2026 Topps Base Trout #1 Baseball");
     });
 
-    test("step 22 takes a part's first name when its folded words equal a linked player's", () => {
+    test("step 24 takes a part's first name when its folded words equal a linked player's", () => {
       const inputs: ListingCardInputs = {
         ...card,
         setName: LONG_SET,
