@@ -75,19 +75,6 @@ export function dropChipTokens(name: string): string {
   );
 }
 
-/**
- * A marketplace's name for a card, taken the way the checklist parser takes
- * its own: the chip tokens come out (`dropChipTokens`) and are returned as the
- * card's claim. Only what is removed is claimed (not "1st" or FBC, which this
- * strip leaves). A name with no chip token comes back untouched. A name that
- * is nothing but a chip comes back empty with its claim, as a bare "RC" does
- * in the parser, and the caller leaves an empty name out.
- */
-export function takeChipTokens(name: string): { name: string; chips: string[] } {
-  const chips = chipClaimsOf(name).filter((token) => token !== "1ST");
-  return chips.length === 0 ? { name, chips: [] } : { name: dropChipTokens(name), chips };
-}
-
 /** The chip tokens a marketplace name may END in, each as the chip it claims (ASR is the BSC spelling of AS). */
 const TRAILING_CHIP_TOKENS: ReadonlyMap<string, (typeof CHIP_ORDER)[number]> = new Map([
   ["TC", "TC"],
