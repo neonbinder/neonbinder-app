@@ -108,6 +108,13 @@ import {
 import { cleanseExternalName } from "../entities/cleanse-name";
 import { splitUnnumberedPrintRun } from "../cards/unnumbered-print-run";
 import { HOBBY_MARKER_PATTERN } from "../cards/print-run-markers";
+import {
+  CHIP_NAME_TOKENS,
+  CHIP_ORDER,
+  chipClaimsOf,
+  dropChipTokens,
+  trimEndSpacesAndCommas,
+} from "../cards/chip-name-tokens";
 import { isNoClaimTeamText, isNoTeamText, NO_TEAM_AND_A_TEAM } from "./no-team";
 import { bracketedNotesEnd, matchBrackets, readProspectCell } from "./prospect";
 import { mixedProspectClaim } from "./prospect-team-text";
@@ -458,20 +465,6 @@ function splitNames(
   return names;
 }
 
-/** One character that `[\s,]` matches. */
-const SPACE_OR_COMMA = /^[\s,]$/;
-
-/**
- * Trailing whitespace and commas go. An index loop, never `/[\s,]+$/`: the
- * regex retries the run from every start in it and is quadratic on a cell
- * like "a , , , … x" (a 2 MB file of such cells took 31 s).
- */
-function trimEndSpacesAndCommas(text: string): string {
-  let end = text.length;
-  while (end > 0 && SPACE_OR_COMMA.test(text[end - 1])) end--;
-  return end === text.length ? text : text.slice(0, end);
-}
-
 /** Bracketed notes — "(Future Stars)", "[SP]", "{photo variation}" — go. */
 function dropBracketed(text: string): string {
   let out = text;
@@ -583,59 +576,13 @@ export function rookieClaimOf(text: string): boolean {
   return ROOKIE_TOKEN.test(text);
 }
 
-/**
- * NEO-743: the card-type chip tokens a checklist prints, in the order a row
- * carries them. "1ST" is the shown "1st". The vocabulary is the chip catalogue
- * (`convex/lib/cardAttributes.ts`); the client keeps its own list, as it does
- * not import a server module.
- */
-const CHIP_ORDER = ["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "1ST"] as const;
-/** Capitals tokens, bounded as `ROOKIE_TOKEN` is; ASR and FBC are the BSC spellings of AS and 1ST. */
-const CHIP_TOKEN = /(?:^|[\s,/;()[\]{}])(TC|CL|LL|AS|ASR|HL|RB|PS|AW|CO|DP|FBC)(?=$|[\s,/;()[\]{}])/g;
-/** "1st" in any case, bounded the same way. */
-const FIRST_TOKEN = /(?:^|[\s,/;()[\]{}])1st(?=$|[\s,/;()[\]{}])/i;
-
-/**
- * The card-type chips a cell, line or line part prints (NEO-743): "Smith LL",
- * "(CL)", "[AS, RC]", "1st", "1ST", "ASR" (as AS) and "FBC" (as 1ST), each as
- * a whole token the way `rookieClaimOf` reads RC. Looks at exactly what
- * `rookieClaimOf` looks at and removes nothing. A card number ("PPR-LL"), a
- * name that merely holds the letters ("Alassan", "Costa") and title or lower
- * case ("Cl", "as") are no claim; "1st" is read in any case. Nothing is
- * guessed from a card's name: a printed token is the checklist's claim. Upper
- * case, in `CHIP_ORDER`, each once; empty when there is none.
- */
-export function chipClaimsOf(text: string): string[] {
-  const found = new Set<string>();
-  for (const match of text.matchAll(CHIP_TOKEN)) {
-    found.add(match[1] === "ASR" ? "AS" : match[1] === "FBC" ? "1ST" : match[1]);
-  }
-  if (FIRST_TOKEN.test(text)) found.add("1ST");
-  return CHIP_ORDER.filter((token) => found.has(token));
-}
+/** The chip claim reader lives in `lib/cards/chip-name-tokens.ts`, shared with the marketplace adapters (NEO-743). */
+export { chipClaimsOf };
 
 /** Two chip lists as one, each token once, in `CHIP_ORDER`. */
 function mergeChips(a: readonly string[], b: readonly string[]): string[] {
   const all = new Set([...a, ...b]);
   return CHIP_ORDER.filter((token) => all.has(token));
-}
-
-/** The chip tokens `CHIP_TOKEN` claims (but "1st" and FBC, which `dropMarkers` already takes), bounded the same way. */
-const CHIP_NAME_TOKENS = /(^|[\s,/;()[\]{}])(?:TC|CL|LL|AS|ASR|HL|RB|PS|AW|CO|DP)(?=$|[\s,/;()[\]{}])/g;
-
-/**
- * NEO-743: a name without the chip tokens the checklist printed beside it,
- * the way `dropMarkers` takes RC and SP out ("Steve Bartkowski LL" → "Steve
- * Bartkowski", "Checklist 1-132 CL" → "Checklist 1-132"). The chip is still
- * claimed: `chipClaimsOf` reads the raw cell. Called on a card's name only
- * (never a team, which claims nothing), after the "not a person" test, so
- * "Mets TC" is still a subject. A name that is only a chip comes out empty, as
- * a bare "RC" does, and the callers leave an empty name out.
- */
-function dropChipTokens(name: string): string {
-  return trimEndSpacesAndCommas(
-    name.replace(CHIP_NAME_TOKENS, "$1").replace(/\s+/g, " ").replace(/^[\s,]+/, ""),
-  );
 }
 
 /**

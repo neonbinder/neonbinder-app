@@ -51,7 +51,49 @@ describe("parsePlayersField", () => {
     ).toEqual({
       players: ["Kyle Schwarber", "Pete Alonso", "Juan Soto"],
       teams: [],
-      namePrefix: "National League Leaders RBI LL",
+      // NEO-743: the "LL" comes out of the name and is the card's claim.
+      namePrefix: "National League Leaders RBI",
+      chips: ["LL"],
+    });
+  });
+
+  describe("chip letters in a name (NEO-743)", () => {
+    test("a trailing chip comes off the player and is the card's claim", () => {
+      expect(
+        parsePlayersField("1983 Passing Leaders - Dan Marino / Steve Bartkowski LL"),
+      ).toEqual({
+        players: ["1983 Passing Leaders - Dan Marino", "Steve Bartkowski"],
+        teams: [],
+        chips: ["LL"],
+      });
+      expect(parsePlayersField("Checklist 1-132 CL")).toEqual({
+        players: ["Checklist 1-132"],
+        teams: [],
+        chips: ["CL"],
+      });
+    });
+
+    test("a name without a chip token is untouched and carries no chips key", () => {
+      for (const raw of ["Alassan Ouattara", "Costa Rica Cl", "Mike Trout"]) {
+        const out = parsePlayersField(raw);
+        expect(out.players).toEqual([raw]);
+        expect("chips" in out).toBe(false);
+      }
+    });
+
+    test("a team card keeps its team, 'AS Roma' included, and claims nothing from it", () => {
+      expect(parsePlayersField("AS Roma TC")).toEqual({
+        players: ["AS Roma"],
+        teams: ["AS Roma"],
+      });
+      expect(parsePlayersField("Kansas City Royals TC")).toEqual({
+        players: ["Kansas City Royals"],
+        teams: ["Kansas City Royals"],
+      });
+    });
+
+    test("a name that is only a chip is left out, and still claimed", () => {
+      expect(parsePlayersField("LL")).toEqual({ players: [], teams: [], chips: ["LL"] });
     });
   });
 
@@ -263,7 +305,8 @@ describe("parsePlayersField bounds what one card can carry (NEO-246, NEO-251)", 
     expect(parsed.unrepresentable).toBe(true);
     // The surrounding text is NB card-name data, not a roster — the refusal
     // does not take it along.
-    expect(parsed.namePrefix).toBe("National League Leaders RBI LL");
+    expect(parsed.namePrefix).toBe("National League Leaders RBI");
+    expect(parsed.chips).toEqual(["LL"]);
   });
 
   test("an over-long name is DROPPED, not truncated — the rest of the row survives", () => {
