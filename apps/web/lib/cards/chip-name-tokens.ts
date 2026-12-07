@@ -87,3 +87,51 @@ export function takeChipTokens(name: string): { name: string; chips: string[] } 
   const chips = chipClaimsOf(name).filter((token) => token !== "1ST");
   return chips.length === 0 ? { name, chips: [] } : { name: dropChipTokens(name), chips };
 }
+
+/** The chip tokens a marketplace name may END in, each as the chip it claims (ASR is the BSC spelling of AS). */
+const TRAILING_CHIP_TOKENS: ReadonlyMap<string, (typeof CHIP_ORDER)[number]> = new Map([
+  ["TC", "TC"],
+  ["CL", "CL"],
+  ["LL", "LL"],
+  ["AS", "AS"],
+  ["ASR", "AS"],
+  ["HL", "HL"],
+  ["RB", "RB"],
+  ["PS", "PS"],
+  ["AW", "AW"],
+  ["CO", "CO"],
+  ["DP", "DP"],
+]);
+
+/** One character that bounds a token, as `CHIP_TOKEN` bounds it. */
+const TOKEN_BOUNDARY = /^[\s,/;()[\]{}]$/;
+
+/**
+ * A marketplace's name for a card with only its TRAILING run of chip tokens
+ * taken off and claimed ("Steve Bartkowski LL" -> "Steve Bartkowski", LL;
+ * "Smith AS TC" -> "Smith", TC and AS). A marketplace prints the chip after
+ * the name, so a token at the front or in the middle is part of the name and
+ * claims nothing ("AS Roma", "CO Smith"). Trailing spaces and commas around the
+ * run are tolerated, as `dropChipTokens` tolerates them. A name that is only
+ * chip letters comes back empty with its claim; a name with no trailing chip
+ * comes back untouched. Index-based, never a backtracking regex: a name is a
+ * third party's. The checklist parser keeps `dropChipTokens` / `chipClaimsOf`.
+ */
+export function takeTrailingChipTokens(name: string): { name: string; chips: string[] } {
+  const found = new Set<string>();
+  let end = name.length;
+  for (;;) {
+    while (end > 0 && SPACE_OR_COMMA.test(name[end - 1])) end--;
+    let start = end;
+    while (start > 0 && !TOKEN_BOUNDARY.test(name[start - 1])) start--;
+    const chip = TRAILING_CHIP_TOKENS.get(name.slice(start, end));
+    if (!chip) break;
+    found.add(chip);
+    end = start;
+  }
+  if (found.size === 0) return { name, chips: [] };
+  return {
+    name: trimEndSpacesAndCommas(name.slice(0, end).replace(/\s+/g, " ").replace(/^[\s,]+/, "")),
+    chips: CHIP_ORDER.filter((token) => found.has(token)),
+  };
+}

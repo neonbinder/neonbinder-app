@@ -60,7 +60,7 @@ import {
 // slugs and `platformRef` are never passed through it.
 import { cleanseExternalName } from "../../lib/entities/cleanse-name";
 import { splitUnnumberedPrintRun } from "../../lib/cards/unnumbered-print-run";
-import { CHIP_ORDER as CHIP_CATALOGUE_ORDER, takeChipTokens } from "../../lib/cards/chip-name-tokens";
+import { CHIP_ORDER as CHIP_CATALOGUE_ORDER, takeTrailingChipTokens } from "../../lib/cards/chip-name-tokens";
 import { CARD_NOTES_MAX } from "../cardNotes";
 // NEO-321 follow-up — a structured reason beside `success: false`, and the
 // self-imposed-limiter log line.
@@ -1236,15 +1236,16 @@ const TEAM_CARD_SUFFIXES = ["TC", "TL"];
 // live in `./marketplaceNames`, shared with the SportLots adapter.
 
 /**
- * NEO-743: each name without its chip letters ("Steve Bartkowski LL" → "Steve
- * Bartkowski") and the chips taken, once each, in the catalogue's order. A name
+ * NEO-743: each name without its TRAILING chip letters ("Steve Bartkowski LL" →
+ * "Steve Bartkowski"; "AS Roma" is a name, not a chip) and the chips taken, once
+ * each, in the catalogue's order. A name
  * with no chip token is returned as it is; a name that was only a chip comes
  * back empty, for the caller to leave out.
  */
 function takeChipsFrom(names: readonly string[]): { names: string[]; chips: string[] } {
   const found = new Set<string>();
   const out = names.map((name) => {
-    const taken = takeChipTokens(name);
+    const taken = takeTrailingChipTokens(name);
     for (const chip of taken.chips) found.add(chip);
     return taken.name;
   });
@@ -1377,6 +1378,22 @@ export function parsePlayersField(raw: string): {
     ...withRun,
     ...(players.unrepresentable ? { unrepresentable: true as const } : {}),
   };
+}
+
+/**
+ * NEO-743: one row's attribute tokens, BSC's own bounded FIRST and the chips its
+ * name text carried appended after. The chips are a fixed vocabulary (at most
+ * eleven), so they cannot push a valid row over `MAX_BSC_ATTRIBUTE_TOKENS` and
+ * drop its print run along with the whole list.
+ */
+export function bscRowAttributeTokens(
+  playerAttribute: unknown,
+  nameChips: readonly string[] = [],
+): string[] {
+  return [
+    ...boundBscAttributeTokens(parsePlayerAttributeTokens(playerAttribute)).tokens,
+    ...nameChips,
+  ];
 }
 
 /** One card as `fetchBscChecklist` returns it. */
@@ -2123,12 +2140,7 @@ async function bscChecklistWithSession(
       // arrives as `NUM` + its print run rather than BSC's raw "SN25". Bounded
       // first: the payload is a third party's.
       const { attributes, printRun } = normalizeBscAttributeTokens(
-        boundBscAttributeTokens([
-          ...parsePlayerAttributeTokens(r.playerAttribute),
-          // NEO-743: the chips the name text carried ("... Bartkowski LL")
-          // ride as BSC's own chip tokens do.
-          ...(nameChips ?? []),
-        ]).tokens,
+        bscRowAttributeTokens(r.playerAttribute, nameChips),
       );
       // NEO-189: only a genuine printing variety reaches `cardVariation`.
       // BSC reuses `playerAttributeDesc` for shelf notes and for "this is

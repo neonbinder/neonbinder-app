@@ -1,5 +1,6 @@
 import { describe, expect, test } from "vitest";
 import {
+  bscRowAttributeTokens,
   isBscVariationRow,
   normalizeBscAttributeTokens,
   parsePlayerAttributeTokens,
@@ -94,6 +95,58 @@ describe("parsePlayersField", () => {
 
     test("a name that is only a chip is left out, and still claimed", () => {
       expect(parsePlayersField("LL")).toEqual({ players: [], teams: [], chips: ["LL"] });
+    });
+
+    test("a chip letter at the front or in the middle of a name stays, and claims nothing", () => {
+      for (const raw of ["AS Roma", "AS Monaco", "CO Smith", "Pat CO Smith"]) {
+        const out = parsePlayersField(raw);
+        expect(out.players).toEqual([raw]);
+        expect("chips" in out).toBe(false);
+      }
+    });
+
+    test("only the trailing run comes off, so a leading token stays beside a trailing chip", () => {
+      expect(parsePlayersField("AS Roma LL")).toEqual({
+        players: ["AS Roma"],
+        teams: [],
+        chips: ["LL"],
+      });
+      expect(parsePlayersField("Steve Bartkowski LL, ")).toEqual({
+        players: ["Steve Bartkowski"],
+        teams: [],
+        chips: ["LL"],
+      });
+    });
+
+    test("a parenthetical list keeps a leading chip-letter word in its description", () => {
+      expect(parsePlayersField("AS Monaco Leaders (Kyle Schwarber, Pete Alonso) LL")).toEqual({
+        players: ["Kyle Schwarber", "Pete Alonso"],
+        teams: [],
+        namePrefix: "AS Monaco Leaders",
+        chips: ["LL"],
+      });
+    });
+  });
+
+  describe("bscRowAttributeTokens (NEO-743)", () => {
+    test("BSC's own tokens are bounded first, so a full 24-token list plus a name chip is not refused", () => {
+      const own = Array.from({ length: MAX_BSC_ATTRIBUTE_TOKENS - 1 }, (_, i) => `T${i}`);
+      const playerAttribute = [...own, "SN25"].join(", ");
+      expect(parsePlayerAttributeTokens(playerAttribute)).toHaveLength(MAX_BSC_ATTRIBUTE_TOKENS);
+      const tokens = bscRowAttributeTokens(playerAttribute, ["LL"]);
+      expect(tokens).toHaveLength(MAX_BSC_ATTRIBUTE_TOKENS + 1);
+      expect(tokens[tokens.length - 1]).toBe("LL");
+      expect(normalizeBscAttributeTokens(tokens)).toMatchObject({ printRun: 25 });
+      expect(normalizeBscAttributeTokens(tokens).attributes).toContain("LL");
+    });
+
+    test("a refused BSC list stays refused and the name chip still rides", () => {
+      const own = Array.from({ length: MAX_BSC_ATTRIBUTE_TOKENS + 1 }, (_, i) => `T${i}`).join(", ");
+      expect(bscRowAttributeTokens(own, ["CL"])).toEqual(["CL"]);
+    });
+
+    test("no name chips is BSC's tokens alone", () => {
+      expect(bscRowAttributeTokens("AU, SN50")).toEqual(["AU", "SN50"]);
     });
   });
 
