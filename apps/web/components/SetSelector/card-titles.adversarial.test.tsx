@@ -53,7 +53,7 @@ const VAR66 = "v".repeat(ASPECT_VALUE_MAX + 1);
 const bareVariation = (v: string = VAR66) => card("1", { players: [], cardVariation: v });
 
 function card(n: string, extra: Partial<PreviewCardForTitles> = {}): PreviewCardForTitles {
-  return { cardNumber: n, cardName: `Card ${n}`, players: ["Shohei Ohtani"], ...extra };
+  return { cardNumber: n, cardName: `Card #${n}`, players: ["Shohei Ohtani"], ...extra };
 }
 
 const tid = (n: number) => `team_${n}` as Id<"teams">;

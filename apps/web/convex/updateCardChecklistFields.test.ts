@@ -1461,7 +1461,13 @@ describe("updateCard saving a title the generator would write (NEO-609)", () => 
         sportId: s.sportId,
         lastUpdated: Date.now(),
       });
-      await ctx.db.patch(s.cardId, { playerIds: [id], listingTitleTruncated: long ? true : undefined });
+      // NEO-742: a card with a name of its own is titled by it, not its player;
+      // these cases are about a player's title, so the card carries NB's placeholder.
+      await ctx.db.patch(s.cardId, {
+        cardName: "Card #1",
+        playerIds: [id],
+        listingTitleTruncated: long ? true : undefined,
+      });
       return id;
     });
     const generated = await s.asAdmin.run(async (ctx) =>

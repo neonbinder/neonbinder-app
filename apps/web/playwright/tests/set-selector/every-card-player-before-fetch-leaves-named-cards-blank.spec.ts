@@ -39,11 +39,13 @@
 //   fits), the card's name, then the cameo. #10's runs over 80, so NEO-711's
 //   cut order takes its "UER" chip (step 1), "Base" (step 2) and the sport
 //   (step 9) and keeps the cameo (step 18, Tidy Up), and the drawer's "Left out to
-//   fit" list holds one pill, UER (NEO-665). #4's drawer: Pete Rose as its player (its title names
-//   him, then "& Johnny Bench"; its card name only repeats him, so it adds
-//   nothing), and the cameo.
+//   fit" list holds one pill, UER (NEO-665). #4's drawer: Pete Rose as its player and the
+//   cameo; its title names the card, not the player (NEO-742, Jason 2026-12-06: the card's
+//   own name goes where the players go). "Pete Rose & Harry 'Pete' Rose" is not made only of
+//   its people's names (Harry was ruled out, so nothing links him), so it stands whole and is
+//   never cut.
 // - Printing Plates Black is built from Base (or adopted, built): its #10 has
-//   no player and its #4 keeps Pete Rose.
+//   no player and its #4 keeps Pete Rose, titled by the same whole name.
 // - Back steps the drill out of the parallel.
 //
 // What this spec cannot cover on this set:
@@ -146,8 +148,25 @@ const RULED_OUT = [
 ] as const;
 /** The card whose listing names Pete Rose (and his father): it keeps its own Pete Rose. */
 const OWN = "4";
+/** #4's own name, as the checklist prints it: the title's subject (NEO-742). */
+const OWN_NAME = "Pete Rose & Harry 'Pete' Rose";
+/**
+ * #4's titles, computed offline with `assessListingTitle` and `leftOutOfTitle` over the
+ * card's stored inputs (agent memory: compute titles with tsx first). NEO-742: the card's
+ * name stands where the players go, and Pete Rose is not named again. It is not people-only
+ * (its words include "Harry", which no linked player, printed name or cameo has), so it is
+ * one whole subject, never split or cut. Base runs to 102 in full; the trims never fit, so
+ * step 2 cuts "Base", step 9 the sport and step 13 the team's city: 77, the cameo kept.
+ * The plate's copy is longer (its level's name and "Parallel" type name): the quiet steps
+ * cut the type name, the sport and the city, and below the Tidy Up line step 15 cuts the
+ * cameo and step 16 the whole team, the "#" trim landing it on 80. Its "Left out to fit"
+ * names the cameo and the team; the build's Card titles dialog lists them (below).
+ */
+const OWN_TITLE = `${SET_TITLE} ${OWN_NAME} ${CAMEO} #${OWN} Reds`;
 /** The parallel built from Base (a Printing Plate: BSC lists one per colour). */
 const PARALLEL = "Printing Plates Black";
+/** #4's copy on the plate (see OWN_TITLE): cameo and team cut, "#" trimmed, 80. */
+const PARALLEL_OWN_TITLE = `${SET_TITLE} ${PARALLEL} ${OWN_NAME} ${OWN}`;
 
 /** The card whose team name nobody knows (its high school): ruled out, it asks for a team. */
 const HIGH_SCHOOL = "1";
@@ -351,11 +370,8 @@ test(
     await expect(playerChip(own, PLAYER)).toBeVisible();
     await expect(anyPlayerChip(own)).toHaveCount(1);
     await expect(cameoChip(own, CAMEO)).toBeVisible();
-    // NEO-645 C7 + NEO-711: 84 in full; the trims reach only 81 ("#", " & " to ", ", that comma), so
-    // they are put back, and step 2 cuts "Base": 79, nothing else cut.
-    await expect(cardTitle(own)).toHaveValue(
-      `${SET_TITLE} ${PLAYER} & ${CAMEO} #${OWN} Cincinnati Reds Baseball`,
-    );
+    // NEO-742: the card's whole name, never the player's; the cameo after it (OWN_TITLE).
+    await expect(cardTitle(own)).toHaveValue(OWN_TITLE);
     await closeCardDrawer(own);
 
     // --- A parallel built from Base copies the hold-back --------------------
@@ -398,6 +414,8 @@ test(
     await closeCardDrawer(copy);
     const ownCopy = await openCardDrawer(page, OWN);
     await expect(playerChip(ownCopy, PLAYER)).toBeVisible();
+    // NEO-742: the copy is titled by the same whole name, with the plate's level (PARALLEL_OWN_TITLE).
+    await expect(cardTitle(ownCopy)).toHaveValue(PARALLEL_OWN_TITLE);
     await closeCardDrawer(ownCopy);
 
     // The drill lives in the URL: Back steps out of the parallel.

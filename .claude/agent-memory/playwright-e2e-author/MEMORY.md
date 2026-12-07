@@ -229,5 +229,9 @@
 - [Hand link from a server pair](patterns_hand_link_from_a_server_pair_in_match_cards.md) — Unlink → Keeping, Select, Link; keep server-pair + hand-link coverage both
 - [Section to Insert title](patterns_checklist_section_to_insert_title_case.md) — Reconcile title-cases ALL-CAPS (II->Ii); Numbers cell proves a parse
 - [Settle an on-screen walk card](patterns_settle_an_on_screen_walk_card_from_a_second_tab.md) — NEO-737 step-past: 2nd-tab stint, header-click touch, plants
+- [NEO-742 card name in titles](patterns_neo742_card_name_title_and_edit_names_players_only.md) — Edit names = players only; prefill proof after save; header names players; RC once; plants
+- [NEO-742 card-name titles](patterns_neo742_card_name_title_specs.md) — people-only test, team split, sport repeat; parallel-only plant
+- [NEO-742 Apply to card name](patterns_neo742_apply_to_card_name_fixture.md) — no-name row + Card name tile fixture; negatives after the field closes; chip/Remove player read-back; plant
+- [Focus after write, stale field](patterns_focus_after_write_meets_uncontrolled_field_guard.md) — focus() after a write keeps old text; blur reverts
 - [card= rings, detail= drawer](patterns_collection_card_param_rings_detail_opens_drawer.md) — binder link no drawer; admin Back goes bare, lands Sync
 - [Set Builder Tidy Up All](patterns_set_builder_tidy_up_all_after_a_finished_run.md) — NEO-739 leave via "Back to the Set Builder"; clear run by hand (no end screen); plants

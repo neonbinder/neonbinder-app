@@ -174,3 +174,4 @@
 - [Neo729 bsc axis copy source](patterns_neo729_bsc_axis_copy_source.md) — copy-slots-from-row arg: one guard binds source to parent scope; bind `level` too
 - [Rate cap from deletable rows](patterns_rate_cap_counted_from_deletable_rows.md) — row-count cap resets if a public withdraw deletes rows; use a ticket ledger
 - [Mirrored cap and fail-safe log](patterns_mirrored_cap_and_failsafe_log.md) — caller mirrors internal query cap (cycle): handler still throws, equality test, log error.name only
+- [Process-group stop snippets](patterns_process_group_stop_snippets.md) — zsh `kill -- -` (empty pgid) = kill(0); re-derive vars per call; leader check

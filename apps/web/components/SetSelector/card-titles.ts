@@ -257,11 +257,14 @@ function cardNames(
   context: TitleContext,
 ): {
   playerNames: string[];
+  /** NEO-742 — the raw names the commit stores as `playerLinks[].nameOnCard`. */
+  printedPlayerNames: string[];
   teamNames: string[];
   teamSplits: ListingTeamSplit[];
   cameoNames: string[];
 } {
   let playerNames: string[] = [];
+  const printedPlayerNames: string[] = [];
   for (const p of card.players ?? []) {
     // NEO-574 — a name the operator relinked to another player is that
     // player's, as the commit writes it. A relinked player whose name has not
@@ -273,7 +276,12 @@ function cardNames(
       (created && index.newPlayerByRef(created.ref)) ||
       (relinked && index.playerById(relinked.playerId)) ||
       index.player(p);
-    if (name) playerNames.push(name);
+    if (name) {
+      playerNames.push(name);
+      // The commit keeps the card's own string, trimmed, beside the linked id
+      // (`nameOnCard = p.trim()`), a name per player it resolved.
+      printedPlayerNames.push(p.trim());
+    }
   }
   // NEO-528 — a new card whose listing names nobody is born with the row's
   // "Player on every card", and its title names them, as the commit's will.
@@ -301,7 +309,7 @@ function cardNames(
   const cameoNames = (context.setCameoNames ?? [])
     .filter((n) => !own.has(normalizeEntityName(n)))
     .slice(0, MAX_CARD_PLAYERS);
-  return { playerNames, teamNames, teamSplits: index.splits, cameoNames };
+  return { playerNames, printedPlayerNames, teamNames, teamSplits: index.splits, cameoNames };
 }
 
 /** The variation the card will be saved with: a valid trimmed answer, else its own. */
@@ -443,7 +451,13 @@ function assessAll(
   const out: CardTitleAssessment[] = [];
   cards.forEach((card, i) => {
     if (existing.has(i)) return;
-    const names = cardNames(card, teamAnswers?.[i], index, titleContext);
+    // NEO-742 — the card's own name stands where the players go, and the names
+    // it printed for them count as people, as the born row titles it
+    // (`buildCardRowForInsert`).
+    const names = {
+      ...cardNames(card, teamAnswers?.[i], index, titleContext),
+      cardName: card.cardName,
+    };
     const facts = {
       cardNumber: card.cardNumber,
       isRookie: card.isRookie,
