@@ -1409,7 +1409,7 @@ export function CardDetailFields({
                     // A read-only chip stays focusable (aria-disabled, never
                     // native `disabled`) so a keyboard user can reach its note.
                     aria-describedby={describedBy}
-                    title={impliedNote}
+                    title={impliedNote ?? longForm}
                     // a11y (audit fix, NEO-216/217): NOT native `disabled`.
                     // The busy flag is shared by the whole row (see
                     // `toggleAttribute`'s comment), so setting it disables

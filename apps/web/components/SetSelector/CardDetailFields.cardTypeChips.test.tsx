@@ -118,6 +118,13 @@ describe("Card attributes toggles (NEO-743)", () => {
     expect(within(group()).queryByTitle(/not editable here/)).toBeNull();
   });
 
+  it("titles each card-type chip with its long form on hover", () => {
+    render(<Host attributes={[]} />);
+    expect(screen.getByRole("button", { name: "Toggle AW" }).getAttribute("title")).toBe("Award Winner");
+    expect(screen.getByRole("button", { name: "Toggle 1st" }).getAttribute("title")).toBe("First Card");
+    expect(screen.getByRole("button", { name: "Toggle TC" }).getAttribute("title")).toBe("Team Card");
+  });
+
   it("turns a card-type chip on and off by sending the full chip list", async () => {
     const { unmount } = render(<Host attributes={["RC"]} />);
     await act(async () => {

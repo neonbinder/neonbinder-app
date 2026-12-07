@@ -45,6 +45,25 @@ describe("the feature picker and its words (NEO-743)", () => {
     expect(options.map((o) => o.textContent)).toEqual(RULE_FEATURES.map((f) => FEATURE_WORDS[f]));
   });
 
+  it("groups the picker as What's on it, then Card type, without changing order or values", () => {
+    render(
+      <Theme>
+        <RuleBuilder rule={featureRule("TC")} names={{}} onChange={() => undefined} showProblems={false} />
+      </Theme>,
+    );
+    const select = screen.getAllByRole("combobox").find((s) => (s as HTMLSelectElement).value === "TC") as HTMLSelectElement;
+    const groups = [...select.querySelectorAll("optgroup")];
+    expect(groups.map((g) => g.label)).toEqual(["What's on it", "Card type"]);
+    expect([...groups[0].querySelectorAll("option")].map((o) => o.value)).toEqual([
+      "RC", "AU", "Relic", "SP", "SSP", "PROSPECT", "MGR", "VAR", "ERR", "UER", "FY", "CASEHIT", "REPRINT",
+    ]);
+    expect([...groups[1].querySelectorAll("option")].map((o) => o.value)).toEqual([
+      "TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "1ST",
+    ]);
+    expect(FEATURE_WORDS["1ST"]).toBe("1st cards (first card)");
+    expect(FEATURE_WORDS.FY).toBe("First Year cards");
+  });
+
   it.each(RULE_FEATURES)("%s is said in words in the rule's sentence", (feature) => {
     expect(describeSmartRule(featureRule(feature))).toBe(FEATURE_WORDS[feature].toLowerCase());
   });

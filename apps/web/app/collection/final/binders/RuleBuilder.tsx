@@ -64,6 +64,9 @@ const KIND_ORDER: RuleKind[] = [
 
 export { FEATURE_WORDS };
 
+/** NEO-743 — the picker's second group: what kind of card it is, not what is on it. */
+const CARD_TYPE_FEATURES: readonly RuleFeature[] = ["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "1ST"];
+
 /** A rule with nothing in it yet: one player line. */
 export function blankRule(): SmartRule {
   return { version: 1, match: "all", terms: [{ test: blankLeaf("player") }] };
@@ -397,11 +400,20 @@ function LeafEditor({
             value={leaf.feature}
             onChange={(e) => onChange({ kind: "feature", feature: e.target.value as RuleFeature })}
           >
-            {RULE_FEATURES.map((f) => (
-              <option key={f} value={f}>
-                {FEATURE_WORDS[f]}
-              </option>
-            ))}
+            <optgroup label="What's on it">
+              {RULE_FEATURES.filter((f) => !CARD_TYPE_FEATURES.includes(f)).map((f) => (
+                <option key={f} value={f}>
+                  {FEATURE_WORDS[f]}
+                </option>
+              ))}
+            </optgroup>
+            <optgroup label="Card type">
+              {RULE_FEATURES.filter((f) => CARD_TYPE_FEATURES.includes(f)).map((f) => (
+                <option key={f} value={f}>
+                  {FEATURE_WORDS[f]}
+                </option>
+              ))}
+            </optgroup>
           </select>
         </label>
       );
