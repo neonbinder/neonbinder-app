@@ -95,9 +95,9 @@ const P = "Dan Marino";
 const LEADER_NUMBER = "202";
 const LEADER_NAME = "1983 Passing Leaders - Dan Marino / Steve Bartkowski";
 
-/** A set builder card drawer's card-type chip toggle ("LL", "CL", ...), in its "Card attributes" group. */
+/** A set builder card drawer's card-type chip toggle ("LL", "CL", ...), in its "Subset attributes" group. */
 function cardChip(drawer: Locator, name: string): Locator {
-  return drawer.getByRole("group", { name: "Card attributes", exact: true }).getByRole("button", { name: `Toggle ${name}`, exact: true });
+  return drawer.getByRole("group", { name: "Subset attributes", exact: true }).getByRole("button", { name: `Toggle ${name}`, exact: true });
 }
 
 /**

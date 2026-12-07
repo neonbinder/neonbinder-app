@@ -44,9 +44,9 @@ const ROWS = [
   { number: "3", name: "Gunnar Henderson", team: "AS Roma" },
 ] as const;
 
-/** The drawer's card-type chip `name` ("LL", "AS", ...), in its "Card attributes" group. */
+/** The drawer's card-type chip `name` ("LL", "AS", ...), in its "Subset attributes" group. */
 function chip(drawer: Locator, name: string): Locator {
-  return drawer.getByRole("group", { name: "Card attributes", exact: true }).getByRole("button", { name: `Toggle ${name}`, exact: true });
+  return drawer.getByRole("group", { name: "Subset attributes", exact: true }).getByRole("button", { name: `Toggle ${name}`, exact: true });
 }
 
 test(
