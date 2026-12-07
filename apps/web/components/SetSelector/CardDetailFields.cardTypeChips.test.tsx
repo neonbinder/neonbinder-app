@@ -40,6 +40,7 @@ vi.mock("./PlayerPicker", () => ({ default: () => <div /> }));
 
 import { CardDetailFields, useFieldToast, type CardDetailCard } from "./CardDetailFields";
 import type { Id } from "../../convex/_generated/dataModel";
+import { CARD_TYPE_CHIP_TOKENS, attributeShownText } from "../../convex/lib/cardAttributes";
 
 const makeCard = (attributes: string[]): CardDetailCard => ({
   _id: "card-1" as unknown as Id<"cardChecklist">,
@@ -66,8 +67,10 @@ function Host({ attributes, card }: { attributes: string[]; card?: Partial<CardD
 }
 
 const group = () => screen.getByRole("group", { name: "Card attributes" });
-const toggleNames = () =>
-  within(group())
+const subsetGroup = () => screen.getByRole("group", { name: "Subset attributes" });
+const listableGroup = () => screen.getByRole("group", { name: "Listable" });
+const toggleNames = (g: HTMLElement) =>
+  within(g)
     .getAllByRole("button")
     .map((b) => b.getAttribute("aria-label"));
 
@@ -77,9 +80,9 @@ beforeEach(() => {
 });
 
 describe("Card attributes toggles (NEO-743)", () => {
-  it("keeps the existing chips in their order and adds MGR and the card-type chips", () => {
+  it("splits the chips: the established ones under Card attributes, MGR and the card-type chips under Subset attributes", () => {
     render(<Host attributes={[]} />);
-    expect(toggleNames()).toEqual([
+    expect(toggleNames(group())).toEqual([
       "Toggle RC",
       "Toggle AU",
       "Toggle RELIC",
@@ -89,11 +92,14 @@ describe("Card attributes toggles (NEO-743)", () => {
       "Toggle Reprint",
       "Toggle Case Hit",
       "Toggle Prospect",
-      "Toggle MGR",
       "Toggle VAR",
       "Toggle ERR",
       "Toggle UER",
       "Toggle EXCH",
+    ]);
+    // MGR first, then the table's card-type chips (never collapsed).
+    expect(toggleNames(subsetGroup())).toEqual([
+      "Toggle MGR",
       "Toggle TC",
       "Toggle CL",
       "Toggle LL",
@@ -106,6 +112,25 @@ describe("Card attributes toggles (NEO-743)", () => {
       "Toggle DP",
       "Toggle 1st",
     ]);
+  });
+
+  it("the Subset split is the table's own: every CARD_TYPE_CHIP_TOKENS chip is in Subset, none in Card attributes", () => {
+    render(<Host attributes={[]} />);
+    const subset = toggleNames(subsetGroup());
+    const card = toggleNames(group());
+    for (const token of CARD_TYPE_CHIP_TOKENS) {
+      const name = `Toggle ${attributeShownText(token)}`;
+      expect(subset).toContain(name);
+      expect(card).not.toContain(name);
+    }
+  });
+
+  it("each section is a group named by its visible heading", () => {
+    render(<Host attributes={[]} />);
+    for (const heading of ["Card attributes", "Subset attributes", "Listable"]) {
+      expect(screen.getByRole("group", { name: heading })).toBeTruthy();
+      expect(screen.getAllByText(heading, { exact: true }).length).toBeGreaterThan(0);
+    }
   });
 
   it("shows a stored card-type chip pressed, and a stored MGR as a toggle, not a read-only tag", () => {
@@ -123,6 +148,64 @@ describe("Card attributes toggles (NEO-743)", () => {
     expect(screen.getByRole("button", { name: "Toggle AW" }).getAttribute("title")).toBe("Award Winner");
     expect(screen.getByRole("button", { name: "Toggle 1st" }).getAttribute("title")).toBe("First Card");
     expect(screen.getByRole("button", { name: "Toggle TC" }).getAttribute("title")).toBe("Team Card");
+  });
+
+  it("titles every chip with its full name, the older ones too, and the implied note still wins", () => {
+    const { unmount } = render(<Host attributes={[]} />);
+    const title = (name: string) => screen.getByRole("button", { name }).getAttribute("title");
+    expect(title("Toggle RC")).toBe("Rookie Card");
+    expect(title("Toggle AU")).toBe("Autograph");
+    expect(title("Toggle RELIC")).toBe("Relic");
+    expect(title("Toggle SP")).toBe("Short Print");
+    expect(title("Toggle SSP")).toBe("Super Short Print");
+    expect(title("Toggle #'d")).toBe("Serial Numbered");
+    expect(title("Toggle Reprint")).toBe("Reprint");
+    expect(title("Toggle Case Hit")).toBe("Case Hit");
+    expect(title("Toggle Prospect")).toBe("Prospect");
+    expect(title("Toggle MGR")).toBe("Manager");
+    expect(title("Toggle VAR")).toBe("Variation");
+    expect(title("Toggle ERR")).toBe("Error card");
+    expect(title("Toggle UER")).toBe("Uncorrected error");
+    expect(title("Toggle EXCH")).toBe("Exchange card");
+    // Every toggle in all three sections has one.
+    for (const button of [...within(group()).getAllByRole("button"), ...within(subsetGroup()).getAllByRole("button")]) {
+      expect(button.getAttribute("title")).toBeTruthy();
+    }
+    unmount();
+
+    render(<Host attributes={[]} card={{ cardVariation: "Photo" }} />);
+    expect(screen.getByRole("button", { name: "Toggle VAR" }).getAttribute("title")).toBe(
+      "Set by the variation name",
+    );
+  });
+
+  it("Listable says BSC is on when the card carries a BSC link, and eBay is always on", () => {
+    const { unmount } = render(
+      <Host attributes={[]} card={{ platformData: { bsc: { ref: "bsc-1" } } }} />,
+    );
+    const bsc = within(listableGroup()).getByRole("img", { name: "Listable on BSC: yes" });
+    expect(bsc.textContent).toBe("BSC: On");
+    expect(bsc.getAttribute("title")).toBe("BuySportsCards");
+    const ebay = within(listableGroup()).getByRole("img", { name: "Listable on eBay: yes" });
+    expect(ebay.textContent).toBe("eBay: On");
+    unmount();
+
+    render(<Host attributes={[]} />);
+    const off = within(listableGroup()).getByRole("img", { name: "Listable on BSC: no" });
+    expect(off.textContent).toBe("BSC: Off");
+    expect(within(listableGroup()).getByRole("img", { name: "Listable on eBay: yes" })).toBeTruthy();
+    // Exactly two marketplaces, and nothing in the section is a button.
+    expect(within(listableGroup()).getAllByRole("img")).toHaveLength(2);
+    expect(within(listableGroup()).queryAllByRole("button")).toHaveLength(0);
+  });
+
+  it("the unmatched-* tokens no longer show as pills, and stay stored", () => {
+    render(<Host attributes={["unmatched-sl", "unmatched-bsc", "FY"]} />);
+    expect(screen.queryByText("BSC only")).toBeNull();
+    expect(screen.queryByText("SL only")).toBeNull();
+    expect(screen.queryByText(/unmatched/i)).toBeNull();
+    // Other read-only tokens still show.
+    expect(within(group()).getAllByTitle(/not editable here/).map((t) => t.textContent)).toEqual(["FY"]);
   });
 
   it("turns a card-type chip on and off by sending the full chip list", async () => {

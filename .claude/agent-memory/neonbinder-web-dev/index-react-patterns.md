@@ -53,3 +53,4 @@ React rendering, refs, effects, router, dnd-kit, optimistic updates and compiler
 - [Navigation type tells a push from a Forward](reference_navigation_type_tells_next_from_forward.md) — state flags on a history entry survive Forward; check useNavigationType()==='PUSH'; push harness for tests
 - [Dashboard has no PageApi for checklist controls](reference_dashboard_has_no_page_api_for_checklist_controls.md) — host SyncButton with status line, lazy-loaded; keep demo chunk free of collection imports
 - [Two lazy boundaries over one mocked module stall](reference_two_lazy_boundaries_same_module_stall_under_vi_mock.md) — vi.mock + two React.lazy of one chunk: only the first boundary resolves; test the real chunk, fallback assertion in the first test
+- [Regrouping chips moves spec scopes](reference_regrouping_chips_moves_spec_scopes.md) — split a chip group: grep specs by moved chip names too; role=img for status; don't widen a table's long form for a tooltip
