@@ -12,16 +12,16 @@ import { normalizeTagName, type AttributeTagMeaning } from "@/convex/lib/attribu
  *
  * Jason, 2026-12-07: "We should keep the mapping in a table so that we can
  * update it on the fly." A chip the code table does not know is asked about in
- * Tidy Up, and the answer (a name, or "leave it out of listings") lands here.
+ * Tidy Up, and the answer (a name, or "drop it from the listings") lands here.
  * This screen is where an answer is corrected: rename a tag, switch it between
- * named and left out, or forget it so Tidy Up asks again.
+ * named and dropped, or forget it so Tidy Up asks again.
  *
  * Edits here pass no `cardId`, so no stored title or description is rewritten.
  * That is intended: a card picks the new meaning up the next time its listing
  * is built.
  *
  * ## What the rows say
- * A named tag wears a solid teal pill and its name; a tag left out of listings
+ * A named tag wears a solid teal pill and its name; a tag dropped from listings
  * wears a dashed, quiet pill. The dashed edge is the "this one is not in your
  * titles" signal, so the state reads from across the page as well as from the
  * words.
@@ -44,8 +44,8 @@ const SAVE_FALLBACK = "Couldn't save that tag. Try again.";
 const FORGET_FALLBACK = "Couldn't forget that tag. Try again.";
 
 type Editing = null | "rename" | "name";
-type Busy = null | "save" | "leave";
-type FocusTarget = "primary" | "leave" | "input";
+type Busy = null | "save" | "drop";
+type FocusTarget = "primary" | "drop" | "input";
 
 interface TagRowProps {
   entry: TagRowData;
@@ -66,18 +66,19 @@ function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
   const focusRef = useRef<FocusTarget | null>(null);
   const errorId = useId();
 
-  // Focus lands once the control it names exists and is enabled; a disabled
-  // button cannot take it, so the request waits for the render that frees it.
+  // Focus lands once the control it names exists. While a write is in flight
+  // the buttons are aria-disabled, not disabled, so they still take focus.
   useEffect(() => {
     const want = focusRef.current;
     if (!want) return;
     const el = rowRef.current?.querySelector<HTMLElement>(`[data-tag-focus="${want}"]`);
-    if (!el || (el as HTMLButtonElement).disabled) return;
+    if (!el) return;
     focusRef.current = null;
     el.focus();
   });
 
   const startEditing = (mode: Exclude<Editing, null>) => {
+    if (busy) return;
     setError(null);
     setDraft(mode === "rename" ? currentName : "");
     setEditing(mode);
@@ -85,6 +86,7 @@ function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
   };
 
   const stopEditing = () => {
+    if (busy) return;
     setEditing(null);
     setDraft("");
     setError(null);
@@ -118,16 +120,16 @@ function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
     }
   };
 
-  const leaveOut = async () => {
+  const dropIt = async () => {
     if (busy) return;
-    setBusy("leave");
+    setBusy("drop");
     setError(null);
     try {
       await onDrop(token);
       focusRef.current = "primary";
     } catch (err) {
       setError(userFacingMessage(err, SAVE_FALLBACK));
-      focusRef.current = "leave";
+      focusRef.current = "drop";
     } finally {
       setBusy(null);
     }
@@ -156,7 +158,7 @@ function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
               <span className="font-medium text-foreground">{meaning.name}</span>
             </>
           ) : (
-            <span className="text-ink-3">Left out of listings</span>
+            <span className="text-ink-3">Dropped from listings</span>
           )}
         </p>
       </div>
@@ -190,7 +192,7 @@ function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
           <NeonButton
             type="button"
             aria-label={`Save name for tag ${token}`}
-            disabled={busy !== null}
+            aria-disabled={busy !== null || undefined}
             onClick={() => void save()}
           >
             {busy === "save" ? "Saving…" : "Save"}
@@ -200,7 +202,7 @@ function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
             variant="secondary"
             outline
             aria-label={`Discard changes to tag ${token}`}
-            disabled={busy !== null}
+            aria-disabled={busy !== null || undefined}
             onClick={stopEditing}
           >
             Discard
@@ -215,7 +217,7 @@ function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
               outline
               data-tag-focus="primary"
               aria-label={`Rename tag ${token}`}
-              disabled={busy !== null}
+              aria-disabled={busy !== null || undefined}
               onClick={() => startEditing("rename")}
             >
               Rename
@@ -227,7 +229,7 @@ function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
               outline
               data-tag-focus="primary"
               aria-label={`Add name to tag ${token}`}
-              disabled={busy !== null}
+              aria-disabled={busy !== null || undefined}
               onClick={() => startEditing("name")}
             >
               Add name
@@ -238,12 +240,12 @@ function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
               type="button"
               variant="tertiary"
               outline
-              data-tag-focus="leave"
-              aria-label={`Leave out tag ${token}`}
-              disabled={busy !== null}
-              onClick={() => void leaveOut()}
+              data-tag-focus="drop"
+              aria-label={`Drop tag ${token}`}
+              aria-disabled={busy !== null || undefined}
+              onClick={() => void dropIt()}
             >
-              {busy === "leave" ? "Leaving out…" : "Leave out"}
+              {busy === "drop" ? "Dropping…" : "Drop"}
             </NeonButton>
           )}
           <NeonButton
@@ -252,23 +254,24 @@ function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
             outline
             data-tag-forget={token}
             aria-label={`Forget tag ${token}`}
-            disabled={busy !== null}
-            onClick={() => onAskForget(token)}
+            aria-disabled={busy !== null || undefined}
+            onClick={() => {
+              if (busy) return;
+              onAskForget(token);
+            }}
           >
             Forget
           </NeonButton>
         </div>
       )}
 
-      {error && (
-        <p
-          id={errorId}
-          role="alert"
-          className="basis-full text-sm text-neon-pink-text wrap-anywhere"
-        >
-          {error}
-        </p>
-      )}
+      <p
+        id={errorId}
+        role="alert"
+        className="basis-full text-sm text-neon-pink-text wrap-anywhere empty:hidden"
+      >
+        {error}
+      </p>
     </li>
   );
 }
@@ -309,14 +312,18 @@ export default function TagManagement() {
     target?.focus();
   }, [tags, forgetToken]);
 
+  // Each write empties the live region first, so a repeat of the same
+  // sentence is announced again.
   const onDefine = async (token: string, name: string) => {
+    setNotice("");
     await define({ token, name });
-    setNotice("Tag named.");
+    setNotice(`Named ${token}: ${name}.`);
   };
 
   const onDrop = async (token: string) => {
+    setNotice("");
     await drop({ token });
-    setNotice("Tag left out of listings.");
+    setNotice(`Dropped ${token} from listings.`);
   };
 
   const askForget = (token: string) => {
@@ -339,10 +346,11 @@ export default function TagManagement() {
     if (forgetToken === null || forgetBusy) return;
     setForgetBusy(true);
     setForgetError(null);
+    setNotice("");
     try {
       await forget({ token: forgetToken });
       if (restoreRef.current) restoreRef.current.removed = true;
-      setNotice("Tag forgotten.");
+      setNotice(`Forgot ${forgetToken}.`);
       setForgetToken(null);
     } catch (err) {
       setForgetError(userFacingMessage(err, FORGET_FALLBACK));

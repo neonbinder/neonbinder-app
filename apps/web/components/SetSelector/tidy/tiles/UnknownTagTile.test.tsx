@@ -30,7 +30,7 @@ const none: TidyAttention = { level: "none", items: [] };
 function renderTile(
   attention: TidyAttention,
   leafCards: TidyRow[] = [row],
-  onAnswered: (message?: string) => void = () => {},
+  onAnswered: (message?: string, options?: { keepFocus?: boolean }) => void = () => {},
 ) {
   const props: TidyTileProps = {
     row,
@@ -61,6 +61,13 @@ describe("cardsCarryingTag", () => {
     const out = cardsCarryingTag(cards, "BKS");
     expect(out.count).toBe(TAG_CARDS_SHOWN + 3);
     expect(out.text).toBe("#1 P0, #2 P1, #3 P2, #4 P3, #5 P4 and 3 more");
+  });
+
+  it("compares normalized forms on both sides: a padded or lower-case token still finds its cards (S5)", () => {
+    const cards = [mk("a", "1", "A", [" bks "]), mk("b", "2", "B", ["BKS"]), mk("c", "3", "C", ["RC"])];
+    for (const token of ["bks", " BKS ", "BKS"]) {
+      expect(cardsCarryingTag(cards, token), JSON.stringify(token)).toEqual({ count: 2, text: "#1 A, #2 B" });
+    }
   });
 
   it("shows the number alone for a card with no name", () => {
@@ -162,8 +169,55 @@ describe("UnknownTagTile", () => {
     fireEvent.click(save);
     expect(mockDefine).toHaveBeenCalledTimes(1);
     expect(save.getAttribute("aria-disabled")).toBe("true");
+    // A6: the name says what is happening while it does.
+    expect(save.getAttribute("aria-label")).toBe("Saving name for BKS");
+    expect(screen.queryByRole("button", { name: "Save name for BKS" })).toBeNull();
     expect(save.textContent).toBe("Saving…");
     expect(screen.getByRole("button", { name: "Drop from listings: BKS" }).getAttribute("aria-disabled")).toBe("true");
     await act(async () => release(null));
   });
 });
+
+describe("UnknownTagTile focus between blocks (A4)", () => {
+  it("with another tag still waiting, Save keeps focus off the walk and moves it to that tag's Name field", async () => {
+    const onAnswered = vi.fn();
+    renderTile(withTokens("BKS", "ZZ"), [row], onAnswered);
+    const first = screen.getByRole("textbox", { name: "Name for BKS" });
+    first.focus();
+    fireEvent.change(first, { target: { value: "Black Star" } });
+    await act(async () => fireEvent.keyDown(first, { key: "Enter" }));
+    expect(onAnswered).toHaveBeenCalledTimes(1);
+    expect(onAnswered).toHaveBeenCalledWith("Named BKS: Black Star.", { keepFocus: true });
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Name for ZZ" }));
+  });
+
+  it("Drop does the same, and the last block's focus goes to the one before it", async () => {
+    const onAnswered = vi.fn();
+    renderTile(withTokens("BKS", "ZZ"), [row], onAnswered);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Drop from listings: ZZ" })));
+    expect(onAnswered).toHaveBeenCalledWith("Dropped ZZ from listings.", { keepFocus: true });
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "Name for BKS" }));
+  });
+
+  it("the card's last tag keeps the default: no options, so the walk lands on Save & next", async () => {
+    const onAnswered = vi.fn();
+    renderTile(withTokens("BKS"), [row], onAnswered);
+    fireEvent.change(screen.getByRole("textbox", { name: "Name for BKS" }), { target: { value: "Black Star" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save name for BKS" })));
+    expect(onAnswered).toHaveBeenCalledTimes(1);
+    expect(onAnswered.mock.calls[0]).toEqual(["Named BKS: Black Star."]);
+  });
+
+  it("a refused save moves focus nowhere", async () => {
+    mockDefine.mockRejectedValue(new Error("Server Error"));
+    const onAnswered = vi.fn();
+    renderTile(withTokens("BKS", "ZZ"), [row], onAnswered);
+    const first = screen.getByRole("textbox", { name: "Name for BKS" });
+    first.focus();
+    fireEvent.change(first, { target: { value: "Black Star" } });
+    await act(async () => fireEvent.keyDown(first, { key: "Enter" }));
+    expect(onAnswered).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(first);
+  });
+});
+

@@ -9,7 +9,7 @@
  *     (`normalizeTagName`) so a bad name never leaves the page.
  *  3. **A dropped tag cannot be named without a name**; switching it back is
  *     `define`, the same call a rename makes.
- *  4. **Leave out is `drop`**, with no `cardId` anywhere on this page: edits
+ *  4. **Drop is `drop`**, with no `cardId` anywhere on this page: edits
  *     here rewrite no stored title.
  *  5. **Forget asks first**, in the house dialog; its confirm does not reuse
  *     the trigger's words, so every button name is unique while it is open.
@@ -84,19 +84,19 @@ describe("TagManagement list", () => {
     render(<TagManagement />);
     expect(within(rowOf("CHROME")).getByText("Named:")).toBeTruthy();
     expect(within(rowOf("CHROME")).getByText("Chrome finish")).toBeTruthy();
-    expect(within(rowOf("SPX")).getByText("Left out of listings")).toBeTruthy();
+    expect(within(rowOf("SPX")).getByText("Dropped from listings")).toBeTruthy();
     expect(screen.getByRole("list", { name: "Tags" })).toBeTruthy();
   });
 
-  it("offers Rename and Leave out on a named tag, Add name on a dropped one", () => {
+  it("offers Rename and Drop on a named tag, Add name on a dropped one", () => {
     render(<TagManagement />);
     const named = within(rowOf("CHROME"));
     expect(named.getByRole("button", { name: "Rename tag CHROME" })).toBeTruthy();
-    expect(named.getByRole("button", { name: "Leave out tag CHROME" })).toBeTruthy();
+    expect(named.getByRole("button", { name: "Drop tag CHROME" })).toBeTruthy();
     expect(named.getByRole("button", { name: "Forget tag CHROME" })).toBeTruthy();
     const dropped = within(rowOf("SPX"));
     expect(dropped.getByRole("button", { name: "Add name to tag SPX" })).toBeTruthy();
-    expect(dropped.queryByRole("button", { name: /^Leave out/ })).toBeNull();
+    expect(dropped.queryByRole("button", { name: /^Drop/ })).toBeNull();
     expect(dropped.queryByRole("button", { name: /^Rename/ })).toBeNull();
   });
 
@@ -147,7 +147,7 @@ describe("TagManagement rename", () => {
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Rename tag CHROME" })),
     );
     expect(screen.queryByRole("textbox")).toBeNull();
-    expect(screen.getByRole("status").textContent).toBe("Tag named.");
+    expect(screen.getByRole("status").textContent).toBe("Named CHROME: Chromium shine.");
   });
 
   it("saves from the Save button too", async () => {
@@ -191,6 +191,7 @@ describe("TagManagement rename", () => {
   it.each([
     ["", "A name can't be blank."],
     ["Chrome (Panini)", "A name can't hold brackets."],
+    ["Chrome <Panini>", "A name can't hold angle brackets."],
     ["x".repeat(41), "A name is at most 40 characters."],
   ])("refuses %j before it leaves the page", (typed, message) => {
     render(<TagManagement />);
@@ -203,7 +204,7 @@ describe("TagManagement rename", () => {
     expect(input.getAttribute("aria-invalid")).toBe("true");
     // Typing again clears it.
     fireEvent.change(input, { target: { value: "ok" } });
-    expect(screen.queryByRole("alert")).toBeNull();
+    expect(within(rowOf("CHROME")).getByRole("alert").textContent).toBe("");
   });
 
   it("shows the server's refusal on that row only, and keeps the field open", async () => {
@@ -213,10 +214,11 @@ describe("TagManagement rename", () => {
     const input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
     fireEvent.change(input, { target: { value: "Shiny" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toBe("NeonBinder already knows that tag, so it can't be renamed.");
-    expect(rowOf("CHROME").contains(alert)).toBe(true);
-    expect(rowOf("ZZ").querySelector("[role=alert]")).toBeNull();
+    const alert = within(rowOf("CHROME")).getByRole("alert");
+    await waitFor(() =>
+      expect(alert.textContent).toBe("NeonBinder already knows that tag, so it can't be renamed."),
+    );
+    expect(rowOf("ZZ").querySelector("[role=alert]")?.textContent).toBe("");
     expect((screen.getByRole("textbox", { name: "Name for tag CHROME" }) as HTMLInputElement).value).toBe("Shiny");
   });
 
@@ -227,26 +229,30 @@ describe("TagManagement rename", () => {
     const input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
     fireEvent.change(input, { target: { value: "Shiny" } });
     fireEvent.keyDown(input, { key: "Enter" });
-    expect((await screen.findByRole("alert")).textContent).toBe("Couldn't save that tag. Try again.");
+    await waitFor(() =>
+      expect(within(rowOf("CHROME")).getByRole("alert").textContent).toBe("Couldn't save that tag. Try again."),
+    );
   });
 });
 
 describe("TagManagement switching", () => {
-  it("leaves a named tag out of listings with drop, and moves focus to Add name", async () => {
+  it("drops a named tag from listings with drop, and says so", async () => {
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Leave out tag CHROME" }));
+    fireEvent.click(screen.getByRole("button", { name: "Drop tag CHROME" }));
     await waitFor(() => expect(mockDrop).toHaveBeenCalledWith({ token: "CHROME" }));
     expect(mockDefine).not.toHaveBeenCalled();
-    expect(screen.getByRole("status").textContent).toBe("Tag left out of listings.");
+    expect(screen.getByRole("status").textContent).toBe("Dropped CHROME from listings.");
   });
 
-  it("refocuses Leave out and says why when the switch is refused", async () => {
+  it("refocuses Drop and says why when the switch is refused", async () => {
     mockDrop.mockRejectedValue(new ConvexError("That card is gone. Refresh and try again."));
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Leave out tag CHROME" }));
-    expect((await screen.findByRole("alert")).textContent).toBe("That card is gone. Refresh and try again.");
+    fireEvent.click(screen.getByRole("button", { name: "Drop tag CHROME" }));
     await waitFor(() =>
-      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Leave out tag CHROME" })),
+      expect(within(rowOf("CHROME")).getByRole("alert").textContent).toBe("That card is gone. Refresh and try again."),
+    );
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByRole("button", { name: "Drop tag CHROME" })),
     );
   });
 
@@ -264,16 +270,68 @@ describe("TagManagement switching", () => {
     expect(mockDrop).not.toHaveBeenCalled();
   });
 
-  it("disables the row's buttons and says so while a save is in flight", async () => {
+  it("reads the row's buttons as disabled (aria-disabled, still focusable) while a write is in flight, and ignores them", async () => {
     let release: (v: unknown) => void = () => {};
     mockDrop.mockReturnValue(new Promise((r) => (release = r)));
     render(<TagManagement />);
-    fireEvent.click(screen.getByRole("button", { name: "Leave out tag CHROME" }));
-    const busy = screen.getByRole("button", { name: "Leave out tag CHROME" }) as HTMLButtonElement;
-    expect(busy.disabled).toBe(true);
-    expect(busy.textContent).toBe("Leaving out…");
-    expect((screen.getByRole("button", { name: "Forget tag CHROME" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Drop tag CHROME" }));
+    const busy = screen.getByRole("button", { name: "Drop tag CHROME" }) as HTMLButtonElement;
+    expect(busy.disabled).toBe(false);
+    expect(busy.getAttribute("aria-disabled")).toBe("true");
+    expect(busy.textContent).toBe("Dropping…");
+    const forget = screen.getByRole("button", { name: "Forget tag CHROME" });
+    const rename = screen.getByRole("button", { name: "Rename tag CHROME" });
+    expect(forget.getAttribute("aria-disabled")).toBe("true");
+    expect(rename.getAttribute("aria-disabled")).toBe("true");
+    // A press on any of them, or a second Drop, does nothing.
+    fireEvent.click(busy);
+    fireEvent.click(forget);
+    fireEvent.click(rename);
+    expect(mockDrop).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("textbox")).toBeNull();
     await act(async () => release({}));
+  });
+
+  it("an in-flight rename keeps Save and Discard focusable but inert", async () => {
+    let release: (v: unknown) => void = () => {};
+    mockDefine.mockReturnValue(new Promise((r) => (release = r)));
+    render(<TagManagement />);
+    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
+    const input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
+    fireEvent.change(input, { target: { value: "Shiny" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    const save = screen.getByRole("button", { name: "Save name for tag CHROME" }) as HTMLButtonElement;
+    const discard = screen.getByRole("button", { name: "Discard changes to tag CHROME" }) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    expect(save.getAttribute("aria-disabled")).toBe("true");
+    expect(discard.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(save);
+    fireEvent.click(discard);
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(mockDefine).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("textbox", { name: "Name for tag CHROME" })).toBeTruthy();
+    await act(async () => release({}));
+  });
+
+  it("announces the token with each outcome, and empties the live region first so a repeat is heard again", async () => {
+    render(<TagManagement />);
+    const status = () => screen.getByRole("status");
+    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
+    let input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
+    fireEvent.change(input, { target: { value: "Shiny" } });
+    fireEvent.keyDown(input, { key: "Enter" });
+    await waitFor(() => expect(status().textContent).toBe("Named CHROME: Shiny."));
+    // A second, identical sentence: the region is emptied when the write starts.
+    fireEvent.click(screen.getByRole("button", { name: "Rename tag CHROME" }));
+    input = screen.getByRole("textbox", { name: "Name for tag CHROME" });
+    fireEvent.change(input, { target: { value: "Shinier" } });
+    let release: (v: unknown) => void = () => {};
+    mockDefine.mockReturnValue(new Promise((r) => (release = r)));
+    fireEvent.keyDown(input, { key: "Enter" });
+    expect(status().textContent).toBe("");
+    await act(async () => release({}));
+    expect(status().textContent).toBe("Named CHROME: Shinier.");
   });
 });
 
@@ -301,7 +359,7 @@ describe("TagManagement forget", () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole("button", { name: "Add name to tag SPX" })),
     );
-    expect(screen.getByRole("status").textContent).toBe("Tag forgotten.");
+    expect(screen.getByRole("status").textContent).toBe("Forgot CHROME.");
     expect(screen.getByRole("list", { name: "Tags" }).hasAttribute("inert")).toBe(false);
   });
 

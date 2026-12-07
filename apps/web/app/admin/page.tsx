@@ -67,7 +67,7 @@ const TOOL_DETAILS: Record<
   },
   "/admin/tags": {
     description:
-      "Rename the tags Tidy Up learned, switch one between named and left out of listings, or forget it so Tidy Up asks again.",
+      "Rename the tags Tidy Up learned, switch one between named and dropped from listings, or forget it so Tidy Up asks again.",
     icon: TagIcon,
     accent: "text-neon-teal-text group-hover:border-neon-teal/50",
   },

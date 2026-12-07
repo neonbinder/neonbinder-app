@@ -309,15 +309,26 @@ describe("a read-only tag pill's hover (NEO-743)", () => {
       .getAllByText(token)
       .find((el) => el.tagName === "SPAN") as HTMLElement;
 
-  it("is the name when the tag is named, 'Left out of listings' when dropped, and today's text when unknown", () => {
+  it("is the name when the tag is named, 'Dropped from listings' when dropped, and today's text when unknown", () => {
     const vocabulary: AttributeTagMap = [
       { token: "BKS", meaning: { kind: "named", name: "Black Star" } },
       { token: "SIGNED", meaning: { kind: "dropped" } },
     ];
     render(<Host attributes={["BKS", "SIGNED", "ZZ"]} knownTags={vocabulary} />);
     expect(pill("BKS").getAttribute("title")).toBe("Black Star");
-    expect(pill("SIGNED").getAttribute("title")).toBe("Left out of listings");
+    expect(pill("SIGNED").getAttribute("title")).toBe("Dropped from listings");
     expect(pill("ZZ").getAttribute("title")).toBe(SET_WHEN_MADE);
+  });
+
+  it("says the name, or that the tag is dropped, to a screen reader; nothing for an unknown tag (A3)", () => {
+    const vocabulary: AttributeTagMap = [
+      { token: "BKS", meaning: { kind: "named", name: "Black Star" } },
+      { token: "SIGNED", meaning: { kind: "dropped" } },
+    ];
+    render(<Host attributes={["BKS", "SIGNED", "ZZ"]} knownTags={vocabulary} />);
+    expect(pill("BKS").textContent).toBe("BKS (Black Star)");
+    expect(pill("SIGNED").textContent).toBe("SIGNED (dropped from listings)");
+    expect(pill("ZZ").textContent).toBe("ZZ");
   });
 
   it("keeps today's text while the vocabulary is unread or empty, and for a code chip whatever the vocabulary says", () => {

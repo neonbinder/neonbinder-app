@@ -1,4 +1,4 @@
-import { useId, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useId, useRef, useState, type KeyboardEvent } from "react";
 import { useMutation } from "convex/react";
 import { api } from "../../../../convex/_generated/api";
 import { normalizeTagName, normalizeTagToken } from "../../../../convex/lib/attributeTags";
@@ -35,7 +35,8 @@ export const TAG_CARDS_SHOWN = 5;
 
 /** "#12 Jose Abreu, #14 Mike Trout and 3 more" for the cards carrying `token`. */
 export function cardsCarryingTag(cards: readonly TidyRow[], token: string): { count: number; text: string } {
-  const carrying = cards.filter((c) => (c.attributes ?? []).some((a) => normalizeTagToken(a) === token));
+  const want = normalizeTagToken(token);
+  const carrying = cards.filter((c) => (c.attributes ?? []).some((a) => normalizeTagToken(a) === want));
   const shown = carrying.slice(0, TAG_CARDS_SHOWN).map((c) => {
     const name = c.cardName?.trim();
     return name ? `#${c.cardNumber} ${name}` : `#${c.cardNumber}`;
@@ -49,6 +50,28 @@ export default function UnknownTagTile({ row, attention, leafCards }: TidyTilePr
   const item = attention.items.find((i) => i.kind === "unknownTag");
   if (!item || item.kind !== "unknownTag") return null;
   const plural = item.tokens.length > 1;
+  return <UnknownTagBlocks row={row} tokens={item.tokens} leafCards={leafCards} plural={plural} />;
+}
+
+function UnknownTagBlocks({
+  row,
+  tokens,
+  leafCards,
+  plural,
+}: {
+  row: TidyRow;
+  tokens: readonly string[];
+  leafCards: readonly TidyRow[];
+  plural: boolean;
+}) {
+  // Each block's Name field, so an answered block can hand focus to the next
+  // one that is still waiting (the block it was typed in is about to go).
+  const inputs = useRef(new Map<string, HTMLInputElement>());
+  const register = useCallback((token: string, el: HTMLInputElement | null) => {
+    if (el) inputs.current.set(token, el);
+    else inputs.current.delete(token);
+  }, []);
+  const focusInput = useCallback((token: string) => inputs.current.get(token)?.focus(), []);
   return (
     <TidyTile heading={plural ? "Card tags" : "Card tag"} level="check">
       <p className="text-sm text-ink-2">
@@ -56,14 +79,38 @@ export default function UnknownTagTile({ row, attention, leafCards }: TidyTilePr
           ? "These tags have no name yet, so they print in the title as they are. Name them, or drop them from the listings."
           : "This tag has no name yet, so it prints in the title as it is. Name it, or drop it from the listings."}
       </p>
-      {item.tokens.map((token) => (
-        <TagBlock key={token} token={token} row={row} leafCards={leafCards} />
+      {tokens.map((token, i) => (
+        <TagBlock
+          key={token}
+          token={token}
+          // The next block still waiting once this one is answered, else the
+          // nearest one before it; none when this is the card's last one.
+          nextToken={tokens[i + 1] ?? tokens[i - 1]}
+          row={row}
+          leafCards={leafCards}
+          register={register}
+          focusInput={focusInput}
+        />
       ))}
     </TidyTile>
   );
 }
 
-function TagBlock({ token, row, leafCards }: { token: string; row: TidyRow; leafCards: readonly TidyRow[] }) {
+function TagBlock({
+  token,
+  nextToken,
+  row,
+  leafCards,
+  register,
+  focusInput,
+}: {
+  token: string;
+  nextToken: string | undefined;
+  row: TidyRow;
+  leafCards: readonly TidyRow[];
+  register: (token: string, el: HTMLInputElement | null) => void;
+  focusInput: (token: string) => void;
+}) {
   const define = useMutation(api.attributeTags.define);
   const drop = useMutation(api.attributeTags.drop);
   const write = useTidyWrite();
@@ -73,6 +120,19 @@ function TagBlock({ token, row, leafCards }: { token: string; row: TidyRow; leaf
   const inputRef = useRef<HTMLInputElement | null>(null);
   const alertId = useId();
   const carrying = cardsCarryingTag(leafCards, token);
+
+  // Another tag still waits on this card: the walk keeps focus where the
+  // operator is, and it moves to that tag's Name field. The last one hands
+  // over to the walk (Save & next).
+  const finish = (announcement: string) => {
+    if (nextToken === undefined) {
+      inputRef.current?.blur();
+      answered(announcement);
+      return;
+    }
+    focusInput(nextToken);
+    answered(announcement, { keepFocus: true });
+  };
 
   const save = async () => {
     const name = normalizeTagName(draft);
@@ -86,16 +146,13 @@ function TagBlock({ token, row, leafCards }: { token: string; row: TidyRow; leaf
       () => define({ token, name: name.name, cardId: row._id }),
       "Didn't save, try again.",
     );
-    if (ok) {
-      inputRef.current?.blur();
-      answered(`Named ${token}: ${name.name}.`);
-    }
+    if (ok) finish(`Named ${token}: ${name.name}.`);
   };
 
   const dropIt = async () => {
     setRefusal(null);
     const ok = await write.run(() => drop({ token, cardId: row._id }), "Didn't save, try again.");
-    if (ok) answered(`Dropped ${token} from listings.`);
+    if (ok) finish(`Dropped ${token} from listings.`);
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -121,7 +178,10 @@ function TagBlock({ token, row, leafCards }: { token: string; row: TidyRow; leaf
       <div className="flex flex-wrap items-center gap-2">
         <Input
           bare
-          ref={inputRef}
+          ref={(el: HTMLInputElement | null) => {
+            inputRef.current = el;
+            register(token, el);
+          }}
           type="text"
           value={draft}
           placeholder="What it stands for"
@@ -142,7 +202,7 @@ function TagBlock({ token, row, leafCards }: { token: string; row: TidyRow; leaf
           variant="primary"
           size="1"
           type="button"
-          aria-label={`Save name for ${token}`}
+          aria-label={write.busy ? `Saving name for ${token}` : `Save name for ${token}`}
           aria-disabled={write.busy || undefined}
           onClick={() => {
             if (write.busy) return;

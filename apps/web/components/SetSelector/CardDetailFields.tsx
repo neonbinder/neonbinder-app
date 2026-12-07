@@ -33,7 +33,7 @@ import {
 import { chipShowsLabel, useTitlePreview } from "./useTitlePreview";
 import { linkedNameNote } from "./edit-names-note";
 import type { AttributeTagMap } from "../../convex/lib/attributeTags";
-import { readOnlyTagTitle } from "./tag-pill-title";
+import { readOnlyTagSrSuffix, readOnlyTagTitle } from "./tag-pill-title";
 import { LISTING_DESCRIPTION_MAX } from "../../convex/features/listingLimits";
 import { useFieldTestClass } from "@/src/hooks/useFieldTestClass";
 import NeonButton from "@/components/modules/NeonButton";
@@ -1523,15 +1523,19 @@ export function CardDetailFields({
             }
           >
             {CARD_ATTRIBUTES.map(renderChip)}
-            {readOnlyTokens.map((token) => (
-              <span
-                key={token}
-                title={readOnlyTagTitle(knownTags, token)}
-                className="text-xs px-2 py-0.5 rounded border bg-neon-orange/15 text-neon-orange-text border-neon-orange-text/50"
-              >
-                {token}
-              </span>
-            ))}
+            {readOnlyTokens.map((token) => {
+              const spoken = readOnlyTagSrSuffix(knownTags, token);
+              return (
+                <span
+                  key={token}
+                  title={readOnlyTagTitle(knownTags, token)}
+                  className="text-xs px-2 py-0.5 rounded border bg-neon-orange/15 text-neon-orange-text border-neon-orange-text/50"
+                >
+                  {token}
+                  {spoken && <span className="sr-only">{spoken}</span>}
+                </span>
+              );
+            })}
           </div>
           {/* NEO-743 (Jason, 2026-12-07) — the newer chips sit below the
               established ones, under a smaller, quieter heading, and are
