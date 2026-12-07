@@ -45,3 +45,14 @@ description. Same class as `cardVariation` (marketplace text taken at an
 admin-run commit). Aspect values are length-capped and 30-max in `put`; the
 description is not escaped. When a diff widens which chips are shown, re-ask
 where raw tokens come from.
+
+**NEO-743 addendum:** an admin-defined tag vocabulary (`attributeTags`) adds
+names to the description ("Name (TOKEN).") and eBay Features; same admin
+trust class (names 1-40, no control chars, no brackets; `<>&` still allowed).
+The recogniser `readsAsGeneratedDescription` (Regenerate's loose test) gets a
+regex per new line shape. Probe each new shape with an operator-prose line
+("Great condition (see photos).") before approving: a shape that matches prose
+lets Regenerate overwrite a hand-written description. Tighten on what the
+generator guarantees (here: the bracketed token is upper-cased, so
+`[^a-z()\n]`). The leaf fan-out uses the strict `generatedTextForms` test and
+is unaffected.
