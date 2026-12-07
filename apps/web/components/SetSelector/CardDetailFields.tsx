@@ -1586,7 +1586,7 @@ export function CardDetailFields({
               this drawer is the admin's. Each state is in words ("On" /
               "Off") as well as colour. */}
           <div className="mt-3 mb-1 text-[10px] text-ink-3">Listable</div>
-          <ul aria-label="Listable" className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+          <ul role="list" aria-label="Listable" className="m-0 flex list-none flex-wrap gap-1.5 p-0">
             {LISTABLE_MARKETPLACES.map(({ key, label, fullName, srLongForm }) => {
               const on = key === "bsc" ? Boolean(card.platformData?.bsc) : true;
               return (

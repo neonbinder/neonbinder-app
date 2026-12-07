@@ -191,7 +191,7 @@ describe("Card attributes toggles (NEO-743)", () => {
     // The long form is screen-reader-only text, not a hand-written label or role.
     expect(items()[0].querySelector(".sr-only")?.textContent).toBe(" (BuySportsCards)");
     expect(items()[1].querySelector(".sr-only")).toBeNull();
-    expect(listableList().getAttribute("role")).toBeNull();
+    expect(listableList().getAttribute("role")).toBe("list");
     expect(within(listableList()).queryAllByRole("img")).toHaveLength(0);
     unmount();
 
