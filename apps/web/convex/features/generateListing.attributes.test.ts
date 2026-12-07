@@ -288,14 +288,15 @@ describe("EXCH sticks with AUTO (Jason, 2026-11-29)", () => {
   });
 
   test("a title that says Signature cuts the pair at step 23, after RC (step 17)", () => {
-    const inputs = atFullLengthSaying(
-      "Signature",
-      { ...ichiro, isAutograph: true, isRookie: true, otherAttributes: ["EXCH"] },
-      100,
-    );
-    const a = assessListingTitle(inputs);
+    const card = { ...ichiro, isAutograph: true, isRookie: true, otherAttributes: ["EXCH"] };
+    // NEO-746: RC is step 17, so it is cut before the pair (23): at 90 only
+    // RC is out, and the pair stays.
+    const early = assessListingTitle(atFullLengthSaying("Signature", card, 90));
+    expect(early.dropped).toEqual(["RC"]);
+    expect(early.title).toMatch(/\bAUTO EXCH$/);
+    // At 100 RC is out and the pair goes too.
+    const a = assessListingTitle(atFullLengthSaying("Signature", card, 100));
     expect(a.title).not.toMatch(/\bAUTO\b|EXCH/);
-    // NEO-746: RC is step 17 now, so it is cut before the pair (23).
     expect(a.title).not.toMatch(/\bRC\b/);
   });
 

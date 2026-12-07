@@ -322,10 +322,10 @@ describe("assessListingTitle (NEO-101)", () => {
       isRookie: true,
       shortPrint: "SP",
     });
-    // Step 3 makes it "VAR: ..." (still over); NEO-711: the number goes
-    // (step 20), step 21 makes it "Variation" and that alone fits, and the
-    // refill brings the number and "Rookie" back, so the title keeps
-    // everything else.
+    // Step 3 makes it "VAR: ..." (still over); NEO-746: SP (16) and RC (17)
+    // are cut, then the number (20), step 21 makes it "Variation" and that
+    // alone fits, and the refill brings SP, RC, the number and "Rookie" back,
+    // so the title keeps everything else.
     expect(a.title).toBe("2024 Topps Chrome Elly De La Cruz #50 Variation RC SP Rookie");
     expect(a.fits).toBe(true);
     expect(a.firstNameLost).toBe(false);

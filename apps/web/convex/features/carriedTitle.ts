@@ -230,7 +230,8 @@ export function assessParallelCopyTitle(
 ): ParallelCopyTitle {
   const builder = assessListingTitle(inputs);
   // NEO-609 — "works" is: fits, and nothing from the Tidy Up line is still
-  // out (a whole team, the number, SP, RELIC, a first name, RC, AUTO).
+  // out (a whole team, the number, RELIC, a first name, AUTO; NEO-746: Case Hit,
+  // SP and RC are cut above the line, so they are not Tidy Up).
   if (builder.fits && !builder.tidyUp) return { ...builder, failing: false };
   if (carriedRest !== undefined) {
     const withRun = withPrintRun(carriedRest, inputs.printRun);

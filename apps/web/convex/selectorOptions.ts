@@ -8190,8 +8190,9 @@ export const previewListingTitle = query({
     firstNameLost: v.boolean(),
     // NEO-535 — built from the set's box text ("Set name in titles").
     shortNameUsed: v.optional(v.boolean()),
-    // NEO-609 — a Tidy Up cut (a whole team, the number, SP, RELIC, a first
-    // name, RC, AUTO) is still out (`ListingTitleAssessment.tidyUp`).
+    // NEO-609 — a Tidy Up cut (a whole team, the number, RELIC, a first
+    // name, AUTO; NEO-746: Case Hit, SP and RC are cut above the line, so they
+    // are not Tidy Up) is still out (`ListingTitleAssessment.tidyUp`).
     tidyUp: v.boolean(),
     // NEO-535 / NEO-609 — false: the card is in Tidy Up (a cut from the line
     // down is still out) or was built from the box (`ListingTitleAssessment.coreFits`).

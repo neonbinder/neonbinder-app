@@ -264,11 +264,12 @@ describe("NEO-535 worked examples", () => {
 
   // NEO-693 (Jason, 2026-11-29): a variation reads "Variation: <name>" and is
   // cut down by steps 3, 21 and 26, so 11 and 12 read differently.
-  test("11. Heritage Action Image Variation: SSP and RC go above the Tidy Up line, so the name stays 'VAR: <name>' and the team never has to go", () => {
+  test("11. Heritage Action Image Variation: SSP and RC go above the Tidy Up line, so the name stays 'VAR: <name>'; the team still goes", () => {
     // NEO-746 (Jason, 2026-12-06): SP (16) and RC (17) are cut before the team
     // (19), the number (20) and "Variation" (21), and with them out the title
-    // fits at "VAR: <name>" (step 3), and the refill puts nothing back. It was "... Elly De La Cruz #713
-    // Variation RC SSP Rookie" (76), the team and the name cut.
+    // fits at "VAR: <name>" (step 3), and the refill puts nothing back (SSP
+    // and RC stay out, and the team is still dropped). It was "... Elly De La
+    // Cruz #713 Variation RC SSP Rookie" (76), the team and the name cut.
     const a = golden(
       {
         ...ellyHeritage,
@@ -282,9 +283,10 @@ describe("NEO-535 worked examples", () => {
   });
 
   test("12. a longer variation: SSP goes at 16, then the name comes down to \"Variation\" and the team stays", () => {
-    // NEO-746 (Jason, 2026-12-06): SSP (16) is cut ahead of the team (19), the
-    // number (20) and "Variation" (21). Then step 21 fits, and the refill
-    // brings the team back and trims the "#". It was "... #713 Variation RC
+    // NEO-746 (Jason, 2026-12-06): SP/SSP (16) and RC (17) are cut ahead of
+    // the team (19), the number (20) and "Variation" (21). Then step 21 fits,
+    // and the refill brings RC and the team back (SSP stays out) and trims
+    // the "#". It was "... #713 Variation RC
     // SSP Rookie" (76), the team and the name left out.
     const a = golden(
       {
@@ -582,11 +584,12 @@ describe("NEO-609 cut rows, as NEO-711 steps", () => {
 
   test("step 23: AUTO goes when the title says Signatures, before a first name", () => {
     const a = cut(
-      { ...noNumber, setTail: "Signatures", autographed: "On Card" },
+      { ...noNumber, playerNames: ["Ichiro Suzuki"], setTail: "Signatures", autographed: "On Card" },
       room("AUTO"),
     );
     expect(a.title).not.toMatch(/\bAUTO\b/);
-    expect(a.title).toMatch(/Ichiro$/);
+    expect(a.title).toMatch(/Ichiro Suzuki$/);
+    expect(a.dropped).toEqual(["AUTO"]);
     expect(a.tidyUp).toBe(true);
   });
 
