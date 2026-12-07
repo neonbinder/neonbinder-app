@@ -56,6 +56,15 @@ describe("normalizeTagName", () => {
     expect(normalizeTagName("x".repeat(ATTRIBUTE_TAG_NAME_MAX)).ok).toBe(true);
   });
 
+  test("refuses angle brackets with its own message (S4)", () => {
+    for (const bad of ["a<b", "a>b", "<script>", "a > b"]) {
+      expect(normalizeTagName(bad), JSON.stringify(bad)).toEqual({
+        ok: false,
+        message: "A name can't hold angle brackets.",
+      });
+    }
+  });
+
   test("a refusal carries a message", () => {
     const r = normalizeTagName("");
     expect(r.ok).toBe(false);
@@ -133,6 +142,12 @@ describe("unknownTagTokens", () => {
     expect(unknownTagTokens(undefined, map)).toEqual([]);
     expect(unknownTagTokens([], map)).toEqual([]);
     expect(unknownTagTokens(["Foo"], [])).toEqual(["Foo"]);
+  });
+
+  test("leaves out a chip no row could hold: over 32, or with a control character (S5)", () => {
+    const long = "L".repeat(ATTRIBUTE_TAG_TOKEN_MAX + 1);
+    expect(unknownTagTokens([long, "Foo", "a\u0001b", "x\u2028y"], [])).toEqual(["Foo"]);
+    expect(unknownTagTokens(["L".repeat(ATTRIBUTE_TAG_TOKEN_MAX)], [])).toEqual(["L".repeat(ATTRIBUTE_TAG_TOKEN_MAX)]);
   });
 });
 

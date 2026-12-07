@@ -2782,8 +2782,10 @@ const DESCRIPTION_FACT_LINES: readonly RegExp[] = [
   /^Attribute: .+\.$/,
   // NEO-743 — a named tag's line, "Name (TOKEN).": a name without brackets
   // (1-40, the store refuses brackets), one space, the token in brackets
-  // (1-32). Anchored and bounded, so the match never backtracks far.
-  /^[^()\n]{1,40} \(.{1,32}\)\.$/,
+  // (1-32, never a lower-case letter: a generated token is upper-cased, and
+  // at least one A-Z, so an operator's "(see photos)" or "(60/40)" is not
+  // taken for one). Anchored and bounded, so the match never backtracks far.
+  /^[^()\n]{1,40} \((?=[^A-Z()\n]*[A-Z])[^a-z()\n]{1,32}\)\.$/,
   /^Team: .+\.$/,
   // NEO-528 — the cameo line (no second full stop after "Jr.").
   /^Cameos?: .+$/,

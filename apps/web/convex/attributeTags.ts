@@ -182,6 +182,8 @@ export const forget = mutation({
   returns: v.object({ removed: v.boolean() }),
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
+    // A token no row could hold is not looked up (and never indexed on).
+    if (tagTokenProblem(args.token)) return { removed: false };
     const token = normalizeTagToken(args.token);
     // A row per token, but delete every one a race might have left.
     const rows = await ctx.db

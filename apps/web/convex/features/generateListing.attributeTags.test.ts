@@ -153,6 +153,14 @@ describe("readsAsGeneratedDescription", () => {
     }
   });
 
+  test("an operator's bracketed note is not a generated line; a generated token line is (NEO-743 S2)", () => {
+    const opening = generateListingDescription(inputsFor([]));
+    for (const typed of ["Great condition (see photos).", "Centered well (60/40)."]) {
+      expect(readsAsGeneratedDescription(`${opening}\n${typed}`), typed).toBe(false);
+    }
+    expect(readsAsGeneratedDescription(`${opening}\nHall of Fame Patch (HOFP).`)).toBe(true);
+  });
+
   test("a long run of near-misses is rejected quickly (bounded, no backtracking blow-up)", () => {
     const generated = generateListingDescription(inputsFor([]));
     const nasty = `${"a ".repeat(400)}(${"(".repeat(400)}`;

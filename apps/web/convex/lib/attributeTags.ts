@@ -80,7 +80,8 @@ export function tagTokenProblem(raw: string): string | null {
  * stop stripped (the description line adds its own: "Name (TOKEN)."), then
  * trimmed again. Refused when empty, over `ATTRIBUTE_TAG_NAME_MAX`, carrying a
  * control character or newline, or carrying a bracket (the description's
- * "Name (TOKEN)." shape is how Regenerate recognises a generated line).
+ * "Name (TOKEN)." shape is how Regenerate recognises a generated line) or an
+ * angle bracket.
  */
 export function normalizeTagName(
   raw: string,
@@ -96,6 +97,9 @@ export function normalizeTagName(
   }
   if (name.includes("(") || name.includes(")")) {
     return { ok: false, message: "A name can't hold brackets." };
+  }
+  if (name.includes("<") || name.includes(">")) {
+    return { ok: false, message: "A name can't hold angle brackets." };
   }
   return { ok: true, name };
 }
@@ -170,8 +174,9 @@ export function withTagMeaning(
 /**
  * The chips on a card that nothing defines: in `cardTraits().other` (so not a
  * named trait, `UNMATCHED-*` or a print run), not a code chip, and without a
- * row in `map`. As stored (trimmed), in stored order, once each. The attention
- * item `unknownTag` is exactly this.
+ * row in `map`, and that a row could hold (`tagTokenProblem`). As stored
+ * (trimmed), in stored order, once each. The attention item `unknownTag` is
+ * exactly this.
  */
 export function unknownTagTokens(
   attributes: ReadonlyArray<string> | null | undefined,
@@ -179,7 +184,12 @@ export function unknownTagTokens(
 ): string[] {
   if (!attributes || attributes.length === 0) return [];
   return cardTraits({ attributes }).other.filter(
-    (token) => !isCodeAttributeToken(token) && tagMeaningOf(map, token) === undefined,
+    (token) =>
+      !isCodeAttributeToken(token) &&
+      // A chip no row could hold (over the bound, or with a control character)
+      // could never be answered, so Tidy Up would hold the card for it forever.
+      tagTokenProblem(token) === null &&
+      tagMeaningOf(map, token) === undefined,
   );
 }
 

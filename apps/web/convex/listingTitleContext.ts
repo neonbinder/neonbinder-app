@@ -49,6 +49,7 @@ import { MAX_CHECKLIST_TEAM_TEXTS } from "./checklistCandidates";
 import { mapBounded, settleAll } from "./lib/boundedConcurrency";
 import { attributeTagEntriesValidator } from "./lib/attributeTagValidators";
 import { loadTagMap } from "./lib/attributeTagStore";
+import { cardTraits, isCodeAttributeToken } from "./lib/cardAttributes";
 
 /** Player ids read per `playerNamesByIds` call: one transaction's budget. */
 export const TITLE_CONTEXT_PLAYER_PAGE = 200;
@@ -126,6 +127,12 @@ export const titleSetFacts = internalQuery({
      * read (NEO-592: no round trip of their own).
      */
     resolvedTeamIds: v.optional(v.array(v.id("teams"))),
+    /**
+     * NEO-743 — some card carries a chip the code table does not know, so the
+     * vocabulary is read. Absent or false: no read of `attributeTags` at all
+     * (this query is on the checklist gate's hot path).
+     */
+    needsTags: v.optional(v.boolean()),
   },
   returns: setFactsValidator,
   handler: async (ctx, args) => {
@@ -214,7 +221,7 @@ export const titleSetFacts = internalQuery({
       for (const cameo of defaults.cameos) setCameoNames.push(cameo.name);
     }
 
-    const attributeTags = await loadTagMap(ctx);
+    const attributeTags = args.needsTags ? await loadTagMap(ctx) : [];
     return {
       sportValue: sportRow?.value ?? "",
       ...(setNameNode?.value !== undefined ? { setNameValue: setNameNode.value } : {}),
@@ -291,7 +298,12 @@ export async function buildTitleContext(
   args: {
     selectorOptionId: Id<"selectorOptions">;
     sportId: Id<"selectorOptions">;
-    cards: ReadonlyArray<{ players?: string[]; teams?: string[]; team?: string }>;
+    cards: ReadonlyArray<{
+      players?: string[];
+      teams?: string[];
+      team?: string;
+      attributes?: string[];
+    }>;
     resolved: ResolvedNames;
   },
 ): Promise<TitleContext> {
@@ -312,6 +324,11 @@ export async function buildTitleContext(
       sportId: args.sportId,
       // NEO-606 — the resolved teams' splits come back with the set facts.
       resolvedTeamIds: Array.from(new Set(args.resolved.teamIdByNorm.values())),
+      // NEO-743 — the vocabulary is read only when a card carries a chip the
+      // code table does not know (the only chips it can speak to).
+      needsTags: args.cards.some((card) =>
+        cardTraits({ attributes: card.attributes }).other.some((t) => !isCodeAttributeToken(t)),
+      ),
     }) as Promise<SetFacts>,
     mapBounded(
       pages,

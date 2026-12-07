@@ -110,6 +110,17 @@ describe("define / drop / forget / list", () => {
     expect(await admin(t).mutation(api.attributeTags.forget, { token: "XYZ" })).toEqual({ removed: false });
   });
 
+  test("forget of a token no row could hold removes nothing and does not throw (S3)", async () => {
+    const t = newT();
+    await admin(t).mutation(api.attributeTags.define, { token: "XYZ", name: "Cross Zone" });
+    for (const bad of ["", "   ", "X".repeat(33), "A\nB"]) {
+      expect(await admin(t).mutation(api.attributeTags.forget, { token: bad }), JSON.stringify(bad)).toEqual({
+        removed: false,
+      });
+    }
+    expect(await rows(t)).toHaveLength(1);
+  });
+
   test("list answers every row in token order, with its meaning and when it was written", async () => {
     const t = newT();
     await admin(t).mutation(api.attributeTags.drop, { token: "ZZZ" });
