@@ -7,8 +7,10 @@
 // and no player, which is born a team card (TC); #2 with neither, which is
 // not. The collector marks both Have in Main, makes the binder, and Find cards
 // (it opens on its own) offers #1 alone; #1 is added and lands in the binder.
-// The "Which" picker lists every card feature (24, Rookie cards first, First
-// cards last). The line turned around ("Leave these out": "this set, and not
+// The "Which" picker lists every card feature (24, Rookie cards first, "1st
+// cards (first card)" last) in two groups, "What's on it" (13) then "Card
+// type" (11). Before that, #1's Collection card detail says "Card type: Team
+// Card" and #2's has no "Card type" row (R2). The line turned around ("Leave these out": "this set, and not
 // Team cards") makes Find cards offer #2 alone, once the first binder is gone
 // and #1 is back in Main.
 //
@@ -98,6 +100,33 @@ test(
       await expect(added).toHaveCount(0);
     }
 
+    // --- The card detail names the card type in words ------------------------
+    // The panel also has a "Type"/"Insert" term: match terms exactly.
+    const detailsFor = (num: string) => checklist.getByRole("button", { name: `Details for #${num}`, exact: true });
+    const detailOf = (num: string) => page.getByRole("dialog", { name: new RegExp(`#${escapeRe(num)}\\b`) });
+    const cardTypeTerm = (d: ReturnType<typeof detailOf>) => d.getByRole("term").filter({ hasText: /^Card type$/ });
+    const checklistUrl = page.url();
+    await detailsFor(teamCard).click();
+    const teamDetail = detailOf(teamCard);
+    await expect(teamDetail).toBeVisible();
+    await expect(cardTypeTerm(teamDetail)).toBeVisible();
+    await expect(teamDetail.getByRole("definition").filter({ hasText: /^Team Card$/ })).toBeVisible();
+    await expectAccessible(page, { within: teamDetail, label: "Collection card detail, a team card's Card type row" });
+    // The detail is a history step: Back closes it onto the checklist.
+    await page.goBack();
+    await expect(teamDetail).toBeHidden();
+    expect(page.url(), "Back returns to the checklist's own address").toBe(checklistUrl);
+    await expect(detailsFor(teamCard)).toBeVisible();
+    // #2 has no card type: positive first (R2), the detail has drawn its rows.
+    await detailsFor(otherCard).click();
+    const otherDetail = detailOf(otherCard);
+    await expect(otherDetail).toBeVisible();
+    await expect(otherDetail.getByRole("term").filter({ hasText: /^Set$/ })).toBeVisible();
+    await expect(cardTypeTerm(otherDetail)).toHaveCount(0);
+    await expect(otherDetail.getByText("Team Card")).toHaveCount(0);
+    await otherDetail.getByRole("button", { name: "Close card detail" }).click();
+    await expect(otherDetail).toBeHidden();
+
     // --- A smart binder: this set, and Team cards -----------------------------
     await tabs.getByRole("link", { name: "My Binders", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=binders/);
@@ -147,7 +176,18 @@ test(
     const features = which.getByRole("option");
     await expect(features).toHaveCount(24);
     await expect(features.first()).toHaveText("Rookie cards");
-    await expect(features.last()).toHaveText("First cards");
+    await expect(features.last()).toHaveText("1st cards (first card)");
+    // Two groups: what's on the card, then its card type. In a closed select
+    // Playwright exposes the options but not their optgroups (includeHidden),
+    // and it does not name an optgroup from its label as Chromium does, so the
+    // label, the text shown over each group, is read off the group.
+    const groups = which.getByRole("group", { includeHidden: true });
+    await expect(groups).toHaveCount(2);
+    await expect(groups.first()).toHaveAttribute("label", "What's on it");
+    await expect(groups.first().getByRole("option")).toHaveCount(13);
+    await expect(groups.last()).toHaveAttribute("label", "Card type");
+    await expect(groups.last().getByRole("option")).toHaveCount(11);
+    await expect(groups.last().getByRole("option").first()).toHaveText("Team cards");
     await expectAccessible(page, { within: newDialog, label: "New smart binder, a Team cards line" });
     await newDialog.getByRole("button", { name: "Put it on the shelf" }).click();
     await expect(newDialog).toBeHidden();

@@ -88,6 +88,8 @@ test(
     // Born a team card: TC pressed, the other card-type chips offered and off.
     await expect(chip("TC")).toHaveAttribute("aria-pressed", "true");
     await expect(chip("LL")).toHaveAttribute("aria-pressed", "false");
+    // Hovering a chip shows its long form (its title).
+    await expect(chips.getByTitle("Team Card", { exact: true })).toHaveAccessibleName("Toggle TC");
     // MGR is a toggle now, not a read-only token.
     await expect(chip("MGR")).toHaveAttribute("aria-pressed", "false");
     await expect(chip("MGR")).not.toHaveAttribute("aria-disabled", "true");
