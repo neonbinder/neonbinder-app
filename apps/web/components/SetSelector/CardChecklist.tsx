@@ -2705,7 +2705,9 @@ export default function CardChecklist({
     if (!cards) return;
     // NEO-656: wait for the career gaps, so a card whose only blue item is a
     // gap still opens the walk. The ref stays set until they have arrived.
-    if (openTidyAfterCommitRef.current && careerGaps.ready) {
+    // NEO-743: also wait for the card-tag vocabulary, so a card whose only blue item is
+    // an unknown tag still opens the walk (the ref stays set until it has arrived).
+    if (openTidyAfterCommitRef.current && careerGaps.ready && knownTags !== undefined) {
       openTidyAfterCommitRef.current = false;
       if (
         cards.some((c) =>
