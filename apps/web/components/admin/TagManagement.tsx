@@ -1,0 +1,401 @@
+import { useEffect, useId, useRef, useState } from "react";
+import { useMutation, useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { Input } from "@/components/primitives";
+import NeonButton from "@/components/modules/NeonButton";
+import { ConfirmDialog } from "@/components/modules/confirm-dialog";
+import { userFacingMessage } from "@/lib/errors/user-facing-message";
+import { normalizeTagName, type AttributeTagMeaning } from "@/convex/lib/attributeTags";
+
+/**
+ * NEO-743 — Admin → Tags: the card-tag vocabulary Tidy Up builds.
+ *
+ * Jason, 2026-12-07: "We should keep the mapping in a table so that we can
+ * update it on the fly." A chip the code table does not know is asked about in
+ * Tidy Up, and the answer (a name, or "leave it out of listings") lands here.
+ * This screen is where an answer is corrected: rename a tag, switch it between
+ * named and left out, or forget it so Tidy Up asks again.
+ *
+ * Edits here pass no `cardId`, so no stored title or description is rewritten.
+ * That is intended: a card picks the new meaning up the next time its listing
+ * is built.
+ *
+ * ## What the rows say
+ * A named tag wears a solid teal pill and its name; a tag left out of listings
+ * wears a dashed, quiet pill. The dashed edge is the "this one is not in your
+ * titles" signal, so the state reads from across the page as well as from the
+ * words.
+ *
+ * ## Keyboard
+ * Rename and Add name open the field with focus in it. Enter saves, Escape puts
+ * it back. Every action returns focus to a control that still exists, because a
+ * row changes shape under the operator's hands (Add name becomes Rename; a
+ * forgotten row disappears).
+ */
+
+/** What the table's `list` returns for one row. */
+interface TagRowData {
+  token: string;
+  meaning: AttributeTagMeaning;
+  lastUpdated: number;
+}
+
+const SAVE_FALLBACK = "Couldn't save that tag. Try again.";
+const FORGET_FALLBACK = "Couldn't forget that tag. Try again.";
+
+type Editing = null | "rename" | "name";
+type Busy = null | "save" | "leave";
+type FocusTarget = "primary" | "leave" | "input";
+
+interface TagRowProps {
+  entry: TagRowData;
+  onDefine: (token: string, name: string) => Promise<void>;
+  onDrop: (token: string) => Promise<void>;
+  onAskForget: (token: string) => void;
+}
+
+function TagRow({ entry, onDefine, onDrop, onAskForget }: TagRowProps) {
+  const { token, meaning } = entry;
+  const named = meaning.kind === "named";
+  const currentName = meaning.kind === "named" ? meaning.name : "";
+  const [editing, setEditing] = useState<Editing>(null);
+  const [draft, setDraft] = useState("");
+  const [busy, setBusy] = useState<Busy>(null);
+  const [error, setError] = useState<string | null>(null);
+  const rowRef = useRef<HTMLLIElement | null>(null);
+  const focusRef = useRef<FocusTarget | null>(null);
+  const errorId = useId();
+
+  // Focus lands once the control it names exists and is enabled; a disabled
+  // button cannot take it, so the request waits for the render that frees it.
+  useEffect(() => {
+    const want = focusRef.current;
+    if (!want) return;
+    const el = rowRef.current?.querySelector<HTMLElement>(`[data-tag-focus="${want}"]`);
+    if (!el || (el as HTMLButtonElement).disabled) return;
+    focusRef.current = null;
+    el.focus();
+  });
+
+  const startEditing = (mode: Exclude<Editing, null>) => {
+    setError(null);
+    setDraft(mode === "rename" ? currentName : "");
+    setEditing(mode);
+    focusRef.current = "input";
+  };
+
+  const stopEditing = () => {
+    setEditing(null);
+    setDraft("");
+    setError(null);
+    focusRef.current = "primary";
+  };
+
+  const save = async () => {
+    if (busy) return;
+    const checked = normalizeTagName(draft);
+    if (!checked.ok) {
+      setError(checked.message);
+      focusRef.current = "input";
+      return;
+    }
+    if (named && checked.name === currentName) {
+      stopEditing();
+      return;
+    }
+    setBusy("save");
+    setError(null);
+    try {
+      await onDefine(token, checked.name);
+      setEditing(null);
+      setDraft("");
+      focusRef.current = "primary";
+    } catch (err) {
+      setError(userFacingMessage(err, SAVE_FALLBACK));
+      focusRef.current = "input";
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const leaveOut = async () => {
+    if (busy) return;
+    setBusy("leave");
+    setError(null);
+    try {
+      await onDrop(token);
+      focusRef.current = "primary";
+    } catch (err) {
+      setError(userFacingMessage(err, SAVE_FALLBACK));
+      focusRef.current = "leave";
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <li
+      ref={rowRef}
+      className="flex flex-wrap items-start gap-x-4 gap-y-3 rounded-lg border border-rule bg-raised-deep/40 p-4 shadow-offset"
+    >
+      <div className="min-w-0 flex-1 basis-56 space-y-1.5">
+        <span
+          className={
+            "inline-flex max-w-full rounded-full border px-3 py-1 text-sm font-semibold wrap-anywhere " +
+            (named
+              ? "border-neon-teal-text/60 bg-neon-teal/10 text-neon-teal-text"
+              : "border-dashed border-control bg-chip text-ink-2")
+          }
+        >
+          {token}
+        </span>
+        <p className="text-sm wrap-anywhere">
+          {meaning.kind === "named" ? (
+            <>
+              <span className="text-ink-3">Named: </span>
+              <span className="font-medium text-foreground">{meaning.name}</span>
+            </>
+          ) : (
+            <span className="text-ink-3">Left out of listings</span>
+          )}
+        </p>
+      </div>
+
+      {editing ? (
+        <div className="flex min-w-0 flex-1 basis-80 flex-wrap items-center gap-2">
+          <Input
+            bare
+            type="text"
+            value={draft}
+            readOnly={busy !== null}
+            aria-label={`Name for tag ${token}`}
+            aria-invalid={error ? true : undefined}
+            aria-describedby={error ? errorId : undefined}
+            data-tag-focus="input"
+            className="min-w-0 flex-1 basis-48 px-3 py-1.5 text-sm"
+            onChange={(e) => {
+              setDraft(e.target.value);
+              if (error) setError(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void save();
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                stopEditing();
+              }
+            }}
+          />
+          <NeonButton
+            type="button"
+            aria-label={`Save name for tag ${token}`}
+            disabled={busy !== null}
+            onClick={() => void save()}
+          >
+            {busy === "save" ? "Saving…" : "Save"}
+          </NeonButton>
+          <NeonButton
+            type="button"
+            variant="secondary"
+            outline
+            aria-label={`Discard changes to tag ${token}`}
+            disabled={busy !== null}
+            onClick={stopEditing}
+          >
+            Discard
+          </NeonButton>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          {named ? (
+            <NeonButton
+              type="button"
+              variant="secondary"
+              outline
+              data-tag-focus="primary"
+              aria-label={`Rename tag ${token}`}
+              disabled={busy !== null}
+              onClick={() => startEditing("rename")}
+            >
+              Rename
+            </NeonButton>
+          ) : (
+            <NeonButton
+              type="button"
+              variant="primary"
+              outline
+              data-tag-focus="primary"
+              aria-label={`Add name to tag ${token}`}
+              disabled={busy !== null}
+              onClick={() => startEditing("name")}
+            >
+              Add name
+            </NeonButton>
+          )}
+          {named && (
+            <NeonButton
+              type="button"
+              variant="tertiary"
+              outline
+              data-tag-focus="leave"
+              aria-label={`Leave out tag ${token}`}
+              disabled={busy !== null}
+              onClick={() => void leaveOut()}
+            >
+              {busy === "leave" ? "Leaving out…" : "Leave out"}
+            </NeonButton>
+          )}
+          <NeonButton
+            type="button"
+            variant="negative"
+            outline
+            data-tag-forget={token}
+            aria-label={`Forget tag ${token}`}
+            disabled={busy !== null}
+            onClick={() => onAskForget(token)}
+          >
+            Forget
+          </NeonButton>
+        </div>
+      )}
+
+      {error && (
+        <p
+          id={errorId}
+          role="alert"
+          className="basis-full text-sm text-neon-pink-text wrap-anywhere"
+        >
+          {error}
+        </p>
+      )}
+    </li>
+  );
+}
+
+export default function TagManagement() {
+  const tags = useQuery(api.attributeTags.list, {}) as TagRowData[] | undefined;
+  const define = useMutation(api.attributeTags.define);
+  const drop = useMutation(api.attributeTags.drop);
+  const forget = useMutation(api.attributeTags.forget);
+
+  const [notice, setNotice] = useState("");
+  const [forgetToken, setForgetToken] = useState<string | null>(null);
+  const [forgetBusy, setForgetBusy] = useState(false);
+  const [forgetError, setForgetError] = useState<string | null>(null);
+  // Where focus goes once the dialog closes: back on the Forget button after a
+  // cancel, on the row that took the forgotten one's place after a confirm.
+  const restoreRef = useRef<{ token: string; index: number; removed: boolean } | null>(null);
+  const listRef = useRef<HTMLUListElement | null>(null);
+  const emptyRef = useRef<HTMLParagraphElement | null>(null);
+
+  useEffect(() => {
+    const restore = restoreRef.current;
+    if (!restore || forgetToken !== null || !tags) return;
+    const stillThere = tags.some((t) => t.token === restore.token);
+    if (restore.removed && stillThere) return; // the row is still on its way out
+    let target: HTMLElement | null | undefined;
+    if (stillThere) {
+      target = Array.from(
+        listRef.current?.querySelectorAll<HTMLElement>("[data-tag-forget]") ?? [],
+      ).find((el) => el.dataset.tagForget === restore.token);
+    } else {
+      const primaries = Array.from(
+        listRef.current?.querySelectorAll<HTMLElement>('[data-tag-focus="primary"]') ?? [],
+      );
+      target = primaries[Math.min(restore.index, primaries.length - 1)] ?? emptyRef.current;
+    }
+    restoreRef.current = null;
+    target?.focus();
+  }, [tags, forgetToken]);
+
+  const onDefine = async (token: string, name: string) => {
+    await define({ token, name });
+    setNotice("Tag named.");
+  };
+
+  const onDrop = async (token: string) => {
+    await drop({ token });
+    setNotice("Tag left out of listings.");
+  };
+
+  const askForget = (token: string) => {
+    setForgetError(null);
+    restoreRef.current = {
+      token,
+      index: tags?.findIndex((t) => t.token === token) ?? 0,
+      removed: false,
+    };
+    setForgetToken(token);
+  };
+
+  const closeForget = () => {
+    if (forgetBusy) return;
+    setForgetToken(null);
+    setForgetError(null);
+  };
+
+  const confirmForget = async () => {
+    if (forgetToken === null || forgetBusy) return;
+    setForgetBusy(true);
+    setForgetError(null);
+    try {
+      await forget({ token: forgetToken });
+      if (restoreRef.current) restoreRef.current.removed = true;
+      setNotice("Tag forgotten.");
+      setForgetToken(null);
+    } catch (err) {
+      setForgetError(userFacingMessage(err, FORGET_FALLBACK));
+    } finally {
+      setForgetBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <span role="status" aria-live="polite" className="sr-only">
+        {notice}
+      </span>
+
+      {tags === undefined ? (
+        <p role="status" className="text-sm text-ink-3">
+          Loading tags…
+        </p>
+      ) : tags.length === 0 ? (
+        <p ref={emptyRef} tabIndex={-1} className="text-sm text-ink-2 outline-none">
+          No tags yet. Name or drop one in Tidy Up and it lands here.
+        </p>
+      ) : (
+        <ul
+          ref={listRef}
+          aria-label="Tags"
+          inert={forgetToken !== null}
+          className="space-y-3"
+        >
+          {tags.map((entry) => (
+            <TagRow
+              key={entry.token}
+              entry={entry}
+              onDefine={onDefine}
+              onDrop={onDrop}
+              onAskForget={askForget}
+            />
+          ))}
+        </ul>
+      )}
+
+      {forgetToken !== null && (
+        <ConfirmDialog
+          title={`Forget ${forgetToken}?`}
+          description="Tidy Up asks what it means again. Titles already written keep their text."
+          confirmLabel="Yes, ask again"
+          busyLabel="Clearing…"
+          busy={forgetBusy}
+          error={forgetError}
+          onConfirm={() => void confirmForget()}
+          onCancel={closeForget}
+        />
+      )}
+    </div>
+  );
+}

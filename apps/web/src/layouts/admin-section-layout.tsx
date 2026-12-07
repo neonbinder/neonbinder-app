@@ -41,6 +41,9 @@ export const SECTIONS = [
   // tools read in the order the data does — a card names a player, the player
   // names teams, a team belongs to a league.
   { label: "Leagues", path: "/admin/leagues" },
+  // NEO-743. The card-tag vocabulary Tidy Up builds; vocabulary about cards,
+  // like a league is about teams, so it sits beside Leagues.
+  { label: "Tags", path: "/admin/tags" },
   // NEO-170's operator view. Landed as a top-level tab while this section
   // didn't exist yet; its page header planned the move here all along.
   { label: "Pipeline Runs", path: "/admin/pipeline-runs" },
