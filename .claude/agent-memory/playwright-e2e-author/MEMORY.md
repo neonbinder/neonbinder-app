@@ -228,3 +228,4 @@
 - [Settle an on-screen walk card](patterns_settle_an_on_screen_walk_card_from_a_second_tab.md) — NEO-737 step-past: 2nd-tab stint, header-click touch, plants
 - [Card-type chips, feature binder](patterns_card_type_chip_and_feature_binder_specs.md) — NEO-743 team card mint, description not title, MGR toggle, Insert›Base labels; checklist claims; BSC ASR; both-side name strip plant; soft probe
 - [Set Builder Tidy Up All](patterns_set_builder_tidy_up_all_after_a_finished_run.md) — NEO-739 leave via "Back to the Set Builder"; clear run by hand (no end screen); plants
+- [Unknown card tag sources](reference_neo743_unknown_card_tag_fixture_sources.md) — NEO-743: only BSC playerAttribute; no free-chip UI; recorded tokens

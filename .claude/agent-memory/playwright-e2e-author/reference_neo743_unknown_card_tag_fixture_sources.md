@@ -1,0 +1,37 @@
+---
+name: reference-neo743-unknown-card-tag-fixture-sources
+description: Where an unknown card tag (a chip neither ATTRIBUTE_TOKENS nor the attributeTags table knows) can come from for an E2E fixture - only a marketplace's attribute field; no UI path puts a free chip on a hand-made card
+metadata:
+  type: reference
+---
+
+NEO-743 (2026-12-07). An "unknown tag" is a token in `cardTraits(card).other`
+(`convex/lib/cardAttributes.ts`) that `isCodeAttributeToken` does not claim and
+the global `attributeTags` table does not define.
+
+Sources of a card's `attributes`, checked:
+- Card drawer chips: toggles of the code table only; any other stored token is
+  preserved read-only. No free-text chip.
+- Add Card form / quick add: no attributes field at all.
+- Set attributes panel ("Set attribute toggles") and the Set Up wizard grid:
+  node defaults for known traits only.
+- Published / pasted checklist: `chipClaimsOf` (`lib/cards/chip-name-tokens.ts`)
+  reads a fixed regex of card-type chips, and `startCandidateBatch` refuses an
+  unknown chip. So a checklist can never carry a minted token.
+- BSC `playerAttribute` (`parsePlayerAttributeTokens` then
+  `normalizeBscAttributeTokens`) keeps every unmapped token: this is the ONLY
+  source, so the token is fixed by the recording, never per-worker, and lives
+  on a real set (R7a; naming it rewrites that card's title).
+
+Recorded unknown tokens on small sets (survey of the `fake-bsc.sh sets` cache,
+`~/.cache/neonbinder-fake-bsc-sets/data`, one JSON per request; walk
+`response.body` rows' `playerAttribute`, key by `request.body.filters`):
+1995 hockey team sets carry HC (head coach), MAS (mascot), TR (trainer), ACO;
+2026 Topps Now inserts carry WS/WC/ALDS/NLDS; 2026 Topps Pro Debut Base PD;
+2010 Topps Silk Collection MANU. Several of those sets already have sole
+writers (Fort Worth Fire, Roanoke Express, Dayton Bombers): the unknownTag blue
+check adds a stop on those cards, so walk counts there may move.
+
+A per-worker unique unknown tag therefore needs a product or testing path that
+does not exist; ask the coordinator before building around it.
+Related: [[reference_survey_fake_bsc_recordings_for_a_fixture]], [[patterns_trait_chip_specs_neo693]]
