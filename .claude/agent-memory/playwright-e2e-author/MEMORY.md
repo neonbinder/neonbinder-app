@@ -113,6 +113,7 @@
 - [Duplicate key owner](patterns_find_a_duplicate_key_owner_with_captureownerstack.md) — snapshot probe in main.tsx
 - [Axe cost](patterns_axe_cost_options_and_result_types.md) — options() replaces withTags
 - [Axe red: read the nodes](patterns_axe_red_read_the_attachment_nodes.md) — decode the axe attachment in e2e.json; target-size 12px = layout squeeze
+- [Order across roles](patterns_section_order_across_roles_with_or.md) — .or() union is DOM-ordered; nth toHaveAccessibleName; label-swap plant
 - [List overflow](patterns_prove_a_list_overflows_its_scroller.md) — last row in view, first not
 - [Hold a read](patterns_hold_a_read_to_prove_a_wait_line.md) — slow read = no dialog yet
 - [e2e-run in practice](patterns_e2e_run_tool_in_practice.md) — 180 s auto-background, plant re-seeds

@@ -7,6 +7,11 @@
 // (LL stays); 1st turned on joins the description and not the title; each
 // chip's long form is its accessible description; the chips are the stored
 // record (a reload reads them back); the group's last chip fits on screen.
+// The drawer's chips sit in three sections, in order: the "Card attributes"
+// group (RC and the other traits, each named on hover), the "Subset
+// attributes" group (MGR and the card-type chips) and the "Listable" list
+// (where the card can be listed: BSC only with a BSC link, so "Off" on this
+// hand-made card; eBay always "On").
 //
 // Jason (NEO-743): "These should not show up in the title, but in the details
 // & description yes".
@@ -72,7 +77,20 @@ test(
     const drawer = cardDrawer(page, num);
     await expect(drawer.getByRole("textbox", { name: "Card name" })).toHaveValue(cardName);
 
-    const chips = drawer.getByRole("group", { name: "Card attributes" });
+    // NEO-743: three chip sections, in reading order. The anchored regex takes
+    // exactly the two groups, the list is the third, and `or` returns them in
+    // document order, so nth(i) proves the order.
+    const listable = drawer.getByRole("list", { name: "Listable", exact: true });
+    const chipSections = drawer
+      .getByRole("group", { name: /^(Card attributes|Subset attributes)$/ })
+      .or(listable);
+    await expect(chipSections).toHaveCount(3);
+    await expect(chipSections.nth(0)).toHaveAccessibleName("Card attributes");
+    await expect(chipSections.nth(1)).toHaveAccessibleName("Subset attributes");
+    await expect(chipSections.nth(2)).toHaveAccessibleName("Listable");
+    const cardChips = drawer.getByRole("group", { name: "Card attributes", exact: true });
+    // The card-type chips (TC, LL, 1st) and MGR are Subset attributes.
+    const chips = drawer.getByRole("group", { name: "Subset attributes", exact: true });
     const chip = (name: string) => chips.getByRole("button", { name: `Toggle ${name}`, exact: true });
     const saved = drawer.getByRole("status").getByText(/^Saved Attributes$/);
     // A toggle within 10 s of a Regenerate appends ". Description rebuilt" to
@@ -90,10 +108,20 @@ test(
     await expect(chip("LL")).toHaveAttribute("aria-pressed", "false");
     // Hovering a chip shows its long form (its title).
     await expect(chips.getByTitle("Team Card", { exact: true })).toHaveAccessibleName("Toggle TC");
-    // MGR is a toggle now, not a read-only token.
+    // MGR is a toggle now, not a read-only token, and a Subset attribute: it
+    // is not among the Card attributes (whose RC is there, named on hover).
     await expect(chip("MGR")).toHaveAttribute("aria-pressed", "false");
     await expect(chip("MGR")).not.toHaveAttribute("aria-disabled", "true");
-    await expectAccessible(page, { within: chips, label: "Card attributes with the card-type chips" });
+    await expect(cardChips.getByRole("button", { name: "Toggle RC", exact: true })).toBeVisible();
+    await expect(cardChips.getByRole("button", { name: "Toggle MGR", exact: true })).toHaveCount(0);
+    await expect(cardChips.getByTitle("Rookie Card", { exact: true })).toHaveAccessibleName("Toggle RC");
+    // Listable: this hand-made card has no BSC link, so BSC is Off; eBay is
+    // always On. The state is in words as well as colour.
+    const listed = (re: RegExp) => listable.getByRole("listitem").filter({ hasText: re });
+    await expect(listed(/^BSC: Off\b/)).toBeVisible();
+    await expect(listed(/^BSC: On\b/)).toHaveCount(0);
+    await expect(listed(/^eBay: On\b/)).toBeVisible();
+    await expectAccessible(page, { within: chips, label: "Subset attributes with the card-type chips" });
 
     // LL on (the toggle waits out the row's busy state, QUICK gotchas).
     await chips.getByRole("button", { name: "Toggle LL", exact: true, disabled: false }).click();
@@ -111,7 +139,11 @@ test(
     await expect(title).not.toHaveValue(/\bTC\b/);
     await expect(title).not.toHaveValue(/\bLL\b/);
     await expect(drawer.getByRole("button", { name: "Regenerate card title", exact: true })).toBeVisible();
-    await expectAccessible(page, { within: drawer, label: "Card drawer after Regenerate with TC and LL on" });
+    // The whole drawer, so its three chip groups (Card, Subset, Listable) too.
+    await expectAccessible(page, {
+      within: drawer,
+      label: "Card drawer with Card, Subset and Listable chips after Regenerate with TC and LL on",
+    });
 
     // Each card-type chip's long form is its accessible description; the
     // visible text and the name stay the abbreviation.
@@ -158,7 +190,7 @@ test(
     const groupBox = await chips.boundingBox();
     const viewport = page.viewportSize();
     expect(lastBox, "Toggle 1st has a box").not.toBeNull();
-    expect(groupBox, "Card attributes has a box").not.toBeNull();
+    expect(groupBox, "Subset attributes has a box").not.toBeNull();
     expect(viewport, "the page has a viewport").not.toBeNull();
     if (lastBox && groupBox && viewport) {
       expect(lastBox.x).toBeGreaterThanOrEqual(groupBox.x);

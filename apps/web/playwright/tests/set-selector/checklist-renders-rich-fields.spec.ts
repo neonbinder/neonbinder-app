@@ -58,9 +58,10 @@ test(
       "Image Variation; Wearing sunglasses",
     );
     // NEO-743: BSC marks #300b with no ASR, so it is no All-Star (the pair of the #36 check below).
+    // AS is a Subset attribute (the card-type chips); VAR above stays a Card attribute.
     await expect(
       variationDrawer
-        .getByRole("group", { name: "Card attributes", exact: true })
+        .getByRole("group", { name: "Subset attributes", exact: true })
         .getByRole("button", { name: "Toggle AS", exact: true }),
     ).toHaveAttribute("aria-pressed", "false");
     await variationDrawer.getByRole("button", { name: "Done editing card" }).click();
@@ -74,9 +75,11 @@ test(
     await editCardButton(page, "36").click();
     const allStarDrawer = page.getByRole("dialog", { name: "Card #36", exact: true });
     await expect(allStarDrawer.getByRole("textbox", { name: "Card name" })).toHaveValue("Gunnar Henderson");
-    const allStarChips = allStarDrawer.getByRole("group", { name: "Card attributes", exact: true });
+    const allStarChips = allStarDrawer.getByRole("group", { name: "Subset attributes", exact: true });
     await expect(allStarChips.getByRole("button", { name: "Toggle AS", exact: true })).toHaveAttribute("aria-pressed", "true");
-    await expect(allStarChips.getByText("ASR", { exact: true })).toHaveCount(0);
+    // No "ASR" anywhere in the drawer: not a toggle, and not a read-only pill
+    // (those sit among the Card attributes).
+    await expect(allStarDrawer.getByText("ASR", { exact: true })).toHaveCount(0);
     await allStarDrawer.getByRole("button", { name: "Done editing card" }).click();
     await expect(allStarDrawer).toBeHidden();
   },
