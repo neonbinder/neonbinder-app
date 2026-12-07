@@ -29,5 +29,17 @@ export const FEATURE_WORDS: Record<RuleFeature, string> = {
   AW: "Award winners",
   CO: "Coach cards",
   DP: "Draft picks",
+  "1ST": "1st cards",
+};
+
+/**
+ * NEO-743 — a picker option that reads longer than the word the rule says
+ * ("1st cards (first card)" in the picker, "1st cards" in the sentence).
+ * Absent = the option is the word.
+ */
+export const FEATURE_PICKER_LABELS: Partial<Record<RuleFeature, string>> = {
   "1ST": "1st cards (first card)",
 };
+
+export const featurePickerLabel = (feature: RuleFeature): string =>
+  FEATURE_PICKER_LABELS[feature] ?? FEATURE_WORDS[feature];

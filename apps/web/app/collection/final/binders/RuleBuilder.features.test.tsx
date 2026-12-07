@@ -18,6 +18,7 @@ vi.mock("../catalog/search", async (importOriginal) => ({
 }));
 
 import RuleBuilder, { describeSmartRule, FEATURE_WORDS } from "./RuleBuilder";
+import { featurePickerLabel } from "../data/featureWords";
 
 afterEach(cleanup);
 
@@ -42,7 +43,7 @@ describe("the feature picker and its words (NEO-743)", () => {
     const select = screen.getAllByRole("combobox").find((s) => (s as HTMLSelectElement).value === "TC") as HTMLSelectElement;
     const options = [...select.querySelectorAll("option")];
     expect(options.map((o) => o.value)).toEqual([...RULE_FEATURES]);
-    expect(options.map((o) => o.textContent)).toEqual(RULE_FEATURES.map((f) => FEATURE_WORDS[f]));
+    expect(options.map((o) => o.textContent)).toEqual(RULE_FEATURES.map((f) => featurePickerLabel(f)));
   });
 
   it("groups the picker as What's on it, then Card type, without changing order or values", () => {
@@ -60,8 +61,20 @@ describe("the feature picker and its words (NEO-743)", () => {
     expect([...groups[1].querySelectorAll("option")].map((o) => o.value)).toEqual([
       "TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "1ST",
     ]);
-    expect(FEATURE_WORDS["1ST"]).toBe("1st cards (first card)");
     expect(FEATURE_WORDS.FY).toBe("First Year cards");
+  });
+
+  it("words 1ST longer in the picker than in the rule's sentence", () => {
+    render(
+      <Theme>
+        <RuleBuilder rule={featureRule("1ST")} names={{}} onChange={() => undefined} showProblems={false} />
+      </Theme>,
+    );
+    expect(screen.getByRole("option", { name: "1st cards (first card)" })).toBeTruthy();
+    expect(FEATURE_WORDS["1ST"]).toBe("1st cards");
+    expect(describeSmartRule(featureRule("1ST"))).toBe("1st cards");
+    // Every other option reads as its sentence word.
+    for (const f of RULE_FEATURES.filter((x) => x !== "1ST")) expect(featurePickerLabel(f)).toBe(FEATURE_WORDS[f]);
   });
 
   it.each(RULE_FEATURES)("%s is said in words in the rule's sentence", (feature) => {

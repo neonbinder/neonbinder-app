@@ -13,7 +13,7 @@ import {
 import { CameoGlyph } from "../CameoTag";
 import { useSearchText } from "../catalog/search";
 import { searchable, useDrill, useRuleBrands, useSuggestions } from "../data/store";
-import { FEATURE_WORDS } from "../data/featureWords";
+import { FEATURE_WORDS, featurePickerLabel } from "../data/featureWords";
 import type { SmartRule, SmartRuleLeaf, SmartRuleTerm, Suggestion } from "../data/types";
 
 /**
@@ -403,14 +403,14 @@ function LeafEditor({
             <optgroup label="What's on it">
               {RULE_FEATURES.filter((f) => !CARD_TYPE_FEATURES.includes(f)).map((f) => (
                 <option key={f} value={f}>
-                  {FEATURE_WORDS[f]}
+                  {featurePickerLabel(f)}
                 </option>
               ))}
             </optgroup>
             <optgroup label="Card type">
               {RULE_FEATURES.filter((f) => CARD_TYPE_FEATURES.includes(f)).map((f) => (
                 <option key={f} value={f}>
-                  {FEATURE_WORDS[f]}
+                  {featurePickerLabel(f)}
                 </option>
               ))}
             </optgroup>
