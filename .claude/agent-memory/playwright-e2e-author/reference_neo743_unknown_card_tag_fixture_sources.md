@@ -48,3 +48,13 @@ there; locally `--project both` re-seeds between projects.
 A per-worker unique unknown tag therefore needs a product or testing path that
 does not exist; ask the coordinator before building around it.
 Related: [[reference_survey_fake_bsc_recordings_for_a_fixture]], [[patterns_trait_chip_specs_neo693]]
+
+**Spec shape that landed (set-history spec, 2026-12-07):**
+- A Silk title sits at 79/80, so an unknown MANU is often NOT printed: it shows under "Left out to fit"
+  as button "Put back MANU". A "title carries the tag" proof must accept either (`.or`), and the whole
+  "Listing title" group's text contains the token via that button: assert on the title paragraph
+  (`getByRole("paragraph").filter({ hasText: surname })`) and on `Put back <token>` count 0 after.
+- Admin → Tags rows have no name; in rename mode the row's Forget/Rename buttons are replaced by
+  Save/Discard, so a row filtered on its Forget button vanishes mid-rename. Filter on the token pill
+  (`has: getByText(token, { exact: true })`).
+- Blue proof on the tile: sr-only `To check` count 1, `To fix` count 0.
