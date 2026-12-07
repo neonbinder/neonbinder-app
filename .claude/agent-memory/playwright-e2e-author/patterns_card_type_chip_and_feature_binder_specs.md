@@ -55,3 +55,13 @@ Related: [[patterns_trait_chip_specs_neo693]].
   Football's BSC names keep " LL" on #202-207, the checklist's no longer do: 6 name conflicts, the dialog
   opens, and `opens(false)` facts (smart-binder-secondary-player) go red at the saved line. Re-run every
   spec whose fixture set has chip-lettered names after a parser strip change.
+- **Both sides strip through one helper since 48e59eeb** (`lib/cards/chip-name-tokens.ts`, used by the
+  checklist parser and BSC's `parsePlayersField`). smart-binder-secondary-player reads #202's drawer after the
+  fetch: Card name `1983 Passing Leaders - Dan Marino / Steve Bartkowski`, `Toggle LL` pressed. Plant that reaches
+  the name assert (not the saved line): `dropChipTokens` returns its input plus a convex/ comment touch, so both
+  sides keep "LL", the names still agree, Match Cards sits out, and the name reads "... Bartkowski LL". Reverting
+  only BSC's strip reddens earlier, at the saved line (Match Cards opens on #202-207). The plant needs a fetch: a
+  seed where 1984 is still empty (`seed`, then `plant --expect`), and `--fresh` after it.
+- **Learn a live value in one run without stopping the spec:** a temporary `expect.soft(x).toHaveValue("__probe__")`
+  plus `expect.soft(dialog).toMatchAriaSnapshot("- text: __probe__")` prints the value and the whole dialog's
+  ARIA tree in the report while the rest of the spec still runs. Replace it with the real assert before the plant.
