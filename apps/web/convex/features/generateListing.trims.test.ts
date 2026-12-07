@@ -209,8 +209,8 @@ describe("NEO-713 the fewest trims that fit, and none when none fits", () => {
     trimmedOnly(card, a);
   });
 
-  // NEO-711 — the whole team was step 14, now 15 (step 13 and the cameo, 14, went in above it).
-  test("ten over: no trim is enough, so they all go back and step 16 takes the team", () => {
+  // NEO-711 — the whole team was step 14, now 19 (NEO-746 put Case Hit, SP and RC above the line).
+  test("ten over: no trim is enough, so they all go back and step 19 takes the team", () => {
     const a = shortens(
       {
         ...topps,
@@ -224,12 +224,12 @@ describe("NEO-713 the fewest trims that fit, and none when none fits", () => {
       "2024 Topps Chrome Update Series Sapphire Edition Gold Wave Red J.T. Realmuto #27",
     );
     expect(a.dropped).toEqual(["Blue Jays"]);
-    expect(a.tidyUpSteps).toEqual([16]);
+    expect(a.tidyUpSteps).toEqual([19]);
   });
 
-  // NEO-711 — team 14 -> 15, number 15 -> 16.
+  // NEO-746 — team 19, number 20.
   // NEO-713 — after the team, two over: the "#" and one period (the earlier).
-  test("twelve over: the team goes (16), then two trims finish it before the number (17) is needed", () => {
+  test("twelve over: the team goes (19), then two trims finish it before the number (20) is needed", () => {
     const card: ListingCardInputs = {
       ...topps,
       setName: "Chrome Update Series Sapphire Edition Gold Wave Green",
@@ -244,7 +244,7 @@ describe("NEO-713 the fewest trims that fit, and none when none fits", () => {
     );
     // The number is still there, so only the team is left out.
     expect(a.dropped).toEqual(["Blue Jays"]);
-    expect(a.tidyUpSteps).toEqual([16]);
+    expect(a.tidyUpSteps).toEqual([19]);
   });
 });
 
@@ -498,8 +498,8 @@ describe("NEO-711 the plural trim: \"Autographed\" -> \"Autograph\" in the level
     trimmedOnly(tight, a);
   });
 
-  // NEO-711 — five trims now; the whole team is step 15 (was 14).
-  test("put back with the others when all five do not fit: step 16 takes the team", () => {
+  // NEO-711 — five trims now; the whole team is step 19.
+  test("put back with the others when all five do not fit: step 19 takes the team", () => {
     const over: ListingCardInputs = {
       ...card,
       setName: "Chrome Update Series Gold",
@@ -511,7 +511,7 @@ describe("NEO-711 the plural trim: \"Autographed\" -> \"Autograph\" in the level
       "2024 Topps Chrome Update Series Gold Autographed Memorabilia Paul Skenes #AM-7",
     );
     expect(a.dropped).toEqual(["Pirates"]);
-    expect(a.tidyUpSteps).toEqual([16]);
+    expect(a.tidyUpSteps).toEqual([19]);
   });
 
   test("never in the set name: the set's \"Autographed\" stays while the level's plural goes singular", () => {
@@ -1039,22 +1039,24 @@ describe("NEO-713 the refill keeps a word back with the fewest trims that fit", 
   const swatches: ListingCardInputs = {
     year: "2024",
     manufacturer: "Topps",
-    setName: "Chrome Update " + "S".repeat(24),
+    setName: "Chrome Update " + "S".repeat(22),
     titleLevels: [{ name: "Jersey Swatches" }, { name: "Patches" }],
     cardNumber: "34",
     playerNames: ["Juan Soto"],
     teamNames: ["Philadelphia Phillies"],
     sport: "Baseball",
-    isRookie: true,
+    // NEO-746 (Jason, 2026-12-06): RC is step 17, above the team, so it can no
+    // longer be the token that stays; AUTO (step 27) is.
+    autographed: "On Card",
   };
 
   test("the number comes back bare, with both plurals singular, instead of staying out", () => {
     const a = assessListingTitle(swatches, quiet);
-    expect(a.title).toBe("2024 Topps Chrome Update SSSSSSSSSSSSSSSSSSSSSSSS Jersey Swatch Patch Soto 34 RC");
+    expect(a.title).toBe("2024 Topps Chrome Update SSSSSSSSSSSSSSSSSSSSSS Jersey Swatch Patch Soto 34 AUTO");
     expect(a.title.length).toBe(80);
-    // Only the team (16) and the first name are out; the number is not.
+    // Only the team (19) and the first name (24) are out; the number is not.
     expect(a.dropped).toEqual(["Juan"]);
-    expect(a.tidyUpSteps).toEqual([16, 22]);
+    expect(a.tidyUpSteps).toEqual([19, 24]);
     expect(leftOutOfTitle(swatches, a.title)).not.toContain("#34");
     expect(a.title).toContain(" 34 ");
   });
@@ -1068,7 +1070,7 @@ describe("NEO-713 the refill keeps a word back with the fewest trims that fit", 
       teamNames: [],
       sport: undefined,
     };
-    const raw = uncapped.assessListingTitle(without).title.replace(/ Rookie$/, "");
+    const raw = uncapped.assessListingTitle(without).title;
     expect(raw.length).toBe(85);
     const a = assessListingTitle(swatches, quiet);
     // 85 - 5 = 80: the title is exactly the full one less those five.
@@ -1095,8 +1097,8 @@ describe("NEO-713 the refill keeps a word back with the fewest trims that fit", 
     expect(a.title.length).toBeLessThanOrEqual(80);
     expect(a.dropped).toEqual([]);
     expect(a.tidyUp).toBe(false);
-    // Only the team (step 16, quiet here) is out.
-    expect(a.tidyUpSteps).toEqual([16]);
+    // Only the team (step 19, quiet here) is out.
+    expect(a.tidyUpSteps).toEqual([19]);
     // The two people are one thing to put back or leave out: the cameo is in.
     expect(leftOutOfTitle(card, a.title)).not.toContain("Bo Ek");
   });
@@ -1116,16 +1118,17 @@ describe("NEO-713 the refill keeps a word back with the fewest trims that fit", 
   test("after cuts, a trim and the refill: the title fits on the fewest trims and lists no trim as left out", () => {
     const card: ListingCardInputs = {
       ...base,
-      setName: "Chrome Update " + "S".repeat(28),
+      setName: "Chrome Update " + "S".repeat(26),
       titleLevels: [{ name: "Jersey Swatches" }],
       cardNumber: "12",
       playerNames: ["J.T. Realmuto"],
       cameoNames: ["Bo Ek"],
       teamNames: ["Houston Astros"],
-      isRookie: true,
+      // NEO-746: AUTO (27) stays where RC (17) used to.
+      autographed: "On Card",
     };
     const a = assessListingTitle(card, quiet);
-    expect(a.title).toBe("2024 Topps Chrome Update SSSSSSSSSSSSSSSSSSSSSSSSSSSS Jersey Swatch Realmuto RC");
+    expect(a.title).toBe("2024 Topps Chrome Update SSSSSSSSSSSSSSSSSSSSSSSSSS Jersey Swatch Realmuto AUTO");
     expect(a.title.length).toBe(79);
     expect(a.dropped).toEqual(["Bo Ek", "#12", "J.T."]);
     const left = leftOutOfTitle(card, a.title);
@@ -1190,13 +1193,13 @@ describe("NEO-713 the refill keeps a word back with the fewest trims that fit", 
       trimmedOnly(card, a);
     });
 
-    test("one more than they can save: none are applied, the number goes (17) and the periods stay", () => {
+    test("one more than they can save: none are applied, the number goes (20) and the periods stay", () => {
       const card = grownTo(make, 84);
       const a = assessListingTitle(card);
       expect(a.title).toContain("J.T. Realmuto");
       expect(a.title).not.toContain("12");
       expect(a.dropped).toEqual(["#12"]);
-      expect(a.tidyUpSteps).toEqual([17]);
+      expect(a.tidyUpSteps).toEqual([20]);
       expect(a.title.length).toBeLessThanOrEqual(80);
     });
 

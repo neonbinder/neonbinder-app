@@ -45,7 +45,7 @@ const LONG_SET: ListingSetContext = {
     "Chrome Update Series Sapphire Edition Platinum Anniversary Collectors Box",
 };
 
-/** A set name that fits only once the player's first name is cut (NEO-535; NEO-711 step 20). */
+/** A set name that fits only once the player's first name is cut (NEO-535; NEO-711 step 24). */
 const FIRST_NAME_SET: ListingSetContext = {
   ...SET,
   setNameValue: "Chrome Update Series Sapphire Edition Platinum Anniversary",
@@ -598,7 +598,7 @@ describe("buildCardRowForInsert — the operator's pre-save answer", () => {
 describe("a generational suffix: every one goes at NEO-711 step 13 (was trim 5, \"Jr\" only; NEO-335: never trimmed)", () => {
   /**
    * Every description length from "everything fits" to "over the cap after
-   * every cut", so the first-name cut (NEO-711 step 21) is reached for every
+   * every cut", so the first-name cut (NEO-711 step 24) is reached for every
    * name shape below.
    */
   function sweep(playerNames: string[]) {

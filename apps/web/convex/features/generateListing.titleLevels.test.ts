@@ -372,8 +372,8 @@ describe("Base is in the full title and is the first thing cut", () => {
  * NEO-693 (Jason, 2026-11-29): "we don't need VAR itself in the title. We need
  * Variation: Sliding or just Variation if we don't know anymore." The words
  * come down in steps: step 3 (quiet) "Variation: X" -> "VAR: X" and
- * "Variation" -> "VAR"; step 17 (Tidy Up) "VAR: X" -> "Variation", only when
- * that cut alone brings the title to the cap; step 23 (Tidy Up) "VAR: X" ->
+ * "Variation" -> "VAR"; step 21 (Tidy Up) "VAR: X" -> "Variation", only when
+ * that cut alone brings the title to the cap; step 26 (Tidy Up) "VAR: X" ->
  * "VAR". "VAR" itself never goes. (Steps 16 and 22 until NEO-711 put the
  * generational suffixes at step 13, 2026-12-01.)
  */
@@ -402,9 +402,9 @@ describe("a variation comes down in steps; VAR is never cut", () => {
     expect(bare.tidyUp).toBe(false);
   });
 
-  test("step 17, Tidy Up: \"VAR: <name>\" -> \"Variation\" when that cut alone fits; the name is left out", () => {
-    // NEO-711: step 17 moved after the number (16). At 88 the number alone
-    // now fits, so the card is 90: the number goes, step 17 fits, and the
+  test("step 21, Tidy Up: \"VAR: <name>\" -> \"Variation\" when that cut alone fits; the name is left out", () => {
+    // NEO-711: step 21 moved after the number (20). At 88 the number alone
+    // now fits, so the card is 90: the number goes, step 21 fits, and the
     // refill brings the number back bare. It was 88, "Ichiro #7 Variation".
     const a = titleAt(sliding, 90);
     expect(a.title).toMatch(/Ichiro 7 Variation$/);
@@ -412,12 +412,12 @@ describe("a variation comes down in steps; VAR is never cut", () => {
     expect(a.dropped).toEqual(["Sliding"]);
     expect(a.tidyUp).toBe(true);
     expect(a.coreFits).toBe(false);
-    // A title that took step 17 keeps "Variation": step 23 never reaches it.
+    // A title that took step 21 keeps "Variation": step 26 never reaches it.
     expect(a.title).not.toMatch(/VAR\b/);
   });
 
-  test("step 17 is skipped when it would not alone fit; step 23 then takes \"VAR: <name>\" to \"VAR\"", () => {
-    // NEO-711: at 92 step 17 now fits once the number (16) is out, so the
+  test("step 21 is skipped when it would not alone fit; step 26 then takes \"VAR: <name>\" to \"VAR\"", () => {
+    // NEO-711: at 92 step 21 now fits once the number (20) is out, so the
     // card is 93: 17 does not fit, 23 does, and the number comes back. It
     // was 92.
     const a = titleAt(sliding, 93);

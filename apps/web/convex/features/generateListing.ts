@@ -117,9 +117,9 @@ export type ListingCardInputs = {
    * NEO-528 + NEO-535 — the NB names of the people also pictured on the card
    * (its cameos), in stored order. The title names them
    * after the card's own players while there is room. NEO-711: they go at
-   * step 15, after the sport, the Rookie steps, the print run, part of the
-   * team and the names' generational suffixes, as the first step below the
-   * Tidy Up line
+   * step 18, after the sport, the Rookie steps, the print run, part of the
+   * team, the names' generational suffixes, Case Hit, SP and RC, as the first
+   * step below the Tidy Up line
    * (Jason, 2026-12-01: "Cameo goes into Tidy Up now"). The description
    * states them on a line of their own.
    */
@@ -270,7 +270,7 @@ export type ListingCardInputs = {
    * typed name that has no row yet, a row with no location — simply has none.
    * The title gives part of a team up before the team itself (step 13: the
    * location, or a college team's mascot); a team without a split can only
-   * be dropped whole (step 16).
+   * be dropped whole (step 19).
    */
   teamSplits?: ListingTeamSplit[];
   /**
@@ -293,7 +293,7 @@ export type ListingTitleAssessment = {
   /** `title.length <= LISTING_TITLE_MAX`: the title can be listed as it is. */
   fits: boolean;
   /**
-   * The title lost at least one player's first name (step 22) that the
+   * The title lost at least one player's first name (step 24) that the
    * refill could not put back.
    */
   firstNameLost: boolean;
@@ -312,8 +312,8 @@ export type ListingTitleAssessment = {
    */
   shortNameUsed?: true;
   /**
-   * NEO-609 — a Tidy Up cut (steps 15-27: a cameo, a whole team, the card
-   * number, a variation's name, SP, RELIC, a first name, RC or AUTO) is still out after
+   * NEO-609 — a Tidy Up cut (steps 18-27: a cameo, a whole team, the card
+   * number, a variation's name, RELIC, a first name or AUTO) is still out after
    * the refill. A trim (the "#" included) is never one. True for a title
    * built from the box too when the box version cut one. What a parallel
    * copy's "does the builder's title work" test reads
@@ -322,9 +322,9 @@ export type ListingTitleAssessment = {
    */
   tidyUp: boolean;
   /**
-   * NEO-711 — every Tidy Up step (15-27) whose cut is still out after the
+   * NEO-711 — every Tidy Up step (18-27) whose cut is still out after the
    * refill, sorted, each once, whether or not the caller made it quiet. Step
-   * 14 is a cameo, 15 a whole team (`TIDY_UP_STEP_TEAM`), 16 the card number
+   * 18 is a cameo, 19 a whole team (`TIDY_UP_STEP_TEAM`), 20 the card number
    * (`TIDY_UP_STEP_NUMBER`).
    */
   tidyUpSteps: number[];
@@ -537,9 +537,9 @@ const AUTO_WORDS: ReadonlySet<string> = new Set([
 ]);
 const ROOKIE_WORDS: ReadonlySet<string> = new Set(["rookie", "rookies", "rc", "rcs"]);
 const RELIC_WORDS: ReadonlySet<string> = new Set(["relic", "relics"]);
-/** NEO-609 — a title that says "Memorabilia" lets RELIC go at step 19. */
+/** NEO-609 — a title that says "Memorabilia" lets RELIC go at step 22. */
 const MEMORABILIA_WORDS: ReadonlySet<string> = new Set(["memorabilia"]);
-/** NEO-609 — a title that says "Signature(s)" lets AUTO go at step 20. */
+/** NEO-609 — a title that says "Signature(s)" lets AUTO go at step 23. */
 const SIGNATURE_WORDS: ReadonlySet<string> = new Set(["signature", "signatures"]);
 
 function says(text: string, words: ReadonlySet<string>): boolean {
@@ -606,7 +606,7 @@ function otherAttributesOf(inputs: ListingCardInputs): string[] {
 }
 
 /**
- * NEO-535 — a player's name with the first name cut (step 22), or undefined
+ * NEO-535 — a player's name with the first name cut (step 24), or undefined
  * when it may not be cut. One display name per player (`players.name`); the
  * first WORD goes, and only when the name has two or more words not counting
  * a trailing Jr./Sr./II/III/IV (the suffix list in
@@ -918,8 +918,8 @@ type TailKind =
 /**
  * NEO-693 (Jason, 2026-11-29) — how a variation's token reads as it is cut
  * down: "Variation: Sliding" (or "Variation"), then "VAR: Sliding" (step 3,
- * quiet), then either "Variation" (step 18, Tidy Up, only when that cut alone
- * brings the title to the cap) or "VAR" (step 24, Tidy Up). "VAR" never goes.
+ * quiet), then either "Variation" (step 21, Tidy Up, only when that cut alone
+ * brings the title to the cap) or "VAR" (step 26, Tidy Up). "VAR" never goes.
  */
 type VariationStage = "full" | "var" | "variation" | "varOnly";
 
@@ -1505,18 +1505,19 @@ type Repeats = {
   auto: boolean;
   rc: boolean;
   relic: boolean;
-  /** "Memorabilia" is said: RELIC goes at step 19 instead of 23. */
+  /** "Memorabilia" is said: RELIC goes at step 22 instead of 25. */
   memorabilia: boolean;
-  /** "Signature(s)" is said: AUTO goes at step 20 instead of 27. */
+  /** "Signature(s)" is said: AUTO goes at step 23 instead of 27. */
   signature: boolean;
 };
 
 /**
  * The cut list's steps (NEO-711, Jason 2026-11-30: "when we refer to these we
- * always just use whole numbers"). Steps 1-11 and 14 are quiet cuts, 12 and 13 real ones. From
+ * always just use whole numbers"). Steps 1-11 and 14 are quiet cuts, 12, 13 and
+ * 15-17 real ones. From
  * `TIDY_UP_STEP` on, a cut that is still out after the refill sends the card
  * to Tidy Up ("there are decisions that a human may want to make
- * differently"), unless the caller made that step quiet (16 and 17 only,
+ * differently"), unless the caller made that step quiet (19 and 20 only,
  * `AssessListingTitleOptions.quiet`).
  */
 const ROW = {
@@ -1545,21 +1546,27 @@ const ROW = {
   teamPart: 13,
   /** NEO-711 — every generational suffix (Jr, Sr, II, III, IV) in the names. */
   suffix: 14,
+  /**
+   * NEO-746 (Jason, 2026-12-06: "Case Hit should not be where it is" and "we
+   * should move 21, 25 and 26 to right after 14 so they are above the tidy up
+   * line") — Case Hit, SP / SSP and RC sit above the Tidy Up line, so a cut
+   * still out is shown as left out but never sends the card to Tidy Up.
+   */
+  caseHit: 15,
+  shortPrint: 16,
+  rc: 17,
   // --- the Tidy Up line ---
-  cameo: 15,
-  team: 16,
-  number: 17,
+  cameo: 18,
+  team: 19,
+  number: 20,
   /** NEO-693 — "VAR: X" -> "Variation", only when that cut alone fits. */
-  variationToWord: 18,
-  relicMemorabilia: 19,
-  autoSignature: 20,
-  caseHit: 21,
-  firstName: 22,
-  relic: 23,
-  /** NEO-693 — "VAR: X" -> "VAR" (may run after 18); "VAR" itself is never cut. */
-  variationToVar: 24,
-  shortPrint: 25,
-  rc: 26,
+  variationToWord: 21,
+  relicMemorabilia: 22,
+  autoSignature: 23,
+  firstName: 24,
+  relic: 25,
+  /** NEO-693 — "VAR: X" -> "VAR" (may run after 21); "VAR" itself is never cut. */
+  variationToVar: 26,
   auto: 27,
 } as const;
 /**
@@ -1576,7 +1583,9 @@ export const TIDY_UP_STEP_NUMBER = ROW.number;
 /**
  * A step whose cut is a loss: a meaningful token an operator is shown as left
  * out, and one that holds a repeat back from the refill while it is out. Part
- * of the print run (12), part of a team (13) and everything below the Tidy Up line (the cameos, 15, on).
+ * of the print run (12), part of a team (13), Case Hit, SP and RC (15-17, above
+ * the Tidy Up line since NEO-746) and everything below the line (the cameos,
+ * 18, on).
  * Not the generational suffixes (14): a dropped suffix is never shown as left
  * out, as it was not while it was a trim.
  */
@@ -1603,7 +1612,7 @@ type Cut = {
   applies?: () => boolean;
   /**
    * NEO-693 — made only when it alone brings the title to the cap
-   * (step 18): the loop tries it and undoes it when the title still does not
+   * (step 21): the loop tries it and undoes it when the title still does not
    * fit.
    */
   onlyIfFits?: true;
@@ -1644,23 +1653,26 @@ type Cut = {
  *      `isGenerationalSuffix` in lib/players/name-fragment reads them) in the
  *      players' and cameos' names, in one cut (NEO-711, Jason 2026-12-01;
  *      the old trim 5, "Jr"). Never listed as left out.
+ *   15 Case Hit (NEO-693; above the line since NEO-746, Jason 2026-12-06:
+ *      "Case Hit should not be where it is" and "we should move 21, 25 and 26
+ *      to right after 14 so they are above the tidy up line"). A real cut:
+ *      listed as left out, never a Tidy Up
+ *   16 SP / SSP (NEO-746, as 15)
+ *   17 RC (NEO-746, as 15)
  *   --- Tidy Up line: from here a cut still out after the refill sends the
  *       card to Tidy Up ---
- *   15 cameos (the people also pictured), last first, each whole name
+ *   18 cameos (the people also pictured), last first, each whole name
  *      (NEO-528; below the line since NEO-711, Jason 2026-12-01)
- *   16 whole teams, last first, the shortened ones included ("Drop Team when
+ *   19 whole teams, last first, the shortened ones included ("Drop Team when
  *      necessary" makes it quiet)
- *   17 the card number ("Drop Number when necessary" makes it quiet)
- *   18 "VAR: X" -> "Variation", only when that cut alone brings the title
+ *   20 the card number ("Drop Number when necessary" makes it quiet)
+ *   21 "VAR: X" -> "Variation", only when that cut alone brings the title
  *      to the cap (NEO-693)
- *   19 RELIC, when the title says Memorabilia
- *   20 AUTO, when the title says Signature(s) (EXCH with it)
- *   21 Case Hit (NEO-693)
- *   22 first names, last player first, one per cut
- *   23 RELIC
- *   24 "VAR: X" -> "VAR" (NEO-693; may run after 18)
- *   25 SP / SSP
- *   26 RC
+ *   22 RELIC, when the title says Memorabilia
+ *   23 AUTO, when the title says Signature(s) (EXCH with it)
+ *   24 first names, last player first, one per cut
+ *   25 RELIC
+ *   26 "VAR: X" -> "VAR" (NEO-693; may run after 21)
  *   27 AUTO (EXCH with it)
  *
  * Before every cut, while the title is over 80, the small trims are tried
@@ -1815,7 +1827,7 @@ function planCuts(state: TitleState, repeats: Repeats): Cut[] {
   if (state.players.some((p) => hasSuffix(p.full)) || state.cameos.some((c) => hasSuffix(c.name))) {
     add(ROW.suffix, () => { state.suffixesOut = true; }, [() => { state.suffixesOut = false; }]);
   }
-  // Step 15 (NEO-528, NEO-711) — the cameos, the first step below the Tidy Up
+  // Step 18 (NEO-528, NEO-711) — the cameos, the first step below the Tidy Up
   // line. A meaningful cut (`real`), so a repeat is not put back while a
   // cameo is still out.
   for (const [index, cameo] of [...state.cameos.entries()].reverse()) {
@@ -1870,7 +1882,7 @@ function teamPlace(state: TitleState, token: TailToken): number {
 
 /**
  * The latent tokens as cuts already made, ranked where the cut list would
- * have cut them: the sport at step 9, a team at step 16 in its last-first
+ * have cut them: the sport at step 9, a team at step 19 in its last-first
  * place. The variation is never cut, so a latent one (left out because the
  * title said it) ranks past the list and comes back first, the moment
  * whatever said it has been cut.
@@ -1910,7 +1922,7 @@ function latentCuts(state: TitleState): Cut[] {
 
 /**
  * NEO-711 — the Tidy Up steps a caller may make quiet: "Drop Team when
- * necessary" (step 16) and "Drop Number when necessary" (step 17). Quiet
+ * necessary" (step 19) and "Drop Number when necessary" (step 20). Quiet
  * changes only whether a cut still out sends the card to Tidy Up; the cut
  * order, and so the title, is the same either way.
  */
@@ -2100,7 +2112,7 @@ export function assessListingTitle(
 
 /**
  * NEO-711 — the left-out list as the flag reads it when a step is quiet: the
- * card's team names (step 16) and its `#<number>` (step 17) are not counted.
+ * card's team names (step 19) and its `#<number>` (step 20) are not counted.
  */
 function withoutQuietSteps(
   inputs: ListingCardInputs,
@@ -2284,8 +2296,8 @@ export function leftOutOfTitle(
   if (shortPrint && shortPrint !== "None" && !said(shortPrint.toLowerCase())) add(shortPrint);
   if (inputs.isRookie && !repeatOf(ROOKIE_WORDS)) add("RC");
   if (inputs.isRelic && !repeatOf(RELIC_WORDS)) add("RELIC");
-  // NEO-693 — a variation's name can come down to "VAR" (step 24) or
-  // "Variation" (step 18); the name is then what the title left out. A card
+  // NEO-693 — a variation's name can come down to "VAR" (step 26) or
+  // "Variation" (step 21); the name is then what the title left out. A card
   // with no name says only that it is one, and "VAR" or "Variation" says it.
   // The other chips (ERR, UER ...) are never listed: they close the title and
   // are the first thing it gives up.
