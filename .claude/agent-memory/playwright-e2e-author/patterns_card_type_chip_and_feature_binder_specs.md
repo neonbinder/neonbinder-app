@@ -65,3 +65,12 @@ Related: [[patterns_trait_chip_specs_neo693]].
 - **Learn a live value in one run without stopping the spec:** a temporary `expect.soft(x).toHaveValue("__probe__")`
   plus `expect.soft(dialog).toMatchAriaSnapshot("- text: __probe__")` prints the value and the whole dialog's
   ARIA tree in the report while the rest of the spec still runs. Replace it with the real assert before the plant.
+
+- **Optgroups in a closed `<select>` (PW 1.63):** `select.getByRole("group")` finds 0 (options are special-cased
+  visible, optgroups are not) and PW never names an optgroup from its `label` attribute (Chromium does). Use
+  `getByRole("group", { includeHidden: true })`, count them, `toHaveAttribute("label", ...)` and each group's
+  option count. The smart-binder "Which" picker: "What's on it" 13, "Card type" 11, last option `1st cards (first card)`.
+- **Collection card detail "Card type" row:** open from the checklist with `Details for #N` (exact, one copy);
+  dialog name matches `#N\b`; term `/^Card type$/` (the panel also has "Type"/"Insert": match exactly), definition
+  `/^Team Card$/`. Negative on a chipless card after a positive `/^Set$/` term. Plant: `CardTypesRow` returns null.
+- **Chip title:** `chips.getByTitle("Team Card", { exact: true })` toHaveAccessibleName("Toggle TC").
