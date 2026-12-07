@@ -433,7 +433,7 @@ describe("addCustomCard — the legacy `players` name array", () => {
     const cardId = await asAdmin.mutation(api.selectorOptions.addCustomCard, {
       selectorOptionId: leafId,
       cardNumber: "620",
-      cardName: "Legacy Client Card",
+      cardName: "Card #620",
       players: ["  Aaron Judge  ", "", "   ", "Francisco Lindor"],
     });
 
@@ -560,7 +560,7 @@ describe("addCustomCard — the listing title names the LINKED players", () => {
     const cardId = await asAdmin.mutation(api.selectorOptions.addCustomCard, {
       selectorOptionId: leafId,
       cardNumber: "631",
-      cardName: "Legacy Client Card",
+      cardName: "Card #620",
       players: ["Shohei Ohtani"],
     });
 

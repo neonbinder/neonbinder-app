@@ -3,7 +3,8 @@
 // “<printed>” as a name for this player", checked by default, between its heading and the picks.
 // Picking the close match with the box left on links the card to him AND keeps the printed
 // spelling as one of his aliases (player data): Player Management's "Aliases" box shows it, and
-// his card list holds the card.
+// his card list holds the card. The linked card's listing title keeps the printed spelling
+// (NEO-742: the card's name stands where the players go).
 //
 // Why this fixture reaches the panel and nothing earlier (convex/players.ts `nearMatches`,
 // convex/lib/entityNearMatch.ts `rankPlayerCandidates`): the card prints `Josh Pnm<token>` and
@@ -97,6 +98,14 @@ test(
     await expect(row.getByText(ON_FILE, { exact: true })).toBeVisible();
     await expect(matches).toHaveCount(0);
     await expect(pinkTile(page, "Player")).toHaveCount(0);
+    // NEO-742 (Jason, 2026-12-06): the title puts the card's own name where the players go, so the
+    // link rewrites it with the printed spelling, never his NB name. "Josh <surname>" is made of the
+    // linked player's printed name, so it is one person, titled as printed (computed offline with
+    // `assessListingTitle`: the custom sport says the same word as the surname, so it is not
+    // repeated; before NEO-742 the linked card titled "Joshua <surname>").
+    const titleTile = tidyTile(page, "Listing title");
+    await expect(titleTile.getByText(`${YEAR} Topps ${SET} Base Insert ${PRINTED} #1`, { exact: true })).toBeVisible();
+    await expect(titleTile.getByText(ON_FILE)).toHaveCount(0);
     await saveForLater(page);
 
     // ── STEP 3: Player Management: the card is his, and the printed spelling is now his alias ──

@@ -63,7 +63,7 @@ function leftOutLists(): string[][] {
 }
 
 function card(n: string, extra: Partial<PreviewCardForTitles> = {}): PreviewCardForTitles {
-  return { cardNumber: n, cardName: `Card ${n}`, players: ["Shohei Ohtani"], ...extra };
+  return { cardNumber: n, cardName: `Card #${n}`, players: ["Shohei Ohtani"], ...extra };
 }
 
 function setup(props: {
@@ -119,11 +119,11 @@ describe("CardTitlesStep — what is on screen", () => {
       }),
     ).toBeTruthy();
 
-    const variation = screen.getByRole("textbox", { name: "Variation for #2 Card 2" });
+    const variation = screen.getByRole("textbox", { name: "Variation for #2 Card #2" });
     expect((variation as HTMLInputElement).value).toBe(LONG_VARIATION);
     expect(screen.getByText(`${LONG_VARIATION.length}/65`)).toBeTruthy();
 
-    const title = screen.getByRole("textbox", { name: "Title for #1 Card 1" }) as HTMLInputElement;
+    const title = screen.getByRole("textbox", { name: "Title for #1 Card #1" }) as HTMLInputElement;
     expect(title.value).toBe(`2026 Topps ${FIRST_NAME_SET} Ohtani #1`);
     expect(screen.getAllByText(`${title.value.length}/80`).length).toBeGreaterThan(0);
   });
@@ -145,7 +145,7 @@ describe("CardTitlesStep — what is on screen", () => {
   test("NEO-535: retyping a cut word takes it off the note", () => {
     setup({ cards: [card("1")] });
     expect(leftOutLists()).toEqual([["Shohei"]]);
-    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card 1" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card #1" }), {
       target: { value: `2026 Topps Chrome Shohei Ohtani #1` },
     });
     expect(leftOutLists().flat()).not.toContain("Shohei");
@@ -155,7 +155,7 @@ describe("CardTitlesStep — what is on screen", () => {
 
   test("NEO-535: a title the builder could not fit arrives over the cap, said once, never cut", () => {
     setup({ cards: [card("1")], titleContext: OVER });
-    const field = screen.getByRole("textbox", { name: "Title for #1 Card 1" }) as HTMLTextAreaElement;
+    const field = screen.getByRole("textbox", { name: "Title for #1 Card #1" }) as HTMLTextAreaElement;
     expect(field.value).toContain(OVER_SET);
     expect(field.value.length).toBeGreaterThan(80);
     expect(field.getAttribute("aria-invalid")).toBe("true");
@@ -165,29 +165,29 @@ describe("CardTitlesStep — what is on screen", () => {
 
   test("two rows the same words would name get distinct field names", () => {
     setup({ cards: [card("7"), card("7")] });
-    expect(screen.getByRole("textbox", { name: "Title for #7 Card 7, card 1 of 2" })).toBeTruthy();
-    expect(screen.getByRole("textbox", { name: "Title for #7 Card 7, card 2 of 2" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Title for #7 Card #7, card 1 of 2" })).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: "Title for #7 Card #7, card 2 of 2" })).toBeTruthy();
   });
 });
 
 describe("CardTitlesStep — inline edit", () => {
   test("typing makes the title theirs: meter follows, 'Use generated title' appears, blur tells the wizard", () => {
     const { onAnswersChange } = setup({ cards: [card("1")] });
-    const field = screen.getByRole("textbox", { name: "Title for #1 Card 1" });
+    const field = screen.getByRole("textbox", { name: "Title for #1 Card #1" });
     fireEvent.change(field, { target: { value: "2026 Topps Chrome Ohtani #1 RC" } });
     expect(screen.getByText("30/80")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Use generated title for #1 Card 1" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Use generated title for #1 Card #1" })).toBeTruthy();
     fireEvent.blur(field);
     expect(onAnswersChange).toHaveBeenLastCalledWith([{ listingTitle: "2026 Topps Chrome Ohtani #1 RC" }]);
   });
 
   test("'Use generated title' puts the generated title back", () => {
     const { onAnswersChange } = setup({ cards: [card("1")] });
-    const field = screen.getByRole("textbox", { name: "Title for #1 Card 1" }) as HTMLInputElement;
+    const field = screen.getByRole("textbox", { name: "Title for #1 Card #1" }) as HTMLInputElement;
     const generated = field.value;
     fireEvent.change(field, { target: { value: "Mine #1" } });
     fireEvent.blur(field);
-    fireEvent.click(screen.getByRole("button", { name: "Use generated title for #1 Card 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use generated title for #1 Card #1" }));
     expect(field.value).toBe(generated);
     fireEvent.blur(field);
     expect(onAnswersChange).toHaveBeenLastCalledWith([undefined]);
@@ -195,7 +195,7 @@ describe("CardTitlesStep — inline edit", () => {
 
   test("past the cap: 'Too long to list as-is.' as a polite status, never an alert", () => {
     setup({ cards: [card("1")] });
-    const field = screen.getByRole("textbox", { name: "Title for #1 Card 1" });
+    const field = screen.getByRole("textbox", { name: "Title for #1 Card #1" });
     fireEvent.change(field, { target: { value: "t".repeat(84) } });
     expect(screen.getByRole("status").textContent).toBe("Too long to list as-is.");
     expect(field.getAttribute("aria-invalid")).toBe("true");
@@ -205,7 +205,7 @@ describe("CardTitlesStep — inline edit", () => {
 
   test("Enter settles in place and never reaches the wizard", () => {
     const { onAnswersChange, onWizardKey } = setup({ cards: [card("1")] });
-    const field = screen.getByRole("textbox", { name: "Title for #1 Card 1" });
+    const field = screen.getByRole("textbox", { name: "Title for #1 Card #1" });
     fireEvent.change(field, { target: { value: "Mine #1" } });
     fireEvent.keyDown(field, { key: "Enter" });
     expect(onAnswersChange).toHaveBeenLastCalledWith([{ listingTitle: "Mine #1" }]);
@@ -214,7 +214,7 @@ describe("CardTitlesStep — inline edit", () => {
 
   test("Escape undoes what was typed since focus, in place; with nothing to undo it is the wizard's", () => {
     const { onWizardKey } = setup({ cards: [card("1")] });
-    const field = screen.getByRole("textbox", { name: "Title for #1 Card 1" }) as HTMLInputElement;
+    const field = screen.getByRole("textbox", { name: "Title for #1 Card #1" }) as HTMLInputElement;
     const generated = field.value;
     fireEvent.focus(field);
     fireEvent.change(field, { target: { value: "Mine #1" } });
@@ -229,7 +229,7 @@ describe("CardTitlesStep — inline edit", () => {
   test("an edit settles on its own a beat after typing stops, and on unmount", () => {
     vi.useFakeTimers();
     const { onAnswersChange, unmount } = setup({ cards: [card("1"), card("2")] });
-    const first = screen.getByRole("textbox", { name: "Title for #1 Card 1" });
+    const first = screen.getByRole("textbox", { name: "Title for #1 Card #1" });
     fireEvent.change(first, { target: { value: "Mine #1" } });
     expect(onAnswersChange).not.toHaveBeenCalled();
     act(() => {
@@ -237,7 +237,7 @@ describe("CardTitlesStep — inline edit", () => {
     });
     expect(onAnswersChange).toHaveBeenLastCalledWith([{ listingTitle: "Mine #1" }, undefined]);
 
-    const second = screen.getByRole("textbox", { name: "Title for #2 Card 2" });
+    const second = screen.getByRole("textbox", { name: "Title for #2 Card #2" });
     fireEvent.change(second, { target: { value: "Mine #2" } });
     unmount();
     expect(onAnswersChange).toHaveBeenLastCalledWith([
@@ -248,7 +248,7 @@ describe("CardTitlesStep — inline edit", () => {
 
   test("a title is one line: a pasted newline becomes a space", () => {
     setup({ cards: [card("1")] });
-    const field = screen.getByRole("textbox", { name: "Title for #1 Card 1" }) as HTMLTextAreaElement;
+    const field = screen.getByRole("textbox", { name: "Title for #1 Card #1" }) as HTMLTextAreaElement;
     fireEvent.change(field, { target: { value: "2026 Topps\n  Chrome #1" } });
     expect(field.value).toBe("2026 Topps Chrome #1");
   });
@@ -261,7 +261,7 @@ describe("CardTitlesStep — inline edit", () => {
       ],
       titleContext: SHORT,
     });
-    const field = screen.getByRole("textbox", { name: "Variation for #1 Card 1 and 1 more card" });
+    const field = screen.getByRole("textbox", { name: "Variation for #1 Card #1 and 1 more card" });
     fireEvent.change(field, { target: { value: "Throwback uniform" } });
     expect(screen.getByText("17/65")).toBeTruthy();
     fireEvent.blur(field);
@@ -269,7 +269,7 @@ describe("CardTitlesStep — inline edit", () => {
       { cardVariation: "Throwback uniform" },
       { cardVariation: "Throwback uniform" },
     ]);
-    const list = screen.getByRole("list", { name: "Cards for #1 Card 1 and 1 more card" });
+    const list = screen.getByRole("list", { name: "Cards for #1 Card #1 and 1 more card" });
     expect(within(list).getAllByRole("listitem")).toHaveLength(2);
   });
 });
@@ -281,7 +281,7 @@ describe("CardTitlesStep — recomputed from the team answers", () => {
     const { rerenderWith } = setup({ cards: [card("1"), card("2")], names });
     expect(screen.queryByText(/Los Angeles Dodgers/)).toBeNull();
 
-    const second = screen.getByRole("textbox", { name: "Title for #2 Card 2" });
+    const second = screen.getByRole("textbox", { name: "Title for #2 Card #2" });
     fireEvent.change(second, { target: { value: "Mine #2" } });
 
     rerenderWith({ teamAnswers: [{ teamIds: [teamId] }, { teamIds: [teamId] }] });
@@ -291,7 +291,7 @@ describe("CardTitlesStep — recomputed from the team answers", () => {
     expect(leftOutUls()[0].parentElement?.textContent).toContain("(2 cards)");
     expect(lists.slice(1)).toContainEqual(["Shohei"]);
     expect(
-      (screen.getByRole("textbox", { name: "Title for #2 Card 2" }) as HTMLInputElement).value,
+      (screen.getByRole("textbox", { name: "Title for #2 Card #2" }) as HTMLInputElement).value,
     ).toBe("Mine #2");
   });
 });
@@ -299,7 +299,7 @@ describe("CardTitlesStep — recomputed from the team answers", () => {
 describe("CardTitlesStep — never blocks", () => {
   test("nothing on the step is a button that saves, disables or gates anything", () => {
     setup({ cards: [card("1"), card("2", { cardVariation: LONG_VARIATION })] });
-    const field = screen.getByRole("textbox", { name: "Title for #1 Card 1" });
+    const field = screen.getByRole("textbox", { name: "Title for #1 Card #1" });
     fireEvent.change(field, { target: { value: "t".repeat(90) } });
     const buttons = screen.queryAllByRole("button").map((b) => b.textContent);
     expect(buttons).toEqual(["Use generated title"]);
@@ -310,21 +310,21 @@ describe("CardTitlesStep — never blocks", () => {
 describe("CardTitlesStep — accessibility wiring", () => {
   test("'Use generated title' hands focus to its field instead of dropping it on <body>", () => {
     setup({ cards: [card("1")] });
-    const field = screen.getByRole("textbox", { name: "Title for #1 Card 1" });
+    const field = screen.getByRole("textbox", { name: "Title for #1 Card #1" });
     fireEvent.change(field, { target: { value: "Mine #1" } });
-    const reset = screen.getByRole("button", { name: "Use generated title for #1 Card 1" });
+    const reset = screen.getByRole("button", { name: "Use generated title for #1 Card #1" });
     reset.focus();
     fireEvent.click(reset);
-    expect(screen.queryByRole("button", { name: "Use generated title for #1 Card 1" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use generated title for #1 Card #1" })).toBeNull();
     expect(document.activeElement).toBe(field);
   });
 
   test("'Use generated title' clears the 24px target floor", () => {
     setup({ cards: [card("1")] });
-    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card 1" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card #1" }), {
       target: { value: "Mine #1" },
     });
-    const reset = screen.getByRole("button", { name: "Use generated title for #1 Card 1" });
+    const reset = screen.getByRole("button", { name: "Use generated title for #1 Card #1" });
     // NEO-535: the house NeonButton at Radix size 1, whose height is 24px.
     expect(reset.className).toContain("neon-button");
     expect(reset.className).toContain("rt-r-size-1");
@@ -332,9 +332,9 @@ describe("CardTitlesStep — accessibility wiring", () => {
 
   test("while the step saves, the field and 'Use generated title' read as held, with no caller fade", () => {
     const { rerenderWith } = setup({ cards: [card("1")] });
-    const field = screen.getByRole("textbox", { name: "Title for #1 Card 1" });
+    const field = screen.getByRole("textbox", { name: "Title for #1 Card #1" });
     fireEvent.change(field, { target: { value: "Mine #1" } });
-    const reset = screen.getByRole("button", { name: "Use generated title for #1 Card 1" });
+    const reset = screen.getByRole("button", { name: "Use generated title for #1 Card #1" });
     expect(reset.getAttribute("aria-disabled")).toBeNull();
     expect(reset.style.cursor).toBe("");
 
@@ -377,7 +377,7 @@ describe("CardTitlesStep — accessibility wiring", () => {
 
   test("each field is described by its own 'Left out to fit' line and its meter", () => {
     setup({ cards: [card("1")] });
-    const field = screen.getByRole("textbox", { name: "Title for #1 Card 1" });
+    const field = screen.getByRole("textbox", { name: "Title for #1 Card #1" });
     const ids = (field.getAttribute("aria-describedby") ?? "").split(" ");
     const texts = ids.map((id) => document.getElementById(id)?.textContent);
     expect(texts).toContain("Left out to fitShohei");
@@ -392,7 +392,7 @@ describe("CardTitlesStep — accessibility wiring", () => {
 
   test("a code the cut left out is listed under the field, and describes it", () => {
     setup({ cards: [card("1", { attributes: ["UER"] })] });
-    const field = screen.getByRole("textbox", { name: "Title for #1 Card 1" });
+    const field = screen.getByRole("textbox", { name: "Title for #1 Card #1" });
     const texts = (field.getAttribute("aria-describedby") ?? "")
       .split(" ")
       .map((id) => document.getElementById(id)?.textContent);
@@ -418,7 +418,7 @@ describe("CardTitlesStep — accessibility wiring", () => {
 describe("CardTitlesStep — the meter is neutral until past the cap", () => {
   test("a title near 80 shows a plain N/80, with no 'may clip' band", () => {
     setup({ cards: [card("1")] });
-    const field = screen.getByRole("textbox", { name: "Title for #1 Card 1" }) as HTMLTextAreaElement;
+    const field = screen.getByRole("textbox", { name: "Title for #1 Card #1" }) as HTMLTextAreaElement;
     expect(field.value.length).toBeGreaterThanOrEqual(70);
     const meter = screen.getByText(`${field.value.length}/80`);
     expect(meter.parentElement?.className).toContain("text-ink-3");
@@ -427,7 +427,7 @@ describe("CardTitlesStep — the meter is neutral until past the cap", () => {
 
   test("past 80 it turns the over colour and says by how much", () => {
     setup({ cards: [card("1")] });
-    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card 1" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card #1" }), {
       target: { value: "t".repeat(84) },
     });
     const meter = screen.getByText("84/80");
@@ -439,7 +439,7 @@ describe("CardTitlesStep — the meter is neutral until past the cap", () => {
 
   test("NEO-606: past the cap the whole box is marked, in neon pink, and clears as soon as it fits", () => {
     setup({ cards: [card("1")] });
-    const field = screen.getByRole("textbox", { name: "Title for #1 Card 1" });
+    const field = screen.getByRole("textbox", { name: "Title for #1 Card #1" });
     fireEvent.change(field, { target: { value: "t".repeat(84) } });
     // happy-dom does not run the stylesheet: the invalid look is the
     // `aria-invalid:` utilities, which apply exactly while the attribute is set.
@@ -468,7 +468,7 @@ describe("CardTitlesStep — the meter is neutral until past the cap", () => {
       cards: [card("1", { cardVariation: LONG_VARIATION })],
       titleContext: SHORT,
     });
-    const field = screen.getByRole("textbox", { name: "Variation for #1 Card 1" });
+    const field = screen.getByRole("textbox", { name: "Variation for #1 Card #1" });
     expect(field.getAttribute("data-over")).toBe("true");
     expect(field.getAttribute("aria-invalid")).toBeNull();
     expect(field.className).toContain("data-[over=true]:border-neon-pink-text");

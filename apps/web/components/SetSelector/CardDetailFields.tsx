@@ -6,6 +6,7 @@ import LeftOutPills from "./LeftOutPills";
 import { NotesLengthMeter } from "./NotesLengthMeter";
 import { useConvex, useMutation, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
+import { cardNameWithSpellingSwapped, cardPlayerNamesText } from "@/lib/cards/card-player-names";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import type { Id } from "../../convex/_generated/dataModel";
 import TeamPicker from "./TeamPicker";
@@ -248,6 +249,8 @@ type CardDetailCard = {
    * canonical name speak for the card.
    */
   playerLinks?: Array<{ playerId: Id<"players">; nameOnCard: string }>;
+  /** Names the card printed that no player answers yet (NEO-742: read by the "Edit names" line). */
+  pendingPlayerNames?: string[];
   /**
    * NEO-528 — players PICTURED on the card who are not its subject (a
    * teammate in the photo, a manager). "Also on this card" here; a smart binder
@@ -519,6 +522,30 @@ export function CardDetailFields({
   const editCardNames = useMutation(api.tidyEditNames.editCardNames);
   // The card's text beside its pencil is hidden while the edit field stands in its place.
   const [namesEditing, setNamesEditing] = useState(false);
+  const playerNamesText = cardPlayerNamesText(card);
+  // The last names save, before and after, for "Apply to card name". Tied to the
+  // card it was saved on, so another card never shows it.
+  const [namesSaved, setNamesSaved] = useState<{
+    cardId: Id<"cardChecklist">;
+    before: string;
+    after: string;
+  } | null>(null);
+  // The refusal, tied to the card it came from like the save above.
+  const [applyError, setApplyError] = useState<{
+    cardId: Id<"cardChecklist">;
+    message: string;
+  } | null>(null);
+  const applyErrorMessage =
+    applyError && applyError.cardId === card._id ? applyError.message : null;
+  const applyErrorId = useId();
+  // The ref guards a second press in the same tick; the state reads as
+  // `aria-disabled` while the write is in flight.
+  const [applying, setApplying] = useState(false);
+  const applyingRef = useRef(false);
+  const swappedCardName =
+    namesSaved && namesSaved.cardId === card._id
+      ? cardNameWithSpellingSwapped(card.cardName, namesSaved.before, namesSaved.after)
+      : null;
   const setVariationParent = useMutation(
     api.selectorOptions.setCardVariationParent,
   );
@@ -658,6 +685,32 @@ export function CardDetailFields({
     },
     [updateCard, card._id, announce],
   );
+
+  // NEO-742 — the card name takes the spelling the names edit just fixed, by
+  // the same write the Card name field makes.
+  const applyToCardName = async () => {
+    if (!swappedCardName || applyingRef.current) return;
+    applyingRef.current = true;
+    setApplying(true);
+    setApplyError(null);
+    try {
+      await commitField({ cardName: swappedCardName }, "Saved Card name");
+      setNamesSaved(null);
+      // The button leaves with the write: focus goes to the field it changed.
+      // The field is uncontrolled and ignores the server's echo while focused,
+      // so show the saved spelling first; else blur writes the old one back.
+      nameField.setValue(swappedCardName);
+      cardNameInputRef.current?.focus();
+    } catch (err) {
+      setApplyError({
+        cardId: card._id,
+        message: err instanceof Error ? err.message : "Could not save that change",
+      });
+    } finally {
+      applyingRef.current = false;
+      setApplying(false);
+    }
+  };
 
   const nameField = useReactiveField({
     value: card.cardName,
@@ -1990,18 +2043,19 @@ export function CardDetailFields({
             sportId={ancestorSportId}
           />
           {/*
-            NEO-706 — the card's own text, edited in place. Saving writes it as
-            the card's names, links the ones a single player answers to, and
-            rebuilds the title and description.
+            NEO-706, NEO-742 — the names the card's players printed, edited in
+            place. The pencil edits the players only, never `cardName`. Saving
+            writes the names as waiting, links the ones a single player answers
+            to, and rebuilds the title and description.
           */}
           <div className="mt-1 flex flex-wrap items-start gap-x-2 gap-y-1">
-            {!namesEditing && card.cardName ? (
+            {!namesEditing && playerNamesText ? (
               <p className="min-w-0 text-sm text-ink wrap-anywhere">
-                {card.cardName}
+                {playerNamesText}
               </p>
             ) : null}
             <InlineTextEdit
-              currentValue={card.cardName ?? ""}
+              currentValue={playerNamesText}
               editLabel="Edit names"
               fieldLabel="Names on this card"
               describeError={(e) =>
@@ -2009,10 +2063,13 @@ export function CardDetailFields({
               }
               onBusyChange={setNamesEditing}
               onSave={async (text) => {
+                const before = playerNamesText;
                 const { linked } = await editCardNames({
                   cardId: card._id,
                   text,
                 });
+                setNamesSaved({ cardId: card._id, before, after: text });
+                setApplyError(null);
                 const notes = linked.map(linkedNameNote);
                 announce(
                   notes.length > 0
@@ -2021,7 +2078,24 @@ export function CardDetailFields({
                 );
               }}
             />
+            {swappedCardName ? (
+              <NeonButton
+                variant="secondary"
+                size="1"
+                type="button"
+                aria-disabled={applying || undefined}
+                aria-describedby={applyErrorMessage ? applyErrorId : undefined}
+                onClick={() => void applyToCardName()}
+              >
+                Apply to card name
+              </NeonButton>
+            ) : null}
           </div>
+          {applyErrorMessage ? (
+            <p id={applyErrorId} role="alert" className="mt-1 text-xs text-neon-pink-text">
+              {applyErrorMessage}
+            </p>
+          ) : null}
           {/*
             NEO-254 — what the card actually says, when that is not what the
             player is filed under.

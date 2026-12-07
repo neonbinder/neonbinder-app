@@ -166,7 +166,7 @@ type CardOverrides = {
 function makeCard(o: CardOverrides = {}) {
   return {
     cardNumber: o.cardNumber ?? "1",
-    cardName: "Card",
+    cardName: "Card #1",
     team: undefined,
     teams: o.teams ?? [],
     players: o.players ?? [],

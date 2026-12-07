@@ -433,13 +433,12 @@ export function buildCardRowForInsert(
   // NEO-645 — the card's own name is in its title whenever it has one, as
   // `listingInputsForStoredCard` hands it over for Regenerate (one rule, so a
   // born title and a regenerated one agree).
-  const subjectName = cardSubjectName({
-    cardName: card.cardName,
-    playerNames,
-    printedPlayerNames: (card.playerLinks ?? []).map((l) => l.nameOnCard),
-    cameoNames: cameos.map((c) => c.name),
-  });
+  const subjectName = cardSubjectName({ cardName: card.cardName });
   if (subjectName) listingInputs.subjectName = subjectName;
+  // NEO-742 — the names the card printed for its players, so a card name made
+  // of them reads as people (`isPeopleOnlyCardName`), as Regenerate reads it.
+  const printedPlayerNames = (card.playerLinks ?? []).map((l) => l.nameOnCard);
+  if (printedPlayerNames.length > 0) listingInputs.printedPlayerNames = printedPlayerNames;
   const listingTitle = assessListingTitle(listingInputs);
   // NEO-335 — the operator's answer from the "Card titles" step, when one
   // rode on the card: their own words, or the trimmed title kept. Either way

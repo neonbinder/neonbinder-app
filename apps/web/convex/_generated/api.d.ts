@@ -207,6 +207,7 @@ import type * as lib_selectorLeagues from "../lib/selectorLeagues.js";
 import type * as lib_selectorTeams from "../lib/selectorTeams.js";
 import type * as lib_setUpBaseRequests from "../lib/setUpBaseRequests.js";
 import type * as lib_slChecklistRequests from "../lib/slChecklistRequests.js";
+import type * as lib_splitPlayerNames from "../lib/splitPlayerNames.js";
 import type * as lib_teamEra from "../lib/teamEra.js";
 import type * as lib_teamFill from "../lib/teamFill.js";
 import type * as lib_teamLine from "../lib/teamLine.js";
@@ -524,6 +525,7 @@ declare const fullApi: ApiFromModules<{
   "lib/selectorTeams": typeof lib_selectorTeams;
   "lib/setUpBaseRequests": typeof lib_setUpBaseRequests;
   "lib/slChecklistRequests": typeof lib_slChecklistRequests;
+  "lib/splitPlayerNames": typeof lib_splitPlayerNames;
   "lib/teamEra": typeof lib_teamEra;
   "lib/teamFill": typeof lib_teamFill;
   "lib/teamLine": typeof lib_teamLine;

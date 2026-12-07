@@ -7231,13 +7231,11 @@ export const addCustomCard = mutation({
     // NEO-645 — the card's own name is in its title whenever it has one (a
     // quick-add "CapperB" with no player), through the one rule the commit and
     // Regenerate use, so a born title and a regenerated one agree.
-    const subjectName = cardSubjectName({
-      cardName: args.cardName,
-      playerNames: listingInputs.playerNames,
-      printedPlayerNames: hasLinkedPlayers ? playerLinks.map((l) => l.nameOnCard) : [],
-      cameoNames,
-    });
+    const subjectName = cardSubjectName({ cardName: args.cardName });
     if (subjectName) listingInputs.subjectName = subjectName;
+    // NEO-742 — the names the card printed for its linked players.
+    const printedPlayerNames = hasLinkedPlayers ? playerLinks.map((l) => l.nameOnCard) : [];
+    if (printedPlayerNames.length > 0) listingInputs.printedPlayerNames = printedPlayerNames;
     const listingTitle = assessListingTitle(listingInputs);
     // NEO-711 — why the generated title waits, written beside its flag.
     const cutReason = titleCutReasonFor(listingInputs, listingTitle, listingTitle.title);
@@ -8206,6 +8204,8 @@ export const previewListingTitle = query({
       cameoNames: v.optional(v.array(v.string())),
       // NEO-645 — a non-player card's own name, titled ahead of its cameos.
       subjectName: v.optional(v.string()),
+      // NEO-742 — the players' names as the card printed them.
+      printedPlayerNames: v.optional(v.array(v.string())),
       year: v.optional(v.string()),
       manufacturer: v.optional(v.string()),
       // NEO-272: reaches the client so the operator-facing "Maker" source chip
