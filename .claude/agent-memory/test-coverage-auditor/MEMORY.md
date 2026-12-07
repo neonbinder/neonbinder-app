@@ -37,3 +37,4 @@
 - [Teardown hop count ignored](teardown-hop-count-ignored.md) — cleanup hop prints N cleared, spec never checks N; ask N>=1 assert + cap-boundary unit test
 - [Inner guard covered only via outer](inner-guard-covered-only-through-outer-guard.md) — re-applied guard deeper in the chain: existing outer-entry test is vacuous; test the re-entry path
 - [Open pass drops cards before spec visits](open-pass-link-drops-cards-before-the-spec-visits-them.md) — walk-open auto-link makes link-on-open and Edit specs unreachable; bar counts shift; race needs no-wait key
+- [Fallback image proved on another surface](fallback-image-proved-on-another-surface.md) — own/stock/drawn fallback: one live assert per read path (in-app, public, demo, admin); mocked hooks hide precedence

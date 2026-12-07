@@ -439,7 +439,7 @@ export default function CardPhotoViewer({
           loading={entry?.state === "loading"}
           loadFailed={entry?.state === "error"}
           onRetryLoad={retryLoad}
-          stored={editable?.mode === "stored"}
+          stored={editable?.mode === "stored" && !source.neverScanned}
           editsLeft={editable?.editsLeft}
           pending={pending}
           busy={busy}

@@ -2,6 +2,7 @@ import { httpRouter } from "convex/server";
 import { exchangeMachineToken } from "./machineAuth";
 import { servicePausedPlatforms } from "./marketplacePause";
 import { serveCopyPhoto } from "./copyPhotos";
+import { serveCatalogPhoto } from "./catalogPhotos";
 import { handleEasypostWebhook } from "./shipmentTracking";
 import { ebayDeletionChallenge, ebayDeletionNotice } from "./ebayConnect";
 
@@ -83,6 +84,16 @@ http.route({
   pathPrefix: "/copy-photo/",
   method: "GET",
   handler: serveCopyPhoto,
+});
+
+// ─── Catalog stock photos (NEO-381) ──────────────────────────────────────────
+// `GET /catalog-photo/<token>/<image|thumb>` → 302 to a short-lived signed R2
+// URL, as for copy photos. Serves a live stock photo, or a suggestion waiting
+// on the crew's review (its token goes only to its submitter and admins).
+http.route({
+  pathPrefix: "/catalog-photo/",
+  method: "GET",
+  handler: serveCatalogPhoto,
 });
 
 // ─── eBay Marketplace Account Deletion (NEO-415) ─────────────────────────────

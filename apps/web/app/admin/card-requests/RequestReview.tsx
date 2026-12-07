@@ -2,6 +2,7 @@ import { useMutation, useQuery } from "convex/react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import NeonButton from "@/components/modules/NeonButton";
+import { Checkbox } from "@/components/primitives/Checkbox";
 import { Input } from "@/components/primitives/Input";
 import { Textarea } from "@/components/primitives/Textarea";
 import PlayerPicker from "@/components/SetSelector/PlayerPicker";
@@ -59,6 +60,8 @@ export default function RequestReview({
   const [cardName, setCardName] = useState<string | null>(null);
   const [playerIds, setPlayerIds] = useState<Array<Id<"players">>>([]);
   const [setId, setSetId] = useState<Id<"selectorOptions"> | null>(null);
+  // NEO-381 — "Also use as the stock photo": off until the admin ticks it, never remembered.
+  const [useAsStock, setUseAsStock] = useState(false);
 
   const loaded = r !== undefined;
   useEffect(() => {
@@ -82,6 +85,11 @@ export default function RequestReview({
   // Waiting, or declined and open to a change of mind. One the collector closed is theirs; one added is done.
   const open = r.status === "waiting" || r.status === "declined";
   const noteArg = note.trim() ? { note: note.trim() } : {};
+  // NEO-381 — a card request that carries photos can lend them to the NB card as its stock photo.
+  const hasPhotos = r.kind === "card" && !!card && !!(card.frontImageUrl || card.backImageUrl);
+  const stockArg = hasPhotos && useAsStock ? { useAsStockPhoto: true } : {};
+  const stockLine = (stockPhotos: number | undefined) =>
+    stockPhotos ? ` ${stockPhotos === 1 ? "Their photo is" : "Their photos are"} being made into its stock photo.` : "";
 
   const act = async (what: () => Promise<string>) => {
     if (busy) return;
@@ -98,12 +106,13 @@ export default function RequestReview({
 
   const approveAs = (cardId: Id<"cardChecklist">) =>
     act(async () => {
-      const { moved } = await approveCard({
+      const { moved, stockPhotos } = await approveCard({
         requestId: r._id,
         cardId,
         ...noteArg,
+        ...stockArg,
       });
-      return `Added. ${moved === 1 ? "One line" : `${moved} lines`} of their copies moved onto it.`;
+      return `Added. ${moved === 1 ? "One line" : `${moved} lines`} of their copies moved onto it.${stockLine(stockPhotos)}`;
     });
 
   const addAndApprove = () =>
@@ -119,12 +128,13 @@ export default function RequestReview({
         cardName: name,
         ...(playerIds.length > 0 ? { playerIds } : {}),
       });
-      const { moved } = await approveCard({
+      const { moved, stockPhotos } = await approveCard({
         requestId: r._id,
         cardId,
         ...noteArg,
+        ...stockArg,
       });
-      return `Added #${number} to ${card.variant.name}. ${moved === 1 ? "One line" : `${moved} lines`} of their copies moved onto it.`;
+      return `Added #${number} to ${card.variant.name}. ${moved === 1 ? "One line" : `${moved} lines`} of their copies moved onto it.${stockLine(stockPhotos)}`;
     });
 
   const setBuilderLink = (() => {
@@ -148,6 +158,14 @@ export default function RequestReview({
     <div className="space-y-5">
       {open && (
         <>
+          {hasPhotos && (
+            <Checkbox
+              label="Also use as the stock photo"
+              checked={useAsStock}
+              onChange={(e) => setUseAsStock(e.target.checked)}
+            />
+          )}
+
           {card && r.sameNumber.length > 0 && (
             <div className="space-y-2">
               <h4 className="text-sm font-semibold text-ink-2">

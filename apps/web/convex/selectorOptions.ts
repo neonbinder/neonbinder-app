@@ -556,6 +556,7 @@ import {
 import { pausedSides } from "./marketplacePause";
 import { isUnnumberedPrintRun } from "../lib/cards/unnumbered-print-run";
 import { drainPhotos } from "./copyPhotos";
+import { drainCatalogPhotos } from "./lib/catalogPhotoRows";
 import {
   allocateSlots,
   assertValidSlotLabel,
@@ -10801,6 +10802,12 @@ type SetBuilderResetResult = {
   collectionCopiesDeleted: number;
   /** NEO-359 — collectors' Want Lists, drained before the cards and containers they name. */
   collectionWantsDeleted: number;
+  /**
+   * NEO-381 — catalog cards' stock photos and collectors' suggestions, any
+   * status, with their R2 files: drained before the requests and the cards
+   * they name.
+   */
+  catalogCardPhotosDeleted: number;
   /** NEO-361 — collectors' card and set requests with their private cards and sets. */
   cardRequestsDeleted: number;
   /** NEO-358 — collectors' binders and boxes, drained after the copies in them. */
@@ -10964,6 +10971,7 @@ async function runSetBuilderReset(
     selectorSyncStatusDeleted: 0,
     collectionCopiesDeleted: 0,
     collectionWantsDeleted: 0,
+    catalogCardPhotosDeleted: 0,
     cardRequestsDeleted: 0,
     collectionContainersDeleted: 0,
     collectionBuildingSetsDeleted: 0,
@@ -11051,6 +11059,14 @@ async function runSetBuilderReset(
     [
       "collectionWantsDeleted",
       internal.selectorOptions.resetCollectionWantsBatch,
+    ],
+    // NEO-381 — the cards' stock photos and collectors' photo suggestions.
+    // A row names a card and (a suggestion) its request, so it drains BEFORE
+    // the requests below and the cards; each batch schedules its R2 files'
+    // delete. Not a reference-seed table: every scope drains it.
+    [
+      "catalogCardPhotosDeleted",
+      internal.selectorOptions.resetCatalogCardPhotosBatch,
     ],
     // NEO-361 — card and set requests and the private cards and sets they
     // made: a private card names an NB set and checklist, so it drains
@@ -11377,6 +11393,8 @@ export const resetSetBuilderDataFromCli = internalAction({
     collectionCopiesDeleted: v.number(),
     // NEO-359 — collectors' Want Lists.
     collectionWantsDeleted: v.number(),
+    // NEO-381 — stock photos and photo suggestions, with their files.
+    catalogCardPhotosDeleted: v.number(),
     // NEO-361 — card and set requests, private cards and private sets.
     cardRequestsDeleted: v.number(),
     collectionContainersDeleted: v.number(),
@@ -12054,6 +12072,25 @@ export const resetCollectionCopiesBatch = internalMutation({
       await ctx.db.delete(row._id);
     }
     return { deleted: rows.length, hasMore: rows.length === RESET_BATCH_SIZE };
+  },
+});
+
+/**
+ * Internal: drain `catalogCardPhotos` (NEO-381), looped by `runSetBuilderReset`
+ * before the requests and the cards its rows name. Every row, any status;
+ * each batch schedules its R2 files' delete (and deletes any "Request a card"
+ * upload a pending row still held).
+ */
+export const resetCatalogCardPhotosBatch = internalMutation({
+  args: {},
+  returns: v.object({
+    deleted: v.number(),
+    hasMore: v.boolean(),
+  }),
+  handler: async (ctx) => {
+    assertResetArmed();
+    const deleted = await drainCatalogPhotos(ctx, RESET_BATCH_SIZE);
+    return { deleted, hasMore: deleted === RESET_BATCH_SIZE };
   },
 });
 

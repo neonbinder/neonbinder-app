@@ -438,6 +438,24 @@ export interface CopyPhotos {
   back?: PhotoUrls;
 }
 
+/**
+ * NEO-381 — the picture that stands for a card wherever it is drawn
+ * (`CardImagesProvider`): the collector's own photo, else the catalog card's
+ * stock photo. `source` says which; absent reads as the collector's own.
+ */
+export interface CardImage extends CopyPhotos {
+  source?: "own" | "catalog";
+}
+
+/**
+ * NEO-381 — the collector's open stock-photo suggestion for a card: a photo
+ * request waiting on the crew. `requestId` is absent where there is no request
+ * to open (the demo, which has no Requests page).
+ */
+export interface PhotoSuggestion {
+  requestId?: string;
+}
+
 /** Rows in a box (a long box's dividers): `slot` 0 to 4. */
 export const BOX_ROWS = 5;
 /** Pockets on a binder page. */

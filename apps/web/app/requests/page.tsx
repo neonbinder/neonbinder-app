@@ -15,7 +15,9 @@ import type { RequestChip, RequestShow } from "@/lib/requests/types";
 import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 import { parseKind, parseShow, RequestsList } from "./RequestsList";
 import { RequestThread } from "./RequestThread";
+import { PHOTO_THREAD_COPY } from "./threadCopy";
 import { CardSetPanel } from "./panels/CardSetPanel";
+import { PhotoPanel } from "./panels/PhotoPanel";
 import { SyncPanel } from "./panels/SyncPanel";
 
 /** `?request=` is the open thread, `?show=` the status chip, `?kind=` the kind chip. */
@@ -130,6 +132,8 @@ function RequestsScreen() {
   // (Not while the URL still names the gone id: the router's update is a transition and lands after this state's.)
   if (requestParam !== null && goneId !== null && requestParam !== goneId) setGoneId(null);
   const openId = requestParam ?? goneId;
+  // NEO-381 — the photo suggestion the collector is withdrawing: its thread's gone line says it was pulled back.
+  const [withdrawingId, setWithdrawingId] = useState<string | null>(null);
   const open = useQuery(api.requests.thread, openId ? { id: openId } : "skip");
   const loadedId = useRef<string | null>(null);
   useEffect(() => {
@@ -231,7 +235,9 @@ function RequestsScreen() {
     openId && open
       ? open.request.kind === "sync"
         ? <SyncPanel id={openId} />
-        : <CardSetPanel id={openId} />
+        : open.request.kind === "photo"
+          ? <PhotoPanel id={openId} onWithdrawing={(withdrawing) => setWithdrawingId(withdrawing ? openId : null)} />
+          : <CardSetPanel id={openId} />
       : undefined;
 
   return (
@@ -268,7 +274,13 @@ function RequestsScreen() {
                   {REQUESTS_COPY.back}
                 </NeonButton>
               </div>
-              <RequestThread side="collector" id={openId} panel={panel} headingRef={headingRef} />
+              <RequestThread
+                side="collector"
+                id={openId}
+                panel={panel}
+                headingRef={headingRef}
+                goneText={withdrawingId === openId ? PHOTO_THREAD_COPY.withdrawn : undefined}
+              />
             </div>
           ) : (
             <p className="text-sm text-ink-3">{REQUESTS_COPY.pick}</p>

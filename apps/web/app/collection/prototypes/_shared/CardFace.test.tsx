@@ -1,8 +1,10 @@
+import type { ReactElement } from "react";
 import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
 import CardFace, { signatureSize } from "./CardFace";
 import type { Card } from "../../final/data/types";
+import { CardImagesProvider } from "../../final/data/cardImages";
 
 /**
  * NEO-668 — an autograph card signs the player's name in a script face under
@@ -106,3 +108,43 @@ function screenInitials(el: HTMLElement): HTMLElement {
     (s) => s.textContent === "DM",
   ) as HTMLElement;
 }
+
+describe("what kind of picture the face shows (NEO-381)", () => {
+  const PHOTO = { front: { imageUrl: "https://img.test/f.jpg", thumbUrl: "https://img.test/f-t.jpg" } };
+  // Found by role, name AND description, as assistive tech reads them: the
+  // name is the drawn face's, so specs finding a face by name still do.
+  const NAME = "1990 Score #1 Dan Marino";
+  const described = (ui: ReactElement, description: string) => {
+    render(<Theme>{ui}</Theme>);
+    return screen.getByRole("img", { name: NAME, description });
+  };
+
+  it("names every face alike, whatever its picture", () => {
+    render(<Theme><CardFace model={card()} /></Theme>);
+    expect(screen.getByRole("img").getAttribute("aria-label")).toBe(NAME);
+  });
+
+  it("describes the drawn stand-in as a drawn card", () => {
+    described(<CardFace model={card()} />, "Drawn card");
+  });
+
+  it("describes the collector's own photo as a photo, absent source included", () => {
+    described(<CardFace model={card()} photo={{ ...PHOTO, source: "own" }} />, "Photo");
+    cleanup();
+    described(<CardFace model={card()} photo={PHOTO} />, "Photo");
+  });
+
+  it("describes a catalog stock photo as a stock photo, from the page's pictures too", () => {
+    described(<CardFace model={card()} photo={{ ...PHOTO, source: "catalog" }} />, "Stock photo");
+    cleanup();
+    const images = new Map([["c1", { ...PHOTO, source: "catalog" as const }]]);
+    described(
+      <CardImagesProvider useImages={() => images}>
+        <CardFace model={card()} />
+      </CardImagesProvider>,
+      "Stock photo",
+    );
+    // The words are for assistive tech only: nothing on the face shows them.
+    expect(screen.getByText("Stock photo").hidden).toBe(true);
+  });
+});

@@ -1,11 +1,22 @@
 /**
- * NEO-645 — the drawn card at the top of the walk: display only, drawn from
- * the row until `cardContext` lands, then from its names.
+ * NEO-645 — the drawn card at the top of the walk, drawn from the row until
+ * `cardContext` lands, then from its names. NEO-381: it is the button that
+ * uploads a stock photo (`TidyCardFace.upload.test.tsx` drives the upload).
  */
 import { render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TidyCardFace, { SHORT_VIEWPORT } from "./TidyCardFace";
 import type { TidyCardContext, TidyRow } from "./tile-types";
+
+// NEO-381: the stock photo field reads Convex on its own; its own tests cover it.
+// Hoisted so a test can hand the face a stock photo; undefined (still loading) by default.
+const stock = vi.hoisted(() => ({ current: undefined as unknown }));
+vi.mock("@/components/modules/PhotoPairField/CatalogPhotosField", () => ({
+  default: () => null,
+  STOCK_PHOTO_ACCEPT: "image/jpeg",
+  useStockPhotos: () => stock.current,
+  useCatalogPhotoTarget: () => ({ put: vi.fn(), remove: vi.fn(), swap: vi.fn() }),
+}));
 
 const row = {
   _id: "card-1",
@@ -37,10 +48,15 @@ describe("TidyCardFace", () => {
     expect(label).toContain("38b");
   });
 
-  it("draws nothing to click: no controls, no upload", () => {
+  it("is one button, named for its upload, with the card's picture still inside it", () => {
+    stock.current = {};
     render(<TidyCardFace row={row} context={context} />);
-    expect(screen.queryAllByRole("button")).toHaveLength(0);
-    expect(document.querySelector("input[type=file]")).toBeNull();
+    const button = screen.getByRole("button");
+    expect(button.getAttribute("aria-label")).toBe("Upload a new front stock photo for card #38b");
+    const face = screen.getByRole("img");
+    expect(button.contains(face)).toBe(true);
+    expect(face.getAttribute("aria-label")).toContain("Michael Trout");
+    stock.current = undefined;
   });
 });
 
@@ -86,3 +102,63 @@ describe("TidyCardFace size", () => {
   });
 });
 
+
+describe("TidyCardFace picture order (NEO-381)", () => {
+  beforeEach(() => {
+    stock.current = undefined;
+  });
+  afterEach(() => {
+    stock.current = undefined;
+  });
+
+  const STOCK = {
+    front: { imageUrl: "https://img.test/stock-front.jpg", thumbUrl: "https://img.test/stock-front-t.jpg" },
+  };
+  const withLegacy = {
+    ...row,
+    imageUrls: { front: "https://img.test/legacy-front.jpg", back: "https://img.test/legacy-back.jpg" },
+  } as unknown as TidyRow;
+
+  const shownSrc = () => document.querySelector("img")?.getAttribute("src") ?? null;
+  const description = () => {
+    const face = screen.getByRole("img");
+    const id = face.getAttribute("aria-describedby");
+    return id ? document.getElementById(id)?.textContent ?? null : null;
+  };
+
+  it("shows the stock front over the card's old imageUrls", () => {
+    stock.current = STOCK;
+    render(<TidyCardFace row={withLegacy} context={context} />);
+    expect(shownSrc()).toBe("https://img.test/stock-front-t.jpg");
+  });
+
+  it("shows the card's old imageUrls when it has no stock photo", () => {
+    stock.current = {};
+    render(<TidyCardFace row={withLegacy} context={context} />);
+    expect(shownSrc()).toBe("https://img.test/legacy-front.jpg");
+  });
+
+  it("shows the old back when the card's old imageUrls have only a back", () => {
+    const backOnly = { ...row, imageUrls: { back: "https://img.test/legacy-back.jpg" } } as unknown as TidyRow;
+    render(<TidyCardFace row={backOnly} context={context} />);
+    expect(shownSrc()).toBe("https://img.test/legacy-back.jpg");
+  });
+
+  it("draws the face when there is neither a stock photo nor old imageUrls", () => {
+    stock.current = {};
+    render(<TidyCardFace row={row} context={context} />);
+    expect(shownSrc()).toBeNull();
+    expect(description()).toBe("Drawn card");
+  });
+
+  it("describes a stock photo as a stock photo", () => {
+    stock.current = STOCK;
+    render(<TidyCardFace row={withLegacy} context={context} />);
+    expect(description()).toBe("Stock photo");
+  });
+
+  it("describes the old imageUrls as a stock photo too, never the collector's own", () => {
+    render(<TidyCardFace row={withLegacy} context={context} />);
+    expect(description()).toBe("Stock photo");
+  });
+});

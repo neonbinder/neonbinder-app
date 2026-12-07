@@ -77,6 +77,20 @@ describe("RequestsList status pills", () => {
     expect(second.textContent).toBe("2024 Topps #87 Ann AceWaiting on our crew");
   });
 
+  it("a photo suggestion's row starts with Photo:, as the crew's queue names it; a card row does not", () => {
+    answers.set("requests:mine", {
+      rows: [
+        { _id: "r1", kind: "photo", state: "open", label: "2024 Topps #87 Ann Ace", subject: { cardId: "c" }, lastMessageFrom: "collector", unread: false },
+        { _id: "r2", kind: "card", state: "open", label: "2024 Topps #88 Bo Bee", subject: { cardId: "c" }, lastMessageFrom: "collector", unread: false },
+      ],
+      chips: [],
+    });
+    show();
+    const [photo, card] = within(screen.getByRole("list", { name: "Requests" })).getAllByRole("button");
+    expect(photo.textContent).toMatch(/^Photo: 2024 Topps #87 Ann Ace/);
+    expect(card.textContent).toMatch(/^2024 Topps #88 Bo Bee/);
+  });
+
   it("an unread row is tagged New reply, a read one is not", () => {
     answers.set("requests:mine", { rows: [sync({ unread: true }), sync({ _id: "r2" })], chips: [] });
     show();

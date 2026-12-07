@@ -4,7 +4,7 @@
  * closed, the close confirm, and the mark-read that happens once. The server
  * half is convex/requests.test.ts; E2E proves it live.
  */
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const calls = vi.hoisted(() => [] as { name: string; args: unknown }[]);
@@ -33,9 +33,16 @@ import { eventLine, senderWord, syncSummary } from "./threadCopy";
 
 const AT = Date.UTC(2026, 11, 2, 21, 5);
 
-function thread(over: { state?: "open" | "closed"; messages?: unknown[] } = {}) {
+function thread(over: { state?: "open" | "closed"; messages?: unknown[]; kind?: "sync" | "photo" | "card" } = {}) {
+  const kind = over.kind ?? "sync";
   return {
-    request: { _id: "r1", kind: "sync", state: over.state ?? "open", label: "2024 Topps Chrome", subject: { variantId: "v", platform: "bsc" } },
+    request: {
+      _id: "r1",
+      kind,
+      state: over.state ?? "open",
+      label: "2024 Topps Chrome",
+      subject: kind === "sync" ? { variantId: "v", platform: "bsc" } : kind === "photo" ? { cardId: "c1" } : {},
+    },
     messages: over.messages ?? [],
     truncated: false,
   };
@@ -457,5 +464,71 @@ describe("RequestThread", () => {
     render(<RequestThread side="crew" id="r1" replyLabel="Reply or closing note" />);
     expect(screen.getByRole("textbox", { name: "Reply or closing note" })).toBeTruthy();
     expect(screen.queryByRole("textbox", { name: "Reply to the collector" })).toBeNull();
+  });
+});
+
+describe("a photo suggestion's thread never promises a reopen (NEO-381)", () => {
+  it("closed, the collector's box doesn't offer to reopen and says what a reply does", () => {
+    answers.set("requests:thread", thread({ state: "closed", kind: "photo" }));
+    render(<RequestThread side="collector" id="r1" />);
+    expect(screen.queryByPlaceholderText("Reply to reopen")).toBeNull();
+    expect(
+      screen.getByText("Your reply posts, but this stays closed. To suggest again, use Suggest for the catalog on your copy."),
+    ).toBeTruthy();
+    expect(screen.queryByText("Sending reopens it for our crew")).toBeNull();
+  });
+
+  it("closed, the crew's box says the reply posts and it stays closed", () => {
+    answers.set("requests:crewThread", { ...thread({ state: "closed", kind: "photo" }), alsoReportedBy: 0 });
+    render(<RequestThread side="crew" id="r1" />);
+    expect(screen.queryByPlaceholderText("Reply to reopen")).toBeNull();
+    expect(screen.getByText("Your reply posts, but this stays closed.")).toBeTruthy();
+    expect(screen.queryByText("Sending reopens it for the collector")).toBeNull();
+  });
+
+  it("open, the collector has no Close request: the panel's Withdraw is the one way out", () => {
+    answers.set("requests:thread", thread({ kind: "photo" }));
+    render(<RequestThread side="collector" id="r1" />);
+    expect(screen.queryByRole("button", { name: "Close request" })).toBeNull();
+    // A card request's collector keeps theirs.
+    cleanup();
+    answers.set("requests:thread", thread({ kind: "card" }));
+    render(<RequestThread side="collector" id="r1" />);
+    expect(screen.getByRole("button", { name: "Close request" })).toBeTruthy();
+  });
+
+  it("a thread that has gone says the line it was given, else the default", () => {
+    answers.set("requests:thread", null);
+    render(<RequestThread side="collector" id="r1" goneText="Pulled back. Your copy keeps its photo." />);
+    expect(screen.getByRole("status").textContent).toBe("Pulled back. Your copy keeps its photo.");
+    cleanup();
+    render(<RequestThread side="collector" id="r1" />);
+    expect(screen.getByRole("status").textContent).toBe("That request isn't here anymore.");
+  });
+
+  it("open, a photo thread shows no closed-thread line at all", () => {
+    answers.set("requests:thread", thread({ kind: "photo" }));
+    render(<RequestThread side="collector" id="r1" />);
+    expect(screen.queryByText(/stays closed/)).toBeNull();
+  });
+
+  it("a closed card request keeps its reopen words, for both sides", () => {
+    answers.set("requests:thread", thread({ state: "closed", kind: "card" }));
+    render(<RequestThread side="collector" id="r1" />);
+    expect(screen.getByPlaceholderText("Reply to reopen")).toBeTruthy();
+    expect(screen.getByText("Sending reopens it for our crew")).toBeTruthy();
+    expect(screen.queryByText(/stays closed/)).toBeNull();
+    cleanup();
+    answers.set("requests:crewThread", { ...thread({ state: "closed", kind: "card" }), alsoReportedBy: 0 });
+    render(<RequestThread side="crew" id="r1" />);
+    expect(screen.getByText("Sending reopens it for the collector")).toBeTruthy();
+  });
+
+  it("a card request's close confirm keeps its words", () => {
+    answers.set("requests:thread", thread({ kind: "card" }));
+    render(<RequestThread side="collector" id="r1" />);
+    fireEvent.click(screen.getByRole("button", { name: "Close request" }));
+    const group = screen.getByRole("group", { name: "Close this request?" });
+    expect(within(group).getByText("Close it? You can reply anytime to reopen.")).toBeTruthy();
   });
 });

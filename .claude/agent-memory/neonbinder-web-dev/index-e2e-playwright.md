@@ -29,3 +29,4 @@ Playwright and e2e-viewport behaviour, print and demo paths, screenshots and har
 - [No role filter for aria-current](reference_playwright_no_role_filter_for_aria_current.md) — no role filter, .locator() banned; put the state in the accessible name (sr-only ", suggested") and find by name
 - [Prototype screenshots via a Playwright script](prototype-screenshots-via-playwright-script.md) — eyeball a logged-out route; which components render without Convex
 - [Visual check via a playwright node script](reference_visual_check_via_playwright_node_script.md) — sign in at /testing/sign-in worker 8, screenshot deep links; set may vanish on re-seed
+- [Playwright finds role=img inside a button](reference_playwright_finds_role_img_inside_a_button.md) — wrap a CardFace in a labelled button; getByRole("img",{name}) still matches (no presentational pruning)

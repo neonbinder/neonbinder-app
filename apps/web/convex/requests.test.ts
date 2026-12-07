@@ -14,6 +14,7 @@ import type { Id } from "./_generated/dataModel";
 import schema, { requestKindValidator } from "./schema";
 import { postMessage, settleAwaitingRequests } from "./requests";
 import { seedCollectionCatalog } from "../lib/testing/collection-fixture";
+import { drainScheduled } from "../lib/testing/drain-scheduled";
 import { REQUEST_KIND_LIST, REQUEST_KINDS } from "../lib/requests/kinds";
 import {
   HOUR_MS,
@@ -852,5 +853,160 @@ describe("settleAwaitingRequests: a Mark-fixed request lands when a clean sync a
       const card = await insertCard(s, { state: "closed", closedBy: "crew", closedAt: CLOSED_AT, resolution: "added" });
       for (const id of [landed, byMe, card]) expect(await standing(s, id)).toBeUndefined();
     });
+  });
+});
+
+describe("NEO-381: photo suggestions on the thread", () => {
+  /** A photo request written straight in, on the fixture's #1 Gooden. */
+  function insertPhoto(s: S, o: Common = {}) {
+    const at = next();
+    return s.t.run((ctx) =>
+      ctx.db.insert("requests", {
+        ownerId: ME.subject,
+        state: "open",
+        label: "2024 Topps Chrome #1 Doc Gooden",
+        openedAt: at,
+        activityAt: at,
+        messageCount: 0,
+        collectorUnread: false,
+        crewUnread: false,
+        lastUpdated: at,
+        ...o,
+        kind: "photo",
+        subject: { cardId: s.fx.gooden1 },
+        detail: { sides: ["front", "back"] },
+      } as never),
+    );
+  }
+
+  /** A suggested side of `requestId`, in `status`. */
+  function insertSide(s: S, requestId: Id<"requests">, side: "front" | "back", status: "pending" | "submitted" | "live" | "failed") {
+    return s.t.run((ctx) =>
+      ctx.db.insert("catalogCardPhotos", {
+        cardId: s.fx.gooden1,
+        side,
+        token: `${side}${status}`.padEnd(32, "0"),
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status,
+        since: Date.now(),
+        source: "suggestion",
+        addedBy: ME.subject,
+        requestId,
+      }),
+    );
+  }
+  const declined = { state: "closed", resolution: "declined", closedBy: "crew", closedById: ADMIN.subject, closedAt: 5 } as const;
+  const sidesOf = (s: S, requestId: Id<"requests">) =>
+    s.t.run(async (ctx) => (await ctx.db.query("catalogCardPhotos").collect()).filter((r) => r.requestId === requestId));
+
+  test("a collector's reply on a declined photo request posts but never reopens it", async () => {
+    const s = await setup();
+    const id = await insertPhoto(s, declined);
+    expect(await s.me.mutation(api.requests.reply, { id, body: "Why not?" })).toEqual({ reopened: false });
+    expect(await row(s, id)).toMatchObject({ state: "closed", resolution: "declined", crewUnread: true });
+    expect((await messagesOf(s, id)).map((m) => [m.from, m.event, m.body])).toEqual([["collector", undefined, "Why not?"]]);
+  });
+
+  test("a crew reply on a declined photo request stays closed too", async () => {
+    const s = await setup();
+    const id = await insertPhoto(s, declined);
+    await s.admin.mutation(api.requests.crewReply, { id, body: "Suggest a sharper one." });
+    expect(await row(s, id)).toMatchObject({ state: "closed", resolution: "declined", collectorUnread: true });
+    expect((await messagesOf(s, id)).map((m) => m.event)).toEqual([undefined]);
+  });
+
+  test("a declined card request still reopens on a reply, as before", async () => {
+    const s = await setup();
+    const id = await insertCard(s, declined);
+    expect(await s.me.mutation(api.requests.reply, { id, body: "It does exist." })).toEqual({ reopened: true });
+    expect(await row(s, id)).toMatchObject({ state: "open", resolution: "declined" });
+  });
+
+  test("a declined set request still reopens on a reply, as before", async () => {
+    const s = await setup();
+    const at = next();
+    const id = await s.t.run((ctx) =>
+      ctx.db.insert("requests", {
+        ownerId: ME.subject,
+        label: "1999 Upper Deck",
+        openedAt: at,
+        activityAt: at,
+        messageCount: 0,
+        collectorUnread: false,
+        crewUnread: false,
+        lastUpdated: at,
+        ...declined,
+        kind: "set",
+        subject: {},
+        detail: {},
+      } as never),
+    );
+    expect(await s.me.mutation(api.requests.reply, { id, body: "Please?" })).toEqual({ reopened: true });
+    expect((await row(s, id))?.state).toBe("open");
+  });
+
+  test("an added photo request stays closed on a collector's reply: no photo request reopens", async () => {
+    const s = await setup();
+    const id = await insertPhoto(s, { ...declined, resolution: "added" });
+    expect(await s.me.mutation(api.requests.reply, { id, body: "Thanks!" })).toEqual({ reopened: false });
+    expect(await row(s, id)).toMatchObject({ state: "closed", resolution: "added", crewUnread: true });
+    expect((await messagesOf(s, id)).map((m) => [m.from, m.event, m.body])).toEqual([["collector", undefined, "Thanks!"]]);
+  });
+
+  test("an added photo request stays closed on a crew reply too", async () => {
+    const s = await setup();
+    const id = await insertPhoto(s, { ...declined, resolution: "added" });
+    await s.admin.mutation(api.requests.crewReply, { id, body: "Looks great." });
+    expect(await row(s, id)).toMatchObject({ state: "closed", resolution: "added", collectorUnread: true });
+    expect((await messagesOf(s, id)).map((m) => m.event)).toEqual([undefined]);
+  });
+
+  test("a photo request the collector closed (no resolution) stays closed on their reply", async () => {
+    const s = await setup();
+    const id = await insertPhoto(s);
+    await s.me.mutation(api.requests.close, { id });
+    expect(await s.me.mutation(api.requests.reply, { id, body: "Oops, meant to keep it." })).toEqual({ reopened: false });
+    const after = await row(s, id);
+    expect(after).toMatchObject({ state: "closed", closedBy: "collector" });
+    expect(after?.resolution).toBeUndefined();
+    expect((await messagesOf(s, id)).map((m) => m.event)).toEqual(["closed", undefined]);
+  });
+
+  test("an added card request still reopens on a reply, as before", async () => {
+    const s = await setup();
+    const id = await insertCard(s, { ...declined, resolution: "added" });
+    expect(await s.me.mutation(api.requests.reply, { id, body: "One more question." })).toEqual({ reopened: true });
+    expect((await row(s, id))?.state).toBe("open");
+  });
+
+  test("the collector closing their photo request deletes its non-live rows and their files; a live side stays", async () => {
+    const s = await setup();
+    const id = await insertPhoto(s);
+    const pending = await insertSide(s, id, "front", "pending");
+    const submitted = await insertSide(s, id, "back", "submitted");
+    const failed = await insertSide(s, id, "front", "failed");
+    const live = await insertSide(s, id, "back", "live");
+    await s.me.mutation(api.requests.close, { id });
+    expect((await sidesOf(s, id)).map((r) => r._id)).toEqual([live]);
+    const queued = await s.t.run((ctx) => ctx.db.system.query("_scheduled_functions").collect());
+    const keys = queued.flatMap((f) => (f.args[0] as { keys?: string[] }).keys ?? []);
+    expect(keys).toHaveLength(6);
+    for (const token of ["frontpending", "backsubmitted", "frontfailed"]) {
+      expect(keys).toContain(`catalog-photos/${token.padEnd(32, "0")}/image.jpg`);
+    }
+    expect(keys.join(" ")).not.toContain("backlive");
+    for (const gone of [pending, submitted, failed]) expect(await s.t.run((ctx) => ctx.db.get(gone))).toBeNull();
+    await drainScheduled(s.t);
+  });
+
+  test("closing a card request touches no stock photo rows", async () => {
+    const s = await setup();
+    const photo = await insertPhoto(s);
+    const side = await insertSide(s, photo, "front", "submitted");
+    const card = await insertCard(s);
+    await s.me.mutation(api.requests.close, { id: card });
+    expect((await sidesOf(s, photo)).map((r) => r._id)).toEqual([side]);
   });
 });

@@ -54,6 +54,7 @@ import type { QueryCtx } from "./_generated/server";
 import { query } from "./_generated/server";
 import { MAX_CONTAINERS } from "./collection";
 import { photoUrlsOf } from "./copyPhotos";
+import { liveCatalogPhotoUrls } from "./lib/catalogPhotoRows";
 import { binderNeeds as readBinderNeeds, needsResultValidator } from "./binderRules";
 import {
   collectionCopyConditionValidator,
@@ -128,11 +129,14 @@ export const publicCopyValidator = v.object({
   /**
    * NEO-377 — photos of this very copy, when the collector took them. Public
    * like the copy itself (they will go on marketplace listings too).
+   * NEO-381 — else the catalog card's stock photo. `source` says which:
+   * `own` (this copy's) or `catalog` (the card's stock photo, not this copy).
    */
   photos: v.optional(
     v.object({
       front: v.optional(v.object({ imageUrl: v.string(), thumbUrl: v.string() })),
       back: v.optional(v.object({ imageUrl: v.string(), thumbUrl: v.string() })),
+      source: v.union(v.literal("own"), v.literal("catalog")),
     }),
   ),
 });
@@ -315,7 +319,13 @@ async function publicCopyOut(
 ): Promise<PublicCopy | null> {
   const shown = await publicCardOf(reader, ctx, row);
   if (!shown) return null;
-  const photos = await photoUrlsOf(ctx, row);
+  const own = await photoUrlsOf(ctx, row);
+  let photos: { front?: { imageUrl: string; thumbUrl: string }; back?: { imageUrl: string; thumbUrl: string }; source: "own" | "catalog" } = {
+    ...own,
+    source: "own",
+  };
+  // NEO-381 — a catalog card's copy with no photo of its own shows the card's stock photo.
+  if (!own.front && !own.back && shown.card) photos = { ...(await liveCatalogPhotoUrls(ctx, shown.card._id)), source: "catalog" };
   return {
     key: opaqueKey(row._id),
     quantity: row.quantity,

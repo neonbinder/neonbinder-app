@@ -83,6 +83,8 @@ type ScanRender = {
 
 let scanRenders: ScanRender[];
 let bytesRenders: Array<{ edit: unknown; imageBytes: number }>;
+/** NEO-381 — each bytes render's `size` form field (null: none sent). */
+let bytesRenderSizes: Array<FormDataEntryValue | null>;
 let puts: Array<{ key: string; body: string }>;
 let r2Gets: string[];
 let warmups: number;
@@ -117,6 +119,7 @@ beforeEach(() => {
   ]);
   scanRenders = [];
   bytesRenders = [];
+  bytesRenderSizes = [];
   puts = [];
   r2Gets = [];
   warmups = 0;
@@ -152,6 +155,7 @@ beforeEach(() => {
         const form = await request.formData();
         const image = form.get("image") as Blob;
         bytesRenders.push({ edit: JSON.parse(String(form.get("edit"))), imageBytes: image.size });
+        bytesRenderSizes.push(form.get("size"));
         return json(200, {
           image: { width: 1600, height: 1200, size_bytes: 15, data_b64: jpeg("edited-image").toString("base64") },
           thumb: { width: 360, height: 270, size_bytes: 15, data_b64: jpeg("edited-thumb").toString("base64") },
@@ -648,6 +652,19 @@ async function copyWorld(opts: { scan?: boolean } = {}) {
 const copyRef = (copyId: Id<"collectionCopies">) => ({ kind: "copy" as const, copyId, side: "front" as const });
 
 describe("saved copies", () => {
+  test("a copy photo's edit render sends no size field, so the service keeps the copy sizes (NEO-381)", async () => {
+    const w = await copyWorld();
+    await w.me.action(api.photoEdits.saveCopyPhotoEdit, {
+      copyId: w.copyId,
+      side: "front",
+      edit: { turns: 1, crop: null },
+      expectToken: w.token,
+      mode: "stored",
+    });
+    await drainScheduled(w.t);
+    expect(bytesRenders).toHaveLength(1);
+    expect(bytesRenderSizes).toEqual([null]);
+  });
 
   test("a hand photo opens on the stored image; its edit renders from the bytes and replaces the live photo", async () => {
     const w = await copyWorld();
@@ -1184,5 +1201,108 @@ describe("NEO-481 test hook: failMyTestPlaceholderEntry", () => {
     const rescued = await w.image();
     expect(rescued).toMatchObject({ status: "done", players: ["Dwight Gooden"], side: "back", edit: { version: 1 } });
     expect([(await w.jobRow())?.processedImages, (await w.jobRow())?.failedImages]).toEqual([2, 0]);
+  });
+});
+
+describe("NEO-381 renderCatalogPhoto: a failed render leaves no files behind", () => {
+  /** A baseline JPEG header for `width` x `height`, padded to `bytes`. */
+  function jpegOf(width: number, height: number, bytes = 400): Uint8Array {
+    const head = [0xff, 0xd8, 0xff, 0xc0, 0x00, 0x0b, 8, height >> 8, height & 0xff, width >> 8, width & 0xff, 1, 1, 0x11, 0];
+    const out = new Uint8Array(bytes);
+    out.set(head);
+    out.set([0xff, 0xd9], bytes - 2);
+    return out;
+  }
+
+  /**
+   * A suggested side waiting on its render (a ticket in its owner's name), and
+   * a fetch that answers `/render-edit` with a 700 x 1000 catalog photo and
+   * fails R2 PUTs whose key matches `failPut`. Everything else goes to the
+   * file's own stub.
+   */
+  async function catalogRender(failPut: RegExp | null) {
+    const t = convexTest(schema, modules);
+    harnesses.push(t);
+    const fx = await seedCollectionCatalog(t);
+    const token = "c".repeat(32);
+    const { photoId, ticketId } = await t.run(async (ctx) => ({
+      photoId: await ctx.db.insert("catalogCardPhotos", {
+        cardId: fx.gooden1,
+        side: "front",
+        token,
+        contentType: "image/jpeg",
+        imageBytes: 0,
+        thumbBytes: 0,
+        status: "pending",
+        since: Date.now(),
+        source: "suggestion",
+        addedBy: OWNER,
+      }),
+      ticketId: await ctx.db.insert("photoEditTickets", { ownerId: OWNER, createdAt: Date.now() }),
+    }));
+    const deletes: string[] = [];
+    const sizes: Array<FormDataEntryValue | null> = [];
+    const base = globalThis.fetch;
+    vi.stubGlobal("fetch", (async (input: string | URL | Request, init?: RequestInit) => {
+      const request = input instanceof Request ? input : new Request(input, init);
+      const url = new URL(request.url);
+      if (url.pathname === "/render-edit") {
+        sizes.push((await request.formData()).get("size"));
+        const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
+        return json(200, {
+          image: { width: 700, height: 1000, size_bytes: 400, data_b64: b64(jpegOf(700, 1000)) },
+          thumb: { width: 252, height: 360, size_bytes: 60, data_b64: b64(jpegOf(252, 360, 60)) },
+          content_type: "image/jpeg",
+        });
+      }
+      if (url.host === "acct.r2.example") {
+        const key = decodeURIComponent(url.pathname.replace(/^\/photos\//, ""));
+        if (request.method === "DELETE") {
+          deletes.push(key);
+          return new Response(null, { status: 204 });
+        }
+        // 403, not a 5xx: the signing client retries a 5xx with backoff.
+        if (request.method === "PUT" && failPut?.test(key)) return new Response(null, { status: 403 });
+      }
+      return base(request);
+    }) as unknown as typeof fetch);
+    const run = () =>
+      t.action(internal.photoEdits.renderCatalogPhoto, {
+        photoId,
+        token,
+        purpose: "add",
+        from: { kind: "copy", token: "d".repeat(32), contentType: "image/jpeg" },
+        ticketId,
+      });
+    return { t, photoId, ticketId, token, deletes, sizes, run };
+  }
+
+  test("one file's write fails: both keys it wrote are deleted, the row is failed and its ticket settled", async () => {
+    const r = await catalogRender(/\/thumb\./);
+    await r.run();
+    const keys = [`catalog-photos/${r.token}/image.jpg`, `catalog-photos/${r.token}/thumb.jpg`];
+    expect(puts.map((p) => p.key)).toEqual([keys[0]]);
+    expect([...r.deletes].sort()).toEqual(keys);
+    expect((await r.t.run((ctx) => ctx.db.get(r.photoId)))?.status).toBe("failed");
+    expect((await r.t.run((ctx) => ctx.db.get(r.ticketId)))?.settledAt).toBeGreaterThan(0);
+  });
+
+  test("a render that lands deletes nothing: the row is submitted with the files' size, and the ticket settled", async () => {
+    const r = await catalogRender(null);
+    await r.run();
+    expect(r.deletes).toEqual([]);
+    expect(await r.t.run((ctx) => ctx.db.get(r.photoId))).toMatchObject({
+      status: "submitted",
+      contentType: "image/jpeg",
+      width: 700,
+      height: 1000,
+    });
+    expect((await r.t.run((ctx) => ctx.db.get(r.ticketId)))?.settledAt).toBeGreaterThan(0);
+  });
+
+  test("a stock photo render asks the service for the catalog size", async () => {
+    const r = await catalogRender(null);
+    await r.run();
+    expect(r.sizes).toEqual(["catalog"]);
   });
 });

@@ -30,6 +30,9 @@ function withFeature(o: Option, key: string, value: string): Option {
 export function registerSelectorAnswers(client: DemoClient, store: DemoStore) {
   client
     .answerQuery(api.selectorOptions.getSelectorOptionById, ({ id }) => store.get(id))
+    // NEO-381: the demo's cards have no stock photos (Tidy's drawn card and the
+    // stock photo field read them); uploads stay unanswered.
+    .answerQuery(api.catalogPhotos.forCards, () => [])
     .answerQuery(api.selectorOptions.getAncestorChain, ({ id }) =>
       store.chain(id).map((o) => ({
         _id: o._id,

@@ -36,6 +36,7 @@ import { linkedNameNote } from "./edit-names-note";
 import { LISTING_DESCRIPTION_MAX } from "../../convex/features/listingLimits";
 import { useFieldTestClass } from "@/src/hooks/useFieldTestClass";
 import NeonButton from "@/components/modules/NeonButton";
+import CatalogPhotosField from "@/components/modules/PhotoPairField/CatalogPhotosField";
 import {
   attributeShownText,
   cardTraits,
@@ -102,7 +103,8 @@ const AUTOGRAPHED_FEATURE = EXPECTED_FEATURES.find(
  * note, and a per-field `role="alert"` that keeps the typed value so a refusal
  * can be corrected rather than retyped.
  *
- * Display-only: card images (imageUrls or placeholder), and the
+ * Card images are the stock photos (NEO-381, `CatalogPhotosField`), the old
+ * `imageUrls` read-only behind them. Display-only: the
  * inherited-from-set hierarchy (sport→…→variant). The hierarchy levels stay
  * read-only: NEO-21 resolved "this card belongs somewhere else too" with the
  * additive "Also appears in" section below (cardCrossListings) rather than by
@@ -429,8 +431,9 @@ export const ALL_CARD_DETAIL_SECTIONS: readonly CardDetailSection[] = [
 
 /**
  * NEO-645 — the sections the Tidy Up card screen does NOT promote to a tile of
- * its own: players, teams and the listing title have tiles, and the photo is on
- * the drawn card. "More about this card" renders the rest.
+ * its own: players, teams and the listing title have tiles. "More about this
+ * card" renders the rest, the stock photos (NEO-381) included: the drawn card
+ * shows them, and they are added and edited here.
  */
 export const MORE_ABOUT_SECTIONS: readonly CardDetailSection[] = [
   "name",
@@ -445,6 +448,7 @@ export const MORE_ABOUT_SECTIONS: readonly CardDetailSection[] = [
   "alsoPictured",
   "inherited",
   "crossListings",
+  "images",
 ];
 
 /**
@@ -1254,10 +1258,6 @@ export function CardDetailFields({
   const inheritedLevels = (ancestorChain ?? []).filter(
     (a) => LEVEL_LABEL[a.level],
   );
-
-  const front = card.imageUrls?.front;
-  const back = card.imageUrls?.back;
-  const hasImages = Boolean(front || back);
 
   const { ref: nameHookRef, ...nameInputProps } = nameField.inputProps;
   const { ref: titleHookRef, ...titleInputProps } = titleField.inputProps;
@@ -2211,32 +2211,16 @@ export function CardDetailFields({
         </div>
       )}
 
-      {/* Images (bottom — display only; no fetch/upload here per the ticket) */}
+      {/* Images (bottom). NEO-381 (NEO-646): the card's stock photos, added,
+          turned, cropped, swapped and removed here; the old imageUrls show
+          read-only while the card has none. */}
       {has("images") && (
-        <div className="flex gap-3">
-          {hasImages ? (
-            <>
-              {front && (
-                <img
-                  src={front}
-                  alt={`${card.cardName} front`}
-                  className="h-40 w-auto rounded border border-rule-strong object-contain bg-raised-deep"
-                />
-              )}
-              {back && (
-                <img
-                  src={back}
-                  alt={`${card.cardName} back`}
-                  className="h-40 w-auto rounded border border-rule-strong object-contain bg-raised-deep"
-                />
-              )}
-            </>
-          ) : (
-            <div className="h-40 w-28 rounded border border-dashed border-control flex items-center justify-center text-[10px] text-center text-ink-3 px-2">
-              No image yet
-            </div>
-          )}
-        </div>
+        <CatalogPhotosField
+          cardId={card._id}
+          label={[card.cardNumber && `#${card.cardNumber}`, card.cardName].filter(Boolean).join(" ")}
+          legacy={card.imageUrls}
+          legacyAlt={card.cardName}
+        />
       )}
     </div>
   );

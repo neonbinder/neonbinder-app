@@ -4776,3 +4776,90 @@ describe("NEO-681: the Set Up wizard's public functions are admin-gated", () => 
     await expect(call(t.withIdentity(SIGNED_IN), s)).rejects.toThrow(/admin access required/i);
   });
 });
+
+describe("NEO-381: catalog stock photos", () => {
+  // The bookkeeping takes an adminId/ownerId or a photo id the caller could
+  // forge, and the renders take keys' parts, so none of these may be public.
+  test.each([
+    ["catalogPhotos.ts", "reserveUpload", "internalMutation"],
+    ["catalogPhotos.ts", "pendingUpload", "internalQuery"],
+    ["catalogPhotos.ts", "commitUpload", "internalMutation"],
+    ["catalogPhotos.ts", "commitRender", "internalMutation"],
+    ["catalogPhotos.ts", "failRender", "internalMutation"],
+    ["catalogPhotos.ts", "servedByToken", "internalQuery"],
+    ["catalogPhotos.ts", "sweepCatalogPhotos", "internalMutation"],
+    ["photoEditRows.ts", "catalogSourceFacts", "internalQuery"],
+    ["photoEditRows.ts", "reserveCatalogEdit", "internalMutation"],
+    ["photoEditRows.ts", "commitCatalogEdit", "internalMutation"],
+    ["photoEditRows.ts", "failCatalogEdit", "internalMutation"],
+    ["photoEdits.ts", "renderCatalogPhoto", "internalAction"],
+    // The public entry points.
+    ["catalogPhotos.ts", "startUpload", "action"],
+    ["catalogPhotos.ts", "finishUpload", "action"],
+    ["catalogPhotos.ts", "remove", "mutation"],
+    ["catalogPhotos.ts", "undoRemove", "mutation"],
+    ["catalogPhotos.ts", "undoReplace", "mutation"],
+    ["catalogPhotos.ts", "swap", "mutation"],
+    ["catalogPhotos.ts", "forCards", "query"],
+    ["catalogPhotos.ts", "submit", "mutation"],
+    ["catalogPhotos.ts", "withdraw", "mutation"],
+    ["catalogPhotos.ts", "mySuggestion", "query"],
+    ["catalogPhotos.ts", "suggestion", "query"],
+    ["catalogPhotos.ts", "review", "query"],
+    ["catalogPhotos.ts", "approve", "mutation"],
+    ["catalogPhotos.ts", "decline", "mutation"],
+    ["photoEdits.ts", "saveCatalogPhotoEdit", "action"],
+  ])("%s :: %s is declared %s", (file, fn, kind) => {
+    const src = readFileSync(join(__dirname, file), "utf8");
+    expect(src).toContain(`export const ${fn} = ${kind}({`);
+  });
+
+  test("serveCatalogPhoto is the only httpAction, and the route is GET-only under /catalog-photo/", () => {
+    const src = readFileSync(join(__dirname, "catalogPhotos.ts"), "utf8");
+    expect([...src.matchAll(/export const (\w+) = httpAction\(/g)].map((m) => m[1])).toEqual(["serveCatalogPhoto"]);
+    const http = readFileSync(join(__dirname, "http.ts"), "utf8");
+    const at = http.indexOf('pathPrefix: "/catalog-photo/"');
+    expect(at).toBeGreaterThan(-1);
+    expect(http.slice(at, at + 120)).toMatch(/method: "GET",\s*handler: serveCatalogPhoto/);
+  });
+
+  const src = readFileSync(join(__dirname, "catalogPhotos.ts"), "utf8");
+  const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
+  const ADMIN_FNS = ["startUpload", "finishUpload", "remove", "undoRemove", "undoReplace", "swap", "forCards", "review", "approve", "decline"];
+  const COLLECTOR_FNS = ["submit", "withdraw", "mySuggestion", "suggestion"];
+
+  test("catalogPhotos' public surface is exactly the ten admin calls and the four collector calls", () => {
+    expect(publicFns.sort()).toEqual([...ADMIN_FNS, ...COLLECTOR_FNS].sort());
+  });
+
+  /** The handler's text up to its first gate call: nothing may touch ctx before it. */
+  function beforeGate(name: string, gate: string): string {
+    const at = src.indexOf(`export const ${name} = `);
+    const handler = src.indexOf("handler: async (", at);
+    const body = src.slice(handler, handler + 800);
+    const gateAt = body.indexOf(`await ${gate}(ctx)`);
+    expect(gateAt, `${name} calls ${gate}`).toBeGreaterThan(-1);
+    return body.slice(0, gateAt);
+  }
+
+  test.each(ADMIN_FNS)("%s calls requireAdmin before any read or write", (name) => {
+    expect(beforeGate(name, "requireAdmin")).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)|r2Config/);
+  });
+
+  test.each(COLLECTOR_FNS)("%s calls requireSignedIn before any read or write", (name) => {
+    expect(beforeGate(name, "requireSignedIn")).not.toMatch(/ctx\.(db|run\w*|scheduler|storage)/);
+  });
+
+  test("the catalog branch of the photo-edit entry points is admin-gated", () => {
+    const edits = readFileSync(join(__dirname, "photoEdits.ts"), "utf8");
+    const gate = /args\.ref\.kind === "catalog" \? await requireAdmin\(ctx\) : await requireSignedIn\(ctx\)/;
+    for (const name of ["photoEditSource", "dismissPhotoEditFailure"]) {
+      const at = edits.indexOf(`export const ${name} = `);
+      const handler = edits.indexOf("handler: async (ctx", at);
+      expect(edits.slice(handler, handler + 250), name).toMatch(gate);
+    }
+    const save = edits.indexOf("export const saveCatalogPhotoEdit = ");
+    const handler = edits.indexOf("handler: async (ctx", save);
+    expect(edits.slice(handler, handler + 200)).toMatch(/const adminId = await requireAdmin\(ctx\);/);
+  });
+});

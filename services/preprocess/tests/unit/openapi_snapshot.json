@@ -1346,6 +1346,15 @@
                   "image": {
                     "format": "binary",
                     "type": "string"
+                  },
+                  "size": {
+                    "default": "copy",
+                    "description": "The image's long-edge cap: copy 1600 px, catalog 1000 px.",
+                    "enum": [
+                      "copy",
+                      "catalog"
+                    ],
+                    "type": "string"
                   }
                 },
                 "required": [

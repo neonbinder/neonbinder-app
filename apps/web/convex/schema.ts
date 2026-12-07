@@ -1291,7 +1291,7 @@ export const listingProblemReasonValidator = v.union(
  * `requests` table comment). `lib/requests/kinds.ts` keys its registry on
  * this, and `requests.ts` pins the two together at compile time.
  */
-export const requestKindValidator = v.union(v.literal("sync"), v.literal("card"), v.literal("set"));
+export const requestKindValidator = v.union(v.literal("sync"), v.literal("card"), v.literal("set"), v.literal("photo"));
 
 /** NEO-720 — `open` until either side closes it; any reply on a closed one reopens it. */
 export const requestStateValidator = v.union(v.literal("open"), v.literal("closed"));
@@ -1349,6 +1349,45 @@ export const setRequestDetailValidator = v.object({
   searched: v.optional(v.string()),
   /** On an added request: the NB set it became. */
   addedSetId: v.optional(v.id("selectorOptions")),
+});
+
+/** NEO-381 — one side of a card photo. */
+export const photoSideValidator = v.union(v.literal("front"), v.literal("back"));
+
+/** NEO-381 — where a `catalogCardPhotos` row stands (see the table). */
+export const catalogPhotoStatusValidator = v.union(
+  v.literal("pending"),
+  v.literal("submitted"),
+  v.literal("live"),
+  v.literal("replaced"),
+  v.literal("failed"),
+);
+/**
+ * NEO-381 — how a `catalogCardPhotos` row was made:
+ *   upload      an admin's upload in the set builder or Tidy Up
+ *   edit        an admin's turn/crop of the side's live stock photo
+ *   suggestion  a collector's copy photo, re-rendered (a `photo` request)
+ *   cardRequest a "Request a card" photo the approving admin chose to use
+ * Each has its own hourly cap (`by_added_by_source`).
+ */
+export const catalogPhotoSourceValidator = v.union(
+  v.literal("upload"),
+  v.literal("edit"),
+  v.literal("suggestion"),
+  v.literal("cardRequest"),
+);
+
+/**
+ * NEO-381 — a collector's suggested stock photo for a catalog card. The
+ * suggested files are `catalogCardPhotos` rows carrying this request's id
+ * (`by_request`), never fields here.
+ */
+export const photoRequestSubjectValidator = v.object({
+  cardId: v.id("cardChecklist"),
+});
+export const photoRequestDetailValidator = v.object({
+  /** The sides suggested, front first; one or two, no repeats. A snapshot for the thread. */
+  sides: v.array(photoSideValidator),
 });
 
 /** Fields every request carries, whatever its kind. */
@@ -1412,8 +1451,21 @@ export const setRequestValidator = v.object({
   subject: setRequestSubjectValidator,
   detail: setRequestDetailValidator,
 });
+/** NEO-381 — `added`: the suggestion is the card's live stock photo now; `declined`: its files were deleted. */
+export const photoRequestValidator = v.object({
+  ...requestCommonFields,
+  kind: v.literal("photo"),
+  resolution: v.optional(catalogResolutionValidator),
+  subject: photoRequestSubjectValidator,
+  detail: photoRequestDetailValidator,
+});
 /** A whole stored request. Returns validators that echo a row use this (or a projection of it). */
-export const requestValidator = v.union(syncRequestValidator, cardRequestValidator, setRequestValidator);
+export const requestValidator = v.union(
+  syncRequestValidator,
+  cardRequestValidator,
+  setRequestValidator,
+  photoRequestValidator,
+);
 
 /**
  * NEO-415 — one step of a variant's listing run, as the Sync status tab shows
@@ -5321,6 +5373,75 @@ export default defineSchema({
     .index("by_status_and_since", ["status", "since"]),
 
   /**
+   * ── NEO-381: a catalog card's stock photos ───────────────────────────────
+   *
+   * At most one LIVE row per (card, side). Card data, NB's own (invariant 9:
+   * the photo is data, not an answer); never a marketplace image. Shown
+   * wherever a card has no photo of the collector's own copy.
+   *
+   * Bytes are in R2 under the catalog key (`catalog-photos/<token>/<size>`,
+   * `image` at most CATALOG_PHOTO_LONG_EDGE = 1000 px on the long edge, and
+   * `thumb`), never in Convex; no original is kept. Served through
+   * `GET /catalog-photo/<token>/<size>`. A collector's suggestion is copied
+   * into its own catalog key when it is made, so removing the copy or its
+   * photo never removes it.
+   *
+   * `status`, and `since` (when it got there):
+   *   - `pending`: files not landed yet (an admin upload, an edit or a render
+   *     in flight). Swept with its objects after an hour.
+   *   - `submitted`: a suggestion rendered and waiting for the crew's review
+   *     (`requestId`). Served only to its submitter and admins.
+   *   - `live`: the card's stock photo for `side`.
+   *   - `replaced`: was live; kept an hour for Undo, then swept.
+   *   - `failed`: a suggestion or card-request render that failed; swept.
+   *
+   * `addedBy` is the Clerk id of whoever added the row (the admin, or the
+   * suggesting collector). Server-only: never projected to a collector.
+   * All reads and writes go through `convex/catalogPhotos.ts`.
+   */
+  catalogCardPhotos: defineTable({
+    cardId: v.id("cardChecklist"),
+    side: photoSideValidator,
+    token: v.string(),
+    contentType: v.union(v.literal("image/jpeg"), v.literal("image/webp")),
+    imageBytes: v.number(),
+    thumbBytes: v.number(),
+    // The `image` file's pixels, read from its stored header (or the
+    // render's report); absent only while `pending`.
+    width: v.optional(v.number()),
+    height: v.optional(v.number()),
+    status: catalogPhotoStatusValidator,
+    since: v.number(),
+    source: catalogPhotoSourceValidator,
+    addedBy: v.string(),
+    // A `suggestion` row's `photo` request, or a `cardRequest` row's card
+    // request (NEO-381: its render's outcome is posted on that thread).
+    // Absent on every other source.
+    requestId: v.optional(v.id("requests")),
+    // On a `pending` edit row only: the edit being rendered, or why it failed.
+    pendingEdit: v.optional(pendingPhotoEditValidator),
+    // On an edit or replacement: the row it replaced, while Undo can still
+    // put that one back. Undo clears it.
+    replacesPhotoId: v.optional(v.id("catalogCardPhotos")),
+    // On a `pending` cardRequest row only: the private card's upload the
+    // render reads. The commit, the failure and the sweep delete it.
+    fromStorageId: v.optional(v.id("_storage")),
+  })
+    // Live by card (eq card + "live", at most 2); the card's open
+    // suggestions (eq card + "submitted"/"pending"); deleteCard and the
+    // wipe guard (prefix card).
+    .index("by_card_and_status", ["cardId", "status"])
+    // The serve route and the render commit.
+    .index("by_token", ["token"])
+    // The hourly sweep (pending, replaced, failed older than an hour).
+    .index("by_status_and_since", ["status", "since"])
+    // Approve, decline, withdraw (eq request).
+    .index("by_request", ["requestId"])
+    // Each source's hourly cap (eq user + source, range _creationTime); the
+    // per-user test reset (prefix user).
+    .index("by_added_by_source", ["addedBy", "source"]),
+
+  /**
    * ── NEO-370: a card whose for-sale count changed, per platform ───────────
    *
    * NB is the only truth: every platform shows NB's count in the owner's
@@ -6164,7 +6285,7 @@ export default defineSchema({
    *
    * One generic engine for every kind (`kind`): a held-back or failed sync
    * (`sync`, was `syncReports`), a card or a set NB lacks (`card`/`set`, was
-   * `cardRequests`). Each kind is one member of the union with its own
+   * `cardRequests`), a suggested stock photo (`photo`, NEO-381). Each kind is one member of the union with its own
    * `subject` (what it is about; indexed), `detail` (the kind's snapshot) and
    * `resolution` literals. The thread is `requestMessages`;
    * `requests.postMessage` is its only writer and keeps `messageCount`,
