@@ -40,6 +40,7 @@ vi.mock("./PlayerPicker", () => ({ default: () => <div /> }));
 
 import { CardDetailFields, useFieldToast, type CardDetailCard } from "./CardDetailFields";
 import type { Id } from "../../convex/_generated/dataModel";
+import type { AttributeTagMap } from "../../convex/lib/attributeTags";
 import { CARD_TYPE_CHIP_TOKENS, attributeShownText } from "../../convex/lib/cardAttributes";
 
 const makeCard = (attributes: string[]): CardDetailCard => ({
@@ -54,11 +55,20 @@ const makeCard = (attributes: string[]): CardDetailCard => ({
   features: {},
 });
 
-function Host({ attributes, card }: { attributes: string[]; card?: Partial<CardDetailCard> }) {
+function Host({
+  attributes,
+  card,
+  knownTags,
+}: {
+  attributes: string[];
+  card?: Partial<CardDetailCard>;
+  knownTags?: AttributeTagMap;
+}) {
   const status = useFieldToast();
   return (
     <CardDetailFields
       card={{ ...makeCard(attributes), ...card }}
+      knownTags={knownTags}
       ancestorChain={[{ level: "sport", value: "Baseball" }]}
       sections={["attributes"]}
       status={status}
@@ -289,5 +299,38 @@ describe("Card attributes toggles (NEO-743)", () => {
       "Set by the variation name",
     ]);
     for (const name of ["Toggle ERR", "Toggle UER", "Toggle EXCH"]) expect(ids(name)).toEqual([]);
+  });
+});
+
+describe("a read-only tag pill's hover (NEO-743)", () => {
+  const SET_WHEN_MADE = "Set when the card was made or matched — not editable here";
+  const pill = (token: string) =>
+    within(group())
+      .getAllByText(token)
+      .find((el) => el.tagName === "SPAN") as HTMLElement;
+
+  it("is the name when the tag is named, 'Left out of listings' when dropped, and today's text when unknown", () => {
+    const vocabulary: AttributeTagMap = [
+      { token: "BKS", meaning: { kind: "named", name: "Black Star" } },
+      { token: "SIGNED", meaning: { kind: "dropped" } },
+    ];
+    render(<Host attributes={["BKS", "SIGNED", "ZZ"]} knownTags={vocabulary} />);
+    expect(pill("BKS").getAttribute("title")).toBe("Black Star");
+    expect(pill("SIGNED").getAttribute("title")).toBe("Left out of listings");
+    expect(pill("ZZ").getAttribute("title")).toBe(SET_WHEN_MADE);
+  });
+
+  it("keeps today's text while the vocabulary is unread or empty, and for a code chip whatever the vocabulary says", () => {
+    const { unmount } = render(<Host attributes={["BKS", "FY"]} />);
+    expect(pill("BKS").getAttribute("title")).toBe(SET_WHEN_MADE);
+    unmount();
+    render(
+      <Host
+        attributes={["BKS", "FY"]}
+        knownTags={[{ token: "FY", meaning: { kind: "named", name: "Not a code chip's word" } }]}
+      />,
+    );
+    expect(pill("BKS").getAttribute("title")).toBe(SET_WHEN_MADE);
+    expect(pill("FY").getAttribute("title")).toBe(SET_WHEN_MADE);
   });
 });

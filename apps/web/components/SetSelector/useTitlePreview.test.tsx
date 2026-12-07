@@ -279,3 +279,20 @@ describe("chipShowsLabel — no doubled label and value (NEO-693)", () => {
     expect(chipShowsLabel({ label: "Player", value: "Ichiro" })).toBe(true);
   });
 });
+
+describe("the preview's inputs keep the card-tag vocabulary (NEO-743)", () => {
+  const tagged = (attributeTags?: PreviewInputs["attributeTags"]) =>
+    pairs(fullInputs({ otherAttributes: ["BKS", "ZZ"], ...(attributeTags ? { attributeTags } : {}) }));
+
+  it("an unknown tag stays a chip, as it always was", () => {
+    expect(tagged().filter((p) => p.endsWith(":BKS") || p.endsWith(":ZZ")).length).toBe(2);
+  });
+
+  it("a named and a dropped tag leave the chips", () => {
+    const rows = tagged([
+      { token: "BKS", meaning: { kind: "named", name: "Black Star" } },
+      { token: "ZZ", meaning: { kind: "dropped" } },
+    ]);
+    expect(rows.some((p) => p.endsWith(":BKS") || p.endsWith(":ZZ"))).toBe(false);
+  });
+});

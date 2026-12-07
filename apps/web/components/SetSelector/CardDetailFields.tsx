@@ -32,6 +32,8 @@ import {
 } from "./TitleLengthMeter";
 import { chipShowsLabel, useTitlePreview } from "./useTitlePreview";
 import { linkedNameNote } from "./edit-names-note";
+import type { AttributeTagMap } from "../../convex/lib/attributeTags";
+import { readOnlyTagTitle } from "./tag-pill-title";
 import { LISTING_DESCRIPTION_MAX } from "../../convex/features/listingLimits";
 import { useFieldTestClass } from "@/src/hooks/useFieldTestClass";
 import NeonButton from "@/components/modules/NeonButton";
@@ -539,6 +541,13 @@ export type CardDetailFieldsProps = {
   ancestorSportId?: Id<"selectorOptions">;
   /** NEO-331 — the checklist's row; orders the Teams picker. */
   contextOptionId?: Id<"selectorOptions">;
+  /**
+   * NEO-743 — the card-tag vocabulary (`api.attributeTags.list`), read once by
+   * the host. Names a read-only tag pill's hover: the name when named, "Left
+   * out of listings" when dropped. Omitted or no row: the pill keeps its
+   * "Set when the card was made or matched" text.
+   */
+  knownTags?: AttributeTagMap;
   /** Which sections to render. */
   sections: readonly CardDetailSection[];
   status: FieldToast;
@@ -554,6 +563,7 @@ export function CardDetailFields({
   ancestorSport,
   ancestorSportId,
   contextOptionId,
+  knownTags,
   sections,
   status,
   autoFocusName = false,
@@ -1516,7 +1526,7 @@ export function CardDetailFields({
             {readOnlyTokens.map((token) => (
               <span
                 key={token}
-                title="Set when the card was made or matched — not editable here"
+                title={readOnlyTagTitle(knownTags, token)}
                 className="text-xs px-2 py-0.5 rounded border bg-neon-orange/15 text-neon-orange-text border-neon-orange-text/50"
               >
                 {token}

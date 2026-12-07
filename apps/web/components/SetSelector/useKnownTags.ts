@@ -1,0 +1,23 @@
+import { useMemo } from "react";
+import { useQuery } from "convex/react";
+import { api } from "../../convex/_generated/api";
+import type { AttributeTagMap } from "../../convex/lib/attributeTags";
+
+/**
+ * NEO-743 — the card-tag vocabulary (`api.attributeTags.list`) as the pure
+ * attention rule reads it (`LiveAttention.knownTags`).
+ *
+ * ONE subscription per screen: the checklist (or the walk's host) calls this
+ * once and passes the map down, so the "N need you" pill, the row badge, the
+ * walk, the search word and the drawer's tag hover all read the same answer.
+ * `undefined` until the first answer arrives: an unread vocabulary raises
+ * nothing (missing data is not a claim). An empty array is an answer: every
+ * non-code chip is then unknown.
+ */
+export function useKnownTags(): AttributeTagMap | undefined {
+  const rows = useQuery(api.attributeTags.list, {});
+  return useMemo(
+    () => (Array.isArray(rows) ? rows.map(({ token, meaning }) => ({ token, meaning })) : undefined),
+    [rows],
+  );
+}

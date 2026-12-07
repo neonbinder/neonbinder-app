@@ -362,6 +362,28 @@ describe("the 'attention' keyword", () => {
     expect(cardMatchesSearch(settled, "attention")).toBe(false);
   });
 
+  test("reads the unknown-tag check live: undefined raises nothing, [] and a list enable it (NEO-743)", () => {
+    const tagged = card({
+      cardNumber: "5",
+      cardName: "Tag Card",
+      playerIds: ["p"],
+      teamOnCardIds: ["team-buf"],
+      attributes: ["BKS"],
+    });
+    expect(cardMatchesSearch(tagged, "attention", undefined, { knownTags: undefined })).toBe(false);
+    expect(cardMatchesSearch(tagged, "attention", undefined, { knownTags: [] })).toBe(true);
+    expect(
+      cardMatchesSearch(tagged, "attention", undefined, {
+        knownTags: [{ token: "BKS", meaning: { kind: "named", name: "Black Star" } }],
+      }),
+    ).toBe(false);
+    expect(
+      cardMatchesSearch(tagged, "attention", undefined, {
+        knownTags: [{ token: "BKS", meaning: { kind: "dropped" } }],
+      }),
+    ).toBe(false);
+  });
+
   test("is folded like the platform keywords: case and a leading '#'", () => {
     for (const query of ["Attention", "ATTENTION", "#attention", "  attention  "]) {
       expect(cardMatchesSearch(teamless, query)).toBe(true);

@@ -45,6 +45,7 @@ import {
   type LiveCareerGap,
   type TitleDrops,
 } from "../card-attention";
+import type { AttributeTagMap } from "../../../convex/lib/attributeTags";
 import type { TidyAttention } from "./tile-types";
 
 /** The career gaps read live, by card id (`useLeafCareerGaps`). A card with none is absent. */
@@ -86,14 +87,23 @@ export function walkOrder<Row extends WalkRow>(
    * home card whose cut title they release leaves the walk. Omitted: none is
    * released.
    */
-  leaf?: { leafId: string; printRun: number | undefined; titleDrops?: TitleDrops },
+  leaf?: {
+    leafId: string;
+    printRun: number | undefined;
+    titleDrops?: TitleDrops;
+    /**
+     * NEO-743: the card-tag vocabulary, so a card carrying an unknown tag joins
+     * the walk (blue). Omitted (not read yet): no card raises it.
+     */
+    knownTags?: AttributeTagMap;
+  },
 ): WalkEntry<Row>[] {
   const entries: WalkEntry<Row>[] = [];
   for (const row of rows) {
     const attention = deriveCardAttention(
       row,
       leaf
-        ? liveAttentionFor(row, leaf.leafId, careerGaps.get(row._id), leaf.printRun, leaf.titleDrops)
+        ? liveAttentionFor(row, leaf.leafId, careerGaps.get(row._id), leaf.printRun, leaf.titleDrops, leaf.knownTags)
         : { careerGaps: careerGaps.get(row._id) },
     );
     if (attention.level === "none") continue;

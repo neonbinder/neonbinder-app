@@ -7,6 +7,7 @@ import { teamFullName } from "../../lib/teams/team-name";
 import type { Id } from "../../convex/_generated/dataModel";
 import CardAttentionBadge from "./CardAttentionBadge";
 import { deriveCardAttention, type LiveCareerGap, type TitleDrops } from "./card-attention";
+import type { AttributeTagMap } from "../../convex/lib/attributeTags";
 import type { CardChecklistRow } from "./card-checklist-row";
 import { NO_TEAM_TEXT } from "./team-picker-labels";
 import { attributeShownText, cardTraits } from "../../convex/lib/cardAttributes";
@@ -93,6 +94,12 @@ type CardChecklistItemProps = {
    * they release raises no blue "title cut" badge.
    */
   rowTitleDrops?: TitleDrops;
+  /**
+   * NEO-743: the card-tag vocabulary, read once by the checklist
+   * (`api.attributeTags.list`). Feeds the blue "unknown tag" badge. Omitted:
+   * the vocabulary is not read, and no row raises it.
+   */
+  knownTags?: AttributeTagMap;
   // NEO-25: whether this row is the one open in the detail panel.
   isSelected?: boolean;
   // NEO-25: open the card detail panel for this card. State is hoisted into
@@ -184,6 +191,7 @@ export default function CardChecklistItem({
   careerGaps,
   rowPrintRun,
   rowTitleDrops,
+  knownTags,
   isSelected,
   onEdit,
   variationCount,
@@ -346,7 +354,7 @@ export default function CardChecklistItem({
   // run per row inside the virtualized list (three field reads), and deriving
   // it here rather than accepting it as a prop keeps the rule in exactly one
   // place for the row, the header count, the filter and the walker.
-  const attention = deriveCardAttention(card, { careerGaps, rowPrintRun, titleDrops: rowTitleDrops });
+  const attention = deriveCardAttention(card, { careerGaps, rowPrintRun, titleDrops: rowTitleDrops, knownTags });
 
   // NEO-272 — HOW A ROW NAMES ITSELF TO A SCREEN READER, in one place.
   //

@@ -215,6 +215,7 @@ vi.mock("./tiles/TeamTile", async () => {
 });
 vi.mock("./tiles/AutographTile", () => ({ default: () => <div data-testid="tile-autograph" /> }));
 vi.mock("./tiles/PrintRunTile", () => ({ default: () => <div data-testid="tile-print-run" /> }));
+vi.mock("./tiles/UnknownTagTile", () => ({ default: () => <div data-testid="tile-unknown-tag" /> }));
 vi.mock("./tiles/MoreAboutTile", () => ({ default: () => <div data-testid="tile-more" /> }));
 vi.mock("./tiles/TitleTile", async () => {
   const { useInlinePart } = await import("./inline-stack");
@@ -328,6 +329,7 @@ function mount(
     careerGaps?: ReadonlyMap<string, readonly { playerId: string; teamId: string }[]>;
     careerGapsReady?: boolean;
     rowPrintRun?: number;
+    knownTags?: Array<{ token: string; meaning: { kind: "named"; name: string } | { kind: "dropped" } }>;
     titleDrops?: { team: boolean; number: boolean };
     sportId?: string;
     skipSummary?: boolean;
@@ -350,6 +352,7 @@ function mount(
         {...(o.careerGapsReady !== undefined ? { careerGapsReady: o.careerGapsReady } : {})}
         {...(opts.rowPrintRun !== undefined ? { rowPrintRun: opts.rowPrintRun } : {})}
         {...(o.titleDrops ? { titleDrops: o.titleDrops } : {})}
+        {...(opts.knownTags ? { knownTags: opts.knownTags } : {})}
         {...(opts.setNoTeam !== undefined ? { setNoTeam: opts.setNoTeam } : {})}
         {...(opts.skipSummary ? { skipSummary: true } : {})}
         {...(opts.onFinished ? { onFinished: opts.onFinished } : {})}
@@ -531,6 +534,7 @@ describe("opening", () => {
       "tile-team",
       "tile-autograph",
       "tile-print-run",
+      "tile-unknown-tag",
       "tile-title",
       "tile-more",
     ]);
@@ -575,6 +579,40 @@ describe("a card whose Print run differs from its row's (NEO-710)", () => {
       ],
       { rowPrintRun: 99 },
     );
+    expect(await screen.findByText(/All tidy/)).toBeTruthy();
+  });
+});
+
+describe("a card carrying an unknown tag (NEO-743)", () => {
+  const tagged = (id: string, number: string, attributes: string[]) =>
+    ({
+      _id: id,
+      cardNumber: number,
+      cardName: "Mike Trout",
+      playerIds: ["p1"],
+      teamOnCardIds: ["t1"],
+      selectorOptionId: LEAF,
+      attributes,
+    }) as unknown as CardChecklistRow;
+
+  it("joins the walk, blue, and shows the tag tile, once the vocabulary is read with no word for it", async () => {
+    mount([tagged("a", "1", ["BKS"])], { knownTags: [] });
+    expect(await screen.findByTestId("tile-unknown-tag")).toBeTruthy();
+  });
+
+  it("does not join while the vocabulary is unread", async () => {
+    mount([tagged("a", "1", ["BKS"])]);
+    expect(await screen.findByText(/All tidy/)).toBeTruthy();
+  });
+
+  it("does not join when the tag is named or dropped, or the chips are all known", async () => {
+    mount([tagged("a", "1", ["BKS"])], { knownTags: [{ token: "BKS", meaning: { kind: "named", name: "Black Star" } }] });
+    expect(await screen.findByText(/All tidy/)).toBeTruthy();
+    await unmountAndSettle();
+    mount([tagged("a", "1", ["BKS"])], { knownTags: [{ token: "BKS", meaning: { kind: "dropped" } }] });
+    expect(await screen.findByText(/All tidy/)).toBeTruthy();
+    await unmountAndSettle();
+    mount([tagged("a", "1", ["RC"])], { knownTags: [] });
     expect(await screen.findByText(/All tidy/)).toBeTruthy();
   });
 });

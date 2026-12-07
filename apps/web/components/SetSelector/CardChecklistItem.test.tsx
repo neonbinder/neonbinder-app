@@ -352,6 +352,23 @@ describe("CardChecklistItem — NEO-102 attention mark", () => {
     expect(screen.queryByLabelText(/needs attention/)).toBeNull();
   });
 
+  it("marks a row carrying an unknown tag once the vocabulary is read (NEO-743), and not before or after it is defined", () => {
+    const team = ["team-1" as unknown as Id<"teams">];
+    const card = makeCard({ teamOnCardIds: team, playerIds: ["p-1" as unknown as Id<"players">], attributes: ["BKS"] });
+    const label = "Card 42, Mike Trout is worth a check: a card tag needs naming or dropping";
+    const view = renderItem({ card });
+    expect(screen.queryByLabelText(/worth a check|needs attention/)).toBeNull();
+    view.unmount();
+    const read = renderItem({ card, knownTags: [] });
+    expect(screen.getByLabelText(label)).toBeTruthy();
+    read.unmount();
+    renderItem({
+      card,
+      knownTags: [{ token: "BKS", meaning: { kind: "named", name: "Black Star" } }],
+    });
+    expect(screen.queryByLabelText(/worth a check/)).toBeNull();
+  });
+
   it("does NOT mark a row an operator said has no team", () => {
     // The field that separates "nobody has answered" from "answered: none",
     // and the reason a re-sync stops asking.

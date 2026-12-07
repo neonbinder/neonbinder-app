@@ -125,8 +125,7 @@ export const TIDY_ATTENTION_LABELS: Record<TidyAttentionKind, string> = {
   titleCut: "listing title was cut short",
   variationOverLimit: "variation text is over the 65-character limit",
   printRun: "print run differs from the set's",
-  // NEO-743 — placeholder wording; the Tidy Up tile's owner finalises the copy.
-  unknownTag: "a card tag has no name yet",
+  unknownTag: "a card tag needs naming or dropping",
 };
 
 /** The reason text for one item. Falls back for a kind a newer deploy added. */
