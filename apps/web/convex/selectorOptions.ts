@@ -75,6 +75,8 @@ import {
   type ResolvedNames,
 } from "./listingTitleContext";
 import { generateSku } from "./sku";
+import { attributeTagEntriesValidator } from "./lib/attributeTagValidators";
+import { newAttributeTagReadCache, tagMapForAttributes } from "./lib/attributeTagStore";
 import {
   bornCardPlayers,
   insertCardRow,
@@ -7238,6 +7240,9 @@ export const addCustomCard = mutation({
         setNameValue,
         manufacturerBrandUnknown,
         ...chainFacts,
+        // NEO-743 — the card-tag vocabulary, for a card with a chip the code
+        // does not name.
+        attributeTags: await tagMapForAttributes(ctx, storedAttributes),
       },
       {
         playerNames: (hasLinkedPlayers ? linkedPlayerNames : pendingPlayerNames) ?? [],
@@ -8260,6 +8265,9 @@ export const previewListingTitle = query({
       isProspect: v.optional(v.boolean()),
       isVariation: v.optional(v.boolean()),
       otherAttributes: v.optional(v.array(v.string())),
+      // NEO-743 — the vocabulary's word on those chips (named / dropped); the
+      // client re-assesses these inputs, so it must ride along.
+      attributeTags: v.optional(attributeTagEntriesValidator),
       cardError: v.optional(v.string()),
       printRun: v.optional(v.number()),
       // NEO-714 — the print run that is not serial numbered (title token
@@ -10878,6 +10886,12 @@ type SetBuilderResetResult = {
    * table, so the scoped reset drains them too.
    */
   mlbSyncSuggestionsDeleted: number;
+  /**
+   * NEO-743 — the card-tag vocabulary (`attributeTags`). Holds no ids and is
+   * not a reference-seed table, so every scope drains it: a test deployment
+   * starts with no tag defined.
+   */
+  attributeTagsDeleted: number;
   /** NEO-313 — a player's additional sports, drained before the players. */
   playerSportsDeleted: number;
   playersDeleted: number;
@@ -11007,6 +11021,7 @@ async function runSetBuilderReset(
     checklistCandidatesDeleted: 0,
     checklistNameResolutionsDeleted: 0,
     mlbSyncSuggestionsDeleted: 0,
+    attributeTagsDeleted: 0,
     playerSportsDeleted: 0,
     playersDeleted: 0,
     playerAliasesDeleted: 0,
@@ -11220,6 +11235,9 @@ async function runSetBuilderReset(
       "mlbSyncSuggestionsDeleted",
       internal.selectorOptions.resetMlbSyncSuggestionsBatch,
     ],
+    // NEO-743 — the card-tag vocabulary names no row, so it drains anywhere;
+    // not in REFERENCE_SEED_TABLES, so the scoped reset drains it too.
+    ["attributeTagsDeleted", internal.selectorOptions.resetAttributeTagsBatch],
     // NEO-313 — a player's additional sports, BEFORE the players they belong
     // to, for the reason the index above goes before the cards.
     ["playerSportsDeleted", internal.selectorOptions.resetPlayerSportsBatch],
@@ -11435,6 +11453,8 @@ export const resetSetBuilderDataFromCli = internalAction({
     // NEO-645 — the printed-name index and the Tidy Up name answers.
     // NEO-677 — the nightly MLB sync's review suggestions.
     mlbSyncSuggestionsDeleted: v.number(),
+    // NEO-743 — the card-tag vocabulary.
+    attributeTagsDeleted: v.number(),
     // NEO-313 — a player's additional sports.
     playerSportsDeleted: v.number(),
     playersDeleted: v.number(),
@@ -12394,6 +12414,27 @@ export const resetLeaguesBatch = internalMutation({
     // other batch — see the note in resetSelectorOptionsBatch.
     assertResetArmed();
     const rows = await ctx.db.query("leagues").take(RESET_BATCH_SIZE);
+    for (const row of rows) {
+      await ctx.db.delete(row._id);
+    }
+    return { deleted: rows.length, hasMore: rows.length === RESET_BATCH_SIZE };
+  },
+});
+
+/**
+ * Internal: delete up to RESET_BATCH_SIZE rows from `attributeTags`, looped by
+ * `runSetBuilderReset` until no rows remain (NEO-743).
+ */
+export const resetAttributeTagsBatch = internalMutation({
+  args: {},
+  returns: v.object({
+    deleted: v.number(),
+    hasMore: v.boolean(),
+  }),
+  handler: async (ctx) => {
+    // Armed-check here as in every batch — see resetSelectorOptionsBatch.
+    assertResetArmed();
+    const rows = await ctx.db.query("attributeTags").take(RESET_BATCH_SIZE);
     for (const row of rows) {
       await ctx.db.delete(row._id);
     }
@@ -23587,6 +23628,8 @@ export const commitCardChecklistChunk = internalMutation({
     let chunkSport: { id: Id<"selectorOptions"> | undefined } | undefined;
     // NEO-569 — team and set league reads for this chunk's cards, once each.
     const leagueCache = newCardLeagueCache();
+    // NEO-743 — the card-tag vocabulary, read once per chunk if a card needs it.
+    const tagCache = newAttributeTagReadCache();
     const cardSport = async (): Promise<Id<"selectorOptions"> | undefined> => {
       if (!chunkSport) {
         chunkSport = {
@@ -24333,7 +24376,7 @@ export const commitCardChecklistChunk = internalMutation({
           // NEO-313 — the new card's player index, kept inside
           // `insertCardRow` with `fresh: true` and this chunk's `cardSport`.
           // NEO-358 — which also stamps the card's `sportId`.
-          { sport: cardSport, leagueCache },
+          { sport: cardSport, leagueCache, tagCache },
           // NEO-358 — +1 on the leaf's counts, flushed once below.
           countLedger,
         );

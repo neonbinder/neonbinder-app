@@ -167,6 +167,7 @@ import {
 export { BLOCKED_SOURCE_LOOKING_UP_TEAMS, BLOCKED_SOURCE_NOT_TIDY };
 import { titleChainFacts } from "./listingShortName";
 import { newCardLeagueCache } from "./cardLeague";
+import { newAttributeTagReadCache, tagMapForAttributes } from "./lib/attributeTagStore";
 import {
   bornCardAttributes,
   deriveOwnLevelFeatures,
@@ -1936,6 +1937,8 @@ export const insertParallelCardsPage = internalMutation({
     let pageSport: { id: Id<"selectorOptions"> | undefined } | undefined;
     // NEO-569 — team and set league reads for the copies, once per page.
     const leagueCache = newCardLeagueCache();
+    // NEO-743 — the card-tag vocabulary, read once per page if a copy needs it.
+    const tagCache = newAttributeTagReadCache();
     const parallelSport = async (): Promise<Id<"selectorOptions"> | undefined> => {
       pageSport ??= {
         id: await findSportForSelectorOption(ctx, args.parallelId),
@@ -2231,15 +2234,22 @@ export const insertParallelCardsPage = internalMutation({
       // stored inputs are read only for a copy that fails.
       // NEO-528 — the names the copy is born with (its default player and
       // its cameos included), the ones `insertCardRow` titles it from.
-      const { inputs, assessment } = assessNewCardListing(card, set, {
-        playerNames: card.playerNames,
-        teamNames: card.teamNames,
-        teamSplits: card.teamSplits,
-        cameoNames: born.cameos.map((c) => c.name),
-        // NEO-645 — the name `insertCardRow` titles the copy with.
-        cardName: card.cardName,
-        printedPlayerNames: (card.playerLinks ?? []).map((l) => l.nameOnCard),
-      });
+      // NEO-743 — the card-tag vocabulary, so this assessment reads the chips
+      // as `insertCardRow` will (it reads it through the same page cache).
+      const cardTags = await tagMapForAttributes(ctx, card.attributes, tagCache);
+      const { inputs, assessment } = assessNewCardListing(
+        card,
+        cardTags ? { ...set, attributeTags: cardTags } : set,
+        {
+          playerNames: card.playerNames,
+          teamNames: card.teamNames,
+          teamSplits: card.teamSplits,
+          cameoNames: born.cameos.map((c) => c.name),
+          // NEO-645 — the name `insertCardRow` titles the copy with.
+          cardName: card.cardName,
+          printedPlayerNames: (card.playerLinks ?? []).map((l) => l.nameOnCard),
+        },
+      );
       let outcome: ParallelCopyTitle | undefined =
         assessment.fits && !assessment.tidyUp
           ? { ...assessment, failing: false }
@@ -2271,7 +2281,7 @@ export const insertParallelCardsPage = internalMutation({
         ctx,
         card,
         set,
-        { sport: parallelSport, leagueCache },
+        { sport: parallelSport, leagueCache, tagCache },
         countLedger,
       );
       writes +=

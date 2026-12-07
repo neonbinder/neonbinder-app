@@ -68,6 +68,7 @@ import { LISTING_TITLE_MAX } from "./features/listingLimits";
 import { normalizeListingShortName, titleLevelValidator } from "./listingShortName";
 import { queueRetitledCardNow } from "./listingTitleRequeue";
 import type { ListingCardInputs } from "./features/generateListing";
+import { attributeTagEntriesValidator } from "./lib/attributeTagValidators";
 
 /** Cards one `failingTitles` call reads. */
 export const FAILING_TITLES_SCAN = 300;
@@ -114,6 +115,8 @@ const listingInputsValidator = v.object({
   isProspect: v.optional(v.boolean()),
   isVariation: v.optional(v.boolean()),
   otherAttributes: v.optional(v.array(v.string())),
+  // NEO-743 — the vocabulary's word on those chips (named / dropped).
+  attributeTags: v.optional(attributeTagEntriesValidator),
   cardError: v.optional(v.string()),
   printRun: v.optional(v.number()),
   // NEO-714 — a print run that is not serial numbered (never /N).

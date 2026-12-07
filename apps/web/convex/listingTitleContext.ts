@@ -47,6 +47,8 @@ import { titleChainFacts, titleChainFactsFields } from "./listingShortName";
 import { effectiveCardPlayerDefaults } from "./cardPlayersBulk";
 import { MAX_CHECKLIST_TEAM_TEXTS } from "./checklistCandidates";
 import { mapBounded, settleAll } from "./lib/boundedConcurrency";
+import { attributeTagEntriesValidator } from "./lib/attributeTagValidators";
+import { loadTagMap } from "./lib/attributeTagStore";
 
 /** Player ids read per `playerNamesByIds` call: one transaction's budget. */
 export const TITLE_CONTEXT_PLAYER_PAGE = 200;
@@ -85,6 +87,9 @@ export const titleContextValidator = v.object({
   setPlayerId: v.optional(v.id("players")),
   // NEO-528 + NEO-535 — the default cameos a new card is born with.
   setCameoNames: v.optional(v.array(v.string())),
+  // NEO-743 — the card-tag vocabulary, so the pre-save title says what the
+  // insert will (`ListingSetContext.attributeTags`).
+  attributeTags: v.optional(attributeTagEntriesValidator),
   players: nameMapValidator,
   teams: nameMapValidator,
 });
@@ -101,6 +106,7 @@ const setFactsValidator = v.object({
   setPlayerId: v.optional(v.id("players")),
   // NEO-528 + NEO-535 — the default cameos a new card is born with.
   setCameoNames: v.optional(v.array(v.string())),
+  attributeTags: v.optional(attributeTagEntriesValidator),
 });
 
 /**
@@ -208,6 +214,7 @@ export const titleSetFacts = internalQuery({
       for (const cameo of defaults.cameos) setCameoNames.push(cameo.name);
     }
 
+    const attributeTags = await loadTagMap(ctx);
     return {
       sportValue: sportRow?.value ?? "",
       ...(setNameNode?.value !== undefined ? { setNameValue: setNameNode.value } : {}),
@@ -219,6 +226,8 @@ export const titleSetFacts = internalQuery({
       setPlayerNames,
       ...(setPlayerId ? { setPlayerId } : {}),
       ...(setCameoNames.length > 0 ? { setCameoNames } : {}),
+      // NEO-743 — the one reading of the vocabulary (`attributeTagStore`).
+      ...(attributeTags.length > 0 ? { attributeTags } : {}),
     };
   },
 });

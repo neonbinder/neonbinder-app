@@ -1,0 +1,232 @@
+/**
+ * NEO-743 — the card-tag vocabulary's effect on a listing, through the one map
+ * resolved at the `listingInputsForCard` boundary:
+ *
+ *   | state   | title | description     | eBay Features |
+ *   | unknown | raw   | "Attribute: X." | raw           |
+ *   | named   | out   | "Name (X)."     | the name      |
+ *   | dropped | out   | no line         | nothing       |
+ *
+ * plus the Regenerate recogniser (`readsAsGeneratedDescription`) and the
+ * attention check.
+ */
+import { describe, expect, test } from "vitest";
+import {
+  assessListingTitle,
+  generateListingDescription,
+  leftOutOfTitle,
+  preNeo693Inputs,
+  readsAsGeneratedDescription,
+  titleAttributesOf,
+  type ListingCardInputs,
+} from "./generateListing";
+import { listingInputsForCard, type ListingSetContext } from "./listingInputs";
+import { deriveCardAttention, type AttentionCardRow } from "./cardAttention";
+import { buildEbayAspects, ebayFeatureWords } from "../lib/ebayListing";
+import { cardTraits } from "../lib/cardAttributes";
+import { tagMapFromRows, type AttributeTagMap } from "../lib/attributeTags";
+
+const base = { year: "2001", setName: "Chrome", cardNumber: "7", playerNames: ["Ichiro"] };
+const named = (name: string) => ({ kind: "named" as const, name });
+const dropped = { kind: "dropped" as const };
+const vocabulary: AttributeTagMap = tagMapFromRows([
+  { token: "XYZ", meaning: named("Cross Zone") },
+  { token: "QQQ", meaning: dropped },
+]);
+
+/** The inputs a card with these chips resolves to, through the real boundary. */
+function inputsFor(attributes: string[], set: Partial<ListingSetContext> = { attributeTags: vocabulary }) {
+  return listingInputsForCard(
+    { cardNumber: "7", attributes },
+    { sportValue: "Baseball", setNameValue: "Chrome", ...set },
+    { playerNames: ["Ichiro"] },
+    { season: "2001" },
+  );
+}
+const lines = (inputs: ListingCardInputs) => generateListingDescription(inputs).split("\n");
+
+describe("the boundary resolves a card's own slice of the vocabulary", () => {
+  test("a card carries entries only for its own chips that have a row", () => {
+    expect(inputsFor(["xyz", "Foo"]).attributeTags).toEqual([
+      { token: "XYZ", meaning: named("Cross Zone") },
+    ]);
+    expect(inputsFor(["Foo"]).attributeTags).toBeUndefined();
+  });
+
+  test("no vocabulary, or a card with no tag chip, builds exactly the inputs it did before", () => {
+    expect(inputsFor(["Foo"], {})).toEqual(inputsFor(["Foo"], { attributeTags: [] }));
+    expect("attributeTags" in inputsFor(["RC"])).toBe(false);
+    expect(inputsFor(["XYZ"], {}).otherAttributes).toEqual(["XYZ"]);
+  });
+
+  test("preNeo693Inputs drops the slice with the chips it describes", () => {
+    expect(preNeo693Inputs(inputsFor(["XYZ"])).attributeTags).toBeUndefined();
+  });
+});
+
+describe("title", () => {
+  test("unknown stays in, as production has it", () => {
+    expect(assessListingTitle(inputsFor(["Foo"])).title).toBe(
+      `${assessListingTitle(inputsFor([])).title} Foo`,
+    );
+    // And with no vocabulary at all, as before the table existed.
+    expect(assessListingTitle(inputsFor(["Foo"], {})).title).toBe(
+      assessListingTitle(inputsFor(["Foo"])).title,
+    );
+  });
+
+  test("named and dropped are out", () => {
+    const plain = assessListingTitle(inputsFor([])).title;
+    expect(assessListingTitle(inputsFor(["XYZ"])).title).toBe(plain);
+    expect(assessListingTitle(inputsFor(["QQQ"])).title).toBe(plain);
+  });
+
+  test("a card with a defined and an unknown tag keeps only the unknown one", () => {
+    const inputs = inputsFor(["XYZ", "Foo", "QQQ"]);
+    expect(titleAttributesOf(inputs)).toEqual(["Foo"]);
+    expect(assessListingTitle(inputs).title.endsWith("Foo")).toBe(true);
+  });
+
+  test("a defined tag is not 'left out to fit' either", () => {
+    const inputs = inputsFor(["XYZ", "QQQ"]);
+    expect(leftOutOfTitle(inputs, "")).not.toContain("XYZ");
+    expect(leftOutOfTitle(inputs, "")).not.toContain("QQQ");
+  });
+
+  test("a code chip is never touched by the vocabulary", () => {
+    const hostile = tagMapFromRows([{ token: "FY", meaning: dropped }]);
+    expect(assessListingTitle(inputsFor(["FY"], { attributeTags: hostile })).title).toContain("FY");
+  });
+});
+
+describe("description", () => {
+  test("unknown is production's line, unchanged", () => {
+    expect(lines(inputsFor(["Foo"]))).toContain("Attribute: Foo.");
+  });
+
+  test("named says 'Name (TOKEN).' with the token as the table has it", () => {
+    const all = lines(inputsFor(["xyz"]));
+    expect(all).toContain("Cross Zone (XYZ).");
+    expect(all.some((l) => l.startsWith("Attribute:"))).toBe(false);
+  });
+
+  test("dropped has no line at all", () => {
+    const all = lines(inputsFor(["QQQ"]));
+    expect(all.join("\n")).not.toContain("QQQ");
+    expect(all).toEqual(lines(inputsFor([])));
+  });
+
+  test("lines keep the chips' order among the other chips", () => {
+    const all = lines(inputsFor(["FY", "XYZ", "Foo", "QQQ"]));
+    expect(all.filter((l) => /\(XYZ\)|FY|Foo/.test(l))).toEqual([
+      "First Year (FY).",
+      "Cross Zone (XYZ).",
+      "Attribute: Foo.",
+    ]);
+  });
+});
+
+describe("readsAsGeneratedDescription", () => {
+  test("every state's generated description still reads as generated", () => {
+    for (const chips of [["Foo"], ["XYZ"], ["QQQ"], ["XYZ", "Foo", "QQQ", "TC"]]) {
+      expect(readsAsGeneratedDescription(generateListingDescription(inputsFor(chips))), chips.join()).toBe(true);
+    }
+  });
+
+  test("a named name that carries a full stop inside reads as generated", () => {
+    const tags = tagMapFromRows([{ token: "XYZ", meaning: named("Jr. Edition") }]);
+    expect(readsAsGeneratedDescription(generateListingDescription(inputsFor(["XYZ"], { attributeTags: tags })))).toBe(true);
+  });
+
+  test("a hand-written line of another shape is not generated", () => {
+    const generated = generateListingDescription(inputsFor(["XYZ"]));
+    for (const typed of [
+      "Mint condition, ships fast.",
+      "Cross Zone (XYZ)",
+      "Cross Zone (XYZ). Great card.",
+      "(XYZ).",
+      " (XYZ).",
+      `${"x".repeat(41)} (XYZ).`,
+      `Cross Zone (${"X".repeat(33)}).`,
+    ]) {
+      expect(readsAsGeneratedDescription(`${generated}\n${typed}`), typed).toBe(false);
+    }
+  });
+
+  test("a long run of near-misses is rejected quickly (bounded, no backtracking blow-up)", () => {
+    const generated = generateListingDescription(inputsFor([]));
+    const nasty = `${"a ".repeat(400)}(${"(".repeat(400)}`;
+    const start = Date.now();
+    expect(readsAsGeneratedDescription(`${generated}\n${nasty}`)).toBe(false);
+    expect(Date.now() - start).toBeLessThan(200);
+  });
+});
+
+describe("eBay Features", () => {
+  const traits = (attrs: string[]) => cardTraits({ attributes: attrs });
+  const tags = (attrs: string[]) => inputsFor(attrs).attributeTags;
+
+  test("unknown goes raw, named goes as its name, dropped goes nowhere", () => {
+    expect(ebayFeatureWords(traits(["Foo"]), tags(["Foo"]))).toEqual(["Foo"]);
+    expect(ebayFeatureWords(traits(["XYZ"]), tags(["XYZ"]))).toEqual(["Cross Zone"]);
+    expect(ebayFeatureWords(traits(["QQQ"]), tags(["QQQ"]))).toEqual([]);
+    expect(ebayFeatureWords(traits(["XYZ", "QQQ", "Foo", "RC"]), tags(["XYZ", "QQQ", "Foo"]))).toEqual([
+      "Rookie",
+      "Cross Zone",
+      "Foo",
+    ]);
+  });
+
+  test("with no vocabulary a tag reads as it always did", () => {
+    expect(ebayFeatureWords(traits(["XYZ"]))).toEqual(["XYZ"]);
+  });
+
+  test("buildEbayAspects carries the vocabulary into Features", () => {
+    const aspects = buildEbayAspects({
+      cardNumber: "7",
+      attributes: ["XYZ", "QQQ", "Foo"],
+      attributeTags: tags(["XYZ", "QQQ", "Foo"]),
+    });
+    expect(aspects.Features).toEqual(["Cross Zone", "Foo"]);
+  });
+});
+
+describe("attention: unknownTag", () => {
+  const row = (attributes: string[]): AttentionCardRow => ({
+    playerIds: ["p1"],
+    teamOnCardIds: ["t1"],
+    platformData: {},
+    listingTitle: "2024 Topps #1 Mike Trout",
+    attributes,
+  });
+  const items = (attributes: string[], knownTags?: AttributeTagMap) =>
+    deriveCardAttention(row(attributes), { knownTags }).items;
+
+  test("a chip nothing defines is a blue check carrying the chips as stored", () => {
+    const got = deriveCardAttention(row(["Foo", "xyz", "bar"]), { knownTags: vocabulary });
+    expect(got.items).toEqual([{ level: "check", kind: "unknownTag", tokens: ["Foo", "bar"] }]);
+    expect(got.level).toBe("check");
+  });
+
+  test("a named or dropped chip, a code chip and a print run raise nothing", () => {
+    expect(items(["XYZ", "QQQ", "RC", "TC", "FY", "UNMATCHED-1", "SN25", "1/1"], vocabulary)).toEqual([]);
+  });
+
+  test("with no vocabulary read, nothing is raised: missing data is not a claim", () => {
+    expect(items(["Foo"], undefined)).toEqual([]);
+    expect(deriveCardAttention(row(["Foo"])).items).toEqual([]);
+  });
+
+  test("an empty vocabulary that WAS read leaves a foreign chip unknown", () => {
+    expect(items(["Foo"], [])).toEqual([{ level: "check", kind: "unknownTag", tokens: ["Foo"] }]);
+  });
+
+  test("never pink: it does not hold the parallels back and sits before the title items", () => {
+    const got = deriveCardAttention(
+      { ...row(["Foo"]), listingTitleTruncated: true },
+      { knownTags: [] },
+    );
+    expect(got.items.map((i) => i.kind)).toEqual(["unknownTag", "titleCut"]);
+    expect(got.items.every((i) => i.level === "check")).toBe(true);
+  });
+});

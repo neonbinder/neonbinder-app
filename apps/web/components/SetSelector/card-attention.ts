@@ -9,6 +9,7 @@ import {
   type TitleDrops,
 } from "../../convex/features/cardAttention";
 import { bornCardPrintRun } from "../../convex/features/deriveCardFeatures";
+import type { AttributeTagMap } from "../../convex/lib/attributeTags";
 
 /**
  * NEO-102 — the SPA's view of the derived "needs attention" rule.
@@ -91,12 +92,19 @@ export function liveAttentionFor(
   careerGaps: readonly LiveCareerGap[] | undefined,
   leafPrintRun: number | undefined,
   leafTitleDrops?: TitleDrops,
+  /**
+   * NEO-743 — the card-tag vocabulary (`api.attributeTags.list`), whole: a tag
+   * is global, so a guest card reads it like a home one. Undefined = not read
+   * yet, and no card raises an `unknownTag`.
+   */
+  knownTags?: AttributeTagMap,
 ): LiveAttention {
   const home = card.selectorOptionId === leafId;
   return {
     careerGaps,
     rowPrintRun: home ? leafPrintRun : undefined,
     titleDrops: home ? leafTitleDrops : undefined,
+    knownTags,
   };
 }
 
@@ -117,6 +125,8 @@ export const TIDY_ATTENTION_LABELS: Record<TidyAttentionKind, string> = {
   titleCut: "listing title was cut short",
   variationOverLimit: "variation text is over the 65-character limit",
   printRun: "print run differs from the set's",
+  // NEO-743 — placeholder wording; the Tidy Up tile's owner finalises the copy.
+  unknownTag: "a card tag has no name yet",
 };
 
 /** The reason text for one item. Falls back for a kind a newer deploy added. */

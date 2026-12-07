@@ -21,6 +21,7 @@ import { bscListedText } from "./bscOrders";
 import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
 import { hasListingCondition, listingFloorCents } from "./listingReadiness";
 import { attributeLongForm, attributeShownText, cardTraits, type CardTraits } from "./cardAttributes";
+import { tagMeaningOf, type AttributeTagEntry } from "./attributeTags";
 
 // ── Constants ───────────────────────────────────────────────────────────────
 
@@ -294,6 +295,13 @@ export interface EbayAspectFacts {
   parallelName?: string;
   /** NEO-693: the card's chips (`cardChecklist.attributes`), the one record of its traits. */
   attributes?: readonly string[];
+  /**
+   * NEO-743: what the `attributeTags` table says about this card's chips that
+   * have a row (named: the name goes in Features; dropped: nothing does).
+   * The card's own slice, resolved by the caller. Absent: every such chip is
+   * unknown and goes as stored.
+   */
+  attributeTags?: readonly AttributeTagEntry[];
   /** `features.autographed`: the autograph FORMAT ("On Card" / "Sticker/Label"); read only while AU is on. */
   autographed?: string;
   /** `cardChecklist.cardVariation`: a variation's name. */
@@ -329,7 +337,10 @@ const EBAY_FEATURE_WORDS: Readonly<Record<string, string>> = {
  * then every other chip in stored order. Never `unmatched-*`, a raw print-run
  * token or NUM (`cardTraits` leaves those out). Deduped.
  */
-export function ebayFeatureWords(traits: CardTraits): string[] {
+export function ebayFeatureWords(
+  traits: CardTraits,
+  tags?: readonly AttributeTagEntry[],
+): string[] {
   const words: string[] = [];
   if (traits.rookie) words.push("Rookie");
   if (traits.shortPrint) words.push("Short Print");
@@ -339,6 +350,14 @@ export function ebayFeatureWords(traits: CardTraits): string[] {
   if (traits.prospect) words.push(attributeShownText("PROSPECT"));
   if (traits.variation.isVariation) words.push(attributeLongForm("VAR") ?? "Variation");
   for (const token of traits.other) {
+    // NEO-743 — a chip the vocabulary defines: named goes as its name, dropped
+    // not at all. An unknown chip goes as stored, as it always did.
+    const meaning = tagMeaningOf(tags, token);
+    if (meaning?.kind === "dropped") continue;
+    if (meaning?.kind === "named") {
+      words.push(meaning.name);
+      continue;
+    }
     words.push(EBAY_FEATURE_WORDS[token.toUpperCase()] ?? attributeLongForm(token) ?? attributeShownText(token));
   }
   return [...new Set(words)];
@@ -394,7 +413,7 @@ export function buildEbayAspects(
     variationOfCardId: facts.variationOfCardId,
     cardError: facts.cardError,
   });
-  put("Features", ebayFeatureWords(traits));
+  put("Features", ebayFeatureWords(traits, facts.attributeTags));
   // NEO-693 D7: the AU chip is the record of a signature; the format is a
   // detail sent only when it is a real one.
   put("Autographed", [traits.autograph ? "Yes" : "No"]);

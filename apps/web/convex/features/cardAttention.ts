@@ -39,6 +39,8 @@ import { AUTOGRAPH_FORMATS, carriesAutographToken } from "./deriveCardFeatures";
 import { printRunFromToken } from "../lib/bscAttributeTokens";
 // NEO-711: the title cap, for `titleCutReasonOf` (numbers only, no imports).
 import { LISTING_TITLE_MAX } from "./listingLimits";
+// NEO-743: a chip nothing defines is a blue check. Pure, like this module.
+import { unknownTagTokens, type AttributeTagMap } from "../lib/attributeTags";
 
 /**
  * One thing a card still needs from a human.
@@ -311,6 +313,14 @@ export type LiveAttention = {
    * released.
    */
   titleDrops?: TitleDrops;
+  /**
+   * NEO-743 — the card-tag vocabulary (`attributeTags`), read live by the
+   * caller (`api.attributeTags.list`, or the server's `loadTagMap`). A chip
+   * that is in no code table and has no entry here raises `unknownTag`. Absent
+   * means "not read": the card raises none, so this stays a pure function of
+   * the row (missing data is not a claim).
+   */
+  knownTags?: AttributeTagMap;
 };
 
 /**
@@ -557,7 +567,11 @@ export type TidyAttentionItem =
   // NEO-710: the card carries a Print run other than its row's default. `set` is the
   // row's run, `card` the differing run(s) the card holds (its stored one, and any
   // raw `SN<n>` token on its chips). Read live; a card with no run raises nothing.
-  | { level: "check"; kind: "printRun"; set: number; card: number[] };
+  | { level: "check"; kind: "printRun"; set: number; card: number[] }
+  // NEO-743: chips the card carries that no code table and no `attributeTags` row
+  // defines (as stored, in stored order). Never pink: the admin names the tag or
+  // drops it from the listings, or leaves it. Read live (`LiveAttention.knownTags`).
+  | { level: "check"; kind: "unknownTag"; tokens: string[] };
 
 export type TidyAttentionKind = TidyAttentionItem["kind"];
 
@@ -567,7 +581,7 @@ export type CardAttention = { level: AttentionLevel; items: TidyAttentionItem[] 
 /**
  * NEO-645 — everything this card has to say. Order is the tiles' order:
  * sources (2), players (3), name (3b), career (4), team (5), autograph (6),
- * print run (6b, NEO-710), title (7).
+ * print run (6b, NEO-710), unknown tags (6c, NEO-743), title (7).
  *
  * NEO-656 — the career gap is read LIVE (`live.careerGaps`), never from the row.
  */
@@ -659,6 +673,13 @@ function allTidyItems(row: AttentionCardRow, live?: LiveAttention): TidyAttentio
     if (differing.length > 0) {
       items.push({ level: "check", kind: "printRun", set: rowRun, card: differing });
     }
+  }
+
+  // 6c — Unknown tags (NEO-743). Blue, never pink, and read live: the chips
+  // are the card's own; the vocabulary is what the caller read.
+  if (live?.knownTags !== undefined) {
+    const unknown = unknownTagTokens(row.attributes, live.knownTags);
+    if (unknown.length > 0) items.push({ level: "check", kind: "unknownTag", tokens: unknown });
   }
 
   // 7 — Title. The over-limit title blocks; a cut title and a long variation

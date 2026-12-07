@@ -67,3 +67,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Porting a table onto the request engine](reference_porting_a_table_to_the_request_engine.md) — statusOf derived, decide on a closed request, non-throwing id reads, app-copy hand copy + pin (NEO-720)
 - [Level-wide BSC refresh guards exclude variantType](reference_level_wide_marketplace_refresh_guards_exclude_variant_type.md) — a "row owns variant tag" guard is true for every variantType row; put level in the helper; notice map needs siblings
 - [Set-shape conversion is create-then-delete](reference_set_shape_conversion_is_create_then_delete.md) — Make insert/parallel of… never re-parents; links/facets must be carried by hand, row-id-keyed sweeps are lost
+- [Vocabulary map crosses the wire as a list](vocabulary-map-crosses-the-wire-as-a-list.md) — global table into listing inputs: array of entries, shared validator, lazy leaf-module read via the stored-card cache; api.d.ts by hand

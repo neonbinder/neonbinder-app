@@ -1,0 +1,189 @@
+/**
+ * NEO-743 — the card-tag vocabulary the code chip table does not know.
+ *
+ * Jason, 2026-12-07: "We should keep the mapping in a table so that we can
+ * update it on the fly. Tidy Up should present an unknown tag to the admin to
+ * define. They should have the option to fill in a name for it or drop it from
+ * the listings."
+ *
+ * A card's chips (`cardChecklist.attributes`) are the record; this is
+ * vocabulary about them, global, like a league. A token with a row here is
+ * `named` (out of the title, "Name (TOKEN)." in the description, the name in
+ * eBay Features) or `dropped` (out of all three). A token with no row is
+ * UNKNOWN: it reads as production reads it (raw in the title, "Attribute: X."
+ * in the description, raw in Features) and Tidy Up asks the admin about it.
+ * The code chip table (`ATTRIBUTE_TOKENS`, the named traits, `UNMATCHED-*`, a
+ * print run) always wins: a code token is never defined here.
+ *
+ * Pure: no Convex imports, no env reads. The server (`attributeTagStore.ts`
+ * is the one reader of the table) and the browser (the title preview, the
+ * attention check) share it, as they share `cardAttributes.ts`.
+ *
+ * ## The map is a list
+ *
+ * `AttributeTagMap` is a plain array of entries, not a `Map`, because it
+ * crosses the Convex wire (`ListingCardInputs.attributeTags`, the title
+ * context, the eBay facts) and a token is free text that need not be a legal
+ * object key. It holds at most `MAX_ATTRIBUTE_TAGS` entries; a card's own
+ * slice of it (`tagMapForTokens`) is a handful.
+ */
+
+import { cardTraits, isCodeAttributeToken } from "./cardAttributes";
+
+/** The most vocabulary rows there can be; the define mutation refuses past it. */
+export const MAX_ATTRIBUTE_TAGS = 500;
+
+/** A token is 1-32 UTF-16 units (after trim and upper-casing). */
+export const ATTRIBUTE_TAG_TOKEN_MAX = 32;
+
+/** A name is 1-40 characters (after trim and the one trailing full stop is stripped). */
+export const ATTRIBUTE_TAG_NAME_MAX = 40;
+
+/** Structural twin of `attributeTagMeaningValidator` (schema.ts). */
+export type AttributeTagMeaning =
+  | { kind: "named"; name: string }
+  | { kind: "dropped" };
+
+/** One token and what it means. `token` is `normalizeTagToken`'d. */
+export type AttributeTagEntry = { token: string; meaning: AttributeTagMeaning };
+
+/** The vocabulary as the listing code reads it. See the module note. */
+export type AttributeTagMap = AttributeTagEntry[];
+
+/** What the readers accept: a map, or a read-only slice of one. */
+export type AttributeTagEntries = ReadonlyArray<AttributeTagEntry>;
+
+/** Control characters, newlines and the Unicode line separators. */
+const CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
+
+/** A chip as `cardTraits` compares it: trimmed and upper-cased, nothing else. */
+export function normalizeTagToken(raw: string): string {
+  return raw.trim().toUpperCase();
+}
+
+/**
+ * Why `raw` cannot be a vocabulary token, or null when it can. The message is
+ * the operator's, so it names no internals.
+ */
+export function tagTokenProblem(raw: string): string | null {
+  const token = normalizeTagToken(raw);
+  if (token.length === 0) return "A tag needs some text.";
+  if (token.length > ATTRIBUTE_TAG_TOKEN_MAX) {
+    return `A tag is at most ${ATTRIBUTE_TAG_TOKEN_MAX} characters.`;
+  }
+  if (CONTROL_CHARS.test(token)) return "A tag can't hold line breaks or control characters.";
+  return null;
+}
+
+/**
+ * The name the operator typed as it is stored: trimmed, ONE trailing full
+ * stop stripped (the description line adds its own: "Name (TOKEN)."), then
+ * trimmed again. Refused when empty, over `ATTRIBUTE_TAG_NAME_MAX`, carrying a
+ * control character or newline, or carrying a bracket (the description's
+ * "Name (TOKEN)." shape is how Regenerate recognises a generated line).
+ */
+export function normalizeTagName(
+  raw: string,
+): { ok: true; name: string } | { ok: false; message: string } {
+  let name = raw.trim();
+  if (name.endsWith(".")) name = name.slice(0, -1).trim();
+  if (name.length === 0) return { ok: false, message: "A name can't be blank." };
+  if (name.length > ATTRIBUTE_TAG_NAME_MAX) {
+    return { ok: false, message: `A name is at most ${ATTRIBUTE_TAG_NAME_MAX} characters.` };
+  }
+  if (CONTROL_CHARS.test(name)) {
+    return { ok: false, message: "A name can't hold line breaks or control characters." };
+  }
+  if (name.includes("(") || name.includes(")")) {
+    return { ok: false, message: "A name can't hold brackets." };
+  }
+  return { ok: true, name };
+}
+
+/**
+ * The vocabulary from the table's rows, in the order given (the table's
+ * `by_token` order). A token that appears twice keeps its first row (the
+ * readers are `.first()`, so a duplicate can never brick a page). A row for a
+ * token the code now knows is dropped: the code wins.
+ */
+export function tagMapFromRows(
+  rows: ReadonlyArray<{ token: string; meaning: AttributeTagMeaning }>,
+): AttributeTagMap {
+  const seen = new Set<string>();
+  const out: AttributeTagEntry[] = [];
+  for (const row of rows) {
+    const token = normalizeTagToken(row.token);
+    if (token.length === 0 || seen.has(token) || isCodeAttributeToken(token)) continue;
+    seen.add(token);
+    out.push({ token, meaning: row.meaning });
+  }
+  return out;
+}
+
+/** What `token` means in `map`; undefined when it is unknown (or a code token). */
+export function tagMeaningOf(
+  map: AttributeTagEntries | undefined,
+  token: string,
+): AttributeTagMeaning | undefined {
+  if (!map || map.length === 0) return undefined;
+  const want = normalizeTagToken(token);
+  if (isCodeAttributeToken(want)) return undefined;
+  return map.find((entry) => entry.token === want)?.meaning;
+}
+
+/**
+ * The slice of `map` that `tokens` use, in the tokens' order, once each: what
+ * a card's listing inputs carry (`ListingCardInputs.attributeTags`). Empty
+ * when no token has a row.
+ */
+export function tagMapForTokens(
+  map: AttributeTagEntries | undefined,
+  tokens: ReadonlyArray<string>,
+): AttributeTagEntry[] {
+  if (!map || map.length === 0) return [];
+  const out: AttributeTagEntry[] = [];
+  const seen = new Set<string>();
+  for (const raw of tokens) {
+    const want = normalizeTagToken(raw);
+    if (seen.has(want)) continue;
+    seen.add(want);
+    const meaning = tagMeaningOf(map, want);
+    if (meaning) out.push({ token: want, meaning });
+  }
+  return out;
+}
+
+/**
+ * `map` with `token` set to `meaning` (or removed when `meaning` is
+ * undefined). How a page reads a card "as it was" before a define.
+ */
+export function withTagMeaning(
+  map: AttributeTagEntries | undefined,
+  token: string,
+  meaning: AttributeTagMeaning | undefined,
+): AttributeTagMap {
+  const want = normalizeTagToken(token);
+  const rest = (map ?? []).filter((entry) => entry.token !== want);
+  return meaning ? [...rest, { token: want, meaning }] : rest;
+}
+
+/**
+ * The chips on a card that nothing defines: in `cardTraits().other` (so not a
+ * named trait, `UNMATCHED-*` or a print run), not a code chip, and without a
+ * row in `map`. As stored (trimmed), in stored order, once each. The attention
+ * item `unknownTag` is exactly this.
+ */
+export function unknownTagTokens(
+  attributes: ReadonlyArray<string> | null | undefined,
+  map: AttributeTagEntries | undefined,
+): string[] {
+  if (!attributes || attributes.length === 0) return [];
+  return cardTraits({ attributes }).other.filter(
+    (token) => !isCodeAttributeToken(token) && tagMeaningOf(map, token) === undefined,
+  );
+}
+
+/** The description line a named tag gets: "Name (TOKEN)." */
+export function namedTagDescriptionLine(name: string, token: string): string {
+  return `${name} (${token}).`;
+}

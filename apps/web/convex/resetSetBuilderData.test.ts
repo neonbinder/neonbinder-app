@@ -141,6 +141,19 @@ async function seedEveryDrainedTable(
       );
     }
 
+    // attributeTags: 2 (NEO-743) — the card-tag vocabulary. No ids, not in the
+    // reference seed, so every scope drains it.
+    await ctx.db.insert("attributeTags", {
+      token: "XYZ",
+      meaning: { kind: "named", name: "Cross Zone" },
+      lastUpdated: NOW,
+    });
+    await ctx.db.insert("attributeTags", {
+      token: "QQQ",
+      meaning: { kind: "dropped" },
+      lastUpdated: NOW,
+    });
+
     // mlbSyncSuggestions: 7 (NEO-677) — the nightly MLB sync's review rows.
     // They name a team or a player, so the reset drains them before both.
     for (let i = 0; i < 7; i += 1) {
@@ -458,6 +471,7 @@ async function tableCounts(t: ReturnType<typeof convexTest>) {
     ).length,
     mlbSyncSuggestions: (await ctx.db.query("mlbSyncSuggestions").collect())
       .length,
+    attributeTags: (await ctx.db.query("attributeTags").collect()).length,
     players: (await ctx.db.query("players").collect()).length,
     teams: (await ctx.db.query("teams").collect()).length,
     franchises: (await ctx.db.query("franchises").collect()).length,
@@ -508,6 +522,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       checklistCandidates: 8,
       checklistNameResolutions: 1,
       mlbSyncSuggestions: 7,
+      attributeTags: 2,
       players: 4,
       teams: 2,
       franchises: 1,
@@ -539,6 +554,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       checklistCandidates: 8,
       checklistNameResolutions: 1,
       mlbSyncSuggestions: 7,
+      attributeTags: 2,
       players: 4,
       teams: 2,
       franchises: 1,
@@ -583,6 +599,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       checklistNameResolutionsDeleted: 1,
       playerSportsDeleted: 0,
       mlbSyncSuggestionsDeleted: 7,
+      attributeTagsDeleted: 2,
       playersDeleted: 4,
       playerAliasesDeleted: 0,
       teamsDeleted: 2,
@@ -606,6 +623,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       checklistCandidates: 0,
       checklistNameResolutions: 0,
       mlbSyncSuggestions: 0,
+      attributeTags: 0,
       players: 0,
       teams: 0,
       franchises: 0,
@@ -647,6 +665,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
     ["resetTeamsBatch", "teams"],
     ["resetFranchisesBatch", "franchises"],
     ["resetLeaguesBatch", "leagues"],
+    ["resetAttributeTagsBatch", "attributeTags"],
   ] as const)(
     "%s refuses when unarmed, even called directly, and deletes nothing",
     async (fn) => {
@@ -676,6 +695,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
         checklistCandidates: 8,
         checklistNameResolutions: 1,
         mlbSyncSuggestions: 7,
+        attributeTags: 2,
         players: 4,
         teams: 2,
         franchises: 1,
@@ -719,6 +739,7 @@ describe("NEO-214: resetSetBuilderDataFromCli", () => {
       checklistNameResolutionsDeleted: 0,
       playerSportsDeleted: 0,
       mlbSyncSuggestionsDeleted: 0,
+      attributeTagsDeleted: 0,
       playersDeleted: 0,
       playerAliasesDeleted: 0,
       teamsDeleted: 0,
@@ -805,6 +826,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       checklistNameResolutionsDeleted: 0,
       playerSportsDeleted: 0,
       mlbSyncSuggestionsDeleted: 0,
+      attributeTagsDeleted: 0,
       playersDeleted: 0,
       playerAliasesDeleted: 0,
       teamsDeleted: 0,
@@ -856,6 +878,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       checklistNameResolutionsDeleted: 1,
       playerSportsDeleted: 0,
       mlbSyncSuggestionsDeleted: 7,
+      attributeTagsDeleted: 2,
       playersDeleted: 4,
       playerAliasesDeleted: 0,
       teamsDeleted: 2,
@@ -877,6 +900,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       checklistCandidates: 0,
       checklistNameResolutions: 0,
       mlbSyncSuggestions: 0,
+      attributeTags: 0,
       players: 0,
       teams: 0,
       franchises: 0,
@@ -908,6 +932,7 @@ describe("NEO-254: the reset yields at RESET_TIME_BUDGET_MS and resumes", () => 
       checklistCandidates: 8,
       checklistNameResolutions: 1,
       mlbSyncSuggestions: 7,
+      attributeTags: 2,
       players: 4,
       teams: 2,
       franchises: 1,
@@ -1642,6 +1667,7 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
       checklistNameResolutionsDeleted: 1,
       playerSportsDeleted: 0,
       mlbSyncSuggestionsDeleted: 7,
+      attributeTagsDeleted: 2,
       playersDeleted: 0,
       playerAliasesDeleted: 0,
       teamsDeleted: 0,

@@ -73,6 +73,11 @@
 
 import { LISTING_DESCRIPTION_MAX, LISTING_TITLE_MAX } from "./listingLimits";
 import { ATTRIBUTE_TOKENS, attributeInTitle, attributeLongForm, attributeShownText } from "../lib/cardAttributes";
+import {
+  namedTagDescriptionLine,
+  tagMeaningOf,
+  type AttributeTagEntry,
+} from "../lib/attributeTags";
 import { variantTypeKindFromTitle } from "../variantRole";
 import { singularTypeName, singularWord } from "../listingShortName";
 
@@ -226,6 +231,15 @@ export type ListingCardInputs = {
    * and each has a description line.
    */
   otherAttributes?: string[];
+  /**
+   * NEO-743 — what the `attributeTags` table says about the chips in
+   * `otherAttributes` that have a row (resolved once, at the
+   * `listingInputsForCard` boundary; a card's own slice of the vocabulary).
+   * `named`: out of the title, "Name (TOKEN)." in the description. `dropped`:
+   * out of the title and the description. A chip with no entry is unknown and
+   * reads as it always did. Absent when no chip has a row.
+   */
+  attributeTags?: AttributeTagEntry[];
   /** NEO-693 — `cardChecklist.cardError`: the detail of an ERR / UER chip. */
   cardError?: string;
   /**
@@ -592,6 +606,7 @@ export function preNeo693Inputs(inputs: ListingCardInputs): ListingCardInputs {
     isVariation: _isVariation,
     isAutograph: _isAutograph,
     otherAttributes: _otherAttributes,
+    attributeTags: _attributeTags,
     cardError: _cardError,
     ...rest
   } = inputs;
@@ -615,9 +630,13 @@ function otherAttributesOf(
  * `leftOutOfTitle` and the preview all read through this.
  */
 export function titleAttributesOf(
-  inputs: Pick<ListingCardInputs, "otherAttributes">,
+  inputs: Pick<ListingCardInputs, "otherAttributes" | "attributeTags">,
 ): string[] {
-  return otherAttributesOf(inputs).filter(attributeInTitle);
+  // NEO-743 — a chip the vocabulary names or drops is out of the title too; an
+  // unknown one stays in, as it always did.
+  return otherAttributesOf(inputs).filter(
+    (token) => attributeInTitle(token) && tagMeaningOf(inputs.attributeTags, token) === undefined,
+  );
 }
 
 /**
@@ -2689,6 +2708,15 @@ export function generateListingDescription(
     } else if (upper === "FY") {
       lines.push("First Year (FY).");
     } else {
+      // NEO-743 — a chip the vocabulary defines: named says "Name (TOKEN).",
+      // dropped says nothing. A code chip is never in the vocabulary, so this
+      // is asked only of the chips the code table does not name.
+      const meaning = tagMeaningOf(inputs.attributeTags, token);
+      if (meaning?.kind === "dropped") continue;
+      if (meaning?.kind === "named") {
+        lines.push(namedTagDescriptionLine(meaning.name, token.toUpperCase()));
+        continue;
+      }
       // NEO-743 — a card-type chip says its long form, as FY does above.
       const long = attributeLongForm(token);
       lines.push(long ? `${long} (${attributeShownText(token)}).` : `Attribute: ${token}.`);
@@ -2752,6 +2780,10 @@ const DESCRIPTION_FACT_LINES: readonly RegExp[] = [
       .join("|")}) \\(.+\\)\\.$`,
   ),
   /^Attribute: .+\.$/,
+  // NEO-743 — a named tag's line, "Name (TOKEN).": a name without brackets
+  // (1-40, the store refuses brackets), one space, the token in brackets
+  // (1-32). Anchored and bounded, so the match never backtracks far.
+  /^[^()\n]{1,40} \(.{1,32}\)\.$/,
   /^Team: .+\.$/,
   // NEO-528 — the cameo line (no second full stop after "Jr.").
   /^Cameos?: .+$/,

@@ -1,0 +1,277 @@
+/**
+ * NEO-743 — the card-tag vocabulary: what the admin says an unknown chip
+ * means.
+ *
+ * Jason, 2026-12-07: "We should keep the mapping in a table so that we can
+ * update it on the fly. Tidy Up should present an unknown tag to the admin to
+ * define. They should have the option to fill in a name for it or drop it from
+ * the listings."
+ *
+ * ## Contract
+ *
+ * - `list` (admin): every row, in token order, for the Admin → Tags page and
+ *   the Tidy Up tile's live "known tags".
+ * - `define({ token, name, cardId? })`: the token becomes `named`.
+ * - `drop({ token, cardId? })`: the token becomes `dropped`.
+ * - `forget({ token })`: the row goes; the token is unknown again. Rewrites no
+ *   stored text (a title written meanwhile keeps what it says).
+ * - All three writers are `requireAdmin`. A token the code already names
+ *   (`isCodeAttributeToken`) is refused: the code table wins. At most
+ *   `MAX_ATTRIBUTE_TAGS` rows.
+ * - `cardId` is the card the admin has open (Tidy Up). The call rebuilds that
+ *   card's title and description in the same transaction (the walk's rule,
+ *   always rebuilt: `regenerateListingNow`), then schedules `retitleTagPage`
+ *   over that card's leaf for the OTHER cards carrying the token. Only the
+ *   leaf: every other set regenerates on demand (no backfill). Without
+ *   `cardId` (the Tags page) nothing stored is rewritten.
+ *
+ * ## The page's rule (the `tidyCards.retitleLeafPage` shape)
+ *
+ * A card's title is rebuilt only when the stored one is the builder's own for
+ * the card as it read BEFORE this call (`generatedTextForms` over the inputs
+ * with the token's old meaning), and likewise its description; a hand edit is
+ * left alone. The chain ends when the token's row is gone or was written again
+ * (`lastUpdated` is the run id), so two quick saves leave one live chain.
+ *
+ * The table is read only through `lib/attributeTagStore.ts`.
+ */
+
+import { ConvexError, v } from "convex/values";
+import {
+  internalMutation,
+  mutation,
+  query,
+  type MutationCtx,
+} from "./_generated/server";
+import { internal } from "./_generated/api";
+import type { Doc, Id } from "./_generated/dataModel";
+import { requireAdmin } from "./auth";
+import { attributeTagMeaningValidator } from "./schema";
+import {
+  MAX_ATTRIBUTE_TAGS,
+  normalizeTagName,
+  normalizeTagToken,
+  tagMapForTokens,
+  tagTokenProblem,
+  withTagMeaning,
+  type AttributeTagMeaning,
+} from "./lib/attributeTags";
+import { findTagRow, loadTagRows } from "./lib/attributeTagStore";
+import { cardTraits, isCodeAttributeToken } from "./lib/cardAttributes";
+import {
+  generatedTextForms,
+  listingInputsForStoredCard,
+  newStoredCardReadCache,
+} from "./storedCardTitle";
+import { regenerateListingNow, rebuildListingText } from "./tidyListingText";
+import { queueRetitledCardNow } from "./listingTitleRequeue";
+
+/** Cards one scheduled page examines (the `retitleLeafPage` size). */
+export const RETITLE_TAG_PAGE_SIZE = 100;
+
+const tagRowValidator = v.object({
+  token: v.string(),
+  meaning: attributeTagMeaningValidator,
+  lastUpdated: v.number(),
+});
+
+const saveResultValidator = v.object({
+  /** The token as stored (trimmed, upper-cased). */
+  token: v.string(),
+  /** The open card's title moved. */
+  openCardRetitled: v.boolean(),
+  /** A page over the leaf's other cards was scheduled. */
+  scheduled: v.boolean(),
+});
+
+export const list = query({
+  args: {},
+  returns: v.array(tagRowValidator),
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+    const rows = await loadTagRows(ctx);
+    return rows.map((r) => ({ token: r.token, meaning: r.meaning, lastUpdated: r.lastUpdated }));
+  },
+});
+
+function sameMeaning(a: AttributeTagMeaning, b: AttributeTagMeaning): boolean {
+  if (a.kind !== b.kind) return false;
+  return a.kind === "named" && b.kind === "named" ? a.name === b.name : true;
+}
+
+/** The one writer of a token's meaning. See the module note. */
+async function saveMeaning(
+  ctx: MutationCtx,
+  args: { token: string; cardId?: Id<"cardChecklist"> },
+  meaning: AttributeTagMeaning,
+): Promise<{ token: string; openCardRetitled: boolean; scheduled: boolean }> {
+  await requireAdmin(ctx);
+  const problem = tagTokenProblem(args.token);
+  if (problem) throw new ConvexError(problem);
+  const token = normalizeTagToken(args.token);
+  if (isCodeAttributeToken(token)) {
+    throw new ConvexError("NeonBinder already knows that tag, so it can't be renamed.");
+  }
+  const card = args.cardId ? await ctx.db.get(args.cardId) : null;
+  if (args.cardId && !card) throw new ConvexError("That card is gone. Refresh and try again.");
+
+  const existing = await findTagRow(ctx, token);
+  if (!existing && (await loadTagRows(ctx)).length >= MAX_ATTRIBUTE_TAGS) {
+    throw new ConvexError(
+      `There are already ${MAX_ATTRIBUTE_TAGS} tags. Forget one before adding another.`,
+    );
+  }
+
+  let scheduled = false;
+  if (!existing || !sameMeaning(existing.meaning, meaning)) {
+    // A run id nothing else holds: two quick saves leave one live chain.
+    const runId = Math.max(Date.now(), (existing?.lastUpdated ?? 0) + 1);
+    if (existing) await ctx.db.patch(existing._id, { meaning, lastUpdated: runId });
+    else await ctx.db.insert("attributeTags", { token, meaning, lastUpdated: runId });
+    if (card) {
+      await ctx.scheduler.runAfter(0, internal.attributeTags.retitleTagPage, {
+        leafId: card.selectorOptionId,
+        token,
+        ...(existing ? { oldMeaning: existing.meaning } : {}),
+        runId,
+        cursor: null,
+        openCardId: card._id,
+      });
+      scheduled = true;
+    }
+  }
+  // The open card is rebuilt whatever it was: the walk's rule (T4), and it
+  // reads the row written above.
+  const openCardRetitled = card
+    ? (await regenerateListingNow(ctx, card._id)).titleChanged
+    : false;
+  return { token, openCardRetitled, scheduled };
+}
+
+export const define = mutation({
+  args: {
+    token: v.string(),
+    name: v.string(),
+    /** The card open in Tidy Up, rebuilt in this call. */
+    cardId: v.optional(v.id("cardChecklist")),
+  },
+  returns: saveResultValidator,
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const name = normalizeTagName(args.name);
+    if (!name.ok) throw new ConvexError(name.message);
+    return await saveMeaning(ctx, args, { kind: "named", name: name.name });
+  },
+});
+
+export const drop = mutation({
+  args: {
+    token: v.string(),
+    /** The card open in Tidy Up, rebuilt in this call. */
+    cardId: v.optional(v.id("cardChecklist")),
+  },
+  returns: saveResultValidator,
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    return await saveMeaning(ctx, args, { kind: "dropped" });
+  },
+});
+
+export const forget = mutation({
+  args: { token: v.string() },
+  returns: v.object({ removed: v.boolean() }),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const token = normalizeTagToken(args.token);
+    // A row per token, but delete every one a race might have left.
+    const rows = await ctx.db
+      .query("attributeTags")
+      .withIndex("by_token", (q) => q.eq("token", token))
+      .take(10);
+    for (const row of rows) await ctx.db.delete(row._id);
+    return { removed: rows.length > 0 };
+  },
+});
+
+/**
+ * One scheduled page of `define` / `drop`: the leaf's cards in sort order,
+ * the ones carrying the token rebuilt where their text is the builder's own.
+ */
+export const retitleTagPage = internalMutation({
+  args: {
+    leafId: v.id("selectorOptions"),
+    token: v.string(),
+    /** What the token meant before the save (absent: it was unknown). */
+    oldMeaning: v.optional(attributeTagMeaningValidator),
+    /** The row's `lastUpdated` the save wrote. */
+    runId: v.number(),
+    cursor: v.union(v.string(), v.null()),
+    /** The card the save already rebuilt; the pages skip it. */
+    openCardId: v.optional(v.id("cardChecklist")),
+  },
+  returns: v.object({ retitled: v.number(), done: v.boolean() }),
+  handler: async (ctx, args) => {
+    // A newer save, or a forget, ends this chain.
+    const row = await findTagRow(ctx, args.token);
+    if (!row || row.lastUpdated !== args.runId) return { retitled: 0, done: true };
+
+    const page = await ctx.db
+      .query("cardChecklist")
+      .withIndex("by_selector_option_and_sort", (q) => q.eq("selectorOptionId", args.leafId))
+      .paginate({ numItems: RETITLE_TAG_PAGE_SIZE, cursor: args.cursor });
+    const cache = newStoredCardReadCache();
+    let retitled = 0;
+    for (const card of page.page) {
+      if (card._id === args.openCardId) continue;
+      const carries = cardTraits({ attributes: card.attributes }).other.some(
+        (t) => normalizeTagToken(t) === args.token,
+      );
+      if (!carries) continue;
+      if (await retitleCardForTag(ctx, card, args.token, args.oldMeaning, cache)) retitled += 1;
+    }
+    if (!page.isDone) {
+      await ctx.scheduler.runAfter(0, internal.attributeTags.retitleTagPage, {
+        ...args,
+        cursor: page.continueCursor,
+      });
+    }
+    return { retitled, done: page.isDone };
+  },
+});
+
+/**
+ * One card under a changed token: the title (and its cut facts) is rebuilt
+ * only when the stored one is the builder's own for the card as it read before,
+ * and the description likewise. Returns whether the title moved.
+ */
+async function retitleCardForTag(
+  ctx: MutationCtx,
+  card: Doc<"cardChecklist">,
+  token: string,
+  oldMeaning: AttributeTagMeaning | undefined,
+  cache: ReturnType<typeof newStoredCardReadCache>,
+): Promise<boolean> {
+  const { inputs } = await listingInputsForStoredCard(ctx, card, cache);
+  const before = {
+    ...inputs,
+    attributeTags: tagMapForTokens(
+      withTagMeaning(inputs.attributeTags, token, oldMeaning),
+      inputs.otherAttributes ?? [],
+    ),
+  };
+  const forms = generatedTextForms(before);
+  const patch: Partial<Doc<"cardChecklist">> = {};
+  await rebuildListingText(ctx, card, patch, cache);
+  if (!forms.titles.includes(card.listingTitle)) {
+    delete patch.listingTitle;
+    delete patch.listingTitleTruncated;
+    delete patch.listingTitleCutReason;
+  }
+  if (!forms.descriptions.includes(card.listingDescription ?? "")) {
+    delete patch.listingDescription;
+  }
+  if (Object.keys(patch).length === 0) return false;
+  await ctx.db.patch(card._id, { ...patch, lastUpdated: Date.now() });
+  if (patch.listingTitle !== undefined) await queueRetitledCardNow(ctx, card._id);
+  return patch.listingTitle !== undefined;
+}

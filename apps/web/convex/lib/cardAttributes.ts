@@ -208,6 +208,25 @@ const NAMED_TOKENS: ReadonlySet<string> = new Set([
 
 const RAW_PRINT_RUN = /^SN\s*\d+$/i;
 
+/**
+ * NEO-743 — does the code already say what this chip is? True for every token
+ * `ATTRIBUTE_TOKENS` lists, every chip `CardTraits` has a field for, an
+ * `UNMATCHED-*` marker and a print-run token (`SN<n>`, `1/1`). The
+ * `attributeTags` table never defines one of these (the code wins), and a
+ * chip that is none of them is a card tag the table may name.
+ */
+export function isCodeAttributeToken(token: string): boolean {
+  const trimmed = token.trim();
+  const upper = trimmed.toUpperCase();
+  return (
+    TOKEN_BY_UPPER.has(upper) ||
+    NAMED_TOKENS.has(upper) ||
+    upper.startsWith("UNMATCHED-") ||
+    RAW_PRINT_RUN.test(trimmed) ||
+    printRunFromToken(trimmed) !== undefined
+  );
+}
+
 function trimmedOrUndefined(value: string | null | undefined): string | undefined {
   const t = value?.trim();
   return t ? t : undefined;

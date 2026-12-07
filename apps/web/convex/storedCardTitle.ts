@@ -48,6 +48,11 @@ import { titleSplitOfTeam } from "./lib/teamTitleSplit";
 // moved it here for the same reason; NEO-528's home in listingShortName.ts
 // is the one kept.)
 import { findAncestorLabels } from "./listingShortName";
+import {
+  newAttributeTagReadCache,
+  tagMapForAttributes,
+  type AttributeTagReadCache,
+} from "./lib/attributeTagStore";
 
 export type StoredCardInputs = ListingCardInputs & {
   playerNames: string[];
@@ -97,6 +102,11 @@ export type StoredCardReadCache = {
    * once per league per cache.
    */
   leagueCollege: Map<string, boolean>;
+  /**
+   * NEO-743 — the card-tag vocabulary, read once per cache and only for a card
+   * that carries a chip the code does not name (`tagMapForAttributes`).
+   */
+  attributeTags: AttributeTagReadCache;
 };
 
 export function newStoredCardReadCache(): StoredCardReadCache {
@@ -106,6 +116,7 @@ export function newStoredCardReadCache(): StoredCardReadCache {
     teams: new Map(),
     teamSplits: new Map(),
     leagueCollege: new Map(),
+    attributeTags: newAttributeTagReadCache(),
   };
 }
 
@@ -296,6 +307,10 @@ export async function listingInputsForStoredCard(
       setNameValue,
       manufacturerBrandUnknown,
       ...chainFacts,
+      // NEO-743 — the card-tag vocabulary, for a card with a chip the code
+      // does not name; every title and description writer that reads a stored
+      // card comes through here, so they all read the one map.
+      attributeTags: await tagMapForAttributes(ctx, card.attributes, cache.attributeTags),
     },
     // NEO-606 — only the teams that resolved to rows can be split; a typed
     // name (`pendingTeamNames`) has no row to read a location off.
