@@ -1967,6 +1967,24 @@ export const bscCallSummaryFields = {
 };
 export const bscCallSummaryValidator = v.object(bscCallSummaryFields);
 
+/**
+ * NEO-743 — what an `attributeTags` row says a chip token means. Shared by
+ * the table and by the define mutation's args and the list query's returns,
+ * so the stored and wire shapes cannot drift. Our own code writes it, so it
+ * is a closed union: a new meaning is additive and must deploy before
+ * anything writes it.
+ *
+ * - `named`: the operator's name for the token. Out of the title; the
+ *   description reads "Name (TOKEN)."; eBay Features carries the name.
+ * - `dropped`: left out of listings entirely (title, description, Features).
+ *
+ * There is no "unknown" member: unknown is the ABSENCE of a row.
+ */
+export const attributeTagMeaningValidator = v.union(
+  v.object({ kind: v.literal("named"), name: v.string() }),
+  v.object({ kind: v.literal("dropped") }),
+);
+
 // Using Clerk for authentication - users are identified by Clerk user IDs
 export default defineSchema({
   /**
@@ -6288,4 +6306,49 @@ export default defineSchema({
     // The hourly cap (eq owner + "collector", gt at now-1h, take cap); the
     // per-user test reset (prefix owner).
     .index("by_owner_from_at", ["ownerId", "from", "at"]),
+
+  /**
+   * ── NEO-743: the card-tag vocabulary the code chip table doesn't know ────
+   *
+   * Jason, 2026-12-07: "We should keep the mapping in a table so that we can
+   * update it on the fly. Tidy Up should present an unknown tag to the admin
+   * to define. They should have the option to fill in a name for it or drop
+   * it from the listings."
+   *
+   * One row per token, GLOBAL: no sport, set or owner key (rules are
+   * general, never set-specific). NB's own vocabulary about NB's own chips
+   * (`cardChecklist.attributes`); nothing here is read from or sent to a
+   * marketplace as an id, and no row is ever written by a sync.
+   *
+   * - `token` is the chip as `cardTraits` compares it: trimmed, upper-cased,
+   *   1-32 UTF-16 units. Never a code-table token (`ATTRIBUTE_TOKENS`, the
+   *   named traits, `UNMATCHED-*`, a print run `SN<n>` / `1/1`): the code
+   *   table wins, and the define mutation refuses those.
+   * - UNIQUE by token. Convex has no unique index, so the one writer (the
+   *   requireAdmin define mutation) reads `by_token` eq and patches the row
+   *   it finds or inserts; the read and the insert are one serialisable
+   *   transaction, so two concurrent defines cannot both insert. Readers use
+   *   `.first()`, never `.unique()`, so a duplicate can never brick a page.
+   * - `meaning.name` is trimmed, 1-40 characters, no control characters.
+   * - At most MAX_ATTRIBUTE_TAGS rows (the define refuses past it), so the
+   *   whole vocabulary is one bounded `by_token` range read.
+   *
+   * Not a per-card answer: the card's chips stay the record (rule 9); this
+   * is vocabulary, like a league. Unknown = a token in `cardTraits().other`
+   * with no row here; attention reads this table live, no seen flag.
+   *
+   * Holds no ids, so neither the subtree-wipe pin nor the reference-seed
+   * dependant walk lists it, and it is NOT in the reference-seed bundle.
+   * The set-builder reset drains it in every scope (an E2E deployment starts
+   * with an empty vocabulary); the per-user `/testing/reset` leaves it alone.
+   */
+  attributeTags: defineTable({
+    token: v.string(),
+    meaning: attributeTagMeaningValidator,
+    lastUpdated: v.number(),
+  })
+    // Every read: the define/forget upsert (eq token, .first()); the tag map
+    // and the live known-tags set (full range, take MAX_ATTRIBUTE_TAGS); the
+    // admin list, which wants token order anyway.
+    .index("by_token", ["token"]),
 });
