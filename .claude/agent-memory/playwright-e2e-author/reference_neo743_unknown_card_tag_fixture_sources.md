@@ -32,6 +32,19 @@ Recorded unknown tokens on small sets (survey of the `fake-bsc.sh sets` cache,
 writers (Fort Worth Fire, Roanoke Express, Dayton Bombers): the unknownTag blue
 check adds a stop on those cards, so walk counts there may move.
 
+Tokens on exactly one recorded set (survey 2026-12-07) and who owns the set:
+ACO (1995 Halifax Mooseheads QMJHL, owned by the BSC-stall spec), MATCH/OU/OAK
+(2026 Bowman Anime insert, owned by the Bowman grouping spec), FRAC (2026 Topps
+Chrome Big Ticket Players; Chrome's Inserts reconcile is owned, fresh-only),
+MANU (2010 Topps Silk Collection, all 201 cards, owned by the set-history spec),
+AP/POY/MVP/ROY/DPOY/ROO (2014 Topps Football Base, owned), FS (2026 Topps Base,
+708 cards). Only PD (2026 Topps Pro Debut Base, 200 cards, PD on 162) is
+unowned, and it has no publisher checklist fixture and no recorded
+card-listing reads (team lookups would be unrecorded 501s).
+CI runs desktop and mobile as separate passes with a reset between them, and
+the reset drains the tag table, so one fixed token per set serves both projects
+there; locally `--project both` re-seeds between projects.
+
 A per-worker unique unknown tag therefore needs a product or testing path that
 does not exist; ask the coordinator before building around it.
 Related: [[reference_survey_fake_bsc_recordings_for_a_fixture]], [[patterns_trait_chip_specs_neo693]]
