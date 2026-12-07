@@ -1383,7 +1383,7 @@ export function parsePlayersField(raw: string): {
 /**
  * NEO-743: one row's attribute tokens, BSC's own bounded FIRST and the chips its
  * name text carried appended after. The chips are a fixed vocabulary (at most
- * eleven), so they cannot push a valid row over `MAX_BSC_ATTRIBUTE_TOKENS` and
+ * thirteen), so they cannot push a valid row over `MAX_BSC_ATTRIBUTE_TOKENS` and
  * drop its print run along with the whole list.
  */
 export function bscRowAttributeTokens(

@@ -27,9 +27,9 @@ const lines = (inputs: Partial<ListingCardInputs>) =>
   generateListingDescription({ ...ichiro, ...inputs }).split("\n");
 
 describe("the card-type chips", () => {
-  test("are the eleven Jason named, each with a long form", () => {
+  test("are the thirteen Jason named, each with a long form", () => {
     expect(CARD_TYPE.map((t) => t.token)).toEqual([
-      "TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "1ST",
+      "TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "IR", "PB", "1ST",
     ]);
     for (const t of CARD_TYPE) expect(t.long, t.token).toBeTruthy();
   });
@@ -68,6 +68,8 @@ describe("the card-type chips", () => {
     expect(lines({ otherAttributes: ["TC"] })).toContain("Team Card (TC).");
     expect(lines({ otherAttributes: ["LL"] })).toContain("League Leaders (LL).");
     expect(lines({ otherAttributes: ["1ST"] })).toContain("First Card (1st).");
+    expect(lines({ otherAttributes: ["IR"] })).toContain("Instant Replay (IR).");
+    expect(lines({ otherAttributes: ["PB"] })).toContain("Pro Bowl (PB).");
   });
 
   test("a card with chips of both kinds titles with the old ones only", () => {
@@ -105,6 +107,25 @@ describe("the card-type chips", () => {
     expect(assessListingTitle(inputs).title).not.toMatch(/\b(TC|LL)\b/);
     expect(generateListingDescription(inputs).split("\n")).toEqual(
       expect.arrayContaining(["Team Card (TC).", "League Leaders (LL)."]),
+    );
+  });
+});
+
+describe("a card BSC already built with the raw IR and PB tokens (NEO-743)", () => {
+  test("keeps them out of the title and puts them in the description", () => {
+    const inputs = listingInputsForCard(
+      { cardNumber: "7", attributes: ["IR", "PB", "RC"] } as Parameters<typeof listingInputsForCard>[0],
+      { setNameValue: "Chrome" } as Parameters<typeof listingInputsForCard>[1],
+      { playerNames: ["Ichiro"] },
+      { season: "2001" },
+    );
+    expect(inputs.otherAttributes).toEqual(["IR", "PB"]);
+    expect(assessListingTitle(inputs).title).toBe(
+      assessListingTitle({ ...inputs, otherAttributes: undefined }).title,
+    );
+    expect(assessListingTitle(inputs).title).not.toMatch(/\b(IR|PB)\b/);
+    expect(generateListingDescription(inputs).split("\n")).toEqual(
+      expect.arrayContaining(["Instant Replay (IR).", "Pro Bowl (PB)."]),
     );
   });
 });

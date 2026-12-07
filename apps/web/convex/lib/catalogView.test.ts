@@ -51,7 +51,7 @@ describe("cardFeatures reads every chip (NEO-743)", () => {
   });
 
   test("every chip maps to its own key, in the picker's order", () => {
-    const chips = ["1st", "dp", "CO", "AW", "PS", "RB", "HL", "AS", "LL", "CL", "TC", "REPRINT", "CASEHIT", "FY", "UER", "ERR", "VAR", "MGR", "PROSPECT"];
+    const chips = ["1st", "pb", "ir", "dp", "CO", "AW", "PS", "RB", "HL", "AS", "LL", "CL", "TC", "REPRINT", "CASEHIT", "FY", "UER", "ERR", "VAR", "MGR", "PROSPECT"];
     expect(cardFeatures(card({ attributes: chips }))).toEqual([
       "PROSPECT",
       "MGR",
@@ -71,6 +71,8 @@ describe("cardFeatures reads every chip (NEO-743)", () => {
       "AW",
       "CO",
       "DP",
+      "IR",
+      "PB",
       "1ST",
     ]);
   });

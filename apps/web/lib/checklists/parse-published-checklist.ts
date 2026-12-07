@@ -239,7 +239,7 @@ export type PublishedChecklistRow = {
   rookie?: true;
   /**
    * NEO-743: the card-type chips the checklist prints for the card (TC, CL,
-   * LL, AS, HL, RB, PS, AW, CO, DP, 1ST), read like `rookie` out of the text
+   * LL, AS, HL, RB, PS, AW, CO, DP, IR, PB, 1ST), read like `rookie` out of the text
    * the cleaners drop (`chipClaimsOf`), in any layout. A claim about the card,
    * never text: the printed token is read and removed by nothing, so names,
    * teams and numbers read as they did. Upper-cased, in vocabulary order,

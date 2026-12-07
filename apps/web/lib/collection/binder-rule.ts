@@ -40,6 +40,8 @@ export type RuleFeature =
   | "AW"
   | "CO"
   | "DP"
+  | "IR"
+  | "PB"
   | "1ST";
 
 /**
@@ -72,6 +74,8 @@ export const RULE_FEATURES: readonly RuleFeature[] = [
   "AW",
   "CO",
   "DP",
+  "IR",
+  "PB",
   "1ST",
 ];
 

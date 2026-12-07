@@ -115,14 +115,14 @@ describe("checklistCandidates: card-type chip claims", () => {
     });
 
     test("more chips than there are is refused, even if each is real", async () => {
-      await expect(start(Array.from({ length: 12 }, () => "TC"))).rejects.toThrow(
-        /claims 12 card-type chips; the limit is 11/,
+      await expect(start(Array.from({ length: 14 }, () => "TC"))).rejects.toThrow(
+        /claims 14 card-type chips; the limit is 13/,
       );
     });
 
     test("every chip at once is accepted", async () => {
       await expect(
-        start(["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "1ST"]),
+        start(["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "IR", "PB", "1ST"]),
       ).resolves.not.toThrow();
     });
   });

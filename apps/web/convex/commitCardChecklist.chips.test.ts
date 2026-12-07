@@ -169,9 +169,9 @@ describe("commitCardChecklist: a checklist's card-type chip claims", () => {
 
     await expect(
       commit(t, sportId, leafId, [
-        card({ cardNumber: "1", claimedChips: Array.from({ length: 12 }, () => "LL") }),
+        card({ cardNumber: "1", claimedChips: Array.from({ length: 14 }, () => "LL") }),
       ]),
-    ).rejects.toThrow(/claims 12 card-type chips; the limit is 11/);
+    ).rejects.toThrow(/claims 14 card-type chips; the limit is 13/);
     expect((await rowsByNumber(t, leafId)).size).toBe(0);
     await settle(t);
   });

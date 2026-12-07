@@ -29,6 +29,8 @@ export const FEATURE_WORDS: Record<RuleFeature, string> = {
   AW: "Award winners",
   CO: "Coach cards",
   DP: "Draft picks",
+  IR: "Instant replays",
+  PB: "Pro Bowl cards",
   "1ST": "1st cards",
 };
 

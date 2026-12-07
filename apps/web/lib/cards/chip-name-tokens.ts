@@ -19,9 +19,9 @@
  * The card-type chip tokens, in the order a row carries them. "1ST" is the
  * shown "1st".
  */
-export const CHIP_ORDER = ["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "1ST"] as const;
+export const CHIP_ORDER = ["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "IR", "PB", "1ST"] as const;
 /** Capitals tokens, bounded as the RC token is; ASR and FBC are the BSC spellings of AS and 1ST. */
-const CHIP_TOKEN = /(?:^|[\s,/;()[\]{}])(TC|CL|LL|AS|ASR|HL|RB|PS|AW|CO|DP|FBC)(?=$|[\s,/;()[\]{}])/g;
+const CHIP_TOKEN = /(?:^|[\s,/;()[\]{}])(TC|CL|LL|AS|ASR|HL|RB|PS|AW|CO|DP|IR|PB|FBC)(?=$|[\s,/;()[\]{}])/g;
 /** "1st" in any case, bounded the same way. */
 const FIRST_TOKEN = /(?:^|[\s,/;()[\]{}])1st(?=$|[\s,/;()[\]{}])/i;
 
@@ -45,7 +45,7 @@ export function chipClaimsOf(text: string): string[] {
 }
 
 /** The chip tokens `CHIP_TOKEN` claims (but "1st" and FBC, which the parser's marker list already takes), bounded the same way. */
-export const CHIP_NAME_TOKENS = /(^|[\s,/;()[\]{}])(?:TC|CL|LL|AS|ASR|HL|RB|PS|AW|CO|DP)(?=$|[\s,/;()[\]{}])/g;
+export const CHIP_NAME_TOKENS = /(^|[\s,/;()[\]{}])(?:TC|CL|LL|AS|ASR|HL|RB|PS|AW|CO|DP|IR|PB)(?=$|[\s,/;()[\]{}])/g;
 
 /** One character that `[\s,]` matches. */
 const SPACE_OR_COMMA = /^[\s,]$/;
@@ -88,6 +88,8 @@ const TRAILING_CHIP_TOKENS: ReadonlyMap<string, (typeof CHIP_ORDER)[number]> = n
   ["AW", "AW"],
   ["CO", "CO"],
   ["DP", "DP"],
+  ["IR", "IR"],
+  ["PB", "PB"],
 ]);
 
 /** One character that bounds a token, as `CHIP_TOKEN` bounds it. */

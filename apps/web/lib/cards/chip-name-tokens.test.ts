@@ -1,10 +1,24 @@
 import { describe, expect, test } from "vitest";
 import { CARD_TYPE_CHIP_TOKENS } from "../../convex/lib/cardAttributes";
-import { CHIP_ORDER, takeTrailingChipTokens } from "./chip-name-tokens";
+import { CHIP_ORDER, chipClaimsOf, dropChipTokens, takeTrailingChipTokens } from "./chip-name-tokens";
 
 describe("CHIP_ORDER (NEO-743)", () => {
   test("is the server's card-type chip catalogue, in the same order", () => {
     expect([...CHIP_ORDER]).toEqual([...CARD_TYPE_CHIP_TOKENS]);
+  });
+});
+
+describe("chipClaimsOf and dropChipTokens read IR and PB (NEO-743)", () => {
+  test("claims them as whole capitals tokens, in catalogue order", () => {
+    expect(chipClaimsOf("Joe Montana IR")).toEqual(["IR"]);
+    expect(chipClaimsOf("Smith (PB), IR")).toEqual(["IR", "PB"]);
+    expect(chipClaimsOf("PPR-IR")).toEqual([]);
+    expect(chipClaimsOf("Irving Fryar")).toEqual([]);
+  });
+
+  test("drops them from a name", () => {
+    expect(dropChipTokens("Joe Montana IR")).toBe("Joe Montana");
+    expect(dropChipTokens("Dan Marino PB")).toBe("Dan Marino");
   });
 });
 
@@ -17,6 +31,9 @@ describe("takeTrailingChipTokens (NEO-743)", () => {
     ["Dan Marino LL, ", "Dan Marino", ["LL"]],
     ["Smith AS TC", "Smith", ["TC", "AS"]],
     ["Smith ASR", "Smith", ["AS"]],
+    ["Joe Montana IR", "Joe Montana", ["IR"]],
+    ["Dan Marino PB", "Dan Marino", ["PB"]],
+    ["Smith PB IR", "Smith", ["IR", "PB"]],
     ["AS Roma LL", "AS Roma", ["LL"]],
     ["LL", "", ["LL"]],
   ])("%s -> %s", (raw, name, chips) => {
@@ -34,6 +51,10 @@ describe("takeTrailingChipTokens (NEO-743)", () => {
       "PPR-LL",
       "Smith 1st",
       "Smith FBC",
+      "IR Smith",
+      "Pat PB Smith",
+      "Smith Ir",
+      "Smith pb",
     ]) {
       expect(takeTrailingChipTokens(raw)).toEqual({ name: raw, chips: [] });
     }

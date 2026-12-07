@@ -59,7 +59,7 @@ describe("the feature picker and its words (NEO-743)", () => {
       "RC", "AU", "Relic", "SP", "SSP", "PROSPECT", "MGR", "VAR", "ERR", "UER", "FY", "CASEHIT", "REPRINT",
     ]);
     expect([...groups[1].querySelectorAll("option")].map((o) => o.value)).toEqual([
-      "TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "1ST",
+      "TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "IR", "PB", "1ST",
     ]);
     expect(FEATURE_WORDS.FY).toBe("First Year cards");
   });

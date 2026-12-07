@@ -73,6 +73,8 @@ const CHIP_TOKENS = new Set([
   "AW",
   "CO",
   "DP",
+  "IR",
+  "PB",
   "1ST",
 ]);
 
@@ -214,7 +216,7 @@ export function normalizeBscAttributeTokensDetailed(
  * - `RELIC`/`MEM`/`JSY`/`JERSEY`/`PATCH` -> `RELIC`.
  * - `VAR`, `UER` kept.
  * - NEO-743: `ASR` -> `AS`, `FBC` -> `1ST`; the chip tokens TC, CL, LL, AS,
- *   HL, RB, PS, AW, CO, DP, 1ST are kept in upper case.
+ *   HL, RB, PS, AW, CO, DP, IR, PB, 1ST are kept in upper case.
  * - Every other token (IA, BP, MGR, HC, PC, unknown) kept raw, never dropped.
  *
  * Idempotent: a normalised list normalises to itself (with no print run,

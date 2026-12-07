@@ -40,6 +40,8 @@ describe("token table", () => {
       "AW",
       "CO",
       "DP",
+      "IR",
+      "PB",
       "1ST",
     ]);
     expect(attributeShownText("REPRINT")).toBe("Reprint");
@@ -79,6 +81,8 @@ describe("card-type chips (NEO-743)", () => {
     ["AW", "AW", "Award Winner"],
     ["CO", "CO", "Coach"],
     ["DP", "DP", "Draft Pick"],
+    ["IR", "IR", "Instant Replay"],
+    ["PB", "PB", "Pro Bowl"],
     ["1ST", "1st", "First Card"],
   ])("%s is shown %s, reads %s, and stays out of the title", (token, shown, long) => {
     expect(attributeShownText(token)).toBe(shown);

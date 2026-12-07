@@ -1,6 +1,6 @@
 /**
  * NEO-743 — the attributes panel lists every chip in `ATTRIBUTE_TOKENS`, so
- * MGR and the card-type chips (TC, CL, LL, AS, HL, RB, PS, AW, CO, DP, 1st)
+ * MGR and the card-type chips (TC, CL, LL, AS, HL, RB, PS, AW, CO, DP, IR, PB, 1st)
  * are toggles beside the ones that were there. FY stays a read-only tag.
  */
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
@@ -110,6 +110,8 @@ describe("Card attributes toggles (NEO-743)", () => {
       "Toggle AW",
       "Toggle CO",
       "Toggle DP",
+      "Toggle IR",
+      "Toggle PB",
       "Toggle 1st",
     ]);
   });
@@ -145,8 +147,21 @@ describe("Card attributes toggles (NEO-743)", () => {
     expect(within(group()).queryByTitle(/not editable here/)).toBeNull();
   });
 
+  it("a card BSC already built with raw IR and PB shows their toggles pressed, not locked pills", () => {
+    render(<Host attributes={["IR", "PB"]} />);
+    for (const name of ["Toggle IR", "Toggle PB"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button.getAttribute("aria-pressed")).toBe("true");
+      expect(button.getAttribute("aria-disabled")).not.toBe("true");
+    }
+    expect(within(subsetGroup()).queryByTitle(/not editable here/)).toBeNull();
+    expect(within(group()).queryByTitle(/not editable here/)).toBeNull();
+  });
+
   it("titles each card-type chip with its long form on hover", () => {
     render(<Host attributes={[]} />);
+    expect(screen.getByRole("button", { name: "Toggle IR" }).getAttribute("title")).toBe("Instant Replay");
+    expect(screen.getByRole("button", { name: "Toggle PB" }).getAttribute("title")).toBe("Pro Bowl");
     expect(screen.getByRole("button", { name: "Toggle AW" }).getAttribute("title")).toBe("Award Winner");
     expect(screen.getByRole("button", { name: "Toggle 1st" }).getAttribute("title")).toBe("First Card");
     expect(screen.getByRole("button", { name: "Toggle TC" }).getAttribute("title")).toBe("Team Card");

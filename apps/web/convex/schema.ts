@@ -1160,6 +1160,8 @@ export const collectionRuleLeafValidator = v.union(
       v.literal("AW"),
       v.literal("CO"),
       v.literal("DP"),
+      v.literal("IR"),
+      v.literal("PB"),
       v.literal("1ST"),
     ),
   }),

@@ -192,9 +192,9 @@ describe("ruleFit: cameos (NEO-528)", () => {
 describe("a feature line reads every chip (NEO-743)", () => {
   const line = (feature: RuleFeature): StoredRule => rule("all", { test: { kind: "feature", feature } });
 
-  it("lists all 24 features, each once, and accepts each as a line", () => {
-    expect(RULE_FEATURES).toHaveLength(24);
-    expect(new Set(RULE_FEATURES).size).toBe(24);
+  it("lists all 26 features, each once, and accepts each as a line", () => {
+    expect(RULE_FEATURES).toHaveLength(26);
+    expect(new Set(RULE_FEATURES).size).toBe(26);
     for (const f of RULE_FEATURES) expect(ruleProblem(line(f))).toBeNull();
   });
 

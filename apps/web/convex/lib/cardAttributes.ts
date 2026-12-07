@@ -64,6 +64,8 @@ export const ATTRIBUTE_TOKENS: ReadonlyArray<AttributeToken> = [
   { token: "AW", shown: "AW", long: "Award Winner", inTitle: false },
   { token: "CO", shown: "CO", long: "Coach", inTitle: false },
   { token: "DP", shown: "DP", long: "Draft Pick", inTitle: false },
+  { token: "IR", shown: "IR", long: "Instant Replay", inTitle: false },
+  { token: "PB", shown: "PB", long: "Pro Bowl", inTitle: false },
   { token: "1ST", shown: "1st", long: "First Card", inTitle: false },
 ];
 
@@ -91,7 +93,7 @@ export function attributeInTitle(token: string): boolean {
 
 /**
  * NEO-743 — the card-type chips a source can CLAIM for a card (a checklist
- * prints "LL", "CL", ...). The same eleven the catalogue above marks
+ * prints "LL", "CL", ...). The same thirteen the catalogue above marks
  * `inTitle: false`; `lib/checklists/parse-published-checklist.ts` keeps its
  * own copy (the client does not import a server module).
  */
@@ -106,6 +108,8 @@ export const CARD_TYPE_CHIP_TOKENS: ReadonlyArray<string> = [
   "AW",
   "CO",
   "DP",
+  "IR",
+  "PB",
   "1ST",
 ];
 

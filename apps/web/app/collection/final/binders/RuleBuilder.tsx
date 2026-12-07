@@ -65,7 +65,7 @@ const KIND_ORDER: RuleKind[] = [
 export { FEATURE_WORDS };
 
 /** NEO-743 — the picker's second group: what kind of card it is, not what is on it. */
-const CARD_TYPE_FEATURES: readonly RuleFeature[] = ["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "1ST"];
+const CARD_TYPE_FEATURES: readonly RuleFeature[] = ["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "IR", "PB", "1ST"];
 
 /** A rule with nothing in it yet: one player line. */
 export function blankRule(): SmartRule {

@@ -78,7 +78,7 @@ describe("NEO-743 chip tokens", () => {
   });
 
   test("each chip token is upper-cased from lower and mixed case", () => {
-    for (const chip of ["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "1ST"]) {
+    for (const chip of ["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "IR", "PB", "1ST"]) {
       expect(normalizeBscAttributeTokens([chip.toLowerCase()]).attributes).toEqual([chip]);
       expect(normalizeBscAttributeTokens([chip[0] + chip.slice(1).toLowerCase()]).attributes).toEqual([chip]);
       expect(normalizeBscAttributeTokens([chip]).attributes).toEqual([chip]);

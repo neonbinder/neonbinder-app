@@ -23,10 +23,12 @@ describe("CardTypesRow", () => {
   it("keeps NB's chip order, not the card's, and skips features that are not card types", () => {
     render(
       <dl>
-        <CardTypesRow features={["1ST", "RC", "DP", "AU", "LL", "TC"]} />
+        <CardTypesRow features={["1ST", "RC", "PB", "DP", "AU", "IR", "LL", "TC"]} />
       </dl>,
     );
-    expect(screen.getByRole("definition").textContent).toBe("Team Card · League Leaders · Draft Pick · First Card");
+    expect(screen.getByRole("definition").textContent).toBe(
+      "Team Card · League Leaders · Draft Pick · Instant Replay · Pro Bowl · First Card",
+    );
   });
 
   it("renders nothing when the card has no card-type chip", () => {
