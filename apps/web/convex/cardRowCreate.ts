@@ -444,7 +444,8 @@ export function buildCardRowForInsert(
   // rode on the card: their own words, or the trimmed title kept. Either way
   // the cut-short question was put before save, so the flag is not written.
   // NEO-535 / NEO-609 — `coreFits` is false when a Tidy Up cut (a whole team,
-  // the number, SP, RELIC, a first name, RC, AUTO) is still out, or the title
+  // the number, RELIC, a first name, AUTO; NEO-746: Case Hit, SP and RC are cut
+  // above the line, so they are not Tidy Up) is still out, or the title
   // was built from the set's box text. An over-cap title has cut all of those,
   // so it is flagged `listingTitleTruncated` too; `titleOverLimit` (its
   // length) takes precedence when the attention items are read.

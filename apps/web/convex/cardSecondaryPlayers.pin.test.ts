@@ -214,7 +214,7 @@ describe("NEO-528: the cameo list stays out of everything that reads a card's ow
     );
   });
 
-  test("the listing title names cameos only through its own input, and drops them at step 14 (NEO-711)", () => {
+  test("the listing title names cameos only through its own input, and drops them at step 18 (NEO-746)", () => {
     // Jason (NEO-528 + NEO-535 merge): "secondary names should be dropped
     // before we drop anything else with meaning". The title reads cameos from
     // one input (`cameoNames`), never the card's field. NEO-711's cut list
@@ -229,20 +229,25 @@ describe("NEO-528: the cameo list stays out of everything that reads a card's ow
     const plan = gen.slice(gen.indexOf("function planCuts("), gen.indexOf("const LAST_FIRST"));
     // NEO-711 moved this pin. NEO-528/NEO-609 cut the cameo right after the
     // variant type names and before the sport; NEO-711's 26-step list makes
-    // the type names steps 7-8, the sport 9, and the cameo 15, the first step
-    // below the Tidy Up line, before the whole team (16). (NEO-714 put the
-    // unnumbered print run at 12 and moved every step from 12 on down one.) (NEO-711, Jason
-    // 2026-12-01: the generational suffixes are step 13 and "Cameo goes into
-    // Tidy Up now"; the cameo was 13 and the team 14.) The cut order is the
-    // step number, not the source order, so the pin reads the `ROW` table.
+    // the type names steps 7-8, the sport 9, and the cameo the first step
+    // below the Tidy Up line, before the whole team. (NEO-714 put the
+    // unnumbered print run at 12 and moved every step from 12 on down one.)
+    // (NEO-711, Jason 2026-12-01: the generational suffixes are step 14 and
+    // "Cameo goes into Tidy Up now".) NEO-746 (Jason, 2026-12-06) moved Case
+    // Hit, SP and RC to 15-17, so the cameo is 18 and the team 19. The cut
+    // order is the step number, not the source order, so the pin reads the
+    // `ROW` table.
     const rows = gen.slice(gen.indexOf("const ROW = {"), gen.indexOf("} as const;", gen.indexOf("const ROW = {")));
     const step = (key: string) => Number(new RegExp(`\\n  ${key}: (\\d+),`).exec(rows)?.[1]);
     expect(step("topTypeName")).toBe(7);
     expect(step("typeName")).toBe(8);
     expect(step("sport")).toBe(9);
     expect(step("suffix")).toBe(14);
-    expect(step("cameo")).toBe(15);
-    expect(step("team")).toBe(16);
+    expect(step("caseHit")).toBe(15);
+    expect(step("shortPrint")).toBe(16);
+    expect(step("rc")).toBe(17);
+    expect(step("cameo")).toBe(18);
+    expect(step("team")).toBe(19);
     expect(plan).toMatch(/ROW\.cameo,\s*\(\) => \{ cameo\.in = false; \}/);
     expect(gen).toMatch(/export function generateListingDescription\(\s*inputs: ListingCardInputs,\s*extras: \{ cameoNames\?/);
   });

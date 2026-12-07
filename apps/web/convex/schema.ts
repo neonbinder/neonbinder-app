@@ -2716,7 +2716,8 @@ export default defineSchema({
     listingDescription: v.optional(v.string()),
     // NEO-101 / NEO-609: the card is in Tidy Up. The auto-generated title fit
     // eBay's 80-character cap only by a cut from the Tidy Up line down (a
-    // whole team, the card number, SP, RELIC, a first name, RC or AUTO; the
+    // whole team, the card number, RELIC, a first name or AUTO; NEO-746: Case Hit, SP
+    // and RC are cut above the line, so they are not Tidy Up; the
     // "#" alone is not one), or it was built from the set's box text and that
     // version still leaves something out or is over the cap. A title that fits
     // only because the set name was shortened, with nothing left out, is not

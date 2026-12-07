@@ -10,6 +10,9 @@
  *
  * Jason (NEO-714, 2026-12-01): "PR 25812" is cut at step 12, after "Rookie" ->
  * "RC" (11) and before part of a team (13); 13-27 are the old 12-26 in order.
+ * NEO-746 (Jason, 2026-12-06): Case Hit, SP and RC moved to 15-17, right after
+ * the generational suffixes (14) and above the Tidy Up line, so the cameo is
+ * 18 and everything after it moved down to match.
  *
  * Not covered, because the two tokens cannot sit on one card: 2/3 (a variation
  * card never says Base, NEO-693) and 10/11 (the second Rookie is only added when
@@ -110,68 +113,68 @@ const PAIRS: Pair[] = [
   },
   {
     lo: 14, hi: 15, set: "Chrome Update Series Gold",
-    card: base({ playerNames: ["Bobby Witt Jr."], cameoNames: ["Mookie Betts"] }),
-    loIn: /Witt Jr\b/, hiIn: /Mookie Betts/,
+    card: base({ playerNames: ["Bobby Witt Jr."], isCaseHit: true }),
+    loIn: /Witt Jr\b/, hiIn: /Case Hit/,
   },
   {
     lo: 15, hi: 16, set: "Chrome Update Series Gold",
-    card: base({ cameoNames: ["Mookie Betts"], teamNames: ["Dodgers"] }),
-    loIn: /Mookie Betts/, hiIn: /\bDodgers\b/,
+    card: base({ isCaseHit: true, shortPrint: "SP" }),
+    loIn: /Case Hit/, hiIn: /\bSP\b/,
   },
   {
     lo: 16, hi: 17, set: "Chrome Update Series Gold",
-    card: base({ cardNumber: "300", teamNames: ["Blue Jays"] }),
-    loIn: /Blue Jays/, hiIn: /300/,
-  },
-  {
-    lo: 17, hi: 18, set: "Chrome Update Series Gold",
-    card: base({ cardNumber: "SSP-44", cardVariation: "Throwback Uniform" }),
-    loIn: /SSP-44/, hiIn: /Throwback Uniform/,
-  },
-  {
-    lo: 18, hi: 19, set: "Chrome Gold Wave Memorabilia",
-    card: base({ cardVariation: "Throwback Uniform", isRelic: true }),
-    loIn: /Throwback Uniform/, hiIn: /\bRELIC\b/,
-  },
-  {
-    lo: 19, hi: 20, set: "Chrome Black Signature Memorabilia",
-    card: base({ isRelic: true, autographed: "On Card" }),
-    loIn: /\bRELIC\b/, hiIn: /\bAUTO\b/,
-  },
-  {
-    lo: 20, hi: 21, set: "Chrome Pink Shimmer Signatures",
-    card: base({ autographed: "On Card", isCaseHit: true }),
-    loIn: /\bAUTO\b/, hiIn: /Case Hit/,
-  },
-  {
-    lo: 21, hi: 22, set: "Chrome Update Series Gold",
-    card: base({ playerNames: ["Mike Trout"], isCaseHit: true }),
-    loIn: /Case Hit/, hiIn: /Mike Trout/,
-  },
-  {
-    lo: 22, hi: 23, set: "Chrome Update Series Gold",
-    card: base({ playerNames: ["Mike Trout"], isRelic: true }),
-    loIn: /\bMike\b/, hiIn: /\bRELIC\b/,
-  },
-  {
-    lo: 23, hi: 24, set: "Chrome Update Series Gold",
-    card: base({ isRelic: true, cardVariation: "Go" }),
-    loIn: /\bRELIC\b/, hiIn: /: Go\b/,
-  },
-  {
-    lo: 24, hi: 25, set: "Chrome Update Series Gold",
-    card: base({ cardVariation: "Go", shortPrint: "SP" }),
-    loIn: /: Go\b/, hiIn: /\bSP\b/,
-  },
-  {
-    lo: 25, hi: 26, set: "Chrome Update Series Gold",
     card: base({ shortPrint: "SSP", isRookie: true }),
     loIn: /\bSSP\b/, hiIn: /\bRC\b/,
   },
   {
+    lo: 17, hi: 18, set: "Chrome Update Series Gold",
+    card: base({ isRookie: true, cameoNames: ["Mookie Betts"] }),
+    loIn: /\bRC\b/, hiIn: /Mookie Betts/,
+  },
+  {
+    lo: 18, hi: 19, set: "Chrome Update Series Gold",
+    card: base({ cameoNames: ["Mookie Betts"], teamNames: ["Dodgers"] }),
+    loIn: /Mookie Betts/, hiIn: /\bDodgers\b/,
+  },
+  {
+    lo: 19, hi: 20, set: "Chrome Update Series Gold",
+    card: base({ cardNumber: "300", teamNames: ["Blue Jays"] }),
+    loIn: /Blue Jays/, hiIn: /300/,
+  },
+  {
+    lo: 20, hi: 21, set: "Chrome Update Series Gold",
+    card: base({ cardNumber: "SSP-44", cardVariation: "Throwback Uniform" }),
+    loIn: /SSP-44/, hiIn: /Throwback Uniform/,
+  },
+  {
+    lo: 21, hi: 22, set: "Chrome Gold Wave Memorabilia",
+    card: base({ cardVariation: "Throwback Uniform", isRelic: true }),
+    loIn: /Throwback Uniform/, hiIn: /\bRELIC\b/,
+  },
+  {
+    lo: 22, hi: 23, set: "Chrome Black Signature Memorabilia",
+    card: base({ isRelic: true, autographed: "On Card" }),
+    loIn: /\bRELIC\b/, hiIn: /\bAUTO\b/,
+  },
+  {
+    lo: 23, hi: 24, set: "Chrome Pink Shimmer Signatures",
+    card: base({ playerNames: ["Mike Trout"], autographed: "On Card" }),
+    loIn: /\bAUTO\b/, hiIn: /\bMike\b/,
+  },
+  {
+    lo: 24, hi: 25, set: "Chrome Update Series Gold",
+    card: base({ playerNames: ["Mike Trout"], isRelic: true }),
+    loIn: /\bMike\b/, hiIn: /\bRELIC\b/,
+  },
+  {
+    lo: 25, hi: 26, set: "Chrome Update Series Gold",
+    card: base({ isRelic: true, cardVariation: "Go" }),
+    loIn: /\bRELIC\b/, hiIn: /: Go\b/,
+  },
+  {
     lo: 26, hi: 27, set: "Chrome Update Series Gold",
-    card: base({ isRookie: true, autographed: "On Card" }),
-    loIn: /\bRC\b/, hiIn: /\bAUTO\b/,
+    card: base({ cardVariation: "Go", autographed: "On Card" }),
+    loIn: /: Go\b/, hiIn: /\bAUTO\b/,
   },
 ];
 

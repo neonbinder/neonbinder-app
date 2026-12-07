@@ -23,7 +23,7 @@
 //   Aaron), Griffey under "Also on this card", "Cameo: Ken Griffey Jr." in the
 //   description, and the exact card title (NEO-535: a title names a cameo after
 //   the card's players; NEO-711: a name's "Jr" goes only at step 14 and a
-//   cameo only at step 15, the first Tidy Up step, after the labels, the
+//   cameo only at step 18, the first Tidy Up step, after the labels, the
 //   sport and part of the team; NEO-713: the small trims are picked per title,
 //   fewest characters first, and a cut label comes back when trims make room).
 //   Both titles keep "Ken Griffey Jr." whole, joined by " & ", because no
@@ -86,7 +86,7 @@ const CAMEO = "Ken Griffey Jr.";
  * Two cards and their own players, checked in the set builder. NEO-645 (Jason, 2026-11-23): a
  * card's own name is in its title whenever it adds something, but each Profiles card is named for
  * its player, so its name says nothing the title does not. NEO-711's cut order: a name's "Jr" goes
- * only at step 14 and the cameo at step 15 (the first Tidy Up step), after the "Insert" label
+ * only at step 14 and the cameo at step 18 (the first Tidy Up step), after the "Insert" label
  * (step 7) and the sport (step 9). NEO-713: the small trims ("#", periods, " & " to ", " or " ",
  * plurals) are picked per title, the fewest characters that reach 80, and the final refill puts a
  * cut piece back whenever such trims fit it. Both cards below lose a piece no trims can return, so

@@ -38,7 +38,7 @@
 //   title the walk's write regenerated (NEO-645 C7): the levels ("Base" while it
 //   fits), the card's name, then the cameo. #10's runs over 80, so NEO-711's
 //   cut order takes its "UER" chip (step 1), "Base" (step 2) and the sport
-//   (step 9) and keeps the cameo (step 15, Tidy Up), and the drawer's "Left out to
+//   (step 9) and keeps the cameo (step 18, Tidy Up), and the drawer's "Left out to
 //   fit" list holds one pill, UER (NEO-665). #4's drawer: Pete Rose as its player and the
 //   cameo; its title names the card, not the player (NEO-742, Jason 2026-12-06: the card's
 //   own name goes where the players go). "Pete Rose & Harry 'Pete' Rose" is not made only of
@@ -133,7 +133,7 @@ const RULED_OUT = [
   // meaning, which closes the title after the sport.
   // NEO-711's cut order, the five small trims tried before every step: #10 runs to 98 in full, and
   // its only trim ("#", 97) does not fit, so it is put back each time. Step 1 cuts the other chip
-  // "UER" (94), step 2 "Base" (89), step 9 the sport (80): it fits with the cameo (step 15) kept,
+  // "UER" (94), step 2 "Base" (89), step 9 the sport (80): it fits with the cameo (step 18) kept,
   // and none of the three comes back in the refill. The drawer's "Left out to fit" list has one
   // pill, UER (NEO-665; the cut word "Base" is a label and the sport is never listed).
   // Computed offline with `assessListingTitle` and `leftOutOfTitle` (agent memory: compute titles
@@ -158,8 +158,8 @@ const OWN_NAME = "Pete Rose & Harry 'Pete' Rose";
  * one whole subject, never split or cut. Base runs to 102 in full; the trims never fit, so
  * step 2 cuts "Base", step 9 the sport and step 13 the team's city: 77, the cameo kept.
  * The plate's copy is longer (its level's name and "Parallel" type name): the quiet steps
- * cut the type name, the sport and the city, and below the Tidy Up line step 15 cuts the
- * cameo and step 16 the whole team, the "#" trim landing it on 80. Its "Left out to fit"
+ * cut the type name, the sport and the city, and below the Tidy Up line step 18 cuts the
+ * cameo and step 19 the whole team, the "#" trim landing it on 80. Its "Left out to fit"
  * names the cameo and the team; the build's Card titles dialog lists them (below).
  */
 const OWN_TITLE = `${SET_TITLE} ${OWN_NAME} ${CAMEO} #${OWN} Reds`;
@@ -392,7 +392,7 @@ test(
       // (BSC lists 60 plates, 43 of them Base numbers): the standard budget.
       await expect(page.getByText(new RegExp(`^${escapeRe(PARALLEL)} — Built [1-9][0-9]* cards`))).toBeVisible();
       // NEO-711: the plate's longer description pushes the cameo out of some copies' titles,
-      // and a cameo is a Tidy Up cut now (step 15), so the build opens its "Card titles"
+      // and a cameo is a Tidy Up cut now (step 18), so the build opens its "Card titles"
       // dialog naming Johnny Bench as left out. Not now: the titles are not this spec's subject.
       const titles = page.getByRole("dialog", { name: "Card titles" });
       await expect(titles).toBeVisible();
