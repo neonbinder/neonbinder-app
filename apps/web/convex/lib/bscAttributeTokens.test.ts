@@ -87,6 +87,12 @@ describe("a bare SN (NEO-743)", () => {
     expect(normalizeBscAttributeTokens(once.attributes)).toEqual(once);
   });
 
+  test("a teamName of AU SN is an attribute label, not a team", () => {
+    expect(isBscAttributeLabel("AU  SN", [])).toBe(true);
+    expect(isBscAttributeLabel("SN", [])).toBe(true);
+    expect(isBscAttributeLabel("Seattle Mariners", [])).toBe(false);
+  });
+
   test("isBareSerialToken matches only SN with no number", () => {
     expect(isBareSerialToken(" sn ")).toBe(true);
     expect(isBareSerialToken("SN25")).toBe(false);

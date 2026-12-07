@@ -48,6 +48,8 @@ const KNOWN_BSC_ATTRIBUTE_TOKENS = new Set([
   "PC",
   "FY",
   "EXCH",
+  // NEO-743: a bare SN (serial numbered, no print run) is the #'d chip.
+  "SN",
   // NB's own canonical tokens, so an already-normalised list reads as one.
   "NUM",
 ]);
