@@ -36,3 +36,4 @@
 - [Next-skips-checked-steps checks](next-skips-checked-steps-checks.md) — rail check may be optimistic (one insert = done); pending sections skipped; sr-only skip note; Back lands
 - [Request thread review checks](request-thread-review-checks.md) — clear needs listed not just synced; fan-out notes no numbers; Withdraw vs Close; re-report reopens; one inbox
 - [Fake BSC unrecorded = 'sign in' error](fake-bsc-unrecorded-reads-look-like-sign-in-failures.md) — 501 unrecorded shows as sign-in failure; verify filters via convex logs
+- [Chip-token name strip traps](chip-token-name-strip-traps.md) — RB = running back, '1st Bowman', 'AS Roma', 'RB/HL', team-name TC line with no team
