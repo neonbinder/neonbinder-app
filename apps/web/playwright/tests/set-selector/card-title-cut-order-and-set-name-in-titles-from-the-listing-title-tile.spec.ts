@@ -38,6 +38,13 @@
 //     the list away at once (it is read from the field's text, not from the
 //     generated assessment: the NEO-535 stale-note fix), and Regenerate brings
 //     both back.
+//   * NEO-746 (Jason, 2026-12-06: "we should move 21, 25 and 26 to right after
+//     14 so they are above the tidy up line"): Case Hit (step 15), SP / SSP
+//     (16) and RC (17) are cut before the cameos, the team and the number, and
+//     above the Tidy Up line. Card CH, given the Case Hit chip in its drawer,
+//     keeps its number and gives up "Case Hit": the drawer lists that one pill,
+//     and its checklist mark never says "listing title was cut short" (a cut
+//     above the line never sends a card to Tidy Up).
 //   * Card C sits under an insert whose name never fits: its stored title is
 //     over 80 after every cut, so the Tidy Up walk (NEO-645) shows its
 //     "Listing title" tile PINK and open for editing. The tile's "Shorten the
@@ -62,7 +69,7 @@
 //     title (written at creation, no Regenerate) names the team by its
 //     nickname and nothing is reported left out (its type name comes back on
 //     trim 1, the refill above). Card E's team has the same
-//     length and no location: it can only go whole (step 16), and the "Left out
+//     length and no location: it can only go whole (step 19), and the "Left out
 //     to fit" list names it in full, one pill.
 //   * NEO-711, college: card K's team is card D's shape, filed in the
 //     catalogue's NCAA league (level College, read only). At the same step 13 a
@@ -83,6 +90,13 @@
 //     cut description word or a prepended year/maker each fail on the value.
 //   * Card P's value holds "#", both periods and "Patch": the old cumulative
 //     trims (its "#" and periods gone, "Patches" kept) fail on the value.
+//   * Card CH's Regenerate runs once the "Title built from" list holds its
+//     Case Hit chip (the preview has the trait), so the value is the title
+//     built with Case Hit: the old order (the number cut at 17, Case Hit kept
+//     until 21) reads "... George Brett Case Hit Baseball" and fails on the
+//     value, its one pill ("#<num>", not "Case Hit") and its mark, which would
+//     say "listing title was cut short". The mark's absence of that reason is
+//     paired with the mark itself (the card has no team, so it has one).
 //   * Card H's and card Q's absences of "Left out to fit" are paired with the
 //     "Title built from" chip of the number, so a trim listed as a loss fails.
 //   * The "Left out to fit" list (NEO-665: a list named by its visible label,
@@ -168,6 +182,12 @@
 //                (96), the sport (87), the number (54); the refill tries the
 //                number first, but even bare it makes 86, so it stays out
 //                and the sport and the type name come back: 70, full name.
+//   card CH      41 + " Insert" 7 + 13 + " #<CH>" 19 + " Case Hit" 9 +
+//                " Baseball" 9 = 98 (NEO-746). No trim fits; the type name
+//                (91), the sport (82), then Case Hit (step 15): 73. The
+//                refill: the sport (82, 81 bare) no, the type name (80)
+//                yes: 80, "#" kept, "Case Hit" left out, no Tidy Up step.
+//                (Born before the chip, the same 80 with nothing left out.)
 //   card C       "2024 Topps <set> <60-character insert> Brett" is 93 after
 //                every cut (the description, the surname): STOP, kept over
 //                the cap. With the box (42 characters) it is 68.
@@ -223,6 +243,7 @@ const NUM_Q = "Q9-123456"; // 9 characters
 const NUM_H = "H.9-123456"; // 10 characters, a period trim 2 takes
 const NUM_H_TRIMMED = "H9-123456";
 const NUM_A = "91A-AA1234567890123456789"; // 25 characters
+const NUM_CH = "CH9-1234567890123"; // 17 characters (NEO-746, card CH)
 const NUM_C = "C1";
 const NUM_D = "D1";
 const NUM_E = "E1";
@@ -318,6 +339,10 @@ test(
     expect([titleQ.length, titleH.length, titleA.length, titleB.length, titleCOver.length, titleCBox.length]).toEqual([
       80, 80, 80, 70, 93, 68,
     ]);
+    // NEO-746: card CH with its Case Hit chip, "Case Hit" (step 15) cut, the
+    // number kept.
+    const titleCH = `${head} #${NUM_CH}`;
+    expect(titleCH).toHaveLength(80);
     // NEO-606: card D's team has a location to give up, card E's (the same
     // length, one name) has none. Single tokens padded to a fixed length.
     const teamD: NewTeam = {
@@ -463,6 +488,32 @@ test(
     await expect(overCap).toHaveCount(0);
     await doneEditing.click();
     await expect(cardTitle).toBeHidden();
+
+    // ── STEP 3a (NEO-746): Case Hit is cut above the Tidy Up line ──
+    // Card CH gets the Case Hit chip in its drawer. The live preview has the
+    // trait once the "Title built from" list holds its chip; Regenerate then
+    // gives up "Case Hit" (step 15) before the number (step 20): the number
+    // stays, the one pill is "Case Hit", and the card's mark never says the
+    // title was cut short (the card has no team, so it has a mark).
+    await addBrettCard(page, NUM_CH);
+    await editCardButton(page, NUM_CH).click();
+    await expect(cardTitle).toBeVisible();
+    const caseHitChip = drawer
+      .getByRole("group", { name: "Card attributes" })
+      .getByRole("button", { name: "Toggle Case Hit", exact: true, disabled: false });
+    await caseHitChip.click();
+    await expect(caseHitChip).toHaveAttribute("aria-pressed", "true");
+    await expect(builtFrom.getByRole("listitem").filter({ hasText: "Case Hit" })).toBeVisible();
+    await regenerate.click();
+    await expect(cardTitle).toHaveValue(titleCH);
+    await expect(leftOutPills).toHaveText([pillText("Case Hit")]);
+    await expect(overCap).toHaveCount(0);
+    await expectAccessible(page, { within: drawer, label: "Card drawer, Case Hit left out to fit" });
+    await doneEditing.click();
+    await expect(cardTitle).toBeHidden();
+    const cutShort = "listing title was cut short";
+    await expect(cardAttentionMark(page, NUM_CH)).toBeVisible();
+    await expect(cardAttentionMark(page, NUM_CH, cutShort)).toHaveCount(0);
 
     // ── STEP 3b (NEO-606): a team gives up its location before it goes ──
     // Card D: the location is the cut that makes it fit, so the title it was
@@ -755,7 +806,6 @@ test(
     await expect(cardTitle).toBeHidden();
     // Card G fits on the box with nothing left out: its mark (it has no team, so
     // it has one) never says "cut short"; card B's, its number left out, does.
-    const cutShort = "listing title was cut short";
     await expect(cardAttentionMark(page, numB, cutShort)).toBeVisible();
     await expect(cardAttentionMark(page, numG)).toBeVisible();
     await expect(cardAttentionMark(page, numG, cutShort)).toHaveCount(0);

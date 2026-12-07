@@ -38,7 +38,7 @@
 //   title the walk's write regenerated (NEO-645 C7): the levels ("Base" while it
 //   fits), the card's name, then the cameo. #10's runs over 80, so NEO-711's
 //   cut order takes its "UER" chip (step 1), "Base" (step 2) and the sport
-//   (step 9) and keeps the cameo (step 15, Tidy Up), and the drawer's "Left out to
+//   (step 9) and keeps the cameo (step 18, Tidy Up), and the drawer's "Left out to
 //   fit" list holds one pill, UER (NEO-665). #4's drawer: Pete Rose as its player (its title names
 //   him, then "& Johnny Bench"; its card name only repeats him, so it adds
 //   nothing), and the cameo.
@@ -131,7 +131,7 @@ const RULED_OUT = [
   // meaning, which closes the title after the sport.
   // NEO-711's cut order, the five small trims tried before every step: #10 runs to 98 in full, and
   // its only trim ("#", 97) does not fit, so it is put back each time. Step 1 cuts the other chip
-  // "UER" (94), step 2 "Base" (89), step 9 the sport (80): it fits with the cameo (step 15) kept,
+  // "UER" (94), step 2 "Base" (89), step 9 the sport (80): it fits with the cameo (step 18) kept,
   // and none of the three comes back in the refill. The drawer's "Left out to fit" list has one
   // pill, UER (NEO-665; the cut word "Base" is a label and the sport is never listed).
   // Computed offline with `assessListingTitle` and `leftOutOfTitle` (agent memory: compute titles
@@ -376,7 +376,7 @@ test(
       // (BSC lists 60 plates, 43 of them Base numbers): the standard budget.
       await expect(page.getByText(new RegExp(`^${escapeRe(PARALLEL)} — Built [1-9][0-9]* cards`))).toBeVisible();
       // NEO-711: the plate's longer description pushes the cameo out of some copies' titles,
-      // and a cameo is a Tidy Up cut now (step 15), so the build opens its "Card titles"
+      // and a cameo is a Tidy Up cut now (step 18), so the build opens its "Card titles"
       // dialog naming Johnny Bench as left out. Not now: the titles are not this spec's subject.
       const titles = page.getByRole("dialog", { name: "Card titles" });
       await expect(titles).toBeVisible();
