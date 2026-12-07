@@ -181,8 +181,10 @@ const LISTABLE_MARKETPLACES: ReadonlyArray<{
   key: "bsc" | "ebay";
   label: string;
   fullName: string;
+  /** Screen-reader-only long form after the visible text; none when the label already says it. */
+  srLongForm?: string;
 }> = [
-  { key: "bsc", label: "BSC", fullName: "BuySportsCards" },
+  { key: "bsc", label: "BSC", fullName: "BuySportsCards", srLongForm: " (BuySportsCards)" },
   { key: "ebay", label: "eBay", fullName: "eBay" },
 ];
 
@@ -1584,14 +1586,12 @@ export function CardDetailFields({
               this drawer is the admin's. Each state is in words ("On" /
               "Off") as well as colour. */}
           <div className="mt-3 mb-1 text-[10px] text-ink-3">Listable</div>
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Listable">
-            {LISTABLE_MARKETPLACES.map(({ key, label, fullName }) => {
+          <ul aria-label="Listable" className="m-0 flex list-none flex-wrap gap-1.5 p-0">
+            {LISTABLE_MARKETPLACES.map(({ key, label, fullName, srLongForm }) => {
               const on = key === "bsc" ? Boolean(card.platformData?.bsc) : true;
               return (
-                <span
+                <li
                   key={key}
-                  role="img"
-                  aria-label={`Listable on ${label}: ${on ? "yes" : "no"}`}
                   title={fullName}
                   className={`text-xs px-2 py-0.5 rounded border cursor-default ${
                     on
@@ -1600,10 +1600,11 @@ export function CardDetailFields({
                   }`}
                 >
                   {label}: {on ? "On" : "Off"}
-                </span>
+                  {srLongForm && <span className="sr-only">{srLongForm}</span>}
+                </li>
               );
             })}
-          </div>
+          </ul>
         </div>
       )}
 

@@ -68,7 +68,7 @@ function Host({ attributes, card }: { attributes: string[]; card?: Partial<CardD
 
 const group = () => screen.getByRole("group", { name: "Card attributes" });
 const subsetGroup = () => screen.getByRole("group", { name: "Subset attributes" });
-const listableGroup = () => screen.getByRole("group", { name: "Listable" });
+const listableList = () => screen.getByRole("list", { name: "Listable" });
 const toggleNames = (g: HTMLElement) =>
   within(g)
     .getAllByRole("button")
@@ -125,10 +125,12 @@ describe("Card attributes toggles (NEO-743)", () => {
     }
   });
 
-  it("each section is a group named by its visible heading", () => {
+  it("each section is named by its visible heading: two groups and the Listable list", () => {
     render(<Host attributes={[]} />);
+    expect(screen.getByRole("list", { name: "Listable" })).toBeTruthy();
+    expect(screen.queryByRole("group", { name: "Listable" })).toBeNull();
     for (const heading of ["Card attributes", "Subset attributes", "Listable"]) {
-      expect(screen.getByRole("group", { name: heading })).toBeTruthy();
+      if (heading !== "Listable") expect(screen.getByRole("group", { name: heading })).toBeTruthy();
       expect(screen.getAllByText(heading, { exact: true }).length).toBeGreaterThan(0);
     }
   });
@@ -179,24 +181,24 @@ describe("Card attributes toggles (NEO-743)", () => {
     );
   });
 
-  it("Listable says BSC is on when the card carries a BSC link, and eBay is always on", () => {
+  it("Listable is a list of two items: BSC is On when the card carries a BSC link, and eBay is always On", () => {
     const { unmount } = render(
       <Host attributes={[]} card={{ platformData: { bsc: { ref: "bsc-1" } } }} />,
     );
-    const bsc = within(listableGroup()).getByRole("img", { name: "Listable on BSC: yes" });
-    expect(bsc.textContent).toBe("BSC: On");
-    expect(bsc.getAttribute("title")).toBe("BuySportsCards");
-    const ebay = within(listableGroup()).getByRole("img", { name: "Listable on eBay: yes" });
-    expect(ebay.textContent).toBe("eBay: On");
+    const items = () => within(listableList()).getAllByRole("listitem");
+    expect(items().map((i) => i.textContent)).toEqual(["BSC: On (BuySportsCards)", "eBay: On"]);
+    expect(items().map((i) => i.getAttribute("title"))).toEqual(["BuySportsCards", "eBay"]);
+    // The long form is screen-reader-only text, not a hand-written label or role.
+    expect(items()[0].querySelector(".sr-only")?.textContent).toBe(" (BuySportsCards)");
+    expect(items()[1].querySelector(".sr-only")).toBeNull();
+    expect(listableList().getAttribute("role")).toBeNull();
+    expect(within(listableList()).queryAllByRole("img")).toHaveLength(0);
     unmount();
 
     render(<Host attributes={[]} />);
-    const off = within(listableGroup()).getByRole("img", { name: "Listable on BSC: no" });
-    expect(off.textContent).toBe("BSC: Off");
-    expect(within(listableGroup()).getByRole("img", { name: "Listable on eBay: yes" })).toBeTruthy();
-    // Exactly two marketplaces, and nothing in the section is a button.
-    expect(within(listableGroup()).getAllByRole("img")).toHaveLength(2);
-    expect(within(listableGroup()).queryAllByRole("button")).toHaveLength(0);
+    expect(items().map((i) => i.textContent)).toEqual(["BSC: Off (BuySportsCards)", "eBay: On"]);
+    expect(items()).toHaveLength(2);
+    expect(within(listableList()).queryAllByRole("button")).toHaveLength(0);
   });
 
   it("the unmatched-* tokens no longer show as pills, and stay stored", () => {
