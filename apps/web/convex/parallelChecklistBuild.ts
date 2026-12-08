@@ -120,6 +120,7 @@ import {
   boundPendingNames,
   clipSourceNumber,
   createCareerTeamFill,
+  MAX_CARD_NUMBER_LENGTH,
   printedNumbersDiffer,
   resolveCardSlots,
 } from "./selectorOptions";
@@ -336,17 +337,23 @@ async function roomToRead(ctx: { meta: QueryCtx["meta"] }): Promise<boolean> {
  * `TEAM_SUGGESTION_LINKS_PER_PLAYER` cards per player), his career, the No Team
  * reader. Only bytes (`roomToRead`) and the card-year cache were guarded.
  *
- * The number is a measured calibration, as `CARDS_PER_COMMIT_CHUNK` is. One
- * card at its caps (`MAX_CARD_PLAYERS` names, each with namesakes and a full
- * window of `TEAM_SUGGESTION_LINKS_PER_PLAYER` stored cards) measured 608
- * ranges, the rest of the shapes tried (a 24-team career per player, eight
- * printed teams over 20 ambiguous names) under 140, and the tier nodes' set
- * scan adds at most 2 x 64 more; a typical card is ~35. The reserve is
- * more than twice that worst card. A page that finds less than this left ends
- * before the card (`processed` points at it, as for the card-year cache) and
- * the next page starts from a fresh transaction. The page's first card never
- * defers, so every page advances, and that card alone costs a fraction of the
- * limit (`parallelChecklistBuild.addNew.test.ts` pins both).
+ * The number is a measured calibration, as `CARDS_PER_COMMIT_CHUNK` is. The
+ * dearest card (`MAX_CARD_PLAYERS` names, each with namesakes and a full window
+ * of `TEAM_SUGGESTION_LINKS_PER_PLAYER` stored cards) measured, as a whole page
+ * with that one card (setup and closing writes included): 608 ranges when the
+ * stored cards answer; 674 when they are no evidence (on a node outside the
+ * parallel, its insert and the base) and every player's career is read
+ * (a dated stint over the set year plus an undated one); and 1,114 at the
+ * career's own read cap (a 24-team career per player, the answers written). The
+ * rest of the shapes tried (eight printed teams over 20 ambiguous names) stay
+ * under 140, and the tier nodes' set scan adds at most 2 x 64 more; a typical
+ * card is ~35. The reserve is 886 above that worst card, and a card is only
+ * started with the reserve left, so a page has used at most 4,096 - 2,000 =
+ * 2,096 before it. A page that finds less than this left
+ * ends before the card (`processed` points at it, as for the card-year cache)
+ * and the next page starts from a fresh transaction. The page's first card
+ * never defers, so every page advances, and that card alone costs a fraction of
+ * the limit (`parallelChecklistBuild.addNew.test.ts` pins all three).
  */
 export const BORN_CARD_QUERY_RESERVE = 2000;
 /** Room left in this transaction's index-range budget for one more born card? */
@@ -3941,7 +3948,25 @@ export const buildParallelChecklist = action({
         return hits.length === 1 ? hits[0] : undefined;
       };
 
-      const bornDrafts = planned.born.map((b, index) => {
+      // A number past `MAX_CARD_NUMBER_LENGTH` is the one value a born row has
+      // no bound on (the commit refuses it at its boundary): such a card is not
+      // inserted, and the side(s) that printed it are left for the operator as
+      // ties, as for any card this build cannot place.
+      const plannedBorn = planned.born.filter(
+        (b) => b.cardNumber.length <= MAX_CARD_NUMBER_LENGTH,
+      );
+      const overlongBorn = planned.born.filter(
+        (b) => b.cardNumber.length > MAX_CARD_NUMBER_LENGTH,
+      );
+      const tieSides: Record<PlatformSide, FetchedParallelCard[]> = {
+        bsc: [...planned.ties.bsc],
+        sportlots: [...planned.ties.sportlots],
+      };
+      for (const b of overlongBorn) {
+        if (b.bsc) tieSides.bsc.push(b.bsc);
+        if (b.sportlots) tieSides.sportlots.push(b.sportlots);
+      }
+      const bornDrafts = plannedBorn.map((b, index) => {
         // The commit's own name (`bsc.cardName || sl.cardName || \`Card #n\``).
         const cardName = b.bsc
           ? b.bsc.cardName || b.sportlots?.cardName || `Card #${b.bsc.cardNumber}`
@@ -3993,7 +4018,7 @@ export const buildParallelChecklist = action({
       if (bornDrafts.some((b) => b.isVariation === true)) {
         const setKeyOf = (link?: { setId?: string }, other?: { setId?: string }): string =>
           link?.setId ?? other?.setId ?? "unattributed";
-        // `bornDrafts` is `planned.born` in order, so the sets line up by index.
+        // `bornDrafts` is `plannedBorn` in order, so the sets line up by index.
         const rows = [
           ...old.cards.map((c) => ({
             cardNumber: c.cardNumber,
@@ -4011,7 +4036,7 @@ export const buildParallelChecklist = action({
             cardNumber: b.cardNumber,
             isVariation: b.isVariation === true,
             variationLabel: b.cardVariation,
-            setKey: setKeyOf(planned.born[j].bsc, planned.born[j].sportlots),
+            setKey: setKeyOf(plannedBorn[j].bsc, plannedBorn[j].sportlots),
           })),
         ];
         const partitions = new Map<string, number[]>();
@@ -4152,8 +4177,8 @@ export const buildParallelChecklist = action({
       await refreshPrintRun();
 
       const tieCards = (side: PlatformSide) => ({
-        count: planned.ties[side].length,
-        cards: planned.ties[side]
+        count: tieSides[side].length,
+        cards: tieSides[side]
           .slice(0, MAX_LISTED_CARDS)
           .map((c) => safeMarketplaceText(cardLabel(c))),
       });

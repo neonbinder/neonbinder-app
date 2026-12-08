@@ -32,6 +32,8 @@ import {
 } from "./parallelChecklistBuild";
 import { TEAM_SUGGESTION_LINKS_PER_PLAYER } from "./cardChecklist";
 import { MAX_CARD_PLAYERS } from "./lib/splitPlayerNames";
+import { MAX_CARD_TEAMS } from "./features/cardAttention";
+import { MAX_CARD_NUMBER_LENGTH } from "./selectorOptions";
 import { insertTestCard, testCardSport } from "../lib/testing/card-row";
 import type { MutationCtx } from "./_generated/server";
 import { teamRowFields } from "./lib/teamRow";
@@ -1571,6 +1573,35 @@ describe("a born card's numbers and name are the commit's", () => {
     expect(cards.find((c) => c.cardNumber === "143")!.cardName).toBe("Card #143");
     expect(cards.find((c) => c.cardNumber === "144")!.cardName).toBe("Card #144");
   });
+
+  test("a number past the cap is not born: it is left to the operator as a tie, and the build does not throw", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId, bscGriffey, slGriffey } = await collectedParallel(t);
+    const atCap = "9".repeat(MAX_CARD_NUMBER_LENGTH);
+    const pastCap = "8".repeat(MAX_CARD_NUMBER_LENGTH + 1);
+    bscState.cards = [
+      bscGriffey,
+      { cardNumber: atCap, cardName: "At The Cap", players: [], platformRef: "bsc-cap", sourceBscSetSlug: "anime-kanji" },
+      { cardNumber: pastCap, cardName: "Past The Cap", players: [], platformRef: "bsc-long", sourceBscSetSlug: "anime-kanji" },
+    ];
+    slState.bySlId["SL-PARALLEL-1"] = [
+      slGriffey,
+      { cardNumber: "7".repeat(MAX_CARD_NUMBER_LENGTH + 5), cardName: "Long On SportLots", players: [], platformRef: "sl-long" },
+    ];
+
+    const result = await build(t, parallelId);
+
+    expect(result.status).toBe("built");
+    // The card at the cap is born; the ones past it are not.
+    expect(result.added).toEqual({ count: 1, cards: [`#${atCap} At The Cap`] });
+    expect(result.ties?.bsc).toEqual({ count: 1, cards: [`#${pastCap} Past The Cap`] });
+    expect(result.ties?.sportlots).toEqual({
+      count: 1,
+      cards: [`#${"7".repeat(MAX_CARD_NUMBER_LENGTH + 5)} Long On SportLots`],
+    });
+    const numbers = (await cardsOn(t, parallelId)).map((c) => c.cardNumber).sort();
+    expect(numbers).toEqual(["1", atCap]);
+  });
 });
 
 describe("a born page shares one card-year team cache and resumes where it stopped", () => {
@@ -1742,6 +1773,119 @@ describe("a born page stays under the transaction's index-range limit", () => {
     });
   }
 
+  /**
+   * The career-step worst case for one name: three NB players answer to it, the
+   * winner is dated on `datedTeam` over the set year (2024) AND carries an
+   * undated stint on `undatedTeam` (an undated stint makes the verdict read every
+   * team of the career), and his `stored` cards sit on `elsewhere`, a node outside
+   * the parallel, its insert and the base. Those cards are still read (every
+   * one is a `db.get`) but are no evidence, so the fill falls through to his career.
+   */
+  async function seedCareerNamesake(
+    t: T,
+    sport: Id<"selectorOptions">,
+    elsewhere: Id<"selectorOptions">,
+    name: string,
+    datedTeam: Id<"teams">,
+    undatedTeams: ReadonlyArray<Id<"teams">>,
+    stored: number,
+  ) {
+    await t.run(async (ctx) => {
+      const nameNormalized = normalizePlayerName(name);
+      const winner = await ctx.db.insert("players", {
+        name,
+        nameNormalized,
+        sportId: sport,
+        teamYears: [
+          { teamId: datedTeam, fromYear: 2020, toYear: 2026 },
+          ...undatedTeams.map((teamId) => ({ teamId })),
+        ],
+        lastUpdated: SENTINEL,
+      });
+      await ctx.db.insert("players", {
+        name,
+        nameNormalized,
+        sportId: sport,
+        teamYears: [{ teamId: datedTeam, fromYear: 1990, toYear: 1999 }],
+        lastUpdated: SENTINEL,
+      });
+      await ctx.db.insert("players", {
+        name,
+        nameNormalized,
+        sportId: sport,
+        teamYears: [{ teamId: datedTeam, fromYear: 1980, toYear: 1985 }],
+        lastUpdated: SENTINEL,
+      });
+      for (let n = 0; n < stored; n++) {
+        const cardId = await ctx.db.insert("cardChecklist", {
+          selectorOptionId: elsewhere,
+          sportId: sport,
+          cardNumber: `E${n}`,
+          cardName: name,
+          listingTitle: `#E${n}`,
+          platformData: {},
+          sortOrder: n + 10,
+          lastUpdated: SENTINEL,
+          playerIds: [winner],
+          teamOnCardIds: [datedTeam],
+        });
+        await ctx.db.insert("cardPlayerLinks", {
+          cardChecklistId: cardId,
+          playerId: winner,
+          sportId: sport,
+        });
+      }
+    });
+  }
+
+  /**
+   * A card at its caps whose fill reaches the career step: `MAX_CARD_PLAYERS`
+   * names, each with namesakes, a full window of stored cards that are no
+   * evidence, a dated stint on one of `MAX_CARD_TEAMS` teams (the answers' union
+   * stays inside the cap, so the fill is written) and an undated stint on a team
+   * of his own. Returns the page's `processed` list and the card as born.
+   */
+  async function careerWorstCard(limit: number, undatedCareerTeams: number) {
+    const t = convexTest({ schema, modules, transactionLimits: { databaseQueries: limit } });
+    const { sport, year, insert, parallelId } = await collectedParallel(t);
+    const elsewhere = await t.run((ctx) =>
+      ctx.db.insert("selectorOptions", {
+        level: "setName",
+        value: "Elsewhere",
+        parentId: year,
+        platformData: {},
+        children: [],
+        lastUpdated: SENTINEL,
+      }),
+    );
+    const names = Array.from({ length: MAX_CARD_PLAYERS }, (_, i) => nameOf(i));
+    const datedTeams: Array<Id<"teams">> = [];
+    for (let i = 0; i < MAX_CARD_TEAMS; i++) {
+      datedTeams.push(await insertTeam(t, parallelId, `Dated${nameOf(i)}`, `Dated${nameOf(i)}`));
+    }
+    for (const [i, name] of names.entries()) {
+      const undated: Array<Id<"teams">> = [];
+      for (let k = 0; k < undatedCareerTeams; k++) {
+        const label = `U${nameOf(i)}${nameOf(k)}`;
+        undated.push(await insertTeam(t, parallelId, label, label));
+      }
+      await seedCareerNamesake(
+        t,
+        sport,
+        elsewhere,
+        name,
+        datedTeams[i % MAX_CARD_TEAMS],
+        undated,
+        TEAM_SUGGESTION_LINKS_PER_PLAYER,
+      );
+    }
+    const pages = await walk(t, parallelId, insert, [
+      { cardNumber: "300", cardName: "Everyone", players: names },
+    ]);
+    const born = (await cardsOn(t, parallelId)).find((c) => c.cardNumber === "300");
+    return { pages, born, datedTeams };
+  }
+
   type Born = {
     cardNumber: string;
     cardName: string;
@@ -1816,4 +1960,22 @@ describe("a born page stays under the transaction's index-range limit", () => {
 
     expect(pages).toEqual([1]);
   });
+
+  // The fill's career step is the dearest read of a born card: stored cards that are
+  // no evidence (read, then dropped) send every player to his career, and an undated
+  // stint makes the verdict read EVERY team of it (up to the verdict's 24-team read
+  // cap). The dated teams' answers are written, so the team rows are read again.
+  test.each([
+    ["one undated stint each", 1],
+    ["a full 24-team career each (23 undated stints)", 23],
+  ])(
+    "one card at its caps whose fill reaches every career (%s) fits inside the reserve",
+    async (_label, undatedTeams) => {
+      const { pages, born, datedTeams } = await careerWorstCard(BORN_CARD_QUERY_RESERVE, undatedTeams);
+
+      expect(pages).toEqual([1]);
+      // The career step ran and answered: every player's dated team, once each.
+      expect([...(born?.teamOnCardIds ?? [])].sort()).toEqual([...datedTeams].sort());
+    },
+  );
 });
