@@ -629,7 +629,7 @@ export function readSlabIds(raw: string | true | undefined): number[] {
 export async function myslabsUndo(flags: Map<string, string | true>, deps: Pick<MyslabsCliDeps, "myslabsApi"> = {}): Promise<number> {
   refuseMyslabsSecrets(flags);
   const slabIds = readSlabIds(flags.get("--slab-id"));
-  say(`would delete every slab on your MySlabs account whose title starts with "NB CAPTURE", sending exactly these requests:`);
+  say(`would delete every for-sale slab on your MySlabs account whose title starts with "NB CAPTURE", plus any --slab-id given, sending exactly these requests:`);
   undoPlanLines(slabIds).forEach((l, i) => say(`  ${i + 1}. ${l}`));
   sayCredentialState();
   if (flags.get("--yes") !== true) {
