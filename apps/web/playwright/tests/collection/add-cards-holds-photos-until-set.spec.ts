@@ -28,11 +28,15 @@
 //     <box>" with no "Adding to" picker; a count typed in a row lands in that
 //     box ("Boxed 1 more ... 1 in <box>."); another box in "Put them in this
 //     box" moves the whole checklist there without a reload or `box=`; back on
-//     the box the row still counts 1, then goes back to 0. Details opens the
-//     page's card drawer (`detail=` pushed) and Back closes it.
+//     the box the row still counts 1, then goes back to 0. "Not in <box>" leaves
+//     out exactly the boxed row. Details opens the page's card drawer (`detail=`
+//     pushed) and Back closes it. Last, with the whole list on All, the list
+//     scrolls inside its own box (proved, then read by axe page-wide, light and
+//     dark) and Tab from the range field still reaches its first row.
 //   - Binder half (a run into Main): it sits under the lanes; there is no
 //     Binder picker; the count line reads "In Main: ..." and a row's Have files
-//     into Main (Have 1), then Undo takes it back.
+//     into Main (Have 1), then Undo takes it back. The same row's Want is for
+//     Main ("... is on your Want List for Main"), then it comes off again.
 //
 // The price warning itself ("Price tag first! ...", Defaults opening on the Min
 // price) needs a real listing state (a box that lists, a syncing sign-in, no
@@ -42,9 +46,9 @@
 // R7/R7a: writes only the signed-in user's own rows against the seed's 2024
 // Topps Chrome Base (read-only, SET-REGISTRY.md): a minted box (deleted at the
 // end), the common price (undone, and cleared through the UI by the failure
-// path), one intake run (closed), and one copy of the first ordinary row, in
-// the box and then in Main (each taken back by the body, and by the finally
-// on a failure). It never writes the set, its cards,
+// path), one intake run (closed), one copy of the first ordinary row, in
+// the box and then in Main, and that row's Want for Main (each taken back by
+// the body, and by the finally on a failure). It never writes the set, its cards,
 // players or teams. Minted names are single tokens from `env.ATTEMPT_TOKEN`.
 //
 // R3: set pick, drop zone, box, row and quantity helpers from `support/collection.ts`.
@@ -86,6 +90,31 @@ async function expectBelow(above: Locator, below: Locator): Promise<void> {
   expect(b!.y, "the checklist sits below the block above it").toBeGreaterThanOrEqual(a!.y + a!.height);
 }
 
+/**
+ * NEO-750: the checklist scrolled inside a box of its own. A box has no role or
+ * name, so it is read through what moved: once the last row is scrolled into
+ * view the first is out of view, and the checklist's heading now sits above the
+ * bottom edge of the block that `expectBelow` put above it. Page scrolling moves
+ * both together and can never do that; only a scroller between them can.
+ */
+async function expectScrolledInItsOwnBox(above: Locator, heading: Locator, rows: Locator): Promise<void> {
+  await rows.last().scrollIntoViewIfNeeded();
+  await expect(rows.last()).toBeInViewport();
+  await expect(rows.first(), "the list overflows its box").not.toBeInViewport();
+  const a = await above.boundingBox();
+  const h = await heading.boundingBox();
+  expect(a && h, "both blocks are laid out").toBeTruthy();
+  expect(h!.y, "the checklist scrolled inside its own box, past the block above it").toBeLessThan(a!.y + a!.height);
+}
+
+/** "300 cards, 335 with variations" (`checklistCount`): the base and with-variations totals. */
+function readCount(text: string | null): { base: number; all: number } {
+  const m = /^(\d+) cards(?:, (\d+) with variations)?$/.exec((text ?? "").replace(/\s+/g, " ").trim());
+  expect(m, `an unfiltered count line (read: ${text})`).not.toBeNull();
+  const base = Number(m![1]);
+  return { base, all: m![2] ? Number(m![2]) : base };
+}
+
 test(
   "Add cards: photos wait until a set is picked, then go up on their own; a box's Min price can become the common price; the set's checklist works on the run's box or binder",
   { tag: ["@collection"] },
@@ -103,6 +132,7 @@ test(
     let short = "";
     let boxedCopy = false;
     let haveLeft = false;
+    let wantLeft = false;
     const doneButton = page.getByRole("button", { name: "Done adding photos" });
     const runClosedNote = page.getByText("This run's photos are all in. To add more, start a new run.");
     try {
@@ -142,6 +172,11 @@ test(
       ({ short } = await shortNameOf(ordinaryBaseRows(inBox).first()));
       const field = quantityField(inBox, short, boxName);
       await expect(field).toHaveValue("0");
+      // The count line under All: every row of the set (the totals "Not in" is read against).
+      const countLine = checklist.getByRole("status").filter({ hasText: /^\d+ (of \d+ )?cards?\b/ });
+      await expect(countLine).toHaveText(/^\d+ cards(, \d+ with variations)?$/);
+      const count = readCount(await countLine.textContent());
+      await expect(inBox.getByRole("listitem")).toHaveCount(count.all);
 
       // A count typed in the row lands in the run's box.
       await field.fill("1");
@@ -155,8 +190,17 @@ test(
       await show.getByRole("radio", { name: `In ${boxName}`, exact: true }).click();
       await expect(inBox.getByRole("listitem")).toHaveCount(1);
       await expectAccessible(page, { within: checklist, label: "Add cards, the set's checklist on the run's box" });
+      // "Not in <box>" is the rest: every row but the boxed one, counted against the totals.
+      await show.getByRole("radio", { name: `Not in ${boxName}`, exact: true }).click();
+      await expect(inBox.getByRole("listitem")).toHaveCount(count.all - 1);
+      await expect(field).toHaveCount(0);
+      await expect(countLine).toHaveText(
+        count.all > count.base
+          ? `${count.base - 1} of ${count.base} cards, ${count.all - 1} of ${count.all} with variations`
+          : `${count.base - 1} of ${count.base} cards`,
+      );
       await show.getByRole("radio", { name: "All", exact: true }).click();
-      await expect(inBox.getByRole("listitem").nth(1)).toBeVisible();
+      await expect(inBox.getByRole("listitem")).toHaveCount(count.all);
 
       // Another box in "Put them in this box": the whole checklist follows, no reload, no `box=`.
       const putIn = page.getByRole("combobox", { name: "Put them in this box" });
@@ -228,6 +272,27 @@ test(
       await expect(defaults).toHaveAccessibleName(/^Defaults: .*, \$0\.75$/);
       await expect(page.getByRole("button", { name: `Save as common price for ${title}`, exact: true })).toBeEnabled();
       await expect(page.getByRole("button", { name: /^Replace \$/ })).toHaveCount(0);
+
+      // The whole checklist again (All): it overflows and scrolls inside its own box.
+      // Read here, after Undo, where no notice is left to expire. Page-wide on
+      // purpose: the box wraps the "Checklist, <set>" region, so a read `within`
+      // that region never sees the box (axe's scrollable-region-focusable).
+      await show.getByRole("radio", { name: "All", exact: true }).click();
+      const rows = inBox.getByRole("listitem");
+      await expect(rows).toHaveCount(count.all);
+      await expectScrolledInItsOwnBox(
+        intakeDropzone(page),
+        checklist.getByRole("heading", { level: 3, name: `Checklist, ${title}`, exact: true }),
+        rows,
+      );
+      await expectAccessible(page, { label: "Add cards, the set's whole checklist scrolling in its box" });
+      // The keyboard reaches the box: Tab from the range field lands on the first
+      // row's field, scrolled back into view.
+      await checklist.getByRole("textbox", { name: `Add a range to ${boxName}`, exact: true }).focus();
+      await page.keyboard.press("Tab");
+      const firstRowField = rows.first().getByRole("textbox");
+      await expect(firstRowField).toBeFocused();
+      await expect(firstRowField).toBeInViewport();
 
       // The box is tidied through the shelf: deleted, so it leaves nothing behind.
       await page.goto("/inventory?tab=boxes");
@@ -316,6 +381,17 @@ test(
       await expect(binderChecklist.getByRole("button", { name: /^Details for / })).toHaveCount(0);
       await binderShow.getByRole("radio", { name: "All", exact: true }).click();
       await expect(haveOff).toBeVisible();
+      // The same row's Want is for the run's binder, Main; then it comes off again (R7).
+      const wantOff = binderChecklist.getByRole("button", { name: `Want ${short}`, exact: true, pressed: false });
+      const wantOn = binderChecklist.getByRole("button", { name: `Want ${short}`, exact: true, pressed: true });
+      await wantOff.click();
+      wantLeft = true;
+      await expect(said(`${short} is on your Want List for Main`)).toBeVisible();
+      await expect(wantOn).toBeVisible();
+      await wantOn.click();
+      await expect(said(`${short} is off your Want List`)).toBeVisible();
+      await expect(wantOff).toBeVisible();
+      wantLeft = false;
       // Read page-wide with the list narrowed again (Haves, empty): every row of the
       // set makes one read about 20 s (GUIDE "Accessibility checks").
       await binderShow.getByRole("radio", { name: "Haves", exact: true }).click();
@@ -362,6 +438,15 @@ test(
           const yourCopies = drawer.getByRole("region", { name: `Your copies of ${number}`, exact: false });
           await yourCopies.getByRole("button", { name: new RegExp(`^Remove ${escapeRe(number)}\\b`) }).click();
           await confirmRemoved(drawer, `Removed ${number}, `);
+        });
+      }
+      if (wantLeft) {
+        await tidy(async () => {
+          // The Want the body could not take off: the row's Want on Checklists (any scope clears it).
+          await page.goto("/collection?tab=checklists");
+          const checklist = await drillToCollectorBase(page, TOPPS_CHROME_2024);
+          await checklist.getByRole("button", { name: `Want ${short}`, exact: true, pressed: true }).click();
+          await expect(said(`${short} is off your Want List`)).toBeVisible();
         });
       }
       if (commonPriceSaved) {
