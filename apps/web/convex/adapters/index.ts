@@ -16,7 +16,6 @@ export const searchAllCardPlatforms = internalAction({
     maxPrice: v.optional(v.number()),
     minPrice: v.optional(v.number()),
     platforms: v.optional(v.array(v.union(
-      v.literal("myslabs"),
       v.literal("mycardpost")
     ))),
   },
@@ -40,7 +39,7 @@ export const searchAllCardPlatforms = internalAction({
     totalResults: v.number(),
   }),
   handler: async (ctx, args) => {
-    const platforms = args.platforms || ["myslabs", "mycardpost"];
+    const platforms = args.platforms || ["mycardpost"];
     const results: Array<{ platform: string; listings: CardListingsResponse['listings']; totalCount: number }> = [];
 
     // Search each platform in parallel
@@ -49,9 +48,6 @@ export const searchAllCardPlatforms = internalAction({
         let result: CardListingsResponse;
         
         switch (platform) {
-          case "myslabs":
-            result = await ctx.runAction(internal.adapters.myslabs.searchMySlabs, args);
-            break;
           case "mycardpost":
             result = await ctx.runAction(internal.adapters.mycardpost.searchMyCardPost, args);
             break;

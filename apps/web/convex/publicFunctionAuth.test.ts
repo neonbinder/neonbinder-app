@@ -90,7 +90,7 @@ describe("NEO-154: adapter actions are internal, not public", () => {
   // The obvious test — call it and expect "not found" — does not work and,
   // worse, passes for the wrong reason. `convex-test` resolves a function by
   // its module path and does NOT enforce the public/internal boundary, so
-  // `t.action(api.adapters.myslabs.searchMySlabs, {})` happily runs an
+  // `t.action(api.adapters.mycardpost.searchMyCardPost, {})` happily runs an
   // `internalAction` and fails on ARGUMENT VALIDATION instead. A regex loose
   // enough to accept that error accepts a genuinely-public function too.
   //
@@ -101,7 +101,6 @@ describe("NEO-154: adapter actions are internal, not public", () => {
     ["adapters/index.ts", "searchAllCardPlatforms"],
     ["adapters/index.ts", "getAvailableSetParameters"],
     ["adapters/mycardpost.ts", "searchMyCardPost"],
-    ["adapters/myslabs.ts", "searchMySlabs"],
     ["adapters/testBscSetParameters.ts", "testBscSetParameters"],
   ])("%s :: %s is declared internalAction", (file, fn) => {
     const src = readFileSync(join(__dirname, file), "utf8");

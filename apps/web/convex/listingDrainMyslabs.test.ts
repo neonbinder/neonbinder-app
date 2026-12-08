@@ -1,0 +1,927 @@
+/**
+ * NEO-749 — the MySlabs drain against a fake MySlabs seller API: the first
+ * list, only what changed is sent (PUT only when `pushed` differs), relisting
+ * after an end or a sale, adoption after a crash, a throttle, a slab pending
+ * payment left alone, a hold that leaves a live slab alone, the withdraw at
+ * zero, the owner's minimum counted into the finish, and the seller binding.
+ * Nothing reaches MySlabs: `fetch` is the fake, tokens come from a stubbed
+ * credentials module.
+ */
+import { convexTest } from "convex-test";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { api } from "./_generated/api";
+import type { Id } from "./_generated/dataModel";
+import schema from "./schema";
+import { drainOwnerImpl, type DrainCtx, type DrainReport } from "./listingDrain";
+import { MYSLABS_CARD_REJECTED, MYSLABS_STEP_SAYS } from "./listingDrainMyslabs";
+
+const modules = (import.meta as unknown as {
+  glob: (pattern: string) => Record<string, () => Promise<unknown>>;
+}).glob("./**/*.*s");
+
+const creds = vi.hoisted(() => ({ token: "tok-1" as string | null, refreshCalls: 0 }));
+
+vi.mock("./credentials", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./credentials")>();
+  const { internalAction } = await import("./_generated/server");
+  const { v } = await import("convex/values");
+  return {
+    ...actual,
+    getSiteTokenForUser: internalAction({
+      args: { site: v.string(), userId: v.string() },
+      returns: v.any(),
+      handler: async () => (creds.token === null ? null : { token: creds.token }),
+    }),
+    refreshSiteTokenForUser: internalAction({
+      args: { site: v.string(), userId: v.string() },
+      returns: v.any(),
+      handler: async () => {
+        creds.refreshCalls += 1;
+        return { refreshed: false };
+      },
+    }),
+  };
+});
+await import("./credentials");
+
+vi.mock("./lib/convexIdCodec", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./lib/convexIdCodec")>();
+  return { ...actual, tableNumberOf: (id: string) => (/^\d+[A-Za-z]+$/.test(id) ? 1 : null) };
+});
+
+const OWNER = "collector_myslabs_drain_001";
+const ME = { subject: OWNER };
+const NOW = 1_700_000_000_000;
+const ACCOUNT_KEY = "b".repeat(64);
+const API = "https://myslabs.com/api/v2";
+
+// ── A fake MySlabs seller ────────────────────────────────────────────────────
+
+interface Call {
+  method: string;
+  path: string;
+  query: URLSearchParams;
+  json: Record<string, unknown> | undefined;
+}
+
+interface FakeSlab {
+  id: number;
+  body: Record<string, unknown>;
+  forSale: boolean;
+  sold: boolean;
+}
+
+class FakeMyslabs {
+  slabs = new Map<number, FakeSlab>();
+  calls: Call[] = [];
+  nextId = 1000;
+  /** Answers handed out before the fake's own, matched by `method path-suffix`. */
+  faults: Array<{ match: string; status?: number; body?: unknown; networkAfterCreate?: boolean }> = [];
+
+  callsTo = (method: string, path: RegExp | string = /./): Call[] =>
+    this.calls.filter((c) => c.method === method && (typeof path === "string" ? c.path === path : path.test(c.path)));
+
+  fail(match: string, status: number, body: unknown = { detail: "no" }): void {
+    this.faults.push({ match, status, body });
+  }
+
+  /** A POST that makes the slab and then loses the answer (a crash between create and record). */
+  loseNextCreateAnswer(): void {
+    this.faults.push({ match: "POST /slabs", networkAfterCreate: true });
+  }
+
+  private view(s: FakeSlab): Record<string, unknown> {
+    return {
+      id: s.id,
+      title: s.body.title,
+      for_sale: s.forSale,
+      sold: s.sold,
+      status: s.sold ? "Sold" : s.forSale ? "Buy It Now" : "Draft",
+      sold_date: null,
+      price: Number(s.body.price),
+      shipping_cost: Number(s.body.shipping_cost),
+      allow_offer: s.body.allow_offer,
+      external_id: s.body.external_id,
+    };
+  }
+
+  private respond(status: number, body: unknown): Response {
+    return new Response(body === undefined ? null : JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  fetch = (async (url: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    const u = new URL(String(url));
+    const method = init?.method ?? "GET";
+    const path = u.pathname.replace(/^\/api\/v2/, "");
+    const json = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : undefined;
+    this.calls.push({ method, path, query: u.searchParams, json });
+    const key = `${method} ${path.replace(/\/\d+$/, "/{id}")}`;
+    const faultAt = this.faults.findIndex((f) => f.match === key || f.match === `${method} ${path}`);
+    if (faultAt >= 0) {
+      const fault = this.faults.splice(faultAt, 1)[0];
+      if (fault.networkAfterCreate && json) {
+        this.create(json);
+        throw new Error("ECONNRESET");
+      }
+      return this.respond(fault.status ?? 500, fault.body);
+    }
+    if (method === "POST" && path === "/slabs") {
+      if (!json) return this.respond(400, { detail: "no body" });
+      return this.respond(201, this.view(this.create(json)));
+    }
+    if (method === "GET" && path === "/my/slabs") {
+      const status = u.searchParams.get("status");
+      const query = u.searchParams.get("query");
+      const page = Number(u.searchParams.get("page") ?? "1");
+      const count = Number(u.searchParams.get("page_count") ?? "50");
+      let rows = [...this.slabs.values()].sort((a, b) => a.id - b.id);
+      rows = rows.filter((s) => (status === "sold" ? s.sold : s.forSale && !s.sold));
+      // MySlabs' own search is not known to read external_id: the fake does not.
+      if (query) rows = [];
+      return this.respond(200, rows.slice((page - 1) * count, page * count).map((s) => this.view(s)));
+    }
+    const m = /^\/slabs\/(\d+)$/.exec(path);
+    if (m) {
+      const slab = this.slabs.get(Number(m[1]));
+      if (!slab) return this.respond(404, { detail: "Not found" });
+      if (method === "GET") return this.respond(200, this.view(slab));
+      if (method === "PUT") {
+        if (slab.sold) return this.respond(403, { detail: "sold" });
+        slab.body = { ...json };
+        return this.respond(200, this.view(slab));
+      }
+      if (method === "DELETE") {
+        if (slab.sold) return this.respond(403, { detail: "sold" });
+        this.slabs.delete(slab.id);
+        return this.respond(204, undefined);
+      }
+    }
+    return this.respond(404, { detail: "unknown" });
+  }) as typeof fetch;
+
+  private create(body: Record<string, unknown>): FakeSlab {
+    this.nextId += 1;
+    const slab: FakeSlab = { id: this.nextId, body: { ...body }, forSale: body.for_sale !== false, sold: false };
+    this.slabs.set(slab.id, slab);
+    return slab;
+  }
+
+  /** The one slab with this SKU, if any. */
+  bySku(sku: string): FakeSlab | undefined {
+    return [...this.slabs.values()].find((s) => s.body.external_id === sku);
+  }
+}
+
+// ── Seeding ──────────────────────────────────────────────────────────────────
+
+type T = ReturnType<typeof convexTest>;
+
+async function seedVariant(t: T, opts: { sport?: string; season?: string; cards: Array<{ number: string; title?: string }> }) {
+  return t.run(async (ctx) => {
+    const row = async (level: "sport" | "year" | "setName" | "variantType", value: string, parentId?: Id<"selectorOptions">) =>
+      ctx.db.insert("selectorOptions", {
+        level,
+        value,
+        platformData: {},
+        isCustom: false,
+        children: [],
+        ...(parentId ? { parentId } : {}),
+        lastUpdated: NOW,
+      } as never);
+    const sport = await row("sport", opts.sport ?? "Baseball");
+    const year = await row("year", opts.season ?? "2021", sport);
+    const set = await row("setName", "Topps", year);
+    const variant = await row("variantType", "Base", set);
+    const cardIds: Array<Id<"cardChecklist">> = [];
+    let i = 0;
+    for (const c of opts.cards) {
+      cardIds.push(
+        await ctx.db.insert("cardChecklist", {
+          selectorOptionId: variant,
+          cardNumber: c.number,
+          cardName: `Player ${c.number}`,
+          listingTitle: c.title ?? `2021 Topps #${c.number}`,
+          features: { season: opts.season ?? "2021" },
+          sportId: sport,
+          platformData: {},
+          isCustom: false,
+          sortOrder: i++,
+          lastUpdated: NOW,
+        } as never),
+      );
+    }
+    return { sportId: sport, variantId: variant, setId: set, cardIds };
+  });
+}
+
+async function setup(opts: { settings?: Record<string, unknown> | null; accountKey?: string | null } = {}) {
+  const t = convexTest(schema, modules);
+  const me = t.withIdentity(ME);
+  await me.mutation(api.collectionContainers.ensureSystem, {});
+  const box = (await me.mutation(api.collectionContainers.create, { kind: "box", name: "Box A" })).containerId;
+  await t.run(async (ctx) => {
+    await ctx.db.insert("userProfiles", {
+      userId: OWNER,
+      ...(opts.accountKey === null ? {} : { marketplaceAccountIds: { myslabsAccountKey: opts.accountKey ?? ACCOUNT_KEY } }),
+      siteCredentials: [{ site: "myslabs", hasCredentials: true }],
+    } as never);
+    if (opts.settings) {
+      await ctx.db.insert("myslabsSellerSettings", { ownerId: OWNER, ...opts.settings, lastUpdated: NOW } as never);
+    }
+    await ctx.db.insert("marketplaceListingStates", {
+      ownerId: OWNER,
+      platform: "myslabs",
+      listingStartedAt: NOW,
+      lastUpdated: NOW,
+    });
+  });
+  return { t, me, box };
+}
+type S = Awaited<ReturnType<typeof setup>>;
+
+let tokenSeq = 0;
+/** 32 hex characters, unique per photo. */
+const nextToken = () => {
+  tokenSeq += 1;
+  return tokenSeq.toString(16).padStart(32, "0");
+};
+
+const add = (s: S, cardId: Id<"cardChecklist">, details: Record<string, unknown>) =>
+  s.me.mutation(api.collection.addLineItem, { cardId, details: { quantity: 1, ...details } as never });
+
+/** Adds a copy and gives it a live front photo. */
+async function addWithPhoto(s: S, cardId: Id<"cardChecklist">, details: Record<string, unknown>, token = nextToken()) {
+  const r = await add(s, cardId, details);
+  await s.t.run(async (ctx) => {
+    await ctx.db.patch(r.copyId as Id<"collectionCopies">, { hasPhotos: true });
+    await ctx.db.insert("collectionCopyPhotos", {
+      ownerId: OWNER,
+      copyId: r.copyId as Id<"collectionCopies">,
+      side: "front",
+      token,
+      contentType: "image/jpeg",
+      imageBytes: 1000,
+      thumbBytes: 100,
+      status: "live",
+      since: NOW,
+    });
+  });
+  return { ...r, token };
+}
+
+async function queue(s: S, rows: Array<{ cardId: Id<"cardChecklist">; variantId: Id<"selectorOptions"> }>) {
+  return s.t.run(async (ctx) => {
+    for (const r of rows) {
+      const existing = await ctx.db
+        .query("listingOutbox")
+        .withIndex("by_owner_platform_card", (q) => q.eq("ownerId", OWNER).eq("platform", "myslabs").eq("cardId", r.cardId))
+        .unique();
+      if (existing) await ctx.db.patch(existing._id, { seq: existing.seq + 1, variantId: r.variantId });
+      else
+        await ctx.db.insert("listingOutbox", {
+          ownerId: OWNER,
+          platform: "myslabs",
+          cardId: r.cardId,
+          variantId: r.variantId,
+          seq: 1,
+          changedAt: NOW,
+        });
+    }
+  });
+}
+
+const outbox = (s: S) => s.t.run(async (ctx) => await ctx.db.query("listingOutbox").collect());
+const links = (s: S) => s.t.run(async (ctx) => await ctx.db.query("myslabsListingLinks").collect());
+const linkFor = async (s: S, cardId: Id<"cardChecklist">, key: string) =>
+  (await links(s)).find((l) => l.cardId === cardId && l.listingKey === key) ?? null;
+const record = (s: S, variantId: Id<"selectorOptions">) =>
+  s.t.run(async (ctx) =>
+    ctx.db
+      .query("marketplaceListingSyncs")
+      .withIndex("by_owner_variant_platform", (q) => q.eq("ownerId", OWNER).eq("variantId", variantId).eq("platform", "myslabs"))
+      .unique(),
+  );
+const state = (s: S) =>
+  s.t.run(async (ctx) =>
+    ctx.db
+      .query("marketplaceListingStates")
+      .withIndex("by_owner_platform", (q) => q.eq("ownerId", OWNER).eq("platform", "myslabs"))
+      .unique(),
+  );
+
+function stubCtx(t: T): DrainCtx {
+  return {
+    runQuery: ((ref: never, args: never) => (t.query as (r: unknown, a: unknown) => Promise<unknown>)(ref, args)) as DrainCtx["runQuery"],
+    runMutation: ((ref: never, args: never) => (t.mutation as (r: unknown, a: unknown) => Promise<unknown>)(ref, args)) as DrainCtx["runMutation"],
+    runAction: ((ref: never, args: never) => (t.action as (r: unknown, a: unknown) => Promise<unknown>)(ref, args)) as DrainCtx["runAction"],
+  };
+}
+
+const drain = (s: S, extra: { fullVariantIds?: Array<Id<"selectorOptions">> } = {}): Promise<DrainReport> =>
+  drainOwnerImpl(stubCtx(s.t), { ownerId: OWNER, platform: "myslabs", ...extra }, {});
+
+let myslabs: FakeMyslabs;
+
+beforeEach(() => {
+  creds.token = "tok-1";
+  creds.refreshCalls = 0;
+  myslabs = new FakeMyslabs();
+  vi.stubEnv("MYSLABS_ENVIRONMENT", "production");
+  vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "");
+  vi.stubEnv("CONVEX_SITE_URL", "https://example.convex.site");
+  vi.stubGlobal("fetch", myslabs.fetch);
+  vi.spyOn(console, "log").mockImplementation(() => undefined);
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+});
+
+/** One listed card: a Near Mint copy at `priceCents` with a photo, queued. */
+async function oneCard(s: S, priceCents = 2500, over: Record<string, unknown> = {}) {
+  const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+  const copy = await addWithPhoto(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint", minPriceCents: priceCents, ...over });
+  await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+  return { v, card: v.cardIds[0], copy };
+}
+const skuOf = (card: string, key: string) => `NB3-${card}-${key}`;
+
+// ── Tests ───────────────────────────────────────────────────────────────────
+
+describe("MySlabs drain: the first list", () => {
+  test("POSTs one raw slab with NB's own values and records the link, then clears the queue", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    const report = await drain(s);
+    expect(report).toMatchObject({ claimed: true, stoppedFor: "done", variants: [{ variantId: v.variantId, result: "ok" }] });
+
+    const posts = myslabs.callsTo("POST", "/slabs");
+    expect(posts).toHaveLength(1);
+    expect(posts[0].json).toMatchObject({
+      title: "2021 Topps #1",
+      price: "25.00",
+      shipping_cost: "0.00",
+      allow_offer: true,
+      year: 2021,
+      category: "BASEBALL",
+      publish_type: "RAW_CARD_SINGLE",
+      condition: "MYSLABS_A",
+      external_id: skuOf(card, "R-A"),
+      slab_image_1: `https://example.convex.site/copy-photo/${copy.token}/image`,
+    });
+    expect(posts[0].json).not.toHaveProperty("minimum_offer");
+
+    const link = await linkFor(s, card, "R-A");
+    expect(link).toMatchObject({ status: "live", sku: skuOf(card, "R-A"), target: { kind: "raw", condition: "A" } });
+    expect(link?.slabId).toBe(String(myslabs.bySku(skuOf(card, "R-A"))?.id));
+    expect(link?.pushed).toMatchObject({ priceCents: 2500, shippingCents: 0, allowOffer: true });
+    expect(await outbox(s)).toEqual([]);
+    expect(await record(s, v.variantId)).toMatchObject({ status: "idle", counts: { listed: 1, pushed: 1, zeroed: 0 } });
+  });
+
+  test("the seller binding is recorded on the state, and an account that lists from another owner stops the drain", async () => {
+    const s = await setup();
+    await oneCard(s);
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("marketplaceListingStates", {
+        ownerId: "someone_else",
+        platform: "myslabs",
+        platformAccountId: ACCOUNT_KEY,
+        listingStartedAt: NOW,
+        lastUpdated: NOW,
+      });
+    });
+    const report = await drain(s);
+    expect(report.stoppedFor).toBe("sellerConflict");
+    expect(myslabs.calls).toEqual([]);
+  });
+
+  test("an owner with no stored account key is stopped before any call", async () => {
+    const s = await setup({ accountKey: null });
+    const { v } = await oneCard(s);
+    await drain(s);
+    expect(myslabs.callsTo("POST")).toEqual([]);
+    expect(await record(s, v.variantId)).toMatchObject({ status: "error" });
+  });
+
+  test("a graded copy lists as SLABBED_CARD with BECKETT for BGS, and its title ends with grader and grade", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "7" }] });
+    await addWithPhoto(s, v.cardIds[0], { homeId: s.box, grading: { grader: "BGS", grade: "9.5", cert: "C123" }, minPriceCents: 9900 });
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    await drain(s);
+    const sku = skuOf(v.cardIds[0], "G-BGS-9.5-C123");
+    expect(myslabs.bySku(sku)?.body).toMatchObject({
+      publish_type: "SLABBED_CARD",
+      card_type: "BECKETT",
+      grade: 9.5,
+      title: "2021 Topps #7 BGS 9.5",
+      price: "99.00",
+    });
+    expect(myslabs.bySku(sku)?.body).not.toHaveProperty("condition");
+  });
+
+  test("a slab without its own price is held noPrice and never takes the common price", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "7" }] });
+    await addWithPhoto(s, v.cardIds[0], { homeId: s.box, grading: { grader: "PSA", grade: "10" } });
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("variantCommonPrices", { ownerId: OWNER, variantId: v.variantId, priceCents: 5000, lastUpdated: NOW });
+    });
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.callsTo("POST")).toEqual([]);
+    const rec = await record(s, v.variantId);
+    expect(rec?.problems).toEqual([{ cardId: v.cardIds[0], reason: "noPrice" }]);
+  });
+
+  test("TAG is held graderNotTaken", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "7" }] });
+    await addWithPhoto(s, v.cardIds[0], { homeId: s.box, grading: { grader: "TAG", grade: "10" }, minPriceCents: 9000 });
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.callsTo("POST")).toEqual([]);
+    expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ reason: "graderNotTaken" })]);
+  });
+
+  test("a title over 150 characters is titleTooLong and nothing is sent", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1", title: "x".repeat(145) }] });
+    await addWithPhoto(s, v.cardIds[0], { homeId: s.box, grading: { grader: "PSA", grade: "10" }, minPriceCents: 9000 });
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.callsTo("POST")).toEqual([]);
+    expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ reason: "titleTooLong" })]);
+  });
+
+  test("a card with no photo is held noPhoto", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    await add(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint", minPriceCents: 2500 });
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.callsTo("POST")).toEqual([]);
+    expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ reason: "noPhoto" })]);
+  });
+
+  test("a price under the owner's minimum is not listed and only counted", async () => {
+    const s = await setup({ settings: { minimumCents: 1000 } });
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }, { number: "2" }, { number: "3" }] });
+    await addWithPhoto(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint", minPriceCents: 500 });
+    await addWithPhoto(s, v.cardIds[1], { homeId: s.box, condition: "Near Mint", minPriceCents: 999 });
+    await addWithPhoto(s, v.cardIds[2], { homeId: s.box, condition: "Near Mint", minPriceCents: 1000 });
+    await queue(s, v.cardIds.map((cardId) => ({ cardId, variantId: v.variantId })));
+    await drain(s);
+    expect(myslabs.callsTo("POST")).toHaveLength(1);
+    const rec = await record(s, v.variantId);
+    expect(rec).toMatchObject({ status: "idle", belowMinimum: 2 });
+    expect(rec?.problems ?? []).toEqual([]);
+    expect(rec?.counts).toMatchObject({ listed: 1, pushed: 1 });
+  });
+
+  test("the owner's settings ride on the slab: offers off, shipping amount", async () => {
+    const s = await setup({ settings: { allowOffers: false, shippingCents: 450 } });
+    const { card } = await oneCard(s);
+    await drain(s);
+    expect(myslabs.bySku(skuOf(card, "R-A"))?.body).toMatchObject({ allow_offer: false, shipping_cost: "4.50" });
+  });
+
+  test("a sport MySlabs has no category for is OTHER", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { sport: "Pokemon", season: "1999", cards: [{ number: "1" }] });
+    await addWithPhoto(s, v.cardIds[0], { homeId: s.box, condition: "Mint", minPriceCents: 2500 });
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.bySku(skuOf(v.cardIds[0], "R-A"))?.body).toMatchObject({ category: "OTHER", year: 1999 });
+  });
+
+  test("identical raw copies in one condition are ONE listing", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }] });
+    await addWithPhoto(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint", minPriceCents: 2500 });
+    await addWithPhoto(s, v.cardIds[0], { homeId: s.box, condition: "Mint", minPriceCents: 2600, quantity: 2 });
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.callsTo("POST")).toHaveLength(1);
+    expect(myslabs.slabs.size).toBe(1);
+  });
+});
+
+describe("MySlabs drain: only what changed is sent", () => {
+  test("a second run with nothing changed sends nothing", async () => {
+    const s = await setup();
+    const { v, card } = await oneCard(s);
+    await drain(s);
+    myslabs.calls = [];
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.calls.filter((c) => c.method !== "GET")).toEqual([]);
+    expect(await record(s, v.variantId)).toMatchObject({ status: "idle", counts: { listed: 1, pushed: 0 } });
+  });
+
+  test("a price change is one full PUT of the slab, and an unchanged run after it sends nothing", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    await drain(s);
+    const slabId = (await linkFor(s, card, "R-A"))?.slabId as string;
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(copy.copyId as Id<"collectionCopies">, { minPriceCents: 3100 });
+    });
+    myslabs.calls = [];
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+    const puts = myslabs.callsTo("PUT", `/slabs/${slabId}`);
+    expect(puts).toHaveLength(1);
+    expect(puts[0].json).toMatchObject({ price: "31.00", title: "2021 Topps #1", external_id: skuOf(card, "R-A") });
+    expect(puts[0].json).not.toHaveProperty("card_type");
+    expect(myslabs.callsTo("POST")).toEqual([]);
+    expect((await linkFor(s, card, "R-A"))?.pushed?.priceCents).toBe(3100);
+    myslabs.calls = [];
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.calls.filter((c) => c.method !== "GET")).toEqual([]);
+  });
+
+  test("a changed owner setting (shipping) reaches the live slab by PUT", async () => {
+    const s = await setup();
+    const { v, card } = await oneCard(s);
+    await drain(s);
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("myslabsSellerSettings", { ownerId: OWNER, shippingCents: 300, lastUpdated: NOW } as never);
+    });
+    myslabs.calls = [];
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.callsTo("PUT")).toHaveLength(1);
+    expect(myslabs.bySku(skuOf(card, "R-A"))?.body.shipping_cost).toBe("3.00");
+  });
+
+  test("a graded PUT carries card_type", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "7" }] });
+    const copy = await addWithPhoto(s, v.cardIds[0], { homeId: s.box, grading: { grader: "PSA", grade: "10", cert: "99" }, minPriceCents: 9000 });
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    await drain(s);
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(copy.copyId as Id<"collectionCopies">, { minPriceCents: 9500 });
+    });
+    myslabs.calls = [];
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.callsTo("PUT")[0].json).toMatchObject({ card_type: "PSA", grade: 10, price: "95.00" });
+  });
+});
+
+describe("MySlabs drain: withdraw, relist, and what is never touched", () => {
+  const withdrawn = async (s: S, card: Id<"cardChecklist">, variantId: Id<"selectorOptions">, copyId: string) => {
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(copyId as Id<"collectionCopies">);
+    });
+    await queue(s, [{ cardId: card, variantId }]);
+  };
+
+  test("count 0 DELETEs the slab (offers rejected) and the link goes ended", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    await drain(s);
+    const slabId = (await linkFor(s, card, "R-A"))?.slabId as string;
+    myslabs.calls = [];
+    await withdrawn(s, card, v.variantId, copy.copyId as string);
+    await drain(s);
+    const dels = myslabs.callsTo("DELETE", `/slabs/${slabId}`);
+    expect(dels).toHaveLength(1);
+    expect(dels[0].query.get("reject_pending_offers")).toBe("true");
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "ended" });
+    expect(myslabs.slabs.size).toBe(0);
+    expect(await record(s, v.variantId)).toMatchObject({ status: "idle", counts: { listed: 0, zeroed: 1 } });
+  });
+
+  test("stock back after an end is a new POST on the same key, and the old slab id is remembered", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    await drain(s);
+    const first = (await linkFor(s, card, "R-A"))?.slabId as string;
+    await withdrawn(s, card, v.variantId, copy.copyId as string);
+    await drain(s);
+    await addWithPhoto(s, card, { homeId: s.box, condition: "Near Mint", minPriceCents: 2500 });
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+    const link = await linkFor(s, card, "R-A");
+    expect(link).toMatchObject({ status: "live" });
+    expect(link?.slabId).not.toBe(first);
+    expect(link?.previousSlabIds).toEqual([first]);
+    expect((await links(s)).filter((l) => l.cardId === card)).toHaveLength(1);
+    expect(myslabs.slabs.size).toBe(1);
+  });
+
+  test("a slab that sold (link sold) is relisted as a fresh POST when stock returns", async () => {
+    const s = await setup();
+    const { v, card } = await oneCard(s);
+    await drain(s);
+    const first = (await linkFor(s, card, "R-A"))?.slabId as string;
+    await s.t.run(async (ctx) => {
+      const row = (await ctx.db.query("myslabsListingLinks").collect())[0];
+      await ctx.db.patch(row._id, { status: "sold" });
+    });
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+    const link = await linkFor(s, card, "R-A");
+    expect(link).toMatchObject({ status: "live" });
+    expect(link?.slabId).not.toBe(first);
+    expect(link?.previousSlabIds).toEqual([first]);
+  });
+
+  test("a pending slab is never PUT or DELETEd, however NB's data moves", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    await drain(s);
+    await s.t.run(async (ctx) => {
+      const row = (await ctx.db.query("myslabsListingLinks").collect())[0];
+      await ctx.db.patch(row._id, { status: "pending" });
+      await ctx.db.patch(copy.copyId as Id<"collectionCopies">, { minPriceCents: 4000 });
+    });
+    myslabs.calls = [];
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.calls.filter((c) => c.method !== "GET")).toEqual([]);
+    await withdrawn(s, card, v.variantId, copy.copyId as string);
+    await drain(s);
+    expect(myslabs.calls.filter((c) => c.method !== "GET")).toEqual([]);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "pending" });
+  });
+
+  test("a hold leaves a live slab alone: nothing is deleted or changed when the card is held back", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    await drain(s);
+    // The copy loses its photo: noPhoto holds the card, the slab stays up.
+    await s.t.run(async (ctx) => {
+      const photo = (await ctx.db.query("collectionCopyPhotos").collect())[0];
+      await ctx.db.delete(photo._id);
+      await ctx.db.patch(copy.copyId as Id<"collectionCopies">, { hasPhotos: undefined });
+    });
+    myslabs.calls = [];
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.calls.filter((c) => c.method !== "GET")).toEqual([]);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
+    expect((await record(s, v.variantId))?.problems).toEqual([expect.objectContaining({ reason: "noPhoto" })]);
+  });
+
+  test("a price that falls under the minimum leaves the live slab alone (the count is only a number)", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    await drain(s);
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(copy.copyId as Id<"collectionCopies">, { minPriceCents: 400 });
+    });
+    myslabs.calls = [];
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.calls.filter((c) => c.method !== "GET")).toEqual([]);
+    expect(await record(s, v.variantId)).toMatchObject({ belowMinimum: 1 });
+  });
+
+  test("a DELETE refused 403 (sold or being paid for) leaves the link pending, never retried as a failure", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    await drain(s);
+    await withdrawn(s, card, v.variantId, copy.copyId as string);
+    myslabs.fail("DELETE /slabs/{id}", 403, { detail: "sold" });
+    await drain(s);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "pending" });
+    expect(await record(s, v.variantId)).toMatchObject({ status: "idle" });
+  });
+});
+
+describe("MySlabs drain: a crash between create and record", () => {
+  test("the lost POST answer leaves a `posting` link; the next run finds the slab by SKU and adopts it, never a second POST", async () => {
+    const s = await setup();
+    const { v, card } = await oneCard(s);
+    myslabs.loseNextCreateAnswer();
+    const first = await drain(s);
+    expect(first.variants[0].result).toBe("error");
+    const sku = skuOf(card, "R-A");
+    expect(myslabs.slabs.size).toBe(1);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "posting" });
+    // The queued row survives for the retry.
+    expect(await outbox(s)).toHaveLength(1);
+
+    myslabs.calls = [];
+    await drain(s);
+    expect(myslabs.callsTo("POST")).toEqual([]);
+    expect(myslabs.slabs.size).toBe(1);
+    const link = await linkFor(s, card, "R-A");
+    expect(link).toMatchObject({ status: "live", slabId: String(myslabs.bySku(sku)?.id) });
+    expect(link?.pushed).toBeDefined();
+    // Adopted, then brought to NB's values with one PUT.
+    expect(myslabs.callsTo("PUT")).toHaveLength(1);
+    expect(await outbox(s)).toEqual([]);
+    expect(await record(s, v.variantId)).toMatchObject({ status: "idle" });
+  });
+
+  test("a `posting` link with no slab on MySlabs posts again (the first POST never landed)", async () => {
+    const s = await setup();
+    const { card } = await oneCard(s);
+    myslabs.fail("POST /slabs", 503);
+    await drain(s);
+    expect(myslabs.slabs.size).toBe(0);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "posting" });
+    await drain(s);
+    expect(myslabs.slabs.size).toBe(1);
+    expect(myslabs.callsTo("POST")).toHaveLength(2);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
+  });
+
+  test("a scan that cannot finish never posts: the SKU look failing leaves the card queued", async () => {
+    const s = await setup();
+    const { card } = await oneCard(s);
+    myslabs.loseNextCreateAnswer();
+    await drain(s);
+    myslabs.calls = [];
+    myslabs.fail("GET /my/slabs", 500);
+    await drain(s);
+    expect(myslabs.callsTo("POST")).toEqual([]);
+    expect(await outbox(s)).toHaveLength(1);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "posting" });
+  });
+
+  test("a posting link whose card has nothing left to list: the slab, if it was made, comes down", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    myslabs.loseNextCreateAnswer();
+    await drain(s);
+    await s.t.run(async (ctx) => {
+      await ctx.db.delete(copy.copyId as Id<"collectionCopies">);
+    });
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.slabs.size).toBe(0);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "ended" });
+  });
+});
+
+describe("MySlabs drain: MySlabs' answers", () => {
+  test("a 429 parks the owner until the time MySlabs named, schedules the drain for then and stops", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    try {
+      const s = await setup();
+      const { v } = await oneCard(s);
+      myslabs.fail("POST /slabs", 429, { detail: "Request was throttled. Expected available in 120 seconds." });
+      const report = await drain(s);
+      expect(report.stoppedFor).toBe("throttled");
+      const st = await state(s);
+      expect(st?.throttledUntil).toBe(NOW + 120_000 + 1000);
+      expect(st?.drainLeaseToken).toBeUndefined();
+      expect(await record(s, v.variantId)).toMatchObject({ status: "error" });
+      // The queue is kept and the next claim refuses until the time passes.
+      expect(await outbox(s)).toHaveLength(1);
+      myslabs.calls = [];
+      expect(await drain(s)).toMatchObject({ claimed: false, stoppedFor: "throttled" });
+      expect(myslabs.calls).toEqual([]);
+      vi.setSystemTime(NOW + 121_001);
+      expect(await drain(s)).toMatchObject({ claimed: true, stoppedFor: "done" });
+      expect(myslabs.slabs.size).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a 429 with no readable wait parks for 15 minutes", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW);
+    try {
+      const s = await setup();
+      await oneCard(s);
+      myslabs.fail("POST /slabs", 429, "slow down");
+      await drain(s);
+      expect((await state(s))?.throttledUntil).toBe(NOW + 15 * 60_000 + 1000);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a 400 on one card is that card's rejection in NB's words; the others still go up", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "1" }, { number: "2" }] });
+    for (const cardId of v.cardIds) await addWithPhoto(s, cardId, { homeId: s.box, condition: "Near Mint", minPriceCents: 2500 });
+    await queue(s, v.cardIds.map((cardId) => ({ cardId, variantId: v.variantId })));
+    myslabs.fail("POST /slabs", 400, { detail: "price is invalid", title: ["bad"] });
+    await drain(s);
+    expect(myslabs.slabs.size).toBe(1);
+    const rec = await record(s, v.variantId);
+    expect(rec?.problems).toEqual([{ cardId: v.cardIds[0], reason: "rejected", detail: MYSLABS_CARD_REJECTED.publish }]);
+    expect(JSON.stringify(rec)).not.toContain("price is invalid");
+    // The refused card has no link left posting.
+    expect(await linkFor(s, v.cardIds[0], "R-A")).toMatchObject({ status: "ended" });
+  });
+
+  test("a 403 on the first POST is notSeller: the drain stops and says so in NB's words", async () => {
+    const s = await setup();
+    const { v } = await oneCard(s);
+    myslabs.fail("POST /slabs", 403, { detail: "Must have a seller account to create a slab" });
+    const report = await drain(s);
+    expect(report.stoppedFor).toBe("notSeller");
+    const rec = await record(s, v.variantId);
+    expect(rec?.status).toBe("error");
+    expect(JSON.stringify(rec)).not.toContain("Must have");
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  test("a 500 on a POST is busy: the variant errors with the step's sentence and the queue stays", async () => {
+    const s = await setup();
+    const { v } = await oneCard(s);
+    myslabs.fail("POST /slabs", 500);
+    await drain(s);
+    expect(await record(s, v.variantId)).toMatchObject({ status: "error", lastError: MYSLABS_STEP_SAYS.publish.busy });
+    expect(await outbox(s)).toHaveLength(1);
+  });
+
+  test("a 401 that cannot be refreshed signs the drain out", async () => {
+    const s = await setup();
+    await oneCard(s);
+    myslabs.fail("POST /slabs", 401, { detail: "nope" });
+    const report = await drain(s);
+    expect(report.stoppedFor).toBe("signedOut");
+    expect(creds.refreshCalls).toBe(1);
+  });
+
+  test("no token reads as noToken and nothing is sent", async () => {
+    const s = await setup();
+    await oneCard(s);
+    creds.token = null;
+    const report = await drain(s);
+    expect(report.stoppedFor).toBe("noToken");
+    expect(myslabs.calls).toEqual([]);
+  });
+
+  test("a PUT refused 403 (the slab is sold or being paid for) is that card's rejection, the link stays live", async () => {
+    const s = await setup();
+    const { v, card, copy } = await oneCard(s);
+    await drain(s);
+    await s.t.run(async (ctx) => {
+      await ctx.db.patch(copy.copyId as Id<"collectionCopies">, { minPriceCents: 4000 });
+    });
+    await queue(s, [{ cardId: card, variantId: v.variantId }]);
+    myslabs.fail("PUT /slabs/{id}", 403, { detail: "sold" });
+    await drain(s);
+    expect(await linkFor(s, card, "R-A")).toMatchObject({ status: "live" });
+    expect((await record(s, v.variantId))?.problems).toEqual([
+      { cardId: card, reason: "rejected", detail: MYSLABS_CARD_REJECTED.offers },
+    ]);
+  });
+});
+
+describe("MySlabs drain: the lease and the claim", () => {
+  test("a drain with nothing queued claims, walks nothing and releases", async () => {
+    const s = await setup();
+    expect(await drain(s)).toEqual({ claimed: true, variants: [], stoppedFor: "done" });
+    expect((await state(s))?.drainLeaseToken).toBeUndefined();
+    expect(myslabs.calls).toEqual([]);
+  });
+
+  test("the lease is released even when a run ends in an error", async () => {
+    const s = await setup();
+    await oneCard(s);
+    myslabs.fail("POST /slabs", 500);
+    await drain(s);
+    expect((await state(s))?.drainLeaseToken).toBeUndefined();
+  });
+
+  test("another owner's links are never read or written", async () => {
+    const s = await setup();
+    const { card } = await oneCard(s);
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("myslabsListingLinks", {
+        ownerId: "other_owner",
+        cardId: card,
+        listingKey: "R-A",
+        target: { kind: "raw", condition: "A" },
+        sku: skuOf(card, "R-A"),
+        status: "live",
+        slabId: "42",
+        lastUpdated: NOW,
+      } as never);
+    });
+    await drain(s);
+    expect(myslabs.callsTo("POST")).toHaveLength(1);
+    const mine = (await links(s)).filter((l) => l.ownerId === OWNER);
+    expect(mine).toHaveLength(1);
+  });
+});
+
+describe("MySlabs drain: NB's own words", () => {
+  test("no step sentence or card rejection carries a marketplace word or a status", () => {
+    const all = [...Object.values(MYSLABS_STEP_SAYS).flatMap((x) => [x.refused, x.busy]), ...Object.values(MYSLABS_CARD_REJECTED)];
+    for (const text of all) {
+      expect(text).not.toMatch(/\b[45]\d\d\b|HTTP|throttl|external_id|slab_image/i);
+      expect(text.length).toBeLessThanOrEqual(300);
+    }
+  });
+});

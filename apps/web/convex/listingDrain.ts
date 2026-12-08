@@ -48,7 +48,12 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { listingPlatformValidator, listingProblemReasonValidator, listingSyncStepValidator } from "./schema";
+import {
+  collectionCopyGradingValidator,
+  listingPlatformValidator,
+  listingProblemReasonValidator,
+  listingSyncStepValidator,
+} from "./schema";
 import {
   kickListingDrain,
   listingCredentialOf,
@@ -62,6 +67,7 @@ import { ebayConfigured } from "./lib/ebayEnv";
 import { myslabsConfigured } from "./lib/myslabsEnv";
 import { ebaySetupMissing } from "./lib/ebayListing";
 import { drainEbayOwnerImpl } from "./listingDrainEbay";
+import { drainMyslabsOwnerImpl } from "./listingDrainMyslabs";
 import { copyPhotoObjectKey, MAX_COPY_PHOTO_BYTES } from "./copyPhotos";
 import {
   chainWithoutInsertAncestors,
@@ -1361,6 +1367,8 @@ const copyOutValidator = v.object({
   acquiredOn: v.optional(v.string()),
   creationTime: v.number(),
   hasPhotos: v.boolean(),
+  /** NEO-749: the copy's grader, grade and cert (MySlabs lists one slab per graded copy); absent on a raw copy. */
+  grading: v.optional(collectionCopyGradingValidator),
 });
 export type CopyOut = typeof copyOutValidator.type;
 
@@ -1410,6 +1418,7 @@ export const variantCopiesPage = internalQuery({
         ...(row.acquiredOn !== undefined ? { acquiredOn: row.acquiredOn } : {}),
         creationTime: row._creationTime,
         hasPhotos: row.hasPhotos === true,
+        ...(row.grading !== undefined ? { grading: row.grading } : {}),
       });
     }
     return { copies, cursor: page.continueCursor, isDone: page.isDone };
@@ -1548,7 +1557,9 @@ export interface DrainReport {
     /** NEO-483: no BuySportsCards seller account stored yet; its read is armed, nothing was sent. */
     | "awaitingSeller"
     /** NEO-749: MySlabs answered 429 and named when to come back (`throttledUntil`); nothing was sent. */
-    | "throttled";
+    | "throttled"
+    /** NEO-749: MySlabs refused the account as not an approved seller (403); nothing more was sent. */
+    | "notSeller";
 }
 
 type SessionResult = BscSellerResult<BscSellerSession>;
@@ -1576,22 +1587,6 @@ export async function defaultFetchPhoto(key: string, maxBytes: number): Promise<
   if (!config) return null;
   const got = await getObjectBytes(config, key, { maxBytes });
   return got.kind === "ok" ? got.bytes : null;
-}
-
-/**
- * NEO-749 — the MySlabs drain's seam. `drainOwnerImpl` dispatches MySlabs
- * here. Until the MySlabs walk is built (`listingDrainMyslabs`, the way
- * `listingDrainEbay` is eBay's) this is a clean no-op: it claims nothing,
- * reads and writes nothing, and reports `notConfigured`. The replacement keeps
- * this signature: claim through `claimDrain` (which already refuses an
- * unwired deployment and honours `throttledUntil`), walk, release.
- */
-export async function drainMyslabsOwnerImpl(
-  _ctx: DrainCtx,
-  _args: { ownerId: string; platform: Platform; fullVariantIds?: Array<Id<"selectorOptions">>; kickToken?: string },
-  _opts: DrainOptions = {},
-): Promise<DrainReport> {
-  return { claimed: false, variants: [], stoppedFor: "notConfigured" };
 }
 
 /**

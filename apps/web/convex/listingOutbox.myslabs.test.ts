@@ -20,7 +20,8 @@ import {
   pushesCountsNow,
   sellerAccountHolder,
 } from "./listingOutbox";
-import { drainMyslabsOwnerImpl, drainOwnerImpl, type DrainCtx } from "./listingDrain";
+import { drainOwnerImpl, type DrainCtx } from "./listingDrain";
+import { drainMyslabsOwnerImpl } from "./listingDrainMyslabs";
 import {
   ORDER_READ_VERSION,
   awaitingShipment,
@@ -288,24 +289,44 @@ describe("claimDrain on MySlabs", () => {
   });
 });
 
-describe("the MySlabs drain seam", () => {
-  /** A ctx that fails the test if the drain reaches for anything: the seam reads and writes nothing. */
-  const touchy: DrainCtx = {
-    runQuery: (() => {
-      throw new Error("the MySlabs seam must not query");
-    }) as DrainCtx["runQuery"],
-    runMutation: (() => {
-      throw new Error("the MySlabs seam must not write");
-    }) as DrainCtx["runMutation"],
+describe("the MySlabs drain entry", () => {
+  /** A ctx that runs against the test database. */
+  const ctxOf = (s: S): DrainCtx => ({
+    runQuery: ((ref: never, args: never) => (s.t.query as (r: unknown, a: unknown) => Promise<unknown>)(ref, args)) as DrainCtx["runQuery"],
+    runMutation: ((ref: never, args: never) => (s.t.mutation as (r: unknown, a: unknown) => Promise<unknown>)(ref, args)) as DrainCtx["runMutation"],
     runAction: (() => {
-      throw new Error("the MySlabs seam must not call out");
+      throw new Error("a drain with nothing to claim must not call out");
     }) as DrainCtx["runAction"],
-  };
+  });
 
-  test("drainOwnerImpl dispatches MySlabs to its own seam: no claim, no BSC or eBay walk", async () => {
-    const report = await drainOwnerImpl(touchy, { ownerId: ME.subject, platform: "myslabs" });
-    expect(report).toEqual({ claimed: false, variants: [], stoppedFor: "notConfigured" });
-    expect(await drainMyslabsOwnerImpl(touchy, { ownerId: ME.subject, platform: "myslabs" })).toEqual(report);
+  test("drainOwnerImpl dispatches MySlabs to its own walk: the claim is MySlabs', never BSC's or eBay's", async () => {
+    const s = await setup();
+    await startMyslabs(s);
+    const report = await drainOwnerImpl(ctxOf(s), { ownerId: ME.subject, platform: "myslabs" });
+    // Claimed, nothing queued: it walks no variant and finishes.
+    expect(report).toEqual({ claimed: true, variants: [], stoppedFor: "done" });
+    expect(await drainMyslabsOwnerImpl(ctxOf(s), { ownerId: ME.subject, platform: "myslabs" })).toEqual(report);
+  });
+
+  test("an unwired deployment claims nothing, and makes no call to MySlabs", async () => {
+    const s = await setup();
+    await startMyslabs(s);
+    vi.stubEnv("MYSLABS_ENVIRONMENT", "");
+    expect(await drainOwnerImpl(ctxOf(s), { ownerId: ME.subject, platform: "myslabs" })).toEqual({
+      claimed: false,
+      variants: [],
+      stoppedFor: "notClaimed",
+    });
+  });
+
+  test("a throttled owner claims nothing and says why", async () => {
+    const s = await setup();
+    await startMyslabs(s, { throttledUntil: Date.now() + 60_000 });
+    expect(await drainOwnerImpl(ctxOf(s), { ownerId: ME.subject, platform: "myslabs" })).toEqual({
+      claimed: false,
+      variants: [],
+      stoppedFor: "throttled",
+    });
   });
 });
 

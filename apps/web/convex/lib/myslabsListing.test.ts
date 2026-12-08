@@ -1,0 +1,406 @@
+/**
+ * NEO-749 — the MySlabs listing rules: the condition and grader maps, keys and
+ * SKUs, the fold of copies into one listing per key, the price rules (a slab
+ * never takes the common price; the owner's minimum is counted, not reported),
+ * the 150-character title with its grade, the body NB sends and the 429 wait.
+ */
+import { describe, expect, test } from "vitest";
+import type { Id } from "../_generated/dataModel";
+import type { NbCondition } from "./bscConditions";
+import {
+  MYSLABS_DEFAULT_THROTTLE_MS,
+  MYSLABS_MAX_THROTTLE_MS,
+  MYSLABS_SKU_MAX,
+  buildMyslabsSku,
+  buildMyslabsSlabBody,
+  centsToMyslabsValue,
+  copyPhotoTokenOfKey,
+  foldMyslabsTargets,
+  myslabsCategoryOf,
+  myslabsConditionOf,
+  myslabsContentHash,
+  myslabsGradeNumber,
+  myslabsGraderWire,
+  myslabsListingKey,
+  myslabsListingText,
+  myslabsThrottleWaitMs,
+  myslabsValueToCents,
+  myslabsWireCondition,
+  myslabsYearOf,
+  nbConditionsOfMyslabsCode,
+  rawCardPutCardTypeField,
+  type MyslabsListingCopy,
+  type MyslabsSlabContent,
+} from "./myslabsListing";
+
+const card = (n: number) => `card${n}abc` as Id<"cardChecklist">;
+
+let seq = 0;
+function copy(over: Partial<MyslabsListingCopy> & { cardId?: Id<"cardChecklist"> }): MyslabsListingCopy {
+  seq += 1;
+  return {
+    copyId: `copy${seq}` as Id<"collectionCopies">,
+    homeId: "box1" as Id<"collectionContainers">,
+    cardId: card(1),
+    homeIsBox: true,
+    graded: false,
+    quantity: 1,
+    condition: "Near Mint",
+    minPriceCents: 2500,
+    hasPhotos: true,
+    creationTime: 1_700_000_000_000 + seq,
+    ...over,
+  };
+}
+
+const MIN = 1000;
+const fold = (copies: MyslabsListingCopy[], over: { common?: number | null; minimumCents?: number } = {}) =>
+  foldMyslabsTargets({ copies, commonPriceCents: over.common ?? null, minimumCents: over.minimumCents ?? MIN });
+
+describe("condition map (Jason J1)", () => {
+  test("Mint and Near Mint are A, Excellent B, Very Good C, Good D, Poor E", () => {
+    const pairs: Array<[NbCondition, string]> = [
+      ["Mint", "A"],
+      ["Near Mint", "A"],
+      ["Excellent", "B"],
+      ["Very Good", "C"],
+      ["Good", "D"],
+      ["Poor", "E"],
+    ];
+    for (const [nb, code] of pairs) expect(myslabsConditionOf(nb)).toBe(code);
+  });
+
+  test("the wire word is MYSLABS_<letter>, and a code maps back to the NB conditions a sale may lower", () => {
+    expect(myslabsWireCondition("C")).toBe("MYSLABS_C");
+    expect(nbConditionsOfMyslabsCode("A").sort()).toEqual(["Mint", "Near Mint"]);
+    expect(nbConditionsOfMyslabsCode("E")).toEqual(["Poor"]);
+    expect(nbConditionsOfMyslabsCode("Z")).toEqual([]);
+  });
+});
+
+describe("graders and grades", () => {
+  test("BGS goes as BECKETT, the others as themselves, and TAG is not taken", () => {
+    expect(myslabsGraderWire("PSA")).toBe("PSA");
+    expect(myslabsGraderWire("BGS")).toBe("BECKETT");
+    expect(myslabsGraderWire("SGC")).toBe("SGC");
+    expect(myslabsGraderWire("CGC")).toBe("CGC");
+    expect(myslabsGraderWire("TAG")).toBeNull();
+  });
+
+  test("a grade is a number from 1 to 10; anything else is not a grade MySlabs takes", () => {
+    expect(myslabsGradeNumber("10")).toBe(10);
+    expect(myslabsGradeNumber("9.5")).toBe(9.5);
+    expect(myslabsGradeNumber(" 8 ")).toBe(8);
+    expect(myslabsGradeNumber("9.50")).toBe(9.5);
+    for (const bad of ["", "Authentic", "9+", "0", "10.5", "11", "-3", "1e1", "PSA 10"]) {
+      expect(myslabsGradeNumber(bad)).toBeNull();
+    }
+  });
+});
+
+describe("category and year", () => {
+  test("the category is the NB sport name case-folded; anything else is OTHER", () => {
+    expect(myslabsCategoryOf("Baseball")).toBe("BASEBALL");
+    expect(myslabsCategoryOf("basketball")).toBe("BASKETBALL");
+    expect(myslabsCategoryOf("FOOTBALL")).toBe("FOOTBALL");
+    expect(myslabsCategoryOf(" Hockey ")).toBe("HOCKEY");
+    expect(myslabsCategoryOf("Soccer")).toBe("SOCCER");
+    expect(myslabsCategoryOf("Pokemon")).toBe("OTHER");
+    expect(myslabsCategoryOf("Non-Sport")).toBe("OTHER");
+    expect(myslabsCategoryOf(undefined)).toBe("OTHER");
+  });
+
+  test("the year is the first four digits of the season", () => {
+    expect(myslabsYearOf("1988")).toBe(1988);
+    expect(myslabsYearOf("2021-22")).toBe(2021);
+    expect(myslabsYearOf("Season 1994/95")).toBe(1994);
+    expect(myslabsYearOf("88")).toBeNull();
+    expect(myslabsYearOf("")).toBeNull();
+    expect(myslabsYearOf(undefined)).toBeNull();
+    expect(myslabsYearOf("1850")).toBeNull();
+  });
+});
+
+describe("listing keys and the SKU", () => {
+  test("a raw key is R-<letter>; a graded key is G-<grader>-<grade>[-<cert>]", () => {
+    expect(myslabsListingKey({ kind: "raw", condition: "B" })).toBe("R-B");
+    expect(myslabsListingKey({ kind: "graded", grader: "PSA", grade: "10" })).toBe("G-PSA-10");
+    expect(myslabsListingKey({ kind: "graded", grader: "BGS", grade: "9.50", cert: "12345678" })).toBe("G-BGS-9.5-12345678");
+  });
+
+  test("a cert outside the safe charset is never mangled: no key", () => {
+    expect(myslabsListingKey({ kind: "graded", grader: "PSA", grade: "10", cert: "12 34" })).toBeNull();
+    expect(myslabsListingKey({ kind: "graded", grader: "PSA", grade: "10", cert: "12/34" })).toBeNull();
+    expect(myslabsListingKey({ kind: "graded", grader: "PSA", grade: "Authentic" })).toBeNull();
+  });
+
+  test("the SKU is NB3-<cardId>-<key>, within 255 and the safe charset", () => {
+    expect(buildMyslabsSku(card(1), "R-A")).toBe("NB3-card1abc-R-A");
+    expect(buildMyslabsSku(card(1), "G-PSA-10-ABC.1_2")).toBe("NB3-card1abc-G-PSA-10-ABC.1_2");
+    expect(buildMyslabsSku(card(1), `G-PSA-10-${"9".repeat(300)}`)).toBeNull();
+    expect(buildMyslabsSku(card(1), "G-PSA-10-" + "9".repeat(MYSLABS_SKU_MAX - "NB3-card1abc-G-PSA-10-".length))).toHaveLength(MYSLABS_SKU_MAX);
+    expect(buildMyslabsSku("bad;id", "R-A")).toBeNull();
+  });
+});
+
+describe("the fold: one listing per (card, key)", () => {
+  test("raw copies fold by MySlabs condition letter: Mint and Near Mint are one listing, Good is another", () => {
+    const f = fold([
+      copy({ condition: "Mint", minPriceCents: 3000 }),
+      copy({ condition: "Near Mint", minPriceCents: 4000, quantity: 3 }),
+      copy({ condition: "Good", minPriceCents: 1500 }),
+    ]);
+    expect(f.targets.map((t) => [t.listingKey, t.count, t.priceCents]).sort()).toEqual([
+      ["R-A", 4, 4000],
+      ["R-D", 1, 1500],
+    ]);
+    expect(f.ready).toHaveLength(2);
+    expect(f.targets[0].sku).toBe(`NB3-${card(1)}-${f.targets[0].listingKey}`);
+  });
+
+  test("a raw price is the highest floor, and the common price fills a copy with none", () => {
+    const f = fold([copy({ minPriceCents: undefined }), copy({ minPriceCents: 1200 })], { common: 2000 });
+    expect(f.targets[0].priceCents).toBe(2000);
+    const g = fold([copy({ minPriceCents: undefined })], { common: 1800 });
+    expect(g.targets[0].priceCents).toBe(1800);
+  });
+
+  test("a graded copy lists per (card, grader, grade, cert); identical uncerted slabs are one listing", () => {
+    const grading = { grader: "PSA" as const, grade: "10" };
+    const f = fold([
+      copy({ graded: true, grading, condition: undefined, quantity: 2, minPriceCents: 9000 }),
+      copy({ graded: true, grading, condition: undefined, quantity: 1, minPriceCents: 8000 }),
+      copy({ graded: true, grading: { ...grading, cert: "777" }, condition: undefined, minPriceCents: 9500 }),
+      copy({ graded: true, grading: { grader: "BGS", grade: "9.5" }, condition: undefined, minPriceCents: 7000 }),
+    ]);
+    expect(f.targets.map((t) => [t.listingKey, t.count, t.priceCents]).sort()).toEqual([
+      ["G-BGS-9.5", 1, 7000],
+      ["G-PSA-10", 3, 9000],
+      ["G-PSA-10-777", 1, 9500],
+    ]);
+  });
+
+  test("a slab without its own price is held noPrice, never the common price (Jason Q1)", () => {
+    const f = fold([copy({ graded: true, grading: { grader: "PSA", grade: "10" }, condition: undefined, minPriceCents: undefined })], {
+      common: 5000,
+    });
+    expect(f.ready).toEqual([]);
+    expect(f.targets[0]).toMatchObject({ held: "noPrice", priceCents: null });
+    expect(f.holds).toEqual([{ cardId: card(1), reason: "noPrice", listingKey: "G-PSA-10" }]);
+  });
+
+  test("TAG is held graderNotTaken and makes no target", () => {
+    const f = fold([copy({ graded: true, grading: { grader: "TAG", grade: "10" }, condition: undefined })]);
+    expect(f.targets).toEqual([]);
+    expect(f.holds).toEqual([{ cardId: card(1), reason: "graderNotTaken", detail: "TAG" }]);
+  });
+
+  test("a non-numeric grade, a cert that cannot be keyed and a raw copy with no condition are held noCondition", () => {
+    const f = fold([
+      copy({ graded: true, grading: { grader: "PSA", grade: "Authentic" }, condition: undefined }),
+      copy({ graded: true, grading: { grader: "PSA", grade: "10", cert: "a b" }, condition: undefined }),
+      copy({ condition: undefined }),
+    ]);
+    expect(f.targets).toEqual([]);
+    expect(f.holds).toEqual([{ cardId: card(1), reason: "noCondition" }]);
+  });
+
+  test("a price under the owner's minimum is not listed and counted once per card, with no per-card reason", () => {
+    const f = fold(
+      [
+        copy({ condition: "Near Mint", minPriceCents: 500 }),
+        copy({ condition: "Good", minPriceCents: 900 }),
+        copy({ cardId: card(2), condition: "Near Mint", minPriceCents: 999 }),
+        copy({ cardId: card(3), condition: "Near Mint", minPriceCents: 1000 }),
+      ],
+      { minimumCents: 1000 },
+    );
+    expect(f.belowMinimum).toBe(2);
+    expect(f.ready.map((t) => t.cardId)).toEqual([card(3)]);
+    expect(f.holds).toEqual([]);
+    // The held targets still come back: a live listing is left alone, never read as zero.
+    expect(f.targets.filter((t) => t.held === "belowMinimum")).toHaveLength(3);
+  });
+
+  test("the owner's own minimum decides, not a constant", () => {
+    expect(fold([copy({ minPriceCents: 400 })], { minimumCents: 300 }).ready).toHaveLength(1);
+    expect(fold([copy({ minPriceCents: 400 })], { minimumCents: 500 }).belowMinimum).toBe(1);
+  });
+
+  test("a group where no copy has a photo is held noPhoto; any copy's photo is the listing's", () => {
+    const none = fold([copy({ hasPhotos: false })]);
+    expect(none.holds).toEqual([{ cardId: card(1), reason: "noPhoto", listingKey: "R-A" }]);
+    const first = copy({ hasPhotos: false, acquiredOn: "2020-01-01" });
+    const second = copy({ hasPhotos: true, acquiredOn: "2021-01-01" });
+    const some = fold([first, second]);
+    expect(some.ready[0].photoCopyId).toBe(second.copyId);
+  });
+
+  test("copies outside a listed box and zero quantities are not stock", () => {
+    const f = fold([copy({ homeIsBox: false }), copy({ quantity: 0 })]);
+    expect(f.targets).toEqual([]);
+    expect(f.holds).toEqual([]);
+  });
+});
+
+describe("money", () => {
+  test("cents to MySlabs' decimal string", () => {
+    expect(centsToMyslabsValue(1250)).toBe("12.50");
+    expect(centsToMyslabsValue(5)).toBe("0.05");
+    expect(centsToMyslabsValue(0)).toBe("0.00");
+  });
+
+  test("price and shipping come back as JSON numbers (captured), and a decimal string is read too", () => {
+    expect(myslabsValueToCents(12.5)).toBe(1250);
+    expect(myslabsValueToCents(0)).toBe(0);
+    expect(myslabsValueToCents(19.99)).toBe(1999);
+    expect(myslabsValueToCents("150.00")).toBe(15000);
+    expect(myslabsValueToCents("8")).toBe(800);
+    for (const bad of [null, undefined, "abc", -1, Number.NaN, "1.234", {}]) expect(myslabsValueToCents(bad)).toBeNull();
+  });
+});
+
+describe("the title (Jason Q2): NB's title, plus grader and grade on a slab, within 150", () => {
+  test("a raw card's title is NB's stored title, trimmed and never cut", () => {
+    const r = myslabsListingText({ listingTitle: "  2021 Topps #1 Mike Trout  " });
+    expect(r).toEqual({ ok: true, text: { title: "2021 Topps #1 Mike Trout", description: "2021 Topps #1 Mike Trout" } });
+  });
+
+  test("a graded title ends with grader and grade; the description stays the card's own text", () => {
+    const r = myslabsListingText({ listingTitle: "2021 Topps #1 Mike Trout", listingDescription: "Fresh pull" }, { grader: "PSA", grade: "10" });
+    expect(r).toEqual({ ok: true, text: { title: "2021 Topps #1 Mike Trout PSA 10", description: "Fresh pull" } });
+    const bgs = myslabsListingText({ listingTitle: "T" }, { grader: "BGS", grade: "9.5" });
+    expect(bgs).toMatchObject({ ok: true, text: { title: "T BGS 9.5" } });
+  });
+
+  test("exactly 150 characters passes; one more is titleTooLong, and the grade counts", () => {
+    const base = "x".repeat(150);
+    expect(myslabsListingText({ listingTitle: base })).toMatchObject({ ok: true });
+    expect(myslabsListingText({ listingTitle: `${base}y` })).toEqual({ ok: false, reason: "titleTooLong", titleLength: 151 });
+    const nearly = "x".repeat(150 - " PSA 10".length);
+    expect(myslabsListingText({ listingTitle: nearly }, { grader: "PSA", grade: "10" })).toMatchObject({ ok: true });
+    expect(myslabsListingText({ listingTitle: `${nearly}z` }, { grader: "PSA", grade: "10" })).toMatchObject({
+      ok: false,
+      reason: "titleTooLong",
+      titleLength: 151,
+    });
+  });
+});
+
+describe("photos", () => {
+  test("the token of a copy photo's R2 key; any other key has none", () => {
+    const token = "0123456789abcdef0123456789abcdef";
+    expect(copyPhotoTokenOfKey(`copy-photos/${token}/image.jpg`)).toBe(token);
+    expect(copyPhotoTokenOfKey(`copy-photos/${token}/image.webp`)).toBe(token);
+    expect(copyPhotoTokenOfKey(`copy-photos/${token}/thumb.jpg`)).toBeNull();
+    expect(copyPhotoTokenOfKey("copy-photos/short/image.jpg")).toBeNull();
+    expect(copyPhotoTokenOfKey("../etc/passwd")).toBeNull();
+  });
+});
+
+const RAW: MyslabsSlabContent = {
+  target: { kind: "raw", condition: "B" },
+  text: { title: "2021 Topps #1", description: "desc" },
+  category: "BASEBALL",
+  year: 2021,
+  photoTokens: ["t1", "t2"],
+};
+const GRADED: MyslabsSlabContent = { ...RAW, target: { kind: "graded", grader: "BGS", grade: "9.5" } };
+
+describe("the slab body", () => {
+  const input = (content: MyslabsSlabContent) => ({
+    ...content,
+    sku: "NB3-card1abc-X",
+    priceCents: 2550,
+    shippingCents: 0,
+    allowOffer: true,
+    imageUrls: ["https://x.test/copy-photo/a/image", "https://x.test/copy-photo/b/image"],
+  });
+
+  test("a raw POST: RAW_CARD_SINGLE with MYSLABS_<letter>, the owner's amounts, no card_type and no minimum_offer", () => {
+    expect(buildMyslabsSlabBody(input(RAW), "POST")).toEqual({
+      title: "2021 Topps #1",
+      description: "desc",
+      price: "25.50",
+      shipping_cost: "0.00",
+      year: 2021,
+      category: "BASEBALL",
+      for_sale: true,
+      allow_offer: true,
+      external_id: "NB3-card1abc-X",
+      publish_type: "RAW_CARD_SINGLE",
+      condition: "MYSLABS_B",
+      slab_image_1: "https://x.test/copy-photo/a/image",
+      slab_image_2: "https://x.test/copy-photo/b/image",
+    });
+    expect(buildMyslabsSlabBody(input(RAW), "POST")).not.toHaveProperty("minimum_offer");
+  });
+
+  test("a graded body: SLABBED_CARD with the wire grader (BGS is BECKETT) and a numeric grade, on POST and PUT", () => {
+    for (const method of ["POST", "PUT"] as const) {
+      expect(buildMyslabsSlabBody(input(GRADED), method)).toMatchObject({
+        publish_type: "SLABBED_CARD",
+        card_type: "BECKETT",
+        grade: 9.5,
+      });
+      expect(buildMyslabsSlabBody(input(GRADED), method)).not.toHaveProperty("condition");
+    }
+  });
+
+  test("allow_offer follows the owner's setting, and one picture sends one image key", () => {
+    const body = buildMyslabsSlabBody({ ...input(RAW), allowOffer: false, imageUrls: ["https://x.test/a"] }, "POST");
+    expect(body.allow_offer).toBe(false);
+    expect(body).not.toHaveProperty("slab_image_2");
+  });
+
+  // TODO(NEO-749 capture 2): when capture 2 decides the raw PUT's card_type, this
+  // is the one place to change, and these three lines are the ones to update.
+  test("the raw PUT's card_type is ONE function and defaults to omitting the key", () => {
+    expect(rawCardPutCardTypeField()).toEqual({});
+    expect(buildMyslabsSlabBody(input(RAW), "PUT")).not.toHaveProperty("card_type");
+    expect(buildMyslabsSlabBody(input(RAW), "POST")).not.toHaveProperty("card_type");
+  });
+
+  test("the same body goes out on a PUT as on a POST for a raw card (a full body, never a patch)", () => {
+    expect(buildMyslabsSlabBody(input(RAW), "PUT")).toEqual(buildMyslabsSlabBody(input(RAW), "POST"));
+  });
+});
+
+describe("the content fingerprint", () => {
+  test("changes with the title, description, category, year, grader, grade and photo tokens", () => {
+    const base = myslabsContentHash(GRADED);
+    expect(myslabsContentHash({ ...GRADED })).toBe(base);
+    const changed: MyslabsSlabContent[] = [
+      { ...GRADED, text: { ...GRADED.text, title: "other" } },
+      { ...GRADED, text: { ...GRADED.text, description: "other" } },
+      { ...GRADED, category: "FOOTBALL" },
+      { ...GRADED, year: 2022 },
+      { ...GRADED, target: { kind: "graded", grader: "PSA", grade: "9.5" } },
+      { ...GRADED, target: { kind: "graded", grader: "BGS", grade: "9" } },
+      { ...GRADED, photoTokens: ["t1"] },
+      { ...GRADED, photoTokens: ["t2", "t1"] },
+    ];
+    for (const c of changed) expect(myslabsContentHash(c)).not.toBe(base);
+  });
+
+  test("is not a function of the price, the shipping or the offers (those ride in `pushed`)", () => {
+    const hash = myslabsContentHash(RAW);
+    expect(hash).toMatch(/^[0-9a-f]+$/);
+  });
+});
+
+describe("a 429's wait (U2)", () => {
+  test("is the seconds MySlabs names", () => {
+    expect(myslabsThrottleWaitMs({ detail: "Request was throttled. Expected available in 3599 seconds." })).toBe(3_599_000);
+    expect(myslabsThrottleWaitMs({ detail: "Request was throttled. Expected available in 30 seconds." })).toBe(30_000);
+    expect(myslabsThrottleWaitMs({ detail: "Expected available in 1 second." })).toBe(1000);
+  });
+
+  test("is 15 minutes when it names none NB can read, and never more than a day", () => {
+    for (const body of [null, undefined, {}, { detail: "slow down" }, { detail: 5 }, "Expected available in 3 seconds", { detail: "Expected available in 0 seconds" }]) {
+      expect(myslabsThrottleWaitMs(body)).toBe(MYSLABS_DEFAULT_THROTTLE_MS);
+    }
+    expect(MYSLABS_DEFAULT_THROTTLE_MS).toBe(15 * 60 * 1000);
+    expect(myslabsThrottleWaitMs({ detail: "Expected available in 99999999 seconds" })).toBe(MYSLABS_MAX_THROTTLE_MS);
+  });
+});
