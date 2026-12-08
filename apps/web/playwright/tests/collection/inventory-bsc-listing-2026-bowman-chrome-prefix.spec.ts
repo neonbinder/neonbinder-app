@@ -21,6 +21,12 @@
 //      the variant's first card as a wake row, a third entry on Sync status.
 //      Sync status reads the set listed, 2 listed, with nothing held back and no
 //      "numbers this card differently" line.
+//      NEO-752: with the two boxed (after that Sync), Chrome holds collected
+//      cards, so in the Set Builder its row reads "Check for new cards" (said
+//      why in its description) and a press adds only BSC's two Chrome cards
+//      Base doesn't have ("Chrome — Added 2 new cards (checked BSC).", 198 to
+//      200, the boxed cards kept); a second press reads "No new cards (checked
+//      BSC)." (`checkChromeForNewCards`).
 //   3. They take both back to 0 and Sync again: both are taken off BSC.
 //   4. They stop: the BSC sign-in is removed and saved again WITHOUT listing=on.
 //      The afterEach does the same on a failure, after first zeroing the rows.
@@ -90,11 +96,13 @@ import { removeBscSignIn, saveBscSignIn } from "../../support/credentials";
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { expectAfterMarketplace, expectStepWithSportLots } from "../../support/marketplace-wait";
 import { CHECKLISTS, savedLine, settleChecklistFetch, usePublishersChecklist } from "../../support/published-checklist";
+import { editCardButton } from "../../support/cards";
 import {
   columnOption,
   columnSearch,
   drillToBaseVariant,
   drillToColdManufacturer,
+  drillToSet,
   INSERT_FETCH,
   pick,
   setBuilderReady,
@@ -125,6 +133,18 @@ const PRICE_IN_FIELD = "900.00";
 /** The two cards the owner named: BSC's BCV-26 and BCV-54. NB holds them as #26 and #54. */
 const CARD_A = "#26 Dak Prescott";
 const CARD_B = "#54 Patrick Mahomes II";
+/** Chrome's cards after "Build from Base" (SET-REGISTRY.md, measured), and the ones it left on BSC. */
+const BUILT_CARDS = 198;
+/**
+ * NEO-752: BSC's two Chrome cards Base doesn't have, which a check for new cards
+ * adds. A card born from a marketplace row keeps the marketplace's number as
+ * given, prefix included (as a synced card does), so these two read `BCV-`.
+ */
+const NEW_CHROME_CARDS = [
+  { number: "BCV-41", player: "Christian Kirk" },
+  { number: "BCV-53", player: "Travis Etienne Jr." },
+] as const;
+const NEW_CARDS = NEW_CHROME_CARDS.length;
 const SEND = "Send changes to BuySportsCards";
 const BSC = "BuySportsCards";
 /**
@@ -343,6 +363,84 @@ async function buildFixture(page: Page, env: FlowEnv): Promise<void> {
   await expectAccessible(page, { label: "Set Builder, Chrome built from Base with its Card prefix" });
 }
 
+/**
+ * NEO-752 — Jason, 2026-12-07: "If there are any listings associated with a
+ * card then we should not do a full rebuild, rather we should query all
+ * marketplaces and see if there are any additional new cards to add and only
+ * add those." Called once the collector has boxed #26 and #54: Chrome's row in
+ * the Set Builder reads "Check for new cards" instead of "Rebuild from Base",
+ * and a press, with no confirm, asks BSC and adds only the cards Chrome lacks:
+ * the two BSC lists that Base doesn't (the build's own "2 on BSC that Base
+ * doesn't have", SET-REGISTRY.md), so Chrome goes from 198 cards to 200 and the
+ * two boxed cards stay. A second press finds nothing more ("No new cards").
+ * Chrome has only BSC ids, so the check asks BSC alone and its notice says
+ * which side it checked ("(checked BSC)").
+ * A rerun on the same seed finds Chrome at 200 already, so its first press is
+ * the "No new cards" one too.
+ */
+async function checkChromeForNewCards(page: Page, env: FlowEnv): Promise<void> {
+  await drillToSet(page, env, { sport: SPORT, year: YEAR, manufacturer: BRAND, set: SET });
+  await pick(page, "Variant Types", VARIANT_TYPE, { search: false });
+  await columnSearch(page, "Parallels").fill(PARALLEL);
+  await columnOption(page, "Parallels", PARALLEL).click();
+  await expect(page.getByRole("button", { name: `Parallels: ${PARALLEL} — change` })).toBeVisible();
+
+  // While the button is still asking whether Chrome is collected it is busy and
+  // refuses presses; the enabled one is the answer.
+  const check = page.getByRole("button", { name: "Check for new cards", exact: true, disabled: false });
+  await expect(check).toBeVisible();
+  // The button says why it is a check and not a rebuild.
+  await expect(check).toHaveAccessibleDescription("In a collection, so only new cards get added.");
+  // The collected parallel offers no rebuild at all (the positive above first).
+  await expect(page.getByRole("button", { name: /^(Re)?[Bb]uild from Base$/ })).toHaveCount(0);
+  const heading = page.getByRole("heading", { level: 2, name: /^Cards \([0-9]+\)$/ });
+  await expect(heading).toBeVisible();
+  const before = Number(/\(([0-9]+)\)/.exec((await heading.textContent()) ?? "")?.[1]);
+  expect(
+    [BUILT_CARDS, BUILT_CARDS + NEW_CARDS],
+    `Chrome holds the build's ${BUILT_CARDS} cards, or those and the ${NEW_CARDS} new ones from an earlier run on this seed`,
+  ).toContain(before);
+  await expectAccessible(page, { label: "Set Builder, collected Chrome with Check for new cards" });
+
+  // The checklist's notice (the button's own sr-only status says only "Checking for new cards…").
+  const notice = (text: string) => page.getByRole("status").filter({ hasText: new RegExp(`^${escapeRegExp(text)}`) });
+  const first =
+    before === BUILT_CARDS
+      ? `${PARALLEL} — Added ${NEW_CARDS} new cards (checked BSC).`
+      : `${PARALLEL} — No new cards (checked BSC).`;
+  // No confirm: the press alone sends the build (a confirm would hold it, and
+  // the notice never come). One BSC read of Chrome's checklist.
+  await check.click();
+  await expectAfterMarketplace(page, notice(first), { platform: BSC, what: "Chrome's check for new cards" });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  // Every card BSC lists either is one of Chrome's or was added: none "might already be here".
+  await expect(notice(first)).not.toContainText("might already be here");
+  // Chrome kept every card and gained only the new ones: the total, then each card by name.
+  await expect(page.getByRole("heading", { level: 2, name: `Cards (${BUILT_CARDS + NEW_CARDS})`, exact: true })).toBeVisible();
+  const cards = page.getByRole("searchbox", { name: "Search cards" });
+  for (const short of [CARD_A, CARD_B]) {
+    const [number, ...player] = short.split(" ");
+    await cards.fill(player.join(" "));
+    await expect(editCardButton(page, number.slice(1))).toBeVisible();
+  }
+  // The new cards, found by their numbers (a born card's player may still be a name waiting for Tidy Up).
+  for (const card of NEW_CHROME_CARDS) {
+    await cards.fill(card.number);
+    await expect(editCardButton(page, card.number)).toBeVisible();
+    await expect(page.getByText(card.player, { exact: true })).toBeVisible();
+  }
+  await cards.fill("");
+  await expectAccessible(page, { label: "Set Builder, Chrome after its check for new cards" });
+
+  // A second press finds nothing more to add, and adds nothing.
+  await check.click();
+  await expectAfterMarketplace(page, notice(`${PARALLEL} — No new cards (checked BSC).`), {
+    platform: BSC,
+    what: "Chrome's second check for new cards",
+  });
+  await expect(page.getByRole("heading", { level: 2, name: `Cards (${BUILT_CARDS + NEW_CARDS})`, exact: true })).toBeVisible();
+}
+
 // Pass or fail, the worker ends connected to BSC and NOT listing. On a failure
 // the touched BSC rows are first brought to 0 on a SECOND page (the failing page
 // stays as the screenshot saw it); then listing is stopped, because an account
@@ -495,17 +593,21 @@ test(
     const boxList = checklist.getByRole("list", { name: `Quantities in ${boxName}` });
     const search = checklist.getByRole("searchbox", { name: "Search this checklist" });
 
-    // The numbers NB holds are bare (the prefix is a BSC spelling NB never stores
-    // on this parallel). The two cards are found by number and player, and NO row
-    // reads BCV-: the positive first, so a dead list cannot satisfy the negative.
+    // The numbers NB holds on Chrome's copies of Base are bare (the prefix is a
+    // BSC spelling the build takes off). The two cards are found by number and
+    // player, and neither reads BCV-: the positive first, so a dead list cannot
+    // satisfy the negative. (NEO-752: the two cards a check for new cards adds
+    // keep BSC's `BCV-` numbers, so on a rerun some rows do read BCV-.)
     const sync = checklist.getByRole("button", { name: `Sync ${TITLE}`, exact: true });
     await expect(sync).not.toHaveAttribute("aria-disabled", "true");
     await search.fill("Dak Prescott");
     await expect(quantityField(boxList, CARD_A, boxName)).toBeVisible();
     await search.fill("Patrick Mahomes");
     await expect(quantityField(boxList, CARD_B, boxName)).toBeVisible();
-    await search.fill(PREFIX);
-    await expect(checklist.getByText("No cards match.", { exact: true })).toBeVisible();
+    for (const short of [CARD_A, CARD_B]) {
+      await search.fill(`${PREFIX}${short.split(" ")[0].slice(1)}`);
+      await expect(checklist.getByText("No cards match.", { exact: true })).toBeVisible();
+    }
     await search.fill("");
     await expect(boxList.getByRole("textbox").first()).toBeVisible();
     await expectAccessible(page, { label: "Checklist, Chrome with the quantity list for the box" });
@@ -607,10 +709,20 @@ test(
     }
     await expectAccessible(page, { label: "Inventory Sync status, 2 Chrome cards listed, none held back" });
 
+    // --- 7b. NEO-752: Chrome holds collected cards, so the Set Builder only adds new ones ---
+    // After the Sync on purpose: the seller account is confirmed and no run is
+    // under way, so a red here leaves the failure hook a settled Sync status.
+    await checkChromeForNewCards(page, env);
+    // Back on the checklist the cards were boxed on, as the collector left it.
+    await page.goto("/inventory?tab=checklists");
+    await expect(page.getByRole("heading", { level: 1, name: "Inventory" })).toBeVisible({ timeout: LAUNCH_GATE });
+    await drillToChrome(page);
+    await adding.selectOption({ label: boxName });
+    await search.fill("Dak Prescott");
+    await expect(quantityField(boxList, CARD_A, boxName)).toHaveValue("1");
+    await search.fill("");
+
     // --- 8. Take both back to 0 and Sync: BSC loses them (the rows are NB's zero again) ---
-    await page.goBack();
-    await expect(page).toHaveURL(/[?&]tab=checklists/);
-    await expect(checklist.getByRole("heading", { level: 3, name: TITLE })).toBeVisible();
     await emptyBox(page, checklist, boxName, isMobile);
     await sync.click();
     await expect(said(`Syncing ${TITLE} now. Watch it on Sync status.`)).toBeVisible();

@@ -70,3 +70,4 @@ Convex functions, op budgets, pagination, search indexes, validators, OCC, bulk 
 - [Import cycle check with esbuild metafile](reference_import_cycle_check_with_esbuild_metafile.md) — prove a convex import cycle is gone with no deployment: DFS the metafile back to the entry; tsc/vite/vitest never see it
 - [New request kind wiring](pattern_new_request_kind_wiring.md) — Extract not Exclude on requests; hand-listed kind loops in collectionRequests/crewDesk/requests.ts; reopen rule in postMessage; keepClosed for a background note
 - [Batch N round trips into one](pattern_batch_round_trips_by_extracting_the_handler_body.md) — extract handler to an in-tx helper, shared budget, resume point, replay loop
+- [Moving a card insert trips source-grep pins](pattern_moving_a_card_insert_trips_source_grep_pins.md) — cardCounts.pin / playerLinksPin red only in the full run; helper takes `ledger: CardCountLedger`

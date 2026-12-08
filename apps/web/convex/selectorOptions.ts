@@ -6828,7 +6828,7 @@ function normalizePendingNames(
  * the order the truncation respects (first-seen wins, so on the update path
  * the names already stored on the row outrank the ones this sync stamped).
  */
-function boundPendingNames(names: string[], limit: number): string[] {
+export function boundPendingNames(names: string[], limit: number): string[] {
   const kept = names.filter((n) => n.length <= MAX_PENDING_NAME_LENGTH);
   return kept.length > limit ? kept.slice(0, limit) : kept;
 }
@@ -16741,7 +16741,7 @@ function rowCardName(row: object): string | undefined {
 const MINT_LETTERS = "bcdefghijklmnopqrstuvwxyz";
 
 /** NEO-591 — a printed number held to `MAX_SOURCE_NUMBER_LENGTH` for the wire. */
-function clipSourceNumber(printed: string): string {
+export function clipSourceNumber(printed: string): string {
   return printed.length > MAX_SOURCE_NUMBER_LENGTH
     ? printed.slice(0, MAX_SOURCE_NUMBER_LENGTH)
     : printed;
@@ -16756,7 +16756,7 @@ function clipSourceNumber(printed: string): string {
  * and the client decides, through `cardNumbersAgree`, whether to say
  * "Numbers differ". Two no-number values (blank, "NNO") print alike.
  */
-function printedNumbersDiffer(a: string, b: string): boolean {
+export function printedNumbersDiffer(a: string, b: string): boolean {
   if (isNoNumber(a) && isNoNumber(b)) return false;
   return a.trim().toLowerCase() !== b.trim().toLowerCase();
 }
@@ -23603,6 +23603,70 @@ const commitChunkCardValidator = v.object({
 });
 
 /**
+ * NEO-645 — the career tier of the team fill, for the cards one transaction
+ * inserts: `careerTeamFor` answers the one team a player's career gives for
+ * the set's year, and `fillTeamRow` reads a team once, only if it is a team of
+ * the card's sport. Memoised per call: a player's stints are read once however
+ * many cards repeat them. Lifted unchanged out of `commitCardChecklistChunk`
+ * (NEO-752), so a card born on a parallel fills a team exactly as a synced one.
+ */
+export function createCareerTeamFill(
+  ctx: MutationCtx,
+  deps: {
+    selectorOptionId: Id<"selectorOptions">;
+    cardSport: () => Promise<Id<"selectorOptions"> | undefined>;
+    setYearOf: () => Promise<number | undefined>;
+  },
+): {
+  fillTeamRow: (teamId: Id<"teams">) => Promise<Doc<"teams"> | null>;
+  careerTeamFor: (playerId: Id<"players">) => Promise<Id<"teams"> | undefined>;
+} {
+  const { selectorOptionId, cardSport, setYearOf } = deps;
+  const playerStintMemo = new Map<string, Array<{ key: string; fromYear?: number; toYear?: number }>>();
+  const careerVerdictCache = newCareerVerdictCache();
+  const fillTeamMemo = new Map<string, Doc<"teams"> | null>();
+  const fillTeamRow = async (teamId: Id<"teams">): Promise<Doc<"teams"> | null> => {
+    if (!fillTeamMemo.has(teamId as string)) {
+      const team = await ctx.db.get(teamId);
+      const sportId = await cardSport();
+      fillTeamMemo.set(teamId as string, team && team.sportId === sportId ? team : null);
+    }
+    return fillTeamMemo.get(teamId as string) ?? null;
+  };
+  /** The one team a player's career gives for the set's year, or undefined (no year, no answer, or a team of another sport). */
+  const careerTeamFor = async (playerId: Id<"players">): Promise<Id<"teams"> | undefined> => {
+    const year = await setYearOf();
+    if (year === undefined) return undefined;
+    let stints = playerStintMemo.get(playerId as string);
+    if (!stints) {
+      const player = await ctx.db.get(playerId);
+      // NEO-738 — the whole career: a managing stint counts like a playing one.
+      stints = (player?.teamYears ?? []).map((t) => ({
+        key: t.teamId as string,
+        ...(t.fromYear !== undefined ? { fromYear: t.fromYear } : {}),
+        ...(t.toYear !== undefined ? { toYear: t.toYear } : {}),
+      }));
+      playerStintMemo.set(playerId as string, stints);
+    }
+    // NEO-569 — ranked by the set's leagues, over this sport's teams only
+    // (the same verdict the Team tile reads).
+    const sportId = await cardSport();
+    if (!sportId) return undefined;
+    const { verdict } = await careerVerdictFor(ctx, careerVerdictCache, {
+      stints,
+      year,
+      currentYear: new Date().getFullYear(),
+      selectorOptionId,
+      sportId,
+    });
+    if (!verdict.answer) return undefined;
+    const teamId = verdict.answer.key as Id<"teams">;
+    return (await fillTeamRow(teamId)) ? teamId : undefined;
+  };
+  return { fillTeamRow, careerTeamFor };
+}
+
+/**
  * NEO-189 — upsert one slice of the checklist. Called once per
  * CARDS_PER_COMMIT_CHUNK cards by the `commitCardChecklist` action.
  *
@@ -23923,47 +23987,11 @@ export const commitCardChecklistChunk = internalMutation({
       }
       return chunkSetYear.year;
     };
-    const playerStintMemo = new Map<string, Array<{ key: string; fromYear?: number; toYear?: number }>>();
-    const careerVerdictCache = newCareerVerdictCache();
-    const fillTeamMemo = new Map<string, Doc<"teams"> | null>();
-    const fillTeamRow = async (teamId: Id<"teams">): Promise<Doc<"teams"> | null> => {
-      if (!fillTeamMemo.has(teamId as string)) {
-        const team = await ctx.db.get(teamId);
-        const sportId = await cardSport();
-        fillTeamMemo.set(teamId as string, team && team.sportId === sportId ? team : null);
-      }
-      return fillTeamMemo.get(teamId as string) ?? null;
-    };
-    /** The one team a player's career gives for the set's year, or undefined (no year, no answer, or a team of another sport). */
-    const careerTeamFor = async (playerId: Id<"players">): Promise<Id<"teams"> | undefined> => {
-      const year = await setYearOf();
-      if (year === undefined) return undefined;
-      let stints = playerStintMemo.get(playerId as string);
-      if (!stints) {
-        const player = await ctx.db.get(playerId);
-        // NEO-738 — the whole career: a managing stint counts like a playing one.
-        stints = (player?.teamYears ?? []).map((t) => ({
-          key: t.teamId as string,
-          ...(t.fromYear !== undefined ? { fromYear: t.fromYear } : {}),
-          ...(t.toYear !== undefined ? { toYear: t.toYear } : {}),
-        }));
-        playerStintMemo.set(playerId as string, stints);
-      }
-      // NEO-569 — ranked by the set's leagues, over this sport's teams only
-      // (the same verdict the Team tile reads).
-      const sportId = await cardSport();
-      if (!sportId) return undefined;
-      const { verdict } = await careerVerdictFor(ctx, careerVerdictCache, {
-        stints,
-        year,
-        currentYear: new Date().getFullYear(),
-        selectorOptionId: args.selectorOptionId,
-        sportId,
-      });
-      if (!verdict.answer) return undefined;
-      const teamId = verdict.answer.key as Id<"teams">;
-      return (await fillTeamRow(teamId)) ? teamId : undefined;
-    };
+    const { fillTeamRow, careerTeamFor } = createCareerTeamFill(ctx, {
+      selectorOptionId: args.selectorOptionId,
+      cardSport,
+      setYearOf,
+    });
     for (const card of args.cards) {
       // Deliberately `rowsById.get`, not `ctx.db.get`: the map is this
       // selectorOption's own snapshot, so an id that is foreign to this

@@ -167,8 +167,16 @@ export type ParallelTally = {
   total: number;
   /** Parallels that already hold cards. */
   withCards: number;
-  /** Buildable parallels holding cards: what a run would REPLACE (D4's K). */
+  /**
+   * Buildable parallels holding cards a run would REPLACE (D4's K). Not the
+   * `addOnly` ones: those hold collected cards, so a run only adds new cards
+   * to them and asks nothing (NEO-752).
+   */
   replaced: number;
+  /** NEO-752 — buildable parallels with collected cards: a run only adds new cards. */
+  addOnly: number;
+  /** Those parallels' names, in list order, so the summary can say which. */
+  addOnlyNames?: string[];
   /** Buildable parallels with no cards: what a run would fill. */
   filled: number;
   /**
@@ -192,11 +200,45 @@ export function tallyParallels(parallels: ParallelPlanEntry[]): ParallelTally {
   return {
     total: parallels.length,
     withCards: parallels.filter((p) => p.hasCards).length,
-    replaced: buildable.filter((p) => p.hasCards).length,
+    replaced: buildable.filter((p) => p.hasCards && !p.addOnly).length,
+    addOnly: buildable.filter((p) => p.addOnly).length,
+    addOnlyNames: buildable.filter((p) => p.addOnly).map((p) => p.value),
     filled: buildable.filter((p) => !p.hasCards).length,
     unlinked: buildable.filter((p) => !ownsIds(p)).length,
     blocked: parallels.filter((p) => p.blocked).length,
   };
+}
+
+/** Up to this many add-only parallels are named; past it the sentence counts them. */
+const ADD_ONLY_NAMED_MAX = 3;
+
+/** "Chrome, Gold and Silver" — names joined the way a person says them. */
+function joinNames(names: readonly string[]): string {
+  if (names.length <= 1) return names.join("");
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/**
+ * NEO-752 — which parallels only get new cards, and why. Named when there are
+ * a few ("Chrome is in a collection, so it only gets new cards."), counted
+ * when there are many ("4 are in a collection, so they only get new cards.").
+ * "A collection", not "your collection": any collector's copy counts.
+ */
+export function addOnlySentence(
+  tally: Pick<ParallelTally, "addOnly" | "addOnlyNames">,
+): string {
+  const names = tally.addOnlyNames;
+  const named =
+    names !== undefined &&
+    names.length === tally.addOnly &&
+    tally.addOnly <= ADD_ONLY_NAMED_MAX;
+  const one = tally.addOnly === 1;
+  const subject = named
+    ? joinNames(names)
+    : one
+      ? "1"
+      : String(tally.addOnly);
+  return `${subject} ${one ? "is" : "are"} in a collection, so ${one ? "it only gets" : "they only get"} new cards.`;
 }
 
 /**
@@ -222,14 +264,27 @@ export function summaryText(tally: ParallelTally): string {
         : `${tally.unlinked} have no marketplace link yet, so their cards copy over without one.`,
     );
   }
+  if (tally.addOnly > 0) parts.push(addOnlySentence(tally));
   if (tally.blocked > 0) {
     parts.push(tally.blocked === 1 ? "1 is blocked." : `${tally.blocked} are blocked.`);
   }
   return parts.join(" ");
 }
 
-/** What a run does, said once under the counts. */
-export function explainerText(sourceValue: string): string {
+/**
+ * What a run does, said once under the counts. NEO-752: the parallels that
+ * hold collected cards are not copied over, so they are not "each one";
+ * with none left to copy there is nothing to explain.
+ */
+export function explainerText(
+  sourceValue: string,
+  tally?: Pick<ParallelTally, "total" | "blocked" | "addOnly">,
+): string {
+  const addOnly = tally?.addOnly ?? 0;
+  if (tally && addOnly > 0) {
+    if (tally.total - tally.blocked - addOnly <= 0) return "";
+    return `The rest get a fresh copy of ${possessive(sourceValue)} cards, linked to their own marketplace cards.`;
+  }
   return `Each one gets a fresh copy of ${possessive(sourceValue)} cards, linked to its own marketplace cards.`;
 }
 
@@ -294,9 +349,22 @@ export function attentionText(entry: ParallelPlanEntry): string | null {
 /** Above this many, the list says "…and N more" rather than run on. */
 const ATTENTION_LIST_MAX = 10;
 
+/**
+ * NEO-752 — an add-only parallel's chip: the built green, outlined and
+ * unfilled, so it reads as "has cards, but a run only adds to it" next to the
+ * filled ones a run replaces. Same outline treatment as the waiting sleeve.
+ */
+const ADD_ONLY_SLEEVE_TONE = "border-neon-green-text bg-transparent";
+
+function previewTone(entry: ParallelPlanEntry): string {
+  if (!entry.blocked && entry.addOnly) return ADD_ONLY_SLEEVE_TONE;
+  return SLEEVE_TONE[previewKind(entry)];
+}
+
 function previewTitle(entry: ParallelPlanEntry): string {
   const attention = attentionText(entry);
   if (attention) return attention;
+  if (entry.addOnly) return `${entry.value} — has cards, only new ones get added`;
   return entry.hasCards ? `${entry.value} — has cards` : `${entry.value} — empty`;
 }
 
@@ -557,7 +625,9 @@ export default function BaseParallelsBuildSection({
           {!pickerOpen && tally && tally.total > 0 && (
             <p className="mt-0.5 text-xs text-ink-3">
               {summaryText(tally)}
-              {sourceValue ? ` ${explainerText(sourceValue)}` : ""}
+              {sourceValue && explainerText(sourceValue, tally)
+                ? ` ${explainerText(sourceValue, tally)}`
+                : ""}
               {plan?.truncated && parallels
                 ? ` ${truncatedText(parallels.length)}`
                 : ""}
@@ -614,7 +684,7 @@ export default function BaseParallelsBuildSection({
             <span
               key={entry._id}
               title={previewTitle(entry)}
-              className={`h-3.5 w-2.5 rounded-[2px] border ${SLEEVE_TONE[previewKind(entry)]}`}
+              className={`h-3.5 w-2.5 rounded-[2px] border ${previewTone(entry)}`}
             />
           ))}
         </div>

@@ -3,11 +3,12 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useId,
   useRef,
   useState,
   type RefObject,
 } from "react";
-import { useAction, useConvex, type ConvexReactClient } from "convex/react";
+import { useAction, useConvex, useQuery, type ConvexReactClient } from "convex/react";
 import { ChevronRightIcon } from "@heroicons/react/24/outline";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -120,6 +121,12 @@ export type ParallelPlanEntry = {
    * one the build will try.
    */
   blocked?: string;
+  /**
+   * NEO-752 — the parallel holds cards in a collection or inventory, so a
+   * build never replaces them: it asks the marketplaces for cards the parallel
+   * does not have yet and adds only those. Sent in place of `blocked`.
+   */
+  addOnly?: boolean;
 };
 
 /** What the parallels are copied from, as the server resolved it (NEO-321). */
@@ -200,6 +207,21 @@ export type ParallelBuildResult = {
    * dialog's count.
    */
   titlesToFix?: number;
+  /**
+   * NEO-752 — `addNew` when the parallel held collected cards and the build
+   * only looked for new ones; absent or `rebuild` for a full rebuild. The
+   * fields below are read only for `addNew`.
+   */
+  mode?: "rebuild" | "addNew";
+  /** Cards born from a marketplace row this run, which cards (capped at 50). */
+  added?: { count: number; cards: string[] };
+  /** Per side: marketplace cards that might already be here — left for the operator. */
+  ties?: {
+    bsc: { count: number; cards: string[] };
+    sportlots: { count: number; cards: string[] };
+  };
+  /** Per side: marketplace cards the parallel already holds. */
+  alreadyHere?: SideCounts;
 };
 
 /**
@@ -299,6 +321,38 @@ export const BUILD_BUSY_LABEL = "Building…";
 export const REBUILD_CONFIRM_LABEL = "Replace the cards";
 export const REBUILD_BUSY_LABEL = "Rebuilding…";
 export const SEE_CARDS_LABEL = "See which cards";
+/** NEO-752 — a collected parallel's button: it looks for new cards, never replaces. */
+export const CHECK_NEW_LABEL = "Check for new cards";
+export const CHECK_NEW_BUSY_LABEL = "Checking…";
+export const CHECK_NEW_STATUS = "Checking for new cards…";
+/** NEO-752 — why the button says "Check for new cards" and not "Rebuild". */
+export const CHECK_NEW_REASON = "In a collection, so only new cards get added.";
+
+/** NEO-752 — the build only looked for new cards (the parallel holds collected cards). */
+export const isAddNewResult = (result: ParallelBuildResult): boolean =>
+  result.mode === "addNew";
+
+/**
+ * NEO-752 — "Added 2 new cards", or "No new cards"; then, per side, the
+ * marketplace cards that might already be here. Said instead of the
+ * rebuild clauses: nothing was copied, replaced or dropped.
+ */
+export function addedText(result: ParallelBuildResult): string {
+  const added = result.added?.count ?? 0;
+  const parts = [
+    added > 0 ? `Added ${plural(added, "new card", "new cards")}` : "No new cards",
+  ];
+  for (const side of SIDES) {
+    const k = result.ties?.[side]?.count ?? 0;
+    if (k > 0) {
+      parts.push(`${k} on ${SIDE_LABEL[side]} might already be here`);
+    }
+  }
+  if ((result.titlesToFix ?? 0) > 0) {
+    parts.push(titlesToFixText(result.titlesToFix ?? 0));
+  }
+  return parts.join(", ");
+}
 
 /** NEO-535 — the built line's clause for copies whose titles need a fix. */
 export function titlesToFixText(count: number): string {
@@ -397,6 +451,7 @@ export function builtText(
   result: ParallelBuildResult,
   sourceValue?: string,
 ): string {
+  if (isAddNewResult(result)) return addedText(result);
   const source = sourceValue ?? "the source";
   const extras = SIDES.map(
     (side) => [side, result.extraOnMarketplace?.[side]?.count ?? 0] as const,
@@ -626,6 +681,16 @@ export function buildNotice(
       tone: "error",
     };
   }
+  // A check for new cards names the side as what it looked at, not as a
+  // trailing "BSC only." that reads like the row's badge (NEO-752).
+  if (isAddNewResult(result)) {
+    const only = sideOnlyText(result);
+    const checked = only ? ` (checked ${SIDE_LABEL[result.sidesFetched[0]]})` : "";
+    return {
+      text: `${parallelValue} — ${builtText(result, sourceValue)}${checked}.`,
+      tone: "status",
+    };
+  }
   const only = sideOnlyText(result);
   return {
     text: `${parallelValue} — ${builtText(result, sourceValue)}.${only ? ` ${only}.` : ""}`,
@@ -649,6 +714,20 @@ export function detailBuckets(
   result: ParallelBuildResult,
   sourceValue: string,
 ): DetailBucket[] {
+  if (isAddNewResult(result)) {
+    return [
+      {
+        label: "Added",
+        count: result.added?.count ?? 0,
+        cards: result.added?.cards ?? [],
+      },
+      ...SIDES.map((side) => ({
+        label: `On ${SIDE_LABEL[side]}, might already be here`,
+        count: result.ties?.[side]?.count ?? 0,
+        cards: result.ties?.[side]?.cards ?? [],
+      })),
+    ].filter((b) => b.cards.length > 0);
+  }
   const lists = result.cards;
   const buckets: DetailBucket[] = [
     {
@@ -942,6 +1021,9 @@ function useRunnerCore(defaultClient: BuildClient | null): ParallelBuildRunner {
         value: p.value,
         line: initialLine(p),
       }));
+      const addOnlyIds = new Set(
+        plan.parallels.filter((p) => p.addOnly === true).map((p) => p._id),
+      );
       const total = entries.length;
       const pulses = total > PULSE_AFTER;
       const snapshot = (): ParallelRunEntry[] =>
@@ -1001,6 +1083,9 @@ function useRunnerCore(defaultClient: BuildClient | null): ParallelBuildRunner {
             convex.action(api.parallelChecklistBuild.buildParallelChecklist, {
               parallelId,
               waitKey,
+              // The list said only new cards get added: so the server stops,
+              // rather than replace, if nothing is collected by the time it looks.
+              ...(addOnlyIds.has(parallelId) ? { expectMode: "addNew" as const } : {}),
             }),
           );
           line =
@@ -1532,9 +1617,11 @@ export function ParallelBuildButton({
   /**
    * NEO-487 — told this build's `marketplaceWaits` key when it starts, and
    * `null` when it ends, so the host can show "Waiting on BuySportsCards…"
-   * while the build is held up by a BSC call.
+   * while the build is held up by a BSC call. NEO-752 — `addOnly` says the
+   * run is a check for new cards (never a build or rebuild); it is absent when
+   * the run ends.
    */
-  onWaitKey?: (waitKey: string | null) => void;
+  onWaitKey?: (waitKey: string | null, addOnly?: boolean) => void;
   parallelId: Id<"selectorOptions">;
   parallelValue: string;
   sourceValue: string;
@@ -1570,16 +1657,33 @@ export function ParallelBuildButton({
   }, [confirming, triggerRef]);
 
   const hasCards = cardCount > 0;
+  // NEO-752 — a parallel with collected cards is never replaced: the button
+  // looks for new cards instead. Only a parallel with cards can be collected,
+  // so an empty one does not subscribe. Until the query answers the button does
+  // not know which it is, so it is not ready: same label, `aria-disabled` and
+  // `aria-busy`, and pressing it does nothing (no confirm opens for a check
+  // that is not a rebuild). The server decides again when the build lands.
+  const mode = useQuery(
+    api.parallelChecklistBuild.getParallelBuildMode,
+    hasCards ? { parallelId } : "skip",
+  );
+  const addOnly = hasCards && mode?.addOnly === true;
+  const modePending = hasCards && mode === undefined;
   const busy = building || (runner?.inFlight.has(parallelId) ?? false);
-  const blocked = busy || held;
+  const blocked = busy || held || modePending;
 
   const build = async () => {
     if (busy) return;
     setBuilding(true);
     const waitKey = mintWaitKey();
-    onWaitKey?.(waitKey);
+    onWaitKey?.(waitKey, addOnly);
     try {
-      const call = () => buildParallel({ parallelId, waitKey });
+      // A check says so: the server then refuses to turn it into a replacement
+      // if nothing is collected any more.
+      const call = () =>
+        addOnly
+          ? buildParallel({ parallelId, waitKey, expectMode: "addNew" })
+          : buildParallel({ parallelId, waitKey });
       const result: ParallelBuildResult | undefined = runner
         ? await runner.buildOne(parallelId, call)
         : await call();
@@ -1613,14 +1717,19 @@ export function ParallelBuildButton({
 
   const activate = () => {
     if (blocked) return;
-    if (hasCards) setConfirming(true);
+    if (hasCards && !addOnly) setConfirming(true);
     else void build();
   };
 
   const copy = rebuildConfirmCopy(parallelValue, sourceValue, cardCount);
-  const label = busy && !confirming
-    ? BUILD_BUSY_LABEL
-    : buildButtonLabel(sourceValue, hasCards);
+  const reasonId = useId();
+  const label = addOnly
+    ? busy
+      ? CHECK_NEW_BUSY_LABEL
+      : CHECK_NEW_LABEL
+    : busy && !confirming
+      ? BUILD_BUSY_LABEL
+      : buildButtonLabel(sourceValue, hasCards);
 
   return (
     <>
@@ -1631,13 +1740,26 @@ export function ParallelBuildButton({
         onClick={activate}
         onKeyDown={(event) => activateOnEnter(event, activate, blocked)}
         aria-disabled={blocked || undefined}
-        aria-busy={busy || undefined}
-        aria-haspopup={hasCards ? "dialog" : undefined}
+        aria-busy={busy || modePending || undefined}
+        aria-describedby={addOnly ? reasonId : undefined}
+        aria-haspopup={hasCards && !addOnly ? "dialog" : undefined}
         inert={confirming || undefined}
-        title={label}
+        // The button's own hover hint says why it is a check, not a rebuild.
+        title={addOnly ? CHECK_NEW_REASON : label}
       >
         <span className="min-w-0 truncate">{label}</span>
       </NeonButton>
+      {addOnly && (
+        <span id={reasonId} className="sr-only">
+          {CHECK_NEW_REASON}
+        </span>
+      )}
+      {/* Always mounted, so the region exists before it speaks (the house
+          live-region pattern). A check has no dialog and no result line until
+          it lands: this is what a screen reader hears while it runs. */}
+      <span role="status" className="sr-only">
+        {busy && addOnly ? CHECK_NEW_STATUS : ""}
+      </span>
       {confirming && (
         <ConfirmDialog
           title={copy.title}
