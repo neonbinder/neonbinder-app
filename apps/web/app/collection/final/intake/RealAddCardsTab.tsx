@@ -323,7 +323,7 @@ const today = () => new Date().toISOString().slice(0, 10);
 
 const KEY_HELP: { keys: string; does: string }[] = [
   { keys: "j k ↓ ↑", does: "next, previous card" },
-  { keys: "y", does: "yes, save it" },
+  { keys: "y", does: "save it" },
   { keys: "o", does: "open it" },
   { keys: "e", does: "open its front photo to turn or crop" },
   { keys: "p", does: "jump to its price (boxes)" },
