@@ -53,6 +53,7 @@ import ParallelBuildPanel, {
   builtText,
   addedText,
   CHECK_NEW_LABEL,
+  CHECK_NEW_REASON,
   CHECK_NEW_BUSY_LABEL,
   CHECK_NEW_STATUS,
   REBUILD_CONFIRM_LABEL,
@@ -420,7 +421,7 @@ describe("builtText / detailBuckets — a build that only added new cards (NEO-7
       },
     });
     expect(builtText(result)).toBe(
-      "Added 2 new cards, 1 on BSC, couldn't tell if it's here, 3 on SportLots, couldn't tell if they're here",
+      "Added 2 new cards, 1 on BSC might already be here, 3 on SportLots might already be here",
     );
     expect(addedText(result)).toBe(builtText(result));
   });
@@ -445,12 +446,24 @@ describe("builtText / detailBuckets — a build that only added new cards (NEO-7
   test("the notice and the ledger line name the parallel first", () => {
     const result = addResult();
     expect(buildNotice(result, "Chrome", "Base")).toEqual({
-      text: "Chrome — Added 2 new cards. BSC only.",
+      text: "Chrome — Added 2 new cards (checked BSC).",
       tone: "status",
     });
     expect(parallelLineText("Chrome", { kind: "built", result })).toBe(
       "Chrome — Added 2 new cards",
     );
+  });
+
+  test("a check that added nothing names the side it checked, not a trailing 'BSC only.'", () => {
+    const result = addResult({ added: { count: 0, cards: [] } });
+    expect(buildNotice(result, "Chrome", "Base").text).toBe(
+      "Chrome — No new cards (checked BSC).",
+    );
+  });
+
+  test("a rebuild's notice keeps its trailing side, unchanged", () => {
+    const result = { ...builtResult(), mode: "rebuild" as const, rebuilt: true, copied: 3 };
+    expect(buildNotice(result, "Chrome", "Base").text).toBe("Chrome — Rebuilt 3 cards. BSC only.");
   });
 
   test("the disclosure lists the added cards, then the ties per side, and nothing else", () => {
@@ -463,7 +476,7 @@ describe("builtText / detailBuckets — a build that only added new cards (NEO-7
     const buckets = detailBuckets(result, "Base");
     expect(buckets.map((b) => b.label)).toEqual([
       "Added",
-      "On BSC, couldn't tell if it's here",
+      "On BSC, might already be here",
     ]);
     expect(buckets[0]).toMatchObject({ count: 2, cards: ["#142 Aidan Hutchinson", "#143 Brian Branch"] });
     expect(buckets[1]).toMatchObject({ count: 1, cards: ["#7 Pat"] });
@@ -475,7 +488,7 @@ describe("builtText / detailBuckets — a build that only added new cards (NEO-7
       ties: { bsc: { count: 0, cards: [] }, sportlots: { count: 1, cards: ["#8 A"] } },
     });
     expect(detailBuckets(result, "Base").map((b) => b.label)).toEqual([
-      "On SportLots, couldn't tell if it's here",
+      "On SportLots, might already be here",
     ]);
   });
 
@@ -512,6 +525,25 @@ describe("ParallelBuildButton — a collected parallel checks for new cards (NEO
     expect(screen.getByRole("button", { name: CHECK_NEW_LABEL }).getAttribute("aria-haspopup")).toBeNull();
   });
 
+  test("says why it is a check: a description, and the hover hint, on the button", () => {
+    buildMode = { addOnly: true };
+    renderButton();
+    const button = screen.getByRole("button", { name: CHECK_NEW_LABEL });
+    expect(button.getAttribute("title")).toBe(CHECK_NEW_REASON);
+    const describedBy = button.getAttribute("aria-describedby");
+    expect(describedBy).toBeTruthy();
+    expect(document.getElementById(describedBy ?? "")?.textContent).toBe(
+      "In a collection, so only new cards get added.",
+    );
+  });
+
+  test("a rebuild button carries no add-only description", () => {
+    buildMode = { addOnly: false };
+    renderButton();
+    const button = screen.getByRole("button", { name: /Rebuild from/ });
+    expect(button.getAttribute("aria-describedby")).toBeNull();
+  });
+
   test("asks the mode of the parallel by id, and only when it has cards", () => {
     buildMode = { addOnly: true };
     renderButton();
@@ -538,7 +570,7 @@ describe("ParallelBuildButton — a collected parallel checks for new cards (NEO
       expectMode: "addNew",
     });
     expect(onResult.mock.calls[0][0]).toMatchObject({
-      text: "Chrome — Added 2 new cards. BSC only.",
+      text: "Chrome — Added 2 new cards (checked BSC).",
       tone: "status",
       committed: true,
     });

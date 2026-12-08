@@ -3,6 +3,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useId,
   useRef,
   useState,
   type RefObject,
@@ -324,6 +325,8 @@ export const SEE_CARDS_LABEL = "See which cards";
 export const CHECK_NEW_LABEL = "Check for new cards";
 export const CHECK_NEW_BUSY_LABEL = "Checking…";
 export const CHECK_NEW_STATUS = "Checking for new cards…";
+/** NEO-752 — why the button says "Check for new cards" and not "Rebuild". */
+export const CHECK_NEW_REASON = "In a collection, so only new cards get added.";
 
 /** NEO-752 — the build only looked for new cards (the parallel holds collected cards). */
 export const isAddNewResult = (result: ParallelBuildResult): boolean =>
@@ -331,7 +334,7 @@ export const isAddNewResult = (result: ParallelBuildResult): boolean =>
 
 /**
  * NEO-752 — "Added 2 new cards", or "No new cards"; then, per side, the
- * marketplace cards it couldn't tell were here already. Said instead of the
+ * marketplace cards that might already be here. Said instead of the
  * rebuild clauses: nothing was copied, replaced or dropped.
  */
 export function addedText(result: ParallelBuildResult): string {
@@ -342,7 +345,7 @@ export function addedText(result: ParallelBuildResult): string {
   for (const side of SIDES) {
     const k = result.ties?.[side]?.count ?? 0;
     if (k > 0) {
-      parts.push(`${k} on ${SIDE_LABEL[side]}, couldn't tell if ${k === 1 ? "it's" : "they're"} here`);
+      parts.push(`${k} on ${SIDE_LABEL[side]} might already be here`);
     }
   }
   if ((result.titlesToFix ?? 0) > 0) {
@@ -678,6 +681,16 @@ export function buildNotice(
       tone: "error",
     };
   }
+  // A check for new cards names the side as what it looked at, not as a
+  // trailing "BSC only." that reads like the row's badge (NEO-752).
+  if (isAddNewResult(result)) {
+    const only = sideOnlyText(result);
+    const checked = only ? ` (checked ${SIDE_LABEL[result.sidesFetched[0]]})` : "";
+    return {
+      text: `${parallelValue} — ${builtText(result, sourceValue)}${checked}.`,
+      tone: "status",
+    };
+  }
   const only = sideOnlyText(result);
   return {
     text: `${parallelValue} — ${builtText(result, sourceValue)}.${only ? ` ${only}.` : ""}`,
@@ -709,7 +722,7 @@ export function detailBuckets(
         cards: result.added?.cards ?? [],
       },
       ...SIDES.map((side) => ({
-        label: `On ${SIDE_LABEL[side]}, couldn't tell if it's here`,
+        label: `On ${SIDE_LABEL[side]}, might already be here`,
         count: result.ties?.[side]?.count ?? 0,
         cards: result.ties?.[side]?.cards ?? [],
       })),
@@ -1709,6 +1722,7 @@ export function ParallelBuildButton({
   };
 
   const copy = rebuildConfirmCopy(parallelValue, sourceValue, cardCount);
+  const reasonId = useId();
   const label = addOnly
     ? busy
       ? CHECK_NEW_BUSY_LABEL
@@ -1727,12 +1741,19 @@ export function ParallelBuildButton({
         onKeyDown={(event) => activateOnEnter(event, activate, blocked)}
         aria-disabled={blocked || undefined}
         aria-busy={busy || modePending || undefined}
+        aria-describedby={addOnly ? reasonId : undefined}
         aria-haspopup={hasCards && !addOnly ? "dialog" : undefined}
         inert={confirming || undefined}
-        title={label}
+        // The button's own hover hint says why it is a check, not a rebuild.
+        title={addOnly ? CHECK_NEW_REASON : label}
       >
         <span className="min-w-0 truncate">{label}</span>
       </NeonButton>
+      {addOnly && (
+        <span id={reasonId} className="sr-only">
+          {CHECK_NEW_REASON}
+        </span>
+      )}
       {/* Always mounted, so the region exists before it speaks (the house
           live-region pattern). A check has no dialog and no result line until
           it lands: this is what a screen reader hears while it runs. */}

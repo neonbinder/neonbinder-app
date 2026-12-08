@@ -187,6 +187,7 @@ describe("BaseParallelsBuildSection — copy helpers", () => {
         withCards: 3,
         replaced: 2,
         addOnly: 0,
+        addOnlyNames: [],
         filled: 2,
         unlinked: 1,
         blocked: 1,
@@ -207,6 +208,7 @@ describe("BaseParallelsBuildSection — copy helpers", () => {
         withCards: 3,
         replaced: 1,
         addOnly: 2,
+        addOnlyNames: ["Parallel 2", "Parallel 3"],
         filled: 1,
         blocked: 0,
       });
@@ -332,14 +334,38 @@ describe("BaseParallelsBuildSection — copy helpers", () => {
       ...over,
     });
 
-    it("says it only when true, singular and plural", () => {
-      expect(summaryText(tally({ total: 1, withCards: 1, addOnly: 1 }))).toBe(
-        "1 parallel, all with cards. 1 has cards in your collection, so a run only adds its new cards.",
+    it("names the add-only parallels when there are up to three", () => {
+      expect(
+        summaryText(tally({ total: 1, withCards: 1, addOnly: 1, addOnlyNames: ["Chrome"] })),
+      ).toBe("1 parallel, all with cards. Chrome is in a collection, so it only gets new cards.");
+      expect(
+        summaryText(tally({ addOnly: 2, addOnlyNames: ["Chrome", "Gold"], replaced: 1 })),
+      ).toBe(
+        "3 parallels, all with cards. Chrome and Gold are in a collection, so they only get new cards.",
       );
-      expect(summaryText(tally({ addOnly: 2, replaced: 1 }))).toBe(
-        "3 parallels, all with cards. 2 have cards in your collection, so a run only adds their new cards.",
+      expect(
+        summaryText(tally({ addOnly: 3, addOnlyNames: ["Chrome", "Gold", "Silver"] })),
+      ).toBe(
+        "3 parallels, all with cards. Chrome, Gold and Silver are in a collection, so they only get new cards.",
       );
       expect(summaryText(tally({ replaced: 3 }))).toBe("3 parallels, all with cards.");
+    });
+
+    it("counts them past three, and when no names came along", () => {
+      expect(
+        summaryText(
+          tally({
+            total: 5,
+            withCards: 5,
+            addOnly: 4,
+            addOnlyNames: ["A", "B", "C", "D"],
+            replaced: 1,
+          }),
+        ),
+      ).toBe("5 parallels, all with cards. 4 are in a collection, so they only get new cards.");
+      expect(summaryText(tally({ total: 1, withCards: 1, addOnly: 1 }))).toBe(
+        "1 parallel, all with cards. 1 is in a collection, so it only gets new cards.",
+      );
     });
 
     it("the explainer says 'each one' only when every parallel is copied", () => {
@@ -646,9 +672,22 @@ describe("BaseParallelsBuildSection — D4 confirm", () => {
       planOf([entry(1, { hasCards: true, addOnly: true }), entry(2)]),
     );
     expect(
-      screen.getByText(/1 has cards in your collection, so a run only adds its new cards\./),
+      screen.getByText(/Parallel 1 is in a collection, so it only gets new cards\./),
     ).toBeTruthy();
     expect(button().getAttribute("aria-disabled")).toBeNull();
+  });
+
+  it("draws an add-only chip outlined, apart from the filled ones a run replaces (NEO-752)", () => {
+    const { container } = renderSection(
+      planOf([entry(1, { hasCards: true, addOnly: true }), entry(2, { hasCards: true })]),
+    );
+    const chip = (title: string) => container.querySelector(`[title="${title}"]`);
+    const addOnly = chip("Parallel 1 — has cards, only new ones get added");
+    const replaced = chip("Parallel 2 — has cards");
+    expect(addOnly?.className).toContain("bg-transparent");
+    expect(addOnly?.className).not.toContain("bg-neon-green ");
+    expect(replaced?.className).toContain("bg-neon-green");
+    expect(replaced?.className).not.toContain("bg-transparent");
   });
 
   it("asks when an unlinked parallel holds cards: the run replaces them too (NEO-496 NQ2)", () => {
