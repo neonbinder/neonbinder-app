@@ -4509,3 +4509,152 @@ describe("RealAddCardsTab shows the picked set's checklist (NEO-750)", () => {
     expect(screen.queryByRole("region", { name: "Checklist stand-in" })).toBeNull();
   });
 });
+
+describe("NEO-760: focus lands on the first card's Count", () => {
+  const heading = () => screen.getByRole("heading", { name: "Needs you" });
+  const rowOf = (n: number, extra: Record<string, unknown> = {}) => ({
+    _id: `match${n}`,
+    pairId: `pair${n}`,
+    frontIndex: n * 2,
+    backIndex: n * 2 + 1,
+    cardId: `card${n}`,
+    card: { _id: `card${n}`, cardNumber: String(n), cardName: `Player ${n}` },
+    candidates: [],
+    variations: [],
+    band: "matched",
+    reason: "numberAndPlayer",
+    confidence: 97,
+    haveHere: 0,
+    ...extra,
+  });
+  const pairsOf = (ns: number[]) => ns.map((n) => ({ frontIndex: n * 2, backIndex: n * 2 + 1 }));
+  const imagesOf = (ns: number[]) => ns.flatMap((n) => [photo(n * 2), photo(n * 2 + 1)]);
+  /** The Count field of card `n`; the tile has no other field with this attribute. */
+  const count = (n: number) => document.querySelector<HTMLInputElement>(`[data-intake-qty="pair${n}"]`);
+  const show = (ns: number[]) => {
+    const runId = freshRunId();
+    setRun(runId, { images: imagesOf(ns) });
+    mocks.data.pairs = pairsOf(ns);
+    mocks.data.matches = ns.map((n) => rowOf(n));
+    const view = render(<Tab runId={runId} />);
+    /** The server takes cards off the lane (or brings them in): the same tab, repainted. */
+    const lane = (to: number[]) => {
+      mocks.data.images = imagesOf(to);
+      mocks.data.pairs = pairsOf(to);
+      mocks.data.matches = to.map((n) => rowOf(n));
+      view.rerender(<Tab runId={runId} />);
+    };
+    return { runId, lane };
+  };
+  const onCount = (n: number) => waitFor(() => expect(document.activeElement).toBe(count(n)));
+
+  it("opening a lane that is already full takes no focus", async () => {
+    show([1, 2]);
+    await act(async () => {});
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("d on the second card lands on the first card's Count", async () => {
+    show([1, 2, 3]);
+    const second = screen.getByRole("button", { name: "Yes, save #2 Player 2" });
+    second.focus();
+    fireEvent.keyDown(second, { key: "d" });
+    await onCount(1);
+  });
+
+  it("d on the first card lands on the new first card's Count, before and after the row leaves", async () => {
+    const { lane } = show([1, 2, 3]);
+    const first = screen.getByRole("button", { name: "Yes, save #1 Player 1" });
+    first.focus();
+    fireEvent.keyDown(first, { key: "d" });
+    await onCount(2);
+    lane([2, 3]);
+    await act(async () => {});
+    expect(document.activeElement).toBe(count(2));
+  });
+
+  it("u lands on the first card left too", async () => {
+    show([1, 2]);
+    const second = screen.getByRole("button", { name: "Yes, save #2 Player 2" });
+    second.focus();
+    fireEvent.keyDown(second, { key: "u" });
+    await onCount(1);
+  });
+
+  it("y on a card's Yes lands on the first card left, not the next one", async () => {
+    show([1, 2, 3]);
+    const second = screen.getByRole("button", { name: "Yes, save #2 Player 2" });
+    second.focus();
+    fireEvent.keyDown(second, { key: "y" });
+    await onCount(1);
+    expect(mocks.mutation("intakeRuns.saveIntakeMatch")).toHaveBeenCalledWith(expect.objectContaining({ pairId: "pair2" }));
+  });
+
+  it("Enter in a Count saves and lands on the first card left", async () => {
+    show([1, 2, 3]);
+    const field = count(3)!;
+    field.focus();
+    fireEvent.keyDown(field, { key: "Enter" });
+    await onCount(1);
+  });
+
+  it("Save N matched lands on the first card left", async () => {
+    // Card 1 stays (not matched), card 2 saves.
+    const runId = freshRunId();
+    setRun(runId, { images: imagesOf([1, 2]) });
+    mocks.data.pairs = pairsOf([1, 2]);
+    mocks.data.matches = [rowOf(1, { band: "unsure", confidence: 40, reason: "player" }), rowOf(2)];
+    render(<Tab runId={runId} />);
+    fireEvent.click(screen.getByRole("button", { name: "Save 1 matched" }));
+    await onCount(1);
+  });
+
+  it("the last card going lands on the Needs you heading", async () => {
+    show([1]);
+    const only = screen.getByRole("button", { name: "Yes, save #1 Player 1" });
+    only.focus();
+    fireEvent.keyDown(only, { key: "d" });
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+  });
+
+  it("cards arriving on the emptied lane take focus from the heading to the first card's Count", async () => {
+    const { lane } = show([1]);
+    const only = screen.getByRole("button", { name: "Yes, save #1 Player 1" });
+    only.focus();
+    fireEvent.keyDown(only, { key: "d" });
+    await waitFor(() => expect(document.activeElement).toBe(heading()));
+    lane([]);
+    await act(async () => {});
+    expect(document.activeElement).toBe(heading());
+    lane([4, 5]);
+    await onCount(4);
+  });
+
+  it("cards arriving take focus that fell to the page", async () => {
+    const { lane } = show([1]);
+    lane([]);
+    await act(async () => {});
+    (document.activeElement as HTMLElement | null)?.blur();
+    lane([6]);
+    await onCount(6);
+  });
+
+  it("cards arriving never take focus from anywhere else", async () => {
+    const { lane } = show([1]);
+    lane([]);
+    const done = await screen.findByRole("button", { name: "Done adding photos" });
+    act(() => done.focus());
+    lane([7, 8]);
+    await act(async () => {});
+    expect(document.activeElement).toBe(done);
+  });
+
+  it("a card joining a lane that already has cards takes no focus", async () => {
+    const { lane } = show([1]);
+    const done = await screen.findByRole("button", { name: "Done adding photos" });
+    act(() => done.focus());
+    lane([1, 2]);
+    await act(async () => {});
+    expect(document.activeElement).toBe(done);
+  });
+});

@@ -2002,10 +2002,14 @@ function RunWorkspace({
       ((preferCount && qty) || tile.querySelector<HTMLElement>("button:not(:disabled)"))?.focus({ preventScroll: true });
     });
   };
-  const after = (id: Id<"placeholderPairs">) => {
-    const at = review.findIndex((r) => r.pairId === id);
-    return (review[at + 1] ?? review[at - 1])?.pairId ?? null;
-  };
+  /**
+   * NEO-760: where focus lands when a card leaves the lane: the lane's first card
+   * that is not the one just acted on (it may still be in `review` for a render),
+   * or null when it was the last.
+   */
+  const firstLeft = (id: Id<"placeholderPairs">) => review.find((r) => r.pairId !== id)?.pairId ?? null;
+  /** A card off the lane: focus the first card left on its Count, else the lane's heading. */
+  const landOnFirst = (leaving: Id<"placeholderPairs">) => focusTile(firstLeft(leaving), true);
 
   // Keys act only on the card that has focus (WCAG 2.1.4), or on the open
   // drawer's card; read through a ref so the listener is added once.
@@ -2054,7 +2058,7 @@ function RunWorkspace({
       // what's wrong under it), keeps it and saves the card.
       if (inPrice && target) return void pressEnterIn(target);
       const typed = inQty ? Number.parseInt((target as HTMLInputElement).value, 10) : NaN;
-      if (actions.save(row, Number.isFinite(typed) ? typed : undefined)) focusTile(after(row.pairId), inQty);
+      if (actions.save(row, Number.isFinite(typed) ? typed : undefined)) landOnFirst(row.pairId);
     });
     else if (key === "o") run1(() => setOpenId(row.pairId));
     else if (key === "e") run1(() => openFront(row));
@@ -2064,15 +2068,14 @@ function RunWorkspace({
     }
     else if (key === "v") run1(() => actions.nextVariation(row));
     else if (key === "s") run1(() => actions.swap(row));
-    else if (key === "u") run1(() => { focusTile(after(row.pairId), false); actions.unpair(row); });
-    else if (key === "d") run1(() => { focusTile(after(row.pairId), false); actions.aside(row, true); });
+    else if (key === "u") run1(() => { landOnFirst(row.pairId); actions.unpair(row); });
+    else if (key === "d") run1(() => { landOnFirst(row.pairId); actions.aside(row, true); });
   };
-  /** Close the drawer after an action that takes its card off the lane, landing on the next card. */
+  /** Close the drawer after an action that takes its card off the lane, landing on the first card left. */
   const closeAndMoveOn = (row: IntakeMatchRow, act: () => void) => {
-    const next = after(row.pairId);
     act();
     setOpenId(null);
-    focusTile(next, false);
+    landOnFirst(row.pairId);
   };
   const keyRef = useRef(onKey);
   useEffect(() => {
@@ -2098,6 +2101,26 @@ function RunWorkspace({
   // A Back answered "Stay" leaves focus nowhere (the page may have remounted):
   // park it on "Done adding photos" when it is drawn, else the first column's heading.
   useLeaveGuard(done && !loading && !clear, LEAVE_INTAKE_LINE, { onStay: parkFocus });
+
+  // NEO-760: cards arriving on an empty lane take focus to the first card's Count, but only
+  // from the Needs you heading or from nowhere (the page); focus anywhere else is the
+  // collector's. The first settled render only records the count: a lane that is already
+  // full when the page opens is not "arriving".
+  const reviewCount = useRef<number | null>(null);
+  const waitingCount = review.length;
+  useEffect(() => {
+    if (loading) return;
+    const was = reviewCount.current;
+    reviewCount.current = waitingCount;
+    if (was !== 0 || waitingCount === 0) return;
+    requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (!(focusFell() || !active?.isConnected || active.id === REVIEW_HEADING_ID)) return;
+      const tile = document.querySelector<HTMLElement>(`[${TILE_ATTR}]`);
+      const qty = tile?.querySelector<HTMLInputElement>(`[${QTY_ATTR}]:not(:disabled)`);
+      (qty ?? tile?.querySelector<HTMLElement>("button:not(:disabled)"))?.focus({ preventScroll: true });
+    });
+  }, [loading, waitingCount]);
 
   return (
     <div className="space-y-3">
@@ -2274,7 +2297,7 @@ function RunWorkspace({
                   toPrice(waiting[0].pairId);
                   return;
                 }
-                focusTile(review.find((r) => !matched.includes(r))?.pairId ?? null, false);
+                focusTile(review.find((r) => !matched.includes(r))?.pairId ?? null, true);
               }}
             >
               Save {matched.length} matched
@@ -2313,8 +2336,8 @@ function RunWorkspace({
                 actions={actions}
                 canSave={canSave(row)}
                 onOpen={() => setOpenId(row.pairId)}
-                onSaved={() => focusTile(after(row.pairId), true)}
-                onAnswered={(movesOn) => focusTile(movesOn ? after(row.pairId) : row.pairId, false)}
+                onSaved={() => landOnFirst(row.pairId)}
+                onAnswered={(movesOn) => (movesOn ? landOnFirst(row.pairId) : focusTile(row.pairId, false))}
               />
             </li>
           ))}
