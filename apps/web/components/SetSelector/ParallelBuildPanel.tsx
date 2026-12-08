@@ -8,7 +8,6 @@ import {
   type RefObject,
 } from "react";
 import { useAction, useConvex, useQuery, type ConvexReactClient } from "convex/react";
-import type { FunctionReference } from "convex/server";
 import { ChevronRightIcon } from "@heroicons/react/24/outline";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -1566,23 +1565,6 @@ export type ParallelBuildReport = {
 };
 
 /**
- * NEO-752 — `parallelChecklistBuild.getParallelBuildMode`: does a build of this
- * parallel only look for new cards (it holds collected cards)? Referenced
- * through one typed seam so the view compiles against the contract.
- */
-type BuildModeRef = FunctionReference<
-  "query",
-  "public",
-  { parallelId: Id<"selectorOptions"> },
-  { addOnly: boolean }
->;
-// TODO(NEO-752 B): the server adds `getParallelBuildMode`; once the generated
-// `api` carries it, drop the cast and read `api.parallelChecklistBuild` directly.
-const buildModeRef = (): BuildModeRef =>
-  (api.parallelChecklistBuild as unknown as { getParallelBuildMode: BuildModeRef })
-    .getParallelBuildMode;
-
-/**
  * Stands where the Sync button stands on every other row, and follows the
  * NEO-306 set-row action contract: the visible text is the accessible name
  * (no `aria-label`), busy and held are `aria-busy`/`aria-disabled` (never
@@ -1658,7 +1640,7 @@ export function ParallelBuildButton({
   // so an empty one does not subscribe; an unanswered query reads as a
   // rebuild, and the server decides again when the build lands.
   const mode = useQuery(
-    buildModeRef(),
+    api.parallelChecklistBuild.getParallelBuildMode,
     hasCards ? { parallelId } : "skip",
   );
   const addOnly = hasCards && mode?.addOnly === true;

@@ -6629,7 +6629,7 @@ function normalizePendingNames(
  * the order the truncation respects (first-seen wins, so on the update path
  * the names already stored on the row outrank the ones this sync stamped).
  */
-function boundPendingNames(names: string[], limit: number): string[] {
+export function boundPendingNames(names: string[], limit: number): string[] {
   const kept = names.filter((n) => n.length <= MAX_PENDING_NAME_LENGTH);
   return kept.length > limit ? kept.slice(0, limit) : kept;
 }

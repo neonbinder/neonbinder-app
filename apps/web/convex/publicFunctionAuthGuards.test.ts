@@ -803,6 +803,20 @@ describe("NEO-312 — getParallelsForBuild and buildParallelChecklist require an
     ).rejects.toThrow(/admin access required/i);
   });
 
+  test("getParallelBuildMode rejects an anonymous caller and a signed-in non-admin (NEO-752)", async () => {
+    const t = convexTest(schema, modules);
+    const { parallelId } = await seedInsertAndParallel(t);
+
+    await expect(
+      t.query(api.parallelChecklistBuild.getParallelBuildMode, { parallelId }),
+    ).rejects.toThrow(/not authenticated/i);
+    await expect(
+      t
+        .withIdentity(MEMBER)
+        .query(api.parallelChecklistBuild.getParallelBuildMode, { parallelId }),
+    ).rejects.toThrow(/admin access required/i);
+  });
+
   test("buildParallelChecklist rejects an anonymous caller and a signed-in non-admin, writing nothing", async () => {
     const t = convexTest(schema, modules);
     const { parallelId } = await seedInsertAndParallel(t);
