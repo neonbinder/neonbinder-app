@@ -20,7 +20,7 @@ import {
   titleAttributesOf,
   type ListingCardInputs,
 } from "./generateListing";
-import { listingInputsForCard, type ListingSetContext } from "./listingInputs";
+import { listingInputsForCard, mergeCardFeatures, type ListingSetContext } from "./listingInputs";
 import { deriveCardAttention, type AttentionCardRow } from "./cardAttention";
 import { buildEbayAspects, ebayFeatureWords } from "../lib/ebayListing";
 import { cardTraits } from "../lib/cardAttributes";
@@ -292,5 +292,53 @@ describe("a tag mapped to a chip reads exactly as that chip", () => {
     expect(cardTraits({ attributes: ["HC"] }, entries).other).toEqual(["CO"]);
     expect(cardTraits({ attributes: ["HC"] }).other).toEqual(["HC"]);
     expect(cardTraits({ attributes: ["HC", "co"] }, entries).other).toEqual(["CO"]);
+  });
+});
+
+describe("a tag mapped to RC reads exactly as a stored RC (Jason, 2026-12-08)", () => {
+  const rooToRc: AttributeTagMap = tagMapFromRows([{ token: "ROO", meaning: { kind: "chip", chip: "RC" } }]);
+  const withMap = { attributeTags: rooToRc };
+
+  test("title and description are identical to a card stored with RC", () => {
+    const viaTag = inputsFor(["ROO"], withMap);
+    const stored = inputsFor(["RC"], withMap);
+    expect(viaTag.isRookie).toBe(true);
+    expect(viaTag).toEqual(stored);
+    expect(assessListingTitle(viaTag)).toEqual(assessListingTitle(stored));
+    expect(assessListingTitle(viaTag).title).toMatch(/\bRC\b/);
+    expect(assessListingTitle(viaTag).title).not.toContain("ROO");
+    expect(generateListingDescription(viaTag)).toBe(generateListingDescription(stored));
+    expect(generateListingDescription(viaTag)).toContain("Rookie Card (RC).");
+    expect(generateListingDescription(viaTag)).not.toContain("ROO");
+    expect(readsAsGeneratedDescription(generateListingDescription(viaTag), viaTag)).toBe(true);
+  });
+
+  test("without the row the tag is unknown again, as production reads it", () => {
+    const unknown = inputsFor(["ROO"], { attributeTags: [] });
+    expect(unknown.isRookie).toBeUndefined();
+    expect(generateListingDescription(unknown)).toContain("Attribute: ROO.");
+  });
+
+  test("a card holding both reads one rookie", () => {
+    expect(inputsFor(["RC", "roo"], withMap)).toEqual(inputsFor(["RC"], withMap));
+  });
+
+  test("eBay Features says Rookie, as a stored RC does", () => {
+    const viaTag = buildEbayAspects({
+      ...base,
+      attributes: ["ROO"],
+      attributeTags: [{ token: "ROO", meaning: { kind: "chip", chip: "RC" } }],
+    });
+    const stored = buildEbayAspects({ ...base, attributes: ["RC"] });
+    expect(viaTag.Features).toEqual(["Rookie"]);
+    expect(viaTag.Features).toEqual(stored.Features);
+    expect(buildEbayAspects({ ...base, attributes: ["ROO"] }).Features).toEqual(["ROO"]);
+  });
+
+  test("the features a new card is born with are the same (deriveCardFeatures)", () => {
+    const set = { sportValue: "Baseball", setNameValue: "Chrome", attributeTags: rooToRc };
+    const merged = (attributes: string[]) =>
+      mergeCardFeatures({ cardNumber: "7", attributes }, set);
+    expect(merged(["ROO"])).toEqual(merged(["RC"]));
   });
 });

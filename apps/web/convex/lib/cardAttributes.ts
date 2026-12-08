@@ -114,6 +114,15 @@ export const CARD_TYPE_CHIP_TOKENS: ReadonlyArray<string> = [
 ];
 
 /**
+ * NEO-743 (Jason, 2026-12-08: "plus RC, so ROO → Rookie Card works everywhere
+ * RC does") — the chips a card tag may be MAPPED to: the card-type chips and
+ * RC. A source cannot CLAIM RC this way (`claimedChipTokens` stays on
+ * `CARD_TYPE_CHIP_TOKENS`: a checklist's rookie flag has its own door); this is
+ * only the target list of a vocabulary row. AU, SP, Relic and the rest stay out.
+ */
+export const MAPPABLE_CHIP_TOKENS: ReadonlyArray<string> = [...CARD_TYPE_CHIP_TOKENS, "RC"];
+
+/**
  * NEO-743 — the claimed chips an UNTRUSTED list names: trimmed and upper-cased,
  * each only if it is a card-type chip, each once, in catalogue order. `unknown`
  * is how many entries were not one (a caller that refuses can count on it).
@@ -146,8 +155,8 @@ export type ChipAliasEntries = ReadonlyArray<{
  * NEO-743 (Jason, 2026-12-07: "Yes, offer chips too") — the NB chip a stored
  * token is mapped to in the vocabulary, or undefined. A map row `{kind:
  * "chip", chip: "CO"}` makes a stored "HC" read as the `CO` chip everywhere a
- * chip is read. Only a card-type chip (`CARD_TYPE_CHIP_TOKENS`) can be the
- * target, whatever a row says; a code token is never an alias. `tags` holds
+ * chip is read. Only a mappable chip (`MAPPABLE_CHIP_TOKENS`: a card-type
+ * chip or RC) can be the target, whatever a row says; a code token is never an alias. `tags` holds
  * normalized (trimmed, upper-cased) tokens, as `attributeTags.ts` builds them.
  */
 export function chipAliasOf(
@@ -160,7 +169,7 @@ export function chipAliasOf(
   const meaning = tags.find((entry) => entry.token === upper)?.meaning;
   if (meaning?.kind !== "chip" || meaning.chip === undefined) return undefined;
   const chip = meaning.chip.trim().toUpperCase();
-  return CARD_TYPE_CHIP_TOKENS.includes(chip) ? chip : undefined;
+  return MAPPABLE_CHIP_TOKENS.includes(chip) ? chip : undefined;
 }
 
 /**
@@ -354,7 +363,8 @@ export function cardTraits(card: CardTraitsInput, tags?: ChipAliasEntries | null
   return {
     autograph,
     ...(autographFormat !== undefined ? { autographFormat } : {}),
-    rookie: hasAttribute(attrs, "RC"),
+    // NEO-743: a token the vocabulary maps to RC (ROO) is the RC chip.
+    rookie: hasAttribute(attrs, "RC", tags),
     relic: hasAttribute(attrs, "RELIC"),
     ...(shortPrint ? { shortPrint } : {}),
     reprint: hasAttribute(attrs, "REPRINT"),

@@ -188,4 +188,11 @@ describe("Unlink puts back what the marketplace said", () => {
   test("a card with no attributes at all loses the claim", () => {
     expect(revertServerChecklistPair(linked({}))).not.toHaveProperty("isRookie");
   });
+
+  test("a tag the vocabulary maps to RC is the card's own RC, only given the vocabulary (NEO-743)", () => {
+    const tags = [{ token: "ROO", meaning: { kind: "chip", chip: "RC" } }];
+    expect(revertServerChecklistPair(linked({ attributes: ["roo"] }), tags)!.isRookie).toBe(true);
+    expect(revertServerChecklistPair(linked({ attributes: ["roo"] }))).not.toHaveProperty("isRookie");
+    expect(revertServerChecklistPair(linked({ attributes: ["SP"] }), tags)).not.toHaveProperty("isRookie");
+  });
 });

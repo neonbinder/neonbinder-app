@@ -29,7 +29,7 @@
  */
 
 import {
-  CARD_TYPE_CHIP_TOKENS,
+  MAPPABLE_CHIP_TOKENS,
   cardTraits,
   isCodeAttributeToken,
 } from "./cardAttributes";
@@ -111,20 +111,22 @@ export function normalizeTagName(
 }
 
 /**
- * NEO-743 (Jason, 2026-12-07: "Yes, offer chips too") — why `chip` cannot be
- * the target of a mapped tag, or null when it can. Only the card-type chips
- * (`CARD_TYPE_CHIP_TOKENS`: TC CL LL AS HL RB PS AW CO DP IR PB 1ST) are
- * offered: they are read through `cardTraits().other` and the chip lookups
- * alone. The others (RC, AU, SP ... NUM, VAR, ERR, UER, MGR, FY) have their own
- * behaviour read straight off the stored list in places a vocabulary does not
- * reach (the autograph format, the manager role, the career gaps, Tidy Up's
- * checks), so a mapped token would half behave as one. `chip` is the chip's
- * token as `CARD_TYPE_CHIP_TOKENS` spells it (upper case).
+ * NEO-743 (Jason, 2026-12-07: "Yes, offer chips too"; 2026-12-08: "plus RC, so
+ * ROO → Rookie Card works everywhere RC does") — why `chip` cannot be the
+ * target of a mapped tag, or null when it can. Only the card-type chips
+ * (`CARD_TYPE_CHIP_TOKENS`: TC CL LL AS HL RB PS AW CO DP IR PB 1ST) and RC
+ * (`MAPPABLE_CHIP_TOKENS`) are offered. RC reads through `cardTraits(...,
+ * tags)` (`rookie`) like the card-type chips read through `other`. The others
+ * (AU, SP ... NUM, VAR, ERR, UER, MGR, FY) have their own behaviour read
+ * straight off the stored list in places a vocabulary does not reach (the
+ * autograph format, the manager role, the career gaps, Tidy Up's checks), so a
+ * mapped token would half behave as one. `chip` is the chip's token as
+ * `MAPPABLE_CHIP_TOKENS` spells it (upper case).
  */
 export function chipTargetProblem(chip: string): string | null {
-  return CARD_TYPE_CHIP_TOKENS.includes(chip.trim().toUpperCase())
+  return MAPPABLE_CHIP_TOKENS.includes(chip.trim().toUpperCase())
     ? null
-    : "Pick one of NeonBinder's card-type chips for that tag.";
+    : "Pick one of NeonBinder's card-type chips or Rookie Card for that tag.";
 }
 
 /**

@@ -31,7 +31,7 @@
 
 import { cardNumbersAgree, preferCardNumber } from "../../lib/cards/card-number";
 import { hasCardName } from "../../lib/cards/unnamed-card";
-import { hasAttribute } from "../../convex/lib/cardAttributes";
+import { hasAttribute, type ChipAliasEntries } from "../../convex/lib/cardAttributes";
 import type { ChecklistConflict, TeamLookupOutcome } from "./checklist-conflict";
 import type { PairingCard } from "./CardPairingModal";
 
@@ -553,11 +553,16 @@ export function pairedRowCard(row: ServerPairedRow, rowId: string): PairingCard 
  *    marketplace card's `isRookie` is always derived from its RC attribute, so
  *    this puts back what the marketplace said and nothing the row added; a
  *    marketplace RC or MGR chip lives in `attributes` and survives.
+ *  - NEO-743: given `tags` (the card-tag vocabulary, `useKnownTags`), a token
+ *    mapped to RC (ROO) is the card's own RC too, so `isRookie` stays then.
  *
  * Returns `null` for a card with no undoable pairing. The name and
  * `platformData` are never touched.
  */
-export function revertServerChecklistPair<C extends PairingCard>(card: C): C | null {
+export function revertServerChecklistPair<C extends PairingCard>(
+  card: C,
+  tags?: ChipAliasEntries | null,
+): C | null {
   if (!unlinkableServerPair(card)) return null;
   const { revert } = card.checklistLink;
   const next: C = { ...card };
@@ -570,7 +575,7 @@ export function revertServerChecklistPair<C extends PairingCard>(card: C): C | n
   // NEO-743: the card-type chips the row added go with it; a chip the card's own
   // `attributes` hold (a marketplace's) stays there.
   delete out.claimedChips;
-  if (!hasAttribute(out.attributes, "RC")) delete out.isRookie;
+  if (!hasAttribute(out.attributes, "RC", tags)) delete out.isRookie;
   if (revert.cardNumber !== undefined) out.cardNumber = revert.cardNumber;
   const remaining = withoutChecklistNumber(out.sourceNumbers);
   if (remaining) out.sourceNumbers = remaining;

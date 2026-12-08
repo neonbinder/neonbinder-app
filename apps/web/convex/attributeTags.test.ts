@@ -422,8 +422,8 @@ describe("mapToChip: a tag that is one of NB's chips", () => {
     expect((await admin(t).query(api.attributeTags.list, {}))[0].meaning).toEqual({ kind: "chip", chip: "CO" });
   });
 
-  test.each(["RC", "AU", "NUM", "MGR", "FY", "VAR", "SSP", "ZZZ", "", "  ", "UNMATCHED-BSC"])(
-    "refuses %j as a chip: only the card-type chips are offered",
+  test.each(["AU", "SP", "SSP", "RELIC", "NUM", "MGR", "FY", "VAR", "ZZZ", "", "  ", "UNMATCHED-BSC"])(
+    "refuses %j as a chip: only the card-type chips and RC are offered",
     async (chip) => {
       const t = newT();
       const s = await setup(t);
@@ -432,8 +432,8 @@ describe("mapToChip: a tag that is one of NB's chips", () => {
     },
   );
 
-  test.each(["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "IR", "PB", "1st"])(
-    "accepts the card-type chip %s",
+  test.each(["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "IR", "PB", "1st", "RC", "rc"])(
+    "accepts the chip %s",
     async (chip) => {
       const t = newT();
       const s = await setup(t);
@@ -511,6 +511,22 @@ describe("mapToChip: a tag that is one of NB's chips", () => {
     expect(after.attributes).toEqual(["XYZ"]);
   });
 
+  test("a tag mapped to RC rebuilds the open card to the text a stored RC card has (ROO, NEO-743)", async () => {
+    const t = newT();
+    const s = await setup(t);
+    const expected = await textWithChipStored(t, s.open, "RC");
+    expect(expected.description).toContain("Rookie Card (RC).");
+    expect(expected.title).toMatch(/\bRC\b/);
+    const out = await mapToChip(t, s, { chip: "rc" });
+    expect(out).toEqual({ token: "XYZ", openCardRetitled: true, scheduled: true });
+    const after = (await card(t, s.open))!;
+    expect(after.listingTitle).toBe(expected.title);
+    expect(after.listingDescription).toBe(expected.description);
+    expect(after.listingDescription).not.toContain("XYZ");
+    // The stored chips are the record: the card still carries the tag.
+    expect(after.attributes).toEqual(["XYZ"]);
+  });
+
   test("the pages rebuild the leaf's generated cards, leave a hand edit and other leaves alone", async () => {
     const t = newT();
     const s = await setup(t);
@@ -571,7 +587,7 @@ describe("mapToChip: a tag that is one of NB's chips", () => {
     expect(unknownTagTokens(["xyz", "OTHER"], map)).toEqual(["OTHER"]);
     // A hand-written row naming a chip the vocabulary does not offer reads as no row.
     await t.run((ctx) =>
-      ctx.db.insert("attributeTags", { token: "BAD", meaning: { kind: "chip", chip: "RC" }, lastUpdated: WORLD_NOW }),
+      ctx.db.insert("attributeTags", { token: "BAD", meaning: { kind: "chip", chip: "AU" }, lastUpdated: WORLD_NOW }),
     );
     const withBad = await t.run((ctx) => loadTagMap(ctx));
     expect(withBad.map((e) => e.token)).toEqual(["XYZ"]);

@@ -172,11 +172,12 @@ describe("isCodeAttributeToken", () => {
 describe("a tag mapped to a chip (NEO-743)", () => {
   const chip = (c: string) => ({ kind: "chip" as const, chip: c });
 
-  test("chipTargetProblem offers exactly the card-type chips", () => {
-    for (const ok of ["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "IR", "PB", "1ST", " co ", "1st"]) {
+  test("chipTargetProblem offers exactly the card-type chips and RC (Jason, 2026-12-08)", () => {
+    for (const ok of ["TC", "CL", "LL", "AS", "HL", "RB", "PS", "AW", "CO", "DP", "IR", "PB", "1ST", " co ", "1st", "RC", " rc "]) {
       expect(chipTargetProblem(ok), ok).toBeNull();
     }
-    for (const bad of ["RC", "AU", "RELIC", "SP", "SSP", "NUM", "REPRINT", "CASEHIT", "PROSPECT", "MGR", "VAR", "ERR", "UER", "EXCH", "FY", "HC", "", "UNMATCHED-BSC"]) {
+    expect(chipTargetProblem("AU")).toBe("Pick one of NeonBinder's card-type chips or Rookie Card for that tag.");
+    for (const bad of ["AU", "RELIC", "SP", "SSP", "NUM", "REPRINT", "CASEHIT", "PROSPECT", "MGR", "VAR", "ERR", "UER", "EXCH", "FY", "HC", "", "UNMATCHED-BSC"]) {
       expect(chipTargetProblem(bad), bad).not.toBeNull();
     }
   });
@@ -184,7 +185,7 @@ describe("a tag mapped to a chip (NEO-743)", () => {
   test("the map keeps a chip row, drops one whose chip is not offered", () => {
     const map = tagMapFromRows([
       { token: "HC", meaning: chip("CO") },
-      { token: "BAD", meaning: chip("RC") },
+      { token: "BAD", meaning: chip("AU") },
     ]);
     expect(map).toEqual([{ token: "HC", meaning: chip("CO") }]);
     expect(tagMeaningOf(map, "hc")).toEqual(chip("CO"));

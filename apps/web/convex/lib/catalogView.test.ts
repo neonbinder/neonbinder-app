@@ -111,3 +111,13 @@ describe("cardFeatures reads a tag mapped to a chip (NEO-743)", () => {
     expect(cardFeatures(card({ attributes: ["RC", "HC", "co"] }), tags)).toEqual(["RC", "CO"]);
   });
 });
+
+describe("cardFeatures reads a tag mapped to RC as RC (NEO-743, Jason 2026-12-08)", () => {
+  const tags = [{ token: "ROO", meaning: { kind: "chip" as const, chip: "RC" } }];
+
+  test("a rookie rule and the Features list see it, only given the vocabulary", () => {
+    expect(cardFeatures(card({ attributes: ["ROO"] }), tags)).toEqual(["RC"]);
+    expect(cardFeatures(card({ attributes: ["ROO"] }), tags)).toEqual(cardFeatures(card({ attributes: ["RC"] })));
+    expect(cardFeatures(card({ attributes: ["ROO"] }))).toEqual([]);
+  });
+});
