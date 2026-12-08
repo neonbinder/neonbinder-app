@@ -177,3 +177,4 @@
 - [Process-group stop snippets](patterns_process_group_stop_snippets.md) — zsh `kill -- -` (empty pgid) = kill(0); re-derive vars per call; leader check
 - [Budgeted list per-card helper](patterns_budgeted_list_per_card_helper.md) — helper gaining a read escapes a list lookup budget; count ranges per unit vs 4096
 - [Real-account capture create flags](patterns_real_account_capture_create_flags.md) — re-arm may-have-landed per create; sweep undo misses hidden objects
+- [Neo752 add-only parallel build](patterns_neo752_add_only_parallel_build.md) — throwing edit validator on marketplace text; confirm-skip mode hint
