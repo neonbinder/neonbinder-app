@@ -46,6 +46,27 @@ export function hasReportableCard(cards: ReadonlyArray<{ reason: string }>): boo
   return cards.some((c) => isReportableSyncReason(c.reason));
 }
 
+/**
+ * NEO-759 — a set's queued cards are listed one by one while fewer than this
+ * many wait; from this many the Sync status queue says one line for the set
+ * (Jason: "show all the cards if the count is less than 5, otherwise just show
+ * the Set info.").
+ */
+export const QUEUE_SET_LINE_FROM = 5;
+
+/**
+ * NEO-759 — what a sync record keeps when its held-back list is cut at `max`
+ * (`MAX_STORED_PROBLEMS`). A list that fits is kept as it is; a longer one
+ * keeps the reportable reasons first (stable within each group), so a cut never
+ * drops an error the seller can report in favour of a hold they can fix.
+ */
+export function storedProblems<P extends { reason: string }>(problems: readonly P[], max: number): P[] {
+  if (problems.length <= max) return problems.slice();
+  const errors = problems.filter((p) => isReportableSyncReason(p.reason));
+  const rest = problems.filter((p) => !isReportableSyncReason(p.reason));
+  return [...errors, ...rest].slice(0, max);
+}
+
 /** Held-back cards one report keeps (the rest still count in its `heldBack`). */
 export const MAX_SYNC_REPORT_CARDS = 30;
 /** Open reports one collector may hold at once. */

@@ -90,19 +90,35 @@ export const STATUS_CAPS = {
   problemsPerSet: 5,
   /** Held-back cards read (card + players) across all sets of one platform. */
   problemCards: 60,
+  /** NEO-759: errors (reportable cards) named per set; `errorsTotal` counts the rest. */
+  errorsPerSet: 10,
 } as const;
 /**
  * The admin view across collectors (no owner picked): each owner's lists cut
  * to a glance (the latest few sets and queued cards), so 25 owners stay a few
  * hundred reads. Filtering to one collector shows `STATUS_CAPS`.
  */
-export const ADMIN_ALL_CAPS = { queued: 3, queuedLabelled: 3, sets: 3, problemsPerSet: 2, problemCards: 2 } as const;
+export const ADMIN_ALL_CAPS = {
+  queued: 3,
+  queuedLabelled: 3,
+  sets: 3,
+  problemsPerSet: 2,
+  problemCards: 2,
+  errorsPerSet: 2,
+} as const;
 /** Collectors the admin view shows at once with no owner picked. */
 export const ADMIN_STATUS_OWNERS = 25;
 /** Collectors the admin owner picker lists. */
 export const ADMIN_OWNER_LIST = 200;
 
-type StatusCaps = { queued: number; queuedLabelled: number; sets: number; problemsPerSet: number; problemCards: number };
+type StatusCaps = {
+  queued: number;
+  queuedLabelled: number;
+  sets: number;
+  problemsPerSet: number;
+  problemCards: number;
+  errorsPerSet: number;
+};
 
 // ───────────────────────────────────────────────────────────────────────────
 // Settings, and what a saved sign-in starts
@@ -978,6 +994,16 @@ const countsValidator = v.object({
   skipped: v.number(),
 });
 
+/** A card waiting for the next sync: NB's number and label, never a marketplace id. */
+const queuedCardValidator = v.object({
+  cardId: v.id("cardChecklist"),
+  cardNo: v.optional(v.string()),
+  cardLabel: v.optional(v.string()),
+  variantId: v.id("selectorOptions"),
+  setLabel: v.string(),
+  changedAt: v.number(),
+});
+
 const platformStatusValidator = v.object({
   platform: listingPlatformValidator,
   connected: v.boolean(),
@@ -1023,20 +1049,34 @@ const platformStatusValidator = v.object({
    * together with `awaitingSellerSince`.
    */
   sellerAccountStalled: v.optional(v.union(v.literal("gaveUp"), v.literal("noSellerProfile"))),
-  /** Cards waiting for the next sync, oldest first, `STATUS_CAPS.queued` at most. */
+  /**
+   * NEO-759: the total of this platform's listed cards (listings) across all of
+   * the owner's sets: the stored running total (`marketplaceListedTotals`), or
+   * the sum over the sets read here until the first recount lands.
+   */
+  listedTotal: v.number(),
+  /** NEO-759: `listedTotal` is a floor ("N+"): no stored total yet, and the sets read were cut at `STATUS_CAPS.sets`. */
+  listedTotalAtLeast: v.optional(v.literal(true)),
+  /** Cards waiting for the next sync, oldest first, `STATUS_CAPS.queued` at most. Kept for the admin screen. */
   queued: v.object({
-    cards: v.array(
-      v.object({
-        cardId: v.id("cardChecklist"),
-        cardNo: v.optional(v.string()),
-        cardLabel: v.optional(v.string()),
-        variantId: v.id("selectorOptions"),
-        setLabel: v.string(),
-        changedAt: v.number(),
-      }),
-    ),
+    cards: v.array(queuedCardValidator),
     more: v.boolean(),
   }),
+  /**
+   * NEO-759: the same window grouped by set, oldest first. `cards` (labelled)
+   * only while the set has fewer than `QUEUE_SET_LINE_FROM` cards queued; from
+   * that many it is one line (`count`, `oldestAt`). When `queued.more`, counts
+   * are of the window, a floor.
+   */
+  queuedSets: v.array(
+    v.object({
+      variantId: v.id("selectorOptions"),
+      setLabel: v.string(),
+      count: v.number(),
+      oldestAt: v.number(),
+      cards: v.optional(v.array(queuedCardValidator)),
+    }),
+  ),
   /** Each set's last result, most recent run first, `STATUS_CAPS.sets` at most. */
   sets: v.array(
     v.object({
@@ -1050,6 +1090,10 @@ const platformStatusValidator = v.object({
       problemsTotal: v.number(),
       /** The first few only; the rest through `syncSetProblems`. */
       problems: v.array(syncProblemValidator),
+      /** NEO-759: this set's errors (reportable held-back cards), `STATUS_CAPS.errorsPerSet` at most. */
+      errors: v.array(syncProblemValidator),
+      /** NEO-759: every reportable held-back card the record kept (the stored 200 at most). */
+      errorsTotal: v.number(),
       /** NEO-415: this set's run, in order: the one running now, else the last one. */
       steps: v.array(syncStepValidator),
     }),
@@ -1159,6 +1203,8 @@ async function platformStatus(
       ...(r.counts !== undefined ? { counts: r.counts } : {}),
       problemsTotal: r.problemsTotal ?? r.problems.length,
       problems,
+      errors: [],
+      errorsTotal: 0,
       steps: stepsOf(r, r.status === "running" && !live(r)),
     });
   }
@@ -1193,7 +1239,9 @@ async function platformStatus(
     ...(state?.drainScheduledAt !== undefined ? { scheduledAt: state.drainScheduledAt } : {}),
     ...(state?.lastDrainAt !== undefined ? { lastDrainAt: state.lastDrainAt } : {}),
     ...wait,
+    listedTotal: records.reduce((sum, r) => sum + (r.counts?.listed ?? 0), 0),
     queued: { cards, more: rows.length > caps.queued },
+    queuedSets: [],
     sets,
   };
 }

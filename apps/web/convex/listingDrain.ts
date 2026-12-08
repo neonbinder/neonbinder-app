@@ -103,6 +103,7 @@ import {
   type PlannedBscPut,
 } from "./lib/bscSheetPlan";
 import { ensureBscSellerIdFetch } from "./bscSellerId";
+import { storedProblems } from "../lib/collection/sync-report";
 import { settleAwaitingRequests } from "./requests";
 import {
   closeBscSellerSession,
@@ -879,7 +880,7 @@ export const finishVariant = internalMutation({
         lastError: undefined,
         counts: o.counts,
         belowMinimum: o.belowMinimum,
-        problems: o.problems.slice(0, MAX_STORED_PROBLEMS),
+        problems: storedProblems(o.problems, MAX_STORED_PROBLEMS),
         problemsTotal: o.problemsTotal,
         conditionsPushed: [...pushed],
         lastUpdated: now,
@@ -893,7 +894,7 @@ export const finishVariant = internalMutation({
         leaseToken: undefined,
         leaseExpiresAt: undefined,
         lastError: o.error.slice(0, MAX_ERROR),
-        ...(o.problems ? { problems: o.problems.slice(0, MAX_STORED_PROBLEMS) } : {}),
+        ...(o.problems ? { problems: storedProblems(o.problems, MAX_STORED_PROBLEMS) } : {}),
         ...(o.problemsTotal !== undefined ? { problemsTotal: o.problemsTotal } : {}),
         conditionsPushed: [...pushed],
         lastUpdated: now,
@@ -1941,7 +1942,7 @@ async function syncVariant(
       {
         kind: "ok",
         counts: { listed: 0, pushed: 0, zeroed: 0, skipped: distinctCards(stored) },
-        problems: stored.slice(0, MAX_STORED_PROBLEMS),
+        problems: storedProblems(stored, MAX_STORED_PROBLEMS),
         problemsTotal: stored.length,
         conditionsPushed: [],
       },
@@ -1973,7 +1974,7 @@ async function syncVariant(
       {
         kind: "error",
         error: failure.message,
-        ...(problems ? { problems: problems.slice(0, MAX_STORED_PROBLEMS), problemsTotal: problems.length } : {}),
+        ...(problems ? { problems: storedProblems(problems, MAX_STORED_PROBLEMS), problemsTotal: problems.length } : {}),
       },
       false,
     );
@@ -2088,7 +2089,7 @@ async function syncVariant(
       return { kind: "off" };
     }
     if (binding === "conflict") {
-      await finish({ kind: "error", error: SELLER_CONFLICT_ERROR, problems: problems.slice(0, MAX_STORED_PROBLEMS), problemsTotal: problems.length }, false);
+      await finish({ kind: "error", error: SELLER_CONFLICT_ERROR, problems: storedProblems(problems, MAX_STORED_PROBLEMS), problemsTotal: problems.length }, false);
       return { kind: "sellerConflict" };
     }
     // NEO-475: the conditions this run lists under go on the record BEFORE
@@ -2174,7 +2175,7 @@ async function syncVariant(
         {
           kind: "error",
           error: putFailure.message,
-          problems: problems.slice(0, MAX_STORED_PROBLEMS),
+          problems: storedProblems(problems, MAX_STORED_PROBLEMS),
           problemsTotal: problems.length,
           conditionsPushed: [...listedConditions],
         },
@@ -2188,7 +2189,7 @@ async function syncVariant(
     {
       kind: "ok",
       counts: { listed: plan.counts.listed, pushed, zeroed, skipped: distinctCards(problems) },
-      problems: problems.slice(0, MAX_STORED_PROBLEMS),
+      problems: storedProblems(problems, MAX_STORED_PROBLEMS),
       problemsTotal: problems.length,
       conditionsPushed: [...listedConditions],
     },
