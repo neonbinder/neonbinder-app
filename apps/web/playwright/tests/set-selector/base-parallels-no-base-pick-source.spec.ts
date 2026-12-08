@@ -33,6 +33,7 @@ import {
   columnSelection,
   drillToCustom,
   escapeRe,
+  followParallelBuild,
   setBuilderReady,
   syncChecklistButton,
 } from "../../support/set-builder";
@@ -178,6 +179,9 @@ test(
     // from the type, and pressing it from Silver's row no longer hides its ledger).
     await expect(copying(SILVER)).toBeVisible();
     await section.getByRole("button", { name: `Build 2 parallels from ${SILVER}`, exact: true, disabled: false }).click();
+    // NEO-722 (Jason, 2026-12-08): the build reads BSC per parallel, so it is followed one
+    // parallel at a time, each "— k of N" tick its own 7 s plus BSC's seconds (GUIDE R5).
+    await followParallelBuild(page, SILVER, { what: `the ${SILVER} parallels build` });
     const ledger = page.getByRole("region", { name: `${SILVER} parallels — 2 built` });
     await expect(ledger.getByRole("heading", { name: `${SILVER} parallels — 2 built`, exact: true })).toBeVisible();
     for (const name of [GOLD, BLUE]) {
