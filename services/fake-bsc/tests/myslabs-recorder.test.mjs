@@ -760,6 +760,17 @@ describe("myslabs-capture: the PUT body variants (U9) and refusal text", () => {
     assert.equal(trimUrls("http://[bad/p?q=1"), "http://[bad/p");
   });
 
+  it("errorTextOf trims URLs too, so U3, U4 and U9 text never carry a query", async () => {
+    const signed = "https://s3.example.invalid/media/5001_1.jpg?X-Amz-Signature=SECRET-SIG";
+    assert.equal(errorTextOf({ detail: `bad ${signed}` }), "bad https://s3.example.invalid/media/5001_1.jpg");
+    assert.equal(errorTextOf({ error: `see ${signed}` }), "see https://s3.example.invalid/media/5001_1.jpg");
+    // end to end: the late PUT on the deleted slab answers 404 with the URL echoed
+    const made = api({ "PUT /slabs/*": ({ path, body }) => (made.stub.state.slabs.has(Number(path.split("/").pop())) ? { status: 200, body: { id: Number(path.split("/").pop()), ...JSON.parse(body) } } : { status: 404, body: { detail: `late ${signed}` } }) });
+    const { out, lines } = await run(made.api, null);
+    assert.equal(out.findings.u4.text, "late https://s3.example.invalid/media/5001_1.jpg");
+    assert.ok(!JSON.stringify({ f: out.findings, l: findingsLines(out.findings), lines }).includes("SECRET-SIG"));
+  });
+
   it("a refusal that echoes the picture URL with a query never stores the query (end to end)", async () => {
     const made = api({ "PUT /slabs/*": () => ({ status: 422, body: { slab_image_1: `Bad image ${IMAGE}?X-Amz-Signature=SECRET-SIG` } }) });
     const { out, lines } = await run(made.api, null);

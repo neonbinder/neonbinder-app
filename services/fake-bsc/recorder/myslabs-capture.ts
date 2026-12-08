@@ -19,7 +19,7 @@ import { DUPLICATE, endpointName, REFUSED, SOLD } from "../src/myslabs/sample";
 import type { MyslabsOp } from "../src/myslabs/paths";
 import { keySegment, shapeOf, type Shape } from "../src/shape";
 import { captureDate, GUARDED_SIGNALS, holdStdioErrors } from "./ebay-capture";
-import { errorTextOf, MyslabsStop, type MyslabsApi, type MyslabsCall, type MyslabsResponse } from "./myslabs-api";
+import { errorTextOf, MyslabsStop, trimUrls, type MyslabsApi, type MyslabsCall, type MyslabsResponse } from "./myslabs-api";
 
 export interface StoredCapture {
   endpoint: string;
@@ -169,23 +169,8 @@ const MAX_TEXT = 200;
 const MAX_ERROR_KEYS = 20;
 const MAX_ERROR_STRINGS = 10;
 
-/**
- * Every URL in a string cut to its origin and path (no credentials, query or
- * fragment): a field error can echo the slab's picture URL with a signed query.
- * A URL the parser refuses is cut at its first `?` or `#`.
- */
-export function trimUrls(v: string): string {
-  return v.replace(/https?:\/\/[^\s"'<>)\]]+/gi, (m) => {
-    try {
-      const u = new URL(m);
-      return `${u.origin}${u.pathname}`;
-    } catch {
-      return m.split(/[?#]/)[0].replace(/\/\/[^/@]*@/, "//");
-    }
-  });
-}
-
 /** A printable-ASCII copy of a string with its URLs trimmed, at most 200 characters. */
+export { trimUrls };
 const plainText = (v: string): string => trimUrls(v).replace(/[^\x20-\x7e]/g, "?").slice(0, MAX_TEXT);
 
 export interface ErrorBodyDescription {
