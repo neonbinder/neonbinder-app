@@ -3446,19 +3446,124 @@ async function storeSelectorOptionsUntilDone(
   };
 }
 
+/** The arguments `storeSelectorOptions` takes, as a plain type. */
+type StoreSelectorOptionsArgs = {
+  level: (typeof levelValidator)["type"];
+  options: Array<{
+    value: string;
+    platformData: {
+      bsc?: string | string[];
+      sportlots?: string | string[];
+      sportlotsDisplay?: string;
+    };
+  }>;
+  parentId?: Id<"selectorOptions">;
+  coveredSides?: PlatformSide[];
+  returnedIds?: { bsc?: string[]; sportlots?: string[] };
+};
+
+/** One option on the wire: a name and the marketplace ids that came with it. */
+const storeSelectorOptionsInputValidator = v.array(
+  v.object({
+    value: v.string(),
+    platformData: v.object({
+      bsc: v.optional(v.union(v.string(), v.array(v.string()))),
+      sportlots: v.optional(v.union(v.string(), v.array(v.string()))),
+      sportlotsDisplay: v.optional(v.string()),
+    }),
+  }),
+);
+
+const storeSelectorOptionsResultValidator = v.object({
+  success: v.boolean(),
+  message: v.string(),
+  optionsCount: v.number(),
+  /** Rows whose marketplace link was removed (NEO-211 D). Capped; see total. */
+  unlinked: v.array(unlinkedEntryValidator),
+  unlinkedTotal: v.number(),
+  /**
+   * Rows whose primary id on a side was REPLACED by a different one for the
+   * same set — a marketplace re-slug healed by the name tier. Not a loss (the
+   * slot key is reused, so every card on it keeps resolving), but it is a
+   * silent rebinding of every card under that row, so it is reported.
+   */
+  relinked: v.array(unlinkedEntryValidator),
+  relinkedTotal: v.number(),
+  /**
+   * NEO-237 — manufacturer rows whose SportLots PLACEHOLDER link (the
+   * all-brands option id a hand-typed brand is born with) was replaced by
+   * the brand's own id this run, matched by name. Its own count, not
+   * `relinked`: a re-slug reattributes every card on the slot to a
+   * different marketplace set, and that is what `relinked` warns about; a
+   * placeholder never attributed anything. Still counted, not silent,
+   * because the row's Sets column now fetches the brand's own SportLots
+   * list instead of the narrowed all-brands list. Zero on every normal
+   * sync.
+   */
+  linkedFromPlaceholder: v.number(),
+  /**
+   * Sides whose `returnedIds` list was over the cap and so were treated as
+   * NOT covered this run: everything was still stored additively, but
+   * nothing was unlinked on them. Empty on every normal sync.
+   */
+  returnedIdsTruncatedSides: v.array(platformSideValidator),
+  /**
+   * NEO-237 — manufacturer-level options whose value folds to the reserved
+   * All Brands view name and so were NOT inserted (matched rows are still
+   * linked). Reported, never renamed. Zero on every normal sync.
+   */
+  reservedNamesSkipped: v.number(),
+  /**
+   * NEO-296 — how many of `options` this call actually reached. Less than
+   * `options.length` exactly when the write budget ran out.
+   */
+  itemsProcessed: v.number(),
+  /**
+   * NEO-296 — this call stopped on `SELECTOR_STORE_WRITE_BUDGET` rather than
+   * on the end of the list. Re-send the IDENTICAL list to continue: the
+   * stored prefix re-matches for free and the call walks into the tail.
+   */
+  hasMore: v.boolean(),
+  /**
+   * NEO-296 — inserts plus patches this transaction made, for the log and
+   * for a caller that wants to size its own batches. See
+   * `SELECTOR_STORE_WRITE_BUDGET` for what one operation is.
+   */
+  writeOps: v.number(),
+  /**
+   * NEO-300 — options that name a row already living ELSEWHERE in this
+   * variant type's subtree (an operator grouping moved it between insert
+   * and parallel). Left exactly where it is: no new row, no move, no
+   * rename, no platform write. One entry per held row, NB names only,
+   * capped at `UNLINK_NOTICE_LIMIT`; the total is `heldElsewhereTotal`.
+   * Recomputed per page over the items reached — the last page is the whole
+   * answer. Empty at every level above `insert`.
+   */
+  heldElsewhere: v.array(heldElsewhereEntryValidator),
+  heldElsewhereTotal: v.number(),
+  /**
+   * NEO-300 (security audit) — items WITHHELD because of what the subtree
+   * holds: their ids are on several rows elsewhere (`heldByMany`), or the
+   * modal's `existingId` names a subtree row that does not hold the item's
+   * id (`idsDisagree`). Nothing was written for them; the operator is told
+   * rather than only the log. Capped at `UNLINK_NOTICE_LIMIT`; the true
+   * count is `withheldElsewhereTotal`. Recomputed per page — last page wins.
+   */
+  withheldElsewhere: v.array(withheldElsewhereEntryValidator),
+  withheldElsewhereTotal: v.number(),
+  /**
+   * NEO-300 (security audit) — the subtree walk was needed but a bound
+   * (`MAX_SUBTREE_WALK_INSERTS` / `MAX_SUBTREE_WALK_DOCUMENTS`) stopped it,
+   * so this call matched against siblings only and a grouped row may have
+   * been re-created. False on every real set. Last page wins.
+   */
+  subtreeWalkSkipped: v.boolean(),
+});
+
 export const storeSelectorOptions = mutation({
   args: {
     level: levelValidator,
-    options: v.array(
-      v.object({
-        value: v.string(),
-        platformData: v.object({
-          bsc: v.optional(v.union(v.string(), v.array(v.string()))),
-          sportlots: v.optional(v.union(v.string(), v.array(v.string()))),
-          sportlotsDisplay: v.optional(v.string()),
-        }),
-      }),
-    ),
+    options: storeSelectorOptionsInputValidator,
     parentId: v.optional(v.id("selectorOptions")),
     /**
      * The sides this call fetched SUCCESSFULLY. Absent = "I am not telling
@@ -3480,894 +3585,964 @@ export const storeSelectorOptions = mutation({
      */
     returnedIds: v.optional(returnedIdsValidator),
   },
-  returns: v.object({
-    success: v.boolean(),
-    message: v.string(),
-    optionsCount: v.number(),
-    /** Rows whose marketplace link was removed (NEO-211 D). Capped; see total. */
-    unlinked: v.array(unlinkedEntryValidator),
-    unlinkedTotal: v.number(),
-    /**
-     * Rows whose primary id on a side was REPLACED by a different one for the
-     * same set — a marketplace re-slug healed by the name tier. Not a loss (the
-     * slot key is reused, so every card on it keeps resolving), but it is a
-     * silent rebinding of every card under that row, so it is reported.
-     */
-    relinked: v.array(unlinkedEntryValidator),
-    relinkedTotal: v.number(),
-    /**
-     * NEO-237 — manufacturer rows whose SportLots PLACEHOLDER link (the
-     * all-brands option id a hand-typed brand is born with) was replaced by
-     * the brand's own id this run, matched by name. Its own count, not
-     * `relinked`: a re-slug reattributes every card on the slot to a
-     * different marketplace set, and that is what `relinked` warns about; a
-     * placeholder never attributed anything. Still counted, not silent,
-     * because the row's Sets column now fetches the brand's own SportLots
-     * list instead of the narrowed all-brands list. Zero on every normal
-     * sync.
-     */
-    linkedFromPlaceholder: v.number(),
-    /**
-     * Sides whose `returnedIds` list was over the cap and so were treated as
-     * NOT covered this run: everything was still stored additively, but
-     * nothing was unlinked on them. Empty on every normal sync.
-     */
-    returnedIdsTruncatedSides: v.array(platformSideValidator),
-    /**
-     * NEO-237 — manufacturer-level options whose value folds to the reserved
-     * All Brands view name and so were NOT inserted (matched rows are still
-     * linked). Reported, never renamed. Zero on every normal sync.
-     */
-    reservedNamesSkipped: v.number(),
-    /**
-     * NEO-296 — how many of `options` this call actually reached. Less than
-     * `options.length` exactly when the write budget ran out.
-     */
-    itemsProcessed: v.number(),
-    /**
-     * NEO-296 — this call stopped on `SELECTOR_STORE_WRITE_BUDGET` rather than
-     * on the end of the list. Re-send the IDENTICAL list to continue: the
-     * stored prefix re-matches for free and the call walks into the tail.
-     */
-    hasMore: v.boolean(),
-    /**
-     * NEO-296 — inserts plus patches this transaction made, for the log and
-     * for a caller that wants to size its own batches. See
-     * `SELECTOR_STORE_WRITE_BUDGET` for what one operation is.
-     */
-    writeOps: v.number(),
-    /**
-     * NEO-300 — options that name a row already living ELSEWHERE in this
-     * variant type's subtree (an operator grouping moved it between insert
-     * and parallel). Left exactly where it is: no new row, no move, no
-     * rename, no platform write. One entry per held row, NB names only,
-     * capped at `UNLINK_NOTICE_LIMIT`; the total is `heldElsewhereTotal`.
-     * Recomputed per page over the items reached — the last page is the whole
-     * answer. Empty at every level above `insert`.
-     */
-    heldElsewhere: v.array(heldElsewhereEntryValidator),
-    heldElsewhereTotal: v.number(),
-    /**
-     * NEO-300 (security audit) — items WITHHELD because of what the subtree
-     * holds: their ids are on several rows elsewhere (`heldByMany`), or the
-     * modal's `existingId` names a subtree row that does not hold the item's
-     * id (`idsDisagree`). Nothing was written for them; the operator is told
-     * rather than only the log. Capped at `UNLINK_NOTICE_LIMIT`; the true
-     * count is `withheldElsewhereTotal`. Recomputed per page — last page wins.
-     */
-    withheldElsewhere: v.array(withheldElsewhereEntryValidator),
-    withheldElsewhereTotal: v.number(),
-    /**
-     * NEO-300 (security audit) — the subtree walk was needed but a bound
-     * (`MAX_SUBTREE_WALK_INSERTS` / `MAX_SUBTREE_WALK_DOCUMENTS`) stopped it,
-     * so this call matched against siblings only and a grouped row may have
-     * been re-created. False on every real set. Last page wins.
-     */
-    subtreeWalkSkipped: v.boolean(),
-  }),
+  returns: storeSelectorOptionsResultValidator,
   handler: async (ctx, args) => {
     await requireAdmin(ctx);
-    const { level, options, parentId } = args;
-
-    if (options.length > MAX_SYNC_ITEMS) {
-      throw new Error(
-        `storeSelectorOptions: ${options.length} options exceeds the ` +
-          `${MAX_SYNC_ITEMS}-per-call limit`,
-      );
-    }
-
-    // NEO-334 — sub-variants live only under an Insert type's inserts. Every
-    // item in a call shares the one parent, so the whole call is refused
-    // before anything is read or written (see `assertSubVariantParent`).
-    await assertSubVariantParent(ctx, level, parentId);
-
-    // NEO-71-74: every option in this batch shares one parentId — fetch its
-    // already-complete `features` snapshot once and copy it onto every
-    // fresh insert below (write-once feature snapshots: see
-    // deriveOwnLevelFeatures in convex/features/deriveCardFeatures.ts).
-    const parentRowForCopyDown = parentId ? await ctx.db.get(parentId) : null;
-    const parentFeatures: Record<string, string> | undefined =
-      parentRowForCopyDown?.features;
-    // NEO-277: the parent's set-level team, copied onto every fresh insert
-    // below exactly as `features` is — once, at creation. Never re-applied to
-    // a row that already exists (see schema.ts `teamIds`).
-    const parentTeamDefault = inheritedTeamDefault(parentRowForCopyDown);
-
-    // The sibling snapshot. This is the ONLY set of rows this call may touch —
-    // tier 0's client-supplied ids are resolved against it rather than through
-    // ctx.db.get, so a caller cannot steer a write at a row under a different
-    // parent or level.
-    const existingOptions = await ctx.db
-      .query("selectorOptions")
-      .withIndex("by_level_and_parent", (q) =>
-        q.eq("level", level).eq("parentId", parentId),
-      )
-      .collect();
-
-    // Levels where downstream fetches require a BSC slug. SL is excluded
-    // — its adapter doesn't filter on setName and does its own DB lookup
-    // for the radio-button ID, so a setName row legitimately can lack
-    // platformData.sportlots. A missing BSC slug at sport/year/setName
-    // *will* cause fetchCardChecklist / fetchRawOptions to fail the
-    // precondition, so warn early to make the cascade upstream visible.
-    const BSC_REQUIRED_LEVELS = new Set(["sport", "year", "setName"]);
-    const warnIfIncomplete = (
-      rowId: Id<"selectorOptions"> | "new",
-      value: string,
-      bscId: string | undefined,
-    ) => {
-      if (!BSC_REQUIRED_LEVELS.has(level)) return;
-      if (bscId) return;
-      console.warn(
-        `[storeSelectorOptions] row missing BSC platform slug — level=${level} ` +
-          `value=${value} id=${rowId}. Downstream BSC fetches will hit the ` +
-          `missing-slug precondition.`,
-      );
-    };
-
-    // The wire still speaks marketplace IDs. These upper levels
-    // (sport/year/manufacturer/setName) carry exactly one per side.
-    const items: IncomingItem[] = options.map((option) => {
-      const bsc = wireToIds(option.platformData.bsc)[0];
-      const sportlots = wireToIds(option.platformData.sportlots)[0];
-      return {
-        value: option.value,
-        ids: {
-          ...(bsc ? { bsc } : {}),
-          ...(sportlots ? { sportlots } : {}),
-        },
-      };
-    });
-
-    // NEO-211 — a `returnedIds` side over the cap DEGRADES, it does not throw.
-    // The old throw took down a real sync: SportLots lists 2,563 sets for one
-    // year, the form passed them all, and "Save 76 sets" never completed. The
-    // bound only ever guarded the UNLINK pass, so an oversized list costs an
-    // unlink notice for this run — not the operator's saved work. The side
-    // falls back to the items for staleness (the pre-`returnedIds` behaviour)
-    // and is dropped from coverage, so nothing is unlinked on it.
-    const { truncatedSides } = checkReturnedIds(args.returnedIds, "storeSelectorOptions");
-    const itemUniverse = resolveReturnedIds(items, undefined);
-    const effectiveReturnedIds = args.returnedIds
-      ? {
-          bsc: truncatedSides.includes("bsc")
-            ? [...itemUniverse.bsc]
-            : (args.returnedIds.bsc ?? []),
-          sportlots: truncatedSides.includes("sportlots")
-            ? [...itemUniverse.sportlots]
-            : (args.returnedIds.sportlots ?? []),
-        }
-      : undefined;
-    // NEO-239 (audit F1/R1) — NARROW COVERAGE SERVER-SIDE.
-    //
-    // `coveredSides` arrives from the client, which builds it from ERRORS. A
-    // side skipped for want of marketplace ids raises no error, so it would
-    // arrive marked covered with an empty `returnedIds` — and the unlink pass
-    // below would then read "this side returned nothing" as "upstream dropped
-    // every set" and detach the primary slot of every sibling row on it.
-    //
-    // `fetchAggregatedOptions` already subtracts its own `skippedSides`, but an
-    // SPA bundle deployed before this ticket keeps sending the old shape for
-    // its whole cache lifetime, and a Convex deploy is a hard cutover. So the
-    // mutation re-derives the answer from the parent chain it can read itself.
-    // A side the chain cannot scope is not covered, whatever the caller says.
-    const parentChain = await loadResolvabilityChain(ctx, parentId);
-    // NO `level` here, deliberately, and it is a different question from the
-    // fetch's. The fetch asks "can this side ANSWER at this level?" — which
-    // includes whether it serves the level at all. The store is not fetching:
-    // its only job (audit F1/R1) is to refuse coverage for a side the chain
-    // carries no ids for, so a caller cannot license the unlink pass on a
-    // marketplace that was never reachable. Applying the served-level table
-    // here would ALSO block a legitimate unlink the caller declared with
-    // evidence — a reconciled variantType batch that says "SportLots answered,
-    // and this row's id was not in it".
-    //
-    // NEO-287 — the pause is threaded in here too. A paused side was not asked
-    // this run, so a caller that still declares it covered (an SPA bundle from
-    // before the pause, or one that did not read `pausedSides`) is refused the
-    // same way: nothing is unlinked on a marketplace nobody queried.
-    const chainResolution = resolvableSides(parentChain, { paused: pausedSides() });
-    const effectiveCovered = (args.coveredSides ?? [])
-      .filter((side) => !truncatedSides.includes(side))
-      .filter((side) => {
-        if (chainResolution[side].resolvable) return true;
-        console.warn(
-          `[storeSelectorOptions] dropping ${side} from coveredSides — ` +
-            (chainResolution[side].paused
-              ? `${side} is paused`
-              : `the parent chain carries no ${side} ids`) +
-            ` — missing=${missingSummary(chainResolution[side])}. Nothing will ` +
-            `be unlinked on that side.`,
-        );
-        return false;
-      });
-
-    // NEO-300 — the rest of the variant type's subtree, read only when some
-    // option names an id no sibling holds. Same rule and same reason as
-    // `storeReconciledOptions`; see `loadSyncHoldersElsewhere`.
-    const subtree = itemsReachPastSiblings(existingOptions, items)
-      ? await loadSyncHoldersElsewhere(ctx, {
-          level,
-          parent: parentRowForCopyDown,
-          siblings: existingOptions,
-          items,
-        })
-      : null;
-
-    const plan = planSelectorSync({
-      existing: existingOptions,
-      items,
-      coveredSides: effectiveCovered,
-      returnedIds: effectiveReturnedIds,
-      ...(subtree
-        ? {
-            elsewhereInSubtree: subtree.rows,
-            // NEO-312 — fail closed on a side a bound kept the walk from
-            // finishing: withheld and reported, never stored.
-            elsewhereUncheckedSides: subtree.uncheckedSides,
-          }
-        : {}),
-      // NEO-237 — at manufacturer level, SportLots' all-brands option id is a
-      // PLACEHOLDER link, not a live brand id: `addCustomSelectorOption`
-      // writes it on every hand-typed brand, and the fetch that finally lists
-      // that brand under its own id also returns the option, so without this
-      // the name tier withheld the real id forever. Level-gated the way
-      // `slotIsSlAllBrands` is: the same id on any other level would be a
-      // different bug, and one worth seeing. Marketplace vocabulary, compared
-      // inside the sync boundary only (`slBrandAxis.ts`).
-      ...(level === "manufacturer"
-        ? {
-            isPlaceholderId: (side: "bsc" | "sportlots", id: string) =>
-              side === "sportlots" && isSlAllBrandsBrandId(id),
-          }
-        : {}),
-      // NEO-334 — at variantType level the name tier matches by WORD:
-      // singular and plural are one word and a set has one Base, so an
-      // incoming "Inserts" links to an existing "Insert" (additive, never a
-      // rename) instead of minting a second sibling. Unsafe links withhold.
-      ...(level === "variantType" ? { sameName: sameTitleWord } : {}),
-    });
-    if (plan.ambiguities.length > 0) {
-      // Deliberately log-only: an ambiguity names sibling rows and is exactly
-      // the backend detail NEO-47 keeps out of reactive state.
-      console.warn(
-        `[storeSelectorOptions] withheld ${plan.ambiguities.length} item(s) ` +
-          `at level=${level}: ` +
-          JSON.stringify(plan.ambiguities.slice(0, 10)),
-      );
-    }
-
-    // Working copies of the slot maps, one per row we touch. Built up across
-    // the match pass and the unlink pass, then diffed against what is stored
-    // so the NEO-85 write-if-changed guard still holds for both.
-    type Working = {
-      row: (typeof existingOptions)[number];
-      platformData: (typeof existingOptions)[number]["platformData"];
-      platformLabels: (typeof existingOptions)[number]["platformLabels"];
-      platformFacets: (typeof existingOptions)[number]["platformFacets"];
-      platformSlotSeq: (typeof existingOptions)[number]["platformSlotSeq"];
-      primaryPlatformId: (typeof existingOptions)[number]["primaryPlatformId"];
-      declinedUpstreamLabels: (typeof existingOptions)[number]["declinedUpstreamLabels"];
-      sportConfig?: (typeof existingOptions)[number]["sportConfig"];
-      /**
-       * Write-if-changed carrier for `metadata`. Since NEO-334 the store adds
-       * nothing to it (no role, no insert/parallel flag), so it stays equal to
-       * the stored value and costs no patch.
-       */
-      metadata?: (typeof existingOptions)[number]["metadata"];
-    };
-    const byRowId = new Map<string, (typeof existingOptions)[number]>();
-    for (const row of existingOptions) byRowId.set(row._id, row);
-    const working = new Map<string, Working>();
-    const workingFor = (row: (typeof existingOptions)[number]): Working => {
-      let w = working.get(row._id);
-      if (!w) {
-        w = {
-          row,
-          platformData: row.platformData,
-          platformLabels: row.platformLabels,
-          platformFacets: row.platformFacets,
-          platformSlotSeq: row.platformSlotSeq,
-          primaryPlatformId: row.primaryPlatformId,
-          declinedUpstreamLabels: row.declinedUpstreamLabels,
-          metadata: row.metadata,
-        };
-        working.set(row._id, w);
-      }
-      return w;
-    };
-    /**
-     * NEO-729 — does this row carry its own BSC `variant` axis (a BSC parallel
-     * filed as an insert)? Such a row is skipped by this level's BSC refresh
-     * and stale-primary unlink: the fetch here knows only the Insert type's
-     * axis, so it cannot vouch for or against the row's `variantName`.
-     */
-    const ownsAxis = (w: Working) =>
-      ownsBscVariantAxis({
-        level: w.row.level,
-        platformData: w.platformData,
-        platformFacets: w.platformFacets,
-      });
-
-    /**
-     * NEO-296 — the patch this working row WOULD get, or `{}` for none.
-     *
-     * Extracted from the write pass so the budget counts exactly what the
-     * write pass writes. Two copies of this comparison would be a budget that
-     * drifts from the thing it bounds, and the drift would be silent: a store
-     * that reports `writeOps: 800` while spending 1,200.
-     *
-     * NEO-85's write-if-changed guard lives here. A matched row that differs
-     * in nothing costs no operation and no budget, which is what makes a
-     * replayed payload walk forward instead of re-spending its budget on the
-     * prefix it already stored.
-     */
-    const pendingPatchFor = (w: Working): Record<string, unknown> => {
-      const mergedPlatformData = pruneEmptySides({ ...w.platformData });
-      const mergedLabels = pruneEmptySides({ ...(w.platformLabels ?? {}) });
-      const mergedFacets = pruneEmptySides({ ...(w.platformFacets ?? {}) });
-      const nextLabels =
-        Object.keys(mergedLabels).length > 0 ? mergedLabels : undefined;
-      const nextFacets =
-        Object.keys(mergedFacets).length > 0 ? mergedFacets : undefined;
-
-      const patch: Record<string, unknown> = {};
-      if (!valuesDeepEqual(mergedPlatformData, w.row.platformData)) {
-        patch.platformData = mergedPlatformData;
-      }
-      if (!valuesDeepEqual(nextLabels ?? null, w.row.platformLabels ?? null)) {
-        patch.platformLabels = nextLabels;
-      }
-      if (!valuesDeepEqual(nextFacets ?? null, w.row.platformFacets ?? null)) {
-        patch.platformFacets = nextFacets;
-      }
-      if (
-        !valuesDeepEqual(
-          w.platformSlotSeq ?? {},
-          w.row.platformSlotSeq ?? {},
-        )
-      ) {
-        patch.platformSlotSeq = w.platformSlotSeq;
-      }
-      if (
-        !valuesDeepEqual(
-          w.primaryPlatformId ?? null,
-          w.row.primaryPlatformId ?? null,
-        )
-      ) {
-        patch.primaryPlatformId = w.primaryPlatformId;
-      }
-      if (
-        !valuesDeepEqual(
-          w.declinedUpstreamLabels ?? null,
-          w.row.declinedUpstreamLabels ?? null,
-        )
-      ) {
-        patch.declinedUpstreamLabels = w.declinedUpstreamLabels;
-      }
-      if (w.sportConfig) patch.sportConfig = w.sportConfig;
-      if (!valuesDeepEqual(w.metadata ?? null, w.row.metadata ?? null)) {
-        patch.metadata = w.metadata;
-      }
-      return patch;
-    };
-
-    // NEO-291 / NEO-334 — the insert/parallel reading every insert/parallel-
-    // level row in this batch is born with, from its level and the parent
-    // variant type's kind (its title). One answer per call: the batch shares
-    // one parent. TRANSIENT: it feeds `deriveOwnLevelFeatures` below and is
-    // never written to the row's metadata.
-    //
-    // Nothing here confers a Base / Insert / Parallel kind any more (the
-    // NEO-239 `isBase` and NEO-306 `variantRole` conferral is gone): a variant
-    // type's kind is its title, which the row is created with.
-    const variantFlags = derivedVariantFlags(level, parentRowForCopyDown);
-
-    const linkedIds: Id<"selectorOptions">[] = [];
-    const relinkedAll: UnlinkedEntry[] = [];
-    const linkedFromPlaceholderAll: Array<{
-      id: Id<"selectorOptions">;
-      side: "bsc" | "sportlots";
-    }> = [];
-    let reservedNamesSkipped = 0;
-    /**
-     * NEO-296 — the two halves of the write budget.
-     *
-     * `inserts` are spent the moment they happen; `willPatch` holds the rows
-     * the write pass will touch, deduped, because a row is patched ONCE in
-     * that pass however many items or passes touched it. Their sum is what the
-     * budget bounds. A matched item that changes nothing adds to neither,
-     * which is exactly why re-sending the same list finishes the job.
-     */
-    let inserts = 0;
-    const willPatch = new Set<string>();
-    /** Items this call reached. The rest are the caller's next call. */
-    let itemsProcessed = 0;
-    // NEO-300 — the subtree walk's reads, counted at the call site and
-    // charged against this call's budget (capped at half, so every page
-    // still advances and the replay finishes). See `storeReconciledOptions`.
-    const writeBudget =
-      SELECTOR_STORE_WRITE_BUDGET -
-      Math.min(subtree?.reads ?? 0, SELECTOR_STORE_WRITE_BUDGET / 2);
-    const subtreeRowsById = new Map<string, Doc<"selectorOptions">>(
-      (subtree?.rows ?? []).map((row) => [row._id, row]),
-    );
-    const heldElsewhereById = new Map<string, HeldElsewhereEntry>();
-    const withheldElsewhereAll: WithheldElsewhereEntry[] = [];
-    // NEO-312 — asked before a matched row takes an id it does not hold yet.
-    const blockLink = linkBlocker(subtree);
-
-    for (let i = 0; i < options.length; i++) {
-      // The bound is checked BEFORE the item, so the last item admitted is the
-      // one that spent the budget rather than the one after it. Everything
-      // already decided is written by the passes below and commits with this
-      // transaction; the tail is untouched, never half-applied.
-      if (inserts + willPatch.size >= writeBudget) break;
-      itemsProcessed = i + 1;
-      const option = options[i];
-      const item = items[i];
-      const outcome = plan.outcomes[i];
-      if (outcome.kind === "withheld") {
-        // NEO-300 — a subtree withhold reaches the operator, not only the
-        // log. Sibling-level withholds are unchanged (log-only).
-        if (outcome.elsewhere) {
-          withheldElsewhereAll.push(
-            withheldElsewhereEntry(
-              option.value,
-              outcome.elsewhere,
-              subtreeRowsById,
-              subtree?.parentsById ?? new Map(),
-            ),
-          );
-        }
-        continue;
-      }
-
-      // NEO-300 — already in this variant type's subtree, where the operator
-      // put it. Nothing is written to it or for it (no insert, reparent,
-      // level change, rename, or platform refresh — a refresh from a fetch
-      // scoped to another level could only relink a row this call does not
-      // own). Reported instead.
-      if (outcome.kind === "heldElsewhere") {
-        const row = subtreeRowsById.get(outcome.rowId);
-        const entry =
-          row && subtree ? heldElsewhereEntry(row, subtree.parentsById) : null;
-        if (entry) heldElsewhereById.set(entry.id, entry);
-        continue;
-      }
-
-      if (outcome.kind === "matched") {
-        const row = byRowId.get(outcome.existingId)!;
-        const w = workingFor(row);
-        // NEO-137: refresh the PRIMARY SLOT's id per side rather than merging
-        // raw ids. Reusing the slot key is what keeps this row's cards
-        // resolving when a marketplace re-slugs a set — the id changes, the
-        // set does not. A side with no incoming id is not touched here; it is
-        // handled by the unlink pass, which only fires on a covered side.
-        const linkBlocks: LinkBlock[] = [];
-        for (const side of PLATFORM_SIDES) {
-          const incoming = item.ids[side];
-          if (!incoming) continue;
-          // NEO-729 — a row with its own BSC `variant` axis keeps its BSC
-          // primary. A different id is a refused refresh, told through the
-          // LinkBlock path.
-          if (side === "bsc" && ownsAxis(w)) {
-            if (incoming !== primaryId(w, side)) {
-              linkBlocks.push({ reason: "linkHeldElsewhere", holderIds: [row._id] });
-            }
-            continue;
-          }
-          // NEO-312 — one link, one row: an id another row already holds is
-          // not attached to this (matched) row. Its own links stand; the
-          // holder is named to the operator. See `linkBlocker`.
-          const block = blockLink(w, side, incoming);
-          if (block) {
-            linkBlocks.push(block);
-            continue;
-          }
-          // A name-tier match that lands on a DIFFERENT id than the row held
-          // is the re-slug heal. The slot key is reused, so nothing orphans —
-          // but every card under this row is now attributed to a different
-          // marketplace set, and that must not be silent.
-          //
-          // NEO-237 — unless what the row held was a PLACEHOLDER (the plan
-          // says which sides): then this is a hand-typed brand receiving its
-          // real SportLots id, counted under `linkedFromPlaceholder` instead.
-          const previousId = primaryId(w, side);
-          if (
-            outcome.tier === 2 &&
-            previousId !== undefined &&
-            previousId !== incoming
-          ) {
-            if (outcome.placeholderSides?.includes(side)) {
-              linkedFromPlaceholderAll.push({ id: row._id, side });
-            } else {
-              relinkedAll.push({ id: row._id, value: row.value, side });
-            }
-          }
-          // At these levels the item's display value IS the marketplace's own
-          // name for the set, so it is the label. Storing it is what lets
-          // `getSelectorSyncSuggestions` say "BSC calls this Topps" without a
-          // second fetch. Skip anything that would not survive validation
-          // rather than throwing the whole sync away over one bad name.
-          const labelCheck = checkSelectorValue(option.value);
-          const label = labelCheck.ok ? labelCheck.value : undefined;
-          const next = setPrimarySlotId(w, side, incoming, label);
-          w.platformData = next.platformData;
-          w.platformLabels = next.platformLabels;
-          w.platformFacets = tagSyncWrittenFacet(
-            next.platformFacets,
-            level,
-            side,
-            next.slot,
-          );
-          w.platformSlotSeq = next.platformSlotSeq;
-          // A decline is a decision about ONE label. If the marketplace now
-          // calls the set something else, the operator has not seen it yet.
-          const cleared = clearDeclinedIfLabelChanged(
-            w.declinedUpstreamLabels,
-            side,
-            label,
-          );
-          if (cleared.changed) w.declinedUpstreamLabels = cleared.next;
-        }
-
-        if (linkBlocks.length > 0) {
-          // NEO-729 — this row joins the holders, so a block naming the row
-          // itself (a refused refresh on a row with its own BSC axis)
-          // resolves to a holder.
-          const noticeParents = new Map(subtree?.parentsById ?? []);
-          if (parentRowForCopyDown) {
-            noticeParents.set(parentRowForCopyDown._id, parentRowForCopyDown);
-          }
-          withheldElsewhereAll.push(
-            linkWithheldEntry(
-              option.value,
-              linkBlocks,
-              new Map([...subtreeRowsById, [row._id as string, row]]),
-              noticeParents,
-            ),
-          );
-        }
-
-        warnIfIncomplete(
-          row._id,
-          option.value,
-          slotIds({ platformData: w.platformData }, "bsc")[0],
-        );
-
-        // NEO-96: backfill sportConfig onto a sport row that predates it (or
-        // whose earlier sync ran before defaults existed). Only ever ADDS —
-        // never overwrites a config already on the row, so an operator edit
-        // survives every subsequent sync.
-        if (level === "sport" && !row.sportConfig) {
-          const backfill = sportConfigDefaultsFor(option.value);
-          if (backfill) w.sportConfig = backfill;
-        }
-
-        // NEO-296 — charge the budget only if this row will ACTUALLY be
-        // patched. Asked through the same helper the write pass writes
-        // through, and deduped by row id, so the number the budget counts is
-        // the number of `db.patch` calls that follow.
-        if (Object.keys(pendingPatchFor(w)).length > 0) willPatch.add(row._id);
-
-        linkedIds.push(row._id);
-        continue;
-      }
-
-      // No match at any tier → insert. Unchanged from before, except that the
-      // marketplace's own name is now recorded as the slot label — and that
-      // the value is VALIDATED first (NEO-211 F4). Every other path that
-      // writes `value` has been through `checkSelectorValue` since NEO-211;
-      // insert was the one door still taking a marketplace string unchecked,
-      // so an upstream name carrying a newline or 4 KB of markup would become
-      // a row name no rename could later fix.
-      const valueCheck = checkSelectorValue(option.value);
-      if (!valueCheck.ok) {
-        console.warn(
-          `[storeSelectorOptions] skipped an unnameable option at ` +
-            `level=${level}: ${valueCheck.reason}`,
-        );
-        continue;
-      }
-      const insertValue = valueCheck.value;
-      // NEO-237 — the fourth door for the reserved view name. The operator's
-      // two doors refuse it (`checkCustomSelectorValue`, `planValueRename`)
-      // and `fetchAggregatedOptions` routes SportLots' all-brands option to
-      // the Unknown row by its ID before it reaches here (D6) — but that
-      // routing keys on the id SportLots serves today, and a marketplace is
-      // free to change it. If it does, the option falls through to this
-      // insert and becomes a manufacturer row named "All Brands" with
-      // `setNamePrefix: "All Brands"`, and every by-text drill on the
-      // Manufacturers column is ambiguous against the pinned view. So the
-      // name is refused HERE too, by NB's own fold, whatever id carried it:
-      // counted into the result, logged, never renamed, never inserted. A
-      // direct admin call reaches the same guard.
-      if (level === "manufacturer" && isAllBrandsViewName(insertValue)) {
-        reservedNamesSkipped++;
-        console.warn(
-          `[storeSelectorOptions] skipped a manufacturer option named after ` +
-            `the All Brands view (parentId=${parentId ?? "none"})`,
-        );
-        continue;
-      }
-      const incomingBsc = item.ids.bsc;
-      const incomingSl = item.ids.sportlots;
-      warnIfIncomplete("new", insertValue, incomingBsc);
-      // NEO-291 — the derived flags reach `deriveOwnLevelFeatures` so the
-      // write-once `features.cardType` snapshot is right at birth: a parallel
-      // of the base set is "Parallel", not "Insert".
-      const features = {
-        // NEO-345: never a node-only key (autographFormat) — each synced
-        // part is asked for its own.
-        ...inheritableFeatures(parentFeatures),
-        ...deriveOwnLevelFeatures(level, insertValue, variantFlags),
-      };
-      // NEO-96: a sport row carries its own config from creation, so nothing
-      // downstream ever looks up SKU codes / QIDs / ESPN paths by display
-      // name again. Absent for an unmapped sport — callers degrade, see
-      // convex/sportConfig.ts.
-      const sportConfig =
-        level === "sport" ? sportConfigDefaultsFor(insertValue) : undefined;
-      const label = insertValue;
-      // NEO-239 — a variantType sync knows what facet the ids it just fetched
-      // belong to: it asked BSC for its `variant` facet values and is storing
-      // exactly what came back. Tagging here is recording a fact the writer
-      // holds, not inferring one about somebody else's id — which is why
-      // NEO-189 left `setPrimarySlotId` untagged and this does not.
-      const syncFacet = syncWrittenBscFacet(level);
-      const alloc = initialSlots({
-        ...(incomingBsc ? { bsc: [{ id: incomingBsc, label }] } : {}),
-        ...(incomingSl ? { sportlots: [{ id: incomingSl, label }] } : {}),
-      });
-      const insertFacets = tagSyncWrittenFacet(
-        alloc.platformFacets,
-        level,
-        "bsc",
-        incomingBsc ? alloc.slotByIdBySide.bsc[incomingBsc] : undefined,
-      );
-      const hasLabels =
-        Object.keys(alloc.platformLabels.bsc ?? {}).length > 0 ||
-        Object.keys(alloc.platformLabels.sportlots ?? {}).length > 0;
-      // NEO-237 — a manufacturer row's `setNamePrefix`, defaulted from the
-      // value it is born with. Once, here: from now on the prefix is the
-      // row's own fact and the value is the operator's to rename.
-      //
-      // NEO-334 — nothing else. A variant type's kind is its title, so no
-      // `isBase` / `variantRole` is conferred, and the insert/parallel
-      // reading (`variantFlags`) fed `features` above and is not persisted.
-      const insertMetadata = {
-        ...(level === "manufacturer" ? { setNamePrefix: insertValue } : {}),
-      };
-      // NEO-569 — a new set is born with its sport's major league (memoised
-      // per brand for the whole call, so the batch resolves it once).
-      const bornLeagueIds =
-        level === "setName" && parentId ? await bornSetLeagueIds(ctx, parentId) : undefined;
-      const id = await ctx.db.insert("selectorOptions", {
-        ...newRowSubtreeCounts(level),
-        level,
-        value: insertValue,
-        platformData: alloc.platformData,
-        ...(hasLabels ? { platformLabels: alloc.platformLabels } : {}),
-        ...(Object.keys(insertFacets?.bsc ?? {}).length > 0
-          ? { platformFacets: insertFacets }
-          : {}),
-        ...(Object.keys(alloc.platformSlotSeq).length > 0
-          ? { platformSlotSeq: alloc.platformSlotSeq }
-          : {}),
-        parentId,
-        children: [],
-        ...(Object.keys(insertMetadata).length > 0
-          ? { metadata: insertMetadata }
-          : {}),
-        ...(Object.keys(features).length > 0 ? { features } : {}),
-        ...parentTeamDefault,
-        ...(bornLeagueIds ? { leagueIds: bornLeagueIds } : {}),
-        ...(sportConfig ? { sportConfig } : {}),
-        lastUpdated: Date.now(),
-      });
-      inserts++;
-      linkedIds.push(id);
-    }
-
-    // ── Unlink pass (NEO-211 D) ───────────────────────────────────────────
-    //
-    // A side that was fetched successfully and did not return an id it used to
-    // return is upstream saying "this set is not ours any more". The NB row,
-    // its name, its children and its cards are untouched; only the marketplace
-    // pointer goes. Nothing is persisted to remember the event (Jason,
-    // 2026-09-03) — the admin is told, and the row heals itself if the set
-    // comes back under a new id, because tier 2 will re-attach it by name.
-    //
-    // Inside the `options.length > 0` guard the delete pass used to carry: an
-    // empty sync is not evidence of anything.
-    //
-    // NEO-296 — this pass is counted in `writeOps` but is NEVER truncated,
-    // and it does not need to be: its evidence is the WHOLE payload, not the
-    // items the budget let this call reach. `plan.returnedIds` is derived from
-    // every incoming item (or from the fetch's own `returnedIds`), so a row
-    // whose id is in the tail this call did not process is still seen as
-    // returned and is not unlinked. Truncating the detachments instead would
-    // break invariant 5 — a link that should have gone, silently kept.
-    const unlinkedAll: UnlinkedEntry[] = [];
-    if (options.length > 0) {
-      for (const side of plan.coveredSides) {
-        for (const row of existingOptions) {
-          // NEO-239 — the `if (row.isCustom) continue` that used to sit here is
-          // gone, and it was already a no-op: `unlinkStalePrimary` returns
-          // nothing for a row with no primary id on the side, which is exactly
-          // what a row nobody linked has.
-          const w = workingFor(row);
-          // NEO-729 — a row with its own BSC `variant` axis is not in this
-          // level's fetch (BSC lists it under `variant=parallel`): not stale.
-          if (side === "bsc" && ownsAxis(w)) continue;
-          const un = unlinkStalePrimary(w, side, plan.returnedIds[side]);
-          if (!un) continue;
-          w.platformData = un.platformData;
-          w.platformLabels = un.platformLabels;
-          w.platformFacets = un.platformFacets;
-          w.primaryPlatformId = un.primaryPlatformId;
-          unlinkedAll.push({ id: row._id, value: row.value, side });
-        }
-      }
-    }
-
-    // ── Write pass ────────────────────────────────────────────────────────
-    //
-    // NEO-85: only patch when something actually differs from what's stored. A
-    // no-op patch still invalidates every query that read this row,
-    // re-rendering + reflowing the SetSelector columns for nothing (forensics:
-    // `items-changed sameContent=true`). `lastUpdated` is a "data last
-    // changed" marker — never displayed or used for staleness (the FE "Last
-    // synced" reads cardChecklist.lastUpdated) — so skipping the bump on an
-    // unchanged sync is correct. The unlink pass writes through the same
-    // guard, so re-running an identical sync reports nothing and patches
-    // nothing.
-    let patches = 0;
-    for (const w of working.values()) {
-      const patch = pendingPatchFor(w);
-      if (Object.keys(patch).length > 0) {
-        await ctx.db.patch(w.row._id, { ...patch, lastUpdated: Date.now() });
-        patches++;
-      }
-    }
-
-    // `children` is a set-UNION now (NEO-211 A.7): it never loses a child, so
-    // a row the sync did not name keeps its place in the parent's cache.
-    if (parentId && linkedIds.length > 0) {
-      const parent = await ctx.db.get(parentId);
-      if (parent) {
-        const next = unionChildren(parent.children, [
-          ...linkedIds,
-          ...existingOptions.map((o) => o._id),
-        ]);
-        if (!valuesDeepEqual(parent.children ?? [], next)) {
-          await ctx.db.patch(parentId, { children: next });
-        }
-      }
-    }
-
-    const unlinked = await annotateHasCards(
-      ctx,
-      level,
-      unlinkedAll.slice(0, UNLINK_NOTICE_LIMIT),
-    );
-    if (relinkedAll.length > 0) {
-      console.log(
-        JSON.stringify({
-          msg: "selector_sync_relinked",
-          level,
-          parentId: parentId ?? null,
-          count: relinkedAll.length,
-          rowIds: relinkedAll.slice(0, 25).map((r) => r.id),
-        }),
-      );
-    }
-    if (linkedFromPlaceholderAll.length > 0) {
-      // Row ids and sides only — never the placeholder or the brand id
-      // (marketplace values), and never the row's name.
-      console.log(
-        JSON.stringify({
-          msg: "selector_sync_linked_from_placeholder",
-          level,
-          parentId: parentId ?? null,
-          count: linkedFromPlaceholderAll.length,
-          rows: linkedFromPlaceholderAll.slice(0, 25),
-        }),
-      );
-    }
-    const heldElsewhereAll = [...heldElsewhereById.values()];
-    const subtreeWalkSkipped = subtree?.skipped ?? false;
-    if (heldElsewhereAll.length > 0 || withheldElsewhereAll.length > 0 || subtree) {
-      // Ids and counts only — a row `value` is operator content.
-      console.log(
-        JSON.stringify({
-          msg: "selector_sync_held_elsewhere",
-          fn: "storeSelectorOptions",
-          level,
-          parentId: parentId ?? null,
-          count: heldElsewhereAll.length,
-          withheld: withheldElsewhereAll.length,
-          subtreeReads: subtree?.reads ?? 0,
-          subtreeWalkSkipped,
-          uncheckedSides: subtree?.uncheckedSides ?? [],
-          brandWalkTruncated: subtree?.brandWalkTruncated ?? false,
-          rowIds: heldElsewhereAll.slice(0, 25).map((r) => r.id),
-        }),
-      );
-    }
-
-    // NEO-296 — every WRITE this transaction made: the fresh inserts and the
-    // row patches. The reads (the parent get, the sibling collect, the
-    // ancestor walk, `annotateHasCards`) are the ~60 fixed operations the
-    // budget already sets aside for and are not counted here. The `children`
-    // union's patch is one more and is inside that fixed allowance.
-    const writeOps = inserts + patches;
-    const hasMore = itemsProcessed < options.length;
-    if (hasMore) {
-      // Structured, and loud: a truncated store is the one result a caller
-      // must not read as "done". Ids and counts only — a row `value` is
-      // operator content and an incoming one is a marketplace string.
-      console.warn(
-        JSON.stringify({
-          msg: "selector_sync_store_truncated",
-          fn: "storeSelectorOptions",
-          level,
-          parentId: parentId ?? null,
-          itemsSent: options.length,
-          itemsProcessed,
-          writeOps,
-          budget: writeBudget,
-        }),
-      );
-    }
-
-    return {
-      success: true,
-      message: hasMore
-        ? `Stored ${linkedIds.length} ${level} options — ` +
-          `${options.length - itemsProcessed} of ${options.length} not reached ` +
-          `this time. Run the sync again to store the rest.`
-        : `Successfully stored ${linkedIds.length} ${level} options`,
-      optionsCount: linkedIds.length,
-      unlinked,
-      unlinkedTotal: unlinkedAll.length,
-      relinked: relinkedAll.slice(0, UNLINK_NOTICE_LIMIT),
-      relinkedTotal: relinkedAll.length,
-      linkedFromPlaceholder: linkedFromPlaceholderAll.length,
-      returnedIdsTruncatedSides: truncatedSides,
-      reservedNamesSkipped,
-      itemsProcessed,
-      hasMore,
-      writeOps,
-      heldElsewhere: heldElsewhereAll.slice(0, UNLINK_NOTICE_LIMIT),
-      heldElsewhereTotal: heldElsewhereAll.length,
-      withheldElsewhere: withheldElsewhereAll.slice(0, UNLINK_NOTICE_LIMIT),
-      withheldElsewhereTotal: withheldElsewhereAll.length,
-      subtreeWalkSkipped,
-    };
+    return await storeSelectorOptionsInTx(ctx, args, SELECTOR_STORE_WRITE_BUDGET);
   },
 });
+
+/**
+ * NEO-608 — what `storeSelectorOptions` does, minus the admin gate, so a caller
+ * already inside a mutation can store several lists in ONE transaction
+ * (`storeSetBuckets`). `budget` is the write budget this call may spend — the
+ * public mutation passes the whole `SELECTOR_STORE_WRITE_BUDGET`; a batch passes
+ * what the buckets before it left over. Everything else is the handler's
+ * body, unchanged.
+ */
+async function storeSelectorOptionsInTx(
+  ctx: MutationCtx,
+  args: StoreSelectorOptionsArgs,
+  budget: number,
+): Promise<Infer<typeof storeSelectorOptionsResultValidator>> {
+  const { level, options, parentId } = args;
+
+  if (options.length > MAX_SYNC_ITEMS) {
+    throw new Error(
+      `storeSelectorOptions: ${options.length} options exceeds the ` +
+        `${MAX_SYNC_ITEMS}-per-call limit`,
+    );
+  }
+
+  // NEO-334 — sub-variants live only under an Insert type's inserts. Every
+  // item in a call shares the one parent, so the whole call is refused
+  // before anything is read or written (see `assertSubVariantParent`).
+  await assertSubVariantParent(ctx, level, parentId);
+
+  // NEO-71-74: every option in this batch shares one parentId — fetch its
+  // already-complete `features` snapshot once and copy it onto every
+  // fresh insert below (write-once feature snapshots: see
+  // deriveOwnLevelFeatures in convex/features/deriveCardFeatures.ts).
+  const parentRowForCopyDown = parentId ? await ctx.db.get(parentId) : null;
+  const parentFeatures: Record<string, string> | undefined =
+    parentRowForCopyDown?.features;
+  // NEO-277: the parent's set-level team, copied onto every fresh insert
+  // below exactly as `features` is — once, at creation. Never re-applied to
+  // a row that already exists (see schema.ts `teamIds`).
+  const parentTeamDefault = inheritedTeamDefault(parentRowForCopyDown);
+
+  // The sibling snapshot. This is the ONLY set of rows this call may touch —
+  // tier 0's client-supplied ids are resolved against it rather than through
+  // ctx.db.get, so a caller cannot steer a write at a row under a different
+  // parent or level.
+  const existingOptions = await ctx.db
+    .query("selectorOptions")
+    .withIndex("by_level_and_parent", (q) =>
+      q.eq("level", level).eq("parentId", parentId),
+    )
+    .collect();
+
+  // Levels where downstream fetches require a BSC slug. SL is excluded
+  // — its adapter doesn't filter on setName and does its own DB lookup
+  // for the radio-button ID, so a setName row legitimately can lack
+  // platformData.sportlots. A missing BSC slug at sport/year/setName
+  // *will* cause fetchCardChecklist / fetchRawOptions to fail the
+  // precondition, so warn early to make the cascade upstream visible.
+  const BSC_REQUIRED_LEVELS = new Set(["sport", "year", "setName"]);
+  const warnIfIncomplete = (
+    rowId: Id<"selectorOptions"> | "new",
+    value: string,
+    bscId: string | undefined,
+  ) => {
+    if (!BSC_REQUIRED_LEVELS.has(level)) return;
+    if (bscId) return;
+    console.warn(
+      `[storeSelectorOptions] row missing BSC platform slug — level=${level} ` +
+        `value=${value} id=${rowId}. Downstream BSC fetches will hit the ` +
+        `missing-slug precondition.`,
+    );
+  };
+
+  // The wire still speaks marketplace IDs. These upper levels
+  // (sport/year/manufacturer/setName) carry exactly one per side.
+  const items: IncomingItem[] = options.map((option) => {
+    const bsc = wireToIds(option.platformData.bsc)[0];
+    const sportlots = wireToIds(option.platformData.sportlots)[0];
+    return {
+      value: option.value,
+      ids: {
+        ...(bsc ? { bsc } : {}),
+        ...(sportlots ? { sportlots } : {}),
+      },
+    };
+  });
+
+  // NEO-211 — a `returnedIds` side over the cap DEGRADES, it does not throw.
+  // The old throw took down a real sync: SportLots lists 2,563 sets for one
+  // year, the form passed them all, and "Save 76 sets" never completed. The
+  // bound only ever guarded the UNLINK pass, so an oversized list costs an
+  // unlink notice for this run — not the operator's saved work. The side
+  // falls back to the items for staleness (the pre-`returnedIds` behaviour)
+  // and is dropped from coverage, so nothing is unlinked on it.
+  const { truncatedSides } = checkReturnedIds(args.returnedIds, "storeSelectorOptions");
+  const itemUniverse = resolveReturnedIds(items, undefined);
+  const effectiveReturnedIds = args.returnedIds
+    ? {
+        bsc: truncatedSides.includes("bsc")
+          ? [...itemUniverse.bsc]
+          : (args.returnedIds.bsc ?? []),
+        sportlots: truncatedSides.includes("sportlots")
+          ? [...itemUniverse.sportlots]
+          : (args.returnedIds.sportlots ?? []),
+      }
+    : undefined;
+  // NEO-239 (audit F1/R1) — NARROW COVERAGE SERVER-SIDE.
+  //
+  // `coveredSides` arrives from the client, which builds it from ERRORS. A
+  // side skipped for want of marketplace ids raises no error, so it would
+  // arrive marked covered with an empty `returnedIds` — and the unlink pass
+  // below would then read "this side returned nothing" as "upstream dropped
+  // every set" and detach the primary slot of every sibling row on it.
+  //
+  // `fetchAggregatedOptions` already subtracts its own `skippedSides`, but an
+  // SPA bundle deployed before this ticket keeps sending the old shape for
+  // its whole cache lifetime, and a Convex deploy is a hard cutover. So the
+  // mutation re-derives the answer from the parent chain it can read itself.
+  // A side the chain cannot scope is not covered, whatever the caller says.
+  const parentChain = await loadResolvabilityChain(ctx, parentId);
+  // NO `level` here, deliberately, and it is a different question from the
+  // fetch's. The fetch asks "can this side ANSWER at this level?" — which
+  // includes whether it serves the level at all. The store is not fetching:
+  // its only job (audit F1/R1) is to refuse coverage for a side the chain
+  // carries no ids for, so a caller cannot license the unlink pass on a
+  // marketplace that was never reachable. Applying the served-level table
+  // here would ALSO block a legitimate unlink the caller declared with
+  // evidence — a reconciled variantType batch that says "SportLots answered,
+  // and this row's id was not in it".
+  //
+  // NEO-287 — the pause is threaded in here too. A paused side was not asked
+  // this run, so a caller that still declares it covered (an SPA bundle from
+  // before the pause, or one that did not read `pausedSides`) is refused the
+  // same way: nothing is unlinked on a marketplace nobody queried.
+  const chainResolution = resolvableSides(parentChain, { paused: pausedSides() });
+  const effectiveCovered = (args.coveredSides ?? [])
+    .filter((side) => !truncatedSides.includes(side))
+    .filter((side) => {
+      if (chainResolution[side].resolvable) return true;
+      console.warn(
+        `[storeSelectorOptions] dropping ${side} from coveredSides — ` +
+          (chainResolution[side].paused
+            ? `${side} is paused`
+            : `the parent chain carries no ${side} ids`) +
+          ` — missing=${missingSummary(chainResolution[side])}. Nothing will ` +
+          `be unlinked on that side.`,
+      );
+      return false;
+    });
+
+  // NEO-300 — the rest of the variant type's subtree, read only when some
+  // option names an id no sibling holds. Same rule and same reason as
+  // `storeReconciledOptions`; see `loadSyncHoldersElsewhere`.
+  const subtree = itemsReachPastSiblings(existingOptions, items)
+    ? await loadSyncHoldersElsewhere(ctx, {
+        level,
+        parent: parentRowForCopyDown,
+        siblings: existingOptions,
+        items,
+      })
+    : null;
+
+  const plan = planSelectorSync({
+    existing: existingOptions,
+    items,
+    coveredSides: effectiveCovered,
+    returnedIds: effectiveReturnedIds,
+    ...(subtree
+      ? {
+          elsewhereInSubtree: subtree.rows,
+          // NEO-312 — fail closed on a side a bound kept the walk from
+          // finishing: withheld and reported, never stored.
+          elsewhereUncheckedSides: subtree.uncheckedSides,
+        }
+      : {}),
+    // NEO-237 — at manufacturer level, SportLots' all-brands option id is a
+    // PLACEHOLDER link, not a live brand id: `addCustomSelectorOption`
+    // writes it on every hand-typed brand, and the fetch that finally lists
+    // that brand under its own id also returns the option, so without this
+    // the name tier withheld the real id forever. Level-gated the way
+    // `slotIsSlAllBrands` is: the same id on any other level would be a
+    // different bug, and one worth seeing. Marketplace vocabulary, compared
+    // inside the sync boundary only (`slBrandAxis.ts`).
+    ...(level === "manufacturer"
+      ? {
+          isPlaceholderId: (side: "bsc" | "sportlots", id: string) =>
+            side === "sportlots" && isSlAllBrandsBrandId(id),
+        }
+      : {}),
+    // NEO-334 — at variantType level the name tier matches by WORD:
+    // singular and plural are one word and a set has one Base, so an
+    // incoming "Inserts" links to an existing "Insert" (additive, never a
+    // rename) instead of minting a second sibling. Unsafe links withhold.
+    ...(level === "variantType" ? { sameName: sameTitleWord } : {}),
+  });
+  if (plan.ambiguities.length > 0) {
+    // Deliberately log-only: an ambiguity names sibling rows and is exactly
+    // the backend detail NEO-47 keeps out of reactive state.
+    console.warn(
+      `[storeSelectorOptions] withheld ${plan.ambiguities.length} item(s) ` +
+        `at level=${level}: ` +
+        JSON.stringify(plan.ambiguities.slice(0, 10)),
+    );
+  }
+
+  // Working copies of the slot maps, one per row we touch. Built up across
+  // the match pass and the unlink pass, then diffed against what is stored
+  // so the NEO-85 write-if-changed guard still holds for both.
+  type Working = {
+    row: (typeof existingOptions)[number];
+    platformData: (typeof existingOptions)[number]["platformData"];
+    platformLabels: (typeof existingOptions)[number]["platformLabels"];
+    platformFacets: (typeof existingOptions)[number]["platformFacets"];
+    platformSlotSeq: (typeof existingOptions)[number]["platformSlotSeq"];
+    primaryPlatformId: (typeof existingOptions)[number]["primaryPlatformId"];
+    declinedUpstreamLabels: (typeof existingOptions)[number]["declinedUpstreamLabels"];
+    sportConfig?: (typeof existingOptions)[number]["sportConfig"];
+    /**
+     * Write-if-changed carrier for `metadata`. Since NEO-334 the store adds
+     * nothing to it (no role, no insert/parallel flag), so it stays equal to
+     * the stored value and costs no patch.
+     */
+    metadata?: (typeof existingOptions)[number]["metadata"];
+  };
+  const byRowId = new Map<string, (typeof existingOptions)[number]>();
+  for (const row of existingOptions) byRowId.set(row._id, row);
+  const working = new Map<string, Working>();
+  const workingFor = (row: (typeof existingOptions)[number]): Working => {
+    let w = working.get(row._id);
+    if (!w) {
+      w = {
+        row,
+        platformData: row.platformData,
+        platformLabels: row.platformLabels,
+        platformFacets: row.platformFacets,
+        platformSlotSeq: row.platformSlotSeq,
+        primaryPlatformId: row.primaryPlatformId,
+        declinedUpstreamLabels: row.declinedUpstreamLabels,
+        metadata: row.metadata,
+      };
+      working.set(row._id, w);
+    }
+    return w;
+  };
+  /**
+   * NEO-729 — does this row carry its own BSC `variant` axis (a BSC parallel
+   * filed as an insert)? Such a row is skipped by this level's BSC refresh
+   * and stale-primary unlink: the fetch here knows only the Insert type's
+   * axis, so it cannot vouch for or against the row's `variantName`.
+   */
+  const ownsAxis = (w: Working) =>
+    ownsBscVariantAxis({
+      level: w.row.level,
+      platformData: w.platformData,
+      platformFacets: w.platformFacets,
+    });
+
+  /**
+   * NEO-296 — the patch this working row WOULD get, or `{}` for none.
+   *
+   * Extracted from the write pass so the budget counts exactly what the
+   * write pass writes. Two copies of this comparison would be a budget that
+   * drifts from the thing it bounds, and the drift would be silent: a store
+   * that reports `writeOps: 800` while spending 1,200.
+   *
+   * NEO-85's write-if-changed guard lives here. A matched row that differs
+   * in nothing costs no operation and no budget, which is what makes a
+   * replayed payload walk forward instead of re-spending its budget on the
+   * prefix it already stored.
+   */
+  const pendingPatchFor = (w: Working): Record<string, unknown> => {
+    const mergedPlatformData = pruneEmptySides({ ...w.platformData });
+    const mergedLabels = pruneEmptySides({ ...(w.platformLabels ?? {}) });
+    const mergedFacets = pruneEmptySides({ ...(w.platformFacets ?? {}) });
+    const nextLabels =
+      Object.keys(mergedLabels).length > 0 ? mergedLabels : undefined;
+    const nextFacets =
+      Object.keys(mergedFacets).length > 0 ? mergedFacets : undefined;
+
+    const patch: Record<string, unknown> = {};
+    if (!valuesDeepEqual(mergedPlatformData, w.row.platformData)) {
+      patch.platformData = mergedPlatformData;
+    }
+    if (!valuesDeepEqual(nextLabels ?? null, w.row.platformLabels ?? null)) {
+      patch.platformLabels = nextLabels;
+    }
+    if (!valuesDeepEqual(nextFacets ?? null, w.row.platformFacets ?? null)) {
+      patch.platformFacets = nextFacets;
+    }
+    if (
+      !valuesDeepEqual(
+        w.platformSlotSeq ?? {},
+        w.row.platformSlotSeq ?? {},
+      )
+    ) {
+      patch.platformSlotSeq = w.platformSlotSeq;
+    }
+    if (
+      !valuesDeepEqual(
+        w.primaryPlatformId ?? null,
+        w.row.primaryPlatformId ?? null,
+      )
+    ) {
+      patch.primaryPlatformId = w.primaryPlatformId;
+    }
+    if (
+      !valuesDeepEqual(
+        w.declinedUpstreamLabels ?? null,
+        w.row.declinedUpstreamLabels ?? null,
+      )
+    ) {
+      patch.declinedUpstreamLabels = w.declinedUpstreamLabels;
+    }
+    if (w.sportConfig) patch.sportConfig = w.sportConfig;
+    if (!valuesDeepEqual(w.metadata ?? null, w.row.metadata ?? null)) {
+      patch.metadata = w.metadata;
+    }
+    return patch;
+  };
+
+  // NEO-291 / NEO-334 — the insert/parallel reading every insert/parallel-
+  // level row in this batch is born with, from its level and the parent
+  // variant type's kind (its title). One answer per call: the batch shares
+  // one parent. TRANSIENT: it feeds `deriveOwnLevelFeatures` below and is
+  // never written to the row's metadata.
+  //
+  // Nothing here confers a Base / Insert / Parallel kind any more (the
+  // NEO-239 `isBase` and NEO-306 `variantRole` conferral is gone): a variant
+  // type's kind is its title, which the row is created with.
+  const variantFlags = derivedVariantFlags(level, parentRowForCopyDown);
+
+  const linkedIds: Id<"selectorOptions">[] = [];
+  const relinkedAll: UnlinkedEntry[] = [];
+  const linkedFromPlaceholderAll: Array<{
+    id: Id<"selectorOptions">;
+    side: "bsc" | "sportlots";
+  }> = [];
+  let reservedNamesSkipped = 0;
+  /**
+   * NEO-296 — the two halves of the write budget.
+   *
+   * `inserts` are spent the moment they happen; `willPatch` holds the rows
+   * the write pass will touch, deduped, because a row is patched ONCE in
+   * that pass however many items or passes touched it. Their sum is what the
+   * budget bounds. A matched item that changes nothing adds to neither,
+   * which is exactly why re-sending the same list finishes the job.
+   */
+  let inserts = 0;
+  const willPatch = new Set<string>();
+  /** Items this call reached. The rest are the caller's next call. */
+  let itemsProcessed = 0;
+  // NEO-300 — the subtree walk's reads, counted at the call site and
+  // charged against this call's budget (capped at half, so every page
+  // still advances and the replay finishes). See `storeReconciledOptions`.
+  const writeBudget =
+    budget - Math.min(subtree?.reads ?? 0, budget / 2);
+  const subtreeRowsById = new Map<string, Doc<"selectorOptions">>(
+    (subtree?.rows ?? []).map((row) => [row._id, row]),
+  );
+  const heldElsewhereById = new Map<string, HeldElsewhereEntry>();
+  const withheldElsewhereAll: WithheldElsewhereEntry[] = [];
+  // NEO-312 — asked before a matched row takes an id it does not hold yet.
+  const blockLink = linkBlocker(subtree);
+
+  for (let i = 0; i < options.length; i++) {
+    // The bound is checked BEFORE the item, so the last item admitted is the
+    // one that spent the budget rather than the one after it. Everything
+    // already decided is written by the passes below and commits with this
+    // transaction; the tail is untouched, never half-applied.
+    if (inserts + willPatch.size >= writeBudget) break;
+    itemsProcessed = i + 1;
+    const option = options[i];
+    const item = items[i];
+    const outcome = plan.outcomes[i];
+    if (outcome.kind === "withheld") {
+      // NEO-300 — a subtree withhold reaches the operator, not only the
+      // log. Sibling-level withholds are unchanged (log-only).
+      if (outcome.elsewhere) {
+        withheldElsewhereAll.push(
+          withheldElsewhereEntry(
+            option.value,
+            outcome.elsewhere,
+            subtreeRowsById,
+            subtree?.parentsById ?? new Map(),
+          ),
+        );
+      }
+      continue;
+    }
+
+    // NEO-300 — already in this variant type's subtree, where the operator
+    // put it. Nothing is written to it or for it (no insert, reparent,
+    // level change, rename, or platform refresh — a refresh from a fetch
+    // scoped to another level could only relink a row this call does not
+    // own). Reported instead.
+    if (outcome.kind === "heldElsewhere") {
+      const row = subtreeRowsById.get(outcome.rowId);
+      const entry =
+        row && subtree ? heldElsewhereEntry(row, subtree.parentsById) : null;
+      if (entry) heldElsewhereById.set(entry.id, entry);
+      continue;
+    }
+
+    if (outcome.kind === "matched") {
+      const row = byRowId.get(outcome.existingId)!;
+      const w = workingFor(row);
+      // NEO-137: refresh the PRIMARY SLOT's id per side rather than merging
+      // raw ids. Reusing the slot key is what keeps this row's cards
+      // resolving when a marketplace re-slugs a set — the id changes, the
+      // set does not. A side with no incoming id is not touched here; it is
+      // handled by the unlink pass, which only fires on a covered side.
+      const linkBlocks: LinkBlock[] = [];
+      for (const side of PLATFORM_SIDES) {
+        const incoming = item.ids[side];
+        if (!incoming) continue;
+        // NEO-729 — a row with its own BSC `variant` axis keeps its BSC
+        // primary. A different id is a refused refresh, told through the
+        // LinkBlock path.
+        if (side === "bsc" && ownsAxis(w)) {
+          if (incoming !== primaryId(w, side)) {
+            linkBlocks.push({ reason: "linkHeldElsewhere", holderIds: [row._id] });
+          }
+          continue;
+        }
+        // NEO-312 — one link, one row: an id another row already holds is
+        // not attached to this (matched) row. Its own links stand; the
+        // holder is named to the operator. See `linkBlocker`.
+        const block = blockLink(w, side, incoming);
+        if (block) {
+          linkBlocks.push(block);
+          continue;
+        }
+        // A name-tier match that lands on a DIFFERENT id than the row held
+        // is the re-slug heal. The slot key is reused, so nothing orphans —
+        // but every card under this row is now attributed to a different
+        // marketplace set, and that must not be silent.
+        //
+        // NEO-237 — unless what the row held was a PLACEHOLDER (the plan
+        // says which sides): then this is a hand-typed brand receiving its
+        // real SportLots id, counted under `linkedFromPlaceholder` instead.
+        const previousId = primaryId(w, side);
+        if (
+          outcome.tier === 2 &&
+          previousId !== undefined &&
+          previousId !== incoming
+        ) {
+          if (outcome.placeholderSides?.includes(side)) {
+            linkedFromPlaceholderAll.push({ id: row._id, side });
+          } else {
+            relinkedAll.push({ id: row._id, value: row.value, side });
+          }
+        }
+        // At these levels the item's display value IS the marketplace's own
+        // name for the set, so it is the label. Storing it is what lets
+        // `getSelectorSyncSuggestions` say "BSC calls this Topps" without a
+        // second fetch. Skip anything that would not survive validation
+        // rather than throwing the whole sync away over one bad name.
+        const labelCheck = checkSelectorValue(option.value);
+        const label = labelCheck.ok ? labelCheck.value : undefined;
+        const next = setPrimarySlotId(w, side, incoming, label);
+        w.platformData = next.platformData;
+        w.platformLabels = next.platformLabels;
+        w.platformFacets = tagSyncWrittenFacet(
+          next.platformFacets,
+          level,
+          side,
+          next.slot,
+        );
+        w.platformSlotSeq = next.platformSlotSeq;
+        // A decline is a decision about ONE label. If the marketplace now
+        // calls the set something else, the operator has not seen it yet.
+        const cleared = clearDeclinedIfLabelChanged(
+          w.declinedUpstreamLabels,
+          side,
+          label,
+        );
+        if (cleared.changed) w.declinedUpstreamLabels = cleared.next;
+      }
+
+      if (linkBlocks.length > 0) {
+        // NEO-729 — this row joins the holders, so a block naming the row
+        // itself (a refused refresh on a row with its own BSC axis)
+        // resolves to a holder.
+        const noticeParents = new Map(subtree?.parentsById ?? []);
+        if (parentRowForCopyDown) {
+          noticeParents.set(parentRowForCopyDown._id, parentRowForCopyDown);
+        }
+        withheldElsewhereAll.push(
+          linkWithheldEntry(
+            option.value,
+            linkBlocks,
+            new Map([...subtreeRowsById, [row._id as string, row]]),
+            noticeParents,
+          ),
+        );
+      }
+
+      warnIfIncomplete(
+        row._id,
+        option.value,
+        slotIds({ platformData: w.platformData }, "bsc")[0],
+      );
+
+      // NEO-96: backfill sportConfig onto a sport row that predates it (or
+      // whose earlier sync ran before defaults existed). Only ever ADDS —
+      // never overwrites a config already on the row, so an operator edit
+      // survives every subsequent sync.
+      if (level === "sport" && !row.sportConfig) {
+        const backfill = sportConfigDefaultsFor(option.value);
+        if (backfill) w.sportConfig = backfill;
+      }
+
+      // NEO-296 — charge the budget only if this row will ACTUALLY be
+      // patched. Asked through the same helper the write pass writes
+      // through, and deduped by row id, so the number the budget counts is
+      // the number of `db.patch` calls that follow.
+      if (Object.keys(pendingPatchFor(w)).length > 0) willPatch.add(row._id);
+
+      linkedIds.push(row._id);
+      continue;
+    }
+
+    // No match at any tier → insert. Unchanged from before, except that the
+    // marketplace's own name is now recorded as the slot label — and that
+    // the value is VALIDATED first (NEO-211 F4). Every other path that
+    // writes `value` has been through `checkSelectorValue` since NEO-211;
+    // insert was the one door still taking a marketplace string unchecked,
+    // so an upstream name carrying a newline or 4 KB of markup would become
+    // a row name no rename could later fix.
+    const valueCheck = checkSelectorValue(option.value);
+    if (!valueCheck.ok) {
+      console.warn(
+        `[storeSelectorOptions] skipped an unnameable option at ` +
+          `level=${level}: ${valueCheck.reason}`,
+      );
+      continue;
+    }
+    const insertValue = valueCheck.value;
+    // NEO-237 — the fourth door for the reserved view name. The operator's
+    // two doors refuse it (`checkCustomSelectorValue`, `planValueRename`)
+    // and `fetchAggregatedOptions` routes SportLots' all-brands option to
+    // the Unknown row by its ID before it reaches here (D6) — but that
+    // routing keys on the id SportLots serves today, and a marketplace is
+    // free to change it. If it does, the option falls through to this
+    // insert and becomes a manufacturer row named "All Brands" with
+    // `setNamePrefix: "All Brands"`, and every by-text drill on the
+    // Manufacturers column is ambiguous against the pinned view. So the
+    // name is refused HERE too, by NB's own fold, whatever id carried it:
+    // counted into the result, logged, never renamed, never inserted. A
+    // direct admin call reaches the same guard.
+    if (level === "manufacturer" && isAllBrandsViewName(insertValue)) {
+      reservedNamesSkipped++;
+      console.warn(
+        `[storeSelectorOptions] skipped a manufacturer option named after ` +
+          `the All Brands view (parentId=${parentId ?? "none"})`,
+      );
+      continue;
+    }
+    const incomingBsc = item.ids.bsc;
+    const incomingSl = item.ids.sportlots;
+    warnIfIncomplete("new", insertValue, incomingBsc);
+    // NEO-291 — the derived flags reach `deriveOwnLevelFeatures` so the
+    // write-once `features.cardType` snapshot is right at birth: a parallel
+    // of the base set is "Parallel", not "Insert".
+    const features = {
+      // NEO-345: never a node-only key (autographFormat) — each synced
+      // part is asked for its own.
+      ...inheritableFeatures(parentFeatures),
+      ...deriveOwnLevelFeatures(level, insertValue, variantFlags),
+    };
+    // NEO-96: a sport row carries its own config from creation, so nothing
+    // downstream ever looks up SKU codes / QIDs / ESPN paths by display
+    // name again. Absent for an unmapped sport — callers degrade, see
+    // convex/sportConfig.ts.
+    const sportConfig =
+      level === "sport" ? sportConfigDefaultsFor(insertValue) : undefined;
+    const label = insertValue;
+    // NEO-239 — a variantType sync knows what facet the ids it just fetched
+    // belong to: it asked BSC for its `variant` facet values and is storing
+    // exactly what came back. Tagging here is recording a fact the writer
+    // holds, not inferring one about somebody else's id — which is why
+    // NEO-189 left `setPrimarySlotId` untagged and this does not.
+    const syncFacet = syncWrittenBscFacet(level);
+    const alloc = initialSlots({
+      ...(incomingBsc ? { bsc: [{ id: incomingBsc, label }] } : {}),
+      ...(incomingSl ? { sportlots: [{ id: incomingSl, label }] } : {}),
+    });
+    const insertFacets = tagSyncWrittenFacet(
+      alloc.platformFacets,
+      level,
+      "bsc",
+      incomingBsc ? alloc.slotByIdBySide.bsc[incomingBsc] : undefined,
+    );
+    const hasLabels =
+      Object.keys(alloc.platformLabels.bsc ?? {}).length > 0 ||
+      Object.keys(alloc.platformLabels.sportlots ?? {}).length > 0;
+    // NEO-237 — a manufacturer row's `setNamePrefix`, defaulted from the
+    // value it is born with. Once, here: from now on the prefix is the
+    // row's own fact and the value is the operator's to rename.
+    //
+    // NEO-334 — nothing else. A variant type's kind is its title, so no
+    // `isBase` / `variantRole` is conferred, and the insert/parallel
+    // reading (`variantFlags`) fed `features` above and is not persisted.
+    const insertMetadata = {
+      ...(level === "manufacturer" ? { setNamePrefix: insertValue } : {}),
+    };
+    // NEO-569 — a new set is born with its sport's major league (memoised
+    // per brand for the whole call, so the batch resolves it once).
+    const bornLeagueIds =
+      level === "setName" && parentId ? await bornSetLeagueIds(ctx, parentId) : undefined;
+    const id = await ctx.db.insert("selectorOptions", {
+      ...newRowSubtreeCounts(level),
+      level,
+      value: insertValue,
+      platformData: alloc.platformData,
+      ...(hasLabels ? { platformLabels: alloc.platformLabels } : {}),
+      ...(Object.keys(insertFacets?.bsc ?? {}).length > 0
+        ? { platformFacets: insertFacets }
+        : {}),
+      ...(Object.keys(alloc.platformSlotSeq).length > 0
+        ? { platformSlotSeq: alloc.platformSlotSeq }
+        : {}),
+      parentId,
+      children: [],
+      ...(Object.keys(insertMetadata).length > 0
+        ? { metadata: insertMetadata }
+        : {}),
+      ...(Object.keys(features).length > 0 ? { features } : {}),
+      ...parentTeamDefault,
+      ...(bornLeagueIds ? { leagueIds: bornLeagueIds } : {}),
+      ...(sportConfig ? { sportConfig } : {}),
+      lastUpdated: Date.now(),
+    });
+    inserts++;
+    linkedIds.push(id);
+  }
+
+  // ── Unlink pass (NEO-211 D) ───────────────────────────────────────────
+  //
+  // A side that was fetched successfully and did not return an id it used to
+  // return is upstream saying "this set is not ours any more". The NB row,
+  // its name, its children and its cards are untouched; only the marketplace
+  // pointer goes. Nothing is persisted to remember the event (Jason,
+  // 2026-09-03) — the admin is told, and the row heals itself if the set
+  // comes back under a new id, because tier 2 will re-attach it by name.
+  //
+  // Inside the `options.length > 0` guard the delete pass used to carry: an
+  // empty sync is not evidence of anything.
+  //
+  // NEO-296 — this pass is counted in `writeOps` but is NEVER truncated,
+  // and it does not need to be: its evidence is the WHOLE payload, not the
+  // items the budget let this call reach. `plan.returnedIds` is derived from
+  // every incoming item (or from the fetch's own `returnedIds`), so a row
+  // whose id is in the tail this call did not process is still seen as
+  // returned and is not unlinked. Truncating the detachments instead would
+  // break invariant 5 — a link that should have gone, silently kept.
+  const unlinkedAll: UnlinkedEntry[] = [];
+  if (options.length > 0) {
+    for (const side of plan.coveredSides) {
+      for (const row of existingOptions) {
+        // NEO-239 — the `if (row.isCustom) continue` that used to sit here is
+        // gone, and it was already a no-op: `unlinkStalePrimary` returns
+        // nothing for a row with no primary id on the side, which is exactly
+        // what a row nobody linked has.
+        const w = workingFor(row);
+        // NEO-729 — a row with its own BSC `variant` axis is not in this
+        // level's fetch (BSC lists it under `variant=parallel`): not stale.
+        if (side === "bsc" && ownsAxis(w)) continue;
+        const un = unlinkStalePrimary(w, side, plan.returnedIds[side]);
+        if (!un) continue;
+        w.platformData = un.platformData;
+        w.platformLabels = un.platformLabels;
+        w.platformFacets = un.platformFacets;
+        w.primaryPlatformId = un.primaryPlatformId;
+        unlinkedAll.push({ id: row._id, value: row.value, side });
+      }
+    }
+  }
+
+  // ── Write pass ────────────────────────────────────────────────────────
+  //
+  // NEO-85: only patch when something actually differs from what's stored. A
+  // no-op patch still invalidates every query that read this row,
+  // re-rendering + reflowing the SetSelector columns for nothing (forensics:
+  // `items-changed sameContent=true`). `lastUpdated` is a "data last
+  // changed" marker — never displayed or used for staleness (the FE "Last
+  // synced" reads cardChecklist.lastUpdated) — so skipping the bump on an
+  // unchanged sync is correct. The unlink pass writes through the same
+  // guard, so re-running an identical sync reports nothing and patches
+  // nothing.
+  let patches = 0;
+  for (const w of working.values()) {
+    const patch = pendingPatchFor(w);
+    if (Object.keys(patch).length > 0) {
+      await ctx.db.patch(w.row._id, { ...patch, lastUpdated: Date.now() });
+      patches++;
+    }
+  }
+
+  // `children` is a set-UNION now (NEO-211 A.7): it never loses a child, so
+  // a row the sync did not name keeps its place in the parent's cache.
+  if (parentId && linkedIds.length > 0) {
+    const parent = await ctx.db.get(parentId);
+    if (parent) {
+      const next = unionChildren(parent.children, [
+        ...linkedIds,
+        ...existingOptions.map((o) => o._id),
+      ]);
+      if (!valuesDeepEqual(parent.children ?? [], next)) {
+        await ctx.db.patch(parentId, { children: next });
+      }
+    }
+  }
+
+  const unlinked = await annotateHasCards(
+    ctx,
+    level,
+    unlinkedAll.slice(0, UNLINK_NOTICE_LIMIT),
+  );
+  if (relinkedAll.length > 0) {
+    console.log(
+      JSON.stringify({
+        msg: "selector_sync_relinked",
+        level,
+        parentId: parentId ?? null,
+        count: relinkedAll.length,
+        rowIds: relinkedAll.slice(0, 25).map((r) => r.id),
+      }),
+    );
+  }
+  if (linkedFromPlaceholderAll.length > 0) {
+    // Row ids and sides only — never the placeholder or the brand id
+    // (marketplace values), and never the row's name.
+    console.log(
+      JSON.stringify({
+        msg: "selector_sync_linked_from_placeholder",
+        level,
+        parentId: parentId ?? null,
+        count: linkedFromPlaceholderAll.length,
+        rows: linkedFromPlaceholderAll.slice(0, 25),
+      }),
+    );
+  }
+  const heldElsewhereAll = [...heldElsewhereById.values()];
+  const subtreeWalkSkipped = subtree?.skipped ?? false;
+  if (heldElsewhereAll.length > 0 || withheldElsewhereAll.length > 0 || subtree) {
+    // Ids and counts only — a row `value` is operator content.
+    console.log(
+      JSON.stringify({
+        msg: "selector_sync_held_elsewhere",
+        fn: "storeSelectorOptions",
+        level,
+        parentId: parentId ?? null,
+        count: heldElsewhereAll.length,
+        withheld: withheldElsewhereAll.length,
+        subtreeReads: subtree?.reads ?? 0,
+        subtreeWalkSkipped,
+        uncheckedSides: subtree?.uncheckedSides ?? [],
+        brandWalkTruncated: subtree?.brandWalkTruncated ?? false,
+        rowIds: heldElsewhereAll.slice(0, 25).map((r) => r.id),
+      }),
+    );
+  }
+
+  // NEO-296 — every WRITE this transaction made: the fresh inserts and the
+  // row patches. The reads (the parent get, the sibling collect, the
+  // ancestor walk, `annotateHasCards`) are the ~60 fixed operations the
+  // budget already sets aside for and are not counted here. The `children`
+  // union's patch is one more and is inside that fixed allowance.
+  const writeOps = inserts + patches;
+  const hasMore = itemsProcessed < options.length;
+  if (hasMore) {
+    // Structured, and loud: a truncated store is the one result a caller
+    // must not read as "done". Ids and counts only — a row `value` is
+    // operator content and an incoming one is a marketplace string.
+    console.warn(
+      JSON.stringify({
+        msg: "selector_sync_store_truncated",
+        fn: "storeSelectorOptions",
+        level,
+        parentId: parentId ?? null,
+        itemsSent: options.length,
+        itemsProcessed,
+        writeOps,
+        budget: writeBudget,
+      }),
+    );
+  }
+
+  return {
+    success: true,
+    message: hasMore
+      ? `Stored ${linkedIds.length} ${level} options — ` +
+        `${options.length - itemsProcessed} of ${options.length} not reached ` +
+        `this time. Run the sync again to store the rest.`
+      : `Successfully stored ${linkedIds.length} ${level} options`,
+    optionsCount: linkedIds.length,
+    unlinked,
+    unlinkedTotal: unlinkedAll.length,
+    relinked: relinkedAll.slice(0, UNLINK_NOTICE_LIMIT),
+    relinkedTotal: relinkedAll.length,
+    linkedFromPlaceholder: linkedFromPlaceholderAll.length,
+    returnedIdsTruncatedSides: truncatedSides,
+    reservedNamesSkipped,
+    itemsProcessed,
+    hasMore,
+    writeOps,
+    heldElsewhere: heldElsewhereAll.slice(0, UNLINK_NOTICE_LIMIT),
+    heldElsewhereTotal: heldElsewhereAll.length,
+    withheldElsewhere: withheldElsewhereAll.slice(0, UNLINK_NOTICE_LIMIT),
+    withheldElsewhereTotal: withheldElsewhereAll.length,
+    subtreeWalkSkipped,
+  };
+}
+
+/**
+ * NEO-608 — store several set buckets in ONE transaction.
+ *
+ * The Sets sync files a year's BSC sets under each brand and used to store each
+ * bucket in a transaction of its own (one round trip per bucket, 27 or more per
+ * year). This walks the buckets in order, each through the same
+ * `storeSelectorOptionsInTx` the public mutation runs, under ONE shared
+ * `SELECTOR_STORE_WRITE_BUDGET`: a bucket gets what the buckets before it left.
+ *
+ * Stops, and says where, when the budget runs out: `resume` is the bucket to
+ * pick up at and how many of its items this call reached. The caller replays
+ * from `fromBucket` with the SAME `buckets`; a bucket that was cut is re-sent
+ * whole, exactly as `storeSelectorOptionsUntilDone` does, because its stored
+ * prefix re-matches for free and the store's plan reads the whole list. No
+ * `coveredSides`, as at the call site this replaces: a bucket is a slice of
+ * the fetch, so nothing is unlinked.
+ *
+ * INTERNAL: the only caller is the sync action, which is admin-gated.
+ */
+export const storeSetBuckets = internalMutation({
+  args: {
+    buckets: v.array(
+      v.object({
+        parentId: v.id("selectorOptions"),
+        options: storeSelectorOptionsInputValidator,
+      }),
+    ),
+    /** The bucket to start at; absent = the first. */
+    fromBucket: v.optional(v.number()),
+  },
+  returns: v.object({
+    results: v.array(
+      v.object({
+        bucketIndex: v.number(),
+        result: storeSelectorOptionsResultValidator,
+      }),
+    ),
+    /** Where to pick up, or `null` when every bucket is stored. */
+    resume: v.union(
+      v.null(),
+      v.object({ bucketIndex: v.number(), offset: v.number() }),
+    ),
+  }),
+  handler: async (ctx, args) => {
+    const results: Array<{
+      bucketIndex: number;
+      result: Infer<typeof storeSelectorOptionsResultValidator>;
+    }> = [];
+    let spent = 0;
+    for (let b = args.fromBucket ?? 0; b < args.buckets.length; b++) {
+      const remaining = SELECTOR_STORE_WRITE_BUDGET - spent;
+      if (remaining <= 0) {
+        return { results, resume: { bucketIndex: b, offset: 0 } };
+      }
+      const result = await storeSelectorOptionsInTx(
+        ctx,
+        {
+          level: "setName",
+          parentId: args.buckets[b].parentId,
+          options: args.buckets[b].options,
+        },
+        remaining,
+      );
+      results.push({ bucketIndex: b, result });
+      spent += result.writeOps;
+      if (result.hasMore) {
+        return {
+          results,
+          resume: { bucketIndex: b, offset: result.itemsProcessed },
+        };
+      }
+    }
+    return { results, resume: null };
+  },
+});
+
+/**
+ * NEO-608 — call `storeSetBuckets` until every bucket is stored. The batch
+ * counterpart of `storeSelectorOptionsUntilDone`, with the same merge rule per
+ * bucket: `optionsCount` is recomputed over every item a page reached, so the
+ * last page that touched the bucket is the whole answer; `unlinked` is an event
+ * that happens once, so it sums.
+ *
+ * Returns one entry per bucket, in the order given.
+ */
+export async function storeSetBucketsUntilDone(
+  ctx: ActionCtx,
+  buckets: Array<{
+    parentId: Id<"selectorOptions">;
+    options: StoreSelectorOptionsArgs["options"];
+  }>,
+): Promise<Array<{ optionsCount: number; unlinked: UnlinkedEntry[] }>> {
+  const merged = buckets.map(() => ({
+    optionsCount: 0,
+    unlinked: [] as UnlinkedEntry[],
+  }));
+  if (buckets.length === 0) return merged;
+  // A runaway guard like `SELECTOR_STORE_MAX_PAGES`, scaled to the batch.
+  const maxPages = SELECTOR_STORE_MAX_PAGES * buckets.length;
+  let fromBucket = 0;
+  let lastOffset = -1;
+  for (let page = 1; ; page++) {
+    const out: {
+      results: Array<{ bucketIndex: number; result: StoreSelectorOptionsResult }>;
+      resume: { bucketIndex: number; offset: number } | null;
+    } = await ctx.runMutation(internal.selectorOptions.storeSetBuckets, {
+      buckets,
+      fromBucket,
+    });
+    for (const { bucketIndex, result } of out.results) {
+      merged[bucketIndex].optionsCount = result.optionsCount;
+      merged[bucketIndex].unlinked.push(...result.unlinked);
+    }
+    if (!out.resume) break;
+    const stuck =
+      out.resume.bucketIndex === fromBucket && out.resume.offset <= lastOffset;
+    if (stuck || page >= maxPages) {
+      // Loud and structured, like the single-bucket loop: a caller that read
+      // this as a finished sync would be reporting a store that did less.
+      console.warn(
+        JSON.stringify({
+          msg: "selector_sync_store_did_not_converge",
+          level: "setName",
+          buckets: buckets.length,
+          resumeBucket: out.resume.bucketIndex,
+          resumeOffset: out.resume.offset,
+          pages: page,
+        }),
+      );
+      break;
+    }
+    lastOffset =
+      out.resume.bucketIndex === fromBucket ? out.resume.offset : -1;
+    fromBucket = out.resume.bucketIndex;
+  }
+  for (const m of merged) m.unlinked = m.unlinked.slice(0, UNLINK_NOTICE_LIMIT);
+  return merged;
+}
 
 // ───────────────────────────────────────────────────────────────────────────
 // NEO-219 C — "does this name already exist somewhere else in this subtree?"
@@ -14807,6 +14982,58 @@ export const ensureBrandRow = internalMutation({
 });
 
 /**
+ * NEO-608 — `ensureBrandRow` for a list of names, in ONE transaction.
+ *
+ * The Sets sync's known-brand pre-pass used to call `ensureBrandRow` once per
+ * brand the year needs (up to ~27 round trips). This runs the same
+ * `ensureBrandRowForName` per name, in the order given, and returns the same
+ * `{ id, created, setNamePrefix }` for each, so the caller's loop reads its
+ * answers off the list instead. `ensureBrandRowForName` re-reads the year
+ * inside the transaction on every call, so a brand minted earlier in the list
+ * is already in the year's `children` when the next one unions itself in.
+ *
+ * INTERNAL, for the reasons `ensureBrandRow` is.
+ */
+export const ensureBrandRows = internalMutation({
+  args: {
+    yearId: v.id("selectorOptions"),
+    /** Entries from `KNOWN_BRANDS`, exactly as spelled there. */
+    names: v.array(v.string()),
+  },
+  returns: v.array(
+    v.object({
+      /** `null` when the year's flagged Unknown row wears this name. */
+      id: v.union(v.id("selectorOptions"), v.null()),
+      created: v.boolean(),
+      /** The row's actual prefix — an adopted pre-NEO-237 row may have none. */
+      setNamePrefix: v.optional(v.string()),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const out: Array<{
+      id: Id<"selectorOptions"> | null;
+      created: boolean;
+      setNamePrefix?: string;
+    }> = [];
+    for (const name of args.names) {
+      const checked = checkCustomSelectorValue("manufacturer", name);
+      if (!checked.ok) {
+        // A constant in this repo's own source cannot fail the check; if it
+        // ever does, that is a bug in the list, not an operator's input.
+        throw new Error(`ensureBrandRows: ${checked.reason}`);
+      }
+      out.push(
+        await ensureBrandRowForName(ctx, {
+          yearId: args.yearId,
+          name: checked.value,
+        }),
+      );
+    }
+    return out;
+  },
+});
+
+/**
  * NEO-237 — does ANY manufacturer under the year hold a set? The "already
  * populated" test for a Sets column opened from the All Brands view, where
  * the column's parent is the year and no setName row is ever parented by one.
@@ -15804,11 +16031,17 @@ export const syncSetsAcrossManufacturers = action({
             if (plan.knownBrandRequests.length > 0) {
               const minted: typeof routeManufacturers = [];
               let brandsAdded = 0;
-              for (const request of plan.knownBrandRequests) {
-                const ensured = await ctx.runMutation(
-                  internal.selectorOptions.ensureBrandRow,
-                  { yearId: args.yearId, name: request.brand },
-                );
+              // NEO-608 — one round trip for every brand the year needs, not
+              // one per brand. Answers come back in request order.
+              const ensuredAll = await ctx.runMutation(
+                internal.selectorOptions.ensureBrandRows,
+                {
+                  yearId: args.yearId,
+                  names: plan.knownBrandRequests.map((r) => r.brand),
+                },
+              );
+              for (const [r, request] of plan.knownBrandRequests.entries()) {
+                const ensured = ensuredAll[r];
                 // `null` = the year's flagged Unknown row already wears this
                 // name (an operator's rename). Nothing was created and these
                 // sets stay where they are.
@@ -15937,19 +16170,32 @@ export const syncSetsAcrossManufacturers = action({
             // make every set filed under a different manufacturer look delisted
             // and strip its slug. The whole-year unlink belongs to a store call
             // that sees the whole year, which this is not.
+            //
+            // NEO-608 — every slice of every bucket goes in one batch
+            // (`storeSetBuckets`, one shared write budget, replayed until
+            // done) instead of one round trip per bucket.
+            const slices: Array<{
+              parentId: Id<"selectorOptions">;
+              options: StoreSelectorOptionsArgs["options"];
+            }> = [];
             for (const [parentId, sets] of buckets) {
               for (let i = 0; i < sets.length; i += MAX_SYNC_ITEMS) {
                 // NEO-296 — the `MAX_SYNC_ITEMS` slice is the ARGUMENT cap; the
-                // store's own write budget is what bounds the transaction, and
-                // this replays each slice until it is fully stored.
-                const result = await storeSelectorOptionsUntilDone(ctx, {
-                  level: "setName",
+                // store's own write budget is what bounds the transaction.
+                slices.push({
                   parentId,
                   options: sets.slice(i, i + MAX_SYNC_ITEMS).map((s) => ({
                     value: s.value,
                     platformData: { bsc: s.platformValue },
                   })),
                 });
+              }
+            }
+            const stored = await storeSetBucketsUntilDone(ctx, slices);
+            let sliceIdx = 0;
+            for (const [parentId, sets] of buckets) {
+              for (let i = 0; i < sets.length; i += MAX_SYNC_ITEMS) {
+                const result = stored[sliceIdx++];
                 totalStored += result.optionsCount;
                 unlinkedAll.push(...result.unlinked);
               }
