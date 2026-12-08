@@ -12,7 +12,15 @@
 // a `finally` so a red body still lets go of it, or the parallel would stay
 // blocked for the next run on the same deployment).
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
-import { columnOption, columnSearch, drillToSet, followParallelBuild, pick, setBuilderReady } from "../../support/set-builder";
+import {
+  columnOption,
+  columnSearch,
+  drillToSet,
+  followParallelBuild,
+  parallelBuildEndHeading,
+  pick,
+  setBuilderReady,
+} from "../../support/set-builder";
 import {
   TOPPS_CHROME_2024,
   confirmRemoved,
@@ -158,6 +166,9 @@ test(
         ),
       ).toBeVisible();
       await page.getByRole("button", { name: "Replace and build" }).click();
+      // The first run's "stopped after 1" heading must be gone before this run is followed, or
+      // followParallelBuild would take it for this run's end.
+      await expect(parallelBuildEndHeading(page, "Base")).toBeHidden();
 
       // The run's ledger shows it Blocked from the start, and never sends it.
       const blockedLine = section

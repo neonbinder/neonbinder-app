@@ -354,6 +354,20 @@ export function syncChecklistButton(page: Page): Locator {
   return page.getByRole("button", { name: SYNC_CHECKLIST_NAME });
 }
 
+const parallelBuildEndRe = (source: string): RegExp => new RegExp(`^${escapeRe(source)} parallels — `);
+
+/**
+ * A parallel run's end heading, "<source> parallels — …" ("3 built", "stopped after 1 of 5",
+ * …), whichever run left it. A spec that starts a second build on a page that may still show
+ * an earlier run's end asserts this `toBeHidden()` after the click that starts the new run
+ * (the panel swaps the heading for the first tick once the run's plan returns), so
+ * `followParallelBuild` cannot take the old heading for the new run's end.
+ * Contract: a locator, nothing waited for.
+ */
+export function parallelBuildEndHeading(page: Page, source: string): Locator {
+  return page.getByRole("heading", { name: parallelBuildEndRe(source) });
+}
+
 /**
  * NEO-722 / NEO-577 (Jason, 2026-12-08): follow a parallel build ONE PARALLEL AT A TIME.
  * The run's panel heading (ParallelBuildPanel `panelHeading`) reads
@@ -364,16 +378,19 @@ export function syncChecklistButton(page: Page): Locator {
  * plus the seconds BuySportsCards is visibly held (`expectAfterMarketplace`, GUIDE R5's BSC
  * rule 1), never one wait across the whole run.
  *
- * Contract: ENTRY the run has started (or ended). Waits 7 s for the first tick or the end
- * heading, then for each tick waits for a later tick ("(k+1..N) of N") or the end, labelled
+ * Contract: ENTRY the run has started (or ended), and no EARLIER run's end heading is on
+ * screen: the entry wait takes any end heading, so a caller following a second build on the
+ * same page first proves the old one gone with `parallelBuildEndHeading` (`toBeHidden`, after
+ * the click that starts the run: the panel keeps the old heading until the new run's plan
+ * returns). Waits 7 s for the first tick or the end heading, then for each tick waits for a later tick ("(k+1..N) of N") or the end, labelled
  * `${what}: parallel k of N`. Fails when a tick does not advance. EXIT the end heading is on
  * screen; returns its text, e.g. "Base parallels — stopped after 1 of 41".
  */
 export async function followParallelBuild(page: Page, source: string, { what }: { what: string }): Promise<string> {
   const src = escapeRe(source);
   const tickRe = new RegExp(`^Building parallels of ${src} — ([0-9]+) of ([0-9]+)$`);
-  const endRe = new RegExp(`^${src} parallels — `);
-  const end = page.getByRole("heading", { name: endRe });
+  const endRe = parallelBuildEndRe(source);
+  const end = parallelBuildEndHeading(page, source);
   const either = page.getByRole("heading", { name: tickRe }).or(end);
   await expect(either, `${what}: the run's heading`).toBeVisible();
   const read = async (): Promise<string> => ((await either.textContent()) ?? "").trim();

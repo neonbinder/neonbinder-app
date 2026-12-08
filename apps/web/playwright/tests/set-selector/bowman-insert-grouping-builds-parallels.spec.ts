@@ -380,7 +380,8 @@ test(
     // NEO-562: the save is proved by what it causes (header), never by the "Saved No Team" toast.
     await expect(lookupLine).toHaveCount(0);
 
-    // The build of Kanji's cards from Anime reports itself, then lands.
+    // The build of Kanji's cards from Anime reports itself, then lands. This is the "run started"
+    // proof: buildLine was absent above, so any Anime heading now is this run's, never an old one.
     await expect(
       page.getByText(/Building parallels of Anime — [0-9]+ of [0-9]+|Anime parallels — [^.]+/).first(),
     ).toBeVisible();
