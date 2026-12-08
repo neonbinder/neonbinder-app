@@ -2438,3 +2438,86 @@ describe("NEO-381 — catalog stock photos: refusals write nothing, tokens stay 
     }
   });
 });
+
+// NEO-749 audit: the MySlabs settings and connect functions act on the CALLER's
+// own rows only, and a refused call persists nothing for anyone. The refusals
+// here are the ones the functions make themselves (an amount that is not whole
+// cents, an argument of the wrong type, a paste that is not a key, a
+// deployment MySlabs is not hooked up on), made by a signed-in collector who is
+// not the connected owner; the owner's rows are checked alongside.
+describe("NEO-749 — a refused MySlabs setting or connect by another signed-in collector writes nothing", () => {
+  const OWNER = { subject: "myslabs_owner_749", issuer: "https://clerk.example.com", tokenIdentifier: "clerk|myslabs_owner_749" };
+  const OTHER = { subject: "myslabs_other_749", issuer: "https://clerk.example.com", tokenIdentifier: "clerk|myslabs_other_749" };
+
+  let fetched: string[];
+  beforeEach(() => {
+    fetched = [];
+    vi.stubEnv("MYSLABS_ENVIRONMENT", "");
+    vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "");
+    vi.stubGlobal("fetch", (async (url: string | URL | Request) => {
+      fetched.push(String(url));
+      throw new Error("no network in this test");
+    }) as typeof fetch);
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  /** Every table a MySlabs function could touch, as plain rows. */
+  async function everything(t: ReturnType<typeof convexTest>) {
+    return t.run(async (ctx) => ({
+      profiles: await ctx.db.query("userProfiles").collect(),
+      settings: await ctx.db.query("myslabsSellerSettings").collect(),
+      links: await ctx.db.query("myslabsListingLinks").collect(),
+      states: await ctx.db.query("marketplaceListingStates").collect(),
+      scheduled: await ctx.db.system.query("_scheduled_functions").collect(),
+    }));
+  }
+
+  test("setMinimum, setOffers, setShipping and saveKey refused for the other collector change no table, schedule nothing and send nothing", async () => {
+    const t = convexTest(schema, modules);
+    await t.run(async (ctx) => {
+      await ctx.db.insert("userProfiles", {
+        userId: OWNER.subject,
+        marketplaceAccountIds: { myslabsAccountKey: "a".repeat(64) },
+        siteCredentials: [{ site: "myslabs", hasCredentials: true }],
+      } as never);
+      await ctx.db.insert("myslabsSellerSettings", {
+        ownerId: OWNER.subject,
+        minimumCents: 2500,
+        allowOffers: false,
+        shippingCents: 400,
+        webhookToken: "w".repeat(43),
+        connectedAt: 1,
+        lastUpdated: 1,
+      });
+      await ctx.db.insert("marketplaceListingStates", {
+        ownerId: OWNER.subject,
+        platform: "myslabs",
+        listingStartedAt: 1,
+        lastUpdated: 1,
+      } as never);
+    });
+    const before = await everything(t);
+    expect(before.scheduled).toEqual([]);
+
+    const other = t.withIdentity(OTHER);
+    await expect(other.mutation(api.myslabsConnect.setMinimum, { cents: -1 })).rejects.toThrow();
+    await expect(other.mutation(api.myslabsConnect.setMinimum, { cents: 12.5 })).rejects.toThrow();
+    await expect(other.mutation(api.myslabsConnect.setShipping, { cents: -100 })).rejects.toThrow();
+    await expect(other.mutation(api.myslabsConnect.setShipping, { cents: Number.NaN })).rejects.toThrow();
+    await expect(other.mutation(api.myslabsConnect.setOffers, { on: "yes" as never })).rejects.toThrow();
+    // MySlabs is not hooked up on this deployment, and then a paste that is no key at all.
+    expect(await other.action(api.myslabsConnect.saveKey, { key: "cGFzdGVk" })).toMatchObject({ ok: false });
+    vi.stubEnv("MYSLABS_ENVIRONMENT", "production");
+    expect(await other.action(api.myslabsConnect.saveKey, { key: "   " })).toMatchObject({ ok: false });
+    expect(await other.action(api.myslabsConnect.saveKey, { key: "x".repeat(1025) })).toMatchObject({ ok: false });
+    vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "myslabs");
+    expect(await other.action(api.myslabsConnect.saveKey, { key: "cGFzdGVk" })).toMatchObject({ ok: false });
+
+    await drainScheduled(t);
+    expect(await everything(t)).toEqual(before);
+    expect(fetched).toEqual([]);
+  });
+});

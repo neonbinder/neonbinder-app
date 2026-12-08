@@ -228,6 +228,19 @@ test("e2e.yml points the desktop seed at the fake eBay and both seeds assert it"
   assert.ok(text.indexOf("env set EBAY_ENVIRONMENT") > text.indexOf("env set NEONBINDER_BSC_API_BASE"));
 });
 
+test("e2e.yml points the preview at the fake MySlabs with a read-back, after the BSC base", () => {
+  const text = read("e2e.yml").join("\n");
+  const count = (re) => (text.match(re) || []).length;
+  assert.equal(count(/- name: Point the Convex preview at the fake MySlabs/g), 1);
+  assert.equal(count(/env set MYSLABS_ENVIRONMENT fake /g), 1);
+  assert.equal(count(/env get MYSLABS_ENVIRONMENT /g), 1);
+  assert.ok(text.indexOf("env set MYSLABS_ENVIRONMENT") > text.indexOf("env set NEONBINDER_BSC_API_BASE"));
+  // The cleanup reads MySlabs' count like eBay's.
+  assert.equal(count(/\(\.myslabs \/\/ empty/g), 3);
+  // The browser service needs no MySlabs env var on any lane.
+  assert.doesNotMatch(read("browser.yml").join("\n") + read("browser-deploy.yml").join("\n"), /MYSLABS_ENVIRONMENT/);
+});
+
 // NEO-628: seed-mobile starts right after the desktop seed and waits for the
 // desktop pass by polling, so a revert to a `needs` edge, a dropped wait or a
 // miscounted pattern turns red here instead of in a wiped preview.

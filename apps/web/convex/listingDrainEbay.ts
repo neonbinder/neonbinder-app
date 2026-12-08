@@ -714,7 +714,7 @@ const STOPPED_ERROR = "Listing on eBay stopped part-way through (eBay was discon
  */
 export async function drainEbayOwnerImpl(
   ctx: DrainCtx,
-  args: { ownerId: string; platform: "bsc" | "ebay"; fullVariantIds?: Array<Id<"selectorOptions">>; kickToken?: string },
+  args: { ownerId: string; platform: Doc<"listingOutbox">["platform"]; fullVariantIds?: Array<Id<"selectorOptions">>; kickToken?: string },
   opts: DrainOptions = {},
 ): Promise<DrainReport> {
   const platform: Platform = "ebay";

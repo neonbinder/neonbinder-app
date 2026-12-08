@@ -1604,6 +1604,33 @@ describe("NEO-330: scope exceptReferenceSeed", () => {
     expect(await t.run(async (ctx) => await ctx.db.query("marketplaceListingLinks").collect())).toEqual([]);
   });
 
+  test("NEO-749: the scoped reset also drains the MySlabs slab links, which name cards but are not in the loader's selector-dependant list", async () => {
+    vi.stubEnv("ALLOW_RESET_SET_BUILDER_DATA", "true");
+    const t = convexTest(schema, modules);
+    await seedAll(t);
+    await t.run(async (ctx) => {
+      const card = await ctx.db.query("cardChecklist").first();
+      if (!card) throw new Error("seedAll made no card");
+      await ctx.db.insert("myslabsListingLinks", {
+        ownerId: "user",
+        cardId: card._id,
+        listingKey: "R-B",
+        target: { kind: "raw", condition: "B" },
+        sku: `NB3-${card._id}-R-B`,
+        slabId: "12345",
+        status: "live",
+        lastUpdated: 0,
+      });
+    });
+    expect(await t.run(async (ctx) => (await ctx.db.query("myslabsListingLinks").collect()).length)).toBe(1);
+    expect(SELECTOR_DEPENDANT_TABLES).not.toContain("myslabsListingLinks");
+
+    const result = await runScoped(t, "exceptReferenceSeed");
+
+    expect(result.complete).toBe(true);
+    expect(await t.run(async (ctx) => await ctx.db.query("myslabsListingLinks").collect())).toEqual([]);
+  });
+
   test("NEO-427: every scope drains the photo pipeline, so a collecting job from an earlier run holds no slot", async () => {
     vi.stubEnv("ALLOW_RESET_SET_BUILDER_DATA", "true");
     const t = convexTest(schema, modules);

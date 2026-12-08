@@ -1,0 +1,418 @@
+/**
+ * NEO-749 — the MySlabs seller client: request shapes and headers per call,
+ * the failure classes (401 refresh once, 403 not a seller, 429 with its wait),
+ * narrowing of answers, the crash-safe find-by-SKU scan, and logs that never
+ * carry a token or a body. `fetch` is stubbed; nothing reaches MySlabs.
+ */
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import {
+  MYSLABS_MAX_SCAN_PAGES,
+  createSlab,
+  deleteSlab,
+  findSlabByExternalId,
+  getSlab,
+  isMyslabsSlabId,
+  listMySlabsPage,
+  openMyslabsSellerSession,
+  readMyslabsSlab,
+  readMyslabsSlabList,
+  sayMyslabsFailure,
+  updateSlab,
+  type MyslabsSellerSession,
+} from "./myslabsSeller";
+
+interface Seen {
+  url: URL;
+  init: RequestInit;
+  headers: Record<string, string>;
+  json: unknown;
+}
+
+let seen: Seen[] = [];
+let answers: Array<Response | Error>;
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+const empty = (status: number): Response => new Response(null, { status });
+
+beforeEach(() => {
+  seen = [];
+  answers = [];
+  vi.stubEnv("MYSLABS_ENVIRONMENT", "production");
+  vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "");
+  vi.stubGlobal("fetch", (async (url: string | URL | Request, init?: RequestInit) => {
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    seen.push({
+      url: new URL(String(url)),
+      init: init ?? {},
+      headers,
+      json: typeof init?.body === "string" ? JSON.parse(init.body) : init?.body,
+    });
+    const next = answers.shift();
+    if (!next) throw new Error("unexpected extra fetch");
+    if (next instanceof Error) throw next;
+    return next;
+  }) as typeof fetch);
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+function session(over: Partial<MyslabsSellerSession> = {}): MyslabsSellerSession {
+  return {
+    ownerId: "owner",
+    token: "tok-1",
+    config: { environment: "production", apiBase: "https://myslabs.com/api/v2" },
+    reauthAttempted: false,
+    dead: false,
+    ...over,
+  };
+}
+
+const noCredentialCalls = { runAction: vi.fn() } as never;
+
+/** The JSON log lines `log` captured. */
+function lines(log: { mock: { calls: unknown[][] } }): Array<Record<string, unknown>> {
+  return log.mock.calls
+    .map((c) => String(c[0]))
+    .filter((l) => l.startsWith("{"))
+    .map((l) => JSON.parse(l) as Record<string, unknown>);
+}
+
+const SLAB = {
+  id: 578,
+  title: "2021 Topps #1",
+  for_sale: true,
+  sold: false,
+  status: "Buy It Now",
+  sold_date: null,
+  price: 25.5,
+  shipping_cost: 0,
+  allow_offer: true,
+  external_id: "NB3-abc-R-A",
+};
+
+describe("openMyslabsSellerSession", () => {
+  test("refuses with notConfigured when the env is unset, without reading a token", async () => {
+    vi.stubEnv("MYSLABS_ENVIRONMENT", "");
+    const runAction = vi.fn();
+    const r = await openMyslabsSellerSession({ runAction } as never, "owner");
+    expect(r).toMatchObject({ ok: false, failure: { kind: "notConfigured" } });
+    expect(runAction).not.toHaveBeenCalled();
+  });
+
+  test("refuses with paused when myslabs is paused", async () => {
+    vi.stubEnv("NEONBINDER_PAUSED_PLATFORMS", "myslabs");
+    const runAction = vi.fn();
+    const r = await openMyslabsSellerSession({ runAction } as never, "owner");
+    expect(r).toMatchObject({ ok: false, failure: { kind: "paused" } });
+    expect(runAction).not.toHaveBeenCalled();
+  });
+
+  test("no token (null, or a throw) is no_token", async () => {
+    for (const runAction of [vi.fn().mockResolvedValue(null), vi.fn().mockRejectedValue(new Error("boom"))]) {
+      const r = await openMyslabsSellerSession({ runAction } as never, "owner");
+      expect(r).toMatchObject({ ok: false, failure: { kind: "no_token" } });
+    }
+  });
+
+  test("a token opens a session on the production API base; the token is read for site myslabs and this owner", async () => {
+    const runAction = vi.fn().mockResolvedValue({ token: "abc" });
+    const r = await openMyslabsSellerSession({ runAction } as never, "owner");
+    expect(r).toMatchObject({
+      ok: true,
+      value: { ownerId: "owner", token: "abc", config: { environment: "production", apiBase: "https://myslabs.com/api/v2" }, dead: false },
+    });
+    expect(runAction).toHaveBeenCalledWith(expect.anything(), { site: "myslabs", userId: "owner" });
+  });
+});
+
+describe("requests", () => {
+  test("createSlab POSTs the full body with the bearer token, no redirect and a timeout", async () => {
+    answers.push(json(SLAB, 201));
+    const body = { title: "t", price: "25.50", external_id: "NB3-abc-R-A" };
+    const r = await createSlab(noCredentialCalls, session(), body);
+    expect(r).toMatchObject({ ok: true, value: { id: "578", externalId: "NB3-abc-R-A", forSale: true, priceCents: 2550, shippingCents: 0 } });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].url.href).toBe("https://myslabs.com/api/v2/slabs");
+    expect(seen[0].init.method).toBe("POST");
+    expect(seen[0].headers).toMatchObject({ Authorization: "Bearer tok-1", Accept: "application/json", "Content-Type": "application/json" });
+    expect(seen[0].json).toEqual(body);
+    expect(seen[0].init.redirect).toBe("error");
+    expect(seen[0].init.signal).toBeInstanceOf(AbortSignal);
+  });
+
+  test("getSlab reads one slab, and a 404 is null (MySlabs no longer has it)", async () => {
+    answers.push(json(SLAB), json({ detail: "Not found" }, 404));
+    const found = await getSlab(noCredentialCalls, session(), "578");
+    expect(found).toMatchObject({ ok: true, value: { id: "578", status: "Buy It Now" } });
+    expect(seen[0].url.href).toBe("https://myslabs.com/api/v2/slabs/578");
+    expect(seen[0].init.method).toBe("GET");
+    expect(await getSlab(noCredentialCalls, session(), "579")).toEqual({ ok: true, value: null });
+  });
+
+  test("updateSlab PUTs the full body to the slab", async () => {
+    answers.push(json({ ...SLAB, price: 30 }));
+    const body = { title: "t", price: "30.00" };
+    const r = await updateSlab(noCredentialCalls, session(), "578", body);
+    expect(r).toMatchObject({ ok: true, value: { id: "578", priceCents: 3000 } });
+    expect(seen[0].url.href).toBe("https://myslabs.com/api/v2/slabs/578");
+    expect(seen[0].init.method).toBe("PUT");
+    expect(seen[0].json).toEqual(body);
+  });
+
+  test("deleteSlab DELETEs with reject_pending_offers=true; a 204 is done and a 404 is already gone", async () => {
+    answers.push(empty(204), json({ detail: "Not found" }, 404));
+    expect(await deleteSlab(noCredentialCalls, session(), "578")).toEqual({ ok: true, value: { alreadyGone: false } });
+    expect(seen[0].url.href).toBe("https://myslabs.com/api/v2/slabs/578?reject_pending_offers=true");
+    expect(seen[0].init.method).toBe("DELETE");
+    expect(seen[0].init.body).toBeUndefined();
+    expect(await deleteSlab(noCredentialCalls, session(), "578")).toEqual({ ok: true, value: { alreadyGone: true } });
+  });
+
+  test("a slab id that is not decimal never reaches a URL", async () => {
+    for (const id of ["", "12a", "../x", "1 2", "-1", "1".repeat(21)]) {
+      expect(await getSlab(noCredentialCalls, session(), id)).toMatchObject({ ok: false, failure: { kind: "bad_response" } });
+      expect(await updateSlab(noCredentialCalls, session(), id, {})).toMatchObject({ ok: false });
+      expect(await deleteSlab(noCredentialCalls, session(), id)).toMatchObject({ ok: false });
+    }
+    expect(seen).toHaveLength(0);
+    expect(isMyslabsSlabId("578")).toBe(true);
+    expect(isMyslabsSlabId("57 8")).toBe(false);
+  });
+
+  test("listMySlabsPage asks one page of the owner's own slabs, oldest first, and reads a bare array", async () => {
+    answers.push(json([SLAB, { ...SLAB, id: "579" }]));
+    const r = await listMySlabsPage(noCredentialCalls, session(), { status: "sold", page: 2, pageCount: 25 });
+    expect(r).toMatchObject({ ok: true, value: [{ id: "578" }, { id: "579" }] });
+    expect(seen[0].url.pathname).toBe("/api/v2/my/slabs");
+    expect(Object.fromEntries(seen[0].url.searchParams)).toEqual({ status: "sold", sort: "completion_date_asc", page: "2", page_count: "25" });
+  });
+
+  test("the sold list takes the sort a caller names (newest payment first for the sales poll); the for-sale list defaults to oldest created", async () => {
+    answers.push(json([SLAB]), json([SLAB]));
+    await listMySlabsPage(noCredentialCalls, session(), { status: "sold", page: 1, sort: "completion_date_desc" });
+    await listMySlabsPage(noCredentialCalls, session(), { status: "for-sale", page: 1 });
+    expect(seen[0].url.searchParams.get("sort")).toBe("completion_date_desc");
+    expect(seen[1].url.searchParams.get("sort")).toBe("created_date_asc");
+  });
+
+  test("a list that is not a bare array is bad_response; a page past the end (404) is an empty page, page 1 is not", async () => {
+    answers.push(json({ results: [] }), json({ detail: "Invalid page." }, 404), json({ detail: "Not found" }, 404));
+    expect(await listMySlabsPage(noCredentialCalls, session(), { status: "for-sale", page: 1 })).toMatchObject({
+      ok: false,
+      failure: { kind: "bad_response" },
+    });
+    expect(await listMySlabsPage(noCredentialCalls, session(), { status: "for-sale", page: 3 })).toEqual({ ok: true, value: [] });
+    expect(await listMySlabsPage(noCredentialCalls, session(), { status: "for-sale", page: 1 })).toMatchObject({
+      ok: false,
+      failure: { kind: "http", httpStatus: 404 },
+    });
+  });
+});
+
+describe("failure classes", () => {
+  test("a 403 on a create or a read is notSeller, with NB's own sentence", async () => {
+    answers.push(json({ detail: "Must have a seller account to create a slab" }, 403), json({ detail: "x" }, 403));
+    const post = await createSlab(noCredentialCalls, session(), {});
+    expect(post).toMatchObject({ ok: false, failure: { kind: "notSeller", httpStatus: 403 } });
+    expect(JSON.stringify(post)).not.toContain("Must have");
+    expect(await listMySlabsPage(noCredentialCalls, session(), { status: "for-sale", page: 1 })).toMatchObject({
+      ok: false,
+      failure: { kind: "notSeller" },
+    });
+  });
+
+  test("a 403 on a PUT or a DELETE is that slab's refusal (sold, or being paid for), never notSeller", async () => {
+    answers.push(json({ detail: "x" }, 403), json({ detail: "Cannot delete a sold slab" }, 403));
+    expect(await updateSlab(noCredentialCalls, session(), "578", {})).toMatchObject({ ok: false, failure: { kind: "http", httpStatus: 403 } });
+    expect(await deleteSlab(noCredentialCalls, session(), "578")).toMatchObject({ ok: false, failure: { kind: "http", httpStatus: 403 } });
+  });
+
+  test("a 429 is throttled with the seconds MySlabs named, and is never retried", async () => {
+    answers.push(json({ detail: "Request was throttled. Expected available in 120 seconds." }, 429));
+    const r = await createSlab(noCredentialCalls, session(), {});
+    expect(r).toMatchObject({ ok: false, failure: { kind: "throttled", httpStatus: 429, retryAfterMs: 120_000 } });
+    expect(seen).toHaveLength(1);
+  });
+
+  test("a 429 with no readable wait is 15 minutes", async () => {
+    answers.push(new Response("Too Many Requests", { status: 429 }));
+    expect(await createSlab(noCredentialCalls, session(), {})).toMatchObject({
+      ok: false,
+      failure: { kind: "throttled", retryAfterMs: 15 * 60 * 1000 },
+    });
+  });
+
+  test("a 400 and a 500 are http failures with NB's words, never MySlabs' text", async () => {
+    answers.push(json({ error: "The field 'price' is invalid" }, 400), json({ detail: "boom" }, 500));
+    const refused = await createSlab(noCredentialCalls, session(), {});
+    const busy = await createSlab(noCredentialCalls, session(), {});
+    expect(refused).toMatchObject({ ok: false, failure: { kind: "http", httpStatus: 400 } });
+    expect(busy).toMatchObject({ ok: false, failure: { kind: "http", httpStatus: 500 } });
+    expect(JSON.stringify([refused, busy])).not.toContain("price");
+    expect(JSON.stringify([refused, busy])).not.toContain("boom");
+    if (!refused.ok && !busy.ok) {
+      expect(sayMyslabsFailure(refused.failure, "REFUSED", "BUSY")).toBe("REFUSED");
+      expect(sayMyslabsFailure(busy.failure, "REFUSED", "BUSY")).toBe("BUSY");
+    }
+  });
+
+  test("a timeout and a network error say so; an unreadable 2xx is bad_response", async () => {
+    const timeout = new Error("t");
+    timeout.name = "TimeoutError";
+    answers.push(timeout, new Error("ECONNRESET"), new Response("<html>", { status: 200 }), json({ nothing: true }, 201));
+    expect(await createSlab(noCredentialCalls, session(), {})).toMatchObject({ ok: false, failure: { kind: "timeout" } });
+    expect(await createSlab(noCredentialCalls, session(), {})).toMatchObject({ ok: false, failure: { kind: "network" } });
+    expect(await createSlab(noCredentialCalls, session(), {})).toMatchObject({ ok: false, failure: { kind: "bad_response" } });
+    expect(await createSlab(noCredentialCalls, session(), {})).toMatchObject({ ok: false, failure: { kind: "bad_response" } });
+  });
+});
+
+describe("a 401: refresh once per session, then retry once", () => {
+  test("refreshes through refreshSiteTokenForUser (site myslabs), retries with the new token and keeps it", async () => {
+    const runAction = vi
+      .fn()
+      .mockResolvedValueOnce({ refreshed: true })
+      .mockResolvedValueOnce({ token: "tok-2" });
+    answers.push(json({ detail: "Authentication credentials were not provided." }, 401), json(SLAB, 201), json(SLAB));
+    const s = session();
+    const ctx = { runAction } as never;
+    expect(await createSlab(ctx, s, {})).toMatchObject({ ok: true });
+    expect(seen.map((x) => x.headers.Authorization)).toEqual(["Bearer tok-1", "Bearer tok-2"]);
+    expect(runAction).toHaveBeenCalledTimes(2);
+    expect(runAction.mock.calls[0][1]).toEqual({ site: "myslabs", userId: "owner" });
+    expect(await getSlab(ctx, s, "578")).toMatchObject({ ok: true });
+    expect(seen[2].headers.Authorization).toBe("Bearer tok-2");
+    expect(runAction).toHaveBeenCalledTimes(2);
+  });
+
+  test("a second 401 kills the session: signed_out, and no later call is sent", async () => {
+    const runAction = vi.fn().mockResolvedValueOnce({ refreshed: true }).mockResolvedValueOnce({ token: "tok-2" });
+    answers.push(json({}, 401), json({}, 401));
+    const s = session();
+    const ctx = { runAction } as never;
+    expect(await createSlab(ctx, s, {})).toMatchObject({ ok: false, failure: { kind: "signed_out", httpStatus: 401 } });
+    expect(s.dead).toBe(true);
+    expect(await getSlab(ctx, s, "578")).toMatchObject({ ok: false, failure: { kind: "signed_out" } });
+    expect(seen).toHaveLength(2);
+  });
+
+  test("a refresh that fails, or gives back the refused token, is signed_out", async () => {
+    answers.push(json({}, 401));
+    const failed = await createSlab({ runAction: vi.fn().mockResolvedValue({ refreshed: false }) } as never, session(), {});
+    expect(failed).toMatchObject({ ok: false, failure: { kind: "signed_out" } });
+    answers.push(json({}, 401));
+    const same = await createSlab(
+      { runAction: vi.fn().mockResolvedValueOnce({ refreshed: true }).mockResolvedValueOnce({ token: "tok-1" }) } as never,
+      session(),
+      {},
+    );
+    expect(same).toMatchObject({ ok: false, failure: { kind: "signed_out" } });
+  });
+
+  test("a session that already spent its refresh (the credential lock is held) never refreshes", async () => {
+    answers.push(json({}, 401));
+    const runAction = vi.fn();
+    const r = await createSlab({ runAction } as never, session({ reauthAttempted: true }), {});
+    expect(r).toMatchObject({ ok: false, failure: { kind: "signed_out" } });
+    expect(runAction).not.toHaveBeenCalled();
+  });
+});
+
+describe("narrowing", () => {
+  test("a slab keeps only the few fields NB reads, and price and shipping come back as numbers", () => {
+    expect(
+      readMyslabsSlab({
+        ...SLAB,
+        payment: { buyer: "Jane Smith", buyer_email: "jane@example.com", buyer_shipping_address: { line1: "1 Main" } },
+        description: "x".repeat(100),
+      }),
+    ).toEqual({
+      id: "578",
+      externalId: "NB3-abc-R-A",
+      title: "2021 Topps #1",
+      forSale: true,
+      sold: false,
+      status: "Buy It Now",
+      soldDate: null,
+      priceCents: 2550,
+      shippingCents: 0,
+      allowOffer: true,
+    });
+  });
+
+  test("a slab with no readable id is not a slab; a list skips such entries and is capped", () => {
+    expect(readMyslabsSlab({ title: "x" })).toBeNull();
+    expect(readMyslabsSlab({ id: "abc" })).toBeNull();
+    expect(readMyslabsSlab({ id: 0 })).toBeNull();
+    expect(readMyslabsSlab(null)).toBeNull();
+    expect(readMyslabsSlabList([SLAB, null, { id: "x" }, { ...SLAB, id: 7 }])?.map((s) => s.id)).toEqual(["578", "7"]);
+    expect(readMyslabsSlabList(Array.from({ length: 1500 }, (_, i) => ({ id: i + 1 })))).toHaveLength(1000);
+    expect(readMyslabsSlabList({ results: [] })).toBeNull();
+  });
+
+  test("a paid sale carries its sold date; nothing of the payment is read", () => {
+    const slab = readMyslabsSlab({ ...SLAB, sold: true, for_sale: false, sold_date: "2026-12-07T10:00:00Z", payment: { buyer: "x" } });
+    expect(slab).toMatchObject({ sold: true, forSale: false, soldDate: "2026-12-07T10:00:00Z" });
+    expect(JSON.stringify(slab)).not.toContain("buyer");
+  });
+});
+
+describe("findSlabByExternalId: the look before a re-POST", () => {
+  const sku = "NB3-abc-R-A";
+  const page = (n: number, from: number) => Array.from({ length: n }, (_, i) => ({ ...SLAB, id: from + i, external_id: `other-${from + i}` }));
+
+  test("MySlabs' own search is tried first; an exact external_id on it is the answer", async () => {
+    answers.push(json([{ ...SLAB, id: 9, external_id: "NB3-abc-R-AB" }, { ...SLAB, id: 10 }]));
+    const r = await findSlabByExternalId(noCredentialCalls, session(), sku);
+    expect(r).toMatchObject({ ok: true, value: { id: "10", externalId: sku } });
+    expect(seen).toHaveLength(1);
+    expect(seen[0].url.searchParams.get("query")).toBe(sku);
+    expect(seen[0].url.searchParams.get("status")).toBe("for-sale");
+  });
+
+  test("when the search finds nothing the whole list is read, page by page, to its short last page", async () => {
+    answers.push(json([]), json(page(50, 1)), json([...page(20, 51), { ...SLAB, id: 99 }]));
+    const r = await findSlabByExternalId(noCredentialCalls, session(), sku);
+    expect(r).toMatchObject({ ok: true, value: { id: "99" } });
+    expect(seen.map((s) => s.url.searchParams.get("page"))).toEqual(["1", "1", "2"]);
+    expect(seen[1].url.searchParams.has("query")).toBe(false);
+  });
+
+  test("absent is said only after the whole list was read", async () => {
+    answers.push(json([]), json(page(50, 1)), json(page(3, 51)));
+    expect(await findSlabByExternalId(noCredentialCalls, session(), sku)).toEqual({ ok: true, value: null });
+  });
+
+  test("a scan that cannot finish is a failure, never 'absent': a failed page, or too many pages", async () => {
+    answers.push(json([]), json(page(50, 1)), json({ detail: "boom" }, 500));
+    expect(await findSlabByExternalId(noCredentialCalls, session(), sku)).toMatchObject({ ok: false, failure: { kind: "http", httpStatus: 500 } });
+
+    seen = [];
+    answers = [json([])];
+    for (let i = 0; i < MYSLABS_MAX_SCAN_PAGES; i += 1) answers.push(json(page(50, i * 50 + 1)));
+    const capped = await findSlabByExternalId(noCredentialCalls, session(), sku);
+    expect(capped).toMatchObject({ ok: false, failure: { kind: "bad_response" } });
+    expect(seen).toHaveLength(1 + MYSLABS_MAX_SCAN_PAGES);
+  });
+});
+
+describe("logs", () => {
+  test("carry platform, operation, status and timing, never the token or a body", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    answers.push(json({ detail: "secret-body-text price 25.50" }, 400), json(SLAB, 201));
+    await createSlab(noCredentialCalls, session({ token: "super-secret-token" }), { title: "private-title" });
+    await createSlab(noCredentialCalls, session({ token: "super-secret-token" }), { title: "private-title" });
+    const out = lines(log);
+    expect(out.length).toBeGreaterThan(0);
+    for (const l of out) expect(l).toMatchObject({ platform: "myslabs" });
+    expect(out.find((l) => l.msg === "myslabs_seller_call")).toMatchObject({ operation: "createSlab", outcome: "http_error", httpStatus: 400 });
+    const all = JSON.stringify(out);
+    for (const secret of ["super-secret-token", "secret-body-text", "private-title", "25.50"]) expect(all).not.toContain(secret);
+  });
+});

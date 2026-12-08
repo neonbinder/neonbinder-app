@@ -239,3 +239,5 @@
 - [card= rings, detail= drawer](patterns_collection_card_param_rings_detail_opens_drawer.md) — binder link no drawer; admin Back goes bare, lands Sync
 - [Set Builder Tidy Up All](patterns_set_builder_tidy_up_all_after_a_finished_run.md) — NEO-739 leave via "Back to the Set Builder"; clear run by hand (no end screen); plants
 - [Unknown card tag sources](reference_neo743_unknown_card_tag_fixture_sources.md) — NEO-743: BSC-only tokens; chip map/drop handles; Tags hub link after signIn; bare SN unowned
+- [MySlabs fake specs](patterns_myslabs_fake_specs.md) — NEO-749 hop helpers; pending shows on Sales; pulled paid order ships; Pick List order is text
+- [Switch and card-name locators](switch-and-card-name-locators.md) — sr-only Switch: click label text; form-minted cards have no player, a11y name is "#N" only; hasText string not \b

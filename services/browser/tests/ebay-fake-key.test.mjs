@@ -716,6 +716,7 @@ describe("GET /health reports ebayFake and ebayTarget", () => {
       bscTarget: "fake",
       ebayFake: true,
       ebayTarget: "sandbox",
+      myslabsFake: true,
     });
   });
 

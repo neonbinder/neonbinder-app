@@ -15,6 +15,7 @@ import type {
   SyncStepStatus,
   VariantId,
 } from "../../data/types";
+import { dollarsWords } from "@/lib/marketplace/myslabs-money";
 import {
   CREDENTIALS_PATH,
   EBAY_SETUP_LINE,
@@ -158,6 +159,42 @@ export default function SyncStatusView({
   );
 }
 
+/** The pill's word when the saved sign-in (or eBay's consent, or MySlabs' key) died. */
+function needsReauthWord(platform: ListingPlatform): string {
+  switch (platform) {
+    case "bsc":
+      return "Needs sign-in";
+    case "ebay":
+      return "Needs reconnect";
+    case "myslabs":
+      return "Needs a new key";
+  }
+}
+
+/** The not-connected line: a sign-in for BSC, a connection for eBay, a key for MySlabs. */
+function notConnectedLine(platform: ListingPlatform, name: string): string {
+  switch (platform) {
+    case "bsc":
+      return `No ${name} sign-in saved, so nothing lists there.`;
+    case "ebay":
+      return `${name} isn't connected, so nothing lists there.`;
+    case "myslabs":
+      return `No ${name} key saved, so nothing lists there.`;
+  }
+}
+
+/** The link beside the reauth line: where to put the sign-in back. */
+function reauthLinkWords(platform: ListingPlatform, name: string): string {
+  switch (platform) {
+    case "bsc":
+      return `Sign in to ${name} again`;
+    case "ebay":
+      return `Connect ${name} again`;
+    case "myslabs":
+      return `Add your ${name} key again`;
+  }
+}
+
 /**
  * The platform's state, in a word or two. Rev 5: a saved, unpaused sign-in
  * IS listing, so a pause reads before "not listing" (a pause makes listing
@@ -169,10 +206,7 @@ export function platformState(p: PlatformSyncStatus, unfinished = false): { word
   if (p.sellerConflict) return { word: "Seller account in use", tone: "border-neon-yellow-text text-neon-yellow-text" };
   if (p.paused) return { word: "On a break", tone: "border-neon-yellow-text text-neon-yellow-text" };
   if (p.needsReauth) {
-    return {
-      word: p.platform === "ebay" ? "Needs reconnect" : "Needs sign-in",
-      tone: "border-neon-yellow-text text-neon-yellow-text",
-    };
+    return { word: needsReauthWord(p.platform), tone: "border-neon-yellow-text text-neon-yellow-text" };
   }
   if (unfinished) return { word: "Setup unfinished", tone: "border-neon-yellow-text text-neon-yellow-text" };
   if (!p.listing) return { word: "Not syncing", tone: "border-rule-strong text-ink-2" };
@@ -181,7 +215,6 @@ export function platformState(p: PlatformSyncStatus, unfinished = false): { word
 
 function StateNote({ p, readOnly, unfinished }: { p: PlatformSyncStatus; readOnly: boolean; unfinished: boolean }) {
   const name = PLATFORM_NAME[p.platform];
-  const ebay = p.platform === "ebay";
   const profile = (words: string) =>
     readOnly ? null : (
       <>
@@ -194,7 +227,7 @@ function StateNote({ p, readOnly, unfinished }: { p: PlatformSyncStatus; readOnl
   if (!p.connected) {
     return (
       <p className="text-sm text-ink-2">
-        {ebay ? `${name} isn't connected, so nothing lists there.` : `No ${name} sign-in saved, so nothing lists there.`}
+        {notConnectedLine(p.platform, name)}
         {profile(`Connect ${name} in Profile → Credentials`)}
       </p>
     );
@@ -211,7 +244,7 @@ function StateNote({ p, readOnly, unfinished }: { p: PlatformSyncStatus; readOnl
     return (
       <p className="text-sm text-neon-yellow-text">
         {readOnly ? reauthLineReadOnly(p.platform) : reauthLine(p.platform)}
-        {profile(ebay ? `Connect ${name} again` : `Sign in to ${name} again`)}
+        {profile(reauthLinkWords(p.platform, name))}
       </p>
     );
   }
@@ -225,6 +258,35 @@ function StateNote({ p, readOnly, unfinished }: { p: PlatformSyncStatus; readOnl
   }
   // The pill already says "Not syncing"; there is nothing for the collector to do.
   return null;
+}
+
+/**
+ * NEO-749 — MySlabs only: how many cards the last syncs left off for sitting
+ * under the collector's minimum price. One summary line (Jason: no per-card
+ * entries), with the way to the setting on the collector's own screen.
+ */
+export function belowMinimumLine(p: PlatformSyncStatus, readOnly: boolean): string | null {
+  if (p.platform !== "myslabs" || !p.belowMinimum || p.minimumCents === undefined) return null;
+  const cards = p.belowMinimum === 1 ? "1 card" : `${p.belowMinimum} cards`;
+  return `${cards} under ${readOnly ? "the collector's" : "your"} ${dollarsWords(p.minimumCents)} ${PLATFORM_NAME[p.platform]} minimum.`;
+}
+
+function BelowMinimum({ p, readOnly }: { p: PlatformSyncStatus; readOnly: boolean }) {
+  const line = belowMinimumLine(p, readOnly);
+  if (!line) return null;
+  return (
+    <p className="text-sm text-ink-2">
+      {line}
+      {!readOnly && (
+        <>
+          {" "}
+          <Link to={PLATFORM_PROFILE_PATH.myslabs} className={LINK}>
+            Change your minimum
+          </Link>
+        </>
+      )}
+    </p>
+  );
 }
 
 function Platform({
@@ -254,6 +316,7 @@ function Platform({
           <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${state.tone}`}>{state.word}</span>
         </div>
         <StateNote p={p} readOnly={readOnly} unfinished={unfinished} />
+        <BelowMinimum p={p} readOnly={readOnly} />
       </header>
 
       <RunningNow p={p} level={sub} readOnly={readOnly} />

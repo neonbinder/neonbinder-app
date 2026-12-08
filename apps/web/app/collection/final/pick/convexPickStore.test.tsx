@@ -19,7 +19,7 @@ vi.mock("convex/react", () => ({
 }));
 
 import { unmatchedSale } from "../inventory/listing/copy";
-import { ConvexPickListProvider, listedTitle, listedYear, toListedCard } from "./convexPickStore";
+import { ConvexPickListProvider, listedTitle, listedYear, toListedCard, toSaleLines } from "./convexPickStore";
 import { PickListStoreContext } from "./store";
 import type { PickListStore } from "./types";
 
@@ -500,5 +500,50 @@ describe("NEO-509: the sports a sale names", () => {
     expect(described.problem).toMatch(/couldn't match/);
     expect(bare.listed).toBeUndefined();
     expect(bare.listingTitle).toBe("Unmatched sale");
+  });
+});
+
+describe("NEO-749: a MySlabs line and a graded copy", () => {
+  type Raw = Parameters<typeof toSaleLines>[0];
+  const line = (over: Partial<Raw>): Raw =>
+    ({
+      id: LINE,
+      saleId: SALE,
+      platform: "bsc",
+      orderNo: "12-3456",
+      orderDate: 1,
+      firstSeenAt: 1,
+      cardId: CARD,
+      quantity: 1,
+      condition: "",
+      from: [],
+      ...over,
+    }) as Raw;
+  const hydrated = { card: { players: [{ name: "Paul Skenes" }] } as never, sportCode: "BB" };
+
+  it("names a taken graded copy as its grader and grade, and a raw one by its NB condition", () => {
+    const rows = toSaleLines(
+      line({
+        from: [
+          { copyId: "c1" as Raw["from"][number]["copyId"], boxId: "box1" as never, quantity: 1, grading: { grader: "PSA", grade: "10" } },
+          { copyId: "c2" as Raw["from"][number]["copyId"], boxId: "box1" as never, quantity: 1, condition: "Near Mint" },
+        ],
+      }),
+      hydrated,
+      new Map(),
+      { isNew: false },
+    );
+    expect(rows.map((r) => r.condition)).toEqual(["PSA 10", "NM"]);
+  });
+
+  it("says a MySlabs sale NB cannot tie to a card like eBay's, never like a BSC card, and names its venue", () => {
+    const [row] = toSaleLines(line({ platform: "myslabs", cardId: undefined, cantFind: "unmatched" }), hydrated, new Map(), { isNew: false });
+    expect(row.order.venue).toBe("MySlabs");
+    expect(row.listingTitle).toBe(unmatchedSale("myslabs"));
+    expect(row.listingTitle).not.toBe("Unmatched sale");
+    expect(row.problem).toBe("Neon Binder didn't list this one. Check the sales platform.");
+    const [bscRow] = toSaleLines(line({ cardId: undefined, cantFind: "unmatched" }), hydrated, new Map(), { isNew: false });
+    expect(bscRow.listingTitle).toBe("Unmatched sale");
+    expect(bscRow.problem).toBe("Neon Binder couldn't match this line. Check the sales platform.");
   });
 });

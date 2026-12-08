@@ -317,6 +317,15 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   `bscFake`'s list and teardown. `EBAY_POLICY` names the fixed shipping policies the
   main seller is given. Seller state stays on the fake until the pass's reset; the
   `alt` seller ("Agree as another eBay account") is the fresh one.
+- `support/myslabsFake.ts` (NEO-749): the fake MySlabs seller's controls, the
+  `myslabsFake` fixture, through `/testing/myslabs-fake`: `key` (the seller's fake
+  key, for a spec that pastes it into Profile -> Credentials -> MySlabs), `connect`
+  (what Save key does, listing on), `slabs` (id, status word, title of each slab NB
+  made; no price), `sell(id, "pending" | "paid" | "nonpayment")` and `pollNow` (the
+  MySlabs sales poll now, either order with the cron). No faults, no teardown: the
+  slabs and sales stay on the fake until the pass's reset, and a spec that connects
+  ends disconnected through the product. MySlabs reports no shipped state, so a paid
+  sale stays on the account (pull its Pick List line).
 - `support/credentials.ts` eBay half: `expectEbayHookedUp`, `saveEbayConnection` (the
   seed hop), `removeEbayConnection`, `EBAY_TEST_MODE_LINE`, and
   `connectEbayAndFinishSetup` (NEO-555: the main seller connected with listing on and

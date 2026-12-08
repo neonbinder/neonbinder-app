@@ -90,7 +90,7 @@ describe("NEO-154: adapter actions are internal, not public", () => {
   // The obvious test — call it and expect "not found" — does not work and,
   // worse, passes for the wrong reason. `convex-test` resolves a function by
   // its module path and does NOT enforce the public/internal boundary, so
-  // `t.action(api.adapters.myslabs.searchMySlabs, {})` happily runs an
+  // `t.action(api.adapters.mycardpost.searchMyCardPost, {})` happily runs an
   // `internalAction` and fails on ARGUMENT VALIDATION instead. A regex loose
   // enough to accept that error accepts a genuinely-public function too.
   //
@@ -101,7 +101,6 @@ describe("NEO-154: adapter actions are internal, not public", () => {
     ["adapters/index.ts", "searchAllCardPlatforms"],
     ["adapters/index.ts", "getAvailableSetParameters"],
     ["adapters/mycardpost.ts", "searchMyCardPost"],
-    ["adapters/myslabs.ts", "searchMySlabs"],
     ["adapters/testBscSetParameters.ts", "testBscSetParameters"],
   ])("%s :: %s is declared internalAction", (file, fn) => {
     const src = readFileSync(join(__dirname, file), "utf8");
@@ -3286,6 +3285,78 @@ describe("NEO-415: eBay connection surface", () => {
   });
 });
 
+describe("NEO-749: MySlabs connection surface", () => {
+  test("the connection query, the settings mutations and both actions refuse an anonymous caller", async () => {
+    const t = convexTest(schema, modules);
+    await expect(t.query(api.myslabsConnect.connectionState, {})).rejects.toThrow(/Not authenticated/);
+    await expect(t.mutation(api.myslabsConnect.setMinimum, { cents: 2000 })).rejects.toThrow(/Not authenticated/);
+    await expect(t.mutation(api.myslabsConnect.setOffers, { on: false })).rejects.toThrow(/Not authenticated/);
+    await expect(t.mutation(api.myslabsConnect.setShipping, { cents: 100 })).rejects.toThrow(/Not authenticated/);
+    await expect(t.action(api.myslabsConnect.saveKey, { key: "x" })).rejects.toThrow(/Not authenticated/);
+    await expect(t.action(api.myslabsConnect.disconnect, {})).rejects.toThrow(/Not authenticated/);
+    expect(await t.run(async (ctx) => ctx.db.query("myslabsSellerSettings").collect())).toEqual([]);
+  });
+
+  test.each(["saveKey", "disconnect"])("myslabsConnect :: %s is a public action that starts with requireSignedIn", (fn) => {
+    const src = readFileSync(join(__dirname, "myslabsConnect.ts"), "utf8");
+    const start = src.indexOf(`export const ${fn} = action({`);
+    expect(start).toBeGreaterThanOrEqual(0);
+    const body = src.slice(start, src.indexOf("\n});\n", start));
+    expect(body).toContain("await requireSignedIn(ctx)");
+  });
+
+  test.each(["connectionState", "setMinimum", "setOffers", "setShipping"])(
+    "myslabsConnect :: %s is a public function that starts with requireSignedIn",
+    (fn) => {
+      const src = readFileSync(join(__dirname, "myslabsConnect.ts"), "utf8");
+      const start = src.search(new RegExp(`export const ${fn} = (query|mutation)\\(\\{`));
+      expect(start).toBeGreaterThanOrEqual(0);
+      const body = src.slice(start, src.indexOf("\n});\n", start));
+      expect(body).toContain("await requireSignedIn(ctx)");
+    },
+  );
+
+  test.each([
+    ["myslabsConnect.ts", "recordMyslabsConnection", "internalMutation"],
+    ["myslabsConnect.ts", "connectGuard", "internalQuery"],
+    ["myslabsConnect.ts", "kickMyslabsDrain", "internalMutation"],
+    ["myslabsConnect.ts", "liveMyslabsLinksPage", "internalQuery"],
+    ["myslabsConnect.ts", "stopMyslabsListing", "internalMutation"],
+    ["myslabsConnect.ts", "myslabsDrainRunning", "internalQuery"],
+    ["myslabsConnect.ts", "markMyslabsLinksEnded", "internalMutation"],
+    ["myslabsConnect.ts", "purgeMyslabsLinksPage", "internalMutation"],
+    ["myslabsConnect.ts", "forgetMyslabsConnection", "internalMutation"],
+    ["credentials.ts", "connectMyslabs", "internalAction"],
+    ["credentials.ts", "disconnectMyslabsAndWithdraw", "internalAction"],
+  ])("%s :: %s is declared %s", (file, fn, kind) => {
+    const src = readFileSync(join(__dirname, file), "utf8");
+    expect(src).toContain(`export const ${fn} = ${kind}({`);
+  });
+
+  test("Disconnect withdraws every slab before it deletes the stored session", () => {
+    const src = readFileSync(join(__dirname, "credentials.ts"), "utf8");
+    const start = src.indexOf("export const disconnectMyslabsAndWithdraw");
+    expect(start).toBeGreaterThanOrEqual(0);
+    const body = src.slice(start, src.indexOf("\n});\n", start));
+    const withdraw = body.indexOf("withdrawLiveMyslabsSlabs(");
+    const deleteSession = body.indexOf('method: "DELETE"');
+    const forget = body.indexOf("internal.myslabsConnect.forgetMyslabsConnection");
+    expect(withdraw).toBeGreaterThan(0);
+    expect(deleteSession).toBeGreaterThan(withdraw);
+    expect(forget).toBeGreaterThan(deleteSession);
+  });
+
+  test("the webhook URL is built in one place, the owner's own connectionState", () => {
+    const src = readFileSync(join(__dirname, "myslabsConnect.ts"), "utf8");
+    expect(src.match(/webhookToken/g)?.length).toBeGreaterThan(0);
+    // No other public function in the module returns the token.
+    const publicFns = [...src.matchAll(/export const (\w+) = (query|mutation|action)\(/g)].map((m) => m[1]);
+    expect(publicFns.sort()).toEqual(["connectionState", "disconnect", "saveKey", "setMinimum", "setOffers", "setShipping"]);
+    const urlUses = [...src.matchAll(/myslabsWebhookUrl\(/g)].length;
+    expect(urlUses).toBe(1);
+  });
+});
+
 describe("NEO-475: the BSC call telemetry store is internal, never public", () => {
   /**
    * `record` is scheduled by the BSC adapters off the hot path and writes a
@@ -4396,6 +4467,47 @@ describe("NEO-555: the fake eBay test controls are locked like the other testing
     vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
     vi.stubEnv("EBAY_ENVIRONMENT", "");
     await expect(call(convexTest(schema, modules).withIdentity(SIGNED_IN))).rejects.toThrow(/does not talk to the fake eBay/);
+  });
+});
+
+/**
+ * NEO-749 — the fake MySlabs test controls (`testing.getMyFakeMyslabsKey`,
+ * `testing.connectMyFakeMyslabsSeller`, `testing.markMyMyslabsSlab`,
+ * `testing.listMyMyslabsSlabs`) and `testing.pollMySalesNow` for MySlabs.
+ * Public because the E2E hop (`/testing/myslabs-fake`) calls them as the
+ * signed-in suite account, so they carry the same locks as the fake eBay's:
+ * refused to an anonymous caller, refused where `TESTING_RESET_SECRET` is unset
+ * (every production deployment), and refused on a deployment whose MySlabs is
+ * not the fake. None takes a namespace or an owner; both come from the
+ * verified Clerk subject (pinned in `testing.fakeMyslabs.test.ts`).
+ */
+describe("NEO-749: the fake MySlabs test controls are locked like the other testing seeds", () => {
+  const cases: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
+    ["testing.getMyFakeMyslabsKey", (t) => t.action(api.testing.getMyFakeMyslabsKey, {})],
+    ["testing.connectMyFakeMyslabsSeller", (t) => t.action(api.testing.connectMyFakeMyslabsSeller, {})],
+    ["testing.markMyMyslabsSlab", (t) => t.action(api.testing.markMyMyslabsSlab, { slabId: "1", event: "PAYMENT_COMPLETE" })],
+    ["testing.listMyMyslabsSlabs", (t) => t.action(api.testing.listMyMyslabsSlabs, {})],
+    ["testing.pollMySalesNow (myslabs)", (t) => t.action(api.testing.pollMySalesNow, { platform: "myslabs" })],
+  ];
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test.each(cases)("%s refuses an anonymous caller", async (_name, call) => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    await expect(call(convexTest(schema, modules))).rejects.toThrow(/Not authenticated/);
+  });
+
+  test.each(cases)("%s throws where TESTING_RESET_SECRET is unset", async (_name, call) => {
+    vi.stubEnv("TESTING_RESET_SECRET", "");
+    await expect(call(convexTest(schema, modules).withIdentity(SIGNED_IN))).rejects.toThrow(/not enabled/);
+  });
+
+  test.each(cases)("%s refuses a deployment whose MySlabs is not the fake", async (_name, call) => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    vi.stubEnv("MYSLABS_ENVIRONMENT", "");
+    await expect(call(convexTest(schema, modules).withIdentity(SIGNED_IN))).rejects.toThrow(/does not talk to the fake MySlabs/);
   });
 });
 

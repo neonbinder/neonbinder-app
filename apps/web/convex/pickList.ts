@@ -57,7 +57,12 @@ import {
 } from "./lib/titleSport";
 import { additionalSportIds } from "./players";
 import { lineOnPickList, orderOnPickList, pullOpenOf, saleIdOfLine, saleLineKeys } from "./lib/pickLines";
-import { collectionCopyConditionValidator, listingPlatformValidator, saleItemListedValidator } from "./schema";
+import {
+  collectionCopyConditionValidator,
+  collectionCopyGradingValidator,
+  listingPlatformValidator,
+  saleItemListedValidator,
+} from "./schema";
 
 type Sale = Doc<"marketplaceSales">;
 type SaleItem = Sale["items"][number];
@@ -97,7 +102,9 @@ const pickFromValidator = v.object({
   boxId: v.optional(v.id("collectionContainers")),
   slot: v.optional(v.number()),
   quantity: v.number(),
-  condition: collectionCopyConditionValidator,
+  /** A raw copy's condition; absent on a graded copy (NEO-749: a MySlabs slab), which carries `grading`. */
+  condition: v.optional(collectionCopyConditionValidator),
+  grading: v.optional(collectionCopyGradingValidator),
   serialNumber: v.optional(v.string()),
 });
 
@@ -266,7 +273,8 @@ async function lineOf(
       ...(home ? { boxId: home._id } : {}),
       ...(entry.slot !== undefined ? { slot: entry.slot } : {}),
       quantity: entry.quantity,
-      condition: entry.condition,
+      ...(entry.condition !== undefined ? { condition: entry.condition } : {}),
+      ...(entry.grading !== undefined ? { grading: entry.grading } : {}),
       ...(entry.serialNumber !== undefined ? { serialNumber: entry.serialNumber } : {}),
     });
   }

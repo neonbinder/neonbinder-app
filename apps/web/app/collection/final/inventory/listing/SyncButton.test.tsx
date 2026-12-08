@@ -30,7 +30,7 @@ function setup(opts: {
   const notify = vi.fn();
   const syncVariant = vi.fn(opts.sync ?? (async () => ({ queued: true })));
   const listing = stubListing({
-    useSettings: () => (opts.settings === null ? undefined : { bsc: opts.settings ?? LISTING, ebay: NOT_CONNECTED }),
+    useSettings: () => (opts.settings === null ? undefined : { bsc: opts.settings ?? LISTING, ebay: NOT_CONNECTED, myslabs: NOT_CONNECTED }),
     syncVariant,
     useGate: () => ({ syncing: opts.syncing ?? true, applies: false, commonPriceCents: null }),
   });

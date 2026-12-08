@@ -51,6 +51,7 @@ export const SYNC_HELD_REASONS = [
   "setupIncomplete",
   "noLeague",
   "titleTooLong",
+  "graderNotTaken",
 ] as const;
 export type SyncHeldReason = (typeof SYNC_HELD_REASONS)[number];
 

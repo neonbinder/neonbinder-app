@@ -35,6 +35,7 @@ import { requireAdmin, requireSignedIn } from "./auth";
 import { HomeSides, MAX_CONTAINERS, MAX_SYSTEM_CONTAINERS } from "./collection";
 import { findSetForSelectorOption } from "./lib/selectorAncestry";
 import { ListingLabels } from "./lib/listingLabels";
+import { myslabsSettingsOf } from "./lib/myslabsSettings";
 import { isPlatformPaused } from "./marketplacePause";
 import { DRAIN_LEASE_MS, MAX_STORED_PROBLEMS, storedBscSellerId } from "./listingDrain";
 import { ensureBscSellerIdFetch } from "./bscSellerId";
@@ -50,6 +51,7 @@ import {
   listingCredentialOf,
   listingStateOf,
   listsOnMarketplaces,
+  platformOnStatusScreens,
   platformReachable,
   pushesCounts,
   sellerAccountHolder,
@@ -153,12 +155,18 @@ export async function platformSettings(
 /** Where the collector stands with each listing platform. Small and subscribable. */
 export const listingSettings = query({
   args: {},
-  returns: v.object({ bsc: platformSettingsValidator, ebay: platformSettingsValidator }),
+  returns: v.object({
+    bsc: platformSettingsValidator,
+    ebay: platformSettingsValidator,
+    // NEO-749: MySlabs answers in the same shape (not connected until a key is saved).
+    myslabs: platformSettingsValidator,
+  }),
   handler: async (ctx) => {
     const ownerId = await requireSignedIn(ctx);
     return {
       bsc: await platformSettings(ctx, ownerId, "bsc"),
       ebay: await platformSettings(ctx, ownerId, "ebay"),
+      myslabs: await platformSettings(ctx, ownerId, "myslabs"),
     };
   },
 });
@@ -977,6 +985,14 @@ const platformStatusValidator = v.object({
   needsReauth: v.boolean(),
   paused: v.boolean(),
   sellerConflict: v.boolean(),
+  /**
+   * NEO-749 (MySlabs only): cards under the owner's minimum price, summed over
+   * the sets' last runs shown here (the newest `STATUS_CAPS.sets`). One line on
+   * the screen, never a per-card problem. Absent when none.
+   */
+  belowMinimum: v.optional(v.number()),
+  /** NEO-749 (MySlabs only): the owner's minimum price in cents, sent with `belowMinimum` so the one summary line can name it. */
+  minimumCents: v.optional(v.number()),
   /** A sync running now: since when, and the set it is on when known. */
   running: v.union(
     v.null(),
@@ -1155,6 +1171,15 @@ async function platformStatus(
     if (storedBscSellerId(credential.sellerId) === null) wait = sellerAccountWait(state?.sellerIdFetch);
   }
 
+  const belowMinimum = records.reduce((sum, r) => sum + (r.belowMinimum ?? 0), 0);
+  let minimumCents: number | undefined;
+  if (platform === "myslabs" && belowMinimum > 0) {
+    const row = await ctx.db
+      .query("myslabsSellerSettings")
+      .withIndex("by_owner", (q) => q.eq("ownerId", ownerId))
+      .unique();
+    minimumCents = myslabsSettingsOf(row).minimumCents;
+  }
   return {
     platform,
     connected: settings.connected,
@@ -1162,6 +1187,8 @@ async function platformStatus(
     needsReauth: settings.needsReauth,
     paused: settings.paused,
     sellerConflict: settings.sellerConflict,
+    ...(belowMinimum > 0 ? { belowMinimum } : {}),
+    ...(minimumCents !== undefined ? { minimumCents } : {}),
     running,
     ...(state?.drainScheduledAt !== undefined ? { scheduledAt: state.drainScheduledAt } : {}),
     ...(state?.lastDrainAt !== undefined ? { lastDrainAt: state.lastDrainAt } : {}),
@@ -1207,7 +1234,10 @@ async function syncStatusOf(
   labels: ListingLabels = new ListingLabels(ctx),
 ): Promise<SyncStatus> {
   const platforms: PlatformStatus[] = [];
-  for (const platform of LISTING_PLATFORMS) platforms.push(await platformStatus(ctx, labels, ownerId, platform, caps));
+  for (const platform of LISTING_PLATFORMS) {
+    if (!platformOnStatusScreens(platform)) continue;
+    platforms.push(await platformStatus(ctx, labels, ownerId, platform, caps));
+  }
   return { platforms };
 }
 

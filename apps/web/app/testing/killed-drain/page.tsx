@@ -30,7 +30,7 @@ export default function TestingKilledDrainPage() {
       setStatus("Testing mode is not enabled in this environment.");
       return;
     }
-    if (platform !== "bsc" && platform !== "ebay") {
+    if (platform !== "bsc" && platform !== "ebay" && platform !== "myslabs") {
       setStatus("Missing or unknown ?platform= parameter.");
       return;
     }

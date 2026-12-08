@@ -1,0 +1,144 @@
+/**
+ * NEO-749: how a spec drives the worker's stand-in MySlabs seller: reads the
+ * seller's key (to paste into the Credentials panel as a seller would), connects
+ * the seller the way Save key does, reads the slabs NeonBinder put up there,
+ * moves one through a sale, or runs the MySlabs sales poll now. Every test
+ * deployment's MySlabs is the fake (services/fake-bsc, CONTRACT.md "Fake
+ * MySlabs", `MYSLABS_ENVIRONMENT=fake`), one seller per test user, so nothing a
+ * spec does here reaches a real marketplace or another shard. This is the one
+ * place that asks.
+ *
+ *   test("...", { tag: ["@collection"] }, async ({ page, signIn, myslabsFake }) => {
+ *     await signIn("/profile/credentials?platform=myslabs");
+ *     await myslabsFake.connect();
+ *     const slabs = await myslabsFake.slabs();
+ *     await myslabsFake.sell(slabs[0].id, "paid");
+ *     await myslabsFake.pollNow();
+ *   });
+ *
+ * HOW. A spec cannot call a Convex action, so the helpers open the signed-in
+ * worker's second page on `/testing/myslabs-fake?...` (the NEO-749 hop, which
+ * calls `api.testing.getMyFakeMyslabsKey` / `connectMyFakeMyslabsSeller` /
+ * `listMyMyslabsSlabs` / `markMyMyslabsSlab` / `pollMySalesNow` as that
+ * worker), read its one status line and close it. The spec's own page is never
+ * moved. It mirrors ./ebayFake.ts.
+ *
+ * TEARDOWN. None: the fake keeps a seller's slabs and sales in memory for the
+ * namespace until the scripted reset (a pass's seed) or a fake restart, and
+ * NeonBinder's own Disconnect takes its slabs down. A spec that connects ends
+ * disconnected through the product (Profile -> Credentials -> MySlabs).
+ *
+ * The key the hop prints is the fake's fixed public pair for the namespace
+ * (`fakeBsc.myslabsClient`), never a real seller's key; still, the helper
+ * hands it to the caller only and never logs it.
+ *
+ * Contract helpers only: nothing here asserts product behaviour.
+ */
+import type { BrowserContext, Page } from "@playwright/test";
+import { expect } from "@playwright/test";
+
+/** One slab on the worker's fake seller, as the hop prints it. */
+export interface FakeSlab {
+  /** The fake's slab id (a whole number, as text): MySlabs' order number for its sale. */
+  id: string;
+  /** The fake's own status word: `ON_SALE`, `PAYMENT_PENDING` or `SOLD`. */
+  status: string;
+  /** The title NeonBinder sent. */
+  title: string;
+  /** The price NeonBinder sent, in whole cents. */
+  priceCents: number;
+  /** The shipping NeonBinder sent, in whole cents. */
+  shippingCents: number;
+}
+
+/** The sale moves the hop's `?as=` takes, in NB's words for MySlabs' webhook events. */
+export type SlabSale = "pending" | "paid" | "nonpayment";
+
+const STATUS = /^\[testing-myslabs-fake\] /;
+const DONE = /^\[testing-myslabs-fake\] (Seller connected\.|Seller key: |Slabs: |Slab \d+ marked |Polled: )/;
+const FAILED = /^\[testing-myslabs-fake\] (Error:|Give exactly|\?(seller|sell|as)=|Testing mode)/;
+/** One slab in the hop's list: `slab <id> <status> $<price> ship $<shipping> "<title>"`. */
+const SLAB = /slab (\d+) (\S+) \$(\d+)\.(\d{2}) ship \$(\d+)\.(\d{2}) "([^"]*)"/g;
+
+/**
+ * The control a spec drives through the `myslabsFake` fixture. One per test,
+ * bound to the signed-in worker's browser context.
+ */
+export class MyslabsFake {
+  constructor(
+    private readonly context: BrowserContext,
+    /** The first arrival on a new page pays the app's cold load and Clerk handshake (the suite's LAUNCH_GATE). */
+    private readonly arrivalMs: number,
+  ) {}
+
+  /**
+   * The worker's fake seller key, as MySlabs hands one out (base64 of
+   * `client_id:client_secret`), for a spec to paste into the Credentials panel.
+   *
+   * Contract: ENTRY the worker is signed in. EXIT returns the key; nothing is written.
+   */
+  async key(): Promise<string> {
+    const said = await this.hop("seller=key", "Seller key: ");
+    const key = said.slice("Seller key: ".length).trim();
+    if (!/^[A-Za-z0-9+/=]+$/.test(key)) throw new Error("The fake MySlabs control printed no key it could read.");
+    return key;
+  }
+
+  /**
+   * Connect the worker's fake seller as pasting its key and pressing Save key
+   * does: the same connect, listing on, the same drain kick.
+   *
+   * Contract: ENTRY the worker is signed in. EXIT MySlabs is connected and listing for the worker.
+   */
+  async connect(): Promise<void> {
+    await this.hop("seller=1", "Seller connected.");
+  }
+
+  /** The slabs on the worker's fake seller, newest first (the hop shows at most a page of them). */
+  async slabs(): Promise<FakeSlab[]> {
+    const said = await this.hop("slabs=1", "Slabs: ");
+    return [...said.matchAll(SLAB)].map((m) => ({
+      id: m[1],
+      status: m[2],
+      priceCents: Number(m[3]) * 100 + Number(m[4]),
+      shippingCents: Number(m[5]) * 100 + Number(m[6]),
+      title: m[7],
+    }));
+  }
+
+  /** Move one of the worker's slabs through a sale (`paid` by default). NB sees it on its next poll or by the webhook. */
+  async sell(slabId: string, as: SlabSale = "paid"): Promise<void> {
+    if (!/^[1-9][0-9]*$/.test(slabId)) throw new Error(`Not a slab id: ${slabId}`);
+    await this.hop(`sell=${slabId}&as=${as}`, `Slab ${slabId} marked ${as}.`);
+  }
+
+  /**
+   * Run the worker's MySlabs sales poll now and wait for it (`api.testing.pollMySalesNow`).
+   * Passes whether it, the webhook or the cron's poll stores the sale: assert the screen after it, never the count.
+   */
+  async pollNow(): Promise<void> {
+    await this.hop("poll=1", "Polled: ");
+  }
+
+  /** Opens the hop on a second page, waits for its one status line and returns what it said (prefix dropped). */
+  private async hop(query: string, expected: string): Promise<string> {
+    const control: Page = await this.context.newPage();
+    try {
+      await control.goto(`/testing/myslabs-fake?${query}`, { waitUntil: "domcontentloaded" });
+      // The hop's one status line (role=status, inside <main>).
+      const line = control.getByRole("status");
+      const done = line.filter({ hasText: DONE });
+      const failed = line.filter({ hasText: FAILED });
+      await expect(done.or(failed).first()).toBeVisible({ timeout: this.arrivalMs });
+      if (await failed.isVisible()) {
+        throw new Error(`The fake MySlabs control refused (${expected.trim()}): ${(await failed.innerText()).replace(STATUS, "")}`);
+      }
+      const said = (await done.innerText()).replace(STATUS, "");
+      if (!said.startsWith(expected)) throw new Error(`The fake MySlabs control said something else (wanted ${expected.trim()}): ${said}`);
+      return said;
+    } finally {
+      await control.close();
+    }
+  }
+}
+
