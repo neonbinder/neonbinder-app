@@ -261,8 +261,9 @@ export const MAX_LISTED_CARDS = 50;
 /**
  * `getParallelsForBuild` is a live subscription over up to 500 parallels, so
  * its block check is budgeted: at most this many cards read and this many
- * cross-listing lookups across the whole list. Past the budget a parallel's
- * `blocked` is simply left unset — the build itself checks every card.
+ * cross-listing, collector and stock-photo lookups (NEO-751) across the whole
+ * list. Past the budget a parallel's `blocked` is simply left unset — the
+ * build itself checks every card.
  */
 const LIST_BLOCK_CARD_BUDGET = 4000;
 const LIST_BLOCK_LOOKUP_BUDGET = 1000;
@@ -949,9 +950,23 @@ async function hasScans(ctx: { db: QueryCtx["db"] }, card: Doc<"cardChecklist">)
   return await hasLiveCatalogPhoto(ctx, card._id);
 }
 
-async function anyHasScans(ctx: { db: QueryCtx["db"] }, cards: ReadonlyArray<Doc<"cardChecklist">>): Promise<boolean> {
-  for (const card of cards) if (await hasScans(ctx, card)) return true;
-  return false;
+/**
+ * The list's stock-photo check (NEO-751): a live stock photo on any of `cards`,
+ * looking at no more than `budget` of them, in order. `looked` is how many
+ * lookups it spent, for the caller's lookup budget.
+ */
+async function livePhotoWithinBudget(
+  ctx: { db: QueryCtx["db"] },
+  cards: ReadonlyArray<Doc<"cardChecklist">>,
+  budget: number,
+): Promise<{ found: boolean; looked: number }> {
+  let looked = 0;
+  for (const card of cards) {
+    if (looked >= budget) break;
+    looked++;
+    if (await hasLiveCatalogPhoto(ctx, card._id)) return { found: true, looked };
+  }
+  return { found: false, looked };
 }
 
 async function isCrossListingHome(
@@ -1197,24 +1212,36 @@ export const getParallelsForBuild = query({
         await reviewLooksLive(ctx, parallel._id, Date.now() - REVIEW_ACTIVE_WINDOW_MS)
       ) {
         blocked = BLOCKED_REVIEW_OPEN;
-      } else if (await anyHasScans(ctx, cards)) {
-        blocked = BLOCKED_SCANS;
       } else {
-        for (const card of cards) {
-          if (lookupBudget <= 0 || !room) break;
-          lookupBudget--;
-          if (await isCrossListingHome(ctx, card._id)) {
-            blocked = BLOCKED_CROSS_LISTED;
-            break;
-          }
-          // NEO-358 — same budget: one more indexed read per card looked at.
-          if (await cardIsCollected(ctx, card._id)) {
-            // One card read for its collectors; the rest were not checked.
-            blocked = await blockedCollected(ctx, [card._id], {
-              sawEveryCard: false,
-              budget: LIST_BLOCK_COLLECTOR_LINES,
-            });
-            break;
+        // The legacy scans (`imageUrls`) are on the card already: no read, so
+        // every sampled card is judged. The stock-photo lookup (NEO-381) is one
+        // indexed read per card, so each one spends the same lookup budget as
+        // the cross-listing and collector checks below (NEO-751).
+        let scanned = cards.some((card) => card.imageUrls?.front || card.imageUrls?.back);
+        if (!scanned && room) {
+          const photos = await livePhotoWithinBudget(ctx, cards, lookupBudget);
+          lookupBudget -= photos.looked;
+          scanned = photos.found;
+        }
+        if (scanned) {
+          blocked = BLOCKED_SCANS;
+        } else {
+          for (const card of cards) {
+            if (lookupBudget <= 0 || !room) break;
+            lookupBudget--;
+            if (await isCrossListingHome(ctx, card._id)) {
+              blocked = BLOCKED_CROSS_LISTED;
+              break;
+            }
+            // NEO-358 — same budget: one more indexed read per card looked at.
+            if (await cardIsCollected(ctx, card._id)) {
+              // One card read for its collectors; the rest were not checked.
+              blocked = await blockedCollected(ctx, [card._id], {
+                sawEveryCard: false,
+                budget: LIST_BLOCK_COLLECTOR_LINES,
+              });
+              break;
+            }
           }
         }
       }
