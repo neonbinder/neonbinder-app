@@ -65,11 +65,15 @@ describe("the lead over a set's held-back cards says who fixes them", () => {
   });
 
   it("the crew, every card: short, and no colon (the action is the Report button)", () => {
-    expect(heldLead({ ...base, heldBack: 1, crewFix: "all" })).toBe("1 card held back from eBay. On our crew, not you.");
-    expect(heldLead({ ...base, heldBack: 4, crewFix: "all" })).toBe("4 cards held back from eBay. On our crew, not you.");
+    expect(heldLead({ ...base, heldBack: 1, crewFix: "all" })).toBe(
+      "1 card held back from eBay. Our crew has to fix this one, so give us a shout.",
+    );
+    expect(heldLead({ ...base, heldBack: 4, crewFix: "all" })).toBe(
+      "4 cards held back from eBay. Our crew has to fix this one, so give us a shout.",
+    );
   });
 
-  it("a report the crew marked fixed drops \"On our crew\": the line under the tiles says where it stands", () => {
+  it("a report the crew marked fixed drops the shout: the line under the tiles says where it stands", () => {
     expect(heldLead({ ...base, heldBack: 4, crewFix: "all" }, true)).toBe("4 cards held back from eBay.");
     expect(heldLead({ ...base, heldBack: 4, crewFix: "some" }, true)).toBe(
       "4 cards held back from eBay. Fix yours on the card. The rest are on us.",
@@ -156,8 +160,8 @@ describe("Sync status for a report the crew marked fixed (NEO-720)", () => {
     const article = screen.getByRole("article", { name: `${set.setLabel} on eBay` });
     expect(within(article).getByText(/^Our crew fixed it\. Sync to see it land\./)).toBeTruthy();
     expect(reportButton(set)).toBeNull();
-    // "On our crew, not you." is the lead for a set nobody has fixed yet.
-    expect(within(article).queryByText(/On our crew, not you/)).toBeNull();
+    // "Our crew has to fix this one..." is the lead for a set nobody has fixed yet.
+    expect(within(article).queryByText(/Our crew has to fix this one/)).toBeNull();
     expect(within(article).getByText(heldLead(set, true))).toBeTruthy();
   });
 
@@ -243,16 +247,16 @@ describe("a mixed set's tiles say which cards are the crew's", () => {
     expect(screen.queryAllByText("On our crew")).toHaveLength(2);
   });
 
-  it("a set whose every card is the crew's carries no tags: the lead says it once", () => {
+  it("a set whose every card is the crew's still marks each pink tile in words: a pink tile is never colour alone", () => {
     const { data, set } = mixedSet(3, 3);
     draw(data, crewOf());
     expect(set.crewFix).toBe("all");
-    expect(screen.queryAllByText("On our crew")).toHaveLength(0);
+    expect(screen.queryAllByText("On our crew")).toHaveLength(3);
   });
 
-  it("the demo's sets (no crew cards) keep their order and carry no tags", () => {
+  it("the demo's one pink tile wears the words too, and its fix tiles carry none", () => {
     draw(getDashboard(), null);
-    expect(screen.queryAllByText("On our crew")).toHaveLength(0);
+    expect(screen.queryAllByText("On our crew")).toHaveLength(1);
   });
 
   it("heldOrder puts the crew's errors first and keeps each kind in the read's order", () => {
@@ -268,11 +272,23 @@ describe("a mixed set's tiles say which cards are the crew's", () => {
 });
 
 describe("Report to our crew on Sync status", () => {
-  it("the demo (no crew) draws no Report button and no crew section, even on a crew-fix set", () => {
-    const { data, set } = crewSet();
+  it("the demo (no crew) draws a Report button that sends nothing, flips to \"Reported to our crew\" and takes focus, and no crew section", () => {
+    const data = getDashboard();
+    // The demo's one pink tile: a card with no BuySportsCards match, first in the list.
+    const set = data.syncStatus!.problems[2];
     draw(data, null);
-    expect(reportButton(set)).toBeNull();
-    expect(screen.queryByRole("button", { name: /^Report to our crew/ })).toBeNull();
+    const name = `Report to our crew about ${set.setLabel} on BuySportsCards`;
+    const button = screen.getByRole("button", { name });
+    // Directly under the pink tiles.
+    expect(button.closest("div")?.previousElementSibling?.tagName).toBe("UL");
+    expect(button.closest("div")?.previousElementSibling?.textContent).toContain("On our crew");
+    // The other sets hold back only what the collector fixes: no Report there.
+    expect(screen.getAllByRole("button", { name: /^Report to our crew/ })).toHaveLength(1);
+    fireEvent.click(button);
+    expect(screen.queryByRole("button", { name })).toBeNull();
+    const reported = screen.getByText(/^Reported to our crew/).closest("p")!;
+    expect(reported.textContent).toBe(`Reported to our crew about ${set.setLabel} on BuySportsCards`);
+    expect(document.activeElement).toBe(reported);
     expect(screen.queryByRole("region", { name: "With our crew" })).toBeNull();
     expect(screen.queryByRole("region", { name: "From collectors" })).toBeNull();
   });

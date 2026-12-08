@@ -9,10 +9,13 @@
  * reasons only the crew can fix (`isReportableSyncReason`) are errors, in pink.
  */
 
-/** Held-back reasons that tell the collector something and ask nothing of them. */
-const INFORMATIONAL_HOLDS: ReadonlySet<string> = new Set(["graded", "graderNotTaken"]);
+import { isInformationalSyncReason } from "@/lib/collection/sync-report";
 
-/** True for a held-back reason the dashboard doesn't show. No code is never informational. */
+/**
+ * True for a held-back reason the dashboard doesn't show: the ones that tell
+ * the collector something and ask nothing of them (`INFORMATIONAL_SYNC_REASONS`,
+ * the one list the Sync status tab leaves out too). No code is never informational.
+ */
 export function isInformationalHold(code: string | undefined): boolean {
-  return code !== undefined && INFORMATIONAL_HOLDS.has(code);
+  return code !== undefined && isInformationalSyncReason(code);
 }

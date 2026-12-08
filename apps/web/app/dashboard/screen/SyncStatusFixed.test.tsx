@@ -59,7 +59,8 @@ function draw(n: number, awaitingOf: Crew["awaitingOf"], url = "/dashboard") {
   return render(tree(n, awaitingOf, url));
 }
 
-const lines = () => screen.queryAllByRole("status");
+// The host's line sits above the sets; a set's own "Show all" line (NEO-759) lives in its article.
+const lines = () => screen.queryAllByRole("status").filter((el) => !el.closest("article"));
 
 describe("Sync on sets the crew fixed", () => {
   it("holds the button's room while it loads, so the line does not shift when it lands", async () => {

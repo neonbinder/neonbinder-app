@@ -1,6 +1,7 @@
 import { ArrowPathIcon, ChevronDownIcon, ExclamationTriangleIcon } from "@heroicons/react/24/outline";
-import { Suspense, useEffect, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "react-router";
+import { LiveLine } from "@/components/modules/RunLedger";
 import { isReportableSyncReason } from "@/lib/collection/sync-report";
 import type { CardId } from "@/app/collection/final/data/types";
 import type { HeldBackCard, MoreHeldCard, SyncProblemSet, SyncStatusData } from "../fake-data";
@@ -8,6 +9,7 @@ import { MARKETPLACES } from "../dash-labels";
 import { CardTitle, count, MarketBadge, sideHref, Thumb } from "./bits";
 import { useCrew } from "./crew";
 import { FixedByCrew, fixedOf, SyncActionHost, type FixedLatch } from "./CrewFixed";
+import DemoReport from "./DemoReport";
 import { heldOf, PanelLink } from "./panelLink";
 import ReportToCrew from "./ReportToCrew";
 import { useOpen } from "./useOpen";
@@ -40,7 +42,11 @@ import { useOpen } from "./useOpen";
  * Report: a failed sync, and the cards only the crew can fix. The cards the
  * seller fixes stay under them, in yellow. Purely informational holds are not
  * here (`./syncHolds`). The sets with an error lead the list, in whatever order
- * the read named them.
+ * the read named them. A pink tile always wears the "On our crew" pill, so it
+ * is marked in words as well as in colour. "Show all" says what it is doing in
+ * a polite line (reading, shown, couldn't), and a read that fails offers a
+ * retry in place: the Sync status tab no longer lists those cards, so there is
+ * no link to send the seller to for them.
  */
 
 /** Held-back cards a set shows before "Show all". */
@@ -145,7 +151,7 @@ export function heldLead(
   const lead = `${count(set.heldBack, "card")} held back from ${MARKETPLACES[set.marketplace].name}.`;
   const one = set.heldBack === 1;
   // The crew's cases end on a full stop: the action is the Report button under the tiles.
-  if (set.crewFix === "all") return fixed ? lead : `${lead} On our crew, not you.`;
+  if (set.crewFix === "all") return fixed ? lead : `${lead} Our crew has to fix this one, so give us a shout.`;
   if (set.crewFix === "some") return `${lead} Fix yours on the card. The rest are on us.`;
   return `${lead} ${one ? "Fix it on the card and it goes up next sync:" : "Fix each one on its card and it goes up next sync:"}`;
 }
@@ -175,6 +181,17 @@ interface HeldTile {
 const tileOfCard = ({ card, reason, code }: HeldBackCard): HeldTile => ({ id: card.id, card, title: card.title, reason, code });
 const tileOfMore = (m: MoreHeldCard): HeldTile => ({ id: m.cardId as CardId, title: m.title, reason: m.reason, code: m.code });
 
+/** What the polite line says about "Show all": the read going, the cards shown, the read failing. */
+export function pullingLine(setLabel: string, market: string): string {
+  return `Pulling every held-back card in ${setLabel} on ${market}…`;
+}
+export function showingLine(total: number, setLabel: string, market: string): string {
+  return `Showing all ${total} held back in ${setLabel} on ${market}.`;
+}
+export function pullFailedLine(setLabel: string, market: string): string {
+  return `Couldn't pull the full list for ${setLabel} on ${market}.`;
+}
+
 /** Where a set's "Show all" read stands: only a set that names fewer cards than it holds reads. */
 type MoreRead = { status: "idle" | "loading" | "failed" } | { status: "done"; cards: MoreHeldCard[] };
 
@@ -196,26 +213,38 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
   const total = Math.max(cards.length, set.heldBack);
   const reads = set.loadAll !== undefined && unnamed > 0;
   const started = useRef(false);
-  useEffect(() => {
-    // Open (a click, or a refreshed link that kept `?open=`) on a set that names fewer than it holds: read it, once.
-    if (!all || !reads || started.current || !set.loadAll) return;
-    started.current = true;
+  const { loadAll } = set;
+  const load = useCallback(() => {
+    if (!loadAll) return;
     setRead({ status: "loading" });
-    set.loadAll().then(
+    loadAll().then(
       (more) => setRead({ status: "done", cards: more }),
       () => setRead({ status: "failed" }),
     );
-  }, [all, reads, set]);
-  // Only a mixed set tags the crew's tiles; where every card is the crew's, the lead says so once.
-  const tagCrew = set.crewFix === "some";
+  }, [loadAll]);
+  useEffect(() => {
+    // Open (a click, or a refreshed link that kept `?open=`) on a set that names fewer than it holds: read it, once. A failed read is retried by hand.
+    if (!all || !reads || started.current) return;
+    started.current = true;
+    load();
+  }, [all, reads, load]);
   const shown = all ? cards : cards.slice(0, HELD_PREVIEW);
   const errorTiles = shown.filter(isCrewCard);
   const fixTiles = shown.filter((c) => !isCrewCard(c));
   const folded = total - Math.min(cards.length, HELD_PREVIEW);
   const canShowAll = cards.length > HELD_PREVIEW || reads || read.status !== "idle";
   const loading = all && read.status === "loading";
-  // The rest are named on Sync status where this page cannot list them: no read, or the read failed.
-  const linkRest = unnamed > 0 && (set.loadAll === undefined || read.status === "failed");
+  const failed = all && read.status === "failed";
+  // What "Show all" is doing, said once for a listener: the list opening in place makes no sound of its own.
+  const live = !all
+    ? ""
+    : read.status === "loading"
+      ? pullingLine(set.setLabel, market)
+      : read.status === "failed"
+        ? pullFailedLine(set.setLabel, market)
+        : read.status === "done" || !reads
+          ? showingLine(total, set.setLabel, market)
+          : "";
   // ↑ ↓ in a held-back card's panel walk the set's held-back cards in the order they show, the folded ones too, each with its reason.
   const heldIds = cards.map((c) => c.id);
   const heldList = new Map(
@@ -251,8 +280,8 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
               </span>
             )}
             <span className={`mt-1 block ${error ? "text-notice-danger-ink" : "text-notice-warn-ink"}`}>{t.reason}</span>
-            {tagCrew && error && (
-              // Words, not only a colour: the crew's blue, on the card's own ground, off the tint.
+            {error && (
+              // Words, not only a colour (a pink tile always has them): the crew's blue, on the card's own ground, off the tint.
               <span className="mt-1.5 block">
                 <span className="inline-flex items-center rounded-full border border-neon-blue/60 bg-raised px-2 py-0.5 font-semibold text-neon-blue-text">
                   On our crew
@@ -264,15 +293,17 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
       </li>
     );
   };
-  const report =
-    crew &&
-    (set.crewFix || set.failure) &&
-    set.variantId &&
-    (fixed ? (
+  // Where the page has a crew, the real Report; the logged-out demo has none and draws one that sends nothing (`DemoReport`).
+  const needsReport = Boolean(set.crewFix || set.failure);
+  const report = !needsReport ? null : !crew ? (
+    <DemoReport setLabel={set.setLabel} marketplace={market} />
+  ) : set.variantId ? (
+    fixed ? (
       <FixedByCrew awaiting={fixed} set={set} variantId={set.variantId} />
     ) : (
       <ReportToCrew crew={crew} set={set} variantId={set.variantId} />
-    ));
+    )
+  ) : null;
   return (
     <article aria-labelledby={headingId} className="min-w-0">
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -295,7 +326,7 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
       )}
       {report}
       {fixTiles.length > 0 && <ul className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{fixTiles.map(tile)}</ul>}
-      {set.heldBack > 0 && (canShowAll || linkRest) && (
+      {set.heldBack > 0 && canShowAll && (
         <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
           {canShowAll && (
             <button
@@ -327,17 +358,25 @@ function ProblemSet({ set, pathname, latch }: { set: SyncProblemSet; pathname: s
               </span>
             </button>
           )}
-          {linkRest && (
-            <Link
-              to={sideHref(pathname, "inventory", { tab: "sync" })}
-              aria-label={`${count(unnamed, "more card")} on Sync status, held back in ${set.setLabel} on ${market}`}
-              className={SYNC_LINK}
-            >
-              {count(unnamed, "more card")} on Sync status
-            </Link>
+          {failed && (
+            <>
+              <span className="text-sm text-neon-pink-text">Couldn&apos;t pull the full list.</span>
+              <button
+                type="button"
+                onClick={load}
+                className="inline-flex min-h-11 items-center rounded-md border border-control px-3 text-sm text-ink-2 hover:border-neon-blue hover:text-ink focus-outline sm:min-h-9"
+              >
+                Try again
+                <span className="sr-only">
+                  {" "}
+                  to pull the held-back cards in {set.setLabel} on {market}
+                </span>
+              </button>
+            </>
           )}
         </div>
       )}
+      {set.heldBack > 0 && canShowAll && <LiveLine text={live} />}
     </article>
   );
 }

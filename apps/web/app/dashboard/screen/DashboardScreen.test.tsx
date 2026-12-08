@@ -516,6 +516,9 @@ describe("the sync status (review round 4)", () => {
       fireEvent.click(showAll);
       await waitFor(() => expect(within(sync).getByRole("link", { name: /#12 Player Twelve/ })).toBeTruthy());
       expect(loadAll).toHaveBeenCalledTimes(1);
+      // The list opening in place says so, in the set's own polite line.
+      const live = within(within(sync).getByRole("article", { name: `${set.setLabel} on eBay` })).getByRole("status");
+      await waitFor(() => expect(live.textContent).toBe(`Showing all 10 held back in ${set.setLabel} on eBay.`));
       const article = within(sync).getByRole("article", { name: `${set.setLabel} on eBay` });
       const tiles = within(article).getAllByRole("listitem");
       expect(tiles).toHaveLength(5);
@@ -529,17 +532,27 @@ describe("the sync status (review round 4)", () => {
       expect(loadAll).toHaveBeenCalledTimes(1);
     });
 
-    it("a read that fails falls back to the link on Sync status", async () => {
+    it("a read that fails says so and offers a retry in place, never a link to Sync status", async () => {
+      let tries = 0;
       const loadAll = vi.fn(async () => {
-        throw new Error("no");
+        tries += 1;
+        if (tries === 1) throw new Error("no");
+        return more;
       });
       const { data, set } = setOf(loadAll);
       draw(data);
       const sync = screen.getByRole("region", { name: "Sync status" });
+      const article = within(sync).getByRole("article", { name: `${set.setLabel} on eBay` });
       fireEvent.click(within(sync).getByRole("button", { name: `Show all 10 held back in ${set.setLabel} on eBay` }));
-      await waitFor(() =>
-        expect(within(sync).getByRole("link", { name: `7 more cards on Sync status, held back in ${set.setLabel} on eBay` })).toBeTruthy(),
-      );
+      const retry = await within(article).findByRole("button", { name: `Try again to pull the held-back cards in ${set.setLabel} on eBay` });
+      expect(within(article).getByText("Couldn't pull the full list.")).toBeTruthy();
+      expect(within(article).getByRole("status").textContent).toBe(`Couldn't pull the full list for ${set.setLabel} on eBay.`);
+      expect(within(sync).queryByRole("link", { name: /more cards on Sync status/ })).toBeNull();
+      fireEvent.click(retry);
+      await waitFor(() => expect(within(sync).getByRole("link", { name: /#12 Player Twelve/ })).toBeTruthy());
+      expect(loadAll).toHaveBeenCalledTimes(2);
+      expect(within(article).queryByText("Couldn't pull the full list.")).toBeNull();
+      expect(within(article).getByRole("status").textContent).toBe(`Showing all 10 held back in ${set.setLabel} on eBay.`);
     });
   });
 
@@ -564,7 +577,7 @@ describe("the sync status (review round 4)", () => {
     expect(within(sync).getByRole("button", { name: `Show all ${finest.cards.length} held back in ${finest.setLabel} on eBay` })).toBeTruthy();
   });
 
-  it("a set whose last sync failed says so before its held-back cards; the cards it does not name open on Sync status", () => {
+  it("a set whose last sync failed says so before its held-back cards; the ones it does not name are not linked to Sync status, which no longer lists them", () => {
     const data = getDashboard();
     const set = { ...data.syncStatus!.problems[0], failure: "The marketplace didn't answer.", heldBack: 5 };
     draw({ ...data, syncStatus: { pending: [], problems: [set], more: true } });
@@ -576,8 +589,7 @@ describe("the sync status (review round 4)", () => {
     for (const link of within(sync).getAllByRole("link", { name: /No price yet|need a photo/ })) {
       expect(before(failure, link)).toBe(true);
     }
-    const rest = within(sync).getByRole("link", { name: `${5 - set.cards.length} more cards on Sync status, held back in ${set.setLabel} on eBay` });
-    expect(rest.getAttribute("href")).toBe("/demo/inventory?tab=sync");
+    expect(within(sync).queryByRole("link", { name: /more cards on Sync status/ })).toBeNull();
     expect(within(sync).getByText("More sets need a look on Sync status.")).toBeTruthy();
     expect(within(sync).queryByText(/waiting for the next sync/)).toBeNull();
   });
@@ -687,7 +699,7 @@ describe("the third shelf (review round 4)", () => {
     expect(screen.getByRole("button", { name: "Show all 20 binders" })).toBeTruthy();
     const boxes = screen.getByRole("list", { name: "Shelf 3, boxes" });
     const inShow = data.shelfBoxes!.find((b) => b.id === "box-show")!.cardCount;
-    expect(inShow).toBe(18);
+    expect(inShow).toBe(21);
     const show = within(boxes).getByRole("link", { name: `Show box, ${inShow} cards for sale` });
     expect(show.getAttribute("href")).toBe("/demo/inventory?tab=boxes&b=box-show");
     expect(within(boxes).getAllByRole("link")).toHaveLength(data.shelfBoxes!.length);
