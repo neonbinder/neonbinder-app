@@ -5,7 +5,7 @@
  * do not apply (R3/R9). Used by the `collection/*` specs; one implementation.
  */
 import { expect, type Locator, type Page } from "@playwright/test";
-import { expectAccessible, test } from "./fixtures";
+import { expectAccessible, LAUNCH_GATE, test } from "./fixtures";
 import { expectAfterMarketplace } from "./marketplace-wait";
 
 /**
@@ -491,95 +491,217 @@ const GATHERING_DATA = "Gathering data";
 /** The second folded line of a clean run that sent or changed nothing (NEO-433): the positive proof the press sent nothing. */
 export const NOTHING_NEW = "Nothing new to send";
 
+const syncEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /**
- * NEO-415: Sync status's step ledger for one set on one marketplace, so a spec
- * waits on each step of a live round trip (the standard 7 s each) instead of on
- * the whole trip. `platform` is the platform's region on Sync status;
- * `platformName` is how the screen names it ("BuySportsCards", "eBay").
+ * NEO-759: the seller's Sync status tab (`/inventory?tab=sync`), grouped by set.
+ * Top to bottom, each part a region named by its h2 (the first two only while
+ * they have something to say):
+ *  - "Syncing now": one item per sync under way, reading "<set> on <platform>"
+ *    then "started <time>", with its step chips ("Sync steps for <set> on
+ *    <platform>", `syncRun().running`) while the steps come in;
+ *  - "Queued for the next sync (N)": the heading and a list of the same name,
+ *    a line per card ("<card> in <set> on <platform>", "queued <time>") or, at
+ *    5 or more cards, one per set ("<set> on <platform> · N cards");
+ *  - "Listed now": a tile per marketplace, "<platform>" then "<N> listed", with
+ *    whatever stops it listing in pink under it (`listedTile`);
+ *  - "Recent syncs": an h3 per set (`setItem`), then a line per platform it
+ *    synced to: "<platform>" then "Synced, <N> listed" (the "Synced, " is
+ *    sr-only), "Sync failed", or "<N> listed, <M> errors" (`syncRun().line`).
  *
- * A run's steps live in one of two lists, never both: "Sync steps for <set> on
- * <platform>" under Running now while the run is under way (every step, one
- * item each), "Last sync steps for <set> on <platform>" on the set's row once
- * it has finished. The finished BuySportsCards row FOLDS: every `Read ...`
- * becomes one "Gathering data" item at the first read's place, the
- * `Double-check ...` steps are dropped (unless one failed), and the update
- * steps (`Upload photos`, `Send changes to ...`) stay. eBay's finished row is
- * unchanged. So:
- *  - `step` matches the same label in either list: right for the steps both
- *    lists hold (the send, eBay's steps), WRONG for a BSC read or confirm,
- *    which the finished row no longer has;
- *  - `readLanded` / `confirmLanded` (BSC) are the right waits for those two:
- *    each is satisfied by the running list's done item, or by the finished
- *    row's folded form, so a run that ends before the spec looks cannot hang
- *    them.
- *
- * NEO-433: every finished run has a non-empty ledger. A run that sends nothing
- * (a press that lands after the 15-minute sales poll already listed the stocked
- * box does a full read and sends nothing) holds one step, the check "Compare
- * with your boxes" (`CHECK_STEP`), which the finished row folds into "Gathering
- * data" like a read. So "the run gathered its data" (`readLanded`, `gathered`)
- * is the same wait whether the run read sheets or only compared, and a spec
- * that must tell a sending run from a non-sending one asserts the send (or its
- * absence) itself, never inferring it from this wait.
- *
- * Stale ledgers: the row keeps the PREVIOUS run's finished steps until the
- * next run claims the set (the claim empties them, and the row draws none while
- * the set is running). A spec therefore calls `underWay` first, with the new
- * run's own result line, before it trusts any step: after that, the running
- * list is the new run's, and a finished row can only be the new run's too.
+ * There are no per-platform regions, no "Nothing syncing right now." or
+ * "Nothing waiting." line, no finished run's steps and no held-back or skipped
+ * row on this tab. A finished run's steps and its count line ("2 listed,
+ * 2 updated", "1 taken to 0") are read on /admin/sync-status
+ * (`openAdminSyncStatus`, `finishedRun`), which still draws the old view.
  */
-export function syncRun(platform: Locator, setLabel: string, platformName: string) {
-  const running = platform.getByRole("list", { name: `Sync steps for ${setLabel} on ${platformName}`, exact: true });
-  const last = platform.getByRole("list", { name: `Last sync steps for ${setLabel} on ${platformName}`, exact: true });
-  const steps = running.or(last);
+export function syncStatusTab(page: Page) {
+  const main = page.getByRole("main");
+  const listedNow = main.getByRole("region", { name: "Listed now", exact: true });
+  const recent = main.getByRole("region", { name: "Recent syncs", exact: true });
+  return {
+    main,
+    /** The "Listed now" heading: the screen is drawn (not its loading bars). */
+    drawn: main.getByRole("heading", { level: 2, name: "Listed now", exact: true }),
+    syncingNow: main.getByRole("region", { name: "Syncing now", exact: true }),
+    queueHeading: main.getByRole("heading", { level: 2, name: /^Queued for the next sync \(/ }),
+    /** The queue's list; its name is the heading's, count included ("Queued for the next sync (2)"). */
+    queue: (count?: number | string): Locator =>
+      main.getByRole("list", {
+        name: count === undefined ? /^Queued for the next sync \(/ : `Queued for the next sync (${count})`,
+        exact: count === undefined ? undefined : true,
+      }),
+    listedNow,
+    recent,
+    /** One marketplace's "Listed now" tile: "<platform>" then "<N> listed", and its pink blockers. */
+    listedTile: (platformName: string): Locator =>
+      listedNow.getByRole("listitem").filter({ hasText: new RegExp(`^${syncEscape(platformName)}\\s*\\d[\\d,]*\\s*listed`) }),
+    /** A set under "Recent syncs": the item its h3 heads (`exact`, so "<set> Autographs" is another set). */
+    setItem: (setLabel: string): Locator =>
+      recent.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 3, name: setLabel, exact: true }) }),
+  };
+}
+
+/** NEO-759: the number a marketplace's "Listed now" tile reads, once the tile is drawn. */
+export async function listedNowCount(page: Page, platformName: string): Promise<number> {
+  const tile = syncStatusTab(page).listedTile(platformName);
+  await expect(tile).toBeVisible();
+  const text = (await tile.textContent()) ?? "";
+  const m = new RegExp(`^${syncEscape(platformName)}\\s*(\\d[\\d,]*)\\s*listed`).exec(text.trim());
+  expect(m, `the ${platformName} tile reads "<N> listed" (read: ${text})`).not.toBeNull();
+  return Number(m![1].replace(/,/g, ""));
+}
+
+/**
+ * NEO-415, NEO-759: one set's sync on one marketplace, as the Sync status TAB
+ * shows it, so a spec waits on each step of a live round trip (the standard 7 s
+ * each) instead of on the whole trip. `platformName` is how the screen names
+ * the marketplace ("BuySportsCards", "eBay", "MySlabs").
+ *
+ * While the run is under way, "Syncing now" holds an item for it (`syncing`) and,
+ * once its steps come in, the chips list "Sync steps for <set> on <platform>"
+ * (`running`), one chip per step named "<label>, <state>". The tab never draws
+ * a finished run's steps: once the run ends the item and its chips are gone and
+ * the set's line under "Recent syncs" (`line`) is back (the tab leaves out the
+ * line of a set while it runs). So:
+ *  - `step`, `readLanded` and `confirmLanded` match the running chips only;
+ *    after the run, read its steps with `finishedRun` on /admin/sync-status;
+ *  - `idle` is visible when no sync of this set runs on this marketplace (the
+ *    screen drawn, no "Syncing now" item for it);
+ *  - `line` and `listed(n)` read the set's finished result on this marketplace.
+ *
+ * Stale results: the set's line is the LAST run's until the next run claims the
+ * set. A spec walks the press's run to rest (`followRunToRest`, gated on the
+ * press's queued cards, `queueSettled`) before it trusts the line.
+ */
+export function syncRun(page: Page, setLabel: string, platformName: string) {
+  const tab = syncStatusTab(page);
+  const running = tab.main.getByRole("list", { name: `Sync steps for ${setLabel} on ${platformName}`, exact: true });
+  // "<set> on <platform>" then "started <time>" (two spans, no space between them in the DOM).
+  const syncing = tab.syncingNow
+    .getByRole("listitem")
+    .filter({ hasText: new RegExp(`^${syncEscape(setLabel)} on ${syncEscape(platformName)}started `) });
+  const idle = tab.main
+    .filter({
+      hasNot: page
+        .getByRole("region", { name: "Syncing now", exact: true })
+        .getByRole("listitem")
+        .filter({ hasText: new RegExp(`^${syncEscape(setLabel)} on ${syncEscape(platformName)}started `) }),
+    })
+    .getByRole("heading", { level: 2, name: "Listed now", exact: true });
+  // The platform's line: its name, then "Synced, N listed" (sr-only "Synced, "), "Sync failed" or "N listed, M errors".
+  // Anchored on the outcome so an error item under it ("BuySportsCards didn't answer") is never the line.
+  const name = syncEscape(platformName);
+  const line = tab
+    .setItem(setLabel)
+    .getByRole("listitem")
+    .filter({ hasText: new RegExp(`^${name}(?:Synced, )?(?:\\d[\\d,]* listed|Sync failed)`) });
   /**
    * A step in `state` ("done" unless said), by its label: the whole label as a
    * string, or a pattern for the label alone (the state is appended to it).
    */
   const step = (label: string | RegExp, state: "done" | "working" | "waiting" | "failed" = "done"): Locator =>
     typeof label === "string"
-      ? steps.getByRole("listitem", { name: `${label}, ${state}`, exact: true })
-      : steps.getByRole("listitem", { name: new RegExp(`${label.source.replace(/\$$/, "")}, ${state}$`, label.flags) });
-  /** The finished row's folded "Gathering data, done": every read (and the check) of the run, landed. */
-  const gathered = (): Locator => last.getByRole("listitem", { name: `${GATHERING_DATA}, done`, exact: true });
-  /**
-   * BSC: the run's data gathering has landed: the running list's done read or
-   * its done check ("Compare with your boxes"), or the finished row's "Gathering
-   * data" (a run that ends first, or one that only compared, NEO-433).
-   */
-  const readLanded = (): Locator =>
-    running
-      .getByRole("listitem", { name: /^Read .+, done$/ })
-      .first()
-      .or(running.getByRole("listitem", { name: `${CHECK_STEP}, done`, exact: true }))
-      .or(gathered());
-  /**
-   * BSC: a confirm has landed: the running list's done `Double-check ...`, or the
-   * finished row (which no longer lists confirms) once its send is done.
-   */
-  const confirmLanded = (): Locator =>
-    running
-      .getByRole("listitem", { name: /^Double-check .+, done$/ })
-      .first()
-      .or(last.getByRole("listitem", { name: /^Send changes to .+, done$/ }));
+      ? running.getByRole("listitem", { name: `${label}, ${state}`, exact: true })
+      : running.getByRole("listitem", { name: new RegExp(`${label.source.replace(/\$$/, "")}, ${state}$`, label.flags) });
   return {
+    setLabel,
+    platformName,
     running,
-    last,
-    steps,
+    /** The running chips; the tab has no finished list, so this is `running`. */
+    steps: running,
+    syncing,
+    idle,
+    line,
+    /** The set's line reading "Synced, <n> listed": a finished run with no error on this marketplace. */
+    listed: (n: number): Locator => line.filter({ hasText: new RegExp(`^${name}Synced, ${n.toLocaleString("en-US")} listed`) }),
     step,
-    readLanded,
-    gathered,
-    /** The "Nothing new to send" line of a finished run's ledger; absent on any run that sent or changed something. */
-    nothingNew: (): Locator => last.getByRole("listitem", { name: new RegExp(`^${NOTHING_NEW}`) }),
-    confirmLanded,
+    /** BSC, under way: a done read, or the done check ("Compare with your boxes") of a run that only compared (NEO-433). */
+    readLanded: (): Locator =>
+      running
+        .getByRole("listitem", { name: /^Read .+, done$/ })
+        .first()
+        .or(running.getByRole("listitem", { name: `${CHECK_STEP}, done`, exact: true })),
+    /** BSC, under way: a done `Double-check ...`. */
+    confirmLanded: (): Locator => running.getByRole("listitem", { name: /^Double-check .+, done$/ }).first(),
     /**
-     * The new run is visible: its ledger under Running now, or (a run that
-     * finished before the spec looked) its own result line. Gate every `step`
-     * wait on this, so the last run's finished ledger can never stand in.
+     * The new run is visible: under "Syncing now", or (a run that finished
+     * before the spec looked) its own result line. Gate every `step` wait on
+     * this, so the last run's line can never stand in.
      */
-    underWay: (resultLine: Locator): Locator => running.or(resultLine).first(),
+    underWay: (resultLine: Locator): Locator => syncing.or(running).or(resultLine).first(),
   };
 }
+
+export type SyncRun = ReturnType<typeof syncRun>;
+
+/**
+ * NEO-759: /admin/sync-status for one collector, by the name the "Collector"
+ * picker gives them (a display name, else @username, so a spec that reads here
+ * sets its own public profile name first). A full page load (LAUNCH_GATE on the
+ * page heading); the pick replaces the history entry, so Back from here returns
+ * to the page before. Returns the collector's region, for `finishedRun`.
+ *
+ * Worker accounts are admins (the admin specs sign in as them).
+ */
+export async function openAdminSyncStatus(page: Page, collector: string): Promise<Locator> {
+  await page.goto("/admin/sync-status");
+  await expect(page.getByRole("heading", { level: 2, name: "Sync Status", exact: true })).toBeVisible({ timeout: LAUNCH_GATE });
+  const pick = page.getByRole("combobox", { name: "Collector", exact: true });
+  await pick.selectOption({ label: collector });
+  await expect(page).toHaveURL(/[?&]owner=[^&]+/);
+  await expect(pick.getByRole("option", { selected: true })).toHaveText(collector);
+  const region = page.getByRole("region", { name: collector, exact: true });
+  await expect(region).toBeVisible();
+  return region;
+}
+
+/**
+ * NEO-415, NEO-759: one set's FINISHED sync on one marketplace, as
+ * /admin/sync-status draws it for a collector (`openAdminSyncStatus`: the old
+ * view, read-only). The seller's tab no longer shows a finished run's steps, so
+ * a spec that must tell a sending run from one that sent nothing reads them here.
+ * `scope` is the collector's region; `platformName` names the marketplace's
+ * region in it.
+ *
+ * The set's row (`row`, under "Last sync by set") holds the result sentence
+ * ("Synced <time>.", "Hit a snag ..."), the folded ledger "Last sync steps for
+ * <set> on <platform>" (`last`) and the count line ("2 listed, 2 updated",
+ * "0 listed, 1 taken to 0"). The BuySportsCards ledger FOLDS: every `Read ...`
+ * (and the check "Compare with your boxes") becomes one "Gathering data" item,
+ * the `Double-check ...` steps are dropped (unless one failed), and the update
+ * steps (`Upload photos`, `Send changes to ...`) stay. eBay's is unchanged.
+ * A run that sent and changed nothing reads "Gathering data" then "Nothing new
+ * to send" (`expectNothingSent`).
+ *
+ * Read it only after the run was walked to rest on the tab: the row is then
+ * the run that started after the press.
+ */
+export function finishedRun(scope: Locator, setLabel: string, platformName: string) {
+  const platform = scope.getByRole("region", { name: platformName, exact: true });
+  // The row starts "<set> <result sentence>": anchored so "<set> Autographs" is another row.
+  const row = platform
+    .getByRole("list", { name: "Last sync by set", exact: true })
+    .getByRole("listitem")
+    .filter({ hasText: new RegExp(`^${syncEscape(setLabel)} (?:Synced|Hit a snag|Last ran|Not synced|Syncing)`) });
+  const last = platform.getByRole("list", { name: `Last sync steps for ${setLabel} on ${platformName}`, exact: true });
+  const step = (label: string | RegExp, state: "done" | "working" | "waiting" | "failed" = "done"): Locator =>
+    typeof label === "string"
+      ? last.getByRole("listitem", { name: `${label}, ${state}`, exact: true })
+      : last.getByRole("listitem", { name: new RegExp(`${label.source.replace(/\$$/, "")}, ${state}$`, label.flags) });
+  return {
+    platform,
+    row,
+    last,
+    step,
+    /** The folded "Gathering data, done": every read (and the check) of the run, landed. */
+    gathered: (): Locator => last.getByRole("listitem", { name: `${GATHERING_DATA}, done`, exact: true }),
+    /** The "Nothing new to send" line; absent on any run that sent or changed something. */
+    nothingNew: (): Locator => last.getByRole("listitem", { name: new RegExp(`^${NOTHING_NEW}`) }),
+  };
+}
+
+export type FinishedRun = ReturnType<typeof finishedRun>;
 
 /** A signed-off longer landing ceiling per step label: a label map, or a function for labels that vary (a read's condition). */
 export type StepCeilings = Readonly<Record<string, number>> | ((label: string) => number | undefined);
@@ -594,7 +716,7 @@ export type StepCeilings = Readonly<Record<string, number>> | ((label: string) =
  * plain 7 s.
  */
 async function stepLands(
-  platform: Locator,
+  page: Page,
   label: string,
   landing: Locator,
   slow: StepCeilings,
@@ -602,7 +724,7 @@ async function stepLands(
 ): Promise<void> {
   const budget = typeof slow === "function" ? slow(label) : slow[label];
   if (budget === undefined && marketplace !== undefined) {
-    await expectAfterMarketplace(platform.page(), landing, { platform: marketplace, what: `the step "${label}"` });
+    await expectAfterMarketplace(page, landing, { platform: marketplace, what: `the step "${label}"` });
     return;
   }
   await expect(landing).toBeVisible(budget === undefined ? undefined : { timeout: budget });
@@ -612,16 +734,14 @@ async function stepLands(
  * Walks the set's run under way one step at a time: every wait covers exactly
  * ONE step landing, within the standard budget, so a run of many serial sheet
  * reads is never held to one 7 s window. Each pass waits for the step the run
- * is on (the first working or waiting item of the running list) to reach done
- * (or failed: the run goes on past a snag), then looks again.
+ * is on (the first working or waiting chip) to reach done (or failed: the run
+ * goes on past a snag), then looks again.
  *
- * Used where a spec does not know how many steps a run holds: a throttled
- * press reads fewer sheets, a failure hook cleans up whatever is in flight, and
- * a run that has already ended (its finished, folded row) needs no walking.
- * It returns when the platform says "Nothing syncing right now." or, if given,
- * when `until` is visible (e.g. the send's done item, after which the spec
- * waits for the confirm and the result line itself). A bounded loop, one pass
- * per step (a modern set's longest plan is ten steps).
+ * Used where a spec does not know how many steps a run holds: a failure hook
+ * cleans up whatever is in flight. It returns when no sync of the set runs on
+ * the marketplace (`run.idle`; NEO-759: the old platform-wide "Nothing syncing
+ * right now." is gone) or, if given, when `until` is visible. A bounded loop,
+ * one pass per step (a modern set's longest plan is ten steps).
  *
  * `slow` gives ONE named step a longer landing budget than the standard 7 s:
  * `{ "Go live": 15_000 }`. Only a ceiling Jason has signed off belongs here,
@@ -630,16 +750,18 @@ async function stepLands(
  * may also be a function of the label. `marketplace` (NEO-487,
  * "BuySportsCards") makes every OTHER step wait 7 s plus the time the
  * marketplace's "Waiting on ..." status is up (`expectAfterMarketplace`).
+ *
+ * Contract: ENTRY the Sync status tab is open. EXIT this set is idle on this
+ * marketplace (or `until` showed); nothing is said about the queue.
  */
 export async function followRunToEnd(
-  platform: Locator,
-  run: ReturnType<typeof syncRun>,
+  page: Page,
+  run: SyncRun,
   until?: Locator,
   slow: StepCeilings = {},
   marketplace?: string,
 ): Promise<void> {
-  const idle = platform.getByText(/^Nothing syncing right now\./);
-  const over = until ? idle.or(until).first() : idle;
+  const over = until ? run.idle.or(until).first() : run.idle;
   const open = run.running.getByRole("listitem", { name: /, (working|waiting)$/ });
   for (let pass = 0; pass < 12; pass++) {
     // Either the walk is over, or the run shows the step it is on.
@@ -647,40 +769,37 @@ export async function followRunToEnd(
     if (await over.isVisible()) return;
     const label = ((await open.first().textContent()) ?? "").trim().replace(/, (working|waiting)$/, "");
     // That one step lands (or snags), or the run ends, or the walk's goal is reached.
-    await stepLands(platform, label, run.step(label).or(run.step(label, "failed")).or(over).first(), slow, marketplace);
+    await stepLands(page, label, run.step(label).or(run.step(label, "failed")).or(over).first(), slow, marketplace);
   }
   await expect(over).toBeVisible();
 }
 
 /**
- * NEO-433: the queued rows a press writes are the evidence that a run which
- * started AFTER the press has finished. A press writes (or touches) the set's
- * queued cards before its toast, and the drain's finish clears them in the very
- * write that records the run's result and releases its lease; a run that
- * claimed before the press cannot clear them (their sequence moved), so the
- * set goes round again. So "nothing queued for this set" on Sync status, with
- * a press already toasted, means a run that read the press's rows has ended,
- * and the set's row (line, ledger) is that run's. Nothing about a stale row
- * left by the sales poll can satisfy it.
+ * NEO-433, NEO-759: the queued rows a press writes are the evidence that a run
+ * which started AFTER the press has finished. A press writes (or touches) the
+ * set's queued cards before its toast, and the drain's finish clears them in
+ * the very write that records the run's result and releases its lease; a run
+ * that claimed before the press cannot clear them (their sequence moved), so
+ * the set goes round again. So "nothing queued for this set" on Sync status,
+ * with a press already toasted, means a run that read the press's rows has
+ * ended, and the set's line is that run's. Nothing about a stale line left by
+ * the sales poll can satisfy it.
  *
- * Visible when the platform's queue holds no card of `setLabel`: the empty
- * queue's "Nothing waiting." line, or a queue list with other sets' cards only.
+ * Visible when the tab is drawn and nothing waits for the next sync (no
+ * "Queued for the next sync (N)" heading), or the queue holds no line of this
+ * set on this marketplace: neither a card line ("<card> in <set> on
+ * <platform>" then "queued <time>") nor a set line ("<set> on <platform> · N
+ * cards"). Both are anchored, so a sibling whose name starts with this one
+ * ("2024 Topps Chrome Future Stars Autographs") never counts as this set's.
  */
-export function queueSettled(platform: Locator, setLabel: string): Locator {
-  const escaped = setLabel.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  // The row's text is "<card> in <set>queued <when>" (two spans, no space in the
-  // DOM; hasNotText reads textContent, not the aria snapshot's spacing), so a
-  // sibling whose name starts with this one ("2024 Topps Chrome Future Stars
-  // Autographs" beside "2024 Topps Chrome Future Stars") never
-  // counts as this set's.
-  const ofSet = new RegExp(` in ${escaped}\\s*queued\\s`);
-  return platform
-    .getByText(/^Nothing waiting\./)
-    .or(
-      platform
-        .getByRole("list", { name: /^Queued for the next sync/ })
-        .filter({ hasNotText: ofSet }),
-    );
+export function queueSettled(page: Page, setLabel: string, platformName: string): Locator {
+  const tab = syncStatusTab(page);
+  const ofSet = new RegExp(`^(?:.* in )?${syncEscape(setLabel)} on ${syncEscape(platformName)}(?:queued | · )`);
+  const nothingQueued = tab.main
+    .filter({ hasNot: page.getByRole("heading", { level: 2, name: /^Queued for the next sync \(/ }) })
+    .getByRole("heading", { level: 2, name: "Listed now", exact: true });
+  const othersOnly = tab.queue().filter({ hasNot: page.getByRole("listitem").filter({ hasText: ofSet }) });
+  return nothingQueued.or(othersOnly).first();
 }
 
 /**
@@ -711,10 +830,10 @@ const MAX_REST_PASSES = 45;
  * for BuySportsCards to say which seller account the collector lists from.
  *
  * A drain that finds no seller account refuses the run (Sync status keeps the set
- * queued and reads "Waiting on BuySportsCards...") and a spaced background read
- * asks BuySportsCards again; the run starts on its own the moment the answer
- * lands. The read's delays are 30 s, 60 s, then 120 s (`BSC_SELLER_ID_FETCH_DELAYS_MS`
- * in convex/bscSellerId.ts).
+ * queued and says BuySportsCards is slow to confirm the seller account) and a
+ * spaced background read asks BuySportsCards again; the run starts on its own the
+ * moment the answer lands. The read's delays are 30 s, 60 s, then 120 s
+ * (`BSC_SELLER_ID_FETCH_DELAYS_MS` in convex/bscSellerId.ts).
  *
  * NEO-552 follow-up (Jason approved tightening every BSC wait to the fake's pace on
  * 2026-11-15). BuySportsCards is the fake: it answers the seller profile at once and
@@ -732,37 +851,38 @@ const MAX_REST_PASSES = 45;
  */
 export const SELLER_ACCOUNT_CAP_MS = 60_000;
 
-/** The state word Sync status gives a platform whose seller account lists from another NeonBinder account. */
-const SELLER_CONFLICT_WORD = "Seller account in use";
-
 /**
- * The collector's seller-account sentences on Sync status (NEO-483), matched on a
- * distinctive phrase so the platform's name and the sentences' tails can change.
- * The wait line "Waiting on BuySportsCards..." is NOT the signal: it also shows
- * during any ordinary step that is waiting on the marketplace, so only this
- * sentence says the run is held for the seller account. Spec code does not import
- * app copy (it is a running product's text, read here the way a user reads it).
+ * The collector's seller-account sentences (NEO-483), in the marketplace's
+ * "Listed now" tile on the tab since NEO-759 (pink, only while they apply),
+ * matched on a distinctive phrase so the platform's name and the sentences'
+ * tails can change. The wait line "Waiting on BuySportsCards..." is NOT the
+ * signal: it also shows during any ordinary step that is waiting on the
+ * marketplace, so only this sentence says the run is held for the seller
+ * account. Spec code does not import app copy (it is a running product's
+ * text, read here the way a user reads it).
  */
+const SELLER_CONFLICT_SENTENCE = /already lists from another NeonBinder account/;
 const SELLER_WAIT_SENTENCE = /slow to confirm your seller account/;
-const SELLER_GAVE_UP_SENTENCE = /still hasn['\u2019]t confirmed your seller account/;
-const SELLER_NO_PROFILE_SENTENCE = /isn['\u2019]t set up to sell yet/;
+const SELLER_GAVE_UP_SENTENCE = /still hasn['’]t confirmed your seller account/;
+const SELLER_NO_PROFILE_SENTENCE = /isn['’]t set up to sell yet/;
 
-function sellerConflictOf(platform: Locator): Locator {
-  return platform.getByText(SELLER_CONFLICT_WORD, { exact: true }).first();
+function sellerConflictOf(page: Page, marketplace: string): Locator {
+  return syncStatusTab(page).listedTile(marketplace).getByText(SELLER_CONFLICT_SENTENCE).first();
 }
 
-function sellerAwaitedOf(platform: Locator): Locator {
-  return platform.getByText(SELLER_WAIT_SENTENCE).first();
+function sellerAwaitedOf(page: Page, marketplace: string): Locator {
+  return syncStatusTab(page).listedTile(marketplace).getByText(SELLER_WAIT_SENTENCE).first();
 }
 
 /** Both states the seller-account wait can end in without an account: the run will never start. */
-function sellerGaveUpOf(platform: Locator): Locator {
-  return platform.getByText(SELLER_GAVE_UP_SENTENCE).or(platform.getByText(SELLER_NO_PROFILE_SENTENCE)).first();
+function sellerGaveUpOf(page: Page, marketplace: string): Locator {
+  const tile = syncStatusTab(page).listedTile(marketplace);
+  return tile.getByText(SELLER_GAVE_UP_SENTENCE).or(tile.getByText(SELLER_NO_PROFILE_SENTENCE)).first();
 }
 
-function sellerInUse(marketplace: string): Error {
+function sellerInUse(marketplace: string, reading: string): Error {
   return new Error(
-    `${marketplace} reads "${SELLER_CONFLICT_WORD}" on Sync status: its seller account lists from another NeonBinder account, so this run will never start. ` +
+    `${marketplace} reads "${reading.trim()}" on Sync status: its seller account lists from another NeonBinder account, so this run will never start. ` +
       "Nothing waits that out: the account the seed saved is held elsewhere (a seller spec ran on the same account, or a cleanup left a stale claim).",
   );
 }
@@ -775,9 +895,10 @@ function sellerGaveUp(marketplace: string, reading: string): Error {
 }
 
 /** Throws by name when Sync status shows a state the run cannot leave: another account holds the seller account, or the seller-account read gave up. */
-async function throwIfSellerBlocked(platform: Locator, marketplace: string): Promise<void> {
-  if (await sellerConflictOf(platform).isVisible()) throw sellerInUse(marketplace);
-  const gaveUp = sellerGaveUpOf(platform);
+async function throwIfSellerBlocked(page: Page, marketplace: string): Promise<void> {
+  const conflict = sellerConflictOf(page, marketplace);
+  if (await conflict.isVisible()) throw sellerInUse(marketplace, (await conflict.textContent()) ?? "");
+  const gaveUp = sellerGaveUpOf(page, marketplace);
   if (await gaveUp.isVisible()) throw sellerGaveUp(marketplace, (await gaveUp.textContent()) ?? "");
 }
 
@@ -785,17 +906,18 @@ async function throwIfSellerBlocked(platform: Locator, marketplace: string): Pro
  * NEO-483: the press has been taken; wait (the standard 7 s, our own time) until
  * Sync status shows ONE of the states a press leads to, then say which. A first
  * press can meet a worker whose BuySportsCards seller account NeonBinder does
- * not know yet; the screen then reads "Waiting on <marketplace>..." and the run
- * starts by itself once BuySportsCards answers. So:
+ * not know yet; the marketplace's "Listed now" tile then says it is slow to
+ * confirm the seller account and the run starts by itself once BuySportsCards
+ * answers. So:
  *  - the run is under way, or already over (the press's queued cards are gone,
  *    `settled`): "started";
  *  - the seller-account sentence ("... slow to confirm your seller account ...")
  *    is up: "waiting". The screen is a state of its own, so the axe check runs on
  *    it (light and dark) before the walk. The live line "Waiting on <marketplace>..."
  *    is not the signal: it also shows during an ordinary step's wait;
- *  - "Seller account in use", or either gave-up sentence ("... still hasn't
- *    confirmed your seller account", "... isn't set up to sell yet"), is up:
- *    thrown by name, none of them resolves.
+ *  - the seller conflict ("... already lists from another NeonBinder account ..."),
+ *    or either gave-up sentence ("... still hasn't confirmed your seller account",
+ *    "... isn't set up to sell yet"), is up: thrown by name, none of them resolves.
  * Both returns lead to the same walk (`followRunToRest`, whose claim wait covers
  * the seller read) and the same hard asserts after it (R2), so a spec that calls
  * this proves its feature in either order; the answer goes to the report as a
@@ -803,19 +925,26 @@ async function throwIfSellerBlocked(platform: Locator, marketplace: string): Pro
  * can lift between the look and the axe check (the answer landed): the walk is
  * still the next call, and a page that moved on is a page axe may check.
  *
- * Contract: ENTRY the press was toasted and Sync status is open. EXIT a run is
- * under way (or done) or the wait line has been checked; the walk is NOT done.
+ * Contract: ENTRY the press was toasted and the Sync status tab is open. EXIT a
+ * run is under way (or done) or the wait line has been checked; the walk is NOT done.
  */
 export async function expectRunOrSellerWait(
-  platform: Locator,
-  run: ReturnType<typeof syncRun>,
+  page: Page,
+  run: SyncRun,
   settled: Locator,
   { marketplace, label }: { marketplace: string; label: string },
 ): Promise<"started" | "waiting"> {
-  const page = platform.page();
-  const waiting = sellerAwaitedOf(platform);
-  await expect(waiting.or(run.running).or(settled).or(sellerConflictOf(platform)).or(sellerGaveUpOf(platform)).first()).toBeVisible();
-  await throwIfSellerBlocked(platform, marketplace);
+  const waiting = sellerAwaitedOf(page, marketplace);
+  await expect(
+    waiting
+      .or(run.syncing)
+      .or(run.running)
+      .or(settled)
+      .or(sellerConflictOf(page, marketplace))
+      .or(sellerGaveUpOf(page, marketplace))
+      .first(),
+  ).toBeVisible();
+  await throwIfSellerBlocked(page, marketplace);
   const outcome = (await waiting.isVisible()) ? "waiting" : "started";
   try {
     test.info().annotations.push({
@@ -834,16 +963,17 @@ export async function expectRunOrSellerWait(
  * landing (the standard budget, or what `slow` gives a step with a signed-off
  * longer ceiling, recorded at the call site, GUIDE hard rule 3: a label map, or
  * a function for labels that vary, such as a read's condition), until the
- * press's queued rows are gone (`settled`, from `queueSettled`) and the
- * platform is idle. Unlike `followRunToEnd` it never ends on an idle platform
- * alone: a stale row left by the sales poll shows "Nothing syncing right now."
- * too, and a press during a run goes round again after the first run ends,
- * with an idle moment between the two. The press's rows are what tell the
- * runs apart, so a press whose run never claims leaves them queued and this
- * goes red, whichever way the poll raced it.
+ * press's queued rows are gone (`settled`, from `queueSettled`), no sync of the
+ * set runs on the marketplace (`run.idle`) and the set's line is back under
+ * "Recent syncs" (`run.line`). It never ends on an idle set alone: a stale line
+ * left by the sales poll looks the same, and a press during a run goes round
+ * again after the first run ends, with an idle moment between the two. The
+ * press's rows are what tell the runs apart, so a press whose run never claims
+ * leaves them queued and this goes red, whichever way the poll raced it.
  *
- * Call it with the press already toasted, and read the set's row only after
- * it returns: the row is then a run that started after the press, finished.
+ * Call it with the press already toasted, and read the set's line only after
+ * it returns: it is then a run that started after the press, finished. Its
+ * steps and count line are on /admin/sync-status (`finishedRun`).
  *
  * `marketplace` (NEO-487): the platform's name as the screen says it
  * ("BuySportsCards"). Every step not named in `slow` then waits 7 s of our own
@@ -855,34 +985,33 @@ export async function expectRunOrSellerWait(
  * the seller account: it is `expectAfterMarketplace` with `SELLER_ACCOUNT_CAP_MS`,
  * so the wait line's seconds are the marketplace's and our own share stays 7 s.
  * Pass `marketplace` on every press that could be the worker's first run. If the
- * platform reads "Seller account in use", or a gave-up sentence, the walk throws by name instead. Without
+ * tile shows the seller conflict, or a gave-up sentence, the walk throws by name instead. Without
  * `marketplace` (eBay) a claim is the plain 7 s, as before.
  */
 export async function followRunToRest(
-  platform: Locator,
-  run: ReturnType<typeof syncRun>,
+  page: Page,
+  run: SyncRun,
   settled: Locator,
   slow: StepCeilings = {},
   marketplace?: string,
 ): Promise<void> {
-  const idle = platform.getByText(/^Nothing syncing right now\./);
   const open = run.running.getByRole("listitem", { name: /, (working|waiting)$/ });
-  const blocked = sellerConflictOf(platform).or(sellerGaveUpOf(platform)).first();
+  const blocked = marketplace === undefined ? undefined : sellerConflictOf(page, marketplace).or(sellerGaveUpOf(page, marketplace)).first();
   for (let pass = 0; pass < MAX_REST_PASSES; pass++) {
     // Either the press's rows are gone, or a run shows the step it is on (a run
     // not yet claimed shows neither, and 7 s is the whole claim's budget). With a
     // marketplace named, a claim held for its seller account waits as long as the
     // marketplace's wait line is up (the first pass only; later gaps are our own).
     const next = settled.or(open.first()).first();
-    if (marketplace === undefined) {
+    if (marketplace === undefined || blocked === undefined) {
       await expect(next).toBeVisible();
     } else {
-      await expectAfterMarketplace(platform.page(), next.or(blocked).first(), {
+      await expectAfterMarketplace(page, next.or(blocked).first(), {
         platform: marketplace,
         cap: pass === 0 ? SELLER_ACCOUNT_CAP_MS : undefined,
         what: pass === 0 ? "the press's run to start (the seller account may be awaited)" : "the next step of the run",
       });
-      await throwIfSellerBlocked(platform, marketplace);
+      await throwIfSellerBlocked(page, marketplace);
     }
     if (await settled.isVisible()) break;
     // One look at the open steps that never waits (a compare-only run's one step is
@@ -890,10 +1019,11 @@ export async function followRunToRest(
     const [text] = await open.allTextContents();
     if (text === undefined) continue;
     const label = text.trim().replace(/, (working|waiting)$/, "");
-    await stepLands(platform, label, run.step(label).or(run.step(label, "failed")).or(settled).first(), slow, marketplace);
+    await stepLands(page, label, run.step(label).or(run.step(label, "failed")).or(settled).first(), slow, marketplace);
   }
   await expect(settled).toBeVisible();
-  await expect(idle).toBeVisible();
+  await expect(run.idle).toBeVisible();
+  await expect(run.line).toBeVisible();
 }
 
 /**
@@ -934,9 +1064,9 @@ export async function pressSync(page: Page, sync: Locator, title: string): Promi
  * there first, so the press was a full read) shows exactly two folded lines, in
  * this order: "Gathering data, done", then "Nothing new to send". That pair is
  * the positive proof the press sent nothing; a spec's sending branch asserts
- * `run.nothingNew()` absent instead.
+ * `nothingNew()` absent instead. Read on /admin/sync-status (`finishedRun`).
  */
-export async function expectNothingSent(run: ReturnType<typeof syncRun>): Promise<void> {
+export async function expectNothingSent(run: FinishedRun): Promise<void> {
   await expect(run.last).toBeVisible();
   await expect(run.last.getByRole("listitem")).toHaveText([
     new RegExp(`^${GATHERING_DATA}, done$`),

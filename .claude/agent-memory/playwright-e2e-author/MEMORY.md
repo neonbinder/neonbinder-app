@@ -238,3 +238,4 @@
 - [Set Builder Tidy Up All](patterns_set_builder_tidy_up_all_after_a_finished_run.md) — NEO-739 leave via "Back to the Set Builder"; clear run by hand (no end screen); plants
 - [MySlabs fake specs](patterns_myslabs_fake_specs.md) — NEO-749 hop helpers; pending shows on Sales; pulled paid order ships; Pick List order is text
 - [Switch and card-name locators](switch-and-card-name-locators.md) — sr-only Switch: click label text; form-minted cards have no player, a11y name is "#N" only; hasText string not \b
+- [Sync status by set](patterns_sync_status_tab_by_set_neo759.md) — NEO-759 tab handles; set line = finished; steps on Admin (2nd page)
