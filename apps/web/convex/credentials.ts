@@ -1283,6 +1283,7 @@ async function readCachedToken(
       Date.now() - readStartedAt,
       { site, operation: "readCachedToken" },
     );
+    throw new TokenReadRateLimited();
   } else if (!response.ok && response.status !== 404) {
     console.warn(
       JSON.stringify({
@@ -1339,6 +1340,20 @@ async function readCachedToken(
   return typeof data.expiresAt === "number"
     ? { token: data.token, expiresAt: data.expiresAt }
     : { token: data.token };
+}
+
+/**
+ * NEO-754: the browser service answered 429 to a token READ. That is the
+ * service's own limiter, not evidence the token is missing or stale, so
+ * `siteTokenFor` must not take it for "no cached token" and mint one (a real
+ * sign-in, into a limiter that is already full). Thrown only by
+ * `readCachedToken`; every other non-OK status still reads as `null`.
+ */
+export class TokenReadRateLimited extends Error {
+  constructor() {
+    super("token read rate limited (429)");
+    this.name = "TokenReadRateLimited";
+  }
 }
 
 /**
@@ -1620,9 +1635,22 @@ async function siteTokenFor(
       return cached;
     }
 
-    const fresh = await readCachedToken(args.site, userId);
+    // NEO-754: a 429 here keeps what the old `null` meant (fall back to the
+    // cached token), the refresh having already succeeded.
+    const fresh = await readCachedToken(args.site, userId).catch((e: unknown) => {
+      if (e instanceof TokenReadRateLimited) return null;
+      throw e;
+    });
     return fresh === "not_found" ? null : (fresh ?? cached);
   } catch (error) {
+    // NEO-754: a rate-limited read already logged its limiter line in
+    // `readCachedToken`. No mint, no login, no `needsReauth`, no self-heal.
+    if (error instanceof TokenReadRateLimited) {
+      console.warn(
+        JSON.stringify({ msg: "site_token_read_rate_limited", site: args.site }),
+      );
+      return null;
+    }
     console.error(`Failed to retrieve token for ${args.site}`);
     // NEO-321 follow-up — why, scrubbed (the error can name a browser
     // route with the credential key in it). The caller sees only "no

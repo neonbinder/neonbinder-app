@@ -240,3 +240,4 @@
 - [User time vs storage wait](patterns_user_exec_time_splits_code_from_storage_wait.md) — same reads + user time as main, bigger exec = environment; heavy subscription stalls new ones
 - [MySlabs fake specs](patterns_myslabs_fake_specs.md) — NEO-749 hop helpers; pending shows on Sales; pulled paid order ships; Pick List order is text
 - [Switch and card-name locators](switch-and-card-name-locators.md) — sr-only Switch: click label text; form-minted cards have no player, a11y name is "#N" only; hasText string not \b
+- [BSC token reads/min](patterns_bsc_token_reads_per_minute_and_convex_log_stream.md) — "couldn't sign in to BSC" = browser-service 60/min per key; stream logs before the run
