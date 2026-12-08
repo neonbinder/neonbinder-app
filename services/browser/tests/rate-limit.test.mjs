@@ -25,7 +25,8 @@ import assert from "node:assert/strict";
 import { createRequire } from "node:module";
 
 const require = createRequire(import.meta.url);
-const { credentialRateLimitKey } = require("../dist/rate-limit.js");
+const express = require("express");
+const { credentialRateLimitKey, isTokenRead, createCredentialLimiters } = require("../dist/rate-limit.js");
 
 const easypostKey = "easypost-credentials-user_2abc";
 const bscKey = "bsc-credentials-user_2abc";
@@ -164,5 +165,135 @@ describe("credentialRateLimitKey — keyless requests", () => {
   it("does not invent a bucket from an unrelated path", () => {
     const key = credentialRateLimitKey(req({ path: "/login/sportlots" }));
     assert.equal(key.startsWith("cred:"), false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-754 — token reads get their own bucket
+// ---------------------------------------------------------------------------
+
+const read = (method, path) => ({ method, path });
+
+describe("isTokenRead (NEO-754)", () => {
+  it("is true for GET /credentials/:key/token", () => {
+    assert.equal(isTokenRead(read("GET", `/credentials/${bscKey}/token`)), true);
+  });
+
+  for (const [method, path] of [
+    ["POST", `/credentials/${bscKey}/token`],
+    ["PUT", `/credentials/${bscKey}/token`],
+    ["DELETE", `/credentials/${bscKey}/token`],
+    ["GET", `/credentials/${bscKey}`],
+    ["DELETE", `/credentials/${bscKey}`],
+    ["GET", `/credentials/${bscKey}/metadata`],
+    ["GET", "/credentials/check"],
+    ["POST", "/credentials/check"],
+    ["GET", "/credentials//token"],
+    ["GET", `/credentials/${bscKey}/token/extra`],
+    ["GET", `/credentials/${bscKey}/x/token`],
+    ["GET", `/easypost/${bscKey}/token`],
+    ["GET", `/credentials/${bscKey}/tokens`],
+    ["POST", "/login/buysportscards"],
+    ["GET", "/health"],
+  ]) {
+    it(`is false for ${method} ${path}`, () => {
+      assert.equal(isTokenRead(read(method, path)), false);
+    });
+  }
+
+  it("does not throw when path is missing", () => {
+    assert.equal(isTokenRead({ method: "GET" }), false);
+  });
+});
+
+describe("credential limiters, mounted together (NEO-754)", () => {
+  let server;
+  let baseUrl;
+
+  /** Fresh app per test: each limiter instance owns its own counters. */
+  async function start() {
+    const app = express();
+    app.use(express.json({ limit: "10kb" }));
+    app.use(createCredentialLimiters({ xForwardedForHeader: false, trustProxy: false }));
+    app.use((_req, res) => res.status(200).json({ ok: true }));
+    server = app.listen(0, "127.0.0.1");
+    await new Promise((resolve) => server.once("listening", resolve));
+    baseUrl = `http://127.0.0.1:${server.address().port}`;
+  }
+
+  const stop = () =>
+    new Promise((resolve, reject) => server.close((err) => (err ? reject(err) : resolve())));
+
+  const status = async (method, path, body) => {
+    const res = await fetch(`${baseUrl}${path}`, {
+      method,
+      headers: { "content-type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    await res.text(); // consume, so the socket is released
+    return res.status;
+  };
+
+  const tokenPath = `/credentials/${bscKey}/token`;
+
+  it("passes 200 token reads for one key and /login for that key still passes", async () => {
+    await start();
+    try {
+      for (let i = 0; i < 200; i++) {
+        assert.equal(await status("GET", tokenPath), 200, `token read ${i + 1}`);
+      }
+      assert.equal(await status("POST", "/login/buysportscards", { key: bscKey }), 200);
+    } finally {
+      await stop();
+    }
+  });
+
+  it("answers 429 on token read 601, with the limiter's own response shape", async () => {
+    await start();
+    try {
+      for (let i = 0; i < 600; i++) {
+        assert.equal(await status("GET", tokenPath), 200, `token read ${i + 1}`);
+      }
+      const res = await fetch(`${baseUrl}${tokenPath}`);
+      assert.equal(res.status, 429);
+      assert.ok(res.headers.get("ratelimit-policy") || res.headers.get("ratelimit"));
+      await res.text();
+      // The general budget is untouched by the exhausted token bucket.
+      assert.equal(await status("POST", "/login/buysportscards", { key: bscKey }), 200);
+    } finally {
+      await stop();
+    }
+  });
+
+  it("answers 429 on the 61st non-token request for a key", async () => {
+    await start();
+    try {
+      for (let i = 0; i < 60; i++) {
+        assert.equal(
+          await status("POST", "/login/buysportscards", { key: bscKey }),
+          200,
+          `login ${i + 1}`,
+        );
+      }
+      assert.equal(await status("POST", "/login/buysportscards", { key: bscKey }), 429);
+      // Other non-token routes for the same key share that exhausted budget...
+      assert.equal(await status("GET", `/credentials/${bscKey}/metadata`), 429);
+      assert.equal(await status("DELETE", `/credentials/${bscKey}`), 429);
+      // ...while token reads keep their own.
+      assert.equal(await status("GET", tokenPath), 200);
+    } finally {
+      await stop();
+    }
+  });
+
+  it("keeps token-read budgets per key", async () => {
+    await start();
+    try {
+      for (let i = 0; i < 601; i++) await status("GET", tokenPath);
+      assert.equal(await status("GET", tokenPath), 429);
+      assert.equal(await status("GET", "/credentials/bsc-credentials-user_other/token"), 200);
+    } finally {
+      await stop();
+    }
   });
 });

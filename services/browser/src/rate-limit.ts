@@ -1,5 +1,5 @@
-import { ipKeyGenerator } from "express-rate-limit";
-import type { Request } from "express";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
+import type { Request, RequestHandler } from "express";
 
 /** See the NEO-415 note in credentialRateLimitKey. */
 const EBAY_WEBHOOK_VERIFY_PATH = "/webhooks/ebay/verify";
@@ -87,4 +87,61 @@ function keyFromPath(path: string): string | undefined {
   }
   if (prefix === "easypost") return candidate;
   return undefined;
+}
+
+/** `/credentials/<key>/token` exactly: one non-empty segment, no trailing path. */
+const TOKEN_READ_PATH = /^\/credentials\/[^/]+\/token$/;
+
+/**
+ * True only for `GET /credentials/:key/token`, the read-only token fetch.
+ *
+ * NEO-754: Set Up Fetch runs three BSC lines at once and each one reads the
+ * token through this route. Sharing the 60/min per-key budget with `/login`
+ * meant 65 reads a minute starved sign-in as well. Token reads get a bucket of
+ * their own and are skipped by the general limiter.
+ *
+ * Deliberately narrow: `/credentials/check` (no `:key/token` shape), the
+ * metadata routes, DELETE, and every other method or path are NOT token reads
+ * and stay on the general 60/min budget. Reads req.path and req.method only,
+ * both available pre-routing.
+ */
+export function isTokenRead(req: Pick<Request, "method" | "path">): boolean {
+  return req.method === "GET" && TOKEN_READ_PATH.test(req.path ?? "");
+}
+
+/** Per-key, per-minute ceilings. A token read is cheap and idempotent. */
+export const GENERAL_LIMIT_PER_MINUTE = 60;
+export const TOKEN_READ_LIMIT_PER_MINUTE = 600;
+
+type LimiterValidate = NonNullable<Parameters<typeof rateLimit>[0]>["validate"];
+
+/**
+ * The two per-credential-key limiters, mounted together in index.ts (and by the
+ * rate-limit tests, so they exercise the shipped config, not a copy).
+ *
+ *  1. token reads: 600/min per key, only for `isTokenRead` requests.
+ *  2. everything else: 60/min per key, `skip`ping token reads.
+ *
+ * Same keyGenerator and the same default 429 response for both.
+ */
+export function createCredentialLimiters(validate: LimiterValidate): RequestHandler[] {
+  const common = {
+    windowMs: 60 * 1000,
+    standardHeaders: true,
+    legacyHeaders: false,
+    keyGenerator: credentialRateLimitKey,
+    validate,
+  } as const;
+  return [
+    rateLimit({
+      ...common,
+      max: TOKEN_READ_LIMIT_PER_MINUTE,
+      skip: (req) => !isTokenRead(req),
+    }),
+    rateLimit({
+      ...common,
+      max: GENERAL_LIMIT_PER_MINUTE, // per credential key — ample for one user+site, still catches a runaway loop
+      skip: isTokenRead,
+    }),
+  ];
 }
