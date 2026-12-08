@@ -1373,9 +1373,23 @@ export const listMyMyslabsSlabs = action({
   args: {},
   returns: v.object({
     total: v.number(),
-    slabs: v.array(v.object({ id: v.string(), title: v.string(), status: v.string(), externalId: v.string() })),
+    slabs: v.array(
+      v.object({
+        id: v.string(),
+        title: v.string(),
+        status: v.string(),
+        externalId: v.string(),
+        priceCents: v.number(),
+        shippingCents: v.number(),
+      }),
+    ),
   }),
-  handler: async (ctx): Promise<{ total: number; slabs: Array<{ id: string; title: string; status: string; externalId: string }> }> => {
+  handler: async (
+    ctx,
+  ): Promise<{
+    total: number;
+    slabs: Array<{ id: string; title: string; status: string; externalId: string; priceCents: number; shippingCents: number }>;
+  }> => {
     const { ns } = await callerFakeMyslabsNamespace(ctx);
     const done = await ctx.runAction(internal.fakeBsc.myslabsSlabs, { ns });
     requireFakeMyslabsDone(done, "list the slabs");

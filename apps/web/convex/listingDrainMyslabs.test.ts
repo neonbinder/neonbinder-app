@@ -442,6 +442,21 @@ describe("MySlabs drain: the first list", () => {
     expect(rec?.problems).toEqual([{ cardId: v.cardIds[0], reason: "noPrice" }]);
   });
 
+  test("a raw card with only the common price is held noPrice, never listed at it", async () => {
+    const s = await setup();
+    const v = await seedVariant(s.t, { cards: [{ number: "7" }] });
+    // The box's listing gate wants a price at add time, so the common price goes in first.
+    await s.t.run(async (ctx) => {
+      await ctx.db.insert("variantCommonPrices", { ownerId: OWNER, variantId: v.variantId, priceCents: 5000, lastUpdated: NOW });
+    });
+    await addWithPhoto(s, v.cardIds[0], { homeId: s.box, condition: "Near Mint" });
+    await queue(s, [{ cardId: v.cardIds[0], variantId: v.variantId }]);
+    await drain(s);
+    expect(myslabs.callsTo("POST")).toEqual([]);
+    const rec = await record(s, v.variantId);
+    expect(rec?.problems).toEqual([{ cardId: v.cardIds[0], reason: "noPrice" }]);
+  });
+
   test("TAG is held graderNotTaken", async () => {
     const s = await setup();
     const v = await seedVariant(s.t, { cards: [{ number: "7" }] });

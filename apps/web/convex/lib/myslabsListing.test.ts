@@ -56,8 +56,8 @@ function copy(over: Partial<MyslabsListingCopy> & { cardId?: Id<"cardChecklist">
 
 const MIN = 1000;
 const OWNER_PART = "0a1b2c3d";
-const fold = (copies: MyslabsListingCopy[], over: { common?: number | null; minimumCents?: number } = {}) =>
-  foldMyslabsTargets({ skuOwnerPart: OWNER_PART, copies, commonPriceCents: over.common ?? null, minimumCents: over.minimumCents ?? MIN });
+const fold = (copies: MyslabsListingCopy[], over: { minimumCents?: number } = {}) =>
+  foldMyslabsTargets({ skuOwnerPart: OWNER_PART, copies, minimumCents: over.minimumCents ?? MIN });
 
 describe("condition map (Jason J1)", () => {
   test("Mint and Near Mint are A, Excellent B, Very Good C, Good D, Poor E", () => {
@@ -176,11 +176,25 @@ describe("the fold: one listing per (card, key)", () => {
     expect(f.targets[0].sku).toBe(`NB3-${OWNER_PART}-${card(1)}-${f.targets[0].listingKey}`);
   });
 
-  test("a raw price is the highest floor, and the common price fills a copy with none", () => {
-    const f = fold([copy({ minPriceCents: undefined }), copy({ minPriceCents: 1200 })], { common: 2000 });
-    expect(f.targets[0].priceCents).toBe(2000);
-    const g = fold([copy({ minPriceCents: undefined })], { common: 1800 });
-    expect(g.targets[0].priceCents).toBe(1800);
+  test("a raw price is the highest OWN price among the copies; a copy with none adds nothing", () => {
+    const f = fold([copy({ minPriceCents: undefined }), copy({ minPriceCents: 1200 })]);
+    expect(f.targets[0].priceCents).toBe(1200);
+    expect(f.ready).toHaveLength(1);
+    const g = fold([copy({ minPriceCents: 800 }), copy({ minPriceCents: 1200 })]);
+    expect(g.targets[0].priceCents).toBe(1200);
+  });
+
+  test("a raw copy without its own price is held noPrice; the fold has no common price to fall back on (Jason Q1)", () => {
+    const f = fold([copy({ minPriceCents: undefined })]);
+    expect(f.ready).toEqual([]);
+    expect(f.targets[0]).toMatchObject({ held: "noPrice", priceCents: null });
+    expect(f.holds).toEqual([{ cardId: card(1), reason: "noPrice", listingKey: "R-A" }]);
+  });
+
+  test("a raw copy with its own price lists at that price", () => {
+    const f = fold([copy({ minPriceCents: 1200 })]);
+    expect(f.ready.map((t) => t.priceCents)).toEqual([1200]);
+    expect(f.holds).toEqual([]);
   });
 
   test("a graded copy lists per (card, grader, grade, cert); identical uncerted slabs are one listing", () => {
@@ -199,9 +213,7 @@ describe("the fold: one listing per (card, key)", () => {
   });
 
   test("a slab without its own price is held noPrice, never the common price (Jason Q1)", () => {
-    const f = fold([copy({ graded: true, grading: { grader: "PSA", grade: "10" }, condition: undefined, minPriceCents: undefined })], {
-      common: 5000,
-    });
+    const f = fold([copy({ graded: true, grading: { grader: "PSA", grade: "10" }, condition: undefined, minPriceCents: undefined })]);
     expect(f.ready).toEqual([]);
     expect(f.targets[0]).toMatchObject({ held: "noPrice", priceCents: null });
     expect(f.holds).toEqual([{ cardId: card(1), reason: "noPrice", listingKey: "G-PSA-10" }]);

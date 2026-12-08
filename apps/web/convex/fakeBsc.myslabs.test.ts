@@ -167,7 +167,7 @@ describe("myslabsSlabs", () => {
     Response.json({
       total: 3,
       slabs: [
-        { id: 9, title: "NB card nine", external_id: "NB3-a-R-A", status: "For Sale", internal: { status: "ON_SALE", pendingOffers: 0 } },
+        { id: 9, title: "NB card nine", external_id: "NB3-a-R-A", price: "12.00", shipping_cost: "4.50", status: "For Sale", internal: { status: "ON_SALE", pendingOffers: 0 } },
         { id: 8, title: "NB card eight", external_id: "NB3-b-R-B", status: "Sold", internal: { status: "SOLD", pendingOffers: 0 } },
         { id: "x", title: "no numeric id: dropped" },
       ],
@@ -184,8 +184,8 @@ describe("myslabsSlabs", () => {
       skipped: false,
       total: 3,
       slabs: [
-        { id: 9, title: "NB card nine", status: "ON_SALE", externalId: "NB3-a-R-A" },
-        { id: 8, title: "NB card eight", status: "SOLD", externalId: "NB3-b-R-B" },
+        { id: 9, title: "NB card nine", status: "ON_SALE", externalId: "NB3-a-R-A", priceCents: 1200, shippingCents: 450 },
+        { id: 8, title: "NB card eight", status: "SOLD", externalId: "NB3-b-R-B", priceCents: 0, shippingCents: 0 },
       ],
     });
   });

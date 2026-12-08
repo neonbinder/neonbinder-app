@@ -26,6 +26,11 @@ import { api } from "@/convex/_generated/api";
 
 const PREFIX = "[testing-myslabs-fake]";
 
+/** Whole cents as the hop prints a price: `$12.00`. */
+function usd(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
 /** The sale moves `?as=` names, in MySlabs' own webhook words. */
 const SALE_EVENTS = {
   pending: "SOLD_PAYMENT_PENDING",
@@ -108,7 +113,7 @@ function TestingMyslabsFakeContent() {
         } else if (op.kind === "slabs") {
           setStatus("Reading the slabs...");
           const done = await listSlabs({});
-          const shown = done.slabs.map((s) => `slab ${s.id} ${s.status} "${s.title}"`).join("; ");
+          const shown = done.slabs.map((s) => `slab ${s.id} ${s.status} ${usd(s.priceCents)} ship ${usd(s.shippingCents)} "${s.title}"`).join("; ");
           const count = done.total > done.slabs.length ? `${done.total} (showing ${done.slabs.length})` : String(done.total);
           setStatus(`Slabs: ${count}.${shown.length > 0 ? ` ${shown}.` : ""}`);
         } else if (op.kind === "sell") {

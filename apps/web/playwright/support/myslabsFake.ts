@@ -45,6 +45,10 @@ export interface FakeSlab {
   status: string;
   /** The title NeonBinder sent. */
   title: string;
+  /** The price NeonBinder sent, in whole cents. */
+  priceCents: number;
+  /** The shipping NeonBinder sent, in whole cents. */
+  shippingCents: number;
 }
 
 /** The sale moves the hop's `?as=` takes, in NB's words for MySlabs' webhook events. */
@@ -53,8 +57,8 @@ export type SlabSale = "pending" | "paid" | "nonpayment";
 const STATUS = /^\[testing-myslabs-fake\] /;
 const DONE = /^\[testing-myslabs-fake\] (Seller connected\.|Seller key: |Slabs: |Slab \d+ marked |Polled: )/;
 const FAILED = /^\[testing-myslabs-fake\] (Error:|Give exactly|\?(seller|sell|as)=|Testing mode)/;
-/** One slab in the hop's list: `slab <id> <status> "<title>"`. */
-const SLAB = /slab (\d+) (\S+) "([^"]*)"/g;
+/** One slab in the hop's list: `slab <id> <status> $<price> ship $<shipping> "<title>"`. */
+const SLAB = /slab (\d+) (\S+) \$(\d+)\.(\d{2}) ship \$(\d+)\.(\d{2}) "([^"]*)"/g;
 
 /**
  * The control a spec drives through the `myslabsFake` fixture. One per test,
@@ -93,7 +97,13 @@ export class MyslabsFake {
   /** The slabs on the worker's fake seller, newest first (the hop shows at most a page of them). */
   async slabs(): Promise<FakeSlab[]> {
     const said = await this.hop("slabs=1", "Slabs: ");
-    return [...said.matchAll(SLAB)].map((m) => ({ id: m[1], status: m[2], title: m[3] }));
+    return [...said.matchAll(SLAB)].map((m) => ({
+      id: m[1],
+      status: m[2],
+      priceCents: Number(m[3]) * 100 + Number(m[4]),
+      shippingCents: Number(m[5]) * 100 + Number(m[6]),
+      title: m[7],
+    }));
   }
 
   /** Move one of the worker's slabs through a sale (`paid` by default). NB sees it on its next poll or by the webhook. */

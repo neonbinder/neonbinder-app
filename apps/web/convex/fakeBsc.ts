@@ -19,6 +19,7 @@ import { internalAction } from "./_generated/server";
 import { BscConfigError, fakeBscControlFetch, resolveBscTarget } from "./lib/bscHttp";
 import { ebayTargetMode, type EbayTargetMode } from "./lib/ebayEnv";
 import { myslabsConfig } from "./lib/myslabsEnv";
+import { myslabsValueToCents } from "./lib/myslabsListing";
 import {
   fakeBscFaultRuleValidator,
   fakeBscOrderValidator,
@@ -900,12 +901,31 @@ const myslabsSlabsResult = v.union(
     ok: v.literal(true),
     skipped: v.boolean(),
     total: v.number(),
-    slabs: v.array(v.object({ id: v.number(), title: v.string(), status: v.string(), externalId: v.string() })),
+    slabs: v.array(
+      v.object({
+        id: v.number(),
+        title: v.string(),
+        status: v.string(),
+        externalId: v.string(),
+        priceCents: v.number(),
+        shippingCents: v.number(),
+      }),
+    ),
   }),
   ebayControlFailure,
 );
+type FakeMyslabsSlab = {
+  id: number;
+  title: string;
+  status: string;
+  externalId: string;
+  /** The `price` NB sent, in whole cents (0 when the fake's slab has none NB could read). */
+  priceCents: number;
+  /** The `shipping_cost` NB sent, in whole cents (0 likewise). */
+  shippingCents: number;
+};
 type MyslabsSlabsResult =
-  | { ok: true; skipped: boolean; total: number; slabs: Array<{ id: number; title: string; status: string; externalId: string }> }
+  | { ok: true; skipped: boolean; total: number; slabs: FakeMyslabsSlab[] }
   | EbayControlFailure;
 
 /**
@@ -927,7 +947,7 @@ export const myslabsSlabs = internalAction({
       return failure;
     }
     const b = typeof out.body === "object" && out.body !== null ? (out.body as Record<string, unknown>) : {};
-    const slabs: Array<{ id: number; title: string; status: string; externalId: string }> = [];
+    const slabs: FakeMyslabsSlab[] = [];
     for (const raw of Array.isArray(b.slabs) ? b.slabs.slice(0, MAX_FAKE_MYSLABS_SLABS) : []) {
       if (typeof raw !== "object" || raw === null) continue;
       const s = raw as Record<string, unknown>;
@@ -938,6 +958,8 @@ export const myslabsSlabs = internalAction({
         title: typeof s.title === "string" ? s.title.slice(0, 200) : "",
         status: typeof internal.status === "string" ? internal.status.slice(0, 40) : typeof s.status === "string" ? s.status.slice(0, 40) : "",
         externalId: typeof s.external_id === "string" ? s.external_id.slice(0, 200) : "",
+        priceCents: myslabsValueToCents(s.price) ?? 0,
+        shippingCents: myslabsValueToCents(s.shipping_cost) ?? 0,
       });
     }
     return { ok: true, skipped: false, total: typeof b.total === "number" ? b.total : slabs.length, slabs };

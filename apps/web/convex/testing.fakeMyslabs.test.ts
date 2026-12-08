@@ -69,8 +69,8 @@ const stubFakeBsc = {
     skipped: false,
     total: 2,
     slabs: [
-      { id: 12, title: "NB card twelve", status: "ON_SALE", externalId: "NB3-x-R-A" },
-      { id: 11, title: "NB card eleven", status: "SOLD", externalId: "NB3-y-R-B" },
+      { id: 12, title: "NB card twelve", status: "ON_SALE", externalId: "NB3-x-R-A", priceCents: 1200, shippingCents: 450 },
+      { id: 11, title: "NB card eleven", status: "SOLD", externalId: "NB3-y-R-B", priceCents: 999, shippingCents: 0 },
     ],
   })),
 };
@@ -273,8 +273,8 @@ describe("listMyMyslabsSlabs", () => {
     expect(result).toEqual({
       total: 2,
       slabs: [
-        { id: "12", title: "NB card twelve", status: "ON_SALE", externalId: "NB3-x-R-A" },
-        { id: "11", title: "NB card eleven", status: "SOLD", externalId: "NB3-y-R-B" },
+        { id: "12", title: "NB card twelve", status: "ON_SALE", externalId: "NB3-x-R-A", priceCents: 1200, shippingCents: 450 },
+        { id: "11", title: "NB card eleven", status: "SOLD", externalId: "NB3-y-R-B", priceCents: 999, shippingCents: 0 },
       ],
     });
     expect(calls).toEqual([{ fn: "myslabsSlabs", args: { ns: fakeBscNamespaceFor(USER_A, CLOUD_URL) } }]);

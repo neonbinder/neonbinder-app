@@ -81,8 +81,8 @@ describe("TestingMyslabsFakePage", () => {
     mocks.listSlabs = vi.fn(async () => ({
       total: 2,
       slabs: [
-        { id: "12", title: "NB card twelve", status: "ON_SALE", externalId: "NB3-x-R-A" },
-        { id: "11", title: "NB card eleven", status: "SOLD", externalId: "NB3-y-R-B" },
+        { id: "12", title: "NB card twelve", status: "ON_SALE", externalId: "NB3-x-R-A", priceCents: 1200, shippingCents: 450 },
+        { id: "11", title: "NB card eleven", status: "SOLD", externalId: "NB3-y-R-B", priceCents: 999, shippingCents: 0 },
       ],
     }));
     mocks.markSlab = vi.fn(async (a: { slabId: string; event: string }) => ({ slabId: a.slabId, event: a.event }));
@@ -105,14 +105,14 @@ describe("TestingMyslabsFakePage", () => {
     it("?slabs=1 lists id, status and title, one per slab", async () => {
       renderPage("?slabs=1");
       expect(await statusText()).toBe(
-        '[testing-myslabs-fake] Slabs: 2. slab 12 ON_SALE "NB card twelve"; slab 11 SOLD "NB card eleven".',
+        '[testing-myslabs-fake] Slabs: 2. slab 12 ON_SALE $12.00 ship $4.50 "NB card twelve"; slab 11 SOLD $9.99 ship $0.00 "NB card eleven".',
       );
     });
 
     it("?slabs=1 says how many it shows when there are more, and reads an empty seller", async () => {
-      mocks.listSlabs = vi.fn(async () => ({ total: 300, slabs: [{ id: "5", title: "t", status: "ON_SALE", externalId: "e" }] }));
+      mocks.listSlabs = vi.fn(async () => ({ total: 300, slabs: [{ id: "5", title: "t", status: "ON_SALE", externalId: "e", priceCents: 1200, shippingCents: 0 }] }));
       const first = renderPage("?slabs=1");
-      expect(await statusText()).toBe('[testing-myslabs-fake] Slabs: 300 (showing 1). slab 5 ON_SALE "t".');
+      expect(await statusText()).toBe('[testing-myslabs-fake] Slabs: 300 (showing 1). slab 5 ON_SALE $12.00 ship $0.00 "t".');
       first.unmount();
       mocks.listSlabs = vi.fn(async () => ({ total: 0, slabs: [] }));
       renderPage("?slabs=1");

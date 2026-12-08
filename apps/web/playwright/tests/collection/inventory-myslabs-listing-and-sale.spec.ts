@@ -329,6 +329,9 @@ test(
     const slabB = slabOf(players.b);
     expect(slabA.status, "card A's slab is for sale").toBe("ON_SALE");
     expect(slabB.status, "card B's slab is for sale").toBe("ON_SALE");
+    // The price NB sent is the copy's own ($12.00), never the common price.
+    expect(slabA.priceCents, "card A's slab went up at its own $12.00").toBe(Number(PRICE) * 100);
+    expect(slabB.priceCents, "card B's slab went up at its own $12.00").toBe(Number(PRICE) * 100);
 
     // --- 5. A sale: unpaid is not a sale; paid shows on Sales and the Pick List -------------------------
     const saleOrder = page.getByRole("article", { name: `MySlabs order ${slabA.id}`, exact: true });

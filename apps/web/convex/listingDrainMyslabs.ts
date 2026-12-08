@@ -46,7 +46,6 @@ import { internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
 import { myslabsListingTargetValidator } from "./schema";
 import { copyPhotoReadUrl } from "./copyPhotos";
-import { commonPriceCentsOf } from "./listingGate";
 import { scheduleLinkedDrain } from "./listingOutbox";
 import {
   DRAIN_BUDGET_MS,
@@ -115,7 +114,6 @@ export const myslabsVariantInput = internalQuery({
     v.object({
       kind: v.literal("ok"),
       setId: v.union(v.id("selectorOptions"), v.null()),
-      commonPriceCents: v.union(v.number(), v.null()),
       settings: v.object({ minimumCents: v.number(), allowOffers: v.boolean(), shippingCents: v.number() }),
       accountKey: v.union(v.string(), v.null()),
     }),
@@ -132,7 +130,6 @@ export const myslabsVariantInput = internalQuery({
       }
       cursor = cursor.parentId ? await ctx.db.get(cursor.parentId) : null;
     }
-    const commonPriceCents = await commonPriceCentsOf(ctx, args.ownerId, args.variantId);
     const row = await ctx.db
       .query("myslabsSellerSettings")
       .withIndex("by_owner", (q) => q.eq("ownerId", args.ownerId))
@@ -144,7 +141,6 @@ export const myslabsVariantInput = internalQuery({
     return {
       kind: "ok" as const,
       setId,
-      commonPriceCents,
       settings: myslabsSettingsOf(row),
       accountKey: profile?.marketplaceAccountIds?.myslabsAccountKey ?? null,
     };
@@ -689,7 +685,6 @@ async function syncMyslabsVariant(
   const fold = foldMyslabsTargets({
     skuOwnerPart: await myslabsSkuOwnerPart(ownerId),
     copies,
-    commonPriceCents: input.commonPriceCents,
     minimumCents: settings.minimumCents,
   });
 

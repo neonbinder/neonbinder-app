@@ -19,7 +19,7 @@
 import type { Id } from "../_generated/dataModel";
 import type { NbCondition } from "./bscConditions";
 import { compareCopiesOldestFirst, type AgedCopy } from "./listingCopyOrder";
-import { hasListingCondition, listingFloorCents } from "./listingReadiness";
+import { hasListingCondition } from "./listingReadiness";
 import type { myslabsConditionValidator, myslabsListingTargetValidator } from "../schema";
 
 // ── Constants ───────────────────────────────────────────────────────────────
@@ -211,9 +211,8 @@ export interface MyslabsTarget {
   /** Copies behind the key (summed). The listing is one slab whatever this is. */
   count: number;
   /**
-   * Raw: the highest floor among the copies (`listingFloorCents`: the copy's
-   * own, else the common price). Graded: the highest OWN price only: a slab
-   * never takes the common price (Jason, Q1). Null = none.
+   * The highest OWN price among the copies, raw or graded alike: a slab never
+   * takes the common price (Jason, Q1). Null = none (held `noPrice`).
    */
   priceCents: number | null;
   /** The oldest copy folded in that has photos: they are the listing's. Null when none has any. */
@@ -259,7 +258,6 @@ export function foldMyslabsTargets(input: {
   /** `myslabsSkuOwnerPart(ownerId)`: the owner's part of every SKU. */
   skuOwnerPart: string;
   copies: readonly MyslabsListingCopy[];
-  commonPriceCents: number | null | undefined;
   minimumCents: number;
 }): { targets: MyslabsTarget[]; ready: MyslabsTarget[]; holds: MyslabsHold[]; belowMinimum: number } {
   const holds: MyslabsHold[] = [];
@@ -326,7 +324,7 @@ export function foldMyslabsTargets(input: {
     let price: number | null = null;
     for (const c of sorted) {
       count += c.quantity;
-      const p = target.kind === "graded" ? (c.minPriceCents ?? null) : listingFloorCents(c.minPriceCents, input.commonPriceCents);
+      const p = c.minPriceCents ?? null;
       if (p !== null && (price === null || p > price)) price = p;
     }
     const photoCopyId = sorted.find((c) => c.hasPhotos)?.copyId ?? null;
