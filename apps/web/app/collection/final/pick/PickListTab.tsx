@@ -1952,7 +1952,7 @@ function CondensedRow({
   const notInNb = isNotInNb(row) ? <NotInNbChip salesLink={salesLink} /> : null;
   // The variant leads the row (its own column, as Spacious): its chip, a listing's own word, its name.
   const variantCell = facts ? (
-    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+    <span className="flex flex-wrap items-center gap-1.5 empty:hidden">
       {role && <VariantChip role={role} />}
       {vWord && <VariantWordChip word={vWord} />}
       {vName && <span className="text-ink-2">{vName}</span>}
@@ -2050,7 +2050,7 @@ function CondensedRow({
   const who = c ? playerNames(c) : facts?.players || row.listingTitle;
   const team = c?.teams.map((t) => t.name).join(" / ");
   // The player cell's whole line (wide screens): the name, the team after it, the marker chips
-  // (Not in Neon Binder is not one: it rides the Set cell, under the variant).
+  // (Not in Neon Binder is not one: it rides the Set cell; the variant has its own column).
   // The team and the chips drop to the next line before the name breaks, and none breaks inside.
   const whoLine = (
     <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5">

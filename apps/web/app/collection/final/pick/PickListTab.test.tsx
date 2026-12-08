@@ -451,6 +451,20 @@ describe("NEO-522: a row read from across the room", () => {
     expect(thick(await screen.findByRole("table", { name: "Sales Neon Binder couldn't place" }))).toHaveLength(0);
   });
 
+  it("hides a phone row's variant span when it holds nothing, so no stray gap sits before the number", async () => {
+    window.localStorage.setItem(PICK_DENSITY_KEY, "condensed");
+    resetPickDensityForTests();
+    renderPick();
+    const trout = await rowOf(/^Pulled #27 Mike Trout/);
+    const phone =[...trout.querySelectorAll("td")].find((td) => td.classList.contains("md:hidden"))!;
+    // The flex row's first-level spans: quantity, variant, number, player. The variant's is the one with the chip gap.
+    const variant = [...phone.querySelectorAll("span")].filter((el) => el.className.includes("gap-1.5") && el.parentElement?.className.includes("items-baseline"));
+    expect(variant).toHaveLength(1);
+    expect(variant[0].className).toContain("empty:hidden");
+    // The wide Variant cell stays a cell of its own, so the columns line up.
+    expect([...trout.querySelectorAll("td")].some((td) => td.className.includes("max-md:hidden") && td.querySelector(".nb-pick-chip"))).toBe(true);
+  });
+
   it("names the card's team on its picture, where the row no longer prints it", async () => {
     renderPick();
     expect(await screen.findByRole("button", { name: /^Bigger picture of #27 Mike Trout, Angels, / })).toBeTruthy();
