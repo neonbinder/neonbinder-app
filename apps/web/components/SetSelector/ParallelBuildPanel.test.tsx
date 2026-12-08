@@ -25,6 +25,7 @@ vi.mock("../../convex/_generated/api", () => ({
     parallelChecklistBuild: {
       getParallelsForBuild: "getParallelsForBuild",
       buildParallelChecklist: "buildParallelChecklist",
+      getParallelBuildMode: "getParallelBuildMode",
     },
   },
 }));
@@ -32,10 +33,16 @@ vi.mock("../../convex/_generated/api", () => ({
 const mockQuery = vi.fn();
 const mockActionFn = vi.fn();
 const mockUseAction = vi.fn(() => mockActionFn);
+/** NEO-752 — what `getParallelBuildMode` answers; undefined = not answered yet. */
+let buildMode: { addOnly: boolean } | undefined;
+const mockUseQuery = vi.fn((ref: unknown, args: unknown) =>
+  ref === "getParallelBuildMode" && args !== "skip" ? buildMode : undefined,
+);
 
 vi.mock("convex/react", () => ({
   useConvex: () => ({ query: mockQuery, action: mockActionFn }),
   useAction: (ref: unknown) => mockUseAction(ref),
+  useQuery: (ref: unknown, args: unknown) => mockUseQuery(ref, args),
 }));
 
 import ParallelBuildPanel, {
@@ -44,8 +51,12 @@ import ParallelBuildPanel, {
   SOURCE_LOADING_LABEL,
   SOURCE_MISSING_LABEL,
   builtText,
+  addedText,
+  CHECK_NEW_LABEL,
+  CHECK_NEW_BUSY_LABEL,
   blockedText,
   buildNotice,
+  parallelLineText,
   RESULTS_GROUP_LABEL,
   buildButtonLabel,
   rebuildConfirmCopy,
@@ -114,6 +125,8 @@ beforeEach(() => {
   mockQuery.mockReset();
   mockActionFn.mockReset();
   mockUseAction.mockClear();
+  mockUseQuery.mockClear();
+  buildMode = undefined;
 });
 
 describe("useParallelBuildRun — the runner's order", () => {
@@ -347,6 +360,198 @@ function baseRun(overrides: Partial<ParallelRun> = {}): ParallelRun {
     ...overrides,
   };
 }
+
+/** NEO-752 — the build only looked for new cards on a parallel holding collected cards. */
+function addResult(over: Partial<ParallelBuildResult> = {}): ParallelBuildResult {
+  return {
+    ...builtResult(),
+    copied: 0,
+    mode: "addNew",
+    added: { count: 2, cards: ["#142 Aidan Hutchinson", "#143 Brian Branch"] },
+    ties: { bsc: { count: 0, cards: [] }, sportlots: { count: 0, cards: [] } },
+    alreadyHere: { bsc: 198, sportlots: 0 },
+    ...over,
+  };
+}
+
+describe("builtText / detailBuckets — a build that only added new cards (NEO-752)", () => {
+  test("says how many it added, singular for one", () => {
+    expect(builtText(addResult())).toBe("Added 2 new cards");
+    expect(
+      builtText(addResult({ added: { count: 1, cards: ["#142 Aidan Hutchinson"] } })),
+    ).toBe("Added 1 new card");
+  });
+
+  test("says 'No new cards' when nothing was added", () => {
+    expect(builtText(addResult({ added: { count: 0, cards: [] } }))).toBe("No new cards");
+    expect(builtText(addResult({ added: undefined }))).toBe("No new cards");
+  });
+
+  test("a marketplace card it couldn't place is said per side, never summed", () => {
+    const result = addResult({
+      ties: {
+        bsc: { count: 1, cards: ["#7 Pat"] },
+        sportlots: { count: 3, cards: ["#8 A", "#9 B", "#10 C"] },
+      },
+    });
+    expect(builtText(result)).toBe(
+      "Added 2 new cards, 1 on BSC, couldn't tell if it's here, 3 on SportLots, couldn't tell if they're here",
+    );
+    expect(addedText(result)).toBe(builtText(result));
+  });
+
+  test("none of the rebuild clauses leak in: not even a stray 'Rebuilt' or 'left off'", () => {
+    const text = builtText(addResult({ notCopied: 4, unlinked: { bsc: 2, sportlots: 0 }, rebuilt: true }));
+    expect(text).toBe("Added 2 new cards");
+  });
+
+  test("titles that need a fix still ride along", () => {
+    expect(builtText(addResult({ titlesToFix: 1 }))).toBe(
+      "Added 2 new cards, 1 title needs a fix",
+    );
+  });
+
+  test("a full rebuild reads exactly as before, 'rebuild' mode included", () => {
+    expect(builtText({ ...builtResult(), mode: "rebuild", rebuilt: true, copied: 3 })).toBe(
+      "Rebuilt 3 cards",
+    );
+  });
+
+  test("the notice and the ledger line name the parallel first", () => {
+    const result = addResult();
+    expect(buildNotice(result, "Chrome", "Base")).toEqual({
+      text: "Chrome — Added 2 new cards. BSC only.",
+      tone: "status",
+    });
+    expect(parallelLineText("Chrome", { kind: "built", result })).toBe(
+      "Chrome — Added 2 new cards",
+    );
+  });
+
+  test("the disclosure lists the added cards, then the ties per side, and nothing else", () => {
+    const result = addResult({
+      ties: {
+        bsc: { count: 1, cards: ["#7 Pat"] },
+        sportlots: { count: 0, cards: [] },
+      },
+    });
+    const buckets = detailBuckets(result, "Base");
+    expect(buckets.map((b) => b.label)).toEqual([
+      "Added",
+      "On BSC, couldn't tell if it's here",
+    ]);
+    expect(buckets[0]).toMatchObject({ count: 2, cards: ["#142 Aidan Hutchinson", "#143 Brian Branch"] });
+    expect(buckets[1]).toMatchObject({ count: 1, cards: ["#7 Pat"] });
+  });
+
+  test("the SportLots tie bucket reads alike", () => {
+    const result = addResult({
+      added: { count: 0, cards: [] },
+      ties: { bsc: { count: 0, cards: [] }, sportlots: { count: 1, cards: ["#8 A"] } },
+    });
+    expect(detailBuckets(result, "Base").map((b) => b.label)).toEqual([
+      "On SportLots, couldn't tell if it's here",
+    ]);
+  });
+
+  test("the panel shows the add line and opens its lists", () => {
+    const run = baseRun({
+      entries: [{ id: A, value: "Chrome", line: { kind: "built", result: addResult() } }],
+    });
+    render(<ParallelBuildPanel run={run} onStop={() => {}} />);
+    const line = screen.getByRole("button", { name: /Chrome/ });
+    expect(line.textContent).toContain("Chrome — Added 2 new cards");
+    fireEvent.click(line);
+    expect(screen.getByText("Added (2)")).toBeTruthy();
+    expect(screen.getByText("#142 Aidan Hutchinson")).toBeTruthy();
+  });
+});
+
+describe("ParallelBuildButton — a collected parallel checks for new cards (NEO-752)", () => {
+  const renderButton = (cardCount = 198, onResult = vi.fn()) =>
+    render(
+      <ParallelBuildButton
+        parallelId={A}
+        parallelValue="Chrome"
+        sourceValue="Base"
+        cardCount={cardCount}
+        onResult={onResult}
+      />,
+    );
+
+  test("reads 'Check for new cards' when the server says add-only", () => {
+    buildMode = { addOnly: true };
+    renderButton();
+    expect(screen.getByRole("button", { name: CHECK_NEW_LABEL })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Rebuild from/ })).toBeNull();
+    expect(screen.getByRole("button", { name: CHECK_NEW_LABEL }).getAttribute("aria-haspopup")).toBeNull();
+  });
+
+  test("asks the mode of the parallel by id, and only when it has cards", () => {
+    buildMode = { addOnly: true };
+    renderButton();
+    expect(mockUseQuery).toHaveBeenCalledWith("getParallelBuildMode", { parallelId: A });
+    mockUseQuery.mockClear();
+    renderButton(0);
+    expect(mockUseQuery).toHaveBeenCalledWith("getParallelBuildMode", "skip");
+  });
+
+  test("pressing it calls the build at once: no replace confirm", async () => {
+    buildMode = { addOnly: true };
+    mockActionFn.mockResolvedValue(addResult());
+    const onResult = vi.fn();
+    renderButton(198, onResult);
+
+    fireEvent.click(screen.getByRole("button", { name: CHECK_NEW_LABEL }));
+
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => expect(onResult).toHaveBeenCalled());
+    expect(mockActionFn).toHaveBeenCalledWith({
+      parallelId: A,
+      waitKey: expect.stringMatching(/^[A-Za-z0-9_-]{1,64}$/),
+    });
+    expect(onResult.mock.calls[0][0]).toMatchObject({
+      text: "Chrome — Added 2 new cards. BSC only.",
+      tone: "status",
+      committed: true,
+    });
+  });
+
+  test("busy reads 'Checking…' and is aria-busy until the call lands", async () => {
+    buildMode = { addOnly: true };
+    const pending = deferred<ParallelBuildResult>();
+    mockActionFn.mockReturnValue(pending.promise);
+    renderButton();
+
+    fireEvent.click(screen.getByRole("button", { name: CHECK_NEW_LABEL }));
+
+    const busy = await screen.findByRole("button", { name: CHECK_NEW_BUSY_LABEL });
+    expect(busy.getAttribute("aria-busy")).toBe("true");
+    expect(busy.getAttribute("aria-disabled")).toBe("true");
+    // A second press while busy sends nothing more.
+    fireEvent.click(busy);
+    expect(mockActionFn).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      pending.resolve(addResult({ added: { count: 0, cards: [] } }));
+    });
+    expect(await screen.findByRole("button", { name: CHECK_NEW_LABEL })).toBeTruthy();
+  });
+
+  test("a parallel the server does not call add-only still rebuilds behind its confirm", () => {
+    buildMode = { addOnly: false };
+    renderButton(12);
+    fireEvent.click(screen.getByRole("button", { name: "Rebuild from Base" }));
+    expect(mockActionFn).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  test("a mode not yet answered reads as a rebuild, as before", () => {
+    buildMode = undefined;
+    renderButton(12);
+    expect(screen.getByRole("button", { name: "Rebuild from Base" })).toBeTruthy();
+  });
+});
 
 describe("panelHeading", () => {
   test("running names the line being built, 1-indexed, out of the total", () => {

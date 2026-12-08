@@ -54,6 +54,7 @@ import BaseParallelsBuildSection, {
   replaceConfirmCopy,
   sectionHeading,
   currentOptionLabel,
+  explainerText,
   pickedEmptyText,
   chosenSectionHeading,
   sourceEmptyText,
@@ -185,10 +186,36 @@ describe("BaseParallelsBuildSection — copy helpers", () => {
         total: 5,
         withCards: 3,
         replaced: 2,
+        addOnly: 0,
         filled: 2,
         unlinked: 1,
         blocked: 1,
       });
+    });
+
+    // NEO-752 — a parallel holding collected cards is sent `addOnly` instead of
+    // `blocked`: a run adds its new cards and never replaces anything.
+    it("leaves an add-only parallel out of replaced, and counts it on its own", () => {
+      const tally = tallyParallels([
+        entry(1, { hasCards: true }), // replaced
+        entry(2, { hasCards: true, addOnly: true }), // add-only
+        entry(3, { hasCards: true, addOnly: true }), // add-only
+        entry(4), // filled
+      ]);
+      expect(tally).toMatchObject({
+        total: 4,
+        withCards: 3,
+        replaced: 1,
+        addOnly: 2,
+        filled: 1,
+        blocked: 0,
+      });
+    });
+
+    it("an add-only parallel is not blocked, whatever else the list says", () => {
+      const tally = tallyParallels([entry(1, { hasCards: true, addOnly: true })]);
+      expect(tally.blocked).toBe(0);
+      expect(tally.replaced).toBe(0);
     });
 
     // NEO-496 — the four ways the list once called a parallel buildable (or
@@ -256,6 +283,7 @@ describe("BaseParallelsBuildSection — copy helpers", () => {
       total: 1,
       withCards: 0,
       replaced: 0,
+      addOnly: 0,
       filled: 0,
       unlinked: 0,
       blocked: 0,
@@ -292,11 +320,48 @@ describe("BaseParallelsBuildSection — copy helpers", () => {
     });
   });
 
+  describe("add-only parallels in the summary (NEO-752)", () => {
+    const tally = (over = {}) => ({
+      total: 3,
+      withCards: 3,
+      replaced: 0,
+      addOnly: 0,
+      filled: 0,
+      unlinked: 0,
+      blocked: 0,
+      ...over,
+    });
+
+    it("says it only when true, singular and plural", () => {
+      expect(summaryText(tally({ total: 1, withCards: 1, addOnly: 1 }))).toBe(
+        "1 parallel, all with cards. 1 has cards in your collection, so a run only adds its new cards.",
+      );
+      expect(summaryText(tally({ addOnly: 2, replaced: 1 }))).toBe(
+        "3 parallels, all with cards. 2 have cards in your collection, so a run only adds their new cards.",
+      );
+      expect(summaryText(tally({ replaced: 3 }))).toBe("3 parallels, all with cards.");
+    });
+
+    it("the explainer says 'each one' only when every parallel is copied", () => {
+      expect(explainerText("Base")).toBe(
+        "Each one gets a fresh copy of Base's cards, linked to its own marketplace cards.",
+      );
+      expect(explainerText("Base", tally({ replaced: 3 }))).toBe(explainerText("Base"));
+      expect(explainerText("Base", tally({ addOnly: 1, replaced: 2 }))).toBe(
+        "The rest get a fresh copy of Base's cards, linked to their own marketplace cards.",
+      );
+      // Nothing left to copy: nothing to explain.
+      expect(explainerText("Base", tally({ addOnly: 3 }))).toBe("");
+      expect(explainerText("Base", tally({ addOnly: 2, blocked: 1 }))).toBe("");
+    });
+  });
+
   describe("replaceConfirmCopy", () => {
     const tally = (over = {}) => ({
       total: 4,
       withCards: 2,
       replaced: 2,
+      addOnly: 0,
       filled: 2,
       unlinked: 0,
       blocked: 0,
@@ -546,6 +611,44 @@ describe("BaseParallelsBuildSection — D4 confirm", () => {
     fireEvent.click(button());
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(runner.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not ask when the only parallels with cards are add-only: a run adds new cards and replaces nothing (NEO-752)", () => {
+    const { runner } = renderSection(
+      planOf([
+        entry(1, { hasCards: true, addOnly: true }),
+        entry(2, { hasCards: true, addOnly: true }),
+        entry(3),
+      ]),
+    );
+    expect(button().getAttribute("aria-haspopup")).toBeNull();
+    fireEvent.click(button());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(runner.start).toHaveBeenCalledTimes(1);
+  });
+
+  it("the confirm counts only the parallels it would replace, not the add-only ones (NEO-752)", () => {
+    renderSection(
+      planOf([
+        entry(1, { hasCards: true }),
+        entry(2, { hasCards: true, addOnly: true }),
+        entry(3, { hasCards: true, addOnly: true }),
+      ]),
+    );
+    fireEvent.click(button());
+    expect(screen.getByRole("dialog").textContent).toContain(
+      "Replace the cards on 1 of 3 parallels",
+    );
+  });
+
+  it("the section says add-only parallels only get their new cards (NEO-752)", () => {
+    renderSection(
+      planOf([entry(1, { hasCards: true, addOnly: true }), entry(2)]),
+    );
+    expect(
+      screen.getByText(/1 has cards in your collection, so a run only adds its new cards\./),
+    ).toBeTruthy();
+    expect(button().getAttribute("aria-disabled")).toBeNull();
   });
 
   it("asks when an unlinked parallel holds cards: the run replaces them too (NEO-496 NQ2)", () => {

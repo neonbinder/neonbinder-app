@@ -7,7 +7,8 @@ import {
   useState,
   type RefObject,
 } from "react";
-import { useAction, useConvex, type ConvexReactClient } from "convex/react";
+import { useAction, useConvex, useQuery, type ConvexReactClient } from "convex/react";
+import type { FunctionReference } from "convex/server";
 import { ChevronRightIcon } from "@heroicons/react/24/outline";
 import { api } from "../../convex/_generated/api";
 import type { Id } from "../../convex/_generated/dataModel";
@@ -120,6 +121,12 @@ export type ParallelPlanEntry = {
    * one the build will try.
    */
   blocked?: string;
+  /**
+   * NEO-752 — the parallel holds cards in a collection or inventory, so a
+   * build never replaces them: it asks the marketplaces for cards the parallel
+   * does not have yet and adds only those. Sent in place of `blocked`.
+   */
+  addOnly?: boolean;
 };
 
 /** What the parallels are copied from, as the server resolved it (NEO-321). */
@@ -200,6 +207,21 @@ export type ParallelBuildResult = {
    * dialog's count.
    */
   titlesToFix?: number;
+  /**
+   * NEO-752 — `addNew` when the parallel held collected cards and the build
+   * only looked for new ones; absent or `rebuild` for a full rebuild. The
+   * fields below are read only for `addNew`.
+   */
+  mode?: "rebuild" | "addNew";
+  /** Cards born from a marketplace row this run, which cards (capped at 50). */
+  added?: { count: number; cards: string[] };
+  /** Per side: marketplace cards that might already be here — left for the operator. */
+  ties?: {
+    bsc: { count: number; cards: string[] };
+    sportlots: { count: number; cards: string[] };
+  };
+  /** Per side: marketplace cards the parallel already holds. */
+  alreadyHere?: SideCounts;
 };
 
 /**
@@ -299,6 +321,35 @@ export const BUILD_BUSY_LABEL = "Building…";
 export const REBUILD_CONFIRM_LABEL = "Replace the cards";
 export const REBUILD_BUSY_LABEL = "Rebuilding…";
 export const SEE_CARDS_LABEL = "See which cards";
+/** NEO-752 — a collected parallel's button: it looks for new cards, never replaces. */
+export const CHECK_NEW_LABEL = "Check for new cards";
+export const CHECK_NEW_BUSY_LABEL = "Checking…";
+
+/** NEO-752 — the build only looked for new cards (the parallel holds collected cards). */
+export const isAddNewResult = (result: ParallelBuildResult): boolean =>
+  result.mode === "addNew";
+
+/**
+ * NEO-752 — "Added 2 new cards", or "No new cards"; then, per side, the
+ * marketplace cards it couldn't tell were here already. Said instead of the
+ * rebuild clauses: nothing was copied, replaced or dropped.
+ */
+export function addedText(result: ParallelBuildResult): string {
+  const added = result.added?.count ?? 0;
+  const parts = [
+    added > 0 ? `Added ${plural(added, "new card", "new cards")}` : "No new cards",
+  ];
+  for (const side of SIDES) {
+    const k = result.ties?.[side]?.count ?? 0;
+    if (k > 0) {
+      parts.push(`${k} on ${SIDE_LABEL[side]}, couldn't tell if ${k === 1 ? "it's" : "they're"} here`);
+    }
+  }
+  if ((result.titlesToFix ?? 0) > 0) {
+    parts.push(titlesToFixText(result.titlesToFix ?? 0));
+  }
+  return parts.join(", ");
+}
 
 /** NEO-535 — the built line's clause for copies whose titles need a fix. */
 export function titlesToFixText(count: number): string {
@@ -397,6 +448,7 @@ export function builtText(
   result: ParallelBuildResult,
   sourceValue?: string,
 ): string {
+  if (isAddNewResult(result)) return addedText(result);
   const source = sourceValue ?? "the source";
   const extras = SIDES.map(
     (side) => [side, result.extraOnMarketplace?.[side]?.count ?? 0] as const,
@@ -649,6 +701,20 @@ export function detailBuckets(
   result: ParallelBuildResult,
   sourceValue: string,
 ): DetailBucket[] {
+  if (isAddNewResult(result)) {
+    return [
+      {
+        label: "Added",
+        count: result.added?.count ?? 0,
+        cards: result.added?.cards ?? [],
+      },
+      ...SIDES.map((side) => ({
+        label: `On ${SIDE_LABEL[side]}, couldn't tell if it's here`,
+        count: result.ties?.[side]?.count ?? 0,
+        cards: result.ties?.[side]?.cards ?? [],
+      })),
+    ].filter((b) => b.cards.length > 0);
+  }
   const lists = result.cards;
   const buckets: DetailBucket[] = [
     {
@@ -1500,6 +1566,23 @@ export type ParallelBuildReport = {
 };
 
 /**
+ * NEO-752 — `parallelChecklistBuild.getParallelBuildMode`: does a build of this
+ * parallel only look for new cards (it holds collected cards)? Referenced
+ * through one typed seam so the view compiles against the contract.
+ */
+type BuildModeRef = FunctionReference<
+  "query",
+  "public",
+  { parallelId: Id<"selectorOptions"> },
+  { addOnly: boolean }
+>;
+// TODO(NEO-752 B): the server adds `getParallelBuildMode`; once the generated
+// `api` carries it, drop the cast and read `api.parallelChecklistBuild` directly.
+const buildModeRef = (): BuildModeRef =>
+  (api.parallelChecklistBuild as unknown as { getParallelBuildMode: BuildModeRef })
+    .getParallelBuildMode;
+
+/**
  * Stands where the Sync button stands on every other row, and follows the
  * NEO-306 set-row action contract: the visible text is the accessible name
  * (no `aria-label`), busy and held are `aria-busy`/`aria-disabled` (never
@@ -1570,6 +1653,15 @@ export function ParallelBuildButton({
   }, [confirming, triggerRef]);
 
   const hasCards = cardCount > 0;
+  // NEO-752 — a parallel with collected cards is never replaced: the button
+  // looks for new cards instead. Only a parallel with cards can be collected,
+  // so an empty one does not subscribe; an unanswered query reads as a
+  // rebuild, and the server decides again when the build lands.
+  const mode = useQuery(
+    buildModeRef(),
+    hasCards ? { parallelId } : "skip",
+  );
+  const addOnly = hasCards && mode?.addOnly === true;
   const busy = building || (runner?.inFlight.has(parallelId) ?? false);
   const blocked = busy || held;
 
@@ -1613,14 +1705,18 @@ export function ParallelBuildButton({
 
   const activate = () => {
     if (blocked) return;
-    if (hasCards) setConfirming(true);
+    if (hasCards && !addOnly) setConfirming(true);
     else void build();
   };
 
   const copy = rebuildConfirmCopy(parallelValue, sourceValue, cardCount);
-  const label = busy && !confirming
-    ? BUILD_BUSY_LABEL
-    : buildButtonLabel(sourceValue, hasCards);
+  const label = addOnly
+    ? busy
+      ? CHECK_NEW_BUSY_LABEL
+      : CHECK_NEW_LABEL
+    : busy && !confirming
+      ? BUILD_BUSY_LABEL
+      : buildButtonLabel(sourceValue, hasCards);
 
   return (
     <>
@@ -1632,7 +1728,7 @@ export function ParallelBuildButton({
         onKeyDown={(event) => activateOnEnter(event, activate, blocked)}
         aria-disabled={blocked || undefined}
         aria-busy={busy || undefined}
-        aria-haspopup={hasCards ? "dialog" : undefined}
+        aria-haspopup={hasCards && !addOnly ? "dialog" : undefined}
         inert={confirming || undefined}
         title={label}
       >

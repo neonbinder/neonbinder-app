@@ -167,8 +167,14 @@ export type ParallelTally = {
   total: number;
   /** Parallels that already hold cards. */
   withCards: number;
-  /** Buildable parallels holding cards: what a run would REPLACE (D4's K). */
+  /**
+   * Buildable parallels holding cards a run would REPLACE (D4's K). Not the
+   * `addOnly` ones: those hold collected cards, so a run only adds new cards
+   * to them and asks nothing (NEO-752).
+   */
   replaced: number;
+  /** NEO-752 — buildable parallels with collected cards: a run only adds new cards. */
+  addOnly: number;
   /** Buildable parallels with no cards: what a run would fill. */
   filled: number;
   /**
@@ -192,7 +198,8 @@ export function tallyParallels(parallels: ParallelPlanEntry[]): ParallelTally {
   return {
     total: parallels.length,
     withCards: parallels.filter((p) => p.hasCards).length,
-    replaced: buildable.filter((p) => p.hasCards).length,
+    replaced: buildable.filter((p) => p.hasCards && !p.addOnly).length,
+    addOnly: buildable.filter((p) => p.addOnly).length,
     filled: buildable.filter((p) => !p.hasCards).length,
     unlinked: buildable.filter((p) => !ownsIds(p)).length,
     blocked: parallels.filter((p) => p.blocked).length,
@@ -222,14 +229,33 @@ export function summaryText(tally: ParallelTally): string {
         : `${tally.unlinked} have no marketplace link yet, so their cards copy over without one.`,
     );
   }
+  if (tally.addOnly > 0) {
+    parts.push(
+      tally.addOnly === 1
+        ? "1 has cards in your collection, so a run only adds its new cards."
+        : `${tally.addOnly} have cards in your collection, so a run only adds their new cards.`,
+    );
+  }
   if (tally.blocked > 0) {
     parts.push(tally.blocked === 1 ? "1 is blocked." : `${tally.blocked} are blocked.`);
   }
   return parts.join(" ");
 }
 
-/** What a run does, said once under the counts. */
-export function explainerText(sourceValue: string): string {
+/**
+ * What a run does, said once under the counts. NEO-752: the parallels that
+ * hold collected cards are not copied over, so they are not "each one";
+ * with none left to copy there is nothing to explain.
+ */
+export function explainerText(
+  sourceValue: string,
+  tally?: Pick<ParallelTally, "total" | "blocked" | "addOnly">,
+): string {
+  const addOnly = tally?.addOnly ?? 0;
+  if (tally && addOnly > 0) {
+    if (tally.total - tally.blocked - addOnly <= 0) return "";
+    return `The rest get a fresh copy of ${possessive(sourceValue)} cards, linked to their own marketplace cards.`;
+  }
   return `Each one gets a fresh copy of ${possessive(sourceValue)} cards, linked to its own marketplace cards.`;
 }
 
@@ -297,6 +323,7 @@ const ATTENTION_LIST_MAX = 10;
 function previewTitle(entry: ParallelPlanEntry): string {
   const attention = attentionText(entry);
   if (attention) return attention;
+  if (entry.addOnly) return `${entry.value} — has cards, only new ones get added`;
   return entry.hasCards ? `${entry.value} — has cards` : `${entry.value} — empty`;
 }
 
@@ -557,7 +584,9 @@ export default function BaseParallelsBuildSection({
           {!pickerOpen && tally && tally.total > 0 && (
             <p className="mt-0.5 text-xs text-ink-3">
               {summaryText(tally)}
-              {sourceValue ? ` ${explainerText(sourceValue)}` : ""}
+              {sourceValue && explainerText(sourceValue, tally)
+                ? ` ${explainerText(sourceValue, tally)}`
+                : ""}
               {plan?.truncated && parallels
                 ? ` ${truncatedText(parallels.length)}`
                 : ""}

@@ -340,6 +340,15 @@ describe("a parallel job (the call ParallelBuildPanel makes)", () => {
   const call = (result: unknown) =>
     ({ buildParallel: vi.fn(async () => result as never) }) satisfies ParallelBuildDeps;
 
+  test("a parallel holding collected cards that only gained new cards is built, not refused (NEO-752)", async () => {
+    const deps = call({
+      status: "built",
+      mode: "addNew",
+      added: { count: 2, cards: ["#142 Aidan Hutchinson", "#143 Brian Branch"] },
+    });
+    expect(await buildParallelLeaf(deps, LEAF)).toEqual({ kind: "built" });
+  });
+
   test("built", async () => {
     const deps = call(built);
     expect(await buildParallelLeaf(deps, LEAF)).toEqual({ kind: "built" });
