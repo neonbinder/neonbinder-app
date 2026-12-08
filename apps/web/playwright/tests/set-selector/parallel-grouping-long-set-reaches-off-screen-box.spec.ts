@@ -27,6 +27,12 @@
 //
 // R9: the drill goes through drillToCustomSet; the inserts are made inline
 // with "+ Custom", as the other Group Parallels specs make theirs.
+//
+// NEO-685 (Jason): on desktop the left list holds still while the drag works
+// the right pane. dnd-kit's autoscroll tests only the pointer's y, so a
+// pointer resting in the gap between the panes, level with their bottom
+// edge, used to scroll the left list away. The drag parks there for half a
+// second of page time before it goes on to the right pane.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import type { Locator } from "@playwright/test";
 import {
@@ -55,6 +61,10 @@ test(
     const second = names[1];
     const last = names[names.length - 1];
 
+    // R10: the half-second park in the gap (below) is page time moved by
+    // `page.clock.runFor`, never a sleep; the clock must be in place before
+    // the app loads. Installed, it still runs at the real pace.
+    if (!isMobile) await page.clock.install();
     await signIn("/set-selector");
     await expect(setBuilderReady(page)).toBeVisible({ timeout: LAUNCH_GATE });
     await drillToCustomSet(page, env, { set: SET, variantType: "Insert" });
@@ -122,6 +132,29 @@ test(
     const edgeY = isMobile
       ? (await rectOf(dialog.getByText("No changes yet"))).y - 40
       : pane.y + pane.height - 12;
+    if (!isMobile) {
+      // NEO-685: first into the gap between the panes at the row's height
+      // (the list is at its top, so nothing scrolls up), straight down the
+      // gap to the panes' bottom band, and held there. The path never enters
+      // the left pane's own bottom band, where it may scroll by design.
+      const left = await rectOf(inserts);
+      const gapX = (left.x + left.width + pane.x) / 2;
+      await page.mouse.move(gapX, fromY + 12, { steps: 4 });
+      await page.mouse.move(gapX, edgeY, { steps: 10 });
+      // The park: the user holds the dragged row still for half a second.
+      // R10 bans a sleep, so the page's own clock is run on 500 ms instead:
+      // every autoscroll tick (dnd-kit's 5 ms interval) fires, about a
+      // hundred of them, so the old bug moves the list every time.
+      await page.clock.runFor(500);
+      // Over neither pane, neither scrolls: the left list still shows its top.
+      await expect(row(second)).toBeInViewport();
+      // Back up the gap to the row's height, so the move to the edge below
+      // comes in from above as before: its last steps cross a box in the
+      // right pane's bottom band, which starts that pane scrolling (a
+      // pointer that lands only between two boxes is over no box, and
+      // nothing scrolls).
+      await page.mouse.move(gapX, fromY + 12, { steps: 4 });
+    }
     await page.mouse.move(edgeX, edgeY, { steps: 10 });
     // Held still at the edge, the drag scrolls the box all the way in.
     await expect(boxOf(last)).toBeInViewport({ ratio: 1 });
@@ -140,7 +173,8 @@ test(
     await expect(row(second)).toBeAttached();
     await expect(row(first)).toHaveCount(0);
     // Desktop: only the right-hand pane scrolled; the rows on the left held
-    // still, so the row that sat at the top of the list is still in view. (A
+    // still through the park in the gap and the hold at the right pane's
+    // edge, so the row that sat at the top of the list is still in view. (A
     // phone's one scroller carried the whole list away, by design.)
     if (!isMobile) await expect(row(second)).toBeInViewport();
 
