@@ -462,7 +462,8 @@ describe("NEO-522: a row read from across the room", () => {
     expect(variant).toHaveLength(1);
     expect(variant[0].className).toContain("empty:hidden");
     // The wide Variant cell stays a cell of its own, so the columns line up.
-    expect([...trout.querySelectorAll("td")].some((td) => td.className.includes("max-md:hidden") && td.querySelector(".nb-pick-chip"))).toBe(true);
+    // (NEO-753: it holds the kind as screen-reader text now, no chip.)
+    expect([...trout.querySelectorAll("td")].some((td) => td.className.includes("max-md:hidden") && td.querySelector(".sr-only")?.textContent === "Base ")).toBe(true);
   });
 
   it("names the card's team on its picture, where the row no longer prints it", async () => {
@@ -517,7 +518,7 @@ describe("NEO-522: Spacious or Condensed rows", () => {
       .map((td) => td.textContent)
       .join(" ");
 
-  it("opens Spacious; Condensed brings back the old rows: the team line, the kind chip and variant name in the Variant column, the Not in Neon Binder chip in the Set column", async () => {
+  it("opens Spacious; Condensed brings back the old rows: the team line, the variant name (the kind as screen-reader text) in the Variant column, the Not in Neon Binder chip in the Set column", async () => {
     renderPick();
     const table = await screen.findByRole("table", { name: "Cards to pull" });
     expect(option("Spacious").getAttribute("aria-checked")).toBe("true");
@@ -537,14 +538,18 @@ describe("NEO-522: Spacious or Condensed rows", () => {
     const trout = await rowOf(/^Pulled #27 Mike Trout/);
     expect(rowWords(trout)).toContain("Angels");
     expect(within(trout).getAllByText("Angels").some((el) => el.className.includes("text-xs"))).toBe(true);
-    // The kind chip, then the variant's name beside it.
+    // NEO-753: no kind chip on a Condensed row (the coloured rule and the left stripe carry the kind);
+    // a screen reader still hears the word, then the variant's name as plain text beside it.
     const ohtani = await rowOf(/^Pulled #8B-7 Shohei Ohtani/);
+    expect(ohtani.querySelectorAll("td .nb-pick-band.nb-pick-chip")).toHaveLength(0);
     const kind = within(ohtani).getAllByText("Insert", { exact: true })[0];
-    expect(kind.className).toContain("bg-variant-insert");
-    expect(kind.className).toContain("text-xs");
-    expect(within(ohtani).getAllByText("8 Bit Ballers", { exact: true }).length).toBeGreaterThan(0);
+    expect(kind.className).toBe("sr-only");
+    const name = within(ohtani).getAllByText("8 Bit Ballers", { exact: true })[0];
+    expect(name.className).toContain("text-ink-2");
+    expect(name.className).not.toContain("border");
+    expect(kind.nextElementSibling).toBe(name);
     const schlittler = await rowOf(/^Pulled #111 Cam Schlittler/);
-    expect(within(schlittler).getAllByText("Parallel", { exact: true }).length).toBeGreaterThan(0);
+    expect(within(schlittler).getAllByText("Parallel", { exact: true }).every((el) => el.className === "sr-only")).toBe(true);
     // A sale filed with its set wears the chip under its variant, and no note repeats it.
     const nabers = await rowOf(/^Pulled 2024 Score #302, Malik Nabers/);
     expect(within(nabers).getAllByText("Not in Neon Binder", { exact: true }).length).toBeGreaterThan(0);
@@ -662,6 +667,68 @@ describe("NEO-522: Spacious or Condensed rows", () => {
     expect(cells.slice(from).every((td) => td.className.includes("border-b-variant-parallel-rule"))).toBe(true);
     // Dense padding unchanged.
     expect(cells[from].className).toContain("md:py-0.5");
+  });
+
+  it("draws no variant chip on a Condensed row: the kind is screen-reader text in the Variant cell and the phone's lead, then the name as plain text (NEO-753)", async () => {
+    renderPick();
+    await screen.findByRole("table", { name: "Cards to pull" });
+    fireEvent.click(option("Condensed"));
+    const ROLE_ROWS: [RegExp, string, string | null][] = [
+      [/^Pulled #27 Mike Trout/, "Base", null],
+      [/^Pulled #111 Cam Schlittler/, "Parallel", "Gold Foil"],
+      [/^Pulled #8B-7 Shohei Ohtani/, "Insert", "8 Bit Ballers"],
+      [/^Pulled #8B-12 Aaron Judge/, "Insert parallel", "8 Bit Ballers Red"],
+    ];
+    for (const [match, kind, name] of ROLE_ROWS) {
+      const row = await rowOf(match);
+      // No chip in the Variant cells: the kind chip's border and fill are gone from every cell's variant span.
+      expect(row.querySelectorAll(".nb-pick-band.nb-pick-chip")).toHaveLength(0);
+      const wide = [...row.querySelectorAll("td")].find((td) => td.nextElementSibling?.textContent?.startsWith("#") && td.className.includes("max-md:hidden"))!;
+      const phone = [...row.querySelectorAll("td")].find((td) => td.className.includes("md:hidden") && !td.className.includes("max-md:hidden"))!;
+      for (const cell of [wide, phone]) {
+        const words = [...cell.querySelectorAll(".sr-only")].filter((el) => el.textContent === `${kind} `);
+        expect(words, `${kind} in ${cell.className}`).toHaveLength(1);
+        if (name) expect(words[0].nextElementSibling?.textContent).toBe(name);
+      }
+      // Wide: the cell reads "Parallel Gold Foil" once the screen-reader word and the name are joined.
+      expect(wide.textContent?.trim()).toBe(name ? `${kind} ${name}` : kind);
+    }
+  });
+
+  it("keeps a listing's own variant word, plain beside the name, with no chip and no kind (NEO-753)", async () => {
+    const { DemoPickListProvider, DEMO_PICK_DATA } = await import("./demoPickStore");
+    const { default: PickListTab } = await import("./PickListTab");
+    const { CollectionModeProvider } = await import("../mode");
+    const base = DEMO_PICK_DATA.lines.find((l) => l.listed)!;
+    const word: import("./types").SaleLine = {
+      ...base,
+      id: "word-line",
+      listingTitle: "2024 Score Variation #302 Malik Nabers",
+      listed: { ...base.listed!, role: undefined, variantWord: "Variation", variantName: "Image" },
+    };
+    window.localStorage.setItem(PICK_DENSITY_KEY, "condensed");
+    resetPickDensityForTests();
+    render(
+      <Theme>
+        <MemoryRouter initialEntries={["/inventory?tab=pick"]}>
+          <CollectionModeProvider mode="app" surface="inventory">
+            <DemoPickListProvider data={{ ...DEMO_PICK_DATA, lines: [word] }}>
+              <PickListTab />
+            </DemoPickListProvider>
+          </CollectionModeProvider>
+        </MemoryRouter>
+      </Theme>,
+    );
+    const row = (await screen.findByRole("button", { name: /^Pulled / })).closest("tr")!;
+    const wide = [...row.querySelectorAll("td")].find((td) => td.nextElementSibling?.textContent?.startsWith("#302"))!;
+    // Two plain words in the name's style: no chip border, no kind (NB files it by neither), nothing for a screen reader to add.
+    const spans = [...wide.querySelectorAll("span span")];
+    expect(spans.map((el) => el.textContent)).toEqual(["Variation", "Image"]);
+    for (const el of spans) {
+      expect(el.className).toBe("text-ink-2");
+    }
+    expect(wide.querySelector(".nb-pick-chip, .sr-only")).toBeNull();
+    expect(wide.textContent).toBe("VariationImage");
   });
 
   it("leads a Condensed row with its own Variant column, before No., and keeps the set title and serial in the Set cell", async () => {

@@ -1228,7 +1228,7 @@ function PickTable({
             )}
             {showQty && sortHead("qty", condensed ? "w-14 md:w-1" : "w-14")}
             {/* The walk already runs Base, then each insert and parallel by name: the variant does not sort apart. */}
-            <th scope="col" className={`${headCell} max-md:hidden ${condensed ? "w-1 @min-[62rem]:w-[10.5rem] @min-[90rem]:w-auto" : ""}`}>
+            <th scope="col" className={`${headCell} max-md:hidden ${condensed ? "w-1 @min-[62rem]:w-32 @min-[90rem]:w-auto" : ""}`}>
               Variant
             </th>
             {sortHead("number", condensed ? "md:w-1" : "w-16")}
@@ -1814,23 +1814,6 @@ function CondensedSectionHead({ section, columns }: { section: PickSection; colu
   );
 }
 
-function VariantChip({ role }: { role: VariantRole }) {
-  return (
-    <span className={`nb-pick-band nb-pick-chip inline-flex shrink-0 items-center whitespace-nowrap rounded border px-1.5 text-xs font-semibold leading-5 ${VARIANT_CHIP[role]}`}>
-      {VARIANT_ROLE_LABEL[role]}
-    </span>
-  );
-}
-
-/** A listing's own variant word NB does not file by: plain, no divider colour, since NB never guesses its role. */
-function VariantWordChip({ word }: { word: string }) {
-  return (
-    <span className="nb-pick-chip inline-flex shrink-0 items-center whitespace-nowrap rounded border border-rule-strong px-1.5 text-xs font-semibold leading-5 text-ink">
-      {word}
-    </span>
-  );
-}
-
 /**
  * A sale filed with its set by the listing's words alone: NB has no card for it, and the chip
  * says so (the dashed edge echoes the "?" picture). It rides the Set cell, where the row's place
@@ -1954,11 +1937,14 @@ function CondensedRow({
   // A sale NB has no card for wears the Not in Neon Binder chip in the Set cell: the chip is
   // the whole message, so no note repeats it (a row with no facts keeps its problem line below).
   const notInNb = isNotInNb(row) ? <NotInNbChip salesLink={salesLink} /> : null;
-  // The variant leads the row (its own column, as Spacious): its chip, a listing's own word, its name.
+  // The variant leads the row (its own column, as Spacious). The kind has no chip here: the coloured
+  // rule below the row and the stripe at its left carry it, and a screen reader hears the word
+  // instead (the trailing space keeps it apart from the name). A listing's own word (NB does not file
+  // by it, so no colour says it) and the name read as plain text.
   const variantCell = facts ? (
     <span className="flex flex-wrap items-center gap-1.5 empty:hidden">
-      {role && <VariantChip role={role} />}
-      {vWord && <VariantWordChip word={vWord} />}
+      {role && <span className="sr-only">{VARIANT_ROLE_LABEL[role]} </span>}
+      {vWord && <span className="text-ink-2">{vWord}</span>}
       {vName && <span className="text-ink-2">{vName}</span>}
     </span>
   ) : null;
