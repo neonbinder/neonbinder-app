@@ -1190,9 +1190,9 @@ function PickTable({
   // The Set column holds a reading width only where its cells name the set (or
   // a stray's problem): under a set divider they hold just a numbered copy's serial.
   const setInCells = sections.some((s) => s.kind !== "set" && s.rows.length > 0);
-  // Condensed has no Variant column: the variant rides in the Set column. Its headings span the
-  // wide screen's columns exactly (NEO-598), so Condensed leaves out the phone's Card column.
-  const columns = (condensed ? 7 : 9) + (showQty ? 1 : 0) + (showSlot ? 1 : 0);
+  // Condensed's headings span the wide screen's columns exactly (NEO-598), so it leaves out the
+  // phone's Card column.
+  const columns = (condensed ? 8 : 9) + (showQty ? 1 : 0) + (showSlot ? 1 : 0);
 
   return (
     <>
@@ -1224,11 +1224,9 @@ function PickTable({
             )}
             {showQty && sortHead("qty", condensed ? "w-14 md:w-1" : "w-14")}
             {/* The walk already runs Base, then each insert and parallel by name: the variant does not sort apart. */}
-            {!condensed && (
-              <th scope="col" className={`${headCell} max-md:hidden`}>
-                Variant
-              </th>
-            )}
+            <th scope="col" className={`${headCell} max-md:hidden`}>
+              Variant
+            </th>
             {sortHead("number", condensed ? "md:w-1" : "w-16")}
             {sortHead("player", condensed ? "" : "@min-[62rem]:w-[30%]")}
             {sortHead("set", setInCells && !condensed ? "@min-[62rem]:min-w-36" : "", "detail")}
@@ -1242,7 +1240,7 @@ function PickTable({
         {sections.map((section) => {
           const inSet = section.kind === "set";
           // Inside a set's run, the last row of each variant carries the next variant's rule.
-          const breaks = inSet && !condensed ? variantBreaks(section.rows) : [];
+          const breaks = inSet ? variantBreaks(section.rows) : [];
           return (
             <tbody key={section.key} className="nb-pick-group">
               <SectionHead section={section} columns={columns} condensed={condensed} />
@@ -1262,6 +1260,7 @@ function PickTable({
                     salesLink={salesLink}
                     showSet={!inSet}
                     showSport={!hideSport && !inSet && section.kind !== "cantFind"}
+                    ruleBelow={breaks[i]}
                     name={rowName(row, { withOrder: nameWithOrder, withSlot: showSlot })}
                   />
                 ) : (
@@ -1889,6 +1888,7 @@ function CondensedRow({
   salesLink,
   showSet,
   showSport,
+  ruleBelow,
   name,
 }: {
   row: PickRow;
@@ -1904,6 +1904,8 @@ function CondensedRow({
   /** Off under a set divider, which already names the set. */
   showSet: boolean;
   showSport: boolean;
+  /** NEO-522 (as the Spacious row): the variant that starts on the next row of a set's run, when it differs from this row's (null: one of no role); undefined otherwise. */
+  ruleBelow?: VariantRole | null;
   name: string;
 }) {
   const c = row.card;
@@ -1921,7 +1923,14 @@ function CondensedRow({
   // and number, the team) stay whole. Nothing is ever clipped. The 24px toggle and the ~17x24
   // thumb meet WCAG 2.5.8 only through its spacing exception: tightening this padding, or moving
   // the thumb nearer the toggle, breaks it.
-  const cell = "border-b border-rule px-2 align-middle max-md:py-2 md:py-0.5";
+  const thin = "border-b border-rule";
+  // The divider card between two variants: a heavier rule in the next one's colour. It starts at the
+  // Variant column: the tick, picture, slot and qty cells keep the thin line, so it reads as a
+  // sub-divider inside the set, never as the set's own break.
+  const rule =
+    ruleBelow === undefined ? thin : `border-b-[3px] ${ruleBelow ? VARIANT_RULE[ruleBelow] : "border-b-rule-strong"}`;
+  const lead = `${thin} px-2 align-middle max-md:py-2 md:py-0.5`;
+  const cell = `${rule} px-2 align-middle max-md:py-2 md:py-0.5`;
 
   const onRowClick = (e: MouseEvent<HTMLTableRowElement>) => {
     if ((e.target as Element).closest("button, a, input, select")) return;
@@ -1938,26 +1947,17 @@ function CondensedRow({
       </span>
     ) : null;
 
-  // The variant leads: its chip, its name, and a numbered copy's serial beside
-  // it. A listing's own word NB does not file by ("Variation") gets a plain
-  // chip of its own: it is what keeps the seller off the base copy.
-  const variantLine = facts ? (
-    <span className="flex flex-wrap items-center gap-1.5 empty:hidden">
-      {role && <VariantChip role={role} />}
-      {vWord && <VariantWordChip word={vWord} />}
-      {(vName || row.serial) && (
-        <span className="text-ink-2">
-          {vName}
-          {vName && row.serial && " · "}
-          {row.serial && <span className="font-semibold tabular-nums text-ink">{row.serial}</span>}
-        </span>
-      )}
-    </span>
-  ) : null;
-
-  // A sale NB has no card for wears the Not in Neon Binder chip under the variant: the chip is
+  // A sale NB has no card for wears the Not in Neon Binder chip in the Set cell: the chip is
   // the whole message, so no note repeats it (a row with no facts keeps its problem line below).
   const notInNb = isNotInNb(row) ? <NotInNbChip salesLink={salesLink} /> : null;
+  // The variant leads the row (its own column, as Spacious): its chip, a listing's own word, its name.
+  const variantCell = facts ? (
+    <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+      {role && <VariantChip role={role} />}
+      {vWord && <VariantWordChip word={vWord} />}
+      {vName && <span className="text-ink-2">{vName}</span>}
+    </span>
+  ) : null;
   // Wide screens: the set cell's words on one line where it fits; the pieces wrap onto the next
   // line only when it does not. A chip, the serial and the number never break inside.
   const setLine = facts ? (
@@ -1965,15 +1965,7 @@ function CondensedRow({
       <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
         {showSet && showSport && <SportChip code={facts.sportCode} name={facts.sportName} />}
         {showSet && <span className="text-ink">{facts.setTitle}</span>}
-        {role && <VariantChip role={role} />}
-        {vWord && <VariantWordChip word={vWord} />}
-        {vName && <span className="text-ink-2">{vName}</span>}
-        {row.serial && (
-          <span className="whitespace-nowrap text-ink-2">
-            {vName && "· "}
-            <span className="font-semibold tabular-nums text-ink">{row.serial}</span>
-          </span>
-        )}
+        {row.serial && <span className="whitespace-nowrap font-semibold tabular-nums text-ink">{row.serial}</span>}
       </span>
       {notInNb}
     </span>
@@ -1991,7 +1983,7 @@ function CondensedRow({
           <span className="text-ink">{facts.setTitle}</span>
         </span>
       )}
-      {variantLine}
+      {row.serial && <span className="font-semibold tabular-nums text-ink">{row.serial}</span>}
       {notInNb}
     </span>
   ) : (
@@ -2075,7 +2067,7 @@ function CondensedRow({
       data-pulled={pulled || undefined}
       className={`nb-pick-row transition-colors md:cursor-pointer md:hover:bg-list-hover ${pulled ? "nb-pick-pulled" : ""}`}
     >
-      <td className={`${cell} relative w-12 pl-3`}>
+      <td className={`${lead} relative w-12 pl-3`}>
         {role ? (
           <span aria-hidden="true" className={`nb-pick-band absolute inset-y-1 left-0 w-2 rounded-sm border md:w-1.5 ${VARIANT_STRIPE[role]}`} />
         ) : (
@@ -2095,7 +2087,7 @@ function CondensedRow({
           <CheckIcon aria-hidden="true" className="size-4" />
         </button>
       </td>
-      <td className={`${cell} nb-pick-pic w-10 px-1`}>
+      <td className={`${lead} nb-pick-pic w-10 px-1`}>
         {c ? (
           <button
             type="button"
@@ -2123,11 +2115,12 @@ function CondensedRow({
           </span>
         )}
       </td>
-      {showSlot && <td className={`${cell} font-semibold tabular-nums text-ink`}>{row.spot?.slot ?? "–"}</td>}
-      {showQty && <td className={`${cell} max-md:hidden`}>{qty}</td>}
+      {showSlot && <td className={`${lead} font-semibold tabular-nums text-ink`}>{row.spot?.slot ?? "–"}</td>}
+      {showQty && <td className={`${lead} max-md:hidden`}>{qty}</td>}
+      {facts && <td className={`${cell} max-md:hidden`}>{variantCell}</td>}
       {facts && <td className={`${cell} whitespace-nowrap font-bold text-ink tabular-nums max-md:hidden`}>#{facts.cardNumber}</td>}
-      {/* Nothing to file by: the listing's own words take the number's column too. */}
-      <td colSpan={facts ? undefined : 2} className={`${cell} max-md:hidden`}>
+      {/* Nothing to file by: the listing's own words take the variant's and the number's columns too. */}
+      <td colSpan={facts ? undefined : 3} className={`${cell} max-md:hidden`}>
         {whoLine}
       </td>
       <td className={`${cell} max-md:hidden`}>{setLine}</td>
@@ -2138,6 +2131,7 @@ function CondensedRow({
         <span className="flex min-w-0 flex-col gap-1">
           <span className="flex flex-wrap items-baseline gap-x-2">
             {qty}
+            {variantCell}
             {facts && <span className="font-bold text-ink tabular-nums">#{facts.cardNumber}</span>}
             <span className="min-w-0 font-semibold text-ink wrap-anywhere">{who}</span>
           </span>
