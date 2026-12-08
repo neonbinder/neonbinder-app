@@ -169,8 +169,24 @@ const MAX_TEXT = 200;
 const MAX_ERROR_KEYS = 20;
 const MAX_ERROR_STRINGS = 10;
 
-/** A printable-ASCII copy of a string, at most 200 characters. */
-const plainText = (v: string): string => v.replace(/[^\x20-\x7e]/g, "?").slice(0, MAX_TEXT);
+/**
+ * Every URL in a string cut to its origin and path (no credentials, query or
+ * fragment): a field error can echo the slab's picture URL with a signed query.
+ * A URL the parser refuses is cut at its first `?` or `#`.
+ */
+export function trimUrls(v: string): string {
+  return v.replace(/https?:\/\/[^\s"'<>)\]]+/gi, (m) => {
+    try {
+      const u = new URL(m);
+      return `${u.origin}${u.pathname}`;
+    } catch {
+      return m.split(/[?#]/)[0].replace(/\/\/[^/@]*@/, "//");
+    }
+  });
+}
+
+/** A printable-ASCII copy of a string with its URLs trimmed, at most 200 characters. */
+const plainText = (v: string): string => trimUrls(v).replace(/[^\x20-\x7e]/g, "?").slice(0, MAX_TEXT);
 
 export interface ErrorBodyDescription {
   /** The shape of the sanitised body (key paths and types only). */
@@ -207,7 +223,7 @@ export function describeErrorBody(body: unknown): ErrorBodyDescription {
 export function describeLine(d: ErrorBodyDescription): string {
   const top: string = d.shape[""]?.[0] ?? "empty";
   const head = top === "object" ? `object, keys [${d.keys.join(", ")}]` : top === "empty" ? "no JSON body" : top;
-  const texts = d.strings.map(({ key, text }) => `${key}: ${Array.isArray(text) ? `[${text.map((t) => JSON.stringify(t)).join(", ")}]` : JSON.stringify(text)}`);
+  const texts = d.strings.map(({ key, text }) => `${key}: ${Array.isArray(text) ? `[${text.map((t) => JSON.stringify(trimUrls(t))).join(", ")}]` : JSON.stringify(trimUrls(text))}`);
   return [head, ...texts].join("; ");
 }
 
@@ -453,10 +469,13 @@ async function runGuarded(deps: CaptureDeps, progress: Progress, report: (line: 
   const keep = (op: MyslabsOp, r: MyslabsResponse, variant?: string): void => {
     captures.push({ endpoint: endpointName(op, variant), status: r.status, shape: shapeOfBody(r) });
   };
-  const note = (call: string, r: MyslabsResponse): void => {
+  // `describe: false` (the sold list, whose rows are real sales) keeps the body unread: the 403 is noted by status only.
+  const note = (call: string, r: MyslabsResponse, describe = true): void => {
     for (const n of r.headerNames) names.add(n);
     for (const [name, value] of Object.entries(r.limitHeaders)) f.u2.headers.push({ call, name, value });
-    if (r.status === 403) f.u7 = { status: 403, text: errorTextOf(r.body) };
+    if (r.status !== 403) return;
+    if (describe) f.u7 = { status: 403, text: errorTextOf(r.body) };
+    else if (f.u7.status === null) f.u7 = { status: 403, text: null };
   };
   // Records a refusal's description (findings) and returns it. `describe: false` keeps the body unread: the sold list holds real sales.
   const refused = (call: string, r: MyslabsResponse, describe = true): string | null => {
@@ -482,9 +501,9 @@ async function runGuarded(deps: CaptureDeps, progress: Progress, report: (line: 
     note(call.label, r);
     return r;
   };
-  const read = async (call: MyslabsCall): Promise<MyslabsResponse> => {
+  const read = async (call: MyslabsCall, describe = true): Promise<MyslabsResponse> => {
     const r = await api.call(call);
-    note(call.label, r);
+    note(call.label, r, describe);
     return r;
   };
 
@@ -552,7 +571,7 @@ async function runGuarded(deps: CaptureDeps, progress: Progress, report: (line: 
     if (ok2xx(mine.status) && Array.isArray(mine.body)) {
       f.u8.hiddenFromForSale = !mine.body.some((s) => isObj(s) && s.id === id);
     } else refusal("GET my/slabs (query)", mine);
-    const sold = await read(C.mine("sold"));
+    const sold = await read(C.mine("sold"), false);
     if (ok2xx(sold.status)) {
       keep("mySlabs", sold, SOLD);
       f.u5.sold = listFacts(sold);

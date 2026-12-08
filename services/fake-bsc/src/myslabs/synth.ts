@@ -252,7 +252,8 @@ export function slabWire(s: Slab, form: "api" | "webhook", payment: FakePayment 
     year: s.year,
     card_type: s.cardType,
     slab_link: `https://myslabs.com/slab/view/${s.id}/`,
-    lot_type: s.lotType ?? "",
+    // The API answers null on a slab without a lot type (captured); the webhook doc shows a string.
+    lot_type: s.lotType ?? (form === "webhook" ? "" : null),
     allow_offer: s.allowOffer,
     // The API answers numbers (captured); the webhook doc says strings.
     price: form === "webhook" ? centsToValue(s.priceCents) : centsToNumber(s.priceCents),

@@ -26,6 +26,7 @@ const {
   runMyslabsCapture,
   runMyslabsUndo,
   sanitiseBody,
+  trimUrls,
   updateBody,
   undoPlanLines,
 } = require("../dist/recorder/myslabs-capture.js");
@@ -693,12 +694,12 @@ describe("myslabs-capture: the PUT body variants (U9) and refusal text", () => {
 
   it("every other refusal carries a description too, but the sold list is never described", async () => {
     const made = api({
-      "GET /slabs/*": ({ path }) => (path.endsWith("5001") ? { status: 403, body: { detail: "Cannot read this slab: Ünïcode".padEnd(300, "x") } } : { status: 404, body: { detail: "Not found" } }),
+      "GET /slabs/*": ({ path }) => (path.endsWith("5001") ? { status: 400, body: { detail: "Cannot read this slab: Ünïcode".padEnd(300, "x") } } : { status: 404, body: { detail: "Not found" } }),
       "GET /my/slabs": ({ query }) => (query.get("status") === "sold" ? { status: 403, body: { detail: `Sold list refused for ${PII[0]} ${PII[1]}`, buyer: PII[0], list: [PII[2]] } } : { status: 200, body: [] }),
     });
     const { out, lines } = await run(made.api, null);
     const getRef = out.findings.refusals.find((r) => r.call === "GET slabs/<id>");
-    assert.ok(getRef && getRef.status === 403);
+    assert.ok(getRef && getRef.status === 400);
     assert.ok(getRef.description.startsWith('object, keys [detail]; detail: "Cannot read this slab: ?n?code'));
     assert.ok(getRef.description.length < 260, "text is cut to 200 characters");
     const sold = out.findings.refusals.find((r) => r.call === "GET my/slabs (sold)");
@@ -707,6 +708,64 @@ describe("myslabs-capture: the PUT body variants (U9) and refusal text", () => {
     piiFree(everything, "refusal output");
     assert.ok(!everything.includes("Sold list refused"));
     assert.ok(lines.some((l) => l === "note: GET my/slabs (sold) answered HTTP 403"));
+    // The sold list is the ONLY 403 in this run: U7 records its status, never its text.
+    assert.deepEqual(out.findings.refusals.filter((r) => r.status === 403).map((r) => r.call), ["GET my/slabs (sold)"]);
+    assert.deepEqual(out.findings.u7, { status: 403, text: null });
+    const u7Line = findingsLines(out.findings).find((l) => l.includes("U7"));
+    assert.equal(u7Line, "  U7 403 seen: HTTP 403");
+    for (const [what, text] of [["u7", JSON.stringify(out.findings.u7)], ["findingsLines", findingsLines(out.findings).join("\n")], ["report lines", lines.join("\n")], ["findings", JSON.stringify(out.findings)]]) {
+      assert.ok(!text.includes("Sold list refused"), `${what} holds the sold list's text`);
+      piiFree(text, what);
+    }
+  });
+
+  it("a 403 on one of our own writes still puts its text in U7 (a sold-list 403 before it does not hide it)", async () => {
+    const made = api({
+      "GET /my/slabs": ({ query }) => (query.get("status") === "sold" ? { status: 403, body: { detail: `Sold list refused for ${PII[0]}` } } : { status: 200, body: [] }),
+      "DELETE /slabs/*": () => ({ status: 403, body: { detail: "Not your slab" } }),
+    });
+    const { out } = await run(made.api, null);
+    assert.deepEqual(out.findings.u7, { status: 403, text: "Not your slab" });
+    assert.ok(!JSON.stringify(out.findings).includes(PII[0]));
+  });
+
+  it("the late PUT on the deleted slab and the duplicate POST are described refusals when they answer 4xx", async () => {
+    const made = api({}, { duplicateRefused: true, putOnDeleted: 404 });
+    const { out } = await run(made.api, null);
+    const late = out.findings.refusals.find((r) => r.call === "PUT slabs/<id> (deleted slab)");
+    assert.ok(late, "the late PUT is a refusal");
+    assert.equal(late.status, 404);
+    assert.equal(late.description, 'object, keys [detail]; detail: "Not found"');
+    const dup = out.findings.refusals.find((r) => r.call === "POST slabs (duplicate external_id)");
+    assert.ok(dup, "the duplicate POST is a refusal");
+    assert.equal(dup.status, 400);
+    assert.equal(dup.description, 'object, keys [error]; error: "A slab with this external_id already exists"');
+    // a 2xx on either is no refusal
+    const open = api({}, { putOnDeleted: 200 });
+    const { out: o2 } = await run(open.api, null);
+    assert.ok(!o2.findings.refusals.some((r) => r.call === "POST slabs (duplicate external_id)"));
+  });
+
+  it("an error text echoing a URL keeps only its origin and path (no query, fragment or credentials)", () => {
+    const signed = "https://s3.example.invalid/media/5001_1.jpg?X-Amz-Signature=SECRET-SIG&token=abc#frag";
+    const d = describeErrorBody({ slab_image_1: `Enter a valid URL: ${signed}.`, errors: [`bad ${signed}`, "https://user:pw@host.example.invalid/p?q=1"], note: "see https://a.example.invalid/x?y=1 and https://b.example.invalid/z?w=2" });
+    const line = describeLine(d);
+    assert.equal(d.strings[0].text, "Enter a valid URL: https://s3.example.invalid/media/5001_1.jpg"); // the sentence's full stop belongs to the URL token and goes with its query
+    assert.deepEqual(d.strings[1].text, ["bad https://s3.example.invalid/media/5001_1.jpg", "https://host.example.invalid/p"]);
+    assert.equal(d.strings[2].text, "see https://a.example.invalid/x and https://b.example.invalid/z");
+    for (const secret of ["SECRET-SIG", "token=abc", "frag", "pw", "q=1", "y=1", "w=2", "X-Amz"]) assert.ok(!line.includes(secret), `the line holds ${secret}`);
+    // describeLine trims again, so a hand-built description cannot carry a query either
+    assert.ok(!describeLine({ shape: { "": ["object"] }, keys: ["a"], strings: [{ key: "a", text: "https://h.example.invalid/p?secret=1" }] }).includes("secret"));
+    assert.equal(trimUrls("no url here"), "no url here");
+    assert.equal(trimUrls("http://[bad/p?q=1"), "http://[bad/p");
+  });
+
+  it("a refusal that echoes the picture URL with a query never stores the query (end to end)", async () => {
+    const made = api({ "PUT /slabs/*": () => ({ status: 422, body: { slab_image_1: `Bad image ${IMAGE}?X-Amz-Signature=SECRET-SIG` } }) });
+    const { out, lines } = await run(made.api, null);
+    const all = JSON.stringify({ lines, f: out.findings, l: findingsLines(out.findings) });
+    assert.ok(all.includes(`Bad image ${IMAGE}`));
+    assert.ok(!all.includes("SECRET-SIG"));
   });
 
   it("describeErrorBody: shape, keys and strings only; printable ASCII, 200 characters, PII keys dropped, nothing from nested objects", () => {

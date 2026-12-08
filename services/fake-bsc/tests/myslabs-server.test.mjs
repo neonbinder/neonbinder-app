@@ -175,7 +175,7 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
     assert.match(s.created_date, /^\d{4}-\d{2}-\d{2}$/);
     assert.match(s.updated_date, /^\d{4}-\d{2}-\d{2}T/);
     assert.ok(!("payment" in s), "an unpaid slab has no payment key");
-    assert.equal(s.lot_type, "");
+    assert.equal(s.lot_type, null, "the API answers null on a slab without a lot type (captured)");
     assert.ok(!("grade" in s));
     assert.ok(!("minimum_offer" in s));
     assert.equal(typeof s.slab_image_1, "string");
@@ -277,6 +277,18 @@ describe("fake MySlabs: creating, reading, updating and deleting a slab", () => 
     assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ publish_type: "RAW_CARD_LOT", lot_type: "PLAYER_LOT" }) })).status, 201);
     assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ publish_type: "RAW_COMIC_SINGLE", category: "DC", condition: "NEAR_MINT" }) })).status, 201);
     assert.equal((await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ price: 12.5 }) })).body.price, 12.5);
+  });
+
+  it("a PUT on a raw single: card_type omitted is refused as required, card_type \"\" is accepted and leaves the slab without one (pinned as the fake answers today)", async () => {
+    const id = (await ms(fake, "POST", `${V2}/slabs`, { token: tok, body: raw({ external_id: "NB3-put-ct" }) })).body.id;
+    const full = raw({ price: "11.00", external_id: "NB3-put-ct" });
+    const omitted = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: full });
+    assert.equal(omitted.status, 400);
+    assert.deepEqual(omitted.body, { error: "The field 'card_type' is required" });
+    const empty = await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: { ...full, card_type: "" } });
+    assert.equal(empty.status, 200);
+    assert.equal(empty.body.card_type, null);
+    assert.equal(empty.body.price, 11);
   });
 
   it("a PUT carries the whole slab: each required field is named when missing, card_type may be null", async () => {
@@ -503,6 +515,18 @@ describe("fake MySlabs: sales (test controls)", () => {
     assert.equal(got.shipping_cost, 3);
     const sold = await ms(fake, "GET", `${V2}/my/slabs?status=sold&page_count=50`, { token: tok });
     assert.ok(sold.body.some((x) => x.id === id));
+    // On the sold list the slab's own price and shipping_cost are numbers; the payment's price and fee stay strings.
+    const row = sold.body.find((x) => x.id === id);
+    assert.equal(typeof row.price, "number");
+    assert.equal(typeof row.shipping_cost, "number");
+    assert.equal(row.price, 12.5);
+    assert.equal(row.shipping_cost, 3);
+    assert.equal(typeof row.payment.price, "string");
+    assert.equal(typeof row.payment.fee, "string");
+    assert.equal(row.payment.price, "12.50");
+    // The webhook form keeps a string lot_type; the API form is null.
+    assert.equal(s.lot_type, "");
+    assert.equal(row.lot_type, null);
     // A sold slab can be neither updated nor deleted.
     assert.equal((await ms(fake, "DELETE", `${V2}/slabs/${id}?reject_pending_offers=true`, { token: tok })).body.detail, "Cannot delete a sold slab");
     assert.equal((await ms(fake, "PUT", `${V2}/slabs/${id}`, { token: tok, body: graded({ card_type: "PSA" }) })).status, 403);
