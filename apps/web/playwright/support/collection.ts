@@ -500,7 +500,7 @@ const syncEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  *  - "Syncing now": one item per sync under way, reading "<set> on <platform>"
  *    then "started <time>", with its step chips ("Sync steps for <set> on
  *    <platform>", `syncRun().running`) while the steps come in;
- *  - "Queued for the next sync (N)": the heading and a list of the same name,
+ *  - "Queued for the next sync (N)": a region named by its heading, holding an unnamed list,
  *    a line per card ("<card> in <set> on <platform>", "queued <time>") or, at
  *    5 or more cards, one per set ("<set> on <platform> · N cards");
  *  - "Listed now": a tile per marketplace, "<platform>" then "<N> listed", with
@@ -532,12 +532,17 @@ export function syncStatusTab(page: Page) {
     drawn: main.getByRole("heading", { level: 2, name: "Listed now", exact: true }),
     syncingNow: main.getByRole("region", { name: "Syncing now", exact: true }),
     queueHeading: main.getByRole("heading", { level: 2, name: /^Queued for the next sync \(/ }),
-    /** The queue's list; its name is the heading's, count included ("Queued for the next sync (2)"). */
+    /**
+     * The queue's list, inside the region its h2 names, count included ("Queued for the next sync (2)").
+     * The list itself carries no name (the region already says it).
+     */
     queue: (count?: number | string): Locator =>
-      main.getByRole("list", {
-        name: count === undefined ? /^Queued for the next sync \(/ : `Queued for the next sync (${count})`,
-        exact: count === undefined ? undefined : true,
-      }),
+      main
+        .getByRole("region", {
+          name: count === undefined ? /^Queued for the next sync \(/ : `Queued for the next sync (${count})`,
+          exact: count === undefined ? undefined : true,
+        })
+        .getByRole("list"),
     listedNow,
     recent,
     /** One marketplace's "Listed now" tile: "<platform>" then "<N> listed", and its pink blockers. */

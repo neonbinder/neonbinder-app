@@ -24,7 +24,8 @@
 // same variant and platform, whoever sent it, and every test account is an
 // admin, so the card is a hand-made card in a hand-made, per-attempt set
 // (`sse<token>`, SET-REGISTRY.md "Custom sets") under the real Baseball > 2024 >
-// Topps. A hand-made card has no linked player, so it is named by its number.
+// Topps. The Sync status tab names a card "#<no> <player>" (the name typed in the
+// add form); the checklist drawer still names it by its number alone.
 //
 // "Show all N errors" (and "Show fewer", `aria-busy` on the list while the rest
 // loads) is not proved here: it shows only past `STATUS_CAPS.errorsPerSet` (10)
@@ -186,6 +187,7 @@ test(
     const box = `SyncErr${env.ATTEMPT_TOKEN}`;
     const setName = `sse${env.ATTEMPT_TOKEN}`;
     const number = `759${env.ATTEMPT_TOKEN}`;
+    const player = `Sse${env.ATTEMPT_TOKEN}`;
     const card: SeededCard = { set: setName, number, short: `#${number}` };
     const greeting = page.getByRole("heading", { level: 1, name: GREETING });
     const tab = syncStatusTab(page);
@@ -196,7 +198,7 @@ test(
     await expect(greeting).toBeVisible({ timeout: LAUNCH_GATE });
     // Ends on the set's Insert > Base checklist with its add-card form closed.
     await drillToCustom(page, { sport: "Baseball", year: "2024", manufacturer: "Topps", set: setName, variantType: "Insert", variant: "Base" });
-    await addCardViaForm(page, { cardNumber: number, playerName: `Sse${env.ATTEMPT_TOKEN}` });
+    await addCardViaForm(page, { cardNumber: number, playerName: player });
     written.card = card;
 
     // --- A box with that card in it ---------------------------------------------
@@ -261,11 +263,11 @@ test(
     // The errors are a list named for the set and the marketplace.
     const errors = ebayError.getByRole("list", { name: new RegExp(`^Errors in .*\\b${escapeRe(setName)}\\b.* on eBay$`) });
     await expect(errors).toBeVisible();
-    // The card's button says the card, then (unseen) which set and marketplace: "#<no>, in <set> on eBay"
+    // The card's button says the card, then (unseen) which set and marketplace: "#<no> <player>, in <set> on eBay"
     // (Chrome may put a space before the comma). Its description is the reason: NB's sentence, then the
     // marketplace's own text after "Reason: " (the seed's detail).
     const errorCard = errors.getByRole("button", {
-      name: new RegExp(`^#${escapeRe(number)} ?, in .*\\b${escapeRe(setName)}\\b.* on eBay$`),
+      name: new RegExp(`^#${escapeRe(number)} ${escapeRe(player)} ?, in .*\\b${escapeRe(setName)}\\b.* on eBay$`),
     });
     await expect(errorCard).toBeVisible();
     await expect(errorCard).toHaveAttribute("aria-haspopup", "dialog");
