@@ -49,3 +49,5 @@ Accessible names, focus handling, live regions, dialogs, axe false reds and cont
 - [Embedded swap: focus and hidden descriptions](reference_embedded_swap_focus_and_hidden_descriptions.md) — card→dialog swap drops focus to body; describedby a hidden span; no vi.mock in loops
 - [Busy flag derived from location.key](reference_busy_flag_derived_from_location_key.md) — async wizard Next busy state = busyAt === location.key; carried via FooterHost, never go; error rejection stays unhandled
 - [Fold focus flag is per commit](reference_fold_focus_flag_is_per_commit.md) — record focus-inside in the handler, consume+clear in a no-deps effect; stub rAF to test the effect alone
+- [Overlay focus home is an article named by its heading](reference_overlay_focus_home_is_an_article_named_by_its_heading.md) — focusHomes: article+aria-labelledby h3 (tabIndex -1) gives a row a close-time home, no landmark
+- [sr-only name tails and role=status counts](reference_sr_only_tail_names_and_role_status_counts.md) — happy-dom puts a space before a comma-led tail; per-row LiveLine breaks role=status counts
