@@ -287,6 +287,41 @@ describe("arriving on Sync status by \"See what's syncing\"", () => {
     expect(takeSyncStatusArrival()).toBe(false);
   });
 
+  it("lands on Listed now even while a sync is running above it, since that heading outlives the run", async () => {
+    const running: PlatformSyncStatus = {
+      ...platform,
+      running: { setLabel: "2024 Topps Chrome Base", startedAt: Date.now(), steps: [] },
+    };
+    const value = {
+      kind: "convex",
+      capabilities: REAL_CAPABILITIES,
+      data: {} as CollectionData,
+      actions: {},
+      listing: stubListing({ useSyncStatus: () => ({ platforms: [running] }) }),
+    } as CollectionStoreValue;
+    render(
+      <MemoryRouter initialEntries={["/inventory?tab=sync"]}>
+        <CollectionModeProvider mode="app" surface="inventory">
+          <SyncStatusLink />
+        </CollectionModeProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.click(screen.getByRole("link", { name: SYNC_STATUS_LINK }));
+    cleanup();
+    render(
+      <MemoryRouter initialEntries={["/inventory?tab=sync"]}>
+        <CollectionStoreContext.Provider value={value}>
+          <PageApiContext.Provider value={stubPageApi()}>
+            <SyncStatusTab />
+          </PageApiContext.Provider>
+        </CollectionStoreContext.Provider>
+      </MemoryRouter>,
+    );
+    await act(async () => {});
+    expect(screen.getByRole("heading", { level: 2, name: "Syncing now" })).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "Listed now" }));
+  });
+
   it("any other way in leaves focus where it was", async () => {
     tab();
     await act(async () => {});

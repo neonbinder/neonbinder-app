@@ -69,7 +69,8 @@ function Status({ listing }: { listing: ListingExtension }) {
     if (arrived.current === null) arrived.current = takeSyncStatusArrival();
     if (!arrived.current || status === undefined || !root.current) return;
     arrived.current = false;
-    const target = root.current.querySelector<HTMLElement>("h2, h3") ?? root.current.querySelector<HTMLElement>("p:not([role='status'])");
+    // "Listed now" is drawn once the status loads; "Syncing now" and "Queued" unmount when the run ends and would drop focus to the body.
+    const target = root.current.querySelector<HTMLElement>("#listed-now");
     if (!target) return;
     if (!target.hasAttribute("tabindex")) target.setAttribute("tabindex", "-1");
     target.focus();

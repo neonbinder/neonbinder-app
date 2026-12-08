@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
+import { MemoryRouter } from "react-router";
 import SyncStatusScreen, { type SyncStatusScreenProps } from "./SyncStatusScreen";
 import { errorsOf, groupBySet, listedTotalOf, queuedSetsOf } from "./syncBySet";
 import { demoSyncStatus } from "./syncStatusDemoFixture";
+import { PLATFORM_PROFILE_PATH } from "./copy";
 import { expectAccessibleInBothModes } from "@/lib/testing/axe";
 import type { PlatformSyncStatus, QueuedSyncCard, QueuedSyncSet, SyncProblem, SyncSetResult, SyncStatus } from "../../data/types";
 
@@ -37,7 +39,9 @@ function draw(status: SyncStatus, over: Partial<SyncStatusScreenProps> = {}) {
   const onOpenCard = vi.fn();
   const view = render(
     <Theme>
-      <SyncStatusScreen status={status} onOpenCard={onOpenCard} renderReport={stubReport} {...over} />
+      <MemoryRouter>
+        <SyncStatusScreen status={status} onOpenCard={onOpenCard} renderReport={stubReport} {...over} />
+      </MemoryRouter>
     </Theme>,
   );
   return { ...view, onOpenCard };
@@ -383,6 +387,33 @@ describe("what a platform's tile says", () => {
     expect(within(tile("BuySportsCards")).getByText(/already lists from another NeonBinder account/)).toBeTruthy();
     expect(within(tile("BuySportsCards")).queryByText(/on a break/)).toBeNull();
     expect(within(tile("eBay")).getByText("Your eBay setup isn't finished, so nothing goes up there yet.")).toBeTruthy();
+  });
+
+  it("gives each blocker that has somewhere to go the old Sync status's own link", () => {
+    draw(
+      {
+        platforms: [
+          platform({ platform: "bsc", needsReauth: true }),
+          platform({ platform: "ebay" }),
+          platform({ platform: "myslabs", connected: false, listing: false }),
+        ],
+      },
+      { unfinishedSetup: ["ebay"] },
+    );
+    const reauth = within(tile("BuySportsCards")).getByRole("link", { name: "Sign in to BuySportsCards again" });
+    expect(reauth.getAttribute("href")).toBe(PLATFORM_PROFILE_PATH.bsc);
+    const setup = within(tile("eBay")).getByRole("link", { name: "Finish your eBay setup" });
+    expect(setup.getAttribute("href")).toBe(PLATFORM_PROFILE_PATH.ebay);
+    const connect = within(tile("MySlabs")).getByRole("link", { name: "Connect MySlabs in Profile → Credentials" });
+    expect(connect.getAttribute("href")).toBe(PLATFORM_PROFILE_PATH.myslabs);
+    // The sentence and its link read as one line, the link last.
+    expect(within(tile("eBay")).getByRole("listitem").textContent).toBe("Your eBay setup isn't finished, so nothing goes up there yet. Finish your eBay setup");
+  });
+
+  it("leaves a blocker with nowhere to go as a sentence only", () => {
+    draw({ platforms: [platform({ platform: "bsc", sellerConflict: true }), platform({ platform: "ebay", paused: true })] });
+    expect(within(tile("BuySportsCards")).queryByRole("link")).toBeNull();
+    expect(within(tile("eBay")).queryByRole("link")).toBeNull();
   });
 
   it("says a seller account still to confirm, or stalled, while nothing runs", () => {

@@ -1,4 +1,5 @@
 import { useId, useState, type ReactNode } from "react";
+import { Link } from "react-router";
 import { ChevronRightIcon, ExclamationTriangleIcon } from "@heroicons/react/24/outline";
 import { LiveLine, RunGlyph } from "@/components/modules/RunLedger";
 import { WaitingOnMarketplace } from "@/components/modules/WaitingOnMarketplace";
@@ -7,9 +8,11 @@ import { FOCUS } from "../../../prototypes/p1/ui";
 import type { CardId, ListingPlatform, PlatformSyncStatus, SetProblems, SyncProblem, SyncStatus, VariantId } from "../../data/types";
 import {
   GONE_CARD,
+  LINK,
   TONES,
   foldedLines,
   notConnectedLine,
+  reauthLinkWords,
   stepKind,
   stepWaitingSince,
   type LedgerLine,
@@ -17,6 +20,7 @@ import {
 import {
   EBAY_SETUP_LINE,
   PLATFORM_NAME,
+  PLATFORM_PROFILE_PATH,
   awaitingSellerLine,
   errorsLoadFailedLine,
   errorsLoadingLine,
@@ -159,26 +163,56 @@ export default function SyncStatusScreen({
   );
 }
 
+/** A blocker's sentence, and the way to fix it when there is one (the same links the collector's old Sync status carries). */
+interface Blocker {
+  line: string;
+  link?: { to: string; words: string };
+}
+
 /**
  * What stops a platform listing, in NB's own sentences (the collector's old
  * Sync status says the same ones, `SyncStatusView`'s `StateNote` and
  * `RunningNow`), only while it is so. A platform that isn't connected has
- * just that to say, in plain ink.
+ * just that to say, in plain ink. Each line that has somewhere to go carries
+ * `StateNote`'s own link.
  */
-function blockersOf(p: PlatformSyncStatus, unfinished: boolean): { pink: string[]; plain: string | null } {
+function blockersOf(p: PlatformSyncStatus, unfinished: boolean): { pink: Blocker[]; plain: Blocker | null } {
   const name = PLATFORM_NAME[p.platform];
-  if (!p.connected) return { pink: [], plain: notConnectedLine(p.platform, name) };
-  const pink: string[] = [];
-  if (p.sellerConflict) pink.push(sellerConflictLine(name));
-  else if (p.paused) pink.push(pausedLine(name));
-  else if (p.needsReauth) pink.push(reauthLine(p.platform));
-  else if (unfinished) pink.push(EBAY_SETUP_LINE);
+  const profile = PLATFORM_PROFILE_PATH[p.platform];
+  if (!p.connected) {
+    return {
+      pink: [],
+      plain: { line: notConnectedLine(p.platform, name), link: { to: profile, words: `Connect ${name} in Profile → Credentials` } },
+    };
+  }
+  const pink: Blocker[] = [];
+  if (p.sellerConflict) pink.push({ line: sellerConflictLine(name) });
+  else if (p.paused) pink.push({ line: pausedLine(name) });
+  else if (p.needsReauth) pink.push({ line: reauthLine(p.platform), link: { to: profile, words: reauthLinkWords(p.platform, name) } });
+  else if (unfinished) pink.push({ line: EBAY_SETUP_LINE, link: { to: profile, words: `Finish your ${name} setup` } });
   // No sync can start until the marketplace names the seller account.
   if (!p.running) {
-    if (p.awaitingSellerSince !== undefined) pink.push(awaitingSellerLine(p.platform));
-    else if (p.sellerAccountStalled) pink.push(sellerAccountStalledLine(p.platform, p.sellerAccountStalled));
+    if (p.awaitingSellerSince !== undefined) pink.push({ line: awaitingSellerLine(p.platform) });
+    else if (p.sellerAccountStalled) pink.push({ line: sellerAccountStalledLine(p.platform, p.sellerAccountStalled) });
   }
   return { pink, plain: null };
+}
+
+/** A blocker's sentence, then its link (a space between, as `StateNote` has it). */
+function BlockerText({ blocker }: { blocker: Blocker }) {
+  return (
+    <>
+      {blocker.line}
+      {blocker.link && (
+        <>
+          {" "}
+          <Link to={blocker.link.to} className={LINK}>
+            {blocker.link.words}
+          </Link>
+        </>
+      )}
+    </>
+  );
 }
 
 /** One platform's tile: how many cards are listed there, and what stops it listing while something does. */
@@ -193,11 +227,17 @@ function ListedTile({ p, unfinished }: { p: PlatformSyncStatus; unfinished: bool
           <span className="text-sm text-ink-2">listed</span>
         </span>
       </div>
-      {plain !== null && <p className="mt-2 text-sm text-ink-2">{plain}</p>}
+      {plain !== null && (
+        <p className="mt-2 text-sm text-ink-2">
+          <BlockerText blocker={plain} />
+        </p>
+      )}
       {pink.length > 0 && (
         <ul className="mt-2 space-y-1.5 text-sm font-medium text-notice-danger-ink">
-          {pink.map((line) => (
-            <ErrorItem key={line}>{line}</ErrorItem>
+          {pink.map((blocker) => (
+            <ErrorItem key={blocker.line}>
+              <BlockerText blocker={blocker} />
+            </ErrorItem>
           ))}
         </ul>
       )}

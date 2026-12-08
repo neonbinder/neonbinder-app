@@ -95,7 +95,7 @@ export const TONES: Record<RunLineKind, string> = {
   unfinished: "text-neon-yellow-text",
 };
 
-const LINK = "rounded-sm font-medium text-neon-blue-text underline focus-outline";
+export const LINK = "rounded-sm font-medium text-neon-blue-text underline focus-outline";
 const RULE = "border-t border-dashed border-rule-strong pt-3";
 
 function Heading({ level, id, className, children }: { level: number; id?: string; className: string; children: ReactNode }) {
@@ -184,7 +184,7 @@ export function notConnectedLine(platform: ListingPlatform, name: string): strin
 }
 
 /** The link beside the reauth line: where to put the sign-in back. */
-function reauthLinkWords(platform: ListingPlatform, name: string): string {
+export function reauthLinkWords(platform: ListingPlatform, name: string): string {
   switch (platform) {
     case "bsc":
       return `Sign in to ${name} again`;
