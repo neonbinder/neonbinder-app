@@ -56,6 +56,12 @@ export interface ChecklistProps {
   selectedCardId: string | null;
   /** Jumped here from search: scroll to this card's row and ring it. */
   highlightCardId: CardId | null;
+  /**
+   * NEO-750: the host fixed the binder the checklist files into (Add cards:
+   * the run's binder, as the page scope), so the Binder picker is left out;
+   * a pick there would change nothing. The inventory side has no such picker.
+   */
+  binderFixed?: boolean;
 }
 
 /**
@@ -73,7 +79,7 @@ const Checklist = forwardRef<HTMLHeadingElement, ChecklistProps>(function Checkl
 });
 
 const CollectionChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(function CollectionChecklist(
-  { setId, variantId, title, actions, selectedCardId, highlightCardId },
+  { setId, variantId, title, actions, selectedCardId, highlightCardId, binderFixed },
   headingRef,
 ) {
   const api = usePageApi();
@@ -206,7 +212,7 @@ const CollectionChecklist = forwardRef<HTMLHeadingElement, ChecklistProps>(funct
           {cards ? <SleeveStrip cards={cards} ownedIds={ownedIds} /> : <SkeletonPips />}
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          {capabilities.scope && <BinderPicker />}
+          {capabilities.scope && !binderFixed && <BinderPicker />}
           <button
             type="button"
             aria-pressed={isBuilding}

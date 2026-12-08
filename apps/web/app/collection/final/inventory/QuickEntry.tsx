@@ -30,6 +30,13 @@ export interface QuickEntry {
   boxes: Container[];
   /** Picks another box: replaces `box=` on the URL and keeps it on this device. */
   setBox: (id: ContainerId) => void;
+  /**
+   * True when the "Adding to" picker, and so its hint (`QUICK_ENTRY_HINT_ID`),
+   * is on screen: the quantity list may point at it. False when the host shows
+   * no picker (`QuickEntryProvider`'s `hinted={false}`): an `aria-describedby`
+   * at an id that is not on the page is a dangling reference.
+   */
+  hinted: boolean;
   queue: CommitQueue;
 }
 
@@ -41,7 +48,22 @@ export function useQuickEntry(): QuickEntry {
   return entry;
 }
 
-export function QuickEntryProvider({ children }: { children: ReactNode }) {
+/**
+ * `targetBoxId` (NEO-750): a host that already has a box in hand (Add cards:
+ * the run's box) fixes it here. The box then follows that id as it changes,
+ * ignores `box=` and the kept pick, and `setBox` writes neither. Left off
+ * (the Checklists tab), the box is the URL's, then the kept pick, then Unsorted.
+ */
+export function QuickEntryProvider({
+  children,
+  targetBoxId,
+  hinted = true,
+}: {
+  children: ReactNode;
+  targetBoxId?: string;
+  /** Whether the host draws the "Adding to" picker and its hint (the Checklists tab does; Add cards does not). */
+  hinted?: boolean;
+}) {
   const containers = useContainers();
   const demo = useDemoExtension();
   const { userId } = useAuth();
@@ -55,21 +77,26 @@ export function QuickEntryProvider({ children }: { children: ReactNode }) {
   }));
   const storedId = stored.key === key ? stored.id : readStoredTargetBox(key);
   const urlId = params.get(TARGET_BOX_PARAM);
-  const box = resolveTargetBox(containers, urlId, storedId);
   const boxes = useMemo(() => boxesOf(containers), [containers]);
+  const fixed = targetBoxId !== undefined;
+  const box = fixed ? boxes.find((b) => b.id === targetBoxId) : resolveTargetBox(containers, urlId, storedId);
 
   const setBox = useCallback(
     (id: ContainerId) => {
+      if (fixed) return;
       writeStoredTargetBox(key, id);
       setStored({ key, id });
       replaceParams((p) => p.set(TARGET_BOX_PARAM, id));
     },
-    [key, replaceParams],
+    [key, replaceParams, fixed],
   );
 
   // One queue for the page's lifetime.
   const [queue] = useState<CommitQueue>(createCommitQueue);
 
-  const value = useMemo<QuickEntry>(() => ({ box, boxes, setBox, queue }), [box, boxes, setBox, queue]);
+  const value = useMemo<QuickEntry>(
+    () => ({ box, boxes, setBox, hinted, queue }),
+    [box, boxes, setBox, hinted, queue],
+  );
   return <QuickEntryContext.Provider value={value}>{children}</QuickEntryContext.Provider>;
 }

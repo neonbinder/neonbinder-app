@@ -69,7 +69,8 @@ export const list = query({
 /**
  * Want a card (`on`), for one binder or box (`binderId`) or the Want List at
  * large, or stop wanting it. Wanting a card already wanted elsewhere moves
- * the want to `binderId`. Idempotent: `changed` is false when the want
+ * the want to `binderId`. Main counts as a binder here; the other system
+ * containers (Want List, Up for Trade, Unsorted) are refused. Idempotent: `changed` is false when the want
  * already read as asked. Refuses a `binderId` that is not one of the caller's
  * binders or boxes, a card that is not in the catalog, and a new want past
  * `MAX_WANTS`.
@@ -98,7 +99,9 @@ export const set = mutation({
       if (!binder || binder.ownerId !== ownerId) {
         refuse(COLLECTION_ERRORS.notFound, "That binder or box isn't in your collection.");
       }
-      if (binder.system !== undefined) {
+      // Main takes wants like any binder (NEO-750, Jason 2026-12-07); the
+      // Want List, Up for Trade and Unsorted still do not.
+      if (binder.system !== undefined && binder.system !== "main") {
         refuse(COLLECTION_ERRORS.invalid, "Want a card for one of your own binders or boxes, or just for the Want List.");
       }
     }
