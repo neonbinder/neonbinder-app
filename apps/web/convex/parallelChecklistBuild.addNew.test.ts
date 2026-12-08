@@ -26,9 +26,12 @@ import {
   BLOCKED_SCANS,
   BLOCKED_SOURCE_NOT_TIDY,
   MAX_INSERT_CARDS_FOR_BUILD,
+  BORN_CARD_QUERY_RESERVE,
   PARALLEL_MODE_CARDS,
   blockedAllPaused,
 } from "./parallelChecklistBuild";
+import { TEAM_SUGGESTION_LINKS_PER_PLAYER } from "./cardChecklist";
+import { MAX_CARD_PLAYERS } from "./lib/splitPlayerNames";
 import { insertTestCard, testCardSport } from "../lib/testing/card-row";
 import type { MutationCtx } from "./_generated/server";
 import { teamRowFields } from "./lib/teamRow";
@@ -1658,5 +1661,159 @@ describe("a born page shares one card-year team cache and resumes where it stopp
     expect(result.added?.count).toBe(3);
     const numbers = (await cardsOn(t, parallelId)).map((c) => c.cardNumber).sort();
     expect(numbers).toEqual(["1", "201", "202", "203"]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// NEO-752 — a born page counts its index ranges, as the commit sizes its chunks.
+// ---------------------------------------------------------------------------
+
+describe("a born page stays under the transaction's index-range limit", () => {
+  /** Convex's per-transaction cap on index ranges read (every `db.get` and query is one). */
+  const RANGE_LIMIT = 4096;
+  /** Letters only, so the normalised name keeps every character. */
+  const nameOf = (i: number) => {
+    let n = i;
+    let out = "";
+    do {
+      out = String.fromCharCode(97 + (n % 26)) + out;
+      n = Math.floor(n / 26);
+    } while (n > 0);
+    return `Qq${out} Zz${out}`;
+  };
+  const enforcedT = () =>
+    convexTest({ schema, modules, transactionLimits: { databaseQueries: RANGE_LIMIT } });
+
+  /**
+   * One name, three NB players answering to it (the year narrowing leaves the one
+   * active in 2024), and `stored` cards of the winner on the insert the parallel
+   * copies, each with its player link: the evidence `storedTeamEvidenceFor` reads.
+   */
+  async function seedNamesake(
+    t: T,
+    sport: Id<"selectorOptions">,
+    insert: Id<"selectorOptions">,
+    team: Id<"teams">,
+    name: string,
+    stored: number,
+  ) {
+    await t.run(async (ctx) => {
+      const nameNormalized = normalizePlayerName(name);
+      const winner = await ctx.db.insert("players", {
+        name,
+        nameNormalized,
+        sportId: sport,
+        teamYears: [{ teamId: team, fromYear: 2020, toYear: 2026 }],
+        lastUpdated: SENTINEL,
+      });
+      await ctx.db.insert("players", {
+        name,
+        nameNormalized,
+        sportId: sport,
+        teamYears: [{ teamId: team, fromYear: 1990, toYear: 1999 }],
+        lastUpdated: SENTINEL,
+      });
+      await ctx.db.insert("players", {
+        name,
+        nameNormalized,
+        sportId: sport,
+        teamYears: [{ teamId: team, fromYear: 1980, toYear: 1985 }],
+        lastUpdated: SENTINEL,
+      });
+      for (let n = 0; n < stored; n++) {
+        const cardId = await ctx.db.insert("cardChecklist", {
+          selectorOptionId: insert,
+          sportId: sport,
+          cardNumber: `S${n}`,
+          cardName: name,
+          listingTitle: `#S${n}`,
+          platformData: {},
+          sortOrder: n + 10,
+          lastUpdated: SENTINEL,
+          playerIds: [winner],
+          teamOnCardIds: [team],
+        });
+        await ctx.db.insert("cardPlayerLinks", {
+          cardChecklistId: cardId,
+          playerId: winner,
+          sportId: sport,
+        });
+      }
+    });
+  }
+
+  type Born = {
+    cardNumber: string;
+    cardName: string;
+    players: string[];
+  };
+  /** Pages as the build's loop does: `i += max(1, processed)`. Returns each page's `processed`. */
+  async function walk(
+    t: T,
+    parallelId: Id<"selectorOptions">,
+    insert: Id<"selectorOptions">,
+    cards: Born[],
+  ) {
+    const pages: number[] = [];
+    for (let i = 0; i < cards.length; ) {
+      const page = await t.mutation(internal.parallelChecklistBuild.insertNewParallelCardsPage, {
+        parallelId,
+        sourceId: insert,
+        copies: [],
+        remap: [],
+        born: cards.slice(i, i + 150),
+      });
+      expect(page.changed).toBe(false);
+      pages.push(page.processed);
+      i += Math.max(1, page.processed);
+    }
+    return pages;
+  }
+
+  test("many born cards, each player with namesakes and a full window of stored cards: every page ends before the limit, every card is born once", async () => {
+    const t = enforcedT();
+    const { sport, insert, parallelId } = await collectedParallel(t);
+    const team = await insertTeam(t, parallelId, "Detroit", "Lions");
+    const COUNT = 150;
+    const names = Array.from({ length: COUNT }, (_, i) => nameOf(i));
+    for (const name of names) {
+      await seedNamesake(t, sport, insert, team, name, TEAM_SUGGESTION_LINKS_PER_PLAYER);
+    }
+    const cards = names.map((name, i) => ({
+      cardNumber: String(300 + i),
+      cardName: name,
+      players: [name],
+    }));
+
+    const pages = await walk(t, parallelId, insert, cards);
+
+    // Several pages, because the reads of one would pass the limit.
+    expect(pages.length).toBeGreaterThan(1);
+    expect(pages.reduce((a, b) => a + b, 0)).toBe(COUNT);
+    const held = (await cardsOn(t, parallelId)).filter((c) => Number(c.cardNumber) >= 300);
+    expect(held).toHaveLength(COUNT);
+    // The fill ran for every one of them, the first and the last page alike.
+    expect(held.every((c) => (c.teamOnCardIds ?? []).length === 1 && c.teamOnCardIds![0] === team)).toBe(true);
+  });
+
+  test("one card at its caps (every name with namesakes and a full window) fits inside the reserve", async () => {
+    const t = convexTest({
+      schema,
+      modules,
+      transactionLimits: { databaseQueries: BORN_CARD_QUERY_RESERVE },
+    });
+    const { sport, insert, parallelId } = await collectedParallel(t);
+    const team = await insertTeam(t, parallelId, "Detroit", "Lions");
+    const names = Array.from({ length: MAX_CARD_PLAYERS }, (_, i) => nameOf(i));
+    for (const name of names) {
+      await seedNamesake(t, sport, insert, team, name, TEAM_SUGGESTION_LINKS_PER_PLAYER);
+    }
+
+    // The page's first card always answers, so this is a single card against the reserve.
+    const pages = await walk(t, parallelId, insert, [
+      { cardNumber: "300", cardName: "Everyone", players: names },
+    ]);
+
+    expect(pages).toEqual([1]);
   });
 });

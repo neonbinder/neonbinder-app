@@ -324,6 +324,37 @@ const BLOCK_CHECK_PAGE_BYTES = 4 * 1024 * 1024;
 async function roomToRead(ctx: { meta: QueryCtx["meta"] }): Promise<boolean> {
   return (await ctx.meta.getTransactionMetrics()).bytesRead.remaining >= READ_BYTES_RESERVE;
 }
+/**
+ * NEO-752 — the index ranges one card born on an add-new page may read, asked
+ * of Convex before each card but the page's first
+ * (`ctx.meta.getTransactionMetrics().databaseQueries`). A transaction is capped
+ * at 4,096 of them (every `db.get` and every query is one), and NEO-751 crashed
+ * production on exactly that. A born card reads for the commit's own rules:
+ * each printed name's same-name players and card-year narrowing, each printed
+ * team's resolution, then (teamless, no team printed) the stored-card evidence
+ * of every player (`storedTeamEvidenceFor`: the tier nodes, up to
+ * `TEAM_SUGGESTION_LINKS_PER_PLAYER` cards per player), his career, the No Team
+ * reader. Only bytes (`roomToRead`) and the card-year cache were guarded.
+ *
+ * The number is a measured calibration, as `CARDS_PER_COMMIT_CHUNK` is. One
+ * card at its caps (`MAX_CARD_PLAYERS` names, each with namesakes and a full
+ * window of `TEAM_SUGGESTION_LINKS_PER_PLAYER` stored cards) measured 608
+ * ranges, the rest of the shapes tried (a 24-team career per player, eight
+ * printed teams over 20 ambiguous names) under 140, and the tier nodes' set
+ * scan adds at most 2 x 64 more; a typical card is ~35. The reserve is
+ * more than twice that worst card. A page that finds less than this left ends
+ * before the card (`processed` points at it, as for the card-year cache) and
+ * the next page starts from a fresh transaction. The page's first card never
+ * defers, so every page advances, and that card alone costs a fraction of the
+ * limit (`parallelChecklistBuild.addNew.test.ts` pins both).
+ */
+export const BORN_CARD_QUERY_RESERVE = 2000;
+/** Room left in this transaction's index-range budget for one more born card? */
+async function roomToReadBornCard(ctx: { meta: QueryCtx["meta"] }): Promise<boolean> {
+  return (
+    (await ctx.meta.getTransactionMetrics()).databaseQueries.remaining >= BORN_CARD_QUERY_RESERVE
+  );
+}
 /** Bytes per delete page (`deleteParallelCardsPage`). */
 const DELETE_PAGE_BYTES = 4 * 1024 * 1024;
 /**
@@ -3099,7 +3130,12 @@ export const insertNewParallelCardsPage = internalMutation({
         .first();
       let nextSort = (last?.sortOrder ?? -1) + 1;
       for (const born of args.born) {
-        if (processed > 0 && (await copyPageIsFull(ctx, env))) break;
+        if (
+          processed > 0 &&
+          ((await copyPageIsFull(ctx, env)) || !(await roomToReadBornCard(ctx)))
+        ) {
+          break;
+        }
         processed++;
         if (
           await parallelHoldsRef(ctx, args.parallelId, born.cardNumber, {
