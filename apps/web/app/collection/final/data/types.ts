@@ -908,6 +908,13 @@ export interface Capabilities {
    */
   marketplaceListing: boolean;
   /**
+   * NEO-759 — the Sync status tab. A store that lists gets the real one
+   * (the page turns this on with `marketplaceListing`); a store with no
+   * listing half sets it only to draw the proposed screen on fake data (the
+   * demo: `SyncStatusProposalDemo`).
+   */
+  syncStatus: boolean;
+  /**
    * NEO-500 — the Pick List: every sold card still to pull from a box. The
    * demo's runs on a fixture (`../pick/demoPickStore`), the signed-in one on
    * the seller's orders (`../pick/convexPickStore`).
@@ -933,6 +940,8 @@ export const ALL_CAPABILITIES: Capabilities = {
   copyPhotos: true,
   // The demo never touches Convex, so it never lists anywhere.
   marketplaceListing: false,
+  // NEO-759: the demo's Sync status tab is a proposal on fake data.
+  syncStatus: true,
   pickList: true,
 };
 
@@ -952,6 +961,7 @@ export const NO_CAPABILITIES: Capabilities = {
   intake: false,
   copyPhotos: false,
   marketplaceListing: false,
+  syncStatus: false,
   pickList: false,
 };
 

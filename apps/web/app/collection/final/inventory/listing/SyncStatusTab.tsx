@@ -1,9 +1,12 @@
-import { useEffect, useRef } from "react";
+import { lazy, Suspense, useContext, useEffect, useRef } from "react";
 import { SkeletonBars } from "../../catalog/Skeleton";
-import { useListing, type ListingExtension } from "../../data/store";
+import { CollectionStoreContext, useListing, type ListingExtension } from "../../data/store";
 import type { EbaySetupView, ListingPlatform } from "../../data/types";
 import SyncStatusView from "./SyncStatusView";
 import { takeSyncStatusArrival } from "./ListingGate";
+
+// NEO-759: the proposal and its fake data stay out of the real tab's chunk.
+const SyncStatusProposalDemo = lazy(() => import("./SyncStatusProposalDemo"));
 
 /**
  * NEO-370 Rev 4 — Inventory → Sync status (`/inventory?tab=sync`): the
@@ -18,12 +21,21 @@ import { takeSyncStatusArrival } from "./ListingGate";
  * first heading once the status is drawn (the intro line when there is
  * none), since the link it came from is gone.
  *
- * Hidden in a store with no listing (the demo): the page leaves the tab out.
+ * A store with no listing (the demo) draws the proposed screen on fake data
+ * (NEO-759, `SyncStatusProposalDemo`) where its capabilities say so, and
+ * otherwise the page leaves the tab out.
  */
 export default function SyncStatusTab() {
   const listing = useListing();
-  if (!listing) return null;
-  return <Status listing={listing} />;
+  // Not `useCapabilities`: a tab drawn outside a store (a test's) simply has no proposal.
+  const proposal = useContext(CollectionStoreContext)?.capabilities.syncStatus === true;
+  if (listing) return <Status listing={listing} />;
+  if (!proposal) return null;
+  return (
+    <Suspense fallback={<SkeletonBars rows={5} />}>
+      <SyncStatusProposalDemo />
+    </Suspense>
+  );
 }
 
 /** A store without eBay has no setup to read. */

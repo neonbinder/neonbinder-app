@@ -75,12 +75,12 @@ describe("the inventory's checklist", () => {
     expect(screen.getByRole("list", { name: "Quantities in Unsorted" })).toBeTruthy();
   });
 
-  it("the demo never lists anywhere: no Sales or Sync status section and no Sync button (NEO-370)", () => {
+  it("the demo never lists anywhere: no Sales section and no Sync button (NEO-370); its Sync status is the NEO-759 proposal", () => {
     renderChecklist();
     const sections = screen.getByRole("navigation", { name: "Inventory sections" });
     expect(within(sections).getByRole("link", { name: "Checklists" })).toBeTruthy();
     expect(within(sections).queryByRole("link", { name: "Sales" })).toBeNull();
-    expect(within(sections).queryByRole("link", { name: "Sync status" })).toBeNull();
+    expect(within(sections).getByRole("link", { name: "Sync status" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: /^Sync / })).toBeNull();
     expect(screen.queryByRole("switch")).toBeNull();
   });

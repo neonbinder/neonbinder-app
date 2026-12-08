@@ -229,6 +229,24 @@ describe("the public collection demo", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Collection" })).toBeTruthy();
   });
 
+  it("shows Sync status on the demo's Inventory side, with no Sales tab, and opens a card over it (NEO-759)", async () => {
+    renderDemo(vi.fn(), [`${DEMO_URL}&side=inventory&tab=sync`]);
+    const tabs = within(screen.getByRole("navigation", { name: "Inventory sections" }));
+    expect(tabs.getByRole("link", { name: "Sync status" })).toBeTruthy();
+    expect(tabs.queryByRole("link", { name: "Sales" })).toBeNull();
+    expect(await screen.findByRole("heading", { level: 2, name: "Recent syncs" })).toBeTruthy();
+    const link = screen.getByRole("button", { name: "#301 Caleb Williams" });
+    fireEvent.click(link);
+    expect(await screen.findByRole("dialog")).toBeTruthy();
+    // The tab stays put; the card is a param on top of it, so Back closes the panel.
+    expect(pageUrl()).toContain("tab=sync");
+    expect(pageUrl()).toContain("detail=");
+    fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(pageUrl()).toContain("tab=sync");
+    expect(screen.getByRole("heading", { level: 2, name: "Recent syncs" })).toBeTruthy();
+  });
+
   it("says selling works in the demo, and only label printing goes to the tour", () => {
     renderDemo();
     const bar = screen.getByRole("region", { name: "About this demo" });
@@ -339,7 +357,7 @@ describe("the demo's inventory side (NEO-364), on fixture data alone", () => {
     expect(screen.getByRole("heading", { level: 1, name: "Inventory" })).toBeTruthy();
     expect(document.title).toBe("Inventory demo");
     const tabs = within(screen.getByRole("navigation", { name: "Inventory sections" })).getAllByRole("link");
-    expect(tabs.map((t) => t.textContent)).toEqual(["Inventory", "My Boxes", "Checklists", "Add cards", "Pick List"]);
+    expect(tabs.map((t) => t.textContent)).toEqual(["Inventory", "My Boxes", "Checklists", "Add cards", "Pick List", "Sync status"]);
     expect(tabs[0].getAttribute("aria-current")).toBe("page");
     expect(within(sideSwitch()).getByRole("link", { name: "Boxes I sell" }).getAttribute("aria-current")).toBe("page");
 

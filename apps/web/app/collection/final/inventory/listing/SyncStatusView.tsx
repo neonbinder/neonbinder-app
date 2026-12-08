@@ -84,7 +84,7 @@ export interface SyncStatusViewProps {
 }
 
 /** Glyph colours for the ledger on a raised panel (the defaults are the blue banner's). */
-const TONES: Record<RunLineKind, string> = {
+export const TONES: Record<RunLineKind, string> = {
   waiting: "text-ink-3",
   building: "text-neon-blue-text motion-safe:animate-spin",
   built: "text-neon-green-text",
