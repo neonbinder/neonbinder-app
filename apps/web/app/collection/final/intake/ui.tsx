@@ -452,7 +452,10 @@ export function PriceInput({
           </span>
         </div>
         {quick.length > 0 && (
-          <div className="flex items-center gap-1">
+          // flex-auto: sized by its buttons (so it still wraps under the field when
+          // they don't fit), then takes the row's spare width and spreads them with
+          // equal space around each; gap-1 is the least they ever keep apart.
+          <div className="flex max-w-72 flex-auto items-center justify-around gap-1">
             {quick.map((s) => {
               const button = (
                 <NeonButton
