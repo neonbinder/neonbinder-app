@@ -1,24 +1,46 @@
-import { CheckCircleIcon, ExclamationTriangleIcon } from "@heroicons/react/24/outline";
-import type { ReactNode } from "react";
-import NeonButton from "@/components/modules/NeonButton";
-import { RunGlyph } from "@/components/modules/RunLedger";
+import { useId, useState, type ReactNode } from "react";
+import { ChevronRightIcon, ExclamationTriangleIcon } from "@heroicons/react/24/outline";
+import { LiveLine, RunGlyph } from "@/components/modules/RunLedger";
 import { WaitingOnMarketplace } from "@/components/modules/WaitingOnMarketplace";
+import { isReportableSyncReason } from "@/lib/collection/sync-report";
 import { FOCUS } from "../../../prototypes/p1/ui";
-import type { CardId, ListingPlatform, SyncProblem, SyncStatus, VariantId } from "../../data/types";
+import type { CardId, ListingPlatform, PlatformSyncStatus, SetProblems, SyncProblem, SyncStatus, VariantId } from "../../data/types";
 import {
   GONE_CARD,
   TONES,
   foldedLines,
+  notConnectedLine,
   stepKind,
   stepWaitingSince,
   type LedgerLine,
 } from "./SyncStatusView";
-import { PLATFORM_NAME, problemCardName, problemSentence, runStepsName, stepName, STEP_STATE_WORD, whenSynced } from "./copy";
+import {
+  EBAY_SETUP_LINE,
+  PLATFORM_NAME,
+  awaitingSellerLine,
+  errorsLoadFailedLine,
+  errorsLoadingLine,
+  errorsLoadedLine,
+  pausedLine,
+  problemCardName,
+  problemSentence,
+  reauthLine,
+  runStepsName,
+  sellerAccountStalledLine,
+  sellerConflictLine,
+  showAllErrorsName,
+  stepName,
+  STEP_STATE_WORD,
+  whenSynced,
+} from "./copy";
 import {
   groupBySet,
   hasError,
+  listedTotalOf,
+  queueIsCut,
   queuedCardCount,
   queueLines,
+  queueOf,
   type ActiveSync,
   type PlatformOutcome,
   type QueuedSet,
@@ -26,9 +48,10 @@ import {
 } from "./syncBySet";
 
 /**
- * NEO-759 — the proposed Inventory → Sync status screen. Presentational:
- * everything comes in as props, nothing reads Convex, so the real tab adopts
- * it by handing it `useSyncStatus()`, a way to open a card and the report.
+ * NEO-759 — Inventory → Sync status. Presentational: everything comes in as
+ * props, nothing reads Convex. The real tab (`./SyncStatusTab`) hands it
+ * `useSyncStatus()`, the card panel and the crew's report; the logged-out demo
+ * (`./SyncStatusDemo`) hands it fake data and a report that sends nothing.
  *
  * What a seller wants from it, in order: what is listed, what listed most
  * recently, and anything that went wrong. So, top to bottom:
@@ -36,59 +59,54 @@ import {
  * 1. Syncing now, then the queue (Jason: "active and queued syncs at the
  *    top"). Only a sync going now shows its steps; once it is done the steps
  *    are gone, because they only matter while it runs.
- * 2. Listed now: how many cards are listed on each platform.
+ * 2. Listed now: how many cards are listed on each platform, and, in that
+ *    platform's tile, what stops it listing while that is so (a sign-in that
+ *    ran out, a break, a setup to finish) in pink, or, when it isn't
+ *    connected, that it isn't, in plain ink.
  * 3. Recent syncs, by set (Jason: "by set not by platform"): the set is the
  *    heading, then each platform with the count it listed, or its errors.
  *
- * An error is a card the marketplace turned down, a card that can't list for
- * want of a league, or a sync that failed. Errors are pink, say "error" in
- * words, and carry "Report to our crew" (the dashboard's own button, NEO-536)
- * so the seller can escalate. A card that does not meet the criteria for
- * listing is no error and is not on this screen at all.
+ * An error is a card only the crew can fix (`isReportableSyncReason`: the
+ * marketplace turned it down, a league it lacks, a title over the limit...)
+ * or a sync that failed. Errors are pink, say "error" in words, and carry the
+ * report (`renderReport`) so the seller can escalate. A card that does not
+ * meet the criteria for listing is no error and is not on this screen at all.
  *
  * Headings: h2 for each part, h3 for each set. The page above owns the h1.
  */
 
-export interface SyncStatusProposalProps {
+export interface SyncStatusScreenProps {
   status: SyncStatus;
-  /**
-   * What waits for the next sync, by set and platform, each with the server's
-   * own count (the queue list is capped, so a count can't come from `status`).
-   * A set with fewer than 5 cards queued lists them; 5 or more is one line.
-   */
-  queuedSets: ReadonlyArray<QueuedSet>;
-  /**
-   * Cards listed now on each platform. Its own number: a set list is capped,
-   * so it can't be added up from the sets below.
-   */
-  listedTotals: Partial<Record<ListingPlatform, number>>;
   /** A card link: opens the card's panel over this screen. */
   onOpenCard: (cardId: CardId) => void;
-  /** "Report to our crew" on a set's errors on one platform. */
-  onReport: (variantId: VariantId, platform: ListingPlatform) => void;
-  /** Reports sent from here, as `reportKey` says them: those lines read "Reported". */
-  reported?: ReadonlySet<string>;
-}
-
-/** What a report is keyed on: a set on one platform, as the crew's reports are. */
-export function reportKey(variantId: VariantId, platform: ListingPlatform): string {
-  return `${variantId}:${platform}`;
+  /**
+   * "Report to our crew" on a set's errors on one platform, drawn under them:
+   * the real tab's is the dashboard's own, the demo's sends nothing.
+   */
+  renderReport: (set: { variantId: VariantId; setLabel: string }, platform: ListingPlatform) => ReactNode;
+  /**
+   * A set's whole held-back list on one platform, read once on demand, for
+   * "Show all N errors". Left out where there is none (the demo), and the
+   * toggle with it.
+   */
+  loadProblems?: (variantId: VariantId, platform: ListingPlatform) => Promise<SetProblems>;
+  /** Platforms connected but not set up yet (eBay's shipping, payment, returns, ships-from). */
+  unfinishedSetup?: ReadonlyArray<ListingPlatform>;
 }
 
 const H2 = "text-lg font-semibold text-ink";
 const SHEET = "rounded-lg border border-rule-strong bg-raised shadow-offset";
 
-export default function SyncStatusProposal({
+export default function SyncStatusScreen({
   status,
-  queuedSets,
-  listedTotals,
   onOpenCard,
-  onReport,
-  reported,
-}: SyncStatusProposalProps) {
+  renderReport,
+  loadProblems,
+  unfinishedSetup = [],
+}: SyncStatusScreenProps) {
   const { active, sets } = groupBySet(status);
-  const platforms = status.platforms.map((p) => p.platform);
-  if (platforms.length === 0) {
+  const queuedSets = queueOf(status);
+  if (status.platforms.length === 0) {
     return <p className="rounded-md border border-dashed border-rule-strong px-3 py-2 text-sm text-ink-3">Nothing has synced yet. Press Sync on a checklist and it shows up here.</p>;
   }
   return (
@@ -108,21 +126,15 @@ export default function SyncStatusProposal({
         </section>
       )}
 
-      {queuedCardCount(queuedSets) > 0 && <Queue queuedSets={queuedSets} />}
+      {queuedCardCount(queuedSets) > 0 && <Queue queuedSets={queuedSets} cut={queueIsCut(status)} />}
 
       <section aria-labelledby="listed-now" className="space-y-3">
         <h2 id="listed-now" className={H2}>
           Listed now
         </h2>
         <ul className={`grid grid-cols-1 divide-y divide-rule-strong sm:grid-cols-3 sm:divide-x sm:divide-y-0 ${SHEET}`}>
-          {platforms.map((platform) => (
-            <li key={platform} className="flex items-baseline justify-between gap-3 px-4 py-3 sm:flex-col sm:items-start sm:gap-0.5">
-              <span className="text-sm font-medium text-ink-2">{PLATFORM_NAME[platform]}</span>
-              <span className="text-ink">
-                <span className="text-3xl font-bold tabular-nums">{(listedTotals[platform] ?? 0).toLocaleString()}</span>{" "}
-                <span className="text-sm text-ink-2">listed</span>
-              </span>
-            </li>
+          {status.platforms.map((p) => (
+            <ListedTile key={p.platform} p={p} unfinished={unfinishedSetup.includes(p.platform)} />
           ))}
         </ul>
       </section>
@@ -137,13 +149,59 @@ export default function SyncStatusProposal({
           <ol className={`divide-y divide-rule-strong ${SHEET}`}>
             {sets.map((set) => (
               <li key={set.variantId}>
-                <SetSection set={set} onOpenCard={onOpenCard} onReport={onReport} reported={reported} />
+                <SetSection set={set} onOpenCard={onOpenCard} renderReport={renderReport} loadProblems={loadProblems} />
               </li>
             ))}
           </ol>
         )}
       </section>
     </div>
+  );
+}
+
+/**
+ * What stops a platform listing, in NB's own sentences (the collector's old
+ * Sync status says the same ones, `SyncStatusView`'s `StateNote` and
+ * `RunningNow`), only while it is so. A platform that isn't connected has
+ * just that to say, in plain ink.
+ */
+function blockersOf(p: PlatformSyncStatus, unfinished: boolean): { pink: string[]; plain: string | null } {
+  const name = PLATFORM_NAME[p.platform];
+  if (!p.connected) return { pink: [], plain: notConnectedLine(p.platform, name) };
+  const pink: string[] = [];
+  if (p.sellerConflict) pink.push(sellerConflictLine(name));
+  else if (p.paused) pink.push(pausedLine(name));
+  else if (p.needsReauth) pink.push(reauthLine(p.platform));
+  else if (unfinished) pink.push(EBAY_SETUP_LINE);
+  // No sync can start until the marketplace names the seller account.
+  if (!p.running) {
+    if (p.awaitingSellerSince !== undefined) pink.push(awaitingSellerLine(p.platform));
+    else if (p.sellerAccountStalled) pink.push(sellerAccountStalledLine(p.platform, p.sellerAccountStalled));
+  }
+  return { pink, plain: null };
+}
+
+/** One platform's tile: how many cards are listed there, and what stops it listing while something does. */
+function ListedTile({ p, unfinished }: { p: PlatformSyncStatus; unfinished: boolean }) {
+  const { pink, plain } = blockersOf(p, unfinished);
+  return (
+    <li className="px-4 py-3">
+      <div className="flex items-baseline justify-between gap-3 sm:flex-col sm:items-start sm:gap-0.5">
+        <span className="text-sm font-medium text-ink-2">{PLATFORM_NAME[p.platform]}</span>
+        <span className="text-ink">
+          <span className="text-3xl font-bold tabular-nums">{listedTotalOf(p).toLocaleString()}</span>{" "}
+          <span className="text-sm text-ink-2">listed</span>
+        </span>
+      </div>
+      {plain !== null && <p className="mt-2 text-sm text-ink-2">{plain}</p>}
+      {pink.length > 0 && (
+        <ul className="mt-2 space-y-1.5 text-sm font-medium text-notice-danger-ink">
+          {pink.map((line) => (
+            <ErrorItem key={line}>{line}</ErrorItem>
+          ))}
+        </ul>
+      )}
+    </li>
   );
 }
 
@@ -198,12 +256,14 @@ function StepChips({ lines, name }: { lines: ReadonlyArray<LedgerLine>; name: st
   );
 }
 
-function Queue({ queuedSets }: { queuedSets: ReadonlyArray<QueuedSet> }) {
+function Queue({ queuedSets, cut }: { queuedSets: ReadonlyArray<QueuedSet>; cut: boolean }) {
   const lines = queueLines(queuedSets);
+  // The server's window was cut: more wait than it counted, so the count is "at least".
+  const total = `${queuedCardCount(queuedSets).toLocaleString()}${cut ? "+" : ""}`;
   return (
     <section aria-labelledby="queued" className="space-y-3">
       <h2 id="queued" className={H2}>
-        Queued for the next sync ({queuedCardCount(queuedSets).toLocaleString()})
+        Queued for the next sync ({total})
       </h2>
       <ul aria-labelledby="queued" className={`divide-y divide-rule-strong text-sm ${SHEET}`}>
         {lines.map((line) =>
@@ -242,13 +302,13 @@ function Queue({ queuedSets }: { queuedSets: ReadonlyArray<QueuedSet> }) {
 function SetSection({
   set,
   onOpenCard,
-  onReport,
-  reported,
+  renderReport,
+  loadProblems,
 }: {
   set: SetGroup;
-  onOpenCard: SyncStatusProposalProps["onOpenCard"];
-  onReport: SyncStatusProposalProps["onReport"];
-  reported: ReadonlySet<string> | undefined;
+  onOpenCard: SyncStatusScreenProps["onOpenCard"];
+  renderReport: SyncStatusScreenProps["renderReport"];
+  loadProblems: SyncStatusScreenProps["loadProblems"];
 }) {
   return (
     <section className="px-4 py-3.5">
@@ -256,13 +316,7 @@ function SetSection({
       <ul className="mt-2 space-y-2.5">
         {set.outcomes.map((outcome) => (
           <li key={outcome.platform}>
-            <PlatformLine
-              set={set}
-              outcome={outcome}
-              onOpenCard={onOpenCard}
-              onReport={onReport}
-              isReported={reported?.has(reportKey(set.variantId, outcome.platform)) ?? false}
-            />
+            <PlatformLine set={set} outcome={outcome} onOpenCard={onOpenCard} renderReport={renderReport} loadProblems={loadProblems} />
           </li>
         ))}
       </ul>
@@ -270,23 +324,23 @@ function SetSection({
   );
 }
 
-/** "1 error", "2 errors". */
+/** "1 error", "2 errors": the set's cards in all, and its sync failing. */
 function errorCount(outcome: PlatformOutcome): number {
-  return outcome.cardErrors.length + (outcome.syncError !== undefined ? 1 : 0);
+  return outcome.cardErrorsTotal + (outcome.syncError !== undefined ? 1 : 0);
 }
 
 function PlatformLine({
   set,
   outcome,
   onOpenCard,
-  onReport,
-  isReported,
+  renderReport,
+  loadProblems,
 }: {
   set: SetGroup;
   outcome: PlatformOutcome;
-  onOpenCard: SyncStatusProposalProps["onOpenCard"];
-  onReport: SyncStatusProposalProps["onReport"];
-  isReported: boolean;
+  onOpenCard: SyncStatusScreenProps["onOpenCard"];
+  renderReport: SyncStatusScreenProps["renderReport"];
+  loadProblems: SyncStatusScreenProps["loadProblems"];
 }) {
   const name = PLATFORM_NAME[outcome.platform];
   const failed = hasError(outcome);
@@ -294,7 +348,7 @@ function PlatformLine({
   const words: string[] = [];
   if (outcome.listed !== null) words.push(`${outcome.listed.toLocaleString()} listed`);
   if (outcome.syncError !== undefined && outcome.listed === null) words.push("Sync failed");
-  if (outcome.cardErrors.length > 0) words.push(`${outcome.cardErrors.length} ${outcome.cardErrors.length === 1 ? "error" : "errors"}`);
+  if (outcome.cardErrorsTotal > 0) words.push(`${outcome.cardErrorsTotal} ${outcome.cardErrorsTotal === 1 ? "error" : "errors"}`);
   return (
     <div>
       {/* A phone: the platform and the time share a line and the outcome sits under the platform. From sm up: platform, outcome, time. */}
@@ -316,30 +370,96 @@ function PlatformLine({
       </p>
       {failed && (
         <div className="mt-2 sm:ml-[9.75rem]">
-          <ErrorBlock outcome={outcome} onOpenCard={onOpenCard} />
-          <Report set={set} outcome={outcome} onReport={onReport} reported={isReported} />
+          <ErrorBlock set={set} outcome={outcome} onOpenCard={onOpenCard} loadProblems={loadProblems} />
+          {renderReport({ variantId: set.variantId, setLabel: set.setLabel }, outcome.platform)}
         </div>
       )}
     </div>
   );
 }
 
-/** The errors, in pink: the sync's own failure first, then each card. */
-function ErrorBlock({ outcome, onOpenCard }: { outcome: PlatformOutcome; onOpenCard: SyncStatusProposalProps["onOpenCard"] }) {
+type Loaded = { state: "idle" } | { state: "loading" } | { state: "error" } | { state: "done"; errors: SyncProblem[] };
+
+/**
+ * The errors, in pink: the sync's own failure first, then each card. The
+ * server names a few cards; "Show all N errors" reads the rest once, on
+ * demand (the set's whole held-back list, cut to the errors in it).
+ */
+function ErrorBlock({
+  set,
+  outcome,
+  onOpenCard,
+  loadProblems,
+}: {
+  set: SetGroup;
+  outcome: PlatformOutcome;
+  onOpenCard: SyncStatusScreenProps["onOpenCard"];
+  loadProblems: SyncStatusScreenProps["loadProblems"];
+}) {
   const platform = outcome.platform;
+  const listId = useId();
+  const [open, setOpen] = useState(false);
+  const [loaded, setLoaded] = useState<Loaded>({ state: "idle" });
+  const total = outcome.cardErrorsTotal;
+  const hasMore = loadProblems !== undefined && total > outcome.cardErrors.length;
+  const shown = open && loaded.state === "done" ? loaded.errors : outcome.cardErrors;
+
+  const toggle = () => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    setOpen(true);
+    if (loadProblems === undefined || loaded.state === "done" || loaded.state === "loading") return;
+    setLoaded({ state: "loading" });
+    loadProblems(set.variantId, platform).then(
+      (list) => setLoaded({ state: "done", errors: list.problems.filter((p) => isReportableSyncReason(p.reason)) }),
+      () => setLoaded({ state: "error" }),
+    );
+  };
+
+  const live = !open
+    ? ""
+    : loaded.state === "loading"
+      ? errorsLoadingLine(set.setLabel, platform)
+      : loaded.state === "done"
+        ? errorsLoadedLine(loaded.errors.length, set.setLabel, platform)
+        : loaded.state === "error"
+          ? errorsLoadFailedLine(set.setLabel, platform)
+          : "";
+
   return (
-    <ul className="space-y-2 rounded-md border border-notice-danger-rule bg-notice-danger-bg px-3 py-2 text-sm text-notice-danger-ink">
-      {outcome.syncError !== undefined && (
-        <ErrorItem>
-          <span>{outcome.syncError}</span>
-        </ErrorItem>
+    <div className="space-y-1.5">
+      <ul id={listId} className="space-y-2 rounded-md border border-notice-danger-rule bg-notice-danger-bg px-3 py-2 text-sm text-notice-danger-ink">
+        {outcome.syncError !== undefined && (
+          <ErrorItem>
+            <span>{outcome.syncError}</span>
+          </ErrorItem>
+        )}
+        {shown.map((problem, i) => (
+          <ErrorItem key={`${problem.cardId ?? problem.cardNo ?? "unmatched"}-${problem.reason}-${i}`}>
+            <CardError problem={problem} platform={platform} onOpenCard={onOpenCard} />
+          </ErrorItem>
+        ))}
+      </ul>
+      {hasMore && (
+        <button
+          type="button"
+          aria-label={showAllErrorsName(total, set.setLabel, platform)}
+          aria-expanded={open}
+          aria-controls={listId}
+          aria-busy={(open && loaded.state === "loading") || undefined}
+          onClick={toggle}
+          className={`inline-flex min-h-6 items-center gap-1 rounded text-sm font-medium text-neon-blue-text hover:underline max-sm:min-h-11 ${FOCUS}`}
+        >
+          <ChevronRightIcon aria-hidden="true" className={`h-4 w-4 transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />
+          {/* The name stays put (aria-expanded says open or shut); the words say what a press does. */}
+          <span aria-hidden="true">{open ? "Show fewer" : `Show all ${total} errors`}</span>
+        </button>
       )}
-      {outcome.cardErrors.map((problem, i) => (
-        <ErrorItem key={`${problem.cardId ?? problem.cardNo ?? "unmatched"}-${problem.reason}-${i}`}>
-          <CardError problem={problem} platform={platform} onOpenCard={onOpenCard} />
-        </ErrorItem>
-      ))}
-    </ul>
+      {open && loaded.state === "error" && <p className="text-sm text-neon-pink-text">Couldn&apos;t pull the full list. Close it and try again.</p>}
+      {hasMore && <LiveLine text={live} />}
+    </div>
   );
 }
 
@@ -364,7 +484,7 @@ function CardError({
 }: {
   problem: SyncProblem;
   platform: ListingPlatform;
-  onOpenCard: SyncStatusProposalProps["onOpenCard"];
+  onOpenCard: SyncStatusScreenProps["onOpenCard"];
 }) {
   const label = problemCardName(problem, platform);
   // On this screen the report is right below, so the sentence says "Report it" (the dashboard's wording).
@@ -386,51 +506,5 @@ function CardError({
       )}{" "}
       <span>{sentence}</span>
     </>
-  );
-}
-
-/** "Report to our crew" for a set's errors on one platform, or "Reported" once sent. */
-function Report({
-  set,
-  outcome,
-  onReport,
-  reported,
-}: {
-  set: SetGroup;
-  outcome: PlatformOutcome;
-  onReport: SyncStatusProposalProps["onReport"];
-  reported: boolean;
-}) {
-  const name = PLATFORM_NAME[outcome.platform];
-  if (reported) {
-    return (
-      <p role="status" className="mt-2 flex items-center gap-2 text-sm font-semibold text-neon-green-text">
-        <CheckCircleIcon aria-hidden="true" className="size-5 shrink-0" />
-        <span>
-          Reported to our crew
-          <span className="sr-only">
-            {" "}
-            about {set.setLabel} on {name}
-          </span>
-        </span>
-      </p>
-    );
-  }
-  return (
-    <div className="mt-2">
-      <NeonButton
-        variant="secondary"
-        outline
-        size="2"
-        className="max-sm:min-h-11"
-        onClick={() => onReport(set.variantId, outcome.platform)}
-      >
-        Report to our crew
-        <span className="sr-only">
-          {" "}
-          about {set.setLabel} on {name}
-        </span>
-      </NeonButton>
-    </div>
   );
 }

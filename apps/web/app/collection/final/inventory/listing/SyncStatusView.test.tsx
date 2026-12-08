@@ -5,7 +5,7 @@ import { Theme } from "@radix-ui/themes";
 import SyncStatusView, { belowMinimumLine, countsLine, foldedLines, heldBackHref, platformState, runLines, setKind, setLine, stepKind } from "./SyncStatusView";
 import SyncStatusTab from "./SyncStatusTab";
 import { ANNOUNCE_AFTER_MS, waitingText } from "@/components/modules/WaitingOnMarketplace";
-import { stubListing } from "./stubListing";
+import { STUB_CREW, stubListing, stubPageApi } from "./stubListing";
 import {
   PAUSED_LINE,
   PAUSED_LINE_READ_ONLY,
@@ -22,6 +22,7 @@ import {
   whenSynced,
 } from "./copy";
 import { expectAccessibleInBothModes } from "@/lib/testing/axe";
+import { PageApiContext } from "../../pageApi";
 import { CollectionStoreContext, type CollectionData, type CollectionStoreValue } from "../../data/store";
 import {
   REAL_CAPABILITIES,
@@ -39,6 +40,12 @@ import {
  * about the collector rather than to them).
  */
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_1" }) }));
+
+// The tab's report reads the collector's open reports from Convex; a test draws it with none.
+vi.mock("@/app/dashboard/real/useCrewDesk", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/app/dashboard/real/useCrewDesk")>()),
+  useRealCrew: () => STUB_CREW,
+}));
 
 const T = new Date(2026, 10, 1, 14, 14).getTime();
 
@@ -617,7 +624,9 @@ describe("the Sync status tab", () => {
       <Theme>
         <MemoryRouter>
           <CollectionStoreContext.Provider value={value}>
-            <SyncStatusTab />
+            <PageApiContext.Provider value={stubPageApi()}>
+              <SyncStatusTab />
+            </PageApiContext.Provider>
           </CollectionStoreContext.Provider>
         </MemoryRouter>
       </Theme>,
@@ -674,25 +683,22 @@ describe("the Sync status tab", () => {
       <Theme>
         <MemoryRouter>
           <CollectionStoreContext.Provider value={value}>
-            <SyncStatusTab />
+            <PageApiContext.Provider value={stubPageApi()}>
+              <SyncStatusTab />
+            </PageApiContext.Provider>
           </CollectionStoreContext.Provider>
         </MemoryRouter>
       </Theme>
     );
     const view = render(tree());
-    // One run line for the whole screen: none per platform, and the tab adds none of its own.
-    // Each platform keeps only its marketplace-wait region, always mounted and
-    // empty while nothing waits (NEO-487), which says nothing.
+    // One run line for the whole screen: none per platform, and the screen adds none of its own.
+    // The run's own wait region (NEO-487) is always mounted and empty while nothing waits, and says nothing.
     const isWait = (el: HTMLElement) => el.hasAttribute("data-marketplace-wait");
     const runLines = () => screen.getAllByRole("status").filter((el) => !el.closest("li") && !isWait(el));
     expect(runLines()).toHaveLength(1);
-    for (const name of ["BuySportsCards", "eBay"]) {
-      const statuses = within(screen.getByRole("region", { name })).queryAllByRole("status");
-      expect(statuses.filter((el) => !isWait(el))).toHaveLength(0);
-      const waits = statuses.filter(isWait);
-      expect(waits).toHaveLength(1);
-      expect(waits[0].textContent).toBe("");
-      expect(waits[0].className).toBe("");
+    for (const wait of screen.getAllByRole("status").filter(isWait)) {
+      expect(wait.textContent).toBe("");
+      expect(wait.className).toBe("");
     }
     expect(runLine().textContent).toBe("");
 
@@ -722,7 +728,7 @@ describe("the Sync status tab", () => {
     expect(view.container.querySelector("[aria-busy='true']")).not.toBeNull();
     cleanup();
     tab({ platforms: [bsc()] });
-    expect(screen.getByRole("heading", { level: 2, name: "BuySportsCards" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 2, name: "Listed now" })).toBeTruthy();
   });
 
   it("NEO-415: eBay beside BSC, its setup unfinished, its own reasons and its own Profile page", async () => {

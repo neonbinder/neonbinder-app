@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { Theme } from "@radix-ui/themes";
-import SyncStatusProposal, { reportKey, type SyncStatusProposalProps } from "./SyncStatusProposal";
-import { groupBySet, isErrorProblem, type QueuedSet } from "./syncBySet";
-import { DEMO_LISTED_TOTALS, demoQueuedSets, demoSyncStatus } from "./syncProposalFixture";
+import SyncStatusScreen, { type SyncStatusScreenProps } from "./SyncStatusScreen";
+import { errorsOf, groupBySet, listedTotalOf, queuedSetsOf } from "./syncBySet";
+import { demoSyncStatus } from "./syncStatusDemoFixture";
 import { expectAccessibleInBothModes } from "@/lib/testing/axe";
-import type { PlatformSyncStatus, QueuedSyncCard, SyncSetResult, SyncStatus } from "../../data/types";
+import type { PlatformSyncStatus, QueuedSyncCard, QueuedSyncSet, SyncProblem, SyncSetResult, SyncStatus } from "../../data/types";
 
 /**
- * NEO-759 — the proposed Sync status screen: active and queued syncs on top,
+ * NEO-759 — the Sync status screen: active and queued syncs on top,
  * then what is listed, then the recent syncs by set with each platform's
  * count or its errors. Steps only on a sync going now; a card that doesn't
  * qualify for listing never shows; an error is pink-and-worded and can be
@@ -16,34 +16,36 @@ import type { PlatformSyncStatus, QueuedSyncCard, SyncSetResult, SyncStatus } fr
  */
 vi.mock("@clerk/clerk-react", () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true, userId: "user_1" }) }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  reports.length = 0;
+});
 
 const NOW = new Date(2026, 11, 8, 14, 14).getTime();
 
 const demo = demoSyncStatus(NOW);
-const demoQueued = demoQueuedSets(NOW);
 
-function draw(status: SyncStatus, over: Partial<SyncStatusProposalProps> = {}) {
+/** The report slot's stand-in: a button named as the dashboard's own is, for its set and platform. */
+const stubReport: SyncStatusScreenProps["renderReport"] = (set, platform) => (
+  <button type="button" onClick={() => reports.push([set.variantId, platform])}>
+    Report to our crew about {set.setLabel} on {platform === "bsc" ? "BuySportsCards" : platform === "ebay" ? "eBay" : "MySlabs"}
+  </button>
+);
+const reports: Array<[string, string]> = [];
+
+function draw(status: SyncStatus, over: Partial<SyncStatusScreenProps> = {}) {
   const onOpenCard = vi.fn();
-  const onReport = vi.fn();
   const view = render(
     <Theme>
-      <SyncStatusProposal
-        status={status}
-        queuedSets={[]}
-        listedTotals={DEMO_LISTED_TOTALS}
-        onOpenCard={onOpenCard}
-        onReport={onReport}
-        {...over}
-      />
+      <SyncStatusScreen status={status} onOpenCard={onOpenCard} renderReport={stubReport} {...over} />
     </Theme>,
   );
-  return { ...view, onOpenCard, onReport };
+  return { ...view, onOpenCard };
 }
 
-/** The demo's own status and queue, as the demo tab draws them. */
-function drawDemo(over: Partial<SyncStatusProposalProps> = {}) {
-  return draw(demo, { queuedSets: demoQueued, ...over });
+/** The demo's own status, as the demo tab draws it. */
+function drawDemo(over: Partial<SyncStatusScreenProps> = {}) {
+  return draw(demo, over);
 }
 
 function platform(over: Partial<PlatformSyncStatus> = {}): PlatformSyncStatus {
@@ -119,15 +121,22 @@ function cards(n: number): QueuedSyncCard[] {
   }));
 }
 
-function queuedSet(n: number, over: Partial<QueuedSet> = {}): QueuedSet {
-  return { variantId: "v1", setLabel: "2024 Topps Chrome Base", platform: "bsc", count: n, oldestAt: NOW - n * 60_000, cards: cards(n), ...over };
+function queuedSet(n: number, over: Partial<QueuedSyncSet> = {}): QueuedSyncSet {
+  return { variantId: "v1", setLabel: "2024 Topps Chrome Base", count: n, oldestAt: NOW - n * 60_000, cards: cards(n), ...over };
+}
+
+/** A status whose platforms hold the given queues, by platform. */
+function queued(by: Partial<Record<"bsc" | "ebay", QueuedSyncSet[]>>, more = false): SyncStatus {
+  return {
+    platforms: (Object.keys(by) as Array<"bsc" | "ebay">).map((p) => platform({ platform: p, queuedSets: by[p], queued: { cards: [], more } })),
+  };
 }
 
 describe("the queue", () => {
   const queue = () => within(screen.getByRole("heading", { level: 2, name: /Queued for the next sync/ }).closest("section") as HTMLElement);
 
   it("shows every card on its own line while fewer than 5 wait in a set on a platform", () => {
-    draw({ platforms: [platform({ platform: "bsc" })] }, { queuedSets: [queuedSet(4)] });
+    draw(queued({ bsc: [queuedSet(4)] }));
     expect(screen.getByRole("heading", { level: 2, name: "Queued for the next sync (4)" })).toBeTruthy();
     expect(queue().getAllByRole("listitem")).toHaveLength(4);
     expect(queue().getByText("#1 Player 1")).toBeTruthy();
@@ -136,7 +145,7 @@ describe("the queue", () => {
   });
 
   it("folds 5 or more into one line for the set, with the oldest card's time", () => {
-    draw({ platforms: [platform({ platform: "bsc" })] }, { queuedSets: [queuedSet(5)] });
+    draw(queued({ bsc: [queuedSet(5)] }));
     expect(screen.getByRole("heading", { level: 2, name: "Queued for the next sync (5)" })).toBeTruthy();
     const items = queue().getAllByRole("listitem");
     expect(items).toHaveLength(1);
@@ -148,10 +157,7 @@ describe("the queue", () => {
   });
 
   it("counts the same set separately on each platform", () => {
-    draw(
-      { platforms: [platform({ platform: "bsc" }), platform({ platform: "ebay" })] },
-      { queuedSets: [queuedSet(2), queuedSet(2, { platform: "ebay" })] },
-    );
+    draw(queued({ bsc: [queuedSet(2)], ebay: [queuedSet(2)] }));
     expect(queue().getAllByRole("listitem")).toHaveLength(4);
   });
 
@@ -233,12 +239,16 @@ describe("what never shows", () => {
     expect(screen.queryByRole("button", { name: /Report to our crew/ })).toBeNull();
   });
 
-  it("counts only the marketplace's turn-down and a missing league as errors", () => {
-    expect(isErrorProblem({ reason: "rejected" })).toBe(true);
-    expect(isErrorProblem({ reason: "noLeague" })).toBe(true);
-    for (const reason of ["noPrice", "noCondition", "noPhoto", "priceTooHigh", "graded", "setupIncomplete", "graderNotTaken"] as const) {
-      expect(isErrorProblem({ reason })).toBe(false);
-    }
+  it("counts as errors only the reasons the crew alone can fix", () => {
+    const problems = (reasons: SyncProblem["reason"][]) => reasons.map((reason) => ({ reason }));
+    const reportable = ["noLink", "sharedLink", "numberMismatch", "notOnSheet", "rejected", "missingAspect", "noLeague", "titleTooLong"] as const;
+    const mine = ["noPrice", "noCondition", "noPhoto", "priceTooHigh", "graded", "setupIncomplete", "graderNotTaken"] as const;
+    expect(errorsOf({ problems: problems([...reportable, ...mine]) }).map((p) => p.reason)).toEqual([...reportable]);
+  });
+
+  it("prefers the errors the server names over filtering the held-back list", () => {
+    const named: SyncProblem[] = [{ reason: "rejected", cardNo: "9" }];
+    expect(errorsOf({ problems: [{ reason: "noLink" }, { reason: "noLeague" }], errors: named })).toBe(named);
   });
 
   it("keeps the unpriced card out of the fixture's rejected set", () => {
@@ -256,7 +266,7 @@ describe("what never shows", () => {
 
 describe("errors", () => {
   it("shows each error in words with a Report to our crew button named for its set and platform", () => {
-    const { onReport } = drawDemo();
+    drawDemo();
     for (const name of [
       "Report to our crew about 1996 Playoff Contenders Base on BuySportsCards",
       "Report to our crew about 2024 Score Gold Zone on eBay",
@@ -271,13 +281,13 @@ describe("errors", () => {
     expect(screen.getByText(/MySlabs turned this one down\./)).toBeTruthy();
     expect(screen.getByText(/eBay listings need a league, and this card doesn't have one yet\./)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Report to our crew about 2024 Score Gold Zone on eBay" }));
-    expect(onReport).toHaveBeenCalledWith("2024-score-football:gold-zone", "ebay");
+    // The slot is handed the set's id and the platform it is for.
+    expect(reports).toEqual([["2024-score-football:gold-zone", "ebay"]]);
   });
 
-  it("says a report went out, in place of its button", () => {
-    drawDemo({ reported: new Set([reportKey("2024-score-football:gold-zone", "ebay")]) });
-    expect(screen.queryByRole("button", { name: /Report to our crew about 2024 Score Gold Zone on eBay/ })).toBeNull();
-    expect(screen.getByText(/Reported to our crew/)).toBeTruthy();
+  it("draws no report where nothing is in error", () => {
+    draw({ platforms: [platform({ sets: [set()] })] });
+    expect(screen.queryByRole("button", { name: /Report to our crew/ })).toBeNull();
   });
 
   it("opens a card from its link as a button, without leaving the screen", () => {
@@ -287,6 +297,130 @@ describe("errors", () => {
     fireEvent.click(link);
     expect(onOpenCard).toHaveBeenCalledWith("2024-score-football:gold-zone:301");
     expect(screen.queryByRole("link")).toBeNull();
+  });
+});
+
+describe("show all errors", () => {
+  const named: SyncProblem[] = [
+    { reason: "rejected", cardId: "c1", cardNo: "1", cardLabel: "First Player" },
+    { reason: "noLink", cardId: "c2", cardNo: "2", cardLabel: "Second Player" },
+  ];
+  const full = (): SyncProblem[] => [
+    ...named,
+    { reason: "noLeague", cardId: "c3", cardNo: "3", cardLabel: "Third Player" },
+    { reason: "noPrice", cardId: "c4", cardNo: "4", cardLabel: "Unpriced Player" },
+  ];
+  const status = () => ({ platforms: [platform({ sets: [set({ errors: named, errorsTotal: 3, problems: named, problemsTotal: 4 })] })] });
+
+  it("says the set's whole count and offers the rest only when the server named fewer", () => {
+    draw(status(), { loadProblems: async () => ({ problems: full(), problemsTotal: 4 }) });
+    expect(screen.getByText("7 listed, 3 errors")).toBeTruthy();
+    const toggle = screen.getByRole("button", { name: "Show all 3 errors in 2024 Topps Chrome Base on eBay" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(toggle.textContent).toBe("Show all 3 errors");
+  });
+
+  it("is not there when every error is shown, or where nothing can load more", () => {
+    draw({ platforms: [platform({ sets: [set({ errors: named, errorsTotal: 2, problems: named, problemsTotal: 2 })] })] }, { loadProblems: async () => ({ problems: [], problemsTotal: 0 }) });
+    expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();
+    cleanup();
+    draw(status());
+    expect(screen.queryByRole("button", { name: /^Show all/ })).toBeNull();
+  });
+
+  it("reads the whole list once, keeps only its errors, and folds back", async () => {
+    const load = vi.fn(async () => ({ problems: full(), problemsTotal: 4 }));
+    draw(status(), { loadProblems: load });
+    const toggle = screen.getByRole("button", { name: /^Show all 3 errors/ });
+    fireEvent.click(toggle);
+    expect(await screen.findByRole("button", { name: "#3 Third Player" })).toBeTruthy();
+    expect(screen.queryByText(/Unpriced Player/)).toBeNull();
+    expect(load).toHaveBeenCalledWith("v1", "ebay");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.textContent).toBe("Show fewer");
+    expect(screen.getByRole("status").textContent).toBe("Showing all 3 errors in 2024 Topps Chrome Base on eBay.");
+    fireEvent.click(toggle);
+    expect(screen.queryByRole("button", { name: "#3 Third Player" })).toBeNull();
+    fireEvent.click(toggle);
+    expect(await screen.findByRole("button", { name: "#3 Third Player" })).toBeTruthy();
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
+  it("says so when the list can't be read", async () => {
+    draw(status(), { loadProblems: async () => Promise.reject(new Error("offline")) });
+    fireEvent.click(screen.getByRole("button", { name: /^Show all 3 errors/ }));
+    expect(await screen.findByText("Couldn't pull the full list. Close it and try again.")).toBeTruthy();
+  });
+});
+
+describe("what a platform's tile says", () => {
+  const tile = (name: string) => within(screen.getByRole("heading", { level: 2, name: "Listed now" }).closest("section") as HTMLElement).getByText(name).closest("li") as HTMLElement;
+
+  it("adds up the sets in hand when the server has no total, and prefers the total when it has one", () => {
+    expect(listedTotalOf({ sets: [set({ counts: { listed: 3, pushed: 0, zeroed: 0, skipped: 0 } }), set({ variantId: "v2" })] })).toBe(10);
+    expect(listedTotalOf({ listedTotal: 1284, sets: [set()] })).toBe(1284);
+  });
+
+  it("shows a platform's blocker in pink, only while it applies", () => {
+    draw({
+      platforms: [
+        platform({ platform: "bsc", needsReauth: true }),
+        platform({ platform: "ebay", paused: true }),
+        platform({ platform: "myslabs" }),
+      ],
+    });
+    expect(within(tile("BuySportsCards")).getByText("Your BuySportsCards sign-in ran out, so nothing goes up until you sign in again.").closest("ul")?.className).toMatch(/notice-danger-ink/);
+    expect(within(tile("eBay")).getByText("eBay is on a break. Your changes wait here and go up when it's back.")).toBeTruthy();
+    expect(within(tile("MySlabs")).queryByRole("list")).toBeNull();
+    expect(within(tile("MySlabs")).queryByText(/nothing goes up|nothing lists/)).toBeNull();
+  });
+
+  it("says a conflict first, and an unfinished eBay setup", () => {
+    draw(
+      { platforms: [platform({ platform: "bsc", sellerConflict: true, paused: true }), platform({ platform: "ebay" })] },
+      { unfinishedSetup: ["ebay"] },
+    );
+    expect(within(tile("BuySportsCards")).getByText(/already lists from another NeonBinder account/)).toBeTruthy();
+    expect(within(tile("BuySportsCards")).queryByText(/on a break/)).toBeNull();
+    expect(within(tile("eBay")).getByText("Your eBay setup isn't finished, so nothing goes up there yet.")).toBeTruthy();
+  });
+
+  it("says a seller account still to confirm, or stalled, while nothing runs", () => {
+    draw({ platforms: [platform({ platform: "bsc", awaitingSellerSince: NOW - 5000 }), platform({ platform: "ebay", sellerAccountStalled: "gaveUp" })] });
+    expect(within(tile("BuySportsCards")).getByText(/is slow to confirm your seller account/)).toBeTruthy();
+    expect(within(tile("eBay")).getByText(/still hasn't confirmed your seller account/)).toBeTruthy();
+  });
+
+  it("says a platform that isn't connected in plain ink, and nothing pink", () => {
+    draw({ platforms: [platform({ platform: "ebay", connected: false, listing: false, paused: true })] });
+    const line = within(tile("eBay")).getByText("eBay isn't connected, so nothing lists there.");
+    expect(line.className).toMatch(/text-ink-2/);
+    expect(within(tile("eBay")).queryByText(/on a break/)).toBeNull();
+  });
+
+  it("says nothing about a platform that is fine, so the demo's tiles hold just their counts", () => {
+    drawDemo();
+    expect(within(tile("eBay")).queryByRole("list")).toBeNull();
+  });
+});
+
+describe("queue counts", () => {
+  it("reads N+ when the server's window was cut", () => {
+    draw(queued({ bsc: [queuedSet(5)] }, true));
+    expect(screen.getByRole("heading", { level: 2, name: "Queued for the next sync (5+)" })).toBeTruthy();
+  });
+
+  it("groups the cards in hand by set when the server sends no grouping", () => {
+    const status: SyncStatus = {
+      platforms: [platform({ platform: "bsc", queued: { cards: cards(2), more: false } })],
+    };
+    const sets = queuedSetsOf(status.platforms[0]);
+    expect(sets).toHaveLength(1);
+    expect(sets[0]).toMatchObject({ platform: "bsc", variantId: "v1", count: 2 });
+    expect(sets[0].oldestAt).toBe(NOW - 2 * 60_000);
+    draw(status);
+    expect(screen.getByRole("heading", { level: 2, name: "Queued for the next sync (2)" })).toBeTruthy();
+    expect(screen.getByText("#1 Player 1")).toBeTruthy();
   });
 });
 

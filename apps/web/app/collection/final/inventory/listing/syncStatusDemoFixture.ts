@@ -1,33 +1,31 @@
 import { demoCard } from "../../data/demoStore";
 import { playerNames } from "../../data/labels";
 import type {
-  ListingPlatform,
   ListingProblemReason,
   PlatformSyncStatus,
   QueuedSyncCard,
+  QueuedSyncSet,
   SyncProblem,
   SyncSetResult,
   SyncStatus,
   SyncStep,
 } from "../../data/types";
-import type { QueuedSet } from "./syncBySet";
 import { cards as fixtureCards } from "@/app/collection/prototypes/_shared/data";
 
 /**
- * NEO-759 — the Sync status proposal's fake data, in the real `SyncStatus`
- * shape (`../../data/types`), so the real tab's swap is `useSyncStatus()` for
- * `demoSyncStatus()` and nothing more. Every card a problem or a queued row
+ * NEO-759 — the Sync status demo's fake data, in the real `SyncStatus`
+ * shape (`../../data/types`), so the screen draws it as it draws the real one. Every card a problem or a queued row
  * names is a card of the demo's own catalog, so its link opens the real demo
  * card drawer.
  *
  * The cast: a 2024 Topps Chrome Refractor sync going up to eBay now; two cards
- * queued and a 300-card set waiting on eBay (`demoQueuedSets`); a Score Gold
+ * queued and a 300-card set waiting on eBay; a Score Gold
  * Zone card eBay turned down; a card with no league on eBay; a BuySportsCards listing sheet NB couldn't read; a MySlabs rejection;
  * and a few sets that simply went up.
  *
  * Nothing here is marketplace data. The held-back reasons that are no error
  * (a price not set, a card with no photo) are deliberately absent: the
- * proposal never shows them, and the unit test hands them in to prove it.
+ * screen never shows them, and the unit test hands them in to prove it.
  */
 
 /** The demo card at (set, variant name, number): exactly one, or the fixture is wrong. */
@@ -35,9 +33,9 @@ function cardAt(setId: string, variantName: string | null, cardNumber: string) {
   const hits = fixtureCards.filter(
     (c) => c.setId === setId && c.variantPath.name === variantName && c.cardNumber === cardNumber && c.variation === null,
   );
-  if (hits.length !== 1) throw new Error(`sync proposal fixture: ${setId} ${variantName ?? "Base"} #${cardNumber} matched ${hits.length}`);
+  if (hits.length !== 1) throw new Error(`sync status demo fixture: ${setId} ${variantName ?? "Base"} #${cardNumber} matched ${hits.length}`);
   const card = demoCard(hits[0].id);
-  if (!card) throw new Error(`sync proposal fixture: no demo card ${hits[0].id}`);
+  if (!card) throw new Error(`sync status demo fixture: no demo card ${hits[0].id}`);
   return card;
 }
 
@@ -63,7 +61,7 @@ function queued(at: [string, string | null, string], setLabel: string, variantId
 
 const MIN = 60_000;
 
-/** A finished run's counts: what the proposal reads is `listed` alone. */
+/** A finished run's counts: what the screen reads is `listed` alone. */
 function listed(n: number): SyncSetResult["counts"] {
   return { listed: n, pushed: 0, zeroed: 0, skipped: 0 };
 }
@@ -101,38 +99,41 @@ const EBAY_STEPS: SyncStep[] = [
 const NOT_ON_HOLD = { connected: true, listing: true, needsReauth: false, paused: false, sellerConflict: false };
 
 /** Cards listed now on each platform. A set list is capped, so this is its own number. */
-export const DEMO_LISTED_TOTALS: Record<ListingPlatform, number> = { bsc: 1284, ebay: 342, myslabs: 27 };
+const LISTED_TOTAL = { bsc: 1284, ebay: 342, myslabs: 27 } as const;
 
 /**
- * What waits for the next sync, by set and platform, with the server's own
- * counts: two single cards in a set (listed card by card) and a big set on
- * eBay (one line, 300 cards; the server names a few of them at most, so the
- * count is not the length of any list).
+ * What waits for the next sync on each platform, by set, with the server's
+ * own counts: two single cards in a set (listed card by card) and a big set
+ * on eBay (one line, 300 cards; the server names a few of them at most, so
+ * the count is not the length of any list).
  */
-export function demoQueuedSets(now: number): QueuedSet[] {
-  return [
-    {
-      variantId: CHROME_BASE.id,
-      setLabel: CHROME_BASE.label,
-      platform: "bsc",
-      count: 1,
-      oldestAt: now - 3 * MIN,
-      cards: [queued([CHROME, null, "2"], CHROME_BASE.label, CHROME_BASE.id, now - 3 * MIN)],
-    },
-    {
-      variantId: CHROME_BASE.id,
-      setLabel: CHROME_BASE.label,
-      platform: "ebay",
-      count: 1,
-      oldestAt: now - 6 * MIN,
-      cards: [queued([CHROME, null, "3"], CHROME_BASE.label, CHROME_BASE.id, now - 6 * MIN)],
-    },
-    { variantId: FINEST_BASE.id, setLabel: FINEST_BASE.label, platform: "ebay", count: 300, oldestAt: now - 48 * MIN },
-  ];
+function queuedSets(now: number): { bsc: QueuedSyncSet[]; ebay: QueuedSyncSet[] } {
+  return {
+    bsc: [
+      {
+        variantId: CHROME_BASE.id,
+        setLabel: CHROME_BASE.label,
+        count: 1,
+        oldestAt: now - 3 * MIN,
+        cards: [queued([CHROME, null, "2"], CHROME_BASE.label, CHROME_BASE.id, now - 3 * MIN)],
+      },
+    ],
+    ebay: [
+      {
+        variantId: CHROME_BASE.id,
+        setLabel: CHROME_BASE.label,
+        count: 1,
+        oldestAt: now - 6 * MIN,
+        cards: [queued([CHROME, null, "3"], CHROME_BASE.label, CHROME_BASE.id, now - 6 * MIN)],
+      },
+      { variantId: FINEST_BASE.id, setLabel: FINEST_BASE.label, count: 300, oldestAt: now - 48 * MIN },
+    ],
+  };
 }
 
 /** The fake collector's Sync status at `now`. */
 export function demoSyncStatus(now: number): SyncStatus {
+  const waiting = queuedSets(now);
   const bsc: PlatformSyncStatus = {
     ...NOT_ON_HOLD,
     platform: "bsc",
@@ -140,6 +141,8 @@ export function demoSyncStatus(now: number): SyncStatus {
     lastDrainAt: now - 11 * MIN,
     scheduledAt: now + 4 * MIN,
     queued: { cards: [], more: false },
+    queuedSets: waiting.bsc,
+    listedTotal: LISTED_TOTAL.bsc,
     sets: [
       ok(CHROME_REFRACTOR.id, CHROME_REFRACTOR.label, now - 11 * MIN, 38),
       {
@@ -163,6 +166,8 @@ export function demoSyncStatus(now: number): SyncStatus {
     running: { startedAt: now - 2 * MIN, setLabel: CHROME_REFRACTOR.label, variantId: CHROME_REFRACTOR.id, steps: EBAY_STEPS },
     lastDrainAt: now - 41 * MIN,
     queued: { cards: [], more: false },
+    queuedSets: waiting.ebay,
+    listedTotal: LISTED_TOTAL.ebay,
     sets: [
       {
         variantId: CHROME_REFRACTOR.id,
@@ -204,6 +209,8 @@ export function demoSyncStatus(now: number): SyncStatus {
     running: null,
     lastDrainAt: now - 57 * MIN,
     queued: { cards: [], more: false },
+    queuedSets: [],
+    listedTotal: LISTED_TOTAL.myslabs,
     sets: [
       ok(CHROME_REFRACTOR.id, CHROME_REFRACTOR.label, now - 12 * MIN, 4),
       {

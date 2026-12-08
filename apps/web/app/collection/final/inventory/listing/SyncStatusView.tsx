@@ -172,7 +172,7 @@ function needsReauthWord(platform: ListingPlatform): string {
 }
 
 /** The not-connected line: a sign-in for BSC, a connection for eBay, a key for MySlabs. */
-function notConnectedLine(platform: ListingPlatform, name: string): string {
+export function notConnectedLine(platform: ListingPlatform, name: string): string {
   switch (platform) {
     case "bsc":
       return `No ${name} sign-in saved, so nothing lists there.`;
@@ -530,7 +530,7 @@ function seenRunOf(p: PlatformSyncStatus): SeenRun {
  * - A run starting or ending with nothing to say clears the line, so the
  *   same sentence next time is a change the reader hears.
  */
-function useRunLine(platforms: ReadonlyArray<PlatformSyncStatus>): string {
+export function useRunLine(platforms: ReadonlyArray<PlatformSyncStatus>): string {
   const now = platforms.map((p) => ({ p, at: seenRunOf(p) }));
   const signature = now.map(({ p, at }) => `${p.platform}#${at.key}#${at.stepsKey}`).join("~");
   const [seen, setSeen] = useState(() => ({

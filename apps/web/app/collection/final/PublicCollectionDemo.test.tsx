@@ -247,6 +247,16 @@ describe("the public collection demo", () => {
     expect(screen.getByRole("heading", { level: 2, name: "Recent syncs" })).toBeTruthy();
   });
 
+  it("reports an error on the demo's Sync status without sending anything (NEO-759)", async () => {
+    renderDemo(vi.fn(), [`${DEMO_URL}&side=inventory&tab=sync`]);
+    const report = await screen.findByRole("button", { name: "Report to our crew about 2024 Score Gold Zone on eBay" });
+    fireEvent.click(report);
+    expect(screen.queryByRole("button", { name: "Report to our crew about 2024 Score Gold Zone on eBay" })).toBeNull();
+    expect(screen.getByText(/Reported to our crew/)).toBeTruthy();
+    // The other sets' reports stay as they were.
+    expect(screen.getByRole("button", { name: "Report to our crew about 1993 Topps Finest Refractor on MySlabs" })).toBeTruthy();
+  });
+
   it("says selling works in the demo, and only label printing goes to the tour", () => {
     renderDemo();
     const bar = screen.getByRole("region", { name: "About this demo" });

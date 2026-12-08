@@ -1,8 +1,11 @@
+import { isReportableSyncReason } from "@/lib/collection/sync-report";
 import type {
   ListingPlatform,
-  ListingProblemReason,
+  PlatformSyncStatus,
   QueuedSyncCard,
+  QueuedSyncSet,
   SyncProblem,
+  SyncSetResult,
   SyncStatus,
   SyncStep,
   VariantId,
@@ -10,11 +13,11 @@ import type {
 import { PLATFORM_NAME } from "./copy";
 
 /**
- * NEO-759 — the Sync status proposal's reading of the real `SyncStatus`
- * (`./SyncStatusProposal`): the same data the platform-first screen draws,
+ * NEO-759 — the Sync status screen's reading of the real `SyncStatus`
+ * (`./SyncStatusScreen`): the same data the platform-first view draws,
  * turned around so a set is the heading and each platform is a line under it.
- * Pure, and takes the real shape, so the real tab adopts the screen by handing
- * it `useSyncStatus()` and nothing else changes.
+ * Pure, and takes the real shape: the real tab hands the screen
+ * `useSyncStatus()`, the demo hands it fake data in the same shape.
  *
  * What this screen says, in Jason's words (2026-12-08):
  * - active and queued syncs at the top;
@@ -26,17 +29,24 @@ import { PLATFORM_NAME } from "./copy";
  */
 
 /**
- * The held-back reasons the proposal shows as errors: the two Jason named
- * (the marketplace turned the card down; a league the card lacks, which only
- * the crew sets). Every other reason is a card that does not meet the criteria
- * for listing, and is left out. Which of the rest are errors too is open
- * (see the report); this is the one place that decision lives.
+ * An error is a held-back reason only the crew can fix (`isReportableSyncReason`,
+ * `lib/collection/sync-report`: the dashboard's own rule) or a sync that failed.
+ * Every other reason is a card that does not meet the criteria for listing,
+ * and is left out. The server sends a set's errors alone (`errors`); read off
+ * `problems` for one that doesn't.
  */
-export const ERROR_REASONS: ReadonlySet<ListingProblemReason> = new Set<ListingProblemReason>(["rejected", "noLeague"]);
+export function errorsOf(set: Pick<SyncSetResult, "problems" | "errors">): SyncProblem[] {
+  return set.errors ?? set.problems.filter((problem) => isReportableSyncReason(problem.reason));
+}
 
-/** Whether a problem is an error the seller sees (and can escalate), rather than a card that simply doesn't qualify. */
-export function isErrorProblem(problem: Pick<SyncProblem, "reason">): boolean {
-  return ERROR_REASONS.has(problem.reason);
+/** How many errors a set has in all: the server's count, never fewer than are in hand. */
+export function errorsTotalOf(set: Pick<SyncSetResult, "problems" | "errors" | "errorsTotal">): number {
+  return Math.max(set.errorsTotal ?? 0, errorsOf(set).length);
+}
+
+/** Cards listed now on a platform: the server's own total, else what the sets in hand add up to. */
+export function listedTotalOf(p: Pick<PlatformSyncStatus, "listedTotal" | "sets">): number {
+  return p.listedTotal ?? p.sets.reduce((n, set) => n + (set.counts?.listed ?? 0), 0);
 }
 
 /** A sync going on now, on one platform. */
@@ -50,18 +60,39 @@ export interface ActiveSync {
 
 /**
  * What waits for the next sync in one set on one platform. `count` is the
- * server's own number for it: the queue list is capped (100 cards a platform,
- * 30 named), so it can't be added up from `cards`.
+ * server's own number for it: the queue list is a window, so it can't be
+ * added up from `cards`.
  */
-export interface QueuedSet {
-  variantId: VariantId;
-  setLabel: string;
+export interface QueuedSet extends QueuedSyncSet {
   platform: ListingPlatform;
-  count: number;
-  /** When the oldest queued card changed (ms). */
-  oldestAt: number;
-  /** The cards themselves; only a small queue is listed card by card, so a big one may leave them out. */
-  cards?: QueuedSyncCard[];
+}
+
+/**
+ * One platform's queue by set: the server's own grouping, else the cards in
+ * hand grouped by their set (each set's count is then the cards it has here).
+ */
+export function queuedSetsOf(p: Pick<PlatformSyncStatus, "platform" | "queued" | "queuedSets">): QueuedSet[] {
+  if (p.queuedSets) return p.queuedSets.map((set) => ({ ...set, platform: p.platform }));
+  const bySet = new Map<VariantId, QueuedSyncCard[]>();
+  for (const card of p.queued.cards) bySet.set(card.variantId, [...(bySet.get(card.variantId) ?? []), card]);
+  return [...bySet.values()].map((cards) => ({
+    platform: p.platform,
+    variantId: cards[0].variantId,
+    setLabel: cards[0].setLabel,
+    count: cards.length,
+    oldestAt: Math.min(...cards.map((card) => card.changedAt)),
+    ...(cards.length < QUEUE_SET_LINE_FROM ? { cards } : {}),
+  }));
+}
+
+/** Every platform's queue by set. */
+export function queueOf(status: SyncStatus): QueuedSet[] {
+  return status.platforms.flatMap(queuedSetsOf);
+}
+
+/** The server's queue window was cut on some platform, so its count is "at least". */
+export function queueIsCut(status: SyncStatus): boolean {
+  return status.platforms.some((p) => p.queued.more);
 }
 
 /** A queue this size or bigger is one line for its set; smaller, every card gets its own line. */
@@ -105,6 +136,8 @@ export interface PlatformOutcome {
   syncError?: string;
   /** Cards that failed to list, in the order the server sent them. Never a card that doesn't qualify. */
   cardErrors: SyncProblem[];
+  /** How many errors the set has in all; more than `cardErrors` when the server named only some. */
+  cardErrorsTotal: number;
 }
 
 /** One set and how each platform's last sync of it went. */
@@ -154,7 +187,8 @@ export function groupBySet(status: SyncStatus): SyncBySet {
         listed: failed ? null : (set.counts?.listed ?? null),
         at,
         ...(failed ? { syncError: set.lastError?.trim() || `${PLATFORM_NAME[p.platform]} didn't answer` } : {}),
-        cardErrors: set.problems.filter(isErrorProblem),
+        cardErrors: errorsOf(set),
+        cardErrorsTotal: errorsTotalOf(set),
       };
       const group = bySet.get(set.variantId);
       if (group) {

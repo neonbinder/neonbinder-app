@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
@@ -14,8 +14,9 @@ import {
   useListingLock,
 } from "./ListingGate";
 import SyncStatusTab from "./SyncStatusTab";
-import { stubListing } from "./stubListing";
+import { STUB_CREW, stubListing, stubPageApi } from "./stubListing";
 import { CollectionModeProvider } from "../../mode";
+import { PageApiContext } from "../../pageApi";
 import { CollectionStoreContext, type CollectionData, type CollectionStoreValue } from "../../data/store";
 import { REAL_CAPABILITIES, type ListingGateView, type PlatformSyncStatus } from "../../data/types";
 
@@ -40,6 +41,12 @@ function lockWith(gate: ListingGateView | undefined, input: Partial<Parameters<t
 }
 
 const HELD: ListingGateView = { syncing: true, applies: true, commonPriceCents: null, variantHasCards: true };
+
+// The tab's report reads the collector's open reports from Convex; a test draws it with none.
+vi.mock("@/app/dashboard/real/useCrewDesk", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/app/dashboard/real/useCrewDesk")>()),
+  useRealCrew: () => STUB_CREW,
+}));
 
 afterEach(cleanup);
 
@@ -253,7 +260,9 @@ describe("arriving on Sync status by \"See what's syncing\"", () => {
     return render(
       <MemoryRouter initialEntries={["/inventory?tab=sync"]}>
         <CollectionStoreContext.Provider value={value}>
-          <SyncStatusTab />
+          <PageApiContext.Provider value={stubPageApi()}>
+            <SyncStatusTab />
+          </PageApiContext.Provider>
         </CollectionStoreContext.Provider>
       </MemoryRouter>,
     );
@@ -271,7 +280,7 @@ describe("arriving on Sync status by \"See what's syncing\"", () => {
     cleanup();
     tab();
     await act(async () => {});
-    const heading = screen.getByRole("heading", { level: 2, name: "BuySportsCards" });
+    const heading = screen.getByRole("heading", { level: 2, name: "Listed now" });
     expect(document.activeElement).toBe(heading);
     expect(heading.getAttribute("tabindex")).toBe("-1");
     // Once: the next visit (a tab click, a Back) leaves focus alone.

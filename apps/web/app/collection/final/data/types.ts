@@ -910,8 +910,8 @@ export interface Capabilities {
   /**
    * NEO-759 — the Sync status tab. A store that lists gets the real one
    * (the page turns this on with `marketplaceListing`); a store with no
-   * listing half sets it only to draw the proposed screen on fake data (the
-   * demo: `SyncStatusProposalDemo`).
+   * listing half sets it only to draw the screen on fake data (the demo:
+   * `SyncStatusDemo`).
    */
   syncStatus: boolean;
   /**
@@ -940,7 +940,7 @@ export const ALL_CAPABILITIES: Capabilities = {
   copyPhotos: true,
   // The demo never touches Convex, so it never lists anywhere.
   marketplaceListing: false,
-  // NEO-759: the demo's Sync status tab is a proposal on fake data.
+  // NEO-759: the demo's Sync status tab is the screen on fake data.
   syncStatus: true,
   pickList: true,
 };
@@ -1137,6 +1137,21 @@ export interface QueuedSyncCard {
 }
 
 /**
+ * NEO-759 — what waits for the next sync in one set on one platform, as the
+ * server groups it: its own count (the queue list is a window, so a count
+ * can't be added up from `cards`), when the oldest card was queued, and the
+ * cards themselves only when fewer than 5 wait.
+ */
+export interface QueuedSyncSet {
+  variantId: VariantId;
+  setLabel: string;
+  count: number;
+  /** When the oldest queued card changed (ms). */
+  oldestAt: number;
+  cards?: QueuedSyncCard[];
+}
+
+/**
  * NEO-415 — one step of a sync run, in run order: BuySportsCards reads each
  * condition, sends the changes once, then checks each condition back; eBay
  * compares with the boxes, uploads photos, writes the items, sets the offers,
@@ -1179,6 +1194,13 @@ export interface SyncSetResult {
   problemsTotal: number;
   /** The first few only; the rest come from `loadSetProblems`. */
   problems: SyncProblem[];
+  /**
+   * NEO-759 — the last run's errors alone (the reasons only the crew can fix,
+   * `isReportableSyncReason`), a few of them, and how many in all. Absent
+   * from a server that doesn't send them: the screen reads them off `problems`.
+   */
+  errors?: SyncProblem[];
+  errorsTotal?: number;
   /** NEO-415 — the last run's steps (the run going now while `running`); absent from an older server. */
   steps?: SyncStep[];
 }
@@ -1218,6 +1240,17 @@ export interface PlatformSyncStatus extends ListingPlatformSettings {
   sellerAccountStalled?: SellerAccountStall;
   /** Oldest first, capped; `more` when there are others. */
   queued: { cards: QueuedSyncCard[]; more: boolean };
+  /**
+   * NEO-759 — the same queue by set, with the server's own counts. Absent
+   * from a server that doesn't send it: the screen groups `queued.cards`.
+   */
+  queuedSets?: QueuedSyncSet[];
+  /**
+   * NEO-759 — cards listed now on this platform: the server's own total,
+   * since the sets above are capped. Absent from a server that doesn't send
+   * it: the screen adds up the sets it has.
+   */
+  listedTotal?: number;
   /** Most recent first, capped. */
   sets: SyncSetResult[];
 }

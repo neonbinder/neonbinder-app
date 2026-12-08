@@ -514,6 +514,25 @@ export function lastStepsName(setLabel: string, platform: ListingPlatform): stri
   return `Last sync steps for ${setLabel} on ${PLATFORM_NAME[platform]}`;
 }
 
+/**
+ * NEO-759 — Sync status's "Show all N errors" (the visible words lead the
+ * name, WCAG 2.5.3; the set and platform say which list it opens).
+ */
+export function showAllErrorsName(total: number, setLabel: string, platform: ListingPlatform): string {
+  return `Show all ${total} errors in ${setLabel} on ${PLATFORM_NAME[platform]}`;
+}
+
+/** What the polite line says while the whole list is read, once it lands, and when it can't be. */
+export function errorsLoadingLine(setLabel: string, platform: ListingPlatform): string {
+  return `Pulling every error in ${setLabel} on ${PLATFORM_NAME[platform]}…`;
+}
+export function errorsLoadedLine(shown: number, setLabel: string, platform: ListingPlatform): string {
+  return `Showing all ${shown} errors in ${setLabel} on ${PLATFORM_NAME[platform]}.`;
+}
+export function errorsLoadFailedLine(setLabel: string, platform: ListingPlatform): string {
+  return `Couldn't pull the full list for ${setLabel} on ${PLATFORM_NAME[platform]}.`;
+}
+
 /** "4 of 4 steps done.", or "1 of 1 step done." for a run with nothing to do. */
 function stepTally(done: number, total: number): string {
   return `${done} of ${total} ${total === 1 ? "step" : "steps"} done.`;
