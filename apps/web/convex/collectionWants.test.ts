@@ -95,6 +95,9 @@ describe("set", () => {
     await expect(want(theirs)).rejects.toThrow(/isn't in your collection/);
     await expect(want(gone)).rejects.toThrow(/isn't in your collection/);
     for (const id of [sys.wantId, sys.tradeId]) await expect(want(id)).rejects.toThrow(/your own binders or boxes/);
+    // Another user's Main: the owner check runs before the system check, which now permits Main.
+    const theirSys = await s.them.mutation(api.collectionContainers.ensureSystem, {});
+    await expect(want(theirSys.mainId)).rejects.toThrow(/isn't in your collection/);
     expect(await wantRows(s)).toHaveLength(0);
   });
 
