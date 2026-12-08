@@ -130,11 +130,11 @@ describe("AddCardsChecklist", () => {
       expect(screen.getByRole("list", { name: "Quantities in Show box" }).hasAttribute("aria-describedby")).toBe(false);
     });
 
-    it("keeps the hint on the list when no box is fixed (the Checklists tab's own reading)", () => {
+    it("does not point the list at the hint when there is no box to follow either (no picker, so no hint on the page)", () => {
       renderChecklist("inventory", null);
-      expect(screen.getByRole("list", { name: "Quantities in Unsorted" }).getAttribute("aria-describedby")).toBe(
-        "nb-quick-entry-hint",
-      );
+      const list = screen.getByRole("list", { name: "Quantities in Unsorted" });
+      expect(list.hasAttribute("aria-describedby")).toBe(false);
+      expect(document.getElementById("nb-quick-entry-hint")).toBeNull();
     });
   });
 

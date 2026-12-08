@@ -27,7 +27,10 @@ import { ScopedRows } from "../ScopedRows";
  * named like the set's own checklist on the Checklists tab.
  *
  * A long set scrolls inside its own box, so it never buries what is above or
- * below it; the box's padding leaves room for the sheet's offset shadow and
+ * below it. The box is capped at 70vh but never under 24rem, so at 200-400%
+ * zoom or on a short landscape phone it is still a usable window (WCAG
+ * 1.4.4/1.4.10), and it does not trap wheel or touch scroll at its edge
+ * (no `overscroll-contain`). The box's padding leaves room for the sheet's offset shadow and
  * focus ring.
  *
  * The set's id is read off the checklist's cards (the picker holds the variant,
@@ -55,7 +58,7 @@ export default function AddCardsChecklist({
   const checklist = (
     <ScopedRows containers={containers} openCard={openCard} run={run}>
       {(actions) => (
-        <div className="-mx-2 max-h-[70vh] overflow-y-auto overscroll-contain p-2">
+        <div className="-mx-2 max-h-[max(24rem,70vh)] overflow-y-auto p-2">
           <Checklist
             key={variantId}
             setId={cards?.[0]?.set.id ?? ""}
@@ -73,7 +76,7 @@ export default function AddCardsChecklist({
   // The inventory's quantity rows count a target box (`QuickEntry`): the run's
   // box when there is one, else the Checklists tab's own pick.
   if (side === "inventory") {
-    return <QuickEntryProvider targetBoxId={homeId ?? undefined}>{checklist}</QuickEntryProvider>;
+    return <QuickEntryProvider targetBoxId={homeId ?? undefined} hinted={false}>{checklist}</QuickEntryProvider>;
   }
   return binder ? <ViewScopeProvider value={binder}>{checklist}</ViewScopeProvider> : checklist;
 }

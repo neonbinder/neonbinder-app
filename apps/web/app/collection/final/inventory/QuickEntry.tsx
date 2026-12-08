@@ -31,11 +31,12 @@ export interface QuickEntry {
   /** Picks another box: replaces `box=` on the URL and keeps it on this device. */
   setBox: (id: ContainerId) => void;
   /**
-   * True when the host fixed the box (`QuickEntryProvider`'s `targetBoxId`)
-   * and shows no "Adding to" picker, so nothing on screen carries the picker's
-   * hint (`QUICK_ENTRY_HINT_ID`): a list must not point at it.
+   * True when the "Adding to" picker, and so its hint (`QUICK_ENTRY_HINT_ID`),
+   * is on screen: the quantity list may point at it. False when the host shows
+   * no picker (`QuickEntryProvider`'s `hinted={false}`): an `aria-describedby`
+   * at an id that is not on the page is a dangling reference.
    */
-  boxFixed: boolean;
+  hinted: boolean;
   queue: CommitQueue;
 }
 
@@ -53,7 +54,16 @@ export function useQuickEntry(): QuickEntry {
  * ignores `box=` and the kept pick, and `setBox` writes neither. Left off
  * (the Checklists tab), the box is the URL's, then the kept pick, then Unsorted.
  */
-export function QuickEntryProvider({ children, targetBoxId }: { children: ReactNode; targetBoxId?: string }) {
+export function QuickEntryProvider({
+  children,
+  targetBoxId,
+  hinted = true,
+}: {
+  children: ReactNode;
+  targetBoxId?: string;
+  /** Whether the host draws the "Adding to" picker and its hint (the Checklists tab does; Add cards does not). */
+  hinted?: boolean;
+}) {
   const containers = useContainers();
   const demo = useDemoExtension();
   const { userId } = useAuth();
@@ -85,8 +95,8 @@ export function QuickEntryProvider({ children, targetBoxId }: { children: ReactN
   const [queue] = useState<CommitQueue>(createCommitQueue);
 
   const value = useMemo<QuickEntry>(
-    () => ({ box, boxes, setBox, boxFixed: fixed, queue }),
-    [box, boxes, setBox, fixed, queue],
+    () => ({ box, boxes, setBox, hinted, queue }),
+    [box, boxes, setBox, hinted, queue],
   );
   return <QuickEntryContext.Provider value={value}>{children}</QuickEntryContext.Provider>;
 }
