@@ -2964,6 +2964,13 @@ async function insertOneBorn(
     playerLinks: born.playerLinks,
     cameos: born.cameos,
     teamOnCardIds,
+    // NEO-743 — a card born with a team and no player is a team card, read
+    // off the row as it is inserted (its default player and team included).
+    // `insertCardRow` and the assessment below both fold it into the chips.
+    teamCard: isTeamCardShape({
+      players: [...(born.playerIds ?? []), ...pendingPlayerNames],
+      teams: [...(teamOnCardIds ?? []), ...pendingTeamNames],
+    }),
     printRun: row.printRun,
     unnumberedPrintRun: row.unnumberedPrintRun,
     cardVariation: row.cardVariation,
