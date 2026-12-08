@@ -19,12 +19,14 @@ dev browser, so Save key answers "NeonBinder's MySlabs hookup is still warming u
 - Locally, run the spec anyway: the digest proves every step up to Save key / the
   connect hop passed; plant a break in that half (`--expect`) for the can-fail proof.
   Make the afterEach tolerate a refused connect (or-assert Disconnect vs key field).
-- A paid MySlabs sale has no shipped state (`orderShipped` false): it stays on the
-  account's Pick List and Out the Door. Pull its line (`pulledToggle`) and say the
-  order stays in the spec header; the sold copy's line is deleted (box field reads 0).
+- A pending sale (`sell(id, "pending")`) IS stored and shown on Sales ("Payment
+  pending", not applied, off the Pick List); paid reads "Paid". Never assert a
+  pending order absent from Sales.
+- MySlabs reports no shipped state: pulling every line of a paid order ships it
+  (off the Pick List and Out the Door). The sold copy's line is deleted (box field 0).
 - Handles: tabpanel "MySlabs"; switch "Take offers"; textboxes "Minimum price ($)",
   "Shipping ($)", "Webhook URL" (readonly); regions "Listing settings", "Webhook";
-  Sales article "MySlabs order <slab>"; Pick List link "MySlabs <slab> on your Sales
-  tab"; Sync status region "MySlabs" with "N card(s) under your $X MySlabs minimum."
+  Sales article "MySlabs order <slab>"; Pick List order text "MySlabs <slab>" (a link
+  "… on your Sales tab" only on a stray with no NB card); Sync status region "MySlabs" with "N card(s) under your $X MySlabs minimum."
 - Copy confirm needs `context.grantPermissions(["clipboard-read","clipboard-write"])`
   (no page.evaluate stub).
