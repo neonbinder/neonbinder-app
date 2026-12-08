@@ -294,24 +294,32 @@ describe("intakeRunSorted", () => {
 
 describe("awaitingShipment", () => {
   test("a sold order the platform has not reported shipped", () => {
-    expect(awaitingShipment("bsc", "READY_TO_SHIP")).toBe(true);
-    expect(awaitingShipment("bsc", "PARTIALLY_REFUNDED_READY_TO_SHIP")).toBe(true);
-    expect(awaitingShipment("ebay", "PAID")).toBe(true);
-    expect(awaitingShipment("ebay", "NOT_STARTED")).toBe(true);
-    expect(awaitingShipment("ebay", "IN_PROGRESS")).toBe(true);
+    expect(awaitingShipment("bsc", "READY_TO_SHIP", [])).toBe(true);
+    expect(awaitingShipment("bsc", "PARTIALLY_REFUNDED_READY_TO_SHIP", [])).toBe(true);
+    expect(awaitingShipment("ebay", "PAID", [])).toBe(true);
+    expect(awaitingShipment("ebay", "NOT_STARTED", [])).toBe(true);
+    expect(awaitingShipment("ebay", "IN_PROGRESS", [])).toBe(true);
   });
 
   test("shipped, cancelled, or a status NB does not know: nothing to ship", () => {
-    expect(awaitingShipment("bsc", "SHIPPED")).toBe(false);
-    expect(awaitingShipment("bsc", "PARTIALLY_REFUNDED_SHIPPED")).toBe(false);
-    expect(awaitingShipment("bsc", "CANCELLED")).toBe(false);
-    expect(awaitingShipment("bsc", "SOMETHING_NEW")).toBe(false);
-    expect(awaitingShipment("ebay", "FULFILLED")).toBe(false);
-    expect(awaitingShipment("ebay", "CANCELED")).toBe(false);
-    expect(awaitingShipment("ebay", "FULLY_REFUNDED")).toBe(false);
-    expect(awaitingShipment("ebay", "PENDING")).toBe(false);
-    expect(awaitingShipment("ebay", "FAILED")).toBe(false);
-    expect(awaitingShipment("ebay", "SOMETHING_NEW")).toBe(false);
+    expect(awaitingShipment("bsc", "SHIPPED", [])).toBe(false);
+    expect(awaitingShipment("bsc", "PARTIALLY_REFUNDED_SHIPPED", [])).toBe(false);
+    expect(awaitingShipment("bsc", "CANCELLED", [])).toBe(false);
+    expect(awaitingShipment("bsc", "SOMETHING_NEW", [])).toBe(false);
+    expect(awaitingShipment("ebay", "FULFILLED", [])).toBe(false);
+    expect(awaitingShipment("ebay", "CANCELED", [])).toBe(false);
+    expect(awaitingShipment("ebay", "FULLY_REFUNDED", [])).toBe(false);
+    expect(awaitingShipment("ebay", "PENDING", [])).toBe(false);
+    expect(awaitingShipment("ebay", "FAILED", [])).toBe(false);
+    expect(awaitingShipment("ebay", "SOMETHING_NEW", [])).toBe(false);
+  });
+});
+
+describe("awaitingShipment, MySlabs (NEO-749)", () => {
+  test("a paid slab is to ship until every line is pulled on the Pick List", () => {
+    expect(awaitingShipment("myslabs", "PAID", [{ pulledAt: undefined }])).toBe(true);
+    expect(awaitingShipment("myslabs", "PAID", [{ pulledAt: 5 }, { pulledAt: undefined }])).toBe(true);
+    expect(awaitingShipment("myslabs", "PAID", [{ pulledAt: 5 }])).toBe(false);
   });
 });
 
@@ -1558,8 +1566,8 @@ describe("intake", () => {
 });
 
 describe("sales", () => {
-  type Item = { cardId?: Id<"cardChecklist">; quantity?: number; problem?: "unmatched" | "linkMismatch" | "oversold"; shortBy?: number; listed?: { title?: string; players?: string } };
-  function order(s: S, o: { platform?: "bsc" | "ebay"; orderNo: string; status: string; orderDate: number; items?: Item[]; ownerId?: string }) {
+  type Item = { cardId?: Id<"cardChecklist">; quantity?: number; problem?: "unmatched" | "linkMismatch" | "oversold"; shortBy?: number; listed?: { title?: string; players?: string }; pulledAt?: number };
+  function order(s: S, o: { platform?: "bsc" | "ebay" | "myslabs"; orderNo: string; status: string; orderDate: number; items?: Item[]; ownerId?: string }) {
     return s.t.run((ctx) =>
       ctx.db.insert("marketplaceSales", {
         ownerId: o.ownerId ?? ME.subject,
@@ -1579,6 +1587,7 @@ describe("sales", () => {
           ...(item.problem ? { problem: item.problem } : {}),
           ...(item.shortBy !== undefined ? { shortBy: item.shortBy } : {}),
           ...(item.listed ? { listed: item.listed } : {}),
+          ...(item.pulledAt !== undefined ? { pulledAt: item.pulledAt } : {}),
         })),
         firstSeenAt: o.orderDate,
         lastUpdated: o.orderDate,
@@ -1638,6 +1647,21 @@ describe("sales", () => {
     expect(out.orders[0].oversoldPastCut).toBe(false);
     expect(out.orders[0]).not.toHaveProperty("status");
     expect(out.orders[0].lines[1]).not.toHaveProperty("problem");
+  });
+
+  test("NEO-749: a paid MySlabs order is to ship until every line is pulled, then it leaves", async () => {
+    const s = await setup();
+    const open = await order(s, { platform: "myslabs", orderNo: "SLAB-1", status: "PAID", orderDate: NOW - DAY });
+    await order(s, { platform: "myslabs", orderNo: "SLAB-2", status: "PAID", orderDate: NOW - 2 * DAY, items: [{ cardId: s.fx.gooden1, pulledAt: 5 }] });
+    await order(s, {
+      platform: "myslabs", orderNo: "SLAB-3", status: "PAID", orderDate: NOW - 3 * DAY,
+      items: [{ cardId: s.fx.gooden1, pulledAt: 5 }, { cardId: s.fx.gooden1 }],
+    });
+    const out = await s.me.query(api.dashboard.sales, {});
+    // Dealer still (orders are stored); the fully pulled one has gone out.
+    expect(out.dealer).toBe(true);
+    expect(out.orders.map((o) => o.orderNo)).toEqual(["SLAB-1", "SLAB-3"]);
+    expect(out.orders[0].id).toBe(open);
   });
 
   test("an unpaid order, or one whose status NB does not know, stays hidden: never to ship", async () => {

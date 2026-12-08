@@ -49,7 +49,7 @@
  *
  * See services/browser/README.md ("Release contract") for the full rule.
  */
-export const CONTRACT_VERSION = 2;
+export const CONTRACT_VERSION = 3;
 
 /*
  * HISTORY
@@ -78,4 +78,13 @@ export const CONTRACT_VERSION = 2;
  *          `tokenRefused`) or the stall ends. Nothing is lost: the stored
  *          session is untouched and signing in again, or waiting, clears it.
  *          Old Convex also handles a login with no seller fields already.
+ *
+ *   3 (NEO-749): `POST /myslabs/connect` and `POST /myslabs/refresh` are new.
+ *      Nothing existing changes shape, and old Convex never calls them, so
+ *      this is safe in every release order for everything that already
+ *      exists. The bump exists so new Convex can tell a service that has the
+ *      routes (>= 3) from one that does not: an older service answers 404 to
+ *      them, which would read as a missing credential, not a missing route.
+ *      Convex's REQUIRED_CONTRACT_VERSION stays 1; only the MySlabs calls
+ *      check for 3. `/health` gains `myslabsFake` (informational).
  */

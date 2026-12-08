@@ -20,6 +20,8 @@
  *   ebayFake — the worker's fake eBay seller (NEO-555, ./ebayFake.ts):
  *            `holdShippingPolicy` / `addOrder` / `pollNow` / `setFaults`. Its
  *            faults share `bscFake`'s list (one per worker) and its teardown.
+ *   myslabsFake — the worker's fake MySlabs seller (NEO-749, ./myslabsFake.ts):
+ *            `key` / `connect` / `slabs` / `sell` / `pollNow`. No teardown.
  *
  * Harness fixtures no spec names (NEO-592):
  *   resetAfterFailure — automatic. After a test on `e2e` or `e2e-mobile` ends
@@ -47,6 +49,7 @@ import { test as base, expect, type Browser, type BrowserContext, type Page, typ
 import { checkAccessibility, type AccessibleOptions } from "./a11y";
 import { BscFake } from "./bscFake";
 import { EbayFake } from "./ebayFake";
+import { MyslabsFake } from "./myslabsFake";
 import { makeEnv, type FlowEnv } from "./env";
 import { redact, redactLiterals } from "./redact.mjs";
 import { attachWireOnFailure, recordWire, runLiterals } from "./wire-log";
@@ -91,6 +94,7 @@ export const test = base.extend<{
   signIn: SignIn;
   bscFake: BscFake;
   ebayFake: EbayFake;
+  myslabsFake: MyslabsFake;
   captureConsole: boolean;
   consoleOnFailure: void;
   resetAfterFailure: void;
@@ -153,6 +157,12 @@ export const test = base.extend<{
   // pass's reset: see ./ebayFake.ts.
   ebayFake: async ({ context, bscFake }, use) => {
     await use(new EbayFake(context, bscFake, LAUNCH_GATE));
+  },
+  // NEO-749: the worker's own fake MySlabs seller (./myslabsFake.ts). No faults
+  // and no teardown: its slabs and sales stay on the fake until the pass's reset,
+  // and a spec that connects ends disconnected through the product.
+  myslabsFake: async ({ context }, use) => {
+    await use(new MyslabsFake(context, LAUNCH_GATE));
   },
   // NEO-592 (Jason, 2026-11-18): after a red test the worker's account is reset by
   // the bootstrap's own route, so the worker's next test, or the CI retry, starts

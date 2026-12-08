@@ -2,6 +2,7 @@
 
 import { action, internalAction } from "./_generated/server";
 import type { ActionCtx } from "./_generated/server";
+import type { Id } from "./_generated/dataModel";
 import { api, internal } from "./_generated/api";
 import { v } from "convex/values";
 import { getCurrentUserId } from "./auth";
@@ -17,6 +18,9 @@ import type { CredentialTestProperties } from "./observability";
 import { isPlatformPaused } from "./marketplacePause";
 import { ebayConfig, ebayConfigured, fakeEbayRequested } from "./lib/ebayEnv";
 import { withdrawOffer, type EbaySellerSession } from "./adapters/ebaySeller";
+import { fakeMyslabsRequested, myslabsConfig, myslabsConfigured } from "./lib/myslabsEnv";
+import { deleteSlab, type MyslabsSellerSession } from "./adapters/myslabsSeller";
+import { waitForMyslabsDrainToStandDown } from "./lib/myslabsDrainWait";
 import {
   fakeBscCredentialKeyFor,
   fakeBscCredentialKeyPrefixFor,
@@ -232,6 +236,7 @@ function credentialFailureMessage(error: unknown, site: string): string {
   if (error instanceof BrowserServiceOutdatedError) return error.userMessage;
   if (error instanceof FakeBscBrowserNotFakeError) return error.userMessage;
   if (error instanceof FakeEbayBrowserNotFakeError) return error.userMessage;
+  if (error instanceof FakeMyslabsBrowserNotFakeError) return error.userMessage;
   return `Could not reach ${siteDisplayName(site)} to verify your credentials. Nothing was saved — please try again.`;
 }
 
@@ -248,6 +253,8 @@ let cachedContract: {
   version: number;
   bscTarget: "real" | "fake" | null;
   ebayFake: boolean | null;
+  /** NEO-749: true only when the service said exactly `true`: it would honour a fake MySlabs key. */
+  myslabsFake: boolean | null;
   checkedAt: number;
 } | null = null;
 
@@ -307,6 +314,7 @@ async function assertBrowserContract(headers: Record<string, string>): Promise<v
     contractVersion?: unknown;
     bscTarget?: unknown;
     ebayFake?: unknown;
+    myslabsFake?: unknown;
   };
 
   // A service predating NEO-143 does not report the field at all. Treat that as
@@ -317,7 +325,8 @@ async function assertBrowserContract(headers: Record<string, string>): Promise<v
   // is neither answer, so a fake deployment refuses it.
   const bscTarget = body.bscTarget === "real" || body.bscTarget === "fake" ? body.bscTarget : null;
   const ebayFake = typeof body.ebayFake === "boolean" ? body.ebayFake : null;
-  cachedContract = { url, version, bscTarget, ebayFake, checkedAt: now };
+  const myslabsFake = typeof body.myslabsFake === "boolean" ? body.myslabsFake : null;
+  cachedContract = { url, version, bscTarget, ebayFake, myslabsFake, checkedAt: now };
 
   if (version < REQUIRED_CONTRACT_VERSION) {
     throw new BrowserServiceOutdatedError(version, REQUIRED_CONTRACT_VERSION);
@@ -438,6 +447,77 @@ function assertBrowserTalksToFakeEbay(path: string, body: unknown, operation: st
 }
 
 /**
+ * NEO-749 — the first browser-service contract version that has the MySlabs
+ * routes (`POST /myslabs/connect`, `/myslabs/refresh`). Not folded into
+ * `REQUIRED_CONTRACT_VERSION`: an older service still serves every other call,
+ * so only a request to a `/myslabs/` route waits for it.
+ */
+const REQUIRED_MYSLABS_CONTRACT_VERSION = 3;
+
+/**
+ * NEO-749 — thrown when a deployment wired to the fake MySlabs is about to
+ * send a MySlabs credential call (`/myslabs/*`, or any `/credentials/*` call
+ * naming a MySlabs key) to a browser service that does not say it would honour
+ * a fake MySlabs key (`/health` `myslabsFake: true`). Never sent.
+ */
+export class FakeMyslabsBrowserNotFakeError extends Error {
+  readonly userMessage =
+    "This test deployment's MySlabs connection is not set up for the test MySlabs. Nothing was changed.";
+
+  constructor(readonly reported: boolean | null) {
+    super(
+      `This deployment uses the fake MySlabs but the browser service reports myslabsFake=${reported === null ? "missing" : String(reported)}. ` +
+        `Refusing to send a MySlabs credential call.`,
+    );
+    this.name = "FakeMyslabsBrowserNotFakeError";
+  }
+}
+
+const MYSLABS_KEY_MARK = "myslabs-credentials-";
+
+/** Whether a browser-service request names a MySlabs credential (its route, path or body). */
+function namesMyslabsCredential(path: string, body: unknown): boolean {
+  if (path.split(/[?#]/)[0].startsWith("/myslabs/")) return true;
+  if (path.includes(MYSLABS_KEY_MARK)) return true;
+  return typeof body === "string" && body.includes(MYSLABS_KEY_MARK);
+}
+
+/**
+ * NEO-749 — the MySlabs counterpart of `assertBrowserTalksToFakeEbay`, and the
+ * version gate for the MySlabs routes. A `/myslabs/` route needs the service's
+ * `contractVersion` to be at least 3 (an older one answers 404, which would
+ * read as "service not ready" at best); in fake mode (`MYSLABS_ENVIRONMENT=
+ * fake`, usable or not) a request naming a MySlabs credential also needs
+ * `myslabsFake: true`. Reads the probe `browserAuthHeaders` has just made or
+ * trusted, so it adds no call. Logs the route and what the service reported,
+ * never a key.
+ */
+function assertBrowserSupportsMyslabs(path: string, body: unknown, operation: string): void {
+  if (!namesMyslabsCredential(path, body)) return;
+  const url = browserUrl();
+  const contract = cachedContract && cachedContract.url === url ? cachedContract : null;
+  if (path.split(/[?#]/)[0].startsWith("/myslabs/")) {
+    const version = contract?.version ?? 0;
+    if (version < REQUIRED_MYSLABS_CONTRACT_VERSION) {
+      throw new BrowserServiceOutdatedError(version, REQUIRED_MYSLABS_CONTRACT_VERSION);
+    }
+  }
+  if (!fakeMyslabsRequested()) return;
+  const reported = contract?.myslabsFake ?? null;
+  if (reported === true) return;
+  console.error(
+    JSON.stringify({
+      msg: "fake_myslabs_browser_not_fake",
+      platform: "myslabs",
+      operation,
+      route: browserRouteOf(path),
+      reported: reported === null ? "missing" : String(reported),
+    }),
+  );
+  throw new FakeMyslabsBrowserNotFakeError(reported);
+}
+
+/**
  * Auth headers for a browser-service call, gated on the contract check.
  *
  * Every outbound call funnels through here — including `loginWithRetry`, which
@@ -469,6 +549,8 @@ export async function browserFetch(
   assertBrowserTalksToFakeBsc(path, init.body, "browserFetch");
   // NEO-555: likewise for eBay.
   assertBrowserTalksToFakeEbay(path, init.body, "browserFetch");
+  // NEO-749: the MySlabs routes need contract v3, and a fake key needs a fake service.
+  assertBrowserSupportsMyslabs(path, init.body, "browserFetch");
   const startedAt = Date.now();
   try {
     return await fetch(`${browserUrl()}${path}`, {
@@ -513,7 +595,27 @@ export function credKey(site: string, userId: string) {
   if (site === "ebay" && fakeEbayRequested()) {
     return fakeEbayCredentialKeyFor(userId, process.env.CONVEX_CLOUD_URL);
   }
+  // NEO-749: the same for MySlabs on a deployment that asked for the fake
+  // MySlabs (`MYSLABS_ENVIRONMENT=fake`, usable or not).
+  if (site === "myslabs" && fakeMyslabsRequested()) {
+    return fakeMyslabsCredentialKeyFor(userId, process.env.CONVEX_CLOUD_URL);
+  }
   return `${site}-credentials-${userId}`;
+}
+
+/** Every browser-service key this deployment's fake MySlabs sessions are stored under starts with this. Throws without a usable `CONVEX_CLOUD_URL`. */
+export function fakeMyslabsCredentialKeyPrefixFor(cloudUrl: string | undefined): string {
+  return `myslabs-credentials-fake-${fakeBscPrefixFor(cloudUrl)}`;
+}
+
+/**
+ * NEO-749 — a test user's fake MySlabs session key,
+ * `myslabs-credentials-fake-<convexSlug>-<clerkUserId>`: the eBay key's twin
+ * (`fakeEbayCredentialKeyFor`), for the same reason. The browser service gives
+ * it the fake target and refuses it in production.
+ */
+export function fakeMyslabsCredentialKeyFor(userId: string, cloudUrl: string | undefined): string {
+  return `${fakeMyslabsCredentialKeyPrefixFor(cloudUrl)}${userId}`;
 }
 
 /** Every browser-service key this deployment's fake eBay sessions are stored under starts with this. Throws without a usable `CONVEX_CLOUD_URL`. */
@@ -851,7 +953,7 @@ const fakeSessionCleanupValidator = v.object({
  */
 async function deleteFakeSessionsForSite(
   ctx: Pick<ActionCtx, "runMutation" | "runQuery">,
-  site: "buysportscards" | "ebay",
+  site: "buysportscards" | "ebay" | "myslabs",
   prefix: string,
   userIds: string[],
   truncated: boolean,
@@ -893,10 +995,12 @@ async function deleteFakeSessionsForSite(
 }
 
 /**
- * NEO-552 / NEO-555 — the end-of-run cleanup of this deployment's fake
- * sessions, BuySportsCards and (since NEO-555) eBay. Each one is a Secret
- * Manager secret (`buysportscards-credentials-fake-<slug>-<userId>`,
- * `ebay-credentials-fake-<slug>-<userId>`; see `credKey`), and Secret Manager
+ * NEO-552 / NEO-555 / NEO-749 — the end-of-run cleanup of this deployment's
+ * fake sessions, BuySportsCards, eBay (since NEO-555) and MySlabs (since
+ * NEO-749). Each one is a Secret Manager secret
+ * (`buysportscards-credentials-fake-<slug>-<userId>`,
+ * `ebay-credentials-fake-<slug>-<userId>`,
+ * `myslabs-credentials-fake-<slug>-<userId>`; see `credKey`), and Secret Manager
  * bills per active version, so the E2E workflow calls this after both passes
  * (`e2e.yml`, the `e2e` job) rather than leaving one secret per test user per
  * preview per site. The browser service's 72 h TTL on fake keys is the
@@ -904,12 +1008,13 @@ async function deleteFakeSessionsForSite(
  *
  * For every user on this deployment (`testing.fakeBscCleanupUserIds`) it
  * deletes that user's fake key for each site that is in fake mode (BSC:
- * `fakeBscMode`; eBay: `EBAY_ENVIRONMENT=fake`). A site NOT in fake mode is
+ * `fakeBscMode`; eBay: `EBAY_ENVIRONMENT=fake`; MySlabs:
+ * `MYSLABS_ENVIRONMENT=fake`). A site NOT in fake mode is
  * skipped: a bare key there is a real session. Outside fake mode altogether
  * (production, or a deployment on the real marketplaces) it deletes nothing
  * and says `{fake: false}`.
  *
- * Answer: `{fake: true, bsc?: {users, deleted, failed, truncated}, ebay?: {...}}`,
+ * Answer: `{fake: true, bsc?: {users, deleted, failed, truncated}, ebay?: {...}, myslabs?: {...}}`,
  * one object per site that was in fake mode (`e2e.yml` reads them with jq).
  *
  * Internal: reached only by `convex run` with the deployment's deploy key, like
@@ -924,14 +1029,18 @@ export const deleteFakeSessionsFromCli = internalAction({
       fake: v.literal(true),
       bsc: v.optional(fakeSessionCleanupValidator),
       ebay: v.optional(fakeSessionCleanupValidator),
+      myslabs: v.optional(fakeSessionCleanupValidator),
     }),
   ),
   handler: async (
     ctx,
-  ): Promise<{ fake: false } | { fake: true; bsc?: FakeSessionCleanup; ebay?: FakeSessionCleanup }> => {
+  ): Promise<
+    { fake: false } | { fake: true; bsc?: FakeSessionCleanup; ebay?: FakeSessionCleanup; myslabs?: FakeSessionCleanup }
+  > => {
     const bscFake = fakeBscMode();
     const ebayFake = fakeEbayRequested();
-    if (!process.env.TESTING_RESET_SECRET || (!bscFake && !ebayFake)) {
+    const myslabsFake = fakeMyslabsRequested();
+    if (!process.env.TESTING_RESET_SECRET || (!bscFake && !ebayFake && !myslabsFake)) {
       console.log(JSON.stringify({ msg: "fake_session_cleanup", outcome: "not_fake" }));
       return { fake: false };
     }
@@ -940,16 +1049,23 @@ export const deleteFakeSessionsFromCli = internalAction({
     // is provably this deployment's, so nothing is deleted.
     const bscPrefix = bscFake ? fakeBscCredentialKeyPrefixFor(process.env.CONVEX_CLOUD_URL) : null;
     const ebayPrefix = ebayFake ? fakeEbayCredentialKeyPrefixFor(process.env.CONVEX_CLOUD_URL) : null;
+    const myslabsPrefix = myslabsFake ? fakeMyslabsCredentialKeyPrefixFor(process.env.CONVEX_CLOUD_URL) : null;
     const { userIds, truncated } = (await ctx.runQuery(internal.testing.fakeBscCleanupUserIds, {})) as {
       userIds: string[];
       truncated: boolean;
     };
-    const out: { fake: true; bsc?: FakeSessionCleanup; ebay?: FakeSessionCleanup } = { fake: true };
+    const out: { fake: true; bsc?: FakeSessionCleanup; ebay?: FakeSessionCleanup; myslabs?: FakeSessionCleanup } = {
+      fake: true,
+    };
     if (bscPrefix !== null) out.bsc = await deleteFakeSessionsForSite(ctx, "buysportscards", bscPrefix, userIds, truncated);
     if (ebayPrefix !== null) out.ebay = await deleteFakeSessionsForSite(ctx, "ebay", ebayPrefix, userIds, truncated);
+    if (myslabsPrefix !== null) {
+      out.myslabs = await deleteFakeSessionsForSite(ctx, "myslabs", myslabsPrefix, userIds, truncated);
+    }
     for (const [platform, result] of [
       ["buysportscards", out.bsc],
       ["ebay", out.ebay],
+      ["myslabs", out.myslabs],
     ] as const) {
       if (!result) continue;
       console.log(
@@ -1331,7 +1447,7 @@ export async function actingUserId(
  */
 export const getSiteTokenForUser = internalAction({
   args: {
-    site: v.union(v.literal("buysportscards"), v.literal("sportlots"), v.literal("ebay")),
+    site: v.union(v.literal("buysportscards"), v.literal("sportlots"), v.literal("ebay"), v.literal("myslabs")),
     userId: v.string(),
   },
   returns: v.union(
@@ -1355,7 +1471,7 @@ export const getSiteTokenForUser = internalAction({
  */
 export const refreshSiteTokenForUser = internalAction({
   args: {
-    site: v.union(v.literal("buysportscards"), v.literal("sportlots"), v.literal("ebay")),
+    site: v.union(v.literal("buysportscards"), v.literal("sportlots"), v.literal("ebay"), v.literal("myslabs")),
     userId: v.string(),
   },
   returns: v.object({ refreshed: v.boolean() }),
@@ -1400,6 +1516,8 @@ async function siteTokenFor(
   // NEO-415: a deployment not wired to eBay never asks the service for an
   // eBay token (and never self-heals a flag on its answer).
   if (args.site === "ebay" && !ebayConfigured()) return null;
+  // NEO-749: likewise for MySlabs.
+  if (args.site === "myslabs" && !myslabsConfigured()) return null;
 
   try {
     // NEO-552 — fake mode: never use another deployment's BSC session.
@@ -1651,6 +1769,12 @@ async function refreshSiteToken(
         // with the stored refresh token (eBay's refresh grant) and stores
         // it; the caller re-reads the cached token. Already under the lock.
         return await refreshEbayToken(ctx, userId);
+      }
+      if (site === "myslabs") {
+        // NEO-749: no login either. MySlabs' client-credentials grant has no
+        // refresh token, so the browser service presents the stored key again
+        // and stores the new 24 h bearer; the caller re-reads the cached token.
+        return await refreshMyslabsToken(ctx, userId);
       }
       console.warn(`[refreshSiteToken] no refresh handler for site: ${site}`);
       return false;
@@ -2884,6 +3008,461 @@ async function refreshEbayToken(
   logEbayCredentialCall("refresh", startedAt, errorClass ?? "unreadable", response.status);
   if (response.status === 401 && errorClass === "reauth_required") {
     await ctx.runMutation(internal.userProfile.setSiteReauthState, { userId, site: "ebay", needsReauth: true });
+  }
+  return false;
+}
+
+// ─── NEO-749: MySlabs (an API key, no password, no consent page) ─────────────
+//
+// A MySlabs seller pastes the ONE key MySlabs hands out (a base64 of
+// `client_id:client_secret`, from https://www.myslabs.com/api/v2/keys; NB never
+// fetches it). The browser service holds it in Secret Manager and does every
+// token exchange; Convex never stores, returns or logs it:
+//   POST /myslabs/connect  {key: <secret id>, myslabsKey: <pasted string>}
+//                          → 200 {accountKey, expiresAt}
+//                          | 400 bad_request | 401 invalid_client | 403 not_seller
+//                          | 502/503 unavailable | 500 internal
+//   POST /myslabs/refresh  {key}                  → {token, expiresAt}
+// Reading the 24 h bearer is the existing `GET /credentials/<key>/token`, and
+// disconnect is the existing `DELETE /credentials/<key>`. Every one runs under
+// the per-(user, "myslabs") credential lock. Both /myslabs/ routes need the
+// service's `contractVersion` to be 3 or more (`assertBrowserSupportsMyslabs`).
+// `accountKey` (sha256 hex of the client id) is the one-owner-per-account key,
+// stored on the profile (`marketplaceAccountIds.myslabsAccountKey`); the check
+// itself is `listingSync.setUpListing` (`sellerAccountHolder`), as for eBay.
+
+/** What a MySlabs connect can come back with (NB-side words, never MySlabs'). */
+export type MyslabsConnectError =
+  | "busy"
+  | "notConfigured"
+  /** MySlabs refused the key (401 invalid_client). Nothing was stored. */
+  | "keyNotAccepted"
+  /** The key works but the account is not an approved seller (403 not_seller). */
+  | "notSeller"
+  /** A different MySlabs account than the one NB has slabs on (409 account_switch). Nothing was stored. */
+  | "accountSwitch"
+  | "unavailable"
+  | "serviceNotReady"
+  | "badRequest"
+  | "internal";
+
+const myslabsConnectErrorValidator = v.union(
+  v.literal("busy"),
+  v.literal("notConfigured"),
+  v.literal("keyNotAccepted"),
+  v.literal("notSeller"),
+  v.literal("accountSwitch"),
+  v.literal("unavailable"),
+  v.literal("serviceNotReady"),
+  v.literal("badRequest"),
+  v.literal("internal"),
+);
+
+/** The longest pasted key the browser service reads (its `MAX_KEY_LENGTH`). */
+const MYSLABS_PASTED_KEY_MAX_LENGTH = 1024;
+/** `accountKey` as the service sends it: sha256, lower-case hex. */
+const MYSLABS_ACCOUNT_KEY_RE = /^[0-9a-f]{64}$/;
+
+/** Operation and outcome only: never a key, a token, a slab id or a response body. */
+function logMyslabsCredentialCall(operation: string, startedAt: number, outcome: string, httpStatus?: number): void {
+  console.log(
+    JSON.stringify({
+      msg: "myslabs_credential_call",
+      platform: "myslabs",
+      operation,
+      outcome,
+      ...(httpStatus !== undefined ? { httpStatus } : {}),
+      durationMs: Date.now() - startedAt,
+    }),
+  );
+}
+
+type MyslabsConnectResult = { ok: true } | { ok: false; error: MyslabsConnectError };
+
+/** A thrown browser-service call: an older or fake-less service is "not ready", anything else "unavailable". */
+function myslabsCallFailure(err: unknown): MyslabsConnectError {
+  return err instanceof BrowserServiceOutdatedError || err instanceof FakeMyslabsBrowserNotFakeError
+    ? "serviceNotReady"
+    : "unavailable";
+}
+
+/**
+ * Best effort: a session the service stored but NB refused (`DELETE
+ * /credentials/<key>`; already under the lock), and the saved sign-in with it,
+ * so no flag claims a session that is gone. Logged; never throws. When the
+ * DELETE fails the session is still at rest and the sign-in stays saved, so the
+ * credential is flagged `needsReauth` (so is a DELETE that worked but whose
+ * status removal threw, same path): the seller is asked to connect again
+ * (which replaces the stored session) and the drain, which refuses a
+ * `needsReauth` credential, does not work on it. The drain hold stays with the
+ * caller either way.
+ */
+async function discardMyslabsSession(ctx: Pick<ActionCtx, "runMutation">, userId: string, reason: string): Promise<void> {
+  const startedAt = Date.now();
+  let discarded = false;
+  try {
+    const response = await browserFetch(`/credentials/${credKey("myslabs", userId)}`, {
+      method: "DELETE",
+      headers: await browserAuthHeaders(),
+    });
+    await response.body?.cancel().catch(() => undefined);
+    logMyslabsCredentialCall(`discard_${reason}`, startedAt, response.ok ? "ok" : "http_error", response.status);
+    discarded = response.ok || response.status === 404;
+  } catch {
+    logMyslabsCredentialCall(`discard_${reason}`, startedAt, "network");
+  }
+  if (discarded) {
+    try {
+      await ctx.runMutation(internal.userProfile.removeSiteCredentialStatus, { userId, site: "myslabs" });
+      return;
+    } catch {
+      // The session is gone but its saved sign-in stays: the flag path below.
+      logMyslabsCredentialCall(`discard_${reason}`, startedAt, "status_remove_failed");
+    }
+  }
+  try {
+    await ctx.runMutation(internal.userProfile.setSiteReauthState, {
+      userId,
+      site: "myslabs",
+      needsReauth: true,
+      markStored: true,
+    });
+  } catch {
+    logMyslabsCredentialCall(`discard_${reason}`, startedAt, "reauth_flag_failed");
+  }
+}
+
+/**
+ * Hands the pasted MySlabs key to the browser service (`POST /myslabs/connect`:
+ * it proves the key with MySlabs, then stores it), then records the
+ * connection: the account key on the profile, the settings row with its
+ * webhook token (minted on the first connect, kept by a replace) and the saved
+ * sign-in, which starts listing (`updateSiteCredentialStatus` →
+ * `listingSync.setUpListing`, or the E2E marker for `listing: "testOff"`).
+ * Nothing is stored when MySlabs refuses the key. A refusal AFTER the service
+ * stored a session (no usable account key, the record throwing) discards it.
+ */
+export const connectMyslabs = internalAction({
+  args: {
+    userId: v.string(),
+    /** The string the seller pasted. Sent to the browser service and nowhere else; never logged or returned. */
+    key: v.string(),
+    listing: v.union(v.literal("save"), v.literal("testOff")),
+  },
+  returns: v.union(
+    v.object({ ok: v.literal(true) }),
+    v.object({ ok: v.literal(false), error: myslabsConnectErrorValidator }),
+  ),
+  handler: async (ctx, args): Promise<MyslabsConnectResult> => {
+    if (!myslabsConfigured()) return { ok: false, error: "notConfigured" };
+    const pasted = args.key.trim();
+    if (pasted.length === 0 || pasted.length > MYSLABS_PASTED_KEY_MAX_LENGTH) return { ok: false, error: "badRequest" };
+    // The drain stands still while the key is replaced (as Disconnect does
+    // before it touches anything): a link turning `posting` after the guard
+    // below read the links, while the service swapped the key for another
+    // account's, would leave NB with slabs on one account and the key of
+    // another. Held before the lock; a refusal below puts it back.
+    const heldSince = await ctx.runMutation(internal.myslabsConnect.holdMyslabsDrain, { ownerId: args.userId });
+    const release = async () => {
+      if (heldSince !== null) {
+        await ctx.runMutation(internal.myslabsConnect.releaseMyslabsDrain, { ownerId: args.userId, startedAt: heldSince });
+      }
+    };
+    if (!(await waitForMyslabsDrainToStandDown(ctx, args.userId))) {
+      await release();
+      return { ok: false, error: "busy" };
+    }
+    // Set once the service has answered ok: from there the session is the
+    // new one and the drain only comes back through the paths below.
+    let serviceStored = false;
+    try {
+      return await withCredentialLock<MyslabsConnectResult>(
+        ctx,
+        args.userId,
+        "myslabs",
+        "store",
+        async () => {
+          const startedAt = Date.now();
+          // While NB has slabs out on the account the profile names, the service
+          // is told to accept only that account's key (`409 account_switch`
+          // before it overwrites the stored one).
+          const guard: { expectAccountKey: string | null } = await ctx.runQuery(
+            internal.myslabsConnect.connectGuard,
+            { ownerId: args.userId },
+          );
+          let response: Response;
+          try {
+            response = await browserFetch("/myslabs/connect", {
+              method: "POST",
+              headers: { ...(await browserAuthHeaders()), "Content-Type": "application/json" },
+              body: JSON.stringify({
+                key: credKey("myslabs", args.userId),
+                myslabsKey: pasted,
+                ...(guard.expectAccountKey !== null ? { expectAccountKey: guard.expectAccountKey } : {}),
+              }),
+            });
+          } catch (err) {
+            logMyslabsCredentialCall("connect", startedAt, "network");
+            return { ok: false, error: myslabsCallFailure(err) };
+          }
+          if (!response.ok) {
+            const errorClass = await serviceErrorClass(response);
+            logMyslabsCredentialCall("connect", startedAt, errorClass ?? "unreadable", response.status);
+            if (response.status === 404 && errorClass === null) return { ok: false, error: "serviceNotReady" };
+            if (errorClass === "invalid_client") return { ok: false, error: "keyNotAccepted" };
+            if (errorClass === "not_seller") return { ok: false, error: "notSeller" };
+            if (response.status === 409 && errorClass === "account_switch") return { ok: false, error: "accountSwitch" };
+            if (errorClass === "bad_request") return { ok: false, error: "badRequest" };
+            if (errorClass === "internal") return { ok: false, error: "internal" };
+            return { ok: false, error: "unavailable" };
+          }
+          // From here the service has stored a session: every refusal discards it.
+          serviceStored = true;
+          const body = (await response.json().catch(() => null)) as { accountKey?: unknown } | null;
+          const accountKey = typeof body?.accountKey === "string" ? body.accountKey : "";
+          if (!MYSLABS_ACCOUNT_KEY_RE.test(accountKey)) {
+            // NB cannot tell whose session it is, so it cannot check
+            // one-owner-per-account: refuse to keep it.
+            logMyslabsCredentialCall("connect", startedAt, "no_account_key", response.status);
+            await discardMyslabsSession(ctx, args.userId, "no_account_key");
+            return { ok: false, error: "unavailable" };
+          }
+          let recorded: { kind: "accountSwitch" } | { kind: "recorded"; staleLinks: boolean };
+          try {
+            recorded = await ctx.runMutation(internal.myslabsConnect.recordMyslabsConnection, {
+              ownerId: args.userId,
+              accountKey,
+            });
+          } catch {
+            logMyslabsCredentialCall("connect", startedAt, "record_failed", response.status);
+            await discardMyslabsSession(ctx, args.userId, "record_failed");
+            return { ok: false, error: "internal" };
+          }
+          if (recorded.kind === "accountSwitch") {
+            // The service's own check normally stops this first.
+            logMyslabsCredentialCall("connect", startedAt, "account_switch", response.status);
+            await discardMyslabsSession(ctx, args.userId, "account_switch");
+            return { ok: false, error: "accountSwitch" };
+          }
+          if (recorded.staleLinks) {
+            // Rows a Disconnect kept (live, pending) from the account it left:
+            // their slab ids mean nothing on this one, so they are deleted
+            // (those slabs stay up on the old account; Disconnect told the
+            // collector how many).
+            let purged = false;
+            let pages = 0;
+            for (let cursor: string | null = null; pages < MAX_STALE_LINK_PAGES; pages += 1) {
+              const page: { cursor: string; isDone: boolean } = await ctx.runMutation(
+                internal.myslabsConnect.purgeMyslabsLinksPage,
+                { ownerId: args.userId, cursor, dropHeld: true },
+              );
+              if (page.isDone) {
+                purged = true;
+                break;
+              }
+              cursor = page.cursor;
+            }
+            if (!purged) {
+              // Cut short: rows of the old account remain and the record keeps
+              // reporting them (`staleLinks`), so the next connect carries on.
+              // Listing stays held (the drain must not work them against this
+              // account's key) and is not started: the seller connects again.
+              // The session the service stored is discarded: no key at rest
+              // while the screen says not connected. The profile keeps the
+              // account key, so the next connect still finds the stale rows.
+              logMyslabsCredentialCall("connect_stale_links", startedAt, "partial");
+              await discardMyslabsSession(ctx, args.userId, "stale_links_partial");
+              return { ok: false, error: "internal" };
+            }
+            logMyslabsCredentialCall("connect_stale_links", startedAt, "cleared");
+          }
+          // Done with the key: listing goes back as it was, so the sign-in
+          // saved below finds it running (a replaced key starts no new walk).
+          await release();
+          logMyslabsCredentialCall("connect", startedAt, "ok", response.status);
+          await ctx.runMutation(internal.userProfile.updateSiteCredentialStatus, {
+            userId: args.userId,
+            site: "myslabs",
+            hasCredentials: true,
+            needsReauth: false,
+            listing: args.listing,
+          });
+          return { ok: true };
+        },
+        { ok: false, error: "busy" },
+      );
+    } finally {
+      // The service never stored a session (refused, unreachable, lock busy,
+      // throw): the old key and account stand, so listing goes back. Once it
+      // has stored one, the paths above own the drain.
+      if (!serviceStored) await release();
+    }
+  },
+});
+
+/** Time Disconnect spends taking slabs down under the lock (the lock's lease is 5 minutes). */
+const MYSLABS_WITHDRAW_BUDGET_MS = 3 * 60 * 1000;
+/** A cached MySlabs bearer closer than this to expiring is renewed before Disconnect uses it. */
+const MYSLABS_TOKEN_MIN_LIFE_MS = 5 * 60 * 1000;
+
+/**
+ * A MySlabs bearer token for work that already holds the owner's credential
+ * lock (Disconnect): the cached one, renewed first (`refreshMyslabsToken`, no
+ * second lock) when it is missing or about to lapse. Null when there is none
+ * to be had.
+ */
+async function myslabsTokenUnderLock(ctx: Pick<ActionCtx, "runMutation">, userId: string): Promise<string | null> {
+  const cached = await readCachedToken("myslabs", userId).catch(() => null);
+  if (cached === "not_found") return null;
+  const fresh =
+    cached !== null && (cached.expiresAt === undefined || cached.expiresAt - Date.now() > MYSLABS_TOKEN_MIN_LIFE_MS);
+  if (fresh) return cached.token;
+  if (!(await refreshMyslabsToken(ctx, userId))) return cached?.token ?? null;
+  const renewed = await readCachedToken("myslabs", userId).catch(() => null);
+  return renewed !== null && renewed !== "not_found" ? renewed.token : null;
+}
+
+/**
+ * Takes every live NB slab on the owner's MySlabs account down (a slab with a
+ * payment pending is left alone, as the drain leaves it) and marks each link
+ * ended, a page at a time (`myslabsConnect.liveMyslabsLinksPage`,
+ * `markMyslabsLinksEnded`). `session` null (MySlabs paused, not wired, no token
+ * to be had) or dead (MySlabs refused the token): nothing more is sent and
+ * every live slab left counts as not ended. Returns how
+ * many were ended and how many are still live.
+ */
+async function withdrawLiveMyslabsSlabs(
+  ctx: Pick<ActionCtx, "runQuery" | "runMutation" | "runAction">,
+  userId: string,
+  session: MyslabsSellerSession | null,
+): Promise<{ ended: number; notEnded: number }> {
+  const startedAt = Date.now();
+  let ended = 0;
+  let notEnded = 0;
+  for (let cursor: string | null = null; ; ) {
+    const page: { slabs: Array<{ linkId: Id<"myslabsListingLinks">; slabId: string }>; cursor: string; isDone: boolean } =
+      await ctx.runQuery(internal.myslabsConnect.liveMyslabsLinksPage, { ownerId: userId, cursor });
+    const endedLinks: Array<Id<"myslabsListingLinks">> = [];
+    for (const slab of page.slabs) {
+      if (!session || session.dead || Date.now() - startedAt > MYSLABS_WITHDRAW_BUDGET_MS) {
+        notEnded += 1;
+        continue;
+      }
+      // `deleteSlab` takes a 404 (MySlabs no longer has it) as done.
+      const r = await deleteSlab(ctx, session, slab.slabId);
+      if (r.ok) endedLinks.push(slab.linkId);
+      else notEnded += 1;
+    }
+    if (endedLinks.length > 0) {
+      await ctx.runMutation(internal.myslabsConnect.markMyslabsLinksEnded, { ownerId: userId, linkIds: endedLinks });
+      ended += endedLinks.length;
+    }
+    if (page.isDone) break;
+    cursor = page.cursor;
+  }
+  return { ended, notEnded };
+}
+
+/**
+ * Disconnect, all under the owner's MySlabs credential lock (`delete`), so no
+ * drain's token refresh or second connect runs beside it, in THIS order:
+ * every live NB slab is withdrawn on MySlabs and its link marked ended, THEN
+ * the stored session goes (`DELETE /credentials/<key>`; 404 is already gone)
+ * with the saved sign-in, the link rows go except any still live or with a
+ * payment pending, and the profile's account key and the webhook token go
+ * (`myslabsConnect.forgetMyslabsConnection`; the settings stay). The caller
+ * stopped listing first. A session that will not delete changes nothing more:
+ * `ok: false`. `notEnded`: slabs still live on MySlabs.
+ */
+export const disconnectMyslabsAndWithdraw = internalAction({
+  args: { userId: v.string() },
+  returns: v.object({ ok: v.boolean(), notEnded: v.number() }),
+  handler: async (ctx, args): Promise<{ ok: boolean; notEnded: number }> => {
+    return await withCredentialLock<{ ok: boolean; notEnded: number }>(
+      ctx,
+      args.userId,
+      "myslabs",
+      "delete",
+      async () => {
+        const startedAt = Date.now();
+        const config = myslabsConfig();
+        let session: MyslabsSellerSession | null = null;
+        if (config && !isPlatformPaused("myslabs")) {
+          const token = await myslabsTokenUnderLock(ctx, args.userId);
+          // Renewed just now (or fresh): a 401 is final, never a second refresh under this lock.
+          if (token) session = { ownerId: args.userId, token, config, reauthAttempted: true, dead: false };
+        }
+        const withdrawn = await withdrawLiveMyslabsSlabs(ctx, args.userId, session);
+        logMyslabsCredentialCall("disconnect_withdraw", startedAt, session ? "ok" : "no_session");
+        try {
+          const response = await browserFetch(`/credentials/${credKey("myslabs", args.userId)}`, {
+            method: "DELETE",
+            headers: await browserAuthHeaders(),
+          });
+          await response.body?.cancel().catch(() => undefined);
+          logMyslabsCredentialCall("disconnect", startedAt, response.ok ? "ok" : "http_error", response.status);
+          if (!response.ok && response.status !== 404) return { ok: false, notEnded: withdrawn.notEnded };
+        } catch {
+          logMyslabsCredentialCall("disconnect", startedAt, "network");
+          return { ok: false, notEnded: withdrawn.notEnded };
+        }
+        await ctx.runMutation(internal.userProfile.removeSiteCredentialStatus, { userId: args.userId, site: "myslabs" });
+        let keptLive = 0;
+        for (let cursor: string | null = null; ; ) {
+          const page: { cursor: string; isDone: boolean; keptLive: number } = await ctx.runMutation(
+            internal.myslabsConnect.purgeMyslabsLinksPage,
+            { ownerId: args.userId, cursor },
+          );
+          keptLive += page.keptLive;
+          if (page.isDone) break;
+          cursor = page.cursor;
+        }
+        await ctx.runMutation(internal.myslabsConnect.forgetMyslabsConnection, { ownerId: args.userId });
+        return { ok: true, notEnded: keptLive };
+      },
+      { ok: false, notEnded: 0 },
+    );
+  },
+});
+
+/**
+ * The MySlabs branch of `refreshSiteToken` (already under the credential
+ * lock): asks the browser service to present the stored key again and store a
+ * new bearer. True when it did; `invalid_client` (MySlabs refused the key, or
+ * none is stored) flags `needsReauth`; anything else (MySlabs or the store
+ * down, an older service) is a failed refresh that writes nothing.
+ */
+async function refreshMyslabsToken(ctx: Pick<ActionCtx, "runMutation">, userId: string): Promise<boolean> {
+  if (!myslabsConfigured()) return false;
+  const startedAt = Date.now();
+  let response: Response;
+  try {
+    response = await browserFetch("/myslabs/refresh", {
+      method: "POST",
+      headers: { ...(await browserAuthHeaders()), "Content-Type": "application/json" },
+      body: JSON.stringify({ key: credKey("myslabs", userId) }),
+    });
+  } catch {
+    logMyslabsCredentialCall("refresh", startedAt, "network");
+    return false;
+  }
+  if (response.ok) {
+    // The body carries the new bearer: dropped unread; the caller re-reads the cached token.
+    await response.body?.cancel().catch(() => undefined);
+    logMyslabsCredentialCall("refresh", startedAt, "ok", response.status);
+    // A listing state a failed discard left held keeps its re-auth prompt.
+    await ctx.runMutation(internal.userProfile.setSiteReauthState, {
+      userId,
+      site: "myslabs",
+      needsReauth: false,
+      keepWhileHeld: true,
+    });
+    return true;
+  }
+  const errorClass = await serviceErrorClass(response);
+  logMyslabsCredentialCall("refresh", startedAt, errorClass ?? "unreadable", response.status);
+  if (response.status === 401 && errorClass === "invalid_client") {
+    await ctx.runMutation(internal.userProfile.setSiteReauthState, { userId, site: "myslabs", needsReauth: true });
   }
   return false;
 }

@@ -39,7 +39,7 @@ export const EMPTY_SYNC_STATUS: SyncStatus = { platforms: [] };
 
 export function stubListing(over: Partial<ListingExtension> = {}): ListingExtension {
   return {
-    useSettings: () => ({ bsc: LISTING, ebay: NOT_CONNECTED }),
+    useSettings: () => ({ bsc: LISTING, ebay: NOT_CONNECTED, myslabs: NOT_CONNECTED }),
     syncVariant: async () => ({ queued: true }),
     setContainerListed: async () => {},
     useSyncStatus: () => EMPTY_SYNC_STATUS,

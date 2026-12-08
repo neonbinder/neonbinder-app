@@ -9,7 +9,7 @@ These platforms primarily deal with complete sets (currently being refactored fo
 
 ## ListByCard Platforms  
 These platforms primarily deal with individual cards:
-- **MySlabs** (`myslabs.ts`)
+- **MySlabs** (`myslabsSeller.ts`): the seller client NB lists slabs through (NEO-749); there is no search adapter
 - **MyCardPost** (`mycardpost.ts`)
 
 ## Architecture
@@ -34,20 +34,8 @@ Each platform has its own adapter file that implements either `CardAdapter` or `
 // This functionality will be replaced with new available sets identification features
 ```
 
-#### Search for Cards (MySlabs, MyCardPost)
+#### Search for Cards (MyCardPost)
 ```typescript
-// Search MySlabs
-const mySlabsResults = await convex.runAction(
-  api.adapters.myslabs.searchMySlabs,
-  {
-    cardName: "LeBron James",
-    year: 2022,
-    sport: "basketball",
-    manufacturer: "Panini",
-    condition: "gem mint",
-  }
-);
-
 // Search MyCardPost
 const myCardPostResults = await convex.runAction(
   api.adapters.mycardpost.searchMyCardPost,
@@ -73,7 +61,7 @@ const allCardResults = await convex.runAction(
     manufacturer: "Topps",
     condition: "mint",
     maxPrice: 100,
-    platforms: ["myslabs", "mycardpost"], // Optional: specify platforms
+    platforms: ["mycardpost"], // Optional: specify platforms
   }
 );
 ```

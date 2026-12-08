@@ -6,13 +6,14 @@
  * must never load.
  */
 
-export type Marketplace = "bsc" | "sportlots" | "ebay";
+export type Marketplace = "bsc" | "sportlots" | "ebay" | "myslabs";
 
 /** How a marketplace badge reads. `short` fits a small pill; `name` is for an accessible name. */
 export const MARKETPLACES: Record<Marketplace, { name: string; short: string }> = {
   bsc: { name: "BuySportsCards", short: "BSC" },
   sportlots: { name: "SportLots", short: "SportLots" },
   ebay: { name: "eBay", short: "eBay" },
+  myslabs: { name: "MySlabs", short: "MySlabs" },
 };
 
 /** A row turns the warning colour from day 2. */

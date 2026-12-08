@@ -23,7 +23,7 @@ import { PanelLink } from "./panelLink";
  * card for is named by the sale's own words (`SaleLine.title`), or "A sale
  * with no title" (inside an opened order, "An item with no title"), as plain
  * text; the screen never says the card is not in NB, and such a line is not a
- * problem. Only an oversold line is. The counts say "items" when an eBay order
+ * problem. Only an oversold line is. The counts say "items" when an eBay or MySlabs order
  * has such a line, as the Sales tab does (BuySportsCards lines are always cards).
  *
  * With orders to ship, Out the Door also links to Inventory's Pick List, where
@@ -36,12 +36,23 @@ const CARD_LINK =
   "block rounded-sm underline decoration-ink-3/60 underline-offset-2 hover:text-neon-blue-text hover:decoration-current focus-outline";
 
 /**
- * "item" when an eBay order has a line NB holds no card for (it may not be a
- * card at all), else "card": the same word the Sales tab picks.
- * BuySportsCards lines are always cards.
+ * "item" when an eBay or MySlabs order has a line NB holds no card for (it may
+ * not be a card at all), else "card": the same word the Sales tab picks
+ * (NEO-749). BuySportsCards and SportLots lines are always cards.
  */
 export function unitOf(order: Pick<UnshippedSale, "marketplace" | "lines">): "card" | "item" {
-  return order.marketplace === "ebay" && order.lines.some((l) => !l.card) ? "item" : "card";
+  switch (order.marketplace) {
+    case "bsc":
+    case "sportlots":
+      return "card";
+    case "ebay":
+    case "myslabs":
+      return order.lines.some((l) => !l.card) ? "item" : "card";
+    default: {
+      const unreachable: never = order.marketplace;
+      return unreachable;
+    }
+  }
 }
 
 /** Whether Needs a Look has anything in it. */

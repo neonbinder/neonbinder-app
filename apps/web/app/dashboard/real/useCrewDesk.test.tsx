@@ -6,10 +6,19 @@
  */
 
 import { ConvexError } from "convex/values";
-import { describe, expect, it } from "vitest";
-import { crewDeskOf, crewErrorMessage, reportedKeysOf, reportKey, type CrewMineRaw, type CrewWaitingRaw } from "./useCrewDesk";
+import { renderHook } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { MARKETPLACES } from "../dash-labels";
+import { crewDeskOf, crewErrorMessage, reportedKeysOf, reportKey, useRealCrew, type CrewMineRaw, type CrewWaitingRaw } from "./useCrewDesk";
 import type { SyncAlertsRaw } from "./useDashboardServer";
 import { crewFixOf, syncStatusOf } from "./useRealDashboard";
+
+const crewMocks = vi.hoisted(() => ({ sendReport: vi.fn(), mine: undefined as unknown }));
+vi.mock("convex/react", () => ({
+  useQuery: () => crewMocks.mine,
+  useMutation: () => crewMocks.sendReport,
+}));
+vi.mock("@/src/hooks/useIsAdmin", () => ({ useIsAdmin: () => ({ isAdmin: false }) }));
 
 type Raw = Record<string, unknown>;
 const mineOf = (raw: Raw): CrewMineRaw =>
@@ -171,5 +180,35 @@ describe("which held-back sets the crew fixes", () => {
     const status = syncStatusOf(raw, undefined)!;
     expect(status.problems[0].variantId).toBe("variant-9");
     expect(status.problems[0].crewFix).toBe("all");
+  });
+});
+
+describe("a report on a MySlabs held-back card", () => {
+  afterEach(() => {
+    crewMocks.sendReport.mockReset();
+    crewMocks.mine = undefined;
+  });
+
+  it("goes to the crew naming MySlabs, as a listing platform a report can name", async () => {
+    crewMocks.mine = mineOf({});
+    crewMocks.sendReport.mockResolvedValue({ id: "req-1" });
+    const { result } = renderHook(() => useRealCrew());
+    const sent = await result.current.report({ variantId: "v1", platform: "myslabs", note: " held back " });
+    expect(crewMocks.sendReport).toHaveBeenCalledWith({ variantId: "v1", platform: "myslabs", note: "held back" });
+    expect(sent).toMatchObject({ requestId: "req-1" });
+  });
+
+  it("still refuses a report on a marketplace that does not list, without calling the backend", async () => {
+    crewMocks.mine = mineOf({});
+    const { result } = renderHook(() => useRealCrew());
+    const sent = await result.current.report({ variantId: "v1", platform: "sportlots", note: "" });
+    expect(sent).toEqual({ error: "That marketplace can't take a report." });
+    expect(crewMocks.sendReport).not.toHaveBeenCalled();
+  });
+
+  it("an open MySlabs report reads as a report row that names MySlabs", () => {
+    const desk = crewDeskOf(mineOf({ reports: [{ ...report("m", 5), platform: "myslabs" }] }), undefined)!;
+    expect(desk.mine[0].platform).toBe("myslabs");
+    expect(MARKETPLACES[desk.mine[0].platform!].name).toBe("MySlabs");
   });
 });

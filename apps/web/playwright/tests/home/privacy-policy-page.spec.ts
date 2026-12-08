@@ -1,10 +1,10 @@
 // R1: the public, signed-out Privacy Policy at /privacy (NEO-421) is reachable
 // from the landing page footer and from the About page, and reads as a policy:
-// one h1, an eBay section, a contact address, and it passes axe in light and dark.
+// one h1, eBay and MySlabs sections, a contact address, and it passes axe in light and dark.
 import { test, expect, expectAccessible } from "../../support/fixtures";
 
 test(
-  "Privacy policy: reachable from the landing footer and About, with its eBay section and contact address",
+  "Privacy policy: reachable from the landing footer and About, with its eBay and MySlabs sections and contact address",
   { tag: ["@smoke", "@home"] },
   async ({ page }) => {
     // Signed out: every test starts in a fresh browser context (R4).
@@ -31,6 +31,18 @@ test(
       .click();
     await expect(page).toHaveURL(/\/privacy#ebay$/);
     await expect(ebay.getByRole("heading", { level: 2, name: "eBay", exact: true })).toBeInViewport();
+
+    // The MySlabs section (NEO-749), reached the same way: what NeonBinder does
+    // with a MySlabs key and its webhook.
+    const myslabs = page.getByRole("region", { name: "MySlabs", exact: true });
+    const myslabsHeading = myslabs.getByRole("heading", { level: 2, name: "MySlabs", exact: true });
+    await expect(myslabsHeading).toBeVisible();
+    await page
+      .getByRole("navigation", { name: "Policy sections" })
+      .getByRole("link", { name: "MySlabs", exact: true })
+      .click();
+    await expect(page).toHaveURL(/\/privacy#myslabs$/);
+    await expect(myslabsHeading).toBeInViewport();
 
     // Where privacy questions and deletion requests go.
     const contact = page.getByRole("region", { name: "Contact us", exact: true });

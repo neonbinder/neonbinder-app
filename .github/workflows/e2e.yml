@@ -577,6 +577,29 @@ jobs:
           done
           echo "Convex preview EBAY_ENVIRONMENT set to fake (read-back ok); sandbox eBay config removed"
 
+      # NEO-749: MySlabs is the fake too. MYSLABS_ENVIRONMENT=fake is honoured only
+      # beside TESTING_RESET_SECRET and the fake BSC base set above (myslabsConfig in
+      # convex/lib/myslabsEnv.ts); it never falls back to production. Convex holds no
+      # MySlabs key and the browser service needs no MySlabs env var. Written every run
+      # and read back, like the eBay switch, so a silent no-op fails here.
+      - name: Point the Convex preview at the fake MySlabs
+        working-directory: apps/web
+        env:
+          CONVEX_DEPLOY_KEY: ${{ secrets.CONVEX_PREVIEW_DEPLOY_KEY }}
+          CONVEX_NAME: ${{ needs.setup.outputs.convex_name }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CONVEX_DEPLOY_KEY:-}" ]; then
+            echo "::error::CONVEX_PREVIEW_DEPLOY_KEY is not set. Add a Convex *preview* deploy key for the monorepo project as a repo secret."
+            exit 1
+          fi
+          "$GITHUB_WORKSPACE/.github/scripts/convex-env-retry.sh" env set MYSLABS_ENVIRONMENT fake --deployment "$CONVEX_NAME"
+          got=$(npx --yes convex@1.39.1 env get MYSLABS_ENVIRONMENT --deployment "$CONVEX_NAME")
+          if [ "$got" != "fake" ]; then
+            echo "::error::read-back mismatch for MYSLABS_ENVIRONMENT: expected fake, got '$got'"; exit 1
+          fi
+          echo "Convex preview MYSLABS_ENVIRONMENT set to fake (read-back ok)"
+
       - name: Set NEONBINDER_ENRICHMENT_FIXTURES on the Convex preview
         working-directory: apps/web
         env:
@@ -2323,13 +2346,13 @@ jobs:
             echo "The preview is not on the fake marketplaces; no sessions to delete."
             exit 0
           fi
-          # Per-site counts (NEO-555): one object per site, `bsc` and `ebay`, each
+          # Per-site counts (NEO-555): one object per site, `bsc`, `ebay` and `myslabs`, each
           # {users, deleted, failed, truncated}. A site missing from the answer
           # counts as nothing to report, never as a failure of the cleanup.
-          summary=$(jq -r '[(.bsc // empty | "bsc: users=\(.users) deleted=\(.deleted) failed=\(.failed) truncated=\(.truncated)"), (.ebay // empty | "ebay: users=\(.users) deleted=\(.deleted) failed=\(.failed) truncated=\(.truncated)")] | join("; ")' "$out" 2>/dev/null || echo "unreadable answer")
+          summary=$(jq -r '[(.bsc // empty | "bsc: users=\(.users) deleted=\(.deleted) failed=\(.failed) truncated=\(.truncated)"), (.ebay // empty | "ebay: users=\(.users) deleted=\(.deleted) failed=\(.failed) truncated=\(.truncated)"), (.myslabs // empty | "myslabs: users=\(.users) deleted=\(.deleted) failed=\(.failed) truncated=\(.truncated)")] | join("; ")' "$out" 2>/dev/null || echo "unreadable answer")
           [ -n "$summary" ] || summary="unreadable answer"
-          failed=$(jq -r '[(.bsc // empty), (.ebay // empty)] | map(.failed // 0) | add // 0' "$out" 2>/dev/null || echo "?")
-          truncated=$(jq -r '[(.bsc // empty), (.ebay // empty)] | map(.truncated // false) | any' "$out" 2>/dev/null || echo "?")
+          failed=$(jq -r '[(.bsc // empty), (.ebay // empty), (.myslabs // empty)] | map(.failed // 0) | add // 0' "$out" 2>/dev/null || echo "?")
+          truncated=$(jq -r '[(.bsc // empty), (.ebay // empty), (.myslabs // empty)] | map(.truncated // false) | any' "$out" 2>/dev/null || echo "?")
           if [ "$failed" != "0" ] || [ "$truncated" != "false" ]; then
             echo "::warning::Some fake sessions were not deleted (${summary}); the 72 h TTL will remove them."
           else

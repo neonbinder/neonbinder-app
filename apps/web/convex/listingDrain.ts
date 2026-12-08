@@ -48,7 +48,12 @@ import type { Doc, Id } from "./_generated/dataModel";
 import type { ActionCtx, MutationCtx, QueryCtx } from "./_generated/server";
 import { internalAction, internalMutation, internalQuery } from "./_generated/server";
 import { internal } from "./_generated/api";
-import { listingPlatformValidator, listingProblemReasonValidator, listingSyncStepValidator } from "./schema";
+import {
+  collectionCopyGradingValidator,
+  listingPlatformValidator,
+  listingProblemReasonValidator,
+  listingSyncStepValidator,
+} from "./schema";
 import {
   kickListingDrain,
   listingCredentialOf,
@@ -59,8 +64,10 @@ import {
   sellerAccountHolder,
 } from "./listingOutbox";
 import { ebayConfigured } from "./lib/ebayEnv";
+import { myslabsConfigured } from "./lib/myslabsEnv";
 import { ebaySetupMissing } from "./lib/ebayListing";
 import { drainEbayOwnerImpl } from "./listingDrainEbay";
+import { drainMyslabsOwnerImpl } from "./listingDrainMyslabs";
 import { copyPhotoObjectKey, MAX_COPY_PHOTO_BYTES } from "./copyPhotos";
 import {
   chainWithoutInsertAncestors,
@@ -263,6 +270,7 @@ export const claimDrain = internalMutation({
         v.literal("needsReauth"),
         v.literal("setupIncomplete"),
         v.literal("awaitingSeller"),
+        v.literal("throttled"),
       ),
     }),
   ),
@@ -328,6 +336,25 @@ export const claimDrain = internalMutation({
         }
         return { claimed: false as const, reason: "setupIncomplete" as const };
       }
+    }
+    if (args.platform === "myslabs") {
+      // NEO-749: a deployment not wired to MySlabs drains nothing (quietly).
+      if (!myslabsConfigured()) {
+        if (state.drainScheduledAt !== undefined || state.drainRequested !== undefined) {
+          await ctx.db.patch(state._id, { drainScheduledAt: undefined, drainRequested: undefined, lastUpdated: now });
+        }
+        return { claimed: false as const, reason: "off" as const };
+      }
+    }
+    // NEO-749: the platform answered 429 and named when to come back
+    // (`throttledUntil`; only MySlabs writes it). Nothing is sent before then.
+    // The queue waits; the run that met the 429 scheduled a drain for that
+    // moment, and an old stamp is simply in the past.
+    if (state.throttledUntil !== undefined && state.throttledUntil > now) {
+      if (state.drainScheduledAt !== undefined || state.drainRequested !== undefined) {
+        await ctx.db.patch(state._id, { drainScheduledAt: undefined, drainRequested: undefined, lastUpdated: now });
+      }
+      return { claimed: false as const, reason: "throttled" as const };
     }
     if (state.drainLeaseToken !== undefined && (state.drainLeaseExpiresAt ?? 0) > now) {
       // Drop the latch that scheduled this run and ask the live run to run
@@ -752,6 +779,8 @@ const finishOutcomeValidator = v.union(
   v.object({
     kind: v.literal("ok"),
     counts: v.object({ listed: v.number(), pushed: v.number(), zeroed: v.number(), skipped: v.number() }),
+    /** NEO-749 (MySlabs): cards under the owner's minimum price; one summary number, never a per-card problem. */
+    belowMinimum: v.optional(v.number()),
     problems: v.array(storedProblemValidator),
     problemsTotal: v.number(),
     conditionsPushed: v.array(v.string()),
@@ -849,6 +878,7 @@ export const finishVariant = internalMutation({
         lastSuccessAt: now,
         lastError: undefined,
         counts: o.counts,
+        belowMinimum: o.belowMinimum,
         problems: o.problems.slice(0, MAX_STORED_PROBLEMS),
         problemsTotal: o.problemsTotal,
         conditionsPushed: [...pushed],
@@ -1337,6 +1367,8 @@ const copyOutValidator = v.object({
   acquiredOn: v.optional(v.string()),
   creationTime: v.number(),
   hasPhotos: v.boolean(),
+  /** NEO-749: the copy's grader, grade and cert (MySlabs lists one slab per graded copy); absent on a raw copy. */
+  grading: v.optional(collectionCopyGradingValidator),
 });
 export type CopyOut = typeof copyOutValidator.type;
 
@@ -1386,6 +1418,7 @@ export const variantCopiesPage = internalQuery({
         ...(row.acquiredOn !== undefined ? { acquiredOn: row.acquiredOn } : {}),
         creationTime: row._creationTime,
         hasPhotos: row.hasPhotos === true,
+        ...(row.grading !== undefined ? { grading: row.grading } : {}),
       });
     }
     return { copies, cursor: page.continueCursor, isDone: page.isDone };
@@ -1522,7 +1555,11 @@ export interface DrainReport {
     /** NEO-415: eBay is not wired on this deployment. */
     | "notConfigured"
     /** NEO-483: no BuySportsCards seller account stored yet; its read is armed, nothing was sent. */
-    | "awaitingSeller";
+    | "awaitingSeller"
+    /** NEO-749: MySlabs answered 429 and named when to come back (`throttledUntil`); nothing was sent. */
+    | "throttled"
+    /** NEO-749: MySlabs refused the account as not an approved seller (403); nothing more was sent. */
+    | "notSeller";
 }
 
 type SessionResult = BscSellerResult<BscSellerSession>;
@@ -1562,8 +1599,16 @@ export async function drainOwnerImpl(
   opts: DrainOptions = {},
 ): Promise<DrainReport> {
   // NEO-415: eBay is card-level and has its own walk (`listingDrainEbay`);
-  // everything below is BuySportsCards' sheet-level push, unchanged.
-  if (args.platform === "ebay") return await drainEbayOwnerImpl(ctx, args, opts);
+  // NEO-749: so is MySlabs (`drainMyslabsOwnerImpl`, a seam until its walk
+  // lands); everything below is BuySportsCards' sheet-level push, unchanged.
+  switch (args.platform) {
+    case "ebay":
+      return await drainEbayOwnerImpl(ctx, args, opts);
+    case "myslabs":
+      return await drainMyslabsOwnerImpl(ctx, args, opts);
+    case "bsc":
+      break;
+  }
   const now = opts.now ?? Date.now;
   const budgetMs = opts.budgetMs ?? DRAIN_BUDGET_MS;
   const startedAt = now();

@@ -2,6 +2,7 @@ import { Request, Response, Router } from "express";
 import { CONTRACT_VERSION } from "../contract-version";
 import { bscTarget } from "../bsc-endpoints";
 import { readEbayOAuthConfig, resolveFakeEbayTarget } from "../services/ebay-oauth";
+import { resolveFakeMyslabsTarget } from "../services/myslabs-token";
 
 /**
  * GET /health. Moved out of index.ts (NEO-552) so a test can mount it: index.ts
@@ -32,6 +33,12 @@ import { readEbayOAuthConfig, resolveFakeEbayTarget } from "../services/ebay-oau
  *     not describe fake keys, so dev can serve sandbox and fake side by side.
  * Neither carries a value from the eBay config beyond its environment name.
  *
+ * `myslabsFake` (NEO-749) is the same question for the fake MySlabs: true when
+ * this process would honour a `myslabs-credentials-fake-...` key (a valid fake
+ * URL and caller key, never in prod). Additive, and Convex reads it only in
+ * fake mode, as it does `ebayFake`. There is no `myslabsTarget`: a bare MySlabs
+ * key always goes to the real MySlabs, which needs no app configured here.
+ *
  * Deliberately does NOT report the Cloud Run revision name: nothing needs it.
  * Every route, this one included, is IAM-gated.
  */
@@ -46,6 +53,7 @@ export function createHealthRouter(env: Record<string, string | undefined> = pro
       bscTarget: bscTarget(env),
       ebayFake: resolveFakeEbayTarget(env).ok,
       ebayTarget: readEbayOAuthConfig(env)?.environment ?? null,
+      myslabsFake: resolveFakeMyslabsTarget(env).ok,
     });
   });
   return router;
