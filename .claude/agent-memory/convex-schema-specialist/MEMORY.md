@@ -49,3 +49,4 @@
 - [Store named facts, not positions](store-named-facts-not-positions.md) — never persist renumberable cut-step numbers; conversions carry only cardNumberPrefix metadata
 - [Migrating into a new table](migrating-into-a-new-table.md) — backfilled rows invert _creationTime; sort on explicit times; window duplicates; migratedTo on legacy; pointer union is the two-release part
 - [Request kind widening blast radius](request-kind-widening-blast-radius.md) — new requests kind in schema alone: ~16 typecheck errors (requests/crewDesk/collectionRequests) + registry pin
+- [Running total over summary rows](running-total-over-summary-rows.md) — delta in the count-writing mutation; paged recount, cursor on the total row; summed = id <= cursor
