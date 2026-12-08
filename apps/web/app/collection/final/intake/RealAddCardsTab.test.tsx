@@ -3969,7 +3969,7 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
 
   it("e on the selected card opens its front, and the tab's keys stop while the viewer is open", () => {
     showPair();
-    const yes = screen.getByRole("button", { name: `Yes, save ${CARD}` });
+    const yes = screen.getByRole("button", { name: `Save ${CARD}` });
     yes.focus();
     fireEvent.keyDown(yes, { key: "e" });
     expect(viewerHeading(`Front of ${CARD}`)).toBeTruthy();
@@ -3983,7 +3983,7 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
 
   it("with the card drawer open, a key from another dialog never reaches the drawer's card", () => {
     showPair();
-    const yes = screen.getByRole("button", { name: `Yes, save ${CARD}` });
+    const yes = screen.getByRole("button", { name: `Save ${CARD}` });
     yes.focus();
     fireEvent.keyDown(yes, { key: "o" });
     const drawer = document.getElementById("intake-drawer-title")?.closest<HTMLElement>('[role="dialog"]');
@@ -4227,7 +4227,7 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
 
     it("p jumps to the selected card's price", () => {
       boxWithMin(150);
-      const yes = screen.getByRole("button", { name: `Yes, save ${CARD}` });
+      const yes = screen.getByRole("button", { name: `Save ${CARD}` });
       yes.focus();
       fireEvent.keyDown(yes, { key: "p" });
       expect(document.activeElement).toBe(priceField());
@@ -4322,10 +4322,10 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
 
     describe("a box card saves with a price (Jason, 2026-11-10)", () => {
       const WAIT = INTAKE_NEEDS_PRICE_LINE;
-      const yes = () => screen.getByRole("button", { name: `Yes, save ${CARD}` });
+      const yes = () => screen.getByRole("button", { name: `Save ${CARD}` });
       const focusLands = () => waitFor(() => expect(document.activeElement).toBe(priceField()));
 
-      it("with no Min price and no common price the card says so under its price, tied to the field and to Yes", async () => {
+      it("with no Min price and no common price the card says so under its price, tied to the field and to Save", async () => {
         const { container, rerender, runId } = boxWithMin(undefined);
         const line = screen.getByText(WAIT);
         expect(priceField()!.getAttribute("aria-describedby")?.split(" ")).toContain(line.id);
@@ -4337,7 +4337,7 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
         });
       });
 
-      it("Yes, y and Enter in the count save nothing and send focus to the card's price", async () => {
+      it("Save, y and Enter in the count save nothing and send focus to the card's price", async () => {
         boxWithMin(undefined);
         fireEvent.click(yes());
         await focusLands();
@@ -4365,7 +4365,7 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
         );
       });
 
-      it("a price typed and left, then Yes, saves: the kept price counts before the row comes back with it", async () => {
+      it("a price typed and left, then Save: the kept price counts before the row comes back with it", async () => {
         const { runId } = boxWithMin(undefined);
         const field = priceField()!;
         fireEvent.focus(field);
@@ -4556,7 +4556,7 @@ describe("NEO-760: focus lands on the first card's Count", () => {
 
   it("d on the second card lands on the first card's Count", async () => {
     show([1, 2, 3]);
-    const second = screen.getByRole("button", { name: "Yes, save #2 Player 2" });
+    const second = screen.getByRole("button", { name: "Save #2 Player 2" });
     second.focus();
     fireEvent.keyDown(second, { key: "d" });
     await onCount(1);
@@ -4564,7 +4564,7 @@ describe("NEO-760: focus lands on the first card's Count", () => {
 
   it("d on the first card lands on the new first card's Count, before and after the row leaves", async () => {
     const { lane } = show([1, 2, 3]);
-    const first = screen.getByRole("button", { name: "Yes, save #1 Player 1" });
+    const first = screen.getByRole("button", { name: "Save #1 Player 1" });
     first.focus();
     fireEvent.keyDown(first, { key: "d" });
     await onCount(2);
@@ -4575,15 +4575,15 @@ describe("NEO-760: focus lands on the first card's Count", () => {
 
   it("u lands on the first card left too", async () => {
     show([1, 2]);
-    const second = screen.getByRole("button", { name: "Yes, save #2 Player 2" });
+    const second = screen.getByRole("button", { name: "Save #2 Player 2" });
     second.focus();
     fireEvent.keyDown(second, { key: "u" });
     await onCount(1);
   });
 
-  it("y on a card's Yes lands on the first card left, not the next one", async () => {
+  it("y on a card's Save lands on the first card left, not the next one", async () => {
     show([1, 2, 3]);
-    const second = screen.getByRole("button", { name: "Yes, save #2 Player 2" });
+    const second = screen.getByRole("button", { name: "Save #2 Player 2" });
     second.focus();
     fireEvent.keyDown(second, { key: "y" });
     await onCount(1);
@@ -4611,7 +4611,7 @@ describe("NEO-760: focus lands on the first card's Count", () => {
 
   it("the last card going lands on the Needs you heading", async () => {
     show([1]);
-    const only = screen.getByRole("button", { name: "Yes, save #1 Player 1" });
+    const only = screen.getByRole("button", { name: "Save #1 Player 1" });
     only.focus();
     fireEvent.keyDown(only, { key: "d" });
     await waitFor(() => expect(document.activeElement).toBe(heading()));
@@ -4619,7 +4619,7 @@ describe("NEO-760: focus lands on the first card's Count", () => {
 
   it("cards arriving on the emptied lane take focus from the heading to the first card's Count", async () => {
     const { lane } = show([1]);
-    const only = screen.getByRole("button", { name: "Yes, save #1 Player 1" });
+    const only = screen.getByRole("button", { name: "Save #1 Player 1" });
     only.focus();
     fireEvent.keyDown(only, { key: "d" });
     await waitFor(() => expect(document.activeElement).toBe(heading()));
@@ -4656,5 +4656,117 @@ describe("NEO-760: focus lands on the first card's Count", () => {
     lane([1, 2]);
     await act(async () => {});
     expect(document.activeElement).toBe(done);
+  });
+
+  /** Open card `n`'s drawer from its tile (the `o` key), returning the drawer's dialog. */
+  const openDrawer = (n: number) => {
+    const yes = screen.getByRole("button", { name: `Save #${n} Player ${n}` });
+    yes.focus();
+    fireEvent.keyDown(yes, { key: "o" });
+    return screen.getByRole("dialog");
+  };
+  /** Past the frames the drawer's own focus-restore and the landing run in. */
+  const pastFrames = async () => {
+    for (let i = 0; i < 3; i++) await act(async () => new Promise<void>((r) => requestAnimationFrame(() => r())));
+    await act(async () => new Promise<void>((r) => setTimeout(r, 30)));
+  };
+
+  describe("from the card drawer", () => {
+    it.each([
+      ["Save this card", /^Save this card$/],
+      ["Unpair", /Unpair/],
+      ["Set aside", /Set aside/],
+    ])("%s on the second of three closes the drawer and lands on the first card's Count", async (_label, name) => {
+      show([1, 2, 3]);
+      const drawer = openDrawer(2);
+      fireEvent.click(within(drawer).getByRole("button", { name }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await pastFrames();
+      expect(document.activeElement).toBe(count(1));
+    });
+  });
+
+  describe("from a tile's buttons", () => {
+    it("Save on the second of three lands on the first card's Count", async () => {
+      show([1, 2, 3]);
+      fireEvent.click(screen.getByRole("button", { name: "Save #2 Player 2" }));
+      await onCount(1);
+      await pastFrames();
+      expect(document.activeElement).toBe(count(1));
+    });
+
+    const repeating = () => {
+      const runId = freshRunId();
+      setRun(runId, { images: imagesOf([1, 2, 3]) });
+      mocks.data.pairs = pairsOf([1, 2, 3]);
+      mocks.data.matches = [1, 2, 3].map((n) => rowOf(n, n === 2 ? { repeatOfPairId: "pair1" } : {}));
+      render(<Tab runId={runId} />);
+    };
+
+    it("the move-on answer to an already-in-this-run card lands on the first card's Count", async () => {
+      repeating();
+      fireEvent.click(screen.getByRole("button", { name: "Same card, set it aside" }));
+      await onCount(1);
+    });
+
+    it("a non-moving answer keeps focus on that card's first button", async () => {
+      repeating();
+      const tile = screen.getByRole("button", { name: "Second copy" }).closest("li")!;
+      fireEvent.click(screen.getByRole("button", { name: "Second copy" }));
+      await pastFrames();
+      expect(document.activeElement).toBe(tile.querySelector("button:not(:disabled)"));
+      expect(tile.contains(document.activeElement)).toBe(true);
+    });
+  });
+
+  describe("cards arriving on a lane that opened empty", () => {
+    const opensEmpty = () => {
+      const runId = freshRunId();
+      setRun(runId, { images: [] });
+      mocks.data.pairs = [];
+      mocks.data.matches = [];
+      const view = render(<Tab runId={runId} />);
+      const lane = (to: number[]) => {
+        mocks.data.images = imagesOf(to);
+        mocks.data.pairs = pairsOf(to);
+        mocks.data.matches = to.map((n) => rowOf(n));
+        view.rerender(<Tab runId={runId} />);
+      };
+      return { lane };
+    };
+
+    it("land on the first card's Count when focus is on the page", async () => {
+      const { lane } = opensEmpty();
+      await act(async () => {});
+      (document.activeElement as HTMLElement | null)?.blur();
+      lane([1, 2]);
+      await onCount(1);
+    });
+
+    it("land on the first card's Count when focus is on the Needs you heading", async () => {
+      const { lane } = opensEmpty();
+      await act(async () => {});
+      act(() => heading().focus());
+      lane([1, 2]);
+      await onCount(1);
+    });
+
+    it("leave focus in a dialog the tab did not open", async () => {
+      const { lane } = opensEmpty();
+      await act(async () => {});
+      const other = document.createElement("div");
+      other.setAttribute("role", "dialog");
+      const inside = document.createElement("button");
+      other.append(inside);
+      document.body.append(other);
+      try {
+        act(() => inside.focus());
+        lane([1, 2]);
+        await pastFrames();
+        expect(document.activeElement).toBe(inside);
+      } finally {
+        other.remove();
+      }
+    });
   });
 });
