@@ -1,0 +1,288 @@
+/**
+ * NEO-752 — `planNewParallelCards`: which of a collected parallel's marketplace
+ * cards are new. Pure; plain fixtures in the style of `parallelCardLink.test.ts`.
+ */
+
+import { describe, expect, test } from "vitest";
+import type { FetchedParallelCard } from "./parallelCardLink";
+import {
+  planNewParallelCards,
+  type ExistingParallelCard,
+  type NewParallelCardsInput,
+} from "./parallelNewCards";
+
+/** A card already on the parallel, named by who is on it. */
+function onParallel(
+  opts: Partial<ExistingParallelCard> & { id: string; who: string },
+): ExistingParallelCard {
+  const { who, ...rest } = opts;
+  return {
+    cardNumber: "1",
+    cardName: who,
+    namesOnCard: [who],
+    isTeamCard: false,
+    isVariation: false,
+    ...rest,
+  };
+}
+
+/** A source (insert) card. */
+function sourceCard(opts: { id: string; who: string; cardNumber: string }) {
+  return onParallel(opts);
+}
+
+function onMarketplace(
+  opts: Partial<FetchedParallelCard> & { ref: string; who: string },
+): FetchedParallelCard {
+  const { who, ...rest } = opts;
+  return { cardNumber: "1", cardName: who, players: [who], ...rest };
+}
+
+function plan(input: Partial<NewParallelCardsInput>) {
+  return planNewParallelCards({
+    existing: [],
+    source: [],
+    fetched: {},
+    prefixes: {},
+    ...input,
+  });
+}
+
+describe("planNewParallelCards — a card the parallel lacks", () => {
+  test("Hutchinson 142 against an existing Hutchinson and player Y 142 is born", () => {
+    const hutchinson = onParallel({
+      id: "p1",
+      who: "Aidan Hutchinson",
+      cardNumber: "141",
+      bscRef: "b-141",
+    });
+    const y = onParallel({ id: "p2", who: "Player Y", cardNumber: "142", bscRef: "b-y" });
+    const fetched = {
+      bsc: [
+        onMarketplace({ ref: "b-141", who: "Aidan Hutchinson", cardNumber: "141" }),
+        onMarketplace({ ref: "b-y", who: "Player Y", cardNumber: "142" }),
+        onMarketplace({ ref: "b-142", who: "Aidan Hutchinson", cardNumber: "142" }),
+      ],
+    };
+    const result = plan({ existing: [hutchinson, y], fetched });
+    expect(result.born).toEqual([{ cardNumber: "142", bsc: fetched.bsc[2] }]);
+    expect(result.copies).toEqual([]);
+    expect(result.ties.bsc).toEqual([]);
+    expect(result.alreadyHere.bsc).toEqual([fetched.bsc[0], fetched.bsc[1]]);
+  });
+
+  test("it is still born when the existing cards hold no ref and nothing matches", () => {
+    const existing = [onParallel({ id: "p1", who: "Aidan Hutchinson", cardNumber: "141" })];
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-142", who: "Aidan Hutchinson", cardNumber: "142" })],
+    };
+    const result = plan({ existing, fetched });
+    expect(result.born).toHaveLength(1);
+    expect(result.alreadyHere.bsc).toEqual([]);
+  });
+
+  test("a ref a parallel card already holds is not new", () => {
+    const existing = [
+      onParallel({ id: "p1", who: "Aidan Hutchinson", cardNumber: "142", slRef: "sl-1" }),
+    ];
+    const fetched = {
+      sportlots: [onMarketplace({ ref: "sl-1", who: "Aidan Hutchinson", cardNumber: "9" })],
+    };
+    const result = plan({ existing, fetched });
+    expect(result.alreadyHere.sportlots).toEqual(fetched.sportlots);
+    expect(result.born).toEqual([]);
+    expect(result.copies).toEqual([]);
+    expect(result.ties.sportlots).toEqual([]);
+  });
+
+  test("an unlinked existing card with the same key is not new, and is left untouched", () => {
+    const existing = [onParallel({ id: "p1", who: "Aidan Hutchinson", cardNumber: "142" })];
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-142", who: "Aidan Hutchinson", cardNumber: "142" })],
+    };
+    const result = plan({ existing, fetched });
+    expect(result.alreadyHere.bsc).toEqual(fetched.bsc);
+    expect(result.born).toEqual([]);
+    expect(result.copies).toEqual([]);
+    expect(result.ties.bsc).toEqual([]);
+  });
+
+  test("two candidates for one unlinked card are a tie, never given to the first", () => {
+    const existing = [onParallel({ id: "p1", who: "Aidan Hutchinson", cardNumber: "142" })];
+    const fetched = {
+      bsc: [
+        onMarketplace({ ref: "b-a", who: "Aidan Hutchinson", cardNumber: "142" }),
+        onMarketplace({ ref: "b-b", who: "Aidan Hutchinson", cardNumber: "142" }),
+      ],
+    };
+    const result = plan({ existing, fetched });
+    expect(result.ties.bsc).toEqual(fetched.bsc);
+    expect(result.alreadyHere.bsc).toEqual([]);
+    expect(result.born).toEqual([]);
+    expect(result.copies).toEqual([]);
+  });
+
+  test("a card two unlinked cards both want is a tie", () => {
+    const existing = [
+      onParallel({ id: "p1", who: "Aidan Hutchinson", cardNumber: "142" }),
+      onParallel({ id: "p2", who: "Aidan Hutchinson", cardNumber: "142" }),
+    ];
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-a", who: "Aidan Hutchinson", cardNumber: "142" })],
+    };
+    const result = plan({ existing, fetched });
+    expect(result.ties.bsc).toEqual(fetched.bsc);
+    expect(result.born).toEqual([]);
+  });
+
+  test("a side that was not asked contributes nothing", () => {
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-1", who: "Aidan Hutchinson", cardNumber: "142" })],
+    };
+    const result = plan({ fetched });
+    expect(result.born).toEqual([{ cardNumber: "142", bsc: fetched.bsc[0] }]);
+    expect(result.alreadyHere.sportlots).toEqual([]);
+    expect(result.ties.sportlots).toEqual([]);
+  });
+});
+
+describe("planNewParallelCards — a source card the parallel lacks", () => {
+  test("a new card that pairs with a source card the parallel lacks is a copy", () => {
+    const source = [sourceCard({ id: "s1", who: "Aidan Hutchinson", cardNumber: "142" })];
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-1", who: "Aidan Hutchinson", cardNumber: "142" })],
+      sportlots: [onMarketplace({ ref: "sl-1", who: "Aidan Hutchinson", cardNumber: "142" })],
+    };
+    const result = plan({ source, fetched });
+    expect(result.copies).toEqual([
+      { sourceCardId: "s1", bsc: fetched.bsc[0], sportlots: fetched.sportlots[0] },
+    ]);
+    expect(result.born).toEqual([]);
+  });
+
+  test("a source card whose key is already on the parallel is a tie, not a copy", () => {
+    const existing = [
+      onParallel({ id: "p1", who: "Player Y", cardNumber: "142", bscRef: "b-y" }),
+    ];
+    const source = [sourceCard({ id: "s1", who: "Player Y", cardNumber: "142" })];
+    const fetched = {
+      bsc: [
+        onMarketplace({ ref: "b-y", who: "Player Y", cardNumber: "142" }),
+        onMarketplace({ ref: "b-y2", who: "Player Y", cardNumber: "142" }),
+      ],
+    };
+    const result = plan({ existing, source, fetched });
+    expect(result.alreadyHere.bsc).toEqual([fetched.bsc[0]]);
+    expect(result.ties.bsc).toEqual([fetched.bsc[1]]);
+    expect(result.copies).toEqual([]);
+    expect(result.born).toEqual([]);
+  });
+
+  test("two source cards that both claim a new card leave it a tie", () => {
+    const source = [
+      sourceCard({ id: "s1", who: "Aidan Hutchinson", cardNumber: "142" }),
+      sourceCard({ id: "s2", who: "Aidan Hutchinson", cardNumber: "142" }),
+    ];
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-1", who: "Aidan Hutchinson", cardNumber: "142" })],
+    };
+    const result = plan({ source, fetched });
+    expect(result.ties.bsc).toEqual(fetched.bsc);
+    expect(result.copies).toEqual([]);
+    expect(result.born).toEqual([]);
+  });
+
+  test("38 and 250 never pair, to a source card or to an existing one", () => {
+    const existing = [onParallel({ id: "p1", who: "Aidan Hutchinson", cardNumber: "38" })];
+    const source = [sourceCard({ id: "s1", who: "Aidan Hutchinson", cardNumber: "38" })];
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-1", who: "Aidan Hutchinson", cardNumber: "250" })],
+    };
+    const result = plan({ existing, source, fetched });
+    expect(result.alreadyHere.bsc).toEqual([]);
+    expect(result.copies).toEqual([]);
+    expect(result.born).toEqual([{ cardNumber: "250", bsc: fetched.bsc[0] }]);
+  });
+
+  test("a number that differs from the source's only in the prefix pairs, and keeps the parallel's number", () => {
+    const source = [sourceCard({ id: "s1", who: "Player P", cardNumber: "89B-1" })];
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-1", who: "Player P", cardNumber: "89M-1" })],
+    };
+    const result = plan({ source, fetched });
+    expect(result.copies).toEqual([
+      { sourceCardId: "s1", bsc: fetched.bsc[0], cardNumber: "89M-1" },
+    ]);
+    expect(result.born).toEqual([]);
+  });
+
+  test("a prefix-only difference also pairs with an unlinked card already on the parallel", () => {
+    const existing = [onParallel({ id: "p1", who: "Player P", cardNumber: "89B-1" })];
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-1", who: "Player P", cardNumber: "89M-1" })],
+    };
+    const result = plan({ existing, fetched });
+    expect(result.alreadyHere.bsc).toEqual(fetched.bsc);
+    expect(result.born).toEqual([]);
+  });
+});
+
+describe("planNewParallelCards — across sides", () => {
+  test("an exactly-one pair across sides is one card holding both links", () => {
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-1", who: "Aidan Hutchinson", cardNumber: "142" })],
+      sportlots: [onMarketplace({ ref: "sl-1", who: "Aidan Hutchinson", cardNumber: "142" })],
+    };
+    const result = plan({ fetched });
+    expect(result.born).toEqual([
+      { cardNumber: "142", bsc: fetched.bsc[0], sportlots: fetched.sportlots[0] },
+    ]);
+    expect(result.ties).toEqual({ bsc: [], sportlots: [] });
+  });
+
+  test("a rival on the other side is a tie on both sides, never given to the first", () => {
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-1", who: "Aidan Hutchinson", cardNumber: "142" })],
+      sportlots: [
+        onMarketplace({ ref: "sl-1", who: "Aidan Hutchinson", cardNumber: "142" }),
+        onMarketplace({ ref: "sl-2", who: "Aidan Hutchinson", cardNumber: "142" }),
+      ],
+    };
+    const result = plan({ fetched });
+    expect(result.born).toEqual([]);
+    expect(result.ties.bsc).toEqual(fetched.bsc);
+    expect(result.ties.sportlots).toEqual(fetched.sportlots);
+  });
+
+  test("cards with nothing to pair stay one-sided", () => {
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-1", who: "Aidan Hutchinson", cardNumber: "142" })],
+      sportlots: [onMarketplace({ ref: "sl-1", who: "Player Y", cardNumber: "7" })],
+    };
+    const result = plan({ fetched });
+    expect(result.born).toEqual([
+      { cardNumber: "142", bsc: fetched.bsc[0] },
+      { cardNumber: "7", sportlots: fetched.sportlots[0] },
+    ]);
+  });
+
+  test("a born number has the parallel's prefix taken off, across sides", () => {
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-1", who: "Aidan Hutchinson", cardNumber: "CH-142" })],
+      sportlots: [onMarketplace({ ref: "sl-1", who: "Aidan Hutchinson", cardNumber: "142" })],
+    };
+    const result = plan({ fetched, prefixes: { parallel: "CH-" } });
+    expect(result.born).toEqual([
+      { cardNumber: "142", bsc: fetched.bsc[0], sportlots: fetched.sportlots[0] },
+    ]);
+  });
+
+  test("a source copy on one side and a source copy on the other are one copy", () => {
+    const source = [sourceCard({ id: "s1", who: "Aidan Hutchinson", cardNumber: "142" })];
+    const fetched = {
+      bsc: [onMarketplace({ ref: "b-1", who: "Aidan Hutchinson", cardNumber: "142" })],
+      sportlots: [onMarketplace({ ref: "sl-1", who: "Aidan Hutchinson", cardNumber: "142" })],
+    };
+    expect(plan({ source, fetched }).copies).toHaveLength(1);
+  });
+});
