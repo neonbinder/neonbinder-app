@@ -4233,6 +4233,81 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
       expect(document.activeElement).toBe(priceField());
     });
 
+    describe("quick prices (NEO-760)", () => {
+      type Scope = Pick<typeof screen, "queryByRole">;
+      const quick = (price: string, scope: Scope = screen) => scope.queryByRole("button", { name: `Price $${price} for ${CARD}` });
+      const shown = (scope: Scope = screen) => ["0.99", "1.99", "4.99", "9.99"].filter((p) => quick(p, scope));
+
+      it("offers every shortcut when the run has no price", () => {
+        boxWithMin(undefined);
+        expect(shown()).toEqual(["0.99", "1.99", "4.99", "9.99"]);
+        expect(quick("0.99")?.textContent).toBe("$1");
+        expect(quick("9.99")?.textContent).toBe("$10");
+      });
+
+      it("skips each one the run's price reaches, by the whole dollar", () => {
+        const at: [number, string[]][] = [
+          [50, ["0.99", "1.99", "4.99", "9.99"]],
+          [99, ["0.99", "1.99", "4.99", "9.99"]],
+          [100, ["1.99", "4.99", "9.99"]],
+          [250, ["4.99", "9.99"]],
+          [500, ["9.99"]],
+          [1000, []],
+        ];
+        for (const [cents, expected] of at) {
+          boxWithMin(cents);
+          expect(shown()).toEqual(expected);
+          cleanup();
+        }
+      });
+
+      it("reads the common price when the run has no Min price", () => {
+        mocks.data.common = { v1: 2 };
+        boxWithMin(undefined);
+        expect(shown()).toEqual(["4.99", "9.99"]);
+      });
+
+      it("a binder's cards have none", () => {
+        showPair();
+        expect(screen.queryByRole("button", { name: /^Price \$/ })).toBeNull();
+      });
+
+      it.each([
+        ["0.99", 99],
+        ["1.99", 199],
+        ["4.99", 499],
+        ["9.99", 999],
+      ])("%s fills the field, keeps the price on the card, and does not save it", async (text, cents) => {
+        const { runId } = boxWithMin(undefined);
+        fireEvent.click(quick(text)!);
+        expect(priceField()?.value).toBe(text);
+        await waitFor(() => expect(setPrice()).toHaveBeenCalledWith({ runId, pairId: "pair1", priceCents: cents }));
+        expect(save()).not.toHaveBeenCalled();
+        expect(mocks.setCommon).not.toHaveBeenCalled();
+        expect(document.activeElement).toBe(priceField());
+      });
+
+      it("Enter afterwards saves the card at that price", async () => {
+        const { runId } = boxWithMin(undefined);
+        fireEvent.click(quick("1.99")!);
+        fireEvent.keyDown(priceField()!, { key: "Enter" });
+        await waitFor(() =>
+          expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 1, details: { minPriceCents: 199 } }),
+        );
+      });
+
+      it("the drawer has them too", async () => {
+        const { runId } = boxWithMin(undefined);
+        fireEvent.click(screen.getByRole("button", { name: `Review ${CARD}` }));
+        const dialog = screen.getByRole("dialog");
+        expect(shown(within(dialog))).toEqual(["0.99", "1.99", "4.99", "9.99"]);
+        fireEvent.click(quick("4.99", within(dialog))!);
+        await waitFor(() => expect(setPrice()).toHaveBeenCalledWith({ runId, pairId: "pair1", priceCents: 499 }));
+        expect(within(dialog).getByRole("textbox", { name: `Price, ${CARD}` })).toBe(document.activeElement);
+        expect(save()).not.toHaveBeenCalled();
+      });
+    });
+
     it("Enter keeps a new price on the card and saves it at that price, never a common price", async () => {
       const { runId } = boxWithMin(150);
       const field = priceField()!;

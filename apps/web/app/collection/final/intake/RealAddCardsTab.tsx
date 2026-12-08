@@ -3301,7 +3301,7 @@ function ReviewTile({
   const titleId = useId();
   const waiting = price && waitsForPrice ? { id: waitId, line: INTAKE_NEEDS_PRICE_LINE } : null;
   return (
-    <article aria-label={label} className={`rounded-md border-2 bg-surface p-2 ${edge(row, selected)}`}>
+    <article aria-label={label} className={`@container rounded-md border-2 bg-surface p-2 ${edge(row, selected)}`}>
       <div className="flex flex-wrap gap-2">
         <div className="flex shrink-0 gap-1">
           <ScanThumb
@@ -3370,6 +3370,7 @@ function ReviewTile({
             cents={row.minPriceCents ?? price.prefill}
             disabled={!row.cardId}
             waiting={waiting}
+            shortcuts={{ runCents: price.prefill }}
             onCommit={(text) => price.keep(row, text)}
             onEnter={(text) => {
               if (price.enter(row, text)) onSaved();
@@ -3622,7 +3623,7 @@ function Drawer({
   const toTitle = () => requestAnimationFrame(() => document.getElementById(DRAWER_TITLE_ID)?.focus());
   const tool = `min-h-11 rounded-md border border-rule bg-button-neutral px-2 py-1 text-xs text-ink-2 hover:bg-button-neutral-hover sm:min-h-8 ${RING}`;
   return (
-    <div className="space-y-4 p-5">
+    <div className="@container space-y-4 p-5">
       <div className="flex items-start justify-between gap-2">
         <h2 id={DRAWER_TITLE_ID} tabIndex={-1} className="m-0 text-xl font-bold text-ink">
           {cardLabel(row.card)}
@@ -3706,6 +3707,7 @@ function Drawer({
             cents={row.minPriceCents ?? price.prefill}
             disabled={!row.cardId}
             waiting={waiting}
+            shortcuts={{ runCents: price.prefill }}
             onCommit={(text) => price.keep(row, text)}
             onEnter={(text) => {
               if (price.enter(row, text)) onMoveOn(() => {});

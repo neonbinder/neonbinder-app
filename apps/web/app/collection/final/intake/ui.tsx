@@ -1,4 +1,4 @@
-import { useId, useMemo, useState, type ReactNode } from "react";
+import { useId, useMemo, useRef, useState, type ReactNode } from "react";
 import NeonButton from "@/components/modules/NeonButton";
 import { Input } from "@/components/primitives/Input";
 import CardFace from "../../prototypes/_shared/CardFace";
@@ -299,6 +299,30 @@ export function QtyField({ item, sim, onEnter }: { item: Item; sim: IntakeSim; o
 }
 
 /**
+ * NEO-760 (Jason, 2026-12-08) — quick prices beside a box card's price. Each
+ * fills a penny less than its label (the $1 button fills 0.99). One whose
+ * whole dollar the run's price already reaches is skipped.
+ */
+const PRICE_SHORTCUTS = [
+  { label: "$1", cents: 99, floorCents: 100 },
+  { label: "$2", cents: 199, floorCents: 200 },
+  { label: "$5", cents: 499, floorCents: 500 },
+  { label: "$10", cents: 999, floorCents: 1000 },
+] as const;
+
+/** The shortcuts to offer for a run price in cents (null: none yet, so all of them). */
+export function priceShortcutsFor(runCents: number | null) {
+  return PRICE_SHORTCUTS.filter((s) => runCents === null || runCents < s.floorCents);
+}
+
+/**
+ * The $10 shortcut needs its container (the tile, or the drawer) to be at least
+ * this wide inside its padding, so all four sit on one line, beside the field or
+ * under it. Narrower, it is hidden rather than wrapped (about 164px of tile).
+ */
+const TEN_FITS = "hidden @[9rem]:contents";
+
+/**
  * NEO-481 — the card's own lowest price, beside its count: shared by the demo
  * (`PriceField`) and the signed-in box-run tiles. `p` jumps here (the tab's
  * keys). Enter keeps the price and saves the card; Escape puts back what it
@@ -314,6 +338,12 @@ export function QtyField({ item, sim, onEnter }: { item: Item; sim: IntakeSim; o
  * `waiting` (the signed-in tab, NEO-481): the card can't be saved until it has
  * a price, said under the field with the caller's id, so the card's save
  * control can point at the same words.
+ *
+ * `shortcuts` (the signed-in tab, NEO-760): $1, $2, $5 and $10 buttons beside
+ * the field, each left out when the run's price reaches it. A press fills the
+ * field with the penny-less price, keeps it as leaving the field would (it never
+ * saves the card), and returns focus to the field. `$10` shows only where its
+ * `@container` ancestor is wide enough.
  */
 export function PriceInput({
   owner,
@@ -321,6 +351,7 @@ export function PriceInput({
   cents,
   disabled = false,
   waiting,
+  shortcuts,
   onCommit,
   onEnter,
 }: {
@@ -333,12 +364,15 @@ export function PriceInput({
   disabled?: boolean;
   /** The card waits for a price: the line under the field, and its id. */
   waiting?: { id: string; line: string } | null;
+  /** NEO-760: offer quick prices; `runCents` is the run's price (null: none yet). */
+  shortcuts?: { runCents: number | null };
   /** Focus left with a change: keep it, don't save. Only ever handed a price (or a blank). */
   onCommit: (text: string) => void;
   /** Enter: keep it and save the card. Only ever handed a price (or a blank). */
   onEnter: (text: string) => void;
 }) {
   const id = useId();
+  const field = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState<string | null>(null);
   /** What's wrong with the price typed, shown under the field until a price is typed. */
   const [problem, setProblem] = useState<string | null>(null);
@@ -352,51 +386,90 @@ export function PriceInput({
     then(text);
   };
   const errorId = `${id}-error`;
+  const quick = shortcuts ? priceShortcutsFor(shortcuts.runCents) : [];
+  // The field shows the price at once (its row follows), then holds focus so Enter saves.
+  const fill = (priceCents: number) => {
+    const text = (priceCents / 100).toFixed(2);
+    setProblem(null);
+    setDraft(text);
+    onCommit(text);
+    field.current?.focus();
+  };
   return (
     <div className="flex flex-col gap-0.5 text-sm">
-      <div className="flex items-center gap-1">
-        <label htmlFor={id} className="whitespace-nowrap text-ink-3">
-          Price $
-        </label>
-        <Input
-          bare
-          id={id}
-          {...{ [PRICE_ATTR]: owner }}
-          aria-label={`Price, ${cardLabel}`}
-          inputMode="decimal"
-          value={shown}
-          disabled={disabled}
-          aria-invalid={problem ? true : undefined}
-          onChange={(e) => {
-            const text = e.target.value.replace(/[^\d.]/g, "");
-            setDraft(text);
-            if (problem && !priceProblem(text)) setProblem(null);
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              settle(shown, onEnter);
-            } else if (e.key === "Escape") {
-              if (draft !== null) e.stopPropagation();
-              setDraft(null);
-              setProblem(null);
-            } else if (e.key.length === 1 && !/[\d.]/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
-              e.preventDefault();
-            }
-          }}
-          onFocus={(e) => e.currentTarget.select()}
-          onBlur={() => {
-            if (draft !== null) settle(draft, onCommit);
-          }}
-          className={`w-16 rounded-md border bg-field px-2 py-1 text-right tabular-nums text-ink max-sm:min-h-11 ${
-            problem ? "border-notice-danger-ink" : "border-field-rule"
-          } ${RING}`}
-          aria-describedby={[problem ? errorId : null, waiting ? waiting.id : null, `${id}-hint`].filter(Boolean).join(" ")}
-          aria-keyshortcuts="p"
-        />
-        <span id={`${id}-hint`} className="sr-only">
-          Enter keeps the price, saves and moves to the next card.
-        </span>
+      <div className="flex flex-wrap items-center gap-1">
+        <div className="flex items-center gap-1">
+          <label htmlFor={id} className="whitespace-nowrap text-ink-3">
+            Price $
+          </label>
+          <Input
+            bare
+            ref={field}
+            id={id}
+            {...{ [PRICE_ATTR]: owner }}
+            aria-label={`Price, ${cardLabel}`}
+            inputMode="decimal"
+            value={shown}
+            disabled={disabled}
+            aria-invalid={problem ? true : undefined}
+            onChange={(e) => {
+              const text = e.target.value.replace(/[^\d.]/g, "");
+              setDraft(text);
+              if (problem && !priceProblem(text)) setProblem(null);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                settle(shown, onEnter);
+              } else if (e.key === "Escape") {
+                if (draft !== null) e.stopPropagation();
+                setDraft(null);
+                setProblem(null);
+              } else if (e.key.length === 1 && !/[\d.]/.test(e.key) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+                e.preventDefault();
+              }
+            }}
+            onFocus={(e) => e.currentTarget.select()}
+            onBlur={() => {
+              if (draft !== null) settle(draft, onCommit);
+            }}
+            className={`w-16 rounded-md border bg-field px-2 py-1 text-right tabular-nums text-ink max-sm:min-h-11 ${
+              problem ? "border-notice-danger-ink" : "border-field-rule"
+            } ${RING}`}
+            aria-describedby={[problem ? errorId : null, waiting ? waiting.id : null, `${id}-hint`].filter(Boolean).join(" ")}
+            aria-keyshortcuts="p"
+          />
+          <span id={`${id}-hint`} className="sr-only">
+            Enter keeps the price, saves and moves to the next card.
+          </span>
+        </div>
+        {quick.length > 0 && (
+          <div className="flex items-center gap-1">
+            {quick.map((s) => {
+              const button = (
+                <NeonButton
+                  key={s.label}
+                  size="1"
+                  variant="secondary"
+                  outline
+                  disabled={disabled}
+                  aria-label={`Price $${(s.cents / 100).toFixed(2)} for ${cardLabel}`}
+                  className="max-sm:min-h-11"
+                  onClick={() => fill(s.cents)}
+                >
+                  {s.label}
+                </NeonButton>
+              );
+              return s.label === "$10" ? (
+                <span key={s.label} className={TEN_FITS}>
+                  {button}
+                </span>
+              ) : (
+                button
+              );
+            })}
+          </div>
+        )}
       </div>
       {problem && (
         <span id={errorId} role="alert" className="max-w-48 text-xs text-notice-danger-ink">
