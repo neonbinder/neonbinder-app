@@ -329,8 +329,11 @@ export const MAX_DECLARE_LINES_PER_CALL = 100;
 /**
  * NEO-754 — `declareLine` for a batch. The same rows and fields N serial
  * `declareLine` calls write, in the given order, but the set's headers are read
- * ONCE (serial calls each read the whole set to check the cap, so 300 lines
+ * ONCE for the cap (serial calls each read the whole set to check the cap, so 300 lines
  * were O(n²) and held write locks that the Base check's `begin` then lost to).
+ * A line whose header exists is a point read, as in `declareLine`; the set's whole
+ * header range is read once, at the batch's first new line, so a batch of existing
+ * lines (a second `fetchOptions` beside running `fetchLine` writes) never reads it.
  *
  *  - Existing header: keeps its status and answer; a display field that differs
  *    is refreshed, and the patch is skipped when nothing differs.
@@ -374,13 +377,11 @@ export const declareLines = internalMutation({
       platformValue?: string;
       variantTypeId?: Id<"selectorOptions">;
     };
-    const held = await ctx.db
-      .query("marketplaceFetchCache")
-      .withIndex("by_set_side_key", (q) => q.eq("setId", args.setId))
-      .take(MAX_HEADERS_PER_SET);
+    // Each line is a point read (as `declareLine` does); a repeat in the batch meets the
+    // header its first copy made or read. The set's whole header range is read once, at the
+    // batch's first NEW line, for the cap; a batch of existing lines never reads it.
     const byKey = new Map<string, Held>();
-    for (const header of held) byKey.set(`${header.side}\u0000${header.requestKey}`, header);
-    let count = held.length;
+    let count: number | null = null;
     let warned = false;
 
     const ids: Array<Id<"marketplaceFetchCache"> | null> = [];
@@ -391,7 +392,19 @@ export const declareLines = internalMutation({
         ...(line.variantTypeId !== undefined ? { variantTypeId: line.variantTypeId } : {}),
       };
       const key = `${line.side}\u0000${line.requestKey}`;
-      const existing = byKey.get(key);
+      let existing = byKey.get(key);
+      if (!existing) {
+        const header = await headerForKey(ctx, {
+          setId: args.setId,
+          side: line.side,
+          requestKey: line.requestKey,
+        });
+        if (header) {
+          // `first()` keeps the first header on a duplicate key; so does the Map.
+          if (!byKey.has(key)) byKey.set(key, header);
+          existing = byKey.get(key);
+        }
+      }
       if (existing) {
         const changed =
           (display.label !== undefined && display.label !== existing.label) ||
@@ -405,6 +418,14 @@ export const declareLines = internalMutation({
         }
         ids.push(existing._id);
         continue;
+      }
+      if (count === null) {
+        count = (
+          await ctx.db
+            .query("marketplaceFetchCache")
+            .withIndex("by_set_side_key", (q) => q.eq("setId", args.setId))
+            .take(MAX_HEADERS_PER_SET)
+        ).length;
       }
       if (count >= MAX_HEADERS_PER_SET) {
         if (!warned) {

@@ -15,8 +15,12 @@ metadata:
   (a browser limiter). The server's `bscCallGate` is a breaker + token bucket per
   gate key (rate, not concurrency); concurrency is bounded by how many fetchLine
   calls the browser keeps out.
-- Batch mutations that replace N serial point-writes: read the set's headers once,
-  keep a Map keyed side+key, update it on insert/patch so a repeated line behaves
-  like the serial second call; test equality against a twin set run serially.
+- Batch mutations that replace N serial point-writes (`declareLines`): point-read each
+  line with `headerForKey` (never the whole range up front: a batch of existing lines
+  must not read what concurrent `fetchLine` header writes touch), keep a Map keyed
+  side+key (first header wins on a duplicate) so a repeat behaves like the serial
+  second call, and read the cap range lazily once at the first NEW line, then count
+  inserts. Test equality against a twin set run serially, and count range reads by
+  calling `_handler` with a Proxy over `ctx.db`.
 
 Related: [[convex-test-spy-handler-to-count-calls]].

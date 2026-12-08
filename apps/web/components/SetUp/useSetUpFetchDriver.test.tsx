@@ -22,10 +22,10 @@ const actions = vi.hoisted(() => ({
 vi.mock("@/components/SetUp/setUpApi", () => ({ useFetchActions: () => actions }));
 
 const setId = "set1" as Id<"selectorOptions">;
-const line = (cacheId: string, status: string, kind = "checklist") => ({
+const line = (cacheId: string, status: string, kind = "checklist", side = "bsc") => ({
   cacheId,
   kind,
-  side: "bsc",
+  side,
   label: cacheId,
   status,
 });
@@ -129,6 +129,36 @@ describe("useSetUpFetchDriver", () => {
       await act(async () => open.get("l7")?.resolve());
       expect(seen.most).toBe(3);
       expect(callIds()).toEqual(ids(7));
+    });
+
+    it("keeps SportLots lines to one at a time while BSC lines still reach three", async () => {
+      const { open } = hold();
+      const status = statusOf(
+        line("s1", "waiting", "checklist", "sportlots"),
+        line("s2", "waiting", "checklist", "sportlots"),
+        line("b1", "waiting"),
+        line("b2", "waiting"),
+        line("b3", "waiting"),
+      );
+      renderHook(() => useSetUpFetchDriver({ setId, status, enabled: true }));
+      // s1 and two BSC lines fill the three places; s2 waits for s1 though a place frees.
+      await waitFor(() => expect(hoisted.fetchLine).toHaveBeenCalledTimes(3));
+      expect(callIds()).toEqual(["s1", "b1", "b2"]);
+      await act(async () => open.get("b1")?.resolve());
+      await waitFor(() => expect(hoisted.fetchLine).toHaveBeenCalledTimes(4));
+      expect(callIds()).toEqual(["s1", "b1", "b2", "b3"]);
+      await act(async () => {});
+      expect(callIds()).not.toContain("s2");
+      await act(async () => open.get("s1")?.resolve());
+      await waitFor(() => expect(callIds()).toContain("s2"));
+    });
+
+    it("still reaches three BSC lines when no SportLots line is out", async () => {
+      const { seen } = hold();
+      const status = statusOf(...ids(4).map((id) => line(id, "waiting")));
+      renderHook(() => useSetUpFetchDriver({ setId, status, enabled: true }));
+      await waitFor(() => expect(hoisted.fetchLine).toHaveBeenCalledTimes(3));
+      expect(seen.most).toBe(3);
     });
 
     it("starts nothing new once the lists are being asked again, and lets the lines already out finish", async () => {

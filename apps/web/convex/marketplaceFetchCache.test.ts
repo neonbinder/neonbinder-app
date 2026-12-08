@@ -33,6 +33,7 @@ import {
 } from "./lib/fetchCacheSeam";
 import {
   armIdleCheck,
+  declareLines,
   MAX_DECLARE_LINES_PER_CALL,
   MAX_HEADERS_PER_SET,
 } from "./marketplaceFetchCache";
@@ -541,6 +542,54 @@ describe("declareLines (NEO-754)", () => {
     const tooMany = Array.from({ length: MAX_DECLARE_LINES_PER_CALL + 1 }, (_, i) => line(i));
     await expect(batched(t, live.set, tooMany)).rejects.toThrow(/at most/);
     expect(await countRows(t, "marketplaceFetchCache")).toBe(0);
+  });
+
+  test("reads the set's whole header range only for a new line: a batch of existing lines does point reads alone", async () => {
+    const t = convexTest(schema, modules);
+    const { set } = await seedSet(t);
+    await batched(t, set, [line(1), line(2), line(3)]);
+    type Query = Record<string, unknown>;
+    const run = (lines: Line[]) =>
+      t.run(async (ctx) => {
+        const reads = { range: 0, point: 0 };
+        const wrap = (q: Query): Query =>
+          new Proxy(q, {
+            get(target, prop) {
+              const member = target[prop as string];
+              if (typeof member !== "function") return member;
+              return (...a: unknown[]) => {
+                if (prop === "take" || prop === "collect") reads.range += 1;
+                if (prop === "first") reads.point += 1;
+                const out = member.apply(target, a) as unknown;
+                return typeof out === "object" && out !== null && !("then" in out) ? wrap(out as Query) : out;
+              };
+            },
+          });
+        const db = new Proxy(ctx.db as unknown as Query, {
+          get(target, prop) {
+            const member = target[prop as string];
+            if (typeof member !== "function") return member;
+            return (...a: unknown[]) => {
+              const out = member.apply(target, a) as unknown;
+              return prop === "query" && a[0] === "marketplaceFetchCache" ? wrap(out as Query) : out;
+            };
+          },
+        });
+        const ids = await (
+          declareLines as unknown as {
+            _handler: (c: unknown, a: unknown) => Promise<unknown[]>;
+          }
+        )._handler({ ...ctx, db }, { setId: set, lines, createdByUserId: ADMIN.subject });
+        return { reads, ids: ids.map((id) => (id === null ? null : String(id))) };
+      });
+
+    const existing = await run([line(1, { label: "Renamed" }), line(2), line(3), line(1)]);
+    expect(existing.reads.range).toBe(0);
+    expect(existing.reads.point).toBe(3);
+    expect(existing.ids.every((id) => id !== null)).toBe(true);
+
+    const withNew = await run([line(1), line(4), line(5)]);
+    expect(withNew.reads.range).toBe(1);
   });
 
   test("touches the run's activity once, like the first serial call", async () => {

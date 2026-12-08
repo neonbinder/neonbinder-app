@@ -19,17 +19,20 @@ import type { Id } from "@/convex/_generated/dataModel";
  * This is the Fetch step's own driver, moved as it was (NEO-681): the
  * marketplaces' lists are asked for once (`fetchOptions`, which writes the
  * lines), then each checklist line is one request (`fetchLine`). Up to
- * `FETCH_LINES_IN_FLIGHT` requests are out at once (NEO-754, Jason 2026-12-08: the
+ * `FETCH_LINES_IN_FLIGHT` requests are started at once (NEO-754, Jason 2026-12-08: the
  * Fetch step fetches 2-3 lines at a time; lines may finish slightly out of list
- * order). They are started in the order the server wrote them, and a line that
- * finishes frees its place for the next one. A request that threw (the server never
+ * order), and SportLots lines start only one at a time (it has no server rate
+ * gate, as BSC's `bscCallGate` is). They are started in the order the server wrote
+ * them, and a line that finishes frees its place for the next one. The limit is on
+ * what this driver starts by itself, not a hard cap: a per-row Retry calls `runLine`
+ * directly and can briefly exceed it, on purpose, so a stuck line can always be retried. A request that threw (the server never
  * answered it) is shown as not answered and is not asked again by itself;
  * Retry is the admin's call. The Fetch step only draws what this returns.
  */
 
 const NO_TRIES: ReadonlySet<FetchCacheId> = new Set();
 
-/** How many checklist lines the Fetch step asks the server for at once. */
+/** How many checklist lines the Fetch step starts at once (SportLots-side lines: one at a time). */
 export const FETCH_LINES_IN_FLIGHT = 3;
 
 export interface SetUpFetchDriver {
@@ -115,10 +118,19 @@ export function useSetUpFetchDriver({
     if (listsState === "running") return;
     const room = FETCH_LINES_IN_FLIGHT - inFlight.current.size;
     if (room <= 0) return;
-    const next = checklistLines
-      .filter((line) => line.status === "waiting" && !asked.current.has(line.cacheId) && !inFlight.current.has(line.cacheId))
-      .slice(0, room);
-    for (const line of next) void runLine(line.cacheId);
+    // SportLots has no server rate gate: one of its lines out at a time.
+    let sportlotsBusy = checklistLines.some((line) => line.side === "sportlots" && inFlight.current.has(line.cacheId));
+    let left = room;
+    for (const line of checklistLines) {
+      if (left <= 0) break;
+      if (line.status !== "waiting" || asked.current.has(line.cacheId) || inFlight.current.has(line.cacheId)) continue;
+      if (line.side === "sportlots") {
+        if (sportlotsBusy) continue;
+        sportlotsBusy = true;
+      }
+      left -= 1;
+      void runLine(line.cacheId);
+    }
     // `turn` re-runs this after each request ends.
     // eslint-disable-next-line react-hooks/exhaustive-deps -- checklistLines is a fresh array each render; `status` is the real input
   }, [listsState, status, turn, runLine]);
