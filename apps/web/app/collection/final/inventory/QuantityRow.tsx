@@ -318,7 +318,7 @@ export default function QuantityRow({
         }`}
         onClick={() => (onRowClick ? onRowClick() : field.current?.focus())}
       >
-        <span className="w-12 shrink-0 text-right font-mono text-sm text-ink-3 max-sm:hidden">#{card.cardNumber}</span>
+        <span className="min-w-12 shrink-0 whitespace-nowrap text-right font-mono text-sm text-ink-3 max-sm:hidden">#{card.cardNumber}</span>
         <div className={`min-w-0 flex-1 ${showSet ? "max-sm:basis-full" : ""}`}>
           <div className="min-w-0 truncate text-sm font-medium text-ink">
             <span className="font-mono font-normal text-ink-3 sm:hidden">#{card.cardNumber} </span>
