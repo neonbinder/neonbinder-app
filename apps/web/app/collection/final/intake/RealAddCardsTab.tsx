@@ -156,7 +156,7 @@ const LocalPhotos = createContext<ReadonlyMap<string, string>>(new Map());
  * Every photo travels the lanes left to right (`./realLanes`): reading,
  * pairing, matching, then "Needs you". Automation is "correct but fixable"
  * (Jason, 2026-10-27): the matcher proposes and explains, and nothing saves
- * until the collector says yes (Yes, Enter in the count, or "Save all
+ * until the collector says yes (Save, Enter in the count, or "Save all
  * matched"). Each save is idempotent per pair, so a double click never
  * counts a card twice; a card scanned twice in one run asks first.
  *
@@ -1842,7 +1842,7 @@ function RunWorkspace({
   const prefill = pricePrefill(run.defaults?.minPriceCents, commonDollars);
   /**
    * NEO-481 — the price a tile kept (`keepPrice`) as the screen knows it before
-   * the row comes back with it, so a price typed and then Yes clicked saves.
+   * the row comes back with it, so a price typed and then Save clicked saves.
    * Keyed by the card too: a price set for one card never carries to another.
    * null is "back to the default".
    */
@@ -3260,7 +3260,7 @@ function readLine(read: PairRead): string {
 
 /**
  * A card waiting for you. Its first line is the scans beside the title;
- * its second starts with Yes, so the top card's Yes stays in one spot and
+ * its second starts with Save, so the top card's Save stays in one spot and
  * the next card slides up under the pointer.
  */
 function ReviewTile({
@@ -3298,6 +3298,7 @@ function ReviewTile({
   const label = tileLabel(row, read);
   const reasonId = useId();
   const waitId = useId();
+  const titleId = useId();
   const waiting = price && waitsForPrice ? { id: waitId, line: INTAKE_NEEDS_PRICE_LINE } : null;
   return (
     <article aria-label={label} className={`rounded-md border-2 bg-surface p-2 ${edge(row, selected)}`}>
@@ -3324,7 +3325,9 @@ function ReviewTile({
         </div>
         {/* Under the scans when the lane is too narrow for both (768 to about 900px). */}
         <div className="min-w-0 flex-1 basis-[7rem] space-y-1">
-          <p className="m-0 truncate text-sm font-semibold text-ink">{cardLabel(row.card)}</p>
+          <p id={titleId} className="m-0 truncate text-sm font-semibold text-ink">
+            {cardLabel(row.card)}
+          </p>
           <Band row={row} />
           <p className="m-0 text-xs text-ink-3">{readLine(read)}</p>
           {!row.byUser && row.band !== "matched" && <p className="m-0 text-xs text-ink-3">{reasonText(row, read)}</p>}
@@ -3348,18 +3351,18 @@ function ReviewTile({
           aria-disabled={!canSave || !!waiting}
           aria-describedby={!canSave ? reasonId : waiting ? waiting.id : undefined}
           aria-keyshortcuts="y"
-          aria-label={`Yes, save ${label}`}
+          aria-label={`Save ${label}`}
           onClick={(e) => {
             e.stopPropagation();
             if (actions.save(row) && canSave) onSaved();
           }}
         >
-          Yes
+          Save
         </NeonButton>
         <NeonButton size="1" variant="secondary" outline aria-keyshortcuts="o" onClick={onOpen} aria-label={`Review ${label}`}>
           Review
         </NeonButton>
-        <CountField row={row} actions={actions} disabled={!canSave} onEnter={onSaved} />
+        <CountField row={row} actions={actions} disabled={!canSave} onEnter={onSaved} describedBy={titleId} />
         {price && (
           <PriceInput
             owner={row.pairId}
@@ -3453,11 +3456,14 @@ function CountField({
   actions,
   disabled,
   onEnter,
+  describedBy,
 }: {
   row: IntakeMatchRow;
   actions: RowActions;
   disabled: boolean;
   onEnter?: () => void;
+  /** The id of the card's title, so the field is heard with the card it counts. */
+  describedBy?: string;
 }) {
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
@@ -3503,7 +3509,7 @@ function CountField({
           setDraft(null);
         }}
         className={`w-14 rounded-md border border-field-rule bg-field px-2 py-1 text-right tabular-nums text-ink max-sm:min-h-11 ${RING}`}
-        aria-describedby={`${id}-hint`}
+        aria-describedby={describedBy ? `${describedBy} ${id}-hint` : `${id}-hint`}
         aria-keyshortcuts="Enter"
       />
       <span id={`${id}-hint`} className="sr-only">
