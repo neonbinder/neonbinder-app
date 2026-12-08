@@ -4774,14 +4774,58 @@ describe("NEO-760: focus lands on the first card's Count", () => {
     await onCount(6);
   });
 
-  it("cards arriving never take focus from anywhere else", async () => {
+  it("cards arriving take focus from 'Done adding photos' too", async () => {
     const { lane } = show([1]);
     lane([]);
     const done = await screen.findByRole("button", { name: "Done adding photos" });
     act(() => done.focus());
     lane([7, 8]);
+    await onCount(7);
+  });
+
+  it("cards arriving take focus from the drop zone's file input", async () => {
+    const { lane } = show([1]);
+    lane([]);
     await act(async () => {});
-    expect(document.activeElement).toBe(done);
+    const zone = screen.getByLabelText(ZONE_NAME);
+    act(() => zone.focus());
+    expect(document.activeElement).toBe(zone);
+    lane([9, 10]);
+    await onCount(9);
+  });
+
+  it("cards arriving never take focus from a text field the collector is typing in", async () => {
+    const { lane } = show([1]);
+    lane([]);
+    await act(async () => {});
+    const notes = document.createElement("input");
+    notes.type = "text";
+    notes.setAttribute("aria-label", "Notes");
+    document.body.append(notes);
+    try {
+      act(() => notes.focus());
+      lane([7, 8]);
+      await pastFrames();
+      expect(document.activeElement).toBe(notes);
+    } finally {
+      notes.remove();
+    }
+  });
+
+  it("cards arriving never take focus from the Defaults panel's Notes or Location", async () => {
+    const { lane } = show([1]);
+    lane([]);
+    await act(async () => {});
+    fireEvent.click(defaultsButton());
+    for (const label of ["Location", "Notes"]) {
+      const field = screen.getByLabelText(label) as HTMLInputElement;
+      act(() => field.focus());
+      lane([7, 8]);
+      await pastFrames();
+      expect(document.activeElement).toBe(field);
+      lane([]);
+      await act(async () => {});
+    }
   });
 
   it("a card joining a lane that already has cards takes no focus", async () => {
@@ -4883,6 +4927,15 @@ describe("NEO-760: focus lands on the first card's Count", () => {
       await act(async () => {});
       act(() => heading().focus());
       lane([1, 2]);
+      await onCount(1);
+    });
+
+    it("land on the first card's Count when focus is on the drop zone, a fresh run's first card", async () => {
+      const { lane } = opensEmpty();
+      await act(async () => {});
+      const zone = screen.getByLabelText(ZONE_NAME);
+      act(() => zone.focus());
+      lane([1]);
       await onCount(1);
     });
 

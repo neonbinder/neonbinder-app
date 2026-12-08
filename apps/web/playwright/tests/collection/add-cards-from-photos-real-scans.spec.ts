@@ -10,7 +10,8 @@
 //
 // NEO-760: a card leaving the lane (Save, y, Enter, d, the drawer) takes focus
 // to the FIRST card left, on its Count; the last one to the "Needs you"
-// heading; and a card arriving on the emptied lane takes focus to its Count.
+// heading; and a card arriving on the empty lane takes focus to its Count, the
+// run's first card too, from the upload controls the collector just used.
 // A binder card has no Price, so none of the box run's quick prices either
 // ($1/$2/$5/$10, add-cards-box-run-per-card-price).
 //
@@ -115,6 +116,8 @@ test(
     // Bowe, Bell, then the same Bowe card scanned again. McFadden comes later, on
     // his own, into a lane the collector has emptied (NEO-760).
     const dropzone = page.getByLabel("Drag your card photos here, or browse your files");
+    // Focus is on "browse your files" when the photos go up, as after a click there.
+    await dropzone.focus();
     await dropzone.setInputFiles(
       scans("03-bowe-front.jpg", "04-bowe-back.jpg", "05-bell-front.jpg", "06-bell-back.jpg", "07-bowe-again-front.jpg", "08-bowe-again-back.jpg"),
     );
@@ -152,6 +155,8 @@ test(
     const runStatus = page.getByRole("status").filter({ hasText: /^(Working on your photos\.|Everything is read\..*|Done reading\..*|\d+ saved\..*)$/ });
     await expect(runStatus).toHaveText("Everything is read. 3 waiting for you, 0 saved.", { timeout: PIPELINE });
     await expect(waiting).toHaveAccessibleName("Needs you, 3");
+    // NEO-760: the run's first card arrived while focus sat on the upload control.
+    await expect(firstCount).toBeFocused();
 
     // --- The bands ---------------------------------------------------------------
     await expect(firstBowe.getByText(/^Matched \d+%$/)).toBeVisible();

@@ -2102,10 +2102,11 @@ function RunWorkspace({
   // park it on "Done adding photos" when it is drawn, else the first column's heading.
   useLeaveGuard(done && !loading && !clear, LEAVE_INTAKE_LINE, { onStay: parkFocus });
 
-  // NEO-760: cards arriving on an empty lane take focus to the first card's Count, but only
-  // from the Needs you heading or from nowhere (the page); focus anywhere else is the
-  // collector's. The first settled render only records the count: a lane that is already
-  // full when the page opens is not "arriving".
+  // NEO-760: cards arriving on an empty lane take focus to the first card's Count, from the
+  // upload controls too (the drop zone, "browse your files", "Done adding photos"). Only a
+  // collector typing into a field, or inside a dialog, keeps focus: moving it would lose work.
+  // The first settled render only records the count: a lane that is already full when the
+  // page opens is not "arriving".
   const reviewCount = useRef<number | null>(null);
   const waitingCount = review.length;
   useEffect(() => {
@@ -2114,11 +2115,12 @@ function RunWorkspace({
     reviewCount.current = waitingCount;
     if (was !== 0 || waitingCount === 0) return;
     requestAnimationFrame(() => {
-      const active = document.activeElement;
-      if (!(focusFell() || !active?.isConnected || active.id === REVIEW_HEADING_ID)) return;
+      if (holdsFocusAgainstArrival(document.activeElement)) return;
       const tile = document.querySelector<HTMLElement>(`[${TILE_ATTR}]`);
-      const qty = tile?.querySelector<HTMLInputElement>(`[${QTY_ATTR}]:not(:disabled)`);
-      (qty ?? tile?.querySelector<HTMLElement>("button:not(:disabled)"))?.focus({ preventScroll: true });
+      if (!tile) return;
+      tile.scrollIntoView({ block: "nearest" });
+      const qty = tile.querySelector<HTMLInputElement>(`[${QTY_ATTR}]:not(:disabled)`);
+      (qty ?? tile.querySelector<HTMLElement>("button:not(:disabled)"))?.focus({ preventScroll: true });
     });
   }, [loading, waitingCount]);
 
@@ -2561,6 +2563,23 @@ const TILE_WORDS = "min-w-0 flex-1 basis-[5.5rem]";
 
 /** Focus has nowhere to be: it fell to the page with something that unmounted. */
 const focusFell = () => !document.activeElement || document.activeElement === document.body;
+
+/** Input types a collector types into: focus in one is theirs, never taken by an arrival. */
+const TEXT_ENTRY_TYPES = new Set([
+  "text", "number", "search", "date", "datetime-local", "month", "week", "time", "email", "url", "tel", "password",
+]);
+/**
+ * NEO-760: where focus must not be taken when cards arrive: a text-entry control (typing
+ * would be lost) or anything inside a dialog. Everything else, the upload controls
+ * included, gives way.
+ */
+const holdsFocusAgainstArrival = (el: Element | null): boolean => {
+  if (!el || !el.isConnected || el === document.body) return false;
+  if (el.closest('[role="dialog"], dialog[open]')) return true;
+  if (el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return true;
+  if (el instanceof HTMLInputElement) return TEXT_ENTRY_TYPES.has(el.type);
+  return el.closest('[contenteditable="true"], [role="combobox"]') !== null;
+};
 
 /**
  * NEO-427 — a Saved tile's second word: its photos on their way, on the line,
