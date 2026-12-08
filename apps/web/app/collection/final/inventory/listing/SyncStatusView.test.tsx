@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 import { Theme } from "@radix-ui/themes";
-import SyncStatusView, { countsLine, foldedLines, heldBackHref, platformState, runLines, setKind, setLine, stepKind } from "./SyncStatusView";
+import SyncStatusView, { belowMinimumLine, countsLine, foldedLines, heldBackHref, platformState, runLines, setKind, setLine, stepKind } from "./SyncStatusView";
 import SyncStatusTab from "./SyncStatusTab";
 import { ANNOUNCE_AFTER_MS, waitingText } from "@/components/modules/WaitingOnMarketplace";
 import { stubListing } from "./stubListing";
@@ -549,6 +549,58 @@ describe("the Sync status screen", () => {
     expect(platformState(bsc({ needsReauth: true })).word).toBe("Needs sign-in");
     expect(platformState(bsc({ platform: "ebay", needsReauth: true })).word).toBe("Needs reconnect");
     expect(platformState(bsc({ platform: "myslabs", needsReauth: true })).word).toBe("Needs a new key");
+  });
+});
+
+describe("NEO-749: MySlabs' one under-minimum line", () => {
+  const slabs = (over: Partial<PlatformSyncStatus> = {}) => bsc({ platform: "myslabs", ...over });
+
+  it("says how many cards sit under the minimum, in dollars, with the way to change it", () => {
+    draw({ platforms: [slabs({ belowMinimum: 4, minimumCents: 1000 })] });
+    const part = within(section("MySlabs"));
+    expect(part.getByText(/^4 cards under your \$10 MySlabs minimum\./)).toBeTruthy();
+    // One line for the whole platform, never a per-card entry.
+    expect(part.getAllByText(/under your/)).toHaveLength(1);
+    expect(part.getByRole("link", { name: "Change your minimum" }).getAttribute("href")).toBe("/profile/credentials?platform=myslabs");
+  });
+
+  it("one card, and cents in the minimum", () => {
+    expect(belowMinimumLine(slabs({ belowMinimum: 1, minimumCents: 1250 }), false)).toBe("1 card under your $12.50 MySlabs minimum.");
+  });
+
+  it("the admin's read-only view says it about the collector and links nowhere", () => {
+    draw({ platforms: [slabs({ belowMinimum: 2, minimumCents: 1000 })] }, { readOnly: true });
+    const part = within(section("MySlabs"));
+    expect(part.getByText("2 cards under the collector's $10 MySlabs minimum.")).toBeTruthy();
+    expect(part.queryByRole("link", { name: "Change your minimum" })).toBeNull();
+  });
+
+  it("says nothing when none is under it, or on another platform", () => {
+    expect(belowMinimumLine(slabs(), false)).toBeNull();
+    expect(belowMinimumLine(slabs({ belowMinimum: 0, minimumCents: 1000 }), false)).toBeNull();
+    expect(belowMinimumLine(bsc({ belowMinimum: 3, minimumCents: 1000 }), false)).toBeNull();
+  });
+
+  it("MySlabs sits on the screen beside the others, not connected until a key is saved", () => {
+    draw({
+      platforms: [
+        bsc(),
+        slabs({ connected: false, listing: false }),
+      ],
+    });
+    const part = within(section("MySlabs"));
+    expect(part.getByText("Not connected")).toBeTruthy();
+    expect(part.getByRole("link", { name: "Connect MySlabs in Profile → Credentials" }).getAttribute("href")).toBe(
+      "/profile/credentials?platform=myslabs",
+    );
+  });
+
+  it("a dead key asks for it again, linking to the MySlabs tab", () => {
+    draw({ platforms: [slabs({ needsReauth: true })] });
+    const part = within(section("MySlabs"));
+    expect(part.getByText("Needs a new key")).toBeTruthy();
+    expect(part.getByText(/Your MySlabs key stopped working, so nothing goes up until you add it again\./)).toBeTruthy();
+    expect(part.getByRole("link", { name: "Add your MySlabs key again" })).toBeTruthy();
   });
 });
 

@@ -56,6 +56,7 @@ function toPlatform(raw: RawPlatform): PlatformSyncStatus {
     paused: raw.paused,
     sellerConflict: raw.sellerConflict,
     ...(raw.belowMinimum !== undefined ? { belowMinimum: raw.belowMinimum } : {}),
+    ...(raw.minimumCents !== undefined ? { minimumCents: raw.minimumCents } : {}),
     running: raw.running
       ? {
           startedAt: raw.running.startedAt,

@@ -15,6 +15,7 @@ import type {
   SyncStepStatus,
   VariantId,
 } from "../../data/types";
+import { dollarsWords } from "@/lib/marketplace/myslabs-money";
 import {
   CREDENTIALS_PATH,
   EBAY_SETUP_LINE,
@@ -259,6 +260,35 @@ function StateNote({ p, readOnly, unfinished }: { p: PlatformSyncStatus; readOnl
   return null;
 }
 
+/**
+ * NEO-749 — MySlabs only: how many cards the last syncs left off for sitting
+ * under the collector's minimum price. One summary line (Jason: no per-card
+ * entries), with the way to the setting on the collector's own screen.
+ */
+export function belowMinimumLine(p: PlatformSyncStatus, readOnly: boolean): string | null {
+  if (p.platform !== "myslabs" || !p.belowMinimum || p.minimumCents === undefined) return null;
+  const cards = p.belowMinimum === 1 ? "1 card" : `${p.belowMinimum} cards`;
+  return `${cards} under ${readOnly ? "the collector's" : "your"} ${dollarsWords(p.minimumCents)} ${PLATFORM_NAME[p.platform]} minimum.`;
+}
+
+function BelowMinimum({ p, readOnly }: { p: PlatformSyncStatus; readOnly: boolean }) {
+  const line = belowMinimumLine(p, readOnly);
+  if (!line) return null;
+  return (
+    <p className="text-sm text-ink-2">
+      {line}
+      {!readOnly && (
+        <>
+          {" "}
+          <Link to={PLATFORM_PROFILE_PATH.myslabs} className={LINK}>
+            Change your minimum
+          </Link>
+        </>
+      )}
+    </p>
+  );
+}
+
 function Platform({
   platform: p,
   loadProblems,
@@ -286,6 +316,7 @@ function Platform({
           <span className={`rounded-full border px-2 py-0.5 text-xs font-medium ${state.tone}`}>{state.word}</span>
         </div>
         <StateNote p={p} readOnly={readOnly} unfinished={unfinished} />
+        <BelowMinimum p={p} readOnly={readOnly} />
       </header>
 
       <RunningNow p={p} level={sub} readOnly={readOnly} />

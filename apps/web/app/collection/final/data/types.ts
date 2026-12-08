@@ -1033,14 +1033,8 @@ export interface ListingPlatformSettings {
   sellerConflict: boolean;
 }
 
-/**
- * NEO-749: the platforms `listingSettings` reports on today. MySlabs is a
- * listing platform (`ListingPlatform`) but not yet in this record: it joins
- * with its Profile and inventory screens.
- */
-export type SettledListingPlatform = Exclude<ListingPlatform, "myslabs">;
-
-export type ListingSettings = Record<SettledListingPlatform, ListingPlatformSettings>;
+/** Where the collector stands with every listing platform (`listingSettings`). */
+export type ListingSettings = Record<ListingPlatform, ListingPlatformSettings>;
 
 /**
  * NEO-415 — the two things about the collector's eBay connection that the
@@ -1193,6 +1187,8 @@ export interface PlatformSyncStatus extends ListingPlatformSettings {
    * per-card problem). Absent when none.
    */
   belowMinimum?: number;
+  /** NEO-749 — MySlabs only: the collector's minimum price (cents) that `belowMinimum` counts against. Sent with it. */
+  minimumCents?: number;
   /** When the next sync is due (ms), when one is scheduled. */
   scheduledAt?: number;
   /** When the last sync finished (ms). */

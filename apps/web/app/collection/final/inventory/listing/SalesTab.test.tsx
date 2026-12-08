@@ -264,6 +264,27 @@ describe("the Sales tab", () => {
     expect(screen.getByRole("link", { name: "Open BuySportsCards orders (opens in a new tab)" })).toBeTruthy();
   });
 
+  it("NEO-749: a MySlabs sale says MySlabs and links to its slab", () => {
+    setup({
+      sales: [
+        sale({
+          id: "m1",
+          platform: "myslabs",
+          orderNo: "8675309",
+          status: "SOLD",
+          items: [{ cardId: "c1", condition: "PSA 10", quantity: 1, priceCents: 4500, applied: true }],
+        }),
+      ],
+    });
+    const order = screen.getByRole("article", { name: "MySlabs order 8675309" });
+    const link = within(order).getByRole("link", { name: "Open slab 8675309 on MySlabs (opens in a new tab)" });
+    expect(link.getAttribute("href")).toBe("https://myslabs.com/slab/view/8675309/");
+    expect(link.getAttribute("target")).toBe("_blank");
+    // MySlabs sold, so its orders page is offered beside the connected BSC's; BSC's search note is BSC's alone.
+    expect(screen.getByRole("link", { name: "Open MySlabs orders (opens in a new tab)" })).toBeTruthy();
+    expect(within(order).queryByText(/has no link to a single order/)).toBeNull();
+  });
+
   describe("NEO-520: eBay lines NB didn't list", () => {
     const foreign = (over: Record<string, unknown> = {}) => ({
       condition: "",

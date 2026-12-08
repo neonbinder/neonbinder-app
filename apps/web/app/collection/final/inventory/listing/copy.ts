@@ -49,8 +49,13 @@ export const BSC_ORDERS_URL = "https://www.buysportscards.com/sellers/orders";
 export const EBAY_ORDERS_URL = "https://www.ebay.com/sh/ord";
 export const EBAY_SANDBOX_ORDERS_URL = "https://www.sandbox.ebay.com/sh/ord";
 
-/** MySlabs' site, until a link to its sales list is wired (NEO-749 UI step). */
+/** MySlabs' site: where "Open MySlabs orders" goes (MySlabs has no seller orders page NB knows of). */
 export const MYSLABS_ORDERS_URL = "https://myslabs.com";
+
+/** One slab on MySlabs, by the slab's own id (a MySlabs sale's number). */
+export function myslabsSlabUrl(slabId: string): string {
+  return `https://myslabs.com/slab/view/${encodeURIComponent(slabId)}/`;
+}
 
 /**
  * One eBay order in Seller Hub. UNVERIFIED (NEO-415 plan): the path is what

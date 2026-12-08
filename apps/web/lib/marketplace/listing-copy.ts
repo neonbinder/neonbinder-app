@@ -68,6 +68,21 @@ export const CONSENT_LINE =
 export const EBAY_CONSENT_LINE =
   `Connecting lists every raw card in your boxes on ${EBAY_NAME} at your box counts, once your setup is done, and brings your sales back here. A card that leaves your boxes, or sits in an in-person box, comes down. Listings you made on ${EBAY_NAME} yourself stay untouched, and if you disconnect, we take down the ones we put up.`;
 
+/**
+ * NEO-749 — where a seller copies their MySlabs API key. NB never fetches it
+ * (Jason: "we should not make any attempt to get it ourselves"); the panel only
+ * says where to find it.
+ */
+export const MYSLABS_KEYS_URL = "https://www.myslabs.com/api/v2/keys";
+
+/**
+ * NEO-749 — the same promise for MySlabs, said beside the key field before it
+ * is saved: what connecting lists (the cards at or over the minimum price),
+ * what comes back (sales) and what disconnecting does.
+ */
+export const MYSLABS_CONSENT_LINE =
+  `Connecting lists the cards in your boxes that meet your minimum price on ${MYSLABS_NAME}, and brings your sales back here. Disconnecting takes down the slabs we put up. Slabs you made on ${MYSLABS_NAME} yourself stay untouched.`;
+
 /** The listing consent for a sign-in form, by site key; a site that doesn't list says nothing. */
 export const LISTING_CONSENT: Partial<Record<string, string>> = { buysportscards: CONSENT_LINE };
 

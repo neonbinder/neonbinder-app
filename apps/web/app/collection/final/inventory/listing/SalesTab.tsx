@@ -6,12 +6,13 @@ import { SkeletonBars } from "../../catalog/Skeleton";
 import { cardLabel } from "../../data/labels";
 import { useCards, useListing, type ListingExtension } from "../../data/store";
 import { useSearchParams } from "react-router";
-import type { Card, CardId, EbaySetupView, ListingPlatform, Sale, SaleItem, SettledListingPlatform } from "../../data/types";
+import type { Card, CardId, EbaySetupView, ListingPlatform, Sale, SaleItem } from "../../data/types";
 import {
   BSC_NAME,
   PLATFORM_NAME,
   dollars,
   ebayOrderUrl,
+  myslabsSlabUrl,
   orderDay,
   orderStatus,
   ordersUrl,
@@ -21,12 +22,8 @@ import {
   unmatchedSale,
 } from "./copy";
 
-/**
- * The order the platforms read in, wherever more than one shows. NEO-749:
- * MySlabs joins when its Sales screens do; until then a MySlabs sale has no
- * row here (none is stored yet).
- */
-const PLATFORM_ORDER: SettledListingPlatform[] = ["bsc", "ebay"];
+/** The order the platforms read in, wherever more than one shows. */
+const PLATFORM_ORDER: ListingPlatform[] = ["bsc", "ebay", "myslabs"];
 
 /** How many more pages a one-order link loads looking for its order. */
 const SEEK_PAGES = 10;
@@ -259,6 +256,18 @@ function Order({
               <span className="text-ink-3">, you keep {dollars(sale.totals.netCents)}</span>
             )}
           </span>
+          {sale.platform === "myslabs" && (
+            <a
+              href={myslabsSlabUrl(sale.orderNo)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex min-h-6 basis-full items-center gap-1 rounded-sm py-0.5 text-sm font-medium text-neon-blue-text underline focus-outline max-sm:min-h-11"
+            >
+              Open slab {sale.orderNo} on {name}
+              <ArrowTopRightOnSquareIcon aria-hidden="true" className="h-4 w-4" />
+              <span className="sr-only"> (opens in a new tab)</span>
+            </a>
+          )}
           {sale.platform === "ebay" && (
             <a
               href={ebayOrderUrl(sale.orderNo, sandbox)}

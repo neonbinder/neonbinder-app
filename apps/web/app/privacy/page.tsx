@@ -7,7 +7,7 @@ import { useDocumentTitle } from "@/src/hooks/useDocumentTitle";
 export const PRIVACY_CONTACT_EMAIL = "support@neonbinder.io";
 
 /** The date this policy last changed, shown at the top. Update it with the text. */
-const LAST_UPDATED = { iso: "2026-11-12", label: "November 12, 2026" };
+const LAST_UPDATED = { iso: "2026-12-07", label: "December 7, 2026" };
 
 /**
  * NEO-421 — the public privacy policy at /privacy. eBay asks for its URL
@@ -23,6 +23,7 @@ const SECTIONS = [
   { id: "how-we-use-it", title: "How we use it" },
   { id: "who-we-share-with", title: "Who we share it with" },
   { id: "ebay", title: "eBay" },
+  { id: "myslabs", title: "MySlabs" },
   { id: "your-choices", title: "Your choices" },
   { id: "keeping-data", title: "How long we keep it" },
   { id: "security", title: "Keeping it safe" },
@@ -181,6 +182,10 @@ export default function PrivacyPage() {
                 pack them. For those we keep the order number and the listing&apos;s title, quantity and
                 price. We don&apos;t store the buyer&apos;s name, address, email or phone number.
               </P>
+              <P>
+                MySlabs sales come back the same way: the slab, its price and its status. None of the
+                buyer&apos;s details are kept.
+              </P>
             </Sub>
             <Sub title="Requests to our crew">
               <P>
@@ -228,10 +233,18 @@ export default function PrivacyPage() {
                 authorization tokens for your account.
               </P>
               <P>
-                Those sessions and tokens live in Google Cloud Secret Manager, and only our browser service
+                <strong className="text-ink font-semibold">MySlabs.</strong> MySlabs has no sign-in page for
+                us to send you to. You copy an API key from your own MySlabs account and paste it into
+                NeonBinder, and we never try to fetch it ourselves. We trade the key for short-lived access
+                tokens whenever we need to talk to MySlabs.
+              </P>
+              <P>
+                Those sessions, tokens and keys live in Google Cloud Secret Manager, and only our browser service
                 (the part of NeonBinder that talks to marketplaces) can read them. Our app database keeps
                 just the flags that say whether you&apos;re connected, plus the marketplace&apos;s id for
-                your seller account (and your eBay username, so we can show which account is connected).
+                your seller account (and your eBay username, so we can show which account is connected). For MySlabs we keep a one-way
+                fingerprint of your key&apos;s account id, so we know which seller account is connected, and your
+                listing settings: your minimum price, whether offers are on, and your shipping amount.
               </P>
             </Sub>
             <Sub title="Shipping labels">
@@ -310,7 +323,7 @@ export default function PrivacyPage() {
               <li><strong className="text-ink font-semibold">EasyPost</strong>, if you buy postage.</li>
               <li>
                 <strong className="text-ink font-semibold">The marketplaces you connect</strong>
-                (BuySportsCards, SportLots, eBay), to list your cards and read your orders there.
+                (BuySportsCards, SportLots, eBay, MySlabs), to list your cards and read your orders there.
               </li>
             </List>
             <P>
@@ -349,9 +362,31 @@ export default function PrivacyPage() {
             </P>
           </Section>
 
+          <Section id="myslabs">
+            <P>
+              When you connect MySlabs, NeonBinder uses MySlabs&apos; API only for the seller account your
+              key belongs to, and only to:
+            </P>
+            <List>
+              <li>create, update and take down slabs for your cards;</li>
+              <li>read your sold slabs, so sales come back to your boxes.</li>
+            </List>
+            <P>
+              We also give you a private webhook address to paste into your MySlabs profile, so MySlabs can
+              tell us about a sale right away. When it calls, we read only what happened and which slab it
+              was about, then ask MySlabs about that slab ourselves. We don&apos;t keep what was sent. The
+              address is yours alone: keep it private.
+            </P>
+            <P>
+              Disconnect MySlabs and we take down the slabs NeonBinder made where MySlabs lets us, delete
+              the stored key, and forget your account fingerprint and webhook address. Your listing
+              settings and past sales stay in your history.
+            </P>
+          </Section>
+
           <Section id="your-choices">
             <List>
-              <li>Disconnect eBay from your profile whenever you like.</li>
+              <li>Disconnect eBay or MySlabs from your profile whenever you like.</li>
               <li>Remove your EasyPost key from your profile whenever you like.</li>
               <li>
                 Want a BuySportsCards or SportLots sign-in removed? Email us and we&apos;ll delete it.
@@ -380,7 +415,7 @@ export default function PrivacyPage() {
 
           <Section id="security">
             <P>
-              Everything travels over HTTPS. Marketplace sessions, eBay tokens and EasyPost keys sit in
+              Everything travels over HTTPS. Marketplace sessions, eBay tokens, MySlabs keys and EasyPost keys sit in
               Google Cloud Secret Manager, out of reach of the app database and the website. Photos are
               served through short-lived signed links. No system is perfect, but we guard this stuff
               like a graded rookie.

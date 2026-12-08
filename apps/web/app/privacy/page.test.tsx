@@ -40,7 +40,7 @@ describe("PrivacyPage", () => {
 
   it("shows the last-updated date", () => {
     renderPrivacy();
-    expect(screen.getByText("November 12, 2026").getAttribute("datetime")).toBe("2026-11-12");
+    expect(screen.getByText("December 7, 2026").getAttribute("datetime")).toBe("2026-12-07");
   });
 
   it("says a scan cropped by hand is read again by the same services (NEO-481)", () => {
@@ -55,6 +55,20 @@ describe("PrivacyPage", () => {
     screen.getByRole("heading", { level: 2, name: "eBay" });
     const nav = within(screen.getByRole("navigation", { name: "Policy sections" }));
     expect(nav.getByRole("link", { name: "eBay" }).getAttribute("href")).toBe("#ebay");
+  });
+
+  it("covers MySlabs: the pasted key lives in Secret Manager, no buyer data is kept, and Disconnect forgets the key (NEO-749)", () => {
+    renderPrivacy();
+    const nav = within(screen.getByRole("navigation", { name: "Policy sections" }));
+    expect(nav.getByRole("link", { name: "MySlabs" }).getAttribute("href")).toBe("#myslabs");
+    const section = within(screen.getByRole("region", { name: "MySlabs" }));
+    section.getByRole("heading", { level: 2, name: "MySlabs" });
+    section.getByText(/private webhook address/);
+    section.getByText(/delete\s+the stored key/);
+    const connections = within(screen.getByRole("region", { name: "What we collect" }));
+    connections.getByText(/You copy an API key from your own MySlabs account/);
+    connections.getByText(/Those sessions, tokens and keys live in Google Cloud Secret Manager/);
+    connections.getByText(/None of the\s+buyer.s details are kept\./);
   });
 
   it("says a set checklist file stays in the browser and never reaches a marketplace", () => {
