@@ -22,10 +22,11 @@
 //      Sync status reads the set listed, 2 listed, with nothing held back and no
 //      "numbers this card differently" line.
 //      NEO-752: with the two boxed (after that Sync), Chrome holds collected
-//      cards, so in the Set Builder its row reads "Check for new cards" and a
-//      press adds only BSC's two Chrome cards Base doesn't have ("Chrome — Added
-//      2 new cards", 198 to 200, the boxed cards kept); a second press reads
-//      "No new cards" (`checkChromeForNewCards`).
+//      cards, so in the Set Builder its row reads "Check for new cards" (said
+//      why in its description) and a press adds only BSC's two Chrome cards
+//      Base doesn't have ("Chrome — Added 2 new cards (checked BSC).", 198 to
+//      200, the boxed cards kept); a second press reads "No new cards (checked
+//      BSC)." (`checkChromeForNewCards`).
 //   3. They take both back to 0 and Sync again: both are taken off BSC.
 //   4. They stop: the BSC sign-in is removed and saved again WITHOUT listing=on.
 //      The afterEach does the same on a failure, after first zeroing the rows.
@@ -372,6 +373,8 @@ async function buildFixture(page: Page, env: FlowEnv): Promise<void> {
  * the two BSC lists that Base doesn't (the build's own "2 on BSC that Base
  * doesn't have", SET-REGISTRY.md), so Chrome goes from 198 cards to 200 and the
  * two boxed cards stay. A second press finds nothing more ("No new cards").
+ * Chrome has only BSC ids, so the check asks BSC alone and its notice says
+ * which side it checked ("(checked BSC)").
  * A rerun on the same seed finds Chrome at 200 already, so its first press is
  * the "No new cards" one too.
  */
@@ -386,6 +389,8 @@ async function checkChromeForNewCards(page: Page, env: FlowEnv): Promise<void> {
   // refuses presses; the enabled one is the answer.
   const check = page.getByRole("button", { name: "Check for new cards", exact: true, disabled: false });
   await expect(check).toBeVisible();
+  // The button says why it is a check and not a rebuild.
+  await expect(check).toHaveAccessibleDescription("In a collection, so only new cards get added.");
   // The collected parallel offers no rebuild at all (the positive above first).
   await expect(page.getByRole("button", { name: /^(Re)?[Bb]uild from Base$/ })).toHaveCount(0);
   const heading = page.getByRole("heading", { level: 2, name: /^Cards \([0-9]+\)$/ });
@@ -399,13 +404,17 @@ async function checkChromeForNewCards(page: Page, env: FlowEnv): Promise<void> {
 
   // The checklist's notice (the button's own sr-only status says only "Checking for new cards…").
   const notice = (text: string) => page.getByRole("status").filter({ hasText: new RegExp(`^${escapeRegExp(text)}`) });
-  const first = before === BUILT_CARDS ? `${PARALLEL} — Added ${NEW_CARDS} new cards.` : `${PARALLEL} — No new cards.`;
+  const first =
+    before === BUILT_CARDS
+      ? `${PARALLEL} — Added ${NEW_CARDS} new cards (checked BSC).`
+      : `${PARALLEL} — No new cards (checked BSC).`;
   // No confirm: the press alone sends the build (a confirm would hold it, and
   // the notice never come). One BSC read of Chrome's checklist.
   await check.click();
   await expectAfterMarketplace(page, notice(first), { platform: BSC, what: "Chrome's check for new cards" });
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(notice(first)).not.toContainText("couldn't tell");
+  // Every card BSC lists either is one of Chrome's or was added: none "might already be here".
+  await expect(notice(first)).not.toContainText("might already be here");
   // Chrome kept every card and gained only the new ones: the total, then each card by name.
   await expect(page.getByRole("heading", { level: 2, name: `Cards (${BUILT_CARDS + NEW_CARDS})`, exact: true })).toBeVisible();
   const cards = page.getByRole("searchbox", { name: "Search cards" });
@@ -425,7 +434,7 @@ async function checkChromeForNewCards(page: Page, env: FlowEnv): Promise<void> {
 
   // A second press finds nothing more to add, and adds nothing.
   await check.click();
-  await expectAfterMarketplace(page, notice(`${PARALLEL} — No new cards.`), {
+  await expectAfterMarketplace(page, notice(`${PARALLEL} — No new cards (checked BSC).`), {
     platform: BSC,
     what: "Chrome's second check for new cards",
   });

@@ -1284,9 +1284,9 @@ old ceilings only while SportLots is live: GUIDE hard rule 3).
 | writer | **sole writer among specs** of every row of this tree and of its BSC quantities. Like `inventory-bsc-listing-2024-topps-chrome-future-stars` it starts syncing (`listing=on`) and ends not syncing; both run in the ordinary shards since NEO-552 (each worker its own fake BSC seller). No other spec writes Football 2026, Bowman or Chrome (checked 2026-11-06: the Football specs use 2014 or add players by hand). Football's Years column is synced by this spec and by the 2014 team-leader spec: additive and id-keyed, so concurrent syncs add nothing twice |
 | start-clean | none (NEO-555 removed the seller jobs' start-clean pass with the jobs). The fake BSC keeps each worker's listings until the pass's reset, and the spec's own takedown Sync and failure hook are what zero its two rows. A run killed mid-spec can leave #26 and #54 at 1 on the worker's fake seller until the reset |
 | end state | **connected to BSC and NOT syncing, the box deleted, the common price cleared, every other box in-person**, as the Future Stars BSC spec |
-| re-runs | **safe to re-run on the same seed**: the build steps adopt a tree already there and assert the same end state (prefix `BCV-`, cards present, #26 and #54 bare); the box is minted per attempt. NEO-752: a rerun finds Chrome at 200, so its first `Check for new cards` reads `No new cards` too |
+| re-runs | **safe to re-run on the same seed**: the build steps adopt a tree already there and assert the same end state (prefix `BCV-`, cards present, #26 and #54 bare); the box is minted per attempt. NEO-752: a rerun finds Chrome at 200, so its first `Check for new cards` reads `Chrome — No new cards (checked BSC).` too |
 | cron | not waited for, as the Future Stars BSC spec |
-| measured | **Local, own Convex deployment, 2026-11-06, run with SportLots paused (the set-building and collector half only: the seller steps were NOT run, see the PR):** the cold drill to the Sets column under a hand-made `Bowman` about 8 s; Base fetched (`Kept all 200 cards from BSC`) 13 s after the press, wizard with four unknown players ("Add remaining players as new", no team or league step), `Saved 200 cards.` 15 s; the Parallel column listed 62 BSC parallels with no dialog; `Build from Base` on `Chrome` with the prefix already saved: `Chrome — Built 198 cards, 2 left off — not on either marketplace's list, 2 on BSC that Base doesn't have`, 4 s. **NEO-752, own deployment, 2026-12-08, SportLots paused:** with #26 and #54 boxed, `Check for new cards` on Chrome answered `Chrome — Added 2 new cards.` (198 to 200, `#BCV-41 Christian Kirk` and `#BCV-53 Travis Etienne Jr.`) and a second press `Chrome — No new cards.`, each inside 7 s after the BSC wait; desktop and mobile green. Every step inside the 7 s budget after its helper's own live-sync wait (a historical measurement, taken before the BSC budgets came down to the fake's pace). Spec half before the seller steps: 21-32 s on desktop and 23 s on mobile. **To record after the first seller run:** the Sync's steps and the takedown's |
+| measured | **Local, own Convex deployment, 2026-11-06, run with SportLots paused (the set-building and collector half only: the seller steps were NOT run, see the PR):** the cold drill to the Sets column under a hand-made `Bowman` about 8 s; Base fetched (`Kept all 200 cards from BSC`) 13 s after the press, wizard with four unknown players ("Add remaining players as new", no team or league step), `Saved 200 cards.` 15 s; the Parallel column listed 62 BSC parallels with no dialog; `Build from Base` on `Chrome` with the prefix already saved: `Chrome — Built 198 cards, 2 left off — not on either marketplace's list, 2 on BSC that Base doesn't have`, 4 s. **NEO-752, own deployment, 2026-12-08, SportLots paused:** with #26 and #54 boxed, `Check for new cards` on Chrome answered `Chrome — Added 2 new cards (checked BSC).` (198 to 200, `#BCV-41 Christian Kirk` and `#BCV-53 Travis Etienne Jr.`) and a second press `Chrome — No new cards (checked BSC).` (the notices' wording since the copy pass; the first runs read `… new cards. BSC only.`), each inside 7 s after the BSC wait; desktop and mobile green. Every step inside the 7 s budget after its helper's own live-sync wait (a historical measurement, taken before the BSC budgets came down to the fake's pace). Spec half before the seller steps: 21-32 s on desktop and 23 s on mobile. **To record after the first seller run:** the Sync's steps and the takedown's |
 | live SportLots | **not run when written**: the spec was exercised with SportLots paused only. Its live branches (the Match Cards dialog on the Base fetch, the Reconcile Parallels dialog on the Parallel column's first visit) follow the seed's pattern and were never run; the first live run must check them |
 
 ### Topps 206 — the unmapped-Base fixture for `base-mapping-cancel-recovers` (NEO-248) ✅ APPROVED
@@ -3597,8 +3597,8 @@ already passed, but worth knowing when reading a Gold Wave screenshot.
 the first run the flow marks ONE card of the parallel it just built (the first
 ordinary row of its collector checklist, `#N First Last`) Have in the worker's
 own Main binder through the real `/collection`. A parallel holding a
-collector's card is never rebuilt: the section's summary says `1 has cards in
-your collection, so a run only adds its new cards.`, nothing is blocked, the
+collector's card is never rebuilt: the section's summary names it (`<parallel>
+is in a collection, so it only gets new cards.`), nothing is blocked, the
 replace confirm counts the parallels with cards less that one, and a second
 `Build N parallels from Base` run, stopped after the one in flight, sends that
 parallel first and adds only the marketplace cards it lacks: as many as the
@@ -3606,7 +3606,8 @@ first run's line named as `N on BSC that Base doesn't have` (`No new cards`
 when there were none, as on the 2026-12-08 seeds), the parallel's `Cards (N)`
 up by that many and never down. The copy is per user (`collectionCopies`,
 cleared by the bootstrap reset) and is removed through the card drawer in a
-`finally`; the next run's first build rebuilds the parallel from Base again,
+`finally`, after which the parallel's own row offers `Rebuild from Base` again
+and no `Check for new cards`; the next run's first build rebuilds the parallel from Base again,
 dropping the added cards. Writes: the first buildable parallel's cards (and
 any it gains), one collection copy for the run.
 

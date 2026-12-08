@@ -11,11 +11,17 @@ rebuilt (NEO-752). Handles:
 - Row button: `Check for new cards` (busy `Checking…`); while its mode query loads it
   reads `Rebuild from Base` with aria-busy/aria-disabled and ignores presses, so wait on
   `getByRole("button", { name: "Check for new cards", exact: true, disabled: false })`.
-  No confirm. Notice (role=status): `<P> — Added 2 new cards.` / `<P> — No new cards.`
-  (anchor `^`; the sr-only status beside the button only says "Checking for new cards…").
-- Base Parallels section: summary `1 has cards in your collection, so a run only adds its
-  new cards. The rest get a fresh copy of Base's cards, …`; the parallel is NOT named in
-  any list (its sleeve title is aria-hidden). Replace confirm counts withCards-1. Ledger
+  No confirm. Notice (role=status): `<P> — Added 2 new cards (checked BSC).` / `<P> — No new
+  cards (checked BSC).` when one side was fetched (anchor `^`; the sr-only status beside the
+  button only says "Checking for new cards…"). Ties: `N on BSC might already be here`. The
+  button's accessible description (sr-only describedby, also its title) is
+  `In a collection, so only new cards get added.`: assert with toHaveAccessibleDescription.
+- Once the copy is gone the row reads `Rebuild from Base` again: wait on it with
+  `disabled: false` (busy mode-pending state already wears that name), then Check count 0.
+- Base Parallels section: summary NAMES up to 3 add-only parallels (`<P> is in a
+  collection, so it only gets new cards.` / `A and B are …, so they only get new cards.`;
+  >3 counted: `4 are in a collection, …`), then `The rest get a fresh copy of Base's cards, …`.
+  Its sleeve chip (outlined) is aria-hidden. Replace confirm counts withCards-1. Ledger
   line `<P> — Added N new cards` / `No new cards` (scope `section.getByRole("listitem")`).
 - Card total: the set builder's `heading level 2 "Cards (N)"` (web-first, exact). A
   one-shot read of "N of M cards" right after a build read the OLD total: never read a

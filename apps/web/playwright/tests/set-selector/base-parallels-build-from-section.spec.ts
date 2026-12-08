@@ -6,15 +6,17 @@
 // full rebuild, rather we should query all marketplaces and see if there are
 // any additional new cards to add and only add those." The fixture is the
 // parallel this spec has just rebuilt: the worker's own account marks one of
-// its cards Have through the real /collection. The section then says one
-// parallel only gets its new cards (and nothing is blocked), the replace
+// its cards Have through the real /collection. The section then names that
+// parallel as one that only gets new cards (and nothing is blocked), the replace
 // confirm leaves it out of its count, and a second run, stopped after that
 // parallel, adds exactly the marketplace cards the first run's line reported
 // as "N on BSC that Base doesn't have" ("No new cards" when there were none),
 // with the parallel's card total up by that many and never down. The copy is
 // removed through the card drawer before the spec ends (R7, self-cleaning; a
-// `finally` so a red body still lets go of it). The cards the second run added
-// go at this spec's next first run, which rebuilds the parallel from Base.
+// `finally` so a red body still lets go of it), and with it gone the parallel's
+// own row offers "Rebuild from Base" again in place of "Check for new cards".
+// The cards the second run added go at this spec's next first run, which
+// rebuilds the parallel from Base.
 import { test, expect, expectAccessible, LAUNCH_GATE } from "../../support/fixtures";
 import { expectAfterMarketplace } from "../../support/marketplace-wait";
 import { columnOption, columnSearch, drillToSet, pick, setBuilderReady } from "../../support/set-builder";
@@ -28,8 +30,10 @@ import {
   type CollectorSet,
 } from "../../support/collection";
 
-/** NEO-752 — the section's summary sentence for one collected parallel. */
-const ADD_ONLY_SENTENCE = "1 has cards in your collection, so a run only adds its new cards.";
+/** NEO-752 — the section's summary sentence naming the one collected parallel. */
+const addOnlySentence = (parallel: string) => `${parallel} is in a collection, so it only gets new cards.`;
+/** Any form of that sentence (named or counted, one or many), for its absence. */
+const ANY_ADD_ONLY_SENTENCE = / (is|are) in a collection, so (it|they) only gets? new cards\./;
 
 test(
   "2024 Topps Chrome Parallel — Build the base set's parallels from Base, stop after one, the copy's title names its parallel, and a collector's copy makes that parallel's run add only its new cards (NEO-321, NEO-752)",
@@ -51,7 +55,7 @@ test(
     // Nothing is blocked yet, and no parallel holds a collector's card: the
     // seed's parallels are all rebuilt by a run (NEO-752).
     await expect(section.getByText(/ — blocked: /)).toHaveCount(0);
-    await expect(section.getByText(/in your collection, so a run only adds/)).toHaveCount(0);
+    await expect(section.getByText(ANY_ADD_ONLY_SENTENCE)).toHaveCount(0);
     await expectAccessible(page, { label: "Parallel column with the Build from Base section" });
     const parallels = await countOf(build, /^Build ([0-9]+) parallels from Base$/);
     await build.click();
@@ -145,15 +149,15 @@ test(
       await expect(page.getByRole("status").filter({ hasText: `Added ${short} to Main` })).toBeVisible();
       held = short;
 
-      // The list says so before any run: the summary counts one parallel that
-      // only gets its new cards, and nothing is blocked (before NEO-752 the
+      // The list says so before any run: the summary names the one parallel
+      // that only gets new cards, and nothing is blocked (before NEO-752 the
       // copy blocked the parallel outright).
       await drillToSet(page, env);
       await pick(page, "Variant Types", "Parallel", { search: false });
       await expect(section).toBeVisible();
       const summary = section.getByText(
         new RegExp(
-          `^${parallels} parallels: [0-9]+ empty, ([0-9]+) with cards\\.(?: .+ without one\\.)? ${escapeRegExp(ADD_ONLY_SENTENCE)} The rest get a fresh copy of Base.s cards, linked to their own marketplace cards\\.`,
+          `^${parallels} parallels: [0-9]+ empty, ([0-9]+) with cards\\.(?: .+ without one\\.)? ${escapeRegExp(addOnlySentence(parallel))} The rest get a fresh copy of Base.s cards, linked to their own marketplace cards\\.`,
         ),
       );
       await expect(summary).toBeVisible();
@@ -226,6 +230,7 @@ test(
     } finally {
       // Let go of the copy so the next run rebuilds the parallel from Base.
       if (held) {
+        let removed = false;
         try {
           await page.goto("/collection?tab=checklists");
           const checklist = await drillToCollectorChecklist(page, target);
@@ -236,10 +241,31 @@ test(
           // The list empties optimistically; "Removed ..." is the server's answer.
           await confirmRemoved(drawer, `Removed ${held}, Raw, Excellent`);
           await expect(yourCopies.getByText("None yet. Fill in what you know below and add it.")).toBeVisible();
+          removed = true;
+
+          // With no collector's copy left the parallel is rebuilt again: its
+          // row offers "Rebuild from Base" (enabled: while the row is still
+          // asking whether the parallel is collected the button is busy and
+          // already reads "Rebuild from Base") and no longer "Check for new
+          // cards". After the removal, so a red here still let go of the copy.
+          await drillToSet(page, env);
+          await pick(page, "Variant Types", "Parallel", { search: false });
+          await columnSearch(page, "Parallels").fill(parallel);
+          await columnOption(page, "Parallels", parallel).click();
+          await expect(page.getByRole("heading", { name: `Attributes for ${parallel}` })).toBeVisible();
+          await expect(
+            page.getByRole("button", { name: "Rebuild from Base", exact: true, disabled: false }),
+          ).toBeVisible();
+          await expect(page.getByRole("button", { name: "Check for new cards", exact: true })).toHaveCount(0);
         } catch (error) {
           // A red body keeps its own error as the one the report shows.
           if (!bodyFailed) throw error;
-          test.info().annotations.push({ type: "cleanup", description: `copy of ${held} not removed: ${String(error)}` });
+          test.info().annotations.push({
+            type: "cleanup",
+            description: removed
+              ? `copy of ${held} removed, but its parallel's row was not checked back to Rebuild: ${String(error)}`
+              : `copy of ${held} not removed: ${String(error)}`,
+          });
         }
       }
     }
