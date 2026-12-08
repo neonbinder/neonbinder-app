@@ -729,6 +729,27 @@ describe("myslabs-capture: the PUT body variants (U9) and refusal text", () => {
     assert.ok(!JSON.stringify(out.findings).includes(PII[0]));
   });
 
+  it("a described 403 before the sold-list read keeps U7's status and text when the sold list answers 403 too", async () => {
+    let gets = 0;
+    const made = api({
+      "GET /slabs/*": ({ path }) => {
+        gets += 1;
+        if (gets === 1) return { status: 403, body: { detail: "Earlier refusal text" } };
+        return path.endsWith("5001") ? { status: 200, body: {} } : { status: 404, body: { detail: "Not found" } };
+      },
+      "GET /my/slabs": ({ query }) => (query.get("status") === "sold" ? { status: 403, body: { detail: `Sold list refused for ${PII[0]}`, buyer: PII[1] } } : { status: 200, body: [] }),
+    });
+    const { out, lines } = await run(made.api, null);
+    const calls = made.stub.calls.map((c) => `${c.method} ${c.path}${c.query.status ? `?status=${c.query.status}` : ""}`);
+    assert.ok(calls.indexOf("GET /slabs/5001") < calls.indexOf("GET /my/slabs?status=sold"), "the described 403 comes before the sold-list read");
+    assert.deepEqual(out.findings.refusals.filter((r) => r.status === 403).map((r) => r.call), ["GET slabs/<id>", "GET my/slabs (sold)"]);
+    assert.deepEqual(out.findings.u7, { status: 403, text: "Earlier refusal text" });
+    for (const [what, text] of [["findings", JSON.stringify(out.findings)], ["findingsLines", findingsLines(out.findings).join("\n")], ["report lines", lines.join("\n")]]) {
+      assert.ok(!text.includes("Sold list refused"), `${what} holds the sold list's text`);
+      piiFree(text, what);
+    }
+  });
+
   it("the late PUT on the deleted slab and the duplicate POST are described refusals when they answer 4xx", async () => {
     const made = api({}, { duplicateRefused: true, putOnDeleted: 404 });
     const { out } = await run(made.api, null);

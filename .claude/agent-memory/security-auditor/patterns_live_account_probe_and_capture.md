@@ -59,3 +59,13 @@ per-call "never describe this call" flag. A test that asserts the protected
 call's text is absent can pass only because a later call in the same run
 overwrites that slot. To verify: build a scratch run where the protected call
 is the only one with that status, and grep findings + findingsLines + stdout.
+
+**URL trimming in error text: what a `https?://`-regex trim does not cover.**
+Run adversarial inputs through the built function (copy the service to the
+scratchpad with `git archive HEAD | tar -x`, build there; never build in a live
+worktree). A regex that stops at `)`, `'`, `]` leaves the query's tail after
+that character; scheme-less (`host/p?sig=`), scheme-relative (`//host`) and
+percent-encoded (`https%3A%2F%2F…`) URLs pass untouched. Acceptable when the
+threat is the server echoing the https URL we sent; a finding if the text can
+carry third-party URLs. Trim before slicing, and to prove a "status only, no
+text" fallback is pinned, mutate the built JS in the scratch copy and rerun.
