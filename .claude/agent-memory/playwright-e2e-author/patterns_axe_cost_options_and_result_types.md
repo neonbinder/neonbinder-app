@@ -11,5 +11,7 @@ metadata:
 
 **Owner rule (Jason via coordinator, 2026-11-20):** one whole-page check per screen state, per project, across the suite, in the spec that owns the state; later states of the same page are checked `within` the region that changed; a duplicate state in another spec is scoped to what it drives or dropped with a comment naming the owner. Scope only to a region the product already names (a plain div with no role/name, like the inline common-price editor or the collection's floating notice, cannot be a `within`): never add a name for a test.
 
+**An axe call between an action and its Undo can outlast the notice.** The collection/inventory status line drops a notice (and its Undo) after `NOTICE_MS` = 10 s (`statusLine.ts`). When a screen gains a long list (NEO-750 put the set's 300-row checklist on Add cards), a page-wide axe placed between a save and its Undo took 10.2 s and the Undo click timed out: not timing, the list made the read long. Fix by narrowing the list first (a Show chip such as "In <box>" / "Haves", which shows the same row markup), never by moving the Undo or raising a budget.
+
 **Why:** axe was a large share of CI shard time; duplicates bought no coverage.
 **How to apply:** before adding `expectAccessible`, grep the suite for the same state; prefer a short list that shows the same markup (Jason approved a league-filtered Team Management list, with its overflow asserted, see [[patterns_prove_a_list_overflows_its_scroller]]). Measure with a temp spec + env-toggled hook in `runAxe`, restore a11y.ts byte-exact after.

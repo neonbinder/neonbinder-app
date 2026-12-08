@@ -133,6 +133,15 @@ vi.mock("../data/store", () => ({
   useCollectionActions: () => ({ setCommonPrice: mocks.setCommon }),
   writeErrorMessage: (e: unknown) => (e instanceof Error ? e.message : "Something went wrong."),
 }));
+// The picked set's checklist is the Checklists tab's own component and has its
+// own test (AddCardsChecklist.test.tsx); here it is a stand-in that shows what it was handed.
+vi.mock("./AddCardsChecklist", () => ({
+  default: ({ variantId, title, homeId }: { variantId: string; title: string | null; homeId: string | null }) => (
+    <section aria-label="Checklist stand-in" data-variant={variantId} data-home={homeId ?? ""}>
+      {title}
+    </section>
+  ),
+}));
 vi.mock("@/src/hooks/useWarmPreprocess", () => ({ useWarmPreprocess: () => undefined }));
 vi.mock("@/src/hooks/usePlaceholderUpload", () => ({
   usePlaceholderUpload: () => ({ uploading: mocks.uploading, upload: mocks.upload }),
@@ -301,7 +310,7 @@ function Tab({ runId }: { runId: string }) {
         <a href="/inventory" onClick={preventNav}>
           Inventory
         </a>
-        <RealAddCardsTab />
+        <RealAddCardsTab selectedCardId={null} />
       </PageApiContext.Provider>
     </MemoryRouter>
   );
@@ -871,7 +880,7 @@ describe("RealAddCardsTab, a run the collector closed from elsewhere (NEO-459)",
             <a href="/inventory" onClick={preventNav}>
               Inventory
             </a>
-            <RealAddCardsTab />
+            <RealAddCardsTab selectedCardId={null} />
           </PageApiContext.Provider>
         </MemoryRouter>
       );
@@ -997,7 +1006,7 @@ function NewRun() {
   return (
     <MemoryRouter initialEntries={["/inventory?tab=add"]}>
       <PageApiContext.Provider value={pageApi}>
-        <RealAddCardsTab />
+        <RealAddCardsTab selectedCardId={null} />
         <Address />
       </PageApiContext.Provider>
     </MemoryRouter>
@@ -2113,7 +2122,7 @@ describe("leaving a run (NEO-452)", () => {
       <MemoryRouter initialEntries={[initial]}>
         <PageApiContext.Provider value={pageApi}>
           <Go />
-          <RealAddCardsTab />
+          <RealAddCardsTab selectedCardId={null} />
           <Address />
         </PageApiContext.Provider>
       </MemoryRouter>
@@ -2696,7 +2705,7 @@ describe("NEO-427: a Saved tile says where its photos are", () => {
       <MemoryRouter initialEntries={[`/collection/final/intake?run=${runId}`]}>
         <PageApiContext.Provider value={pageApi}>
           <Drawer />
-          <RealAddCardsTab />
+          <RealAddCardsTab selectedCardId={null} />
         </PageApiContext.Provider>
       </MemoryRouter>
     );
@@ -2907,7 +2916,7 @@ describe("RealAddCardsTab while the shelf or the open run loads (NEO-416)", () =
     return (
       <MemoryRouter initialEntries={[initial]}>
         <PageApiContext.Provider value={pageApi}>
-          <RealAddCardsTab />
+          <RealAddCardsTab selectedCardId={null} />
           <Url />
         </PageApiContext.Provider>
       </MemoryRouter>
@@ -3457,7 +3466,7 @@ describe("NEO-446: the run's line, the zip wording and Start a new run", () => {
     return (
       <MemoryRouter initialEntries={[initial]}>
         <PageApiContext.Provider value={pageApi}>
-          <RealAddCardsTab />
+          <RealAddCardsTab selectedCardId={null} />
           <Url />
         </PageApiContext.Provider>
       </MemoryRouter>
@@ -4446,5 +4455,57 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
         );
       });
     });
+  });
+});
+
+describe("RealAddCardsTab shows the picked set's checklist (NEO-750)", () => {
+  it("mounts the checklist for the run's set below the lanes, titled with the set", async () => {
+    const runId = freshRunId();
+    setRun(runId);
+    render(<Tab runId={runId} />);
+    const checklist = await screen.findByRole("region", { name: "Checklist stand-in" });
+    expect(checklist.getAttribute("data-variant")).toBe("v1");
+    expect(checklist.textContent).toBe("1988 Topps Base");
+    // After the drop zone and after the lanes (the Pairing lane is on the board), at the bottom of the tab.
+    const zone = screen.getByLabelText("Drag your card photos here, or browse your files");
+    expect(zone.compareDocumentPosition(checklist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const pairing = await screen.findByRole("heading", { name: "Pairing" });
+    expect(pairing.compareDocumentPosition(checklist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("follows the run's home, the box or binder it files into", async () => {
+    const runId = freshRunId();
+    setRun(runId);
+    render(<Tab runId={runId} />);
+    expect((await screen.findByRole("region", { name: "Checklist stand-in" })).getAttribute("data-home")).toBe("home1");
+  });
+
+  it("follows no home when the run's is not of this side's kind (a box run under Collection)", async () => {
+    const runId = freshRunId();
+    setRun(runId, { homeKind: "box" });
+    render(<Tab runId={runId} />);
+    expect((await screen.findByRole("region", { name: "Checklist stand-in" })).getAttribute("data-home")).toBe("");
+  });
+
+  it("with no run yet, shows once a set is chosen, after the setup bar, following the picked home", async () => {
+    mocks.data.run = null;
+    mocks.data.job = null;
+    mocks.data.side = "inventory";
+    mocks.data.homes = [{ id: "box1", name: "For sale", kind: "box" }];
+    render(<NewRun />);
+    expect(screen.queryByRole("region", { name: "Checklist stand-in" })).toBeNull();
+    await pickSet();
+    const checklist = await screen.findByRole("region", { name: "Checklist stand-in" });
+    expect(checklist.getAttribute("data-home")).toBe("box1");
+    const setButton = screen.getByRole("button", { name: /^Set: / });
+    expect(setButton.compareDocumentPosition(checklist) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows nothing while no set is picked", async () => {
+    const runId = freshRunId();
+    setRun(runId, { variantId: null });
+    render(<Tab runId={runId} />);
+    await screen.findByRole("button", { name: "Done adding photos" });
+    expect(screen.queryByRole("region", { name: "Checklist stand-in" })).toBeNull();
   });
 });

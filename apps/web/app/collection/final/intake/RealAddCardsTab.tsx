@@ -114,6 +114,7 @@ import {
 } from "./realLanes";
 import { HomeSelect, PRICE_ATTR, PriceInput, QTY_ATTR, RING, StageBadge } from "./ui";
 import { DRAWER_PARAM } from "../drawerParams";
+import AddCardsChecklist from "./AddCardsChecklist";
 import { ScannerJoin, SPEECH_AFTER_FOCUS_MS, startRefusal } from "./ScannerJoin";
 import {
   beginSend,
@@ -333,12 +334,17 @@ const KEY_HELP: { keys: string; does: string }[] = [
   { keys: "Enter", does: "in a count: save, next card" },
 ];
 
-export default function RealAddCardsTab() {
+export interface RealAddCardsTabProps {
+  /** The card whose drawer is open, ringed in the checklist's rows. */
+  selectedCardId: string | null;
+}
+
+export default function RealAddCardsTab({ selectedCardId }: RealAddCardsTabProps) {
   const side = useSide();
   const { userId } = useAuth();
   const heldKey = heldIntakeKey(userId, side);
   // Keyed: the setup below is seeded once from the photos held for this key.
-  return <AddCardsScreen key={heldKey} heldKey={heldKey} />;
+  return <AddCardsScreen key={heldKey} heldKey={heldKey} selectedCardId={selectedCardId} />;
 }
 
 /** What `createIntakeRun` was sent, to compare with the setup once the run has loaded. */
@@ -349,7 +355,10 @@ interface Handover {
   defaults: RunDefaults;
 }
 
-function AddCardsScreen({ heldKey }: { heldKey: string }) {
+function AddCardsScreen({
+  heldKey,
+  selectedCardId,
+}: { heldKey: string } & RealAddCardsTabProps) {
   useWarmPreprocess();
   const side = useSide();
   const kind = side === "inventory" ? "box" : "binder";
@@ -1190,6 +1199,15 @@ function AddCardsScreen({ heldKey }: { heldKey: string }) {
         )
       ) : (
         !runParam && <RecentRuns runs={(recent ?? []).filter((r) => r.homeKind === kind)} onOpen={openRun} />
+      )}
+      {/* NEO-750 — the picked set's checklist, the Checklists tab's own, below the lanes; it works on the run's home. */}
+      {targetVariantId && (
+        <AddCardsChecklist
+          variantId={targetVariantId}
+          title={targetTitle}
+          homeId={homeKind === kind ? targetHome : null}
+          selectedCardId={selectedCardId}
+        />
       )}
     </div>
   );
