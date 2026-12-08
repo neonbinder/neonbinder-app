@@ -423,6 +423,19 @@ describe("getParallelsForBuild — stock-photo lookups are bounded (NEO-751)", (
   const roomyT = () =>
     convexTest({ schema, modules, transactionLimits: { bytesRead: 256 * 1024 * 1024 } });
 
+  const livePhotoRow = (cardId: Id<"cardChecklist">) => ({
+    cardId,
+    side: "front" as const,
+    token: "a".repeat(32),
+    contentType: "image/jpeg",
+    imageBytes: 1,
+    thumbBytes: 1,
+    status: "live" as const,
+    since: 1,
+    source: "upload" as const,
+    addedBy: "admin" as const,
+  });
+
   async function seedManyParallels(t: T, insert: Id<"selectorOptions">) {
     const ids: Array<Id<"selectorOptions">> = [];
     for (let i = 0; i < PARALLELS; i++) {
@@ -507,12 +520,34 @@ describe("getParallelsForBuild — stock-photo lookups are bounded (NEO-751)", (
       });
     }
 
+    // One photographed card and one cross-listed card in early parallels: well
+    // inside both budgets, so the list still says so at this shape.
+    await t.run(async (ctx) => {
+      const photoCard = await ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", ids[3]))
+        .first();
+      await ctx.db.insert("catalogCardPhotos", livePhotoRow(photoCard!._id));
+      const linkedCard = await ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", ids[5]))
+        .first();
+      await ctx.db.insert("cardCrossListings", {
+        cardChecklistId: linkedCard!._id,
+        selectorOptionId: insert,
+        lastUpdated: SENTINEL,
+      });
+    });
+
     const result = await t
       .withIdentity(ADMIN)
       .query(api.parallelChecklistBuild.getParallelsForBuild, { insertId: insert });
 
     expect(result.parallels).toHaveLength(500);
     expect(result.truncated).toBe(false);
+    expect(result.parallels[3].blocked).toBe(BLOCKED_SCANS);
+    expect(result.parallels[5].blocked).toBe(BLOCKED_CROSS_LISTED);
+    expect(result.parallels[4].blocked).toBeUndefined();
   }, 120_000);
 
   test("a card with a live stock photo, within the budget, still blocks its parallel", async () => {
@@ -567,6 +602,140 @@ describe("getParallelsForBuild — stock-photo lookups are bounded (NEO-751)", (
       .query(api.parallelChecklistBuild.getParallelsForBuild, { insertId: insert });
 
     expect(result.parallels[PARALLELS - 2].blocked).toBe(BLOCKED_SCANS);
+  }, 120_000);
+});
+
+describe("getParallelsForBuild — no read room and the shared lookup budget (NEO-751)", () => {
+  async function seedCards(t: T, insert: Id<"selectorOptions">, id: Id<"selectorOptions">, count: number) {
+    await t.run(async (ctx) => {
+      const team = await neutralTeam(ctx, insert);
+      for (let n = 1; n <= count; n++) {
+        await insertTestCard(ctx, {
+          selectorOptionId: id,
+          platformData: {},
+          teamOnCardIds: [team],
+          sortOrder: n,
+          lastUpdated: SENTINEL,
+          cardNumber: String(n),
+          cardName: `Player ${n}`,
+        });
+      }
+    });
+  }
+  async function firstCardOf(t: T, id: Id<"selectorOptions">, skip = 0) {
+    return t.run(async (ctx) => {
+      const cards = await ctx.db
+        .query("cardChecklist")
+        .withIndex("by_selector_option", (q) => q.eq("selectorOptionId", id))
+        .take(skip + 1);
+      return cards[skip]._id;
+    });
+  }
+  const photoOn = (t: T, cardId: Id<"cardChecklist">) =>
+    t.run(async (ctx) =>
+      ctx.db.insert("catalogCardPhotos", {
+        cardId,
+        side: "front",
+        token: "a".repeat(32),
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status: "live",
+        since: 1,
+        source: "upload",
+        addedBy: "admin",
+      }),
+    );
+  const crossListed = (t: T, insert: Id<"selectorOptions">, cardId: Id<"cardChecklist">) =>
+    t.run(async (ctx) =>
+      ctx.db.insert("cardCrossListings", {
+        cardChecklistId: cardId,
+        selectorOptionId: insert,
+        lastUpdated: SENTINEL,
+      }),
+    );
+  const listOf = (t: T, insert: Id<"selectorOptions">) =>
+    t.withIdentity(ADMIN).query(api.parallelChecklistBuild.getParallelsForBuild, { insertId: insert });
+
+  // A 1 MiB transaction leaves under the 4 MiB read reserve from the first read.
+  const noRoomT = () => convexTest({ schema, modules, transactionLimits: { bytesRead: 1024 * 1024 } });
+
+  test("no read room: a live stock photo is not looked up, so blocked stays unset", async () => {
+    const t = noRoomT();
+    const { insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    await seedCards(t, insert, parallelId, 1);
+    await photoOn(t, await firstCardOf(t, parallelId));
+    photoLookups.count = 0;
+
+    const result = await listOf(t, insert);
+
+    expect(result.parallels[0].hasCards).toBe(true);
+    expect(result.parallels[0].blocked).toBeUndefined();
+    expect(photoLookups.count).toBe(0);
+  });
+
+  test("no read room: a legacy scan on the card still blocks with BLOCKED_SCANS", async () => {
+    const t = noRoomT();
+    const { insert } = await seedTree(t);
+    const parallelId = await seedParallel(t, insert);
+    await seedCards(t, insert, parallelId, 1);
+    const cardId = await firstCardOf(t, parallelId);
+    await t.run(async (ctx) => ctx.db.patch(cardId, { imageUrls: { front: "gs://bucket/front.jpg" } }));
+
+    const result = await listOf(t, insert);
+
+    expect(result.parallels[0].blocked).toBe(BLOCKED_SCANS);
+  });
+
+  // Each unblocked parallel of 200 cards spends 200 photo lookups, then 200
+  // cross-listing lookups. Parallels 0 and 1 spend 800; parallel 2 spends its
+  // 200 photo lookups and reaches exactly 1000, so parallel 3 gets none.
+  const roomyT = () =>
+    convexTest({ schema, modules, transactionLimits: { bytesRead: 256 * 1024 * 1024 } });
+  async function seedBudgetShape(t: T, insert: Id<"selectorOptions">) {
+    const ids: Array<Id<"selectorOptions">> = [];
+    for (let i = 0; i < 4; i++) {
+      const id = await seedParallel(t, insert, { value: `Parallel ${i}` });
+      await seedCards(t, insert, id, i === 3 ? 1 : 200);
+      ids.push(id);
+    }
+    return ids;
+  }
+
+  test("a cross-listed card on a parallel past the shared budget leaves blocked unset", async () => {
+    const t = roomyT();
+    const { insert } = await seedTree(t);
+    const ids = await seedBudgetShape(t, insert);
+    await crossListed(t, insert, await firstCardOf(t, ids[3]));
+
+    const result = await listOf(t, insert);
+
+    expect(result.parallels[3].blocked).toBeUndefined();
+  }, 120_000);
+
+  test("a cross-listed card on a parallel within the budget still blocks with BLOCKED_CROSS_LISTED", async () => {
+    const t = roomyT();
+    const { insert } = await seedTree(t);
+    const ids = await seedBudgetShape(t, insert);
+    await crossListed(t, insert, await firstCardOf(t, ids[1], 199));
+
+    const result = await listOf(t, insert);
+
+    expect(result.parallels[1].blocked).toBe(BLOCKED_CROSS_LISTED);
+  }, 120_000);
+
+  test("a photo on the first card past the budget is not found; one on the last card inside it is", async () => {
+    const t = roomyT();
+    const { insert } = await seedTree(t);
+    const ids = await seedBudgetShape(t, insert);
+    await photoOn(t, await firstCardOf(t, ids[3]));
+    await photoOn(t, await firstCardOf(t, ids[2], 199));
+
+    const result = await listOf(t, insert);
+
+    expect(result.parallels[2].blocked).toBe(BLOCKED_SCANS);
+    expect(result.parallels[3].blocked).toBeUndefined();
   }, 120_000);
 });
 
