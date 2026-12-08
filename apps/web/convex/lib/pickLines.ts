@@ -94,13 +94,33 @@ export function saleLineIndex(saleId: string, items: ReadonlyArray<KeyedItem>, l
 
 /** Whether the platform has marked the order shipped (BSC SHIPPED either way; eBay FULFILLED). */
 export function orderShipped(platform: Sale["platform"], status: string): boolean {
-  if (platform === "ebay") return status === "FULFILLED";
-  return status === "SHIPPED" || status === "PARTIALLY_REFUNDED_SHIPPED";
+  switch (platform) {
+    case "bsc":
+      return status === "SHIPPED" || status === "PARTIALLY_REFUNDED_SHIPPED";
+    case "ebay":
+      return status === "FULFILLED";
+    case "myslabs":
+      // NEO-749: MySlabs reports no shipped state NB reads.
+      return false;
+  }
+}
+
+/** Whether a stored order lowers NB's copies, read in the platform's own status words. */
+function dispositionOf(platform: Sale["platform"], status: string): "sale" | "cancelled" | "unknown" {
+  switch (platform) {
+    case "bsc":
+      return bscOrderDisposition(status);
+    case "ebay":
+      return ebayStatusDisposition(status);
+    case "myslabs":
+      // NEO-749: MySlabs' sale words are not read yet; an unknown word is no sale.
+      return "unknown";
+  }
 }
 
 /** An order with lines to pull: a sale (not cancelled, status known) that has not shipped. */
 export function orderOnPickList(sale: Pick<Sale, "platform" | "status">): boolean {
-  const disposition = sale.platform === "ebay" ? ebayStatusDisposition(sale.status) : bscOrderDisposition(sale.status);
+  const disposition = dispositionOf(sale.platform, sale.status);
   return disposition === "sale" && !orderShipped(sale.platform, sale.status);
 }
 

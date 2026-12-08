@@ -544,6 +544,12 @@ describe("the Sync status screen", () => {
     expect(countsLine(undefined)).toBeNull();
     expect(platformState(bsc()).word).toBe("Listing");
   });
+
+  it("NEO-749: each platform says a dead sign-in in its own word; MySlabs asks for a key", () => {
+    expect(platformState(bsc({ needsReauth: true })).word).toBe("Needs sign-in");
+    expect(platformState(bsc({ platform: "ebay", needsReauth: true })).word).toBe("Needs reconnect");
+    expect(platformState(bsc({ platform: "myslabs", needsReauth: true })).word).toBe("Needs a new key");
+  });
 });
 
 describe("the Sync status tab", () => {

@@ -58,7 +58,7 @@ const SPORTS_PER_CALL = 20;
 /** Titles `pickList.titleSports` takes at once (the server's `MAX_TITLE_SPORTS`). */
 const TITLES_PER_CALL = 20;
 
-const VENUE: Record<RawLine["platform"], string> = { bsc: "BSC", ebay: "eBay" };
+const VENUE: Record<RawLine["platform"], string> = { bsc: "BSC", ebay: "eBay", myslabs: "MySlabs" };
 
 /** NB's own conditions, as the list writes them. */
 const NB_CONDITION: Record<Condition, string> = {
@@ -69,6 +69,39 @@ const NB_CONDITION: Record<Condition, string> = {
   Good: "GD",
   Poor: "PR",
 };
+
+/** What a taken copy is called on the list: a raw copy's NB condition, a graded copy's "PSA 10" (NEO-749). */
+function fromCondition(entry: { condition?: Condition; grading?: { grader: string; grade: string } }): string {
+  if (entry.condition !== undefined) return NB_CONDITION[entry.condition];
+  if (entry.grading !== undefined) return `${entry.grading.grader} ${entry.grading.grade}`;
+  return "";
+}
+
+/**
+ * What a sale line NB can't tie to a card is called. NEO-520: an eBay line may
+ * be anything NB didn't list, so it is never called a card or a match; NEO-749:
+ * MySlabs' slabs are all NB's own listings, said the same way.
+ */
+function untitledSale(platform: RawLine["platform"]): string {
+  switch (platform) {
+    case "bsc":
+      return "Unmatched sale";
+    case "ebay":
+    case "myslabs":
+      return EBAY_UNTITLED_SALE;
+  }
+}
+
+/** The sentence under an unmatched sale line (`cantFind` "unmatched", or no card id). */
+function unmatchedLineProblem(platform: RawLine["platform"]): string {
+  switch (platform) {
+    case "bsc":
+      return "Neon Binder couldn't match this line. Check the sales platform.";
+    case "ebay":
+    case "myslabs":
+      return "Neon Binder didn't list this one. Check the sales platform.";
+  }
+}
 
 /**
  * A sale line's own condition, shown only when NB noted no copy for it: eBay
@@ -136,15 +169,12 @@ export function toSaleLines(
     // The Order column (a link to the sale) says which order; the toggle's name adds it.
     const said = options.listed ? listedTitle(options.listed) : "";
     // NEO-520: an eBay line may be anything NB didn't list, so it is never called a card or a match.
-    return `${said || (raw.platform === "ebay" ? EBAY_UNTITLED_SALE : "Unmatched sale")}${nth}`;
+    return `${said || untitledSale(raw.platform)}${nth}`;
   };
 
   if (raw.cantFind || !raw.cardId || !hydrated?.card) {
     // NEO-520: an eBay line NB can't tie to a card is one NB didn't list (as `saleItemProblem` says it).
-    const unmatchedProblem =
-      raw.platform === "ebay"
-        ? "Neon Binder didn't list this one. Check the sales platform."
-        : "Neon Binder couldn't match this line. Check the sales platform.";
+    const unmatchedProblem = unmatchedLineProblem(raw.platform);
     const problem =
       raw.cantFind === "linkMismatch"
         ? "This listing's card doesn't match Neon Binder's card. Check the sales platform."
@@ -197,7 +227,7 @@ export function toSaleLines(
       ...shared,
       id: raw.from.length > 1 ? `${raw.id}@${k}` : raw.id,
       quantity: entry.quantity,
-      condition: NB_CONDITION[entry.condition],
+      condition: fromCondition(entry),
       ...(entry.serialNumber ? { serial: entry.serialNumber } : {}),
       ...(entry.boxId ? { spot: { boxId: entry.boxId, ...(entry.slot !== undefined ? { slot: entry.slot } : {}) } } : {}),
       ...(photo ? { photo } : {}),

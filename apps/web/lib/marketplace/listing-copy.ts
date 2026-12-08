@@ -11,13 +11,14 @@
  */
 
 /** The platforms NB lists box copies on, by NB's own key. */
-export type ListingPlatformKey = "bsc" | "ebay";
+export type ListingPlatformKey = "bsc" | "ebay" | "myslabs";
 
 /** The platform's name as a collector reads it. */
 export const BSC_NAME = "BuySportsCards";
 export const EBAY_NAME = "eBay";
+export const MYSLABS_NAME = "MySlabs";
 
-export const PLATFORM_NAME: Record<ListingPlatformKey, string> = { bsc: BSC_NAME, ebay: EBAY_NAME };
+export const PLATFORM_NAME: Record<ListingPlatformKey, string> = { bsc: BSC_NAME, ebay: EBAY_NAME, myslabs: MYSLABS_NAME };
 
 /** Where a collector saves (or renews) their marketplace sign-in, which starts syncing. */
 export const CREDENTIALS_PATH = "/profile/credentials";
@@ -45,6 +46,7 @@ export const EBAY_PATH = credentialsPathFor("ebay");
 export const PLATFORM_PROFILE_PATH: Record<ListingPlatformKey, string> = {
   bsc: credentialsPathFor("buysportscards"),
   ebay: EBAY_PATH,
+  myslabs: credentialsPathFor("myslabs"),
 };
 
 /**
@@ -84,9 +86,14 @@ export const PAUSED_LINE = pausedLine(BSC_NAME);
 
 /** The saved sign-in (or eBay's consent) died: nothing goes up until they renew it. */
 export function reauthLine(platform: ListingPlatformKey): string {
-  return platform === "ebay"
-    ? `Your ${EBAY_NAME} connection ran out, so nothing goes up until you connect again.`
-    : `Your ${BSC_NAME} sign-in ran out, so nothing goes up until you sign in again.`;
+  switch (platform) {
+    case "bsc":
+      return `Your ${BSC_NAME} sign-in ran out, so nothing goes up until you sign in again.`;
+    case "ebay":
+      return `Your ${EBAY_NAME} connection ran out, so nothing goes up until you connect again.`;
+    case "myslabs":
+      return `Your ${MYSLABS_NAME} key stopped working, so nothing goes up until you add it again.`;
+  }
 }
 export const REAUTH_LINE = reauthLine("bsc");
 

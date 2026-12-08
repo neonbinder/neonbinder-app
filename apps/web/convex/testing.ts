@@ -435,6 +435,15 @@ export const resetMyTestStateRows = internalMutation({
       .query("ebaySellerSettings")
       .withIndex("by_owner", (q) => q.eq("ownerId", userId))
       .collect();
+    // NEO-749 — the caller's MySlabs slab links and settings.
+    const myslabsLinks = await ctx.db
+      .query("myslabsListingLinks")
+      .withIndex("by_owner_card_key", (q) => q.eq("ownerId", userId))
+      .collect();
+    const myslabsSettings = await ctx.db
+      .query("myslabsSellerSettings")
+      .withIndex("by_owner", (q) => q.eq("ownerId", userId))
+      .collect();
     for (const row of [
       ...listingOutbox,
       ...listingSyncs,
@@ -442,6 +451,8 @@ export const resetMyTestStateRows = internalMutation({
       ...sales,
       ...listingLinks,
       ...ebaySettings,
+      ...myslabsLinks,
+      ...myslabsSettings,
     ]) {
       await ctx.db.delete(row._id);
     }
@@ -462,7 +473,9 @@ export const resetMyTestStateRows = internalMutation({
         listingStates.length +
         sales.length +
         listingLinks.length +
-        ebaySettings.length,
+        ebaySettings.length +
+        myslabsLinks.length +
+        myslabsSettings.length,
     };
   },
 });
@@ -1237,6 +1250,23 @@ export const addMyEbayOrder = action({
  */
 const POLL_NOW_WAIT_MS = 30_000;
 
+/**
+ * Why a poll on demand is refused for this platform on this deployment, or
+ * null when it may run (the deployment talks to that platform's fake). A
+ * switch: NEO-749's MySlabs has no poll hop yet and must never read BSC's or
+ * eBay's answer.
+ */
+function pollOnDemandRefusal(platform: Doc<"marketplaceListingStates">["platform"]): string | null {
+  switch (platform) {
+    case "bsc":
+      return fakeBscMode() ? null : "This deployment talks to the real BuySportsCards, so it takes no poll on demand";
+    case "ebay":
+      return fakeEbayMode() ? null : "This deployment does not talk to the fake eBay, so it takes no poll on demand";
+    case "myslabs":
+      return "The MySlabs sales poll on demand is not available yet";
+  }
+}
+
 export const pollMySalesNow = action({
   args: { platform: listingPlatformValidator },
   returns: v.object({ ordersRead: v.number(), ordersStored: v.number(), linesApplied: v.number() }),
@@ -1248,13 +1278,8 @@ export const pollMySalesNow = action({
     if (!userId) {
       throw new Error("Not authenticated");
     }
-    if (args.platform === "ebay" ? !fakeEbayMode() : !fakeBscMode()) {
-      throw new Error(
-        args.platform === "ebay"
-          ? "This deployment does not talk to the fake eBay, so it takes no poll on demand"
-          : "This deployment talks to the real BuySportsCards, so it takes no poll on demand",
-      );
-    }
+    const pollRefusal = pollOnDemandRefusal(args.platform);
+    if (pollRefusal !== null) throw new Error(pollRefusal);
     // The cron's poll for the same owner may be running: wait for it (its
     // orders are then stored and this reads none new) rather than overlap it.
     const report = await pollOwnerGuarded(
@@ -1380,6 +1405,18 @@ export const failLikeAKilledDrain = internalAction({
   },
 });
 
+/** The step a killed run's ledger shows as working: BSC's send, eBay's item upload, MySlabs' publish (NEO-749). */
+function killedDrainStepKind(platform: Doc<"marketplaceListingStates">["platform"]): "send" | "items" | "publish" {
+  switch (platform) {
+    case "bsc":
+      return "send";
+    case "ebay":
+      return "items";
+    case "myslabs":
+      return "publish";
+  }
+}
+
 /** NEO-433: how long the killed run below reads as running, so an open status page sees it flip. */
 const KILLED_DRAIN_TICK_MS = 3000;
 
@@ -1432,7 +1469,7 @@ export const seedMyTestKilledDrain = mutation({
       leaseToken,
       leaseExpiresAt: now + DRAIN_LEASE_MS,
       lastRunAt: now,
-      progress: { runStartedAt: now, steps: [{ kind: args.platform === "ebay" ? "items" : "send", status: "working" }] },
+      progress: { runStartedAt: now, steps: [{ kind: killedDrainStepKind(args.platform), status: "working" }] },
       lastUpdated: now,
     });
     await ctx.scheduler.runAfter(KILLED_DRAIN_TICK_MS, internal.listingDrain.watchDrainRun, {
@@ -2736,7 +2773,9 @@ async function seedCopyOf(
  * caller lists on all of them.
  */
 async function quietPlatformOf(ctx: MutationCtx, userId: string): Promise<"bsc" | "ebay" | null> {
-  for (const platform of LISTING_PLATFORMS) {
+  // NEO-749: only the platforms the seed words an order for (a status each);
+  // MySlabs has no seeded sale yet and must never take BSC's.
+  for (const platform of ["bsc", "ebay"] as const) {
     const state = await listingStateOf(ctx, userId, platform);
     if (!state || !pushesCounts(state)) return platform;
   }
@@ -2811,7 +2850,7 @@ export const seedMyTestSale = mutation({
 
 /**
  * NEO-464: what the dashboard's sync status looks like, for the CALLER only,
- * on EVERY listing platform (`LISTING_PLATFORMS`), each one reported on its
+ * on BuySportsCards and eBay (MySlabs joins with its testing hop), each one reported on its
  * own. `pending`: one card queued for the next sync (`listingOutbox`, seq
  * `TEST_OUTBOX_SEQ`). `error`: one set whose last run failed and held a card
  * back (`marketplaceListingSyncs`, its sentences led by `TEST_SYNC_MARK`).
@@ -2893,7 +2932,9 @@ export const seedMyTestSync = mutation({
     }
     const now = Date.now();
     const platforms = [];
-    for (const platform of LISTING_PLATFORMS) {
+    // NEO-749: the seed words a sale and a held reason for BuySportsCards and
+    // eBay; MySlabs joins when the testing hop does (the clear below covers every platform).
+    for (const platform of ["bsc", "ebay"] as const) {
       const state = await listingStateOf(ctx, userId, platform);
       const pushes = state !== null && pushesCounts(state);
       const notes: string[] = [];
@@ -2918,8 +2959,16 @@ export const seedMyTestSync = mutation({
       }
       let recovered = false;
       let held = false;
-      const heldElsewhere = args.held === "noLeague" && platform !== "ebay";
-      if (heldElsewhere) notes.push("no held set: only eBay holds a card back for its league");
+      // NEO-749: `graderNotTaken` is MySlabs' hold, and this seed has no MySlabs platform yet.
+      const graderHold = args.held === "graderNotTaken";
+      const heldElsewhere = (args.held === "noLeague" && platform !== "ebay") || graderHold;
+      if (heldElsewhere) {
+        notes.push(
+          graderHold
+            ? "no held set: only MySlabs holds a graded card back for its grader"
+            : "no held set: only eBay holds a card back for its league",
+        );
+      }
       if (!heldElsewhere && (args.error || args.recovered || args.held !== undefined)) {
         const asked = args.held !== undefined ? "held set" : args.recovered ? "recovered set" : "failed set";
         const existing = await ctx.db

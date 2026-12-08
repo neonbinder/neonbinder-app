@@ -204,7 +204,7 @@ export function ebayOrdersFloor(stateCreationTime: number): number {
  * every line, not only NB's. A re-read is safe: `recordOrderCore` upserts by
  * order and line key and never resets `applied`, `from` or `pulledAt`.
  */
-export const ORDER_READ_VERSION: Readonly<Record<Platform, number>> = { bsc: 1, ebay: 2 };
+export const ORDER_READ_VERSION: Readonly<Record<Platform, number>> = { bsc: 1, ebay: 2, myslabs: 1 };
 
 type Platform = Doc<"marketplaceSales">["platform"];
 type SaleItem = Doc<"marketplaceSales">["items"][number];
@@ -213,18 +213,36 @@ type SaleItem = Doc<"marketplaceSales">["items"][number];
 const FINAL_STATUSES = new Set(["SHIPPED", "PARTIALLY_REFUNDED_SHIPPED", "CANCELLED"]);
 
 export function isFinalOrderStatus(status: string, platform: Platform = "bsc"): boolean {
-  return platform === "ebay" ? isFinalEbayStatus(status) : FINAL_STATUSES.has(status);
+  switch (platform) {
+    case "bsc":
+      return FINAL_STATUSES.has(status);
+    case "ebay":
+      return isFinalEbayStatus(status);
+    case "myslabs":
+      // NEO-749: no MySlabs order is stored yet, so none is ever final.
+      return false;
+  }
 }
 
 /** Whether a stored order lowers NB's copies, read in the platform's own status words. */
 export function saleDisposition(platform: Platform, status: string): "sale" | "cancelled" | "unknown" {
-  return platform === "ebay" ? ebayStatusDisposition(status) : bscOrderDisposition(status);
+  switch (platform) {
+    case "bsc":
+      return bscOrderDisposition(status);
+    case "ebay":
+      return ebayStatusDisposition(status);
+    case "myslabs":
+      // NEO-749: MySlabs' sale words are not read yet; an unknown word lowers nothing.
+      return "unknown";
+  }
 }
 
 /** The platform's own words for an order that has gone out (BSC: shipped; eBay: fulfilled). */
 const SHIPPED_STATUSES: Record<Platform, ReadonlySet<string>> = {
   bsc: new Set(["SHIPPED", "PARTIALLY_REFUNDED_SHIPPED"]),
   ebay: new Set(["FULFILLED"]),
+  // NEO-749: MySlabs reports no shipped state NB reads; nothing is "gone out".
+  myslabs: new Set<string>(),
 };
 
 /**
@@ -361,6 +379,18 @@ const pollInputValidator = v.union(
   }),
 );
 
+/** The platform's order floor (`ebayOrdersFloor`), or null for a platform with none (BSC, MySlabs). */
+function orderFloorOf(platform: Platform, stateCreationTime: number): number | null {
+  switch (platform) {
+    case "bsc":
+      return null;
+    case "ebay":
+      return ebayOrdersFloor(stateCreationTime);
+    case "myslabs":
+      return null;
+  }
+}
+
 export const pollInput = internalQuery({
   args: { ownerId: v.string(), platform: listingPlatformValidator },
   returns: pollInputValidator,
@@ -380,7 +410,7 @@ export const pollInput = internalQuery({
       .order("desc")
       .take(OPEN_ORDER_SCAN);
     const readVersion = ORDER_READ_VERSION[args.platform];
-    const otherOrdersFrom = args.platform === "ebay" ? ebayOrdersFloor(state._creationTime) : null;
+    const otherOrdersFrom = orderFloorOf(args.platform, state._creationTime);
     const storedCursor = state.orderCursorAt ?? state._creationTime - INITIAL_CURSOR_GRACE_MS;
     // NEO-520 — the catch-up: a row last read under an older version reads
     // from the earlier of its cursor and its floor until the version is
@@ -1033,6 +1063,9 @@ export async function applySaleLinesCore(
   const sale = await ctx.db.get(args.saleId);
   if (!sale || sale.ownerId !== args.ownerId) return { applied: 0, lowered: 0 };
   if (saleDisposition(sale.platform, sale.status) !== "sale") return { applied: 0, lowered: 0 };
+  // NEO-749: the lowering of a MySlabs slab sale is not built yet; it must
+  // never take the BSC line path below.
+  if (sale.platform === "myslabs") return { applied: 0, lowered: 0 };
   if (!opts.skipPollGate && !(await pollingOn(ctx, args.ownerId, sale.platform))) return { applied: 0, lowered: 0 };
   const now = Date.now();
   const items = [...sale.items];
@@ -1301,7 +1334,16 @@ async function pollOwnerSteps(
   finish: PollFinish,
   standDown: () => void,
 ): Promise<PollReport> {
-  if (args.platform === "ebay") return await pollEbaySteps(ctx, args, input, report, finish, standDown);
+  switch (args.platform) {
+    case "ebay":
+      return await pollEbaySteps(ctx, args, input, report, finish, standDown);
+    case "myslabs":
+      // NEO-749: the MySlabs order read is not built yet: a clean empty poll
+      // (stamps the poll, reads and stores nothing), never BSC's read.
+      return await finish(undefined, null);
+    case "bsc":
+      break;
+  }
   const opened = await openBscSellerSession(ctx, args.ownerId, { op: "pollOwner" });
   if (!opened.ok) return await finish(undefined, opened.failure);
   const session = opened.value;

@@ -38,14 +38,15 @@ export const PAUSED_PLATFORMS_ENV = "NEONBINDER_PAUSED_PLATFORMS";
  * `app/profile/credentials/page.tsx` — the three are the same vocabulary and
  * `credentials.ts` cannot export its copy across the `"use node"` boundary.
  */
-export const KNOWN_SITES = ["buysportscards", "sportlots", "ebay"] as const;
+export const KNOWN_SITES = ["buysportscards", "sportlots", "ebay", "myslabs"] as const;
 
 export type KnownSite = (typeof KNOWN_SITES)[number];
 
 /**
  * Site key → the slot side `marketplaceResolvability` judges. NEO-415: eBay
  * is a listing destination only (no checklist side, no selector slot), so it
- * has no side and pausing it never touches a checklist fetch.
+ * has no side and pausing it never touches a checklist fetch. NEO-749: nor
+ * does MySlabs.
  */
 export const SITE_TO_SIDE: Readonly<Partial<Record<KnownSite, PlatformSide>>> = {
   buysportscards: "bsc",

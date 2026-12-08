@@ -7,7 +7,7 @@ import type {
   SyncStep,
   SyncStepStatus,
 } from "../../data/types";
-import { BSC_NAME, EBAY_NAME, PLATFORM_NAME } from "@/lib/marketplace/listing-copy";
+import { BSC_NAME, EBAY_NAME, MYSLABS_NAME, PLATFORM_NAME } from "@/lib/marketplace/listing-copy";
 
 /**
  * NEO-500 — the Sales tab's one-order link (`?tab=sales&sorder=<sale id>`):
@@ -49,6 +49,9 @@ export const BSC_ORDERS_URL = "https://www.buysportscards.com/sellers/orders";
 export const EBAY_ORDERS_URL = "https://www.ebay.com/sh/ord";
 export const EBAY_SANDBOX_ORDERS_URL = "https://www.sandbox.ebay.com/sh/ord";
 
+/** MySlabs' site, until a link to its sales list is wired (NEO-749 UI step). */
+export const MYSLABS_ORDERS_URL = "https://myslabs.com";
+
 /**
  * One eBay order in Seller Hub. UNVERIFIED (NEO-415 plan): the path is what
  * Seller Hub's own order rows link to today, not a documented API; if eBay
@@ -61,8 +64,14 @@ export function ebayOrderUrl(orderNo: string, sandbox = false): string {
 
 /** Each platform's seller orders list. */
 export function ordersUrl(platform: ListingPlatform, sandbox = false): string {
-  if (platform === "ebay") return sandbox ? EBAY_SANDBOX_ORDERS_URL : EBAY_ORDERS_URL;
-  return BSC_ORDERS_URL;
+  switch (platform) {
+    case "bsc":
+      return BSC_ORDERS_URL;
+    case "ebay":
+      return sandbox ? EBAY_SANDBOX_ORDERS_URL : EBAY_ORDERS_URL;
+    case "myslabs":
+      return MYSLABS_ORDERS_URL;
+  }
 }
 
 /** Where a platform's connection and settings live, said as the path a collector clicks: "Profile → Credentials → eBay". */
@@ -72,11 +81,29 @@ export function credentialsWords(platform: ListingPlatform): string {
 
 /**
  * How a too-long title is said (NEO-535): NB's own limit for the listing,
- * never pinned on the marketplace. Only eBay's cap is known to be 80, so no
+ * never pinned on the marketplace. eBay's cap is 80 and MySlabs' 150; no
  * other platform's sentence names a number.
  */
 function titleCapWords(platform: ListingPlatform): string {
-  return platform === "ebay" ? "over the 80-character limit for listings" : "too long to list";
+  switch (platform) {
+    case "bsc":
+      return "too long to list";
+    case "ebay":
+      return "over the 80-character limit for listings";
+    case "myslabs":
+      return "over the 150-character limit for listings";
+  }
+}
+
+/** NEO-749 — the price ceiling's sentence: only BSC's cap is known. */
+function priceTooHighWords(platform: ListingPlatform, name: string): string {
+  switch (platform) {
+    case "bsc":
+      return `Priced over $999, the most ${name} takes.`;
+    case "ebay":
+    case "myslabs":
+      return `Priced over the most ${name} takes.`;
+  }
 }
 
 /** Why a card didn't list on a platform, in a collector's words. */
@@ -87,7 +114,7 @@ export function problemCopy(platform: ListingPlatform): Record<ListingProblemRea
     sharedLink: `Its ${name} link points at another card too. We won't guess which one is yours.`,
     numberMismatch: `${name} numbers this card differently. We held it back so the wrong card can't list.`,
     noPrice: "No price yet. Set a common price above, or a minimum price on the card.",
-    priceTooHigh: platform === "bsc" ? `Priced over $999, the most ${name} takes.` : `Priced over the most ${name} takes.`,
+    priceTooHigh: priceTooHighWords(platform, name),
     noCondition: "A copy has no condition. Pick one on the card.",
     graded: "Graded cards don't list here yet. Raw copies only for now.",
     notOnSheet: `${name} doesn't show this card for this set, so it can't list there.`,
@@ -104,6 +131,8 @@ export function problemCopy(platform: ListingPlatform): Record<ListingProblemRea
     // whose fix it is, like the other crew reasons, and never sends the
     // collector to a set builder they can't open.
     titleTooLong: `Its title is ${titleCapWords(platform)}, and we won't chop it. Once we shorten it on our end, it goes up on the next sync.`,
+    // NEO-749: NB's own hold on a graded copy whose grading company the platform doesn't take.
+    graderNotTaken: `${name} doesn't take this grading company, so this graded copy is held back.`,
   };
 }
 
@@ -188,9 +217,14 @@ export function pausedLineReadOnly(platform: ListingPlatform): string {
   return `${PLATFORM_NAME[platform]} is on a break. Changes wait here and go up when it's back.`;
 }
 export function reauthLineReadOnly(platform: ListingPlatform): string {
-  return platform === "ebay"
-    ? `The ${EBAY_NAME} connection ran out, so nothing goes up until the collector connects again.`
-    : `The ${BSC_NAME} sign-in ran out, so nothing goes up until the collector signs in again.`;
+  switch (platform) {
+    case "bsc":
+      return `The ${BSC_NAME} sign-in ran out, so nothing goes up until the collector signs in again.`;
+    case "ebay":
+      return `The ${EBAY_NAME} connection ran out, so nothing goes up until the collector connects again.`;
+    case "myslabs":
+      return `The ${MYSLABS_NAME} key stopped working, so nothing goes up until the collector adds it again.`;
+  }
 }
 export const PAUSED_LINE_READ_ONLY = pausedLineReadOnly("bsc");
 export const REAUTH_LINE_READ_ONLY = reauthLineReadOnly("bsc");
@@ -214,7 +248,14 @@ export const EBAY_UNTITLED_ITEM = "An item with no title";
  * called a card; BuySportsCards lines are always cards and keep their words.
  */
 export function unmatchedSale(platform: ListingPlatform = "bsc"): string {
-  return platform === "ebay" ? EBAY_UNTITLED_SALE : unmatchedCard(platform);
+  switch (platform) {
+    case "bsc":
+      return unmatchedCard(platform);
+    case "ebay":
+    case "myslabs":
+      // NEO-749: NB makes every MySlabs listing itself, like eBay's: a line it can't tie to a card isn't one of its own.
+      return EBAY_UNTITLED_SALE;
+  }
 }
 
 /** Which card a problem is about: "#12 Ken Griffey Jr.", else that NB has no card for it. */
@@ -277,13 +318,22 @@ const EBAY_STATUS: Record<string, string> = {
   CANCELLED: "Cancelled",
 };
 
+/** NEO-749: MySlabs' order words are not mapped yet; one reads as itself, tidied. */
+const MYSLABS_STATUS: Record<string, string> = {};
+
+const STATUS_WORDS: Record<ListingPlatform, Record<string, string>> = {
+  bsc: BSC_STATUS,
+  ebay: EBAY_STATUS,
+  myslabs: MYSLABS_STATUS,
+};
+
 /**
  * The platform's order status word as a collector reads it ("READY_TO_SHIP"
  * → "Ready to ship"). Display only: nothing decides anything on it. A word
  * NB has not seen reads as itself, tidied.
  */
 export function orderStatus(status: string, platform: ListingPlatform = "bsc"): string {
-  const known = platform === "ebay" ? EBAY_STATUS : BSC_STATUS;
+  const known = STATUS_WORDS[platform];
   const key = status.trim().toUpperCase();
   if (known[key]) return known[key];
   const words = status.replace(/_/g, " ").trim().toLowerCase();
@@ -318,9 +368,13 @@ export function saleItemProblem(
       return null;
     case "unmatched":
       // NEO-520: an eBay line NB can't tie to a card is one NB didn't list (it may not be a card at all).
-      return platform === "ebay"
-        ? "NeonBinder didn't list this one. Boxes untouched. Pull it by hand."
-        : "We couldn't match this to a card in NeonBinder, so your boxes weren't touched. Pull it by hand.";
+      switch (platform) {
+        case "bsc":
+          return "We couldn't match this to a card in NeonBinder, so your boxes weren't touched. Pull it by hand.";
+        case "ebay":
+        case "myslabs":
+          return "NeonBinder didn't list this one. Boxes untouched. Pull it by hand.";
+      }
     case "linkMismatch":
       return `This sale points at a card whose ${name} link doesn't line up. We left your boxes alone; give it a look.`;
     case "oversold": {

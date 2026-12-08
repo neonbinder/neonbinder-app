@@ -124,6 +124,7 @@ const BADGE: Record<Marketplace, string> = {
   bsc: "bg-pick-blue border-pick-blue-rule text-pick-blue-ink",
   sportlots: "bg-pick-green border-pick-green-rule text-pick-green-ink",
   ebay: "bg-pick-amber border-pick-amber-rule text-pick-amber-ink",
+  myslabs: "bg-pick-purple border-pick-purple-rule text-pick-purple-ink",
 };
 
 /** Where the order came from: the short name on the pill, the full name for a reader. */

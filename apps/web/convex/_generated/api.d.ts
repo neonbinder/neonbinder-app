@@ -181,6 +181,7 @@ import type * as lib_mlbSync_undoLink from "../lib/mlbSync/undoLink.js";
 import type * as lib_mlbSyncSuggestion from "../lib/mlbSyncSuggestion.js";
 import type * as lib_mlbamClientPin from "../lib/mlbamClientPin.js";
 import type * as lib_mlbamId from "../lib/mlbamId.js";
+import type * as lib_myslabsEnv from "../lib/myslabsEnv.js";
 import type * as lib_pairing_dhash from "../lib/pairing/dhash.js";
 import type * as lib_pairing_names from "../lib/pairing/names.js";
 import type * as lib_pairing_pairBatch from "../lib/pairing/pairBatch.js";
@@ -499,6 +500,7 @@ declare const fullApi: ApiFromModules<{
   "lib/mlbSyncSuggestion": typeof lib_mlbSyncSuggestion;
   "lib/mlbamClientPin": typeof lib_mlbamClientPin;
   "lib/mlbamId": typeof lib_mlbamId;
+  "lib/myslabsEnv": typeof lib_myslabsEnv;
   "lib/pairing/dhash": typeof lib_pairing_dhash;
   "lib/pairing/names": typeof lib_pairing_names;
   "lib/pairing/pairBatch": typeof lib_pairing_pairBatch;

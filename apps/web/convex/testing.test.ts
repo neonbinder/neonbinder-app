@@ -330,6 +330,38 @@ describe("resetMyTestState", () => {
     });
   });
 
+  test("NEO-749: deletes the caller's MySlabs slab links and settings, counts them with the listing rows, and leaves another user's", async () => {
+    const t = convexTest(schema, modules);
+    await seedUser(t, USER_A);
+    await seedUser(t, USER_B);
+    await t.run(async (ctx) => {
+      const card = await ctx.db.query("cardChecklist").first();
+      if (!card) throw new Error("seedUser made no card");
+      for (const ownerId of [USER_A, USER_B]) {
+        await ctx.db.insert("myslabsListingLinks", {
+          ownerId,
+          cardId: card._id,
+          listingKey: "R-A",
+          target: { kind: "raw", condition: "A" },
+          sku: `NB3-${card._id}-R-A`,
+          status: "posting",
+          lastUpdated: 0,
+        });
+        await ctx.db.insert("myslabsSellerSettings", { ownerId, webhookToken: "t".repeat(43), lastUpdated: 0 });
+      }
+    });
+
+    const result = await t.withIdentity({ subject: USER_A }).action(api.testing.resetMyTestState, {});
+
+    // The four NB listing rows from `seedUser` plus the slab link and the settings.
+    expect(result.marketplaceListing).toBe(6);
+    const left = await t.run(async (ctx) => ({
+      links: (await ctx.db.query("myslabsListingLinks").collect()).map((r) => r.ownerId),
+      settings: (await ctx.db.query("myslabsSellerSettings").collect()).map((r) => r.ownerId),
+    }));
+    expect(left).toEqual({ links: [USER_B], settings: [USER_B] });
+  });
+
   test("zero-count happy path when the caller has no rows", async () => {
     const t = convexTest(schema, modules);
 
@@ -2148,6 +2180,17 @@ describe("dashboard seeds: a test sale and test sync records (NEO-464)", () => {
       await expect(me.mutation(api.syncReports.report, { variantId: fx.baseId, platform: "ebay" })).resolves.toMatchObject({
         already: false,
       });
+    });
+
+    test("NEO-749: a graderNotTaken held set is MySlabs' hold: no seeded platform writes it, and nothing is written", async () => {
+      const { t, me } = await withBoxedCard();
+      expect(await me.mutation(api.testing.seedMyTestSync, { pending: false, error: false, held: "graderNotTaken" })).toEqual({
+        platforms: [
+          { platform: "bsc", pending: false, error: false, held: false, note: "no held set: only MySlabs holds a graded card back for its grader" },
+          { platform: "ebay", pending: false, error: false, held: false, note: "no held set: only MySlabs holds a graded card back for its grader" },
+        ],
+      });
+      expect(await t.run((ctx) => ctx.db.query("marketplaceListingSyncs").collect())).toEqual([]);
     });
 
     test("asking for a held set with a failed or recovered one is refused, and nothing is written", async () => {

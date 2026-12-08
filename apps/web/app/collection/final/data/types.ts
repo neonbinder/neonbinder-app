@@ -1000,10 +1000,11 @@ export interface ShareLinkParts {
 // ---------------------------------------------------------------------------
 
 /**
- * A marketplace NB lists box copies on: BuySportsCards (NEO-370) and eBay
- * (NEO-415). Mirrors `listingPlatformValidator` in convex/schema.ts.
+ * A marketplace NB lists box copies on: BuySportsCards (NEO-370), eBay
+ * (NEO-415) and MySlabs (NEO-749). Mirrors `listingPlatformValidator` in
+ * convex/schema.ts.
  */
-export type ListingPlatform = "bsc" | "ebay";
+export type ListingPlatform = "bsc" | "ebay" | "myslabs";
 
 /**
  * Where the collector stands with one listing platform (NEO-370 Rev 5).
@@ -1032,7 +1033,14 @@ export interface ListingPlatformSettings {
   sellerConflict: boolean;
 }
 
-export type ListingSettings = Record<ListingPlatform, ListingPlatformSettings>;
+/**
+ * NEO-749: the platforms `listingSettings` reports on today. MySlabs is a
+ * listing platform (`ListingPlatform`) but not yet in this record: it joins
+ * with its Profile and inventory screens.
+ */
+export type SettledListingPlatform = Exclude<ListingPlatform, "myslabs">;
+
+export type ListingSettings = Record<SettledListingPlatform, ListingPlatformSettings>;
 
 /**
  * NEO-415 — the two things about the collector's eBay connection that the
@@ -1089,7 +1097,10 @@ export type ListingProblemReason =
   | "noLeague"
   // NEO-535, eBay: the card's title is over eBay's 80 characters; NB holds it
   // back rather than cut it, until the title is shortened in the set builder.
-  | "titleTooLong";
+  | "titleTooLong"
+  // NEO-749, MySlabs: a graded copy whose grading company MySlabs doesn't
+  // take (TAG); NB's own hold, a live listing is left alone.
+  | "graderNotTaken";
 
 /** One card a sync held back, named as the collector reads it. */
 export interface SyncProblem {
@@ -1176,6 +1187,12 @@ export interface PlatformSyncStatus extends ListingPlatformSettings {
   platform: ListingPlatform;
   /** A sync going on now. */
   running: { startedAt: number; setLabel?: string; variantId?: VariantId; steps?: SyncStep[] } | null;
+  /**
+   * NEO-749 — MySlabs only: how many cards its last runs left unlisted for
+   * sitting under the collector's minimum price (one summary, never a
+   * per-card problem). Absent when none.
+   */
+  belowMinimum?: number;
   /** When the next sync is due (ms), when one is scheduled. */
   scheduledAt?: number;
   /** When the last sync finished (ms). */

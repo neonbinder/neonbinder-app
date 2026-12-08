@@ -12,6 +12,8 @@ import { landBscSellerId } from "./bscSellerId";
 const marketplaceAccountIdsValidator = v.optional(v.object({
   bscSellerId: v.optional(v.string()),
   ebayUserId: v.optional(v.string()),
+  // NEO-749: sha256 hex of the connected MySlabs API client id.
+  myslabsAccountKey: v.optional(v.string()),
 }));
 
 /**
@@ -129,7 +131,7 @@ export const getThemePreference = query({
 export const setMarketplaceAccountIdInternal = internalMutation({
   args: {
     userId: v.string(),
-    site: v.union(v.literal("buysportscards"), v.literal("ebay")),
+    site: v.union(v.literal("buysportscards"), v.literal("ebay"), v.literal("myslabs")),
     accountId: v.string(),
   },
   returns: v.null(),
@@ -146,7 +148,8 @@ export const setMarketplaceAccountIdInternal = internalMutation({
       );
     }
     // NEO-415: eBay's immutable user id (Commerce Identity `userId`) may
-    // also carry dots; nothing else widens.
+    // also carry dots; nothing else widens. NEO-749: MySlabs' account key is
+    // a sha256 hex string, which the plain set already admits.
     const allowed = args.site === "ebay" ? /^[A-Za-z0-9._-]+$/ : /^[A-Za-z0-9_-]+$/;
     if (!allowed.test(args.accountId)) {
       throw new Error(
@@ -163,6 +166,7 @@ export const setMarketplaceAccountIdInternal = internalMutation({
       ...(profile?.marketplaceAccountIds ?? {}),
       ...(args.site === "buysportscards" ? { bscSellerId: args.accountId } : {}),
       ...(args.site === "ebay" ? { ebayUserId: args.accountId } : {}),
+      ...(args.site === "myslabs" ? { myslabsAccountKey: args.accountId } : {}),
     };
 
     if (profile) {

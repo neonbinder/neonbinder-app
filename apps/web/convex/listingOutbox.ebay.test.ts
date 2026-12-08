@@ -63,8 +63,8 @@ const queuedFor = async (s: S, cardId: Id<"cardChecklist">) =>
 
 describe("platforms and reachability", () => {
   test("eBay is a listing platform signed in under site ebay", () => {
-    expect(LISTING_PLATFORMS).toEqual(["bsc", "ebay"]);
-    expect(LISTING_CREDENTIAL_SITE).toEqual({ bsc: "buysportscards", ebay: "ebay" });
+    expect(LISTING_PLATFORMS).toEqual(["bsc", "ebay", "myslabs"]);
+    expect(LISTING_CREDENTIAL_SITE).toEqual({ bsc: "buysportscards", ebay: "ebay", myslabs: "myslabs" });
   });
 
   test("eBay is reachable only when wired and not paused; BSC ignores the eBay wiring", () => {

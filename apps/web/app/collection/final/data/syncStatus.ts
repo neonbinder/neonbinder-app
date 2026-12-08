@@ -55,6 +55,7 @@ function toPlatform(raw: RawPlatform): PlatformSyncStatus {
     needsReauth: raw.needsReauth,
     paused: raw.paused,
     sellerConflict: raw.sellerConflict,
+    ...(raw.belowMinimum !== undefined ? { belowMinimum: raw.belowMinimum } : {}),
     running: raw.running
       ? {
           startedAt: raw.running.startedAt,

@@ -13,7 +13,7 @@
  * `convex/syncReports.ts` decides what a report copies with the same rule.
  */
 
-import { PLATFORM_NAME } from "../marketplace/listing-copy";
+import { PLATFORM_NAME, type ListingPlatformKey } from "../marketplace/listing-copy";
 
 /**
  * Reasons only the admin team can fix: the card's link, its sheet row, what
@@ -80,7 +80,8 @@ export type HeldBackReason =
   | "noPhoto"
   | "setupIncomplete"
   | "noLeague"
-  | "titleTooLong";
+  | "titleTooLong"
+  | "graderNotTaken";
 
 /**
  * NEO-720 — the sentence a held-back card carries in a request's Sync status
@@ -94,14 +95,35 @@ export type HeldBackReason =
  * request's own Sync status, where the card is already reported, so that
  * clause is dropped (`noLeague` only: no other reason says it).
  */
+function titleCapWords(platform: ListingPlatformKey): string {
+  switch (platform) {
+    case "bsc":
+      return "too long to list";
+    case "ebay":
+      return "over the 80-character limit for listings";
+    case "myslabs":
+      return "over the 150-character limit for listings";
+  }
+}
+
+function priceTooHighWords(platform: ListingPlatformKey, name: string): string {
+  switch (platform) {
+    case "bsc":
+      return `Priced over $999, the most ${name} takes.`;
+    case "ebay":
+    case "myslabs":
+      return `Priced over the most ${name} takes.`;
+  }
+}
+
 export function heldBackSentence(
   problem: { reason: HeldBackReason; detail?: string },
-  platform: "bsc" | "ebay",
+  platform: ListingPlatformKey,
   where: "dashboard" | "thread" = "dashboard",
 ): string {
   const name = PLATFORM_NAME[platform];
   const detail = problem.detail?.trim();
-  const titleCap = platform === "ebay" ? "over the 80-character limit for listings" : "too long to list";
+  const titleCap = titleCapWords(platform);
   if (problem.reason === "missingAspect" && detail) {
     return `${name} wants this card's ${detail}, and we don't have it yet, so it's held back.`;
   }
@@ -110,7 +132,7 @@ export function heldBackSentence(
     sharedLink: `Its ${name} link points at another card too. We won't guess which one is yours.`,
     numberMismatch: `${name} numbers this card differently. We held it back so the wrong card can't list.`,
     noPrice: "No price yet. Set a common price above, or a minimum price on the card.",
-    priceTooHigh: platform === "bsc" ? `Priced over $999, the most ${name} takes.` : `Priced over the most ${name} takes.`,
+    priceTooHigh: priceTooHighWords(platform, name),
     noCondition: "A copy has no condition. Pick one on the card.",
     graded: "Graded cards don't list here yet. Raw copies only for now.",
     notOnSheet: `${name} doesn't show this card for this set, so it can't list there.`,
@@ -123,6 +145,7 @@ export function heldBackSentence(
         ? `${name} listings need a league, and this card doesn't have one yet.`
         : `${name} listings need a league, and this card doesn't have one yet. Report it and our crew sets it.`,
     titleTooLong: `Its title is ${titleCap}, and we won't chop it. Once we shorten it on our end, it goes up on the next sync.`,
+    graderNotTaken: `${name} doesn't take this grading company, so this graded copy is held back.`,
   };
   const sentence = base[problem.reason];
   if (problem.reason === "rejected" && detail) return `${sentence} ${/[.!?]$/.test(detail) ? detail : `${detail}.`}`;

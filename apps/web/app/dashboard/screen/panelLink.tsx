@@ -49,8 +49,15 @@ function heldValue(held: HeldReason): string {
 
 /** The reason a held-back card carries into its panel; none for a marketplace that does not list, or no code. */
 export function heldOf(marketplace: Marketplace, code: ListingProblemReason | undefined): HeldReason | undefined {
-  if (!code || (marketplace !== "bsc" && marketplace !== "ebay")) return undefined;
-  return { platform: marketplace, reason: code };
+  if (!code) return undefined;
+  switch (marketplace) {
+    case "bsc":
+    case "ebay":
+    case "myslabs":
+      return { platform: marketplace, reason: code };
+    case "sportlots":
+      return undefined;
+  }
 }
 
 /** The reason on a dashboard URL, or null when it names none (or one this build doesn't know). */
@@ -60,7 +67,7 @@ export function panelHeld(params: URLSearchParams): HeldReason | null {
 
 function parseHeld(value: string | null | undefined): HeldReason | null {
   const [platform, reason] = (value ?? "").split(".");
-  if (platform !== "bsc" && platform !== "ebay") return null;
+  if (platform !== "bsc" && platform !== "ebay" && platform !== "myslabs") return null;
   if (!reason || !Object.hasOwn(PROBLEM_COPY, reason)) return null;
   return { platform, reason: reason as ListingProblemReason };
 }

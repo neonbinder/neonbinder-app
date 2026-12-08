@@ -39,6 +39,7 @@ import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { internalMutation } from "./_generated/server";
 import { isPlatformPaused } from "./marketplacePause";
 import { ebayConfigured, ebaySellerConflictsEnforced } from "./lib/ebayEnv";
+import { myslabsConfigured } from "./lib/myslabsEnv";
 
 export type ListingPlatform = Doc<"marketplaceListingStates">["platform"];
 type StateRow = Doc<"marketplaceListingStates">;
@@ -68,24 +69,61 @@ export const WAKE_SCAN_CARDS = 50;
 export const CLEAR_PAGE_ROWS = 500;
 
 /** Every listing platform NB has, in the order the Sync status tab shows them. */
-export const LISTING_PLATFORMS: ReadonlyArray<ListingPlatform> = ["bsc", "ebay"];
+export const LISTING_PLATFORMS: ReadonlyArray<ListingPlatform> = ["bsc", "ebay", "myslabs"];
 
 /**
  * The credential site key each listing platform signs in through. NEO-415:
  * eBay's "sign-in" is its OAuth connection (`ebayConnect`), recorded on the
- * same `userProfiles.siteCredentials` entry shape under site "ebay".
+ * same `userProfiles.siteCredentials` entry shape under site "ebay". NEO-749:
+ * MySlabs' "sign-in" is its API key, kept the same way under site "myslabs".
  */
-export const LISTING_CREDENTIAL_SITE: Record<ListingPlatform, string> = { bsc: "buysportscards", ebay: "ebay" };
+export const LISTING_CREDENTIAL_SITE: Record<ListingPlatform, string> = {
+  bsc: "buysportscards",
+  ebay: "ebay",
+  myslabs: "myslabs",
+};
+
+/**
+ * The deployment is wired to the platform: BSC always is; eBay and MySlabs
+ * only when their environment is set (`lib/ebayEnv.ebayConfigured`,
+ * `lib/myslabsEnv.myslabsConfigured`; unset env means the platform is skipped
+ * quietly). A switch, so a new platform cannot take another's answer.
+ */
+function platformWired(platform: ListingPlatform): boolean {
+  switch (platform) {
+    case "bsc":
+      return true;
+    case "ebay":
+      return ebayConfigured();
+    case "myslabs":
+      return myslabsConfigured();
+  }
+}
+
+/**
+ * Whether the platform belongs on the Sync status screens on this deployment:
+ * BSC and eBay always do (an unwired eBay reads "Not connected"); NEO-749:
+ * MySlabs only once the deployment is wired to it, so it stays out of every
+ * screen until then.
+ */
+export function platformOnStatusScreens(platform: ListingPlatform): boolean {
+  switch (platform) {
+    case "bsc":
+    case "ebay":
+      return true;
+    case "myslabs":
+      return myslabsConfigured();
+  }
+}
 
 /**
  * NB can reach the platform at all on this deployment and NB has not paused
- * it: not paused (`marketplacePause`), and for eBay, wired
- * (`lib/ebayEnv.ebayConfigured`; unset env means eBay is skipped quietly).
+ * it: not paused (`marketplacePause`), and for eBay and MySlabs, wired
+ * (`platformWired`).
  */
 export function platformReachable(platform: ListingPlatform): boolean {
   if (isPlatformPaused(LISTING_CREDENTIAL_SITE[platform])) return false;
-  if (platform === "ebay" && !ebayConfigured()) return false;
-  return true;
+  return platformWired(platform);
 }
 
 /** The listing platform a credential site serves, or null for none. */
@@ -158,6 +196,10 @@ export function carriesPlatformRef(card: Pick<CardRow, "platformData">, platform
     case "ebay":
       // NEO-415: eBay lists at the card level from NB's own data; NB makes the
       // listing and keys it by NB's SKU, so every catalog card can list there.
+      return true;
+    case "myslabs":
+      // NEO-749: like eBay, MySlabs lists at the card level from NB's own
+      // data, keyed by NB's SKU (`myslabsListingLinks`); no marketplace id.
       return true;
   }
 }
@@ -490,8 +532,9 @@ export async function scheduleLinkedDrain(
 
 async function kickWithState(ctx: MutationCtx, state: StateRow, now: number): Promise<DrainKick> {
   if (!pushesCounts(state)) return "notListing";
-  // NEO-415: a deployment not wired to eBay keeps the queue and runs nothing.
-  if (state.platform === "ebay" && !ebayConfigured()) return "notListing";
+  // NEO-415: a deployment not wired to eBay (or, NEO-749, MySlabs) keeps the
+  // queue and runs nothing.
+  if (!platformWired(state.platform)) return "notListing";
   const pending = await ctx.db
     .query("listingOutbox")
     .withIndex("by_owner_platform_variant", (q) => q.eq("ownerId", state.ownerId).eq("platform", state.platform))
@@ -573,11 +616,26 @@ export async function listingCredentialOf(
   return {
     hasCredentials: entry?.hasCredentials === true,
     needsReauth: entry?.needsReauth === true,
-    sellerId:
-      platform === "bsc"
-        ? (profile?.marketplaceAccountIds?.bscSellerId ?? null)
-        : (profile?.marketplaceAccountIds?.ebayUserId ?? null),
+    sellerId: sellerIdOf(profile?.marketplaceAccountIds, platform),
   };
+}
+
+/**
+ * The platform seller account stamped on the profile. NEO-749: MySlabs' is the
+ * account key (sha256 of the connected API client id), never the id itself.
+ */
+function sellerIdOf(
+  ids: Doc<"userProfiles">["marketplaceAccountIds"],
+  platform: ListingPlatform,
+): string | null {
+  switch (platform) {
+    case "bsc":
+      return ids?.bscSellerId ?? null;
+    case "ebay":
+      return ids?.ebayUserId ?? null;
+    case "myslabs":
+      return ids?.myslabsAccountKey ?? null;
+  }
 }
 
 /**
@@ -597,6 +655,8 @@ export async function sellerAccountHolder(
 ): Promise<StateRow | null> {
   // NEO-415: the eBay sandbox can name one mock user for every seller, so a
   // testing deployment on the sandbox does not hold suite accounts apart.
+  // NEO-749: BSC and MySlabs always enforce (the fake MySlabs gives every
+  // namespace its own client id, hence its own account key).
   if (platform === "ebay" && !ebaySellerConflictsEnforced()) return null;
   const holders = await ctx.db
     .query("marketplaceListingStates")

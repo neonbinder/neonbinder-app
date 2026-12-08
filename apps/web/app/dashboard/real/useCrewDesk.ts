@@ -158,9 +158,16 @@ export function crewErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
-/** Only BuySportsCards and eBay are listing platforms a report can name. */
+/** Only the listing platforms (BuySportsCards, eBay, MySlabs) are ones a report can name. */
 function listingPlatform(platform: Marketplace): Platform | null {
-  return platform === "bsc" || platform === "ebay" ? platform : null;
+  switch (platform) {
+    case "bsc":
+    case "ebay":
+    case "myslabs":
+      return platform;
+    case "sportlots":
+      return null;
+  }
 }
 
 export function useRealCrew(): Crew {

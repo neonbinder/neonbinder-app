@@ -50,6 +50,7 @@ import {
   listingCredentialOf,
   listingStateOf,
   listsOnMarketplaces,
+  platformOnStatusScreens,
   platformReachable,
   pushesCounts,
   sellerAccountHolder,
@@ -977,6 +978,12 @@ const platformStatusValidator = v.object({
   needsReauth: v.boolean(),
   paused: v.boolean(),
   sellerConflict: v.boolean(),
+  /**
+   * NEO-749 (MySlabs only): cards under the owner's minimum price, summed over
+   * the sets' last runs shown here (the newest `STATUS_CAPS.sets`). One line on
+   * the screen, never a per-card problem. Absent when none.
+   */
+  belowMinimum: v.optional(v.number()),
   /** A sync running now: since when, and the set it is on when known. */
   running: v.union(
     v.null(),
@@ -1155,6 +1162,7 @@ async function platformStatus(
     if (storedBscSellerId(credential.sellerId) === null) wait = sellerAccountWait(state?.sellerIdFetch);
   }
 
+  const belowMinimum = records.reduce((sum, r) => sum + (r.belowMinimum ?? 0), 0);
   return {
     platform,
     connected: settings.connected,
@@ -1162,6 +1170,7 @@ async function platformStatus(
     needsReauth: settings.needsReauth,
     paused: settings.paused,
     sellerConflict: settings.sellerConflict,
+    ...(belowMinimum > 0 ? { belowMinimum } : {}),
     running,
     ...(state?.drainScheduledAt !== undefined ? { scheduledAt: state.drainScheduledAt } : {}),
     ...(state?.lastDrainAt !== undefined ? { lastDrainAt: state.lastDrainAt } : {}),
@@ -1207,7 +1216,10 @@ async function syncStatusOf(
   labels: ListingLabels = new ListingLabels(ctx),
 ): Promise<SyncStatus> {
   const platforms: PlatformStatus[] = [];
-  for (const platform of LISTING_PLATFORMS) platforms.push(await platformStatus(ctx, labels, ownerId, platform, caps));
+  for (const platform of LISTING_PLATFORMS) {
+    if (!platformOnStatusScreens(platform)) continue;
+    platforms.push(await platformStatus(ctx, labels, ownerId, platform, caps));
+  }
   return { platforms };
 }
 
