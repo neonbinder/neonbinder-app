@@ -6,6 +6,7 @@ import LeftOutPills from "./LeftOutPills";
 import { NotesLengthMeter } from "./NotesLengthMeter";
 import { useConvex, useMutation, useQuery } from "convex/react";
 import { api } from "../../convex/_generated/api";
+import { cardNameWithSpellingSwapped, cardPlayerNamesText } from "@/lib/cards/card-player-names";
 import { userFacingMessage } from "@/lib/errors/user-facing-message";
 import type { Id } from "../../convex/_generated/dataModel";
 import TeamPicker from "./TeamPicker";
@@ -42,6 +43,7 @@ import {
 import { LISTING_DESCRIPTION_MAX } from "../../convex/features/listingLimits";
 import { useFieldTestClass } from "@/src/hooks/useFieldTestClass";
 import NeonButton from "@/components/modules/NeonButton";
+import CatalogPhotosField from "@/components/modules/PhotoPairField/CatalogPhotosField";
 import {
   ATTRIBUTE_TOKENS,
   CARD_TYPE_CHIP_TOKENS,
@@ -114,7 +116,8 @@ const AUTOGRAPHED_FEATURE = EXPECTED_FEATURES.find(
  * note, and a per-field `role="alert"` that keeps the typed value so a refusal
  * can be corrected rather than retyped.
  *
- * Display-only: card images (imageUrls or placeholder), and the
+ * Card images are the stock photos (NEO-381, `CatalogPhotosField`), the old
+ * `imageUrls` read-only behind them. Display-only: the
  * inherited-from-set hierarchy (sport→…→variant). The hierarchy levels stay
  * read-only: NEO-21 resolved "this card belongs somewhere else too" with the
  * additive "Also appears in" section below (cardCrossListings) rather than by
@@ -305,6 +308,8 @@ type CardDetailCard = {
    * canonical name speak for the card.
    */
   playerLinks?: Array<{ playerId: Id<"players">; nameOnCard: string }>;
+  /** Names the card printed that no player answers yet (NEO-742: read by the "Edit names" line). */
+  pendingPlayerNames?: string[];
   /**
    * NEO-528 — players PICTURED on the card who are not its subject (a
    * teammate in the photo, a manager). "Also on this card" here; a smart binder
@@ -485,8 +490,9 @@ export const ALL_CARD_DETAIL_SECTIONS: readonly CardDetailSection[] = [
 
 /**
  * NEO-645 — the sections the Tidy Up card screen does NOT promote to a tile of
- * its own: players, teams and the listing title have tiles, and the photo is on
- * the drawn card. "More about this card" renders the rest.
+ * its own: players, teams and the listing title have tiles. "More about this
+ * card" renders the rest, the stock photos (NEO-381) included: the drawn card
+ * shows them, and they are added and edited here.
  */
 export const MORE_ABOUT_SECTIONS: readonly CardDetailSection[] = [
   "name",
@@ -501,6 +507,7 @@ export const MORE_ABOUT_SECTIONS: readonly CardDetailSection[] = [
   "alsoPictured",
   "inherited",
   "crossListings",
+  "images",
 ];
 
 /**
@@ -582,6 +589,30 @@ export function CardDetailFields({
   const editCardNames = useMutation(api.tidyEditNames.editCardNames);
   // The card's text beside its pencil is hidden while the edit field stands in its place.
   const [namesEditing, setNamesEditing] = useState(false);
+  const playerNamesText = cardPlayerNamesText(card);
+  // The last names save, before and after, for "Apply to card name". Tied to the
+  // card it was saved on, so another card never shows it.
+  const [namesSaved, setNamesSaved] = useState<{
+    cardId: Id<"cardChecklist">;
+    before: string;
+    after: string;
+  } | null>(null);
+  // The refusal, tied to the card it came from like the save above.
+  const [applyError, setApplyError] = useState<{
+    cardId: Id<"cardChecklist">;
+    message: string;
+  } | null>(null);
+  const applyErrorMessage =
+    applyError && applyError.cardId === card._id ? applyError.message : null;
+  const applyErrorId = useId();
+  // The ref guards a second press in the same tick; the state reads as
+  // `aria-disabled` while the write is in flight.
+  const [applying, setApplying] = useState(false);
+  const applyingRef = useRef(false);
+  const swappedCardName =
+    namesSaved && namesSaved.cardId === card._id
+      ? cardNameWithSpellingSwapped(card.cardName, namesSaved.before, namesSaved.after)
+      : null;
   const setVariationParent = useMutation(
     api.selectorOptions.setCardVariationParent,
   );
@@ -721,6 +752,32 @@ export function CardDetailFields({
     },
     [updateCard, card._id, announce],
   );
+
+  // NEO-742 — the card name takes the spelling the names edit just fixed, by
+  // the same write the Card name field makes.
+  const applyToCardName = async () => {
+    if (!swappedCardName || applyingRef.current) return;
+    applyingRef.current = true;
+    setApplying(true);
+    setApplyError(null);
+    try {
+      await commitField({ cardName: swappedCardName }, "Saved Card name");
+      setNamesSaved(null);
+      // The button leaves with the write: focus goes to the field it changed.
+      // The field is uncontrolled and ignores the server's echo while focused,
+      // so show the saved spelling first; else blur writes the old one back.
+      nameField.setValue(swappedCardName);
+      cardNameInputRef.current?.focus();
+    } catch (err) {
+      setApplyError({
+        cardId: card._id,
+        message: err instanceof Error ? err.message : "Could not save that change",
+      });
+    } finally {
+      applyingRef.current = false;
+      setApplying(false);
+    }
+  };
 
   const nameField = useReactiveField({
     value: card.cardName,
@@ -1371,10 +1428,6 @@ export function CardDetailFields({
   const inheritedLevels = (ancestorChain ?? []).filter(
     (a) => LEVEL_LABEL[a.level],
   );
-
-  const front = card.imageUrls?.front;
-  const back = card.imageUrls?.back;
-  const hasImages = Boolean(front || back);
 
   const { ref: nameHookRef, ...nameInputProps } = nameField.inputProps;
   const { ref: titleHookRef, ...titleInputProps } = titleField.inputProps;
@@ -2142,18 +2195,19 @@ export function CardDetailFields({
             sportId={ancestorSportId}
           />
           {/*
-            NEO-706 — the card's own text, edited in place. Saving writes it as
-            the card's names, links the ones a single player answers to, and
-            rebuilds the title and description.
+            NEO-706, NEO-742 — the names the card's players printed, edited in
+            place. The pencil edits the players only, never `cardName`. Saving
+            writes the names as waiting, links the ones a single player answers
+            to, and rebuilds the title and description.
           */}
           <div className="mt-1 flex flex-wrap items-start gap-x-2 gap-y-1">
-            {!namesEditing && card.cardName ? (
+            {!namesEditing && playerNamesText ? (
               <p className="min-w-0 text-sm text-ink wrap-anywhere">
-                {card.cardName}
+                {playerNamesText}
               </p>
             ) : null}
             <InlineTextEdit
-              currentValue={card.cardName ?? ""}
+              currentValue={playerNamesText}
               editLabel="Edit names"
               fieldLabel="Names on this card"
               describeError={(e) =>
@@ -2161,10 +2215,13 @@ export function CardDetailFields({
               }
               onBusyChange={setNamesEditing}
               onSave={async (text) => {
+                const before = playerNamesText;
                 const { linked } = await editCardNames({
                   cardId: card._id,
                   text,
                 });
+                setNamesSaved({ cardId: card._id, before, after: text });
+                setApplyError(null);
                 const notes = linked.map(linkedNameNote);
                 announce(
                   notes.length > 0
@@ -2173,7 +2230,24 @@ export function CardDetailFields({
                 );
               }}
             />
+            {swappedCardName ? (
+              <NeonButton
+                variant="secondary"
+                size="1"
+                type="button"
+                aria-disabled={applying || undefined}
+                aria-describedby={applyErrorMessage ? applyErrorId : undefined}
+                onClick={() => void applyToCardName()}
+              >
+                Apply to card name
+              </NeonButton>
+            ) : null}
           </div>
+          {applyErrorMessage ? (
+            <p id={applyErrorId} role="alert" className="mt-1 text-xs text-neon-pink-text">
+              {applyErrorMessage}
+            </p>
+          ) : null}
           {/*
             NEO-254 — what the card actually says, when that is not what the
             player is filed under.
@@ -2289,32 +2363,16 @@ export function CardDetailFields({
         </div>
       )}
 
-      {/* Images (bottom — display only; no fetch/upload here per the ticket) */}
+      {/* Images (bottom). NEO-381 (NEO-646): the card's stock photos, added,
+          turned, cropped, swapped and removed here; the old imageUrls show
+          read-only while the card has none. */}
       {has("images") && (
-        <div className="flex gap-3">
-          {hasImages ? (
-            <>
-              {front && (
-                <img
-                  src={front}
-                  alt={`${card.cardName} front`}
-                  className="h-40 w-auto rounded border border-rule-strong object-contain bg-raised-deep"
-                />
-              )}
-              {back && (
-                <img
-                  src={back}
-                  alt={`${card.cardName} back`}
-                  className="h-40 w-auto rounded border border-rule-strong object-contain bg-raised-deep"
-                />
-              )}
-            </>
-          ) : (
-            <div className="h-40 w-28 rounded border border-dashed border-control flex items-center justify-center text-[10px] text-center text-ink-3 px-2">
-              No image yet
-            </div>
-          )}
-        </div>
+        <CatalogPhotosField
+          cardId={card._id}
+          label={[card.cardNumber && `#${card.cardNumber}`, card.cardName].filter(Boolean).join(" ")}
+          legacy={card.imageUrls}
+          legacyAlt={card.cardName}
+        />
       )}
     </div>
   );

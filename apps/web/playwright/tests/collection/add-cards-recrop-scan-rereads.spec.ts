@@ -257,7 +257,7 @@ test(
       await expect(savedTile.getByText("Photos are in!", { exact: true })).toBeVisible();
       {
         const { drawer, yourCopies, thumb } = await openDrawer();
-        const { w, h } = await servedPhotoSize(page, thumb, "src");
+        const { w, h } = await servedPhotoSize(page, thumb, "src", "copy");
         // Turned a quarter: the saved front is landscape.
         expect(w, `the saved front is landscape (${w}x${h})`).toBeGreaterThan(h);
         await expectAccessible(page, { within: drawer, label: "Card drawer, a copy saved with a hand-cropped scan" });
@@ -268,7 +268,7 @@ test(
         const lineViewer = page.getByRole("dialog", { name: /^Front of #160\b/ });
         const full = lineViewer.getByRole("img", { name: /^Front of #160\b/ });
         await expect(full).toHaveAttribute("src", /\/copy-photo\/[0-9a-f]{32}\/image$/);
-        const served = await servedPhotoSize(page, full, "src");
+        const served = await servedPhotoSize(page, full, "src", "copy");
         const k = Math.min(1, 1600 / Math.max(cropped!.w, cropped!.h));
         expect(Math.abs(served.w - cropped!.h * k), `served ${served.w}x${served.h}, crop ${cropped!.w}x${cropped!.h}`).toBeLessThanOrEqual(1);
         expect(Math.abs(served.h - cropped!.w * k), `served ${served.w}x${served.h}, crop ${cropped!.w}x${cropped!.h}`).toBeLessThanOrEqual(1);
@@ -299,7 +299,7 @@ test(
       await expect(runClosedNote).toBeVisible();
       {
         const { drawer, yourCopies, thumb } = await openDrawer();
-        const { w, h } = await servedPhotoSize(page, thumb, "src");
+        const { w, h } = await servedPhotoSize(page, thumb, "src", "copy");
         // Turned back: portrait again.
         expect(h, `the saved front is portrait again (${w}x${h})`).toBeGreaterThan(w);
         // Clean up the copy (R7).

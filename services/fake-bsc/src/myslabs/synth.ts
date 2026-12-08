@@ -1,0 +1,471 @@
+/**
+ * The fake MySlabs seller's answers (CONTRACT.md, "Fake MySlabs", "Slabs"):
+ * create, read, update and delete a slab, and the seller's own lists. Pure
+ * functions of the account state and the request, so the router, the control
+ * routes and the sample walk all call them without HTTP.
+ *
+ * Field shapes follow the API spec (`/api/v2`) and the one capture of the real
+ * API: a request's `price` and `shipping_cost` may be strings or numbers; an
+ * API answer carries them as JSON numbers (the real slab responses do), while
+ * the webhook's slab object keeps the spec's decimal strings. `external_id` is
+ * stored and returned, a PUT carries the
+ * whole slab (title, price, year, allow_offer, category, card_type,
+ * publish_type), a missing field is `{"error": "The field '<name>' is
+ * required"}`. What the spec does not say (duplicate `external_id`, a PUT on a
+ * sold slab, an out-of-range page) is the fake's own choice, listed in the
+ * contract as unconfirmed until the capture answers it.
+ */
+import { centsToNumber, centsToValue, MAX_SLABS, type FakePayment, type MyslabsAccountState, type Slab, type SlabEvent } from "./state";
+import { badParamBody, fieldInvalidBody, fieldRequiredBody, NOT_A_SELLER_BODY, NOT_FOUND_BODY } from "./errors";
+import type { MyslabsAnswer } from "./oauth";
+import type { MyslabsOp } from "./paths";
+
+// ── The spec's enums ────────────────────────────────────────────────────────
+
+export const PUBLISH_TYPES = ["SLABBED_CARD", "SLABBED_COMIC", "RAW_CARD_SINGLE", "RAW_CARD_LOT", "WAX", "RAW_COMIC_SINGLE", "RAW_COMIC_LOT"] as const;
+export type PublishType = (typeof PUBLISH_TYPES)[number];
+
+/** The human label the webhook's slab object carries (the API answers the enum). */
+const PUBLISH_TYPE_LABELS: Record<PublishType, string> = {
+  SLABBED_CARD: "Slabbed Card",
+  SLABBED_COMIC: "Slabbed Comic",
+  RAW_CARD_SINGLE: "Raw Card Single",
+  RAW_CARD_LOT: "Raw Card Lot",
+  WAX: "Wax",
+  RAW_COMIC_SINGLE: "Raw Comic Single",
+  RAW_COMIC_LOT: "Raw Comic Lot",
+};
+
+export const CARD_CATEGORIES = ["BASEBALL", "BASKETBALL", "FOOTBALL", "OTHER", "OTHER_NONSPORT", "HOCKEY", "SOCCER", "POKEMON", "FORMULA_ONE", "TICKETS_MEMORABILIA"] as const;
+export const COMIC_CATEGORIES = ["DC", "MARVEL", "OTHER", "IMAGE", "DARK_HORSE"] as const;
+export const CARD_GRADERS = ["PSA", "BECKETT", "SGC", "CGC", "BVG", "CSG", "REDEMPTION"] as const;
+export const COMIC_GRADERS = ["CGC", "CGC_SIGNATURE", "CBCS", "CBCS_SIGNATURE"] as const;
+export const CARD_CONDITIONS = ["MYSLABS_A", "MYSLABS_B", "MYSLABS_C", "MYSLABS_D", "MYSLABS_E"] as const;
+export const COMIC_CONDITIONS = ["NEAR_MINT", "VERY_FINE", "FINE", "VERY_GOOD", "GOOD", "FAIR"] as const;
+export const CARD_LOT_TYPES = ["INSERT_LOT", "PLAYER_LOT", "COMPLETE_SET", "PARTIAL_SET", "TEAM_SET", "OTHER"] as const;
+export const COMIC_LOT_TYPES = ["SPEC_BOOK_LOT", "FULL_RUN", "PARTIAL_RUN", "OTHER"] as const;
+
+const isComic = (t: PublishType): boolean => t === "SLABBED_COMIC" || t === "RAW_COMIC_SINGLE" || t === "RAW_COMIC_LOT";
+const isGraded = (t: PublishType): boolean => t === "SLABBED_CARD" || t === "SLABBED_COMIC";
+const categoriesOf = (t: PublishType): readonly string[] => (isComic(t) ? COMIC_CATEGORIES : CARD_CATEGORIES);
+const gradersOf = (t: PublishType): readonly string[] => (t === "SLABBED_COMIC" ? COMIC_GRADERS : CARD_GRADERS);
+const conditionsOf = (t: PublishType): readonly string[] | null =>
+  t === "RAW_CARD_SINGLE" || t === "RAW_CARD_LOT" ? CARD_CONDITIONS : t === "RAW_COMIC_SINGLE" || t === "RAW_COMIC_LOT" ? COMIC_CONDITIONS : null;
+const lotTypesOf = (t: PublishType): readonly string[] | null => (t === "RAW_CARD_LOT" ? CARD_LOT_TYPES : t === "RAW_COMIC_LOT" ? COMIC_LOT_TYPES : null);
+
+function isPublishType(v: unknown): v is PublishType {
+  return typeof v === "string" && (PUBLISH_TYPES as readonly string[]).includes(v);
+}
+
+// ── Limits ──────────────────────────────────────────────────────────────────
+
+export const TITLE_MAX = 150;
+export const DESCRIPTION_MAX = 10_000;
+export const IMAGE_URL_MAX = 200;
+export const EXTERNAL_ID_MAX = 255;
+export const MAX_PAGE_COUNT = 100;
+const MAX_MONEY_CENTS = 999_999_999;
+
+/** The fields a create or update must carry (spec order); `card_type` may be `null`. */
+const REQUIRED_CREATE = ["title", "price", "year", "publish_type", "category"] as const;
+const REQUIRED_UPDATE = ["title", "price", "year", "allow_offer", "category", "card_type", "publish_type"] as const;
+
+// ── Reading a slab body ─────────────────────────────────────────────────────
+
+type Patch = Partial<Omit<Slab, "id" | "createdAt" | "updatedAt" | "viewCount" | "status" | "soldAt" | "payment" | "pendingOffers" | "envelopes">>;
+
+type ReadResult = { ok: true; patch: Patch } | { ok: false; body: unknown };
+
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const present = (v: unknown): boolean => v !== undefined && v !== null && v !== "";
+
+/** A decimal string (or a number) of at most two places to whole cents, or null. */
+function readMoney(v: unknown): number | null {
+  let cents: number;
+  if (typeof v === "string") {
+    if (!/^\d{1,7}(\.\d{1,2})?$/.test(v)) return null;
+    cents = Math.round(Number(v) * 100);
+  } else if (typeof v === "number") {
+    if (!Number.isFinite(v) || v < 0) return null;
+    cents = Math.round(v * 100);
+    if (Math.abs(cents / 100 - v) > 1e-9) return null;
+  } else return null;
+  return cents >= 0 && cents <= MAX_MONEY_CENTS ? cents : null;
+}
+
+function readImage(v: unknown): string | null | undefined {
+  if (v === undefined || v === null) return null;
+  if (typeof v !== "string" || v.length === 0 || v.length > IMAGE_URL_MAX || !/^https:\/\/[^\s/]+\S*$/.test(v)) return undefined;
+  return v;
+}
+
+/**
+ * Reads a create or update body. Required fields first, in the spec's order,
+ * then each field's value. On an update the fields the body does not carry
+ * stay as they are (`existing`).
+ */
+export function readSlabBody(body: unknown, mode: "create" | "update", existing?: Slab): ReadResult {
+  if (!isObj(body)) return { ok: false, body: { error: "The request body must be a JSON object" } };
+  const required = mode === "create" ? REQUIRED_CREATE : REQUIRED_UPDATE;
+  for (const f of required) {
+    // `card_type` is nullable on the wire: a PUT must carry the key, null included.
+    const ok = f === "card_type" ? body[f] !== undefined : present(body[f]) || (f === "allow_offer" && typeof body[f] === "boolean");
+    if (!ok) return { ok: false, body: fieldRequiredBody(f) };
+  }
+  const bad = (f: string): ReadResult => ({ ok: false, body: fieldInvalidBody(f) });
+  const patch: Patch = {};
+
+  if (body.title !== undefined) {
+    if (typeof body.title !== "string" || body.title.length < 1 || body.title.length > TITLE_MAX) return bad("title");
+    patch.title = body.title;
+  }
+  if (body.price !== undefined) {
+    const c = readMoney(body.price);
+    if (c === null || c === 0) return bad("price");
+    patch.priceCents = c;
+  }
+  if (body.shipping_cost !== undefined) {
+    if (body.shipping_cost === null) patch.shippingCents = 0;
+    else {
+      const c = readMoney(body.shipping_cost);
+      if (c === null) return bad("shipping_cost");
+      patch.shippingCents = c;
+    }
+  }
+  if (body.year !== undefined) {
+    if (typeof body.year !== "number" || !Number.isInteger(body.year) || body.year < 1900 || body.year > 2100) return bad("year");
+    patch.year = body.year;
+  }
+  const publishType: PublishType | undefined = body.publish_type === undefined ? (existing?.publishType as PublishType | undefined) : isPublishType(body.publish_type) ? body.publish_type : undefined;
+  if (body.publish_type !== undefined) {
+    if (publishType === undefined) return bad("publish_type");
+    patch.publishType = publishType;
+  }
+  if (publishType === undefined) return { ok: false, body: fieldRequiredBody("publish_type") };
+
+  const category = body.category === undefined ? existing?.category : body.category;
+  if (body.category !== undefined && !(typeof category === "string" && categoriesOf(publishType).includes(category))) return bad("category");
+  if (typeof category === "string") patch.category = category;
+
+  if (isGraded(publishType)) {
+    if (present(body.card_type)) {
+      if (typeof body.card_type !== "string" || !gradersOf(publishType).includes(body.card_type)) return bad("card_type");
+      patch.cardType = body.card_type;
+    } else if (body.card_type === null) patch.cardType = null;
+    if (body.grade !== undefined && body.grade !== null) {
+      if (typeof body.grade !== "number" || !Number.isFinite(body.grade) || body.grade < 1 || body.grade > 10) return bad("grade");
+      patch.grade = body.grade;
+    } else if (body.grade === null) patch.grade = null;
+  } else {
+    patch.cardType = null;
+    patch.grade = null;
+  }
+  const conditions = conditionsOf(publishType);
+  if (conditions) {
+    if (present(body.condition)) {
+      if (typeof body.condition !== "string" || !conditions.includes(body.condition)) return bad("condition");
+      patch.condition = body.condition;
+    } else if (body.condition === null) patch.condition = null;
+  } else patch.condition = null;
+  const lots = lotTypesOf(publishType);
+  if (lots) {
+    if (present(body.lot_type)) {
+      if (typeof body.lot_type !== "string" || !lots.includes(body.lot_type)) return bad("lot_type");
+      patch.lotType = body.lot_type;
+    } else if (body.lot_type === null) patch.lotType = null;
+  } else patch.lotType = null;
+
+  if (body.for_sale !== undefined) {
+    if (typeof body.for_sale !== "boolean") return bad("for_sale");
+    patch.forSale = body.for_sale;
+  }
+  if (body.allow_offer !== undefined) {
+    if (typeof body.allow_offer !== "boolean") return bad("allow_offer");
+    patch.allowOffer = body.allow_offer;
+  }
+  if (body.minimum_offer !== undefined) {
+    if (body.minimum_offer === null) patch.minimumOffer = null;
+    else {
+      const c = readMoney(body.minimum_offer);
+      if (c === null) return bad("minimum_offer");
+      patch.minimumOffer = c / 100;
+    }
+  }
+  for (const [key, field] of [["slab_image_1", "image1"], ["slab_image_2", "image2"]] as const) {
+    if (body[key] === undefined) continue;
+    const u = readImage(body[key]);
+    if (u === undefined) return bad(key);
+    patch[field] = u;
+  }
+  if (body.external_id !== undefined) {
+    if (body.external_id === null) patch.externalId = null;
+    else if (typeof body.external_id !== "string" || body.external_id.length < 1 || body.external_id.length > EXTERNAL_ID_MAX) return bad("external_id");
+    else patch.externalId = body.external_id;
+  }
+  if (body.description !== undefined) {
+    if (body.description === null) patch.description = null;
+    else if (typeof body.description !== "string" || body.description.length > DESCRIPTION_MAX) return bad("description");
+    else patch.description = body.description;
+  }
+  return { ok: true, patch };
+}
+
+// ── Rendering ───────────────────────────────────────────────────────────────
+
+const iso = (ms: number): string => new Date(ms).toISOString();
+
+function statusLabel(s: Slab): string {
+  if (s.status === "PAYMENT_PENDING") return "Payment Pending";
+  if (s.status === "SOLD") return "Sold BIN";
+  return s.forSale ? "Buy It Now" : "Not for Sale";
+}
+
+function paymentWire(p: FakePayment | null): Record<string, unknown> | null {
+  if (!p) return null;
+  return {
+    id: p.id,
+    completion_date: p.completionDate,
+    buyer: p.buyer,
+    buyer_email: p.buyerEmail,
+    invoice_id: p.invoiceId,
+    price: centsToValue(p.priceCents),
+    fee: centsToValue(p.feeCents),
+    buyer_shipping_address: p.completionDate === null ? null : p.address,
+    tracking_number: p.trackingNumber,
+  };
+}
+
+/** A slab as the API and the webhook carry it. `payment` is the caller's choice (the API: paid sales only, and the key is absent without one). */
+export function slabWire(s: Slab, form: "api" | "webhook", payment: FakePayment | null): Record<string, unknown> {
+  const type = s.publishType as PublishType;
+  const hosted = (n: 1 | 2, thumb: boolean): string | null => ((n === 1 ? s.image1 : s.image2) === null ? null : `https://fake.myslabs.invalid/media/${thumb ? "thumb/" : ""}${s.id}_${n}.jpg`);
+  return {
+    id: s.id,
+    title: s.title,
+    description: s.description,
+    status: statusLabel(s),
+    sold: s.status !== "ON_SALE",
+    for_sale: s.status === "ON_SALE" && s.forSale,
+    sold_date: s.soldAt === null ? null : iso(s.soldAt),
+    created_date: iso(s.createdAt).slice(0, 10),
+    updated_date: iso(s.updatedAt),
+    year: s.year,
+    card_type: s.cardType,
+    slab_link: `https://myslabs.com/slab/view/${s.id}/`,
+    // The API answers null on a slab without a lot type (captured); the webhook doc shows a string.
+    lot_type: s.lotType ?? (form === "webhook" ? "" : null),
+    allow_offer: s.allowOffer,
+    // The API answers numbers (captured); the webhook doc says strings.
+    price: form === "webhook" ? centsToValue(s.priceCents) : centsToNumber(s.priceCents),
+    shipping_cost: form === "webhook" ? centsToValue(s.shippingCents) : centsToNumber(s.shippingCents),
+    view_count: s.viewCount,
+    slab_image_1: hosted(1, false),
+    slab_image_1_thumbnail: hosted(1, true),
+    slab_image_2: hosted(2, false),
+    slab_image_2_thumbnail: hosted(2, true),
+    external_id: s.externalId,
+    publish_type: form === "webhook" ? PUBLISH_TYPE_LABELS[type] : s.publishType,
+    ...(isGraded(type) && s.grade !== null ? { grade: s.grade } : {}),
+    ...(conditionsOf(type) && s.condition !== null ? { condition: s.condition } : {}),
+    category: s.category,
+    ...(s.allowOffer && s.minimumOffer !== null ? { minimum_offer: s.minimumOffer } : {}),
+    // The captured API answer has no `payment` key on an unpaid slab; the webhook's is `null` until paid.
+    ...(form === "webhook" || payment !== null ? { payment: paymentWire(payment) } : {}),
+  };
+}
+
+/** The API's slab: its payment appears only once the buyer has paid. */
+export function apiSlab(s: Slab): Record<string, unknown> {
+  return slabWire(s, "api", s.payment && s.payment.completionDate !== null ? s.payment : null);
+}
+
+// ── The seller's calls ──────────────────────────────────────────────────────
+
+export interface SlabCall {
+  op: MyslabsOp;
+  params: Record<string, string>;
+  query: URLSearchParams;
+  body: unknown;
+  now: number;
+  /** A seller, or an account that is not an approved seller. */
+  seller: boolean;
+}
+
+const FOR_SALE_SORTS = ["created_date_desc", "created_date_asc", "updated_date_desc", "updated_date_asc", "price_desc", "price_asc"];
+const SOLD_SORTS = ["completion_date_desc", "completion_date_asc", "price_desc", "price_asc"];
+
+function slabIdOf(params: Record<string, string>): number | null {
+  const v = params.slabId;
+  return typeof v === "string" && /^[1-9]\d{0,14}$/.test(v) ? Number(v) : null;
+}
+
+function intParam(q: URLSearchParams, name: string, def: number, max: number): number | null {
+  const raw = q.get(name);
+  if (raw === null) return def;
+  if (!/^\d{1,9}$/.test(raw)) return null;
+  const n = Number(raw);
+  return n >= 1 && n <= max ? n : null;
+}
+
+/** `status`, `query`, `sort`, `page`, `page_count` of `GET /slabs` and `GET /my/slabs`. */
+export function listSlabs(account: MyslabsAccountState | null, q: URLSearchParams): MyslabsAnswer {
+  const status = q.get("status") ?? "for-sale";
+  if (status !== "for-sale" && status !== "sold") return { status: 400, body: badParamBody("status") };
+  const sort = q.get("sort") ?? "price_desc";
+  if (!(status === "sold" ? SOLD_SORTS : FOR_SALE_SORTS).includes(sort)) return { status: 400, body: badParamBody("sort") };
+  const page = intParam(q, "page", 1, 1_000_000);
+  if (page === null) return { status: 400, body: badParamBody("page") };
+  const pageCount = intParam(q, "page_count", 1, MAX_PAGE_COUNT);
+  if (pageCount === null) return { status: 400, body: badParamBody("page_count") };
+  const terms = (q.get("query") ?? "").toLowerCase().split(/\s+/).filter((t) => t.length > 0);
+
+  // `sold` lists a sale from the moment a buyer is committed (payment pending) on.
+  const rows = [...(account?.slabs.values() ?? [])].filter((s) => (status === "sold" ? s.status !== "ON_SALE" : s.status === "ON_SALE" && s.forSale));
+  const matching = rows.filter((s) => terms.every((t) => s.title.toLowerCase().includes(t)));
+  const key = (s: Slab): number => {
+    if (sort.startsWith("price")) return s.priceCents;
+    if (sort.startsWith("created")) return s.createdAt;
+    if (sort.startsWith("updated")) return s.updatedAt;
+    return s.soldAt ?? 0;
+  };
+  const dir = sort.endsWith("_asc") ? 1 : -1;
+  matching.sort((a, b) => (key(a) - key(b)) * dir || (a.id - b.id) * dir);
+  const from = (page - 1) * pageCount;
+  return { status: 200, body: matching.slice(from, from + pageCount).map(apiSlab) };
+}
+
+export function answerSlabs(account: MyslabsAccountState | null, call: SlabCall): MyslabsAnswer {
+  const { op } = call;
+  if (op === "listSlabs" || op === "mySlabs") return listSlabs(account, call.query);
+
+  if (op === "createSlab") {
+    if (!call.seller || !account) return { status: 403, body: NOT_A_SELLER_BODY };
+    const read = readSlabBody(call.body, "create");
+    if (!read.ok) return { status: 400, body: read.body };
+    if (account.slabs.size >= MAX_SLABS) return { status: 400, body: { error: "Too many slabs" } };
+    const p = read.patch;
+    account.lastSlabId += 1;
+    const slab: Slab = {
+      id: account.lastSlabId,
+      title: p.title!,
+      description: p.description ?? null,
+      publishType: p.publishType!,
+      category: p.category!,
+      cardType: p.cardType ?? null,
+      lotType: p.lotType ?? null,
+      grade: p.grade ?? null,
+      condition: p.condition ?? null,
+      year: p.year!,
+      priceCents: p.priceCents!,
+      shippingCents: p.shippingCents ?? 0,
+      forSale: p.forSale ?? true,
+      allowOffer: p.allowOffer ?? false,
+      minimumOffer: p.minimumOffer ?? null,
+      image1: p.image1 ?? null,
+      image2: p.image2 ?? null,
+      externalId: p.externalId ?? null,
+      createdAt: call.now,
+      updatedAt: call.now,
+      viewCount: 0,
+      status: "ON_SALE",
+      soldAt: null,
+      payment: null,
+      pendingOffers: 0,
+      envelopes: {},
+    };
+    account.slabs.set(slab.id, slab);
+    return { status: 201, body: apiSlab(slab) };
+  }
+
+  const id = slabIdOf(call.params);
+  const found = id === null || !account ? undefined : account.slabs.get(id);
+
+  if (op === "getSlab") {
+    if (!found) return { status: 404, body: NOT_FOUND_BODY };
+    return { status: 200, body: apiSlab(found) };
+  }
+
+  if (op === "updateSlab") {
+    if (!call.seller) return { status: 403, body: NOT_A_SELLER_BODY };
+    if (!found) return { status: 404, body: NOT_FOUND_BODY };
+    const read = readSlabBody(call.body, "update", found);
+    if (!read.ok) return { status: 400, body: read.body };
+    // Not in the spec (the open question on a PUT of a sold slab): refused like the delete is.
+    if (found.status !== "ON_SALE") return { status: 403, body: { detail: found.status === "SOLD" ? "Cannot update a sold slab" : "Cannot update a slab that is being paid for" } };
+    Object.assign(found, read.patch, { updatedAt: call.now });
+    return { status: 200, body: apiSlab(found) };
+  }
+
+  if (op === "deleteSlab") {
+    if (!found || !account) return { status: 404, body: NOT_FOUND_BODY };
+    if (found.status === "SOLD") return { status: 403, body: { detail: "Cannot delete a sold slab" } };
+    const reject = (call.query.get("reject_pending_offers") ?? "false").toLowerCase() === "true";
+    if (found.status === "PAYMENT_PENDING" || (found.pendingOffers > 0 && !reject)) {
+      return { status: 403, body: { detail: "Cannot delete a slab that is being paid for or has active offers" } };
+    }
+    account.slabs.delete(found.id);
+    return { status: 204 };
+  }
+  return { status: 404, body: NOT_FOUND_BODY };
+}
+
+// ── Sales (the control routes) ──────────────────────────────────────────────
+
+const FIRST_NAMES = ["Alex", "Sam", "Jordan", "Casey", "Riley"];
+
+function syntheticPayment(account: MyslabsAccountState, s: Slab): FakePayment {
+  account.lastPaymentId += 1;
+  const n = account.lastPaymentId;
+  const buyer = `${FIRST_NAMES[n % FIRST_NAMES.length]} Fakebuyer`;
+  return {
+    id: n,
+    completionDate: null,
+    buyer,
+    buyerEmail: `buyer-${n}@fake.invalid`,
+    invoiceId: `INV-${n}`,
+    priceCents: s.priceCents,
+    feeCents: Math.round(s.priceCents * 0.045),
+    address: { name: buyer, line1: "1 Fake Street", city: "Austin", state: "TX", zip: "78701", country: "US" },
+    trackingNumber: null,
+  };
+}
+
+export type MarkResult = { ok: true; envelope: unknown } | { ok: false; status: 404 | 409; error: string };
+
+/** The webhook envelope for `event` (CONTRACT.md, "Fake MySlabs", "Sales"). */
+export function envelopeFor(s: Slab, event: SlabEvent, at: number): Record<string, unknown> {
+  const payment = event === "SOLD_PAYMENT_PENDING" ? null : s.payment;
+  return { slab: slabWire(s, "webhook", payment), event_type: event, event_timestamp: iso(event === "PAYMENT_COMPLETE" && s.soldAt !== null ? s.soldAt : at) };
+}
+
+/**
+ * Moves a slab through a sale. Legal: ON_SALE -> pending (SOLD_PAYMENT_PENDING),
+ * ON_SALE or pending -> paid (PAYMENT_COMPLETE; the first is a Buy It Now paid
+ * at once), pending -> back on sale (NON_PAYMENT). Stores the envelope as it
+ * was at that moment, so a test can send events out of order.
+ */
+export function markSlab(account: MyslabsAccountState, slabId: number, event: SlabEvent, now: number): MarkResult {
+  const s = account.slabs.get(slabId);
+  if (!s) return { ok: false, status: 404, error: "no such slab" };
+  if (event === "SOLD_PAYMENT_PENDING") {
+    if (s.status !== "ON_SALE" || !s.forSale) return { ok: false, status: 409, error: "the slab is not on sale" };
+    s.status = "PAYMENT_PENDING";
+    s.soldAt = null;
+    s.payment = syntheticPayment(account, s);
+  } else if (event === "PAYMENT_COMPLETE") {
+    if (s.status === "SOLD") return { ok: false, status: 409, error: "the slab is already paid" };
+    if (s.status === "ON_SALE" && !s.forSale) return { ok: false, status: 409, error: "the slab is not on sale" };
+    if (!s.payment) s.payment = syntheticPayment(account, s);
+    s.status = "SOLD";
+    s.soldAt = now;
+    s.payment.completionDate = iso(now);
+  } else {
+    if (s.status !== "PAYMENT_PENDING") return { ok: false, status: 409, error: "the slab is not awaiting payment" };
+    s.status = "ON_SALE";
+    s.soldAt = null;
+  }
+  s.updatedAt = now;
+  const envelope = envelopeFor(s, event, now);
+  s.envelopes[event] = envelope;
+  return { ok: true, envelope };
+}

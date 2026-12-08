@@ -16,6 +16,7 @@
 import { convexTest } from "convex-test";
 import { describe, expect, test } from "vitest";
 import { api, internal } from "./_generated/api";
+import { titleForStoredCard } from "./storedCardTitle";
 import schema from "./schema";
 import type { Id } from "./_generated/dataModel";
 import { normalizePlayerName } from "./players";
@@ -252,6 +253,31 @@ describe("NEO-254: a hand-added card records one too", () => {
       { playerId: gooden, nameOnCard: "Doc Gooden" },
     ]);
     expect(sportId).toBeTruthy();
+  });
+
+  test("NEO-742: a card named for the printed name is titled as the stored row regenerates it", async () => {
+    const t = convexTest(schema, modules);
+    const { sportId, variantTypeId } = await seedSetTree(t);
+    const gooden = await seedGooden(t, sportId);
+
+    await t.withIdentity(ADMIN_IDENTITY).mutation(
+      api.selectorOptions.addCustomCard,
+      {
+        selectorOptionId: variantTypeId,
+        cardNumber: "99",
+        cardName: "Doc Gooden",
+        playerIds: [gooden],
+        playerNamesOnCard: [{ playerId: gooden, nameOnCard: "Doc Gooden" }],
+      },
+    );
+
+    const [card] = await cardsIn(t);
+    const regenerated = await t.run(async (ctx) => titleForStoredCard(ctx, card));
+    expect(regenerated.inputs.printedPlayerNames).toEqual(["Doc Gooden"]);
+    expect(regenerated.inputs.subjectName).toBe("Doc Gooden");
+    expect(card.listingTitle).toBe(regenerated.title);
+    // The card name stands once, where the player goes.
+    expect(card.listingTitle.match(/Doc Gooden/g)).toHaveLength(1);
   });
 
   test("updateCard rewrites both lists together", async () => {

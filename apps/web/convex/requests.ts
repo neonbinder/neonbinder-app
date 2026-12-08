@@ -3,7 +3,8 @@
  *
  * A request (`requests`) is a collector asking the crew for something: a
  * held-back or failed sync reported (`sync`), a card NB lacks (`card`), a set
- * NB lacks (`set`). Each has ONE private thread (`requestMessages`) between
+ * NB lacks (`set`), a stock photo suggested for a catalog card (`photo`,
+ * NEO-381, `catalogPhotos.ts`). Each has ONE private thread (`requestMessages`) between
  * that collector and the crew (one shared side). Either side closes; a reply
  * on a closed request reopens it and shows as new on the other side.
  *
@@ -32,6 +33,9 @@ import {
   cardRequestSubjectValidator,
   cardRequestValidator,
   catalogResolutionValidator,
+  photoRequestDetailValidator,
+  photoRequestSubjectValidator,
+  photoRequestValidator,
   requestEventValidator,
   requestKindValidator,
   requestResolutionValidator,
@@ -63,6 +67,7 @@ import {
 } from "../lib/requests/limits";
 import type { RequestAwaiting, RequestChip, RequestKind, RequestResolution, RequestSide } from "../lib/requests/types";
 import { afterMessage } from "./requestNotifications";
+import { deleteCatalogPhotoRows } from "./lib/catalogPhotoRows";
 
 type Platform = Doc<"marketplaceListingSyncs">["platform"];
 type ReadCtx = Pick<QueryCtx, "db">;
@@ -102,6 +107,14 @@ export type NewRequest =
       label: string;
       subject: Infer<typeof setRequestSubjectValidator>;
       detail: Infer<typeof setRequestDetailValidator>;
+      note?: string;
+    }
+  | {
+      kind: "photo";
+      ownerId: string;
+      label: string;
+      subject: Infer<typeof photoRequestSubjectValidator>;
+      detail: Infer<typeof photoRequestDetailValidator>;
       note?: string;
     };
 
@@ -151,6 +164,9 @@ export async function createRequest(ctx: MutationCtx, input: NewRequest): Promis
       break;
     case "set":
       id = await ctx.db.insert("requests", { ...common, kind: "set", subject: input.subject, detail: input.detail });
+      break;
+    case "photo":
+      id = await ctx.db.insert("requests", { ...common, kind: "photo", subject: input.subject, detail: input.detail });
       break;
   }
   // An opening note is part of sending the request: the hourly cap is for thread replies.
@@ -203,6 +219,11 @@ export async function postMessage(
     resolution?: RequestResolution;
     /** The note that goes with creating a request, not a reply on an existing thread: no hourly cap. */
     openingNote?: boolean;
+    /**
+     * NEO-381 — a note on a decided request that leaves it closed (a stock
+     * photo render's outcome on an added card request), never a reopen.
+     */
+    keepClosed?: boolean;
   },
 ): Promise<{ messageId: Id<"requestMessages">; reopened: boolean }> {
   const request = await ctx.db.get(args.id);
@@ -210,7 +231,13 @@ export async function postMessage(
   const body = cleanBody(args.body);
   const from: RequestSide = args.by.side;
   const closing = args.event === "closed";
-  const reopening = request.state === "closed" && !closing && (body !== undefined || args.event === "reopened");
+  // NEO-381 — a closed photo suggestion (declined, added, or closed by the
+  // collector) never reopens: its files are gone or the card's now, so a reply
+  // on it (collector's or crew's) posts but leaves it closed (the collector
+  // suggests again instead). Card and set requests reopen as before.
+  const staysClosed = request.kind === "photo" || args.keepClosed === true;
+  const reopening =
+    request.state === "closed" && !closing && !staysClosed && (body !== undefined || args.event === "reopened");
   if (body === undefined && !closing && !reopening) refuse(REQUEST_ERRORS.invalid, REQUEST_COPY.bodyEmpty);
   const now = Date.now();
 
@@ -263,6 +290,21 @@ export async function postMessage(
       : {}),
   });
 
+  // NEO-381 — a closed photo request leaves no files behind. Approve has made
+  // its ready rows live and dropped the failed ones, and decline has deleted
+  // its rows, so for them this finds nothing; any other close (the thread's
+  // close, a collector close) deletes what is still pending or submitted.
+  if (closing && request.kind === "photo") {
+    const rows = await ctx.db
+      .query("catalogCardPhotos")
+      .withIndex("by_request", (q) => q.eq("requestId", request._id))
+      .take(PHOTO_REQUEST_ROWS_CAP);
+    await deleteCatalogPhotoRows(
+      ctx,
+      rows.filter((row) => row.status !== "live"),
+    );
+  }
+
   if (body !== undefined) {
     try {
       await afterMessage(ctx, { requestId: request._id, messageId, to: from === "collector" ? "crew" : "collector" });
@@ -273,6 +315,9 @@ export async function postMessage(
   }
   return { messageId, reopened: reopening };
 }
+
+/** Rows one photo request holds at most (a front and a back, a few spare). */
+const PHOTO_REQUEST_ROWS_CAP = 10;
 
 /**
  * Closes one open request. A crew close carries a `resolution` the kind
@@ -444,7 +489,12 @@ async function threadOf(ctx: ReadCtx, requestId: Id<"requests">) {
 const awaitingValidator = v.union(v.literal("syncToSee"), v.literal("stillHeld"));
 const chipValidator = v.union(v.literal("listings"), v.literal("catalog"));
 const showValidator = v.union(v.literal("newReply"), v.literal("open"), v.literal("closed"));
-const subjectValidator = v.union(syncRequestSubjectValidator, cardRequestSubjectValidator, setRequestSubjectValidator);
+const subjectValidator = v.union(
+  syncRequestSubjectValidator,
+  cardRequestSubjectValidator,
+  setRequestSubjectValidator,
+  photoRequestSubjectValidator,
+);
 
 /** One message, as either side reads it. Never `authorId` or `ownerId`. */
 export const requestMessageValidator = v.object({
@@ -508,6 +558,13 @@ export const collectorRequestValidator = v.union(
     subject: setRequestSubjectValidator,
     detail: setRequestDetailValidator,
   }),
+  v.object({
+    ...collectorCommonFields,
+    kind: v.literal("photo"),
+    resolution: v.optional(catalogResolutionValidator),
+    subject: photoRequestSubjectValidator,
+    detail: photoRequestDetailValidator,
+  }),
 );
 
 /** One request in the crew's list: no detail cards, no owner id. */
@@ -538,6 +595,7 @@ export const adminRequestValidator = v.union(
   v.object({ _id: v.id("requests"), _creationTime: v.number(), ...syncRequestValidator.fields }),
   v.object({ _id: v.id("requests"), _creationTime: v.number(), ...cardRequestValidator.fields }),
   v.object({ _id: v.id("requests"), _creationTime: v.number(), ...setRequestValidator.fields }),
+  v.object({ _id: v.id("requests"), _creationTime: v.number(), ...photoRequestValidator.fields }),
 );
 
 // ── Projections ────────────────────────────────────────────────────────────
@@ -593,6 +651,14 @@ function collectorRequestOf(r: RequestDoc, awaiting: RequestAwaiting | undefined
       return {
         ...common,
         kind: "set",
+        ...(r.resolution !== undefined ? { resolution: r.resolution } : {}),
+        subject: r.subject,
+        detail: r.detail,
+      };
+    case "photo":
+      return {
+        ...common,
+        kind: "photo",
         ...(r.resolution !== undefined ? { resolution: r.resolution } : {}),
         subject: r.subject,
         detail: r.detail,

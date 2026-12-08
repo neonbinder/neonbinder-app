@@ -1,12 +1,14 @@
 /**
  * NEO-481 — the `PhotoSource` adapters that need no server: a held photo
  * (view-only), a picture whose edits are kept as numbers (the Add cards demo)
- * and a picture re-drawn in the browser (the collection demo).
+ * and a picture re-drawn in the browser (the collection demo). NEO-381 adds a
+ * catalog card's stock photo, whose server calls the caller hands in
+ * (`components/modules/PhotoPairField/CatalogPhotosField.tsx`).
  */
 
-import { NO_EDIT, type PhotoEdit } from "@/lib/photo-edit/geometry";
+import { NO_EDIT, type PendingPhotoEdit, type PhotoEdit } from "@/lib/photo-edit/geometry";
 import { renderEdit } from "./canvasRender";
-import type { EditStart, PhotoSideSource, PhotoSource, ViewerSide } from "./types";
+import type { EditableStart, EditStart, PhotoSideSource, PhotoSource, ViewerSide } from "./types";
 
 /** Said on a photo that is only picked, not yet uploaded (the Add form, Request a card). */
 export const HELD_REASON = "Add the card first, then you can turn or crop it.";
@@ -97,4 +99,51 @@ export function redrawnSide({
       await onSave(image, thumb);
     },
   };
+}
+
+/** NEO-381 — the preview memory's key for a catalog card's stock photo. */
+export function catalogPreviewKey(cardId: string, side: ViewerSide): string {
+  return `catalog:${cardId}:${side}`;
+}
+
+/** What a stock photo's viewer asks the server, per side (an admin's calls). */
+export interface CatalogPhotoCalls {
+  /** Where an edit starts: always the stored stock photo. */
+  load(side: ViewerSide): Promise<EditStart>;
+  /** Hands the turn or crop over; the new file lands later (`pending`). */
+  save(side: ViewerSide, edit: PhotoEdit, start: EditableStart): Promise<void>;
+  /** Puts back the photo from before this viewer's last save on that side. */
+  undo(side: ViewerSide): Promise<void>;
+  /** Clears a failed edit's note. */
+  dismiss(side: ViewerSide): Promise<void>;
+}
+
+/**
+ * NEO-381 — a catalog card's stock photos in the viewer: full screen for
+ * anyone who opens them, and turn and crop for an admin, the same tools a
+ * collector has on a copy photo (always from the stored image, which is
+ * small, so a crop can only trim). `photos` is what the admin's screen reads
+ * (`catalogPhotos.forCards`), with any edit in flight.
+ */
+export function catalogPhotoSource(
+  label: string,
+  cardId: string,
+  photos: Partial<Record<ViewerSide, { imageUrl: string; pending?: PendingPhotoEdit }>> | undefined,
+  calls: CatalogPhotoCalls,
+): PhotoSource {
+  const side = (s: ViewerSide): PhotoSideSource | undefined => {
+    const p = photos?.[s];
+    if (!p) return undefined;
+    return {
+      imageUrl: p.imageUrl,
+      previewKey: catalogPreviewKey(cardId, s),
+      ...(p.pending ? { pending: p.pending } : {}),
+      load: () => calls.load(s),
+      save: (edit, start) => calls.save(s, edit, start),
+      undo: () => calls.undo(s),
+      dismissFailure: () => calls.dismiss(s),
+    };
+  };
+  // A stock photo is only ever its stored file: no scan to say is gone.
+  return { label, neverScanned: true, front: side("front"), back: side("back") };
 }

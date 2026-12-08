@@ -52,8 +52,9 @@
  * (`marketplaceListingLinks`). There is still no print table
  * (`labelPurchases` carries no card link). The other
  * holdings beyond the checklist are cross-listings, staged checklist reviews
- * and card scans an operator uploaded (`cardChecklist.imageUrls`), and the dry
- * run lists every row that carries one.
+ * and card scans an operator uploaded (`cardChecklist.imageUrls`, and NEO-381's
+ * live stock photos in `catalogCardPhotos`), and the dry run lists every row
+ * that carries one.
  *
  * ## Operator commands
  *
@@ -137,6 +138,7 @@ import {
 } from "./cardRowDelete";
 import { createCardCountLedger } from "./cardCounts";
 import { MAX_LINKS_PER_ROW } from "./lib/publishedChecklistSections";
+import { hasLiveCatalogPhoto } from "./lib/catalogPhotoRows";
 
 // ───────────────────────────────────────────────────────────────────────────
 // The reference graph
@@ -318,6 +320,11 @@ export const SUBTREE_REFERENCE_GRAPH = {
     fields: ["setId", "leafId"],
     handling:
       "NEO-681 one build job per Base / insert / parallel leaf. Untouched: every read re-verifies leafId, so a job on a wiped leaf builds nothing, and it is purged with its run. setId is set-level",
+  },
+  catalogCardPhotos: {
+    fields: ["cardId", "replacesPhotoId"],
+    handling:
+      "NEO-381 a catalog card's stock photos: deleted with their card in removeCardRow, any status, their R2 files deleted in the background. Never refuses the armed run; the dry run counts a card with a live one under cardsWithImages. replacesPhotoId names another row of the same card",
   },
   tidyLookups: {
     fields: ["leafId", "sportId"],
@@ -1046,7 +1053,8 @@ export const surveyCardsPage = internalQuery({
     }> = [];
     const childrenElsewhere: Blocker[] = [];
     for (const card of page.page) {
-      if (card.imageUrls?.front || card.imageUrls?.back) withImages += 1;
+      // NEO-381 — a live stock photo is an operator's photo too.
+      if (card.imageUrls?.front || card.imageUrls?.back || (await hasLiveCatalogPhoto(ctx, card._id))) withImages += 1;
       if (await cardIsCollected(ctx, card._id)) collected += 1;
       const links = await ctx.db
         .query("cardCrossListings")
@@ -1194,12 +1202,17 @@ export const wipeCardsPage = internalMutation({
       deletedSecondaryLinks.push(...removed.secondaryLinkIds);
       deleted.add(card._id);
       deletedCards.push(card._id);
-      // 9: the fixed reads and the delete, the want-index read and (NEO-528)
-      // the also-pictured index read included; each want swept costs 3 (its
-      // delete, its owner's Want List read and patch); scheduling the
-      // continuation costs 1.
+      // 10: the fixed reads and the delete, the want-index read, (NEO-528)
+      // the also-pictured index read and (NEO-381) the stock photo read
+      // included; each want swept costs 3 (its delete, its owner's Want List
+      // read and patch); scheduling the continuation costs 1; each stock
+      // photo row costs 2 (its delete and an upload check), scheduling
+      // their files' delete 1, and scheduling the rest's continuation 1.
       ops +=
-        9 +
+        10 +
+        2 * removed.catalogPhotoIds.length +
+        (removed.catalogPhotoIds.length > 0 ? 1 : 0) +
+        (removed.catalogPhotoSweepScheduled ? 1 : 0) +
         removed.crossListingIds.length +
         removed.playerLinkIds.length +
         removed.teamLinkIds.length +

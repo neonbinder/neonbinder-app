@@ -446,19 +446,19 @@ export function buildCardRowForInsert(
   // NEO-645 — the card's own name is in its title whenever it has one, as
   // `listingInputsForStoredCard` hands it over for Regenerate (one rule, so a
   // born title and a regenerated one agree).
-  const subjectName = cardSubjectName({
-    cardName: card.cardName,
-    playerNames,
-    printedPlayerNames: (card.playerLinks ?? []).map((l) => l.nameOnCard),
-    cameoNames: cameos.map((c) => c.name),
-  });
+  const subjectName = cardSubjectName({ cardName: card.cardName });
   if (subjectName) listingInputs.subjectName = subjectName;
+  // NEO-742 — the names the card printed for its players, so a card name made
+  // of them reads as people (`isPeopleOnlyCardName`), as Regenerate reads it.
+  const printedPlayerNames = (card.playerLinks ?? []).map((l) => l.nameOnCard);
+  if (printedPlayerNames.length > 0) listingInputs.printedPlayerNames = printedPlayerNames;
   const listingTitle = assessListingTitle(listingInputs);
   // NEO-335 — the operator's answer from the "Card titles" step, when one
   // rode on the card: their own words, or the trimmed title kept. Either way
   // the cut-short question was put before save, so the flag is not written.
   // NEO-535 / NEO-609 — `coreFits` is false when a Tidy Up cut (a whole team,
-  // the number, SP, RELIC, a first name, RC, AUTO) is still out, or the title
+  // the number, RELIC, a first name, AUTO; NEO-746: Case Hit, SP and RC are cut
+  // above the line, so they are not Tidy Up) is still out, or the title
   // was built from the set's box text. An over-cap title has cut all of those,
   // so it is flagged `listingTitleTruncated` too; `titleOverLimit` (its
   // length) takes precedence when the attention items are read.

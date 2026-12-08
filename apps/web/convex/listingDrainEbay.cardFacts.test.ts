@@ -155,3 +155,28 @@ describe("ebayCardFacts — the card's traits come from its chips (NEO-693)", ()
     expect(aspects.Autographed).toEqual(["No"]);
   });
 });
+
+describe("ebayCardFacts — Player/Athlete is the linked players, not the card's name (NEO-742)", () => {
+  test("a card whose name is a title text still lists its linked player", async () => {
+    const t = convexTest(schema, modules);
+    const s = await seed(t, { on: false });
+    await t.run(async (ctx) => {
+      const card = await ctx.db.get(s.onInsert);
+      const sport = (await ctx.db.get(s.onInsert))!.sportId;
+      const rose = await ctx.db.insert("players", {
+        name: "Pete Rose",
+        nameNormalized: "pete rose",
+        sportId: sport,
+        lastUpdated: NOW,
+      });
+      await ctx.db.patch(card!._id, {
+        cardName: "1963 Topps Pete Rose #537 Graded",
+        playerIds: [rose],
+        playerLinks: [{ playerId: rose, nameOnCard: "Pete Rose" }],
+      });
+    });
+    const facts = await factsOf(t, s.onInsert);
+    expect(facts.playerNames).toEqual(["Pete Rose"]);
+    expect(buildEbayAspects(facts as EbayAspectFacts)["Player/Athlete"]).toEqual(["Pete Rose"]);
+  });
+});

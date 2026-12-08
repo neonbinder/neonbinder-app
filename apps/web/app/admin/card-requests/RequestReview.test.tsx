@@ -182,3 +182,74 @@ describe("RequestReview", () => {
     await waitFor(() => expect(calls).toEqual([{ name: "collectionRequests:decline", args: { requestId: "r1" } }]));
   });
 });
+
+describe("NEO-381: \"Also use as the stock photo\"", () => {
+  const withPhotos = (front?: string, back?: string) =>
+    review({
+      privateCard: {
+        ...review().privateCard,
+        ...(front ? { frontImageUrl: front } : {}),
+        ...(back ? { backImageUrl: back } : {}),
+      },
+      sameNumber: [{ _id: "k9", cardNumber: "41", cardName: "Reggie White", variant: { name: "Gold" } }],
+    });
+  const box = () => screen.queryByRole("checkbox", { name: "Also use as the stock photo" });
+  const approveAsGold = () => fireEvent.click(screen.getByRole("button", { name: "This is the card: Gold #41 Reggie White" }));
+
+  it("is not offered when the request carries no photos", () => {
+    answers.set("collectionRequests:review", withPhotos());
+    show();
+    expect(box()).toBeNull();
+  });
+
+  it.each([
+    ["a front", "https://x.test/f.jpg", undefined],
+    ["a back", undefined, "https://x.test/b.jpg"],
+  ])("is offered, unticked, when the request carries %s", (_name, front, back) => {
+    answers.set("collectionRequests:review", withPhotos(front, back));
+    show();
+    expect((box() as HTMLInputElement | null)?.checked).toBe(false);
+  });
+
+  it("is not offered on a request the collector closed", () => {
+    answers.set("collectionRequests:review", { ...withPhotos("https://x.test/f.jpg"), status: "closed" });
+    show();
+    expect(box()).toBeNull();
+  });
+
+  it("left unticked, approval sends no useAsStockPhoto (as before)", async () => {
+    answers.set("collectionRequests:review", withPhotos("https://x.test/f.jpg"));
+    show();
+    approveAsGold();
+    await waitFor(() =>
+      expect(calls).toEqual([{ name: "collectionRequests:approveCard", args: { requestId: "r1", cardId: "k9" } }]),
+    );
+  });
+
+  it("ticked, approval sends useAsStockPhoto and says the photos go on", async () => {
+    answers.set("collectionRequests:review", withPhotos("https://x.test/f.jpg", "https://x.test/b.jpg"));
+    answers.set("collectionRequests:approveCard", { moved: 1, stockPhotos: 2 });
+    show();
+    fireEvent.click(box()!);
+    approveAsGold();
+    await waitFor(() =>
+      expect(calls).toEqual([
+        { name: "collectionRequests:approveCard", args: { requestId: "r1", cardId: "k9", useAsStockPhoto: true } },
+      ]),
+    );
+    expect(
+      await screen.findByText("Added. One line of their copies moved onto it. Their photos are being made into its stock photo."),
+    ).toBeTruthy();
+  });
+
+  it("one photo queued reads in the singular", async () => {
+    answers.set("collectionRequests:review", withPhotos("https://x.test/f.jpg"));
+    answers.set("collectionRequests:approveCard", { moved: 2, stockPhotos: 1 });
+    show();
+    fireEvent.click(box()!);
+    approveAsGold();
+    expect(
+      await screen.findByText("Added. 2 lines of their copies moved onto it. Their photo is being made into its stock photo."),
+    ).toBeTruthy();
+  });
+});

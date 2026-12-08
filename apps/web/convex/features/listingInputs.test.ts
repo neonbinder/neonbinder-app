@@ -45,7 +45,7 @@ const LONG_SET: ListingSetContext = {
     "Chrome Update Series Sapphire Edition Platinum Anniversary Collectors Box",
 };
 
-/** A set name that fits only once the player's first name is cut (NEO-535; NEO-711 step 20). */
+/** A set name that fits only once the player's first name is cut (NEO-535; NEO-711 step 24). */
 const FIRST_NAME_SET: ListingSetContext = {
   ...SET,
   setNameValue: "Chrome Update Series Sapphire Edition Platinum Anniversary",
@@ -60,6 +60,10 @@ type Case = {
   card: ListingCardFacts;
   playerNames: string[];
   teamNames: string[];
+  /** NEO-742 — the card's name when it is not the players' names joined. */
+  cardName?: string;
+  /** NEO-742 — the players' names as the card printed them (`nameOnCard`). */
+  printedNames?: string[];
 };
 
 const CASES: Case[] = [
@@ -115,6 +119,15 @@ const CASES: Case[] = [
     teamNames: ["Seattle Mariners", "Cincinnati Reds"],
   },
   {
+    // NEO-742 — the card's name ("Gunnar Henderson & Ken Griffey Jr.") is two
+    // people to the cuts, so the pre-save step and the insert cut it alike.
+    name: "two players whose names are cut as people",
+    set: FIRST_NAME_SET,
+    card: { cardNumber: "9" },
+    playerNames: ["Gunnar Henderson", "Ken Griffey Jr."],
+    teamNames: [],
+  },
+  {
     name: "a variation that fits once its stray space is trimmed",
     set: SET,
     card: { cardNumber: "44b", cardVariation: `${"v".repeat(ASPECT_VALUE_MAX)} ` },
@@ -157,13 +170,28 @@ const CASES: Case[] = [
     playerNames: ["Ryuta Inagawa"],
     teamNames: ["Hanshin Tigers"],
   },
+  {
+    // NEO-742 — a card name made of the player's printed name is people, so
+    // the pre-save step and the insert must both be handed the printed names.
+    name: "a card named for the player's printed name",
+    set: SET,
+    card: { cardNumber: "5" },
+    playerNames: ["Dwight Gooden"],
+    teamNames: ["New York Mets"],
+    cardName: "Doc Gooden",
+    printedNames: ["Doc Gooden"],
+  },
 ];
 
 function newCardRow(c: Case): NewCardRow {
   return {
     selectorOptionId: SELECTOR_ID,
     cardNumber: c.card.cardNumber,
-    cardName: c.playerNames.join(" & "),
+    cardName: c.cardName ?? c.playerNames.join(" & "),
+    playerLinks: (c.printedNames ?? []).map((nameOnCard, i) => ({
+      playerId: `player-${i}` as unknown as Id<"players">,
+      nameOnCard,
+    })),
     isRookie: c.card.isRookie,
     isRelic: c.card.isRelic,
     isManager: c.card.isManager,
@@ -184,9 +212,12 @@ const TITLE_KINDS = new Set(["titleOverLimit", "titleTruncated", "aspectValueOve
 
 describe("listingInputs — the pre-save step and the insert agree (parity)", () => {
   test.each(CASES)("$name: same title, same title kinds", (c) => {
+    // The pre-save callers hand over the card's name, as the insert reads it.
     const before = assessNewCardListing(c.card, c.set, {
       playerNames: c.playerNames,
       teamNames: c.teamNames,
+      cardName: newCardRow(c).cardName,
+      ...(c.printedNames ? { printedPlayerNames: c.printedNames } : {}),
     });
     const built = buildCardRowForInsert(newCardRow(c), c.set, NOW);
     const after = deriveLegacyCardAttention(built.row).filter((i) => TITLE_KINDS.has(i.kind));
@@ -195,6 +226,20 @@ describe("listingInputs — the pre-save step and the insert agree (parity)", ()
     expect(after).toEqual(before.items);
     // Signed By is defaulted on top at insert; it is not a title input.
     expect(built.row.features).toMatchObject(before.mergedFeatures);
+  });
+
+  test("the printed-name case titles the card name once, as people, on both sides", () => {
+    const c = CASES.find((x) => x.printedNames)!;
+    const built = buildCardRowForInsert(newCardRow(c), c.set, NOW);
+    const before = assessNewCardListing(c.card, c.set, {
+      playerNames: c.playerNames,
+      teamNames: c.teamNames,
+      cardName: c.cardName,
+      printedPlayerNames: c.printedNames,
+    });
+    expect(before.inputs.printedPlayerNames).toEqual(["Doc Gooden"]);
+    expect(built.row.listingTitle).toBe(before.assessment.title);
+    expect(built.row.listingTitle.match(/Doc Gooden/g)).toHaveLength(1);
   });
 
   test("the cases cover every kind the step asks about", () => {
@@ -598,7 +643,7 @@ describe("buildCardRowForInsert — the operator's pre-save answer", () => {
 describe("a generational suffix: every one goes at NEO-711 step 13 (was trim 5, \"Jr\" only; NEO-335: never trimmed)", () => {
   /**
    * Every description length from "everything fits" to "over the cap after
-   * every cut", so the first-name cut (NEO-711 step 21) is reached for every
+   * every cut", so the first-name cut (NEO-711 step 24) is reached for every
    * name shape below.
    */
   function sweep(playerNames: string[]) {

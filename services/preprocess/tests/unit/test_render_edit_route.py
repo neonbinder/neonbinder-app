@@ -679,3 +679,60 @@ class TestBytesForm:
 
         assert response.status_code == 422
         assert response.json()["error_code"] == "PHOTO_TOO_LARGE"
+
+
+class TestSize:
+    """`size` (NEO-381): `copy` is today's 1600 px; `catalog` caps the image at 1000 px.
+
+    Both forms take it and run the one render path. The thumbnail is 360 px either way.
+    """
+
+    IDENTITY = {"turns": 0, "crop": None}
+
+    def _bytes(self, source_size, size=None):
+        data = {"edit": json.dumps(self.IDENTITY)}
+        if size is not None:
+            data["size"] = size
+        return client.post(
+            "/render-edit",
+            files={"image": ("photo.jpg", _jpeg(_quadrants(source_size)), "image/jpeg")},
+            data=data,
+            headers=HEADERS,
+        )
+
+    def _sizes(self, body):
+        image = _open(base64.b64decode(body["image"]["data_b64"]))
+        thumb = _open(base64.b64decode(body["thumb"]["data_b64"]))
+        return image.size, thumb.size
+
+    def test_the_default_is_unchanged(self, fake_gcs):
+        absent = self._bytes((2000, 1400))
+        explicit = self._bytes((2000, 1400), "copy")
+
+        assert absent.status_code == explicit.status_code == 200
+        assert self._sizes(absent.json()) == ((1600, 1120), (360, 252))
+        assert self._sizes(explicit.json()) == self._sizes(absent.json())
+
+    def test_catalog_caps_a_1600_photo_at_1000_with_an_identity_edit(self, fake_gcs):
+        response = self._bytes((1143, 1600), "catalog")
+
+        assert response.status_code == 200, response.text
+        assert self._sizes(response.json()) == ((714, 1000), (257, 360))
+
+    def test_catalog_never_enlarges_a_700_photo(self, fake_gcs):
+        response = self._bytes((500, 700), "catalog")
+
+        assert response.status_code == 200, response.text
+        assert self._sizes(response.json()) == ((500, 700), (257, 360))
+
+    @pytest.mark.parametrize("size", ["", "Catalog", "original", "1000"])
+    def test_an_unknown_size_is_refused(self, fake_gcs, size):
+        response = self._bytes((500, 700), size)
+
+        assert response.status_code == 422
+        assert response.json()["error_code"] == "INVALID_EDIT"
+
+    def test_the_thumbnail_is_360_for_both_sizes(self, fake_gcs):
+        for size in ("copy", "catalog"):
+            _image, thumb = self._sizes(self._bytes((1143, 1600), size).json())
+            assert max(thumb) == 360

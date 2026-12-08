@@ -40,6 +40,13 @@ import {
   reserveEditPhoto,
   undoEditedPhoto,
 } from "./copyPhotos";
+import {
+  catalogEditSourceFacts,
+  commitEditedCatalogPhoto,
+  dismissFailedCatalogEdits,
+  failEditedCatalogPhoto,
+  reserveCatalogEditPhoto,
+} from "./catalogPhotos";
 import { noteIntakePairsChanged } from "./intakeRuns";
 import { ENTRY_TOO_MANY_PIXELS } from "./lib/extractRejections";
 import {
@@ -106,20 +113,30 @@ export const PHOTO_EDIT_COPY = {
  * window, is refused. A ticket whose render was lost (a crashed action never
  * settles it) stops counting as in flight once it goes stale, so a collector
  * is never stuck behind it; it still counts toward the hour.
+ *
+ * NEO-381 — a stock photo render takes one too (`catalogPhotos.submit` per
+ * suggested side, `queueCardRequestPhotos` per "Request a card" photo), so
+ * the cap holds whatever happens to the row after (a withdraw, a close).
  */
-async function takeRenderTicket(ctx: MutationCtx, ownerId: string, now: number): Promise<Id<"photoEditTickets">> {
+export async function takeRenderTicket(
+  ctx: MutationCtx,
+  ownerId: string,
+  now: number,
+  /** The refusal sentences; a photo edit's by default, a stock-photo suggestion passes its own. */
+  copy: { tooManyRenders: string; tooManyInFlight: string } = PHOTO_EDIT_COPY,
+): Promise<Id<"photoEditTickets">> {
   const recent = await ctx.db
     .query("photoEditTickets")
     .withIndex("by_owner_and_created", (q) => q.eq("ownerId", ownerId).gt("createdAt", now - PHOTO_EDIT_TICKET_WINDOW_MS))
     .take(MAX_PHOTO_EDIT_RENDERS_PER_HOUR);
-  if (recent.length >= MAX_PHOTO_EDIT_RENDERS_PER_HOUR) refuse(COLLECTION_ERRORS.limit, PHOTO_EDIT_COPY.tooManyRenders);
+  if (recent.length >= MAX_PHOTO_EDIT_RENDERS_PER_HOUR) refuse(COLLECTION_ERRORS.limit, copy.tooManyRenders);
   const inFlight = recent.filter((t) => t.settledAt === undefined && now - t.createdAt < PHOTO_EDIT_RENDER_STALE_MS);
-  if (inFlight.length >= MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT) refuse(COLLECTION_ERRORS.limit, PHOTO_EDIT_COPY.tooManyInFlight);
+  if (inFlight.length >= MAX_PHOTO_EDIT_RENDERS_IN_FLIGHT) refuse(COLLECTION_ERRORS.limit, copy.tooManyInFlight);
   return await ctx.db.insert("photoEditTickets", { ownerId, createdAt: now });
 }
 
 /** The render this ticket stood for has committed or failed. */
-async function settleTicket(ctx: MutationCtx, ticketId: Id<"photoEditTickets"> | undefined): Promise<void> {
+export async function settleTicket(ctx: MutationCtx, ticketId: Id<"photoEditTickets"> | undefined): Promise<void> {
   if (!ticketId) return;
   const ticket = await ctx.db.get(ticketId);
   if (ticket && ticket.settledAt === undefined) await ctx.db.patch(ticket._id, { settledAt: Date.now() });
@@ -666,17 +683,26 @@ export const undoCopyEdit = internalMutation({
   handler: async (ctx, args) => await undoEditedPhoto(ctx, { ownerId: args.userId, copyId: args.copyId, photoId: args.photoId }),
 });
 
-/** Clear a failed edit's message, on a scan or on one side of a copy. */
+/**
+ * Clear a failed edit's message, on a scan, on one side of a copy, or
+ * (NEO-381) on one side of a catalog card's stock photo. The catalog ref's
+ * admin check is the caller's (`photoEdits.dismissPhotoEditFailure`).
+ */
 export const dismissFailure = internalMutation({
   args: {
     userId: v.string(),
     ref: v.union(
       v.object({ kind: v.literal("scan"), jobId: v.string(), entryIndex: v.number() }),
       v.object({ kind: v.literal("copy"), copyId: v.id("collectionCopies"), side: sideValidator }),
+      v.object({ kind: v.literal("catalog"), cardId: v.id("cardChecklist"), side: sideValidator }),
     ),
   },
   returns: v.null(),
   handler: async (ctx, args) => {
+    if (args.ref.kind === "catalog") {
+      await dismissFailedCatalogEdits(ctx, args.ref.cardId, args.ref.side as Side);
+      return null;
+    }
     if (args.ref.kind === "copy") {
       await dismissFailedEdits(ctx, args.userId, args.ref.copyId, args.ref.side as Side);
       return null;
@@ -684,6 +710,105 @@ export const dismissFailure = internalMutation({
     const job = await ownedJob(ctx, args.ref.jobId, args.userId);
     const image = job ? await imageAt(ctx, args.ref.jobId, args.ref.entryIndex) : null;
     if (image?.pendingEdit?.status === "failed") await ctx.db.patch(image._id, { pendingEdit: undefined });
+    return null;
+  },
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// NEO-381: an admin's turn or crop of a catalog card's stock photo. Always
+// the stored form (there is no scan behind a stock photo), rendered at the
+// catalog size through `/render-edit`'s bytes form. The rows are written in
+// `catalogPhotos.ts`; the admin check is the action's (`photoEdits.ts`).
+// ───────────────────────────────────────────────────────────────────────────
+
+/** What opening a card's stock photo needs: its live token and type, and the newest edit in flight. Null when the side has none. */
+export const catalogSourceFacts = internalQuery({
+  args: { cardId: v.id("cardChecklist"), side: sideValidator },
+  returns: v.union(
+    v.null(),
+    v.object({
+      token: v.string(),
+      contentType: v.union(v.literal("image/jpeg"), v.literal("image/webp")),
+      pendingEdit: v.optional(pendingPhotoEditValidator),
+    }),
+  ),
+  handler: async (ctx, args) => await catalogEditSourceFacts(ctx, args.cardId, args.side),
+});
+
+/**
+ * Reserve an edit of one side's stock photo: the admin's render ticket (the
+ * same per-person rate and in-flight limits as a collector's), the pending
+ * `source: "edit"` row, and the scheduled render from the live photo.
+ */
+export const reserveCatalogEdit = internalMutation({
+  args: {
+    adminId: v.string(),
+    cardId: v.id("cardChecklist"),
+    side: sideValidator,
+    edit: photoEditValidator,
+    expectToken: v.string(),
+  },
+  returns: v.object({ photoId: v.id("catalogCardPhotos") }),
+  handler: async (ctx, args) => {
+    requireRenderable(args.edit);
+    const now = Date.now();
+    const ticketId = await takeRenderTicket(ctx, args.adminId, now);
+    const { photoId, token, live } = await reserveCatalogEditPhoto(ctx, {
+      adminId: args.adminId,
+      cardId: args.cardId,
+      side: args.side,
+      expectToken: args.expectToken,
+      pendingEdit: { ...photoEditOf(args.edit), version: 0, requestedAt: now, status: "rendering" },
+    });
+    await ctx.scheduler.runAfter(0, internal.photoEdits.renderCatalogPhoto, {
+      photoId,
+      token,
+      purpose: "edit",
+      from: { kind: "catalog", token: args.expectToken, contentType: live.contentType },
+      edit: photoEditOf(args.edit),
+      ticketId,
+    });
+    return { photoId };
+  },
+});
+
+/** The edit's files are in R2: land it in place of the live row. Returns the refusal written onto the pending row, or null. */
+export const commitCatalogEdit = internalMutation({
+  args: {
+    photoId: v.id("catalogCardPhotos"),
+    expectToken: v.string(),
+    contentType: v.union(v.literal("image/jpeg"), v.literal("image/webp")),
+    imageBytes: v.number(),
+    thumbBytes: v.number(),
+    width: v.number(),
+    height: v.number(),
+    ticketId: v.optional(v.id("photoEditTickets")),
+  },
+  returns: v.union(v.null(), v.string()),
+  handler: async (ctx, args) => {
+    await settleTicket(ctx, args.ticketId);
+    const result = await commitEditedCatalogPhoto(ctx, {
+      photoId: args.photoId,
+      expectToken: args.expectToken,
+      contentType: args.contentType,
+      imageBytes: args.imageBytes,
+      thumbBytes: args.thumbBytes,
+      width: args.width,
+      height: args.height,
+    });
+    if (result.ok) return null;
+    await failEditedCatalogPhoto(ctx, args.photoId, result.error);
+    return result.error;
+  },
+});
+
+/** The render failed: the card keeps its live photo and the edit row says why. */
+export const failCatalogEdit = internalMutation({
+  args: { photoId: v.id("catalogCardPhotos"), error: v.string(), ticketId: v.optional(v.id("photoEditTickets")) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await settleTicket(ctx, args.ticketId);
+    await failEditedCatalogPhoto(ctx, args.photoId, args.error);
     return null;
   },
 });

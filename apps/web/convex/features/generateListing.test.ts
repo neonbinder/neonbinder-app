@@ -88,7 +88,7 @@ describe("generateListingTitle", () => {
 
   test("a description too long for the cap: every cut is made, then STOP — description, surname and /N stay whole", () => {
     // NEO-535 replaced "the card number is never dropped, the prefix is cut to
-    // fit" with the opposite: the number is cut (step 16), and description words
+    // fit" with the opposite: the number is cut (step 20), and description words
     // are never cut, so an over-long description leaves the title over the cap
     // for the operator to fix in the Card titles dialog.
     const a = assessListingTitle({
@@ -322,10 +322,10 @@ describe("assessListingTitle (NEO-101)", () => {
       isRookie: true,
       shortPrint: "SP",
     });
-    // Step 3 makes it "VAR: ..." (still over); NEO-711: the number goes
-    // (step 16), step 17 makes it "Variation" and that alone fits, and the
-    // refill brings the number and "Rookie" back, so the title keeps
-    // everything else.
+    // Step 3 makes it "VAR: ..." (still over); NEO-746: SP (16) and RC (17)
+    // are cut, then the number (20), step 21 makes it "Variation" and that
+    // alone fits, and the refill brings SP, RC, the number and "Rookie" back,
+    // so the title keeps everything else.
     expect(a.title).toBe("2024 Topps Chrome Elly De La Cruz #50 Variation RC SP Rookie");
     expect(a.fits).toBe(true);
     expect(a.firstNameLost).toBe(false);
@@ -401,7 +401,7 @@ describe("assessListingTitle (NEO-101)", () => {
     expect(a.dropped).toEqual([]);
     const long = "9".repeat(80);
     const b = assessListingTitle({ cardNumber: long, playerNames: ["&", "&"] });
-    // Over the cap with it: the number is the cut (step 16), never the title.
+    // Over the cap with it: the number is the cut (step 20), never the title.
     expect(b.title).toBe("&");
     expect(b.dropped).toEqual([`#${long}`]);
   });
@@ -653,7 +653,7 @@ describe("generateListingTitle invariants — fuzz (NEO-101)", () => {
         }
       }
       expect(a.coreFits, context).toBe(!a.tidyUp && !a.shortNameUsed);
-      // A first name lost is a Tidy Up cut (step 21), never the other way round.
+      // A first name lost is a Tidy Up cut (step 24), never the other way round.
       if (a.firstNameLost) expect(a.tidyUp, context).toBe(true);
     }
   });
@@ -785,7 +785,7 @@ describe("generateListingDescription", () => {
     const desc = generateListingDescription({ cardNumber: "1", cardVariation: variation });
     expect(desc).toContain(variation);
     // The 129-character variation alone is over the cap. NEO-693: it reads
-    // "VAR: ..." (step 3, still over), then "Variation" (step 17: that alone
+    // "VAR: ..." (step 3, still over), then "Variation" (step 21: that alone
     // fits), and the name is what the title left out.
     const a = assessListingTitle({ cardNumber: "1", cardVariation: variation });
     expect(a.title).toBe("#1 Variation");
@@ -914,7 +914,7 @@ describe("a set whose brand NB has not identified (NEO-272)", () => {
 
   test("the freed characters are genuinely available to the title", () => {
     // "All Brands" plus its separator is 11 characters. With it, the title is
-    // 84 characters and loses the card number (step 16); without it the
+    // 84 characters and loses the card number (step 20); without it the
     // same card fits whole, number included. The characters it reclaimed were
     // spent on a word that told a buyer nothing.
     // NEO-693: a parallel's name stands in for the 29 characters, because a
@@ -1088,7 +1088,7 @@ describe("NEO-535 — the box (\"Set name in titles\") replaces the whole descri
     isRelic: true,
     isRookie: true,
     printRun: 99,
-    // NEO-693: a variation's name is cut (step 23) before a first name, so
+    // NEO-693: a variation's name is cut (step 26) before a first name, so
     // the 15 characters this fixture spends are a parallel level's, never cut.
     parallelName: "Image Variation",
     setShortName: "Topps Debut",
@@ -1145,7 +1145,7 @@ describe("NEO-535 — the box (\"Set name in titles\") replaces the whole descri
 
   test("NEO-618: a title that fits but left a real token out (the team) is built from the box when the box fits", () => {
     const a = assessListingTitle(dropsTeamOnly);
-    // NEO-609: a whole team cut (step 15) is a Tidy Up cut; NEO-618: so the
+    // NEO-609: a whole team cut (step 19) is a Tidy Up cut; NEO-618: so the
     // box applies, here with room for the team the builder had to drop.
     expect(a.shortNameUsed).toBe(true);
     expect(a.title).toBe("Topps RDPA Elly De La Cruz #RD-12 AUTO RC Cincinnati Reds Rookie");
@@ -1416,8 +1416,8 @@ describe("NEO-535 — \"Rookie\" → \"RC\" in an insert's name is step 11", () 
       cardVariation: "Gold Glove",
     });
     // NEO-693: the variation reads "VAR: Gold Glove" (step 3). NEO-711: after
-    // the number (step 16), "VAR: Gold Glove" -> "Variation" (step 17) alone
-    // fits, and it now comes before RELIC (step 22), so RELIC stays and the
+    // the number (step 20), "VAR: Gold Glove" -> "Variation" (step 21) alone
+    // fits, and it now comes before RELIC (step 25), so RELIC stays and the
     // name goes. It was "... Elly De La Cruz /99 VAR: Gold Glove" with RELIC
     // left out.
     expect(a.title).toBe(
@@ -1433,7 +1433,11 @@ describe("NEO-535 — \"Rookie\" → \"RC\" in an insert's name is step 11", () 
       isRelic: true,
       printRun: 99,
     });
-    expect(fresh.title).toContain("Freshman Debut Patch Autographs");
+    // NEO-746: RC (step 17) goes before the number and the first name now, and
+    // the plural trim then fits the title; the name is otherwise whole (there
+    // is no "Rookie" in it to swap for "RC").
+    expect(fresh.title).toContain("Freshman Debut Patch Autograph");
+    expect(fresh.title).not.toMatch(/\bRC\b/);
     expect(generateListingDescription({ ...debut, isRelic: true, printRun: 99 })).toContain(
       "Rookie Debut Patch Autographs",
     );
@@ -2243,7 +2247,7 @@ describe("NEO-606 a team gives up its location before it goes", () => {
       expect(withVariation(50, []).title).toBe(a.title);
     });
 
-    test("comes back once the variation is cut to \"Variation\" (NEO-693, step 17)", () => {
+    test("comes back once the variation is cut to \"Variation\" (NEO-693, step 21)", () => {
       // What the variation said is no longer said: the team returns, as its
       // nickname where its row is split, and the cut name is left out.
       const a = withVariation(60, [NY]);

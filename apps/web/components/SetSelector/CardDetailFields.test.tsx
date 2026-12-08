@@ -9,6 +9,14 @@
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+// NEO-381: the stock photo field reads Convex on its own; its own tests cover it.
+vi.mock("@/components/modules/PhotoPairField/CatalogPhotosField", () => ({
+  // The props it is handed, so the label it shows the photos under can be read (NEO-381).
+  default: ({ label, legacyAlt }: { label: string; legacyAlt?: string }) => (
+    <div aria-label="Stock photos (stub)" data-label={label} data-legacy-alt={legacyAlt} />
+  ),
+  useStockPhotos: () => undefined,
+}));
 vi.mock("../../convex/_generated/api", () => ({
   api: {
     tidyEditNames: { editCardNames: "tidyEditNames.editCardNames" },
@@ -89,7 +97,7 @@ const PROBES: Record<CardDetailSection, () => HTMLElement | null> = {
   alsoPictured: () => screen.queryByText(/also on this card/i),
   inherited: () => screen.queryByText("Inherited from set"),
   crossListings: () => screen.queryByText("Also appears in"),
-  images: () => screen.queryByText("No image yet"),
+  images: () => screen.queryByLabelText("Stock photos (stub)"),
 };
 
 beforeEach(() => vi.clearAllMocks());
@@ -113,7 +121,7 @@ describe("CardDetailFields sections (NEO-645)", () => {
 
   it("More about this card holds exactly what the tiles do not: no players, teams or title", () => {
     render(<Host sections={MORE_ABOUT_SECTIONS} />);
-    for (const id of ["players", "teams", "title", "images"] as const) {
+    for (const id of ["players", "teams", "title"] as const) {
       expect(MORE_ABOUT_SECTIONS).not.toContain(id);
       expect(PROBES[id](), `section ${id}`).toBeNull();
     }
@@ -123,7 +131,7 @@ describe("CardDetailFields sections (NEO-645)", () => {
   });
 
   it("the tiles' sections and the leftover together are the whole panel", () => {
-    const tiled: CardDetailSection[] = ["players", "teams", "title", "images"];
+    const tiled: CardDetailSection[] = ["players", "teams", "title"];
     expect([...MORE_ABOUT_SECTIONS, ...tiled].sort()).toEqual([...ALL_CARD_DETAIL_SECTIONS].sort());
   });
 });
@@ -161,5 +169,32 @@ describe("CardDetailPanel still renders every section (NEO-645 regression)", () 
     expect(screen.getByRole("dialog")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Done editing card" })).toBeTruthy();
     expect(screen.getByLabelText("Previous card")).toBeTruthy();
+  });
+});
+
+describe("the stock photos' label (NEO-381)", () => {
+  function photosFor(over: Partial<CardDetailCard>) {
+    function One() {
+      const status = useFieldToast();
+      return <CardDetailFields card={{ ...card, ...over }} ancestorChain={chain} sections={["images"]} status={status} />;
+    }
+    render(<One />);
+    return screen.getByLabelText("Stock photos (stub)");
+  }
+
+  it("is the number and the name", () => {
+    const field = photosFor({ cardNumber: "38b", cardName: "Mike Trout" });
+    expect(field.getAttribute("data-label")).toBe("#38b Mike Trout");
+    expect(field.getAttribute("data-legacy-alt")).toBe("Mike Trout");
+  });
+
+  it("with no card number has no leading #", () => {
+    const field = photosFor({ cardNumber: "", cardName: "Mike Trout" });
+    expect(field.getAttribute("data-label")).toBe("Mike Trout");
+  });
+
+  it("with no name is the number alone, with no trailing space", () => {
+    const field = photosFor({ cardNumber: "38", cardName: "" });
+    expect(field.getAttribute("data-label")).toBe("#38");
   });
 });

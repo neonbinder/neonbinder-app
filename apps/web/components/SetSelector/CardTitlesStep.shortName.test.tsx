@@ -39,7 +39,7 @@ const TITLES_LEAD = "These titles had to leave something out or still run long. 
 const BOX = "2026 Topps Chrome Sapphire";
 
 function card(n: string, extra: Partial<PreviewCardForTitles> = {}): PreviewCardForTitles {
-  return { cardNumber: n, cardName: `Card ${n}`, players: ["Shohei Ohtani"], ...extra };
+  return { cardNumber: n, cardName: `Card #${n}`, players: ["Shohei Ohtani"], ...extra };
 }
 
 function setup(props: {
@@ -324,7 +324,7 @@ describe("CardTitlesStep — the box and a title the operator edited (NEO-637)",
 
   test("a hand edit that shows the line: only the old set-name text is swapped, the rest is kept", () => {
     setup({ cards: [card("1"), card("2")] });
-    const own = screen.getByRole("textbox", { name: "Title for #1 Card 1" }) as HTMLTextAreaElement;
+    const own = screen.getByRole("textbox", { name: "Title for #1 Card #1" }) as HTMLTextAreaElement;
     fireEvent.change(own, { target: { value: `${PREFILL} Ohtani my own #1 words` } });
     // The first name is out of that field and the other card's: the group's line shows.
     expect(
@@ -338,14 +338,14 @@ describe("CardTitlesStep — the box and a title the operator edited (NEO-637)",
       `${BOX} Shohei Ohtani #2 Baseball`,
     ]);
     // Still the operator's own title: it can be taken back to the generated one.
-    fireEvent.click(screen.getByRole("button", { name: "Use generated title for #1 Card 1" }));
+    fireEvent.click(screen.getByRole("button", { name: "Use generated title for #1 Card #1" }));
     expect(titleFields()[0].value).toBe(`${BOX} Shohei Ohtani #1 Baseball`);
     expect(document.activeElement).toBe(titleFields()[0]);
   });
 
   test("the swap follows every keystroke of the box and lands on its last text", () => {
     setup({ cards: [card("1"), card("2")] });
-    const own = screen.getByRole("textbox", { name: "Title for #1 Card 1" });
+    const own = screen.getByRole("textbox", { name: "Title for #1 Card #1" });
     fireEvent.change(own, { target: { value: `${PREFILL} Ohtani RC #1` } });
     const box = screen.getByRole("textbox", { name: LABEL });
     for (const text of ["2026", "2026 Topps", BOX]) {
@@ -356,7 +356,7 @@ describe("CardTitlesStep — the box and a title the operator edited (NEO-637)",
 
   test("a hand edit that shows the line but no longer holds the old set name is rebuilt", () => {
     setup({ cards: [card("1"), card("2")] });
-    const own = screen.getByRole("textbox", { name: "Title for #1 Card 1" });
+    const own = screen.getByRole("textbox", { name: "Title for #1 Card #1" });
     fireEvent.change(own, { target: { value: "My Ohtani title #1" } });
     fireEvent.change(screen.getByRole("textbox", { name: LABEL }), { target: { value: BOX } });
     expect(titleFields().map((f) => f.value)).toEqual([
@@ -364,7 +364,7 @@ describe("CardTitlesStep — the box and a title the operator edited (NEO-637)",
       `${BOX} Shohei Ohtani #2 Baseball`,
     ]);
     // Rebuilt means it is the generated title again, not an edit to take back.
-    expect(screen.queryByRole("button", { name: "Use generated title for #1 Card 1" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use generated title for #1 Card #1" })).toBeNull();
   });
 
   test("a hand edit written with the builder's description survives a box that was edited since", () => {
@@ -373,7 +373,7 @@ describe("CardTitlesStep — the box and a title the operator edited (NEO-637)",
     // The box is edited first; the title is then typed with the builder's
     // description in it, which is no longer the box text in effect.
     fireEvent.change(box, { target: { value: "Topps Sapphire" } });
-    const own = screen.getByRole("textbox", { name: "Title for #1 Card 1" });
+    const own = screen.getByRole("textbox", { name: "Title for #1 Card #1" });
     fireEvent.change(own, { target: { value: `${PREFILL} Ohtani my own #1 words` } });
     fireEvent.change(box, { target: { value: BOX } });
     expect(titleFields()[0].value).toBe(`${BOX} Ohtani my own #1 words`);
@@ -381,7 +381,7 @@ describe("CardTitlesStep — the box and a title the operator edited (NEO-637)",
 
   test("a hand edit that shows no line is left as typed, old set name and all", () => {
     setup({ cards: [card("1"), card("2")] });
-    const own = screen.getByRole("textbox", { name: "Title for #1 Card 1" }) as HTMLTextAreaElement;
+    const own = screen.getByRole("textbox", { name: "Title for #1 Card #1" }) as HTMLTextAreaElement;
     // Everything the card has is in it (the sport is never listed): no line.
     const whole = `${PREFILL} Shohei Ohtani #1 Baseball`;
     fireEvent.change(own, { target: { value: whole } });
@@ -393,7 +393,7 @@ describe("CardTitlesStep — the box and a title the operator edited (NEO-637)",
   test("a rebuilt hand edit is said at the settle, once, in the box's own status line", () => {
     setup({ cards: [card("1"), card("2")] });
     const box = screen.getByRole("textbox", { name: LABEL });
-    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card 1" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card #1" }), {
       target: { value: "My Ohtani title #1" },
     });
     fireEvent.change(box, { target: { value: BOX } });
@@ -411,10 +411,10 @@ describe("CardTitlesStep — the box and a title the operator edited (NEO-637)",
     fireEvent.keyDown(box, { key: "Enter" });
     expect(boxStatus().textContent).not.toMatch(/rebuilt/);
     fireEvent.change(box, { target: { value: PREFILL } });
-    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card 1" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card #1" }), {
       target: { value: "My Ohtani title #1" },
     });
-    fireEvent.change(screen.getByRole("textbox", { name: "Title for #2 Card 2" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Title for #2 Card #2" }), {
       target: { value: "My Ohtani title #2" },
     });
     fireEvent.change(box, { target: { value: BOX } });
@@ -425,7 +425,7 @@ describe("CardTitlesStep — the box and a title the operator edited (NEO-637)",
   test("Escape in the box gives a rebuilt hand edit its words back", () => {
     setup({ cards: [card("1"), card("2")] });
     const box = screen.getByRole("textbox", { name: LABEL }) as HTMLTextAreaElement;
-    const own = screen.getByRole("textbox", { name: "Title for #1 Card 1" });
+    const own = screen.getByRole("textbox", { name: "Title for #1 Card #1" });
     fireEvent.change(own, { target: { value: "My Ohtani title #1" } });
     fireEvent.focus(box);
     fireEvent.change(box, { target: { value: BOX } });
@@ -441,7 +441,7 @@ describe("CardTitlesStep — the box and a title the operator edited (NEO-637)",
   test("a box typed past 80 swaps nothing to a bogus name, and typing it back loses nothing", () => {
     setup({ cards: [card("1"), card("2")] });
     const box = screen.getByRole("textbox", { name: LABEL });
-    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card 1" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card #1" }), {
       target: { value: `${PREFILL} Ohtani RC #1` },
     });
     fireEvent.change(box, { target: { value: BOX } });
@@ -458,7 +458,7 @@ describe("CardTitlesStep — the box and a title the operator edited (NEO-637)",
   test("clearing the box back to its prefill, or to nothing, returns the title to the prefill form", () => {
     setup({ cards: [card("1"), card("2")] });
     const box = screen.getByRole("textbox", { name: LABEL });
-    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card 1" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card #1" }), {
       target: { value: `${PREFILL} Ohtani RC #1` },
     });
     fireEvent.change(box, { target: { value: BOX } });
@@ -473,7 +473,7 @@ describe("CardTitlesStep — the box and a title the operator edited (NEO-637)",
   test("without the wizard's callback there is no box, and a hand edit stays as typed", () => {
     setup({ cards: [card("1"), card("2")], withCallback: false });
     expect(screen.queryByRole("textbox", { name: LABEL })).toBeNull();
-    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card 1" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card #1" }), {
       target: { value: `${PREFILL} Ohtani RC #1` },
     });
     expect(titleFields()[0].value).toBe(`${PREFILL} Ohtani RC #1`);
@@ -505,8 +505,8 @@ describe("CardTitlesStep — the box and a title the operator edited (NEO-637)",
     fireEvent.keyDown(box, { key: "Enter" });
     // One word of the operator's own, so it is an edit and not the generated title.
     const whole = `${BOX} Shohei Ohtani #1 Baseball Mint`;
-    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card 1" }), { target: { value: whole } });
-    expect(lineUnder(screen.getByRole("textbox", { name: "Title for #1 Card 1" }))).toHaveLength(0);
+    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card #1" }), { target: { value: whole } });
+    expect(lineUnder(screen.getByRole("textbox", { name: "Title for #1 Card #1" }))).toHaveLength(0);
     fireEvent.focus(box);
     const stays = (step: string) =>
       expect(titleFields()[0].value, `after typing "${step}"`).toBe(whole);
@@ -522,7 +522,7 @@ describe("CardTitlesStep — the box and a title the operator edited (NEO-637)",
     const box = screen.getByRole("textbox", { name: LABEL });
     fireEvent.change(box, { target: { value: BOX } });
     fireEvent.keyDown(box, { key: "Enter" });
-    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card 1" }), {
+    fireEvent.change(screen.getByRole("textbox", { name: "Title for #1 Card #1" }), {
       target: { value: `${BOX} Ohtani RC #1` },
     });
     fireEvent.focus(box);
@@ -538,7 +538,7 @@ describe("CardTitlesStep — the box and a title the operator edited (NEO-637)",
     const box = screen.getByRole("textbox", { name: LABEL });
     fireEvent.change(box, { target: { value: BOX } });
     fireEvent.keyDown(box, { key: "Enter" });
-    const own = screen.getByRole("textbox", { name: "Title for #1 Card 1" });
+    const own = screen.getByRole("textbox", { name: "Title for #1 Card #1" });
     // First edit: written whole, no line. The box is trimmed and left.
     // One word of the operator's own, so it is an edit and not the generated title.
     const whole = `${BOX} Shohei Ohtani #1 Baseball Mint`;
@@ -557,7 +557,7 @@ describe("CardTitlesStep — the box and a title the operator edited (NEO-637)",
 
   test("Escape in the box takes the swap back with it", () => {
     setup({ cards: [card("1"), card("2")] });
-    const own = screen.getByRole("textbox", { name: "Title for #1 Card 1" });
+    const own = screen.getByRole("textbox", { name: "Title for #1 Card #1" });
     fireEvent.change(own, { target: { value: `${PREFILL} Ohtani RC #1` } });
     const box = screen.getByRole("textbox", { name: LABEL });
     fireEvent.focus(box);

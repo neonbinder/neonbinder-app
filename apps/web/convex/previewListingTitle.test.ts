@@ -169,7 +169,7 @@ describe("previewListingTitle (NEO-101)", () => {
 
   // NEO-645 — `inputs.subjectName` rides the returns validator; a validator
   // that lacks it throws ReturnsValidationError (convex-test enforces returns).
-  test("NEO-645: a card's own name rides along as subjectName (cameo or not); a placeholder name, or a player card named for its player, omits it", async () => {
+  test("NEO-645, NEO-742: a card's own name rides along as subjectName whatever it says (cameo or not, player or not); a placeholder name omits it", async () => {
     const t = convexTest(schema, modules);
     const asAdmin = t.withIdentity(ADMIN_IDENTITY);
     const { sportId, variantTypeId } = await seedSubtree(t);
@@ -219,8 +219,8 @@ describe("previewListingTitle (NEO-101)", () => {
     });
     expect(unnamed.inputs.subjectName).toBeUndefined();
 
-    // A name the card printed for its player ("Doc Gooden" for Dwight Gooden)
-    // is the player said again, so the title does not move.
+    // NEO-742: a name the card printed for its player is still the card's
+    // name; the generator, not this reader, places it (and says the player once).
     const printed = await insertCard(t, variantTypeId, {
       cardNumber: "5",
       cardName: "Elly",
@@ -230,7 +230,10 @@ describe("previewListingTitle (NEO-101)", () => {
     const printedOut = await asAdmin.query(api.selectorOptions.previewListingTitle, {
       cardId: printed,
     });
-    expect(printedOut.inputs.subjectName).toBeUndefined();
+    expect(printedOut.inputs.subjectName).toBe("Elly");
+    // The names the card printed ride the returns validator too, so the client
+    // re-assessment reads a printed-name card name as people (NEO-742).
+    expect(printedOut.inputs.printedPlayerNames).toEqual(["Elly"]);
     // A card with a name of its own beside its player carries it.
     const own = await insertCard(t, variantTypeId, {
       cardNumber: "6",
@@ -250,7 +253,10 @@ describe("previewListingTitle (NEO-101)", () => {
     const player = await asAdmin.query(api.selectorOptions.previewListingTitle, {
       cardId: playerCard,
     });
-    expect(player.inputs.subjectName).toBeUndefined();
+    expect(player.inputs.subjectName).toBe("Elly De La Cruz");
+    // The title says the name where the player goes, once.
+    expect(player.title).toContain("Elly De La Cruz");
+    expect(player.title.match(/Elly De La Cruz/g)).toHaveLength(1);
   });
 
   test("NEO-609: a title that lost a first name says tidyUp, and coreFits is its inverse", async () => {
@@ -568,8 +574,8 @@ describe("previewListingTitle (NEO-101)", () => {
     // NEO-711 rewrote this case. Before it, twenty players lost every first
     // name ("Player") and the title still STOPped over the cap (NEO-535).
     // Now trim 4 (" & " -> " ") joins the surnames with spaces, so before
-    // step 22 the title fits (66), and the refill (most recent cut first)
-    // puts two first names back. The sport (step 9) and the number (step 16)
+    // step 24 the title fits (66), and the refill (most recent cut first)
+    // puts two first names back. The sport (step 9) and the number (step 20)
     // stay out. (Steps 21 and 15 until NEO-711 put the generational suffixes
     // at step 13, 2026-12-01.) Each surname part still stays whole, none is sliced.
     expect(widePreview.fits).toBe(true);

@@ -62,7 +62,7 @@ const VARIATION_ONLY = context({ setNameValue: "X", inheritedFeatures: {} });
 const OVER = context({ setNameValue: OVER_SET });
 
 function card(n: string, extra: Partial<PreviewCardForTitles> = {}): PreviewCardForTitles {
-  return { cardNumber: n, cardName: `Card ${n}`, players: ["Shohei Ohtani"], ...extra };
+  return { cardNumber: n, cardName: `Card #${n}`, players: ["Shohei Ohtani"], ...extra };
 }
 
 const rowsOf = (groups: ReturnType<typeof buildTitleGroups>["titleGroups"]) =>
@@ -99,6 +99,45 @@ describe("cardsNeedingTitleReview — who is on the step", () => {
     expect(row.fits).toBe(false);
     expect(row.title.length).toBeGreaterThan(LISTING_TITLE_MAX);
     expect(row.title).toContain(OVER_SET);
+  });
+});
+
+describe("NEO-742 — the card's own name stands where the players go, as the born row titles it", () => {
+  const OVER_CONTEXT = context({ setNameValue: OVER_SET });
+
+  test("a named card is titled by its name, not its players", () => {
+    const named = card("1", { cardName: "Team Card", players: ["Shohei Ohtani"] });
+    const [row] = rowsOf(buildTitleGroups([named], OVER_CONTEXT).titleGroups);
+    expect(row.title).toContain("Team Card");
+    expect(row.title).not.toContain("Ohtani");
+    // The title the born row writes (`buildCardRowForInsert`): the same assessment
+    // with the card's name, which is what Keep it keeps.
+    const born = assessNewCardListing({ cardNumber: "1" }, OVER_CONTEXT, {
+      playerNames: ["Shohei Ohtani"],
+      cardName: "Team Card",
+    });
+    expect(row.title).toBe(born.assessment.title);
+  });
+
+  test("a card name that is the printed spelling of its player reads as people, as the born row reads it", () => {
+    // "Doc Gooden" resolves to Dwight Gooden: the commit keeps the printed string as
+    // `playerLinks[].nameOnCard`, so the name is made of people and takes the cuts.
+    const printed = card("1", { cardName: "Doc Gooden", players: ["Doc Gooden"] });
+    const [row] = rowsOf(buildTitleGroups([printed], OVER_CONTEXT).titleGroups);
+    const input = { playerNames: ["Dwight Gooden"], cardName: "Doc Gooden" };
+    const born = assessNewCardListing({ cardNumber: "1" }, OVER_CONTEXT, {
+      ...input,
+      printedPlayerNames: ["Doc Gooden"],
+    });
+    const withoutPrinted = assessNewCardListing({ cardNumber: "1" }, OVER_CONTEXT, input);
+    expect(row.title).toBe(born.assessment.title);
+    expect(row.title).not.toBe(withoutPrinted.assessment.title);
+  });
+
+  test("a card with no name of its own (NB's placeholder) is still titled by its players", () => {
+    const [row] = rowsOf(buildTitleGroups([card("1")], OVER_CONTEXT).titleGroups);
+    expect(row.title).toContain("Ohtani");
+    expect(row.title).not.toContain("Card #1");
   });
 });
 
@@ -435,7 +474,9 @@ describe("NEO-535 — grouping", () => {
     expect(titleGroups[0].cards.map((c) => c.leftOut)).toEqual([["Shohei"], ["Dwight"]]);
     // A one-card group has no line: its row says it all.
     expect(titleGroups[1].leftOut).toEqual([]);
-    expect(titleGroups[1].cards[0].leftOut).toEqual(["#3", "Shohei"]);
+    // NEO-746: RC is step 17, cut before the number (20) and the first name
+    // (24), so the card's RC is what the row says, and the number stays.
+    expect(titleGroups[1].cards[0].leftOut).toEqual(["Shohei", "RC"]);
   });
 
   test("groups hold still while typing: a retyped word moves from the line to the other rows", () => {
@@ -805,8 +846,8 @@ describe("NEO-637 — the box and a title the operator edited", () => {
   const OLD = `2026 Topps ${FIRST_NAME_SET}`;
   const NEW = "2026 Topps Chrome Sapphire";
   const cards: PreviewCardForTitles[] = [
-    { cardNumber: "1", cardName: "Card 1", players: ["Shohei Ohtani"] },
-    { cardNumber: "2", cardName: "Card 2", players: ["Shohei Ohtani"] },
+    { cardNumber: "1", cardName: "Card #1", players: ["Shohei Ohtani"] },
+    { cardNumber: "2", cardName: "Card #2", players: ["Shohei Ohtani"] },
   ];
   const ctx = context();
   const groups = (answers: Array<{ listingTitle?: string } | undefined>) =>

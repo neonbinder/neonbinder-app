@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { cardSubjectName, hasCardName, placeholderCardName } from "./unnamed-card";
+import {
+  cardSubjectName,
+  hasCardName,
+  isPeopleOnlyCardName,
+  placeholderCardName,
+} from "./unnamed-card";
 
 describe("placeholderCardName", () => {
   it("is 'Card #n', and 'Card #NNO' for a blank number", () => {
@@ -41,45 +46,47 @@ describe("cardSubjectName — the name a title carries", () => {
     }
   });
 
-  it("is nothing when the name only repeats the players, in any spelling the card holds", () => {
-    const p = { playerNames: ["Dwight Gooden"], printedPlayerNames: ["Doc Gooden"] };
-    expect(cardSubjectName({ cardName: "Dwight Gooden", ...p })).toBeUndefined();
-    expect(cardSubjectName({ cardName: "Doc Gooden", ...p })).toBeUndefined();
-    expect(cardSubjectName({ cardName: "Gooden", ...p })).toBeUndefined();
-    expect(
-      cardSubjectName({ cardName: "Pete Rose / Johnny Bench", playerNames: ["Johnny Bench", "Pete Rose"] }),
-    ).toBeUndefined();
-    expect(
-      cardSubjectName({ cardName: "Ronald Acuna Jr.", playerNames: ["Ronald Acuña Jr."] }),
-    ).toBeUndefined();
+  it("is the trimmed name whatever it says, players or not (NEO-742)", () => {
+    expect(cardSubjectName({ cardName: " Dwight Gooden " })).toBe("Dwight Gooden");
+    expect(cardSubjectName({ cardName: "Pete Rose / Johnny Bench" })).toBe("Pete Rose / Johnny Bench");
+    expect(cardSubjectName({ cardName: "1963 Topps Pete Rose #537 Graded" })).toBe(
+      "1963 Topps Pete Rose #537 Graded",
+    );
   });
+});
 
-  it("is nothing when the name already contains the players", () => {
+describe("isPeopleOnlyCardName", () => {
+  it("is true when every word is a player's or a cameo's, in any spelling the fold reads", () => {
+    const p = { playerNames: ["Dwight Gooden"] };
+    expect(isPeopleOnlyCardName({ cardName: "Dwight Gooden", ...p })).toBe(true);
+    expect(isPeopleOnlyCardName({ cardName: "Gooden", ...p })).toBe(true);
     expect(
-      cardSubjectName({
-        cardName: "National League Leaders RBI (Kyle Schwarber / Pete Alonso)",
-        playerNames: ["Kyle Schwarber", "Pete Alonso"],
+      isPeopleOnlyCardName({
+        cardName: "Pete Rose / Johnny Bench",
+        playerNames: ["Johnny Bench", "Pete Rose"],
       }),
-    ).toBeUndefined();
+    ).toBe(true);
     expect(
-      cardSubjectName({ cardName: "Mike Trout Rookie Cup", playerNames: ["Mike Trout"] }),
-    ).toBeUndefined();
+      isPeopleOnlyCardName({ cardName: "Ronald Acuna Jr.", playerNames: ["Ronald Acuña Jr."] }),
+    ).toBe(true);
+    expect(
+      isPeopleOnlyCardName({ cardName: "Ronald Acuña Jr.", cameoNames: ["Ronald Acuña Jr."] }),
+    ).toBe(true);
   });
 
-  it("is the name when the card has a player the name does not contain", () => {
-    expect(cardSubjectName({ cardName: "It Takes Two CPC", playerNames: ["Mike Trout"] })).toBe(
-      "It Takes Two CPC",
-    );
-    // One of two players is not both.
-    expect(
-      cardSubjectName({ cardName: "Mike Trout Tribute", playerNames: ["Mike Trout", "Shohei Ohtani"] }),
-    ).toBe("Mike Trout Tribute");
+  it("counts the names the card printed for its players (nameOnCard) as people", () => {
+    const p = { playerNames: ["Dwight Gooden"], printedPlayerNames: ["Doc Gooden"] };
+    expect(isPeopleOnlyCardName({ cardName: "Doc Gooden", ...p })).toBe(true);
+    expect(isPeopleOnlyCardName({ cardName: "Doc Gooden Graded", ...p })).toBe(false);
   });
 
-  it("is nothing when it is only a cameo, and the name when it adds to one", () => {
-    expect(cardSubjectName({ cardName: "Ronald Acuña Jr.", cameoNames: ["Ronald Acuña Jr."] })).toBeUndefined();
-    expect(cardSubjectName({ cardName: "Hopping to It CPC", cameoNames: ["Ronald Acuña Jr."] })).toBe(
-      "Hopping to It CPC",
-    );
+  it("is false when the name has a word that is no one's", () => {
+    expect(
+      isPeopleOnlyCardName({ cardName: "Mike Trout Rookie Cup", playerNames: ["Mike Trout"] }),
+    ).toBe(false);
+    expect(isPeopleOnlyCardName({ cardName: "Mike Trout RC", playerNames: ["Mike Trout"] })).toBe(false);
+    expect(isPeopleOnlyCardName({ cardName: "Doc Gooden", playerNames: ["Dwight Gooden"] })).toBe(false);
+    expect(isPeopleOnlyCardName({ cardName: "Team Card", playerNames: ["Mike Trout"] })).toBe(false);
+    expect(isPeopleOnlyCardName({ cardName: "Mike Trout" })).toBe(false);
   });
 });

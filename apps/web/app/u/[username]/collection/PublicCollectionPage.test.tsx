@@ -494,6 +494,32 @@ describe("a shared binder is the real binder (NEO-444)", () => {
       expect(within(shotDialog).getByRole("img", { name: new RegExp(`^${LABEL}`) }).getAttribute("src")).toBe(shot("mine").imageUrl);
       expect(within(shotDialog).getByRole("button", { name: "See the back" })).toBeTruthy();
     });
+
+    it("NEO-381: a stock photo wears a Stock photo chip on its corner, on the tile and in the top loader", () => {
+      const stock = { key: "stock", quantity: 1, card: CARD, photos: { front: shot("stock"), source: "catalog" } };
+      const own = { key: "own", quantity: 1, card: { ...CARD, _id: "card-own" }, photos: { front: shot("own") } };
+      shareBinder([stock, own], { layout: { sort: "checklist", emptySlots: false, smart: false } });
+      renderAt(BINDER_URL);
+      const ofKey = (key: string) => document.querySelector<HTMLElement>(`[data-copy-key="${key}"]`)!;
+      fireEvent.click(ofKey("stock"));
+      const stockDialog = screen.getByRole("dialog");
+      const chip = within(stockDialog).getAllByText("Stock photo").find((el) => el.getAttribute("aria-hidden") === "true");
+      expect(chip).toBeTruthy();
+      expect(within(stockDialog).getByRole("img", { name: /^Stock photo of / })).toBeTruthy();
+      fireEvent.keyDown(stockDialog, { key: "Escape" });
+      fireEvent.click(ofKey("own"));
+      expect(within(screen.getByRole("dialog")).queryByText("Stock photo")).toBeNull();
+    });
+
+    it("NEO-381: on Up for Trade a stock photo's tile has the chip inside its link, and the caption under it", () => {
+      queries.shelf = { count: { copies: 1, lines: 1 } };
+      queries.copies = [{ key: "a", quantity: 1, upForTrade: true, card: CARD, photos: { front: shot("stock"), source: "catalog" } }];
+      renderAt("/u/ace/up-for-trade");
+      const link = screen.getByRole("link", { name: /^Stock photo of .*, full size \(opens a new tab\)$/ });
+      const chip = within(link).getByText("Stock photo");
+      expect(chip.getAttribute("aria-hidden")).toBe("true");
+      expect(screen.getAllByText("Stock photo")).toHaveLength(2);
+    });
   });
 
   it("an empty binder says so, and draws no binder", () => {

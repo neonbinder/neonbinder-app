@@ -111,10 +111,11 @@
 - [Note under toggle](patterns_note_under_a_toggle_and_ebay_aspects.md) — accessible description; eBay aspects
 - [Second variant](patterns_second_variant_needs_a_redrill.md) — drillToCustom again
 - [Duplicate key owner](patterns_find_a_duplicate_key_owner_with_captureownerstack.md) — snapshot probe in main.tsx
-- [Axe cost](patterns_axe_cost_options_and_result_types.md) — options() replaces withTags
+- [Axe cost](patterns_axe_cost_options_and_result_types.md) — options() replaces withTags; long list + axe outlasts the 10 s Undo notice
 - [Axe red: read the nodes](patterns_axe_red_read_the_attachment_nodes.md) — decode the axe attachment in e2e.json; target-size 12px = layout squeeze
 - [Order across roles](patterns_section_order_across_roles_with_or.md) — .or() union is DOM-ordered; nth toHaveAccessibleName; label-swap plant
 - [List overflow](patterns_prove_a_list_overflows_its_scroller.md) — last row in view, first not
+- [Scroll box outside the region](patterns_inner_scroll_box_outside_the_named_region.md) — `within` misses a wrapping scroller; heading-passes-block proof; Tab reach
 - [Hold a read](patterns_hold_a_read_to_prove_a_wait_line.md) — slow read = no dialog yet
 - [e2e-run in practice](patterns_e2e_run_tool_in_practice.md) — 180 s auto-background, plant re-seeds
 - [Pre-fix snapshot](patterns_pre_fix_snapshot_is_the_planted_break.md) — serve pre-fix for the red
@@ -222,10 +223,19 @@
 - [Requests Kind chips, dashboard Sync](patterns_requests_kind_chips_and_dashboard_sync_press.md) — NEO-720 two kinds needed, focus lost on pick, bare admin URL, landing press
 - [NEO-729 File as insert](patterns_neo729_file_as_insert_on_a_real_set.md) — two-source Reconcile via unlisted sections; modal vs wizard; Make insert BSC handles; embedded-scoped plants
 - [ChoiceList Change, said-once](patterns_choicelist_change_description_and_said_once_reason.md) — NEO-729 Change described by folded line; 2+ rows share a reason; readonly joined title
+- [Stock photo specs](patterns_stock_photo_specs_neo381.md) — NEO-381: face description "Stock photo"; servedPhotoSize kind; size=catalog = preview-only
+- [Card-request stock photo](patterns_card_request_stock_photo_fixture.md) — NEO-381 ≥500 px fixture, copy has no photo so Up for Trade shows stock
+- [NEO-381 catalog photo specs](patterns_catalog_photo_specs_neo381.md) — face descriptions (anchor ^Photo$), playerless card names, crew desk unread-first, withdraw/close confirms
+- [Upload button filechooser](patterns_upload_button_filechooser_and_thumb_size.md) — waitForEvent picker; Enter proof needs a savable card; thumbs 360 px
 - [Drive the new path](drive-the-new-path-not-the-old-one.md) — a click spec stays green when only the preselect path is new; drive the default
 - [Hand link from a server pair](patterns_hand_link_from_a_server_pair_in_match_cards.md) — Unlink → Keeping, Select, Link; keep server-pair + hand-link coverage both
 - [Section to Insert title](patterns_checklist_section_to_insert_title_case.md) — Reconcile title-cases ALL-CAPS (II->Ii); Numbers cell proves a parse
 - [Settle an on-screen walk card](patterns_settle_an_on_screen_walk_card_from_a_second_tab.md) — NEO-737 step-past: 2nd-tab stint, header-click touch, plants
 - [Card-type chips, feature binder](patterns_card_type_chip_and_feature_binder_specs.md) — NEO-743 team card mint, description not title, MGR toggle, Insert›Base labels; checklist claims; BSC ASR; both-side name strip plant; soft probe
+- [NEO-742 card name in titles](patterns_neo742_card_name_title_and_edit_names_players_only.md) — Edit names = players only; prefill proof after save; header names players; RC once; plants
+- [NEO-742 card-name titles](patterns_neo742_card_name_title_specs.md) — people-only test, team split, sport repeat; parallel-only plant
+- [NEO-742 Apply to card name](patterns_neo742_apply_to_card_name_fixture.md) — no-name row + Card name tile fixture; negatives after the field closes; chip/Remove player read-back; plant
+- [Focus after write, stale field](patterns_focus_after_write_meets_uncontrolled_field_guard.md) — focus() after a write keeps old text; blur reverts
+- [card= rings, detail= drawer](patterns_collection_card_param_rings_detail_opens_drawer.md) — binder link no drawer; admin Back goes bare, lands Sync
 - [Set Builder Tidy Up All](patterns_set_builder_tidy_up_all_after_a_finished_run.md) — NEO-739 leave via "Back to the Set Builder"; clear run by hand (no end screen); plants
 - [Unknown card tag sources](reference_neo743_unknown_card_tag_fixture_sources.md) — NEO-743: BSC-only tokens; chip map/drop handles; Tags hub link after signIn; bare SN unowned

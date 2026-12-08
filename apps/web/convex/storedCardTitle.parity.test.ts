@@ -831,3 +831,44 @@ describe("a Proof chain: type names from the rows, one title everywhere (NEO-609
     expect(born.listingDescription).toContain(`Proof: ${LEVEL}.`);
   });
 });
+
+describe("listingInputsForStoredCard — the printed player names (NEO-742)", () => {
+  test("a card with playerLinks hands over the printed names and its name; one without sets neither field", async () => {
+    const t = convexTest(schema, modules);
+    const s = await seed(t);
+    const [linked, unlinked] = await t.run(async (ctx) => {
+      const make = (cardNumber: string, extra: Partial<Card>) =>
+        insertTestCard(ctx, {
+          selectorOptionId: s.base,
+          cardNumber,
+          cardName: `Card #${cardNumber}`,
+          platformData: {},
+          sortOrder: 0,
+          lastUpdated: NOW,
+          features: { season: "2024" },
+          ...extra,
+        });
+      return [
+        await make("61", {
+          cardName: "Doc Gooden",
+          playerIds: [s.gooden],
+          playerLinks: [{ playerId: s.gooden, nameOnCard: "Doc Gooden" }],
+        }),
+        await make("62", { playerIds: [s.gooden] }),
+      ];
+    });
+    const read = (id: Id<"cardChecklist">) =>
+      t.run(async (ctx) =>
+        listingInputsForStoredCard(ctx, (await ctx.db.get(id))!, newStoredCardReadCache()),
+      );
+
+    const withLinks = await read(linked);
+    expect(withLinks.inputs.printedPlayerNames).toEqual(["Doc Gooden"]);
+    expect(withLinks.inputs.subjectName).toBe("Doc Gooden");
+    expect(withLinks.inputs.playerNames).toEqual(["Dwight Gooden"]);
+
+    const without = await read(unlinked);
+    expect(without.inputs).not.toHaveProperty("printedPlayerNames");
+    expect(without.inputs).not.toHaveProperty("subjectName");
+  });
+});

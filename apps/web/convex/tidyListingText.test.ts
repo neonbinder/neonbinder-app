@@ -99,7 +99,7 @@ describe("regenerateListingNow", () => {
   });
 
   // NEO-711 (Jason, 2026-12-01: "Cameo goes into Tidy Up now") — the cameo
-  // is cut step 14, below the Tidy Up line, so the cut flag is set. It was
+  // is cut step 18, below the Tidy Up line, so the cut flag is set. It was
   // "... and the cut flag stays unset" while the cameo was above the line.
   test("over 80 characters the cameo is cut before the core and the cut flag is set", async () => {
     const t = newT();

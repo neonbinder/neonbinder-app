@@ -253,9 +253,9 @@ describe("PlayerTile", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
-  it("shows only the card's text and its Edit names for a card with no players and no names (NEO-706)", () => {
+  it("shows only its Edit names for a card with no players and no names, not the card's cardName (NEO-706, NEO-742)", () => {
     renderTile({ row: card(), ctx: context(), items: [] });
-    expect(screen.getByText("Jackson Merrill")).toBeTruthy();
+    expect(screen.queryByText("Jackson Merrill")).toBeNull();
     expect(screen.getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Edit names"]);
   });
 
@@ -1749,7 +1749,7 @@ describe("PlayerTile: a held row is inert as a whole (NEO-680)", () => {
   });
 });
 
-describe("PlayerTile: Edit names (NEO-706)", () => {
+describe("PlayerTile: Edit names (NEO-706, NEO-742)", () => {
   const editNames = () => mutation("tidyEditNames.editCardNames");
   const openEdit = () => {
     fireEvent.click(screen.getByRole("button", { name: "Edit names" }));
@@ -1781,7 +1781,35 @@ describe("PlayerTile: Edit names (NEO-706)", () => {
     expect(screen.getByRole("button", { name: "Edit names" })).toBeTruthy();
   });
 
-  it("holds the card's text back while the field is open, and opens holding it", () => {
+  it("shows and opens on the players' printed names, never on cardName", () => {
+    renderTile({
+      row: card({
+        cardName: "1963 Topps Pete Rose #537 Graded",
+        playerLinks: [{ playerId: "player-2", nameOnCard: "Pete Rose" }],
+      }),
+    });
+    expect(screen.getByText("Pete Rose", { selector: "p" })).toBeTruthy();
+    expect(screen.queryByText(/Topps/)).toBeNull();
+    expect(openEdit().value).toBe("Pete Rose");
+  });
+
+  it("opens on the linked names, then the waiting ones", () => {
+    renderTile({
+      row: card({
+        playerLinks: [{ playerId: "player-2", nameOnCard: "Pete Rose" }],
+        pendingPlayerNames: ["Tony Perez"],
+      }),
+    });
+    expect(openEdit().value).toBe("Pete Rose / Tony Perez");
+  });
+
+  it("opens empty on a card with no players, whatever its cardName says", () => {
+    renderTile({ row: card({ cardName: "Team Card" }), ctx: context(), items: [] });
+    expect(screen.queryByText("Team Card")).toBeNull();
+    expect(openEdit().value).toBe("");
+  });
+
+  it("holds the card's names back while the field is open, and opens holding them", () => {
     renderTile();
     expect(screen.getAllByText("Jackson Merrill").length).toBeGreaterThan(0);
     const field = openEdit();
@@ -1927,5 +1955,171 @@ describe("PlayerTile: Edit names (NEO-706)", () => {
     fireEvent.click(pencil);
     expect(pencil.getAttribute("aria-disabled")).toBe("true");
     expect(screen.queryByRole("textbox", { name: "Names on this card" })).toBeNull();
+  });
+});
+
+describe("PlayerTile: Apply to card name (NEO-742)", () => {
+  const editNames = () => mutation("tidyEditNames.editCardNames");
+  const updateCard = () => mutation("selectorOptions.updateCard");
+  const saveNames = async (text: string) => {
+    fireEvent.click(screen.getByRole("button", { name: "Edit names" }));
+    const field = screen.getByRole("textbox", { name: "Names on this card" });
+    fireEvent.change(field, { target: { value: text } });
+    await act(async () => {
+      fireEvent.keyDown(field, { key: "Enter" });
+    });
+  };
+  const rsoe = () =>
+    card({
+      cardName: "Pete Rsoe MGR",
+      playerLinks: [{ playerId: "player-2", nameOnCard: "Pete Rsoe" }],
+    });
+  const button = () => screen.queryByRole("button", { name: "Apply to card name" });
+
+  beforeEach(() => {
+    editNames().mockResolvedValue({ linked: [] });
+  });
+
+  it("is absent until a names edit is saved", () => {
+    renderTile({ row: rsoe() });
+    expect(button()).toBeNull();
+  });
+
+  it("appears after a save that fixes a spelling the card name holds", async () => {
+    renderTile({ row: rsoe() });
+    await saveNames("Pete Rose");
+    const apply = button();
+    expect(apply).toBeTruthy();
+    expect(apply?.tagName).toBe("BUTTON");
+  });
+
+  it("writes the swapped card name, rebuilds the title, announces and goes away on a click", async () => {
+    const onAnswered = vi.fn((_note?: string) => {});
+    renderTile({ row: rsoe(), onAnswered });
+    await saveNames("Pete Rose");
+    onAnswered.mockClear();
+    await act(async () => {
+      fireEvent.click(button() as HTMLElement);
+    });
+    expect(updateCard()).toHaveBeenCalledExactlyOnceWith({
+      id: CARD,
+      cardName: "Pete Rose MGR",
+      regenerateListing: true,
+    });
+    expect(onAnswered).toHaveBeenCalledExactlyOnceWith("Applied to the card name.");
+    expect(button()).toBeNull();
+  });
+
+  it("is absent when the card name does not hold the old spelling", async () => {
+    renderTile({
+      row: card({
+        cardName: "Team Card",
+        playerLinks: [{ playerId: "player-2", nameOnCard: "Pete Rsoe" }],
+      }),
+    });
+    await saveNames("Pete Rose");
+    expect(button()).toBeNull();
+  });
+
+  it("is absent when the names are not the same count before and after", async () => {
+    renderTile({ row: rsoe() });
+    await saveNames("Pete Rose / Johnny Bench");
+    expect(button()).toBeNull();
+  });
+
+  it("is absent when the card name holds the old name only inside another word", async () => {
+    renderTile({
+      row: card({
+        cardName: "Roseboro",
+        playerLinks: [{ playerId: "player-2", nameOnCard: "Rose" }],
+      }),
+    });
+    await saveNames("Rosa");
+    expect(button()).toBeNull();
+  });
+
+  it("stays after a failed write, with the refusal", async () => {
+    updateCard().mockRejectedValue(new Error("That card is gone"));
+    renderTile({ row: rsoe() });
+    await saveNames("Pete Rose");
+    await act(async () => {
+      fireEvent.click(button() as HTMLElement);
+    });
+    expect(screen.getByRole("alert").textContent).toContain("That card is gone");
+    expect(button()).toBeTruthy();
+  });
+
+  it("points the button at the refusal while it shows, and at nothing otherwise", async () => {
+    updateCard().mockRejectedValue(new Error("That card is gone"));
+    renderTile({ row: rsoe() });
+    await saveNames("Pete Rose");
+    expect(button()?.getAttribute("aria-describedby")).toBeNull();
+    await act(async () => {
+      fireEvent.click(button() as HTMLElement);
+    });
+    const alert = screen.getByRole("alert");
+    expect(alert.id).not.toBe("");
+    expect(button()?.getAttribute("aria-describedby")).toBe(alert.id);
+  });
+
+  it("reads aria-disabled, never disabled, while the write is in flight", async () => {
+    let finish: (v: unknown) => void = () => {};
+    updateCard().mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    renderTile({ row: rsoe() });
+    await saveNames("Pete Rose");
+    expect(button()?.getAttribute("aria-disabled")).toBeNull();
+    await act(async () => {
+      fireEvent.click(button() as HTMLElement);
+    });
+    expect(button()?.getAttribute("aria-disabled")).toBe("true");
+    expect((button() as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => {
+      finish(null);
+    });
+  });
+
+  it("hands focus to the walk on Apply, so it never falls to the page when the button goes", async () => {
+    // The walk's `useAnswered` places focus (first pink tile's first control, else
+    // Save & next); this stands in for it by focusing a control that stays.
+    const onAnswered = vi.fn((note?: string) => {
+      if (note === "Applied to the card name.") {
+        screen.getByRole("button", { name: "Edit names" }).focus();
+      }
+    });
+    renderTile({ row: rsoe(), onAnswered });
+    await saveNames("Pete Rose");
+    const apply = button() as HTMLElement;
+    apply.focus();
+    expect(document.activeElement).toBe(apply);
+    onAnswered.mockClear();
+    await act(async () => {
+      fireEvent.click(apply);
+    });
+    expect(button()).toBeNull();
+    expect(onAnswered).toHaveBeenCalledExactlyOnceWith("Applied to the card name.");
+    expect(document.activeElement).not.toBe(document.body);
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Edit names" }));
+  });
+
+  it("goes when the walk moves to another card", async () => {
+    const { rerender } = renderTile({ row: rsoe() });
+    await saveNames("Pete Rose");
+    expect(button()).toBeTruthy();
+    rerender(
+      <WalkMemoryProvider value={memory}>
+        <AnsweredProvider value={() => {}}>
+          <PlayerTile
+            row={{ ...rsoe(), _id: "card-2" } as unknown as TidyRow}
+            context={context({ names: [printedName()] })}
+            attention={{ level: "fix", items: [fixItem] }}
+            leafId={"leaf-1" as never}
+            sportId={SPORT as never}
+            leafCards={[]}
+            setName="Set"
+          />
+        </AnsweredProvider>
+      </WalkMemoryProvider>,
+    );
+    expect(button()).toBeNull();
   });
 });

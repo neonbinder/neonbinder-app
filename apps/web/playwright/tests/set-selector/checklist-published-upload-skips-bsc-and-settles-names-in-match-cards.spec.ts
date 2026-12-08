@@ -116,7 +116,7 @@
 // the row stays bare. The second holder (`Kip Late<token>`, alias = #16's
 // printed name, which no other spec prints) is added the same way in a second
 // tab once the walk is open; his link on #16 is taken back with Edit, so #16
-// ends waiting on its printed name (step 4 reads that back from its title).
+// ends waiting on its printed name (step 4 reads that back from the drawer's Players).
 //
 // Desktop and mobile: one spec, no branch (role and label locators; click()
 // scrolls). Axe runs in light and dark on the dialog's preview, Match Cards (the
@@ -493,8 +493,9 @@ test(
         // The walk moves on, and the browser's Back returns to #16 in the same sitting: opening it
         // again does not link it again. These reads show the re-opened card, but a link made on
         // re-open lands a moment later, so they can pass before it: the proof that it held is
-        // step 4's read-back of #16's title after the walk (planted: dropping the walk's held-back
-        // names re-links #16 here and turns step 4 red on "Kip Late<token> #16").
+        // step 4's read-back of #16's players in the drawer after the walk (planted: dropping the
+        // walk's held-back names re-links #16 here and turns step 4 red on its
+        // "Remove player Kip Late<token>" button).
         await skipCard(page);
         const afterLate = await tidyCardIdentity(page).allTextContents();
         await page.goBack();
@@ -559,23 +560,31 @@ test(
     // The list opens where its first streamed batch left it (#9 here), so each card is found by
     // its player in the search box, as a collector would.
     const search = page.getByRole("searchbox", { name: "Search cards" });
-    // The Match Cards pick writes the card's PLAYER (and its generated title), never the other
-    // source's spelling: read back from the title's own chips and the stored title. #2's spelling
-    // linked the alias holder (NEO-680), so his NB name is the title's player; #4's waits as BSC
-    // printed it. The search finds #2 by the name it printed, as the row shows it. #16's link on
-    // open was taken back with Edit and never made again, so it waits on its printed name.
-    for (const [n, picked, titled, other] of [
-      ["2", typoTwo, holderSurname, two.player],
-      ["4", four.player, four.player, typoFour],
-      [late.number, late.player, late.player, lateHolderSurname],
+    // NEO-742 (Jason: "always use Card Name in generation. The link to a player is really for
+    // searching and feeding to marketplaces"): the title carries the card's own name, the one Match
+    // Cards settled, never the other source's spelling and never a linked player's NB name. The
+    // title's chips say the same. The player link stays a link, read back on the drawer's Players:
+    // #2's checklist spelling linked the alias holder (NEO-680), so his chip is there while the
+    // title and its chips print the card's name; #4's name waits as BSC printed it; #16's link on
+    // open was taken back with Edit and never made again, so no player is on it. The search finds
+    // each card by the name it printed, as the row shows it.
+    for (const [n, picked, other, linked, unlinked] of [
+      ["2", typoTwo, two.player, holder, undefined],
+      ["4", four.player, typoFour, undefined, undefined],
+      [late.number, late.player, lateHolderSurname, undefined, lateHolder],
     ] as const) {
       await search.fill(picked);
       await editCardButton(page, n).click();
-      await expect(cardTitle).toHaveValue(new RegExp(`\\b${escapeRe(titled)} #${n}\\b`));
-      // NEO-736: #4's server pair, left untouched, saved the pill Match Cards had checked, BSC's preselect.
-      if (n === "4") await expect(cardName).toHaveValue(four.player);
-      await expect(builtFrom.filter({ hasText: titled })).toHaveCount(1);
+      await expect(cardTitle).toHaveValue(new RegExp(`\\b${escapeRe(picked)} #${n}\\b`));
+      // NEO-736: the card name is the pill Match Cards had checked: the operator's pick on #2, and on
+      // #4 (the server's pair, left untouched) BSC's preselect.
+      await expect(cardName).toHaveValue(picked);
+      await expect(builtFrom.filter({ hasText: picked })).toHaveCount(1);
       await expect(builtFrom.filter({ hasText: other })).toHaveCount(0);
+      // NEO-742: the linked player's NB name is no title chip on #2.
+      if (n === "2") await expect(builtFrom.filter({ hasText: holderSurname })).toHaveCount(0);
+      if (linked) await expect(drawer.getByRole("button", { name: `Remove player ${linked}`, exact: true })).toBeVisible();
+      if (unlinked) await expect(drawer.getByRole("button", { name: `Remove player ${unlinked}`, exact: true })).toHaveCount(0);
       await drawer.getByRole("button", { name: "Done editing card" }).click();
       await expect(cardTitle).toBeHidden();
     }

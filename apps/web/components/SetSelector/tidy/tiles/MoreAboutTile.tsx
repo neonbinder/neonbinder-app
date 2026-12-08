@@ -17,8 +17,9 @@ import type { TidyTileProps } from "../tile-types";
  *
  * Everything the side panel edits that the walk does not promote to a tile of
  * its own: the same field components, autosaving the same way, collapsed by
- * default. Players, teams and the listing title have tiles, and the photo is
- * on the drawn card, so those sections are not here (`MORE_ABOUT_SECTIONS`).
+ * default. Players, teams and the listing title have tiles, so those sections
+ * are not here (`MORE_ABOUT_SECTIONS`). The stock photos are (NEO-381): the
+ * drawn card shows them, and they are added and edited here.
  *
  * The disclosure keeps one label, "Card fields"; `aria-expanded` says whether the
  * fields are showing, and its chevron turns over with it.

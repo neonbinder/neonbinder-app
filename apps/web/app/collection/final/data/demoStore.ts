@@ -119,6 +119,8 @@ import {
   type Copy,
   type CopyId,
   type CopyPhotos,
+  type CardImage,
+  type PhotoSuggestion,
   type PhotoSide,
   type PhotoUrls,
   type DeclinedCard,
@@ -1227,9 +1229,28 @@ export function DemoCollectionProvider({ storageKey, children }: { storageKey?: 
 }
 
 /**
+ * NEO-381 — the demo catalog's stock photos: a few cards (1993 Finest #1-3)
+ * wear the synthetic placeholder scans, so the logged-out demo shows a card's
+ * stock photo where the collector has no photo of their own.
+ */
+const DEMO_STOCK_PHOTOS: ReadonlyMap<string, CardImage> = new Map(
+  (
+    [
+      ["1993-finest-baseball:base:1", "01-vorkle-front.jpg", "02-vorkle-back.jpg"],
+      ["1993-finest-baseball:base:2", "03-quillden-front.jpg", "04-quillden-back.jpg"],
+      ["1993-finest-baseball:base:3", "05-mossbaum-front.jpg", "06-mossbaum-back.jpg"],
+    ] as const
+  ).map(([cardId, front, back]) => {
+    const at = (file: string) => ({ imageUrl: `/placeholder-fixtures/${file}`, thumbUrl: `/placeholder-fixtures/${file}` });
+    return [cardId, { front: at(front), back: at(back), source: "catalog" }];
+  }),
+);
+
+/**
  * NEO-377 — the demo's copy photos: resized in the browser exactly like the
  * real ones, then kept on this page only (object URLs, gone on reload). No
- * upload, no account.
+ * upload, no account. NEO-381: stock photos stand in where a card has no
+ * photo of the collector's own, and Suggest is remembered on this page only.
  */
 function useDemoCopyPhotos(
   copies: readonly { id: string; cardId: string }[],
@@ -1321,20 +1342,36 @@ function useDemoCopyPhotos(
     (cardIds: readonly string[]) => {
       // Only lines still in the collection count.
       const wanted = new Set(cardIds);
-      const out = new Map<string, CopyPhotos>();
+      const out = new Map<string, CardImage>();
       for (const copy of copies) {
         const p = byCopy.get(copy.id as CopyId);
         if (!p || !wanted.has(copy.cardId)) continue;
         const had = out.get(copy.cardId);
-        if (!had || (!had.front && p.front)) out.set(copy.cardId, p);
+        if (!had || (!had.front && p.front)) out.set(copy.cardId, { ...p, source: "own" });
+      }
+      // NEO-381 — no photo of their own: the catalog's stock photo, when the card has one.
+      for (const cardId of wanted) {
+        const stock = DEMO_STOCK_PHOTOS.get(cardId);
+        if (stock && !out.has(cardId)) out.set(cardId, stock);
       }
       return out;
     },
     [byCopy, copies],
   );
+  /** NEO-381 — the cards suggested from this page: no crew reads them, they only show as sent. */
+  const [suggested, setSuggested] = useState<ReadonlySet<CardId>>(new Set());
+  const useSuggestion = useCallback(
+    (cardId: CardId | null): PhotoSuggestion | null | undefined =>
+      // No request behind it: the demo has no Requests page to open.
+      cardId === null ? undefined : suggested.has(cardId) ? {} : null,
+    [suggested],
+  );
+  const suggestPhotos = useCallback(async (copy: Copy) => {
+    setSuggested((had) => new Set(had).add(copy.cardId));
+  }, []);
   return useMemo(
-    () => ({ usePhotos, addPhoto, removePhoto, swapPhotos, useCardImages, usePhotoSource }),
-    [usePhotos, addPhoto, removePhoto, swapPhotos, useCardImages, usePhotoSource],
+    () => ({ usePhotos, addPhoto, removePhoto, swapPhotos, useCardImages, usePhotoSource, useSuggestion, suggestPhotos }),
+    [usePhotos, addPhoto, removePhoto, swapPhotos, useCardImages, usePhotoSource, useSuggestion, suggestPhotos],
   );
 }
 

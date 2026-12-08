@@ -1,0 +1,1381 @@
+/**
+ * NEO-381 — a catalog card's stock photos (`catalogCardPhotos`): one front
+ * and one back per card, shown wherever a collector has no photo of their own
+ * copy. Card data, NB's own (invariant 9: the photo is data, not an answer).
+ *
+ * ## Where the bytes live
+ *
+ * Cloudflare R2, under the catalog key (`lib/catalogPhotoRows.ts`
+ * `catalogPhotoObjectKey`), like a copy photo (`copyPhotos.ts`) but smaller:
+ * `image` is at most `CATALOG_PHOTO_LONG_EDGE` (1000 px) on its long edge and
+ * at least `CATALOG_PHOTO_MIN_LONG_EDGE` (500 px), `thumb` 360 px. No
+ * original is kept. Every write path holds the size:
+ *   - an admin's upload: the browser resizes; `finishUpload` reads the stored
+ *     header (`lib/imageDimensions.ts`) and refuses outside the range;
+ *   - a collector's suggestion and a "Request a card" photo: preprocess
+ *     re-renders it (`/render-edit` bytes form, identity edit,
+ *     `size=catalog`) into the catalog key (`photoEdits.renderCatalogPhoto`),
+ *     and the render's header is checked the same way;
+ *   - an admin's turn or crop: the same render, from the side's live photo.
+ *
+ * ## Rows
+ *
+ * `pending` (files not landed) → `live` (an admin's upload, edit or "Request
+ * a card" photo) or `submitted` (a collector's suggestion, waiting on the
+ * crew's review in a `photo` request) → `live` on approval. The side's old
+ * live row becomes `replaced` and waits an hour (Undo) before the sweep. A
+ * render that fails leaves a `failed` row, swept too. A decline, a withdraw
+ * or a card delete removes the rows and their files at once.
+ *
+ * ## Reading
+ *
+ * `<site>/catalog-photo/<token>/<image|thumb>` redirects to a signed R2 GET
+ * (`serveCatalogPhoto`). The token is the bearer, as for copy photos: live
+ * tokens go to anyone who sees the card (`copyPhotos.cardPhotos`, the public
+ * pages, `forCards`); a `submitted` token is handed only to its submitter and
+ * to admins, and the redirect serves those two statuses only.
+ *
+ * Admin functions use `requireAdmin`; the collector's use `requireSignedIn`
+ * and are owner-scoped. `addedBy` never leaves the server.
+ */
+
+import { v, type Infer } from "convex/values";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
+import { action, httpAction, internalMutation, internalQuery, mutation, query } from "./_generated/server";
+import { internal } from "./_generated/api";
+import { requireAdmin, requireSignedIn } from "./auth";
+import { COLLECTION_ERRORS, cleanText, refuse } from "./collection";
+import { COPY_PHOTO_THUMB_EDGE, MAX_COPY_PHOTO_BYTES, MAX_COPY_THUMB_BYTES } from "./copyPhotos";
+import { settleTicket, takeRenderTicket } from "./photoEditRows";
+import { closeRequest, createRequest, postMessage } from "./requests";
+import { deleteRequestWithMessages } from "./syncReports";
+import { CatalogReader, catalogCardWithPathValidator, setLabel } from "./lib/catalogView";
+import {
+  CATALOG_PHOTO_HOLD_MS,
+  CATALOG_PHOTO_LONG_EDGE,
+  CATALOG_PHOTO_MIN_LONG_EDGE,
+  type CatalogPhotoRow,
+  type CatalogPhotoSide,
+  catalogPhotoObjectKey,
+  catalogPhotoUrlsOf,
+  deleteCatalogPhotoRows,
+  dropCardCatalogPhotos,
+  liveCatalogPhotosOf,
+} from "./lib/catalogPhotoRows";
+import { imageDimensions, longEdgeOf } from "./lib/imageDimensions";
+import { MAX_COPY_PHOTO_EDITS_PER_HOUR, PHOTO_EDIT_RENDER_STALE_MS } from "./lib/photoEdit";
+import { getObjectBytes, headObject, r2Config, signedGetUrl, signedPutUrl, type R2HostStyle } from "./lib/r2";
+import { catalogPhotoStatusValidator, photoEditCropValidator, photoSideValidator } from "./schema";
+
+type Row = CatalogPhotoRow;
+type Side = CatalogPhotoSide;
+type PhotoRequest = Extract<Doc<"requests">, { kind: "photo" }>;
+type ContentType = Row["contentType"];
+
+/** Stock photos (one side each) one admin may upload in an hour. */
+export const MAX_CATALOG_UPLOADS_PER_HOUR = 200;
+/** Suggested sides one collector may send in an hour. */
+export const MAX_CATALOG_SUGGESTIONS_PER_HOUR = 20;
+/** "Request a card" photos one admin may turn into stock photos in an hour. */
+export const MAX_CATALOG_CARD_REQUEST_PHOTOS_PER_HOUR = 200;
+/** Open photo requests one collector may hold. */
+export const MAX_OPEN_PHOTO_SUGGESTIONS = 200;
+/** Cards one `forCards` call may ask about. */
+export const MAX_CATALOG_FOR_CARDS = 100;
+/** Rows one sweep run looks at, per status. */
+const SWEEP_BATCH = 100;
+/** A decision note's length. */
+const MAX_DECISION_NOTE = 500;
+/**
+ * How long a signed upload URL works: two minutes, shorter than a copy
+ * photo's, since the browser has both files made before it asks (security
+ * audit, NEO-381). Narrows the window to swap a file in after `finishUpload`'s reads.
+ */
+const UPLOAD_URL_TTL_SECONDS = 2 * 60;
+/** How long a signed read URL works (the redirect makes a fresh one each load). */
+const READ_URL_TTL_SECONDS = 60 * 60;
+/** A token: 32 lowercase hex characters (`newToken`). */
+const TOKEN_RE = /^[0-9a-f]{32}$/;
+/** Rows of one request (a suggestion is one or two sides). */
+const REQUEST_ROWS_CAP = 10;
+
+/** What the crew and collectors read when a stock photo call is refused. Flagged for copy sign-off. */
+export const CATALOG_PHOTO_COPY = {
+  notSetUp: "Card photos aren't set up on this server yet.",
+  cardGone: "That card isn't in the catalog anymore.",
+  uploadExpired: "That photo upload ran out of time. Add it again.",
+  notUploaded: "That photo didn't finish uploading. Try adding it again.",
+  tooBig: "That photo is too big. Add it again.",
+  unreadable: "We couldn't read that photo. Add a JPG or WebP.",
+  tooLarge: `That photo is bigger than a stock photo takes (${CATALOG_PHOTO_LONG_EDGE} pixels on its long side). Add it again.`,
+  tooSmall: `That photo is too small for a stock photo. It needs at least ${CATALOG_PHOTO_MIN_LONG_EDGE} pixels on its long side.`,
+  uploadCap: "That's a lot of stock photos for one hour. Try again a little later.",
+  editCap: "That's a lot of photo edits for one hour. Try again a little later.",
+  noLivePhoto: "There's no stock photo on that side to edit.",
+  changedSinceOpened: "This photo changed since you opened it. Open it again to edit the new one.",
+  stillRendering: "Your last change to this photo is still being made. Give it a moment.",
+  editExpired: "That edit ran out of time. Open the photo and try again.",
+  changedWhileRendering: "This photo changed while it was being touched up. Open it again to edit the new one.",
+  cantUndo: "That can't be undone any more.",
+  sideTaken: "That side has a new photo now, so this one can't come back.",
+  notYourCopy: "That copy isn't in your collection.",
+  privateCard: "Only cards in the catalog take a stock photo.",
+  noCopyPhoto: "Add a photo of your copy first, then suggest it.",
+  alreadySuggested: "You've already suggested a photo for this card. It's with our crew.",
+  tooManyOpen: `You have ${MAX_OPEN_PHOTO_SUGGESTIONS} photo suggestions open. Withdraw some first.`,
+  /** Refusals from the shared render ticket, worded for sending photos (an edit's say "photo edits"). */
+  ticketCap: {
+    tooManyRenders: "You've sent a lot of photos this hour. Try again in a bit.",
+    tooManyInFlight: "Hang tight, a few of your photos are still being made. Try again once they land.",
+  },
+  suggestCap: "That's a lot of photo suggestions for one hour. Try again a little later.",
+  notYourRequest: "That request isn't one of yours.",
+  requestGone: "That request isn't there anymore.",
+  alreadyAdded: "That photo is the card's stock photo now.",
+  notWaiting: "That request isn't waiting anymore.",
+  stillMaking: "That photo is still being made. Give it a moment.",
+  nothingToApprove: "There's no photo left to approve. Decline it instead.",
+  nothingToWithdraw: "That photo is the card's stock photo now, so there's nothing to withdraw.",
+  cardRequestCap: "That's a lot of stock photos for one hour. Approve without them, or try again a little later.",
+} as const;
+
+/**
+ * NEO-381 — what the collector reads on their card request's thread once the
+ * stock photo render settles (every side it queued has landed or failed).
+ * `sides` is how many sides it made, or (failed) how many it tried.
+ * Flagged for copy sign-off.
+ */
+export function stockPhotoMadeLine(sides: number): string {
+  return sides === 1 ? "Your photo is now this card's stock photo." : "Your photos are now this card's stock photo.";
+}
+export function stockPhotoFailedLine(sides: number): string {
+  return `${sides === 1 ? "Your photo didn't" : "Your photos didn't"} come out as a stock photo, so the card keeps its current picture for now.`;
+}
+
+const contentTypeValidator = v.union(v.literal("image/jpeg"), v.literal("image/webp"));
+
+/** One side's live stock photo, as an admin's screen reads it. */
+export const catalogPhotoOutValidator = v.object({
+  photoId: v.id("catalogCardPhotos"),
+  imageUrl: v.string(),
+  thumbUrl: v.string(),
+  width: v.optional(v.number()),
+  height: v.optional(v.number()),
+});
+type CatalogPhotoOut = Infer<typeof catalogPhotoOutValidator>;
+
+/**
+ * An admin's turn or crop of one side, rendering ("Touching it up…") or
+ * failed (`error`, for Try again). The side's live photo stays the one shown
+ * until the new file lands. Newest per side. The copy-photo shape
+ * (`copyPhotos.copyPhotoEditStateValidator`) with a catalog row id.
+ */
+export const catalogPhotoEditStateValidator = v.object({
+  photoId: v.id("catalogCardPhotos"),
+  side: photoSideValidator,
+  status: v.union(v.literal("rendering"), v.literal("failed")),
+  error: v.optional(v.string()),
+  turns: v.union(v.literal(0), v.literal(1), v.literal(2), v.literal(3)),
+  crop: v.union(v.null(), photoEditCropValidator),
+  requestedAt: v.number(),
+});
+
+/** A card's stock photos, for the set builder panel and Tidy Up. A side with none is absent. */
+export const catalogCardPhotosValidator = v.object({
+  cardId: v.id("cardChecklist"),
+  front: v.optional(catalogPhotoOutValidator),
+  back: v.optional(catalogPhotoOutValidator),
+  /** Edits in flight or failed, newest per side. Absent when none. */
+  edits: v.optional(v.array(catalogPhotoEditStateValidator)),
+});
+
+/** A photo request's status in the words the card-request screens use. */
+const photoRequestStatusValidator = v.union(
+  v.literal("waiting"),
+  v.literal("added"),
+  v.literal("declined"),
+  v.literal("closed"),
+);
+
+/** One suggested side, as the crew's review or its collector reads it. */
+const suggestedSideValidator = v.object({
+  photoId: v.id("catalogCardPhotos"),
+  side: photoSideValidator,
+  status: catalogPhotoStatusValidator,
+  /** Present once the files exist and the row is still served (`submitted` or `live`). */
+  imageUrl: v.optional(v.string()),
+  thumbUrl: v.optional(v.string()),
+  width: v.optional(v.number()),
+  height: v.optional(v.number()),
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Shared pieces
+// ───────────────────────────────────────────────────────────────────────────
+
+/** 128 random bits as hex. */
+function newToken(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function photoOut(row: Row): CatalogPhotoOut {
+  return {
+    photoId: row._id,
+    ...catalogPhotoUrlsOf(row),
+    ...(row.width !== undefined ? { width: row.width } : {}),
+    ...(row.height !== undefined ? { height: row.height } : {}),
+  };
+}
+
+/** The files' bytes are within the copy-photo caps. */
+function bytesInRange(imageBytes: number, thumbBytes: number): boolean {
+  return [
+    [imageBytes, MAX_COPY_PHOTO_BYTES],
+    [thumbBytes, MAX_COPY_THUMB_BYTES],
+  ].every(([bytes, max]) => Number.isInteger(bytes) && bytes >= 1 && bytes <= max);
+}
+
+/**
+ * The size refusal for an image's measured pixels, or null when it is a
+ * stock photo's size: at most 1000 px and at least 500 px on its long edge.
+ */
+export function catalogSizeProblem(size: { width: number; height: number }): string | null {
+  const edge = longEdgeOf(size);
+  if (edge > CATALOG_PHOTO_LONG_EDGE) return CATALOG_PHOTO_COPY.tooLarge;
+  if (edge < CATALOG_PHOTO_MIN_LONG_EDGE) return CATALOG_PHOTO_COPY.tooSmall;
+  return null;
+}
+
+/** Rows one source added for one user in the last hour, up to `cap`. */
+async function recentOf(
+  ctx: Pick<QueryCtx, "db">,
+  addedBy: string,
+  source: Row["source"],
+  cap: number,
+  now: number,
+): Promise<number> {
+  const rows = await ctx.db
+    .query("catalogCardPhotos")
+    .withIndex("by_added_by_source", (q) =>
+      q.eq("addedBy", addedBy).eq("source", source).gt("_creationTime", now - CATALOG_PHOTO_HOLD_MS),
+    )
+    .take(cap);
+  return rows.length;
+}
+
+/**
+ * Put `row` live on its side, retiring the side's live photo to `replaced`
+ * (its hour is Undo's window, `undoReplace`). `patch` carries the row's own
+ * new fields (files, size).
+ */
+async function goLive(ctx: MutationCtx, row: Row, now: number, patch: Partial<Row> = {}): Promise<void> {
+  const old = (await liveCatalogPhotosOf(ctx, row.cardId)).filter((r) => r.side === row.side && r._id !== row._id);
+  for (const r of old) await ctx.db.patch(r._id, { status: "replaced", since: now });
+  await ctx.db.patch(row._id, {
+    ...patch,
+    status: "live",
+    since: now,
+    replacesPhotoId: old[0]?._id,
+  });
+}
+
+/** The card a stock photo hangs off, or a refusal. */
+async function requireCard(ctx: Pick<QueryCtx, "db">, cardId: Id<"cardChecklist">): Promise<Doc<"cardChecklist">> {
+  const card = await ctx.db.get(cardId);
+  if (!card) refuse(COLLECTION_ERRORS.notFound, CATALOG_PHOTO_COPY.cardGone);
+  return card;
+}
+
+/** "2024 Topps Chrome Refractors #12 Shohei Ohtani": what a photo request is about. */
+async function cardLabelOf(ctx: Pick<QueryCtx, "db">, card: Doc<"cardChecklist">): Promise<string> {
+  const shown = await new CatalogReader(ctx).cardWithPath(card);
+  const checklist = shown.variant && shown.variant.kind !== "base" ? shown.variant.name : "";
+  const who = shown.players.map((p) => p.name).join(", ") || shown.cardName;
+  return [shown.set ? setLabel(shown.set) : "", checklist, `#${shown.cardNumber}`, who].filter(Boolean).join(" ");
+}
+
+/** Where a photo request stands: as `collectionRequests` words a card request's. */
+function statusOf(request: Pick<PhotoRequest, "state" | "resolution">): Infer<typeof photoRequestStatusValidator> {
+  if (request.resolution === "added") return "added";
+  if (request.state === "open") return "waiting";
+  return request.resolution === "declined" ? "declined" : "closed";
+}
+
+/** The crew's decision: closes the request with `resolution` and posts the note (as `collectionRequests.decide`). */
+async function decide(
+  ctx: MutationCtx,
+  request: PhotoRequest,
+  adminId: string,
+  resolution: "added" | "declined",
+  note: string | undefined,
+): Promise<void> {
+  const by = { side: "crew" as const, authorId: adminId };
+  const body = note !== undefined ? { body: note } : {};
+  if (request.state === "open") await closeRequest(ctx, { id: request._id, by, resolution, ...body });
+  else await postMessage(ctx, { id: request._id, by, event: "closed", resolution, ...body });
+}
+
+async function photoRequestOf(ctx: Pick<QueryCtx, "db">, requestId: Id<"requests">): Promise<PhotoRequest | null> {
+  const row = await ctx.db.get(requestId);
+  return row && row.kind === "photo" ? row : null;
+}
+
+async function rowsOfRequest(ctx: Pick<QueryCtx, "db">, requestId: Id<"requests">): Promise<Row[]> {
+  return await ctx.db
+    .query("catalogCardPhotos")
+    .withIndex("by_request", (q) => q.eq("requestId", requestId))
+    .take(REQUEST_ROWS_CAP);
+}
+
+/**
+ * NEO-381 — a "Request a card" photo's render settled (`commitRender`,
+ * `failRender`). Once no side of that approval is still being made, the
+ * collector's thread gets one note saying how it came out, posted as the
+ * admin who approved it, and the decided request stays closed. A request
+ * that is gone (or not a card request) gets nothing.
+ */
+async function tellCardRequestOutcome(ctx: MutationCtx, row: Row): Promise<void> {
+  if (row.source !== "cardRequest" || row.requestId === undefined) return;
+  const rows = (await rowsOfRequest(ctx, row.requestId)).filter((r) => r.source === "cardRequest");
+  if (rows.some((r) => r.status === "pending")) return;
+  const request = await ctx.db.get(row.requestId);
+  if (!request || request.kind !== "card") return;
+  const made = rows.filter((r) => r.status === "live" || r.status === "replaced").length;
+  await postMessage(ctx, {
+    id: request._id,
+    by: { side: "crew", authorId: row.addedBy },
+    body: made > 0 ? stockPhotoMadeLine(made) : stockPhotoFailedLine(rows.length),
+    keepClosed: true,
+  });
+}
+
+function suggestedOut(row: Row): Infer<typeof suggestedSideValidator> {
+  const served = row.status === "submitted" || row.status === "live";
+  return {
+    photoId: row._id,
+    side: row.side,
+    status: row.status,
+    ...(served ? catalogPhotoUrlsOf(row) : {}),
+    ...(row.width !== undefined ? { width: row.width } : {}),
+    ...(row.height !== undefined ? { height: row.height } : {}),
+  };
+}
+
+const bySide = (a: { side: Side }, b: { side: Side }) => (a.side === b.side ? 0 : a.side === "front" ? -1 : 1);
+
+/** The caller's open photo requests (bounded by `MAX_OPEN_PHOTO_SUGGESTIONS`). */
+async function openSuggestionsOf(ctx: Pick<QueryCtx, "db">, ownerId: string): Promise<PhotoRequest[]> {
+  const rows = await ctx.db
+    .query("requests")
+    .withIndex("by_owner_kind_state_activity", (q) => q.eq("ownerId", ownerId).eq("kind", "photo").eq("state", "open"))
+    .take(MAX_OPEN_PHOTO_SUGGESTIONS + 1);
+  return rows.filter((r): r is PhotoRequest => r.kind === "photo");
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// Admin upload (set builder card panel, Tidy Up)
+// ───────────────────────────────────────────────────────────────────────────
+
+/** Step 1, the database half: check, cap and write the pending row. */
+export const reserveUpload = internalMutation({
+  args: {
+    adminId: v.string(),
+    cardId: v.id("cardChecklist"),
+    side: photoSideValidator,
+    contentType: contentTypeValidator,
+    imageBytes: v.number(),
+    thumbBytes: v.number(),
+  },
+  returns: v.object({ photoId: v.id("catalogCardPhotos"), token: v.string() }),
+  handler: async (ctx, args) => {
+    await requireCard(ctx, args.cardId);
+    if (!bytesInRange(args.imageBytes, args.thumbBytes)) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.tooBig);
+    const now = Date.now();
+    if ((await recentOf(ctx, args.adminId, "upload", MAX_CATALOG_UPLOADS_PER_HOUR, now)) >= MAX_CATALOG_UPLOADS_PER_HOUR) {
+      refuse(COLLECTION_ERRORS.limit, CATALOG_PHOTO_COPY.uploadCap);
+    }
+    const token = newToken();
+    const photoId = await ctx.db.insert("catalogCardPhotos", {
+      cardId: args.cardId,
+      side: args.side,
+      token,
+      contentType: args.contentType,
+      imageBytes: args.imageBytes,
+      thumbBytes: args.thumbBytes,
+      status: "pending",
+      since: now,
+      source: "upload",
+      addedBy: args.adminId,
+    });
+    return { photoId, token };
+  },
+});
+
+/**
+ * Admin: start putting a stock photo on one side of a catalog card. The
+ * browser has already made both files (`image` at most 1000 px on its long
+ * edge, `thumb` 360 px). Returns two PUT URLs signed for exactly
+ * `imageBytes` / `thumbBytes` of `contentType` (and virtual-host retry URLs
+ * when the bucket has them, as `copyPhotos.startUpload`); then call
+ * `finishUpload`.
+ */
+export const startUpload = action({
+  args: {
+    cardId: v.id("cardChecklist"),
+    side: photoSideValidator,
+    contentType: contentTypeValidator,
+    imageBytes: v.number(),
+    thumbBytes: v.number(),
+  },
+  returns: v.object({
+    photoId: v.id("catalogCardPhotos"),
+    imageUploadUrl: v.string(),
+    thumbUploadUrl: v.string(),
+    imageRetryUploadUrl: v.optional(v.string()),
+    thumbRetryUploadUrl: v.optional(v.string()),
+  }),
+  handler: async (
+    ctx,
+    args,
+  ): Promise<{
+    photoId: Id<"catalogCardPhotos">;
+    imageUploadUrl: string;
+    thumbUploadUrl: string;
+    imageRetryUploadUrl?: string;
+    thumbRetryUploadUrl?: string;
+  }> => {
+    const adminId = await requireAdmin(ctx);
+    const config = r2Config();
+    if (!config) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.notSetUp);
+    const { photoId, token }: { photoId: Id<"catalogCardPhotos">; token: string } = await ctx.runMutation(
+      internal.catalogPhotos.reserveUpload,
+      { adminId, ...args },
+    );
+    const put = (size: "image" | "thumb", bytes: number, hostStyle: R2HostStyle) =>
+      signedPutUrl(
+        config,
+        catalogPhotoObjectKey(token, size, args.contentType),
+        args.contentType,
+        bytes,
+        UPLOAD_URL_TTL_SECONDS,
+        hostStyle,
+      );
+    const [imageUploadUrl, thumbUploadUrl] = await Promise.all([
+      put("image", args.imageBytes, "path"),
+      put("thumb", args.thumbBytes, "path"),
+    ]);
+    if (!config.virtualBase) return { photoId, imageUploadUrl, thumbUploadUrl };
+    const [imageRetryUploadUrl, thumbRetryUploadUrl] = await Promise.all([
+      put("image", args.imageBytes, "virtual"),
+      put("thumb", args.thumbBytes, "virtual"),
+    ]);
+    return { photoId, imageUploadUrl, thumbUploadUrl, imageRetryUploadUrl, thumbRetryUploadUrl };
+  },
+});
+
+type PendingUpload = { token: string; contentType: ContentType; imageBytes: number; thumbBytes: number };
+
+/** The admin's own pending upload, for `finishUpload`. */
+export const pendingUpload = internalQuery({
+  args: { adminId: v.string(), photoId: v.id("catalogCardPhotos") },
+  returns: v.union(
+    v.null(),
+    v.object({ token: v.string(), contentType: contentTypeValidator, imageBytes: v.number(), thumbBytes: v.number() }),
+  ),
+  handler: async (ctx, args) => {
+    const row = await ctx.db.get(args.photoId);
+    if (!row || row.status !== "pending" || row.source !== "upload" || row.addedBy !== args.adminId) return null;
+    return { token: row.token, contentType: row.contentType, imageBytes: row.imageBytes, thumbBytes: row.thumbBytes };
+  },
+});
+
+/** Step 3, the database half: the pending upload goes live on its side, retiring the old one. */
+export const commitUpload = internalMutation({
+  args: { adminId: v.string(), photoId: v.id("catalogCardPhotos"), width: v.number(), height: v.number() },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const row = await ctx.db.get(args.photoId);
+    if (!row || row.status !== "pending" || row.source !== "upload" || row.addedBy !== args.adminId) {
+      refuse(COLLECTION_ERRORS.notFound, CATALOG_PHOTO_COPY.uploadExpired);
+    }
+    if (!(await ctx.db.get(row.cardId))) {
+      await deleteCatalogPhotoRows(ctx, [row]);
+      return null;
+    }
+    await goLive(ctx, row, Date.now(), { width: args.width, height: args.height });
+    return null;
+  },
+});
+
+/**
+ * Admin: finish a stock photo upload once both files are in. Checks R2 holds
+ * each at its signed size and type, then reads the image's header: it must be
+ * the type it was signed as and 500 to 1000 px on its long edge; and the
+ * thumb's: the same type, at most 360 px on its long edge. Then the
+ * photo goes live on its side (the old one waits an hour for Undo).
+ */
+export const finishUpload = action({
+  args: { photoId: v.id("catalogCardPhotos") },
+  returns: v.null(),
+  handler: async (ctx, args): Promise<null> => {
+    const adminId = await requireAdmin(ctx);
+    const config = r2Config();
+    if (!config) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.notSetUp);
+    const pending: PendingUpload | null = await ctx.runQuery(internal.catalogPhotos.pendingUpload, {
+      adminId,
+      photoId: args.photoId,
+    });
+    if (!pending) refuse(COLLECTION_ERRORS.notFound, CATALOG_PHOTO_COPY.uploadExpired);
+    const files = [
+      ["image", pending.imageBytes],
+      ["thumb", pending.thumbBytes],
+    ] as const;
+    const heads = await Promise.all(
+      files.map(([size]) => headObject(config, catalogPhotoObjectKey(pending.token, size, pending.contentType))),
+    );
+    files.forEach(([, bytes], i) => {
+      const head = heads[i];
+      if (!head || head.bytes !== bytes || head.contentType !== pending.contentType) {
+        refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.notUploaded);
+      }
+    });
+    const read = await getObjectBytes(config, catalogPhotoObjectKey(pending.token, "image", pending.contentType), {
+      maxBytes: MAX_COPY_PHOTO_BYTES,
+    });
+    if (read.kind !== "ok") refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.notUploaded);
+    const size = imageDimensions(read.bytes);
+    const expected = pending.contentType === "image/webp" ? "webp" : "jpeg";
+    if (!size || size.format !== expected) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.unreadable);
+    const problem = catalogSizeProblem(size);
+    if (problem) refuse(COLLECTION_ERRORS.invalid, problem);
+    // The thumb's header too: the same type, and no more than a thumb's 360 px on its long edge.
+    const thumbRead = await getObjectBytes(config, catalogPhotoObjectKey(pending.token, "thumb", pending.contentType), {
+      maxBytes: MAX_COPY_THUMB_BYTES,
+    });
+    if (thumbRead.kind !== "ok") refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.notUploaded);
+    const thumbSize = imageDimensions(thumbRead.bytes);
+    if (!thumbSize || thumbSize.format !== expected) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.unreadable);
+    if (longEdgeOf(thumbSize) > COPY_PHOTO_THUMB_EDGE) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.tooLarge);
+    await ctx.runMutation(internal.catalogPhotos.commitUpload, {
+      adminId,
+      photoId: args.photoId,
+      width: size.width,
+      height: size.height,
+    });
+    return null;
+  },
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Admin: remove, undo, swap, read
+// ───────────────────────────────────────────────────────────────────────────
+
+/**
+ * Admin: take the stock photo off one side. It stops showing at once and is
+ * kept an hour for `undoRemove` (the sweep then deletes it and its files).
+ * Returns the removed row's id for the Undo, or null when the side had none.
+ */
+export const remove = mutation({
+  args: { cardId: v.id("cardChecklist"), side: photoSideValidator },
+  returns: v.union(v.null(), v.object({ photoId: v.id("catalogCardPhotos") })),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const live = (await liveCatalogPhotosOf(ctx, args.cardId)).find((row) => row.side === args.side);
+    if (!live) return null;
+    await ctx.db.patch(live._id, { status: "replaced", since: Date.now(), replacesPhotoId: undefined });
+    return { photoId: live._id };
+  },
+});
+
+/** Admin: put a removed stock photo back, inside its hour, when its side is still empty. */
+export const undoRemove = mutation({
+  args: { photoId: v.id("catalogCardPhotos") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const row = await ctx.db.get(args.photoId);
+    if (!row || row.status !== "replaced") refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.cantUndo);
+    // Undo's hour is checked here, not left to the sweep (which runs hourly, so up to two hours late).
+    if (Date.now() - row.since > CATALOG_PHOTO_HOLD_MS) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.cantUndo);
+    await requireCard(ctx, row.cardId);
+    if ((await liveCatalogPhotosOf(ctx, row.cardId)).some((r) => r.side === row.side)) {
+      refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.sideTaken);
+    }
+    await ctx.db.patch(row._id, { status: "live", since: Date.now() });
+    return null;
+  },
+});
+
+/**
+ * Admin: undo a replacement inside the replaced row's hour: the live row
+ * (an edit, an upload, an approved suggestion or a "Request a card" photo that
+ * replaced another) goes back to `replaced` and the row it replaced
+ * (`replacesPhotoId`) comes back live on the side it sits on now. The pointer
+ * is cleared with it, so an undo runs once. Refused once anything else changed
+ * that side, or the replaced row is gone.
+ */
+export const undoReplace = mutation({
+  args: { photoId: v.id("catalogCardPhotos") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const row = await ctx.db.get(args.photoId);
+    if (!row || row.status !== "live" || !row.replacesPhotoId) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.cantUndo);
+    const previous = await ctx.db.get(row.replacesPhotoId);
+    const now = Date.now();
+    // Undo's hour is checked here, not left to the sweep (which runs hourly, so up to two hours late).
+    if (
+      !previous ||
+      previous.status !== "replaced" ||
+      previous.cardId !== row.cardId ||
+      now - previous.since > CATALOG_PHOTO_HOLD_MS
+    ) {
+      refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.cantUndo);
+    }
+    await ctx.db.patch(row._id, { status: "replaced", since: now, replacesPhotoId: undefined });
+    await ctx.db.patch(previous._id, { status: "live", side: row.side, since: now });
+    return null;
+  },
+});
+
+/** Admin: trade a card's front and back stock photos (one side alone moves to the other). */
+export const swap = mutation({
+  args: { cardId: v.id("cardChecklist") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    for (const row of await liveCatalogPhotosOf(ctx, args.cardId)) {
+      await ctx.db.patch(row._id, { side: row.side === "front" ? "back" : "front" });
+    }
+    return null;
+  },
+});
+
+/** Pending edit rows of one card, oldest first (bounded: a few per side at most). */
+async function pendingEditRowsOf(ctx: Pick<QueryCtx, "db">, cardId: Id<"cardChecklist">): Promise<Row[]> {
+  const rows = await ctx.db
+    .query("catalogCardPhotos")
+    .withIndex("by_card_and_status", (q) => q.eq("cardId", cardId).eq("status", "pending"))
+    .take(20);
+  return rows.filter((row) => row.source === "edit" && row.pendingEdit !== undefined);
+}
+
+async function editStatesOf(
+  ctx: Pick<QueryCtx, "db">,
+  cardId: Id<"cardChecklist">,
+): Promise<Array<Infer<typeof catalogPhotoEditStateValidator>>> {
+  const newest = new Map<Side, Row>();
+  for (const row of await pendingEditRowsOf(ctx, cardId)) newest.set(row.side, row);
+  return [...newest.values()].map((row) => {
+    const edit = row.pendingEdit!;
+    return {
+      photoId: row._id,
+      side: row.side,
+      status: edit.status,
+      ...(edit.error !== undefined ? { error: edit.error } : {}),
+      turns: edit.turns,
+      crop: edit.crop,
+      requestedAt: edit.requestedAt,
+    };
+  });
+}
+
+/**
+ * Admin: the stock photos of some catalog cards, with any edit in flight or
+ * failed. A card with neither is left out.
+ */
+export const forCards = query({
+  args: { cardIds: v.array(v.id("cardChecklist")) },
+  returns: v.array(catalogCardPhotosValidator),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    if (args.cardIds.length > MAX_CATALOG_FOR_CARDS) {
+      refuse(COLLECTION_ERRORS.limit, `Ask for at most ${MAX_CATALOG_FOR_CARDS} cards at once.`);
+    }
+    const out: Array<Infer<typeof catalogCardPhotosValidator>> = [];
+    for (const cardId of new Set(args.cardIds)) {
+      const live = await liveCatalogPhotosOf(ctx, cardId);
+      const edits = await editStatesOf(ctx, cardId);
+      if (live.length === 0 && edits.length === 0) continue;
+      const entry: Infer<typeof catalogCardPhotosValidator> = { cardId };
+      for (const row of live) entry[row.side] = photoOut(row);
+      if (edits.length > 0) entry.edits = edits;
+      out.push(entry);
+    }
+    return out;
+  },
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Admin edits (turn + crop). `photoEdits.ts` and `photoEditRows.ts` drive
+// these, as they do a copy photo's (NEO-481); the rows are written here.
+// An edit is a NEW row (`source: "edit"`, new token) rendered from the side's
+// live photo in the background; its commit retires that row to `replaced`.
+// ───────────────────────────────────────────────────────────────────────────
+
+/** What opening a card's stock photo in the viewer needs, or null when the side has none. */
+export async function catalogEditSourceFacts(
+  ctx: Pick<QueryCtx, "db">,
+  cardId: Id<"cardChecklist">,
+  side: Side,
+): Promise<{ token: string; contentType: ContentType; pendingEdit?: NonNullable<Row["pendingEdit"]> } | null> {
+  const live = (await liveCatalogPhotosOf(ctx, cardId)).find((row) => row.side === side);
+  if (!live) return null;
+  const newest = (await pendingEditRowsOf(ctx, cardId)).filter((row) => row.side === side).at(-1);
+  return {
+    token: live.token,
+    contentType: live.contentType,
+    ...(newest?.pendingEdit ? { pendingEdit: newest.pendingEdit } : {}),
+  };
+}
+
+/**
+ * Reserve an edit of one side's live stock photo: the token check, one edit
+ * at a time per side, the admin's hourly edit cap, then the pending row.
+ */
+export async function reserveCatalogEditPhoto(
+  ctx: MutationCtx,
+  args: {
+    adminId: string;
+    cardId: Id<"cardChecklist">;
+    side: Side;
+    expectToken: string;
+    pendingEdit: NonNullable<Row["pendingEdit"]>;
+  },
+): Promise<{ photoId: Id<"catalogCardPhotos">; token: string; live: Row }> {
+  await requireCard(ctx, args.cardId);
+  const live = (await liveCatalogPhotosOf(ctx, args.cardId)).find((row) => row.side === args.side);
+  if (!live) refuse(COLLECTION_ERRORS.notFound, CATALOG_PHOTO_COPY.noLivePhoto);
+  if (live.token !== args.expectToken) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.changedSinceOpened);
+  const now = Date.now();
+  for (const row of await pendingEditRowsOf(ctx, args.cardId)) {
+    if (
+      row.side === args.side &&
+      row.pendingEdit?.status === "rendering" &&
+      now - row.pendingEdit.requestedAt < PHOTO_EDIT_RENDER_STALE_MS
+    ) {
+      refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.stillRendering);
+    }
+  }
+  if ((await recentOf(ctx, args.adminId, "edit", MAX_COPY_PHOTO_EDITS_PER_HOUR, now)) >= MAX_COPY_PHOTO_EDITS_PER_HOUR) {
+    refuse(COLLECTION_ERRORS.limit, CATALOG_PHOTO_COPY.editCap);
+  }
+  const token = newToken();
+  const photoId = await ctx.db.insert("catalogCardPhotos", {
+    cardId: args.cardId,
+    side: args.side,
+    token,
+    // Placeholders until the render reports its files (`commitEditedCatalogPhoto`).
+    contentType: "image/jpeg",
+    imageBytes: 0,
+    thumbBytes: 0,
+    status: "pending",
+    since: now,
+    source: "edit",
+    addedBy: args.adminId,
+    pendingEdit: args.pendingEdit,
+  });
+  return { photoId, token, live };
+}
+
+/**
+ * The edit's files are in R2: it goes live in place of the row carrying
+ * `expectToken`, on whichever side that row sits now (a swap meanwhile lands
+ * right). If no live row carries that token any more, nothing is written and
+ * the reason comes back for the edit row. Every check runs before a write.
+ */
+export async function commitEditedCatalogPhoto(
+  ctx: MutationCtx,
+  args: {
+    photoId: Id<"catalogCardPhotos">;
+    expectToken: string;
+    contentType: ContentType;
+    imageBytes: number;
+    thumbBytes: number;
+    width: number;
+    height: number;
+  },
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const photo = await ctx.db.get(args.photoId);
+  if (!photo || photo.status !== "pending" || photo.source !== "edit") {
+    return { ok: false, error: CATALOG_PHOTO_COPY.editExpired };
+  }
+  if (!bytesInRange(args.imageBytes, args.thumbBytes)) return { ok: false, error: CATALOG_PHOTO_COPY.tooBig };
+  const problem = catalogSizeProblem(args);
+  if (problem) return { ok: false, error: problem };
+  const live = await ctx.db
+    .query("catalogCardPhotos")
+    .withIndex("by_token", (q) => q.eq("token", args.expectToken))
+    .unique();
+  if (!(await ctx.db.get(photo.cardId)) || !live || live.status !== "live" || live.cardId !== photo.cardId) {
+    return { ok: false, error: CATALOG_PHOTO_COPY.changedWhileRendering };
+  }
+  const now = Date.now();
+  await ctx.db.patch(live._id, { status: "replaced", since: now });
+  await ctx.db.patch(photo._id, {
+    status: "live",
+    side: live.side,
+    since: now,
+    replacesPhotoId: live._id,
+    contentType: args.contentType,
+    imageBytes: args.imageBytes,
+    thumbBytes: args.thumbBytes,
+    width: args.width,
+    height: args.height,
+    pendingEdit: undefined,
+  });
+  return { ok: true };
+}
+
+/** The edit's render failed: the row keeps the edit and says why, for Try again. The live photo is untouched. */
+export async function failEditedCatalogPhoto(
+  ctx: MutationCtx,
+  photoId: Id<"catalogCardPhotos">,
+  error: string,
+): Promise<void> {
+  const photo = await ctx.db.get(photoId);
+  if (!photo || photo.status !== "pending" || photo.source !== "edit" || !photo.pendingEdit) return;
+  await ctx.db.patch(photo._id, { pendingEdit: { ...photo.pendingEdit, status: "failed", error } });
+}
+
+/** Clear a failed edit's message on one side. The row stays, unshown, until the sweep (so the cap still counts it). */
+export async function dismissFailedCatalogEdits(
+  ctx: MutationCtx,
+  cardId: Id<"cardChecklist">,
+  side: Side,
+): Promise<void> {
+  for (const row of await pendingEditRowsOf(ctx, cardId)) {
+    if (row.side === side && row.pendingEdit?.status === "failed") await ctx.db.patch(row._id, { pendingEdit: undefined });
+  }
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// Renders: a suggestion's or a "Request a card" photo's catalog copy
+// (`photoEdits.renderCatalogPhoto` calls these)
+// ───────────────────────────────────────────────────────────────────────────
+
+/**
+ * The render's files are in R2. A suggestion becomes `submitted` (the crew's
+ * to review); a "Request a card" photo goes live on its side, and its upload
+ * is deleted. Returns false when the row is no longer waiting on this render
+ * (withdrawn, declined or swept meanwhile): the caller deletes the files it
+ * just wrote.
+ */
+export const commitRender = internalMutation({
+  args: {
+    photoId: v.id("catalogCardPhotos"),
+    contentType: contentTypeValidator,
+    imageBytes: v.number(),
+    thumbBytes: v.number(),
+    width: v.number(),
+    height: v.number(),
+    /** The render ticket (`photoEditTickets`) this settles. */
+    ticketId: v.optional(v.id("photoEditTickets")),
+  },
+  returns: v.boolean(),
+  handler: async (ctx, args) => {
+    await settleTicket(ctx, args.ticketId);
+    const row = await ctx.db.get(args.photoId);
+    if (!row || row.status !== "pending" || (row.source !== "suggestion" && row.source !== "cardRequest")) return false;
+    const files = {
+      contentType: args.contentType,
+      imageBytes: args.imageBytes,
+      thumbBytes: args.thumbBytes,
+      width: args.width,
+      height: args.height,
+    };
+    if (!(await ctx.db.get(row.cardId))) {
+      await deleteCatalogPhotoRows(ctx, [{ ...row, ...files }]);
+      return true;
+    }
+    const now = Date.now();
+    if (row.source === "suggestion") {
+      await ctx.db.patch(row._id, { ...files, status: "submitted", since: now });
+      return true;
+    }
+    if (row.fromStorageId && (await ctx.db.system.get(row.fromStorageId))) await ctx.storage.delete(row.fromStorageId);
+    await goLive(ctx, row, now, { ...files, fromStorageId: undefined });
+    await tellCardRequestOutcome(ctx, row);
+    return true;
+  },
+});
+
+/**
+ * The render failed: the row is `failed` (swept within the hour), and a
+ * "Request a card" upload goes now (and its thread hears how it came out).
+ */
+export const failRender = internalMutation({
+  args: { photoId: v.id("catalogCardPhotos"), ticketId: v.optional(v.id("photoEditTickets")) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await settleTicket(ctx, args.ticketId);
+    const row = await ctx.db.get(args.photoId);
+    if (!row || row.status !== "pending" || (row.source !== "suggestion" && row.source !== "cardRequest")) return null;
+    if (row.fromStorageId && (await ctx.db.system.get(row.fromStorageId))) await ctx.storage.delete(row.fromStorageId);
+    await ctx.db.patch(row._id, { status: "failed", since: Date.now(), fromStorageId: undefined });
+    await tellCardRequestOutcome(ctx, row);
+    return null;
+  },
+});
+
+/**
+ * NEO-381 — an admin approving a "Request a card" chose "Also use as the
+ * stock photo": each of the private card's photos becomes a pending row on
+ * the NB card, rendered to the catalog size in the background, then live on
+ * its side. The caller must NOT delete these uploads: the render reads them,
+ * and its commit, its failure or the sweep deletes them. Returns the sides
+ * queued. Nothing about the choice is stored (invariant 9). Each row names
+ * the card request (`requestId`) so the render can tell its thread how it
+ * came out (`tellCardRequestOutcome`).
+ */
+export async function queueCardRequestPhotos(
+  ctx: MutationCtx,
+  args: {
+    adminId: string;
+    /** The card request being approved, whose thread hears the outcome. */
+    requestId: Id<"requests">;
+    cardId: Id<"cardChecklist">;
+    photos: ReadonlyArray<{ side: Side; storageId: Id<"_storage"> }>;
+  },
+): Promise<number> {
+  if (args.photos.length === 0) return 0;
+  await requireCard(ctx, args.cardId);
+  const now = Date.now();
+  const recent = await recentOf(
+    ctx,
+    args.adminId,
+    "cardRequest",
+    MAX_CATALOG_CARD_REQUEST_PHOTOS_PER_HOUR,
+    now,
+  );
+  if (recent + args.photos.length > MAX_CATALOG_CARD_REQUEST_PHOTOS_PER_HOUR) {
+    refuse(COLLECTION_ERRORS.limit, CATALOG_PHOTO_COPY.cardRequestCap);
+  }
+  let queued = 0;
+  for (const photo of args.photos) {
+    const meta = await ctx.db.system.get(photo.storageId);
+    if (!meta) continue;
+    // The admin's render ticket: the same per-person rate and in-flight limits as an edit's.
+    const ticketId = await takeRenderTicket(ctx, args.adminId, now, CATALOG_PHOTO_COPY.ticketCap);
+    const token = newToken();
+    const photoId = await ctx.db.insert("catalogCardPhotos", {
+      cardId: args.cardId,
+      side: photo.side,
+      token,
+      // Placeholders until the render reports its files (`commitRender`); the render always writes JPEG.
+      contentType: "image/jpeg",
+      imageBytes: 0,
+      thumbBytes: 0,
+      status: "pending",
+      since: now,
+      source: "cardRequest",
+      addedBy: args.adminId,
+      requestId: args.requestId,
+      fromStorageId: photo.storageId,
+    });
+    await ctx.scheduler.runAfter(0, internal.photoEdits.renderCatalogPhoto, {
+      photoId,
+      token,
+      purpose: "add",
+      from: { kind: "storage", storageId: photo.storageId, contentType: meta.contentType ?? "" },
+      ticketId,
+    });
+    queued += 1;
+  }
+  return queued;
+}
+
+// ───────────────────────────────────────────────────────────────────────────
+// Collector: suggest, withdraw, read
+// ───────────────────────────────────────────────────────────────────────────
+
+/**
+ * Suggest the photos of one of the caller's copies as the card's stock photo
+ * (both live sides, or `sides`). A catalog card only, never a private one;
+ * one open photo request per collector and card; an hourly cap on sides.
+ * Opens a `photo` request (the optional `note` is its first message) and
+ * copies each side into its own catalog key in the background, downscaled, so
+ * removing the copy or its photo later never removes the suggestion. Allowed
+ * when the card already has a stock photo: approval replaces that side.
+ */
+export const submit = mutation({
+  args: {
+    copyId: v.id("collectionCopies"),
+    sides: v.optional(v.array(photoSideValidator)),
+    note: v.optional(v.string()),
+  },
+  returns: v.object({ requestId: v.id("requests") }),
+  handler: async (ctx, args) => {
+    const ownerId = await requireSignedIn(ctx);
+    const copy = await ctx.db.get(args.copyId);
+    if (!copy || copy.ownerId !== ownerId) refuse(COLLECTION_ERRORS.notFound, CATALOG_PHOTO_COPY.notYourCopy);
+    const cardId = ctx.db.normalizeId("cardChecklist", copy.cardId);
+    if (!cardId) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.privateCard);
+    const card = await requireCard(ctx, cardId);
+    const wanted = new Set<Side>(args.sides ?? ["front", "back"]);
+    const photos = (
+      await ctx.db
+        .query("collectionCopyPhotos")
+        .withIndex("by_copy_and_status", (q) => q.eq("copyId", copy._id).eq("status", "live"))
+        .take(2)
+    )
+      .filter((p) => p.ownerId === ownerId && wanted.has(p.side))
+      .sort(bySide);
+    if (photos.length === 0) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.noCopyPhoto);
+    const open = await openSuggestionsOf(ctx, ownerId);
+    if (open.some((r) => r.subject.cardId === cardId)) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.alreadySuggested);
+    if (open.length >= MAX_OPEN_PHOTO_SUGGESTIONS) refuse(COLLECTION_ERRORS.limit, CATALOG_PHOTO_COPY.tooManyOpen);
+    const now = Date.now();
+    const recent = await recentOf(ctx, ownerId, "suggestion", MAX_CATALOG_SUGGESTIONS_PER_HOUR, now);
+    if (recent + photos.length > MAX_CATALOG_SUGGESTIONS_PER_HOUR) {
+      refuse(COLLECTION_ERRORS.limit, CATALOG_PHOTO_COPY.suggestCap);
+    }
+    // One render ticket per side (security audit): a withdraw or a close deletes
+    // the rows `recentOf` counts, never the tickets, so the cap survives both.
+    const tickets: Array<Id<"photoEditTickets">> = [];
+    for (let i = 0; i < photos.length; i++) tickets.push(await takeRenderTicket(ctx, ownerId, now, CATALOG_PHOTO_COPY.ticketCap));
+    const requestId = await createRequest(ctx, {
+      kind: "photo",
+      ownerId,
+      label: await cardLabelOf(ctx, card),
+      subject: { cardId },
+      detail: { sides: photos.map((p) => p.side) },
+      ...(args.note !== undefined ? { note: args.note } : {}),
+    });
+    for (const [i, photo] of photos.entries()) {
+      const token = newToken();
+      const photoId = await ctx.db.insert("catalogCardPhotos", {
+        cardId,
+        side: photo.side,
+        token,
+        // Placeholders until the render reports its files (`commitRender`); the render always writes JPEG.
+        contentType: "image/jpeg",
+        imageBytes: 0,
+        thumbBytes: 0,
+        status: "pending",
+        since: now,
+        source: "suggestion",
+        addedBy: ownerId,
+        requestId,
+      });
+      await ctx.scheduler.runAfter(0, internal.photoEdits.renderCatalogPhoto, {
+        photoId,
+        token,
+        purpose: "add",
+        from: { kind: "copy", token: photo.token, contentType: photo.contentType },
+        ticketId: tickets[i],
+      });
+    }
+    return { requestId };
+  },
+});
+
+/**
+ * Withdraw one of the caller's photo suggestions: its files and rows, then
+ * the request and its thread. Refused once approved (the photo is the card's
+ * now).
+ */
+export const withdraw = mutation({
+  args: { requestId: v.id("requests") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const ownerId = await requireSignedIn(ctx);
+    const request = await photoRequestOf(ctx, args.requestId);
+    if (!request || request.ownerId !== ownerId) refuse(COLLECTION_ERRORS.notFound, CATALOG_PHOTO_COPY.notYourRequest);
+    if (statusOf(request) === "added") refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.nothingToWithdraw);
+    await deleteCatalogPhotoRows(
+      ctx,
+      (await rowsOfRequest(ctx, request._id)).filter((row) => row.status !== "live"),
+    );
+    await deleteRequestWithMessages(ctx, request._id);
+    return null;
+  },
+});
+
+/**
+ * The caller's open photo suggestion for one card, or null (the Suggest
+ * button shows only without one). A bad or private card id reads as none.
+ */
+export const mySuggestion = query({
+  args: { cardId: v.string() },
+  returns: v.union(v.null(), v.object({ requestId: v.id("requests") })),
+  handler: async (ctx, args) => {
+    const ownerId = await requireSignedIn(ctx);
+    const cardId = ctx.db.normalizeId("cardChecklist", args.cardId);
+    if (!cardId) return null;
+    const found = (await openSuggestionsOf(ctx, ownerId)).find((r) => r.subject.cardId === cardId);
+    return found ? { requestId: found._id } : null;
+  },
+});
+
+/**
+ * One of the caller's photo requests, for its thread: the card and each
+ * suggested side (URLs once rendered). Null for a foreign, malformed or gone
+ * id, or another kind.
+ */
+export const suggestion = query({
+  args: { requestId: v.string() },
+  returns: v.union(
+    v.null(),
+    v.object({
+      requestId: v.id("requests"),
+      status: photoRequestStatusValidator,
+      cardId: v.id("cardChecklist"),
+      card: v.union(catalogCardWithPathValidator, v.null()),
+      sides: v.array(suggestedSideValidator),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const ownerId = await requireSignedIn(ctx);
+    const id = ctx.db.normalizeId("requests", args.requestId);
+    const request = id ? await photoRequestOf(ctx, id) : null;
+    if (!request || request.ownerId !== ownerId) return null;
+    const card = await ctx.db.get(request.subject.cardId);
+    return {
+      requestId: request._id,
+      status: statusOf(request),
+      cardId: request.subject.cardId,
+      card: card ? await new CatalogReader(ctx).cardWithPath(card) : null,
+      sides: (await rowsOfRequest(ctx, request._id)).sort(bySide).map(suggestedOut),
+    };
+  },
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Admin: review, approve, decline
+// ───────────────────────────────────────────────────────────────────────────
+
+/**
+ * Admin: one photo request in full, for the crew's review: the card, each
+ * suggested side and the card's current stock photos. The collector's note
+ * and the decision note are on the thread (`requests.crewThread`). Null for a
+ * bad or gone id, or another kind.
+ */
+export const review = query({
+  args: { requestId: v.string() },
+  returns: v.union(
+    v.null(),
+    v.object({
+      requestId: v.id("requests"),
+      status: photoRequestStatusValidator,
+      label: v.string(),
+      ownerId: v.string(),
+      requestedAt: v.number(),
+      decidedAt: v.optional(v.number()),
+      cardId: v.id("cardChecklist"),
+      card: v.union(catalogCardWithPathValidator, v.null()),
+      sides: v.array(suggestedSideValidator),
+      current: v.object({ front: v.optional(catalogPhotoOutValidator), back: v.optional(catalogPhotoOutValidator) }),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+    const id = ctx.db.normalizeId("requests", args.requestId);
+    const request = id ? await photoRequestOf(ctx, id) : null;
+    if (!request) return null;
+    const cardId = request.subject.cardId;
+    const card = await ctx.db.get(cardId);
+    const current: { front?: CatalogPhotoOut; back?: CatalogPhotoOut } = {};
+    for (const row of await liveCatalogPhotosOf(ctx, cardId)) {
+      // The suggestion's own row is shown under `sides` once approved.
+      if (row.requestId !== request._id) current[row.side] = photoOut(row);
+    }
+    const status = statusOf(request);
+    return {
+      requestId: request._id,
+      status,
+      label: request.label,
+      ownerId: request.ownerId,
+      requestedAt: request.openedAt,
+      ...(status !== "waiting" && request.closedAt !== undefined ? { decidedAt: request.closedAt } : {}),
+      cardId,
+      card: card ? await new CatalogReader(ctx).cardWithPath(card) : null,
+      sides: (await rowsOfRequest(ctx, request._id)).sort(bySide).map(suggestedOut),
+      current,
+    };
+  },
+});
+
+/**
+ * Admin: approve a photo suggestion. Each rendered side goes live on the
+ * card, the side's previous stock photo kept an hour as `replaced`; a side
+ * whose render failed is dropped. Closes the request as `added` with the
+ * optional note. Refused while a side is still rendering, or when nothing is
+ * left to approve.
+ */
+export const approve = mutation({
+  args: { requestId: v.id("requests"), note: v.optional(v.string()) },
+  returns: v.object({ sides: v.number() }),
+  handler: async (ctx, args) => {
+    const adminId = await requireAdmin(ctx);
+    const request = await photoRequestOf(ctx, args.requestId);
+    if (!request) refuse(COLLECTION_ERRORS.notFound, CATALOG_PHOTO_COPY.requestGone);
+    if (statusOf(request) === "added") refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.alreadyAdded);
+    const note = cleanText(args.note, MAX_DECISION_NOTE, "note");
+    const rows = await rowsOfRequest(ctx, request._id);
+    if (rows.some((row) => row.status === "pending")) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.stillMaking);
+    const ready = rows.filter((row) => row.status === "submitted").sort(bySide);
+    if (ready.length === 0) refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.nothingToApprove);
+    await requireCard(ctx, request.subject.cardId);
+    const now = Date.now();
+    for (const row of ready) await goLive(ctx, row, now);
+    await deleteCatalogPhotoRows(
+      ctx,
+      rows.filter((row) => row.status === "failed"),
+    );
+    await decide(ctx, request, adminId, "added", note);
+    return { sides: ready.length };
+  },
+});
+
+/**
+ * Admin: decline a waiting photo suggestion, with an optional note the
+ * collector reads. Its files and rows are deleted now; the collector can
+ * suggest again. A reply on a declined one does not reopen it
+ * (`requests.postMessage`).
+ */
+export const decline = mutation({
+  args: { requestId: v.id("requests"), note: v.optional(v.string()) },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const adminId = await requireAdmin(ctx);
+    const request = await photoRequestOf(ctx, args.requestId);
+    if (!request) refuse(COLLECTION_ERRORS.notFound, CATALOG_PHOTO_COPY.requestGone);
+    if (statusOf(request) !== "waiting") refuse(COLLECTION_ERRORS.invalid, CATALOG_PHOTO_COPY.notWaiting);
+    const note = cleanText(args.note, MAX_DECISION_NOTE, "note");
+    await deleteCatalogPhotoRows(
+      ctx,
+      (await rowsOfRequest(ctx, request._id)).filter((row) => row.status !== "live"),
+    );
+    await decide(ctx, request, adminId, "declined", note);
+    return null;
+  },
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Serving
+// ───────────────────────────────────────────────────────────────────────────
+
+/** A served photo by its token (live, or a suggestion waiting on review), for the redirect. */
+export const servedByToken = internalQuery({
+  args: { token: v.string() },
+  returns: v.union(v.null(), v.object({ contentType: contentTypeValidator })),
+  handler: async (ctx, args) => {
+    const row = await ctx.db
+      .query("catalogCardPhotos")
+      .withIndex("by_token", (q) => q.eq("token", args.token))
+      .unique();
+    return row && (row.status === "live" || row.status === "submitted") ? { contentType: row.contentType } : null;
+  },
+});
+
+/**
+ * `GET /catalog-photo/<token>/<image|thumb>`: a 302 to a signed R2 URL for a
+ * live stock photo or a submitted suggestion; 404 for anything else. The
+ * shape is checked before any read. A submitted token is only ever handed to
+ * its submitter and admins (`suggestion`, `review`).
+ */
+export const serveCatalogPhoto = httpAction(async (ctx, request) => {
+  const parts = new URL(request.url).pathname.split("/").filter(Boolean);
+  const [, token, size] = parts;
+  const notFound = () => new Response("Not found", { status: 404, headers: { "cache-control": "no-store" } });
+  if (parts.length !== 3 || !TOKEN_RE.test(token ?? "") || (size !== "image" && size !== "thumb")) {
+    return notFound();
+  }
+  const config = r2Config();
+  if (!config) return notFound();
+  const photo: { contentType: ContentType } | null = await ctx.runQuery(internal.catalogPhotos.servedByToken, { token });
+  if (!photo) return notFound();
+  const location = await signedGetUrl(config, catalogPhotoObjectKey(token, size, photo.contentType), READ_URL_TTL_SECONDS);
+  return new Response(null, {
+    status: 302,
+    headers: { location, "cache-control": `private, max-age=${READ_URL_TTL_SECONDS - 300}` },
+  });
+});
+
+// ───────────────────────────────────────────────────────────────────────────
+// Cleanup
+// ───────────────────────────────────────────────────────────────────────────
+
+/**
+ * A deleted card's stock photo rows past what its delete dropped
+ * (`cardRowDelete.removeCardRow`, `dropCardCatalogPhotos`): one page, with
+ * their files, then itself again while rows are left.
+ */
+export const sweepPhotosOfDeletedCard = internalMutation({
+  args: { cardId: v.id("cardChecklist") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const dropped = await dropCardCatalogPhotos(ctx, args.cardId);
+    if (dropped.hasMore) {
+      await ctx.scheduler.runAfter(0, internal.catalogPhotos.sweepPhotosOfDeletedCard, { cardId: args.cardId });
+    }
+    return null;
+  },
+});
+
+/**
+ * Hourly (scheduled by `copyPhotos.sweepCopyPhotos`): delete pending rows
+ * never finished, replaced rows past Undo's hour, and failed renders, with
+ * their files (and a "Request a card" upload a pending row still held). As a
+ * backstop it also deletes `submitted` rows whose request is gone or no
+ * longer open, or whose card is gone (closing a photo request and deleting a
+ * card delete them; this catches any path that did not). `after` is the `since` cursor of that walk, set only by the
+ * sweep's own continuation.
+ */
+export const sweepCatalogPhotos = internalMutation({
+  args: { after: v.optional(v.number()) },
+  returns: v.object({ pending: v.number(), replaced: v.number(), failed: v.number(), orphaned: v.number() }),
+  handler: async (ctx, args) => {
+    const cutoff = Date.now() - CATALOG_PHOTO_HOLD_MS;
+    const stale = async (status: "pending" | "replaced" | "failed") =>
+      await ctx.db
+        .query("catalogCardPhotos")
+        .withIndex("by_status_and_since", (q) => q.eq("status", status).lt("since", cutoff))
+        .take(SWEEP_BATCH);
+    const pending = args.after === undefined ? await stale("pending") : [];
+    const replaced = args.after === undefined ? await stale("replaced") : [];
+    const failed = args.after === undefined ? await stale("failed") : [];
+    const submitted = await ctx.db
+      .query("catalogCardPhotos")
+      .withIndex("by_status_and_since", (q) =>
+        args.after === undefined ? q.eq("status", "submitted") : q.eq("status", "submitted").gt("since", args.after),
+      )
+      .take(SWEEP_BATCH);
+    const orphaned: Row[] = [];
+    const openRequests = new Map<Id<"requests">, boolean>();
+    const cardsThere = new Map<Id<"cardChecklist">, boolean>();
+    for (const row of submitted) {
+      // A row whose card is gone (security audit): nothing can approve it.
+      let cardThere = cardsThere.get(row.cardId);
+      if (cardThere === undefined) {
+        cardThere = (await ctx.db.get(row.cardId)) !== null;
+        cardsThere.set(row.cardId, cardThere);
+      }
+      if (!cardThere || row.requestId === undefined) {
+        orphaned.push(row);
+        continue;
+      }
+      let open = openRequests.get(row.requestId);
+      if (open === undefined) {
+        const request = await ctx.db.get(row.requestId);
+        open = request !== null && request.state === "open";
+        openRequests.set(row.requestId, open);
+      }
+      if (!open) orphaned.push(row);
+    }
+    await deleteCatalogPhotoRows(ctx, [...pending, ...replaced, ...failed, ...orphaned]);
+    if ([pending, replaced, failed].some((rows) => rows.length === SWEEP_BATCH)) {
+      await ctx.scheduler.runAfter(0, internal.catalogPhotos.sweepCatalogPhotos, {});
+    }
+    if (submitted.length === SWEEP_BATCH) {
+      await ctx.scheduler.runAfter(0, internal.catalogPhotos.sweepCatalogPhotos, {
+        after: submitted[submitted.length - 1].since,
+      });
+    }
+    return { pending: pending.length, replaced: replaced.length, failed: failed.length, orphaned: orphaned.length };
+  },
+});

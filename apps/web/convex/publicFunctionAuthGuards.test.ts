@@ -2146,3 +2146,295 @@ describe("NEO-743 — a refused attributeTags write persists and schedules nothi
     });
   }
 });
+
+// NEO-381 — a catalog card's stock photos. The admin writes refuse a signed-out
+// caller and a signed-in member and leave every row as it was; the collector's
+// calls are owner-scoped; a `submitted` token reaches nobody but its submitter
+// and admins; and the redirect serves live and submitted tokens only.
+describe("NEO-381 — catalog stock photos: refusals write nothing, tokens stay scoped", () => {
+  type T = ReturnType<typeof convexTest>;
+  const OTHER = { ...MEMBER, subject: "other_neo381", tokenIdentifier: "clerk|other_neo381" };
+  const R2_ENV = {
+    R2_ENDPOINT: "https://acct.r2.cloudflarestorage.com",
+    R2_BUCKET: "photos",
+    R2_ACCESS_KEY_ID: "AKIDEXAMPLE",
+    R2_SECRET_ACCESS_KEY: "secret",
+  };
+  const tok = (c: string) => c.repeat(32);
+  let worlds: T[] = [];
+
+  beforeEach(() => {
+    // The renders and file deletes a write schedules stay queued.
+    vi.useFakeTimers({ toFake: ["setTimeout"] });
+  });
+  afterEach(async () => {
+    for (const t of worlds) {
+      await t.run(async (ctx) => {
+        for (const f of await ctx.db.system.query("_scheduled_functions").collect()) {
+          if (f.state.kind === "pending") await ctx.scheduler.cancel(f._id);
+        }
+      });
+    }
+    worlds = [];
+    vi.useRealTimers();
+    vi.unstubAllEnvs();
+  });
+
+  /**
+   * A catalog card with a live front, a replaced, a pending and a failed row,
+   * a member's copy of it with a live photo, the member's open photo request
+   * with a submitted back, and a member's copy of a private card.
+   */
+  async function world() {
+    vi.stubEnv("CONVEX_SITE_URL", "https://example.convex.site");
+    const t = convexTest(schema, modules);
+    worlds.push(t);
+    const ids = await t.run(async (ctx) => {
+      const sportId = await ctx.db.insert("selectorOptions", {
+        level: "sport",
+        value: "Baseball",
+        platformData: {},
+        children: [],
+        lastUpdated: 0,
+      });
+      const cardId = await insertTestCard(ctx, {
+        selectorOptionId: sportId,
+        cardNumber: "1",
+        cardName: "A",
+        platformData: {},
+        sortOrder: 0,
+        lastUpdated: 0,
+      } as never);
+      const homeId = await ctx.db.insert("collectionContainers", {
+        ownerId: MEMBER.subject,
+        kind: "box",
+        name: "B",
+        lastUpdated: 0,
+      });
+      const copy = (card: string) =>
+        ctx.db.insert("collectionCopies", {
+          ownerId: MEMBER.subject,
+          cardId: card,
+          variantId: sportId,
+          setId: sportId,
+          homeId,
+          quantity: 1,
+          hasPhotos: true,
+          lastUpdated: 0,
+        } as never);
+      const copyId = await copy(cardId);
+      await ctx.db.insert("collectionCopyPhotos", {
+        ownerId: MEMBER.subject,
+        copyId,
+        side: "front",
+        token: tok("c"),
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status: "live",
+        since: 0,
+      });
+      const cardRequestId = await ctx.db.insert("requests", {
+        ownerId: MEMBER.subject,
+        state: "open",
+        label: "Nobody",
+        openedAt: 1,
+        activityAt: 1,
+        messageCount: 0,
+        collectorUnread: false,
+        crewUnread: false,
+        lastUpdated: 1,
+        kind: "card",
+        subject: {},
+        detail: {},
+      } as never);
+      const privateCardId = await ctx.db.insert("privateCards", {
+        ownerId: MEMBER.subject,
+        requestId: cardRequestId,
+        setId: sportId,
+        cardNumber: "9",
+        player: "Nobody",
+        lastUpdated: 0,
+      });
+      const privateCopyId = await copy(privateCardId);
+      await ctx.db.insert("collectionCopyPhotos", {
+        ownerId: MEMBER.subject,
+        copyId: privateCopyId,
+        side: "front",
+        token: tok("d"),
+        contentType: "image/jpeg",
+        imageBytes: 1,
+        thumbBytes: 1,
+        status: "live",
+        since: 0,
+      });
+      const requestId = await ctx.db.insert("requests", {
+        ownerId: MEMBER.subject,
+        state: "open",
+        label: "A",
+        openedAt: 1,
+        activityAt: 1,
+        messageCount: 0,
+        collectorUnread: false,
+        crewUnread: false,
+        lastUpdated: 1,
+        kind: "photo",
+        subject: { cardId },
+        detail: { sides: ["back"] },
+      } as never);
+      const stock = (status: "live" | "replaced" | "pending" | "failed" | "submitted", token: string, side: "front" | "back" = "front") =>
+        ctx.db.insert("catalogCardPhotos", {
+          cardId,
+          side,
+          token,
+          contentType: "image/jpeg",
+          imageBytes: 1,
+          thumbBytes: 1,
+          status,
+          since: Date.now(),
+          source: status === "submitted" ? "suggestion" : "upload",
+          addedBy: status === "submitted" ? MEMBER.subject : ADMIN.subject,
+          ...(status === "submitted" ? { requestId } : {}),
+        });
+      const live = await stock("live", tok("1"));
+      const replaced = await stock("replaced", tok("2"));
+      const pending = await stock("pending", tok("3"));
+      const failed = await stock("failed", tok("4"));
+      const submitted = await stock("submitted", tok("5"), "back");
+      return { cardId, copyId, privateCopyId, privateCardId, requestId, live, replaced, pending, failed, submitted };
+    });
+    return { t, ...ids };
+  }
+  type W = Awaited<ReturnType<typeof world>>;
+
+  async function snapshot(w: W) {
+    return w.t.run(async (ctx) => ({
+      stock: await ctx.db.query("catalogCardPhotos").collect(),
+      requests: await ctx.db.query("requests").collect(),
+      messages: await ctx.db.query("requestMessages").collect(),
+      tickets: await ctx.db.query("photoEditTickets").collect(),
+      scheduled: (await ctx.db.system.query("_scheduled_functions").collect()).length,
+    }));
+  }
+
+  const edit = { turns: 1 as const, crop: null };
+  const adminCalls: Array<[string, (w: W, c: ReturnType<T["withIdentity"]>) => Promise<unknown>]> = [
+    ["startUpload", (w, c) => c.action(api.catalogPhotos.startUpload, { cardId: w.cardId, side: "front", contentType: "image/jpeg", imageBytes: 1, thumbBytes: 1 })],
+    ["finishUpload", (w, c) => c.action(api.catalogPhotos.finishUpload, { photoId: w.pending })],
+    ["remove", (w, c) => c.mutation(api.catalogPhotos.remove, { cardId: w.cardId, side: "front" })],
+    ["undoRemove", (w, c) => c.mutation(api.catalogPhotos.undoRemove, { photoId: w.replaced })],
+    ["undoReplace", (w, c) => c.mutation(api.catalogPhotos.undoReplace, { photoId: w.live })],
+    ["swap", (w, c) => c.mutation(api.catalogPhotos.swap, { cardId: w.cardId })],
+    ["forCards", (w, c) => c.query(api.catalogPhotos.forCards, { cardIds: [w.cardId] })],
+    ["review", (w, c) => c.query(api.catalogPhotos.review, { requestId: w.requestId })],
+    ["approve", (w, c) => c.mutation(api.catalogPhotos.approve, { requestId: w.requestId })],
+    ["decline", (w, c) => c.mutation(api.catalogPhotos.decline, { requestId: w.requestId })],
+    ["photoEdits.saveCatalogPhotoEdit", (w, c) => c.action(api.photoEdits.saveCatalogPhotoEdit, { cardId: w.cardId, side: "front", edit, expectToken: tok("1") })],
+    ["photoEdits.photoEditSource (catalog)", (w, c) => c.action(api.photoEdits.photoEditSource, { ref: { kind: "catalog", cardId: w.cardId, side: "front" } })],
+    ["photoEdits.dismissPhotoEditFailure (catalog)", (w, c) => c.action(api.photoEdits.dismissPhotoEditFailure, { ref: { kind: "catalog", cardId: w.cardId, side: "front" } })],
+  ];
+
+  for (const [who, identity] of [
+    ["an anonymous caller", undefined],
+    ["a signed-in non-admin", MEMBER],
+  ] as const) {
+    test.each(adminCalls)(`%s refuses ${who} and changes nothing`, async (_name, call) => {
+      const w = await world();
+      const before = await snapshot(w);
+      const caller = (identity ? w.t.withIdentity(identity) : w.t) as ReturnType<T["withIdentity"]>;
+      await expect(call(w, caller)).rejects.toThrow(identity ? /admin access required/i : /not authenticated/i);
+      expect(await snapshot(w)).toEqual(before);
+    });
+  }
+
+  test("the fixture is not vacuous: an admin's swap and remove do change the rows", async () => {
+    const w = await world();
+    const before = await snapshot(w);
+    await w.t.withIdentity(ADMIN).mutation(api.catalogPhotos.remove, { cardId: w.cardId, side: "front" });
+    expect(await snapshot(w)).not.toEqual(before);
+  });
+
+  test("submit and withdraw refuse a signed-out caller", async () => {
+    const w = await world();
+    const before = await snapshot(w);
+    await expect(w.t.mutation(api.catalogPhotos.submit, { copyId: w.copyId })).rejects.toThrow(/not authenticated/i);
+    await expect(w.t.mutation(api.catalogPhotos.withdraw, { requestId: w.requestId })).rejects.toThrow(/not authenticated/i);
+    expect(await snapshot(w)).toEqual(before);
+  });
+
+  test("submit refuses another user's copy, and a private card's copy, and writes nothing", async () => {
+    const w = await world();
+    const before = await snapshot(w);
+    await expect(w.t.withIdentity(OTHER).mutation(api.catalogPhotos.submit, { copyId: w.copyId })).rejects.toThrow(
+      /isn't in your collection/,
+    );
+    await expect(w.t.withIdentity(MEMBER).mutation(api.catalogPhotos.submit, { copyId: w.privateCopyId })).rejects.toThrow(
+      /Only cards in the catalog/,
+    );
+    expect(await snapshot(w)).toEqual(before);
+  });
+
+  test("withdraw refuses another user's request and writes nothing", async () => {
+    const w = await world();
+    const before = await snapshot(w);
+    await expect(w.t.withIdentity(OTHER).mutation(api.catalogPhotos.withdraw, { requestId: w.requestId })).rejects.toThrow(
+      /isn't one of yours/,
+    );
+    expect(await snapshot(w)).toEqual(before);
+  });
+
+  test("suggestion and mySuggestion read null for another user; the owner reads their own", async () => {
+    const w = await world();
+    const other = w.t.withIdentity(OTHER);
+    expect(await other.query(api.catalogPhotos.suggestion, { requestId: w.requestId })).toBeNull();
+    expect(await other.query(api.catalogPhotos.mySuggestion, { cardId: w.cardId })).toBeNull();
+    // Not vacuous: the owner does get both.
+    const mine = w.t.withIdentity(MEMBER);
+    expect(await mine.query(api.catalogPhotos.mySuggestion, { cardId: w.cardId })).toEqual({ requestId: w.requestId });
+    expect((await mine.query(api.catalogPhotos.suggestion, { requestId: w.requestId }))?.sides[0].imageUrl).toContain(tok("5"));
+  });
+
+  test("signed out, cardPhotos answers only the live stock photo, marked catalog: never a collector's own, never a submitted row", async () => {
+    const w = await world();
+    const out = await w.t.query(api.copyPhotos.cardPhotos, { cardIds: [w.cardId, w.privateCardId] });
+    expect(out).toEqual([
+      {
+        cardId: w.cardId,
+        source: "catalog",
+        front: {
+          imageUrl: `https://example.convex.site/catalog-photo/${tok("1")}/image`,
+          thumbUrl: `https://example.convex.site/catalog-photo/${tok("1")}/thumb`,
+        },
+      },
+    ]);
+    const json = JSON.stringify(out);
+    for (const hidden of [tok("c"), tok("d"), tok("2"), tok("3"), tok("4"), tok("5")]) expect(json).not.toContain(hidden);
+    // Another signed-in collector reads the same, never the member's own photo.
+    expect(await w.t.withIdentity(OTHER).query(api.copyPhotos.cardPhotos, { cardIds: [w.cardId] })).toEqual(out);
+  });
+
+  // The public pages' signed-out fallback (live stock only, never a submitted
+  // row, never over the copy's own photo) is pinned in publicCollection.test.ts
+  // ("NEO-381: a catalog card's stock photo on public pages"), which has the
+  // set-filed catalog a public binder needs.
+
+  test("the /catalog-photo/ route serves live and submitted tokens; 404 for pending, replaced, failed and malformed paths", async () => {
+    for (const [k, val] of Object.entries(R2_ENV)) vi.stubEnv(k, val);
+    const w = await world();
+    for (const token of [tok("1"), tok("5")]) {
+      expect((await w.t.fetch(`/catalog-photo/${token}/image`, { method: "GET" })).status).toBe(302);
+    }
+    for (const path of [
+      `/catalog-photo/${tok("2")}/image`,
+      `/catalog-photo/${tok("3")}/thumb`,
+      `/catalog-photo/${tok("4")}/image`,
+      `/catalog-photo/${tok("c")}/image`,
+      `/catalog-photo/${tok("1")}/original`,
+      `/catalog-photo/${tok("1").slice(1)}/image`,
+      `/catalog-photo/${tok("1")}/image/x`,
+      "/catalog-photo/..%2F..%2Fcopy-photos/image",
+    ]) {
+      expect((await w.t.fetch(path, { method: "GET" })).status, path).toBe(404);
+    }
+  });
+});

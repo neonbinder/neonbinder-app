@@ -51,6 +51,22 @@ export const THREAD_COPY = {
   closed: "Closed. Reply anytime to reopen it.",
 } as const;
 
+/**
+ * NEO-381 — a photo suggestion never reopens (the engine's `staysClosed`), so
+ * its thread says what a reply really does. Its collector has Withdraw (the
+ * panel's) and no Close request, so there is no close question for it. Card,
+ * set and sync requests keep `THREAD_COPY` as is.
+ */
+export const PHOTO_THREAD_COPY = {
+  /** Under Send while a photo request is closed. */
+  staysClosed: {
+    collector: "Your reply posts, but this stays closed. To suggest again, use Suggest for the catalog on your copy.",
+    crew: "Your reply posts, but this stays closed.",
+  },
+  /** The thread's gone line once the collector has just withdrawn their photo suggestion. */
+  withdrawn: "Pulled back. Your copy keeps its photo.",
+} as const;
+
 /** A message's time in the reader's own zone: "Dec 2, 3:05 PM". */
 export function messageTime(at: number): string {
   return new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });

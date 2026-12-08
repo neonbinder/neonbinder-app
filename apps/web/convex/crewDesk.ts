@@ -6,7 +6,8 @@
  * `convex/requests.ts`): sync reports (`kind: "sync"`) and card and set
  * requests (`kind: "card" | "set"`).
  *
- * - `mine`: the caller's open asks: card and set requests still open and sync
+ * - `mine`: the caller's open asks: card and set requests (and, NEO-381, photo
+ *   suggestions) still open and sync
  *   reports still open, and, per set and platform, the request id and state of
  *   the caller's newest report there (open or closed), so Sync status can
  *   link "Reported, see thread".
@@ -37,7 +38,11 @@ import { MAX_OPEN_SYNC_REPORTS } from "../lib/collection/sync-report";
 import type { RequestAwaiting } from "../lib/requests/types";
 
 type SyncRequest = Extract<Doc<"requests">, { kind: "sync" }>;
-type CatalogRequest = Exclude<Doc<"requests">, { kind: "sync" }>;
+/** A card or set request, or (NEO-381) a stock photo suggestion: the asks Card Requests decides. */
+type CatalogRequest = Extract<Doc<"requests">, { kind: "card" | "set" | "photo" }>;
+const CATALOG_KINDS = ["card", "set", "photo"] as const;
+const isCatalogRequest = (r: Doc<"requests">): r is CatalogRequest =>
+  r.kind === "card" || r.kind === "set" || r.kind === "photo";
 
 /** Asks of each kind `mine` names (the rest are counted). */
 export const CREW_DESK_SHOWN = 6;
@@ -60,7 +65,8 @@ export const CREW_DESK_REPORT_SCAN = 100;
 
 const requestItemValidator = v.object({
   _id: v.id("requests"),
-  kind: cardRequestKindValidator,
+  /** NEO-381: `photo` is a stock photo suggestion, opened on /admin/card-requests by `_id` like the others. */
+  kind: v.union(cardRequestKindValidator, v.literal("photo")),
   label: v.string(),
   requestedAt: v.number(),
   /** The collector's newest message the crew has not opened (a "New message" row). */
@@ -179,13 +185,13 @@ export const mine = query({
   handler: async (ctx) => {
     const ownerId = await requireSignedIn(ctx);
     const waiting: CatalogRequest[] = [];
-    for (const kind of ["card", "set"] as const) {
+    for (const kind of CATALOG_KINDS) {
       const rows = await ctx.db
         .query("requests")
         .withIndex("by_owner_kind_state_activity", (q) => q.eq("ownerId", ownerId).eq("kind", kind).eq("state", "open"))
         .order("desc")
         .take(MAX_REQUEST_LIST);
-      waiting.push(...rows.filter((r): r is CatalogRequest => r.kind !== "sync"));
+      waiting.push(...rows.filter(isCatalogRequest));
     }
     waiting.sort((a, b) => b.openedAt - a.openedAt);
     const openReports = (
@@ -366,7 +372,7 @@ export const waiting = query({
     ).filter((r) => r.state === "open");
     unread.sort((a, b) => a.openedAt - b.openedAt);
     const requestRows: CatalogRequest[] = [];
-    for (const kind of ["card", "set"] as const) {
+    for (const kind of CATALOG_KINDS) {
       const oldest = await ctx.db
         .query("requests")
         .withIndex("by_kind_state_opened", (q) => q.eq("kind", kind).eq("state", "open"))
@@ -374,7 +380,7 @@ export const waiting = query({
       const ofKind: CatalogRequest[] = [];
       const taken = new Set<string>();
       for (const r of [...unread.filter((u) => u.kind === kind), ...oldest]) {
-        if (r.kind === "sync" || taken.has(r._id)) continue;
+        if (!isCatalogRequest(r) || taken.has(r._id)) continue;
         taken.add(r._id);
         ofKind.push(r);
       }

@@ -28,6 +28,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { assessListingTitle, leftOutOfTitle } from "../../convex/features/generateListing";
 import { chipShowsLabel, titleSourceChips } from "./useTitlePreview";
 
 type PreviewInputs = Parameters<typeof titleSourceChips>[0];
@@ -294,5 +295,75 @@ describe("the preview's inputs keep the card-tag vocabulary (NEO-743)", () => {
       { token: "ZZ", meaning: { kind: "dropped" } },
     ]);
     expect(rows.some((p) => p.endsWith(":BKS") || p.endsWith(":ZZ"))).toBe(false);
+  });
+});
+
+describe("titleSourceChips — a named card reads like its title (NEO-742)", () => {
+  const playerChips = (inputs: PreviewInputs) =>
+    titleSourceChips(inputs)
+      .filter((c) => c.label === "Player")
+      .map((c) => c.value);
+
+  it("a name with extra information is one Card name chip and no Player chip", () => {
+    const chips = titleSourceChips(
+      fullInputs({ playerNames: ["Kip X"], subjectName: "Carl Bodureau" }),
+    );
+
+    expect(chips.filter((c) => c.label === "Card name")).toEqual([
+      { label: "Card name", value: "Carl Bodureau" },
+    ]);
+    expect(chips.some((c) => c.label === "Player")).toBe(false);
+    expect(chips.some((c) => c.value === "Kip X")).toBe(false);
+    // It sits where the players did.
+    expect(chips.map((c) => c.label)).toEqual(
+      FULL_ORDER.map((l) => (l === "Player" ? "Card name" : l)),
+    );
+  });
+
+  it("a name that says more than the players is whole, whatever the players are", () => {
+    const chips = titleSourceChips(
+      fullInputs({ playerNames: ["Pete Rose"], subjectName: "Pete Rose MGR" }),
+    );
+
+    expect(chips).toContainEqual({ label: "Card name", value: "Pete Rose MGR" });
+    expect(playerChips(fullInputs({ playerNames: ["Pete Rose"], subjectName: "Pete Rose MGR" }))).toEqual([]);
+  });
+
+  it("a people-only name is Player chips for the parts the title prints, not the NB names", () => {
+    const inputs = fullInputs({
+      playerNames: ["Dwight Gooden", "Darryl Strawberry"],
+      printedPlayerNames: ["Doc Gooden", "Straw"],
+      subjectName: "Doc Gooden & Straw",
+    });
+
+    expect(playerChips(inputs)).toEqual(["Doc Gooden", "Straw"]);
+    expect(titleSourceChips(inputs).some((c) => c.label === "Card name")).toBe(false);
+  });
+
+  it("every people-only part is a chip, in card order, even one the length cut drops", () => {
+    const inputs = fullInputs({
+      playerNames: ["Gunnar Henderson", "Ken Griffey Jr.", "Julio Rodriguez", "Pete Alonso"],
+      subjectName:
+        "Gunnar Henderson & Ken Griffey Jr. & Julio Rodriguez & Pete Alonso",
+      setName: "Topps Chrome Update Series Rainbow Foil Edition Extra Long",
+      cardVariation: "Wearing sunglasses and a very long variation description here",
+    });
+
+    // Every part keeps its chip, in card order; one the cut drops also shows
+    // in the left-out pills, as on main.
+    expect(playerChips(inputs)).toEqual(inputs.subjectName!.split(" & "));
+    expect(leftOutOfTitle(inputs, assessListingTitle(inputs).title).length).toBeGreaterThan(0);
+  });
+
+  it("no card name gives the players, in today's order", () => {
+    const noName = fullInputs({ playerNames: ["A One", "B Two"] });
+    expect(labels(noName)).toEqual(
+      FULL_ORDER.flatMap((l) => (l === "Player" ? ["Player", "Player"] : [l])),
+    );
+    expect(playerChips(noName)).toEqual(["A One", "B Two"]);
+    // A placeholder is no name.
+    const placeholder = fullInputs({ playerNames: ["A One"], subjectName: "Card #4" });
+    expect(labels(placeholder)).toEqual(FULL_ORDER);
+    expect(playerChips(placeholder)).toEqual(["A One"]);
   });
 });

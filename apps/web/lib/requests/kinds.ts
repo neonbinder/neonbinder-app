@@ -46,6 +46,16 @@ export const REQUEST_KINDS: Record<RequestKind, RequestKindInfo> = {
     threadResolutions: [],
     noteRequired: [],
   },
+  // NEO-381 — a collector's suggested stock photo for a catalog card.
+  // Approve and decline go through `catalogPhotos.approve`/`decline` (they
+  // move or delete files), never the thread's close.
+  photo: {
+    label: "Photo suggestion",
+    chip: "catalog",
+    resolutions: ["added", "declined"],
+    threadResolutions: [],
+    noteRequired: [],
+  },
 };
 
 /** The kinds in a stable order (the registry's key order). */

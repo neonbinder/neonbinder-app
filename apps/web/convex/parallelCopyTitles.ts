@@ -92,6 +92,8 @@ const listingInputsValidator = v.object({
   cameoNames: v.optional(v.array(v.string())),
   // NEO-645 — a non-player card's own name, titled ahead of its cameos.
   subjectName: v.optional(v.string()),
+  // NEO-742 — the players' names as the card printed them.
+  printedPlayerNames: v.optional(v.array(v.string())),
   year: v.optional(v.string()),
   manufacturer: v.optional(v.string()),
   manufacturerBrandUnknown: v.optional(v.boolean()),

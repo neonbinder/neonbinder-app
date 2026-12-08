@@ -74,7 +74,7 @@ test(
       const frontTile = panel.getByRole("button", { name: "Open front of Raw, Excellent", exact: true });
       const tilePicture = frontTile.getByRole("img", { name: "Front of Raw, Excellent", exact: true });
       // The photo as added: portrait, the precondition the turn changes (R2).
-      expect(await servedPhotoSize(page, tilePicture, "src")).toEqual({ w: 50, h: 70 });
+      expect(await servedPhotoSize(page, tilePicture, "src", "copy")).toEqual({ w: 50, h: 70 });
       // Every save and Undo sweeps the file it replaces. Read a new file only once the
       // picture has left the old one's address, or the read can land on it mid-sweep.
       const fileOf = async (picture: typeof tilePicture) =>
@@ -111,7 +111,7 @@ test(
       await expect(viewer.getByText("Touching it up…", { exact: true })).toHaveCount(0);
       // A new file, landscape: the old one turned a quarter.
       await expect(viewerPicture).not.toHaveAttribute("src", asAdded);
-      expect(await servedPhotoSize(page, viewerPicture, "src")).toEqual({ w: 70, h: 50 });
+      expect(await servedPhotoSize(page, viewerPicture, "src", "copy")).toEqual({ w: 70, h: 50 });
       const turned = await fileOf(viewerPicture);
       await expectAccessible(page, { within: viewer, label: "Card photo viewer, an edited photo landed" });
 
@@ -121,7 +121,7 @@ test(
       await expect(form).toBeVisible();
       await expect(frontTile).toBeFocused();
       // The tile shows the new file too.
-      expect(await servedPhotoSize(page, tilePicture, "src")).toEqual({ w: 70, h: 50 });
+      expect(await servedPhotoSize(page, tilePicture, "src", "copy")).toEqual({ w: 70, h: 50 });
 
       // --- A reload keeps it: the line's own thumbnail is the turned photo ---------------------
       await page.reload();
@@ -132,12 +132,12 @@ test(
       await expect(form.or(editLine)).toBeVisible();
       if (await form.isVisible()) {
         // The drawer came back already editing the line (its URL says so): the photo is in the box.
-        expect(await servedPhotoSize(page, tilePicture, "src")).toEqual({ w: 70, h: 50 });
+        expect(await servedPhotoSize(page, tilePicture, "src", "copy")).toEqual({ w: 70, h: 50 });
       } else {
         const lineThumb = yourCopies
           .getByRole("button", { name: "Open photos of Raw, Excellent", exact: true })
           .getByRole("img", { name: "Front of Raw, Excellent", exact: true });
-        expect(await servedPhotoSize(page, lineThumb, "src")).toEqual({ w: 70, h: 50 });
+        expect(await servedPhotoSize(page, lineThumb, "src", "copy")).toEqual({ w: 70, h: 50 });
         await editLine.click();
         await expect(form).toBeVisible();
       }
@@ -187,7 +187,7 @@ test(
       await expect(said(EDIT_LANDED)).toBeVisible({ timeout: EDIT_LANDS });
       // The saved file is the crop the readout named.
       await expect(viewerPicture).not.toHaveAttribute("src", turned);
-      expect(await servedPhotoSize(page, viewerPicture, "src")).toEqual(cropped);
+      expect(await servedPhotoSize(page, viewerPicture, "src", "copy")).toEqual(cropped);
       const croppedFile = await fileOf(viewerPicture);
 
       // --- Undo puts the turned photo back -------------------------------------------------------
@@ -195,7 +195,7 @@ test(
       await expect(said("Put back the photo from before.")).toBeVisible();
       await expect(tools.getByRole("button", { name: "Undo", exact: true })).toHaveCount(0);
       await expect(viewerPicture).not.toHaveAttribute("src", croppedFile);
-      expect(await servedPhotoSize(page, viewerPicture, "src")).toEqual({ w: 70, h: 50 });
+      expect(await servedPhotoSize(page, viewerPicture, "src", "copy")).toEqual({ w: 70, h: 50 });
       await viewer.getByRole("button", { name: "Close", exact: true }).click();
       await expect(viewer).toBeHidden();
       await expect(frontTile).toBeFocused();
