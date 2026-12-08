@@ -6,7 +6,7 @@
  * of that data taken away.
  */
 
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -440,13 +440,107 @@ describe("the sync status (review round 4)", () => {
   it("the frame says how bad it is: danger for a failed sync, warning for held-back cards, plain for cards waiting", () => {
     const data = getDashboard();
     const status = data.syncStatus!;
-    expect(syncFrame(status)).toBe("warn");
-    expect(syncFrame({ ...status, problems: [{ ...status.problems[0], failure: "It didn't go through." }] })).toBe("danger");
+    // The demo has one card only the crew can fix: that is an error, so the frame is the danger rule.
+    expect(syncFrame(status)).toBe("danger");
+    const fixes = status.problems.filter((p) => p.crewFix === undefined);
+    expect(syncFrame({ ...status, problems: fixes })).toBe("warn");
+    expect(syncFrame({ ...status, problems: [{ ...fixes[0], failure: "It didn't go through." }] })).toBe("danger");
     expect(syncFrame({ ...status, problems: [] })).toBe("plain");
-    draw(data);
+    draw({ ...data, syncStatus: { ...status, problems: fixes } });
     const sync = screen.getByRole("region", { name: "Sync status" });
     expect(sync.className).toContain("border-notice-warn-rule");
     expect(sync.className).not.toContain("border-notice-danger-rule");
+    cleanup();
+    draw(data);
+    expect(screen.getByRole("region", { name: "Sync status" }).className).toContain("border-notice-danger-rule");
+  });
+
+  it("errors come first, in pink; the cards the seller fixes follow in yellow, whichever order the read named them", () => {
+    const data = getDashboard();
+    const status = data.syncStatus!;
+    const pink = status.problems.find((p) => p.crewFix === "all")!;
+    expect(pink).toBeTruthy();
+    // The read named the crew's set last.
+    draw({ ...data, syncStatus: { ...status, problems: [...status.problems.filter((p) => p !== pink), pink] } });
+    const sync = screen.getByRole("region", { name: "Sync status" });
+    const headings = within(sync).getAllByRole("heading", { level: 3 });
+    expect(headings[0].textContent).toBe(`${pink.setLabel} on BuySportsCards`);
+    const errorLink = within(sync).getByRole("link", { name: new RegExp(`^${pink.cards[0].card.title.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`) });
+    expect(errorLink.className).toContain("border-notice-danger-rule");
+    expect(errorLink.className).not.toContain("border-notice-warn-rule");
+    expect(errorLink.textContent).toContain(pink.cards[0].reason);
+    const yellow = within(sync).getAllByRole("link", { name: /No price yet|need a photo/ });
+    expect(yellow.length).toBeGreaterThan(0);
+    for (const link of yellow) {
+      expect(link.className).toContain("border-notice-warn-rule");
+      expect(before(errorLink, link)).toBe(true);
+    }
+  });
+
+  it("within one set the crew's tiles lead the collector's, and a failure leads both", () => {
+    const data = getDashboard();
+    const status = data.syncStatus!;
+    const finest = status.problems.find((p) => p.cards.length > HELD_PREVIEW)!;
+    const cards = finest.cards.map((c, i) => (i === finest.cards.length - 1 ? { ...c, code: "noLink" as const } : c));
+    const set = { ...finest, cards, failure: "The marketplace didn't answer.", crewFix: undefined };
+    draw({ ...data, syncStatus: { ...status, problems: [set] } });
+    const article = screen.getByRole("article", { name: `${set.setLabel} on eBay` });
+    const failure = within(article).getByText("The marketplace didn't answer.");
+    const links = within(article).getAllByRole("link");
+    // The last-named card is the crew's, and shows first.
+    expect(links[0].getAttribute("href")).toContain(encodeURIComponent(String(cards[cards.length - 1].card.id)));
+    expect(before(failure, links[0])).toBe(true);
+  });
+
+  describe("Show all reads the set's own list, once, in place", () => {
+    const more = [
+      { cardId: "card-x1", title: "#9 Player Nine", reason: "No price yet. Set one on the card, or a common price for the set.", code: "noPrice" as const },
+      { cardId: "card-x2", title: "#12 Player Twelve", reason: "eBay has no match for this card yet, so there's nowhere to list it.", code: "noLink" as const },
+    ];
+    function setOf(loadAll: () => Promise<typeof more>) {
+      const data = getDashboard();
+      const finest = data.syncStatus!.problems.find((p) => p.cards.length > HELD_PREVIEW)!;
+      const set = { ...finest, cards: finest.cards.slice(0, 3), heldBack: 10, loadAll };
+      return { data: { ...data, syncStatus: { pending: [], problems: [set], more: false } }, set };
+    }
+
+    it("the button replaces the link to Sync status; it reads once and lists the rest, the error first", async () => {
+      const loadAll = vi.fn(async () => more);
+      const { data, set } = setOf(loadAll);
+      draw(data);
+      const sync = screen.getByRole("region", { name: "Sync status" });
+      expect(within(sync).queryByRole("link", { name: /more cards on Sync status/ })).toBeNull();
+      expect(loadAll).not.toHaveBeenCalled();
+      const showAll = within(sync).getByRole("button", { name: `Show all 10 held back in ${set.setLabel} on eBay` });
+      expect(showAll.textContent).toMatch(/^Show all 10 \(\+7\)/);
+      fireEvent.click(showAll);
+      await waitFor(() => expect(within(sync).getByRole("link", { name: /#12 Player Twelve/ })).toBeTruthy());
+      expect(loadAll).toHaveBeenCalledTimes(1);
+      const article = within(sync).getByRole("article", { name: `${set.setLabel} on eBay` });
+      const tiles = within(article).getAllByRole("listitem");
+      expect(tiles).toHaveLength(5);
+      // The crew's card, read last, shows first and pink; the one it read beside the named ones is yellow.
+      expect(within(tiles[0]).getByRole("link").textContent).toContain("#12 Player Twelve");
+      expect(within(tiles[0]).getByRole("link").className).toContain("border-notice-danger-rule");
+      expect(within(tiles[4]).getByRole("link").textContent).toContain("#9 Player Nine");
+      expect(within(tiles[4]).getByRole("link").className).toContain("border-notice-warn-rule");
+      fireEvent.click(within(sync).getByRole("button", { name: `Show fewer held back in ${set.setLabel} on eBay` }));
+      fireEvent.click(within(sync).getByRole("button", { name: `Show all 10 held back in ${set.setLabel} on eBay` }));
+      expect(loadAll).toHaveBeenCalledTimes(1);
+    });
+
+    it("a read that fails falls back to the link on Sync status", async () => {
+      const loadAll = vi.fn(async () => {
+        throw new Error("no");
+      });
+      const { data, set } = setOf(loadAll);
+      draw(data);
+      const sync = screen.getByRole("region", { name: "Sync status" });
+      fireEvent.click(within(sync).getByRole("button", { name: `Show all 10 held back in ${set.setLabel} on eBay` }));
+      await waitFor(() =>
+        expect(within(sync).getByRole("link", { name: `7 more cards on Sync status, held back in ${set.setLabel} on eBay` })).toBeTruthy(),
+      );
+    });
   });
 
   it("one held-back card is told to fix it; several, each one", () => {
@@ -470,7 +564,7 @@ describe("the sync status (review round 4)", () => {
     expect(within(sync).getByRole("button", { name: `Show all ${finest.cards.length} held back in ${finest.setLabel} on eBay` })).toBeTruthy();
   });
 
-  it("a set whose last sync failed says so after its held-back cards; the cards it does not name open on Sync status", () => {
+  it("a set whose last sync failed says so before its held-back cards; the cards it does not name open on Sync status", () => {
     const data = getDashboard();
     const set = { ...data.syncStatus!.problems[0], failure: "The marketplace didn't answer.", heldBack: 5 };
     draw({ ...data, syncStatus: { pending: [], problems: [set], more: true } });
@@ -478,9 +572,9 @@ describe("the sync status (review round 4)", () => {
     const failure = within(sync).getByText("The marketplace didn't answer.");
     expect(within(sync).getByText("5 cards held back from eBay. Fix each one on its card and it goes up next sync:")).toBeTruthy();
     expect(sync.className).toContain("border-notice-danger-rule");
-    // Held-back cards lead: every named card comes before the failure sentence.
+    // Errors lead: the failure sentence comes before every named card.
     for (const link of within(sync).getAllByRole("link", { name: /No price yet|need a photo/ })) {
-      expect(before(link, failure)).toBe(true);
+      expect(before(failure, link)).toBe(true);
     }
     const rest = within(sync).getByRole("link", { name: `${5 - set.cards.length} more cards on Sync status, held back in ${set.setLabel} on eBay` });
     expect(rest.getAttribute("href")).toBe("/demo/inventory?tab=sync");

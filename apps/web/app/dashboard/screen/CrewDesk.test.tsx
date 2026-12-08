@@ -200,44 +200,47 @@ describe("a mixed set's tiles say which cards are the crew's", () => {
   const tiles = (set: SyncProblemSet) =>
     within(screen.getByRole("article", { name: `${set.setLabel} on eBay` })).getAllByRole("listitem");
 
-  it("tags each crew tile \"On our crew\" in words, and sorts them after the collector's own", () => {
+  it("tags each crew tile \"On our crew\" in words, and sorts them before the collector's own", () => {
     const { data, set } = mixedSet(3, 1);
     draw(data, crewOf());
     const items = tiles(set);
     expect(items).toHaveLength(3);
-    // The read named the crew's card first; it shows last.
+    // The crew's card is an error: it shows first, in pink, and the collector's own follow in yellow.
     const hrefOf = (li: HTMLElement) => decodeURIComponent(within(li).getByRole("link").getAttribute("href") ?? "");
-    expect(hrefOf(items[2])).toContain(String(set.cards[0].card.id));
-    expect(hrefOf(items[0])).toContain(String(set.cards[1].card.id));
-    expect(within(items[2]).getByText("On our crew")).toBeTruthy();
-    expect(within(items[0]).queryByText("On our crew")).toBeNull();
+    expect(hrefOf(items[0])).toContain(String(set.cards[0].card.id));
+    expect(hrefOf(items[2])).toContain(String(set.cards[2].card.id));
+    expect(within(items[0]).getByRole("link").className).toContain("border-notice-danger-rule");
+    expect(within(items[1]).getByRole("link").className).toContain("border-notice-warn-rule");
+    expect(within(items[0]).getByText("On our crew")).toBeTruthy();
     expect(within(items[1]).queryByText("On our crew")).toBeNull();
+    expect(within(items[2]).queryByText("On our crew")).toBeNull();
     // The tag is part of the tile's link, so a reader hears it too.
-    expect(within(items[2]).getByRole("link").textContent).toContain("On our crew");
+    expect(within(items[0]).getByRole("link").textContent).toContain("On our crew");
   });
 
-  it("a title-too-long held card is a crew card: tagged \"On our crew\" and sorted after the collector's own", () => {
+  it("a title-too-long held card is a crew card: tagged \"On our crew\" and sorted before the collector's own", () => {
     const { data, set } = mixedSet(3, 0);
     const cards = set.cards.map((c, i) => (i === 0 ? { ...c, code: "titleTooLong" as const } : c));
     const withTitle = { ...set, cards, crewFix: "some" as const };
     draw({ ...data, syncStatus: { ...data.syncStatus!, problems: [data.syncStatus!.problems[0], withTitle] } }, crewOf());
     const items = tiles(withTitle);
     expect(items).toHaveLength(3);
-    expect(within(items[2]).getByText("On our crew")).toBeTruthy();
-    expect(within(items[0]).queryByText("On our crew")).toBeNull();
+    expect(within(items[0]).getByText("On our crew")).toBeTruthy();
     expect(within(items[1]).queryByText("On our crew")).toBeNull();
+    expect(within(items[2]).queryByText("On our crew")).toBeNull();
   });
 
-  it("the crew's tiles fold past the preview behind the collector's own, and Show all brings them", () => {
+  it("the crew's tiles lead the preview, the collector's own fold behind them, and Show all brings them", () => {
     const { data, set } = mixedSet(8, 2);
     draw(data, crewOf());
     expect(tiles(set)).toHaveLength(HELD_PREVIEW);
-    expect(screen.queryAllByText("On our crew")).toHaveLength(0);
+    expect(screen.queryAllByText("On our crew")).toHaveLength(2);
     fireEvent.click(screen.getByRole("button", { name: new RegExp(`^Show all 8 held back in ${set.setLabel}`) }));
     const items = tiles(set);
     expect(items).toHaveLength(8);
-    expect(within(items[6]).getByText("On our crew")).toBeTruthy();
-    expect(within(items[7]).getByText("On our crew")).toBeTruthy();
+    expect(within(items[0]).getByText("On our crew")).toBeTruthy();
+    expect(within(items[1]).getByText("On our crew")).toBeTruthy();
+    expect(screen.queryAllByText("On our crew")).toHaveLength(2);
   });
 
   it("a set whose every card is the crew's carries no tags: the lead says it once", () => {
@@ -252,7 +255,7 @@ describe("a mixed set's tiles say which cards are the crew's", () => {
     expect(screen.queryAllByText("On our crew")).toHaveLength(0);
   });
 
-  it("heldOrder keeps each kind in the read's order", () => {
+  it("heldOrder puts the crew's errors first and keeps each kind in the read's order", () => {
     const cards = [
       { id: 1, code: "noLink" as const },
       { id: 2, code: "noPrice" as const },
@@ -260,7 +263,7 @@ describe("a mixed set's tiles say which cards are the crew's", () => {
       { id: 4 },
       { id: 5, code: "noPhoto" as const },
     ];
-    expect(heldOrder(cards).map((c) => c.id)).toEqual([2, 4, 5, 1, 3]);
+    expect(heldOrder(cards).map((c) => c.id)).toEqual([1, 3, 2, 4, 5]);
   });
 });
 
