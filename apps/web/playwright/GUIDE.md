@@ -74,7 +74,11 @@ Reference specs that show the patterns below:
      site; (3) a step that ALSO drives SportLots keeps its old ceiling while
      SportLots is live and follows (1) and (2) while it is paused, through
      `expectStepWithSportLots` (`support/marketplace-wait.ts`), the one place a
-     budget branches on `env.SL_PAUSED`. Never invent a number: a measurement from
+     budget branches on `env.SL_PAUSED`. A parallel build is followed one parallel at
+     a time (Jason, 2026-12-08, NEO-722): each "Building parallels of X — k of N"
+     heading change is a change the operator sees, so each tick gets its own 7 s
+     plus BSC credit through `followParallelBuild` (`support/set-builder.ts`), never
+     one wait across the whole run. Never invent a number: a measurement from
      a green run, plus 7 s. The measurements in the site comments ("measured on
      the #487 merge-group run (GUIDE)") come from the #487 merge-group run,
      GitHub Actions run 43725066956. If a tightened step goes red in CI, restore that one
@@ -351,7 +355,12 @@ test("<title states the feature>", { tag: ["@set-selector"] }, async ({ page, si
   `addCustomEntry`, `addCustomManufacturer`, `selectOrCreate`,
   `syncChecklistButton`, and the drills `drillToSet` (2024 Topps Chrome),
   `drillToBaseVariant`, `drillToColdManufacturer`, `drillToCustom`,
-  `drillToCustomSet`, `customSport`, `readAttachedTwinId`. Overrides are an
+  `drillToCustomSet`, `customSport`, `readAttachedTwinId`,
+  `followParallelBuild(page, source, { what })` (NEO-722: follows a parallel build's
+  "Building parallels of <source> — k of N" heading tick by tick, each tick its own
+  `expectAfterMarketplace` labelled `<what>: parallel k of N`, fails when k does not
+  advance, returns the end heading's text, e.g. "Base parallels — stopped after 1 of N").
+  Overrides are an
   options object: `drillToSet(page, env, { set: "Topps Stars of MLB Network" })`.
   `openAttributesPanel(page)` opens the selected row's attributes panel when it
   is closed (NEO-496): it opens itself at the set level only, and a row's
