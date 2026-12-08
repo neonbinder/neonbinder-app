@@ -58,3 +58,13 @@ Related: [[reference_survey_fake_bsc_recordings_for_a_fixture]], [[patterns_trai
   Save/Discard, so a row filtered on its Forget button vanishes mid-rename. Filter on the token pill
   (`has: getByText(token, { exact: true })`).
 - Blue proof on the tile: sr-only `To check` count 1, `To fix` count 0.
+
+**What the blue check moved in existing specs (desktop sweep, 2026-12-07):** only pill counts on
+cards whose LAST pink is cleared mid-spec: the card stays in "N need you" as blue, so the to-fix
+count drops and the total does not (Roanoke's LIVE_PLAYER carries TR; Fort Worth #17 Scorch MAS).
+Prove the reason with `tidyTile(page, "Card tag")` described "To check" before Save & next (a
+single token's tile is "Card tag", several "Card tags"). Specs whose tagged cards stay pink, or are
+walked by `walkAnsweringEverything`/`tidyForTheParallelBuild`, did not move.
+Separately, the Title tile's "Shorten the set name for every card" opens on the set row's bare
+name when clicked before the card's `previewListingTitle` answers (no perceivable loading state):
+an intermittent red in the 1996 Score spec, a product race, not a spec fix.

@@ -40,8 +40,9 @@
 //      Gretzky" row, and no "Player Wayne Gretzky" row; the Listing title tile shows the rebuilt
 //      title. Save & next is usable (nothing is left pink on the card, the held line is gone) and moves on; Back returns to
 //      #17 with the cameo still on it and no Sources disagree tile (the card keeps only the result).
-//   4. Save for later: the pill drops by #17, to "17 need you, 15 to fix" (a cameo is not the
-//      card's player, so #17 has no career gap).
+//   4. Save for later: #17 leaves the to-fix count, to "18 need you, 15 to fix" (a cameo is not
+//      the card's player, so #17 has no career gap). It stays one of the 18: BSC's chip on #17 is a
+//      card tag NB has no word for, a blue "Card tag" check (NEO-743), which never holds Save & next.
 //   5. The saved card reads back in its drawer: Card name "Scorch", the rebuilt Card title.
 //
 // The expected title was computed first with `assessListingTitle` (npx tsx), as the commit's
@@ -233,6 +234,9 @@ test(
     await expectAccessible(page, { within: walk, label: "Tidy Up walk, the cameo shortcut taken" });
 
     // Nothing on #17 is pink any more: the held line is gone and Save & next takes it and moves on.
+    // Its one check left is blue (NEO-743: BSC's chip is a tag NB has no word for), and blue never
+    // holds Save & next.
+    await expect(tidyTile(page, "Card tag")).toHaveAccessibleDescription("To check");
     await expect(tidyFooterButton(page, "saveAndNext", { usable: true })).toBeVisible();
     await expect(mustFixLine(page)).toHaveCount(0);
     await saveAndNext(page);
@@ -246,9 +250,12 @@ test(
     // sitting that made it (J4: "Once you pick a source, the card keeps only the result.").
     await expect(tidyTile(page, "Sources disagree")).toHaveCount(0);
 
-    // ── 4. The pill drops by #17 ──
+    // ── 4. The pill's to-fix count drops by #17 ──
+    // #17 is no longer pink but still needs you: its blue Card tag check stays until the tag is
+    // named or dropped (nothing records a card as seen).
+    await expect(tidyTile(page, "Card tag")).toHaveAccessibleDescription("To check");
     await saveForLater(page);
-    await expect(pill).toHaveAccessibleName(pillName(17, 15));
+    await expect(pill).toHaveAccessibleName(pillName(18, 15));
 
     // ── 5. The saved card reads back ──
     await openOneMarketplaceSetBase(page, env, { set: SET });

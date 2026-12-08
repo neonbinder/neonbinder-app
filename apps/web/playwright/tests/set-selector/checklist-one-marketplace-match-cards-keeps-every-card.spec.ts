@@ -122,13 +122,14 @@ const COLLEGE_TEAM = "Wisconsin Badgers";
 /** NEO-645: the name given, on the walk's "Card name" tile, to the hand-added card (STEP 10b). */
 const HAND_CARD_NAME = "Team Card";
 /**
- * The pill's whole name: "1 needs you, 1 to fix" / "N need you, N to fix". On this fixture every
- * counted card is pink at every read: until its name is answered it is a player-name item, and
- * its printed team is a team-name item until "Not a team", then "no team" until a team is saved.
- * So the to-fix count is always the whole count.
+ * The pill's whole name: "1 needs you, 1 to fix" / "N need you, M to fix". On this fixture every
+ * counted card is pink at every read but the last: until its name is answered it is a player-name
+ * item, and its printed team is a team-name item until "Not a team", then "no team" until a team
+ * is saved. So the to-fix count is the whole count, until STEP 11 clears LIVE_PLAYER's last pink
+ * and his card stays on as blue (NEO-743: BSC's chip on it is a card tag NB has no word for).
  */
-function needYou(n: number): string {
-  return `${n === 1 ? "1 needs you" : `${n} need you`}, ${n} to fix`;
+function needYou(n: number, toFix = n): string {
+  return `${n === 1 ? "1 needs you" : `${n} need you`}, ${toFix} to fix`;
 }
 
 /** LIVE_PLAYER's name row on the open card's Player tile (answered or not). */
@@ -621,6 +622,9 @@ test(
     await expect(pinkTile(page, "Team")).toHaveCount(0);
     await expect(teamTile.getByRole("group", { name: `Team ${team}`, exact: true })).toBeVisible();
     await expect(tidyTile(page, "Career"), "the club is in his career: no gap").toHaveCount(0);
+    // NEO-743: BSC's chip on his card is a tag NB has no word for, so the card keeps one blue
+    // "Card tag" check. Blue never holds Save & next.
+    await expect(tidyTile(page, "Card tag")).toHaveAccessibleDescription("To check");
     await saveAndNext(page);
     // His card may have been the walk's last: the end screen ("1 card fixed") closes with Done,
     // a card with Save for later. Either way nothing else is written.
@@ -628,8 +632,9 @@ test(
     await expect(done.or(tidyFooterButton(page, "saveForLater")).first()).toBeVisible();
     if (await done.isVisible()) await finishTidyWalk(page);
     else await saveForLater(page);
-    // NB272 joined the count at STEP 8 and his card left it: back to the commit's count.
-    await expect(pill).toHaveAccessibleName(needYou(needing));
+    // NB272 joined the count at STEP 8; his card left the to-fix count but stays counted, blue for
+    // its card tag (NEO-743): one more than the commit's count, the commit's count to fix.
+    await expect(pill).toHaveAccessibleName(needYou(needing + 1, needing));
 
     // NEO-645 read-back: the name given at STEP 10b is stored, and Save name rebuilt the title with
     // it, after the levels and ahead of the number (no player or cameo stands between them).
