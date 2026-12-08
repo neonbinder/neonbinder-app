@@ -204,6 +204,51 @@ export function logEbayOAuthOp(props: EbayOAuthLine): void {
 }
 
 /**
+ * NEO-749: one structured line per /myslabs/* call.
+ *
+ * Its own `msg`, for the same reason as `ebay_oauth_call`: it must stay out of
+ * the `browser_login_*` metrics and their alert policies. Built from named
+ * fields only, so the key, the client secret, a bearer or a MySlabs body
+ * passed by mistake cannot reach Cloud Logging. Neither the credential key nor
+ * the account key is logged: both name the user. Never throws.
+ */
+export interface MyslabsLine {
+  msg: "myslabs_call";
+  operation: "connect" | "refresh";
+  /** "fake" when the credential key was a fake-session key. Absent otherwise. */
+  target?: "fake";
+  duration_ms: number;
+  success: boolean;
+  status_code: number;
+  /** The closed set the route returns in `error_class`, or a finer tag. */
+  error_class?: string;
+  /** MySlabs' HTTP status, when it answered. */
+  myslabs_status?: number;
+  /** MySlabs' OAuth `error` code, only from a known closed set. */
+  myslabs_error?: string;
+}
+
+export function logMyslabsOp(props: MyslabsLine): void {
+  try {
+    console.log(
+      JSON.stringify({
+        msg: props.msg,
+        operation: props.operation,
+        target: props.target,
+        duration_ms: props.duration_ms,
+        success: props.success,
+        status_code: props.status_code,
+        error_class: props.error_class,
+        myslabs_status: props.myslabs_status,
+        myslabs_error: props.myslabs_error,
+      }),
+    );
+  } catch {
+    // Logging must never break the request.
+  }
+}
+
+/**
  * Map a browser-service login error to a short stable tag for the
  * adapter-perf dashboard and the NEO-43 alert policies. Mirrors
  * convex/observability.ts::classifyAdapterError.

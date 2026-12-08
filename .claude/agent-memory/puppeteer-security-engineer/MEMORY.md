@@ -20,3 +20,4 @@
 - [Secret Manager expiry update](reference_secret_manager_expiry_update.md) — sliding expiry: expireTime + mask expire_time (ttl on update unverified); extend before add
 - [Retry on non-idempotent secret write](reference_retry_on_nonidempotent_secret_write.md) — UNAVAILABLE retry can duplicate a version; prune two back; DEADLINE_EXCEEDED not retried
 - [Layered guard planted break](reference_layered_guard_planted_break.md) — two layers refusing one input: assert the first layer's reason or the planted break stays green
+- [Pasted key client_credentials route](reference_pasted_key_client_credentials_route.md) — base64 id:secret key: re-encode check, key stays in body.key, fake pair only, read-list trap
