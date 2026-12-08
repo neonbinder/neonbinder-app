@@ -15,8 +15,9 @@
 //   2. A box of their own, every other box set to in-person BEFORE MySlabs
 //      connects (connecting lists every card in a listed box), then MySlabs
 //      connected (the hop: the same connect and drain kick as Save key).
-//   3. One copy of each card in the box, each with its own price ($12, over the
-//      $10 default minimum) and a front photo (a slab needs one).
+//   3. The checklist given a common price of $20, then one copy of each card in
+//      the box, each with its own price ($12, over the $10 default minimum) and a
+//      front photo (a slab needs one).
 //   4. Sync: Sync status, followed to rest, reads the set "2 listed" (the
 //      15-minute poll may have listed them first: the line is the proof either
 //      way). The fake holds two slabs for sale, one titled for each card.
@@ -25,29 +26,36 @@
 //      or the cron's poll: the hop passes whichever stored it), Sales shows
 //      "MySlabs order <slab>" for one card, with "Open slab <slab> on MySlabs
 //      (opens in a new tab)" to MySlabs' slab page, and the Pick List lists the
-//      card to pull under MySlabs' order. The line is pulled, and with every
-//      line of the order pulled the order counts as shipped (Jason, 2026-12-08):
-//      after a reload the Pick List no longer holds it.
+//      card to pull under MySlabs' order, and the dashboard's Out the Door holds
+//      "MySlabs order #<slab>" to ship. The line is pulled, and with every line
+//      of the order pulled the order counts as shipped (Jason, 2026-12-08): on a
+//      fresh load the dashboard's Out the Door no longer holds it, and Back, nor
+//      does the Pick List.
 //   6. The minimum raised to $15: Sync status says "1 card under your $15
-//      MySlabs minimum." (card B; A sold its only copy) with "Change your
-//      minimum", which opens the MySlabs settings; Back returns.
+//      MySlabs minimum." (card B at its own $12, not the $20 common price; A
+//      sold its only copy) with "Change your minimum", which opens the MySlabs
+//      settings; Back returns.
 //   7. Tidy up: the minimum back to $10 (A's box count already 0: the sale
-//      took its only copy), B's copy out through its drawer, the box deleted, and MySlabs disconnected
+//      took its only copy), B's copy out through its drawer, the common price
+//      cleared, the box deleted, and MySlabs disconnected
 //      (which takes B's slab down). The afterEach restores the minimum and
 //      disconnects on a failure.
 // axe (light and dark) on Sync status with the cards listed, on Sales with the
-// order, on the Pick List and on Sync status with the under-minimum line.
+// order, on Out the Door with it, on the Pick List and on Sync status with the
+// under-minimum line.
 //
 // What would turn this red: a card left off MySlabs (no "2 listed", a slab
 // missing on the fake), a pending sale shown as a sale, a paid sale missing
-// from Sales or the Pick List or named for another marketplace, an order that
-// stays on the Pick List after its last line is pulled, no
-// under-minimum line (or one that counts the sold card).
+// from Sales, Out the Door or the Pick List or named for another marketplace,
+// a paid order that stays in Out the Door (or on the Pick List) after its last
+// line is pulled, a slab listed at anything but its copy's own $12.00 (the $20
+// common price, say), no under-minimum line (or one that counts the sold card).
 //
-// Price: the hop lists a slab's id, status and title only, so the price NB sent
-// is not read here; the drain's price rule is pinned by the unit tests
-// (convex/lib/myslabsListing.test.ts). "2 listed" says both cards passed the
-// minimum, so each went at a price of $10 or more.
+// Price: the hop lists each slab's price as NB sent it, so both slabs are read
+// at $12.00, their copies' own price, with the checklist's common price at $20
+// (Jason, NEO-749 Q1: "a slab with no price of its own is HELD; never the
+// common price"). The HELD half is pinned by the unit tests
+// (convex/lib/myslabsListing.test.ts): it would need a third copy here.
 //
 // Waits. Every step gets the standard 7 s budget (GUIDE hard rule 3), the
 // MySlabs calls included (the fake answers at once, as the eBay and BSC fakes
@@ -62,7 +70,8 @@
 // (removed), and ONE paid MySlabs order, which stays stored until the pass's
 // reset (MySlabs reports no shipped state, so pulling its line is what ships it
 // and takes it off the Pick List and the dashboard's Out the Door). The set and
-// its cards stand.
+// its cards stand. The checklist's common price (on the per-attempt set, so
+// nothing else reads it) is cleared in the tidy-up.
 //
 // Minted names (set, box, players) are single tokens from `env.ATTEMPT_TOKEN`.
 import path from "node:path";
@@ -100,6 +109,8 @@ const MANUFACTURER = "Topps";
 const INSERT = "Slabs";
 /** Each card's own price: over the $10 default minimum, under the $15 one step 6 sets. */
 const PRICE = "12";
+/** The checklist's common price: over both minimums, so a slab that took it would list and never count as under. */
+const COMMON_PRICE = "20";
 const DEFAULT_MINIMUM = "10";
 const RAISED_MINIMUM = "15";
 
@@ -267,6 +278,15 @@ test(
     await expect(boxList.getByRole("textbox")).toHaveCount(2);
     await expect(sync).not.toHaveAttribute("aria-disabled", "true");
 
+    // The checklist's common price, different from (and over) each copy's own: Q1, never the common price.
+    await checklist.getByRole("button", { name: `Set a common price for ${TITLE}`, exact: true }).click();
+    const commonPrice = checklist.getByRole("textbox", { name: "Common price", exact: true });
+    await expect(commonPrice).toBeFocused();
+    await commonPrice.fill(COMMON_PRICE);
+    await page.keyboard.press("Enter");
+    await expect(said(`Common price for ${TITLE} is $${COMMON_PRICE}.00`)).toBeVisible();
+    await expect(commonPrice).toBeHidden();
+
     // Each card's short name, as its quantity field names it ("Quantity of <card> in <box>").
     const shortOf = async (player: string): Promise<string> => {
       const field = boxList.getByRole("textbox", { name: new RegExp(`^Quantity of .*\\b${escapeRe(player)}\\b.* in ${escapeRe(boxName)}$`) });
@@ -333,7 +353,7 @@ test(
     const slabB = slabOf(players.b);
     expect(slabA.status, "card A's slab is for sale").toBe("ON_SALE");
     expect(slabB.status, "card B's slab is for sale").toBe("ON_SALE");
-    // The price NB sent is the copy's own ($12.00), never the common price.
+    // The price NB sent is the copy's own ($12.00), never the checklist's $20 common price (Q1).
     expect(slabA.priceCents, "card A's slab went up at its own $12.00").toBe(Number(PRICE) * 100);
     expect(slabB.priceCents, "card B's slab went up at its own $12.00").toBe(Number(PRICE) * 100);
 
@@ -360,6 +380,20 @@ test(
     await expect(slabLink).toHaveAttribute("rel", /noopener/);
     await expectAccessible(page, { label: "Inventory Sales, a paid MySlabs order" });
 
+    // The dashboard's Out the Door: the paid order waits there to ship.
+    const dashboardHeading = page.getByRole("heading", { level: 1, name: "Welcome back, slugger." });
+    const outTheDoor = page.getByRole("region", { name: "Out the Door", exact: true });
+    const doorOrder = outTheDoor.getByRole("article", { name: `MySlabs order #${slabA.id}`, exact: true });
+    await page.goto("/dashboard");
+    await expect(dashboardHeading).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(doorOrder).toBeVisible();
+    await expect(doorOrder.getByText(/^1 card\. Sold /)).toBeVisible();
+    await expectAccessible(page, { within: outTheDoor, label: "Dashboard, Out the Door with a paid MySlabs order" });
+    await page.goBack();
+    // Back is a full load of the Sales tab: the launch gate.
+    await expect(saleOrder).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(page).toHaveURL(/[?&]tab=sales(&|$)/);
+
     // The Pick List: card A to pull, under MySlabs' order.
     await tabs.getByRole("link", { name: "Pick List", exact: true }).click();
     await expect(page).toHaveURL(/[?&]tab=pick(&|$)/);
@@ -376,10 +410,18 @@ test(
     await expect(pulled).toHaveAttribute("aria-pressed", "false");
     await pulled.click();
     await expect(pulled).toHaveAttribute("aria-pressed", "true");
-    // Saved ("Pulled ..." waits for the server): a fresh load of the list no longer holds the order, so it
-    // does not wait on this account's list for later specs (nor in the dashboard's Out the Door).
-    await page.reload();
+    // "Pulled ..." shows only once the server has the pull.
+    await expect(pick.notice(`Pulled ${short.a}`)).toBeVisible();
+    // Every line pulled, the order has shipped: a fresh load of the dashboard has it out of Out the Door ...
+    await page.goto("/dashboard");
+    await expect(dashboardHeading).toBeVisible({ timeout: LAUNCH_GATE });
+    // R2: Out the Door stands (the account sells: other orders, or "All shipped. Nice."), without this order.
+    await expect(outTheDoor).toBeVisible();
+    await expect(doorOrder).toHaveCount(0);
+    // ... and Back (a full load), the Pick List no longer holds it, so it waits on no later spec's list.
+    await page.goBack();
     await expect(pick.heading).toBeVisible({ timeout: LAUNCH_GATE });
+    await expect(page).toHaveURL(/[?&]tab=pick(&|$)/);
     // The list has loaded (its progress line is up) before the order is looked for.
     await expect(pick.region.getByText(/^\d+ of \d+ pulled$/)).toBeVisible();
     await expect(pick.table.getByRole("link", { name: `MySlabs ${slabA.id} on your Sales tab`, exact: true })).toHaveCount(0);
@@ -433,6 +475,14 @@ test(
       await expect(drawer).toBeHidden();
       await expect(quantityField(tidyBox, short.b, boxName)).toHaveValue("0");
     }
+    // The common price cleared (R7): still the $20 set in step 3.
+    await tidy.getByRole("button", { name: `Change the common price for ${TITLE}`, exact: true }).click();
+    const tidyCommon = tidy.getByRole("textbox", { name: "Common price", exact: true });
+    await expect(tidyCommon).toHaveValue(`${COMMON_PRICE}.00`);
+    await tidyCommon.fill("");
+    await page.keyboard.press("Enter");
+    await expect(said(`Cleared the common price for ${TITLE}`)).toBeVisible();
+    await expect(tidy.getByText("No common price yet", { exact: true })).toBeVisible();
 
     await tabs.getByRole("link", { name: "My Boxes", exact: true }).click();
     await expect(boxSpine(0)).toBeVisible();
