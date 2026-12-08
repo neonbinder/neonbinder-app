@@ -84,7 +84,7 @@ describe("set", () => {
     expect(await wantRows(s)).toHaveLength(0);
   });
 
-  test("refuses a foreign binder, a system container and a gone binder; writes nothing", async () => {
+  test("refuses a foreign binder, the Want List and Up for Trade, and a gone binder; writes nothing", async () => {
     const s = await setup();
     const sys = await s.me.mutation(api.collectionContainers.ensureSystem, {});
     const theirs = await mk(s, "binder", "T", s.them);
@@ -94,7 +94,41 @@ describe("set", () => {
       s.me.mutation(api.collectionWants.set, { cardId: s.fx.gooden1, binderId, on: true });
     await expect(want(theirs)).rejects.toThrow(/isn't in your collection/);
     await expect(want(gone)).rejects.toThrow(/isn't in your collection/);
-    for (const id of [sys.mainId, sys.wantId, sys.tradeId]) await expect(want(id)).rejects.toThrow(/your own binders or boxes/);
+    for (const id of [sys.wantId, sys.tradeId]) await expect(want(id)).rejects.toThrow(/your own binders or boxes/);
+    expect(await wantRows(s)).toHaveLength(0);
+  });
+
+  test("Main takes a want like a user binder; Unsorted and the other system shelves still refuse (NEO-750)", async () => {
+    const s = await setup();
+    const sys = await s.me.mutation(api.collectionContainers.ensureSystem, {});
+    const a = await mk(s, "binder", "A");
+    const set = (binderId: Id<"collectionContainers">) =>
+      s.me.mutation(api.collectionWants.set, { cardId: s.fx.gooden1, binderId, on: true });
+    expect(await set(sys.mainId)).toEqual({ changed: true });
+    expect(await set(sys.mainId)).toEqual({ changed: false });
+    let rows = await wantRows(s);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].binderId).toBe(sys.mainId);
+    expect(await s.me.query(api.collectionWants.list, {})).toEqual([
+      expect.objectContaining({ cardId: s.fx.gooden1, binderId: sys.mainId }),
+    ]);
+    // Re-scoping from Main to a user binder, and back, still works.
+    expect(await set(a)).toEqual({ changed: true });
+    expect((await wantRows(s))[0].binderId).toBe(a);
+    expect(await set(sys.mainId)).toEqual({ changed: true });
+    rows = await wantRows(s);
+    expect(rows).toHaveLength(1);
+    expect(rows[0].binderId).toBe(sys.mainId);
+    // Another system container is still refused, and leaves the Main-scoped want alone.
+    for (const id of [sys.wantId, sys.tradeId]) await expect(set(id)).rejects.toThrow(/your own binders or boxes/);
+    const unsorted = await s.t.run(async (ctx) =>
+      (await ctx.db.query("collectionContainers").collect()).find((c) => c.system === "unsorted"),
+    );
+    expect(unsorted).toBeDefined();
+    await expect(set(unsorted!._id)).rejects.toThrow(/your own binders or boxes/);
+    expect((await wantRows(s))[0].binderId).toBe(sys.mainId);
+    // Turning it off clears it.
+    expect(await s.me.mutation(api.collectionWants.set, { cardId: s.fx.gooden1, on: false })).toEqual({ changed: true });
     expect(await wantRows(s)).toHaveLength(0);
   });
 
