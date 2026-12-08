@@ -120,17 +120,22 @@ export default function MySlabsPanel({
   const connected = connection?.connected === true;
   const keyShows = replacing || !connected;
   useEffect(() => {
-    if (focusNext.current === "heading" && phase.kind === "saved" && connected) {
+    const next = focusNext.current;
+    if (next === "heading" && ((phase.kind === "saved" && connected) || phase.kind === "disconnected")) {
       focusNext.current = null;
       headingRef.current?.focus();
-    } else if (focusNext.current === "key" && keyRef.current) {
+    } else if (next === "key" && keyRef.current) {
       focusNext.current = null;
       keyRef.current.focus();
-    } else if (focusNext.current === "replace" && replaceRef.current) {
+    } else if (next === "replace" && replaceRef.current) {
       focusNext.current = null;
       replaceRef.current.focus();
     }
-  }, [phase, connected, keyShows]);
+    // A target that isn't in the page and can't come into it in this state
+    // doesn't wait: left pending, it would pull focus later, when something
+    // unrelated (a pause lifting) finally draws it.
+    if (focusNext.current !== null && !focusCanLand(focusNext.current, phase, connection)) focusNext.current = null;
+  }, [phase, connected, keyShows, connection]);
 
   useEffect(() => {
     if (!confirming && restoreDisconnect.current) {
@@ -174,7 +179,9 @@ export default function MySlabsPanel({
         setDisconnectError(DISCONNECT_FAILED);
         return;
       }
-      focusNext.current = "key";
+      // The key field is where focus goes, unless this state draws no key form
+      // (paused for everyone): then the heading, which is always there.
+      focusNext.current = connection?.configured && !connection.paused ? "key" : "heading";
       setConfirming(false);
       setReplacing(false);
       setKeyText("");
@@ -331,10 +338,13 @@ export default function MySlabsPanel({
           )}
           {body}
           {/* What just happened: always mounted, so it speaks when it fills. */}
-          <PhaseLine phase={phase} />
+          <PhaseLine
+            phase={phase}
+            connected={connected && !connection?.needsReauth && !connection?.paused && !connection?.sellerConflict}
+          />
         </section>
 
-        {connection?.configured && <SettingsSection settings={connection.settings} />}
+        {connection?.configured && connection.connected && <SettingsSection settings={connection.settings} />}
         {connection?.webhookUrl != null && <WebhookSection url={connection.webhookUrl} />}
       </div>
 
@@ -357,11 +367,29 @@ export default function MySlabsPanel({
   );
 }
 
-function PhaseLine({ phase }: { phase: Phase }) {
+/**
+ * Whether the focus target a pending move names can still draw, going by the
+ * connection the page last heard. Unknown or in-between (the query hasn't
+ * caught up with an action yet) counts as "can", so the move waits for it.
+ */
+function focusCanLand(target: "heading" | "key" | "replace", phase: Phase, connection: Connection | undefined): boolean {
+  if (connection === undefined) return true;
+  switch (target) {
+    case "heading":
+      return phase.kind === "saved" || phase.kind === "disconnected";
+    case "key":
+      return connection.configured && !connection.paused;
+    case "replace":
+      return connection.connected && !connection.paused && !connection.sellerConflict && !connection.needsReauth;
+  }
+}
+
+/** `connected`: the key is saved and live now, so "Key saved" is still true. */
+function PhaseLine({ phase, connected }: { phase: Phase; connected: boolean }) {
   const error = phase.kind === "error" || (phase.kind === "disconnected" && phase.notEnded > 0);
   let text = "";
   if (phase.kind === "saving") text = `Checking your key with ${MYSLABS_NAME}…`;
-  else if (phase.kind === "saved") text = `Key saved. ${MYSLABS_NAME} is connected.`;
+  else if (phase.kind === "saved") text = connected ? `Key saved. ${MYSLABS_NAME} is connected.` : "";
   else if (phase.kind === "disconnected")
     text =
       phase.notEnded > 0

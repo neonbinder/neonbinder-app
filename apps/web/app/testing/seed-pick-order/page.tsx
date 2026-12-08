@@ -79,11 +79,8 @@ export default function TestingSeedPickOrderPage() {
   // Repeated params; joined into one stable string so the effect does not
   // re-run on every render for a fresh array.
   const listedParams = JSON.stringify(searchParams.getAll("listed"));
-  // NEO-520: `platform=ebay` seeds an eBay order NB didn't list; no `platform` (or `bsc`) is BuySportsCards.
-  // NEO-749: any other platform is refused, never read as BuySportsCards (a typo'd or MySlabs value must not seed a BSC order).
-  const platformParam = searchParams.get("platform");
-  const platformKnown = platformParam === null || platformParam === "bsc" || platformParam === "ebay";
-  const ebay = platformParam === "ebay";
+  // NEO-520: `platform=ebay` seeds an eBay order NB didn't list; anything else is BuySportsCards.
+  const ebay = searchParams.get("platform") === "ebay";
   const ebayLineParams = JSON.stringify(searchParams.getAll("line"));
   const [status, setStatus] = useState("Initializing...");
   const ranRef = useRef(false);
@@ -92,10 +89,6 @@ export default function TestingSeedPickOrderPage() {
     if (import.meta.env.VITE_CLERK_TESTING_ENABLED !== "true") {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- status readout of an async driver effect; test-only page
       setStatus("Testing mode is not enabled in this environment.");
-      return;
-    }
-    if (!platformKnown) {
-      setStatus("Unknown ?platform= parameter (want bsc or ebay).");
       return;
     }
     if (!orderNo) {
@@ -160,7 +153,6 @@ export default function TestingSeedPickOrderPage() {
     listedParams,
     navigate,
     orderNo,
-    platformKnown,
     redirect,
     seed,
     seedEbay,

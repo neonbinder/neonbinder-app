@@ -341,6 +341,14 @@ describe("the Sales tab", () => {
       expect(orderOf("eBay order 27-11111-22222").textContent).toContain("5 items");
     });
 
+    it("NEO-749: a MySlabs order counts items when any line has no NB card, like eBay", () => {
+      setup({ sales: [sale({ id: "m2", platform: "myslabs", orderNo: "99", totals: { totalCents: 499 }, items: [foreign({ title: "A slab" })] })] });
+      expect(orderOf("MySlabs order 99").textContent).toContain("1 item, $4.99");
+      cleanup();
+      setup({ sales: [sale({ id: "m3", platform: "myslabs", orderNo: "98", items: [{ cardId: "c1", condition: "PSA 10", quantity: 2, priceCents: 100, applied: true }] })] });
+      expect(orderOf("MySlabs order 98").textContent).toContain("2 cards");
+    });
+
     it("an order whose every line has an NB card still counts cards", () => {
       setup({ sales: [ebay([{ cardId: "c1", condition: "NM", quantity: 2, priceCents: 100, applied: true }])] });
       expect(orderOf("eBay order 27-11111-22222").textContent).toContain("2 cards");

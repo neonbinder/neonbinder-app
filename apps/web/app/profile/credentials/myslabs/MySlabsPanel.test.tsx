@@ -178,6 +178,24 @@ describe("Profile → Credentials → MySlabs, connection", () => {
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "MySlabs" })));
   });
 
+  it("\"Key saved\" is only said while the key is live: a pause or a dead key since then silences it", async () => {
+    const view = renderPanel();
+    typeKey(KEY);
+    connection = state({ connected: true });
+    fireEvent.click(screen.getByRole("button", { name: "Save key" }));
+    await waitFor(() => expect(fns["myslabsConnect:saveKey"]).toHaveBeenCalled());
+    view.rerenderFresh();
+    await waitFor(() => expect(screen.getByText("Key saved. MySlabs is connected.")).toBeTruthy());
+    for (const over of [{ paused: true }, { needsReauth: true }, { sellerConflict: true }]) {
+      connection = state({ connected: true, ...over });
+      view.rerenderFresh();
+      expect(screen.queryByText(/^Key saved\./)).toBeNull();
+    }
+    connection = state({ connected: true });
+    view.rerenderFresh();
+    expect(screen.getByText("Key saved. MySlabs is connected.")).toBeTruthy();
+  });
+
   it("a refusal is the server's own sentence, in an alert, and the pasted key stays for another go", async () => {
     fn("myslabsConnect:saveKey").mockResolvedValue({
       ok: false,
@@ -289,6 +307,37 @@ describe("Profile → Credentials → MySlabs, Disconnect", () => {
     await waitFor(() => expect(document.activeElement).toBe(keyField()));
   });
 
+  it("paused: disconnecting draws no key form, so focus lands on the heading and nothing lingers to steal it later", async () => {
+    connection = state({ connected: true, paused: true });
+    const view = renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect MySlabs" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Yes, disconnect" }));
+    connection = state({ connected: false, paused: true });
+    await waitFor(() => expect(fns["myslabsConnect:disconnect"]).toHaveBeenCalled());
+    view.rerenderFresh();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("heading", { level: 2, name: "MySlabs" })));
+    // The pause lifts: the key form draws, and focus stays where the seller has put it.
+    connection = state({ connected: false, paused: false });
+    view.rerenderFresh();
+    expect(keyField()).toBeTruthy();
+    expect(document.activeElement).not.toBe(keyField());
+  });
+
+  it("a pending move to a field that can't draw (not hooked up here) is dropped, not held for later", async () => {
+    connection = state({ connected: true });
+    const view = renderPanel();
+    fireEvent.click(screen.getByRole("button", { name: "Disconnect MySlabs" }));
+    connection = state({ connected: true, configured: false });
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Yes, disconnect" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    view.rerenderFresh();
+    connection = state({ configured: true });
+    view.rerenderFresh();
+    expect(keyField()).toBeTruthy();
+    expect(document.activeElement).not.toBe(keyField());
+  });
+
   it("backing out of the confirm leaves it connected and puts focus back on Disconnect", async () => {
     connection = state({ connected: true });
     renderPanel();
@@ -333,6 +382,18 @@ describe("Profile → Credentials → MySlabs, Disconnect", () => {
 });
 
 describe("Profile → Credentials → MySlabs, listing settings", () => {
+  // Settings show once connected, like eBay's panel.
+  beforeEach(() => {
+    connection = state({ connected: true });
+  });
+
+  it("not connected yet: no settings", () => {
+    connection = state();
+    renderPanel();
+    expect(screen.queryByRole("heading", { name: "Listing settings" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save settings" })).toBeNull();
+  });
+
   it("the defaults: $10 minimum, offers on, $0 shipping", () => {
     renderPanel();
     expect(screen.getByRole("heading", { level: 3, name: "Listing settings" })).toBeTruthy();
@@ -341,8 +402,8 @@ describe("Profile → Credentials → MySlabs, listing settings", () => {
     expect((screen.getByRole("checkbox", { name: "Take offers" }) as HTMLInputElement).checked).toBe(true);
   });
 
-  it("shows the seller's own settings, cents and all, and the settings are there before a key is saved", () => {
-    connection = state({ settings: { minimumCents: 1250, allowOffers: false, shippingCents: 399 } });
+  it("shows the seller's own settings, cents and all", () => {
+    connection = state({ connected: true, settings: { minimumCents: 1250, allowOffers: false, shippingCents: 399 } });
     renderPanel();
     expect((screen.getByLabelText("Minimum price ($)") as HTMLInputElement).value).toBe("12.50");
     expect((screen.getByLabelText("Shipping ($)") as HTMLInputElement).value).toBe("3.99");
@@ -419,7 +480,7 @@ describe("Profile → Credentials → MySlabs, listing settings", () => {
     renderPanel();
     expect(optimistic).toBeTypeOf("function");
     const set = vi.fn();
-    const current = state({ webhookUrl: WEBHOOK });
+    const current = state({ connected: true, webhookUrl: WEBHOOK });
     optimistic!({ getQuery: () => current, setQuery: set }, { on: false });
     expect(set).toHaveBeenCalledWith(expect.anything(), {}, { ...current, settings: { ...current.settings, allowOffers: false } });
     const none = vi.fn();

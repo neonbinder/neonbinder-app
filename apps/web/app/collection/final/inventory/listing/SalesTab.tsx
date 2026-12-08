@@ -205,6 +205,26 @@ function Sales({ listing }: { listing: ListingExtension }) {
   );
 }
 
+/**
+ * NEO-520: an eBay line with no NB card may not be a card at all, so the count
+ * says items. NEO-749: MySlabs reads the same way (a sale NB didn't list is a
+ * slab we hold no card for). BuySportsCards lines are always cards. Same rule
+ * as the dashboard's Out the Door (`unitOf`).
+ */
+function unitOf(sale: Sale): "card" | "item" {
+  switch (sale.platform) {
+    case "bsc":
+      return "card";
+    case "ebay":
+    case "myslabs":
+      return sale.items.some((item) => item.cardId === undefined) ? "item" : "card";
+    default: {
+      const unreachable: never = sale.platform;
+      return unreachable;
+    }
+  }
+}
+
 function Order({
   sale,
   cards,
@@ -225,9 +245,7 @@ function Order({
   const name = PLATFORM_NAME[sale.platform];
   const total = sale.totals.totalCents ?? sale.totals.subtotalCents;
   const copies = sale.items.reduce((n, item) => n + item.quantity, 0);
-  // NEO-520: an eBay line with no NB card may not be a card at all, so the count says items.
-  // BuySportsCards lines are always cards. Same rule as the dashboard's Out the Door (`unitOf`).
-  const unit = sale.platform === "ebay" && sale.items.some((item) => item.cardId === undefined) ? "item" : "card";
+  const unit = unitOf(sale);
   return (
     <li>
       <article

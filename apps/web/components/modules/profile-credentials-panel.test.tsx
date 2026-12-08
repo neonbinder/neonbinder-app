@@ -283,7 +283,7 @@ describe("CredentialsPanel — state matrix", () => {
     expect(screen.queryByText("Security Information")).toBeNull();
   });
 
-  it("NEO-749: the MySlabs tab is its key, settings and webhook, in place, with no sign-in form", () => {
+  it("NEO-749: the MySlabs tab is its key, in place, with no sign-in form and no settings before it is connected", () => {
     setProfile([]);
     render(<CredentialsPanel />, { wrapper: Router });
     fireEvent.click(screen.getByRole("tab", { name: "MySlabs" }));
@@ -291,7 +291,8 @@ describe("CredentialsPanel — state matrix", () => {
     expect(within(panel).getByRole("heading", { level: 2, name: "MySlabs" })).toBeTruthy();
     expect(within(panel).getByLabelText("MySlabs key")).toBeTruthy();
     expect(within(panel).getByRole("button", { name: "Save key" })).toBeTruthy();
-    expect(within(panel).getByRole("heading", { level: 3, name: "Listing settings" })).toBeTruthy();
+    // Settings wait for a connection, as eBay's do.
+    expect(within(panel).queryByRole("heading", { level: 3, name: "Listing settings" })).toBeNull();
     // Nothing password-shaped from the sign-in forms.
     expect(screen.queryByRole("button", { name: "Connect" })).toBeNull();
     expect(document.getElementById("password")).toBeNull();
