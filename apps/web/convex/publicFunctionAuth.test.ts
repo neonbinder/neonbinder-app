@@ -4430,6 +4430,47 @@ describe("NEO-555: the fake eBay test controls are locked like the other testing
 });
 
 /**
+ * NEO-749 — the fake MySlabs test controls (`testing.getMyFakeMyslabsKey`,
+ * `testing.connectMyFakeMyslabsSeller`, `testing.markMyMyslabsSlab`,
+ * `testing.listMyMyslabsSlabs`) and `testing.pollMySalesNow` for MySlabs.
+ * Public because the E2E hop (`/testing/myslabs-fake`) calls them as the
+ * signed-in suite account, so they carry the same locks as the fake eBay's:
+ * refused to an anonymous caller, refused where `TESTING_RESET_SECRET` is unset
+ * (every production deployment), and refused on a deployment whose MySlabs is
+ * not the fake. None takes a namespace or an owner; both come from the
+ * verified Clerk subject (pinned in `testing.fakeMyslabs.test.ts`).
+ */
+describe("NEO-749: the fake MySlabs test controls are locked like the other testing seeds", () => {
+  const cases: Array<[string, (t: ReturnType<typeof convexTest>) => Promise<unknown>]> = [
+    ["testing.getMyFakeMyslabsKey", (t) => t.action(api.testing.getMyFakeMyslabsKey, {})],
+    ["testing.connectMyFakeMyslabsSeller", (t) => t.action(api.testing.connectMyFakeMyslabsSeller, {})],
+    ["testing.markMyMyslabsSlab", (t) => t.action(api.testing.markMyMyslabsSlab, { slabId: "1", event: "PAYMENT_COMPLETE" })],
+    ["testing.listMyMyslabsSlabs", (t) => t.action(api.testing.listMyMyslabsSlabs, {})],
+    ["testing.pollMySalesNow (myslabs)", (t) => t.action(api.testing.pollMySalesNow, { platform: "myslabs" })],
+  ];
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test.each(cases)("%s refuses an anonymous caller", async (_name, call) => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    await expect(call(convexTest(schema, modules))).rejects.toThrow(/Not authenticated/);
+  });
+
+  test.each(cases)("%s throws where TESTING_RESET_SECRET is unset", async (_name, call) => {
+    vi.stubEnv("TESTING_RESET_SECRET", "");
+    await expect(call(convexTest(schema, modules).withIdentity(SIGNED_IN))).rejects.toThrow(/not enabled/);
+  });
+
+  test.each(cases)("%s refuses a deployment whose MySlabs is not the fake", async (_name, call) => {
+    vi.stubEnv("TESTING_RESET_SECRET", "test-enabled");
+    vi.stubEnv("MYSLABS_ENVIRONMENT", "");
+    await expect(call(convexTest(schema, modules).withIdentity(SIGNED_IN))).rejects.toThrow(/does not talk to the fake MySlabs/);
+  });
+});
+
+/**
  * NEO-645 — the One-card Tidy Up surface. Every function is admin-only
  * (`requireAdmin`): the tiles run on the set builder, which sits behind the
  * same gate as `updateCard` and `entityReviewQueue`. The mutations are

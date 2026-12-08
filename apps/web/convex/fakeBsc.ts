@@ -18,6 +18,7 @@ import { v } from "convex/values";
 import { internalAction } from "./_generated/server";
 import { BscConfigError, fakeBscControlFetch, resolveBscTarget } from "./lib/bscHttp";
 import { ebayTargetMode, type EbayTargetMode } from "./lib/ebayEnv";
+import { myslabsConfig } from "./lib/myslabsEnv";
 import {
   fakeBscFaultRuleValidator,
   fakeBscOrderValidator,
@@ -779,4 +780,166 @@ export const ebayTarget = internalAction({
     mode: v.union(v.literal("fake"), v.literal("sandbox"), v.literal("production"), v.literal("unconfigured")),
   }),
   handler: async (): Promise<{ mode: EbayTargetMode }> => ({ mode: ebayTargetMode() }),
+});
+
+// ── The fake MySlabs' test controls (NEO-749) ───────────────────────────────
+//
+// The fake MySlabs lives on the same service as the fake BSC and fake eBay
+// (`services/fake-bsc`, CONTRACT.md "Fake MySlabs"). Like the eBay controls
+// above, these act only when THIS deployment is on the fake MySlabs
+// (`MYSLABS_ENVIRONMENT=fake` beside a usable fake target; `myslabsConfig()`
+// says `fake`): beside the real MySlabs, or with MySlabs unconfigured, they
+// send nothing. A caller seeds the namespace of a test user and checks it with
+// `isOwnNamespace`. Nothing the fake answers here is a secret: its client pair
+// is the fixed public one.
+
+/** The slab events the fake's `mark` control takes: MySlabs' own three webhook words. */
+export const fakeMyslabsEventValidator = v.union(
+  v.literal("SOLD_PAYMENT_PENDING"),
+  v.literal("PAYMENT_COMPLETE"),
+  v.literal("NON_PAYMENT"),
+);
+export type FakeMyslabsEvent = (typeof fakeMyslabsEventValidator)["type"];
+
+/** Most slabs one list control reads (the fake caps its own at 1000). */
+export const MAX_FAKE_MYSLABS_SLABS = 200;
+
+/** The fake's client id and secret are short fixed tokens; anything else is not its answer. */
+const MYSLABS_CLIENT_PART = /^[A-Za-z0-9_-]{1,200}$/;
+
+/**
+ * Calls `__fake/myslabs/<route>`: a POST with `body`, or a GET with `query`.
+ * `skipped` outside fake mode and when this deployment is not on the fake
+ * MySlabs; otherwise the fake's JSON answer.
+ */
+async function myslabsControl(
+  route: "client" | "mark" | "slabs",
+  request: { body: unknown } | { query: string },
+): Promise<{ kind: "skipped" } | { kind: "answer"; body: unknown } | ({ kind: "failed" } & EbayControlFailure)> {
+  if (myslabsConfig()?.environment !== "fake") return { kind: "skipped" };
+  let res: Response | null;
+  try {
+    res =
+      "body" in request
+        ? await controlFetch(`__fake/myslabs/${route}`, `myslabs/${route}`, () => ({
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(request.body),
+          }))
+        : await controlFetch(`__fake/myslabs/${route}?${request.query}`, `myslabs/${route}`, () => ({ method: "GET" }));
+  } catch (error) {
+    return { kind: "failed", ok: false, error: error instanceof Error ? error.name : "unknown" };
+  }
+  if (res === null) return { kind: "skipped" };
+  if (!res.ok) {
+    const detail = await refusalDetail(res);
+    return { kind: "failed", ok: false, status: res.status, error: "http", ...(detail !== undefined ? { detail } : {}) };
+  }
+  return { kind: "answer", body: await res.json().catch(() => null) };
+}
+
+/**
+ * The namespace's MySlabs key as a seller pastes it: base64 of
+ * `client_id:client_secret`, the fake's fixed pair for the namespace (the
+ * fake's `POST /__fake/myslabs/client`). Throws, with a fixed message, when it
+ * cannot give one: a namespace that is not this deployment's, a deployment not
+ * on the fake MySlabs, or a fake that refused. Never returns a key from
+ * anywhere else.
+ */
+export const myslabsClient = internalAction({
+  args: { ns: v.string() },
+  returns: v.object({ key: v.string() }),
+  handler: async (_ctx, args): Promise<{ key: string }> => {
+    if (!isOwnNamespace(args.ns)) throw new Error("fake MySlabs key refused: namespace");
+    const out = await myslabsControl("client", { body: { ns: args.ns } });
+    if (out.kind === "skipped") throw new Error("fake MySlabs key unavailable: this deployment is not on the fake MySlabs");
+    if (out.kind === "failed") throw new Error(`fake MySlabs key failed: ${out.status ?? out.error}`);
+    const b = typeof out.body === "object" && out.body !== null ? (out.body as Record<string, unknown>) : {};
+    const { clientId, clientSecret } = b;
+    if (
+      typeof clientId !== "string" ||
+      typeof clientSecret !== "string" ||
+      !MYSLABS_CLIENT_PART.test(clientId) ||
+      !MYSLABS_CLIENT_PART.test(clientSecret)
+    ) {
+      throw new Error("fake MySlabs key failed: unreadable answer");
+    }
+    return { key: Buffer.from(`${clientId}:${clientSecret}`, "utf8").toString("base64") };
+  },
+});
+
+const myslabsMarkResult = v.union(v.object({ ok: v.literal(true), skipped: v.boolean() }), ebayControlFailure);
+type MyslabsMarkResult = { ok: true; skipped: boolean } | EbayControlFailure;
+
+/**
+ * Moves one of the namespace's slabs through a sale (the fake's `POST
+ * /__fake/myslabs/mark`): `SOLD_PAYMENT_PENDING` (sold, no payment),
+ * `PAYMENT_COMPLETE` (paid) or `NON_PAYMENT` (back for sale). The fake answers
+ * 404 for a slab it does not have and 409 for a transition that does not
+ * apply. The webhook envelope it hands back is dropped: NB's sales poll reads
+ * the sale from MySlabs' list. Skipped outside the fake MySlabs.
+ */
+export const myslabsMark = internalAction({
+  args: { ns: v.string(), slabId: v.number(), event: fakeMyslabsEventValidator },
+  returns: myslabsMarkResult,
+  handler: async (_ctx, args): Promise<MyslabsMarkResult> => {
+    if (!isOwnNamespace(args.ns)) return { ok: false, error: "namespace refused" };
+    if (!Number.isSafeInteger(args.slabId) || args.slabId < 1) return { ok: false, error: "slabId refused" };
+    const out = await myslabsControl("mark", { body: { ns: args.ns, slabId: args.slabId, event: args.event } });
+    if (out.kind === "skipped") return { ok: true, skipped: true };
+    if (out.kind === "failed") {
+      const { kind: _kind, ...failure } = out;
+      return failure;
+    }
+    return { ok: true, skipped: false };
+  },
+});
+
+const myslabsSlabsResult = v.union(
+  v.object({
+    ok: v.literal(true),
+    skipped: v.boolean(),
+    total: v.number(),
+    slabs: v.array(v.object({ id: v.number(), title: v.string(), status: v.string(), externalId: v.string() })),
+  }),
+  ebayControlFailure,
+);
+type MyslabsSlabsResult =
+  | { ok: true; skipped: boolean; total: number; slabs: Array<{ id: number; title: string; status: string; externalId: string }> }
+  | EbayControlFailure;
+
+/**
+ * The namespace's slabs, newest first (the fake's `GET /__fake/myslabs/slabs`):
+ * id, title, the fake's own status word and the `external_id` NB sent, for a
+ * spec to read. At most `MAX_FAKE_MYSLABS_SLABS`; `total` is the whole count.
+ * Skipped outside the fake MySlabs.
+ */
+export const myslabsSlabs = internalAction({
+  args: { ns: v.string(), limit: v.optional(v.number()) },
+  returns: myslabsSlabsResult,
+  handler: async (_ctx, args): Promise<MyslabsSlabsResult> => {
+    if (!isOwnNamespace(args.ns)) return { ok: false, error: "namespace refused" };
+    const limit = Math.min(Math.max(Math.trunc(args.limit ?? MAX_FAKE_MYSLABS_SLABS), 1), MAX_FAKE_MYSLABS_SLABS);
+    const out = await myslabsControl("slabs", { query: `ns=${encodeURIComponent(args.ns)}&limit=${limit}` });
+    if (out.kind === "skipped") return { ok: true, skipped: true, total: 0, slabs: [] };
+    if (out.kind === "failed") {
+      const { kind: _kind, ...failure } = out;
+      return failure;
+    }
+    const b = typeof out.body === "object" && out.body !== null ? (out.body as Record<string, unknown>) : {};
+    const slabs: Array<{ id: number; title: string; status: string; externalId: string }> = [];
+    for (const raw of Array.isArray(b.slabs) ? b.slabs.slice(0, MAX_FAKE_MYSLABS_SLABS) : []) {
+      if (typeof raw !== "object" || raw === null) continue;
+      const s = raw as Record<string, unknown>;
+      const internal = typeof s.internal === "object" && s.internal !== null ? (s.internal as Record<string, unknown>) : {};
+      if (typeof s.id !== "number" || !Number.isSafeInteger(s.id)) continue;
+      slabs.push({
+        id: s.id,
+        title: typeof s.title === "string" ? s.title.slice(0, 200) : "",
+        status: typeof internal.status === "string" ? internal.status.slice(0, 40) : typeof s.status === "string" ? s.status.slice(0, 40) : "",
+        externalId: typeof s.external_id === "string" ? s.external_id.slice(0, 200) : "",
+      });
+    }
+    return { ok: true, skipped: false, total: typeof b.total === "number" ? b.total : slabs.length, slabs };
+  },
 });

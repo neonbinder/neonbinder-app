@@ -952,7 +952,7 @@ const fakeSessionCleanupValidator = v.object({
  */
 async function deleteFakeSessionsForSite(
   ctx: Pick<ActionCtx, "runMutation" | "runQuery">,
-  site: "buysportscards" | "ebay",
+  site: "buysportscards" | "ebay" | "myslabs",
   prefix: string,
   userIds: string[],
   truncated: boolean,
@@ -994,10 +994,12 @@ async function deleteFakeSessionsForSite(
 }
 
 /**
- * NEO-552 / NEO-555 — the end-of-run cleanup of this deployment's fake
- * sessions, BuySportsCards and (since NEO-555) eBay. Each one is a Secret
- * Manager secret (`buysportscards-credentials-fake-<slug>-<userId>`,
- * `ebay-credentials-fake-<slug>-<userId>`; see `credKey`), and Secret Manager
+ * NEO-552 / NEO-555 / NEO-749 — the end-of-run cleanup of this deployment's
+ * fake sessions, BuySportsCards, eBay (since NEO-555) and MySlabs (since
+ * NEO-749). Each one is a Secret Manager secret
+ * (`buysportscards-credentials-fake-<slug>-<userId>`,
+ * `ebay-credentials-fake-<slug>-<userId>`,
+ * `myslabs-credentials-fake-<slug>-<userId>`; see `credKey`), and Secret Manager
  * bills per active version, so the E2E workflow calls this after both passes
  * (`e2e.yml`, the `e2e` job) rather than leaving one secret per test user per
  * preview per site. The browser service's 72 h TTL on fake keys is the
@@ -1005,12 +1007,13 @@ async function deleteFakeSessionsForSite(
  *
  * For every user on this deployment (`testing.fakeBscCleanupUserIds`) it
  * deletes that user's fake key for each site that is in fake mode (BSC:
- * `fakeBscMode`; eBay: `EBAY_ENVIRONMENT=fake`). A site NOT in fake mode is
+ * `fakeBscMode`; eBay: `EBAY_ENVIRONMENT=fake`; MySlabs:
+ * `MYSLABS_ENVIRONMENT=fake`). A site NOT in fake mode is
  * skipped: a bare key there is a real session. Outside fake mode altogether
  * (production, or a deployment on the real marketplaces) it deletes nothing
  * and says `{fake: false}`.
  *
- * Answer: `{fake: true, bsc?: {users, deleted, failed, truncated}, ebay?: {...}}`,
+ * Answer: `{fake: true, bsc?: {users, deleted, failed, truncated}, ebay?: {...}, myslabs?: {...}}`,
  * one object per site that was in fake mode (`e2e.yml` reads them with jq).
  *
  * Internal: reached only by `convex run` with the deployment's deploy key, like
@@ -1025,14 +1028,18 @@ export const deleteFakeSessionsFromCli = internalAction({
       fake: v.literal(true),
       bsc: v.optional(fakeSessionCleanupValidator),
       ebay: v.optional(fakeSessionCleanupValidator),
+      myslabs: v.optional(fakeSessionCleanupValidator),
     }),
   ),
   handler: async (
     ctx,
-  ): Promise<{ fake: false } | { fake: true; bsc?: FakeSessionCleanup; ebay?: FakeSessionCleanup }> => {
+  ): Promise<
+    { fake: false } | { fake: true; bsc?: FakeSessionCleanup; ebay?: FakeSessionCleanup; myslabs?: FakeSessionCleanup }
+  > => {
     const bscFake = fakeBscMode();
     const ebayFake = fakeEbayRequested();
-    if (!process.env.TESTING_RESET_SECRET || (!bscFake && !ebayFake)) {
+    const myslabsFake = fakeMyslabsRequested();
+    if (!process.env.TESTING_RESET_SECRET || (!bscFake && !ebayFake && !myslabsFake)) {
       console.log(JSON.stringify({ msg: "fake_session_cleanup", outcome: "not_fake" }));
       return { fake: false };
     }
@@ -1041,16 +1048,23 @@ export const deleteFakeSessionsFromCli = internalAction({
     // is provably this deployment's, so nothing is deleted.
     const bscPrefix = bscFake ? fakeBscCredentialKeyPrefixFor(process.env.CONVEX_CLOUD_URL) : null;
     const ebayPrefix = ebayFake ? fakeEbayCredentialKeyPrefixFor(process.env.CONVEX_CLOUD_URL) : null;
+    const myslabsPrefix = myslabsFake ? fakeMyslabsCredentialKeyPrefixFor(process.env.CONVEX_CLOUD_URL) : null;
     const { userIds, truncated } = (await ctx.runQuery(internal.testing.fakeBscCleanupUserIds, {})) as {
       userIds: string[];
       truncated: boolean;
     };
-    const out: { fake: true; bsc?: FakeSessionCleanup; ebay?: FakeSessionCleanup } = { fake: true };
+    const out: { fake: true; bsc?: FakeSessionCleanup; ebay?: FakeSessionCleanup; myslabs?: FakeSessionCleanup } = {
+      fake: true,
+    };
     if (bscPrefix !== null) out.bsc = await deleteFakeSessionsForSite(ctx, "buysportscards", bscPrefix, userIds, truncated);
     if (ebayPrefix !== null) out.ebay = await deleteFakeSessionsForSite(ctx, "ebay", ebayPrefix, userIds, truncated);
+    if (myslabsPrefix !== null) {
+      out.myslabs = await deleteFakeSessionsForSite(ctx, "myslabs", myslabsPrefix, userIds, truncated);
+    }
     for (const [platform, result] of [
       ["buysportscards", out.bsc],
       ["ebay", out.ebay],
+      ["myslabs", out.myslabs],
     ] as const) {
       if (!result) continue;
       console.log(

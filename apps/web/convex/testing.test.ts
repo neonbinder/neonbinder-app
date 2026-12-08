@@ -1833,7 +1833,7 @@ describe("dashboard seeds: a test sale and test sync records (NEO-464)", () => {
     await me.mutation(api.collection.addHave, { cardId: fx.gooden1, homeId: box });
     return { t, fx, me, other: t.withIdentity({ subject: USER_B }) };
   }
-  const listing = (t: ReturnType<typeof convexTest>, platform: "bsc" | "ebay") =>
+  const listing = (t: ReturnType<typeof convexTest>, platform: "bsc" | "ebay" | "myslabs") =>
     t.run((ctx) =>
       ctx.db.insert("marketplaceListingStates", { ownerId: USER_A, platform, listingStartedAt: 1, lastUpdated: 1 }),
     );
@@ -1888,6 +1888,52 @@ describe("dashboard seeds: a test sale and test sync records (NEO-464)", () => {
     expect((await me.mutation(api.testing.seedMyTestSale, {})).platform).toBe("ebay");
     await listing(t, "ebay");
     await expect(me.mutation(api.testing.seedMyTestSale, {})).rejects.toThrow(/every marketplace/);
+  });
+
+  test("NEO-749: on a deployment wired to MySlabs, the sale goes there when NB lists nowhere else, and the seeds cover it", async () => {
+    vi.stubEnv("MYSLABS_ENVIRONMENT", "production");
+    try {
+      const { t, me } = await withBoxedCard();
+      await listing(t, "bsc");
+      await listing(t, "ebay");
+      // MySlabs is the one platform NB does not poll for the caller: the sale is a paid MySlabs order.
+      const sale = await me.mutation(api.testing.seedMyTestSale, {});
+      expect(sale.platform).toBe("myslabs");
+      const stored = await t.run((ctx) => ctx.db.query("marketplaceSales").collect());
+      expect(stored.map((o) => [o.platform, o.status])).toEqual([["myslabs", "PAID"]]);
+      await me.mutation(api.testing.clearMyTestDashboardSeeds, {});
+      // Once NB lists there too, no platform is quiet.
+      await listing(t, "myslabs");
+      await expect(me.mutation(api.testing.seedMyTestSale, {})).rejects.toThrow(/every marketplace/);
+      // The sync seed reports MySlabs beside the others, and the grader hold is written on MySlabs only.
+      const held = await me.mutation(api.testing.seedMyTestSync, { pending: false, error: false, held: "graderNotTaken" });
+      expect(held.platforms.map((p) => [p.platform, p.held])).toEqual([
+        ["bsc", false],
+        ["ebay", false],
+        ["myslabs", true],
+      ]);
+      const records = await t.run((ctx) => ctx.db.query("marketplaceListingSyncs").collect());
+      expect(records.map((r) => [r.platform, r.problems?.[0]?.reason])).toEqual([["myslabs", "graderNotTaken"]]);
+      await me.mutation(api.testing.clearMyTestDashboardSeeds, {});
+      expect(await t.run((ctx) => ctx.db.query("marketplaceListingSyncs").collect())).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  test("NEO-749: noLeague is still eBay's alone when MySlabs is wired", async () => {
+    vi.stubEnv("MYSLABS_ENVIRONMENT", "production");
+    try {
+      const { me } = await withBoxedCard();
+      const held = await me.mutation(api.testing.seedMyTestSync, { pending: false, error: false, held: "noLeague" });
+      expect(held.platforms.map((p) => [p.platform, p.held])).toEqual([
+        ["bsc", false],
+        ["ebay", true],
+        ["myslabs", false],
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   test("the sync seed never queues a card where NB lists the caller (a real sync would send it); the failed set still goes there", async () => {

@@ -42,6 +42,7 @@ import { CLERK_USER_ID_RE, placeholderJobPrefix } from "./lib/placeholderObjects
 // before any read of its stored credentials.
 import { isPlatformPaused } from "./marketplacePause";
 import { ebayConfig, ebayConfigured } from "./lib/ebayEnv";
+import { myslabsConfig } from "./lib/myslabsEnv";
 import type { Doc, Id } from "./_generated/dataModel";
 import { dropOwnerPhotos } from "./copyPhotos";
 import { dropUserSuggestions } from "./lib/catalogPhotoRows";
@@ -50,7 +51,15 @@ import { ListingGate } from "./listingGate";
 import { intakePhotoFailureValidator, listingPlatformValidator, listingProblemReasonValidator } from "./schema";
 import { DRAIN_LEASE_MS } from "./listingDrain";
 import { settleAwaitingRequests } from "./requests";
-import { LISTING_PLATFORMS, listingStateOf, listsAnywhere, listsOnMarketplaces, newToken, pushesCounts } from "./listingOutbox";
+import {
+  LISTING_PLATFORMS,
+  listingStateOf,
+  listsAnywhere,
+  listsOnMarketplaces,
+  newToken,
+  platformOnStatusScreens,
+  pushesCounts,
+} from "./listingOutbox";
 import { VISIT_GAP_MS } from "./dashboard";
 import type { ActionCtx } from "./_generated/server";
 import {
@@ -1238,6 +1247,143 @@ export const addMyEbayOrder = action({
   },
 });
 
+// ── NEO-749: the fake MySlabs' test controls ───────────────────────────────
+//
+// What a spec does on its own fake MySlabs seller: connect it, read the slabs
+// NB listed there, and mark one sold. Locked like the fake eBay controls above:
+// each one is public only because the E2E test page must reach it, throws where
+// `TESTING_RESET_SECRET` is unset (production) and for an anonymous caller,
+// acts on the caller's own namespace (derived from the verified subject; there
+// is no namespace argument to spoof), and refuses a deployment whose MySlabs is
+// not the fake (`myslabsConfig()` is null or not `fake` there). The fake's
+// client pair is a fixed public constant, so nothing secret passes through.
+
+/** Whether this deployment's MySlabs is the fake. `myslabsConfig()` is only ever `fake` beside the testing flag and the fake BSC. */
+export function fakeMyslabsMode(): boolean {
+  return myslabsConfig()?.environment === "fake";
+}
+
+/** The sale events a spec may mark on a fake slab: MySlabs' own three words. */
+export const fakeMyslabsEventValidator = v.union(
+  v.literal("SOLD_PAYMENT_PENDING"),
+  v.literal("PAYMENT_COMPLETE"),
+  v.literal("NON_PAYMENT"),
+);
+
+/** A slab id as the fake issues them: a positive whole number, as text. */
+const FAKE_MYSLABS_SLAB_ID = /^[1-9][0-9]{0,15}$/;
+
+/** Throws the fake's own reason (`fakeBsc` bounds it and keeps keys out of it) when a control did not run. */
+function requireFakeMyslabsDone(result: unknown, what: string): void {
+  const r = (typeof result === "object" && result !== null ? result : {}) as {
+    ok?: unknown;
+    skipped?: unknown;
+    error?: unknown;
+    detail?: unknown;
+    status?: unknown;
+  };
+  if (r.ok === false) {
+    const reason = typeof r.detail === "string" && r.detail.length > 0 ? r.detail : typeof r.error === "string" ? r.error : "no answer";
+    throw new Error(`Fake MySlabs did not ${what}: ${reason}${typeof r.status === "number" ? ` (${r.status})` : ""}`);
+  }
+  if (r.skipped === true) {
+    throw new Error(`Fake MySlabs did not ${what}: this deployment has no fake MySlabs to talk to`);
+  }
+}
+
+/** The caller's namespace for a fake MySlabs call, after the testing locks. */
+async function callerFakeMyslabsNamespace(ctx: ActionCtx): Promise<{ userId: string; ns: string }> {
+  if (!process.env.TESTING_RESET_SECRET) {
+    throw new Error("Fake MySlabs controls are not enabled on this deployment");
+  }
+  const userId = await getCurrentUserId(ctx);
+  if (!userId) {
+    throw new Error("Not authenticated");
+  }
+  if (!fakeMyslabsMode()) {
+    throw new Error("This deployment does not talk to the fake MySlabs, so it takes no fake sellers or slabs");
+  }
+  return { userId, ns: fakeBscNamespaceFor(userId, process.env.CONVEX_CLOUD_URL) };
+}
+
+/**
+ * The caller's own fake MySlabs key, as a seller pastes it (base64 of
+ * `client_id:client_secret`), for a spec that types it into the Credentials
+ * panel. The fake's pair for the namespace is a fixed public constant.
+ */
+export const getMyFakeMyslabsKey = action({
+  args: {},
+  returns: v.object({ key: v.string() }),
+  handler: async (ctx): Promise<{ key: string }> => {
+    const { ns } = await callerFakeMyslabsNamespace(ctx);
+    const minted: { key: string } = await ctx.runAction(internal.fakeBsc.myslabsClient, { ns });
+    return minted;
+  },
+});
+
+/**
+ * Connect the caller's own fake MySlabs seller, as pasting its key in the
+ * Credentials panel and pressing Save key does (`myslabsConnect.saveKey`):
+ * the same connect, listing on, and the same drain kick.
+ */
+export const connectMyFakeMyslabsSeller = action({
+  args: {},
+  returns: v.object({ connected: v.literal(true) }),
+  handler: async (ctx): Promise<{ connected: true }> => {
+    const { userId, ns } = await callerFakeMyslabsNamespace(ctx);
+    const minted: { key: string } = await ctx.runAction(internal.fakeBsc.myslabsClient, { ns });
+    const result = await ctx.runAction(internal.credentials.connectMyslabs, {
+      userId,
+      key: minted.key,
+      listing: "save",
+    });
+    if (!result.ok) throw new Error(`Fake MySlabs did not connect: ${result.error}`);
+    await ctx.runMutation(internal.myslabsConnect.kickMyslabsDrain, { ownerId: userId });
+    return { connected: true };
+  },
+});
+
+/**
+ * Move one of the caller's slabs on the fake MySlabs through a sale: sold and
+ * awaiting payment, paid, or the buyer never paying. The fake answers 404 for
+ * a slab that is not the caller's and 409 for a move that does not apply; both
+ * throw here. NB sees it on its next sales poll (`pollMySalesNow`).
+ */
+export const markMyMyslabsSlab = action({
+  args: { slabId: v.string(), event: fakeMyslabsEventValidator },
+  returns: v.object({ slabId: v.string(), event: fakeMyslabsEventValidator }),
+  handler: async (ctx, args): Promise<{ slabId: string; event: typeof args.event }> => {
+    const { ns } = await callerFakeMyslabsNamespace(ctx);
+    if (!FAKE_MYSLABS_SLAB_ID.test(args.slabId)) throw new Error("slabId must be a whole number");
+    const done: unknown = await ctx.runAction(internal.fakeBsc.myslabsMark, {
+      ns,
+      slabId: Number(args.slabId),
+      event: args.event,
+    });
+    requireFakeMyslabsDone(done, "mark the slab");
+    return { slabId: args.slabId, event: args.event };
+  },
+});
+
+/**
+ * The slabs on the caller's fake MySlabs seller, newest first (at most
+ * `MAX_FAKE_MYSLABS_SLABS`): what NB listed there, for a spec to read.
+ */
+export const listMyMyslabsSlabs = action({
+  args: {},
+  returns: v.object({
+    total: v.number(),
+    slabs: v.array(v.object({ id: v.string(), title: v.string(), status: v.string(), externalId: v.string() })),
+  }),
+  handler: async (ctx): Promise<{ total: number; slabs: Array<{ id: string; title: string; status: string; externalId: string }> }> => {
+    const { ns } = await callerFakeMyslabsNamespace(ctx);
+    const done = await ctx.runAction(internal.fakeBsc.myslabsSlabs, { ns });
+    requireFakeMyslabsDone(done, "list the slabs");
+    if (!done.ok) throw new Error("Fake MySlabs did not list the slabs: no answer");
+    return { total: done.total, slabs: done.slabs.map((s) => ({ ...s, id: String(s.id) })) };
+  },
+});
+
 /**
  * Run the caller's sales poll now, for one marketplace, and answer when it has
  * finished, so a spec does not wait out the 15-minute cron. It is the cron's
@@ -1253,8 +1399,8 @@ const POLL_NOW_WAIT_MS = 30_000;
 /**
  * Why a poll on demand is refused for this platform on this deployment, or
  * null when it may run (the deployment talks to that platform's fake). A
- * switch: NEO-749's MySlabs has no poll hop yet and must never read BSC's or
- * eBay's answer.
+ * switch: MySlabs (NEO-749) answers on its own mode and never reads BSC's or
+ * eBay's.
  */
 function pollOnDemandRefusal(platform: Doc<"marketplaceListingStates">["platform"]): string | null {
   switch (platform) {
@@ -1263,7 +1409,7 @@ function pollOnDemandRefusal(platform: Doc<"marketplaceListingStates">["platform
     case "ebay":
       return fakeEbayMode() ? null : "This deployment does not talk to the fake eBay, so it takes no poll on demand";
     case "myslabs":
-      return "The MySlabs sales poll on demand is not available yet";
+      return fakeMyslabsMode() ? null : "This deployment does not talk to the fake MySlabs, so it takes no poll on demand";
   }
 }
 
@@ -2265,6 +2411,33 @@ export const seedMyTestCredentials = action({
         seeded.push({ site, stored: connected.ok, ...(connected.ok ? {} : { reason: connected.error }) });
         continue;
       }
+      // NEO-749 — MySlabs signs in with one pasted key. On a deployment wired
+      // to the fake MySlabs the key is the caller's own fake pair for their
+      // namespace, connected as the Credentials panel's Save key does;
+      // anywhere else there is no test key to seed, so it is skipped.
+      if (site === "myslabs") {
+        if (!fakeMyslabsMode()) {
+          seeded.push({ site, stored: false, skipped: true });
+          continue;
+        }
+        let key: string;
+        try {
+          const minted: { key: string } = await ctx.runAction(internal.fakeBsc.myslabsClient, {
+            ns: fakeBscNamespaceFor(userId, process.env.CONVEX_CLOUD_URL),
+          });
+          key = minted.key;
+        } catch {
+          seeded.push({ site, stored: false, reason: "Fake MySlabs did not give a key" });
+          continue;
+        }
+        const connected = await ctx.runAction(internal.credentials.connectMyslabs, {
+          userId,
+          key,
+          listing: args.listing === true ? "save" : "testOff",
+        });
+        seeded.push({ site, stored: connected.ok, ...(connected.ok ? {} : { reason: connected.error }) });
+        continue;
+      }
       // NEO-552 — on a deployment wired to the fake BSC, the BSC sign-in is
       // the caller's own fake account (their namespace there) and the fake's
       // fixed password, never the DEV_BSC_* account: no real BSC credential
@@ -2767,25 +2940,43 @@ async function seedCopyOf(
 }
 
 /**
+ * The platforms the dashboard seeds write on, in the order they are tried. A
+ * platform off the Sync status screens on this deployment (MySlabs, until it
+ * is wired: `platformOnStatusScreens`) is left out of every seed: nothing there
+ * would show it, and NB cannot list or poll there.
+ */
+const SEEDED_PLATFORMS = ["bsc", "ebay", "myslabs"] as const;
+
+/**
  * The first platform where NB neither pushes the caller's counts nor polls
  * their orders (`listingOutbox.pushesCounts`, the one rule for both), so a
  * seeded order is not read by a poll while the seed is fresh. Null when the
  * caller lists on all of them.
  */
-async function quietPlatformOf(ctx: MutationCtx, userId: string): Promise<"bsc" | "ebay" | null> {
-  // NEO-749: only the platforms the seed words an order for (a status each);
-  // MySlabs has no seeded sale yet and must never take BSC's.
-  for (const platform of ["bsc", "ebay"] as const) {
+async function quietPlatformOf(ctx: MutationCtx, userId: string): Promise<"bsc" | "ebay" | "myslabs" | null> {
+  for (const platform of SEEDED_PLATFORMS) {
+    if (!platformOnStatusScreens(platform)) continue;
     const state = await listingStateOf(ctx, userId, platform);
     if (!state || !pushesCounts(state)) return platform;
   }
   return null;
 }
 
+/** The status word a seeded paid order waiting to ship carries on `platform` (BSC's READY_TO_SHIP; eBay's and MySlabs' PAID). */
+function seededSaleStatus(platform: "bsc" | "ebay" | "myslabs"): string {
+  switch (platform) {
+    case "bsc":
+      return "READY_TO_SHIP";
+    case "ebay":
+    case "myslabs":
+      return "PAID";
+  }
+}
+
 /**
  * NEO-464: what a sale looks like on the dashboard, for the CALLER only.
  * Writes one paid order waiting to ship (`marketplaceSales`, status
- * READY_TO_SHIP on BuySportsCards, or eBay's PAID) for the caller's most
+ * READY_TO_SHIP on BuySportsCards; PAID on eBay and MySlabs) for the caller's most
  * recently touched boxed copy (else any catalog copy of theirs, else a line
  * NB could not tie to a card), so the sales section and Out the Door draw.
  * The copy is not lowered (`applied` is set so nothing ever applies it).
@@ -2827,7 +3018,7 @@ export const seedMyTestSale = mutation({
       orderNo,
       // Sold yesterday, so the row reads "1 day".
       orderDate: now - 86_400_000,
-      status: platform === "ebay" ? "PAID" : "READY_TO_SHIP",
+      status: seededSaleStatus(platform),
       totals: { subtotalCents: 500, shippingCents: 100, totalCents: 600 },
       items: [
         {
@@ -2850,7 +3041,7 @@ export const seedMyTestSale = mutation({
 
 /**
  * NEO-464: what the dashboard's sync status looks like, for the CALLER only,
- * on BuySportsCards and eBay (MySlabs joins with its testing hop), each one reported on its
+ * on BuySportsCards, eBay and MySlabs (once the deployment is wired to it), each one reported on its
  * own. `pending`: one card queued for the next sync (`listingOutbox`, seq
  * `TEST_OUTBOX_SEQ`). `error`: one set whose last run failed and held a card
  * back (`marketplaceListingSyncs`, its sentences led by `TEST_SYNC_MARK`).
@@ -2889,7 +3080,8 @@ export const seedMyTestSale = mutation({
  * problem names the card with that reason; `rejected` and `missingAspect`
  * carry a marked detail. Replaced and left alone, and cleared, as the others.
  * `noLeague` (NEO-569) is written on eBay only: no other platform holds a
- * card back for its league, so the others get a note instead.
+ * card back for its league, so the others get a note instead. Likewise
+ * `graderNotTaken` (NEO-749) on MySlabs only.
  *
  * Safety as `seedMyTestSale`: production refuses it; caller only.
  */
@@ -2932,9 +3124,8 @@ export const seedMyTestSync = mutation({
     }
     const now = Date.now();
     const platforms = [];
-    // NEO-749: the seed words a sale and a held reason for BuySportsCards and
-    // eBay; MySlabs joins when the testing hop does (the clear below covers every platform).
-    for (const platform of ["bsc", "ebay"] as const) {
+    for (const platform of SEEDED_PLATFORMS) {
+      if (!platformOnStatusScreens(platform)) continue;
       const state = await listingStateOf(ctx, userId, platform);
       const pushes = state !== null && pushesCounts(state);
       const notes: string[] = [];
@@ -2959,9 +3150,10 @@ export const seedMyTestSync = mutation({
       }
       let recovered = false;
       let held = false;
-      // NEO-749: `graderNotTaken` is MySlabs' hold, and this seed has no MySlabs platform yet.
+      // `graderNotTaken` is MySlabs' hold, as `noLeague` is eBay's.
       const graderHold = args.held === "graderNotTaken";
-      const heldElsewhere = (args.held === "noLeague" && platform !== "ebay") || graderHold;
+      const heldElsewhere =
+        (args.held === "noLeague" && platform !== "ebay") || (graderHold && platform !== "myslabs");
       if (heldElsewhere) {
         notes.push(
           graderHold
