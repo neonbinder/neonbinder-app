@@ -921,7 +921,7 @@ test(
       // The ledger is asserted BEFORE the branch (R2), so a row with none is red in every outcome.
       await expect(off.last).toBeVisible();
       await expect(off.gathered()).toBeVisible();
-      const takeDownStep = off.step("Take down cards at 0");
+      const takeDownStep = off.step("Take down sold-out cards");
       if (takeDownPress === "throttled") {
         // Turned away: the poll's run took the two cards down, so its ledger and line are
         // the takedown's, asserted hard (no "nothing sent" fallback: the press ran nothing).
@@ -931,7 +931,7 @@ test(
       } else if (await takeDownStep.isVisible()) {
         // Press first: the press withdrew the cards.
         await expect(takenLine).toBeVisible();
-        await expect(off.last.getByRole("listitem")).toContainText([/^Gathering data, done$/, /^Take down cards at 0, done$/]);
+        await expect(off.last.getByRole("listitem")).toContainText([/^Gathering data, done$/, /^Take down sold-out cards, done$/]);
         await expect(off.nothingNew()).toHaveCount(0);
       } else {
         // Poll first: the poll already took them down. The line is this run's count, so it

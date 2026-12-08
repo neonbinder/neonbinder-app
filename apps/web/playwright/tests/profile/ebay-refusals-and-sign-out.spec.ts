@@ -13,10 +13,11 @@
 //   3. eBay turns the cards' details down (`ebayError` 400 / 25717 on the bulk
 //      item write, every entry). Sync. A refusal (`rejected`) is an ERROR on
 //      the Sync status tab (NEO-759): the set's eBay line under "Recent syncs"
-//      reads "0 listed, 2 errors" in pink (never "Synced"), each card is a
-//      button that opens its card, with "eBay turned this one down." and the
-//      step's reason ("Its card details (title, photos or facts) didn't pass.
-//      Check the card, then press Sync."), and "Report to our crew" follows.
+//      reads "0 listed, 2 errors" (", 2 errors" in pink; never "Synced"), each
+//      card is a button that opens its card, with "eBay turned this one down."
+//      and, after "Reason: ", the step's own text ("Its card details (title,
+//      photos or facts) didn't pass. Check the card, then press Sync."), and
+//      "Report to our crew" follows.
 //   4. eBay refuses to put them live (`ebayError` 400 / 25007 on publish). A
 //      box write on each card (a quick count up to 2) queues them again, newer
 //      than the last run, so the press within the minute is taken. Sync: still
@@ -225,10 +226,16 @@ test(
     // NEO-759: the set's eBay line under "Recent syncs" (`run.line`) holds "eBay", the outcome, then each
     // card's error (the card's name as a button, then NB's sentence) and "Report to our crew" under them.
     const run = ebayRun(page);
-    const errorFor = (detail: string) =>
-      run.line.getByRole("listitem").filter({ hasText: TURNED_DOWN }).filter({ hasText: detail });
-    /** A card's error names it "#<number> <card>": the button, by the number read off the checklist's field. */
-    const cardButtonName = (short: string) => new RegExp(`^${escapeRegExp(short.split(" ")[0])} `);
+    /** The set's errors on eBay: a list named for the set and marketplace. */
+    const errors = run.line.getByRole("list", { name: `Errors in ${SET_LABEL} on ${EBAY}`, exact: true });
+    /** A card's error: NB's sentence, then eBay's own refusal after "Reason: " (NEO-759). */
+    const errorFor = (detail: string) => errors.getByRole("listitem").filter({ hasText: `${TURNED_DOWN} Reason: ${detail}` });
+    /**
+     * A card's error names it "#<number> <card>", then, unseen, ", in <set> on eBay": the button, by the
+     * number read off the checklist's field and the set it says (Chrome may put a space before the comma).
+     */
+    const cardButtonName = (short: string) =>
+      new RegExp(`^${escapeRegExp(short.split(" ")[0])} .+, in ${escapeRegExp(SET_LABEL)} on ${EBAY}$`);
     const report = run.line.getByRole("button", { name: `Report to our crew about ${SET_LABEL} on ${EBAY}`, exact: true });
     const syncAndRead = async () => {
       await sync.click();
@@ -254,17 +261,21 @@ test(
       }
     };
     /**
-     * A refusal is an error (NEO-759): the line reads "0 listed, 2 errors" (its
-     * sr-only tail ", 2 errors to look at"; anchored on "eBay0", so never the
-     * no-error "Synced, " line) in pink, each card's error names the card by a
-     * button and carries `detail`, and the report follows.
+     * A refusal is an error (NEO-759): the line reads "0 listed, 2 errors"
+     * (anchored on "eBay0", so never the no-error "Synced, " line), ", 2 errors"
+     * in pink and "0 listed" in ink; each card's error names the card by a
+     * button, described by NB's sentence and eBay's `detail` after "Reason: ",
+     * and the report follows.
      */
     const expectErrorsBoth = async (detail: string) => {
-      await expect(run.line.filter({ hasText: new RegExp(`^${EBAY}0 listed, 2 errors, 2 errors to look at`) })).toBeVisible();
-      await expect(run.line.getByText(/^0 listed, 2 errors/)).toHaveCSS("color", ERROR_PINK);
+      await expect(run.line.filter({ hasText: new RegExp(`^${EBAY}0 listed, 2 errors`) })).toBeVisible();
+      await expect(run.line.getByText(/^, 2 errors$/)).toHaveCSS("color", ERROR_PINK);
+      await expect(run.line.getByText("0 listed", { exact: true })).not.toHaveCSS("color", ERROR_PINK);
       await expect(errorFor(detail)).toHaveCount(2);
       for (const short of cards) {
+        const card = errors.getByRole("button", { name: cardButtonName(short) });
         await expect(errorFor(detail).filter({ has: page.getByRole("button", { name: cardButtonName(short) }) })).toHaveCount(1);
+        await expect(card).toHaveAccessibleDescription(`${TURNED_DOWN} Reason: ${detail}`);
       }
       await expect(report).toBeVisible();
     };

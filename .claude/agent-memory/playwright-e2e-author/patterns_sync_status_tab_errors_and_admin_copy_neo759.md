@@ -7,12 +7,19 @@ metadata:
 
 Porting the eBay listing specs to the by-set tab (NEO-759, see [[patterns-sync-status-tab-by-set-neo759]]):
 
-- **Error line**: `syncRun().line` text is "<Platform><N> listed, <M> error(s), <M> error(s) to look at<time>..."
-  (sr-only tail only on a line WITH an error; "Synced, " only on one without). Assert with
-  `toHaveText(/^eBay0 listed, 1 error, 1 error to look at/)`; `listed(n)` at count 0 is the no-"Synced" negative.
-- **Error card**: a button named `problemCardName` ("#C1 George Brett") inside the line; click opens the card
-  panel (`detail=` on the same URL); Back closes it and focus returns to the button. Report button name:
-  "Report to our crew about <set> on <platform>" (sr-only tail). Don't press it in a listing spec (writes a report).
+- **Error line** (after the audit round): `syncRun().line` text is "<Platform><N> listed, <M> error(s)<time>..."; "N listed"
+  and ", M errors" are two spans (ink, pink), nothing unseen after them, so `getByText("0 listed, 1 error")` matches nothing.
+  Assert `toHaveText(/^eBay0 listed, 1 error(?!s)/)` (the time follows), pink on `getByText(/^, 1 error$/)`, ink on
+  `getByText("0 listed", { exact: true })`. "Synced, " (sr-only) still only on a line with no error.
+- **Error card**: inside the list "Errors in <set> on <platform>", a button "#C1 George Brett, in <set> on <platform>"
+  (tail sr-only; match `^#C1 George Brett ?, in ...$`), described (`toHaveAccessibleDescription`) by its sentence; a
+  rejected card with detail reads "<Platform> turned this one down. Reason: <detail>". Click opens the card panel
+  (`detail=` on the same URL, same CardDrawer dialog on phones); Back closes it and focus returns to the button.
+  Report: "Report to our crew about <set> on <platform>". Don't press it in a listing spec (writes a report).
+- Sets are `article`s named by their h3 (`setItem` = `recent.getByRole("article", { name, exact })`).
+- "Show all N errors" needs > 10 errors on a set; no seed or demo set has that: unit test only.
+- Demo Report (DemoReport) flips to a focused `role=status` "Reported to our crew about <set> on <platform>":
+  filter `getByRole("status")` by `hasText` (the sr-only tail is in textContent), then `toBeFocused`.
 - **Seller-fix holds (noPhoto, noPrice...) are NOT on the tab** (Jason's ruling 2). Pair "Synced, N listed" with
   `setItem.getByText(/held back|skipped/)` count 0; prove the hold on Admin.
 - **Admin is read-only copy**: `problemCopyReadOnly` differs from the seller sentence. noPhoto on Admin:

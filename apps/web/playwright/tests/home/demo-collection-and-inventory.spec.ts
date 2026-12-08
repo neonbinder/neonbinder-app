@@ -6,7 +6,9 @@
 // a side change is a view like any other (browser Back returns across it), a
 // card taken off sale crosses to the collection and back, quick quantity entry
 // on the inventory's Checklists boxes a card with Undo, and the shell's "Back
-// to the tour" link leaves for the home page. Light by design: the demo is
+// to the tour" link leaves for the home page. The inventory's Sync status tab
+// (NEO-759) shows the demo's errors set by set: a card opens its panel, and the
+// demo's Report reads "Reported" with the keyboard on it. Light by design: the demo is
 // hard-coded marketing data; its depth is covered by unit tests, and the
 // signed-in inventory by collection/inventory-*.
 import { goViaShell, syncStatusTab } from "../../support/collection";
@@ -321,23 +323,60 @@ test(
     await expect(sync.drawn).toBeVisible();
     await expect(sync.listedTile("eBay")).toBeVisible();
     await expectAccessible(page, { label: "Collection demo, the Sync status tab" });
-    // The fake eBay sync of 2024 Score Gold Zone turned one card down: an error, with the card named.
+    // The fake eBay sync of 2024 Score Gold Zone turned one card down: "12 listed, 1 error" (the count in
+    // ink, ", 1 error" in pink, two spans: the time follows, hence the `(?!s)`), the card named in the
+    // list of the set's errors, and eBay's own words after "Reason: ".
     const goldZoneOnEbay = sync
       .setItem("2024 Score Gold Zone")
       .getByRole("listitem")
-      .filter({ hasText: /^eBay(?:\d[\d,]* listed, )?1 error, 1 error to look at/ });
-    const errorCard = goldZoneOnEbay.getByRole("button", { name: /^#301\b/ });
+      .filter({ hasText: /^eBay12 listed, 1 error(?!s)/ });
+    const goldZoneErrors = goldZoneOnEbay.getByRole("list", { name: "Errors in 2024 Score Gold Zone on eBay", exact: true });
+    // The button: the card, then (unseen) which set and marketplace; Chrome may put a space before the comma.
+    const errorCard = goldZoneErrors.getByRole("button", { name: /^#301 Caleb Williams ?, in 2024 Score Gold Zone on eBay$/ });
     await expect(errorCard).toBeVisible();
+    await expect(errorCard).toHaveAccessibleDescription("eBay turned this one down. Reason: It didn't go live.");
     await errorCard.click();
     const errorPanel = page.getByRole("dialog", { name: /#301\b/ });
     await expect(errorPanel).toBeVisible();
     await expect(page).toHaveURL(/[?&]tab=sync(&|$)/);
     await expect(page).toHaveURL(/[?&]detail=[^&]+/);
+    // The errored card is one the demo collector owns (a Show box copy), so its panel lists the copy.
+    await expect(errorPanel.getByRole("region", { name: /^Your copies of #301\b/ })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(errorPanel).toBeHidden();
     await expect(page).not.toHaveURL(/[?&]detail=/);
     await expect(page).toHaveURL(/[?&]tab=sync(&|$)/);
     await expect(errorCard).toBeFocused();
+    // The dashboard demo's story, told on the tab too: 1993 Topps Finest Base's #2 Ken Griffey Jr. has no
+    // BuySportsCards match yet, so that set's BuySportsCards line reads "31 listed, 1 error" with the card
+    // and a Report under it.
+    const finestOnBsc = sync
+      .setItem("1993 Topps Finest Base")
+      .getByRole("listitem")
+      .filter({ hasText: /^BuySportsCards31 listed, 1 error(?!s)/ });
+    const griffey = finestOnBsc
+      .getByRole("list", { name: "Errors in 1993 Topps Finest Base on BuySportsCards", exact: true })
+      .getByRole("button", { name: /^#2 Ken Griffey Jr\. ?, in 1993 Topps Finest Base on BuySportsCards$/ });
+    await expect(griffey).toBeVisible();
+    await expect(griffey).toHaveAccessibleDescription(/^BuySportsCards has no match for this card yet\b/);
+    // The demo's BuySportsCards failure, said in NB's words under the set it failed on.
+    await expect(
+      sync
+        .setItem("1996 Playoff Contenders Base")
+        .getByRole("list", { name: "Errors in 1996 Playoff Contenders Base on BuySportsCards", exact: true })
+        .getByText("BuySportsCards sent back something we couldn't read. Nothing went up this run.", { exact: true }),
+    ).toBeVisible();
+    // The demo's Report sends nothing; it reads "Reported to our crew" and the keyboard follows onto that
+    // line (a status, its set and marketplace unseen), since the button it was on is gone.
+    const report = finestOnBsc.getByRole("button", { name: "Report to our crew about 1993 Topps Finest Base on BuySportsCards", exact: true });
+    await report.click();
+    const reported = finestOnBsc
+      .getByRole("status")
+      .filter({ hasText: /^Reported to our crew about 1993 Topps Finest Base on BuySportsCards$/ });
+    await expect(reported).toBeVisible();
+    await expect(reported).toBeFocused();
+    await expect(report).toHaveCount(0);
+    await expectAccessible(page, { within: finestOnBsc, label: "Collection demo, Sync status after Report to our crew" });
     // Back steps off the tab to the Inventory list it was opened from.
     await page.goBack();
     await expect(page).toHaveURL(/[?&]tab=cards/);

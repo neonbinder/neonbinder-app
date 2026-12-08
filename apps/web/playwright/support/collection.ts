@@ -505,9 +505,16 @@ const syncEscape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
  *    5 or more cards, one per set ("<set> on <platform> · N cards");
  *  - "Listed now": a tile per marketplace, "<platform>" then "<N> listed", with
  *    whatever stops it listing in pink under it (`listedTile`);
- *  - "Recent syncs": an h3 per set (`setItem`), then a line per platform it
- *    synced to: "<platform>" then "Synced, <N> listed" (the "Synced, " is
- *    sr-only), "Sync failed", or "<N> listed, <M> errors" (`syncRun().line`).
+ *  - "Recent syncs": an article per set, named by its h3 (`setItem`), then a
+ *    line per platform it synced to: "<platform>" then "Synced, <N> listed"
+ *    (the "Synced, " is sr-only, and only on a line with no error), "Sync
+ *    failed", or "<N> listed, <M> errors" (`syncRun().line`). On a line with an
+ *    error, "<N> listed" is one span in ink and ", <M> errors" another in pink,
+ *    so `getByText` of the whole "<N> listed, <M> errors" matches nothing: read
+ *    the line's text, or the pink span alone (`/^, 1 error$/`). Nothing unseen
+ *    follows the count. Under it, the list "Errors in <set> on <platform>",
+ *    each card a button "#<no> <player>, in <set> on <platform>" (the tail
+ *    unseen) described by its reason, and "Report to our crew".
  *
  * There are no per-platform regions, no "Nothing syncing right now." or
  * "Nothing waiting." line, no finished run's steps and no held-back or skipped
@@ -536,9 +543,8 @@ export function syncStatusTab(page: Page) {
     /** One marketplace's "Listed now" tile: "<platform>" then "<N> listed", and its pink blockers. */
     listedTile: (platformName: string): Locator =>
       listedNow.getByRole("listitem").filter({ hasText: new RegExp(`^${syncEscape(platformName)}\\s*\\d[\\d,]*\\s*listed`) }),
-    /** A set under "Recent syncs": the item its h3 heads (`exact`, so "<set> Autographs" is another set). */
-    setItem: (setLabel: string): Locator =>
-      recent.getByRole("listitem").filter({ has: page.getByRole("heading", { level: 3, name: setLabel, exact: true }) }),
+    /** A set under "Recent syncs": the article its h3 names (`exact`, so "<set> Autographs" is another set). */
+    setItem: (setLabel: string): Locator => recent.getByRole("article", { name: setLabel, exact: true }),
   };
 }
 
@@ -589,7 +595,8 @@ export function syncRun(page: Page, setLabel: string, platformName: string) {
         .filter({ hasText: new RegExp(`^${syncEscape(setLabel)} on ${syncEscape(platformName)}started `) }),
     })
     .getByRole("heading", { level: 2, name: "Listed now", exact: true });
-  // The platform's line: its name, then "Synced, N listed" (sr-only "Synced, "), "Sync failed" or "N listed, M errors".
+  // The platform's line: its name, then "Synced, N listed" (sr-only "Synced, ", only with no error), "Sync failed" or
+  // "N listed, M errors" (two spans, ink then pink, nothing unseen after them).
   // Anchored on the outcome so an error item under it ("BuySportsCards didn't answer") is never the line.
   const name = syncEscape(platformName);
   const line = tab

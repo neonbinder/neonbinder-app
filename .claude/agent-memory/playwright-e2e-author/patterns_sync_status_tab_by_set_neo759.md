@@ -16,7 +16,7 @@ from the seller's tab; `/admin/sync-status` still renders the old SyncStatusView
 - Regions by h2: "Syncing now", "Queued for the next sync (N)" (list has the same name), "Listed now",
   "Recent syncs". All `support/collection.ts`: `syncStatusTab`, `syncRun(page, set, platform)`,
   `queueSettled(page, set, platform)`, `finishedRun` + `openAdminSyncStatus`.
-- Set line: outer li holding the h3 (`exact`), inner li textContent `^<Platform>Synced, N listed`
+- Set: an `article` named by its h3 (`exact`); its platform line is an inner li, textContent `^<Platform>Synced, N listed`
   ("Synced, " is sr-only and only on a line with NO error, so it doubles as the no-error proof).
   Anchor the line regex on the outcome: an error item "BuySportsCards didn't answer" also starts
   with the platform name.

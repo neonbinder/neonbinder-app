@@ -1,6 +1,7 @@
 // R1 (NEO-759): Inventory's Sync status tab shows a set's errors, and only its
 // errors: a card a marketplace turned down is a pink "1 error" on that set's
-// platform line, its card opens the card's panel over the tab (`detail=` on the
+// platform line, in the list "Errors in <set> on <platform>", with the
+// marketplace's own text after "Reason: "; its card opens the card's panel over the tab (`detail=` on the
 // same URL: Back closes it with the keyboard back on the card), and "Report to
 // our crew" sends the set to our crew and reads Reported. A card held back for
 // a reason the seller fixes (no price) is no error and is not on the tab at all:
@@ -24,6 +25,16 @@
 // admin, so the card is a hand-made card in a hand-made, per-attempt set
 // (`sse<token>`, SET-REGISTRY.md "Custom sets") under the real Baseball > 2024 >
 // Topps. A hand-made card has no linked player, so it is named by its number.
+//
+// "Show all N errors" (and "Show fewer", `aria-busy` on the list while the rest
+// loads) is not proved here: it shows only past `STATUS_CAPS.errorsPerSet` (10)
+// errors on one set, `seedMyTestSync` writes one held card per set and has no
+// count, and the demo's fake data holds one error per set at most. The unit
+// test (SyncStatusScreen.test.tsx, "Show all 3 errors ...") is its cover.
+//
+// Phones (e2e-mobile, not left out in project-scope.mjs): the card's panel is
+// the same dialog there (the one CardDrawer every tab opens through Overlay),
+// so the same dialog assertions hold on both projects.
 //
 // R7/R7a: writes the set, its Insert > Base rows and one hand-added card (no
 // marketplace id anywhere beneath it; they stand after the run, per attempt),
@@ -80,11 +91,9 @@ const TO_SYNC_TAB = `redirect=${encodeURIComponent("/inventory?tab=sync")}`;
 /** NB's error ink, `--neon-pink-text`, as painted in dark and in light (`app/theme.css`). */
 const PINK = /^rgb\((?:255, 64, 163|196, 0, 104)\)$/;
 
-/** This attempt's set under the tab's "Recent syncs": the item its h3 heads ("2024 ... sse<token> ..."). */
+/** This attempt's set under the tab's "Recent syncs": the article its h3 names ("2024 ... sse<token> ..."). */
 const setOnTab = (page: Page, setName: string) =>
-  syncStatusTab(page)
-    .recent.getByRole("listitem")
-    .filter({ has: page.getByRole("heading", { level: 3, name: new RegExp(`\\b${escapeRe(setName)}\\b`) }) });
+  syncStatusTab(page).recent.getByRole("article", { name: new RegExp(`\\b${escapeRe(setName)}\\b`) });
 
 /** The report's row under the dashboard's "With our crew". */
 const crewRow = (page: Page, setName: string) =>
@@ -242,15 +251,26 @@ test(
     await page.goto(`/testing/seed-dashboard?syncHeld=rejected&${TO_SYNC_TAB}`);
     await expect(page).toHaveURL(/\/inventory\?(.*&)?tab=sync(&|$)/);
     await expect(tab.drawn).toBeVisible();
-    const ebayError = seeded.getByRole("listitem").filter({ hasText: /^eBay(?:\d[\d,]* listed, )?1 error, 1 error to look at/ });
+    // The line says "1 error" in words, with nothing unseen after it (the time follows, hence the `(?!s)`).
+    const ebayError = seeded.getByRole("listitem").filter({ hasText: /^eBay(?:\d[\d,]* listed, )?1 error(?!s)/ });
     await expect(ebayError).toBeVisible();
-    // The error is pink, and said in words; the platform's name beside it is not.
-    await expect(ebayError.getByText(/^(?:\d[\d,]* listed, )?1 error, 1 error to look at$/)).toHaveCSS("color", PINK);
+    // The error words are pink; the platform's name beside them is not.
+    await expect(ebayError.getByText(/^(?:, )?1 error$/)).toHaveCSS("color", PINK);
     await expect(ebayError.getByText("eBay", { exact: true })).not.toHaveCSS("color", PINK);
     await expect(ebayClean).toHaveCount(0);
-    const errorCard = ebayError.getByRole("button", { name: new RegExp(`^#${escapeRe(number)}\\b`) });
+    // The errors are a list named for the set and the marketplace.
+    const errors = ebayError.getByRole("list", { name: new RegExp(`^Errors in .*\\b${escapeRe(setName)}\\b.* on eBay$`) });
+    await expect(errors).toBeVisible();
+    // The card's button says the card, then (unseen) which set and marketplace: "#<no>, in <set> on eBay"
+    // (Chrome may put a space before the comma). Its description is the reason: NB's sentence, then the
+    // marketplace's own text after "Reason: " (the seed's detail).
+    const errorCard = errors.getByRole("button", {
+      name: new RegExp(`^#${escapeRe(number)} ?, in .*\\b${escapeRe(setName)}\\b.* on eBay$`),
+    });
     await expect(errorCard).toBeVisible();
     await expect(errorCard).toHaveAttribute("aria-haspopup", "dialog");
+    await expect(errorCard).toHaveAccessibleDescription(/^eBay turned this one down\. Reason: .*The marketplace turned this card down\.$/);
+    await expect(errors.getByText(/^eBay turned this one down\. Reason: /)).toBeVisible();
     const report = ebayError.getByRole("button", { name: /^Report to our crew about .+ on eBay$/ });
     await expect(report).toBeVisible();
     await expectAccessible(page, { label: "Inventory Sync status, a set with a card eBay turned down" });

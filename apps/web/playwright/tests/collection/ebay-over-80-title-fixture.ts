@@ -45,8 +45,9 @@
 //   3. Sync. The checklist's Sync is pressed and Sync status, followed to rest,
 //      reads the set's eBay line "0 listed, 1 error" in pink (NEO-759: a title
 //      over the limit, `titleTooLong`, is an error only our crew can fix, so it
-//      is reportable): under it the card, a button named "#C1 George Brett"
-//      that opens the card's panel over the tab (`detail=` on the same URL;
+//      is reportable): under it, in the list "Errors in <set> on eBay", the
+//      card, a button named "#C1 George Brett, in <set> on eBay" (the tail
+//      unseen) that opens the card's panel over the tab (`detail=` on the same URL;
 //      Back closes it and focus returns to the button), the title's reason:
 //      "Its title is over the 80-character limit for listings, and we won't
 //      chop it. Once we shorten it on our end, it goes up on the next sync.",
@@ -473,18 +474,27 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
     const held = syncRun(page, SET_LABEL, EBAY);
     await followRunToRest(page, held, queueSettled(page, SET_LABEL, EBAY));
     // NEO-759: a title over the limit is an error (`titleTooLong`, only our crew can fix it), so the
-    // set's eBay line says it in words, pink: nothing listed and one error (the sr-only tail is what a
-    // screen reader hears for the pink). A line with an error never reads "Synced".
-    await expect(held.line).toHaveText(new RegExp(`^${EBAY}0 listed, 1 error, 1 error to look at`));
+    // set's eBay line says it in words: nothing listed, and one error. The words ARE what a screen reader
+    // hears (no unseen count after them); the time follows "1 error" directly, hence the `(?!s)`.
+    // A line with an error never reads "Synced".
+    await expect(held.line).toHaveText(new RegExp(`^${EBAY}0 listed, 1 error(?!s)`));
     await expect(held.listed(0)).toHaveCount(0);
-    // Pink is the outcome's colour, not the line's: the platform's name beside it stays in ink.
-    await expect(held.line.getByText(/^0 listed, 1 error, 1 error to look at$/)).toHaveCSS("color", PINK);
+    // Pink is the error's colour only: ", 1 error" is pink, while "0 listed" and the platform's name stay in ink.
+    await expect(held.line.getByText(/^, 1 error$/)).toHaveCSS("color", PINK);
+    await expect(held.line.getByText("0 listed", { exact: true })).toBeVisible();
+    await expect(held.line.getByText("0 listed", { exact: true })).not.toHaveCSS("color", PINK);
     await expect(held.line.getByText(EBAY, { exact: true })).not.toHaveCSS("color", PINK);
-    // The error names the card: a button ("#<no> <player>") that opens its panel, then the title's reason.
-    const errorCard = held.line.getByRole("button", { name: `${number} ${PLAYER}`, exact: true });
+    // The errors are a list named for the set and marketplace.
+    const errors = held.line.getByRole("list", { name: `Errors in ${SET_LABEL} on ${EBAY}`, exact: true });
+    await expect(errors).toBeVisible();
+    // The error names the card: a button ("#<no> <player>", then, unseen, ", in <set> on eBay") that opens
+    // its panel, described by the title's reason. Chrome may or may not put a space before the comma.
+    const errorCardName = new RegExp(`^${escapeRe(number)} ${escapeRe(PLAYER)} ?, in ${escapeRe(SET_LABEL)} on ${EBAY}$`);
+    const errorCard = errors.getByRole("button", { name: errorCardName });
     await expect(errorCard).toBeVisible();
+    await expect(errorCard).toHaveAccessibleDescription(new RegExp(escapeRe(HELD_SENTENCE)));
     // (`has` is relative to each item, so its locator is rooted at the page, not at the line.)
-    const heldCard = held.line.getByRole("listitem").filter({ has: page.getByRole("button", { name: `${number} ${PLAYER}`, exact: true }) });
+    const heldCard = errors.getByRole("listitem").filter({ has: page.getByRole("button", { name: errorCardName }) });
     await expect(heldCard).toHaveCount(1);
     await expect(heldCard).toContainText(HELD_SENTENCE);
     // The crew's fix, so the collector can report it (not pressed here: a report lands on the crew's desk).
@@ -545,7 +555,7 @@ export async function runOver80Flow({ page, signIn, env, isMobile, ebayFake }: A
       .filter({ hasText: new RegExp(`^${escapeRe(number)} .* in ${escapeRe(SET_LABEL)} on ${EBAY}queued `) });
     await expect(queued).toHaveCount(1);
     // The error is still the last result until a run takes the card again.
-    await expect(held.line).toHaveText(new RegExp(`^${EBAY}0 listed, 1 error`));
+    await expect(held.line).toHaveText(new RegExp(`^${EBAY}0 listed, 1 error(?!s)`));
     await expect(errorCard).toBeVisible();
 
     // --- 5. The next sync lists it -----------------------------------------------------------------

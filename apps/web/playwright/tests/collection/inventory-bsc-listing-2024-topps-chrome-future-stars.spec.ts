@@ -865,17 +865,12 @@ test(
     await seeSyncing.click();
     await expect(page).toHaveURL(/[?&]tab=sync/);
     await expect(tabs.getByRole("link", { name: "Sync status", exact: true })).toHaveAttribute("aria-current", "page");
-    // Arriving by the link puts the keyboard on the screen's first heading (the
-    // link it came from is gone): NEO-759, the first h2 of the screen, which is
-    // "Syncing now" while the run is under way, else "Queued for the next sync
-    // (N)" while the cards wait (the seller account awaited), else "Listed now".
-    const firstHeading = tab.syncingNow
-      .getByRole("heading", { level: 2, name: "Syncing now", exact: true })
-      .or(tab.queueHeading)
-      .or(tab.drawn)
-      .first();
-    await expect(firstHeading).toBeVisible();
-    await expect(firstHeading).toBeFocused();
+    // Arriving by the link puts the keyboard on the "Listed now" h2 (the link it
+    // came from is gone): NEO-759, always that heading, whatever runs or waits
+    // above it ("Syncing now" and the queue unmount when the run ends and would
+    // drop focus to the body). One heading, so a focus that lands anywhere else is red.
+    await expect(tab.drawn).toBeVisible();
+    await expect(tab.drawn).toBeFocused();
     await expectAccessible(page, { label: "Inventory Sync status, arrived by See what's syncing" });
     await page.goBack();
     await expect(page).toHaveURL(/[?&]tab=checklists/);

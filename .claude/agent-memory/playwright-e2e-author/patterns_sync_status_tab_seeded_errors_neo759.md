@@ -15,9 +15,9 @@ and a second set would need a second boxed copy.
 
 **How to apply:**
 - A seeded held record has no `counts`, so the platform line reads `<Platform>Synced, <time>` (no
-  "N listed") when clean and `<Platform>1 error, 1 error to look at<time>...` with an error. `syncRun().line`
+  "N listed") when clean and `<Platform>1 error<time>...` with an error (no unseen tail since the audit round). `syncRun().line`
   needs "N listed"/"Sync failed" and misses both: filter the set item's listitems yourself.
-- Pink proof without evaluate: `getByText(/^1 error, 1 error to look at$/)` `toHaveCSS("color", /^rgb\((255, 64, 163|196, 0, 104)\)$/)`
+- Pink proof without evaluate: `getByText(/^(?:, )?1 error$/)` `toHaveCSS("color", /^rgb\((255, 64, 163|196, 0, 104)\)$/)`
   (`--neon-pink-text` dark/light), paired with the platform name `not.toHaveCSS` the same.
 - The card button and the Report sit under every platform line with the same card name: scope by the line.
 - Reports need a per-attempt set (prefix in SET-REGISTRY, see `sse`); withdraw from the dashboard's
