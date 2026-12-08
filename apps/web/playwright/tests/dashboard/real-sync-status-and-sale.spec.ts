@@ -181,8 +181,18 @@ test(
       .filter({ hasText: card.player })
       .filter({ hasText: `#${card.number}` });
     await expect(heldBack).toBeVisible();
-    const [failureBox, cardBox] = [await ebaySet.getByText(TEST_FAILURE).boundingBox(), await heldBack.boundingBox()];
-    expect(failureBox!.y).toBeLessThan(cardBox!.y);
+    // The lead between them says the fix is the seller's, on the card (no crew line: no card here is the crew's).
+    const lead = ebaySet.getByText(/ held back from eBay\. Fix (it|each one) on (the|its) card and it goes up next sync:$/);
+    await expect(lead).toBeVisible();
+    const [failureBox, leadBox, cardBox] = [
+      await ebaySet.getByText(TEST_FAILURE).boundingBox(),
+      await lead.boundingBox(),
+      await heldBack.boundingBox(),
+    ];
+    expect(failureBox!.y, "the failure sentence above the lead").toBeLessThan(leadBox!.y);
+    expect(leadBox!.y, "the lead above the yellow tile").toBeLessThan(cardBox!.y);
+    // A yellow tile is the seller's own fix: it never wears the crew's pill (that is a pink tile's, NEO-759).
+    await expect(heldBack.getByText("On our crew", { exact: true })).toHaveCount(0);
 
     // The held-back card opens its own card panel OVER the dashboard (a Back step), carrying why it was
     // held back: the panel says so above Your copies and opens the box copy's Edit form with the keyboard

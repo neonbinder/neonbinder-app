@@ -143,6 +143,8 @@ const NUM = "NL1";
 const GREETING = "Welcome back, slugger.";
 const PAUSED_LINE = "eBay is on a break. Your changes wait here and go up when it's back.";
 const REPORTED = "Reported. Our crew's on it.";
+/** The held-back lead's tail when every card is ours to fix (`heldLead`, crewFix "all"); gone once the crew marks it fixed. */
+const CREW_LEAD = "Our crew has to fix this one, so give us a shout.";
 /**
  * The hold's reason, in each surface's words (inventory/listing/copy.ts, lib/collection/sync-report.ts, the admin review).
  * NEO-759: Sync status draws the dashboard's sentence ("Report it", the Report is right under it).
@@ -465,7 +467,7 @@ test(
     await expect(ebaySet).toBeVisible();
     const heldCard = ebaySet.getByRole("link").filter({ hasText: NUM });
     await expect(heldCard.getByText(DASHBOARD_REASON)).toBeVisible();
-    await expect(ebaySet.getByText("On our crew, not you.")).toBeVisible();
+    await expect(ebaySet.getByText(CREW_LEAD)).toBeVisible();
     const reportButton = ebaySet.getByRole("button", { name: /^Report to our crew about .+ on eBay$/ });
     await expect(reportButton).toBeVisible();
     // The set's label, read off the Report button's accessible name (its aria snapshot line), so the request's rows,
@@ -548,7 +550,7 @@ test(
     await expect(ebaySet).toContainText("Our crew fixed it. Sync to see it land.");
     await expect(ebaySet.getByRole("button", { name: `Sync ${label}`, exact: true })).toBeVisible();
     await expect(ebaySet.getByRole("link", { name: `Reported, see thread for ${label} on ${EBAY}`, exact: true })).toHaveCount(0);
-    await expect(ebaySet.getByText("On our crew, not you.")).toHaveCount(0);
+    await expect(ebaySet.getByText(CREW_LEAD)).toHaveCount(0);
     await expectAccessible(page, { label: "Dashboard, a fixed no-league report waiting on a sync" });
     await askRow.getByRole("link").click();
     await expect(page).toHaveURL(/\/requests\?(.*&)?request=[^&]+/);

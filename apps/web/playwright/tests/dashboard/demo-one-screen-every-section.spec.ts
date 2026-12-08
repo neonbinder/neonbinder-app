@@ -14,11 +14,14 @@
 // cards it was opened from, and what it holds agrees with what the dashboard
 // said (a New Listing's box). Needs a Look has nothing to
 // open (a plain list), so there is no open state of it to check.
+// Sync status (NEO-759) leads with its one error, a BuySportsCards card only our crew can fix: the lead
+// asks for a shout, the pink tile wears "On our crew", and the demo's Report (it sends nothing) turns
+// into "Reported to our crew" with the keyboard on that line, checked for accessibility in that state.
 import { test, expect, expectAccessible } from "../../support/fixtures";
 import { pickList } from "../../support/pick-list";
 
 test(
-  "Dashboard demo: one screen with every section, and a hopper run opens Add cards where it is finished",
+  "Dashboard demo: one screen with every section, its Sync status error reported to our crew in place, and a hopper run opens Add cards where it is finished",
   { tag: ["@smoke", "@dashboard"] },
   async ({ page }) => {
     // Signed out: every test starts in a fresh browser context (R4).
@@ -114,6 +117,34 @@ test(
     await expect(shoeboxGuesses.getByRole("link")).toHaveCount(2);
     await expect(shoeboxGuesses.getByRole("link", { name: /, on your Want List$/ })).toHaveCount(0);
     await expectAccessible(page, { label: "Dashboard demo" });
+
+    // NEO-759: Sync status's error, the demo's one pink set (a BuySportsCards card only our crew can fix), leads the
+    // section and reads top to bottom as lead, its pink tile (wearing "On our crew"), then Report. The demo's Report
+    // sends nothing; it says the set was reported and the keyboard follows onto that line.
+    const sync = page.getByRole("region", { name: "Sync status" });
+    const crewSet = sync.getByRole("article", { name: "1993 Topps Finest Base on BuySportsCards", exact: true });
+    await expect(sync.getByRole("article").first()).toHaveAccessibleName("1993 Topps Finest Base on BuySportsCards");
+    const crewLead = crewSet.getByText("1 card held back from BuySportsCards. Our crew has to fix this one, so give us a shout.", {
+      exact: true,
+    });
+    await expect(crewLead).toBeVisible();
+    const crewTile = crewSet.getByRole("link");
+    await expect(crewTile).toHaveCount(1);
+    await expect(crewTile).toContainText("Ken Griffey Jr.");
+    await expect(crewTile).toContainText("BuySportsCards has no match for this card yet, so there's nowhere to list it.");
+    await expect(crewTile.getByText("On our crew", { exact: true })).toBeVisible();
+    const demoReport = crewSet.getByRole("button", { name: "Report to our crew about 1993 Topps Finest Base on BuySportsCards", exact: true });
+    await expect(demoReport).toBeVisible();
+    const [leadBox, tileBox, reportBox] = [await crewLead.boundingBox(), await crewTile.boundingBox(), await demoReport.boundingBox()];
+    expect(leadBox!.y, "the lead above the pink tile").toBeLessThan(tileBox!.y);
+    expect(tileBox!.y, "the pink tile above the Report").toBeLessThan(reportBox!.y);
+    await demoReport.click();
+    const reported = crewSet.getByRole("status").filter({ hasText: "Reported to our crew about 1993 Topps Finest Base on BuySportsCards" });
+    await expect(reported).toBeVisible();
+    await expect(reported).toBeFocused();
+    await expect(demoReport).toHaveCount(0);
+    await expectAccessible(page, { within: sync, label: "Dashboard demo, a set reported to our crew" });
+
     await wantedGuess.click();
     await expect(page).toHaveURL(/\/demo\?(.*&)?detail=[^&]+/);
     const guessPanel = page.getByRole("dialog");

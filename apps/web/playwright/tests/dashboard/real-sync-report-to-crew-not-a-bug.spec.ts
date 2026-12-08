@@ -73,6 +73,8 @@ const drawerOf = (page: Page, card: HeldCard) =>
 const GREETING = "Welcome back, slugger.";
 const EBAY = "eBay";
 const REPORTED = "Reported. Our crew's on it.";
+/** The held-back lead's tail when every card is ours to fix (`heldLead`, crewFix "all"); gone once the crew marks it fixed. */
+const CREW_LEAD = "Our crew has to fix this one, so give us a shout.";
 const SYNC_TO_SEE = "Sync to see it land.";
 const NO_ONES_TURN = "Nothing waiting on our crew.";
 
@@ -219,7 +221,7 @@ test(
     await expect(greeting).toBeVisible();
     const set = ebaySet(page, setName);
     await expect(set).toBeVisible();
-    await expect(set.getByText("On our crew, not you.")).toBeVisible();
+    await expect(set.getByText(CREW_LEAD)).toBeVisible();
     const reportButton = set.getByRole("button", { name: /^Report to our crew about .+ on eBay$/ });
     await expect(reportButton).toBeVisible();
     // "<set label>", read off the button's accessible name (its aria snapshot line) so the later rows are found by what they say.
