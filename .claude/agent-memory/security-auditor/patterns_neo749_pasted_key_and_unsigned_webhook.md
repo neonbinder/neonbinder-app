@@ -94,3 +94,17 @@ Third delta (failed discard -> needsReauth with `markStored`):
   non-stamp-gated token reader for the site is ever added.
 - A `v.literal(true)` opt-in arg on a shared internal mutation is fine when the
   only caller hard-codes the site and passes the identity-derived owner.
+
+Fourth delta (refresh keeps a held re-auth flag; pulled-lines = shipped):
+
+- Closing the "re-check if a token reader clears the hold" note: a clearer can
+  take an opt-in `keepWhileHeld` arg that re-reads the listing state in the
+  same mutation and returns early while it is held. Verify the opt-in is the
+  only new caller (grep the arg) and that a missing state row falls through
+  to clear (nothing held, nothing to protect).
+- When a platform reports no shipped state and NB derives one from its own
+  marks (`pulledAt` on sale lines), the security question is only "who
+  writes the mark": confirm the single public writer refuses any sale whose
+  `ownerId` is not the caller before any patch, and that every reader of the
+  derived state scans by the caller's own owner index. Empty-items = shipped
+  only hides an order; it can't surface another owner's.
