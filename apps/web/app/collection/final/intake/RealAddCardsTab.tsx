@@ -73,7 +73,6 @@ import {
   type PhotoSideName,
   type PhotoViewerTarget,
   pressEnterIn,
-  INTAKE_NEEDS_PRICE_LINE,
   isNeedsPriceRefusal,
   pricePrefill,
   waitingForPriceLine,
@@ -3316,9 +3315,9 @@ function ReviewTile({
 }) {
   const label = tileLabel(row, read);
   const reasonId = useId();
-  const waitId = useId();
   const titleId = useId();
-  const waiting = price && waitsForPrice ? { id: waitId, line: INTAKE_NEEDS_PRICE_LINE } : null;
+  // A box card with no price anywhere can't be saved yet; the price field is where to fix it.
+  const waiting = !!price && waitsForPrice;
   return (
     <article aria-label={label} className={`@container rounded-md border-2 bg-surface p-2 ${edge(row, selected)}`}>
       <div className="flex flex-wrap gap-2">
@@ -3367,8 +3366,8 @@ function ReviewTile({
           size="1"
           variant="primary"
           // aria-disabled keeps it reachable, so its reason can be heard.
-          aria-disabled={!canSave || !!waiting}
-          aria-describedby={!canSave ? reasonId : waiting ? waiting.id : undefined}
+          aria-disabled={!canSave || waiting}
+          aria-describedby={!canSave ? reasonId : undefined}
           aria-keyshortcuts="y"
           aria-label={`Save ${label}`}
           onClick={(e) => {
@@ -3388,7 +3387,6 @@ function ReviewTile({
             cardLabel={label}
             cents={row.minPriceCents ?? price.prefill}
             disabled={!row.cardId}
-            waiting={waiting}
             shortcuts={{ runCents: price.prefill }}
             onCommit={(text) => price.keep(row, text)}
             onEnter={(text) => {
@@ -3528,7 +3526,7 @@ function CountField({
           if (Number.isFinite(n)) actions.setCount(row, n);
           setDraft(null);
         }}
-        className={`w-14 rounded-md border border-field-rule bg-field px-2 py-1 text-right tabular-nums text-ink max-sm:min-h-11 ${RING}`}
+        className={`w-14 rounded-md border border-field-rule bg-field px-2 py-1 text-right tabular-nums text-ink max-sm:min-h-11 sm:min-h-8 ${RING}`}
         aria-describedby={describedBy ? `${describedBy} ${id}-hint` : `${id}-hint`}
         aria-keyshortcuts="Enter"
       />
@@ -3636,8 +3634,8 @@ function Drawer({
   onMoveOn: (act: () => void) => void;
 }) {
   const [searching, setSearching] = useState(false);
-  const waitId = useId();
-  const waiting = price && waitsForPrice ? { id: waitId, line: INTAKE_NEEDS_PRICE_LINE } : null;
+  // A box card with no price anywhere can't be saved yet; the price field is where to fix it.
+  const waiting = !!price && waitsForPrice;
   // A control that took focus with it (a prompt answer, the search): focus goes back to the title.
   const toTitle = () => requestAnimationFrame(() => document.getElementById(DRAWER_TITLE_ID)?.focus());
   const tool = `min-h-11 rounded-md border border-rule bg-button-neutral px-2 py-1 text-xs text-ink-2 hover:bg-button-neutral-hover sm:min-h-8 ${RING}`;
@@ -3725,7 +3723,6 @@ function Drawer({
             cardLabel={cardLabel(row.card)}
             cents={row.minPriceCents ?? price.prefill}
             disabled={!row.cardId}
-            waiting={waiting}
             shortcuts={{ runCents: price.prefill }}
             onCommit={(text) => price.keep(row, text)}
             onEnter={(text) => {
@@ -3735,8 +3732,8 @@ function Drawer({
         )}
         <NeonButton
           variant="primary"
-          aria-disabled={!canSave || !!waiting}
-          aria-describedby={canSave && waiting ? waiting.id : undefined}
+          className="max-sm:min-h-11 sm:min-h-8"
+          aria-disabled={!canSave || waiting}
           onClick={() => {
             if (!canSave) return void actions.save(row);
             if (actions.save(row)) onMoveOn(() => {});

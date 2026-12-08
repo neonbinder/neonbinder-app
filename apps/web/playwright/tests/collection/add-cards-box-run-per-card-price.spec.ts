@@ -1,9 +1,9 @@
 // NEO-481 (R1): on Add cards into a BOX, every waiting card has a price of its
 // own, and a card saves into the box only WITH a price: its own, else the run's
 // Min price, else the collector's common price for the set. With none of the
-// three the tile says "Price it first: type a price, or set a common price."
-// under its Price field, Yes (the tile's Save, `y`; NEO-760 renamed it from
-// "Yes, save") is aria-disabled (pointing at the same line) and
+// three the tile's Save (`y`; NEO-760 renamed it from "Yes, save") is
+// aria-disabled (NEO-760 removed the always-shown "Price it first" line under
+// the Price field: the disabled Save says it) and
 // pressing it saves nothing and sends focus to that card's Price field; "Save N
 // matched" saves the priced cards only and says how many wait. The server
 // refuses the same save (convex unit tests; the page never lets one through).
@@ -64,8 +64,6 @@ const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "
 const scans = (...names: string[]) => names.map((n) => path.join(FIXTURES, n));
 /** The placeholder pipeline's exception: the same ceiling as add-cards-from-photos-real-scans (NEO-407). */
 const PIPELINE = 480_000;
-/** What a box card with no price at all says (and its Yes points at). */
-const NEEDS_PRICE = "Price it first: type a price, or set a common price.";
 /** NEO-760: each quick price and what it fills (a penny under its label). */
 const QUICK = { $1: "0.99", $2: "1.99", $5: "4.99", $10: "9.99" } as const;
 type Quick = keyof typeof QUICK;
@@ -187,18 +185,15 @@ test(
       const bowePrice = boweTile.getByRole("textbox", { name: "Price, #315 Dwayne Bowe", exact: true });
       const mcfaddenYes = mcfaddenTile.getByRole("button", { name: "Save #160 Darren McFadden", exact: true });
       const boweYes = boweTile.getByRole("button", { name: "Save #315 Dwayne Bowe", exact: true });
-      const mcfaddenWaits = mcfaddenTile.getByText(NEEDS_PRICE, { exact: true });
-      const boweWaits = boweTile.getByText(NEEDS_PRICE, { exact: true });
+      const waits = (yes: Locator) => expect(yes).toHaveAttribute("aria-disabled", "true");
+      const lifted = (yes: Locator) => expect(yes).not.toHaveAttribute("aria-disabled", "true");
       await expect(mcfaddenPrice).toHaveValue("");
       await expect(bowePrice).toHaveValue("");
-      await expect(mcfaddenWaits).toBeVisible();
-      await expect(boweWaits).toBeVisible();
-      // Yes is inert (aria-disabled keeps it in the tab order) and its reason is the same line.
-      await expect(mcfaddenYes).toHaveAttribute("aria-disabled", "true");
-      await expect(mcfaddenYes).toHaveAccessibleDescription(NEEDS_PRICE);
-      await expect(boweYes).toHaveAttribute("aria-disabled", "true");
-      await expect(boweYes).toHaveAccessibleDescription(NEEDS_PRICE);
-      await expect(mcfaddenPrice).toHaveAccessibleDescription(new RegExp(escapeRe(NEEDS_PRICE)));
+      // NEO-760: no line under the field says so; Yes is inert (aria-disabled keeps it in the tab order).
+      await expect(mcfaddenTile.getByText(/^Price it first/)).toHaveCount(0);
+      await expect(boweTile.getByText(/^Price it first/)).toHaveCount(0);
+      await waits(mcfaddenYes);
+      await waits(boweYes);
       // NEO-760: the quick prices sit beside each card's price, all four with no run
       // price. $10 needs a tile of 164px or more; both projects' default viewports
       // give it one (measured here, so a layout change that drops $10 says so).
@@ -249,7 +244,7 @@ test(
       await expect(bowePrice).toBeFocused();
       await expect(waiting).toHaveAccessibleName("Needs you, 2");
       await expect(saved).toHaveAccessibleName("Saved, 0");
-      await expect(boweWaits).toBeVisible();
+      await waits(boweYes);
 
       // Keys act on the card that has focus (WCAG 2.1.4): McFadden's own Yes, refused the same way.
       await mcfaddenYes.focus();
@@ -257,7 +252,7 @@ test(
       await expect(mcfaddenPrice).toBeFocused();
       await expect(waiting).toHaveAccessibleName("Needs you, 2");
       await expect(saved).toHaveAccessibleName("Saved, 0");
-      await expect(mcfaddenWaits).toBeVisible();
+      await waits(mcfaddenYes);
 
       // --- NEO-760: a quick price in the drawer gives the card a price, and saves nothing -------
       await mcfaddenTile.getByRole("button", { name: "Review #160 Darren McFadden", exact: true }).click();
@@ -265,7 +260,7 @@ test(
       const drawerPrice = mcfaddenDrawer.getByRole("textbox", { name: "Price, #160 Darren McFadden", exact: true });
       const drawerSave = mcfaddenDrawer.getByRole("button", { name: "Save this card", exact: true });
       await expect(drawerPrice).toHaveValue("");
-      await expect(mcfaddenDrawer.getByText(NEEDS_PRICE, { exact: true })).toBeVisible();
+      await expect(mcfaddenDrawer.getByText(/^Price it first/)).toHaveCount(0);
       await expect(drawerSave).toHaveAttribute("aria-disabled", "true");
       // The drawer is wide: all four, $10 included, on both projects.
       for (const label of Object.keys(QUICK) as Quick[]) await expect(quickPrice(mcfaddenDrawer, label, "#160 Darren McFadden")).toBeVisible();
@@ -273,19 +268,17 @@ test(
       await quickPrice(mcfaddenDrawer, "$2", "#160 Darren McFadden").click();
       await expect(drawerPrice).toHaveValue("1.99");
       await expect(drawerPrice).toBeFocused();
-      // Kept as the card's own price: the wait lifts and Save is offered, not pressed.
-      await expect(mcfaddenDrawer.getByText(NEEDS_PRICE, { exact: true })).toHaveCount(0);
+      // Kept as the card's own price: Save is offered, not pressed.
       await expect(drawerSave).not.toHaveAttribute("aria-disabled", "true");
       await mcfaddenDrawer.getByRole("button", { name: "Close", exact: true }).click();
       await expect(mcfaddenDrawer).toBeHidden();
       await expect(waiting).toHaveAccessibleName("Needs you, 2");
       await expect(saved).toHaveAccessibleName("Saved, 0");
       await expect(mcfaddenPrice).toHaveValue("1.99");
-      await expect(mcfaddenWaits).toBeHidden();
-      await expect(mcfaddenYes).not.toHaveAttribute("aria-disabled", "true");
+      await lifted(mcfaddenYes);
       // A price on one card is not a price on the next (Bowe is priced by the Min price below).
       await expect(bowePrice).toHaveValue("");
-      await expect(boweWaits).toBeVisible();
+      await waits(boweYes);
 
       // --- p on the card, a text that isn't a price, then a price -------------------------------
       await mcfaddenYes.focus();
@@ -321,12 +314,11 @@ test(
       await page.keyboard.press("Tab");
       // NEO-760: the quick prices follow the field in the tab order.
       await expect(quickPrice(mcfaddenTile, "$1", "#160 Darren McFadden")).toBeFocused();
-      await expect(mcfaddenWaits).toBeHidden();
-      await expect(mcfaddenYes).not.toHaveAttribute("aria-disabled", "true");
+      await lifted(mcfaddenYes);
       await expect(mcfaddenYes).toBeEnabled();
       await expect(mcfaddenPrice).toHaveValue("4.25");
       // The other card still waits: a price on one card is not a price on the next.
-      await expect(boweWaits).toBeVisible();
+      await waits(boweYes);
       // The same Yes that was refused now saves it, at its own price.
       await mcfaddenYes.click();
       copiesLeft.add("160");
@@ -341,7 +333,6 @@ test(
       await defaults.click();
       await expect(defaults).toHaveAttribute("aria-expanded", "false");
       await expect(bowePrice).toHaveValue("1.25");
-      await expect(boweWaits).toBeHidden();
       // NEO-760: the run's price reaches $1, so $1 is left out; the rest stay
       // ($10 too: the tile measured wide enough above).
       for (const label of ["$2", "$5", "$10"] as const) await expect(quickPrice(boweTile, label, "#315 Dwayne Bowe")).toBeVisible();

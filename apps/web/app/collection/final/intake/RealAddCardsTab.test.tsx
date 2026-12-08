@@ -20,8 +20,8 @@ import { MemoryRouter, useLocation, useNavigate, useSearchParams } from "react-r
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PageApiContext, type PageApi } from "../pageApi";
 import { DRAWER_PARAM } from "../drawerParams";
+import { INTAKE_NEEDS_PRICE_LINE } from "@/convex/lib/intakeMatch";
 import {
-  INTAKE_NEEDS_PRICE_LINE,
   LEAVE_INTAKE_LINE,
   PHOTO_NEWS_QUIET_MS,
   RUN_CLOSED_LINE,
@@ -4350,10 +4350,8 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
       it("a press lifts the card's wait for a price and lets it be saved", () => {
         boxWithMin(undefined);
         const yes = () => screen.getByRole("button", { name: `Save ${CARD}` });
-        expect(screen.getByText(INTAKE_NEEDS_PRICE_LINE)).toBeTruthy();
         expect(yes().getAttribute("aria-disabled")).toBe("true");
         fireEvent.click(quick("0.99")!);
-        expect(screen.queryByText(INTAKE_NEEDS_PRICE_LINE)).toBeNull();
         expect(yes().getAttribute("aria-disabled")).toBe("false");
       });
 
@@ -4460,12 +4458,11 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
       const yes = () => screen.getByRole("button", { name: `Save ${CARD}` });
       const focusLands = () => waitFor(() => expect(document.activeElement).toBe(priceField()));
 
-      it("with no Min price and no common price the card says so under its price, tied to the field and to Save", async () => {
+      it("with no Min price and no common price Save is aria-disabled, and no line sits under the price (NEO-760)", async () => {
         const { container, rerender, runId } = boxWithMin(undefined);
-        const line = screen.getByText(WAIT);
-        expect(priceField()!.getAttribute("aria-describedby")?.split(" ")).toContain(line.id);
+        expect(screen.queryByText(WAIT)).toBeNull();
         expect(yes().getAttribute("aria-disabled")).toBe("true");
-        expect(yes().getAttribute("aria-describedby")).toBe(line.id);
+        expect(yes().getAttribute("aria-describedby")).toBeNull();
         await expectAccessibleInBothModes(container, {
           label: "Intake, a box card waiting for a price",
           rerender: () => rerender(<Tab runId={runId} />),
@@ -4506,7 +4503,7 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
         fireEvent.focus(field);
         fireEvent.change(field, { target: { value: "1.25" } });
         fireEvent.blur(field);
-        expect(screen.queryByText(WAIT)).toBeNull();
+        expect(yes().getAttribute("aria-disabled")).toBe("false");
         fireEvent.click(yes());
         await waitFor(() => expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 1 }));
         expect(setPrice()).toHaveBeenCalledWith({ runId, pairId: "pair1", priceCents: 125 });
@@ -4514,19 +4511,18 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
 
       it("the card's own kept price, the run's Min price or a common price each lift it", () => {
         boxWithMin(undefined, { minPriceCents: 300 });
-        expect(screen.queryByText(WAIT)).toBeNull();
+        expect(yes().getAttribute("aria-disabled")).toBe("false");
         cleanup();
         boxWithMin(0);
-        expect(screen.queryByText(WAIT)).toBeNull();
         expect(yes().getAttribute("aria-disabled")).toBe("false");
       });
 
       it("a common price set while the card waits lifts it with nothing retyped", async () => {
         const { rerender, runId } = boxWithMin(undefined);
-        expect(screen.getByText(WAIT)).toBeTruthy();
+        expect(yes().getAttribute("aria-disabled")).toBe("true");
         mocks.data.common = { v1: 0.4 };
         rerender(<Tab runId={runId} />);
-        expect(screen.queryByText(WAIT)).toBeNull();
+        expect(yes().getAttribute("aria-disabled")).toBe("false");
         fireEvent.click(yes());
         await waitFor(() => expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 1 }));
       });
@@ -4534,12 +4530,12 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
       it("says nothing while the common price is still on its way; the server judges", () => {
         mocks.data.common = undefined;
         boxWithMin(undefined);
-        expect(screen.queryByText(WAIT)).toBeNull();
+        expect(yes().getAttribute("aria-disabled")).toBe("false");
       });
 
       it("a binder card never waits for a price", async () => {
         const { runId } = showPair();
-        expect(screen.queryByText(WAIT)).toBeNull();
+        expect(yes().getAttribute("aria-disabled")).toBe("false");
         fireEvent.click(yes());
         await waitFor(() => expect(save()).toHaveBeenCalledWith({ runId, pairId: "pair1", quantity: 1 }));
       });
@@ -4550,9 +4546,9 @@ describe("NEO-481: every photo opens the card photo viewer", () => {
         const dialog = screen.getByRole("dialog");
         const saveCard = within(dialog).getByRole("button", { name: "Save this card" });
         const drawerPrice = within(dialog).getByRole("textbox", { name: `Price, ${CARD}` });
-        const line = within(dialog).getByText(WAIT);
+        expect(within(dialog).queryByText(WAIT)).toBeNull();
         expect(saveCard.getAttribute("aria-disabled")).toBe("true");
-        expect(saveCard.getAttribute("aria-describedby")).toBe(line.id);
+        expect(saveCard.getAttribute("aria-describedby")).toBeNull();
         fireEvent.click(saveCard);
         await waitFor(() => expect(document.activeElement).toBe(drawerPrice));
         expect(screen.getByRole("dialog")).toBeTruthy();

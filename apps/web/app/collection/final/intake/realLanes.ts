@@ -2,7 +2,6 @@ import type { FunctionReturnType } from "convex/server";
 import type { api } from "@/convex/_generated/api";
 import {
   INTAKE_NEEDS_PRICE,
-  INTAKE_NEEDS_PRICE_LINE,
   intakeSavePriceCents,
   type IntakeReason,
 } from "@/convex/lib/intakeMatch";
@@ -773,8 +772,6 @@ export function isNeedsPriceRefusal(error: unknown): boolean {
 export function waitingForPriceLine(n: number): string {
   return `${n === 1 ? "1 card waits" : `${n} cards wait`} for a price. Type one on the card, or set a common price.`;
 }
-
-export { INTAKE_NEEDS_PRICE_LINE };
 
 /** A price that doesn't parse. */
 export const PRICE_INVALID_LINE = "That price doesn't look right. Try something like 1.50.";

@@ -287,7 +287,7 @@ export function QtyField({ item, sim, onEnter }: { item: Item; sim: IntakeSim; o
             setDraft(null);
           } else save(draft);
         }}
-        className={`w-14 rounded-md border border-field-rule bg-field px-2 py-1 text-right tabular-nums text-ink max-sm:min-h-11 ${RING}`}
+        className={`w-14 rounded-md border border-field-rule bg-field px-2 py-1 text-right tabular-nums text-ink max-sm:min-h-11 sm:min-h-8 ${RING}`}
         aria-describedby={`${id}-hint`}
         aria-keyshortcuts="Enter"
       />
@@ -335,10 +335,6 @@ const TEN_FITS = "hidden @[9rem]:contents";
  * each side parses it its own way. Its name is "Price, <card>": a column of
  * tiles has one per card.
  *
- * `waiting` (the signed-in tab, NEO-481): the card can't be saved until it has
- * a price, said under the field with the caller's id, so the card's save
- * control can point at the same words.
- *
  * `shortcuts` (the signed-in tab, NEO-760): $1, $2, $5 and $10 buttons beside
  * the field, each left out when the run's price reaches it. A press fills the
  * field with the penny-less price, keeps it as leaving the field would (it never
@@ -350,7 +346,6 @@ export function PriceInput({
   cardLabel,
   cents,
   disabled = false,
-  waiting,
   shortcuts,
   onCommit,
   onEnter,
@@ -362,8 +357,6 @@ export function PriceInput({
   /** What the field shows while nobody is typing in it; null shows blank. */
   cents: number | null;
   disabled?: boolean;
-  /** The card waits for a price: the line under the field, and its id. */
-  waiting?: { id: string; line: string } | null;
   /** NEO-760: offer quick prices; `runCents` is the run's price (null: none yet). */
   shortcuts?: { runCents: number | null };
   /** Focus left with a change: keep it, don't save. Only ever handed a price (or a blank). */
@@ -441,10 +434,10 @@ export function PriceInput({
             onBlur={() => {
               if (draft !== null) settle(draft, onCommit);
             }}
-            className={`w-16 rounded-md border bg-field px-2 py-1 text-right tabular-nums text-ink max-sm:min-h-11 ${
+            className={`w-16 rounded-md border bg-field px-2 py-1 text-right tabular-nums text-ink max-sm:min-h-11 sm:min-h-8 ${
               problem ? "border-notice-danger-ink" : "border-field-rule"
             } ${RING}`}
-            aria-describedby={[problem ? errorId : null, waiting ? waiting.id : null, `${id}-hint`].filter(Boolean).join(" ")}
+            aria-describedby={[problem ? errorId : null, `${id}-hint`].filter(Boolean).join(" ")}
             aria-keyshortcuts="p"
           />
           <span id={`${id}-hint`} className="sr-only">
@@ -454,8 +447,8 @@ export function PriceInput({
         {quick.length > 0 && (
           // flex-auto: sized by its buttons (so it still wraps under the field when
           // they don't fit), then takes the row's spare width and spreads them with
-          // equal space around each; gap-1 is the least they ever keep apart.
-          <div className="flex max-w-72 flex-auto items-center justify-around gap-1">
+          // equal space around each; gap-1.5 is the least they ever keep apart.
+          <div className="flex max-w-72 flex-auto items-center justify-around gap-1.5">
             {quick.map((s) => {
               const button = (
                 <NeonButton
@@ -485,11 +478,6 @@ export function PriceInput({
       {problem && (
         <span id={errorId} role="alert" className="max-w-48 text-xs text-notice-danger-ink">
           {problem}
-        </span>
-      )}
-      {waiting && (
-        <span id={waiting.id} className="max-w-48 text-xs text-notice-warn-ink">
-          {waiting.line}
         </span>
       )}
     </div>
