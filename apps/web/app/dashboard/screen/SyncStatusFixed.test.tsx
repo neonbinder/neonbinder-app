@@ -89,6 +89,15 @@ describe("Sync on sets the crew fixed", () => {
     await waitFor(() => expect(screen.getByRole("note", { name: "Page URL" }).textContent).toBe("/inventory?tab=sync"));
   });
 
+  it("on Inventory's Sync status already, the host leaves the URL and its card panel alone", async () => {
+    draw(2, SYNC_TO_SEE, "/inventory?tab=sync&detail=x");
+    await waitFor(() => expect(lines()).toHaveLength(1));
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+    expect(screen.getByRole("note", { name: "Page URL" }).textContent).toBe("/inventory?tab=sync&detail=x");
+  });
+
   it("a set nobody fixed, or one still held after a sync, loads no status line", async () => {
     draw(2, () => null);
     await act(async () => {
