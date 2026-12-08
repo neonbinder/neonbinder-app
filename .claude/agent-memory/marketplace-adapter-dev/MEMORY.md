@@ -120,3 +120,4 @@
 - [convex data limit, export diff](reference_convex_data_limit_and_export_for_state_diff.md) — `--limit` max 8192, created-only; export + snapshot diff counts updated rows
 - [Set Up checklist-ready hook is fetchOptions](reference_set_up_fetch_options_is_the_checklist_ready_hook.md) — runs as admin on open, Fetch arrival, Map Base; a finish-scheduled job has no identity
 - [Env-only credential recorder](reference_env_only_credential_recorder_pattern.md) — read after --yes, blank by reference, one host, sanitise before shape; prove no secret/PII in any output
+- [New MySlabs capture variant touch list](reference_new_myslabs_capture_variant_touch_list.md) — variant const + sample answer + endpoint list; text to findings, never a capture; API vs webhook wire forms
