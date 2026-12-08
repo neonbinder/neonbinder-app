@@ -39,7 +39,7 @@ describe("cardWaitsOnSettle", () => {
 describe("useSettleLeafOnRead", () => {
   it("asks once on the first read of a leaf with a waiting card, not again as the cards change", () => {
     const { rerender } = renderHook(
-      ({ cards }: { cards: SettleCardFacts[] | undefined }) => useSettleLeafOnRead(LEAF, cards, false),
+      ({ cards }: { cards: SettleCardFacts[] | undefined }) => useSettleLeafOnRead(LEAF, cards, false, false),
       { initialProps: { cards: undefined as SettleCardFacts[] | undefined } },
     );
     expect(hoisted.calls).toEqual([]);
@@ -51,7 +51,7 @@ describe("useSettleLeafOnRead", () => {
 
   it("does not fire while the walk is open, and fires once more when it closes", () => {
     const { rerender } = renderHook(
-      ({ paused }: { paused: boolean }) => useSettleLeafOnRead(LEAF, [muncy], paused),
+      ({ paused }: { paused: boolean }) => useSettleLeafOnRead(LEAF, [muncy], paused, false),
       { initialProps: { paused: true } },
     );
     expect(hoisted.calls).toEqual([]);
@@ -65,11 +65,36 @@ describe("useSettleLeafOnRead", () => {
   });
 
   it("asks nothing when no card waits, and a refusal is swallowed", async () => {
-    renderHook(() => useSettleLeafOnRead(LEAF, [{ pendingPlayerNames: ["Max Muncy"] }, {}], false));
+    renderHook(() => useSettleLeafOnRead(LEAF, [{ pendingPlayerNames: ["Max Muncy"] }, {}], false, false));
     expect(hoisted.calls).toEqual([]);
     hoisted.fail = true;
-    renderHook(() => useSettleLeafOnRead(LEAF, [muncy], false));
+    renderHook(() => useSettleLeafOnRead(LEAF, [muncy], false, false));
     await Promise.resolve();
+    expect(hoisted.calls).toHaveLength(1);
+  });
+
+  it("NEO-626: held through the first read asks nothing, and one settle runs when the hold lifts", () => {
+    const { rerender } = renderHook(
+      ({ held }: { held: boolean }) => useSettleLeafOnRead(LEAF, [muncy], false, held),
+      { initialProps: { held: true } },
+    );
+    expect(hoisted.calls).toEqual([]);
+    rerender({ held: true });
+    expect(hoisted.calls).toEqual([]);
+    rerender({ held: false });
+    expect(hoisted.calls).toEqual([{ leafId: "leaf1" }]);
+    rerender({ held: false });
+    expect(hoisted.calls).toHaveLength(1);
+  });
+
+  it("NEO-626: a hold does not re-arm or spend the due settle, so a leaf already settled gets no second one", () => {
+    const { rerender } = renderHook(
+      ({ held }: { held: boolean }) => useSettleLeafOnRead(LEAF, [muncy], false, held),
+      { initialProps: { held: false } },
+    );
+    expect(hoisted.calls).toHaveLength(1);
+    rerender({ held: true });
+    rerender({ held: false });
     expect(hoisted.calls).toHaveLength(1);
   });
 });

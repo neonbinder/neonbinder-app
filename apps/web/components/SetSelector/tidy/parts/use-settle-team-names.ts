@@ -52,16 +52,25 @@ export function cardWaitsOnSettle(card: SettleCardFacts): boolean {
  * leaf itself after a team or an alias is made inside it. Only when a card is
  * waiting (`cardWaitsOnSettle`). A refusal or a network blip leaves the cards as
  * they were and the walk still asks. Nothing is stored.
+ *
+ * NEO-626 — `held` is a commit in flight. While it is true the hook does
+ * nothing and leaves the due settle as it is (unlike `paused`, which re-arms
+ * it): a settle write mid-commit conflicts with the commit's own writes and
+ * re-runs the card list query the commit is waiting on. When the hold lifts with
+ * cards waiting, the settle runs once as it would have on first read; a leaf
+ * that already settled gets no extra one.
  */
 export function useSettleLeafOnRead(
   leafId: Id<"selectorOptions">,
   cards: ReadonlyArray<SettleCardFacts> | undefined,
   paused: boolean,
+  held: boolean,
 ) {
   const settle = useAction(api.tidySettleTeamNames.settleTeamNames);
   const anyWaiting = cards ? cards.some(cardWaitsOnSettle) : false;
   const settleDue = useRef(true);
   useEffect(() => {
+    if (held) return;
     if (paused) {
       settleDue.current = true;
       return;
@@ -69,5 +78,5 @@ export function useSettleLeafOnRead(
     if (!anyWaiting || !settleDue.current) return;
     settleDue.current = false;
     void Promise.resolve(settle({ leafId })).catch(() => undefined);
-  }, [leafId, paused, anyWaiting, settle]);
+  }, [leafId, paused, held, anyWaiting, settle]);
 }
